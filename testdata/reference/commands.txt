@@ -2187,7 +2187,10 @@ gps_baselen are information. The tables that measure how far the deviations of e
 run move when the last bit of the input changes are in the Jira issues RR-76 (planner
 decision, comment 19554), RR-70 (comments 19710 and 19717), RR-80, RR-81 and RR-71
 (the gate table of the implementer of each); they are measures of the
-port, not of the C output.
+port, not of the C output. On macOS on ARM64 a release build of the tests holds more:
+rule RT of the task RR-149 (crates/rtklib2-formats/tests/rtk_reference.rs) asks that
+every solution line of the 20 runs is the whole C text, so there the values that this
+paragraph calls information are held too.
 
 Size of the new data files of the task RR-63 (bytes, without commands.txt):
   testdata/rinex/30400920.05o                  74854

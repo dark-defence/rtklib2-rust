@@ -28,17 +28,19 @@ not checked by a run of the C program on those targets. NavIC follows the rules 
 C program, but no stored data set checks it. Results can differ in the last bits
 between targets and, on macOS and iOS, between a debug and a release build. In the RTK
 filter such a difference can grow: on macOS on ARM64, with the 20 RTK runs of the
-tests, a release build gave the text of the stored C output in every line, and a debug
-build only in 3 runs. In the debug build the positions stayed less than 0.0001 m away
-from the C output, but other values moved, for example a standard deviation by up to
-0.22 m and the time of a solution by up to 0.005 s (measured on 2026-12-07, on that
-target only). More file formats, the stream server, the converter of raw receiver data
-to RINEX and the fixed RTK solution come next.
+tests, a release build gives the text of the stored C output in every solution line (a
+test holds this), and a debug build gave it only in 3 runs. In the debug build the
+positions stayed less than 0.0001 m away from the C output, but other values moved,
+for example a standard deviation by up to 0.22 m and the time of a solution by up to
+0.005 s (measured on 2026-12-07, on that target only). More file formats, the stream
+server, the converter of raw receiver data to RINEX and the fixed RTK solution come
+next.
 
 The Cargo checks run on GitHub Actions on Linux, macOS and Windows, each on x86-64 and
-ARM64. The libraries build for Android and iOS; nothing is linked or run there. The
-crate `rtklib2-core` also builds without `std` (feature `libm`) for the bare-metal
-target `thumbv7em-none-eabihf`; nothing runs there.
+ARM64; the tests run there in a debug and in a release build. The libraries build for
+Android and iOS; nothing is linked or run there. The crate `rtklib2-core` also builds
+without `std` (feature `libm`) for the bare-metal target `thumbv7em-none-eabihf`;
+nothing runs there.
 
 ## Origin and thanks
 
