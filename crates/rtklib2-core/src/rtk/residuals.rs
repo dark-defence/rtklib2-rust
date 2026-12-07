@@ -1947,6 +1947,28 @@ mod tests {
         case
     }
 
+    fn is_troposphere(key: &StateKey) -> bool {
+        matches!(key, StateKey::Troposphere(..))
+    }
+
+    fn is_ionosphere(key: &StateKey) -> bool {
+        matches!(key, StateKey::Ionosphere(_))
+    }
+
+    /// The coefficients of a row for the keys that are of the kind (`of_kind` true) or are not
+    /// of the kind (`of_kind` false); `kind` is `is_troposphere` or `is_ionosphere`.
+    fn entries(
+        row: &Measurement,
+        kind: fn(&StateKey) -> bool,
+        of_kind: bool,
+    ) -> Vec<(StateKey, f64)> {
+        row.h
+            .iter()
+            .copied()
+            .filter(|(key, _)| kind(key) == of_kind)
+            .collect()
+    }
+
     // ---- the troposphere terms (RR-70) ----
 
     /// The case of two receivers with the troposphere option and its states.
@@ -1971,28 +1993,6 @@ mod tests {
             }
         }
         case
-    }
-
-    fn is_troposphere(key: &StateKey) -> bool {
-        matches!(key, StateKey::Troposphere(..))
-    }
-
-    fn is_ionosphere(key: &StateKey) -> bool {
-        matches!(key, StateKey::Ionosphere(_))
-    }
-
-    /// The coefficients of a row for the keys that are of the kind (`of_kind` true) or are not
-    /// of the kind (`of_kind` false); `kind` is `is_troposphere` or `is_ionosphere`.
-    fn entries(
-        row: &Measurement,
-        kind: fn(&StateKey) -> bool,
-        of_kind: bool,
-    ) -> Vec<(StateKey, f64)> {
-        row.h
-            .iter()
-            .copied()
-            .filter(|(key, _)| kind(key) == of_kind)
-            .collect()
     }
 
     /// RR-70, rule R4, C 1229, 1241-1248 and 1304-1312: with an estimated troposphere the
@@ -2186,12 +2186,14 @@ mod tests {
         assert_ne!(post_v, off_v);
     }
 
-    /// RR-80, review item M1, C 1298 then 1306: with the estimated ionosphere and the estimated
-    /// troposphere both held (values that are not 0.0) each row, phase and code, has
-    /// `v = ((v_off - iono) - trop)` in this order, with `v_off` the `v` of the same input with
-    /// both options off, `iono=didxi*x[II(i)]-didxj*x[II(j)]` (1298) and
+    /// RR-80, review item M1, C 1298 then 1306: with the estimated ionosphere and the
+    /// estimated troposphere both held (values that are not 0.0) each row, phase and code,
+    /// has `v = ((v_off - iono) - trop)` in this order, with `v_off` the `v` of the same
+    /// zero differences with the model troposphere and without the estimated ionosphere,
+    /// `iono=didxi*x[II(i)]-didxj*x[II(j)]` (1298) and
     /// `trop=(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` (1306). The row `h` has the ionosphere
-    /// and the troposphere coefficients. A swap of the two blocks changes the last bits of `v`.
+    /// and the troposphere coefficients. A swap of the two blocks changes the last bits of
+    /// `v`.
     #[test]
     fn the_ionosphere_term_comes_before_the_troposphere_term() {
         let mut off = ionosphere_case(RtkIonosphere::Off);

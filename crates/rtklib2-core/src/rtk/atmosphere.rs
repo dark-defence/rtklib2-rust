@@ -62,10 +62,11 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// is started with 1E-6 and the variance `(std*bl/1E4)^2` (588-590), else the process noise
 /// `(prn*bl/1E4*cos(el))^2*|tt|` is added to its variance (592-596). `el` is the elevation
 /// of the single point position of the satellite, 0.0 when it has none (594). The loop is
-/// over the held states, not over all satellites as in C (579-584): a state starts only for
-/// a common satellite, and `single_point` makes the track of every rover record before the
-/// time update, so each held state has a track; a satellite without a state is skipped by C
-/// too, as its value is 0.0.
+/// over the held states, not over all satellites as in C (579-584), with the same result: a
+/// satellite without a state is skipped by C too, as its value is 0.0 (581); and each held
+/// state has a track, as a state starts only for a common satellite, whose track is made in
+/// the same call (by `single_point` before the time update, or by `update_biases` after it
+/// when the single point step is skipped, C 2373) and is never removed.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,

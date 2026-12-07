@@ -859,8 +859,8 @@ mod tests {
     }
 
     /// `ionmapf` with input that is not finite, as the rustdoc says: the guard of
-    /// `src/rtkcmn.c:3724` gives 1.0 for a height of `+inf` and any elevation; a NaN or `-inf`
-    /// height, and below `HION` an elevation that is NaN or infinite, give NaN.
+    /// `src/rtkcmn.c:3724` gives 1.0 for a height of `+inf` and any elevation; a NaN or
+    /// `-inf` height, and below `HION` an elevation that is NaN or infinite, give NaN.
     #[test]
     fn ionospheric_mapping_with_input_that_is_not_finite() {
         let pos = |height: f64| [35.0 * D2R, 135.0 * D2R, height];
