@@ -35,12 +35,12 @@
 //! excluded satellites. Results can differ in the last bits between targets and, on
 //! macOS and iOS, between a debug and a release build. In the RTK filter such a
 //! difference can grow: on macOS on ARM64, with the 20 RTK runs of the tests, a release
-//! build gave the text of the stored C output in every line, and a debug build only in
-//! 3 runs. In the debug build the positions stayed less than 0.0001 m away from the C
-//! output, but other values moved, for example a standard deviation by up to 0.22 m and
-//! the time of a solution by up to 0.005 s (measured on 2026-12-07, on that target
-//! only). See the feature `std` of `rtklib2-core`. The other file formats come in later
-//! slices.
+//! build gives the text of the stored C output in every solution line (a test holds
+//! this), and a debug build gave it only in 3 runs. In the debug build the positions
+//! stayed less than 0.0001 m away from the C output, but other values moved, for example
+//! a standard deviation by up to 0.22 m and the time of a solution by up to 0.005 s
+//! (measured on 2026-12-07, on that target only). See the feature `std` of
+//! `rtklib2-core`. The other file formats come in later slices.
 //!
 //! # Errors
 //!

@@ -13,9 +13,9 @@
 //!   cosine of one angle from one call of the system library (`__sincos_stret`), whose
 //!   sine can differ in the last bit from the one of `sin`. So a debug build and a
 //!   release build can give results that differ in the last bits. The C program
-//!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. There, on
-//!   2026-12-07, a release build gave the `.pos` text of the C program in every line
-//!   of the 20 stored RTK runs of the tests, and a debug build in every line of only 3
+//!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. There a release
+//!   build gives the `.pos` text of the C program in every solution line of the 20
+//!   stored RTK runs (a test holds this); on 2026-12-07 a debug build did so in only 3
 //!   of them. In a filter that is badly conditioned (for example RTK with dynamics
 //!   and 30 s between epochs) a change in the last bit can change the result by a
 //!   large amount.
