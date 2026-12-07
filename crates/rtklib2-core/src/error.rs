@@ -51,10 +51,11 @@ pub enum Error {
     /// Rover and base have no satellite in common. C: "no common satellite",
     /// `src/rtkpos.c:2039`.
     NoCommonSatellites,
-    /// Fewer than 4 double differences. C: "not enough double-differenced residual",
-    /// `src/rtkpos.c:2097`. `count` is the number of double differences.
+    /// Fewer than 4 rows (the double differences and, with the baseline length constraint,
+    /// its row). C: "not enough double-differenced residual", `src/rtkpos.c:2097`. `count`
+    /// is the number of rows (C `nv`).
     TooFewDoubleDifferences {
-        /// Number of double differences that the epoch has.
+        /// Number of rows (C `nv`), with the baseline length row when there is one.
         count: usize,
     },
 }

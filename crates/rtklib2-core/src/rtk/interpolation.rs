@@ -4,15 +4,16 @@
 //! by `relpos` when the option `misc-timeinterp` is on (2022-2024).
 //!
 //! The caller pairs the epochs: the base epoch is the first one with a time after the rover
-//! time minus 0.025 s (C `inputobs`, `src/postpos.c:276-283`), so it is often a little after
-//! the rover epoch. [`interpolate_base`] keeps the base epoch of an earlier call and mixes the
-//! residuals of the two base epochs linearly to the rover time. The rules of C that look odd
-//! are ported as they are:
+//! time minus 0.025 s (C `inputobs`, `src/postpos.c:276-283`), so it is less than 0.025 s
+//! before the rover epoch, or after it. [`interpolate_base`] keeps the base epoch of an earlier
+//! call and mixes the residuals of the two base epochs linearly to the rover time. The rules of
+//! C that look odd are ported as they are:
 //!
 //! * The saved base epoch is replaced only at the first call (no epoch saved yet), while the
-//!   epoch counter is 0, or when the current base epoch is within 0.025 s of the rover time
-//!   (1457-1461). Otherwise the saved epoch stays, also when it is old, as long as its time
-//!   difference to the rover is not above twice the maximum age (1468).
+//!   epoch counter is 0, or when the current base epoch is less than 0.025 s from the rover
+//!   time (1457-1461). Otherwise the saved epoch stays, also when it is old; it is used only
+//!   while its time difference to the rover is not above twice the maximum age and is not
+//!   equal to the one of the current base epoch (1468).
 //! * The test of that age and the test of equal time differences are strict and exact
 //!   (`fabs(ttb)>maxtdiff*2.0` and `ttb==tt`, 1468).
 //! * The satellite states of the saved records come from the ephemeris that is selected with
@@ -525,7 +526,7 @@ mod tests {
         current.remove(0)
     }
 
-    /// D8, C 1498: `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value
+    /// D8, C 1499: `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value
     /// is (30 + 90)/60 = 2; with `tt` -10, `ttb` 20, `p` 4, `q` 1 it is (80 + 10)/30 = 3. All
     /// numbers are exact in `f64`. Both slots and both kinds are interpolated.
     #[test]

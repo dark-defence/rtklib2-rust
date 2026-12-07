@@ -30,8 +30,9 @@
 //!   states, the delay of a satellite and the terms of the double differences (C `udtrop`,
 //!   `prectrop`, `udion`, `ionmapf`, `ddres`);
 //! * `filter`: the measurement update of the states (C `filter`);
-//! * `residuals`: the zero-difference residuals, the common satellites and the double
-//!   differences (C `zdres`, `selsat`, `ddres`);
+//! * `residuals`: the zero-difference residuals, the common satellites, the double
+//!   differences and the baseline length row (C `zdres`, `selsat`, `ddres`, `constbl`);
+//! * `interpolation`: the time interpolation of the base residuals (C `intpres`);
 //! * `slip`: the cycle slip detectors (C `detslp_*`) and the slot helpers that the residuals
 //!   and the bias update share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free
 //!   coefficients);
@@ -178,8 +179,8 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 ///
 /// A rover epoch without a record of the systems gives [`Error::NoObservations`] and changes
 /// no state of the engine (known difference D15): the satellites and the states stay; the
-/// events and the double differences of the call are empty. C `procpos` skips such an epoch
-/// (`src/postpos.c:461`).
+/// events, the double differences and the baseline rows of the call are empty. C `procpos`
+/// skips such an epoch (`src/postpos.c:461`).
 /// C `qsort` is not stable, so of two records of one satellite in an epoch C keeps one without
 /// a fixed rule (`sortobs`, `src/rtkcmn.c:3110-3136`); the engine keeps the first.
 #[derive(Clone, Debug)]
@@ -301,9 +302,9 @@ impl Rtk {
     /// [`Error::TooFewDoubleDifferences`] and [`Error::SingularMatrix`] (the measurement
     /// update failed). A rover epoch without a record of the systems gives
     /// [`Error::NoObservations`] and changes no state of the engine: the satellites and the
-    /// states stay, and the events and the double differences of the call are empty (known
-    /// difference D15 of this engine). [`Rtk::events`] lists what happened in the call, also
-    /// after an `Err`.
+    /// states stay, and the events, the double differences and the baseline rows of the call
+    /// are empty (known difference D15 of this engine). [`Rtk::events`] lists what happened in
+    /// the call, also after an `Err`.
     ///
     /// The static start of C (`src/rtkpos.c:2386-2394`) is not ported.
     ///
@@ -641,13 +642,15 @@ pub struct RtkOptions {
     /// Interpolate the base residuals to the rover time (C `intpref`): the engine keeps the
     /// base epoch of an earlier call and mixes the residuals of the two base epochs linearly
     /// (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024). The caller pairs the
-    /// epochs as C does with this option (see [`Rtk::solve`]). The saved epoch is replaced
-    /// only at the first call, while the epoch counter is 0, or when the base epoch is within
-    /// 0.025 s of the rover time (1457-1461); it is used while its time difference is not
-    /// above twice [`RtkOptions::max_age`] (1468), also when it is old; a slip flag or a
-    /// missing value on either side gives no value for the slot (1494-1496). The age of the
-    /// solution is then the time difference of the saved epoch when its absolute value is
-    /// smaller, else the one of the current epoch (1502).
+    /// epochs as C does with this option (see [`Rtk::solve`]). The current base epoch becomes
+    /// the saved epoch only at the first call that reaches the interpolation, while no earlier
+    /// call reached the relative step (C `rtk->epoch` 0), or when it is less than 0.025 s from
+    /// the rover time (1457-1461). Else the saved epoch is used while its time difference is
+    /// not above twice [`RtkOptions::max_age`] and is not equal to the one of the current
+    /// epoch (1468), also when it is old; a slip flag or a missing value on either side gives
+    /// no value for the slot (1494-1496). When the saved epoch is used, the age of the
+    /// solution is its time difference when the absolute value is smaller, else the one of
+    /// the current epoch (1502); in the other cases it is the one of the current epoch.
     /// C: option `misc-timeinterp` (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
@@ -921,10 +924,10 @@ pub enum RtkEvent {
     NoCommonSatellite,
     /// The rover position is not known. C: "rover initial position error", `src/rtkpos.c:2080`.
     RoverPositionError,
-    /// Fewer than 4 double differences. C: "not enough double-differenced residual",
-    /// `src/rtkpos.c:2097`.
+    /// Fewer than 4 rows (the double differences and, with the baseline length constraint,
+    /// its row). C: "not enough double-differenced residual", `src/rtkpos.c:2097`.
     TooFewDoubleDifferences {
-        /// Number of double differences (C `nv`). The baseline length row counts, as in C.
+        /// Number of rows (C `nv`), with the baseline length row when there is one.
         count: usize,
     },
     /// The filter update failed. C: "filter error", `src/rtkpos.c:2107`.

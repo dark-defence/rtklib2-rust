@@ -121,7 +121,7 @@ pub(super) fn position(states: &States) -> [f64; 3] {
 }
 
 /// The baseline vector from the base position to the position states (m): rover minus base.
-/// C: the loop of `baseline`, `src/rtkpos.c:451`, and the loop of `constbl`, 1128-1131
+/// C: the loop of `baseline`, `src/rtkpos.c:452`, and the loop of `constbl`, 1128-1131
 /// (`b[i]=x[i]-xb[i]`).
 pub(super) fn baseline_vector(states: &States, base_position: &[f64; 3]) -> [f64; 3] {
     let mut diff = [0.0; 3];
@@ -1525,8 +1525,8 @@ mod tests {
     /// D27, C 451-453: the vector is the position states minus the base position, and the
     /// length is its norm, bit for bit. The expected vector is (-100, 200, -50) m, worked out
     /// by hand from `START` and `BASE`; the expected length is the C `norm` loop (the sum of
-    /// the squares from the last axis to the first, `src/rtkcmn.c:1071`, then the square
-    /// root).
+    /// the squares from the last axis to the first, `src/rtkcmn.c:1061` in `dot`, which `norm`
+    /// calls at 1071-1074, then the square root).
     #[test]
     fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
         let states = nine_states([START[0], START[1], START[2]]);
