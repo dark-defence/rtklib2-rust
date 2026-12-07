@@ -63,9 +63,10 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// of the single point position of the satellite, 0.0 when it has none (594). The loop is
 /// over the held states, not over all satellites as in C (579-584), with the same result: a
 /// satellite without a state is skipped by C too, as its value is 0.0 (581); and each held
-/// state has a track, as a state starts only for a common satellite, whose track is made in
-/// the same call (by `single_point` before the time update, or by `update_biases` after it
-/// when the single point step is skipped, C 2373) and is never removed.
+/// state has a track, as a state starts only for a common satellite, whose track exists from
+/// that call on (`single_point` makes it before the time update when it is missing, or
+/// `update_biases` after it when the single point step is skipped, C 2373) and is never
+/// removed.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,
