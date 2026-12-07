@@ -1285,10 +1285,10 @@ mod tests {
         assert!(states.contains(StateKey::Bias(1, r1.satellite)));
     }
 
-    /// RR-80, rule R4, 938-945: with `Estimate` the first call of `update_states` runs `udpos`,
-    /// then `udion`: the common satellite gets the value 1E-6 and the variance
-    /// `SQR(std[1]*bl/1E4)`, `bl` being the norm of the position after `udpos` minus the base
-    /// position (942); then `udbias`. The keys are in the C index order. With `Off` no
+    /// RR-80, rule R4, 938-945: with `Estimate` the first call of `update_states` runs
+    /// `udpos`, then `udion`: the common satellite gets the value 1E-6 and the variance
+    /// `SQR(std[1]*bl/1E4)`, `bl` being the norm of the position after `udpos` minus the
+    /// base position (942); then `udbias`. The keys are in the C index order. With `Off` no
     /// ionosphere key is held.
     #[test]
     fn update_states_starts_the_ionosphere_only_with_an_estimate() {

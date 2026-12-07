@@ -826,7 +826,8 @@ mod tests {
         }
     }
 
-    /// R2, C 3725: at the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is 1.0.
+    /// R2, C 3725: at the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is
+    /// 1.0.
     #[test]
     fn ionospheric_mapping_is_one_at_the_zenith() {
         for height in [0.0, 100.0] {
@@ -835,9 +836,9 @@ mod tests {
         }
     }
 
-    /// R2, C 3725 in a second form: `sin(PI/2-el) = cos(el)` and `cos(asin(s)) = sqrt(1-s^2)`
-    /// give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with `r = (RE_WGS84 + h) / (RE_WGS84 + HION)`.
-    /// This proves the formula, not the bits.
+    /// R2, C 3725 in a second form: `sin(PI/2-el) = cos(el)` and `cos(asin(s)) =
+    /// sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with `r = (RE_WGS84 + h) /
+    /// (RE_WGS84 + HION)`. This proves the formula, not the bits.
     #[test]
     fn ionospheric_mapping_follows_the_single_layer_formula() {
         for (height, elevation) in [
