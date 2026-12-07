@@ -28,8 +28,9 @@
 //! # Not a number
 //!
 //! A residual that is NaN is not "no value": it goes into the formula and gives NaN, as in C
-//! (`*p==0.0` is false for NaN). The two time differences are differences of two times and
-//! are finite. A NaN base position gives NaN residuals for the saved records that have a
+//! (`*p==0.0` is false for NaN). The two time differences are finite when the times are. A NaN
+//! time gives a NaN time difference: the tests of 1457 and 1468 are false for NaN, so the
+//! function goes on as C does. A NaN base position gives NaN residuals for the saved records that have a
 //! satellite state ([`zero_difference`] does not test for it), and interpolated NaN residuals
 //! are NaN. No function here panics.
 
@@ -428,6 +429,17 @@ mod tests {
         assert!(out.result.is_finite());
     }
 
+    /// L2: a NaN time of the base epoch gives a NaN `tt`. The tests of C 1457 and 1468 are
+    /// false for NaN, so the call goes on as C does; it does not panic, and the result is NaN
+    /// (`fabs(ttb)<fabs(tt)` is false, so it is `tt`). The saved residuals are missing (no
+    /// satellite state), so the residuals of the base become missing.
+    #[test]
+    fn a_nan_base_time_does_not_panic() {
+        let out = Call::new(f64::NAN, Some(-20.0)).run();
+        assert!(out.result.is_nan());
+        assert_eq!(out.residuals, missing());
+    }
+
     // ---- combine ----
 
     fn times() -> (f64, f64) {
@@ -499,22 +511,25 @@ mod tests {
         assert_eq!(out.code, [None, Some(30.0), None, None]);
     }
 
-    /// D11, C 1494: a missing value on either side gives no value, for each kind of each slot.
+    /// D11, C 1494: a missing value on either side gives no value, for each kind (the current
+    /// phase, the saved code, the saved phase and the current code), each in a slot of its own.
     #[test]
     fn a_missing_value_on_either_side_gives_none() {
         let records = records_of(&[1], [0; 4]);
         let saved_records = records_of(&[1], [0; 4]);
         let mut current = alloc::vec![ZeroDifference {
-            phase: [None, Some(10.0), None, None],
+            phase: [None, Some(10.0), Some(5.0), None],
             code: [Some(2.0), Some(20.0), None, None],
             ..ZeroDifference::default()
         }];
         let saved = alloc::vec![ZeroDifference {
             phase: [Some(3.0), Some(30.0), None, None],
-            code: [Some(4.0), None, None, None],
+            code: [Some(4.0), None, Some(7.0), None],
             ..ZeroDifference::default()
         }];
-        combine(&records, &mut current, (&saved_records, &saved), 2, times());
+        combine(&records, &mut current, (&saved_records, &saved), 3, times());
+        // slot 0: the current phase is missing; slot 1: the saved code is missing; slot 2: the
+        // saved phase and the current code are missing
         assert_eq!(current[0].phase, [None, Some(20.0), None, None]);
         assert_eq!(current[0].code, [Some(3.0), None, None, None]);
     }

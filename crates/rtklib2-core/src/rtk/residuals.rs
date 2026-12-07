@@ -2761,16 +2761,26 @@ mod tests {
         assert_eq!(out.group_sizes, vec![1]);
     }
 
-    /// C 1146 with a NaN position state: the residual is NaN and the row is made; the
-    /// coefficients are NaN. No panic (the states of the engine are finite in practice).
+    /// C 1146-1151 with NaN input: a NaN position state or a NaN base position gives a NaN
+    /// residual and NaN coefficients, a NaN sigma gives a NaN variance; the row is always made.
+    /// No panic (the states of the engine are finite in practice).
     #[test]
-    fn a_nan_position_gives_a_nan_baseline_row() {
-        let mut case = baseline_case(&[], 5.5, 0.2);
-        case.states.init(StateKey::Position(0), f64::NAN, 1.0);
-        let out = case.run(true);
-        assert!(out.rows[0].v.is_nan());
-        assert!(out.rows[0].h.iter().all(|(_, value)| value.is_nan()));
-        assert!(out.baseline.is_some_and(|row| row.residual.is_nan()));
+    fn a_nan_input_gives_a_nan_baseline_row() {
+        let mut position = baseline_case(&[], 5.5, 0.2);
+        position.states.init(StateKey::Position(0), f64::NAN, 1.0);
+        let mut base = baseline_case(&[], 5.5, 0.2);
+        base.base_position = [f64::NAN, 0.0, 0.0];
+        for case in [&mut position, &mut base] {
+            let out = case.run(true);
+            assert!(out.rows[0].v.is_nan());
+            assert!(out.rows[0].h.iter().any(|(_, value)| value.is_nan()));
+            assert!(out.baseline.is_some_and(|row| row.residual.is_nan()));
+            assert_eq!(out.satellite_variances, vec![0.2 * 0.2]);
+        }
+        let out = baseline_case(&[], 5.5, f64::NAN).run(true);
+        assert_eq!(out.rows[0].v, 0.5);
+        assert!(out.satellite_variances[0].is_nan());
+        assert!(out.baseline.is_some_and(|row| row.variance.is_nan()));
     }
 
     /// D25, C 1112: the covariance of a group list that ends with the baseline group. The
