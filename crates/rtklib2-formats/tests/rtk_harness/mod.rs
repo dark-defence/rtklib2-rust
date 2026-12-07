@@ -5,9 +5,11 @@
 //! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module and
 //! extend it: RR-68 (the engine), RR-75 (views and rule tests), RR-69 to RR-71 (the other
-//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`). A test
-//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
-//! `crate::common`.
+//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`) and RR-146
+//! (the four multi-system runs: the argument `covariance_rule` of `assert_status_views` and
+//! `assert_double_differences`, and the rules of the loss-of-lock and Doppler slips in
+//! `assert_events`). A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! shared helpers as `crate::common`.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
@@ -17,17 +19,18 @@ use std::collections::BTreeMap;
 use crate::common::{
     NANO, PointErrorMessage, PosLine, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine,
     STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
-    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VARIANCE_BOUND,
-    STAT_VELOCITY_BOUND, StatEpoch, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND,
-    conf_entries, conf_value, read_rtk_run_file, satellite_of_c_number, testdata,
+    STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND,
+    STAT_VELOCITY_BOUND, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
+    TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value,
+    read_rtk_run_file, satellite_of_c_number, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    BaselineResidual, DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent,
-    RtkIonosphere, RtkMode, RtkTroposphere,
+    BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
+    RtkEvent, RtkIonosphere, RtkMode, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus};
@@ -278,6 +281,11 @@ fn assert_within(
     );
 }
 
+/// The absolute difference of a view value and a C value, `None` read as 0.0.
+fn optional_difference(port: Option<f64>, c: f64) -> f64 {
+    (port.unwrap_or(0.0) - c).abs()
+}
+
 /// Compares a view value with a C value, `None` read as 0.0. A `None` pairs with the C value
 /// 0.0 exactly.
 fn assert_optional(
@@ -295,13 +303,7 @@ fn assert_optional(
             place.0, place.1
         );
     }
-    assert_within(
-        place,
-        field,
-        (port.unwrap_or(0.0) - c).abs(),
-        bound,
-        largest,
-    );
+    assert_within(place, field, optional_difference(port, c), bound, largest);
 }
 
 /// The systems of the clock values `dtr[1]` to `dtr[5]` that `$CLK` prints, in this order: the
@@ -321,6 +323,13 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// identities of the float solution (C 2194, 2203, 501) and for the values that C prints as
 /// the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for the other
 /// printed numbers. Panics on a difference; `largest` gets every difference.
+///
+/// `covariance_rule` (RR-146): with `false` the field "$SAT variance" is information only (it
+/// goes to `largest` and is not asserted), for a run that is not sound (RR-76), whose C
+/// covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule. With
+/// `true` the field is within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host
+/// of the stored C output (macOS on ARM64), one print step of `%.3f` on another target
+/// (RR-146, part 2 of the task record).
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed C line 2203; the `Single` solution after the age
@@ -360,6 +369,7 @@ pub fn assert_status_views(
     solution: &Solution,
     c: &StatEpoch,
     largest: &mut FieldLargest,
+    covariance_rule: bool,
 ) {
     let place = (context, index);
     let options = rtk.options();
@@ -615,15 +625,24 @@ pub fn assert_status_views(
                 STAT_RESIDUAL_BOUND,
             ),
             ("$SAT bias", status.bias, c.bias, STAT_BIAS_BOUND),
-            (
-                "$SAT variance",
-                status.bias_variance,
-                c.bias_variance,
-                STAT_VARIANCE_BOUND,
-            ),
         ];
         for (field, port, wanted, bound) in numbers {
             assert_optional(place, field, port, wanted, bound, largest);
+        }
+        let field = "$SAT variance";
+        if covariance_rule {
+            let variance = (status.bias_variance, c.bias_variance);
+            assert_optional(
+                place,
+                field,
+                variance.0,
+                variance.1,
+                STAT_BIAS_VARIANCE_BOUND,
+                largest,
+            );
+        } else {
+            let difference = optional_difference(status.bias_variance, c.bias_variance);
+            largest.add(field, index, difference);
         }
     }
 }
@@ -638,6 +657,10 @@ pub fn assert_status_views(
 /// lines, then 8), or when the epoch ends inside the iteration loop or at C 2115 after a
 /// pass with rows; the helper panics on such an epoch. An epoch without rows passes when C
 /// has no line. Panics on a difference; `largest` gets every difference.
+///
+/// `covariance_rule` (RR-146): with `false` the field "P" (the variance of the bias state) is
+/// information only, for a run that is not sound (RR-76, `UNSOUND_RUNS`); "R reference", "R
+/// satellite", "v" and "x" stay rules, as they are not a covariance of the filter.
 pub fn assert_double_differences(
     context: &str,
     index: usize,
@@ -645,6 +668,7 @@ pub fn assert_double_differences(
     iterations: u32,
     c: &RtkTraceEpoch,
     largest: &mut FieldLargest,
+    covariance_rule: bool,
 ) {
     let place = (context, index);
     let lines: Vec<_> = c
@@ -723,14 +747,20 @@ pub fn assert_double_differences(
         let other = (row.satellite_variance - line.satellite_variance).abs();
         assert_within(place, "R satellite", other, TRACE_VARIANCE_BOUND, largest);
         assert_optional(place, "x", row.bias, line.bias, TRACE_STATE_BOUND, largest);
-        assert_optional(
-            place,
-            "P",
-            row.bias_variance,
-            line.bias_variance,
-            TRACE_STATE_BOUND,
-            largest,
-        );
+        if covariance_rule {
+            let variance = (row.bias_variance, line.bias_variance);
+            assert_optional(
+                place,
+                "P",
+                variance.0,
+                variance.1,
+                TRACE_STATE_BOUND,
+                largest,
+            );
+        } else {
+            let difference = optional_difference(row.bias_variance, line.bias_variance);
+            largest.add("P", index, difference);
+        }
     }
 }
 
@@ -794,7 +824,8 @@ pub fn assert_baseline_residuals(
 /// (rule R5 of RR-69). C side: the lines of `c.lines` that are `Message`, `PositionReset` or
 /// `OutageReset`, in file order. Port side: all `events`, in order. The counts are equal and
 /// the pairs have the same kind. The kinds with a field rule (the six that the stored runs
-/// of RR-69 have), the printed frequency being the port frequency plus 1 in each:
+/// of RR-69 have, and the two of the multi-system runs of RR-146), the printed frequency
+/// being the port frequency plus 1 in each:
 ///
 /// * `PointPositionFailed` with `GdopError`: the gdop with one decimal is the same text
 ///   (C `src/pntpos.c:395`, `src/rtkpos.c:2375`).
@@ -807,6 +838,12 @@ pub fn assert_baseline_residuals(
 ///   is `Code`, `C` is `BaselineLength`), frequency, the residual and sigma within
 ///   `TRACE_RESIDUAL_BOUND` (C 1964-1966).
 /// * `OutageReset`: satellite, frequency and count (C 851-852).
+/// * `SlipLossOfLock` with `SlipForward` (RR-146; C 695-696): satellite, the receiver (the
+///   rover is 1 and the base is 2), frequency, the indicator bits `lli`, and `backward` is
+///   `false` (the engine runs forward).
+/// * `SlipDoppler` (RR-146; C 798-799): satellite, receiver and frequency as above, the
+///   difference and the mean within `TRACE_DOPPLER_BOUND` and the interval within
+///   `TRACE_INTERVAL_BOUND`.
 ///
 /// Any other kind on either side panics with both items and the text "no field rule in
 /// RR-69". `largest` gets each number difference, and the absolute differences of gdop and
@@ -846,6 +883,15 @@ pub fn assert_events(
         // the port frequency (from 0) plus 1 is the printed frequency
         let same_frequency = |frequency: usize, printed: u8| {
             assert_eq!(frequency + 1, usize::from(printed), "{}", what("frequency"));
+        };
+        // the printed receiver of C `rcv`: the rover is 1 and the base is 2 (the calls of
+        // `detslp_dop`, `src/rtkpos.c:819-820`, and of `detslp_ll`, `828-829`)
+        let same_receiver = |port: &Receiver, printed: u8| {
+            let wanted = match port {
+                Receiver::Rover => 1,
+                Receiver::Base => 2,
+            };
+            assert_eq!(wanted, printed, "{}", what("receiver"));
         };
         let message = match line {
             RtkTraceLine::Message { message, .. } => Some(message),
@@ -1005,6 +1051,65 @@ pub fn assert_events(
                 same_satellite(port_satellite, *number, "satellite");
                 same_frequency(*frequency, *printed);
                 assert_eq!(count, wanted, "{}", what("count"));
+            }
+            (
+                RtkEvent::SlipLossOfLock {
+                    satellite: port_satellite,
+                    receiver,
+                    frequency,
+                    lli,
+                    backward,
+                },
+                Some(RtkMessage::SlipForward {
+                    satellite: number,
+                    receiver: printed_receiver,
+                    frequency: printed,
+                    lli: wanted,
+                }),
+                _,
+            ) => {
+                same_satellite(port_satellite, *number, "satellite");
+                same_receiver(receiver, *printed_receiver);
+                same_frequency(*frequency, *printed);
+                assert_eq!(lli, wanted, "{}", what("lli"));
+                assert!(!backward, "{}", what("backward"));
+            }
+            (
+                RtkEvent::SlipDoppler {
+                    satellite: port_satellite,
+                    receiver,
+                    frequency,
+                    difference,
+                    offset,
+                    interval,
+                },
+                Some(RtkMessage::SlipDoppler {
+                    satellite: number,
+                    receiver: printed_receiver,
+                    frequency: printed,
+                    difference: wanted_difference,
+                    offset: wanted_offset,
+                    interval: wanted_interval,
+                }),
+                _,
+            ) => {
+                same_satellite(port_satellite, *number, "satellite");
+                same_receiver(receiver, *printed_receiver);
+                same_frequency(*frequency, *printed);
+                let bound = TRACE_DOPPLER_BOUND;
+                let field = "event doppler difference";
+                assert_within(
+                    place,
+                    field,
+                    (difference - wanted_difference).abs(),
+                    bound,
+                    largest,
+                );
+                let field = "event doppler offset";
+                assert_within(place, field, (offset - wanted_offset).abs(), bound, largest);
+                let field = "event doppler interval";
+                let difference = (interval - wanted_interval).abs();
+                assert_within(place, field, difference, TRACE_INTERVAL_BOUND, largest);
             }
             _ => panic!("{}", what("no field rule in RR-69 (or the kinds differ)")),
         }

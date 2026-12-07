@@ -1889,3 +1889,30 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
 /// (the values are not printed there). The filter of a kinematic run is ill-conditioned, so
 /// a last bit of the input moves the print by more than one print step.
 pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
+
+/// Bound of the Doppler difference and of its mean in the trace line "slip detected
+/// doppler" (cycles/s): one print step of `%.3f` (`src/rtkpos.c:798`) plus 1e-9.
+pub const TRACE_DOPPLER_BOUND: f64 = 1e-3 + 1e-9;
+
+/// Bound of the time since the saved phase in that line (s): one print step of `%.2f`
+/// (`src/rtkpos.c:798`) plus 1e-9.
+pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
+
+/// Whether the tests run on the host of the stored C output: macOS on ARM64
+/// (`testdata/reference/commands.txt`, section 3). Only there the port calls the same math
+/// library as the C program. On another target the last bits of `sin`, `cos` and the other
+/// functions of the system math library can differ (known difference K15).
+pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
+/// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
+/// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
+/// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
+/// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and test T2 holds that print on every
+/// target. Reason, a reading that no run of the C program on another target has checked: at
+/// the first epochs of a static run the value can move by more than one step of `%.6f` when
+/// the last bits of the math library change (RR-146, parts 2 and 3 of the task record).
+pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
+    STAT_VARIANCE_BOUND
+} else {
+    TRACE_STATE_BOUND
+};
