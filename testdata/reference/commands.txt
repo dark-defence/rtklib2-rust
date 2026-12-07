@@ -815,6 +815,19 @@ Runs
   the computer is in GPS week 2446 to 3469 (2026-11-22 to 2046-07-07; computed with the
   formula of adjgpsweek). A run outside this window can give other bytes.
 
+Site point (task RR-145)
+  testdata-local/site/zedf9p_20261205.txt holds one point of the antenna of this data
+  set: the latitude and the longitude in WGS84 degrees and the height above the WGS84
+  ellipsoid in metres. The format is in the doc of
+  crates/rtklib2-formats/tests/site/mod.rs. The coordinator writes the file by hand: the
+  horizontal point from a map, the height from a public terrain model (SRTM 1 arc
+  second, heights above the EGM96 geoid), plus the height of the antenna above the
+  ground, plus the geoid height of the embedded table of src/geoid.c. The error of this
+  point is not verified. The file is ignored by Git and is not in the local record; its
+  size and its hash are written nowhere. The tests local_site_gps and local_site_all of
+  crates/rtklib2-formats/tests/ubx_reference.rs read it. They find only gross errors and
+  give no accuracy figure.
+
 Local record file
   testdata-local/reference/local-record.txt holds the numbers of the local files: the
   size and the SHA-256 of each file and the result of each count. It is ignored by Git
