@@ -323,6 +323,10 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for the other
 /// printed numbers. Panics on a difference; `largest` gets every difference.
 ///
+/// `covariance_rule` (RR-146): with `false` the field "$SAT variance" is information only (it
+/// goes to `largest` and is not asserted), for a run that is not sound (RR-76), whose C
+/// covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule.
+///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed C line 2203; the `Single` solution after the age
 /// error returns at line 2034, before it, so the identity would not hold for it. No run of rule R3
@@ -361,6 +365,7 @@ pub fn assert_status_views(
     solution: &Solution,
     c: &StatEpoch,
     largest: &mut FieldLargest,
+    covariance_rule: bool,
 ) {
     let place = (context, index);
     let options = rtk.options();
@@ -616,15 +621,24 @@ pub fn assert_status_views(
                 STAT_RESIDUAL_BOUND,
             ),
             ("$SAT bias", status.bias, c.bias, STAT_BIAS_BOUND),
-            (
-                "$SAT variance",
-                status.bias_variance,
-                c.bias_variance,
-                STAT_VARIANCE_BOUND,
-            ),
         ];
         for (field, port, wanted, bound) in numbers {
             assert_optional(place, field, port, wanted, bound, largest);
+        }
+        let field = "$SAT variance";
+        if covariance_rule {
+            let variance = (status.bias_variance, c.bias_variance);
+            assert_optional(
+                place,
+                field,
+                variance.0,
+                variance.1,
+                STAT_VARIANCE_BOUND,
+                largest,
+            );
+        } else {
+            let difference = (status.bias_variance.unwrap_or(0.0) - c.bias_variance).abs();
+            largest.add(field, index, difference);
         }
     }
 }
@@ -639,6 +653,10 @@ pub fn assert_status_views(
 /// lines, then 8), or when the epoch ends inside the iteration loop or at C 2115 after a
 /// pass with rows; the helper panics on such an epoch. An epoch without rows passes when C
 /// has no line. Panics on a difference; `largest` gets every difference.
+///
+/// `covariance_rule` (RR-146): with `false` the field "P" (the variance of the bias state) is
+/// information only, for a run that is not sound (RR-76, `UNSOUND_RUNS`); "R reference", "R
+/// satellite", "v" and "x" stay rules, as they are not a covariance of the filter.
 pub fn assert_double_differences(
     context: &str,
     index: usize,
@@ -646,6 +664,7 @@ pub fn assert_double_differences(
     iterations: u32,
     c: &RtkTraceEpoch,
     largest: &mut FieldLargest,
+    covariance_rule: bool,
 ) {
     let place = (context, index);
     let lines: Vec<_> = c
@@ -724,14 +743,20 @@ pub fn assert_double_differences(
         let other = (row.satellite_variance - line.satellite_variance).abs();
         assert_within(place, "R satellite", other, TRACE_VARIANCE_BOUND, largest);
         assert_optional(place, "x", row.bias, line.bias, TRACE_STATE_BOUND, largest);
-        assert_optional(
-            place,
-            "P",
-            row.bias_variance,
-            line.bias_variance,
-            TRACE_STATE_BOUND,
-            largest,
-        );
+        if covariance_rule {
+            let variance = (row.bias_variance, line.bias_variance);
+            assert_optional(
+                place,
+                "P",
+                variance.0,
+                variance.1,
+                TRACE_STATE_BOUND,
+                largest,
+            );
+        } else {
+            let difference = (row.bias_variance.unwrap_or(0.0) - line.bias_variance).abs();
+            largest.add("P", index, difference);
+        }
     }
 }
 
