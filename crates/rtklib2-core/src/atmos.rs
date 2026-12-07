@@ -6,7 +6,7 @@
 //! No function panics on input that is not finite (NaN or infinity); the rustdoc of
 //! each function says what such input gives.
 
-use crate::consts::CLIGHT;
+use crate::consts::{CLIGHT, HION, RE_WGS84};
 use crate::coord::norm;
 use crate::math;
 use crate::time::{SECS_PER_DAY, Time};
@@ -468,6 +468,26 @@ pub fn niell_mapping(time: Time, pos: &[f64; 3], elevation: f64) -> (f64, f64) {
     (dry, wet)
 }
 
+/// Ionosphere mapping function of the single layer model: the factor from the vertical
+/// to the slant ionosphere delay. C: `ionmapf`, `src/rtkcmn.c:3722-3726`.
+///
+/// `pos` is the receiver position `[latitude (rad), longitude (rad), height (m)]` and
+/// `elevation` the elevation of the satellite (rad). At the height `HION` or above the
+/// factor is 1.0 (3724); else `1.0/cos(asin((RE_WGS84+h)/(RE_WGS84+HION)*sin(PI/2.0-el)))`
+/// in this order (3725). Input that is not finite: a height of `+inf` gives 1.0 for any
+/// elevation (guard, 3724). A height of NaN (the comparison with NaN is false, as in C) or
+/// `-inf`, or, below `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function
+/// does not panic.
+pub fn ionospheric_mapping(pos: &[f64; 3], elevation: f64) -> f64 {
+    if pos[2] >= HION {
+        return 1.0; // 3724
+    }
+    // 3725; `FRAC_PI_2` has the bits of `PI/2.0` (a division by 2 is exact)
+    1.0 / math::cos(math::asin(
+        (RE_WGS84 + pos[2]) / (RE_WGS84 + HION) * math::sin(FRAC_PI_2 - elevation),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +812,67 @@ mod tests {
             niell_mapping(t, &[0.0, 0.0, f64::INFINITY], 1.0),
             (0.0, 0.0)
         );
+    }
+
+    /// R2, C 3724: at the height `HION` and above the factor is exactly 1.0, for any
+    /// elevation.
+    #[test]
+    fn ionospheric_mapping_is_one_at_and_above_the_ionosphere_height() {
+        for height in [HION, HION + 1000.0] {
+            for elevation in [0.0, 0.5] {
+                let pos = [35.0 * D2R, 135.0 * D2R, height];
+                assert_eq!(ionospheric_mapping(&pos, elevation), 1.0);
+            }
+        }
+    }
+
+    /// R2, C 3725: at the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is
+    /// 1.0.
+    #[test]
+    fn ionospheric_mapping_is_one_at_the_zenith() {
+        for height in [0.0, 100.0] {
+            let pos = [35.0 * D2R, 135.0 * D2R, height];
+            assert_eq!(ionospheric_mapping(&pos, FRAC_PI_2), 1.0);
+        }
+    }
+
+    /// R2, C 3725 in a second form: `sin(PI/2-el) = cos(el)` and `cos(asin(s)) =
+    /// sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with `r = (RE_WGS84 + h) /
+    /// (RE_WGS84 + HION)`. This proves the formula, not the bits.
+    #[test]
+    fn ionospheric_mapping_follows_the_single_layer_formula() {
+        for (height, elevation) in [
+            (0.0, 0.0),
+            (100.0, 30.0 * D2R),
+            (-50.0, 0.25),
+            (1000.0, 1.2),
+        ] {
+            let pos = [35.0 * D2R, 135.0 * D2R, height];
+            let r = (RE_WGS84 + height) / (RE_WGS84 + HION);
+            let s = r * math::cos(elevation);
+            let want = 1.0 / math::sqrt(1.0 - s * s);
+            let got = ionospheric_mapping(&pos, elevation);
+            assert!(
+                (got - want).abs() <= 1e-12 * want.abs(),
+                "h {height} el {elevation}: {got} vs {want}"
+            );
+        }
+    }
+
+    /// `ionmapf` with input that is not finite, as the rustdoc says: the guard of
+    /// `src/rtkcmn.c:3724` gives 1.0 for a height of `+inf` and any elevation; a NaN or
+    /// `-inf` height, and below `HION` an elevation that is NaN or infinite, give NaN.
+    #[test]
+    fn ionospheric_mapping_with_input_that_is_not_finite() {
+        let pos = |height: f64| [35.0 * D2R, 135.0 * D2R, height];
+        for elevation in [0.0, 0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(ionospheric_mapping(&pos(f64::INFINITY), elevation), 1.0);
+        }
+        for height in [f64::NAN, f64::NEG_INFINITY] {
+            assert!(ionospheric_mapping(&pos(height), 0.5).is_nan(), "{height}");
+        }
+        for elevation in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(ionospheric_mapping(&pos(100.0), elevation).is_nan());
+        }
     }
 }
