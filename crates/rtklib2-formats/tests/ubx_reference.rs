@@ -1,11 +1,11 @@
 //! Local tests that check the UBX decoders against the C output made from the local
-//! receiver log (Q3, task RR-29). Every test here is ignored and starts with `local_`:
-//! it runs only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
-//!
-//! These tests stay silent about data. A failing test writes only the location of the
-//! failed check (see `quiet_panics`), so no value of the local files reaches the
-//! output. They compare with `assert!` and a rule id, never with a macro that shows
-//! both values.
+//! receiver log (Q3, task RR-29), and the SPP solutions against the site point (RR-145).
+//! Every test here is ignored and starts with `local_`: it runs only with `--ignored` and
+//! the variable `RTKLIB2_LOCAL_TESTDATA`. These tests stay silent about data. A failing
+//! test writes only the location of the failed check (see `quiet_panics`), so no value of
+//! the local files reaches the output. They compare with `assert!` and a rule id, never
+//! with a macro that shows both values. The one print is the line of band counts of
+//! `check_site`: counts of epochs only, no value, no position and no time.
 
 mod common;
 mod convbin;
@@ -1718,4 +1718,154 @@ fn local_glonass_305() {
         assert!(rec.sva == eph.sva, "GF4A the accuracy index sva");
         assert!(rec.flags == eph.flags, "GF4B the status flags");
     }
+}
+
+// The site point check of RR-145; the module is declared here so that no older line of this
+// file moves.
+mod site;
+
+/// The options of run 8 (`rnx2rtkp -p 0 -sys G,R,E,J,C`), which are also the options of the
+/// live SPP of the GUI.
+fn run_all_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Error>> {
+    convbin::run_spp(convbin::options_of(&convbin::RUN_5_SYSTEMS), epochs, nav)
+}
+
+/// Reads the site point of the data set from the local folder. Rules ST0 (the file cannot
+/// be read as text) and ST0A to ST0G (one per `SiteFormat`); a missing file is K-FILE of
+/// `local_file`. No text holds a value of the file.
+fn read_site_point(folder: &Path) -> site::SitePoint {
+    let file = local_file(folder, &site::site_point_relative(ZEDF9P_20261205));
+    let Ok(text) = std::fs::read_to_string(file) else {
+        panic!("ST0 the site file cannot be read as text");
+    };
+    match site::parse_site_point(&text) {
+        Ok(point) => point,
+        Err(site::SiteFormat::Fields) => {
+            panic!("ST0A Fields: a line of the site file does not have 2 fields")
+        }
+        Err(site::SiteFormat::UnknownKey) => {
+            panic!("ST0B UnknownKey: a key of the site file is not known")
+        }
+        Err(site::SiteFormat::Twice) => {
+            panic!("ST0C Twice: a key of the site file is there two times")
+        }
+        Err(site::SiteFormat::Missing) => {
+            panic!("ST0D Missing: a key of the site file is missing")
+        }
+        Err(site::SiteFormat::Number) => {
+            panic!("ST0E Number: a value of the site file is not a number")
+        }
+        Err(site::SiteFormat::NotFinite) => {
+            panic!("ST0F NotFinite: a value of the site file is not finite")
+        }
+        Err(site::SiteFormat::Range) => {
+            panic!("ST0G Range: a value of the site file is outside its range")
+        }
+    }
+}
+
+/// The SPP function of a site run: the epochs and the navigation data in, one result for
+/// each epoch out.
+type SppFunction = fn(&[ObsEpoch], &Navigation) -> Vec<Result<Solution, Error>>;
+
+/// Rules ST0 to ST6 (RR-145): the SPP solutions of a run, on the files that the existing
+/// tests compare with C, against the site point (D4 of RR-145: the horizontal and the
+/// vertical distance in the local frame of the site point, `site::position_error`). The
+/// one print of this file writes the line of band counts (`site::site_line`) before
+/// the rules, so a failing run also shows the counts. Rule ST2A: the number of solved
+/// epochs is N11 of the run in the record. Rules ST2B to ST6 are `site::check_site_bands`
+/// (the constants `HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`, `SHARE_PERCENT`;
+/// D5 of RR-145).
+fn check_site(
+    name: &str,
+    run: &SppRunRecord,
+    obs_relative: fn(&str) -> String,
+    nav_relative: fn(&str) -> String,
+    spp: SppFunction,
+) {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let record_file = local_file(&folder, LOCAL_RECORD);
+    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let point = read_site_point(&folder);
+    let obs_file = local_file(&folder, &obs_relative(ZEDF9P_20261205));
+    let nav_file = local_file(&folder, &nav_relative(ZEDF9P_20261205));
+    let obs = read_obs_file(obs_file);
+    let Ok(obs) = obs else {
+        panic!("ST1A the observation file cannot be read");
+    };
+    let nav = read_nav_file(nav_file);
+    let Ok(nav) = nav else {
+        panic!("ST1B the navigation file cannot be read");
+    };
+
+    let results = spp(&obs.epochs, &nav);
+    let errors: Vec<site::PositionError> = results
+        .iter()
+        .filter_map(|result| result.as_ref().ok())
+        .map(|solution| site::position_error(&point, &solution.position))
+        .collect();
+    let horizontal: Vec<f64> = errors.iter().map(|error| error.horizontal_m).collect();
+    let vertical: Vec<f64> = errors.iter().map(|error| error.vertical_m).collect();
+    let horizontal = site::band_counts(&horizontal);
+    let vertical = site::band_counts(&vertical);
+    println!("{}", site::site_line(name, &horizontal, &vertical));
+
+    assert!(
+        as_record_count(errors.len()) == record.count("N11")[run.run_at],
+        "ST2A the number of solved epochs is not N11 of the run"
+    );
+    match site::check_site_bands(&horizontal, &vertical) {
+        Ok(()) => {}
+        Err(site::SiteRule::Empty) => panic!("ST2B Empty: no solved epoch"),
+        Err(site::SiteRule::Counts) => panic!("ST2C Counts: the two axes count other epochs"),
+        Err(site::SiteRule::Horizontal95) => {
+            panic!("ST3 Horizontal95: too few solved epochs within the horizontal bound")
+        }
+        Err(site::SiteRule::Vertical95) => {
+            panic!("ST4 Vertical95: too few solved epochs within the vertical bound")
+        }
+        Err(site::SiteRule::HorizontalMax) => {
+            panic!("ST5 HorizontalMax: a solved epoch is above the largest horizontal error")
+        }
+        Err(site::SiteRule::VerticalMax) => {
+            panic!("ST6 VerticalMax: a solved epoch is above the largest vertical error")
+        }
+    }
+}
+
+/// Rules ST0 to ST6 for the GPS run (run 3: the 2.11 files of run 1, `-sys G`, as
+/// `local_spp_rinex`). It measures the distance of each solved epoch from the site point
+/// (D4 of RR-145: horizontal and vertical, in the local frame of the site point) against a
+/// truth from outside: a map point and a terrain height (T1 and T2 of RR-145). It finds
+/// only gross errors and gives no accuracy figure. The bounds are the constants of
+/// `site/mod.rs` (D5 of RR-145).
+#[test]
+#[ignore = "local data (Q3)"]
+fn local_site_gps() {
+    check_site(
+        "gps",
+        &RUN_3,
+        rinex2_obs_relative,
+        rinex2_nav_relative,
+        run_gps_spp,
+    );
+}
+
+/// Rules ST0 to ST6 for the run of five systems (run 8: the 3.04 observation file and the
+/// 3.05 navigation file of run 6, `-sys G,R,E,J,C`, the options of the GUI, as the
+/// SPP test of run 8 of this file). It measures the distance of each solved epoch from the site
+/// point (D4 of RR-145) against a truth from outside: a map point and a terrain height (T1
+/// and T2 of RR-145). It finds only gross errors and gives no accuracy figure. The bounds
+/// are the constants of `site/mod.rs` (D5 of RR-145).
+#[test]
+#[ignore = "local data (Q3)"]
+fn local_site_all() {
+    check_site(
+        "all",
+        &RUN_8,
+        rinex3_obs_relative,
+        NAV_RUN_6.relative,
+        run_all_spp,
+    );
 }
