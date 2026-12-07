@@ -49,11 +49,16 @@ fn existing_folder_is_returned() {
 }
 
 /// A file in the local folder is ignored by Git (rule "Local data (Q3)": a receiver log
-/// is never committed). `git check-ignore -q` exits 0 when the path is ignored.
+/// and the site point of RR-145 are never committed). `git check-ignore -q` exits 0 when
+/// the path is ignored.
 #[test]
 fn local_folder_is_ignored_by_git() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for path in ["testdata-local/ubx/x.ubx", "testdata-local/reference/x.txt"] {
+    for path in [
+        "testdata-local/ubx/x.ubx",
+        "testdata-local/reference/x.txt",
+        "testdata-local/site/x.txt",
+    ] {
         let status = std::process::Command::new("git")
             .arg("-C")
             .arg(&root)
