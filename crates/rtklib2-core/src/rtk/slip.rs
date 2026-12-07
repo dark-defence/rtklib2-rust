@@ -28,12 +28,16 @@
 //!
 //! A threshold of the option that is `Some(0.0)` turns the test off, as the C value 0 does
 //! (`thresslip==0`, `src/rtkpos.c:733`; `thresdop<=0`, `src/rtkpos.c:762`).
+//!
+//! Besides the detectors, the module owns the slot helpers that the residuals and the bias
+//! update share: `NF`, `seliflc`, `sdobs`, `sat2freq` and the coefficients of the
+//! ionosphere-free combination.
 
 use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, Tracks};
-use super::{Receiver, RtkEvent, RtkOptions};
+use super::{Receiver, RtkEvent, RtkIonosphere, RtkOptions};
 use crate::consts::CLIGHT;
 use crate::ephemeris::Navigation;
-use crate::sat::Satellite;
+use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
 /// Tolerance of a time difference (s). C: `DTTOL`, `src/rtklib.h:260`.
@@ -54,17 +58,115 @@ const SAVED_LLI_SHIFT_BASE: u32 = 4;
 /// threshold; it does not enter the mean. C: `3*thresdop`, `src/rtkpos.c:780`.
 const DOPPLER_OUTLIER_FACTOR: f64 = 3.0;
 
-/// The number of frequency slots in use: C `opt.nf`, at most `NFREQ`. The detectors use it
-/// as C does. In `udbias` C uses `NF(opt)` at 835 and 840, which is equal without the
-/// ionosphere-free combination. The other C places that use `NF(opt)` (`src/rtkpos.c:79`,
-/// for example 409, 809, 966, 1029 and 1221) call this function too; S4-8c (task RR-81)
-/// adds the `NF` function next to it.
+/// The number of frequency slots in the states with the ionosphere-free combination. C: the
+/// value 1 of `NF(opt)`, `src/rtkpos.c:79`.
+const IONO_FREE_STATE_FREQUENCIES: usize = 1;
+/// The second slot of the ionosphere-free combination with 2 frequencies and for GLONASS. C:
+/// `seliflc`, `src/rtkcmn.c:3768`.
+const SECOND_SLOT: usize = 1;
+/// The second slot of the ionosphere-free combination in the other cases (L1/L5). C:
+/// `seliflc`, `src/rtkcmn.c:3767-3768`.
+const THIRD_SLOT: usize = 2;
+/// The number of frequencies for which `seliflc` takes the second slot. C: `optnf==2`,
+/// `src/rtkcmn.c:3768`.
+const DUAL_FREQUENCIES: usize = 2;
+
+/// The number of frequency slots in use: C `opt.nf`, at most `NFREQ`. The detectors, the
+/// clear of the slip bits in `udbias` (`src/rtkpos.c:815`) and [`iono_free_slot`] use it as C
+/// does. The C places of `NF(opt)` (`src/rtkpos.c:79`, for example 409, 809, 966, 1029 and
+/// 1221) use [`state_frequencies`].
 pub(super) fn used_frequencies(options: &RtkOptions) -> usize {
     options.frequencies.min(MAX_FREQUENCIES)
 }
 
+/// The number of frequencies of the states and the residuals: C `NF(opt)`,
+/// `src/rtkpos.c:79`. It is 1 with the ionosphere-free combination, else
+/// [`used_frequencies`].
+pub(super) fn state_frequencies(options: &RtkOptions) -> usize {
+    if options.ionosphere == RtkIonosphere::IonoFree {
+        IONO_FREE_STATE_FREQUENCIES
+    } else {
+        used_frequencies(options)
+    }
+}
+
+/// The second slot of the ionosphere-free combination. C: `seliflc`, `src/rtkcmn.c:3768`
+/// (`frequencies` is C `opt.nf`): slot 1 with 2 frequencies and for GLONASS, else slot 2,
+/// also with 1 frequency.
+pub(super) fn iono_free_slot(frequencies: usize, system: System) -> usize {
+    if frequencies == DUAL_FREQUENCIES || system == System::Glonass {
+        SECOND_SLOT
+    } else {
+        THIRD_SLOT
+    }
+}
+
+/// The coefficients of the ionosphere-free combination of two slots and the frequencies
+/// that make them. C: `zdres_sat`, `src/rtkpos.c:968-989`, and `udbias`, `891-905`; C writes
+/// the formulas twice.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct IonoFreeCombination {
+    slot: usize,
+    c1: f64,
+    c2: f64,
+    freq1: f64,
+    freq2: f64,
+}
+
+impl IonoFreeCombination {
+    /// The coefficients of the slot 0 and of `slot` with the frequencies `freq1` and `freq2`
+    /// (Hz). C: `C1` and `C2`, `src/rtkpos.c:978-979` and `901-902`.
+    ///
+    /// Equal frequencies give coefficients that are not finite (a division by 0.0, as in C);
+    /// the function does not panic. [`Self::for_record`] passes the carrier frequencies of two
+    /// different slots, which are finite, above 0.0 and not equal.
+    pub(super) fn new(slot: usize, freq1: f64, freq2: f64) -> Self {
+        let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2); // 978, 901
+        let c2 = -(freq2 * freq2) / (freq1 * freq1 - freq2 * freq2); // 979, 902
+        Self {
+            slot,
+            c1,
+            c2,
+            freq1,
+            freq2,
+        }
+    }
+
+    /// The combination of a record: the slots 0 and `seliflc` with the frequencies of their
+    /// codes. `None` when a slot has no frequency (C 0.0: `freq1==0.0||freq2==0.0`,
+    /// `src/rtkpos.c:973`, and `freq1<=0.0||freq2<=0.0`, 899).
+    pub(super) fn for_record(
+        record: &ObsRecord,
+        options: &RtkOptions,
+        nav: &Navigation,
+    ) -> Option<Self> {
+        let slot = iono_free_slot(used_frequencies(options), record.satellite.system());
+        let freq1 = slot_frequency(record, 0, nav)?; // 969, 897
+        let freq2 = slot_frequency(record, slot, nav)?; // 971, 898
+        Some(Self::new(slot, freq1, freq2))
+    }
+
+    /// The second slot of the combination. C: `f2`.
+    pub(super) fn slot(&self) -> usize {
+        self.slot
+    }
+
+    /// The combination of two values in m: `C1*a+C2*b`. C: `src/rtkpos.c:980`, `986` and the
+    /// second sum of `904`.
+    pub(super) fn combine(&self, a: f64, b: f64) -> f64 {
+        self.c1 * a + self.c2 * b
+    }
+
+    /// The combination of two phases in cycles, as m: `C1*a*CLIGHT/freq1+C2*b*CLIGHT/freq2`.
+    /// C: `src/rtkpos.c:983` and the first sum of `904`.
+    pub(super) fn combine_cycles(&self, a: f64, b: f64) -> f64 {
+        self.c1 * a * CLIGHT / self.freq1 + self.c2 * b * CLIGHT / self.freq2
+    }
+}
+
 /// The track of a satellite, made with the C counters of a new satellite when it is missing
-/// ([`Tracks::track_mut`]).
+/// ([`Tracks::track_mut`]). The outage counters run over the slots of the states (C 840-844,
+/// `NF`).
 pub(super) fn track_for<'a>(
     tracks: &'a mut Tracks,
     satellite: Satellite,
@@ -72,7 +174,7 @@ pub(super) fn track_for<'a>(
 ) -> &'a mut SatTrack {
     tracks.track_mut(
         satellite,
-        used_frequencies(options),
+        state_frequencies(options),
         options.max_outage,
         options.min_lock,
     )
@@ -354,8 +456,9 @@ pub(super) fn detect_doppler(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::consts::{FREQL1, FREQL2, FREQL5};
     use crate::sat::{Satellite, System};
     use crate::signal::Code;
     use crate::time::Time;
@@ -983,6 +1086,108 @@ mod tests {
         assert_eq!(events.len(), 0);
         for prn in 1..=5 {
             assert_eq!(track_of(&mut tracks, prn).slip, [0; 4]);
+        }
+    }
+
+    /// The C formulas of the ionosphere-free combination, written once for the tests of this
+    /// module, of `residuals.rs` and of `update.rs`: `C1`, `C2` (`src/rtkpos.c:978-979`) and
+    /// the sum of the phases in cycles (983) or of the values in m (986).
+    pub(crate) fn c_iono_free(freq1: f64, freq2: f64, (a, b): (f64, f64), cycles: bool) -> f64 {
+        let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2); // 978
+        let c2 = -(freq2 * freq2) / (freq1 * freq1 - freq2 * freq2); // 979
+        if cycles {
+            c1 * a * CLIGHT / freq1 + c2 * b * CLIGHT / freq2 // 983
+        } else {
+            c1 * a + c2 * b // 986
+        }
+    }
+
+    fn with_ionosphere(ionosphere: RtkIonosphere, frequencies: usize) -> RtkOptions {
+        RtkOptions {
+            ionosphere,
+            frequencies,
+            ..RtkOptions::default()
+        }
+    }
+
+    /// R2 a, C 79: `NF` is 1 with the ionosphere-free combination and `opt.nf` else.
+    #[test]
+    fn state_frequencies_is_one_with_the_ionosphere_free_combination() {
+        for frequencies in 1..=3 {
+            let free = with_ionosphere(RtkIonosphere::IonoFree, frequencies);
+            assert_eq!(state_frequencies(&free), 1);
+            for other in [RtkIonosphere::Off, RtkIonosphere::Estimate] {
+                let options = with_ionosphere(other, frequencies);
+                assert_eq!(state_frequencies(&options), frequencies);
+            }
+        }
+        let many = with_ionosphere(RtkIonosphere::Off, 5);
+        assert_eq!(state_frequencies(&many), MAX_FREQUENCIES);
+    }
+
+    /// R2 b, `seliflc` (`src/rtkcmn.c:3768`): slot 1 with 2 frequencies and for GLONASS,
+    /// else slot 2.
+    #[test]
+    fn iono_free_slot_follows_seliflc() {
+        let cases = [
+            (2, System::Gps, 1),
+            (1, System::Gps, 2),
+            (3, System::Gps, 2),
+            (3, System::Galileo, 2),
+            (3, System::BeiDou, 2),
+            (2, System::Qzss, 1),
+            (3, System::Qzss, 2),
+            (1, System::Glonass, 1),
+            (2, System::Glonass, 1),
+            (3, System::Glonass, 1),
+        ];
+        for (frequencies, system, slot) in cases {
+            assert_eq!(iono_free_slot(frequencies, system), slot, "{system:?}");
+        }
+    }
+
+    /// R2 c: `combine` and `combine_cycles` equal the C formulas of `c_iono_free` for L1/L2
+    /// and L1/L5. Independent check, the first order ionosphere delay cancels: a delay of 5 m
+    /// on L1 is `5*gamma` m on L2 with `gamma=(f1/f2)^2`, and the combination equals the
+    /// geometric range, also in the form `(p2-gamma*p1)/(1-gamma)` of IS-GPS-200 (the
+    /// section number 20.3.3.3.3.3 is from memory: unverified).
+    #[test]
+    fn the_iono_free_combination_follows_the_c_formulas() {
+        for (slot, freq2) in [(1, FREQL2), (2, FREQL5)] {
+            let combination = IonoFreeCombination::new(slot, FREQL1, freq2);
+            let (a, b) = (1.0e8 + 0.25, 7.0e7 - 0.125);
+            assert_eq!(
+                combination.combine(a, b),
+                c_iono_free(FREQL1, freq2, (a, b), false)
+            );
+            assert_eq!(
+                combination.combine_cycles(a, b),
+                c_iono_free(FREQL1, freq2, (a, b), true)
+            );
+            assert_eq!(combination.slot(), slot);
+            let gamma = (FREQL1 / freq2) * (FREQL1 / freq2);
+            let (p1, p2) = (2.0e7 + 5.0, 2.0e7 + 5.0 * gamma);
+            assert!((combination.combine(p1, p2) - 2.0e7).abs() < 1e-6);
+            assert!((combination.combine(p1, p2) - (p2 - gamma * p1) / (1.0 - gamma)).abs() < 1e-6);
+        }
+        let equal = IonoFreeCombination::new(1, FREQL1, FREQL1);
+        assert!(!equal.combine(1.0, 2.0).is_finite());
+    }
+
+    /// R2 d, C 840-844: a track made after 3 calls has the outage counter 3 over the `NF`
+    /// slots only: slot 0 with the ionosphere-free combination, slots 0 and 1 without it.
+    #[test]
+    fn track_for_counts_the_outage_of_the_state_frequencies() {
+        for (ionosphere, outage) in [
+            (RtkIonosphere::IonoFree, [3, 0, 0, 0]),
+            (RtkIonosphere::Off, [3, 3, 0, 0]),
+        ] {
+            let options = with_ionosphere(ionosphere, 2);
+            let mut tracks = new_tracks();
+            for _ in 0..3 {
+                tracks.add_call();
+            }
+            assert_eq!(track_for(&mut tracks, gps(5), &options).outage, outage);
         }
     }
 }
