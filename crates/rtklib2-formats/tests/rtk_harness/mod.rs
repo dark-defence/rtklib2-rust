@@ -5,8 +5,9 @@
 //! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module and
 //! extend it: RR-68 (the engine), RR-75 (views and rule tests), RR-69 to RR-71 (the other
-//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`). A test file uses it as `mod common; mod rtk_harness;` and reaches the shared
-//! helpers as `crate::common`.
+//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`). A test
+//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
+//! `crate::common`.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
