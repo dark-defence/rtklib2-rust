@@ -2025,7 +2025,7 @@ Run rtk_multi_kin
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): none (it is the common option file of the multi runs; it differs from rtk_gps_kin.conf in the five lines of section 13 (c), pos1-dynamics=off among them)
   Filter:     B
-  Used by:    S4-9 (RR-71)
+  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_kin.conf, 1987 bytes
@@ -2047,7 +2047,7 @@ Run rtk_multi_static
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): pos1-posmode=static, pos1-dynamics=on
   Filter:     A
-  Used by:    S4-9 (RR-71)
+  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_static.conf, 1983 bytes
@@ -2069,7 +2069,7 @@ Run rtk_multi_dop
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): pos2-dopthres=1.0 (start value, kept)
   Filter:     A
-  Used by:    S4-9 (RR-71)
+  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_dop.conf, 1989 bytes
@@ -2091,7 +2091,7 @@ Run rtk_multi_l3
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): pos1-frequency=l1+l2+l5
   Filter:     A
-  Used by:    S4-9 (RR-71)
+  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_l3.conf, 1990 bytes

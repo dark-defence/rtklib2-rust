@@ -1193,17 +1193,18 @@ fn rtk_double_differences_agree_with_the_c_trace() {
     }
 }
 
-/// The event totals of the fifteen sound runs of test T10 in the order of the 9 slots of
-/// [`event_counts`]: point position error, outlier rejected, large residual, position reset,
-/// outage reset, age of differential, geometry-free slip, loss-of-lock slip, Doppler slip.
-/// Source: the counts of the stored trace extracts in `commands.txt`, section 14 (point pos
-/// error, outlier rejected, large residual, "2 reset" (0 in all fifteen runs), udbias, age of
-/// differential error and GF jump lines of each run), counted again on the stored files with
-/// `grep -c '<message text>' testdata/reference/rtk_<run>_trace.txt` (the text of each kind,
-/// for example `outlier rejected`; for the position reset `reset rtk position`; for the last
-/// two slots `slip detected forward` and `slip detected doppler`, 0 in the fifteen GPS runs,
-/// record of RR-71, 1.7).
-const EVENT_TOTALS: [(&str, [usize; 9]); 15] = [
+/// The event totals of the nineteen runs of test T10 in the order of the 9 slots of
+/// [`event_counts`]: point position error, outlier rejected, large residual, position reset, outage
+/// reset, age of differential, geometry-free slip, loss-of-lock slip, Doppler slip. Source: the
+/// counts of the stored trace extracts in `commands.txt`, section 14 (point pos error, outlier
+/// rejected, large residual, "2 reset" (0 in all nineteen runs), udbias, age of differential error
+/// and GF jump lines of each run), counted again on the stored files with `grep -c '<message text>'
+/// testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for example `outlier rejected`;
+/// for the position reset `reset rtk position`; for the last two slots `slip detected forward` and
+/// `slip detected doppler`, 0 in the fifteen GPS runs, record of RR-71, 1.7; for the four multi
+/// runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of `multi_dop`
+/// and the 11 and 0 of `multi_l3`).
+const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("gps_static", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
     ("gps_nodyn", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
     ("gps_l1", [5, 0, 0, 0, 1, 0, 0, 0, 0]),
@@ -1219,17 +1220,23 @@ const EVENT_TOTALS: [(&str, [usize; 9]); 15] = [
     ("gps_iflc", [5, 0, 0, 0, 1, 0, 0, 0, 0]),
     ("gps_intp", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
     ("gps_baselen", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("multi_kin", [0, 0, 3, 0, 21, 0, 4, 9, 0]),
+    ("multi_static", [0, 0, 3, 0, 21, 0, 4, 9, 0]),
+    ("multi_dop", [0, 0, 0, 0, 21, 0, 0, 9, 5142]),
+    ("multi_l3", [0, 0, 3, 0, 27, 0, 8, 11, 0]),
 ];
 
 /// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80), rule R10 (RR-81) and rule OA5
-/// (RR-71, `gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets,
-/// the record of RR-71, 1.7): the events of every call (`Ok` or `Err`) of the fifteen sound runs
-/// (helper `run_engine`) against the message, reset and udbias lines of the same epoch of the
-/// stored trace extract (helper `assert_events`: kind, order, satellites, frequency, numbers),
-/// and the totals of each run equal [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs;
-/// they show that each kind except the position reset (0 in the fifteen runs) is in the compared
-/// data. Source: the stored `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information:
-/// the largest difference of each field.
+/// (RR-71, `gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets, the
+/// record of RR-71, 1.7) and rule OB6 (RR-146, the four multi runs `multi_kin`, `multi_static`,
+/// `multi_dop` and `multi_l3` with the loss-of-lock and Doppler slips): the events of every call
+/// (`Ok` or `Err`) of the nineteen runs (helper `run_engine`; `multi_kin` and `multi_l3` are not
+/// sound, RR-76, but the events are a rule for all nineteen runs) against the message, reset and
+/// udbias lines of the same epoch of the stored trace extract (helper `assert_events`: kind, order,
+/// satellites, frequency, numbers), and the totals of each run equal [`EVENT_TOTALS`]. The totals
+/// follow from the per-epoch pairs; they show that each kind except the position reset (0 in the
+/// nineteen runs) is in the compared data. Source: the stored `rtk_<run>_trace.txt` and
+/// `commands.txt`, section 14. Information: the largest difference of each field.
 #[test]
 fn rtk_events_agree_with_the_c_trace_messages() {
     for (name, expected) in EVENT_TOTALS {
