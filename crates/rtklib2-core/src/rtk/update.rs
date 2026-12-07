@@ -1537,6 +1537,9 @@ mod tests {
             sum += value * value;
         }
         let expected = crate::math::sqrt(sum);
-        assert_eq!(baseline_length(&states, &BASE).to_bits(), expected.to_bits());
+        assert_eq!(
+            baseline_length(&states, &BASE).to_bits(),
+            expected.to_bits()
+        );
     }
 }
