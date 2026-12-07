@@ -7,9 +7,11 @@
 //! mapping function `ionmapf` and the ionosphere terms of `ddres` (`1241-1244` and
 //! `1294-1303`).
 //!
-//! The ionosphere has one state for each satellite, the vertical delay at the frequency L1
+//! The ionosphere has one state for each satellite, the vertical delay at the frequency L1,
+//! as the double differences see it: a difference between rover and base
 //! (`StateKey::Ionosphere`); the mapping function gives the slant delay and the factor
-//! `(FREQL1/freq)^2` the delay of another frequency. A state that is not held has the value 0.0.
+//! `(FREQL1/freq)^2` the delay of another frequency. A state that is not held has the value
+//! 0.0.
 //!
 //! The states of a receiver are the zenith wet delay (key index 0) and, with
 //! [`RtkTroposphere::EstimateGradient`], the north and east gradients (1 and 2). With
@@ -54,12 +56,16 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// `udstate`, 943-945). `tt` is the time since the last epoch (s), `baseline` the baseline
 /// length (m) and `satellites` the common satellites.
 ///
-/// First, a held state whose satellite has both outage counters above 120 gets the value
-/// 0.0 and keeps its variance (579-584). With 1 frequency the second counter stays 0, so
-/// no state is reset then, as in C. Then for each common satellite: a state with the value
-/// 0.0 is started with 1E-6 and the variance `(std*bl/1E4)^2` (588-590), else the process
-/// noise `(prn*bl/1E4*cos(el))^2*|tt|` is added to its variance (592-596). `el` is the
-/// elevation of the single point position of the satellite, 0.0 when it has none (594).
+/// First, a held state whose satellite has both outage counters above 120 gets the value 0.0
+/// and keeps its variance (579-584). With 1 frequency the second counter stays 0, so no
+/// state is reset then, as in C. Then for each common satellite: a state with the value 0.0
+/// is started with 1E-6 and the variance `(std*bl/1E4)^2` (588-590), else the process noise
+/// `(prn*bl/1E4*cos(el))^2*|tt|` is added to its variance (592-596). `el` is the elevation
+/// of the single point position of the satellite, 0.0 when it has none (594). The loop is
+/// over the held states, not over all satellites as in C (579-584): a state starts only for
+/// a common satellite, and `single_point` makes the track of every rover record before the
+/// time update, so each held state has a track; a satellite without a state is skipped by C
+/// too, as its value is 0.0.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,
@@ -592,6 +598,13 @@ pub(super) mod tests {
     /// The baseline of the tests (m): 0.03 * 2.5e4 / 1E4 is the start standard deviation.
     const BASELINE: f64 = 2.5e4;
 
+    /// The start variance of an ionosphere state worked out from the C line 590,
+    /// `initx(rtk,1E-6,SQR(rtk->opt.std[1]*bl/1E4),j)`: the one owner of this rule in the test
+    /// code. It does not call `update_ionosphere`.
+    pub(crate) fn c_start_variance(std: f64, bl: f64) -> f64 {
+        (std * bl / 1E4) * (std * bl / 1E4)
+    }
+
     fn g(prn: u8) -> Satellite {
         Satellite::new(System::Gps, prn).unwrap()
     }
@@ -619,7 +632,7 @@ pub(super) mod tests {
             assert_eq!(states.value(ion(satellite)), 1E-6);
             assert_eq!(
                 states.variance(ion(satellite)),
-                (0.03 * 2.5e4 / 1E4) * (0.03 * 2.5e4 / 1E4)
+                c_start_variance(0.03, BASELINE)
             );
         }
         assert_eq!(states.value(ion(g(9))), 0.5);
@@ -685,8 +698,7 @@ pub(super) mod tests {
             assert_eq!(states.variance(ion(g(1))), 0.25, "{outage:?}");
         }
         let states = reset([121, 121, 0, 0], &[g(1)]);
-        let start = 0.03 * 2.5e4 / 1E4;
         assert_eq!(states.value(ion(g(1))), 1E-6);
-        assert_eq!(states.variance(ion(g(1))), start * start);
+        assert_eq!(states.variance(ion(g(1))), c_start_variance(0.03, BASELINE));
     }
 }

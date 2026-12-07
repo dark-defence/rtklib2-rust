@@ -97,8 +97,8 @@ pub(super) struct TimeUpdate<'a> {
 }
 
 impl TimeUpdate<'_> {
-    /// The satellite of the rover record of each common satellite, in order. C: the list
-    /// `sat` of `udstate` (`src/rtkpos.c:930-950`).
+    /// The satellite of the rover record of each common satellite, in order. C: the list `sat` of
+    /// `udstate` (`src/rtkpos.c:930-959`).
     pub(super) fn satellites(&self) -> Vec<Satellite> {
         self.rover.iter().map(|&u| self.obs[u].satellite).collect()
     }
@@ -468,6 +468,7 @@ pub(super) fn update_states(
 mod tests {
     use super::*;
     use crate::rtk::Receiver;
+    use crate::rtk::atmosphere::tests::c_start_variance;
     use crate::rtk::state::SatTrack;
     use crate::sat::System;
     use crate::signal::Code;
@@ -1323,10 +1324,7 @@ mod tests {
         let diff: [f64; 3] = core::array::from_fn(|k| START[k] - BASE[k]);
         let bl = norm(&diff);
         assert_eq!(states.value(ionosphere), 1e-6);
-        assert_eq!(
-            states.variance(ionosphere),
-            (0.03 * bl / 1E4) * (0.03 * bl / 1E4)
-        );
+        assert_eq!(states.variance(ionosphere), c_start_variance(0.03, bl));
         let states = run(RtkIonosphere::Off);
         assert!(
             !states

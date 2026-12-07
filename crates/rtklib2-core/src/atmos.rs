@@ -474,7 +474,10 @@ pub fn niell_mapping(time: Time, pos: &[f64; 3], elevation: f64) -> (f64, f64) {
 /// `pos` is the receiver position `[latitude (rad), longitude (rad), height (m)]` and
 /// `elevation` the elevation of the satellite (rad). At the height `HION` or above the
 /// factor is 1.0 (3724); else `1.0/cos(asin((RE_WGS84+h)/(RE_WGS84+HION)*sin(PI/2.0-el)))`
-/// in this order (3725). A NaN height fails the guard and gives NaN, as in C.
+/// in this order (3725). Input that is not finite: a height of `+inf` gives 1.0 for any
+/// elevation (guard, 3724). A height of NaN (the comparison with NaN is false, as in C) or
+/// `-inf`, or, below `HION`, an elevation of NaN, `+inf` or `-inf`, gives NaN. The function
+/// does not panic.
 pub fn ionospheric_mapping(pos: &[f64; 3], elevation: f64) -> f64 {
     if pos[2] >= HION {
         return 1.0; // 3724
@@ -852,6 +855,23 @@ mod tests {
                 (got - want).abs() <= 1e-12 * want.abs(),
                 "h {height} el {elevation}: {got} vs {want}"
             );
+        }
+    }
+
+    /// `ionmapf` with input that is not finite, as the rustdoc says: the guard of
+    /// `src/rtkcmn.c:3724` gives 1.0 for a height of `+inf` and any elevation; a NaN or `-inf`
+    /// height, and below `HION` an elevation that is NaN or infinite, give NaN.
+    #[test]
+    fn ionospheric_mapping_with_input_that_is_not_finite() {
+        let pos = |height: f64| [35.0 * D2R, 135.0 * D2R, height];
+        for elevation in [0.0, 0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(ionospheric_mapping(&pos(f64::INFINITY), elevation), 1.0);
+        }
+        for height in [f64::NAN, f64::NEG_INFINITY] {
+            assert!(ionospheric_mapping(&pos(height), 0.5).is_nan(), "{height}");
+        }
+        for elevation in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(ionospheric_mapping(&pos(100.0), elevation).is_nan());
         }
     }
 }
