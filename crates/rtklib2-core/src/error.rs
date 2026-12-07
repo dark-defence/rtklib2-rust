@@ -43,7 +43,9 @@ pub enum Error {
     /// The base observations are too old or too new. C: "age of differential error",
     /// `src/rtkpos.c:2032`. `age` is the time difference in s.
     AgeOfDifferential {
-        /// Time difference between the rover and the base epoch (s).
+        /// Time difference between the rover and the base epoch (s). With the option
+        /// [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base) it is the value
+        /// of the interpolation.
         age: f64,
     },
     /// Rover and base have no satellite in common. C: "no common satellite",

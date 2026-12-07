@@ -405,7 +405,8 @@ pub struct Solution {
     pub satellites: usize,
     /// Age of the differential correction (s); `None` for single point positioning
     /// (C prints 0). The RTK engine ([`Rtk`](crate::rtk::Rtk)) gives `Some`: the rover time
-    /// minus the base time, stored as a 32-bit value as C does (`float age`,
+    /// minus the base time (with [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base)
+    /// the value that the interpolation gives), stored as a 32-bit value as C does (`float age`,
     /// `src/rtklib.h:934`) and widened to `f64`. It is also `Some` for a `Single` solution of
     /// the RTK engine. After an end of the engine before its age test (no base record, base
     /// position error) it is 0.0 or the value of an earlier epoch.
