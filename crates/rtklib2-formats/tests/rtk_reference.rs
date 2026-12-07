@@ -23,16 +23,16 @@ use common::{
     parse_rtk_trace_extract, parse_stat, print_largest, read_rtk_run_file, satellite_of_c_number,
 };
 use rtk_harness::{
-    FieldLargest, RtkRun, assert_double_differences, assert_events, assert_status_views,
-    navsys_systems, pair_base_epochs, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
-    solution_from_pos_line,
+    FieldLargest, RtkRun, assert_baseline_residuals, assert_double_differences, assert_events,
+    assert_status_views, navsys_systems, pair_base_epochs, pos_solution_lines,
+    pos_solution_text_lines, read_rtk_run, solution_from_pos_line,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{ecef_to_geodetic, enu_rotation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    DoubleDifferencePass, ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode, RtkOptions,
-    RtkTroposphere,
+    BaselineConstraint, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode,
+    RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
@@ -255,7 +255,11 @@ fn navsys_bits_give_the_systems_in_the_order_of_the_bits() {
 /// (`max_innovation_code`), `pos2-niter` (`iterations`), `pos1-tropopt` (`troposphere`: `saas` is
 /// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
 /// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
-/// `out-outsingle` (`output_single`). Any other text of them panics. The keys asserted below
+/// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`) and
+/// `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any other
+/// text is `Some` of the length and the sigma as numbers; C reads both, `src/options.c:122-123`,
+/// and makes a row only for a length above 0, `src/rtkpos.c:1431`). Any other text of the keys
+/// with a fixed set of words panics. The keys asserted below
 /// have the value that the default of `RtkOptions` stands for, except `pos1-navsys` (1: GPS
 /// only, field `systems`), and `pos1-soltype` (forward) and `pos2-armode` (off), which have no
 /// field (the engine runs forward and has no ambiguity resolution). The other keys of the file
@@ -308,9 +312,6 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     assert_eq!(conf("pos2-arthres1"), "0.25"); // acceleration_variance_limit
     assert_eq!(conf("pos2-arlockcnt"), "0"); // min_lock
     assert_eq!(conf("pos2-dopthres"), "0"); // slip_threshold_doppler (None)
-    assert_eq!(conf("pos2-baselen"), "0"); // baseline (None)
-    assert_eq!(conf("pos2-basesig"), "0"); // baseline (None)
-    assert_eq!(conf("misc-timeinterp"), "off"); // interpolate_base
     for key in [
         "stats-eratio1",
         "stats-eratio2",
@@ -349,6 +350,9 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     options.max_innovation_code = number("pos2-rejcode");
     options.iterations = count("pos2-niter");
     options.output_single = flag("out-outsingle");
+    options.interpolate_base = flag("misc-timeinterp");
+    options.baseline = (conf("pos2-baselen") != "0")
+        .then(|| BaselineConstraint::new(number("pos2-baselen"), number("pos2-basesig")));
     options
 }
 
@@ -392,10 +396,10 @@ fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
         counts: [0; 7],
     };
     for (index, epoch) in run.rover.iter().enumerate() {
-        let base = run.base_epoch(index).expect("a base epoch for every epoch");
+        let base = run.engine_base(index);
         outcome
             .results
-            .push(rtk.solve(epoch, base, &run.base_position, &run.nav));
+            .push(rtk.solve(epoch, &base, &run.base_position, &run.nav));
         event_counts(rtk.events(), &mut outcome.counts);
         outcome.events.push(rtk.events().to_vec());
     }
@@ -737,6 +741,35 @@ fn rtk_gps_iflc_agrees_with_the_c_program() {
     check_pair_run("gps_iflc", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
+/// Rule (RR-71), the form of test A for the run `gps_intp` (kinematic, no dynamics,
+/// `misc-timeinterp` on, `pos2-maxage` 60, base file of 60 s): the base residuals are
+/// interpolated to the rover time (C `intpres`, `src/rtkpos.c:1450-1503`). 115 `Ok` epochs (Q2)
+/// and 5 `Err` epochs of C, and the last epoch has no base epoch (it ends at the message "point
+/// pos error"); 2 outage resets; its trace extract has no `3 sat=` lines (filter A, the `Filter:`
+/// line of `rtk_gps_intp` in `commands.txt`). The rules and the information are those of
+/// [`check_pair_run`], with the age text (C 2030, 1502) and the six deviations within
+/// `RTK_KINEMATIC_DEVIATION_BOUND` (the bound of rule G until the gate is done). Source: the
+/// stored `rtk_gps_intp.pos` (115 lines), its trace extract (5 "point pos error", 2 "3 udbias"
+/// lines) and its option file (`commands.txt`, section 14).
+#[test]
+fn rtk_gps_intp_agrees_with_the_c_program() {
+    check_pair_run("gps_intp", RTK_KINEMATIC_DEVIATION_BOUND);
+}
+
+/// Rule (RR-71), the form of test A for the run `gps_baselen` (kinematic, no dynamics,
+/// `pos2-baselen` 3335.4252 m, `pos2-basesig` 0.01 m): the baseline length constraint (C
+/// `constbl`, `src/rtkpos.c:1118-1156`) is a row of each pass. 115 `Ok` epochs (Q2) and 5 `Err`
+/// epochs of C; 2 outage resets; its trace extract has the `3 sat=` and `3 constbl` lines
+/// (filter C, the `Filter:` line of `rtk_gps_baselen` in `commands.txt`). The rules and the
+/// information are those of [`check_pair_run`], with the six deviations within
+/// `RTK_KINEMATIC_DEVIATION_BOUND` (the bound of rule G until the gate is done). Source: the
+/// stored `rtk_gps_baselen.pos` (115 lines), its trace extract and its option file
+/// (`commands.txt`, section 14).
+#[test]
+fn rtk_gps_baselen_agrees_with_the_c_program() {
+    check_pair_run("gps_baselen", RTK_KINEMATIC_DEVIATION_BOUND);
+}
+
 /// Test C. Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the
 /// first epoch of `rtk_gps_kin.pos.stat` and of `rtk_gps_kin_trace.txt`. Rules: epoch 0 is `Ok` and
 /// its line passes the checks of `check_pair_run` with `DEVIATION_BOUND`; at epoch 0 (rule R6 of
@@ -879,7 +912,7 @@ fn assert_status_pairing(
 /// counted in the stored files, `commands.txt`, section 14), then the counts of the target
 /// cases of section 14: the solutions with the status `Single` (Q5), the solutions with the
 /// status `Dgps` (Q4) and the `$SAT` entries with a reject count of 2 or more (`rejc`, C 864-873).
-const STATUS_RUNS: [(&str, usize, usize, usize, usize); 13] = [
+const STATUS_RUNS: [(&str, usize, usize, usize, usize); 15] = [
     ("gps_static", 120, 0, 0, 0),
     ("gps_nodyn", 115, 0, 0, 0),
     ("gps_l1", 115, 0, 0, 0),
@@ -893,10 +926,12 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 13] = [
     ("gps_ztd", 115, 0, 0, 0),
     ("gps_ztdgrad", 115, 0, 0, 0),
     ("gps_iflc", 115, 0, 0, 0),
+    ("gps_intp", 115, 0, 0, 0),
+    ("gps_baselen", 115, 0, 0, 0),
 ];
 
-/// Test T1, rule R1 (RR-75), rule R3 (RR-69), rule R9 (RR-70), rules R7 and R9 (RR-80) and rule
-/// R10 (RR-81): the views of the engine against the status file of the thirteen sound runs of
+/// Test T1, rule R1 (RR-75), rule R3 (RR-69), rule R9 (RR-70), rules R7 and R9 (RR-80), rule
+/// R10 (RR-81) and rule OA3 (RR-71, `gps_intp` and `gps_baselen`: 115 status epochs each): the views of the engine against the status file of the fifteen sound runs of
 /// [`STATUS_RUNS`] (`gps_static` and `gps_nodyn` as in RR-75; for every run the status epochs are
 /// the `Ok` epochs, in order). Source of the expected values: the stored `rtk_<run>.pos.stat` (C
 /// `rtkoutstat`, `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds
@@ -916,8 +951,8 @@ fn rtk_views_agree_with_the_c_status_file() {
         let mut next = 0;
         let (mut single_count, mut dgps_count, mut reject_count) = (0, 0, 0);
         for (index, rover) in run.rover.iter().enumerate() {
-            let base = run.base_epoch(index).expect("a base epoch");
-            let Ok(solution) = rtk.solve(rover, base, &run.base_position, &run.nav) else {
+            let base = run.engine_base(index);
+            let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &run.nav) else {
                 continue;
             };
             let c = stat
@@ -954,26 +989,30 @@ fn rtk_views_agree_with_the_c_status_file() {
     }
 }
 
-/// Test T2, rule R2 (RR-75), rule R4 (RR-69), rule R9 (RR-80) and rule R10 (RR-81): the double
-/// differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono` and of `gps_iflc`
-/// (one frequency, `NF`) against the `3 sat=` lines of `rtk_<run>_trace.txt` (C
+/// Test T2, rule R2 (RR-75), rule R4 (RR-69), rule R9 (RR-80), rule R10 (RR-81) and rule OA4
+/// (RR-71): the double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono`,
+/// of `gps_iflc` (one frequency, `NF`) and of `gps_baselen` against the `3 sat=` lines of `rtk_<run>_trace.txt` (C
 /// `src/rtkpos.c:1418-1420`): the count, the keys, the lock, the pass split (`n` rows of each
 /// `Iteration(k)`, then `n` of `PostFit`: the C order, `commands.txt` (t); helper
 /// `assert_double_differences`, unchanged), and the numbers within the `TRACE_*` bounds. The sums
 /// of the rows per pass label are the counts of the stored files: `gps_nodyn` 2440 and 2440 (record
 /// of RR-75, F9), `gps_niter` 2440 for each of `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and
 /// `PostFit` (9760 lines, record of RR-69, F1 and F6), `gps_iono` 2440 and 2440 (`commands.txt`
-/// 1896-1897; record of RR-80, D4), `gps_iflc` 1220 and 1220 (record of RR-81, D2 and D3).
-/// Information: the largest difference of each field.
+/// 1896-1897; record of RR-80, D4), `gps_iflc` 1220 and 1220 (record of RR-81, D2 and D3), `gps_baselen` 2440 and 2440 (record of
+/// RR-71, 1.7: 4880 `3 sat=` lines). The baseline rows (helper H6, `assert_baseline_residuals`)
+/// equal the `3 constbl` lines of each epoch of every run (the other runs have none), and
+/// `gps_baselen` has 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of
+/// the stored extract). Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
-    let runs: [(&str, &[usize]); 4] = [
-        ("gps_nodyn", &[2440, 2440]),
-        ("gps_niter", &[2440; 4]),
-        ("gps_iono", &[2440, 2440]),
-        ("gps_iflc", &[1220, 1220]),
+    let runs: [(&str, &[usize], usize); 5] = [
+        ("gps_nodyn", &[2440, 2440], 0),
+        ("gps_niter", &[2440; 4], 0),
+        ("gps_iono", &[2440, 2440], 0),
+        ("gps_iflc", &[1220, 1220], 0),
+        ("gps_baselen", &[2440, 2440], 230),
     ];
-    for (name, sums) in runs {
+    for (name, sums, baseline_total) in runs {
         let run = read_rtk_run(name);
         let trace = parse_rtk_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
         assert_eq!(trace.len(), EPOCHS);
@@ -983,9 +1022,10 @@ fn rtk_double_differences_agree_with_the_c_trace() {
         assert_eq!(iterations as usize + 1, sums.len(), "{name}: iterations");
         let mut largest = FieldLargest::default();
         let mut counts = vec![0; sums.len()];
+        let mut baseline_rows = 0;
         for (index, (rover, c)) in run.rover.iter().zip(&trace).enumerate() {
-            let base = run.base_epoch(index).expect("a base epoch");
-            let _ = rtk.solve(rover, base, &run.base_position, &run.nav);
+            let base = run.engine_base(index);
+            let _ = rtk.solve(rover, &base, &run.base_position, &run.nav);
             let rows = rtk.double_differences();
             assert_double_differences(
                 &format!("{name}: "),
@@ -995,6 +1035,16 @@ fn rtk_double_differences_agree_with_the_c_trace() {
                 c,
                 &mut largest,
             );
+            let baseline = rtk.baseline_residuals();
+            assert_baseline_residuals(
+                &format!("{name}: "),
+                index,
+                baseline,
+                iterations,
+                c,
+                &mut largest,
+            );
+            baseline_rows += baseline.len();
             let passes = (0..iterations)
                 .map(DoubleDifferencePass::Iteration)
                 .chain([DoubleDifferencePass::PostFit]);
@@ -1003,19 +1053,20 @@ fn rtk_double_differences_agree_with_the_c_trace() {
             }
         }
         assert_eq!(counts, sums, "{name}: rows per pass");
+        assert_eq!(baseline_rows, baseline_total, "{name}: baseline rows");
         largest.print(name);
     }
 }
 
-/// The event totals of the thirteen sound runs of test T10 in the order of the 7 slots of
+/// The event totals of the fifteen sound runs of test T10 in the order of the 7 slots of
 /// [`event_counts`]: point position error, outlier rejected, large residual, position reset,
 /// outage reset, age of differential, geometry-free slip. Source: the counts of the stored trace
 /// extracts in `commands.txt`, section 14 (point pos error, outlier rejected, large residual,
-/// "2 reset" (0 in all thirteen runs), udbias, age of differential error and GF jump lines of each
+/// "2 reset" (0 in all fifteen runs), udbias, age of differential error and GF jump lines of each
 /// run), counted again on the stored files with `grep -c '<message text>'
 /// testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for example `outlier
 /// rejected`; for the position reset `reset rtk position`).
-const EVENT_TOTALS: [(&str, [usize; 7]); 13] = [
+const EVENT_TOTALS: [(&str, [usize; 7]); 15] = [
     ("gps_static", [5, 0, 0, 0, 2, 0, 0]),
     ("gps_nodyn", [5, 0, 0, 0, 2, 0, 0]),
     ("gps_l1", [5, 0, 0, 0, 1, 0, 0]),
@@ -1029,14 +1080,18 @@ const EVENT_TOTALS: [(&str, [usize; 7]); 13] = [
     ("gps_ztd", [5, 0, 0, 0, 2, 0, 0]),
     ("gps_ztdgrad", [5, 0, 0, 0, 2, 0, 0]),
     ("gps_iflc", [5, 0, 0, 0, 1, 0, 0]),
+    ("gps_intp", [5, 0, 0, 0, 2, 0, 0]),
+    ("gps_baselen", [5, 0, 0, 0, 2, 0, 0]),
 ];
 
-/// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80) and rule R10 (RR-81): the events
-/// of every call (`Ok` or `Err`) of the thirteen sound runs (helper `run_engine`) against the
+/// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80), rule R10 (RR-81) and rule OA5
+/// (RR-71, `gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets, the
+/// record of RR-71, 1.7): the events
+/// of every call (`Ok` or `Err`) of the fifteen sound runs (helper `run_engine`) against the
 /// message, reset and udbias lines of the same epoch of the stored trace extract (helper
 /// `assert_events`: kind, order, satellites, frequency, numbers), and the totals of each run
 /// equal [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that each kind
-/// except the position reset (0 in the thirteen runs) is in the compared data. Source: the stored
+/// except the position reset (0 in the fifteen runs) is in the compared data. Source: the stored
 /// `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest difference of
 /// each field.
 #[test]
