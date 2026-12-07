@@ -23,8 +23,18 @@ line (a standard deviation can differ in the last digit, because C stores it as
 one value of the RTK status, the variance of a phase bias, is held only to the print
 step of the C trace (0.001 m^2), not to the one of the C status file (0.000001 m^2):
 there it differed from the stored output by up to 0.0000094 m^2 (measured on
-2026-12-07). The reading that the last bits of the system math library cause this is
-not checked by a run of the C program on those targets. NavIC follows the rules of the
+2026-12-07). One reading is that the last bits of the system math library cause this.
+A run of the C program on Linux on ARM64 (built with GCC in an Ubuntu 24.04 container,
+2026-12-07) supports this reading for that target: the C output there also differed
+from the stored output, and the port agreed with that C output within the bounds that
+the tests use on macOS on ARM64, also for this variance. In one of the 20 RTK runs,
+`rtk_gps_kin` (kinematic, with dynamics; its filter is ill-conditioned, so a last bit
+can change its later epochs), the C output on that target also had another solution
+status than the stored output in 1 of its 120 epochs. Against that C output, a debug
+and a release build of the port both gave the whole text of the C line in every
+solution line of the 20 RTK runs. All of this is measured on the stored runs on that
+target; see `testdata/reference/commands.txt`, section 16. On Windows, macOS on Intel
+and Linux on x86-64 the reading is not checked by a run of the C program. NavIC follows the rules of the
 C program, but no stored data set checks it. Results can differ in the last bits
 between targets and, on macOS and iOS, between a debug and a release build. In the RTK
 filter such a difference can grow: on macOS on ARM64, with the 20 RTK runs of the

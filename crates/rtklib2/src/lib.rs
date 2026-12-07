@@ -26,9 +26,9 @@
 //! receiver, and STR1 with the base station STR2. Each test names the values that it
 //! holds within a tolerance and the values that it only prints. The stored C output was
 //! made on macOS on ARM64. On another target one value of the RTK status views, the
-//! variance of a phase bias, is held only to the print step of the C trace (0.001 m^2);
-//! the reading that the last bits of the math library of that target cause this is not
-//! checked by a run of the C program there. NavIC follows the rules of the C program,
+//! variance of a phase bias, is held only to the print step of the C trace (0.001 m^2).
+//! The README says on which targets a run of the C program checked the reading that the
+//! last bits of the math library cause this, and with which result. NavIC follows the rules of the C program,
 //! but no stored data set checks it. The module [`rtk`] names the known differences of
 //! the RTK engine from C. The RTK engine has no ambiguity resolution (no fixed solution),
 //! no backward or combined run, no moving base, no antenna models, no SNR mask and no
