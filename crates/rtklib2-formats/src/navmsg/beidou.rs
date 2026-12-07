@@ -182,9 +182,7 @@ const GEO_FIRST_HIGH_PRN: u8 = 59;
 /// `src/rcv/ublox.c:495`; its complement, `prn>=6&&prn<=58`, is the test of D1 at
 /// `src/rcv/ublox.c:1068`.
 ///
-/// The library has this rule twice: here and as private constants of `rtklib2-core`
-/// (`crates/rtklib2-core/src/ephemeris.rs:50`, `54` and `401`; C `src/ephemeris.c:265`). A later
-/// task can join them when the core has a public function.
+/// The same rule is in `rtklib2_core::sat::Satellite::is_beidou_geo` (C `src/ephemeris.c:265`).
 ///
 /// The decoder cannot see a PRN above 50, because the PRN range of BeiDou stops there
 /// (`src/rtklib.h:210-211`); the upper rule is here for the day that range changes.
