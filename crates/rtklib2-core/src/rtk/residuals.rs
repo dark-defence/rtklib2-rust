@@ -8,11 +8,11 @@
 //! ionosphere, or with the ionosphere-free combination (`zdres_sat` 968-989, `varerr` 445 and
 //! the bias term of `ddres` 1326-1331).
 //!
-//! The part that a later task adds is named in a comment at its C place: the baseline
-//! constraint (S4-9, RR-71). Not ported here: the antenna correction (`antmodel` gives 0 without antenna data, S6), the
-//! SNR mask (`testsnr`, S6), the excluded satellites of the options (`exsats`, S6), the
-//! receiver standard deviation term of `varerr` (`err[7]`, open question Q4 of epic RR-62),
-//! the `icbias` terms of GLONASS and SBAS (S5), and the earth tide (`tidecorr`, outside
+//! The part that a later task adds is named in a comment at its C place: the baseline constraint
+//! (S4-9, RR-71). Not ported here: the antenna correction (`antmodel` gives 0 without antenna
+//! data, S6), the SNR mask (`testsnr`, S6), the excluded satellites of the options (`exsats`,
+//! S6), the receiver standard deviation term of `varerr` (`err[7]`, open question Q4 of epic
+//! RR-62), the `icbias` terms of GLONASS and SBAS (S5), and the earth tide (`tidecorr`, outside
 //! milestone 1).
 //!
 //! # Notes on the C arrays
@@ -507,14 +507,14 @@ pub(crate) struct DoubleDifferences {
 /// With [`RtkIonosphere::IonoFree`] there is one frequency (C `NF`, 1221): a phase group and
 /// a code group, both of slot 0, and the phase row has the biases in m (1326-1331).
 ///
-/// For the position states the coefficient is `-e_i+e_j` of the rover unit vectors (1291);
-/// a phase row has also the two phase biases, with `CLIGHT/freq` (1313-1325), or 1.0 and
-/// -1.0 with the ionosphere-free combination (1329-1330), and a code row has none. The residual is reduced by the bias terms with the values of `states`. The
-/// limit of the outlier test is `maxinno*threshadj`, with `threshadj` 10 when the variance
-/// of one of the two bias states is exactly the square of `bias_std` (1365-1373; the square
-/// is computed as C does, `std*std`). Note: with a `bias_std` of 0 and a bias state with the
-/// variance 0.0 (also a state that is not held and has no kept variance), the variance is
-/// equal to the square, as in C.
+/// For the position states the coefficient is `-e_i+e_j` of the rover unit vectors (1291); a
+/// phase row has also the two phase biases, with `CLIGHT/freq` (1313-1325), or 1.0 and -1.0 with
+/// the ionosphere-free combination (1329-1330), and a code row has none. The residual is reduced
+/// by the bias terms with the values of `states`. The limit of the outlier test is
+/// `maxinno*threshadj`, with `threshadj` 10 when the variance of one of the two bias states is
+/// exactly the square of `bias_std` (1365-1373; the square is computed as C does, `std*std`).
+/// Note: with a `bias_std` of 0 and a bias state with the variance 0.0 (also a state that is not
+/// held and has no kept variance), the variance is equal to the square, as in C.
 ///
 /// The two geodetic positions of C 1229 (the rover position of `states` and the base
 /// position) are made once in each call, as C does, and given to [`ionosphere_factors`] and

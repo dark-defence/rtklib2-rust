@@ -6,9 +6,9 @@
 //! `testdata/reference/` (`.pos` files, status files and trace extracts), described in
 //! `testdata/reference/commands.txt`, sections 13 to 15, and the counts of those files named in the
 //! records of tasks RR-74, RR-75, RR-69, RR-70, RR-80 and RR-81. A test here is a rule (an assert)
-//! or information (a print); the comment of each test says which. The end-to-end tests of the engine
-//! (RR-68) compare the `.pos` files of the runs `rtk_gps_nodyn` and `rtk_gps_static` (all epochs)
-//! and `rtk_gps_kin` (epoch 0).
+//! or information (a print); the comment of each test says which. The end-to-end tests of the
+//! engine (RR-68) compare the `.pos` files of the runs `rtk_gps_nodyn` and `rtk_gps_static` (all
+//! epochs) and `rtk_gps_kin` (epoch 0).
 
 mod common;
 
@@ -898,13 +898,13 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 13] = [
 /// Test T1, rule R1 (RR-75), rule R3 (RR-69), rule R9 (RR-70), rules R7 and R9 (RR-80) and rule
 /// R10 (RR-81): the views of the engine against the status file of the thirteen sound runs of
 /// [`STATUS_RUNS`] (`gps_static` and `gps_nodyn` as in RR-75; for every run the status epochs are
-/// the `Ok` epochs, in order). Source of the expected values: the stored `rtk_<run>.pos.stat` (C `rtkoutstat`,
-/// `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds of
-/// `tests/common/mod.rs` (one print step of each C format). The fields are those of
+/// the `Ok` epochs, in order). Source of the expected values: the stored `rtk_<run>.pos.stat` (C
+/// `rtkoutstat`, `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds
+/// of `tests/common/mod.rs` (one print step of each C format). The fields are those of
 /// `assert_status_pairing` and `assert_status_views`. The test also asserts the counts of
 /// [`STATUS_RUNS`], so that the comparison is not empty for the target cases: `gps_age` has 42
-/// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject
-/// count of 2 or more. Information: the largest difference of each field with its epoch.
+/// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a
+/// reject count of 2 or more. Information: the largest difference of each field with its epoch.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     for (name, epochs, singles, dgps, rejects) in STATUS_RUNS {
@@ -1034,10 +1034,11 @@ const EVENT_TOTALS: [(&str, [usize; 7]); 13] = [
 /// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80) and rule R10 (RR-81): the events
 /// of every call (`Ok` or `Err`) of the thirteen sound runs (helper `run_engine`) against the
 /// message, reset and udbias lines of the same epoch of the stored trace extract (helper
-/// `assert_events`: kind, order, satellites, frequency, numbers), and the totals of each run equal
-/// [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that each kind except
-/// the position reset (0 in the thirteen runs) is in the compared data. Source: the stored `rtk_<run>_trace.txt` and
-/// `commands.txt`, section 14. Information: the largest difference of each field.
+/// `assert_events`: kind, order, satellites, frequency, numbers), and the totals of each run
+/// equal [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that each kind
+/// except the position reset (0 in the thirteen runs) is in the compared data. Source: the stored
+/// `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest difference of
+/// each field.
 #[test]
 fn rtk_events_agree_with_the_c_trace_messages() {
     for (name, expected) in EVENT_TOTALS {
