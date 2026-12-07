@@ -1889,3 +1889,11 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
 /// (the values are not printed there). The filter of a kinematic run is ill-conditioned, so
 /// a last bit of the input moves the print by more than one print step.
 pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
+
+/// Bound of the Doppler difference and of its mean in the trace line "slip detected
+/// doppler" (cycles/s): one print step of `%.3f` (`src/rtkpos.c:798`) plus 1e-9.
+pub const TRACE_DOPPLER_BOUND: f64 = 1e-3 + 1e-9;
+
+/// Bound of the time since the saved phase in that line (s): one print step of `%.2f`
+/// (`src/rtkpos.c:798`) plus 1e-9.
+pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;

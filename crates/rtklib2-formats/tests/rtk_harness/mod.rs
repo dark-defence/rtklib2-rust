@@ -18,16 +18,17 @@ use crate::common::{
     NANO, PointErrorMessage, PosLine, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine,
     STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
     STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VARIANCE_BOUND,
-    STAT_VELOCITY_BOUND, StatEpoch, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND,
-    conf_entries, conf_value, read_rtk_run_file, satellite_of_c_number, testdata,
+    STAT_VELOCITY_BOUND, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
+    TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value,
+    read_rtk_run_file, satellite_of_c_number, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    BaselineResidual, DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent,
-    RtkIonosphere, RtkMode, RtkTroposphere,
+    BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
+    RtkEvent, RtkIonosphere, RtkMode, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus};
@@ -794,7 +795,8 @@ pub fn assert_baseline_residuals(
 /// (rule R5 of RR-69). C side: the lines of `c.lines` that are `Message`, `PositionReset` or
 /// `OutageReset`, in file order. Port side: all `events`, in order. The counts are equal and
 /// the pairs have the same kind. The kinds with a field rule (the six that the stored runs
-/// of RR-69 have), the printed frequency being the port frequency plus 1 in each:
+/// of RR-69 have, and the two of the multi-system runs of RR-146), the printed frequency
+/// being the port frequency plus 1 in each:
 ///
 /// * `PointPositionFailed` with `GdopError`: the gdop with one decimal is the same text
 ///   (C `src/pntpos.c:395`, `src/rtkpos.c:2375`).
@@ -807,6 +809,12 @@ pub fn assert_baseline_residuals(
 ///   is `Code`, `C` is `BaselineLength`), frequency, the residual and sigma within
 ///   `TRACE_RESIDUAL_BOUND` (C 1964-1966).
 /// * `OutageReset`: satellite, frequency and count (C 851-852).
+/// * `SlipLossOfLock` with `SlipForward` (RR-146; C 695-696): satellite, the receiver (the
+///   rover is 1 and the base is 2), frequency, the indicator bits `lli`, and `backward` is
+///   `false` (the engine runs forward).
+/// * `SlipDoppler` (RR-146; C 798-799): satellite, receiver and frequency as above, the
+///   difference and the mean within `TRACE_DOPPLER_BOUND` and the interval within
+///   `TRACE_INTERVAL_BOUND`.
 ///
 /// Any other kind on either side panics with both items and the text "no field rule in
 /// RR-69". `largest` gets each number difference, and the absolute differences of gdop and
@@ -846,6 +854,14 @@ pub fn assert_events(
         // the port frequency (from 0) plus 1 is the printed frequency
         let same_frequency = |frequency: usize, printed: u8| {
             assert_eq!(frequency + 1, usize::from(printed), "{}", what("frequency"));
+        };
+        // the printed receiver of C `rcv`: the rover is 1 and the base is 2
+        let same_receiver = |port: &Receiver, printed: u8| {
+            let wanted = match port {
+                Receiver::Rover => 1,
+                Receiver::Base => 2,
+            };
+            assert_eq!(wanted, printed, "{}", what("receiver"));
         };
         let message = match line {
             RtkTraceLine::Message { message, .. } => Some(message),
@@ -1005,6 +1021,65 @@ pub fn assert_events(
                 same_satellite(port_satellite, *number, "satellite");
                 same_frequency(*frequency, *printed);
                 assert_eq!(count, wanted, "{}", what("count"));
+            }
+            (
+                RtkEvent::SlipLossOfLock {
+                    satellite: port_satellite,
+                    receiver,
+                    frequency,
+                    lli,
+                    backward,
+                },
+                Some(RtkMessage::SlipForward {
+                    satellite: number,
+                    receiver: printed_receiver,
+                    frequency: printed,
+                    lli: wanted,
+                }),
+                _,
+            ) => {
+                same_satellite(port_satellite, *number, "satellite");
+                same_receiver(receiver, *printed_receiver);
+                same_frequency(*frequency, *printed);
+                assert_eq!(lli, wanted, "{}", what("lli"));
+                assert!(!backward, "{}", what("backward"));
+            }
+            (
+                RtkEvent::SlipDoppler {
+                    satellite: port_satellite,
+                    receiver,
+                    frequency,
+                    difference,
+                    offset,
+                    interval,
+                },
+                Some(RtkMessage::SlipDoppler {
+                    satellite: number,
+                    receiver: printed_receiver,
+                    frequency: printed,
+                    difference: wanted_difference,
+                    offset: wanted_offset,
+                    interval: wanted_interval,
+                }),
+                _,
+            ) => {
+                same_satellite(port_satellite, *number, "satellite");
+                same_receiver(receiver, *printed_receiver);
+                same_frequency(*frequency, *printed);
+                let bound = TRACE_DOPPLER_BOUND;
+                let field = "event doppler difference";
+                assert_within(
+                    place,
+                    field,
+                    (difference - wanted_difference).abs(),
+                    bound,
+                    largest,
+                );
+                let field = "event doppler offset";
+                assert_within(place, field, (offset - wanted_offset).abs(), bound, largest);
+                let field = "event doppler interval";
+                let difference = (interval - wanted_interval).abs();
+                assert_within(place, field, difference, TRACE_INTERVAL_BOUND, largest);
             }
             _ => panic!("{}", what("no field rule in RR-69 (or the kinds differ)")),
         }

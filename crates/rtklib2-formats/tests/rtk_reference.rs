@@ -363,8 +363,9 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
 
 /// The number of events of the kinds that the stored trace extract counts (RR-68 F7, RR-69):
 /// point position errors, rejected outliers, large residuals, position resets, outage resets,
-/// ages of differential and geometry-free slips, in this order of the 7 slots.
-fn event_counts(events: &[RtkEvent], counts: &mut [usize; 7]) {
+/// ages of differential, geometry-free slips, loss-of-lock slips and Doppler slips, in this
+/// order of the 9 slots.
+fn event_counts(events: &[RtkEvent], counts: &mut [usize; 9]) {
     for event in events {
         let index = match event {
             RtkEvent::PointPositionFailed { .. } => 0,
@@ -374,6 +375,8 @@ fn event_counts(events: &[RtkEvent], counts: &mut [usize; 7]) {
             RtkEvent::OutageReset { .. } => 4,
             RtkEvent::AgeOfDifferential { .. } => 5,
             RtkEvent::SlipGeometryFree { .. } => 6,
+            RtkEvent::SlipLossOfLock { .. } => 7,
+            RtkEvent::SlipDoppler { .. } => 8,
             _ => continue,
         };
         counts[index] += 1;
@@ -389,7 +392,7 @@ struct Outcome {
     /// The events of each call.
     events: Vec<Vec<RtkEvent>>,
     /// The event counts of the whole run, see [`event_counts`].
-    counts: [usize; 7],
+    counts: [usize; 9],
 }
 
 /// Runs a new engine over the rover epochs of a run, each with its paired base epoch.
@@ -398,7 +401,7 @@ fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
     let mut outcome = Outcome {
         results: Vec::new(),
         events: Vec::new(),
-        counts: [0; 7],
+        counts: [0; 9],
     };
     for (index, epoch) in run.rover.iter().enumerate() {
         let base = run.engine_base(index);
@@ -412,8 +415,8 @@ fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
 }
 
 /// The counts of the C trace extract of a run, in the order of [`event_counts`].
-fn trace_counts(trace: &[RtkTraceEpoch]) -> [usize; 7] {
-    let mut counts = [0; 7];
+fn trace_counts(trace: &[RtkTraceEpoch]) -> [usize; 9] {
+    let mut counts = [0; 9];
     for line in trace.iter().flat_map(|epoch| &epoch.lines) {
         let index = match line {
             RtkTraceLine::Message {
@@ -438,6 +441,14 @@ fn trace_counts(trace: &[RtkTraceEpoch]) -> [usize; 7] {
                 message: RtkMessage::SlipGeometryFree { .. },
                 ..
             } => 6,
+            RtkTraceLine::Message {
+                message: RtkMessage::SlipForward { .. },
+                ..
+            } => 7,
+            RtkTraceLine::Message {
+                message: RtkMessage::SlipDoppler { .. },
+                ..
+            } => 8,
             _ => continue,
         };
         counts[index] += 1;
@@ -482,8 +493,8 @@ const COLUMNS: [Column; 10] = [
 fn print_information(
     name: &str,
     differences: &[(usize, PosDifference)],
-    counts: [usize; 7],
-    c_counts: [usize; 7],
+    counts: [usize; 9],
+    c_counts: [usize; 9],
 ) {
     for (column, get) in COLUMNS {
         let (at, value) =
@@ -498,8 +509,8 @@ fn print_information(
     }
     println!(
         "{name}: events (point position error, outlier rejected, large residual, position \
-         reset, outage reset, age of differential, geometry-free slip): port {counts:?}, \
-         C {c_counts:?}"
+         reset, outage reset, age of differential, geometry-free slip, loss-of-lock slip, \
+         Doppler slip): port {counts:?}, C {c_counts:?}"
     );
 }
 
@@ -1078,30 +1089,32 @@ fn rtk_double_differences_agree_with_the_c_trace() {
     }
 }
 
-/// The event totals of the fifteen sound runs of test T10 in the order of the 7 slots of
+/// The event totals of the fifteen sound runs of test T10 in the order of the 9 slots of
 /// [`event_counts`]: point position error, outlier rejected, large residual, position reset,
-/// outage reset, age of differential, geometry-free slip. Source: the counts of the stored trace
-/// extracts in `commands.txt`, section 14 (point pos error, outlier rejected, large residual,
-/// "2 reset" (0 in all fifteen runs), udbias, age of differential error and GF jump lines of each
-/// run), counted again on the stored files with `grep -c '<message text>'
-/// testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for example `outlier
-/// rejected`; for the position reset `reset rtk position`).
-const EVENT_TOTALS: [(&str, [usize; 7]); 15] = [
-    ("gps_static", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_nodyn", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_l1", [5, 0, 0, 0, 1, 0, 0]),
-    ("gps_age", [5, 0, 0, 0, 2, 42, 0]),
-    ("gps_outage", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_reject", [5, 1751, 160, 0, 2, 0, 0]),
-    ("gps_gf", [5, 0, 0, 0, 2, 0, 28]),
-    ("gps_mask", [28, 0, 0, 0, 2, 0, 0]),
-    ("gps_niter", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_iono", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_ztd", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_ztdgrad", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_iflc", [5, 0, 0, 0, 1, 0, 0]),
-    ("gps_intp", [5, 0, 0, 0, 2, 0, 0]),
-    ("gps_baselen", [5, 0, 0, 0, 2, 0, 0]),
+/// outage reset, age of differential, geometry-free slip, loss-of-lock slip, Doppler slip.
+/// Source: the counts of the stored trace extracts in `commands.txt`, section 14 (point pos
+/// error, outlier rejected, large residual, "2 reset" (0 in all fifteen runs), udbias, age of
+/// differential error and GF jump lines of each run), counted again on the stored files with
+/// `grep -c '<message text>' testdata/reference/rtk_<run>_trace.txt` (the text of each kind,
+/// for example `outlier rejected`; for the position reset `reset rtk position`; for the last
+/// two slots `slip detected forward` and `slip detected doppler`, 0 in the fifteen GPS runs,
+/// record of RR-71, 1.7).
+const EVENT_TOTALS: [(&str, [usize; 9]); 15] = [
+    ("gps_static", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_nodyn", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_l1", [5, 0, 0, 0, 1, 0, 0, 0, 0]),
+    ("gps_age", [5, 0, 0, 0, 2, 42, 0, 0, 0]),
+    ("gps_outage", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_reject", [5, 1751, 160, 0, 2, 0, 0, 0, 0]),
+    ("gps_gf", [5, 0, 0, 0, 2, 0, 28, 0, 0]),
+    ("gps_mask", [28, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_niter", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_iono", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_ztd", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_ztdgrad", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_iflc", [5, 0, 0, 0, 1, 0, 0, 0, 0]),
+    ("gps_intp", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
+    ("gps_baselen", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
 ];
 
 /// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80), rule R10 (RR-81) and rule OA5
