@@ -1432,10 +1432,13 @@ mod tests {
         );
     }
 
-    /// R6 b, C 865-868: a slip of the second slot resets the bias with 2 frequencies (slot
-    /// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
-    /// slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a bias
-    /// that is not reset keeps its variance plus the noise.
+    /// R6 b, C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies
+    /// (slot 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset
+    /// and a slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a
+    /// bias that is not reset keeps its variance plus the noise. Call 3, without a slip after
+    /// the variance is set to 4.0 again, never resets: the clear of the slip bits (815,
+    /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
+    /// slot of call 2, so the bit of slot 1 does not stay for call 3.
     #[test]
     fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
         let noise = (1e-4 * 1e-4) * 30.0;
@@ -1451,6 +1454,14 @@ mod tests {
             s.call(30.0, &[(rover, base)]);
             let expected = if reset { 900.0 } else { 4.0 + noise };
             assert_eq!(s.states.variance(key), expected, "{frequencies} {slot}");
+            // call 3 without a slip: no reset, the variance is 4.0 plus the noise
+            s.states.init(key, s.states.value(key), 4.0);
+            s.call(30.0, &[make(1)]);
+            assert_eq!(
+                s.states.variance(key),
+                4.0 + noise,
+                "call 3: {frequencies} {slot}"
+            );
         }
         // a call without a slip does not reset
         let mut s = iono_free_setup(2);
