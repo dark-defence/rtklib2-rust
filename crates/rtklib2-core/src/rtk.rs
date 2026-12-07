@@ -30,7 +30,9 @@
 //! * `filter`: the measurement update of the states (C `filter`);
 //! * `residuals`: the zero-difference residuals, the common satellites and the double
 //!   differences (C `zdres`, `selsat`, `ddres`);
-//! * `slip`: the cycle slip detectors (C `detslp_*`);
+//! * `slip`: the cycle slip detectors (C `detslp_*`) and the slot helpers that the residuals
+//!   and the bias update share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free
+//!   coefficients);
 //! * `update`: the time update of the states (C `udstate`);
 //! * `relative`: one epoch (C `rtkpos` and `relpos`) with the solution that C keeps between
 //!   the epochs.
@@ -79,9 +81,11 @@
 //! (`src/rtkpos.c:1053`). With an elevation mask of 0 or below it is still a common satellite (base
 //! elevation 0, lines 1996 and 475); then C adds a phase bias state for it (918-920), and from the
 //! next epoch on that state is part of the offset that `udbias` adds to every phase bias of the
-//! frequency (906-915). In a double difference of two GLONASS satellites with different channels
-//! the offset does not cancel (1320), so the float position and the events (C 747, 851) can
-//! differ.
+//! frequency (906-915). Without the ionosphere-free combination, in a double difference of two
+//! GLONASS satellites with different channels the offset does not cancel (1320), so the float
+//! position and the events (C 747, 851) can differ. With it the biases are in m and a common
+//! offset cancels in the double difference (1327): the float position is the same except in the
+//! last bits, but the bias values and the events (C 747, 851) can differ.
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -92,7 +96,7 @@ use crate::spp::{Solution, Spp, SppOptions};
 use alloc::vec::Vec;
 use core::array;
 use residuals::nonzero;
-use slip::{LLI_HALFC, LLI_SLIP, used_frequencies};
+use slip::{LLI_HALFC, LLI_SLIP, state_frequencies};
 use state::StateKey;
 
 mod atmosphere;
@@ -143,7 +147,7 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
-/// each satellite), no ionosphere-free combination, no baseline constraint and no base
+/// each satellite), the ionosphere-free combination, no baseline constraint and no base
 /// interpolation: [`Rtk::new`] rejects the options that ask for more (see there).
 ///
 /// ```
@@ -199,17 +203,13 @@ impl Rtk {
     /// Gives [`Error::InvalidOptions`] when an option is not valid (the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, a number is not finite or is negative where
     /// it must not be), and for the options that this version does not handle yet:
-    /// `ionosphere` is [`RtkIonosphere::IonoFree`] (the ionosphere-free combination, task
-    /// RR-81), `baseline` is set (the baseline length constraint, task RR-71) or
-    /// `interpolate_base` is true (task RR-71). The ionosphere option
-    /// [`RtkIonosphere::Estimate`] and the troposphere options [`RtkTroposphere::Estimate`] and
+    /// `baseline` is set (the baseline length constraint, task RR-71) or `interpolate_base` is
+    /// true (task RR-71). The ionosphere options [`RtkIonosphere::Estimate`] and
+    /// [`RtkIonosphere::IonoFree`] and the troposphere options [`RtkTroposphere::Estimate`] and
     /// [`RtkTroposphere::EstimateGradient`] are accepted.
     pub fn new(options: RtkOptions) -> Result<Rtk, Error> {
         options.validate()?;
-        if options.ionosphere == RtkIonosphere::IonoFree
-            || options.baseline.is_some()
-            || options.interpolate_base
-        {
+        if options.baseline.is_some() || options.interpolate_base {
             return Err(Error::InvalidOptions);
         }
         let spp = Spp::new(SppOptions {
@@ -328,7 +328,7 @@ impl Rtk {
     /// The ionosphere is the value of the state of the satellite, `None` when it is 0.0 or the
     /// state is not held (C prints `x[II]`, `$ION`, `src/rtkpos.c:282`).
     pub fn satellites(&self) -> Vec<SatelliteStatus> {
-        let count = used_frequencies(&self.options);
+        let count = state_frequencies(&self.options);
         self.tracks
             .iter()
             .map(|(&satellite, track)| {
@@ -423,7 +423,8 @@ pub struct DoubleDifference {
     pub satellite: Satellite,
     /// Phase (C `L`) or code (C `P`); never [`ResidualKind::BaselineLength`].
     pub kind: ResidualKind,
-    /// The frequency index from 0. C: `frq` (printed from 1).
+    /// The frequency index from 0. C: `frq` (printed from 1). It is always 0 with
+    /// [`RtkIonosphere::IonoFree`].
     pub frequency: usize,
     /// The double difference residual (m). C: `v[nv]`.
     pub residual: f64,
@@ -460,7 +461,15 @@ pub enum RtkIonosphere {
     /// No ionosphere state. C: `IONOOPT_OFF` and `IONOOPT_BRDC` give the same RTK result;
     /// `IONOOPT_BRDC` is the default (`src/rtkcmn.c:210`).
     Off,
-    /// The ionosphere-free linear combination. C: `IONOOPT_IFLC`.
+    /// The ionosphere-free linear combination. C: `IONOOPT_IFLC` (option text `dual-freq`).
+    ///
+    /// The combination uses slot 0 and a second slot: slot 1 with 2 frequencies and for
+    /// GLONASS, else slot 2 (C `seliflc`). The states and the residuals have one frequency
+    /// (C `NF`) and the phase biases are in m. [`Rtk::satellites`] gives one
+    /// [`FrequencyStatus`] for each satellite and every [`DoubleDifference`] has the
+    /// frequency 0. The measurement variance is 9 times that of slot 0 (C 445). The cycle
+    /// slip detectors still look at every used slot, and a slip of the second slot resets the
+    /// bias (C 865-868).
     IonoFree,
     /// One ionosphere delay state for each satellite. C: `IONOOPT_EST`.
     Estimate,
@@ -1247,8 +1256,8 @@ mod tests {
     }
 
     /// `Rtk::new` takes the default options, rejects invalid options, and rejects each option
-    /// that a later task of the slice lifts (RR-81: the ionosphere-free combination; RR-71: the
-    /// baseline constraint and the base interpolation).
+    /// that a later task of the slice lifts (RR-71: the baseline constraint and the base
+    /// interpolation).
     #[test]
     fn new_accepts_the_default_and_rejects_the_options_of_later_tasks() {
         assert!(Rtk::new(RtkOptions::default()).is_ok());
@@ -1257,10 +1266,23 @@ mod tests {
             change(&mut options);
             assert_eq!(Rtk::new(options).unwrap_err(), Error::InvalidOptions);
         };
-        rejected(&|o| o.ionosphere = RtkIonosphere::IonoFree);
         rejected(&|o| o.baseline = Some(BaselineConstraint::new(10.0, 0.1)));
         rejected(&|o| o.interpolate_base = true);
         rejected(&|o| o.frequencies = 0); // `validate` runs first
+    }
+
+    /// RR-81, rule R1: `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3
+    /// frequencies (C `rtkinit` takes every `ionoopt`).
+    #[test]
+    fn new_accepts_the_ionosphere_free_combination() {
+        for frequencies in 1..=3 {
+            let options = RtkOptions {
+                frequencies,
+                ionosphere: RtkIonosphere::IonoFree,
+                ..RtkOptions::default()
+            };
+            assert!(Rtk::new(options).is_ok(), "{frequencies}");
+        }
     }
 
     /// RR-70, rule R1: `Rtk::new` takes both estimated troposphere options. C `rtkinit`
@@ -1381,6 +1403,30 @@ mod tests {
                 .iter()
                 .all(|f| f.bias.is_none() && f.bias_variance.is_none())
         );
+    }
+
+    /// RR-81, rule R7, C 225-229: with the ionosphere-free combination each satellite has one
+    /// `FrequencyStatus`, the one of slot 0 with the bias state of slot 0 (in m); without it
+    /// each satellite has one for every used frequency.
+    #[test]
+    fn satellites_has_one_frequency_with_the_ionosphere_free_combination() {
+        for (ionosphere, count) in [(RtkIonosphere::IonoFree, 1), (RtkIonosphere::Off, 2)] {
+            let mut rtk = Rtk::new(RtkOptions {
+                frequencies: 2,
+                ionosphere,
+                ..RtkOptions::default()
+            })
+            .unwrap();
+            let (outage, lock) = (rtk.options.max_outage, rtk.options.min_lock);
+            let g05 = gps(5);
+            rtk.tracks.track_mut(g05, 2, outage, lock);
+            rtk.states.init(StateKey::Bias(0, g05), 1734651.875, 900.0);
+            rtk.states.init(StateKey::Bias(1, g05), 2.5, 4.0);
+            let views = rtk.satellites();
+            assert_eq!(views[0].frequencies.len(), count, "{ionosphere:?}");
+            assert_eq!(views[0].frequencies[0].bias, Some(1734651.875));
+            assert_eq!(views[0].frequencies[0].bias_variance, Some(900.0));
+        }
     }
 
     /// RR-75: a new engine has empty views; the position block is `Some` after `init` of the

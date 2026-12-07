@@ -21,7 +21,7 @@ use super::residuals::{
     DoubleDifferenceInput, common_satellites, double_difference_covariance, double_differences,
     nonzero, zero_difference,
 };
-use super::slip::{LLI_SLIP, receiver_index, track_for, used_frequencies};
+use super::slip::{LLI_SLIP, receiver_index, state_frequencies, track_for};
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
 use super::update::{POSITION_STATES, TimeUpdate, position, update_states};
 use super::{DoubleDifference, DoubleDifferencePass, Receiver, Rtk, RtkEvent, RtkOptions};
@@ -399,7 +399,7 @@ fn relative_position(
         ..
     } = rtk;
     let options: &RtkOptions = options;
-    let nf = used_frequencies(options);
+    let nf = state_frequencies(options); // C nf of relpos, 1986: NF(opt)
     let (rover_records, base_records) = obs.split_at(rover_count);
     for (_, track) in tracks.iter_mut() {
         track.valid = [false; MAX_FREQUENCIES]; // 2003
