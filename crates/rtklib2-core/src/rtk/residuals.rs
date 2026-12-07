@@ -626,6 +626,14 @@ pub(crate) fn double_differences(
     out
 }
 
+/// Whether a pass makes the rows of the measurement update. Only a pass of the iteration loop
+/// does: in the post-fit call C passes `H` as NULL (`src/rtkpos.c:2118`) and every row of `H`
+/// is written under `if (H)` (for example 1147 in `constbl`, 1299 in `ddres`); the residuals
+/// and the variances are made in both.
+fn makes_rows(pass: DoubleDifferencePass) -> bool {
+    matches!(pass, DoubleDifferencePass::Iteration(_))
+}
+
 /// The baseline length constraint. C: `constbl`, `src/rtkpos.c:1118-1156`, called after all
 /// groups when `baseline[0]>0.0` (1431). The residual is the length of the options minus the
 /// length of the baseline from the position states of the pass (1146); the variance is the
@@ -645,7 +653,7 @@ fn baseline_constraint(
     let b = baseline_vector(input.states, input.base_position); // 1128-1131
     let bb = norm(&b); // 1132
     let residual = constraint.length - bb; // 1146
-    let row = matches!(pass, DoubleDifferencePass::Iteration(_)).then(|| Measurement {
+    let row = makes_rows(pass).then(|| Measurement {
         v: residual,
         h: b.iter()
             .enumerate()
@@ -890,8 +898,7 @@ fn pair_row(
         bias_variance: nonzero(input.states.variance(key_j)),
     };
     Some(PairRow {
-        measurement: matches!(pass, DoubleDifferencePass::Iteration(_))
-            .then_some(Measurement { v, h }),
+        measurement: makes_rows(pass).then_some(Measurement { v, h }),
         variances: (ri, rj),
         trace,
     })
