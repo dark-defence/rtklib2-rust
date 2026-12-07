@@ -45,14 +45,6 @@ const SIN_5: f64 = -0.0871557427476582;
 /// Cosine of the angle -5 degrees. C: `COS_5`, `src/ephemeris.c:92`.
 const COS_5: f64 = 0.9961946980917456;
 
-/// Largest PRN of a BeiDou GEO satellite at the low end. C: `prn<=5`,
-/// `src/ephemeris.c:265`.
-const BEIDOU_GEO_LAST_LOW_PRN: u8 = 5;
-
-/// Smallest PRN of a BeiDou GEO satellite at the high end. C: `prn>=59`,
-/// `src/ephemeris.c:265`.
-const BEIDOU_GEO_FIRST_HIGH_PRN: u8 = 59;
-
 /// Step of the difference that gives the satellite velocity and the clock drift (s).
 /// C: `tt=1E-3`, `src/ephemeris.c:554`.
 const VELOCITY_STEP: f64 = 1E-3;
@@ -396,10 +388,7 @@ impl Ephemeris {
         let y = r * math::sin(u);
         let cosi = math::cos(i);
 
-        let prn = self.satellite.prn();
-        let position = if system == System::BeiDou
-            && (prn <= BEIDOU_GEO_LAST_LOW_PRN || prn >= BEIDOU_GEO_FIRST_HIGH_PRN)
-        {
+        let position = if self.satellite.is_beidou_geo() {
             // BeiDou GEO satellite: the orbit is in a frame that is turned by -5 degrees
             let o = self.omg0 + self.omgd * tk - omge * self.toes;
             let sin_o = math::sin(o);

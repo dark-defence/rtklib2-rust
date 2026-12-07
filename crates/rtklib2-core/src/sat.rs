@@ -26,6 +26,14 @@ const QZSS_PRNS: RangeInclusive<u8> = 193..=202;
 /// PRN range of BeiDou. C: `MINPRNCMP`, `MAXPRNCMP`, `src/rtklib.h:210-211`.
 const BEIDOU_PRNS: RangeInclusive<u8> = 1..=50;
 
+/// Largest PRN of a BeiDou GEO satellite at the low end. C: `prn<=5`,
+/// `src/ephemeris.c:265`.
+const BEIDOU_GEO_LAST_LOW_PRN: u8 = 5;
+
+/// Smallest PRN of a BeiDou GEO satellite at the high end. C: `prn>=59`,
+/// `src/ephemeris.c:265`.
+const BEIDOU_GEO_FIRST_HIGH_PRN: u8 = 59;
+
 /// PRN range of NavIC (IRNSS). C: `MINPRNIRN`, `MAXPRNIRN`, `src/rtklib.h:221-222`.
 const NAVIC_PRNS: RangeInclusive<u8> = 1..=14;
 
@@ -161,6 +169,17 @@ impl Satellite {
     pub fn prn(self) -> u8 {
         self.prn
     }
+
+    /// Whether the satellite is a BeiDou GEO satellite, by the rule of C: BeiDou with the
+    /// PRN 1 to 5 or 59 and above (`src/ephemeris.c:265`; the same rule in
+    /// `src/rcv/ublox.c:495`, and the other satellites in `src/rcv/ublox.c:1068`). A
+    /// satellite of another system gives `false`. [`Satellite::new`] makes BeiDou PRNs up
+    /// to 50 only (C `MAXPRNCMP`, `src/rtklib.h:211`), so the PRNs from 59 on are not
+    /// reached.
+    pub fn is_beidou_geo(self) -> bool {
+        self.system == System::BeiDou
+            && (self.prn <= BEIDOU_GEO_LAST_LOW_PRN || self.prn >= BEIDOU_GEO_FIRST_HIGH_PRN)
+    }
 }
 
 impl fmt::Display for Satellite {
@@ -250,6 +269,30 @@ mod tests {
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()
+    }
+
+    /// C `src/ephemeris.c:265`: a BeiDou GEO satellite has `prn<=5||prn>=59`. Of the
+    /// BeiDou PRNs that a satellite can have (1 to 50), exactly 1 to 5 are GEO. A
+    /// satellite of another system is never GEO by this rule.
+    #[test]
+    fn is_beidou_geo_follows_the_c_rule() {
+        for prn in 1..=50 {
+            assert_eq!(
+                sat(System::BeiDou, prn).is_beidou_geo(),
+                prn <= 5,
+                "C{prn:02}"
+            );
+        }
+        for (system, prn) in [
+            (System::Gps, 1),
+            (System::Glonass, 1),
+            (System::Galileo, 1),
+            (System::Qzss, 193),
+            (System::Navic, 1),
+            (System::Sbas, 120),
+        ] {
+            assert!(!sat(system, prn).is_beidou_geo(), "{system:?} {prn}");
+        }
     }
 
     // Source of all expected values: reference/RTKLIB-EX/src/rtkcmn.c:398-530
