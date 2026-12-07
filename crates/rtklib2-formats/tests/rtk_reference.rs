@@ -15,6 +15,7 @@ mod common;
 mod rtk_harness;
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, PointErrorMessage, PosDifference,
@@ -1061,59 +1062,86 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `assert_status_pairing` and `assert_status_views`. The test also asserts the counts of
 /// [`STATUS_RUNS`], so that the comparison is not empty for the target cases: `gps_age` has 42
 /// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject
-/// count of 2 or more. The field "$SAT variance" is a rule for the seventeen sound runs and
-/// information for `multi_kin` and `multi_l3` (`UNSOUND_RUNS`, RR-76: their C covariance is not a
-/// covariance); every other field is a rule for all nineteen runs. Information: the largest
-/// difference of each field with its epoch.
+/// count of 2 or more. The field "$SAT variance" is a rule for the seventeen sound runs, within
+/// `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the host of the stored C
+/// output, and of `%.3f` on another target; RR-146, part 2 of the task record), and information
+/// for `multi_kin` and `multi_l3` (`UNSOUND_RUNS`, RR-76: their C covariance is not a
+/// covariance); every other field is a rule for all nineteen runs. The test checks every run
+/// (helper `check_status_run`), prints the largest difference of each field with its epoch
+/// (information, also for a run that fails), and then fails once with the list of the runs that
+/// failed; the message of each failure is printed before that list.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
+    let mut failed = Vec::new();
     for (name, epochs, singles, dgps, rejects) in STATUS_RUNS {
-        let run = read_rtk_run(name);
-        let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
-        assert_eq!(stat.len(), epochs, "{name}: status epochs");
-        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-        let covariance_rule = !UNSOUND_RUNS.contains(&name);
         let mut largest = FieldLargest::default();
-        let mut next = 0;
-        let (mut single_count, mut dgps_count, mut reject_count) = (0, 0, 0);
-        for (index, rover) in run.rover.iter().enumerate() {
-            let base = run.engine_base(index);
-            let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &run.nav) else {
-                continue;
-            };
-            let c = stat
-                .get(next)
-                .unwrap_or_else(|| panic!("{name}: no status epoch is left"));
-            next += 1;
-            assert_status_pairing(name, index, &solution, c, &mut largest);
-            assert_status_views(
-                &format!("{name}: "),
-                index,
-                &rtk,
-                &solution,
-                c,
-                &mut largest,
-                covariance_rule,
-            );
-            single_count += usize::from(solution.status == SolutionStatus::Single);
-            dgps_count += usize::from(solution.status == SolutionStatus::Dgps);
-            reject_count += rtk
-                .satellites()
-                .iter()
-                .filter(|view| view.spp_valid)
-                .flat_map(|view| &view.frequencies)
-                .filter(|status| status.reject_count >= 2)
-                .count();
-        }
-        assert_eq!(next, epochs, "{name}: Ok epochs");
-        assert_eq!(single_count, singles, "{name}: Single solutions");
-        assert_eq!(dgps_count, dgps, "{name}: Dgps solutions");
-        assert_eq!(
-            reject_count, rejects,
-            "{name}: entries with 2 or more rejects"
-        );
+        let checked = catch_unwind(AssertUnwindSafe(|| {
+            check_status_run(name, epochs, singles, dgps, rejects, &mut largest);
+        }));
         largest.print(name);
+        if checked.is_err() {
+            failed.push(name);
+        }
     }
+    assert!(
+        failed.is_empty(),
+        "T1 fails for the runs {failed:?}; the message of each failure is printed above"
+    );
+}
+
+/// The checks of test T1 for the run `name` of [`STATUS_RUNS`], with its counts. `largest`
+/// gets every difference. Panics at the first difference above its bound.
+fn check_status_run(
+    name: &str,
+    epochs: usize,
+    singles: usize,
+    dgps: usize,
+    rejects: usize,
+    largest: &mut FieldLargest,
+) {
+    let run = read_rtk_run(name);
+    let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
+    assert_eq!(stat.len(), epochs, "{name}: status epochs");
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let covariance_rule = !UNSOUND_RUNS.contains(&name);
+    let mut next = 0;
+    let (mut single_count, mut dgps_count, mut reject_count) = (0, 0, 0);
+    for (index, rover) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &run.nav) else {
+            continue;
+        };
+        let c = stat
+            .get(next)
+            .unwrap_or_else(|| panic!("{name}: no status epoch is left"));
+        next += 1;
+        assert_status_pairing(name, index, &solution, c, largest);
+        assert_status_views(
+            &format!("{name}: "),
+            index,
+            &rtk,
+            &solution,
+            c,
+            largest,
+            covariance_rule,
+        );
+        single_count += usize::from(solution.status == SolutionStatus::Single);
+        dgps_count += usize::from(solution.status == SolutionStatus::Dgps);
+        reject_count += rtk
+            .satellites()
+            .iter()
+            .filter(|view| view.spp_valid)
+            .flat_map(|view| &view.frequencies)
+            .filter(|status| status.reject_count >= 2)
+            .count();
+    }
+    assert_eq!(next, epochs, "{name}: Ok epochs");
+    assert_eq!(single_count, singles, "{name}: Single solutions");
+    assert_eq!(dgps_count, dgps, "{name}: Dgps solutions");
+    assert_eq!(
+        reject_count, rejects,
+        "{name}: entries with 2 or more rejects"
+    );
 }
 
 /// Test T2, rule R2 (RR-75), rule R4 (RR-69), rule R9 (RR-80), rule R10 (RR-81), rule OA4 (RR-71)
