@@ -2655,7 +2655,7 @@ libclang, libc6, libgcc, libstdc, binutils, libbinutils or git):
   libstdc++6:arm64 14.2.0-4ubuntu2~24.04.1
   llvm-18-linker-tools 1:18.1.3-1ubuntu1
 
-Rust (`rustc -vV`):
+Rust (`rustc -vV` and `cargo -V`):
 
   rustc 1.100.1 (20ddd0171 2026-11-25)
   binary: rustc
@@ -2676,39 +2676,53 @@ the trees), <scratch> is the folder of the logs. E means:
 
 Container, packages, Rust (steps 1 to 3):
 
-  docker run -d --name <container> --platform linux/arm64 --mount type=bind,source=<H>,target=/out --workdir /build <image>@sha256:168a88cc...
+  docker image inspect --format '{{.Id}} {{.Architecture}} {{.Os}}' ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+  docker run -d --name <container> --platform linux/arm64 --mount type=bind,source=<H>,target=/out --workdir /build ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 sleep infinity
+  docker inspect -f '{{json .Mounts}}' <container>
   docker exec <container> apt-get update
   docker exec -e DEBIAN_FRONTEND=noninteractive <container> apt-get install -y --no-install-recommends gcc libc6-dev clang binutils curl ca-certificates git
   docker exec <container> sh -c 'dpkg-query -W > /out/dpkg.txt'
   docker exec <container> curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu/rustup-init
-  (the same for rustup-init.sha256; then sha256sum -c; then chmod +x)
+  docker exec <container> curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init.sha256 https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu/rustup-init.sha256
+  docker exec <container> sh -c 'cd /tmp && echo "$(cut -d" " -f1 rustup-init.sha256)  rustup-init" | sha256sum -c -'
+  docker exec <container> chmod +x /tmp/rustup-init
   docker exec E <container> /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1
+  docker exec E <container> rustc -vV
+  docker exec E <container> cargo -V
 
 Trees (step 4). Each tree is a clone of a Git bundle of the task branch, checked out at
-<base>:
+<base> (the bundle is made of any branch that contains <base>; here the task branch):
 
   git -C <main> bundle create <H>/task.bundle task/RR-150-linux-arm64-c
   docker exec <container> git clone -q --no-checkout /out/task.bundle /build/<T>
   docker exec <container> git -C /build/<T> checkout -q --detach <base>
   git -C <main>/reference/RTKLIB-EX archive --format=tar --prefix=reference/RTKLIB-EX/ 62d4677ed8425a4e2748c6d390b500d1afb493fc | docker exec -i <container> tar -x -C /build/repo
 
-<T> is repo, port-m, port-gcc and port-clang. The check after it printed nothing:
-`git -C /build/<T> status --porcelain` for the four trees, and no folder testdata-local.
+<T> is repo, port-m, port-gcc and port-clang. The checks after it: the first printed
+nothing, the second ended with exit 0.
+
+  docker exec <container> sh -c 'for t in repo port-m port-gcc port-clang; do git -C /build/$t status --porcelain; test ! -e /build/$t/testdata-local || echo "FOUND $t"; done'
+  docker exec <container> git -C /build/port-m check-ignore -q testdata-local/ubx/x.ubx
 
 Fetch and cut the network (step 5):
 
   docker exec E -w /build/port-m <container> cargo fetch --locked
   docker network disconnect bridge <container>
+  docker inspect -f '{{json .NetworkSettings.Networks}}' <container>   (prints {})
 
-The two builds (step 6; working folder /build/repo, <ref> is reference/RTKLIB-EX):
+The two builds (step 6; working folder /build/repo, <ref> is reference/RTKLIB-EX). Each
+ran as `docker exec -w /build/repo <container> sh -c 'R=reference/RTKLIB-EX; <command>'`
+with the text `$R` in the command; here `$R` is written out. First:
+
+  docker exec -w /build/repo <container> mkdir -p reference/bin-gcc reference/bin-clang
 
   gcc -O2 -ffp-contract=off -w -std=c99 -Ireference/RTKLIB-EX/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o reference/bin-gcc/rnx2rtkp reference/RTKLIB-EX/app/consapp/rnx2rtkp/rnx2rtkp.c reference/RTKLIB-EX/src/rtkcmn.c reference/RTKLIB-EX/src/trace.c reference/RTKLIB-EX/src/rinex.c reference/RTKLIB-EX/src/rtkpos.c reference/RTKLIB-EX/src/postpos.c reference/RTKLIB-EX/src/solution.c reference/RTKLIB-EX/src/lambda.c reference/RTKLIB-EX/src/geoid.c reference/RTKLIB-EX/src/sbas.c reference/RTKLIB-EX/src/preceph.c reference/RTKLIB-EX/src/pntpos.c reference/RTKLIB-EX/src/ephemeris.c reference/RTKLIB-EX/src/options.c reference/RTKLIB-EX/src/ppp.c reference/RTKLIB-EX/src/ppp_ar.c reference/RTKLIB-EX/src/rtcm.c reference/RTKLIB-EX/src/rtcm2.c reference/RTKLIB-EX/src/rtcm3.c reference/RTKLIB-EX/src/rtcm3e.c reference/RTKLIB-EX/src/ionex.c reference/RTKLIB-EX/src/tides.c reference/RTKLIB-EX/src/sofa.c -lm
   clang: the same command with clang in place of gcc and reference/bin-clang in place of reference/bin-gcc.
 
 Static checks of each program (step 6), on <cc> = gcc and clang:
 
-  objdump -d --no-show-raw-insn reference/bin-<cc>/rnx2rtkp > /out/disasm-<cc>.txt
-  nm -D --undefined-only reference/bin-<cc>/rnx2rtkp > /out/imports-<cc>.txt
+  docker exec <container> sh -c 'objdump -d --no-show-raw-insn /build/repo/reference/bin-<cc>/rnx2rtkp > /out/disasm-<cc>.txt'
+  docker exec <container> sh -c 'nm -D --undefined-only /build/repo/reference/bin-<cc>/rnx2rtkp > /out/imports-<cc>.txt'
   grep -c -E '\bf(n)?m(add|sub)\b' <H>/disasm-<cc>.txt
   grep -o -E '<(sin|cos|sincos|tan|asin|acos|atan|atan2|exp|log|log10|pow|fmod|sqrt)@plt>' <H>/disasm-<cc>.txt | sort | uniq -c
 
@@ -2720,6 +2734,8 @@ Runs and files (steps 7 and 8; the scripts are below):
 
 Comparison A (step 9), with <wt> the worktree of the task and <scratch> the logs:
 
+  awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_nodyn.pos   (probe: prints differences)
+  awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_kin.pos   (probe: prints only lines-that-differ 0)
   sh <H>/scripts/compare.sh <wt>/testdata/reference <wt>/testdata/reference <scratch>/A-self
   sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-gcc <scratch>/A-gcc
   sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-clang <scratch>/A-clang
@@ -2745,21 +2761,42 @@ The lines of test T1 and the check of the trees:
   grep -c -E 'Compiling rtklib2-formats v[0-9.]+ \(/build/port-<T>/crates/rtklib2-formats\)' <log>
   grep -F 'Running ' <log> | grep -c -v -F '/build/target-<T>/'
 
-Static check of the port: `cargo test ... -p rtklib2-formats --test rtk_reference --no-run`
-(debug and release, tree m) and `nm -D --undefined-only` of the test program that it
-prints.
+The three one-line checks on the logs and files of the runs (as used):
 
-Calibration (step 11): `gh run view --repo dark-defence/rtklib2-rust --job 146606455240 --log`,
-the same grep and sort, then `cmp` with the lines of tree m, debug.
+  W (`c n t`), on each rtk_reference log of a tree:
+  grep -h '.pos lines with the whole C text' <rtk log> | awk '{n+=$(NF-2); t+=$NF; c++} END{print c, n, t}'
+  The variance (prints nothing when it holds), on each file of T1 lines:
+  awk '/largest difference of \$SAT variance:/ && $1 != "multi_kin:" && $1 != "multi_l3:" && $7 + 0 > 1.000e-6' <T1 file>
+  The solution lines of rtk_gps_kin whose time text differs (R, C as in rule K1 below):
+  awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{t[i]=$1" "$2; next} t[i]!=$1" "$2{d++} END{print d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos
+
+Static check of the port (tree m; the target folder is /build/target-m):
+
+  docker exec E -e CARGO_TARGET_DIR=/build/target-m -w /build/port-m <container> cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run
+  docker exec E -e CARGO_TARGET_DIR=/build/target-m -w /build/port-m <container> cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run
+  docker exec <container> sh -c 'nm -D --undefined-only <test program> > /out/imports-port-<debug|release>.txt'
+
+where <test program> is the path that the `--no-run` command prints after `Executable
+tests/rtk_reference.rs`.
+
+Calibration (step 11):
+
+  gh run view --repo dark-defence/rtklib2-rust --job 146606455240 --log > <scratch>/ci.log
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <scratch>/ci.log | tr -d '\r' | LC_ALL=C sort > t1-ci.txt
+  cmp t1-ci.txt t1-m-debug.txt
 
 Rule K1 (host; R is <wt>/testdata/reference, C is <H>/c-<cc>):
 
   awk '!/^%/{printf "%s %.0f\n", $1, $2}' R/rtk_gps_kin.pos > k1-M.txt (the same for C: k1-<cc>.txt; cmp)
-  awk '!/^%/{print; exit}' of both .pos files into two files (k2; cmp)
+  awk '!/^%/{print; exit}' R/rtk_gps_kin.pos > k2-M.txt (the same for C: k2-<cc>.txt; cmp)
+  cmp k1-M.txt k1-<cc>.txt and cmp k2-M.txt k2-<cc>.txt
   awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{q[i]=$6; next} q[i]!=$6{d++; print "epoch", i-1, $1, $2, "M-Q", q[i], "Z-Q", $6} END{print "q", d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos   (k3)
 
 Checks D1 to D4 of the rule for comparison B (host; R, C as above, L the folder of the
-logs; the run list is the order of RTK_RUNS in tests/common/mod.rs):
+logs; the run list is the order of RTK_RUNS in tests/common/mod.rs, <the 20 runs> is:
+gps_kin gps_static gps_nodyn gps_l1 gps_age gps_outage gps_reject gps_gf gps_mask
+gps_niter gps_iono gps_ztd gps_ztdgrad gps_iflc gps_baselen gps_intp multi_kin
+multi_static multi_dop multi_l3):
 
   D1: for s in .pos .pos.stat _trace.txt; do for r in <the 20 runs>; do m=$(wc -c < R/rtk_$r$s | tr -d ' '); z=$(wc -c < C/rtk_$r$s | tr -d ' '); [ "$m" = "$z" ] || echo "$s $r $z $m"; done; done > L/sizes-<cc>.txt
   D2: awk '!seen[$1]++ {t = ($1 == ".pos" ? "solution_files_have_the_counts_of_section_14" : ($1 == ".pos.stat" ? "status_files_have_the_counts_of_section_14" : "trace_extracts_have_the_counts_of_section_14")); print t, $2, $3, $4}' L/sizes-<cc>.txt | LC_ALL=C sort > L/predicted-<cc>.txt
@@ -2794,7 +2831,9 @@ the totals of the run with the stored files, less the predicted failures.
      platform take their place. Such a failure is no stop when comparison A predicts it
      exactly (part (g2)).
 
-The four scripts as used (the files of <H>/scripts/):
+The four scripts as used (the files of <H>/scripts/). Each line of the four scripts is
+indented here by two spaces; remove these two spaces to get the files (the end line EOF
+of the here-document in assemble.sh must start in column 1):
 
 --- run_c.sh
   #!/bin/sh
@@ -3208,7 +3247,8 @@ each workspace log (compiling lines of rtklib2-formats, `Running` lines outside 
 target folder of the tree): 1 and 0 for every tree and every log. Each file of T1 lines has
 202 lines; for every tree the debug file equals the release file.
 
-Lines `.pos lines with the whole C text` (`c n t` of the awk of the task record):
+Lines `.pos lines with the whole C text` (`c n t`: runs, lines with the whole C text,
+solution lines; awk of part (c)):
 
   tree m (stored files):  debug 20 1345 2307, release 20 1345 2307
   tree gcc:               debug 20 2307 2307, release 20 2307 2307
