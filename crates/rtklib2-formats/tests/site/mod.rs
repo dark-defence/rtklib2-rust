@@ -6,7 +6,7 @@
 //!
 //! * ASCII text. Lines are split at LF; a CR before the LF is dropped.
 //! * A line is skipped when it is empty or blank, or when its first character that is
-//!   not blank is `#`. A comment may name the sources.
+//!   not blank is `#`. A comment may name the sources; it never goes to Jira.
 //! * Every other line has exactly 2 fields, split at blanks or tabs: a key and a number.
 //! * Keys, each exactly once, in any order: `latitude_deg` (WGS84 latitude in decimal
 //!   degrees, north positive, -90 to 90), `longitude_deg` (WGS84 longitude in decimal
@@ -14,6 +14,9 @@
 //!   WGS84 ellipsoid in m, -1000 to 10000; it is not the height above sea level).
 //! * A number is what `f64::from_str` takes, and it must be finite. A value on a limit is
 //!   accepted.
+//! * Template for the writer of the file (4 lines): `# antenna point of zedf9p_20261205
+//!   (RR-145)`, `latitude_deg <degrees>`, `longitude_deg <degrees>`,
+//!   `ellipsoidal_height_m <metres>`.
 //!
 //! This module owns the format, the parser, the measure, the bands, the rule and the
 //! count line. No item prints, and no item has `panic!`, `assert!`, `unwrap` or `expect`:

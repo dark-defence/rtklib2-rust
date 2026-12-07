@@ -4,11 +4,11 @@
 //! test data folder.
 //!
 //! The source of the expected values is source 4 of "Checks without a C result" in
-//! `CLAUDE.md` (made-up data with a known answer), written by hand. For SC1 the truth
-//! ECEF position comes from the definition of WGS84 (`RE_WGS84` and `FE_WGS84`, NIMA
-//! technical report on WGS84, as `rtklib2_core::consts`) and from the axes of the local frame (east, north,
-//! up; at latitude 0 and longitude 0 as utest3 of `test/utest/t_coord.c`). No expected
-//! value comes from the code under test.
+//! `CLAUDE.md` (made-up data with a known answer), written by hand. For SC1 the truth ECEF
+//! position comes from the definition of WGS84 (`RE_WGS84` and `FE_WGS84`, NIMA technical
+//! report on WGS84, as `rtklib2_core::consts`) and from the axes of the local frame (east,
+//! north, up; at latitude 0 and longitude 0 as utest3 of `test/utest/t_coord.c`). No
+//! expected value comes from the code under test.
 
 mod site;
 

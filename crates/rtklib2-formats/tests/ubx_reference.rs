@@ -1853,8 +1853,8 @@ fn local_site_gps() {
 }
 
 /// Rules ST0 to ST6 for the run of five systems (run 8: the 3.04 observation file and the
-/// 3.05 navigation file of run 6, `-sys G,R,E,J,C`, the options of the GUI, as the
-/// SPP test of run 8 of this file). It measures the distance of each solved epoch from the site
+/// 3.05 navigation file of run 6, `-sys G,R,E,J,C`, the options of the GUI, as
+/// `local_spp_305nav_all`). It measures the distance of each solved epoch from the site
 /// point (D4 of RR-145) against a truth from outside: a map point and a terrain height (T1
 /// and T2 of RR-145). It finds only gross errors and gives no accuracy figure. The bounds
 /// are the constants of `site/mod.rs` (D5 of RR-145).
