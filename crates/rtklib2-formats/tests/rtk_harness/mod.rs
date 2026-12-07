@@ -279,6 +279,11 @@ fn assert_within(
     );
 }
 
+/// The absolute difference of a view value and a C value, `None` read as 0.0.
+fn optional_difference(port: Option<f64>, c: f64) -> f64 {
+    (port.unwrap_or(0.0) - c).abs()
+}
+
 /// Compares a view value with a C value, `None` read as 0.0. A `None` pairs with the C value
 /// 0.0 exactly.
 fn assert_optional(
@@ -296,13 +301,7 @@ fn assert_optional(
             place.0, place.1
         );
     }
-    assert_within(
-        place,
-        field,
-        (port.unwrap_or(0.0) - c).abs(),
-        bound,
-        largest,
-    );
+    assert_within(place, field, optional_difference(port, c), bound, largest);
 }
 
 /// The systems of the clock values `dtr[1]` to `dtr[5]` that `$CLK` prints, in this order: the
@@ -640,7 +639,7 @@ pub fn assert_status_views(
                 largest,
             );
         } else {
-            let difference = (status.bias_variance.unwrap_or(0.0) - c.bias_variance).abs();
+            let difference = optional_difference(status.bias_variance, c.bias_variance);
             largest.add(field, index, difference);
         }
     }
@@ -757,7 +756,7 @@ pub fn assert_double_differences(
                 largest,
             );
         } else {
-            let difference = (row.bias_variance.unwrap_or(0.0) - line.bias_variance).abs();
+            let difference = optional_difference(row.bias_variance, line.bias_variance);
             largest.add("P", index, difference);
         }
     }
