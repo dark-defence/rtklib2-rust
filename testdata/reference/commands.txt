@@ -2173,11 +2173,14 @@ gps_nodyn and the 14 other runs of list L are sound by (a) and (b). A deviation 
 kinematic run is a rule only after the second gate of epic RR-62, section 8 (comment
 19556). Comment 19554 measured it below the bound for gps_nodyn, gps_l1, gps_age,
 gps_outage, gps_reject, gps_gf, gps_mask, gps_niter and multi_dop, the task RR-70 for
-gps_ztd and gps_ztdgrad, the task RR-80 for gps_iono and the task RR-81 for gps_iflc.
-It is open for gps_intp and gps_baselen. The tables that measure how far the
-deviations of each run move when the last bit of the input changes are in the Jira
-issues RR-76 (planner decision, comment 19554), RR-70 (comments 19710 and 19717),
-RR-80 and RR-81 (the gate table of the implementer of each); they are measures of the
+gps_ztd and gps_ztdgrad, the task RR-80 for gps_iono, the task RR-81 for gps_iflc and
+the task RR-71 for gps_intp. For gps_baselen the task RR-71 found outcome G5 of rule G
+(RR-71, part 5 of the task record): a deviation is above the bound in the debug build,
+the release build gives the whole C text in all 115 lines, and the six deviations of
+gps_baselen are information. The tables that measure how far the deviations of each
+run move when the last bit of the input changes are in the Jira issues RR-76 (planner
+decision, comment 19554), RR-70 (comments 19710 and 19717), RR-80, RR-81 and RR-71
+(the gate table of the implementer of each); they are measures of the
 port, not of the C output.
 
 Size of the new data files of the task RR-63 (bytes, without commands.txt):

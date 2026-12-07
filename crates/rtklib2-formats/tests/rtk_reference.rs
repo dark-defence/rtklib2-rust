@@ -38,6 +38,12 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
 use rtklib2_core::time::Time;
 
+/// A deviation bound that no finite difference is above: the six deviations of a run are
+/// information (S-R21), printed by `print_largest`. The doc of each test that uses it names the
+/// reason: outcome G2 or G5 of the one-unit gate (rule G of RR-70, part 5 of the task record of
+/// RR-71) or a run that is not sound (RR-76).
+const DEVIATIONS_AS_INFORMATION: f64 = f64::INFINITY;
+
 /// Number of epochs of every run and of every trace extract (RR-63, `commands.txt`,
 /// section 14).
 const EPOCHS: usize = 120;
@@ -764,13 +770,22 @@ fn rtk_gps_intp_agrees_with_the_c_program() {
 /// `constbl`, `src/rtkpos.c:1118-1156`) is a row of each pass. 115 `Ok` epochs (Q2) and 5 `Err`
 /// epochs of C; 2 outage resets; its trace extract has the `3 sat=` and `3 constbl` lines
 /// (filter C, the `Filter:` line of `rtk_gps_baselen` in `commands.txt`). The rules and the
-/// information are those of [`check_pair_run`], with the six deviations within
-/// `RTK_KINEMATIC_DEVIATION_BOUND` (the bound of rule G until the gate is done). Source: the
-/// stored `rtk_gps_baselen.pos` (115 lines), its trace extract and its option file
-/// (`commands.txt`, section 14).
+/// information are those of [`check_pair_run`], but the six deviations are information
+/// (`DEVIATIONS_AS_INFORMATION`): outcome G5 of the one-unit gate (rule G of RR-70, part 5 of
+/// the task record of RR-71). D, the largest of the six deviation differences, is 1.617e-3 in
+/// the debug build (sdne, epoch 114), 4.994e-5 in the release build, 9.824e-4 in the debug build
+/// with the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.069e-3 in the release
+/// build with the probe (macOS ARM64). The release build, whose sine and cosine have the bits of
+/// the C program (K15), gives the whole C text in 115 of 115 lines. The planner's reading of the
+/// size (not measured): every epoch starts the position with the variance 900 m2 (C `VAR_POS`,
+/// lines 66 and 509), and one update with the row (variance 1e-4 m2) brings the horizontal
+/// variances to about 5e-5 m2, about two orders below `gps_nodyn`; the update subtracts numbers
+/// that agree in about seven digits, so a change in the last bit of an input moves the
+/// deviations by up to about 1.6e-3 m. Source: the stored `rtk_gps_baselen.pos` (115 lines),
+/// its trace extract and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_baselen_agrees_with_the_c_program() {
-    check_pair_run("gps_baselen", RTK_KINEMATIC_DEVIATION_BOUND);
+    check_pair_run("gps_baselen", DEVIATIONS_AS_INFORMATION);
 }
 
 /// Test C. Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the
