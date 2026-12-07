@@ -437,6 +437,10 @@ pub(crate) fn double_difference_covariance(
     r
 }
 
+/// The variance of the reference part of the baseline length row (C `Ri[index]` of `constbl`,
+/// `src/rtkpos.c:1150`): the row has no reference satellite.
+pub(super) const BASELINE_REFERENCE_VARIANCE: f64 = 0.0;
+
 /// The inputs of [`double_differences`]. C: the arguments of `ddres` that the float path
 /// reads.
 pub(crate) struct DoubleDifferenceInput<'a> {
@@ -613,7 +617,7 @@ pub(crate) fn double_differences(
         }
     }
     if let Some((residual, row)) = baseline_constraint(input, pass) {
-        out.reference_variances.push(0.0); // 1150
+        out.reference_variances.push(BASELINE_REFERENCE_VARIANCE); // 1150
         out.satellite_variances.push(residual.variance);
         out.group_sizes.push(1); // 1432-1433
         out.rows.extend(row);

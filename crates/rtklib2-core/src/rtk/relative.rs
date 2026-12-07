@@ -10,21 +10,30 @@
 //! one left (for example the start position of the single point position and the time
 //! difference `tt`).
 //!
+//! The time interpolation of the base residuals (`intpres`, 2022-2024, module `interpolation`)
+//! and the epoch counter that only it reads (`rtk->epoch`, 2453) are ported: the counter is
+//! one more after every call of `relpos`, whatever it returns. The baseline length constraint
+//! (`constbl`) is a row of each pass of the double differences, and its post-fit test is in
+//! [`post_fit_test`].
+//!
 //! Not ported here, with its owner: the static start (`src/rtkpos.c:2386-2394`) and the
-//! ambiguity resolution (2139-2191, S5, the fields `nfix` and `fix` stay 0), the base
-//! interpolation (2022-2024, task RR-71), the epoch counter (2453, read only by `intpres`,
-//! task RR-71), the status output (`outsolstat`, S6), the moving base and the single and PPP
-//! modes (`src/rtkpos.c:2397-2410` and `2417-2449`, out of milestone 1).
+//! ambiguity resolution (2139-2191, S5, the fields `nfix` and `fix` stay 0), the status output
+//! (`outsolstat`, S6), the moving base and the single and PPP modes (`src/rtkpos.c:2397-2410`
+//! and `2417-2449`, out of milestone 1).
 
 use super::filter;
+use super::interpolation::{BaseInterpolation, interpolate_base};
 use super::residuals::{
-    DoubleDifferenceInput, common_satellites, double_difference_covariance, double_differences,
-    nonzero, zero_difference,
+    BASELINE_REFERENCE_VARIANCE, DoubleDifferenceInput, common_satellites,
+    double_difference_covariance, double_differences, nonzero, zero_difference,
 };
 use super::slip::{LLI_SLIP, receiver_index, state_frequencies, track_for};
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
 use super::update::{POSITION_STATES, TimeUpdate, position, update_states};
-use super::{DoubleDifference, DoubleDifferencePass, Receiver, Rtk, RtkEvent, RtkOptions};
+use super::{
+    BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
+    RtkEvent, RtkOptions,
+};
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
 use crate::geometry::sqrt_or_zero;
@@ -211,6 +220,7 @@ pub(super) fn solve(
 ) -> Result<Solution, Error> {
     rtk.events.clear();
     rtk.double_differences.clear();
+    rtk.baseline_residuals.clear();
     // `procpos` and `sortobs`; an epoch without records is skipped (D15, `src/postpos.c:461`)
     let rover = prepare(rover, &rtk.options.systems);
     if rover.satellites.is_empty() {
@@ -251,10 +261,13 @@ pub(super) fn solve(
     if base.satellites.is_empty() {
         rtk.events.push(RtkEvent::NoBaseObservations); // 2413
         failure = Some(Error::NoBaseObservations);
-    } else if let Err(error) =
-        relative_position(rtk, (&rover, &base), &obs, rover_count, base_position, nav)
-    {
-        failure = Some(error);
+    } else {
+        let result = relative_position(rtk, (&rover, &base), &obs, rover_count, base_position, nav);
+        // 2453: after every call of `relpos`; the early returns above (2379, 2416) come before
+        rtk.relative_calls = rtk.relative_calls.saturating_add(1);
+        if let Err(error) = result {
+            failure = Some(error);
+        }
     }
     debug_assert!(
         rtk.states.keys().iter().all(|key| match key {
@@ -380,6 +393,12 @@ fn covariance_block(states: &States, first: usize, yz: (usize, usize)) -> [[f64;
 /// branch. Gives the error of the step that ended the epoch; the status of the solution is
 /// then not changed by the step (it stays as the single point position left it), except
 /// where C writes the float solution after a failed iteration (2192-2231).
+///
+/// With [`RtkOptions::interpolate_base`] the residuals of the base change after their
+/// `zdres` and before the age test: see [`interpolate_base`] (C `intpres`, 2022-2024). The
+/// time difference `dt` is the value that `intpres` returns, else the plain difference of the
+/// two times (2025). It is the age of the solution (2030, with the test of 2031), and it is
+/// the time difference of the clock term of the variance (`varerr` of `ddres`, 1384-1391).
 fn relative_position(
     rtk: &mut Rtk,
     (rover, base): (&ObsEpoch, &ObsEpoch),
@@ -396,6 +415,9 @@ fn relative_position(
         tt,
         events,
         double_differences: trace,
+        baseline_residuals,
+        saved_base,
+        relative_calls,
         ..
     } = rtk;
     let options: &RtkOptions = options;
@@ -409,7 +431,7 @@ fn relative_position(
     // 2009: both epochs select the ephemeris with the time of the first rover observation
     let rover_states = satellite_states(rover, rover.time, nav);
     let base_states = satellite_states(base, rover.time, nav);
-    let base_differences = match zero_difference(
+    let mut base_differences = match zero_difference(
         Receiver::Base,
         base_records,
         &base_states,
@@ -423,8 +445,24 @@ fn relative_position(
             return Err(error);
         }
     };
-    // Seam RR-71: with `interpolate_base` C interpolates the base residuals here (2022-2024).
-    let dt = rover.time - base.time; // 2025
+    let dt = if options.interpolate_base {
+        // 2022-2024: the base residuals change in place, before the age test and `selsat`
+        interpolate_base(
+            saved_base,
+            *relative_calls,
+            &BaseInterpolation {
+                rover_time: rover.time,
+                base,
+                base_records,
+                base_position,
+                options,
+                nav,
+            },
+            &mut base_differences,
+        )
+    } else {
+        rover.time - base.time // 2025
+    };
     solution.age = dt as f32; // 2030
     if f64::from(solution.age).abs() > options.max_age {
         let age = f64::from(solution.age);
@@ -513,6 +551,7 @@ fn relative_position(
             DoubleDifferencePass::Iteration(iteration),
         );
         trace.extend(dd.trace);
+        baseline_residuals.extend(dd.baseline);
         let count = dd.rows.len();
         if count < MIN_DOUBLE_DIFFERENCES {
             events.push(RtkEvent::TooFewDoubleDifferences { count }); // 2097
@@ -561,8 +600,9 @@ fn relative_position(
             events,
             DoubleDifferencePass::PostFit,
         ); // 2118
-        post_fit_test(&dd.trace, events); // 2121
+        post_fit_test(&dd.trace, dd.baseline.as_ref(), events); // 2121
         trace.extend(dd.trace);
+        baseline_residuals.extend(dd.baseline);
         // `valpos` always gives 1, so the line 2137 (`stat=SOLQ_NONE`) can not be reached
         *states = xp; // 2124-2125
         solution.ns = 0; // 2128
@@ -620,11 +660,21 @@ fn relative_position(
     failure.map_or(Ok(()), Err)
 }
 
-/// The post-fit residual test. C: `valpos`, `src/rtkpos.c:1948-1969`: for each double
-/// difference with `v*v > thres*thres * R[i+i*nv]`, the message "large residual". `R` on
-/// the diagonal is the variance of the first satellite plus the one of the second
-/// (`ddcov`, 1112). It always gives 1.
-fn post_fit_test(trace: &[DoubleDifference], events: &mut Vec<RtkEvent>) {
+/// The post-fit residual test. C: `valpos`, `src/rtkpos.c:1948-1969`: for each row with
+/// `v*v > thres*thres * R[i+i*nv]`, the message "large residual". `R` on the diagonal is the
+/// variance of the first satellite plus the one of the second (`ddcov`, 1112). It always
+/// gives 1.
+///
+/// The rows are the double differences of `trace` in order, then the baseline length row of
+/// `baseline` when there is one: it is the last row of C `v` (1431-1433). Its diagonal element
+/// is the variance of the reference (0.0) plus the variance of the row, and its event has no
+/// satellites, the kind [`ResidualKind::BaselineLength`] and the frequency 0 (C prints it as
+/// "sat= 0- 0 C1", 1960-1966).
+fn post_fit_test(
+    trace: &[DoubleDifference],
+    baseline: Option<&BaselineResidual>,
+    events: &mut Vec<RtkEvent>,
+) {
     let fact = POST_FIT_THRESHOLD * POST_FIT_THRESHOLD; // 1951
     for row in trace {
         let variance = row.reference_variance + row.satellite_variance;
@@ -640,6 +690,21 @@ fn post_fit_test(trace: &[DoubleDifference], events: &mut Vec<RtkEvent>) {
             satellite: Some(row.satellite),
             kind: row.kind,
             frequency: row.frequency,
+            residual: row.residual,
+            sigma: sqrt_or_zero(variance), // 1965-1966
+        });
+    }
+    if let Some(row) = baseline {
+        // `Ri` 0.0 (1150) and `Rj` the square of the sigma (1151): never -0.0, as above
+        let variance = BASELINE_REFERENCE_VARIANCE + row.variance; // 1112
+        if row.residual * row.residual <= fact * variance {
+            return; // 1959, false for NaN
+        }
+        events.push(RtkEvent::LargeResidual {
+            reference: None,
+            satellite: None,
+            kind: ResidualKind::BaselineLength,
+            frequency: 0,
             residual: row.residual,
             sigma: sqrt_or_zero(variance), // 1965-1966
         });
@@ -902,5 +967,163 @@ mod tests {
             Some(&RtkEvent::AgeOfDifferential { age })
         );
         assert_eq!(age, f64::from(0.005_f32));
+    }
+
+    // ---- the epoch counter (2453) ----
+
+    /// An engine for the tests of the counter, and its counter after one `solve`.
+    fn counter_after(
+        options: RtkOptions,
+        rover: &ObsEpoch,
+        base: &ObsEpoch,
+        base_position: &[f64; 3],
+    ) -> (Result<Solution, Error>, u32) {
+        let mut rtk = Rtk::new(options).unwrap();
+        let result = rtk.solve(rover, base, base_position, &empty_nav());
+        (result, rtk.relative_calls)
+    }
+
+    /// D17, C 461 of `postpos.c`: a rover epoch without records is skipped before `rtkpos`, so
+    /// the counter stays 0.
+    #[test]
+    fn the_counter_does_not_count_a_rover_epoch_without_records() {
+        let empty = epoch(start(), Vec::new());
+        let base = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let (result, calls) = counter_after(gps_only(), &empty, &base, &BASE);
+        assert_eq!(result, Err(Error::NoObservations));
+        assert_eq!(calls, 0);
+    }
+
+    /// D18, C 2377-2380: without dynamics a failed point position returns before `relpos`;
+    /// the counter stays 0.
+    #[test]
+    fn the_counter_does_not_count_a_failed_point_position_without_dynamics() {
+        let options = RtkOptions {
+            dynamics: false,
+            ..gps_only()
+        };
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let (result, calls) = counter_after(options, &rover, &base, &BASE);
+        assert_eq!(result, Err(Error::TooFewSatellites { used: 0 }));
+        assert_eq!(calls, 0);
+    }
+
+    /// D19, C 2412-2416: with dynamics a base epoch without records returns before `relpos`;
+    /// the counter stays 0.
+    #[test]
+    fn the_counter_does_not_count_an_empty_base_epoch() {
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), Vec::new());
+        let (result, calls) = counter_after(gps_only(), &rover, &base, &BASE);
+        assert_eq!(result, Err(Error::NoBaseObservations));
+        assert_eq!(calls, 0);
+    }
+
+    /// D20, C 2452-2453: `relpos` that fails (the base position is the origin, so the zero
+    /// differences of the base fail at 2016) still counts: 1 after the first call, 2 after
+    /// the second. A call that returns early (the empty base epoch) between them does not
+    /// count. The branch where `relative_position` gives `Ok` is covered by the stored run
+    /// gps_intp, where the counter changes the result of the second call.
+    #[test]
+    fn the_counter_counts_every_call_of_the_relative_step() {
+        let mut rtk = Rtk::new(gps_only()).unwrap();
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let empty = epoch(start(), Vec::new());
+        let origin = [0.0; 3];
+        let result = rtk.solve(&rover, &base, &origin, &empty_nav());
+        assert_eq!(result, Err(Error::BasePositionUnknown));
+        assert_eq!(rtk.relative_calls, 1);
+        assert_eq!(
+            rtk.solve(&rover, &empty, &origin, &empty_nav()),
+            Err(Error::NoBaseObservations)
+        );
+        assert_eq!(rtk.relative_calls, 1);
+        let result = rtk.solve(&rover, &base, &origin, &empty_nav());
+        assert_eq!(result, Err(Error::BasePositionUnknown));
+        assert_eq!(rtk.relative_calls, 2);
+    }
+
+    // ---- the post-fit test of the baseline row ----
+
+    /// A double difference row for `post_fit_test`: the residual and the two variances.
+    fn dd_row(residual: f64, reference_variance: f64, satellite_variance: f64) -> DoubleDifference {
+        DoubleDifference {
+            pass: DoubleDifferencePass::PostFit,
+            reference: sat(System::Gps, 1),
+            satellite: sat(System::Gps, 2),
+            kind: ResidualKind::Phase,
+            frequency: 0,
+            residual,
+            reference_variance,
+            satellite_variance,
+            lock: 0,
+            bias: None,
+            bias_variance: None,
+        }
+    }
+
+    fn baseline_row(residual: f64, variance: f64) -> BaselineResidual {
+        BaselineResidual {
+            pass: DoubleDifferencePass::PostFit,
+            residual,
+            variance,
+        }
+    }
+
+    /// D26, C 1958-1966: the baseline row is the last row of `v`. `R` on its diagonal is
+    /// 0.0 + 0.25. With `v` 2.5: 6.25 > 16 * 0.25 = 4, so the event comes, after the event of
+    /// the double difference (residual 3.0, variances 0.25 and 0.0: 9 > 4), with no satellites,
+    /// the kind `BaselineLength`, the frequency 0 and `sigma` 0.5. With `v` 2.0: 4 == 4, no
+    /// event (the strict test of 1959); a negative residual of the same size is the same.
+    #[test]
+    fn the_baseline_row_is_the_last_row_of_the_post_fit_test() {
+        let trace = [dd_row(3.0, 0.25, 0.0)];
+        let mut events = Vec::new();
+        post_fit_test(&trace, Some(&baseline_row(2.5, 0.25)), &mut events);
+        assert_eq!(
+            events,
+            [
+                RtkEvent::LargeResidual {
+                    reference: Some(sat(System::Gps, 1)),
+                    satellite: Some(sat(System::Gps, 2)),
+                    kind: ResidualKind::Phase,
+                    frequency: 0,
+                    residual: 3.0,
+                    sigma: 0.5,
+                },
+                RtkEvent::LargeResidual {
+                    reference: None,
+                    satellite: None,
+                    kind: ResidualKind::BaselineLength,
+                    frequency: 0,
+                    residual: 2.5,
+                    sigma: 0.5,
+                },
+            ]
+        );
+        for residual in [2.0, -2.0] {
+            let mut events = Vec::new();
+            post_fit_test(&[], Some(&baseline_row(residual, 0.25)), &mut events);
+            assert!(events.is_empty(), "{residual}");
+        }
+        let mut events = Vec::new();
+        post_fit_test(&trace[..0], None, &mut events);
+        assert!(events.is_empty());
+    }
+
+    /// C 1959 with NaN: `v*v<=fact*R` is false for a NaN residual or a NaN variance, so the
+    /// event comes, with `sigma` 0.0 for a NaN variance (`SQRT`, `src/rtkpos.c:61`). No panic.
+    #[test]
+    fn a_nan_baseline_row_gives_the_event_as_c_does() {
+        let mut events = Vec::new();
+        post_fit_test(&[], Some(&baseline_row(f64::NAN, 0.25)), &mut events);
+        post_fit_test(&[], Some(&baseline_row(1.0, f64::NAN)), &mut events);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[1],
+            RtkEvent::LargeResidual { sigma, .. } if sigma == 0.0
+        ));
     }
 }

@@ -149,8 +149,8 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
-/// each satellite), the ionosphere-free combination, no baseline constraint and no base
-/// interpolation: [`Rtk::new`] rejects the options that ask for more (see there).
+/// each satellite), the ionosphere-free combination, the baseline length constraint and the
+/// time interpolation of the base residuals.
 ///
 /// ```
 /// use rtklib2_core::Error;
@@ -197,6 +197,15 @@ pub struct Rtk {
     events: Vec<RtkEvent>,
     /// The double differences of every pass of the last call.
     double_differences: Vec<DoubleDifference>,
+    /// The baseline length rows of every pass of the last call.
+    baseline_residuals: Vec<BaselineResidual>,
+    /// The base epoch that the interpolation keeps (C `rtk->intpres_obsb` and `intpres_nb`,
+    /// `src/rtklib.h:1243-1245`); `None` is `intpres_nb` 0 (`rtkinit`, 2272).
+    saved_base: Option<interpolation::SavedBase>,
+    /// The number of calls of the relative step so far (C `rtk->epoch`, 0 in `rtkinit` 2255,
+    /// one more after each call of `relpos`, 2453). Only the interpolation reads it, and only
+    /// to test for 0, so it stops at the largest value.
+    relative_calls: u32,
 }
 
 impl Rtk {
@@ -204,16 +213,13 @@ impl Rtk {
     ///
     /// Gives [`Error::InvalidOptions`] when an option is not valid (the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, a number is not finite or is negative where
-    /// it must not be), and for the options that this version does not handle yet:
-    /// `baseline` is set (the baseline length constraint, task RR-71) or `interpolate_base` is
-    /// true (task RR-71). The ionosphere options [`RtkIonosphere::Estimate`] and
-    /// [`RtkIonosphere::IonoFree`] and the troposphere options [`RtkTroposphere::Estimate`] and
-    /// [`RtkTroposphere::EstimateGradient`] are accepted.
+    /// it must not be). The ionosphere options [`RtkIonosphere::Estimate`] and
+    /// [`RtkIonosphere::IonoFree`], the troposphere options [`RtkTroposphere::Estimate`] and
+    /// [`RtkTroposphere::EstimateGradient`], the baseline length constraint
+    /// ([`RtkOptions::baseline`]) and the base interpolation ([`RtkOptions::interpolate_base`])
+    /// are accepted.
     pub fn new(options: RtkOptions) -> Result<Rtk, Error> {
         options.validate()?;
-        if options.baseline.is_some() || options.interpolate_base {
-            return Err(Error::InvalidOptions);
-        }
         let spp = Spp::new(SppOptions {
             elevation_mask: options.elevation_mask,
             systems: options.systems.clone(),
@@ -228,6 +234,9 @@ impl Rtk {
             tt: 0.0,
             events: Vec::new(),
             double_differences: Vec::new(),
+            baseline_residuals: Vec::new(),
+            saved_base: None,
+            relative_calls: 0,
         })
     }
 
@@ -236,7 +245,10 @@ impl Rtk {
     /// `rover` and `base` are the observations of the two receivers, `base_position` is the
     /// ECEF position of the base station (m, C `rtk->rb`, `src/rtkpos.c:2360-2363`). The base
     /// epoch is the one that the caller paired with the rover epoch (the closest base epoch
-    /// in time: C `inputobs`, `src/postpos.c:285-296`); the engine does not pair. Records of
+    /// in time: C `inputobs`, `src/postpos.c:285-296`); the engine does not pair. With
+    /// [`RtkOptions::interpolate_base`] C pairs the rover epoch with the first base epoch
+    /// whose time is later than the rover time minus 0.025 s (`src/postpos.c:276-283`); the age
+    /// of the solution is then the value of the interpolation (see there). Records of
     /// systems that are not in [`RtkOptions::systems`] are dropped first, as C `rnx2rtkp`
     /// does (`src/postpos.c:457-461`).
     ///
@@ -292,8 +304,8 @@ impl Rtk {
     ///
     /// The static start of C (`src/rtkpos.c:2386-2394`) is not ported.
     ///
-    /// The views [`Rtk::satellites`], [`Rtk::states`] and [`Rtk::double_differences`] show the
-    /// state after the call.
+    /// The views [`Rtk::satellites`], [`Rtk::states`], [`Rtk::double_differences`] and
+    /// [`Rtk::baseline_residuals`] show the state after the call.
     ///
     /// [`SolutionStatus::Float`]: crate::spp::SolutionStatus::Float
     /// [`SolutionStatus::Dgps`]: crate::spp::SolutionStatus::Dgps
@@ -399,6 +411,14 @@ impl Rtk {
     /// the start of each call.
     pub fn double_differences(&self) -> &[DoubleDifference] {
         &self.double_differences
+    }
+
+    /// The baseline length rows of every pass of the last call of [`Rtk::solve`], in the order
+    /// of the passes (C `constbl`, `src/rtkpos.c:1118-1156`, and its trace line 1153). Empty
+    /// without [`RtkOptions::baseline`], with a length of 0, and after a call that did not
+    /// reach the double differences.
+    pub fn baseline_residuals(&self) -> &[BaselineResidual] {
+        &self.baseline_residuals
     }
 }
 
@@ -542,7 +562,8 @@ pub enum ResidualKind {
     Phase,
     /// A pseudorange double difference (C type 1, text "P").
     Code,
-    /// The baseline length constraint (C type 3, text "C").
+    /// The baseline length constraint (C type 3, text "C"). It is the kind of the row of
+    /// [`Rtk::baseline_residuals`] in a [`RtkEvent::LargeResidual`].
     BaselineLength,
 }
 
@@ -614,10 +635,22 @@ pub struct RtkOptions {
     /// C: option `out-outsingle` (`src/options.c:134`), default off (not set in `prcopt_default`,
     /// `src/rtkcmn.c:204-226`).
     pub output_single: bool,
-    /// Interpolate the base observations to the rover time (C `intpref`).
+    /// Interpolate the base residuals to the rover time (C `intpref`): the engine keeps the
+    /// base epoch of an earlier call and mixes the residuals of the two base epochs linearly
+    /// (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024). The caller pairs the
+    /// epochs as C does with this option (see [`Rtk::solve`]). The saved epoch is replaced
+    /// only at the first call, while the epoch counter is 0, or when the base epoch is within
+    /// 0.025 s of the rover time (1457-1461); it is used while its time difference is not
+    /// above twice [`RtkOptions::max_age`] (1468), also when it is old; a slip flag or a
+    /// missing value on either side gives no value for the slot (1494-1496). The age of the
+    /// solution is then the time difference of the saved epoch when its absolute value is
+    /// smaller, else the one of the current epoch (1502).
     /// C: option `misc-timeinterp` (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
+    /// A length of 0 makes no constraint (`baseline[0]>0.0`, `src/rtkpos.c:1431`); a longer
+    /// one adds a row to each pass of the double differences (see
+    /// [`Rtk::baseline_residuals`]).
     /// C: options `pos2-baselen` and `pos2-basesig` (`src/options.c:122-123`), default none (0)
     /// (`src/rtkcmn.c:222`).
     pub baseline: Option<BaselineConstraint>,
@@ -887,7 +920,7 @@ pub enum RtkEvent {
     /// Fewer than 4 double differences. C: "not enough double-differenced residual",
     /// `src/rtkpos.c:2097`.
     TooFewDoubleDifferences {
-        /// Number of double differences (C `nv`).
+        /// Number of double differences (C `nv`). The baseline length row counts, as in C.
         count: usize,
     },
     /// The filter update failed. C: "filter error", `src/rtkpos.c:2107`.
@@ -1274,20 +1307,30 @@ mod tests {
         rejects(|o| o.error_ratio[0] = -300.0);
     }
 
-    /// `Rtk::new` takes the default options, rejects invalid options, and rejects each option
-    /// that a later task of the slice lifts (RR-71: the baseline constraint and the base
-    /// interpolation).
+    /// D28: `Rtk::new` takes the default options and, each one alone, the baseline constraint
+    /// and the base interpolation (RR-71: before, both gave `InvalidOptions`); the new view of
+    /// a fresh engine is empty. It still rejects an invalid option (`validate` runs first).
     #[test]
-    fn new_accepts_the_default_and_rejects_the_options_of_later_tasks() {
+    fn new_accepts_the_baseline_constraint_and_the_base_interpolation() {
         assert!(Rtk::new(RtkOptions::default()).is_ok());
-        let rejected = |change: &dyn Fn(&mut RtkOptions)| {
+        let accepted = |change: &dyn Fn(&mut RtkOptions)| {
             let mut options = RtkOptions::default();
             change(&mut options);
-            assert_eq!(Rtk::new(options).unwrap_err(), Error::InvalidOptions);
+            assert!(Rtk::new(options).is_ok());
         };
-        rejected(&|o| o.baseline = Some(BaselineConstraint::new(10.0, 0.1)));
-        rejected(&|o| o.interpolate_base = true);
-        rejected(&|o| o.frequencies = 0); // `validate` runs first
+        accepted(&|o| o.baseline = Some(BaselineConstraint::new(10.0, 0.1)));
+        accepted(&|o| o.interpolate_base = true);
+        let options = RtkOptions {
+            baseline: Some(BaselineConstraint::new(10.0, 0.1)),
+            interpolate_base: true,
+            ..RtkOptions::default()
+        };
+        assert!(Rtk::new(options).unwrap().baseline_residuals().is_empty());
+        let invalid = RtkOptions {
+            frequencies: 0,
+            ..RtkOptions::default()
+        };
+        assert_eq!(Rtk::new(invalid).unwrap_err(), Error::InvalidOptions);
     }
 
     /// RR-81, rule R1: `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3
