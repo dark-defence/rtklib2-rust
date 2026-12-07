@@ -2241,8 +2241,8 @@ mod tests {
     /// `troposphere_case`, in the order rover G01, rover G02, base G01, base G02. The rover
     /// delays use the geodetic position of the case and the rover look angles (azimuth,
     /// elevation) of `two_receiver_case`, the base ones the base position and the base look
-    /// angles; the state values are the ones above. It is the owner of these inputs in the
-    /// tests and does not call the code under test.
+    /// angles; the state values are the ones above. The tests of the troposphere term take their
+    /// expected delays only from here; it does not call the code under test.
     fn c_troposphere_delays(base_position: &[f64; 3], gradients: bool) -> [(f64, [f64; 3]); 4] {
         let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
         let base = ecef_to_geodetic(base_position);
