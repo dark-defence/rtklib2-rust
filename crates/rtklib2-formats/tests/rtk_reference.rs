@@ -536,7 +536,7 @@ fn print_text_information(name: &str, solutions: &[&Solution]) {
     );
 }
 
-/// The rules of a pair of rover and base epochs of a stored run of GPS only (tests A and B).
+/// The rules of a pair of rover and base epochs of a stored run (tests A and B).
 /// Source: the stored `.pos` file, its trace extract and its option file of the run.
 ///
 /// 1. Without dynamics (C `src/rtkpos.c:2377`) an epoch with a `point pos error` message of
@@ -800,6 +800,64 @@ fn rtk_gps_intp_agrees_with_the_c_program() {
 #[test]
 fn rtk_gps_baselen_agrees_with_the_c_program() {
     check_pair_run("gps_baselen", DEVIATIONS_AS_INFORMATION);
+}
+
+/// Rule (RR-146), the form of test A for the run `multi_kin` (kinematic, no dynamics, the five
+/// systems GPS, GLONASS, Galileo, QZSS and BeiDou with `pos1-navsys` 61, station STR1 as rover and
+/// STR2 as base, frequency `l1+l2`): 120 `Ok` epochs (Q2), no `Err` epoch; its trace extract has
+/// the `3 sat=` lines (filter B, the `Filter:` line of `rtk_multi_kin` in `commands.txt`): 3
+/// large residuals, 21 outage resets, 4 geometry-free slips and 9 loss-of-lock slips. The rules
+/// and the information are those of [`check_pair_run`], but the six deviations are information
+/// (`DEVIATIONS_AS_INFORMATION`): the run is not sound (RR-76; the counts (a) and (b) of
+/// `commands.txt`, paragraph "Soundness (task RR-76)", are 1 and 5), so the covariance that C
+/// prints is not a covariance. Source: the stored `rtk_multi_kin.pos` (120 lines, all Q2), its
+/// trace extract and its option file (`commands.txt`, section 14).
+#[test]
+fn rtk_multi_kin_agrees_with_the_c_program() {
+    check_pair_run("multi_kin", DEVIATIONS_AS_INFORMATION);
+}
+
+/// Rule (RR-146), the form of test A for the run `multi_static` (static mode with dynamics on,
+/// the five systems, STR1 as rover and STR2 as base): 120 `Ok` epochs (Q2); its trace extract
+/// has no `3 sat=` line (filter A, the `Filter:` line of `rtk_multi_static` in `commands.txt`): 3
+/// large residuals, 21 outage resets, 4 geometry-free slips and 9 loss-of-lock slips. The rules
+/// and the information are those of [`check_pair_run`]. The six deviations are a rule, within
+/// `DEVIATION_BOUND`, as for `gps_static`: the run is sound (the counts (a) and (b) are 0 and 0,
+/// RR-76) and static, so no kinematic gate applies; the one-unit change of RR-76 moved the
+/// deviations by at most 5.0e-5 (information). Source: the stored `rtk_multi_static.pos` (120
+/// lines, all Q2), its trace extract and its option file (`commands.txt`, section 14).
+#[test]
+fn rtk_multi_static_agrees_with_the_c_program() {
+    check_pair_run("multi_static", DEVIATION_BOUND);
+}
+
+/// Rule (RR-146), the form of test A for the run `multi_dop` (kinematic, no dynamics, the five
+/// systems, `pos2-dopthres` 1.0: `slip_threshold_doppler` is `Some(1.0)`): 120 `Ok` epochs (Q2)
+/// and no "point pos error" line; its trace extract has no `3 sat=` line (filter A, the
+/// `Filter:` line of `rtk_multi_dop` in `commands.txt`): 21 outage resets, 9 loss-of-lock slips
+/// and 5142 Doppler slips (all rcv=1). The rules and the information are those of
+/// [`check_pair_run`]. The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`: the
+/// run is sound (the counts (a) and (b) are 0 and 0, RR-76) and its kinematic gate is closed
+/// (RR-76, comment 19554, `commands.txt`, paragraph "Soundness (task RR-76)"); the one-unit
+/// change moved the deviations by at most 7.1e-4 (sdne, information). Source: the stored
+/// `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its option file
+/// (`commands.txt`, section 14).
+#[test]
+fn rtk_multi_dop_agrees_with_the_c_program() {
+    check_pair_run("multi_dop", RTK_KINEMATIC_DEVIATION_BOUND);
+}
+
+/// Rule (RR-146), the form of test A for the run `multi_l3` (kinematic, no dynamics, the five
+/// systems, `pos1-frequency` `l1+l2+l5`: `frequencies` 3): 120 `Ok` epochs (Q2); its trace
+/// extract has no `3 sat=` line (filter A, the `Filter:` line of `rtk_multi_l3` in
+/// `commands.txt`): 3 large residuals, 27 outage resets, 8 geometry-free slips and 11
+/// loss-of-lock slips. The rules and the information are those of [`check_pair_run`], but the
+/// six deviations are information (`DEVIATIONS_AS_INFORMATION`): the run is not sound (RR-76;
+/// the counts (a) and (b) are 9 and 16). Source: the stored `rtk_multi_l3.pos` (120 lines, all
+/// Q2), its trace extract and its option file (`commands.txt`, section 14).
+#[test]
+fn rtk_multi_l3_agrees_with_the_c_program() {
+    check_pair_run("multi_l3", DEVIATIONS_AS_INFORMATION);
 }
 
 /// Test C. Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the
