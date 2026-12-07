@@ -42,7 +42,8 @@ arm64, but GCC in ISO mode (as in the makefile of the fork) and Rust do not.
   cc --version:  Apple clang version 21.0.0 (clang-2100.3.34.2)
 
 The output can be made again byte for byte on this platform. A run on another OS or
-CPU may give other bytes (other math library, other compiler). This was not tested.
+CPU may give other bytes (other math library, other compiler). Section 16 and later
+record such runs.
 
 
 4. Run rules
@@ -2595,3 +2596,776 @@ the text of satno2id (Gnn, Rnn, Enn, Jnn, Cnn, Inn; src/rtkcmn.c lines 508 to 52
       baseline of the state, m (line 1146); R: the variance of the constraint, the
       square of pos2-basesig, m2 (line 1151). One line in each pass, after the lines
       (e) of that pass.
+
+
+16. Runs of the C program on Linux on ARM64 (task RR-150)
+
+(a) The question
+
+Does the output of the C program of the reference commit move away from the stored
+output (made on macOS on ARM64) in the same way as the output of the port, when the C
+program is built and run on Linux on ARM64? The answer below is measured: the C program
+was built with GCC and with Clang in a Linux container, the 30 runs of sections 6, 9, 11,
+12 and 14 were made again, the 72 files were compared with the stored ones (comparison
+A), and the port was tested with these files in place of the stored ones (comparison B).
+
+(b) Platform
+
+  Date of the runs:  2026-12-07
+  Host:              Docker Desktop on a Mac with ARM64, engine 29.8.0, Linux kernel of
+                     the engine 7.0.12-linuxkit
+  Image:             ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+                     (Ubuntu 24.04.5 LTS, arm64)
+  Snapshot:          none. A first run on 2026-12-07 used `apt-get --snapshot`; on the
+                     archive for arm64 (ports.ubuntu.com) it had no effect for `update`,
+                     and `install` then found no package. The packages are the ones of
+                     the archive on 2026-12-07.
+  The network of the container was cut after the downloads (after `cargo fetch`).
+
+Packages (lines of `dpkg-query -W` whose names start with gcc, cpp, clang, llvm, libllvm,
+libclang, libc6, libgcc, libstdc, binutils, libbinutils or git):
+
+  binutils 2.42-4ubuntu2.11
+  binutils-aarch64-linux-gnu 2.42-4ubuntu2.11
+  binutils-common:arm64 2.42-4ubuntu2.11
+  clang 1:18.0-59~exp2
+  clang-18 1:18.1.3-1ubuntu1
+  cpp 4:13.2.0-7ubuntu1
+  cpp-13 13.3.0-6ubuntu2~24.04.1
+  cpp-13-aarch64-linux-gnu 13.3.0-6ubuntu2~24.04.1
+  cpp-aarch64-linux-gnu 4:13.2.0-7ubuntu1
+  gcc 4:13.2.0-7ubuntu1
+  gcc-13 13.3.0-6ubuntu2~24.04.1
+  gcc-13-aarch64-linux-gnu 13.3.0-6ubuntu2~24.04.1
+  gcc-13-base:arm64 13.3.0-6ubuntu2~24.04.1
+  gcc-14-base:arm64 14.2.0-4ubuntu2~24.04.1
+  gcc-aarch64-linux-gnu 4:13.2.0-7ubuntu1
+  git 1:2.43.0-1ubuntu7.5
+  git-man 1:2.43.0-1ubuntu7.5
+  libbinutils:arm64 2.42-4ubuntu2.11
+  libc6:arm64 2.39-0ubuntu8.12
+  libc6-dev:arm64 2.39-0ubuntu8.12
+  libclang-common-18-dev:arm64 1:18.1.3-1ubuntu1
+  libclang-cpp18 1:18.1.3-1ubuntu1
+  libclang1-18 1:18.1.3-1ubuntu1
+  libgcc-13-dev:arm64 13.3.0-6ubuntu2~24.04.1
+  libgcc-s1:arm64 14.2.0-4ubuntu2~24.04.1
+  libllvm18:arm64 1:18.1.3-1ubuntu1
+  libstdc++-13-dev:arm64 13.3.0-6ubuntu2~24.04.1
+  libstdc++6:arm64 14.2.0-4ubuntu2~24.04.1
+  llvm-18-linker-tools 1:18.1.3-1ubuntu1
+
+Rust (`rustc -vV` and `cargo -V`):
+
+  rustc 1.100.1 (20ddd0171 2026-11-25)
+  binary: rustc
+  commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+  commit-date: 2026-11-25
+  host: aarch64-unknown-linux-gnu
+  release: 1.100.1
+  LLVM version: 23.1.5
+  cargo 1.100.1 (3acc79c0c 2026-11-05)
+
+(c) Commands
+
+<H> is a folder of the host that is the only mount of the container, at /out. <main>
+is the main checkout, <base> is 5a0ed9d8e8b90513fed4d2d219e61205289f6156 (the commit of
+the trees), <scratch> is the folder of the logs. E means:
+-e RUSTUP_HOME=/opt/rustup -e CARGO_HOME=/opt/cargo
+-e PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+Container, packages, Rust (steps 1 to 3):
+
+  docker image inspect --format '{{.Id}} {{.Architecture}} {{.Os}}' ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+  docker run -d --name <container> --platform linux/arm64 --mount type=bind,source=<H>,target=/out --workdir /build ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 sleep infinity
+  docker inspect -f '{{json .Mounts}}' <container>
+  docker exec <container> apt-get update
+  docker exec -e DEBIAN_FRONTEND=noninteractive <container> apt-get install -y --no-install-recommends gcc libc6-dev clang binutils curl ca-certificates git
+  docker exec <container> sh -c 'dpkg-query -W > /out/dpkg.txt'
+  docker exec <container> curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu/rustup-init
+  docker exec <container> curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init.sha256 https://static.rust-lang.org/rustup/dist/aarch64-unknown-linux-gnu/rustup-init.sha256
+  docker exec <container> sh -c 'cd /tmp && echo "$(cut -d" " -f1 rustup-init.sha256)  rustup-init" | sha256sum -c -'
+  docker exec <container> chmod +x /tmp/rustup-init
+  docker exec E <container> /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1
+  docker exec E <container> rustc -vV
+  docker exec E <container> cargo -V
+
+Trees (step 4). Each tree is a clone of a Git bundle of the task branch, checked out at
+<base> (the bundle is made of any branch that contains <base>; here the task branch):
+
+  git -C <main> bundle create <H>/task.bundle task/RR-150-linux-arm64-c
+  docker exec <container> git clone -q --no-checkout /out/task.bundle /build/<T>
+  docker exec <container> git -C /build/<T> checkout -q --detach <base>
+  git -C <main>/reference/RTKLIB-EX archive --format=tar --prefix=reference/RTKLIB-EX/ 62d4677ed8425a4e2748c6d390b500d1afb493fc | docker exec -i <container> tar -x -C /build/repo
+
+<T> is repo, port-m, port-gcc and port-clang. The checks after it: the first printed
+nothing, the second ended with exit 0.
+
+  docker exec <container> sh -c 'for t in repo port-m port-gcc port-clang; do git -C /build/$t status --porcelain; test ! -e /build/$t/testdata-local || echo "FOUND $t"; done'
+  docker exec <container> git -C /build/port-m check-ignore -q testdata-local/ubx/x.ubx
+
+Fetch and cut the network (step 5):
+
+  docker exec E -w /build/port-m <container> cargo fetch --locked
+  docker network disconnect bridge <container>
+  docker inspect -f '{{json .NetworkSettings.Networks}}' <container>   (prints {})
+
+The two builds (step 6; working folder /build/repo, <ref> is reference/RTKLIB-EX). Each
+ran as `docker exec -w /build/repo <container> sh -c 'R=reference/RTKLIB-EX; <command>'`
+with the text `$R` in the command; here `$R` is written out. First:
+
+  docker exec -w /build/repo <container> mkdir -p reference/bin-gcc reference/bin-clang
+
+  gcc -O2 -ffp-contract=off -w -std=c99 -Ireference/RTKLIB-EX/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o reference/bin-gcc/rnx2rtkp reference/RTKLIB-EX/app/consapp/rnx2rtkp/rnx2rtkp.c reference/RTKLIB-EX/src/rtkcmn.c reference/RTKLIB-EX/src/trace.c reference/RTKLIB-EX/src/rinex.c reference/RTKLIB-EX/src/rtkpos.c reference/RTKLIB-EX/src/postpos.c reference/RTKLIB-EX/src/solution.c reference/RTKLIB-EX/src/lambda.c reference/RTKLIB-EX/src/geoid.c reference/RTKLIB-EX/src/sbas.c reference/RTKLIB-EX/src/preceph.c reference/RTKLIB-EX/src/pntpos.c reference/RTKLIB-EX/src/ephemeris.c reference/RTKLIB-EX/src/options.c reference/RTKLIB-EX/src/ppp.c reference/RTKLIB-EX/src/ppp_ar.c reference/RTKLIB-EX/src/rtcm.c reference/RTKLIB-EX/src/rtcm2.c reference/RTKLIB-EX/src/rtcm3.c reference/RTKLIB-EX/src/rtcm3e.c reference/RTKLIB-EX/src/ionex.c reference/RTKLIB-EX/src/tides.c reference/RTKLIB-EX/src/sofa.c -lm
+  clang: the same command with clang in place of gcc and reference/bin-clang in place of reference/bin-gcc.
+
+Static checks of each program (step 6), on <cc> = gcc and clang:
+
+  docker exec <container> sh -c 'objdump -d --no-show-raw-insn /build/repo/reference/bin-<cc>/rnx2rtkp > /out/disasm-<cc>.txt'
+  docker exec <container> sh -c 'nm -D --undefined-only /build/repo/reference/bin-<cc>/rnx2rtkp > /out/imports-<cc>.txt'
+  grep -c -E '\bf(n)?m(add|sub)\b' <H>/disasm-<cc>.txt
+  grep -o -E '<(sin|cos|sincos|tan|asin|acos|atan|atan2|exp|log|log10|pow|fmod|sqrt)@plt>' <H>/disasm-<cc>.txt | sort | uniq -c
+
+Runs and files (steps 7 and 8; the scripts are below):
+
+  docker exec -w /build/repo <container> sh /out/scripts/run_c.sh gcc
+  docker exec -w /build/repo <container> sh /out/scripts/run_c.sh clang
+  sh <H>/scripts/assemble.sh <H>/raw-<cc> <H>/c-<cc>
+
+Comparison A (step 9), with <wt> the worktree of the task and <scratch> the logs:
+
+  awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_nodyn.pos   (probe: prints differences)
+  awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_kin.pos   (probe: prints only lines-that-differ 0)
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <wt>/testdata/reference <scratch>/A-self
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-gcc <scratch>/A-gcc
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-clang <scratch>/A-clang
+  sh <H>/scripts/compare.sh <H>/c-gcc <H>/c-clang <scratch>/A-gcc-clang
+
+Comparison B (step 10). The files of the C output take the place of the stored files:
+
+  docker exec <container> sh -c 'cp /out/c-gcc/* /build/port-gcc/testdata/reference/'
+  docker exec <container> sh -c 'cp /out/c-clang/* /build/port-clang/testdata/reference/'
+
+For each tree <T> in m, gcc and clang, four commands, each with
+E -e CARGO_TARGET_DIR=/build/target-<T> -w /build/port-<T> (cargo options
+--offline --locked):
+
+  docker exec ... <container> cargo test --offline --locked --workspace --exclude rtklib2-gui --no-fail-fast
+  docker exec ... <container> cargo test --offline --locked --workspace --exclude rtklib2-gui --no-fail-fast --release
+  docker exec ... <container> cargo test --offline --locked -p rtklib2-formats --test rtk_reference -- --nocapture --test-threads=1
+  docker exec ... <container> cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release -- --nocapture --test-threads=1
+
+The lines of test T1 and the check of the trees:
+
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <log> | tr -d '\r' | LC_ALL=C sort
+  grep -c -E 'Compiling rtklib2-formats v[0-9.]+ \(/build/port-<T>/crates/rtklib2-formats\)' <log>
+  grep -F 'Running ' <log> | grep -c -v -F '/build/target-<T>/'
+
+The three one-line checks on the logs and files of the runs (as used):
+
+  W (`c n t`), on each rtk_reference log of a tree:
+  grep -h '.pos lines with the whole C text' <rtk log> | awk '{n+=$(NF-2); t+=$NF; c++} END{print c, n, t}'
+  The variance (prints nothing when it holds), on each file of T1 lines:
+  awk '/largest difference of \$SAT variance:/ && $1 != "multi_kin:" && $1 != "multi_l3:" && $7 + 0 > 1.000e-6' <T1 file>
+  The solution lines of rtk_gps_kin whose time text differs (R, C as in rule K1 below):
+  awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{t[i]=$1" "$2; next} t[i]!=$1" "$2{d++} END{print d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos
+
+Static check of the port (tree m; the target folder is /build/target-m):
+
+  docker exec E -e CARGO_TARGET_DIR=/build/target-m -w /build/port-m <container> cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run
+  docker exec E -e CARGO_TARGET_DIR=/build/target-m -w /build/port-m <container> cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run
+  docker exec <container> sh -c 'nm -D --undefined-only <test program> > /out/imports-port-<debug|release>.txt'
+
+where <test program> is the path that the `--no-run` command prints after `Executable
+tests/rtk_reference.rs`.
+
+Calibration (step 11):
+
+  gh run view --repo dark-defence/rtklib2-rust --job 146606455240 --log > <scratch>/ci.log
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <scratch>/ci.log | tr -d '\r' | LC_ALL=C sort > t1-ci.txt
+  cmp t1-ci.txt t1-m-debug.txt
+
+Rule K1 (host; R is <wt>/testdata/reference, C is <H>/c-<cc>):
+
+  awk '!/^%/{printf "%s %.0f\n", $1, $2}' R/rtk_gps_kin.pos > k1-M.txt (the same for C: k1-<cc>.txt; cmp)
+  awk '!/^%/{print; exit}' R/rtk_gps_kin.pos > k2-M.txt (the same for C: k2-<cc>.txt; cmp)
+  cmp k1-M.txt k1-<cc>.txt and cmp k2-M.txt k2-<cc>.txt
+  awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{q[i]=$6; next} q[i]!=$6{d++; print "epoch", i-1, $1, $2, "M-Q", q[i], "Z-Q", $6} END{print "q", d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos   (k3)
+
+Checks D1 to D4 of the rule for comparison B (host; R, C as above, L the folder of the
+logs; the run list is the order of RTK_RUNS in tests/common/mod.rs, <the 20 runs> is:
+gps_kin gps_static gps_nodyn gps_l1 gps_age gps_outage gps_reject gps_gf gps_mask
+gps_niter gps_iono gps_ztd gps_ztdgrad gps_iflc gps_baselen gps_intp multi_kin
+multi_static multi_dop multi_l3):
+
+  D1: for s in .pos .pos.stat _trace.txt; do for r in <the 20 runs>; do m=$(wc -c < R/rtk_$r$s | tr -d ' '); z=$(wc -c < C/rtk_$r$s | tr -d ' '); [ "$m" = "$z" ] || echo "$s $r $z $m"; done; done > L/sizes-<cc>.txt
+  D2: awk '!seen[$1]++ {t = ($1 == ".pos" ? "solution_files_have_the_counts_of_section_14" : ($1 == ".pos.stat" ? "status_files_have_the_counts_of_section_14" : "trace_extracts_have_the_counts_of_section_14")); print t, $2, $3, $4}' L/sizes-<cc>.txt | LC_ALL=C sort > L/predicted-<cc>.txt
+  D3: awk '/^test .* \.\.\. FAILED$/{print $2}' <ws log> | LC_ALL=C sort > L/failed-<T>-<build>.txt
+      awk -v q="'" '/^thread .* panicked at /{t=$2; gsub(q, "", t); getline; if ($NF != "size") {print t, "NOT-SIZE"; next} r=$(NF-1); getline; a=$2; getline; b=$2; print t, r, a, b}' <ws log> | LC_ALL=C sort > L/observed-<T>-<build>.txt
+      awk '/^test result:/{p+=$4; f+=$6; i+=$8; if ($3 == "FAILED.") n++} END{print p, f, i, n}' <ws log>
+  D4: for r in <the 20 runs>; do awk -F, '/^\$POS,/{print $2, $3, $4}' C/rtk_$r.pos.stat > L/s.txt; awk '!/^%/{print $1, $2, $6}' C/rtk_$r.pos > L/p.txt; cmp -s L/s.txt L/p.txt || echo "pairing differs: $r"; done
+
+Rule for D2 and D3: a `ws` command of tree <T> passes when it ended with exit 0 and the
+prediction is empty, or when it ended with exit 101, exactly the predicted tests failed
+(`cut -d' ' -f1 L/predicted-<cc>.txt | cmp - L/failed-<T>-<build>.txt`), each panic is the
+predicted one (`cmp L/predicted-<cc>.txt L/observed-<T>-<build>.txt`), and the totals are
+the totals of the run with the stored files, less the predicted failures.
+
+(c2) Notes for a repeat
+
+  1. The tests need the program `git` and a Git checkout: `local_folder_is_ignored_by_git`
+     (`crates/rtklib2-formats/tests/local_testdata.rs`) and the three tests
+     `log_path_check_*` (`crates/rtklib2-stream/tests/receiver.rs`) run `git`. So each
+     tree is a clone of a Git bundle of the task branch, checked out at <base>. A copy
+     made with `git archive` has no `.git`, and these tests fail there.
+  2. Each tree has its own `CARGO_TARGET_DIR`. A test program has the path of its tree
+     built in (`CARGO_MANIFEST_DIR`). With one target folder for all trees, Cargo did
+     not build the test program again for the second tree, and its tests read the files
+     of the first tree.
+  3. The T1 lines are taken with `grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*'`.
+     The test of the first epoch of `gps_kin` also prints lines
+     `gps_kin epoch 0: largest difference of ...`; they are not lines of T1, and this
+     pattern does not take them.
+  4. A first run on 2026-12-07 had these three faults. Its results are not used here.
+  5. A test that checks the stored files themselves fails when the files of another
+     platform take their place. Such a failure is no stop when comparison A predicts it
+     exactly (part (g2)).
+
+The four scripts as used (the files of <H>/scripts/). Each line of the four scripts is
+indented here by two spaces; remove these two spaces to get the files (the end line EOF
+of the here-document in assemble.sh must start in column 1):
+
+--- run_c.sh
+  #!/bin/sh
+  # run_c.sh <cc>: the 30 runs of commands.txt sections 6, 9, 11, 12 and 14 that make the
+  # 72 stored files, with the program reference/bin-<cc>/rnx2rtkp. Working folder: the root
+  # of the repository tree. Each run writes into a new folder /out/raw-<cc>/<id> (<out> of
+  # section 4).
+  cc=$1
+  B=reference/bin-$cc/rnx2rtkp
+  R=/out/raw-$cc
+  GR=testdata/rinex/07590920.05o
+  GB=testdata/rinex/30400920.05o
+  GB60=testdata/rinex/30400920_60s.05o
+  GN=testdata/rinex/07590920.05n
+  GLO=testdata/rinex/brdc0910.09g
+  OBS=testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx
+  OBS2=testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx
+  NAV=testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+  FAULT=testdata/rinex/str1_raim_fault.rnx
+  C=testdata/reference
+  run() {
+      id=$1
+      shift
+      mkdir "$R/$id" || exit 1
+      rm -f rnx2rtkp.trace
+      "$B" "$@"
+      echo "$id $?" >> "$R/exit_codes.txt"
+      rm -f rnx2rtkp.trace
+  }
+  mkdir "$R" || exit 1
+  run spp_gps_0759 -p 0 -sys G -o "$R/spp_gps_0759/spp_gps_0759.pos" $GR $GN
+  run spp_gps_0759_x4 -x 4 -p 0 -sys G -o "$R/spp_gps_0759_x4/spp_gps_0759.pos" $GR $GN
+  run spp_multi_str1 -p 0 -sys G,R,E,J,C -o "$R/spp_multi_str1/spp_multi_str1.pos" $OBS $NAV
+  run spp_multi_str1_x4 -x 4 -p 0 -sys G,R,E,J,C -o "$R/spp_multi_str1_x4/spp_multi_str1.pos" $OBS $NAV
+  run spp_nogps_str1 -p 0 -sys R,E,J,C -o "$R/spp_nogps_str1/spp_nogps_str1.pos" $OBS $NAV
+  run spp_vel_str1 -k $C/spp_vel.conf -p 0 -sys G,R,E,J,C -o "$R/spp_vel_str1/spp_vel_str1.pos" $OBS $NAV
+  run glo2 -x 4 -p 0 -sys R -o "$R/glo2/glo2.pos" $GR $GLO
+  run spp_raim_off_fault -x 3 -p 0 -sys G,R,E,J,C -o "$R/spp_raim_off_fault/spp_raim_off_fault.pos" $FAULT $NAV
+  run spp_raim_on_fault -k $C/spp_raim.conf -x 3 -p 0 -sys G,R,E,J,C -o "$R/spp_raim_on_fault/spp_raim_on_fault.pos" $FAULT $NAV
+  run spp_raim_vel_fault -k $C/spp_raim_vel.conf -p 0 -sys G,R,E,J,C -o "$R/spp_raim_vel_fault/spp_raim_vel_fault.pos" $FAULT $NAV
+  for r in gps_kin gps_static gps_nodyn gps_l1 gps_age gps_outage gps_reject gps_gf gps_mask gps_niter gps_iono gps_ztd gps_ztdgrad gps_iflc gps_baselen; do
+      run rtk_$r -k $C/rtk_$r.conf -y 2 -x 3 -o "$R/rtk_$r/rtk_$r.pos" $GR $GB $GN
+  done
+  run rtk_gps_intp -k $C/rtk_gps_intp.conf -y 2 -x 3 -o "$R/rtk_gps_intp/rtk_gps_intp.pos" $GR $GB60 $GN
+  for r in multi_kin multi_static multi_dop multi_l3; do
+      run rtk_$r -k $C/rtk_$r.conf -y 2 -x 3 -o "$R/rtk_$r/rtk_$r.pos" $OBS $OBS2 $NAV
+  done
+  wc -l < "$R/exit_codes.txt"
+
+--- assemble.sh
+  #!/bin/sh
+  # assemble.sh <raw> <dest>: the 72 files with the names of testdata/reference, made from
+  # the raw output of run_c.sh. The filters are those of commands.txt sections 6, 9, 11, 14.
+  R=$1
+  D=$2
+  mkdir "$D" || exit 1
+  FA='^(2 [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{2}: |2 reset rtk position|3 rtkpos  : time=|3 udbias : obs outage counter overflow'
+  FB="$FA"'|3 sat= *[0-9]+- *[0-9]+ [LP][0-9] v='
+  FC="$FB"'|3 constbl : baseline len'
+  FF='^(3 satposs : teph=|3 raim_fde: |2 [0-9:.]+: .*(excluded by raim|point pos error))'
+  cp "$R/spp_gps_0759/spp_gps_0759.pos" "$D/"
+  grep -E '^(4 readrnxobs: nobs=|4 uniqeph: n=|3 satposs : teph=|4 satposs: |2 [0-9:.]+: point pos error)' "$R/spp_gps_0759_x4/spp_gps_0759.pos.trace" > "$D/spp_gps_0759_trace.txt"
+  cp "$R/spp_multi_str1/spp_multi_str1.pos" "$D/"
+  grep -E '^(4 readrnxobs: nobs=|4 uniqeph: n=|4 uniqgeph: ng=|3 satposs : teph=|4 satposs: |2 [0-9:.]+: point pos error)' "$R/spp_multi_str1_x4/spp_multi_str1.pos.trace" > "$D/spp_multi_str1_trace.txt"
+  cp "$R/spp_nogps_str1/spp_nogps_str1.pos" "$R/spp_vel_str1/spp_vel_str1.pos" "$D/"
+  grep -E '^4 uniqgeph: ng=' "$R/glo2/glo2.pos.trace" > "$D/glo2_brdc0910_trace.txt"
+  for n in spp_raim_off_fault spp_raim_on_fault; do
+      cp "$R/$n/$n.pos" "$D/"
+      grep -E "$FF" "$R/$n/$n.pos.trace" > "$D/${n}_trace.txt"
+  done
+  cp "$R/spp_raim_vel_fault/spp_raim_vel_fault.pos" "$D/"
+  while read -r r f; do
+      case $f in A) p="$FA)" ;; B) p="$FB)" ;; C) p="$FC)" ;; esac
+      cp "$R/rtk_$r/rtk_$r.pos" "$R/rtk_$r/rtk_$r.pos.stat" "$D/"
+      grep -E "$p" "$R/rtk_$r/rtk_$r.pos.trace" > "$D/rtk_${r}_trace.txt"
+  done <<EOF
+  gps_kin B
+  gps_static A
+  gps_nodyn B
+  gps_l1 A
+  gps_age A
+  gps_outage A
+  gps_reject A
+  gps_gf A
+  gps_mask A
+  gps_niter B
+  gps_iono B
+  gps_ztd A
+  gps_ztdgrad A
+  gps_iflc B
+  gps_baselen C
+  gps_intp A
+  multi_kin B
+  multi_static A
+  multi_dop A
+  multi_l3 A
+  EOF
+  ls "$D" | wc -l
+
+--- compare.sh
+  #!/bin/sh
+  # compare.sh <stored> <other> <work>: comparison A of commands.txt section 16. For each of
+  # the 72 files: equal (cmp), or differs with the same structure (every decimal number
+  # written as N, runs of spaces as one) or another one, the count of lines that differ, and
+  # the largest difference of each field (fields.awk, in the folder of this script).
+  M=$1
+  Z=$2
+  T=$3
+  W=$(dirname "$0")
+  mkdir "$T" || exit 1
+  : > "$T/files.txt"
+  : > "$T/fields_all.txt"
+  for f in $(ls "$M" | grep -v -E '\.conf$|^commands\.txt$'); do
+      if cmp -s "$M/$f" "$Z/$f"; then
+          echo "$f equal" >> "$T/files.txt"
+          continue
+      fi
+      LC_ALL=C sed -E 's/[-+]?[0-9]*\.[0-9]+([eE][-+]?[0-9]+)?/N/g; s/ +/ /g' "$M/$f" > "$T/m.txt"
+      LC_ALL=C sed -E 's/[-+]?[0-9]*\.[0-9]+([eE][-+]?[0-9]+)?/N/g; s/ +/ /g' "$Z/$f" > "$T/z.txt"
+      if cmp -s "$T/m.txt" "$T/z.txt"; then s=same-structure; else s=OTHER-STRUCTURE; fi
+      awk -v A="$M/$f" -f "$W/fields.awk" "$Z/$f" > "$T/f.txt"
+      n=$(grep '^lines-that-differ ' "$T/f.txt" | cut -d' ' -f2)
+      l=$(grep -c '^LENGTH' "$T/f.txt")
+      echo "$f differs $s lines=$n length-differs=$l" >> "$T/files.txt"
+      grep -v -E '^(lines-that-differ|LENGTH)' "$T/f.txt" | sed "s|^|$f |" >> "$T/fields_all.txt"
+  done
+  awk '{ g = ($1 ~ /^rtk_/ ? "rtk" : "spp") ($1 ~ /\.pos\.stat$/ ? ".stat" : ($1 ~ /_trace\.txt$/ ? ".trace" : ".pos")); print g, $2, $3, $1, $4 }' "$T/fields_all.txt" | LC_ALL=C sort -k1,1 -k2,2 -k3,3gr | awk '!s[$1 " " $2]++' > "$T/largest.txt"
+  wc -l < "$T/files.txt"
+
+--- fields.awk
+  # fields.awk (commands.txt section 16). Use: awk -v A=<stored file> -f fields.awk <other file>
+  # Compares two files line by line. A line kind is the first field, joined with "_" to the
+  # second field when that starts with a letter or "$". Fields are split at spaces, commas
+  # and "=". For each line kind and field number whose two values are both numbers, it prints
+  # the largest absolute difference above 0 and its line: "<kind>#<field> <difference> <line>".
+  # It also prints "lines-that-differ <count>", and "LENGTH" when the line counts differ.
+  function isnum(s) { return s ~ /^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$/ }
+  {
+      sub(/\r$/, "")
+      if ((getline a < A) <= 0) { print "LENGTH"; ended = 1; exit }
+      sub(/\r$/, "", a)
+      if ($0 != a) differ++
+      n = split($0, z, /[ ,=]+/)
+      m = split(a, w, /[ ,=]+/)
+      kind = z[1]
+      if (z[2] ~ /^[A-Za-z$]/) kind = kind "_" z[2]
+      for (i = 1; i <= n && i <= m; i++) {
+          if (isnum(z[i]) && isnum(w[i])) {
+              d = z[i] - w[i]
+              if (d < 0) d = -d
+              k = kind "#" i
+              if (d > 0 && (!(k in big) || d > big[k])) { big[k] = d; at[k] = NR }
+          }
+      }
+  }
+  END {
+      if (!ended && (getline a < A) > 0) print "LENGTH"
+      for (k in big) printf "%s %.6g %d\n", k, big[k], at[k]
+      printf "lines-that-differ %d\n", differ
+  }
+
+(d) Programs
+
+SHA-256 of the programs. They depend on the text of <ref> (section 10, F7 of the task
+record: `__FILE__` in `src/lambda.c`); they are not compared with section 14.
+
+  f8836336afb31c3cf2fc3e6070dd9c08e008d1f4f1cbfd5d101d5f447f33954a  GCC   reference/bin-gcc/rnx2rtkp
+  a028b4477727344bb881b4f2ed11783ee15e7bb5949d14fd988b73917d934060  Clang reference/bin-clang/rnx2rtkp
+
+Fused multiply-add instructions (fmadd, fmsub, fnmadd, fnmsub in the disassembly): GCC 0,
+Clang 0.
+
+Counted calls of the math library in the disassembly (`@plt`):
+
+  GCC:   acos 6, asin 7, atan 2, atan2 12, cos 21, exp 2, fmod 38, log10 2, pow 21,
+         sin 33, sincos 77, sqrt 54, tan 8
+  Clang: acos 6, asin 7, atan 2, atan2 12, cos 122, exp 2, fmod 53, log10 74, pow 90,
+         sin 134, sqrt 122, tan 8 (no sincos)
+
+Imported functions of the math library (`nm -D --undefined-only`):
+
+  GCC:   acos asin atan atan2 cos exp fmod log10 log2 pow sin sincos sqrt tan
+  Clang: acos asin atan atan2 cos exp exp2 fmod log10 log2 pow sin sqrt tan
+  Test program of the port (rtk_reference, debug):   asin atan atan2 cos exp pow sin tan
+  Test program of the port (rtk_reference, release): asin atan atan2 cos exp pow sin sincos tan
+
+(e) Result A: C on Linux on ARM64 against the stored output (M)
+
+Probes: comparison of M with M gives 72 lines `equal`. The comparison of rtk_gps_kin.pos
+with rtk_gps_nodyn.pos by `fields.awk` prints differences (`lines-that-differ 114`); the
+comparison of rtk_gps_kin.pos with itself prints only `lines-that-differ 0`.
+
+G (GCC): 36 files are equal, 36 differ. 33 differ with the same structure; 3 files have
+another structure: the three files of the run rtk_gps_kin. K (Clang): `files.txt`,
+`largest.txt` and `fields_all.txt` are the same as those of G. Lines `files.txt` of G
+(and of K):
+
+  glo2_brdc0910_trace.txt equal
+  rtk_gps_age_trace.txt equal
+  rtk_gps_age.pos differs same-structure lines=39 length-differs=0
+  rtk_gps_age.pos.stat equal
+  rtk_gps_baselen_trace.txt equal
+  rtk_gps_baselen.pos differs same-structure lines=103 length-differs=0
+  rtk_gps_baselen.pos.stat equal
+  rtk_gps_gf_trace.txt equal
+  rtk_gps_gf.pos differs same-structure lines=39 length-differs=0
+  rtk_gps_gf.pos.stat differs same-structure lines=3 length-differs=0
+  rtk_gps_iflc_trace.txt differs same-structure lines=2 length-differs=0
+  rtk_gps_iflc.pos differs same-structure lines=3 length-differs=0
+  rtk_gps_iflc.pos.stat equal
+  rtk_gps_intp_trace.txt equal
+  rtk_gps_intp.pos differs same-structure lines=26 length-differs=0
+  rtk_gps_intp.pos.stat differs same-structure lines=2 length-differs=0
+  rtk_gps_iono_trace.txt differs same-structure lines=4 length-differs=0
+  rtk_gps_iono.pos differs same-structure lines=45 length-differs=0
+  rtk_gps_iono.pos.stat differs same-structure lines=1 length-differs=0
+  rtk_gps_kin_trace.txt differs OTHER-STRUCTURE lines=4981 length-differs=1
+  rtk_gps_kin.pos differs OTHER-STRUCTURE lines=119 length-differs=0
+  rtk_gps_kin.pos.stat differs OTHER-STRUCTURE lines=1739 length-differs=1
+  rtk_gps_l1_trace.txt equal
+  rtk_gps_l1.pos differs same-structure lines=23 length-differs=0
+  rtk_gps_l1.pos.stat differs same-structure lines=1 length-differs=0
+  rtk_gps_mask_trace.txt equal
+  rtk_gps_mask.pos differs same-structure lines=18 length-differs=0
+  rtk_gps_mask.pos.stat differs same-structure lines=2 length-differs=0
+  rtk_gps_niter_trace.txt differs same-structure lines=6 length-differs=0
+  rtk_gps_niter.pos differs same-structure lines=20 length-differs=0
+  rtk_gps_niter.pos.stat differs same-structure lines=25 length-differs=0
+  rtk_gps_nodyn_trace.txt equal
+  rtk_gps_nodyn.pos differs same-structure lines=66 length-differs=0
+  rtk_gps_nodyn.pos.stat equal
+  rtk_gps_outage_trace.txt equal
+  rtk_gps_outage.pos differs same-structure lines=66 length-differs=0
+  rtk_gps_outage.pos.stat equal
+  rtk_gps_reject_trace.txt equal
+  rtk_gps_reject.pos equal
+  rtk_gps_reject.pos.stat equal
+  rtk_gps_static_trace.txt equal
+  rtk_gps_static.pos equal
+  rtk_gps_static.pos.stat differs same-structure lines=20 length-differs=0
+  rtk_gps_ztd_trace.txt equal
+  rtk_gps_ztd.pos differs same-structure lines=46 length-differs=0
+  rtk_gps_ztd.pos.stat equal
+  rtk_gps_ztdgrad_trace.txt equal
+  rtk_gps_ztdgrad.pos differs same-structure lines=55 length-differs=0
+  rtk_gps_ztdgrad.pos.stat equal
+  rtk_multi_dop_trace.txt equal
+  rtk_multi_dop.pos differs same-structure lines=60 length-differs=0
+  rtk_multi_dop.pos.stat differs same-structure lines=48 length-differs=0
+  rtk_multi_kin_trace.txt equal
+  rtk_multi_kin.pos differs same-structure lines=118 length-differs=0
+  rtk_multi_kin.pos.stat differs same-structure lines=3 length-differs=0
+  rtk_multi_l3_trace.txt equal
+  rtk_multi_l3.pos differs same-structure lines=115 length-differs=0
+  rtk_multi_l3.pos.stat differs same-structure lines=7 length-differs=0
+  rtk_multi_static_trace.txt equal
+  rtk_multi_static.pos differs same-structure lines=1 length-differs=0
+  rtk_multi_static.pos.stat differs same-structure lines=83 length-differs=0
+  spp_gps_0759_trace.txt equal
+  spp_gps_0759.pos equal
+  spp_multi_str1_trace.txt equal
+  spp_multi_str1.pos equal
+  spp_nogps_str1.pos equal
+  spp_raim_off_fault_trace.txt equal
+  spp_raim_off_fault.pos equal
+  spp_raim_on_fault_trace.txt equal
+  spp_raim_on_fault.pos equal
+  spp_raim_vel_fault.pos differs same-structure lines=1 length-differs=0
+  spp_vel_str1.pos differs same-structure lines=20 length-differs=0
+
+Lines of `largest.txt` of G (and of K): group (rtk.pos, rtk.stat, rtk.trace, spp.pos),
+field of the line kind, largest difference, file, line number:
+
+  rtk.pos 1316#10 136.502 rtk_gps_kin.pos 13
+  rtk.pos 1316#11 159.334 rtk_gps_kin.pos 17
+  rtk.pos 1316#12 157.271 rtk_gps_kin.pos 17
+  rtk.pos 1316#13 179.23 rtk_gps_kin.pos 17
+  rtk.pos 1316#2 0.005 rtk_gps_kin.pos 125
+  rtk.pos 1316#3 0.000612902 rtk_gps_kin.pos 18
+  rtk.pos 1316#4 0.00140692 rtk_gps_kin.pos 18
+  rtk.pos 1316#5 207.303 rtk_gps_kin.pos 18
+  rtk.pos 1316#6 2 rtk_gps_kin.pos 18
+  rtk.pos 1316#7 4 rtk_gps_kin.pos 18
+  rtk.pos 1316#8 208.956 rtk_gps_kin.pos 17
+  rtk.pos 1316#9 59.5064 rtk_gps_kin.pos 18
+  rtk.pos 2442#10 0.0012 rtk_multi_l3.pos 63
+  rtk.pos 2442#11 0.008 rtk_multi_l3.pos 121
+  rtk.pos 2442#12 0.0052 rtk_multi_l3.pos 79
+  rtk.pos 2442#13 0.0054 rtk_multi_l3.pos 110
+  rtk.pos 2442#3 1e-09 rtk_multi_static.pos 32
+  rtk.pos 2442#8 0.0052 rtk_multi_kin.pos 88
+  rtk.pos 2442#9 0.0051 rtk_multi_l3.pos 121
+  rtk.stat $CLK#10 1 rtk_gps_kin.pos.stat 1811
+  rtk.stat $CLK#3 30.005 rtk_gps_kin.pos.stat 1824
+  rtk.stat $CLK#4 2 rtk_gps_kin.pos.stat 122
+  rtk.stat $CLK#5 3.97622e+06 rtk_gps_kin.pos.stat 1798
+  rtk.stat $CLK#6 4.73048e+06 rtk_gps_kin.pos.stat 1850
+  rtk.stat $CLK#7 3.65251e+06 rtk_gps_kin.pos.stat 1798
+  rtk.stat $CLK#8 0.2849 rtk_gps_kin.pos.stat 1850
+  rtk.stat $CLK#9 0.0017 rtk_gps_kin.pos.stat 1850
+  rtk.stat $POS#10 1 rtk_gps_kin.pos.stat 1796
+  rtk.stat $POS#3 30.005 rtk_gps_kin.pos.stat 1822
+  rtk.stat $POS#4 2 rtk_gps_kin.pos.stat 120
+  rtk.stat $POS#5 3.97622e+06 rtk_gps_kin.pos.stat 1822
+  rtk.stat $POS#6 3.38211e+06 rtk_gps_kin.pos.stat 1796
+  rtk.stat $POS#7 3.65246e+06 rtk_gps_kin.pos.stat 1809
+  rtk.stat $POS#8 0.3812 rtk_gps_kin.pos.stat 1796
+  rtk.stat $POS#9 0.0025 rtk_gps_kin.pos.stat 1848
+  rtk.stat $SAT#10 1.00081 rtk_gps_kin.pos.stat 1799
+  rtk.stat $SAT#15 2 rtk_gps_kin.pos.stat 1805
+  rtk.stat $SAT#17 4 rtk_gps_kin.pos.stat 125
+  rtk.stat $SAT#18 6.47203e+07 rtk_gps_kin.pos.stat 1805
+  rtk.stat $SAT#19 46.8364 rtk_gps_kin.pos.stat 201
+  rtk.stat $SAT#3 30.005 rtk_gps_kin.pos.stat 1825
+  rtk.stat $SAT#5 3.97622e+06 rtk_gps_kin.pos.stat 1826
+  rtk.stat $SAT#6 4.7307e+06 rtk_gps_kin.pos.stat 1854
+  rtk.stat $SAT#7 3.65248e+06 rtk_gps_kin.pos.stat 1826
+  rtk.stat $SAT#8 198.759 rtk_gps_kin.pos.stat 129
+  rtk.stat $SAT#9 198.607 rtk_gps_kin.pos.stat 130
+  rtk.stat $VELACC#10 1.0008 rtk_gps_kin.pos.stat 1797
+  rtk.stat $VELACC#3 30.005 rtk_gps_kin.pos.stat 1823
+  rtk.stat $VELACC#4 2 rtk_gps_kin.pos.stat 121
+  rtk.stat $VELACC#5 4.5673 rtk_gps_kin.pos.stat 104
+  rtk.stat $VELACC#6 277.002 rtk_gps_kin.pos.stat 1849
+  rtk.stat $VELACC#7 59.3115 rtk_gps_kin.pos.stat 1797
+  rtk.stat $VELACC#8 0.72086 rtk_gps_kin.pos.stat 1823
+  rtk.stat $VELACC#9 0.12959 rtk_gps_kin.pos.stat 104
+  rtk.trace 2#1 1 rtk_gps_kin_trace.txt 5032
+  rtk.trace 2#9 9.99996 rtk_gps_kin_trace.txt 5132
+  rtk.trace 3_rtkpos#1 1 rtk_gps_kin_trace.txt 344
+  rtk.trace 3_sat#1 1 rtk_gps_kin_trace.txt 345
+  rtk.trace 3_sat#10 4880.99 rtk_gps_kin_trace.txt 401
+  rtk.trace 3_sat#16 7.74407e+07 rtk_gps_kin_trace.txt 4886
+  rtk.trace 3_sat#18 771.038 rtk_gps_kin_trace.txt 405
+  rtk.trace 3_sat#4 21 rtk_gps_kin_trace.txt 443
+  rtk.trace 3_sat#7 28.927 rtk_gps_kin_trace.txt 365
+  rtk.trace 3_sat#9 9.99996 rtk_gps_kin_trace.txt 5040
+  rtk.trace 3_udbias#9 4.18169 rtk_gps_kin_trace.txt 2586
+  spp.pos 2442#16 1e-05 spp_vel_str1.pos 34
+  spp.pos 2442#17 1e-05 spp_vel_str1.pos 125
+  spp.pos 2442#18 1e-05 spp_raim_vel_fault.pos 27
+
+SHA-256 of each file of G that differs from the stored file (the files of K are the
+same bytes):
+
+  ca119e11b463175274eb79a0548a72d95f0425e7b12b6472c5d0108aac4b7bcc  rtk_gps_age.pos
+  1e33ae0d8829f7a432abd3302519b3ec06340ae83beb229f4a99283b0c55438a  rtk_gps_baselen.pos
+  38d351500d0b37ad859e1760f8488745a95fbac861d169104f37f307de172709  rtk_gps_gf.pos
+  329d10d83cd4519fc612f628abf08fd95d9f138d6f31e0404cd0dfba644a796f  rtk_gps_gf.pos.stat
+  c6a7ebe235c6b1d25ee7d10e6b547a0b4557e5fb5a1393ebc44ca6b3ffed6016  rtk_gps_iflc_trace.txt
+  356d15e1f7182ec2ec200b442f17c49cb2461673ecc72193ae11e5cccf644f52  rtk_gps_iflc.pos
+  58031d3f5610ba0614167e5af5a8306c425f176ae240778ce3f01700abcc729e  rtk_gps_intp.pos
+  9b7bf99fa1310070ddb8308465704fc9a46b3f89646e7acc8bb0dbe41a51319d  rtk_gps_intp.pos.stat
+  7e9da41e481e548cd4bde74af9cece0142113e79efb860e261f39d245cbecf8d  rtk_gps_iono_trace.txt
+  abc5629cce0112d8fa13ab072e323408076276d63ffed86496e384ddb4e1d0bf  rtk_gps_iono.pos
+  efcd87587b06fb2f9825c5f170de443ce5d866a0c170631e37ef63d0efc51290  rtk_gps_iono.pos.stat
+  d99a95090a3c7904981b4251cb42b53b5f0f941e5beaac244b5297c5fb299943  rtk_gps_kin_trace.txt
+  0cf07d1985e1a061dfe1a9a55910cc261547827eeefbb9ec987a978f04789f06  rtk_gps_kin.pos
+  ec290ab82dc106a5387dc3bf309d21e275b171912845716398818d7e926fed8c  rtk_gps_kin.pos.stat
+  29bddbcc406109a5bf78538af4480ed2e98a2e78ef3985cf7a021c6ec68cc633  rtk_gps_l1.pos
+  ad5bb531531a98ade94d177123eab4ac232208ae7362e5f89ebc7c8486ea0fcf  rtk_gps_l1.pos.stat
+  2413efda5270692e37350316289bc34d1a745682b474d2a51f81cb27a2430a47  rtk_gps_mask.pos
+  2f26e9339ba072e5250925c591c58952399ae4f2a1172e84d614e9bb62060d3e  rtk_gps_mask.pos.stat
+  2e5c4606b364cfc691ca865a1dbf82a058da56c48855211cbc2c0d2b2041c192  rtk_gps_niter_trace.txt
+  3a5efa525f14b82b7666e8dc5a94c1599dc603ce81469c3a56f782da69097d8a  rtk_gps_niter.pos
+  2356150880aea8cf260dd6c6c2f64bb8e90cd276418d04be394bd649bf63dcdb  rtk_gps_niter.pos.stat
+  4a2e1cdb9237deca8d9605e46d308cad8341b0b29f9b1a3386c16bc400f95bdf  rtk_gps_nodyn.pos
+  4a2e1cdb9237deca8d9605e46d308cad8341b0b29f9b1a3386c16bc400f95bdf  rtk_gps_outage.pos
+  7eac29f42f33ddef1e6934e415498992fb990dbf891577d47027543cc87e382e  rtk_gps_static.pos.stat
+  bfbd7e8d1e861a33ab75b0d0937a08bd27c5689165c26907edd730604ebc76ef  rtk_gps_ztd.pos
+  10895e595b37217ae1cdcb085cd997ff7a93f0178fc3486ea3f0bc14d53e38c4  rtk_gps_ztdgrad.pos
+  a848e8edd05deee1a1cfc165667557dea5ce5a3db1d3c5676a728459bcaab942  rtk_multi_dop.pos
+  5e9cff8854dfb52f512e37221d3db8d56a01ef69c97e0e50399de9af3361f42b  rtk_multi_dop.pos.stat
+  54c3e55224d53bb4d0b87020a93384a45e7fe18c2ed2ea24156189dfa2015ec8  rtk_multi_kin.pos
+  fe16b27e296af416c00a5aa28418fc6a36d4321f9d831e9e8000eedfe2e4085a  rtk_multi_kin.pos.stat
+  6ff524e6bbc7d059d5de53d33eb4278e356828e43db203aa25fa67ef97ea27b3  rtk_multi_l3.pos
+  e1ed823e9503ab1eab284acde6428b94bdbfd7fb74e4fa49598a43d5adb117c5  rtk_multi_l3.pos.stat
+  9bfc3fb7d9fae82c6b2a18a49b79d03081b7fbad6bb7ad56a6374b28860ce837  rtk_multi_static.pos
+  4eb2c0085cb8bfb5140f69e6d91fbba875a032079b94e11ae159dbd0066f8178  rtk_multi_static.pos.stat
+  c853f887c9e76547d023a1d298e5d38e9168957c1f0fe1f5aac09ca648ef5e28  spp_raim_vel_fault.pos
+  586611cf7d2b4b2d10ef54fd77a0ae0b58840d828552177dd95a37bb90018176  spp_vel_str1.pos
+
+The run rtk_gps_kin. K1 (rule of task RR-150): the 120 epochs are the same in M and in G
+(k1: 120 lines, `cmp` exit 0), the first solution line is equal (k2: `cmp` exit 0), and
+k3 prints `epoch 7 1316 518610.000 M-Q 4 Z-Q 2` and `q 1`: in one epoch the status is 4
+in M and 2 in G (and in K). The time text differs in 24 solution lines (up to 0.005 s).
+Lines of the files in M, G, K: rtk_gps_kin.pos 130, 130, 130; rtk_gps_kin.pos.stat 1864,
+1860, 1860; rtk_gps_kin_trace.txt 5174, 5164, 5164. Lines `$SAT` of the status files: 1504,
+1500, 1500. The run rtk_gps_kin is kinematic with dynamics; its filter is ill-conditioned,
+so a last bit can change its later epochs. Outside a release build on macOS on ARM64 the
+tests hold the solution of the port in this run only at its first epoch (and the age
+column, which comes from the input times); its other values are information.
+
+(f) G against K
+
+The comparison of the 72 files of G with those of K gives 72 equal files, 0 files that
+differ. Both builds gave the same bytes.
+
+(g) Result B: the port with the files of the C output
+
+Exit codes of the four commands (debug workspace, release workspace, debug rtk_reference,
+release rtk_reference):
+
+  B0 (tree m, stored files):  0 0 0 0   (workspace: 1209 passed, 0 failed, 24 ignored)
+  B(G) (tree gcc):            101 101 0 0
+  B(K) (tree clang):          101 101 0 0
+
+The 101 of B(G) and B(K) are the three tests of part (g2). `rtk_reference` (39 tests)
+passed with the files of G and of K, in debug and in release. Checks of each tree, for
+each workspace log (compiling lines of rtklib2-formats, `Running` lines outside the
+target folder of the tree): 1 and 0 for every tree and every log. Each file of T1 lines has
+202 lines; for every tree the debug file equals the release file.
+
+Lines `.pos lines with the whole C text` (`c n t`: runs, lines with the whole C text,
+solution lines; awk of part (c)):
+
+  tree m (stored files):  debug 20 1345 2307, release 20 1345 2307
+  tree gcc:               debug 20 2307 2307, release 20 2307 2307
+  tree clang:             debug 20 2307 2307, release 20 2307 2307
+
+So against the C output of this platform the port gave the whole text of the C line in
+every solution line of the 20 RTK runs, in a debug and in a release build, for G and for
+K; against the stored files on this platform it gave it in 1345 of 2307.
+
+Lines "largest difference of $SAT variance" of the 17 sound runs (all runs of T1 except
+multi_kin and multi_l3); debug and release are equal in every tree:
+
+  stored files (M):
+    gps_age 4.987e-7 at epoch 71
+    gps_baselen 4.997e-7 at epoch 26
+    gps_gf 4.999e-7 at epoch 101
+    gps_iflc 4.998e-7 at epoch 55
+    gps_intp 4.997e-7 at epoch 42
+    gps_iono 5.000e-7 at epoch 57
+    gps_l1 5.000e-7 at epoch 77
+    gps_mask 4.998e-7 at epoch 76
+    gps_niter 4.996e-7 at epoch 37
+    gps_nodyn 4.991e-7 at epoch 99
+    gps_outage 4.991e-7 at epoch 99
+    gps_reject 4.998e-7 at epoch 43
+    gps_static 6.531e-7 at epoch 4
+    gps_ztd 5.000e-7 at epoch 103
+    gps_ztdgrad 4.999e-7 at epoch 19
+    multi_dop 9.708e-7 at epoch 44
+    multi_static 4.002e-6 at epoch 1
+  G:
+    gps_age 4.987e-7 at epoch 71
+    gps_baselen 4.997e-7 at epoch 26
+    gps_gf 4.999e-7 at epoch 101
+    gps_iflc 4.998e-7 at epoch 55
+    gps_intp 4.997e-7 at epoch 42
+    gps_iono 5.000e-7 at epoch 57
+    gps_l1 5.000e-7 at epoch 77
+    gps_mask 4.998e-7 at epoch 76
+    gps_niter 4.996e-7 at epoch 37
+    gps_nodyn 4.991e-7 at epoch 99
+    gps_outage 4.991e-7 at epoch 99
+    gps_reject 4.998e-7 at epoch 43
+    gps_static 4.988e-7 at epoch 63
+    gps_ztd 5.000e-7 at epoch 103
+    gps_ztdgrad 4.999e-7 at epoch 19
+    multi_dop 5.000e-7 at epoch 45
+    multi_static 5.000e-7 at epoch 45
+  K:
+    gps_age 4.987e-7 at epoch 71
+    gps_baselen 4.997e-7 at epoch 26
+    gps_gf 4.999e-7 at epoch 101
+    gps_iflc 4.998e-7 at epoch 55
+    gps_intp 4.997e-7 at epoch 42
+    gps_iono 5.000e-7 at epoch 57
+    gps_l1 5.000e-7 at epoch 77
+    gps_mask 4.998e-7 at epoch 76
+    gps_niter 4.996e-7 at epoch 37
+    gps_nodyn 4.991e-7 at epoch 99
+    gps_outage 4.991e-7 at epoch 99
+    gps_reject 4.998e-7 at epoch 43
+    gps_static 4.988e-7 at epoch 63
+    gps_ztd 5.000e-7 at epoch 103
+    gps_ztdgrad 4.999e-7 at epoch 19
+    multi_dop 5.000e-7 at epoch 45
+    multi_static 5.000e-7 at epoch 45
+
+For the stored files the largest value is 4.002e-6 (multi_static), above one print step of
+%.6f; for G and for K the 17 values are at most 5.000e-7. The two other runs, multi_kin
+and multi_l3, print 5.000e-7 in all trees. The variance holds for G and for K.
+
+Calibration. The 202 T1 lines of the job 146606455240 of CI (ubuntu-24.04-arm, stable,
+information run 47812560753) equal the T1 lines of tree m, debug (`cmp` exit 0).
+
+(g2) Tests of the stored files
+
+In comparison B the C output of this platform takes the place of the stored files. Three
+tests in `crates/rtklib2-formats/tests/rtk_reference_data.rs` check the stored files
+themselves against the counts of section 14 and run no code of the port:
+`solution_files_have_the_counts_of_section_14`, `status_files_have_the_counts_of_section_14`
+and `trace_extracts_have_the_counts_of_section_14`. With the files of G and of K they
+failed, as comparison A predicts: the size of `rtk_gps_kin.pos` is 16657 bytes against
+16658, of `rtk_gps_kin.pos.stat` 181586 against 180714, of `rtk_gps_kin_trace.txt` 533994
+against 528349. These failures show that the C output on this platform differs from the
+stored output; they say nothing about the port. Each of the three tests stops at its
+first run, so it did not check the other 19 runs; for them comparison A gives: (1) of
+the other runs only `rtk_gps_niter.pos.stat` has another size (174931 bytes against
+174933), so the status test would have failed there too; (2) all other files of the 19
+runs are equal or have the same structure, so every count that the three tests check
+(solution lines, lines per Q, status line kinds and lines, reject counts of 2 or more,
+extract line kinds, messages, lines) is the one of M; (3) the pairing of each status
+epoch with its solution line (week, time of week, status) holds in all 20 runs of G and
+of K (D4 prints nothing). Every other test of the workspace passed with the files of G
+and of K: 1206 passed, 3 failed (these three), 24 ignored, in a debug and in a release
+build; with the stored files (B0): 1209 passed, 0 failed, 24 ignored.
+
+Checks D1 to D4 (G and K give the same lines):
+
+  D1, `sizes-<cc>.txt`:
+    .pos gps_kin 16657 16658
+    .pos.stat gps_kin 181586 180714
+    .pos.stat gps_niter 174931 174933
+    _trace.txt gps_kin 533994 528349
+  D2, `predicted-<cc>.txt` (3 lines, one for each test, run gps_kin, the numbers above).
+  D2a: the only files of comparison A with another structure are the three files of
+  gps_kin, the predicted run of each suffix. D2b: spp_raim_off_fault.pos and
+  spp_raim_on_fault.pos are equal in G and K, so `stored_runs_agree_before_the_fault`
+  is predicted to pass.
+  D3 (gcc and clang, debug and release): the failed tests equal the three predicted
+  tests; the observed panics equal the prediction (`cmp` exit 0 in all four cases);
+  totals `1206 3 24 1` (passed, failed, ignored, programs that failed).
+  D4: no line `pairing differs`; 120 status epochs and 120 solution lines in the last run.
+
+(h) Outcome
+
+Outcome S of the task record (amendments A1 and A2): B(G) holds (both workspace commands
+pass the rule, both rtk_reference commands end with exit 0, the variance holds), and no
+rule X applies. The three files of the run rtk_gps_kin were not counted for rule X (rule
+K1 of task RR-150). The three tests of part (g2) failed as comparison A predicts (rule
+of task RR-150, amendment A2). These results are measured on these runs on this platform.
