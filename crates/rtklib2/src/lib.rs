@@ -109,6 +109,7 @@
 //!     let mut rtk = Rtk::new(RtkOptions::default())?;
 //!     for epoch in &rover.epochs {
 //!         // The caller pairs the epochs: here the base epoch of the same time.
+//!         // With these options C takes the closest base epoch (see `Rtk::solve`).
 //!         let paired = base.epochs.iter().find(|b| b.time == epoch.time);
 //!         let Some(base_epoch) = paired else {
 //!             continue; // no base epoch at this time
