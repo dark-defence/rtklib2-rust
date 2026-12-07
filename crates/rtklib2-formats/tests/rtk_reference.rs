@@ -252,9 +252,9 @@ fn navsys_bits_give_the_systems_in_the_order_of_the_bits() {
     assert!(navsys_systems(0).is_empty());
 }
 
-/// The options of the engine for a stored run of GPS only with the C defaults, with a check of each
-/// key of the stored option file that a field stands for. The value of each key is the one that the
-/// C program ran with; the field is named in the comment. These keys are read and give a field:
+/// The options of the engine for a stored run with the C defaults, with a check of each key of the
+/// stored option file that a field stands for. The value of each key is the one that the C program
+/// ran with; the field is named in the comment. These keys are read and give a field:
 /// `pos1-posmode` (`mode`), `pos1-dynamics` (`dynamics`), `pos1-frequency` (`frequencies`),
 /// `pos1-elmask` (`elevation_mask`), `pos2-aroutcnt` (`max_outage`), `pos2-maxage` (`max_age`),
 /// `pos2-slipthres` (`slip_threshold_gf`), `pos2-rejphase` (`max_innovation_phase`), `pos2-rejcode`
@@ -266,10 +266,13 @@ fn navsys_bits_give_the_systems_in_the_order_of_the_bits() {
 /// text is `Some` of the length and the sigma as numbers; C reads both, `src/options.c:122-123`,
 /// and makes a row only for a length above 0, `src/rtkpos.c:1431`). Any other text of the keys with
 /// a fixed set of words panics. The keys asserted below have the value that the default of
-/// `RtkOptions` stands for, except `pos1-navsys` (1: GPS only, field `systems`), and `pos1-soltype`
-/// (forward) and `pos2-armode` (off), which have no field (the engine runs forward and has no
-/// ambiguity resolution). The other keys of the file are not checked here.
-fn gps_pair_options(run: &RtkRun) -> RtkOptions {
+/// `RtkOptions` stands for, except `pos1-soltype` (forward) and `pos2-armode` (off), which have no
+/// field (the engine runs forward and has no ambiguity resolution). `systems` is `RtkRun::systems`
+/// (`pos1-navsys`, read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is 3 (C
+/// `src/options.c:46`), and `pos2-dopthres` is `slip_threshold_doppler`: `None` for a value of 0 or
+/// below, because C skips the Doppler test then (`src/rtkpos.c:762`), else `Some` of the value. The
+/// other keys of the file are not checked here.
+fn pair_options(run: &RtkRun) -> RtkOptions {
     let conf = |key: &str| conf_value(&run.conf, key).trim();
     let number = |key: &str| -> f64 {
         conf(key)
@@ -301,6 +304,7 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     let frequencies = match conf("pos1-frequency") {
         "l1" => 1,
         "l1+l2" => 2,
+        "l1+l2+l5" => 3, // C `src/options.c:46`
         other => panic!("pos1-frequency {other:?}"),
     };
     // the same bits as the default of `SppOptions` (`spp.rs:281`): degrees to radians
@@ -312,11 +316,9 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     };
     assert_eq!(conf("pos1-soltype"), "forward"); // the engine runs forward
     assert_eq!(conf("pos1-posopt5"), "off"); // raim
-    assert_eq!(conf("pos1-navsys"), "1"); // systems (GPS)
     assert_eq!(conf("pos2-armode"), "off"); // no ambiguity resolution
     assert_eq!(conf("pos2-arthres1"), "0.25"); // acceleration_variance_limit
     assert_eq!(conf("pos2-arlockcnt"), "0"); // min_lock
-    assert_eq!(conf("pos2-dopthres"), "0"); // slip_threshold_doppler (None)
     for key in [
         "stats-eratio1",
         "stats-eratio2",
@@ -339,7 +341,6 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     assert_eq!(conf("stats-prniono"), "0.001"); // ionosphere_noise
     assert_eq!(conf("stats-prntrop"), "0.0001"); // troposphere_noise
     assert_eq!(conf("stats-clkstab"), "5e-12"); // clock_stability
-    assert_eq!(run.systems, vec![System::Gps]);
     let mut options = RtkOptions::default();
     options.systems = run.systems.clone();
     options.mode = mode;
@@ -351,6 +352,8 @@ fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     options.max_outage = count("pos2-aroutcnt");
     options.max_age = number("pos2-maxage");
     options.slip_threshold_gf = Some(number("pos2-slipthres"));
+    // C skips the Doppler test when `thresdop<=0` (`src/rtkpos.c:762`)
+    options.slip_threshold_doppler = Some(number("pos2-dopthres")).filter(|v| *v > 0.0);
     options.max_innovation_phase = number("pos2-rejphase");
     options.max_innovation_code = number("pos2-rejcode");
     options.iterations = count("pos2-niter");
@@ -553,7 +556,7 @@ fn check_pair_run(name: &str, deviation_bound: f64) {
     let trace = parse_rtk_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
     assert_eq!(trace.len(), EPOCHS);
     assert_eq!(run.rover.len(), EPOCHS);
-    let options = gps_pair_options(&run);
+    let options = pair_options(&run);
     let dynamics = options.dynamics;
     let outcome = run_engine(&run, options);
     let errors = point_errors(&trace);
@@ -819,7 +822,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
     let trace = parse_rtk_trace_extract(&read_rtk_run_file("gps_kin", "_trace.txt"));
     assert_eq!(lines.len(), EPOCHS);
     assert_eq!(run.rover.len(), EPOCHS);
-    let options = gps_pair_options(&run);
+    let options = pair_options(&run);
     assert_eq!(options.mode, RtkMode::Kinematic);
     assert!(options.dynamics);
     let outcome = run_engine(&run, options);
@@ -877,7 +880,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
     print_text_information("gps_kin", &oks);
     // rule R6 (RR-69): the views, the double differences and the events of epoch 0
     let stat = parse_stat(&read_rtk_run_file("gps_kin", ".pos.stat"));
-    let mut rtk = Rtk::new(gps_pair_options(&run)).expect("valid options");
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let base = run.base_epoch(0).expect("a base epoch");
     let solution = rtk
         .solve(&run.rover[0], base, &run.base_position, &run.nav)
@@ -901,7 +904,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
 /// The options of the run `gps_kin` (kinematic, dynamics on), for the rule tests below.
 fn kinematic_options() -> (RtkRun, RtkOptions) {
     let run = read_rtk_run("gps_kin");
-    let options = gps_pair_options(&run);
+    let options = pair_options(&run);
     (run, options)
 }
 
@@ -976,7 +979,7 @@ fn rtk_views_agree_with_the_c_status_file() {
         let run = read_rtk_run(name);
         let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
         assert_eq!(stat.len(), epochs, "{name}: status epochs");
-        let mut rtk = Rtk::new(gps_pair_options(&run)).expect("valid options");
+        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
         let mut largest = FieldLargest::default();
         let mut next = 0;
         let (mut single_count, mut dgps_count, mut reject_count) = (0, 0, 0);
@@ -1048,7 +1051,7 @@ fn rtk_double_differences_agree_with_the_c_trace() {
         let trace = parse_rtk_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
         assert_eq!(trace.len(), EPOCHS);
         assert_eq!(run.rover.len(), EPOCHS, "{name}: rover epochs");
-        let mut rtk = Rtk::new(gps_pair_options(&run)).expect("valid options");
+        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
         let iterations = rtk.options().iterations;
         assert_eq!(iterations as usize + 1, sums.len(), "{name}: iterations");
         let mut largest = FieldLargest::default();
@@ -1133,7 +1136,7 @@ fn rtk_events_agree_with_the_c_trace_messages() {
         let trace = parse_rtk_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
         assert_eq!(trace.len(), EPOCHS);
         assert_eq!(run.rover.len(), EPOCHS);
-        let outcome = run_engine(&run, gps_pair_options(&run));
+        let outcome = run_engine(&run, pair_options(&run));
         let mut largest = FieldLargest::default();
         for (index, (events, c)) in outcome.events.iter().zip(&trace).enumerate() {
             assert_events(&format!("{name}: "), index, events, c, &mut largest);
