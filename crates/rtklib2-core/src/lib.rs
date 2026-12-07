@@ -18,8 +18,7 @@
 //!   of the 20 stored RTK runs of the tests, and a debug build in every line of only 3
 //!   of them. In a filter that is badly conditioned (for example RTK with dynamics
 //!   and 30 s between epochs) a change in the last bit can change the result by a
-//!   large amount. Another crate of the build that turns on `num-traits/libm` does
-//!   not change this math: with `std` on, `nalgebra` and the crate use the `std` math.
+//!   large amount.
 //! * `libm`: the crate builds without `std`. It needs `alloc` and takes the float
 //!   functions from the crate `libm`. When `std` and `libm` are both on, the `std`
 //!   math is used. The results of the `libm` path can differ in the last bits from
