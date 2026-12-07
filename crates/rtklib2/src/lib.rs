@@ -26,14 +26,18 @@
 //! holds within a tolerance and the values that it only prints. The stored C output was
 //! made on macOS on ARM64. On another target one value of the RTK status views, the
 //! variance of a phase bias, is held only to the print step of the C trace (0.001 m^2);
-//! no run of the C program on that target has checked the reason, the last bits of its
-//! math library. NavIC follows the rules of the C program, but no stored data set checks
-//! it. The module [`rtk`] names the known differences of the RTK engine from C. The RTK
-//! engine has no ambiguity resolution (no fixed solution), no backward or combined run,
-//! no moving base, no antenna models, no SNR mask and no excluded satellites. Results
-//! can differ in the last bits between targets and, on macOS and iOS, between a debug
-//! and a release build (see the feature `std` of `rtklib2-core`). The other file formats
-//! come in later slices.
+//! the reading that the last bits of the math library of that target cause this is not
+//! checked by a run of the C program there. NavIC follows the rules of the C program,
+//! but no stored data set checks it. The module [`rtk`] names the known differences of
+//! the RTK engine from C. The RTK engine has no ambiguity resolution (no fixed solution),
+//! no backward or combined run, no moving base, no antenna models, no SNR mask and no
+//! excluded satellites. Results can differ in the last bits between targets and, on
+//! macOS and iOS, between a debug and a release build. In the RTK filter such a
+//! difference can grow: on macOS on ARM64, with the 20 RTK runs of the tests, a release
+//! build gave the text of the stored C output in every line, and a debug build only in
+//! 3 runs, with standard deviations up to 0.22 m and positions less than 0.0001 m away
+//! from it (measured on 2026-12-07, on that target only). See the feature `std` of
+//! `rtklib2-core`. The other file formats come in later slices.
 //!
 //! # Errors
 //!
