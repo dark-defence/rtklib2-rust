@@ -1,7 +1,8 @@
 //! The main crate of `rtklib2`, a Rust rewrite of RTKLIB.
 //!
 //! This is the crate that users add to their projects. It re-exports the modules of
-//! `rtklib2-core` and `rtklib2-formats`, so one dependency is enough.
+//! `rtklib2-core` and the modules `pos` and `rinex` of `rtklib2-formats`, so one
+//! dependency is enough for the work below.
 //!
 //! # What it can do now (slices S2 to S4)
 //!
