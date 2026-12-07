@@ -1171,6 +1171,7 @@ pub(super) mod tests {
             assert!((combination.combine(p1, p2) - (p2 - gamma * p1) / (1.0 - gamma)).abs() < 1e-6);
         }
         let equal = IonoFreeCombination::new(1, FREQL1, FREQL1);
+        assert!(!equal.c1.is_finite() && !equal.c2.is_finite());
         assert!(!equal.combine(1.0, 2.0).is_finite());
     }
 

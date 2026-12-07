@@ -2173,14 +2173,43 @@ mod tests {
 
     // ---- the troposphere terms (RR-70) ----
 
+    /// The troposphere states of `troposphere_case`: the zenith delay and the two gradients of
+    /// the rover and of the base.
+    const ROVER_TROPOSPHERE: [f64; 3] = [0.125, 0.0625, -0.03125];
+    const BASE_TROPOSPHERE: [f64; 3] = [0.25, 0.03125, -0.0625];
+
+    /// The delays and the derivatives of C 1246-1247 (`prectrop`) for G01 and G02 of
+    /// `troposphere_case`, in the order rover G01, rover G02, base G01, base G02. The rover
+    /// delays use the geodetic position of the case and the rover look angles (azimuth,
+    /// elevation) of `two_receiver_case`, the base ones the base position and the base look
+    /// angles; the state values are the ones above. It is the owner of these inputs in the
+    /// tests and does not call the code under test.
+    fn c_troposphere_delays(base_position: &[f64; 3], gradients: bool) -> [(f64, [f64; 3]); 4] {
+        let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
+        let base = ecef_to_geodetic(base_position);
+        let delay = |geodetic, look, x| c_prectrop(epoch(), geodetic, look, x, gradients);
+        [
+            delay(&rover, (1.25, 60.0 * D2R), ROVER_TROPOSPHERE),
+            delay(&rover, (2.5, 30.0 * D2R), ROVER_TROPOSPHERE),
+            delay(&base, (0.5, 1.0), BASE_TROPOSPHERE),
+            delay(&base, (3.0, 0.5), BASE_TROPOSPHERE),
+        ]
+    }
+
+    /// The troposphere term of C 1306: `(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` of the delays
+    /// of [`c_troposphere_delays`].
+    fn c_troposphere_term(delays: &[(f64, [f64; 3]); 4]) -> f64 {
+        (delays[0].0 - delays[1].0) - (delays[2].0 - delays[3].0)
+    }
+
     /// The case of two receivers with the troposphere option and its states.
     fn troposphere_case(troposphere: RtkTroposphere) -> Case {
         let mut case = two_receiver_case();
         case.options.troposphere = troposphere;
         if troposphere != RtkTroposphere::Model {
             let values = [
-                (Receiver::Rover, [0.125, 0.0625, -0.03125]),
-                (Receiver::Base, [0.25, 0.03125, -0.0625]),
+                (Receiver::Rover, ROVER_TROPOSPHERE),
+                (Receiver::Base, BASE_TROPOSPHERE),
             ];
             let held = if troposphere == RtkTroposphere::Estimate {
                 1
@@ -2215,13 +2244,6 @@ mod tests {
                 .iter()
                 .all(|r| entries(r, is_troposphere, true).is_empty())
         );
-        let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
-        let base = ecef_to_geodetic(&model.base_position);
-        // rover look (azimuth, elevation) of G01 and G02, base look of G01 and G02
-        let rover_look = [(1.25, 60.0 * D2R), (2.5, 30.0 * D2R)];
-        let base_look = [(0.5, 1.0), (3.0, 0.5)];
-        let rover_x = [0.125, 0.0625, -0.03125];
-        let base_x = [0.25, 0.03125, -0.0625];
         for (troposphere, count) in [
             (RtkTroposphere::Estimate, 1),
             (RtkTroposphere::EstimateGradient, 3),
@@ -2230,15 +2252,11 @@ mod tests {
             let mut case = troposphere_case(troposphere);
             let out = case.run(true);
             assert_eq!(out.rows.len(), 2, "{troposphere:?}");
-            let delay = |geodetic, look: [(f64, f64); 2], x, k| {
-                c_prectrop(epoch(), geodetic, look[k], x, gradients)
-            };
-            let (tu_i, du_i) = delay(&rover, rover_look, rover_x, 0);
-            let (tu_j, du_j) = delay(&rover, rover_look, rover_x, 1);
-            let (tr_i, dr_i) = delay(&base, base_look, base_x, 0);
-            let (tr_j, dr_j) = delay(&base, base_look, base_x, 1);
+            let delays = c_troposphere_delays(&model.base_position, gradients);
+            let [(_, du_i), (_, du_j), (_, dr_i), (_, dr_j)] = delays;
+            let trop = c_troposphere_term(&delays);
             // the terms are not 0.0 and the two receivers differ
-            assert!((tu_i - tu_j) - (tr_i - tr_j) != 0.0);
+            assert!(trop != 0.0);
             let mut expected_h = Vec::new();
             for k in 0..count {
                 expected_h.push((StateKey::Troposphere(Receiver::Rover, k), du_i[k] - du_j[k]));
@@ -2250,7 +2268,7 @@ mod tests {
                 ));
             }
             for (row, model_row) in out.rows.iter().zip(&model_out.rows) {
-                assert_eq!(row.v, model_row.v - ((tu_i - tu_j) - (tr_i - tr_j)));
+                assert_eq!(row.v, model_row.v - trop);
                 assert_eq!(
                     entries(row, is_troposphere, true),
                     expected_h,
@@ -2406,13 +2424,7 @@ mod tests {
         assert_eq!((off_out.rows.len(), out.rows.len()), (2, 2));
         let squared = (FREQL1 / FREQL2) * (FREQL1 / FREQL2);
         let im = c_ionosphere_factors(&both.base_position, [1.0, 0.5]);
-        let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
-        let base = ecef_to_geodetic(&both.base_position);
-        let (tu_i, _) = c_prectrop(epoch(), &rover, (1.25, 60.0 * D2R), [0.125; 3], false);
-        let (tu_j, _) = c_prectrop(epoch(), &rover, (2.5, 30.0 * D2R), [0.125; 3], false);
-        let (tr_i, _) = c_prectrop(epoch(), &base, (0.5, 1.0), [0.25; 3], false);
-        let (tr_j, _) = c_prectrop(epoch(), &base, (3.0, 0.5), [0.25; 3], false);
-        let trop = (tu_i - tu_j) - (tr_i - tr_j);
+        let trop = c_troposphere_term(&c_troposphere_delays(&both.base_position, false));
         // rows[0] is the phase row, rows[1] the code row
         for (row, (off_row, sign)) in out.rows.iter().zip(off_out.rows.iter().zip([1.0, -1.0])) {
             let didx_i = sign * im[0] * squared;
@@ -2478,6 +2490,13 @@ mod tests {
             ]
         );
         assert_eq!(out.rows[1].h.len(), 3); // the code row: position only
+        assert!(
+            out.rows[1]
+                .h
+                .iter()
+                .all(|(key, _)| matches!(key, StateKey::Position(_)))
+        );
+        assert_eq!(out.trace[1].kind, ResidualKind::Code);
         assert_eq!(
             (out.trace[0].bias, out.trace[0].bias_variance),
             (Some(BIAS_G01), Some(NEW_BIAS_VARIANCE))
@@ -2490,7 +2509,15 @@ mod tests {
             .init(StateKey::Bias(0, g(2)), BIAS_G02, NEW_BIAS_VARIANCE + 1.0);
         let out = old.run(true);
         assert_eq!(out.trace.len(), 1); // only the code row
+        assert_eq!(out.trace[0].kind, ResidualKind::Code);
         assert_eq!(old.events.len(), 1);
+        assert!(matches!(
+            old.events[0],
+            RtkEvent::OutlierRejected {
+                kind: ResidualKind::Phase,
+                ..
+            }
+        ));
     }
 
     /// R5 b, C 1327 and `H` NULL (2118): the pass after the update has no rows, and its
@@ -2544,17 +2571,9 @@ mod tests {
             Some((x_reference, x_other)),
         )
         .run(true);
-        let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
-        let base = ecef_to_geodetic(&build(RtkTroposphere::Model, None).base_position);
-        let delay = |geodetic, look, x| c_prectrop(epoch(), geodetic, look, x, true).0;
+        let base_position = build(RtkTroposphere::Model, None).base_position;
         // the reference is G01 (index 0): the rover elevation 60 against 30 of G02 (1258-1264)
-        let rover_x = [0.125, 0.0625, -0.03125];
-        let base_x = [0.25, 0.03125, -0.0625];
-        let tu_i = delay(&rover, (1.25, 60.0 * D2R), rover_x);
-        let tu_j = delay(&rover, (2.5, 30.0 * D2R), rover_x);
-        let tr_i = delay(&base, (0.5, 1.0), base_x);
-        let tr_j = delay(&base, (3.0, 0.5), base_x);
-        let trop = (tu_i - tu_j) - (tr_i - tr_j);
+        let trop = c_troposphere_term(&c_troposphere_delays(&base_position, true));
         assert!(trop != 0.0);
         let (reference, other) = (out.trace[0].reference, out.trace[0].satellite);
         assert_eq!((reference, other), (g(1), g(2)));
