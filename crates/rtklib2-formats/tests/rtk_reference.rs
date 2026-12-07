@@ -9,6 +9,13 @@
 //! rule (an assert) or information (a print); the comment of each test says which. The end-to-end
 //! tests of the engine (RR-68) compare the `.pos` files of the runs `rtk_gps_nodyn` and
 //! `rtk_gps_static` (all epochs) and `rtk_gps_kin` (epoch 0).
+//!
+//! Rule RT (task RR-149): on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the
+//! stored C output) in a build without debug assertions (`cargo test --release`), every
+//! solution line that the engine gives for the 20 runs must be the whole text of the line of
+//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values
+//! that a doc below calls information are held too, through the text. In a debug build and on
+//! another target the number of such lines is only printed.
 
 mod common;
 
@@ -518,11 +525,26 @@ fn print_information(
     );
 }
 
-/// Information (S-R21), printed and never asserted: the number of stored solution lines of
-/// the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
-/// solutions, in order (helper `pos_solution_lines`). The debug build does not reproduce the
-/// C text (K15), so this number is not a rule.
-fn print_text_information(name: &str, solutions: &[&Solution]) {
+/// Rule RT (task RR-149): whether `check_whole_c_text` asserts the whole C text. True only on
+/// the host of the stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build
+/// without debug assertions. The equal text comes from the optimization: from opt-level 1 LLVM
+/// joins `sin` and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of
+/// the C program does (K15). A test cannot read the opt-level, so it reads `debug_assertions`:
+/// Cargo turns them off with `--release` and on without it, and no `Cargo.toml` of this
+/// workspace changes a profile. Measured on 2026-12-07 (macOS 27.0.1, stable 1.100.1, release
+/// build): every solution line of the 20 runs, 2307 lines. K10 (the port keeps the covariance
+/// as `f64`, C as `float`) could change a last digit of a deviation; on these runs it changes
+/// none.
+const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+
+/// Information (S-R21) on every build and target: prints the number of stored solution lines
+/// of the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
+/// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
+/// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal and every line is
+/// equal; the panic names the run, the first line that differs, both texts and the printed
+/// number. A debug build does not give the C text (K15; on 2026-12-07 every line in only 3 of
+/// the 20 runs, macOS ARM64), so there the number is not a rule.
+fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);
     let written = pos_solution_lines(solutions);
@@ -535,6 +557,26 @@ fn print_text_information(name: &str, solutions: &[&Solution]) {
         "{name}: .pos lines with the whole C text (information, S-R21): {equal} of {}",
         stored.len()
     );
+    if !WHOLE_C_TEXT_RULE {
+        return;
+    }
+    assert_eq!(
+        written.len(),
+        stored.len(),
+        "{name}: rule RT: number of solution lines (port, C)"
+    );
+    let first = written
+        .iter()
+        .zip(&stored)
+        .position(|(a, b)| a.as_str() != **b);
+    if let Some(index) = first {
+        panic!(
+            "{name}: rule RT: line {index} (from 0) differs: port {:?}, C {:?}; {equal} of {}",
+            written[index],
+            stored[index],
+            stored.len()
+        );
+    }
 }
 
 /// The rules of a pair of rover and base epochs of a stored run (tests A and B).
@@ -548,6 +590,8 @@ fn print_text_information(name: &str, solutions: &[&Solution]) {
 /// 2. Each `Ok` epoch is compared with the next line: week, Q, ns, age text and ratio.
 /// 3. Time, position and the six deviations are within `TIME_BOUND`, `POSITION_BOUND` and
 ///    `deviation_bound`.
+/// 4. Rule RT (module doc): on macOS on ARM64 in a release build every line is the whole C text
+///    (`check_whole_c_text`).
 ///
 /// Information (printed): the largest difference of each column with its epoch and the event
 /// counts of the port and of C.
@@ -602,7 +646,7 @@ fn check_pair_run(name: &str, deviation_bound: f64) {
     print_information(name, &differences, outcome.counts, trace_counts(&trace));
     print_largest(&largest);
     let oks: Vec<&Solution> = outcome.results.iter().flatten().collect();
-    print_text_information(name, &oks);
+    check_whole_c_text(name, &oks);
 }
 
 /// Test A, rule (see [`check_pair_run`]) and information: the run `gps_nodyn` (kinematic, no
@@ -874,6 +918,7 @@ fn rtk_multi_l3_agrees_with_the_c_program() {
 /// epochs. Information (printed, not asserted): the number of `Ok` and `Err` epochs with the kinds
 /// of error, the first epoch with a value outside the bounds, the largest difference of each column
 /// over the `Ok` epochs 1 to 119 with its epoch, and the event counts.
+/// Rule RT (module doc) holds the whole text of all 120 lines in a release build on macOS on ARM64.
 #[test]
 fn rtk_gps_kin_agrees_at_the_first_epoch() {
     let run = read_rtk_run("gps_kin");
@@ -936,7 +981,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
     );
     print_largest(&largest);
     let oks: Vec<&Solution> = outcome.results.iter().flatten().collect();
-    print_text_information("gps_kin", &oks);
+    check_whole_c_text("gps_kin", &oks);
     // rule R6 (RR-69): the views, the double differences and the events of epoch 0
     let stat = parse_stat(&read_rtk_run_file("gps_kin", ".pos.stat"));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
