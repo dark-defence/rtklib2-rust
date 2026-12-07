@@ -726,7 +726,12 @@ fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
 /// `Filter:` line of `rtk_gps_iflc` in `commands.txt`). The rules and the information are those
 /// of [`check_pair_run`]. Source: the stored `rtk_gps_iflc.pos` (115 lines), its trace extract
 /// (5 "point pos error", 1 "3 udbias" line) and its option file (`commands.txt`, section 14,
-/// lines 1944-1964).
+/// lines 1944-1964). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`:
+/// outcome G1 of the one-unit gate (rule G of RR-70, applied by RR-81). D, the largest of the six
+/// deviation differences, is 5.019e-5 in the debug build, 4.995e-5 in the release build, 5.019e-5
+/// in the debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and 5.005e-5
+/// in the release build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in
+/// any of the four builds.
 #[test]
 fn rtk_gps_iflc_agrees_with_the_c_program() {
     check_pair_run("gps_iflc", RTK_KINEMATIC_DEVIATION_BOUND);
