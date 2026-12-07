@@ -15,12 +15,14 @@
 //! [`RtkOptions::output_single`] it can be a single point solution when `relpos` ends early or
 //! its iteration fails (`src/rtkpos.c:2096-2099`, `2231`).
 //!
-//! This module holds the engine [`Rtk`] and the types that the engine and its callers share:
-//! [`RtkOptions`], [`RtkEvent`] (the C messages `errmsg` of `src/rtkpos.c:366`), the status
-//! views [`SatelliteStatus`], [`FrequencyStatus`] and [`RtkStates`] (the C status lines of
-//! `rtkoutstat`, `src/rtkpos.c:217-323`) and the rows [`DoubleDifference`] with their pass
-//! [`DoubleDifferencePass`] (the C trace lines of `ddres`, `src/rtkpos.c:1418-1420`). The
-//! engine is built from crate-private modules, one for each part of the C code:
+//! This module holds the engine [`Rtk`] and the types that the engine and its callers
+//! share: [`RtkOptions`], [`RtkEvent`] (the C messages `errmsg` of `src/rtkpos.c:366`), the
+//! status views [`SatelliteStatus`], [`FrequencyStatus`] and [`RtkStates`] (the C status
+//! lines of `rtkoutstat`, `src/rtkpos.c:217-323`) and the rows [`DoubleDifference`] with
+//! their pass [`DoubleDifferencePass`] (the C trace lines of `ddres`,
+//! `src/rtkpos.c:1418-1420`) and the baseline length rows [`BaselineResidual`] (the C trace
+//! line of `constbl`, 1153). The engine is built from crate-private modules, one for each
+//! part of the C code:
 //!
 //! * `state`: the store of the states (C `rtk->x`, `rtk->P`), the satellite tracks (C
 //!   `rtk->ssat`) and the observation records;
@@ -54,14 +56,14 @@
 //! * `P`, `I - K H'`, the new `P` and the new `x`: `3n^2 + n`.
 //!
 //! These buffers take `8 * max` of these four numbers in bytes. The count leaves out: the
-//! store, the satellite tracks, the rows that [`Rtk::double_differences`] keeps (one row for
-//! each double difference of each pass of the last call), the caller's rows and `R`, the list
-//! of the keys, the work memory of the inversion inside `geometry::invert` (the copy of `Q`
-//! and the inverse, each `m x m`, and the pivot and scale lists of `m` values), and the
-//! overhead of the allocator. GPS only with
-//! 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first number is the
-//! largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m = 144): the
-//! first is again the largest, 75114 values, 600912 bytes.
+//! store, the satellite tracks, the rows that [`Rtk::double_differences`] and
+//! [`Rtk::baseline_residuals`] keep (one row for each double difference or baseline row of
+//! each pass of the last call), the caller's rows and `R`, the list of the keys, the work
+//! memory of the inversion inside `geometry::invert` (the copy of `Q` and the inverse, each
+//! `m x m`, and the pivot and scale lists of `m` values), and the overhead of the allocator.
+//! GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first number
+//! is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
+//! 144): the first is again the largest, 75114 values, 600912 bytes.
 //!
 //! # Known differences from C
 //!
@@ -273,8 +275,9 @@ impl Rtk {
     ///   filter's) when the single point position failed or was skipped. There is no `Ok`
     ///   without `output_single` on these paths and after a failed iteration.
     ///
-    /// `age` is the time difference of rover and base in s as a 32-bit value (the C `float`)
-    /// from the age test on (2030, also after an age error); before it, it is 0.0 after a
+    /// `age` is the time difference of rover and base in s (with [`RtkOptions::interpolate_base`]
+    /// the value that the interpolation gives) as a 32-bit value (the C `float`) from the age
+    /// test on (2030, also after an age error); before it, it is 0.0 after a
     /// converged single point position (`src/pntpos.c:456`), else the value of an earlier
     /// call. `satellites` is the C `ns`: the count of the post-fit step (2128-2133); when
     /// there was no post-fit step (an early end, a failed iteration, or post-fit residuals
@@ -910,7 +913,8 @@ pub enum RtkEvent {
     BasePositionError,
     /// The base observations are too old. C: "age of differential error", `src/rtkpos.c:2032`.
     AgeOfDifferential {
-        /// Time difference between rover and base (s).
+        /// Time difference between rover and base (s); with [`RtkOptions::interpolate_base`] the
+        /// value that the interpolation gives.
         age: f64,
     },
     /// No satellite is in common. C: "no common satellite", `src/rtkpos.c:2039`.

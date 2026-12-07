@@ -20,16 +20,18 @@
 //! * A slip flag of either record, or a missing value on either side, gives no value for the
 //!   phase and for the code of the slot (1494-1496). With the ionosphere-free combination
 //!   there is one slot and only `LLI[0]` is read (`k%nf`).
-//! * The value that the function gives is the time difference of the saved epoch when its
-//!   absolute value is smaller, else the one of the current epoch (also on a tie, 1502).
+//! * When the function goes on to the interpolation, the value that it gives is the time
+//!   difference of the saved epoch when its absolute value is smaller, else the one of the
+//!   current epoch (also on a tie, 1502). Where it returns earlier, it gives the one of the
+//!   current epoch.
 //!
 //! # Not a number
 //!
 //! A residual that is NaN is not "no value": it goes into the formula and gives NaN, as in C
 //! (`*p==0.0` is false for NaN). The two time differences are differences of two times and
-//! are finite. A NaN base position gives NaN residuals of the saved records
-//! ([`zero_difference`] does not test for it), and interpolated NaN residuals are NaN. No
-//! function here panics.
+//! are finite. A NaN base position gives NaN residuals for the saved records that have a
+//! satellite state ([`zero_difference`] does not test for it), and interpolated NaN residuals
+//! are NaN. No function here panics.
 
 use super::residuals::{ZeroDifference, nonzero, zero_difference};
 use super::slip::{DTTOL, LLI_SLIP, state_frequencies};
