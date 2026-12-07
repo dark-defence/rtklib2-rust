@@ -1045,6 +1045,43 @@ mod tests {
         assert_eq!(rtk.relative_calls, 2);
     }
 
+    /// C 2022-2025 with `misc-timeinterp` off and on. One satellite, an empty navigation, a
+    /// valid base position, `max_age` 15. Call 1: rover at 0 s, base at +20 s, so `tt` is -20
+    /// (1453 or 2025) and the age test fails (2031-2032) in both modes. With the option the
+    /// first call saves the base epoch (1457-1461); without it nothing is saved. Call 2: rover
+    /// at +30 s, base at +50 s. Off: `dt` is -20 again (2025) and nothing is saved. On: `tt` is
+    /// -20, `ttb` is 10 (1466), 10 is not above 30 and not equal to -20 (1468), the result is
+    /// 10 (1502) and it is not above 15, so the call goes on to the common satellites and ends
+    /// with no common satellite (2039); the age of the solution is 10.
+    #[test]
+    fn the_option_decides_whether_the_base_epoch_is_kept_and_used() {
+        for interpolate_base in [false, true] {
+            let options = RtkOptions {
+                max_age: 15.0,
+                interpolate_base,
+                ..gps_only()
+            };
+            let mut rtk = Rtk::new(options).unwrap();
+            let records = || alloc::vec![record(sat(System::Gps, 3), 2.0e7)];
+            let rover = epoch(start(), records());
+            let base = epoch(start() + 20.0, records());
+            let age = Err(Error::AgeOfDifferential { age: -20.0 });
+            assert_eq!(rtk.solve(&rover, &base, &BASE, &empty_nav()), age);
+            let saved = rtk.saved_base.as_ref().map(|saved| saved.epoch.time);
+            assert_eq!(saved, interpolate_base.then(|| start() + 20.0));
+            let rover = epoch(start() + 30.0, records());
+            let base = epoch(start() + 50.0, records());
+            let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+            if interpolate_base {
+                assert_eq!(result, Err(Error::NoCommonSatellites));
+                assert_eq!(f64::from(rtk.solution.age), 10.0);
+            } else {
+                assert_eq!(result, age);
+                assert!(rtk.saved_base.is_none());
+            }
+        }
+    }
+
     // ---- the post-fit test of the baseline row ----
 
     /// A double difference row for `post_fit_test`: the residual and the two variances.

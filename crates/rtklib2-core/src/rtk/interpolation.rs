@@ -205,6 +205,7 @@ fn interpolate(current: f64, saved: f64, (tt, ttb): (f64, f64)) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::RtkIonosphere;
     use super::*;
     use crate::sat::{Satellite, System};
     use crate::signal::Code;
@@ -265,6 +266,9 @@ mod tests {
         saved: Option<f64>,
         calls: u32,
         position: [f64; 3],
+        options: RtkOptions,
+        /// The current residuals of the base.
+        current: ZeroDifference,
     }
 
     struct Outcome {
@@ -282,6 +286,8 @@ mod tests {
                 saved,
                 calls: 1,
                 position: BASE,
+                options: RtkOptions::default(),
+                current: difference([1.0, 3.0], [2.0, 4.0]),
             }
         }
 
@@ -289,12 +295,11 @@ mod tests {
             let base = epoch(at(self.base));
             let records = [record(g(1), at(self.base), [0; 4])];
             let nav = Navigation::new(Vec::new(), None);
-            let options = RtkOptions::default();
             let mut saved = self.saved.map(|offset| SavedBase {
                 epoch: epoch(at(offset)),
                 records: alloc::vec![record(g(1), at(offset), [0; 4])],
             });
-            let mut residuals = [difference([1.0, 3.0], [2.0, 4.0])];
+            let mut residuals = [self.current.clone()];
             let result = interpolate_base(
                 &mut saved,
                 self.calls,
@@ -303,7 +308,7 @@ mod tests {
                     base: &base,
                     base_records: &records,
                     base_position: &self.position,
-                    options: &options,
+                    options: &self.options,
                     nav: &nav,
                 },
                 &mut residuals,
@@ -319,6 +324,15 @@ mod tests {
 
     fn unchanged() -> ZeroDifference {
         difference([1.0, 3.0], [2.0, 4.0])
+    }
+
+    /// A zero difference with a value in each of the slots 0 to 2 of the phase and of the code.
+    fn three_slots() -> ZeroDifference {
+        ZeroDifference {
+            phase: [Some(1.0), Some(2.0), Some(3.0), None],
+            code: [Some(4.0), Some(5.0), Some(6.0), None],
+            ..ZeroDifference::default()
+        }
     }
 
     fn missing() -> ZeroDifference {
@@ -385,6 +399,11 @@ mod tests {
         let out = Call::new(30.0, Some(30.0)).run();
         assert_eq!(out.result, -30.0);
         assert_eq!(out.residuals, unchanged());
+        // The compare is exact: a saved epoch 1e-6 s later has another difference, so the
+        // call goes on and the residuals become missing (the saved ones are).
+        let near = Call::new(30.0, Some(30.0 + 1e-6)).run();
+        assert_eq!(near.residuals, missing());
+        assert_eq!(near.result, -30.0);
     }
 
     /// D6, C 1477-1480: when the residuals of the saved records fail (the base position is
@@ -414,6 +433,36 @@ mod tests {
         let tie = Call::new(30.0, Some(-30.0)).run();
         assert_eq!(tie.result, -30.0);
         assert_eq!(tie.saved.expect("saved").epoch.time, at(-30.0));
+    }
+
+    /// N1, C 1482 and the loop `k<nf*2` of 1491: the number of slots is `NF(opt)`, so with 3
+    /// frequencies the slots 0 to 2 of the phase and of the code become missing (the saved
+    /// residuals are missing), and slot 3 stays. The result is `ttb` (20 against 30). With
+    /// the ionosphere-free combination `NF` is 1: only slot 0 changes, slot 1 keeps its value.
+    #[test]
+    fn the_number_of_slots_comes_from_the_options() {
+        let three = Call {
+            options: RtkOptions {
+                frequencies: 3,
+                ..RtkOptions::default()
+            },
+            current: three_slots(),
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = three.run();
+        assert_eq!(out.result, 20.0);
+        assert_eq!(out.residuals.phase, [None; 4]);
+        assert_eq!(out.residuals.code, [None; 4]);
+        let free = Call {
+            options: RtkOptions {
+                ionosphere: RtkIonosphere::IonoFree,
+                ..RtkOptions::default()
+            },
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = free.run();
+        assert_eq!(out.residuals.phase, [None, Some(3.0), None, None]);
+        assert_eq!(out.residuals.code, [None, Some(4.0), None, None]);
     }
 
     /// L2: a NaN base position does not panic. `zero_difference` does not test for NaN, and
