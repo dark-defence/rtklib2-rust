@@ -118,8 +118,8 @@ pub(crate) struct ZeroDifference {
     /// The code residual of each slot (m). C: `y[f+i*nf*2]`, `f` from `nf`.
     pub(crate) code: [Option<f64>; MAX_FREQUENCIES],
     /// The carrier frequency of each slot (Hz). C: `freq[i]`, `None` is 0.0. With the
-    /// ionosphere-free combination only slot 0 has a value, 1.0 (988), and the residuals of
-    /// slot 0 are the combined ones.
+    /// ionosphere-free combination only slot 0 can have a value, 1.0 (988), and the residuals
+    /// of slot 0 are the combined ones.
     pub(crate) frequency: [Option<f64>; MAX_FREQUENCIES],
 }
 
@@ -141,10 +141,10 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 ///
 /// With [`RtkIonosphere::IonoFree`] a record gets one combined phase residual and one combined
 /// code residual in slot 0, from slot 0 and the slot of `seliflc` (968-989): see
-/// [`IonoFreeCombination`]. A record whose two slots have no carrier frequency gets no
-/// residual and no `frequency` (973); a phase or a pseudorange of one of the two slots that
-/// is missing or 0.0 leaves that residual out (982, 985), and `frequency[0]` is 1.0 (988).
-/// The SNR mask of 975-976 and the antenna term `dant` (980) are S6; `dant` is 0.0.
+/// [`IonoFreeCombination`]. A record with no carrier frequency in one of the two slots gets
+/// no residual and no `frequency` (973); a phase or a pseudorange of one of the two slots
+/// that is missing or 0.0 leaves that residual out (982, 985), and `frequency[0]` is 1.0
+/// (988). The SNR mask of 975-976 and the antenna term `dant` (980) are S6; `dant` is 0.0.
 ///
 /// `states[i]` is the satellite state of `records[i]` (`None` when the satellite has none);
 /// `position` is the receiver position (ECEF, m); `receiver` names the receiver in the
@@ -156,9 +156,10 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// distance is not above 0 (1053, no look angles either); the elevation is below the mask
 /// (1054, look angles are set); the satellite is excluded (1057, [`is_excluded`], look
 /// angles are set). The range is `r - CLIGHT*dts + mapfh*zhd` (1060-1065) with the
-/// Saastamoinen delay of the zenith and the dry Niell mapping. For each slot below
-/// `frequencies` with a carrier frequency, the phase residual is `L*CLIGHT/freq-r-dant`
-/// and the code residual `P-r-dant` (999-1000); the order of the operations is the C one.
+/// Saastamoinen delay of the zenith and the dry Niell mapping. Without the ionosphere-free
+/// combination, for each slot below `frequencies` with a carrier frequency, the phase
+/// residual is `L*CLIGHT/freq-r-dant` and the code residual `P-r-dant` (999-1000); the
+/// order of the operations is the C one.
 ///
 /// The system test of C `satexclude` (`if (!(sys&opt->navsys)) return 1;`,
 /// `src/rtkcmn.c:540`) is not made here: the caller drops the records of systems that are not
@@ -2546,7 +2547,7 @@ mod tests {
         let rover = ecef_to_geodetic(&geodetic_to_ecef(&geodetic()));
         let base = ecef_to_geodetic(&build(RtkTroposphere::Model, None).base_position);
         let delay = |geodetic, look, x| c_prectrop(epoch(), geodetic, look, x, true).0;
-        // the reference is G01 (first, index 0) in `two_receiver_case`: rover 60, base 60
+        // the reference is G01 (index 0): the rover elevation 60 against 30 of G02 (1258-1264)
         let rover_x = [0.125, 0.0625, -0.03125];
         let base_x = [0.25, 0.03125, -0.0625];
         let tu_i = delay(&rover, (1.25, 60.0 * D2R), rover_x);

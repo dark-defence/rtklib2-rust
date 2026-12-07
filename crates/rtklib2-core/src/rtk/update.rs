@@ -306,10 +306,9 @@ pub(super) fn update_position(
 /// rejected double differences (861-876); with the ionosphere-free combination a slip of the
 /// second slot resets it too (865-868); an approximate bias from phase minus code is
 /// estimated for each common satellite (880-905), in cycles, or in m with the
-/// ionosphere-free combination from both slots, rover record for the frequencies (891-905);
-/// the held biases are moved by the mean
-/// offset (906-916); a new bias is started where there is none (918-925). At its end the
-/// call counter of the tracks grows by 1.
+/// ionosphere-free combination from both slots, with the frequencies of the rover record
+/// (891-905); the held biases are moved by the mean offset (906-916); a new bias is started
+/// where there is none (918-925). At its end the call counter of the tracks grows by 1.
 pub(super) fn update_biases(
     states: &mut States,
     tracks: &mut Tracks,
@@ -1438,7 +1437,7 @@ mod tests {
     /// bias that is not reset keeps its variance plus the noise. Call 3, without a slip after
     /// the variance is set to 4.0 again, never resets: the clear of the slip bits (815,
     /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
-    /// slot of call 2, so the bit of slot 1 does not stay for call 3.
+    /// slot of call 2, so that bit does not stay for call 3.
     #[test]
     fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
         let noise = (1e-4 * 1e-4) * 30.0;

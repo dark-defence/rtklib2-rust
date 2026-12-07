@@ -943,7 +943,8 @@ pub struct SatelliteStatus {
     /// Elevation (rad). C: `azel[1]` (`$SAT` `src/rtkpos.c:313`, `$ION` `src/rtkpos.c:281`); `None`
     /// when unknown.
     pub elevation: Option<f64>,
-    /// One entry for each frequency.
+    /// One entry for each frequency of the states: [`RtkOptions::frequencies`], or 1 with
+    /// [`RtkIonosphere::IonoFree`] (C `NF`, see [`Rtk::satellites`]).
     pub frequencies: Vec<FrequencyStatus>,
     /// Vertical ionosphere delay state (m, at the frequency L1). C maps it to each satellite
     /// with `ionmapf` (`src/rtkpos.c:1243`) and scales it by `(FREQL1/freq)^2`

@@ -255,11 +255,11 @@ fn navsys_bits_give_the_systems_in_the_order_of_the_bits() {
 /// (`max_innovation_code`), `pos2-niter` (`iterations`), `pos1-tropopt` (`troposphere`: `saas` is
 /// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
 /// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
-/// `out-outsingle` (`output_single`).
-/// Any other text of them panics. The keys asserted below have the value that the default of
-/// `RtkOptions` stands for, except `pos1-navsys` (1: GPS only, field `systems`), and `pos1-soltype`
-/// (forward) and `pos2-armode` (off), which have no field (the engine runs forward and has no
-/// ambiguity resolution). The other keys of the file are not checked here.
+/// `out-outsingle` (`output_single`). Any other text of them panics. The keys asserted below
+/// have the value that the default of `RtkOptions` stands for, except `pos1-navsys` (1: GPS
+/// only, field `systems`), and `pos1-soltype` (forward) and `pos2-armode` (off), which have no
+/// field (the engine runs forward and has no ambiguity resolution). The other keys of the file
+/// are not checked here.
 fn gps_pair_options(run: &RtkRun) -> RtkOptions {
     let conf = |key: &str| conf_value(&run.conf, key).trim();
     let number = |key: &str| -> f64 {
