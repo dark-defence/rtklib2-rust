@@ -1483,8 +1483,14 @@ Size of the new files of the task (bytes): see the end of section 14.
 
 The working folder is the repository root. <bin>, <out> and the line ends are as in
 section 4. Date of the runs: 2026-12-06. Platform: as section 3. The program is the
-build of section 2 (the file reference/bin/rnx2rtkp of the main checkout). The names
-of the input files are:
+build of section 2 (the file reference/bin/rnx2rtkp of the main checkout), made with
+<ref> written as the absolute path of the clone. Its SHA-256 is
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6 (918984 bytes,
+measured on 2026-12-07), not the hash of section 10, "Hashes of the programs": the
+text of <ref> goes into the two error messages of src/lambda.c lines 42 and 163
+(section 10). No run of this section reaches them: all 20 option files have
+pos2-armode=off, so src/rtkpos.c lines 1840 to 1846 skip the ambiguity resolution
+before lambda is called. The names of the input files are:
 
   GPS_ROVER = testdata/rinex/07590920.05o
   GPS_BASE  = testdata/rinex/30400920.05o
