@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use crate::common::{
     NANO, PointErrorMessage, PosLine, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine,
     STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
-    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VARIANCE_BOUND,
+    STAT_BIAS_VARIANCE_BOUND, STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND,
     STAT_VELOCITY_BOUND, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
     TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value,
     read_rtk_run_file, satellite_of_c_number, testdata,
@@ -325,7 +325,10 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///
 /// `covariance_rule` (RR-146): with `false` the field "$SAT variance" is information only (it
 /// goes to `largest` and is not asserted), for a run that is not sound (RR-76), whose C
-/// covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule.
+/// covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule. With
+/// `true` the field is within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host
+/// of the stored C output (macOS on ARM64), one print step of `%.3f` on another target
+/// (RR-146, part 2 of the task record).
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed C line 2203; the `Single` solution after the age
@@ -633,7 +636,7 @@ pub fn assert_status_views(
                 field,
                 variance.0,
                 variance.1,
-                STAT_VARIANCE_BOUND,
+                STAT_BIAS_VARIANCE_BOUND,
                 largest,
             );
         } else {

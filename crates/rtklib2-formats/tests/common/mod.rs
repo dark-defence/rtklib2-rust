@@ -1897,3 +1897,21 @@ pub const TRACE_DOPPLER_BOUND: f64 = 1e-3 + 1e-9;
 /// Bound of the time since the saved phase in that line (s): one print step of `%.2f`
 /// (`src/rtkpos.c:798`) plus 1e-9.
 pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
+
+/// Whether the tests run on the host of the stored C output: macOS on ARM64
+/// (`testdata/reference/commands.txt`, section 3). Only there the port calls the same math
+/// library as the C program. On another target the last bits of `sin`, `cos` and the other
+/// functions of the system math library can differ (known difference K15).
+pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
+/// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
+/// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
+/// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
+/// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and test T2 holds that print on every
+/// target. Reason: at the first epochs of a static run the sixth decimal follows the last
+/// bits of the math library (RR-146, part 2 of the task record).
+pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
+    STAT_VARIANCE_BOUND
+} else {
+    TRACE_STATE_BOUND
+};
