@@ -1,5 +1,5 @@
-//! Core of the Rust rewrite of RTKLIB: time, constants, models, ephemerides and the
-//! single point positioning engine.
+//! Core of the Rust rewrite of RTKLIB: time, constants, models, ephemerides, the single
+//! point positioning engine and the RTK engine (float solution, forward run).
 //!
 //! This crate does no file or network input or output.
 //!
@@ -7,9 +7,19 @@
 //!
 //! * `std` (default): the crate uses the math of `std`. The checks against the
 //!   stored output of the C program use this math. They compare within the bounds
-//!   that each test states, not bit for bit. Another crate of the build that turns
-//!   on `num-traits/libm` does not change this math: with `std` on, `nalgebra` and
-//!   the crate use the `std` math.
+//!   that each test states, not bit for bit. The last bits of a result come from the
+//!   math library of the target, so they can differ between targets. On macOS and iOS
+//!   they also depend on the optimization: an optimized build takes the sine and the
+//!   cosine of one angle from one call of the system library (`__sincos_stret`), whose
+//!   sine can differ in the last bit from the one of `sin`. So a debug build and a
+//!   release build can give results that differ in the last bits. The C program
+//!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. There, on
+//!   2026-12-07, a release build gave the `.pos` text of the C program in every line
+//!   of the 20 stored RTK runs of the tests, and a debug build in every line of only 3
+//!   of them. In a filter that is badly conditioned (for example RTK with dynamics
+//!   and 30 s between epochs) a change in the last bit can change the result by a
+//!   large amount. Another crate of the build that turns on `num-traits/libm` does
+//!   not change this math: with `std` on, `nalgebra` and the crate use the `std` math.
 //! * `libm`: the crate builds without `std`. It needs `alloc` and takes the float
 //!   functions from the crate `libm`. When `std` and `libm` are both on, the `std`
 //!   math is used. The results of the `libm` path can differ in the last bits from
