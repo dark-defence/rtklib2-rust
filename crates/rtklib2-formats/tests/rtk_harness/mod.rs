@@ -314,9 +314,8 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// error returns at line 2034, before it, so the identity would not hold for it. No run of rule R3
 /// has dynamics on with a `Single` solution.
 ///
-/// * a. Every view has `options.frequencies` entries (C 228-229 and 310). With the
-///   ionosphere-free combination C counts 1 frequency (`NF`, `src/rtkpos.c:79`); no run of
-///   this task uses it.
+/// * a. Every view has `options.frequencies` entries (C 228-229 and 310), or 1 entry with the
+///   ionosphere-free combination (C `NF`, `src/rtkpos.c:79`, used at 225).
 /// * b. `states.position` equals `solution.position` for every solution except
 ///   `SolutionStatus::Single`: C 2030-2034 returns before the state update, and 2402-2404
 ///   keeps the single point solution. `$POS` is compared with `states.position` in every case
@@ -519,10 +518,12 @@ pub fn assert_status_views(
         }
     }
     // d: the list of `$SAT` (C 306-310)
+    let counted = match options.ionosphere {
+        RtkIonosphere::IonoFree => 1, // C `NF`, 225-229
+        _ => options.frequencies,
+    };
     assert!(
-        views
-            .iter()
-            .all(|view| view.frequencies.len() == options.frequencies),
+        views.iter().all(|view| view.frequencies.len() == counted),
         "{context}epoch {index}"
     );
     let listed: Vec<_> = views
