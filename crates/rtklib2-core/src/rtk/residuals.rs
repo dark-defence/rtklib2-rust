@@ -471,6 +471,10 @@ pub(crate) struct DoubleDifferences {
 /// variance 0.0 (also a state that is not held and has no kept variance), the variance is
 /// equal to the square, as in C.
 ///
+/// The two geodetic positions of C 1229 (the rover position of `states` and the base
+/// position) are made once in each call, as C does, and given to [`ionosphere_factors`] and
+/// [`troposphere_factors`]; this is done also when the atmosphere is not estimated.
+///
 /// With an estimated ionosphere each row, code or phase, has the ionosphere terms after the
 /// position coefficients and before the troposphere terms (1294-1303): see
 /// [`add_ionosphere_terms`]. The mapping factors are made once for all common satellites
@@ -498,16 +502,22 @@ pub(crate) fn double_differences(
     // ionosphere-free combination it is 1.
     let slots = used_frequencies(options);
     let baseline = baseline_length(input.states, input.base_position); // 1227
+    // The geodetic positions of the rover (the states of the pass) and of the base (1229). C
+    // converts them in every call, with or without an estimated atmosphere.
+    let geodetic = (
+        ecef_to_geodetic(&super::update::position(input.states)),
+        ecef_to_geodetic(input.base_position),
+    );
     for (_, track) in tracks.iter_mut() {
         track.code_residual = [None; MAX_FREQUENCIES]; // 1235-1237
         track.phase_residual = [None; MAX_FREQUENCIES];
     }
     // The ionosphere factors `im` (1241-1244); the list is empty unless the ionosphere is
     // estimated.
-    let ionosphere = ionosphere_factors(input);
+    let ionosphere = ionosphere_factors(input, (&geodetic.0, &geodetic.1));
     // The troposphere factors `tropu`, `tropr`, `dtdxu`, `dtdxr` (1245-1248); the list is
     // empty with the model troposphere.
-    let troposphere = troposphere_factors(input);
+    let troposphere = troposphere_factors(input, (&geodetic.0, &geodetic.1));
     let mut out = DoubleDifferences::default();
     for group in 0..SYSTEM_GROUPS {
         for f in 0..slots * 2 {
