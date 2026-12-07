@@ -5,10 +5,10 @@
 //! Source of every expected value: the stored C output of tasks RR-63 and RR-76 under
 //! `testdata/reference/` (`.pos` files, status files and trace extracts), described in
 //! `testdata/reference/commands.txt`, sections 13 to 15, and the counts of those files named in the
-//! records of tasks RR-74, RR-75, RR-69, RR-70, RR-80 and RR-81. A test here is a rule (an assert)
-//! or information (a print); the comment of each test says which. The end-to-end tests of the
-//! engine (RR-68) compare the `.pos` files of the runs `rtk_gps_nodyn` and `rtk_gps_static` (all
-//! epochs) and `rtk_gps_kin` (epoch 0).
+//! records of tasks RR-74, RR-75, RR-69, RR-70, RR-80, RR-81, RR-71 and RR-146. A test here is a
+//! rule (an assert) or information (a print); the comment of each test says which. The end-to-end
+//! tests of the engine (RR-68) compare the `.pos` files of the runs `rtk_gps_nodyn` and
+//! `rtk_gps_static` (all epochs) and `rtk_gps_kin` (epoch 0).
 
 mod common;
 
@@ -1015,11 +1015,11 @@ fn assert_status_pairing(
     assert_eq!(c.stat, solution.status.q(), "{name}: epoch {index}: stat"); // C 240
 }
 
-/// The runs whose covariance is not sound by the counts (a) and (b) of `commands.txt`, paragraph
-/// "Soundness (task RR-76)": `multi_kin` (1 and 5) and `multi_l3` (9 and 16). The covariance that
-/// C prints for them is not a covariance, so the covariance fields of helpers H1 and H2 (the
-/// field "$SAT variance" and the field "P") are information for them; tests T1 and T2 pass
-/// `covariance_rule` as `!UNSOUND_RUNS.contains(&name)`.
+/// The runs of tests T1 and T2 whose covariance is not sound by the counts (a) and (b) of
+/// `commands.txt`, paragraph "Soundness (task RR-76)": `multi_kin` (1 and 5) and `multi_l3` (9 and
+/// 16). The covariance that C prints for them is not a covariance, so the covariance fields of
+/// helpers H1 and H2 (the field "$SAT variance" and the field "P") are information for them;
+/// tests T1 and T2 pass `covariance_rule` as `!UNSOUND_RUNS.contains(&name)`.
 const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 
 /// The runs of test T1 with their count of status epochs (`$POS` lines of `rtk_<run>.pos.stat`,
@@ -1068,8 +1068,8 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// for `multi_kin` and `multi_l3` (`UNSOUND_RUNS`, RR-76: their C covariance is not a
 /// covariance); every other field is a rule for all nineteen runs. The test checks every run
 /// (helper `check_status_run`), prints the largest difference of each field with its epoch
-/// (information, also for a run that fails), and then fails once with the list of the runs that
-/// failed; the message of each failure is printed before that list.
+/// (information; for a run that fails, only up to its first failure), and then fails once with
+/// the list of the runs that failed; the message of each failure is printed before that list.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
@@ -1149,7 +1149,7 @@ fn check_status_run(
 /// of `gps_iono`, of `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five
 /// systems) against the `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the
 /// count, the keys, the lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of
-/// `PostFit`: the C order, `commands.txt` (t); helper `assert_double_differences`, unchanged), and
+/// `PostFit`: the C order, `commands.txt` (t); helper `assert_double_differences`), and
 /// the numbers within the `TRACE_*` bounds. The sums of the rows per pass label are the counts of
 /// the stored files: `gps_nodyn` 2440 and 2440 (record of RR-75, F9), `gps_niter` 2440 for each of
 /// `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and `PostFit` (9760 lines, record of RR-69, F1
@@ -1261,10 +1261,11 @@ const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
 /// (`Ok` or `Err`) of the nineteen runs (helper `run_engine`; `multi_kin` and `multi_l3` are not
 /// sound, RR-76, but the events are a rule for all nineteen runs) against the message, reset and
 /// udbias lines of the same epoch of the stored trace extract (helper `assert_events`: kind, order,
-/// satellites, frequency, numbers), and the totals of each run equal [`EVENT_TOTALS`]. The totals
-/// follow from the per-epoch pairs; they show that each kind except the position reset (0 in the
-/// nineteen runs) is in the compared data. Source: the stored `rtk_<run>_trace.txt` and
-/// `commands.txt`, section 14. Information: the largest difference of each field.
+/// satellites, receiver, frequency, `lli`, numbers), and the totals of each run equal
+/// [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that each kind except
+/// the position reset (0 in the nineteen runs) is in the compared data. Source: the stored
+/// `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest difference of
+/// each field.
 #[test]
 fn rtk_events_agree_with_the_c_trace_messages() {
     for (name, expected) in EVENT_TOTALS {

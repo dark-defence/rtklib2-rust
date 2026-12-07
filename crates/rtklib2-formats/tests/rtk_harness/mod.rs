@@ -5,9 +5,11 @@
 //! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module and
 //! extend it: RR-68 (the engine), RR-75 (views and rule tests), RR-69 to RR-71 (the other
-//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`). A test
-//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
-//! `crate::common`.
+//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`) and RR-146
+//! (the four multi-system runs: the argument `covariance_rule` of `assert_status_views` and
+//! `assert_double_differences`, and the rules of the loss-of-lock and Doppler slips in
+//! `assert_events`). A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! shared helpers as `crate::common`.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
@@ -882,7 +884,8 @@ pub fn assert_events(
         let same_frequency = |frequency: usize, printed: u8| {
             assert_eq!(frequency + 1, usize::from(printed), "{}", what("frequency"));
         };
-        // the printed receiver of C `rcv`: the rover is 1 and the base is 2
+        // the printed receiver of C `rcv`: the rover is 1 and the base is 2 (the calls of
+        // `detslp_dop`, `src/rtkpos.c:819-820`, and of `detslp_ll`, `828-829`)
         let same_receiver = |port: &Receiver, printed: u8| {
             let wanted = match port {
                 Receiver::Rover => 1,
