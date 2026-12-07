@@ -568,7 +568,7 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let first = written
         .iter()
         .zip(&stored)
-        .position(|(a, b)| a.as_str() != **b);
+        .position(|(a, b)| a.as_str() != *b);
     if let Some(index) = first {
         panic!(
             "{name}: rule RT: line {index} (from 0) differs: port {:?}, C {:?}; {equal} of {}",
