@@ -5,8 +5,9 @@
 //! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module and
 //! extend it: RR-68 (the engine), RR-75 (views and rule tests), RR-69 to RR-71 (the other
-//! runs). A test file uses it as `mod common; mod rtk_harness;` and reaches the shared
-//! helpers as `crate::common`.
+//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`). A test
+//! file uses it as `mod common; mod rtk_harness;` and reaches the shared helpers as
+//! `crate::common`.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
@@ -25,8 +26,8 @@ use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geo
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
-    DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode,
-    RtkTroposphere,
+    BaselineResidual, DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent,
+    RtkIonosphere, RtkMode, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus};
@@ -167,6 +168,18 @@ impl RtkRun {
     /// The base epoch of the rover epoch `index`, `None` when C has no base record for it.
     pub fn base_epoch(&self, index: usize) -> Option<&ObsEpoch> {
         self.pairs[index].map(|base| &self.base[base])
+    }
+
+    /// The base epoch that the engine gets with the rover epoch `index`: the paired epoch (a
+    /// clone), or an epoch without records at the rover time when C has none. C `rtkpos` then
+    /// gets `nr` 0. In `gps_intp` that epoch (the last one) ends at the single point position
+    /// (`src/rtkpos.c:2379`, without dynamics), before the test of the base records (2412).
+    pub fn engine_base(&self, index: usize) -> ObsEpoch {
+        self.base_epoch(index).cloned().unwrap_or_else(|| ObsEpoch {
+            time: self.rover[index].time,
+            satellites: Vec::new(),
+            code_selection: None,
+        })
     }
 }
 
@@ -716,6 +729,62 @@ pub fn assert_double_differences(
             row.bias_variance,
             line.bias_variance,
             TRACE_STATE_BOUND,
+            largest,
+        );
+    }
+}
+
+/// The baseline length rows of one call against the `3 constbl` lines of the trace epoch `c`
+/// (helper H6, rule of RR-71). C writes one line for each call of `ddres` with a baseline
+/// constraint: first the `iterations` passes of the iteration loop (`src/rtkpos.c:2096`), then
+/// the post-fit pass (2118). The counts of rows and lines are equal; row `k` has the pass
+/// `Iteration(k)` for `k` below `iterations` and `PostFit` for `k` equal to `iterations`; the
+/// residual is within `TRACE_RESIDUAL_BOUND` (field "constbl v") and the variance within
+/// `TRACE_VARIANCE_BOUND` (field "constbl R") of the line (C 1153). An epoch without lines and
+/// without rows passes. Panics on a difference; `largest` gets every difference.
+pub fn assert_baseline_residuals(
+    context: &str,
+    index: usize,
+    rows: &[BaselineResidual],
+    iterations: u32,
+    c: &RtkTraceEpoch,
+    largest: &mut FieldLargest,
+) {
+    let place = (context, index);
+    let lines: Vec<(f64, f64)> = c
+        .lines
+        .iter()
+        .filter_map(|line| match line {
+            RtkTraceLine::BaselineConstraint { residual, variance } => Some((*residual, *variance)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows.len(),
+        lines.len(),
+        "{context}epoch {index}: the number of baseline rows"
+    );
+    for (k, (row, (residual, variance))) in rows.iter().zip(lines).enumerate() {
+        let pass = match u32::try_from(k) {
+            Ok(k) if k < iterations => DoubleDifferencePass::Iteration(k),
+            _ => DoubleDifferencePass::PostFit,
+        };
+        assert_eq!(
+            row.pass, pass,
+            "{context}epoch {index}: pass of baseline row {k}"
+        );
+        assert_within(
+            place,
+            "constbl v",
+            (row.residual - residual).abs(),
+            TRACE_RESIDUAL_BOUND,
+            largest,
+        );
+        assert_within(
+            place,
+            "constbl R",
+            (row.variance - variance).abs(),
+            TRACE_VARIANCE_BOUND,
             largest,
         );
     }

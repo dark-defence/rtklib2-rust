@@ -1,0 +1,694 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! The time interpolation of the base residuals. C: `intpres`, `src/rtkpos.c:1450-1503`, called
+//! by `relpos` when the option `misc-timeinterp` is on (2022-2024).
+//!
+//! The caller pairs the epochs: the base epoch is the first one with a time after the rover
+//! time minus 0.025 s (C `inputobs`, `src/postpos.c:276-283`), so it is less than 0.025 s
+//! before the rover epoch, or after it. [`interpolate_base`] keeps the base epoch of an earlier
+//! call and mixes the residuals of the two base epochs linearly to the rover time. The rules of
+//! C that look odd are ported as they are:
+//!
+//! * The saved base epoch is replaced only at the first call (no epoch saved yet), while the
+//!   epoch counter is 0, or when the current base epoch is less than 0.025 s from the rover
+//!   time (1457-1461). Otherwise the saved epoch stays, also when it is old; it is used only
+//!   while its time difference to the rover is not above twice the maximum age and is not
+//!   equal to the one of the current base epoch (1468).
+//! * The test of that age and the test of equal time differences are strict and exact
+//!   (`fabs(ttb)>maxtdiff*2.0` and `ttb==tt`, 1468).
+//! * The satellite states of the saved records come from the ephemeris that is selected with
+//!   the rover time (1473).
+//! * A slip flag of either record, or a missing value on either side, gives no value for the
+//!   phase and for the code of the slot (1494-1496). With the ionosphere-free combination
+//!   there is one slot and only `LLI[0]` is read (`k%nf`).
+//! * When the function goes on to the interpolation, the value that it gives is the time
+//!   difference of the saved epoch when its absolute value is smaller, else the one of the
+//!   current epoch (also on a tie, 1502). Where it returns earlier, it gives the one of the
+//!   current epoch.
+//!
+//! # Not a number
+//!
+//! A residual that is NaN is not "no value": it goes into the formula and gives NaN, as in C
+//! (`*p==0.0` is false for NaN). The two time differences are finite when the times are. A
+//! NaN time gives a NaN time difference: the tests of 1457 and 1468 are false for NaN, so
+//! the function goes on as C does. A NaN base position gives NaN residuals for the saved
+//! records that have a satellite state ([`zero_difference`] does not test for it), and
+//! interpolated NaN residuals are NaN. No function here panics.
+
+use super::residuals::{ZeroDifference, nonzero, zero_difference};
+use super::slip::{DTTOL, LLI_SLIP, state_frequencies};
+use super::state::ObsRecord;
+use super::{Receiver, RtkOptions};
+use crate::ephemeris::Navigation;
+use crate::obs::ObsEpoch;
+use crate::time::Time;
+use alloc::vec::Vec;
+
+/// The factor of the maximum age: the saved base epoch is not used when its time difference
+/// to the rover is above this many times [`RtkOptions::max_age`]. C: `opt->maxtdiff * 2.0`,
+/// `src/rtkpos.c:1468`.
+const BASE_AGE_FACTOR: f64 = 2.0;
+
+/// The base epoch that [`interpolate_base`] keeps between the calls. C: `rtk->intpres_obsb` and
+/// `rtk->intpres_nb` (`src/rtklib.h:1243-1245`); a missing value is `intpres_nb` 0.
+#[derive(Clone, Debug)]
+pub(super) struct SavedBase {
+    /// The epoch of the saved records: the time (C `intpres_obsb[0].time`) and the records in
+    /// the form that the satellite states read.
+    pub(super) epoch: ObsEpoch,
+    /// The saved records (C `intpres_obsb`).
+    pub(super) records: Vec<ObsRecord>,
+}
+
+/// The inputs of [`interpolate_base`] that it only reads. C: the arguments of `intpres` and
+/// the fields of `rtk` that it reads.
+pub(super) struct BaseInterpolation<'a> {
+    /// The time of the first rover record (C `time`, `src/rtkpos.c:1981`).
+    pub(super) rover_time: Time,
+    /// The current base epoch (C `obs`, with `obs[0].time`).
+    pub(super) base: &'a ObsEpoch,
+    /// The records of the current base epoch.
+    pub(super) base_records: &'a [ObsRecord],
+    /// The base position (C `rtk->rb`).
+    pub(super) base_position: &'a [f64; 3],
+    /// The options (C `rtk->opt`): the maximum age, the frequencies, the models.
+    pub(super) options: &'a RtkOptions,
+    /// The navigation data.
+    pub(super) nav: &'a Navigation,
+}
+
+/// Interpolates the base residuals to the rover time. C: `intpres`, `src/rtkpos.c:1450-1503`.
+///
+/// `base_differences` are the zero differences of the current base records (C `y` of the base);
+/// they change in place. `saved` is the base epoch of an earlier call (C `intpres_obsb`);
+/// `relative_calls` is the number of earlier calls of the relative step (C `rtk->epoch`). The
+/// steps are in the C order:
+///
+/// 1. `tt` is the rover time minus the base time (1453).
+/// 2. When nothing is saved, or `relative_calls` is 0, or `|tt|` is below 0.025 s, the current
+///    base epoch is saved, nothing else changes, and `tt` is the result (1457-1461).
+/// 3. `ttb` is the rover time minus the time of the saved epoch (1466). When `|ttb|` is above
+///    twice the maximum age, or `ttb` equals `tt`, the result is `tt` and nothing changes
+///    (1468).
+/// 4. The satellite states of the saved records are taken with the rover time (1473), and
+///    their residuals with the base position (1477-1480). When the residuals fail (a base
+///    position that is not valid), the result is `tt` and nothing changes.
+/// 5. For each current record that has a saved record of the same satellite, each slot of the
+///    phase and of the code becomes `(ttb*current - tt*saved)/(ttb - tt)`, or no value when
+///    either residual is missing or the slip flag is set in either record (1482-1501).
+/// 6. The result is `ttb` when `|ttb| < |tt|`, else `tt` (1502).
+///
+/// The result is the time difference that the caller uses as the age of the solution and in the
+/// clock term of the variance (2030, 1384-1391). A NaN residual is not "no value" (see the
+/// module doc); the other arguments cannot make the function panic.
+pub(super) fn interpolate_base(
+    saved: &mut Option<SavedBase>,
+    relative_calls: u32,
+    input: &BaseInterpolation,
+    base_differences: &mut [ZeroDifference],
+) -> f64 {
+    let tt = input.rover_time - input.base.time; // 1453
+    if saved.is_none() || relative_calls == 0 || tt.abs() < DTTOL {
+        *saved = Some(SavedBase {
+            epoch: input.base.clone(),
+            records: input.base_records.to_vec(),
+        }); // 1458-1460
+        return tt; // 1461
+    }
+    let Some(previous) = saved.as_ref() else {
+        return tt; // not reachable: the test above saves when nothing is saved
+    };
+    let ttb = input.rover_time - previous.epoch.time; // 1466
+    if ttb.abs() > input.options.max_age * BASE_AGE_FACTOR || ttb == tt {
+        return tt; // 1468
+    }
+    let states = super::relative::satellite_states(&previous.epoch, input.rover_time, input.nav);
+    let Ok(saved_differences) = zero_difference(
+        Receiver::Base,
+        &previous.records,
+        &states,
+        input.base_position,
+        input.options,
+        input.nav,
+    ) else {
+        return tt; // 1477-1480
+    };
+    combine(
+        input.base_records,
+        base_differences,
+        (&previous.records, &saved_differences),
+        state_frequencies(input.options), // 1482
+        (tt, ttb),
+    );
+    if ttb.abs() < tt.abs() { ttb } else { tt } // 1502
+}
+
+/// The loops of C 1483-1501: the current residuals take the interpolated values.
+///
+/// `records` and `current` are the current base records and their zero differences;
+/// `saved_records` and `saved` are the same for the saved epoch. `slots` is the number of
+/// slots of the phase and of the code (C `nf`). For each current record with a saved record of
+/// the same satellite (the first one, 1486-1488), for each slot `f` below `slots`: the phase
+/// and the code of the slot get the value of [`interpolate`], or no value when one of the two
+/// is missing or the slip bit is set in `lli[f]` of either record (1494-1496). A record
+/// without a saved record, and the slots from `slots` on, do not change. `times` is `(tt,
+/// ttb)`: the time differences of the rover to the current and to the saved epoch.
+fn combine(
+    records: &[ObsRecord],
+    current: &mut [ZeroDifference],
+    (saved_records, saved): (&[ObsRecord], &[ZeroDifference]),
+    slots: usize,
+    times: (f64, f64),
+) {
+    for (record, difference) in records.iter().zip(current.iter_mut()) {
+        let Some(j) = saved_records
+            .iter()
+            .position(|saved_record| saved_record.satellite == record.satellite)
+        else {
+            continue; // 1488
+        };
+        let (Some(saved_record), Some(saved_difference)) = (saved_records.get(j), saved.get(j))
+        else {
+            continue;
+        };
+        let values = difference
+            .phase
+            .iter_mut()
+            .zip(difference.code.iter_mut())
+            .zip(saved_difference.phase.iter().zip(&saved_difference.code))
+            .zip(record.lli.iter().zip(&saved_record.lli))
+            .take(slots);
+        for (((phase, code), (saved_phase, saved_code)), (lli, saved_lli)) in values {
+            let slip = (lli | saved_lli) & LLI_SLIP != 0; // 1494-1495
+            *phase = merge(*phase, *saved_phase, slip, times);
+            *code = merge(*code, *saved_code, slip, times);
+        }
+    }
+}
+
+/// One residual of C 1494-1499: no value when either value is missing or `slip` is set, else
+/// the interpolated value; a result of exactly 0.0 is no value, as everywhere in the engine
+/// ([`nonzero`]).
+fn merge(current: Option<f64>, saved: Option<f64>, slip: bool, times: (f64, f64)) -> Option<f64> {
+    match (current, saved) {
+        (Some(current), Some(saved)) if !slip => nonzero(interpolate(current, saved, times)),
+        _ => None,
+    }
+}
+
+/// The interpolated residual. C: `(ttb*(*p) - tt*(*q)) / (ttb - tt)`, `src/rtkpos.c:1499`, with
+/// `*p` the current and `*q` the saved residual, `times` = `(tt, ttb)`. The operations are in
+/// the C order. NaN in any argument gives NaN; `ttb == tt` gives NaN or an infinity (the
+/// caller does not get here with equal values).
+fn interpolate(current: f64, saved: f64, (tt, ttb): (f64, f64)) -> f64 {
+    (ttb * current - tt * saved) / (ttb - tt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::RtkIonosphere;
+    use super::*;
+    use crate::sat::{Satellite, System};
+    use crate::signal::Code;
+
+    fn g(prn: u8) -> Satellite {
+        Satellite::new(System::Gps, prn).unwrap()
+    }
+
+    /// The rover time of the tests; `at(s)` is `s` seconds after it.
+    fn at(seconds: f64) -> Time {
+        Time::from_gps_week(2000, 100.0).unwrap() + seconds
+    }
+
+    /// A base position with a norm above half of the earth radius.
+    const BASE: [f64; 3] = [4.0e6, 3.0e6, 3.0e6];
+
+    fn record(satellite: Satellite, time: Time, lli: [u8; 4]) -> ObsRecord {
+        ObsRecord {
+            satellite,
+            receiver: Receiver::Base,
+            time,
+            code: [Some(Code::L1C), Some(Code::L2W), None, None],
+            phase: [None; 4],
+            pseudorange: [None; 4],
+            doppler: [None; 4],
+            snr: [None; 4],
+            lli,
+        }
+    }
+
+    fn epoch(time: Time) -> ObsEpoch {
+        ObsEpoch {
+            time,
+            satellites: Vec::new(),
+            code_selection: None,
+        }
+    }
+
+    /// A zero difference with values in the slots 0 and 1 of the phase and of the code.
+    fn difference(phase: [f64; 2], code: [f64; 2]) -> ZeroDifference {
+        ZeroDifference {
+            phase: [Some(phase[0]), Some(phase[1]), None, None],
+            code: [Some(code[0]), Some(code[1]), None, None],
+            ..ZeroDifference::default()
+        }
+    }
+
+    // ---- interpolate_base ----
+
+    /// One call of `interpolate_base` with the rover at `at(0.0)`, the current base epoch at
+    /// `at(base)` (so `tt` is `-base`) and a saved epoch at `at(saved)` (so `ttb` is
+    /// `-saved`), or none. The navigation is empty, so the satellite states of the saved
+    /// records are `None` and every residual of the saved records is missing: a call that
+    /// goes on to the interpolation sets the residuals of the base in the slots below `NF` of
+    /// the options to `None`, and a call that returns before it does not.
+    struct Call {
+        base: f64,
+        saved: Option<f64>,
+        calls: u32,
+        position: [f64; 3],
+        options: RtkOptions,
+        /// The current residuals of the base.
+        current: ZeroDifference,
+    }
+
+    struct Outcome {
+        result: f64,
+        saved: Option<SavedBase>,
+        residuals: ZeroDifference,
+    }
+
+    impl Call {
+        /// The call of the tests: the current base at `base` s and the saved one at `saved` s
+        /// after the rover time, one earlier call, a valid base position.
+        fn new(base: f64, saved: Option<f64>) -> Call {
+            Call {
+                base,
+                saved,
+                calls: 1,
+                position: BASE,
+                options: RtkOptions::default(),
+                current: difference([1.0, 3.0], [2.0, 4.0]),
+            }
+        }
+
+        fn run(&self) -> Outcome {
+            let base = epoch(at(self.base));
+            let records = [record(g(1), at(self.base), [0; 4])];
+            let nav = Navigation::new(Vec::new(), None);
+            let mut saved = self.saved.map(|offset| SavedBase {
+                epoch: epoch(at(offset)),
+                records: alloc::vec![record(g(1), at(offset), [0; 4])],
+            });
+            let mut residuals = [self.current.clone()];
+            let result = interpolate_base(
+                &mut saved,
+                self.calls,
+                &BaseInterpolation {
+                    rover_time: at(0.0),
+                    base: &base,
+                    base_records: &records,
+                    base_position: &self.position,
+                    options: &self.options,
+                    nav: &nav,
+                },
+                &mut residuals,
+            );
+            let [residuals] = residuals;
+            Outcome {
+                result,
+                saved,
+                residuals,
+            }
+        }
+    }
+
+    fn unchanged() -> ZeroDifference {
+        difference([1.0, 3.0], [2.0, 4.0])
+    }
+
+    /// A zero difference with a value in each of the slots 0 to 2 of the phase and of the code.
+    fn three_slots() -> ZeroDifference {
+        ZeroDifference {
+            phase: [Some(1.0), Some(2.0), Some(3.0), None],
+            code: [Some(4.0), Some(5.0), Some(6.0), None],
+            ..ZeroDifference::default()
+        }
+    }
+
+    fn missing() -> ZeroDifference {
+        ZeroDifference::default()
+    }
+
+    /// D1, C 1457-1461: with nothing saved the current epoch is saved, the result is `tt` and
+    /// the residuals do not change. The base is 30 s after the rover: `tt` is -30.
+    #[test]
+    fn the_first_call_saves_the_epoch_and_returns_tt() {
+        let out = Call::new(30.0, None).run();
+        assert_eq!(out.result, -30.0);
+        let saved = out.saved.expect("saved");
+        assert_eq!(saved.epoch.time, at(30.0));
+        assert_eq!(saved.records, [record(g(1), at(30.0), [0; 4])]);
+        assert_eq!(out.residuals, unchanged());
+    }
+
+    /// D2, C 1457: a counter of 0 saves the current epoch again, also when an epoch is saved;
+    /// the result is `tt`, nothing else changes.
+    #[test]
+    fn a_counter_of_zero_replaces_the_saved_epoch() {
+        let call = Call {
+            calls: 0,
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = call.run();
+        assert_eq!(out.result, -30.0);
+        assert_eq!(out.saved.expect("saved").epoch.time, at(30.0));
+        assert_eq!(out.residuals, unchanged());
+    }
+
+    /// D3, C 1457: `fabs(tt) < DTTOL` saves; 0.02 saves and stops, 0.025 (equal to `DTTOL`)
+    /// does not save and goes on, so the residuals become missing (the saved residuals are).
+    #[test]
+    fn a_base_within_the_tolerance_replaces_the_saved_epoch() {
+        let near = Call::new(0.02, Some(-20.0)).run();
+        assert_eq!(near.result, -0.02);
+        assert_eq!(near.saved.expect("saved").epoch.time, at(0.02));
+        assert_eq!(near.residuals, unchanged());
+        let edge = Call::new(0.025, Some(-20.0)).run();
+        assert_eq!(edge.saved.expect("saved").epoch.time, at(-20.0));
+        assert_eq!(edge.residuals, missing());
+        assert_eq!(edge.result, -0.025);
+    }
+
+    /// D4, C 1468: a saved epoch with `|ttb|` above twice the maximum age (30 s) gives `tt`
+    /// and no change; with `|ttb|` equal to 60 s the function goes on (the strict `>`).
+    #[test]
+    fn a_saved_epoch_that_is_too_old_is_not_used() {
+        let old = Call::new(30.0, Some(-61.0)).run();
+        assert_eq!(old.result, -30.0);
+        assert_eq!(old.residuals, unchanged());
+        assert_eq!(old.saved.expect("saved").epoch.time, at(-61.0));
+        let edge = Call::new(30.0, Some(-60.0)).run();
+        assert_eq!(edge.residuals, missing());
+        assert_eq!(edge.result, -30.0);
+    }
+
+    /// D5, C 1468: `ttb == tt` gives `tt` and no change. A saved epoch at the time of the
+    /// current one has the same time difference.
+    #[test]
+    fn equal_time_differences_give_tt_and_no_change() {
+        let out = Call::new(30.0, Some(30.0)).run();
+        assert_eq!(out.result, -30.0);
+        assert_eq!(out.residuals, unchanged());
+        // The compare is exact: a saved epoch 1e-6 s later has another difference, so the
+        // call goes on and the residuals become missing (the saved ones are).
+        let near = Call::new(30.0, Some(30.0 + 1e-6)).run();
+        assert_eq!(near.residuals, missing());
+        assert_eq!(near.result, -30.0);
+    }
+
+    /// D6, C 1477-1480: when the residuals of the saved records fail (the base position is
+    /// the origin) the result is `tt` and nothing changes; the same call with a valid base
+    /// position goes on, and its result is `ttb` (20 against 30).
+    #[test]
+    fn a_failed_residual_of_the_saved_records_gives_tt() {
+        let failing = Call {
+            position: [0.0; 3],
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = failing.run();
+        assert_eq!(out.result, -30.0);
+        assert_eq!(out.residuals, unchanged());
+        let valid = Call::new(30.0, Some(-20.0)).run();
+        assert_eq!(valid.result, 20.0);
+        assert_eq!(valid.residuals, missing());
+    }
+
+    /// D7, C 1502: the result is `ttb` when `|ttb| < |tt|` (`tt` -40, `ttb` 20 gives 20); `tt`
+    /// when `|ttb|` is larger (`tt` -20, `ttb` 40 gives -20); `tt` on a tie (`tt` -30, `ttb`
+    /// 30 gives -30). The stored epoch is kept in all three.
+    #[test]
+    fn the_result_is_the_smaller_time_difference_and_tt_on_a_tie() {
+        assert_eq!(Call::new(40.0, Some(-20.0)).run().result, 20.0);
+        assert_eq!(Call::new(20.0, Some(-40.0)).run().result, -20.0);
+        let tie = Call::new(30.0, Some(-30.0)).run();
+        assert_eq!(tie.result, -30.0);
+        assert_eq!(tie.saved.expect("saved").epoch.time, at(-30.0));
+    }
+
+    /// N1, C 1482 and the loop `k<nf*2` of 1493: the number of slots is `NF(opt)`, so with 3
+    /// frequencies the slots 0 to 2 of the phase and of the code become missing (the saved
+    /// residuals are missing), and slot 3 stays. The result is `ttb` (20 against 30). With
+    /// the ionosphere-free combination `NF` is 1: only slot 0 changes, slot 1 keeps its value.
+    #[test]
+    fn the_number_of_slots_comes_from_the_options() {
+        let three = Call {
+            options: RtkOptions {
+                frequencies: 3,
+                ..RtkOptions::default()
+            },
+            current: three_slots(),
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = three.run();
+        assert_eq!(out.result, 20.0);
+        assert_eq!(out.residuals.phase, [None; 4]);
+        assert_eq!(out.residuals.code, [None; 4]);
+        let free = Call {
+            options: RtkOptions {
+                ionosphere: RtkIonosphere::IonoFree,
+                ..RtkOptions::default()
+            },
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = free.run();
+        assert_eq!(out.residuals.phase, [None, Some(3.0), None, None]);
+        assert_eq!(out.residuals.code, [None, Some(4.0), None, None]);
+    }
+
+    /// L2: a NaN base position does not panic. `zero_difference` does not test for NaN, and
+    /// here no satellite state exists, so the saved residuals are missing and the call goes on
+    /// as one with a valid position.
+    #[test]
+    fn a_nan_base_position_does_not_panic() {
+        let call = Call {
+            position: [f64::NAN; 3],
+            ..Call::new(30.0, Some(-20.0))
+        };
+        let out = call.run();
+        assert!(out.result.is_finite());
+    }
+
+    /// L2: a NaN time of the base epoch gives a NaN `tt`. The tests of C 1457 and 1468 are
+    /// false for NaN, so the call goes on as C does; it does not panic, and the result is NaN
+    /// (`fabs(ttb)<fabs(tt)` is false, so it is `tt`). The saved residuals are missing (no
+    /// satellite state), so the residuals of the base become missing.
+    #[test]
+    fn a_nan_base_time_does_not_panic() {
+        let out = Call::new(f64::NAN, Some(-20.0)).run();
+        assert!(out.result.is_nan());
+        assert_eq!(out.residuals, missing());
+    }
+
+    // ---- combine ----
+
+    fn times() -> (f64, f64) {
+        (-30.0, 30.0)
+    }
+
+    fn one(phase: [f64; 2], code: [f64; 2]) -> Vec<ZeroDifference> {
+        alloc::vec![difference(phase, code)]
+    }
+
+    fn records_of(satellites: &[u8], lli: [u8; 4]) -> Vec<ObsRecord> {
+        let time = at(0.0);
+        satellites
+            .iter()
+            .map(|&prn| record(g(prn), time, lli))
+            .collect()
+    }
+
+    /// Runs `combine` for one satellite with the given `lli` of the current and the saved
+    /// record and the given slots; the current values are (1, 10) phase and (2, 20) code, the
+    /// saved ones (3, 30) and (4, 40).
+    fn combined(lli: [u8; 4], saved_lli: [u8; 4], slots: usize) -> ZeroDifference {
+        let records = records_of(&[1], lli);
+        let saved_records = records_of(&[1], saved_lli);
+        let mut current = one([1.0, 10.0], [2.0, 20.0]);
+        let saved = one([3.0, 30.0], [4.0, 40.0]);
+        combine(
+            &records,
+            &mut current,
+            (&saved_records, &saved),
+            slots,
+            times(),
+        );
+        current.remove(0)
+    }
+
+    /// D8, C 1499: `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value
+    /// is (30 + 90)/60 = 2; with `tt` -10, `ttb` 20, `p` 4, `q` 1 it is (80 + 10)/30 = 3. All
+    /// numbers are exact in `f64`. Both slots and both kinds are interpolated.
+    #[test]
+    fn the_formula_is_the_c_formula() {
+        assert_eq!(interpolate(1.0, 3.0, (-30.0, 30.0)), 2.0);
+        assert_eq!(interpolate(4.0, 1.0, (-10.0, 20.0)), 3.0);
+        let out = combined([0; 4], [0; 4], 2);
+        // phase slot 0: (30*1 + 30*3)/60 = 2, slot 1: (300 + 900)/60 = 20
+        // code slot 0: (60 + 120)/60 = 3, slot 1: (600 + 1200)/60 = 30
+        assert_eq!(out.phase, [Some(2.0), Some(20.0), None, None]);
+        assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
+    }
+
+    /// D9, C 1494-1496: a slip bit in `lli[1]` of the current record gives no value for the
+    /// phase and the code of slot 1; slot 0 is interpolated. The half-cycle bit (2) is not a
+    /// slip.
+    #[test]
+    fn a_slip_of_the_current_record_clears_the_slot() {
+        let out = combined([0, LLI_SLIP, 0, 0], [0; 4], 2);
+        assert_eq!(out.phase, [Some(2.0), None, None, None]);
+        assert_eq!(out.code, [Some(3.0), None, None, None]);
+        let half_cycle = combined([0, 2, 0, 0], [0; 4], 2);
+        assert_eq!(half_cycle.phase, [Some(2.0), Some(20.0), None, None]);
+        assert_eq!(half_cycle.code, [Some(3.0), Some(30.0), None, None]);
+    }
+
+    /// D10, C 1495-1496: the same for a slip bit of the saved record.
+    #[test]
+    fn a_slip_of_the_saved_record_clears_the_slot() {
+        let out = combined([0; 4], [LLI_SLIP, 0, 0, 0], 2);
+        assert_eq!(out.phase, [None, Some(20.0), None, None]);
+        assert_eq!(out.code, [None, Some(30.0), None, None]);
+    }
+
+    /// D11, C 1494: a missing value on either side gives no value, for each kind (the current
+    /// phase, the saved code, the saved phase and the current code), each in a slot of its own.
+    #[test]
+    fn a_missing_value_on_either_side_gives_none() {
+        let records = records_of(&[1], [0; 4]);
+        let saved_records = records_of(&[1], [0; 4]);
+        let mut current = alloc::vec![ZeroDifference {
+            phase: [None, Some(10.0), Some(5.0), None],
+            code: [Some(2.0), Some(20.0), None, None],
+            ..ZeroDifference::default()
+        }];
+        let saved = alloc::vec![ZeroDifference {
+            phase: [Some(3.0), Some(30.0), None, None],
+            code: [Some(4.0), None, Some(7.0), None],
+            ..ZeroDifference::default()
+        }];
+        combine(&records, &mut current, (&saved_records, &saved), 3, times());
+        // slot 0: the current phase is missing; slot 1: the saved code is missing; slot 2: the
+        // saved phase and the current code are missing
+        assert_eq!(current[0].phase, [None, Some(20.0), None, None]);
+        assert_eq!(current[0].code, [Some(3.0), None, None, None]);
+    }
+
+    /// D12, C 1499 and `validobs`: a result of exactly 0.0 is no value. With `tt` -1, `ttb` 1,
+    /// `p` 1 and `q` -1 the value is (1 - 1)/2 = 0.
+    #[test]
+    fn a_zero_result_is_none() {
+        assert_eq!(merge(Some(1.0), Some(-1.0), false, (-1.0, 1.0)), None);
+        assert_eq!(merge(Some(1.0), Some(-3.0), false, (-1.0, 1.0)), Some(-1.0));
+    }
+
+    /// D13, C 1485-1488: a current record without a saved record of its satellite does not
+    /// change, and the saved record is found by its satellite, not by its place. The current
+    /// records are G01 and G02, the saved ones G02 and G03.
+    #[test]
+    fn a_satellite_without_a_saved_record_does_not_change() {
+        let records = records_of(&[1, 2], [0; 4]);
+        let saved_records = records_of(&[2, 3], [0; 4]);
+        let mut current = alloc::vec![
+            difference([1.0, 10.0], [2.0, 20.0]),
+            difference([1.0, 10.0], [2.0, 20.0])
+        ];
+        let saved = alloc::vec![
+            difference([3.0, 30.0], [4.0, 40.0]),
+            difference([500.0, 500.0], [500.0, 500.0])
+        ];
+        combine(&records, &mut current, (&saved_records, &saved), 2, times());
+        assert_eq!(current[0], difference([1.0, 10.0], [2.0, 20.0]));
+        assert_eq!(current[1].phase, [Some(2.0), Some(20.0), None, None]);
+        assert_eq!(current[1].code, [Some(3.0), Some(30.0), None, None]);
+    }
+
+    /// D14 and L3, C 1482 and 1494-1495 with the ionosphere-free combination (one slot): all
+    /// the options of the function are on in one call: a satellite with a saved record and
+    /// one without, a slip bit in `lli[1]` of both records (not read), the residuals of both
+    /// kinds, and a second satellite whose saved record has the slip bit in `lli[0]` (read).
+    /// Only slot 0 changes; slot 1 keeps its values.
+    #[test]
+    fn with_one_slot_only_the_first_slot_and_its_flag_count() {
+        let mut records = records_of(&[1, 2, 3], [0, LLI_SLIP, 0, 0]);
+        let mut saved_records = records_of(&[1, 2], [0, LLI_SLIP, 0, 0]);
+        saved_records[1].lli[0] = LLI_SLIP;
+        records[2].lli = [0; 4];
+        let mut current = alloc::vec![
+            difference([1.0, 10.0], [2.0, 20.0]),
+            difference([1.0, 10.0], [2.0, 20.0]),
+            difference([1.0, 10.0], [2.0, 20.0])
+        ];
+        let saved = alloc::vec![
+            difference([3.0, 30.0], [4.0, 40.0]),
+            difference([3.0, 30.0], [4.0, 40.0])
+        ];
+        combine(&records, &mut current, (&saved_records, &saved), 1, times());
+        // G01: slot 0 interpolated, the flag of slot 1 is not read, slot 1 keeps its values
+        assert_eq!(current[0].phase, [Some(2.0), Some(10.0), None, None]);
+        assert_eq!(current[0].code, [Some(3.0), Some(20.0), None, None]);
+        // G02: the slip bit of the saved record in slot 0 clears slot 0, slot 1 is kept
+        assert_eq!(current[1].phase, [None, Some(10.0), None, None]);
+        assert_eq!(current[1].code, [None, Some(20.0), None, None]);
+        // G03: no saved record
+        assert_eq!(current[2], difference([1.0, 10.0], [2.0, 20.0]));
+    }
+
+    /// D15 and L2, C 1494 and 1499: a NaN residual is not "no value". A NaN current or saved
+    /// residual gives NaN, a NaN time difference gives NaN, and none of them panics.
+    #[test]
+    fn a_nan_residual_gives_nan() {
+        let nan = f64::NAN;
+        let records = records_of(&[1], [0; 4]);
+        let mut current = alloc::vec![difference([nan, 10.0], [2.0, nan])];
+        let saved = alloc::vec![difference([3.0, nan], [nan, 40.0])];
+        combine(&records, &mut current, (&records, &saved), 2, times());
+        for value in [
+            current[0].phase[0],
+            current[0].phase[1],
+            current[0].code[0],
+            current[0].code[1],
+        ] {
+            assert!(value.is_some_and(f64::is_nan), "{value:?}");
+        }
+        assert!(interpolate(1.0, 3.0, (nan, 30.0)).is_nan());
+        assert!(interpolate(1.0, 3.0, (-30.0, nan)).is_nan());
+        assert!(merge(Some(1.0), Some(3.0), false, (nan, nan)).is_some_and(f64::is_nan));
+    }
+
+    /// D16, C 1482-1493: the slots from `slots` on do not change, also when the saved values
+    /// and the flags would change them. With 2 slots of 4 the slots 2 and 3 keep their values.
+    #[test]
+    fn the_slots_from_the_slot_count_on_do_not_change() {
+        let records = records_of(&[1], [0, 0, LLI_SLIP, 0]);
+        let mut current = alloc::vec![ZeroDifference {
+            phase: [Some(1.0), Some(10.0), Some(5.0), Some(6.0)],
+            code: [Some(2.0), Some(20.0), Some(7.0), Some(8.0)],
+            ..ZeroDifference::default()
+        }];
+        let saved = alloc::vec![ZeroDifference {
+            phase: [Some(3.0), Some(30.0), Some(50.0), None],
+            code: [Some(4.0), Some(40.0), None, Some(80.0)],
+            ..ZeroDifference::default()
+        }];
+        combine(&records, &mut current, (&records, &saved), 2, times());
+        assert_eq!(
+            current[0].phase,
+            [Some(2.0), Some(20.0), Some(5.0), Some(6.0)]
+        );
+        assert_eq!(
+            current[0].code,
+            [Some(3.0), Some(30.0), Some(7.0), Some(8.0)]
+        );
+    }
+}

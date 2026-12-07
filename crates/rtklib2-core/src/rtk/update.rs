@@ -120,9 +120,10 @@ pub(super) fn position(states: &States) -> [f64; 3] {
     [0, 1, 2].map(|i| states.value(StateKey::Position(i)))
 }
 
-/// The length of the baseline from the position states to the base position (m). C:
-/// `baseline`, `src/rtkpos.c:449-454`.
-pub(super) fn baseline_length(states: &States, base_position: &[f64; 3]) -> f64 {
+/// The baseline vector from the base position to the position states (m): rover minus base.
+/// C: the loop of `baseline`, `src/rtkpos.c:452`, and the loop of `constbl`, 1128-1131
+/// (`b[i]=x[i]-xb[i]`).
+pub(super) fn baseline_vector(states: &States, base_position: &[f64; 3]) -> [f64; 3] {
     let mut diff = [0.0; 3];
     for (out, (x, rb)) in diff
         .iter_mut()
@@ -130,7 +131,13 @@ pub(super) fn baseline_length(states: &States, base_position: &[f64; 3]) -> f64 
     {
         *out = x - rb; // 451
     }
-    norm(&diff) // 453
+    diff
+}
+
+/// The length of the baseline from the position states to the base position (m). C:
+/// `baseline`, `src/rtkpos.c:449-454`.
+pub(super) fn baseline_length(states: &States, base_position: &[f64; 3]) -> f64 {
+    norm(&baseline_vector(states, base_position)) // 453
 }
 
 /// Sets the position from the single point solution. C: `initx(...,sol.rr[i],VAR_POS,i)`
@@ -1513,5 +1520,26 @@ mod tests {
         let mut s = iono_free_setup(2);
         s.call(30.0, &[pair(1)]);
         assert!(s.states.contains(s.key(0, 1)));
+    }
+
+    /// D27, C 451-453: the vector is the position states minus the base position, and the
+    /// length is its norm, bit for bit. The expected vector is (-100, 200, -50) m, worked out
+    /// by hand from `START` and `BASE`; the expected length is the C `norm` loop (the sum of
+    /// the squares from the last axis to the first, `src/rtkcmn.c:1061` in `dot`, which `norm`
+    /// calls at 1071-1074, then the square root).
+    #[test]
+    fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
+        let states = nine_states([START[0], START[1], START[2]]);
+        let vector = baseline_vector(&states, &BASE);
+        assert_eq!(vector, [-100.0, 200.0, -50.0]);
+        let mut sum = 0.0;
+        for value in vector.iter().rev() {
+            sum += value * value;
+        }
+        let expected = crate::math::sqrt(sum);
+        assert_eq!(
+            baseline_length(&states, &BASE).to_bits(),
+            expected.to_bits()
+        );
     }
 }

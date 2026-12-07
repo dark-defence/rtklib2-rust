@@ -43,16 +43,19 @@ pub enum Error {
     /// The base observations are too old or too new. C: "age of differential error",
     /// `src/rtkpos.c:2032`. `age` is the time difference in s.
     AgeOfDifferential {
-        /// Time difference between the rover and the base epoch (s).
+        /// Time difference between the rover and the base epoch (s). With the option
+        /// [`interpolate_base`](crate::rtk::RtkOptions::interpolate_base) it is the value
+        /// of the interpolation.
         age: f64,
     },
     /// Rover and base have no satellite in common. C: "no common satellite",
     /// `src/rtkpos.c:2039`.
     NoCommonSatellites,
-    /// Fewer than 4 double differences. C: "not enough double-differenced residual",
-    /// `src/rtkpos.c:2097`. `count` is the number of double differences.
+    /// Fewer than 4 rows (the double differences and, with the baseline length constraint,
+    /// its row). C: "not enough double-differenced residual", `src/rtkpos.c:2097`. `count`
+    /// is the number of rows (C `nv`).
     TooFewDoubleDifferences {
-        /// Number of double differences that the epoch has.
+        /// Number of rows (C `nv`), with the baseline length row when there is one.
         count: usize,
     },
 }
