@@ -1908,8 +1908,9 @@ pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch =
 /// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
 /// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
 /// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and test T2 holds that print on every
-/// target. Reason: at the first epochs of a static run the sixth decimal follows the last
-/// bits of the math library (RR-146, part 2 of the task record).
+/// target. Reason, a reading that no run of the C program on another target has checked: at
+/// the first epochs of a static run the value can move by more than one step of `%.6f` when
+/// the last bits of the math library change (RR-146, parts 2 and 3 of the task record).
 pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
     STAT_VARIANCE_BOUND
 } else {
