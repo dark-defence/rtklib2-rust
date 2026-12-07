@@ -145,10 +145,12 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 /// The RTK engine: one rover and one base station, float solution (C `rtkpos` and `relpos`,
 /// `src/rtkpos.c:2346` and `1977`, without ambiguity resolution), forward in time.
 ///
-/// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
-/// order. The engine keeps the filter states, the satellite tracks and the last solution
-/// between the calls, as the C `rtk_t` does. The crate `rtklib2-formats` reads the
-/// observation and navigation files; this crate does no input or output.
+/// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time order. The
+/// engine keeps the filter states, the satellite tracks, the last solution, the count of the calls
+/// that reached the relative step (C `rtk->epoch`, `src/rtkpos.c:2453`) and, with
+/// [`RtkOptions::interpolate_base`], one base epoch (C `intpres_nb` and `intpres_obsb`) between
+/// the calls, as the C `rtk_t` does. The crate `rtklib2-formats` reads the observation and
+/// navigation files; this crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
