@@ -6,17 +6,29 @@ own projects with little effort.
 
 ## Status
 
-Early work. Slices S2 and S3 of the first milestone work: the crate `rtklib2` reads
+Early work. Slices S2 to S4 of the first milestone work: the crate `rtklib2` reads
 RINEX 2 and RINEX 3 observation and navigation files, computes a single point position
 for each epoch with the pseudoranges of GPS, GLONASS, Galileo, BeiDou and QZSS (with an
-optional RAIM check), estimates the receiver velocity from the Doppler measurements and
-writes a `.pos` file in the format of RTKLIB (without the velocity columns). Each epoch
-of the stored data sets (GPS data of slice S2 and one hour of the station STR1 of
-Geoscience Australia) agrees with the C program RTKLIB-EX within the tolerances of the
-tests, and the `.pos` file written for the GPS data is compared with the stored C file
-line by line (a standard deviation can differ in the last digit, because C stores it as
-`float`). NavIC follows the rules of the C program, but no stored data set checks it.
-RTK and more file formats come next.
+optional RAIM check), estimates the receiver velocity from the Doppler measurements,
+computes a relative (RTK) float position of a rover against a base receiver from the
+carrier phases and the pseudoranges (forward in time, without ambiguity resolution),
+and writes a `.pos` file in the format of RTKLIB (without the velocity columns). The
+tests compare the results epoch by epoch with the stored output of the C program
+RTKLIB-EX for the stored data sets (GPS data of slice S2 with a base receiver, and one
+hour of the stations STR1 and STR2 of Geoscience Australia); each test names the
+values that it holds within a tolerance and the values that it only prints. The single
+point `.pos` file written for the GPS data is compared with the stored C file line by
+line (a standard deviation can differ in the last digit, because C stores it as
+`float`). The stored C output was made on macOS on ARM64. On the other targets of CI
+one value of the RTK status, the variance of a phase bias, is held only to the print
+step of the C trace (0.001 m^2), not to the one of the C status file (0.000001 m^2):
+there it differed from the stored output by up to 0.0000094 m^2 (measured on
+2026-12-07). The reading that the last bits of the system math library cause this is
+not checked by a run of the C program on those targets. NavIC follows the rules of the
+C program, but no stored data set checks it. Results can differ in the last bits
+between targets and, on macOS and iOS, between a debug and a release build. More file
+formats, the stream server, the converter of raw receiver data to RINEX and the fixed
+RTK solution come next.
 
 The Cargo checks run on GitHub Actions on Linux, macOS and Windows, each on x86-64 and
 ARM64. The libraries build for Android and iOS; nothing is linked or run there. The
