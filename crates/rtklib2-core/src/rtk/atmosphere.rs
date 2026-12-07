@@ -23,7 +23,6 @@ use super::state::{StateKey, States, Tracks};
 use super::{Receiver, RtkIonosphere, RtkOptions, RtkTroposphere};
 use crate::atmos::{ionospheric_mapping, niell_mapping};
 use crate::consts::FREQL1;
-use crate::coord::ecef_to_geodetic;
 use crate::math;
 use crate::sat::Satellite;
 use crate::time::Time;
@@ -64,9 +63,10 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// of the single point position of the satellite, 0.0 when it has none (594). The loop is
 /// over the held states, not over all satellites as in C (579-584), with the same result: a
 /// satellite without a state is skipped by C too, as its value is 0.0 (581); and each held
-/// state has a track, as a state starts only for a common satellite, whose track is made in
-/// the same call (by `single_point` before the time update, or by `update_biases` after it
-/// when the single point step is skipped, C 2373) and is never removed.
+/// state has a track, as a state starts only for a common satellite, whose track exists from
+/// that call on (`single_point` makes it before the time update when it is missing, or
+/// `update_biases` after it when the single point step is skipped, C 2373) and is never
+/// removed.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,
@@ -202,18 +202,20 @@ pub(super) struct TroposphereFactors {
 }
 
 /// The factors of every common satellite (pair) of a call of `double_differences`. C:
-/// `ddres`, `src/rtkpos.c:1229` and `1245-1248`. The rover position is the one of the states
-/// of the pass, the time is the solution time (`rtk->sol.time`). A record without look
+/// `ddres`, `src/rtkpos.c:1245-1248`. `(rover_geodetic, base_geodetic)` are the two positions
+/// that `double_differences` makes once per call (1229): the rover position is the one of the
+/// states of the pass. The time is the solution time (`rtk->sol.time`). A record without look
 /// angles has the azimuth and elevation 0.0 (the C array `azel` starts with zeros).
 ///
 /// The list is empty with [`RtkTroposphere::Model`]: C makes the factors only with an
 /// estimated troposphere (1245).
-pub(super) fn troposphere_factors(input: &DoubleDifferenceInput) -> Vec<TroposphereFactors> {
+pub(super) fn troposphere_factors(
+    input: &DoubleDifferenceInput,
+    (rover_geodetic, base_geodetic): (&[f64; 3], &[f64; 3]),
+) -> Vec<TroposphereFactors> {
     if input.options.troposphere == RtkTroposphere::Model {
         return Vec::new();
     }
-    let rover_geodetic = ecef_to_geodetic(&super::update::position(input.states)); // 1229
-    let base_geodetic = ecef_to_geodetic(input.base_position); // 1229
     let angles = |look: Option<super::residuals::Look>| {
         look.map_or([0.0, 0.0], |look| [look.azimuth, look.elevation])
     };
@@ -224,7 +226,7 @@ pub(super) fn troposphere_factors(input: &DoubleDifferenceInput) -> Vec<Troposph
             // 1246
             rover: troposphere_delay(
                 input.time,
-                &rover_geodetic,
+                rover_geodetic,
                 Receiver::Rover,
                 angles(input.rover.get(iu).and_then(|zd| zd.look)),
                 input.options,
@@ -233,7 +235,7 @@ pub(super) fn troposphere_factors(input: &DoubleDifferenceInput) -> Vec<Troposph
             // 1247
             base: troposphere_delay(
                 input.time,
-                &base_geodetic,
+                base_geodetic,
                 Receiver::Base,
                 angles(input.base.get(ir).and_then(|zd| zd.look)),
                 input.options,
@@ -245,29 +247,31 @@ pub(super) fn troposphere_factors(input: &DoubleDifferenceInput) -> Vec<Troposph
 
 /// The ionosphere mapping factor `im` of every common satellite (pair) of a call of
 /// `double_differences`: the mean of the factors at the rover and at the base. C: `ddres`,
-/// `src/rtkpos.c:1229` and `1241-1244`. The rover position is the one of the states of the
-/// pass. A record without look angles has the elevation 0.0 (the C array `azel` starts with
-/// zeros).
+/// `src/rtkpos.c:1241-1244`. `(rover_geodetic, base_geodetic)` are the two positions that
+/// `double_differences` makes once per call (1229): the rover position is the one of the
+/// states of the pass. A record without look angles has the elevation 0.0 (the C array
+/// `azel` starts with zeros).
 ///
 /// The list is empty unless the ionosphere is estimated: C makes the factors only then
 /// (1242).
-pub(super) fn ionosphere_factors(input: &DoubleDifferenceInput) -> Vec<f64> {
+pub(super) fn ionosphere_factors(
+    input: &DoubleDifferenceInput,
+    (rover_geodetic, base_geodetic): (&[f64; 3], &[f64; 3]),
+) -> Vec<f64> {
     if input.options.ionosphere != RtkIonosphere::Estimate {
         return Vec::new();
     }
-    let rover_geodetic = ecef_to_geodetic(&super::update::position(input.states)); // 1229
-    let base_geodetic = ecef_to_geodetic(input.base_position); // 1229
     let elevation = |look: Option<super::residuals::Look>| look.map_or(0.0, |l| l.elevation);
     input
         .pairs
         .iter()
         .map(|&(iu, ir)| {
             let rover = ionospheric_mapping(
-                &rover_geodetic,
+                rover_geodetic,
                 elevation(input.rover.get(iu).and_then(|zd| zd.look)),
             );
             let base = ionospheric_mapping(
-                &base_geodetic,
+                base_geodetic,
                 elevation(input.base.get(ir).and_then(|zd| zd.look)),
             );
             (rover + base) / MAPPING_MEAN_COUNT // 1243

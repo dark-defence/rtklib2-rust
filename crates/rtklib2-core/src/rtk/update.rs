@@ -12,10 +12,14 @@
 //! between them when the ionosphere or the troposphere is estimated.
 //!
 //! Not ported here, with its owner: the fixed mode (`src/rtkpos.c:491-494`) and the moving
-//! base, out of milestone 1; the ionosphere-free combination in `udbias`
-//! (`src/rtkpos.c:865-868` and `891-905`), task S4-8c (RR-81); the receiver bias of GLONASS
-//! (`udrcvbias`, `src/rtkpos.c:952-954`), the instantaneous ambiguity resolution and
-//! `icbias` (`src/rtkpos.c:846-848`, `873-875`), slice S5.
+//! base, out of milestone 1; the receiver bias of GLONASS (`udrcvbias`,
+//! `src/rtkpos.c:952-954`), the instantaneous ambiguity resolution and `icbias`
+//! (`src/rtkpos.c:846-848`, `873-875`), slice S5.
+//!
+//! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) `udbias` has one
+//! frequency (C `NF`), a slip of the second slot of the combination resets the bias
+//! (`src/rtkpos.c:865-868`), and the approximate bias is made from both slots, in m
+//! (891-905).
 //!
 //! # Structural changes with equal results
 //!
@@ -36,8 +40,9 @@
 
 use super::atmosphere::{update_ionosphere, update_troposphere};
 use super::slip::{
-    LLI_HALFC, LLI_SLIP, detect_code_change, detect_doppler, detect_geometry_free,
-    detect_loss_of_lock, single_difference, slot_frequency, track_for, used_frequencies,
+    IonoFreeCombination, LLI_HALFC, LLI_SLIP, detect_code_change, detect_doppler,
+    detect_geometry_free, detect_loss_of_lock, iono_free_slot, single_difference, slot_frequency,
+    state_frequencies, track_for, used_frequencies,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
@@ -288,17 +293,22 @@ pub(super) fn update_position(
 }
 
 /// Time update of the phase biases and the cycle slip detection. C: `udbias`
-/// (`src/rtkpos.c:805`) without the ionosphere-free combination and the ambiguity
-/// resolution.
+/// (`src/rtkpos.c:805`) without the ambiguity resolution.
+///
+/// The cleared slip slots (815), the detectors and the slot of `seliflc` use the number of
+/// used frequencies (C `opt.nf`); the half-cycle flags (835) and the frequency loop (840)
+/// use [`state_frequencies`] (C `NF`), which is 1 with [`RtkIonosphere::IonoFree`].
 ///
 /// For every common satellite the slip bits 0-1 are cleared (813-816) and the detectors run
 /// (819-838). Then, for each frequency: the outage counter of every satellite grows and a
 /// held bias is removed above `max_outage` (event `OutageReset`, 842-858); the process noise
 /// is added to the bias of every common satellite and the bias is reset after a slip or two
-/// rejected double differences (861-876); an approximate bias from phase minus code is
-/// estimated for each common satellite (880-905); the held biases are moved by the mean
-/// offset (906-916); a new bias is started where there is none (918-925). At its end the
-/// call counter of the tracks grows by 1.
+/// rejected double differences (861-876); with the ionosphere-free combination a slip of the
+/// second slot resets it too (865-868); an approximate bias from phase minus code is
+/// estimated for each common satellite (880-905), in cycles, or in m with the
+/// ionosphere-free combination from both slots, with the frequencies of the rover record
+/// (891-905); the held biases are moved by the mean offset (906-916); a new bias is started
+/// where there is none (918-925). At its end the call counter of the tracks grows by 1.
 pub(super) fn update_biases(
     states: &mut States,
     tracks: &mut Tracks,
@@ -306,10 +316,10 @@ pub(super) fn update_biases(
     events: &mut Vec<RtkEvent>,
 ) {
     let options = input.options;
-    // C uses `opt.nf` at 815 and in the detectors, and `NF(opt)` at 835 and 840. They are
-    // equal without the ionosphere-free combination (`NF` is 1 with it). Seam for S4-8c
-    // (task RR-81): there the loops of 835 and 840 take 1 and the others stay.
-    let nf = used_frequencies(options);
+    // C uses `opt.nf` at 815, 866, 892 and in the detectors, and `NF(opt)` at 835 and 840
+    let used = used_frequencies(options);
+    let nf = state_frequencies(options);
+    let iono_free = options.ionosphere == RtkIonosphere::IonoFree;
     let tt = input.tt;
     let pairs: Vec<(&ObsRecord, &ObsRecord)> = input
         .rover
@@ -321,7 +331,7 @@ pub(super) fn update_biases(
     // clear the cycle slips, 813-816 (`opt.nf`, 815)
     for satellite in &satellites {
         let track = track_for(tracks, *satellite, options);
-        for slip in track.slip.iter_mut().take(nf) {
+        for slip in track.slip.iter_mut().take(used) {
             *slip &= CLEAR_SLIP_MASK;
         }
     }
@@ -369,9 +379,12 @@ pub(super) fn update_biases(
             // C order: prn[0]*prn[0]*fabs(tt), 862
             states.add_variance(key, options.bias_noise * options.bias_noise * tt.abs());
             let track = track_for(tracks, *satellite, options);
-            // the ionosphere-free combination adds the slip of the second frequency (865-868,
-            // S4-8c)
-            if track.slip[k] & LLI_SLIP == 0 && track.reject_count[k] < MAX_REJECTS {
+            let mut slip = track.slip[k];
+            if iono_free {
+                // the slip of the second slot of the combination (865-868)
+                slip |= track.slip[iono_free_slot(used, satellite.system())];
+            }
+            if slip & LLI_SLIP == 0 && track.reject_count[k] < MAX_REJECTS {
                 continue; // 869
             }
             // reset the bias after a slip or an outlier: the value is 0.0, the variance stays
@@ -381,23 +394,41 @@ pub(super) fn update_biases(
             // C clears `icbias` here for a satellite that is not GLONASS (873-875, S5)
         }
         // estimate the approximate phase bias by the phase difference minus the code
-        // difference, 879-905 (the ionosphere-free combination is S4-8c)
+        // difference, 879-905
         let mut bias = alloc::vec![0.0_f64; pairs.len()];
         let mut offset = 0.0;
         let mut j = 0_u32;
         for (b, (rover, base)) in bias.iter_mut().zip(&pairs) {
-            // phase difference between rover and base in cycles, 883
-            let cp = single_difference(rover.phase[k], base.phase[k]);
-            // pseudorange difference between rover and base in m, 885
-            let pr = single_difference(rover.pseudorange[k], base.pseudorange[k]);
-            let Some(freqi) = slot_frequency(rover, k, input.nav) else {
-                continue; // 887: the frequency is 0.0
-            };
-            if cp == 0.0 || pr == 0.0 {
-                continue;
+            if iono_free {
+                // 891-905: both slots, the frequencies of the rover record, the bias in m
+                let Some(combination) = IonoFreeCombination::for_record(rover, options, input.nav)
+                else {
+                    continue; // 899: a frequency is not above 0.0
+                };
+                let slot = combination.slot();
+                let cp1 = single_difference(rover.phase[0], base.phase[0]); // 893
+                let cp2 = single_difference(rover.phase[slot], base.phase[slot]); // 894
+                let pr1 = single_difference(rover.pseudorange[0], base.pseudorange[0]); // 895
+                let pr2 = single_difference(rover.pseudorange[slot], base.pseudorange[slot]); // 896
+                if cp1 == 0.0 || cp2 == 0.0 || pr1 == 0.0 || pr2 == 0.0 {
+                    continue; // 899
+                }
+                // estimate the bias in m, 904
+                *b = combination.combine_cycles(cp1, cp2) - combination.combine(pr1, pr2);
+            } else {
+                // phase difference between rover and base in cycles, 883
+                let cp = single_difference(rover.phase[k], base.phase[k]);
+                // pseudorange difference between rover and base in m, 885
+                let pr = single_difference(rover.pseudorange[k], base.pseudorange[k]);
+                let Some(freqi) = slot_frequency(rover, k, input.nav) else {
+                    continue; // 887: the frequency is 0.0
+                };
+                if cp == 0.0 || pr == 0.0 {
+                    continue;
+                }
+                // estimate the bias in cycles: cp-pr*freqi/CLIGHT, 889
+                *b = cp - pr * freqi / CLIGHT;
             }
-            // estimate the bias in cycles: cp-pr*freqi/CLIGHT, 889
-            *b = cp - pr * freqi / CLIGHT;
             let x = states.value(bias_key(k, rover.satellite));
             if x != 0.0 {
                 offset += *b - x; // 907
@@ -469,6 +500,7 @@ mod tests {
     use super::*;
     use crate::rtk::Receiver;
     use crate::rtk::atmosphere::tests::c_start_variance;
+    use crate::rtk::slip::tests::c_iono_free;
     use crate::rtk::state::SatTrack;
     use crate::sat::System;
     use crate::signal::Code;
@@ -1332,5 +1364,154 @@ mod tests {
                 .iter()
                 .any(|key| matches!(key, StateKey::Ionosphere(_)))
         );
+    }
+
+    // ---- the ionosphere-free combination (RR-81) ----
+
+    const GPS_L5: f64 = 1.17645E9; // `Code::L5Q` of GPS
+
+    fn iono_free_setup(frequencies: usize) -> Setup {
+        let mut s = Setup::new();
+        s.options.ionosphere = RtkIonosphere::IonoFree;
+        s.options.frequencies = frequencies;
+        s
+    }
+
+    /// The pair of `pair` with the code L5Q, a phase and a pseudorange in slot 2.
+    fn pair_with_l5(prn: u8) -> (ObsRecord, ObsRecord) {
+        let (mut rover, mut base) = pair(prn);
+        for (record, shift) in [(&mut rover, 0.0), (&mut base, 3.0)] {
+            record.code[2] = Some(Code::L5Q);
+            record.phase[2] = Some(60000.75 + 1000.0 * f64::from(prn) + shift);
+            record.pseudorange[2] = Some(21000070.0 + 100.0 * f64::from(prn) + 4.0 * shift);
+        }
+        (rover, base)
+    }
+
+    /// The expected bias in m of two slots (904): the single differences of the phases and
+    /// the pseudoranges through the C formulas of `c_iono_free`.
+    fn iono_free_bias(rover: &ObsRecord, base: &ObsRecord, (slot, freq2): (usize, f64)) -> f64 {
+        let diff = |a: Option<f64>, b: Option<f64>| a.unwrap() - b.unwrap();
+        let cp = (
+            diff(rover.phase[0], base.phase[0]),
+            diff(rover.phase[slot], base.phase[slot]),
+        );
+        let pr = (
+            diff(rover.pseudorange[0], base.pseudorange[0]),
+            diff(rover.pseudorange[slot], base.pseudorange[slot]),
+        );
+        c_iono_free(GPS_L1, freq2, cp, true) - c_iono_free(GPS_L1, freq2, pr, false)
+    }
+
+    /// R6 a, C 891-905 and 918-925: with the ionosphere-free combination one call starts one
+    /// bias per satellite, in slot 0, with the bias in m of both slots and the variance
+    /// `SQR(std[0])`; only the outage counter of slot 0 grows.
+    #[test]
+    fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
+        let mut s = iono_free_setup(2);
+        let pairs = [pair(1), pair(2)];
+        s.call(30.0, &pairs);
+        assert_eq!(s.states.keys().to_vec(), [s.key(0, 1), s.key(0, 2)]);
+        for (rover, base) in &pairs {
+            let key = s.key(0, rover.satellite.prn());
+            assert_eq!(
+                s.states.value(key),
+                iono_free_bias(rover, base, (1, GPS_L2))
+            );
+            assert_eq!(s.states.variance(key), 900.0);
+        }
+        assert_eq!(s.track(1).outage, [1, 0, 0, 0]);
+        // with 3 frequencies the second slot is 2 (`seliflc`)
+        let mut s = iono_free_setup(3);
+        let (rover, base) = pair_with_l5(1);
+        s.call(30.0, &[(rover.clone(), base.clone())]);
+        assert_eq!(
+            s.states.value(s.key(0, 1)),
+            iono_free_bias(&rover, &base, (2, GPS_L5))
+        );
+    }
+
+    /// R6 b, C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies
+    /// (slot 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset
+    /// and a slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a
+    /// bias that is not reset keeps its variance plus the noise. Call 3, without a slip after
+    /// the variance is set to 4.0 again, never resets: the clear of the slip bits (815,
+    /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
+    /// slot of call 2, so that bit does not stay for call 3.
+    #[test]
+    fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
+        let noise = (1e-4 * 1e-4) * 30.0;
+        let cases = [(2, 1, true), (3, 1, false), (3, 2, true), (2, 0, true)];
+        for (frequencies, slot, reset) in cases {
+            let mut s = iono_free_setup(frequencies);
+            let make = if frequencies == 3 { pair_with_l5 } else { pair };
+            s.call(30.0, &[make(1)]);
+            let key = s.key(0, 1);
+            s.states.init(key, s.states.value(key), 4.0);
+            let (mut rover, base) = make(1);
+            rover.lli[slot] = LLI_SLIP;
+            s.call(30.0, &[(rover, base)]);
+            let expected = if reset { 900.0 } else { 4.0 + noise };
+            assert_eq!(s.states.variance(key), expected, "{frequencies} {slot}");
+            // call 3 without a slip: no reset, the variance is 4.0 plus the noise
+            s.states.init(key, s.states.value(key), 4.0);
+            s.call(30.0, &[make(1)]);
+            assert_eq!(
+                s.states.variance(key),
+                4.0 + noise,
+                "call 3: {frequencies} {slot}"
+            );
+        }
+        // a call without a slip does not reset
+        let mut s = iono_free_setup(2);
+        s.call(30.0, &[pair(1)]);
+        let key = s.key(0, 1);
+        s.states.init(key, s.states.value(key), 4.0);
+        s.call(30.0, &[pair(1)]);
+        assert_eq!(s.states.variance(key), 4.0 + noise);
+    }
+
+    /// R6 c, C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the
+    /// ionosphere-free combination; the detector of the loss of lock sets slot 1 from the
+    /// base record (true: no flag), and the loop of 835 then gives slot 0 false (a rover flag
+    /// in slots 0 and 1). Without it the loop sets both slots to false.
+    #[test]
+    fn update_biases_sets_the_half_cycle_flag_of_slot_0_only() {
+        for (ionosphere, expected) in [
+            (RtkIonosphere::IonoFree, [false, true, false, false]),
+            (RtkIonosphere::Off, [false, false, false, false]),
+        ] {
+            let mut s = iono_free_setup(2);
+            s.options.ionosphere = ionosphere;
+            let (mut rover, base) = pair(1);
+            rover.lli[0] = LLI_HALFC;
+            rover.lli[1] = LLI_HALFC;
+            s.call(30.0, &[(rover, base)]);
+            assert_eq!(s.track(1).half, expected, "{ionosphere:?}");
+        }
+    }
+
+    /// R6 d, C 899: with a phase or a pseudorange of one of the two slots missing, or no
+    /// code in slot 1 (no frequency), no bias starts.
+    #[test]
+    fn the_ionosphere_free_bias_needs_both_slots() {
+        let breaks: [fn(&mut ObsRecord); 5] = [
+            |r| r.phase[0] = None,
+            |r| r.phase[1] = None,
+            |r| r.pseudorange[0] = None,
+            |r| r.pseudorange[1] = None,
+            |r| r.code[1] = None,
+        ];
+        for (n, change) in breaks.into_iter().enumerate() {
+            let mut s = iono_free_setup(2);
+            let (mut rover, base) = pair(1);
+            change(&mut rover);
+            s.call(30.0, &[(rover, base)]);
+            assert!(!s.states.contains(s.key(0, 1)), "case {n}");
+        }
+        // the unchanged pair starts a bias
+        let mut s = iono_free_setup(2);
+        s.call(30.0, &[pair(1)]);
+        assert!(s.states.contains(s.key(0, 1)));
     }
 }
