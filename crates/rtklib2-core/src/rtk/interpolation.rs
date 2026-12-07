@@ -28,11 +28,11 @@
 //! # Not a number
 //!
 //! A residual that is NaN is not "no value": it goes into the formula and gives NaN, as in C
-//! (`*p==0.0` is false for NaN). The two time differences are finite when the times are. A NaN
-//! time gives a NaN time difference: the tests of 1457 and 1468 are false for NaN, so the
-//! function goes on as C does. A NaN base position gives NaN residuals for the saved records that have a
-//! satellite state ([`zero_difference`] does not test for it), and interpolated NaN residuals
-//! are NaN. No function here panics.
+//! (`*p==0.0` is false for NaN). The two time differences are finite when the times are. A
+//! NaN time gives a NaN time difference: the tests of 1457 and 1468 are false for NaN, so
+//! the function goes on as C does. A NaN base position gives NaN residuals for the saved
+//! records that have a satellite state ([`zero_difference`] does not test for it), and
+//! interpolated NaN residuals are NaN. No function here panics.
 
 use super::residuals::{ZeroDifference, nonzero, zero_difference};
 use super::slip::{DTTOL, LLI_SLIP, state_frequencies};
