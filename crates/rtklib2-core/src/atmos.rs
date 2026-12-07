@@ -836,9 +836,9 @@ mod tests {
         }
     }
 
-    /// R2, C 3725 in a second form: `sin(PI/2-el) = cos(el)` and `cos(asin(s)) =
-    /// sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with `r = (RE_WGS84 + h) /
-    /// (RE_WGS84 + HION)`. This proves the formula, not the bits.
+    /// R2, C 3725 in a second form: `sin(PI/2-el) = cos(el)` and
+    /// `cos(asin(s)) = sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with
+    /// `r = (RE_WGS84 + h) / (RE_WGS84 + HION)`. This proves the formula, not the bits.
     #[test]
     fn ionospheric_mapping_follows_the_single_layer_formula() {
         for (height, elevation) in [
