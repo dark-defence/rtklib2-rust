@@ -3446,10 +3446,16 @@ the trees), <vcvars> is the path of `vcvarsarm64.bat` of part (b). In the machin
 folder of a role is C:\rr\RR-151-<role>\ (called <V> in the text of the task record),
 with the trees repo, port-m, port-msvc and port-clang, the target folders target-m,
 target-msvc and target-clang, the raw output raw-msvc and raw-clang, and the logs in
-out\. <test program> is the path that a `--no-run` command prints (see below). Host
-commands with a shell variable or a loop were run from a file with `sh`; they are
-printed here as the one command that they ran. Each command ended with exit 0 unless the
-text says so (a `grep -c` that prints 0 ends with exit 1).
+out\. <test program> is the path that a `--no-run` command prints (see below). <cc> is
+msvc or clang. <build> is debug or release, and <ws log> is the log of the workspace
+tests of the tree <T> in that build (in this section <H>/out/<T>-suite-<build>.log);
+section 16 (c) uses both names in the same sense. Host commands with a shell variable or
+a loop were run from a file with `sh`; they are printed here as the one command that
+they ran. The `git`, `tr` and `grep` commands of the start check ran with <wt> as the
+working folder. The other host commands that name a file without a folder (for example
+k1-M.txt, t1-ci.txt and t1-<T>-<debug|release>.txt) ran with <L> as the working folder;
+those of section 16 (c) ran in its folder of the logs. Each command ended with exit 0
+unless the text says so (a `grep -c` that prints 0 ends with exit 1).
 
 Start check (host and machine). The sentence that RR-150 wrote has 1 match in the joined
 text of the README (the plain `grep -c -F` prints 0 because the sentence is wrapped):
@@ -3461,6 +3467,12 @@ text of the README (the plain `grep -c -F` prints 0 because the sentence is wrap
   tr '\n' ' ' < README.md | tr -s ' ' | grep -o -F 'On Windows, macOS on Intel and Linux on x86-64 the reading is not checked by a run of the C program.' | wc -l   (prints 1)
   grep -c -x -F '16. Runs of the C program on Linux on ARM64 (task RR-150)' testdata/reference/commands.txt   (prints 1)
   git diff e7f0741 <base> -- Cargo.lock | wc -l   (prints 0)
+
+Folders on the Mac, each made before the first command that writes into it:
+
+  mkdir -p <L>
+  mkdir -p <H>/scripts
+  mkdir -p <H>/out
 
 The four scripts of section 16, taken from the file with this command, once for each
 <name> in run_c.sh, assemble.sh, compare.sh and fields.awk, and their SHA-256 (they are
@@ -3535,9 +3547,12 @@ The versions of the compilers and of the C runtime. A script ver.cmd (7 lines, p
 below) was made on the Mac with `printf`, which wrote the CR LF line ends itself (the
 `perl` command above did not run on it; the file lies in <H>, not in <H>/scripts/). It
 was copied with `scp` and run once; its lines are the source of the compiler versions of
-part (b). In the `printf` command `<vcvars>` stands for the path of part (b):
+part (b). The `printf` command holds the path of part (b) with each `\` written as `\\`,
+and each `%` of ver.cmd written as `%%`: `printf` reads a `\` in its format as the start
+of an escape (`\v` gives a vertical tab, `\1` an octal byte) and a `%` as the start of a
+conversion. Its only placeholder is <L>:
 
-  printf '@echo off\r\ncall "<vcvars>" >nul\r\ncl 2>&1 | findstr /i Version\r\nclang --version\r\nlink 2>&1 | findstr /i Version\r\necho %%VSCMD_VER%% %%WindowsSDKVersion%%\r\nwhere vcruntime140.dll\r\n' > <L>/ver.cmd
+  printf '@echo off\r\ncall "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Auxiliary\\Build\\vcvarsarm64.bat" >nul\r\ncl 2>&1 | findstr /i Version\r\nclang --version\r\nlink 2>&1 | findstr /i Version\r\necho %%VSCMD_VER%% %%WindowsSDKVersion%%\r\nwhere vcruntime140.dll\r\n' > <L>/ver.cmd
   cp <L>/ver.cmd <H>/ver.cmd
   scp -F <config> <L>/ver.cmd '<vm>:C:/rr/RR-151-<role>/ver.cmd'
   ssh -F <config> <vm> 'C:\rr\RR-151-<role>\ver.cmd'
@@ -3627,7 +3642,8 @@ The three one-line checks on the logs and files of the runs (as used):
   awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{t[i]=$1" "$2; next} t[i]!=$1" "$2{d++} END{print d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos
 
 Static check of the port (tree m; the target folder is target-m). Each `--no-run`
-command prints `Executable tests\rtk_reference.rs (<test program>)`:
+command prints `Executable tests\rtk_reference.rs (<path>)`; <test program> is that
+<path> with its one `/` written as `\`:
 
   ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\RR-151-<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run'
   ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\RR-151-<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run'
@@ -3856,14 +3872,13 @@ reading was made from the listing and the map file, it was not checked with a de
 
 Imported functions of the math library (`dumpbin /imports`, all names of the DLL
 `api-ms-win-crt-math-l1-1-0.dll`, which Windows maps to the system `ucrtbase.dll` (read,
-part (j)), except
-`__setusermatherr`, a start hook of the C runtime that every program has; the
-other imports of the two C programs, which have the same DLLs, are `KERNEL32.dll`,
-`WINMM.dll`, `VCRUNTIME140.dll` and the `api-ms-win-crt-*` sets for stdio, runtime,
-convert, string, filesystem, heap, utility, time and locale; the test program of the
-port also imports `VCRUNTIME140.dll` and `api-ms-win-crt-*` sets (heap, locale, math,
-runtime, stdio, string), so all three use the DLL C runtime; no program imports
-`sincos`, which Windows does not have):
+part (j)), except `__setusermatherr`, a start hook of the C runtime that every program
+has; the other imports of the two C programs, which have the same DLLs, are
+`KERNEL32.dll`, `WINMM.dll`, `VCRUNTIME140.dll` and the `api-ms-win-crt-*` sets for
+stdio, runtime, convert, string, filesystem, heap, utility, time and locale; the test
+program of the port also imports `VCRUNTIME140.dll` and `api-ms-win-crt-*` sets (heap,
+locale, math, runtime, stdio, string), so all three use the DLL C runtime; no program
+imports `sincos`, which Windows does not have):
 
   V (MSVC):  acos asin atan atan2 cos exp fmod pow round sin tan
   K (Clang): acos asin atan atan2 cos exp exp2 fmod log10 log2 pow sin sqrt tan
