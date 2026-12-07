@@ -13,9 +13,13 @@
 //! Rule RT (task RR-149): on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the
 //! stored C output) in a build without debug assertions (`cargo test --release`), every
 //! solution line that the engine gives for the 20 runs must be the whole text of the line of
-//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values
-//! that a doc below calls information are held too, through the text. In a debug build and on
-//! another target the number of such lines is only printed.
+//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of the
+//! `.pos` columns that a doc below calls information (for example the six deviations of
+//! `gps_baselen`, `multi_kin` and `multi_l3`) are held too, through the text. Rule RT does not
+//! hold, for example, the event counts, the fields of the status files and of the trace extracts
+//! that a doc below calls information, or the number of lines where the `f64` age text differs.
+//! In a debug build and on another target the number of lines with the whole C text is only
+//! printed.
 
 mod common;
 
@@ -540,10 +544,11 @@ const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assert
 /// Information (S-R21) on every build and target: prints the number of stored solution lines
 /// of the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
 /// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
-/// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal and every line is
-/// equal; the panic names the run, the first line that differs, both texts and the printed
-/// number. A debug build does not give the C text (K15; on 2026-12-07 every line in only 3 of
-/// the 20 runs, macOS ARM64), so there the number is not a rule.
+/// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names the run
+/// and both numbers) and every line is equal (the panic names the run, the first line that
+/// differs, both texts and the printed number). A debug build does not give the C text (K15;
+/// on 2026-12-07 every line in only 3 of the 20 runs, macOS ARM64), so there the number is not
+/// a rule.
 fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);
@@ -560,11 +565,13 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     if !WHOLE_C_TEXT_RULE {
         return;
     }
-    assert_eq!(
-        written.len(),
-        stored.len(),
-        "{name}: rule RT: number of solution lines (port, C)"
-    );
+    if written.len() != stored.len() {
+        panic!(
+            "{name}: rule RT: number of solution lines: port {}, C {}",
+            written.len(),
+            stored.len()
+        );
+    }
     let first = written
         .iter()
         .zip(&stored)
