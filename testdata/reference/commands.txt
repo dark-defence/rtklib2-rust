@@ -2757,7 +2757,7 @@ E -e CARGO_TARGET_DIR=/build/target-<T> -w /build/port-<T> (cargo options
 
 The lines of test T1 and the check of the trees:
 
-  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <log> | tr -d '\r' | LC_ALL=C sort
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <log> | tr -d '\r' | LC_ALL=C sort > t1-<T>-<debug|release>.txt
   grep -c -E 'Compiling rtklib2-formats v[0-9.]+ \(/build/port-<T>/crates/rtklib2-formats\)' <log>
   grep -F 'Running ' <log> | grep -c -v -F '/build/target-<T>/'
 
@@ -3369,3 +3369,914 @@ pass the rule, both rtk_reference commands end with exit 0, the variance holds),
 rule X applies. The three files of the run rtk_gps_kin were not counted for rule X (rule
 K1 of task RR-150). The three tests of part (g2) failed as comparison A predicts (rule
 of task RR-150, amendment A2). These results are measured on these runs on this platform.
+
+
+17. Runs of the C program on Windows 11 on ARM64 (task RR-151)
+
+(a) The question
+
+Does the output of the C program of the reference commit move away from the stored
+output (made on macOS on ARM64) in the same way as the output of the port, when the C
+program is built and run on Windows 11 on ARM64 (the target of the CI runner
+`windows-11-arm`, `aarch64-pc-windows-msvc`)? Section 16 asks this for Linux. The answer
+below is measured: the C program was built with MSVC and with Clang in a virtual
+machine, the 30 runs of sections 6, 9, 11, 12 and 14 were made again, the 72 files were
+compared with the stored ones (comparison A), and the port was tested with these files
+in place of the stored ones (comparison B). The names M, V and K are: M the 72 stored
+files; V the 72 files of the MSVC build (the first compiler); K the 72 files of the
+Clang build.
+
+(b) Platform
+
+  Date of the runs:  2026-12-07
+  Virtual machine:   QEMU 11.1.4 (Homebrew), `qemu-system-aarch64 -M virt -accel hvf
+                     -cpu host` (Apple hypervisor on), 6 CPUs, 8 GB memory, edk2
+                     firmware, NVMe disk, `virtio-net` network card. Host: a Mac with
+                     an Apple M2 Pro, macOS 27.0.1.
+  Windows:           Windows 11 Pro, ARM64, display version 26H2. `cmd /c ver` prints
+                     Microsoft Windows [Version 10.0.26300.9457]. Image
+                     Windows11_Client_arm64_en-us_26300_9457.iso, SHA-256
+                     8992f2d2cfd2fa647e579e9eb31fc21f34da8333c29b6170fde17d2ed6623e9c.
+                     This is not build 26200 of the CI runner (job 146606455486:
+                     Windows 11 Enterprise 10.0.26200, image windows-11-vs2026-arm64
+                     20261127.230.1); the calibration of part (g) compares the two.
+  C runtime:         `C:\Windows\System32\ucrtbase.dll`, file version 10.0.26100.9444,
+                     SHA-256 529e795875178b906ea8758abc8de5c28339f336b3e7a121d7778ae040908de9.
+                     `vcruntime140.dll`, the first one found by `where` in a plain SSH
+                     session (`C:\Windows\System32`), file version 14.52.37029.0,
+                     SHA-256 c600aff0ed497ae5c0e4e5cc515b31e0c694f01e893b1b1038441235a037f7f3.
+                     Both were read again in this run (part (c)).
+  Compilers:         Visual Studio Build Tools 2026, `VSCMD_VER` 18.12.1, with the
+                     workload VCTools, the ARM64 tools and the Clang component.
+                     `cl`: Microsoft (R) C/C++ Optimizing Compiler Version 19.52.37029
+                     for ARM64 (`VCToolsVersion` 14.52.37025). `link`: Microsoft (R)
+                     Incremental Linker Version 14.52.37029.0. Windows SDK 10.0.26100.0.
+                     `clang version 22.1.3`, target `aarch64-pc-windows-msvc`, the
+                     Build Tools component (`...\VC\Tools\Llvm\ARM64\bin`). `cl`,
+                     `clang`, `link` and `dumpbin` are on the path only inside
+                     `C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsarm64.bat`.
+  Git:               Git for Windows, `git version 2.56.1.windows.2` (the tests need
+                     the program `git`, note 1 of part (c2)).
+  Network:           after the fetch of the Cargo packages the machine has no way to the
+                     internet (the user network of QEMU with `restrict=on`; a name
+                     lookup fails). The packages are in the Cargo folder of the machine.
+  Shell and tools:   the default shell of the SSH server is cmd.exe; `tar` is
+                     `bsdtar 3.8.8 - libarchive 3.8.8`.
+
+Rust (`rustc -vV` and `cargo -V`; `cargo fetch --locked` was done once, at the commit of
+`main` that has the same `Cargo.lock` as <base>, in a folder outside `C:\rr\`):
+
+  rustc 1.100.1 (20ddd0171 2026-11-25)
+  binary: rustc
+  commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+  commit-date: 2026-11-25
+  host: aarch64-pc-windows-msvc
+  release: 1.100.1
+  LLVM version: 23.1.5
+  cargo 1.100.1 (3acc79c0c 2026-11-05)
+
+(c) Commands
+
+<config> is the SSH configuration file of the machine and <vm> its host alias on the
+Mac. <main> is the main checkout, <wt> the worktree of the task, <H> the folder of the
+host for the data of this role (<main>/reference/windows-arm64/RR-151/<role>/), <scratch>
+the folder of the logs of the agents and <L> = <scratch>/RR-151-<role>/. <role> is
+implementer or tester. <base> is 51861662ef34abcd7bd8d85ec5b864fd09db273b (the commit of
+the trees), <vcvars> is the path of `vcvarsarm64.bat` of part (b). In the machine the
+folder of a role is C:\rr\RR-151-<role>\ (called <V> in the text of the task record),
+with the trees repo, port-m, port-msvc and port-clang, the target folders target-m,
+target-msvc and target-clang, the raw output raw-msvc and raw-clang, and the logs in
+out\. <test program> is the path that a `--no-run` command prints (see below). Host
+commands with a shell variable or a loop were run from a file with `sh`; they are
+printed here as the one command that they ran. Each command ended with exit 0 unless the
+text says so (a `grep -c` that prints 0 ends with exit 1).
+
+Start check (host and machine). The sentence that RR-150 wrote has 1 match in the joined
+text of the README (the plain `grep -c -F` prints 0 because the sentence is wrapped):
+
+  ssh -F <config> <vm> 'git --version'
+  git -C <wt> rev-parse HEAD   (prints <base>)
+  git -C <wt> status --short   (prints nothing)
+  git log --oneline <base> | grep -c 'RR-150'   (prints 4)
+  tr '\n' ' ' < README.md | tr -s ' ' | grep -o -F 'On Windows, macOS on Intel and Linux on x86-64 the reading is not checked by a run of the C program.' | wc -l   (prints 1)
+  grep -c -x -F '16. Runs of the C program on Linux on ARM64 (task RR-150)' testdata/reference/commands.txt   (prints 1)
+  git diff e7f0741 <base> -- Cargo.lock | wc -l   (prints 0)
+
+The four scripts of section 16, taken from the file with this command, once for each
+<name> in run_c.sh, assemble.sh, compare.sh and fields.awk, and their SHA-256 (they are
+the values that the task record expects):
+
+  awk -v n=<name> '$0 == "--- " n {p = 1; next} p && $0 != "" && !/^  / {exit} p {b[++k] = $0} END {while (k > 0 && b[k] == "") k--; for (i = 1; i <= k; i++) print b[i]}' <wt>/testdata/reference/commands.txt | sed 's/^  //' > <H>/scripts/<name>
+  shasum -a 256 <H>/scripts/run_c.sh <H>/scripts/assemble.sh <H>/scripts/compare.sh <H>/scripts/fields.awk
+
+  afc491577e117b2e79a4434d1d08cbc365a8587f7681646e9051649ed8c0b822  run_c.sh
+  64762afcd1cd907d858b645b4cefbb8aa7358ff99f78c503e30d58beb53cc233  assemble.sh
+  8da627f6bbc681d5495ecd940ac046297a24c6caf543b5e8c3fa0fecbd016db8  compare.sh
+  b5af849e91d60341aeaa894f0d6f46b33893bd4aed37c125dbf229df26ecf8fe  fields.awk
+
+The four scripts of this section (printed below, as used) are in <H>/scripts/. The .cmd
+files were given CR LF line ends before the first copy to the machine:
+
+  perl -pi -e 's/\r?\n/\r\n/' <H>/scripts/*.cmd
+
+Copy to the machine (the bundle is made of the task branch, which has <base> as its head;
+the first two commands print one line `<base> refs/heads/task/RR-151-windows-arm64-c`
+for `list-heads`):
+
+  git -C <main> bundle create <H>/task.bundle task/RR-151-windows-arm64-c
+  git -C <main> bundle list-heads <H>/task.bundle
+  git -C <main>/reference/RTKLIB-EX archive --format=tar --prefix=reference/RTKLIB-EX/ -o <H>/ref.tar 62d4677ed8425a4e2748c6d390b500d1afb493fc
+  shasum -a 256 <H>/task.bundle <H>/ref.tar
+  ssh -F <config> <vm> 'dir /b C:\rr'   (prints nothing: the folder is empty)
+  ssh -F <config> <vm> 'mkdir C:\rr\RR-151-<role>'
+  scp -F <config> <H>/task.bundle <H>/ref.tar <H>/scripts/build_c.cmd <H>/scripts/run_c.cmd <H>/scripts/test_port.cmd '<vm>:C:/rr/RR-151-<role>/'
+  ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\task.bundle SHA256'
+  ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\ref.tar SHA256'
+
+The two SHA-256 values of each file are equal:
+
+  c479824e277a3ef2e1a2b9c6c19b4ebbb7c4edd003058769a8da2e35430bc46e  task.bundle
+  9ca2067eeab355d40e4d27e16cda3b1c8877a6a97de9d5578cd1c0ab02cae956  ref.tar
+
+The trees: for each <T> in repo, port-m, port-msvc and port-clang (one command per
+call). Each `rev-parse` printed <base>:
+
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && git clone -q --no-checkout -c core.autocrlf=false task.bundle <T>'
+  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> checkout -q --detach <base>'
+  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> rev-parse HEAD'
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && tar -x -f ref.tar -C repo'
+
+The checks of each <T> (the first and the second printed nothing, the third printed
+`false`, and the first and the third ended with exit 0), and one check of the ignore rule
+(exit 0):
+
+  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> status --porcelain'
+  ssh -F <config> <vm> 'if exist C:\rr\RR-151-<role>\<T>\testdata-local echo FOUND'
+  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> config --get core.autocrlf'
+  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\port-m check-ignore -q testdata-local/ubx/x.ubx'
+
+The two builds and the static checks of both programs (step 2; the working folder of the
+script is the tree repo, <ref> is reference\RTKLIB-EX; the script prints the lines of
+`build-exit.txt`: `msvc-c11 0` and `clang 0`, so the build with `/std:c11` worked and the
+line without it did not run):
+
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\repo && call C:\rr\RR-151-<role>\build_c.cmd "<vcvars>"'
+  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\build-exit.txt'
+  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\sha256-msvc.txt & type C:\rr\RR-151-<role>\out\sha256-clang.txt'
+  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\build-msvc.log'
+  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\build-clang.log'
+  scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/<file>' <H>/   (for each of: imports-msvc.txt imports-clang.txt disasm-msvc.txt disasm-clang.txt rnx2rtkp.map sha256-msvc.txt sha256-clang.txt build-exit.txt build-msvc.log build-clang.log)
+  grep -c -E '\bf(n)?m(add|sub)\b' <H>/disasm-<cc>.txt
+  grep -i -E '\b_?(sin|cos|tan|asin|acos|atan2?|exp|log|log10|pow|fmod|sqrt|hypot)\b' <H>/rnx2rtkp.map
+  grep -i -E 'dll|sin|cos|tan|exp|log|pow|fmod|sqrt' <H>/imports-<cc>.txt
+
+The versions of the compilers and of the C runtime. The first script (ver.cmd, 6 lines,
+printed below) was copied with `scp` and run once; its lines are the source of the
+compiler versions of part (b):
+
+  scp -F <config> <H>/ver.cmd '<vm>:C:/rr/RR-151-<role>/ver.cmd'
+  ssh -F <config> <vm> 'C:\rr\RR-151-<role>\ver.cmd'
+  ssh -F <config> <vm> 'cmd /c ver & rustc -vV & cargo -V & git --version'
+  ssh -F <config> <vm> 'powershell -NoProfile -Command "(Get-Item C:\Windows\System32\ucrtbase.dll).VersionInfo.FileVersion; (Get-Item C:\Windows\System32\vcruntime140.dll).VersionInfo.FileVersion"'
+  ssh -F <config> <vm> 'certutil -hashfile C:\Windows\System32\ucrtbase.dll SHA256 & certutil -hashfile C:\Windows\System32\vcruntime140.dll SHA256'
+
+The runs (step 3; each prints the text of the program, then the 30 lines of
+`exit_codes.txt` all end with 0). <cc> is msvc and clang:
+
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\repo && call C:\rr\RR-151-<role>\run_c.cmd <cc> C:\rr\RR-151-<role>\raw-<cc>'
+  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\raw-<cc>\exit_codes.txt'
+
+Copy back, normalize, the 72 files (steps 4 and 5; the `certutil` and `shasum` values of
+each tar file are equal; `normalize_win.sh` printed only `normalized`, no line
+`CR LEFT`; `assemble.sh` printed 72):
+
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && tar -c -f raw-<cc>.tar raw-<cc> && certutil -hashfile raw-<cc>.tar SHA256'
+  scp -F <config> '<vm>:C:/rr/RR-151-<role>/raw-<cc>.tar' <H>/
+  shasum -a 256 <H>/raw-<cc>.tar
+  tar -x -f <H>/raw-<cc>.tar -C <H>
+  cp -R <H>/raw-<cc> <H>/rawn-<cc>
+  sh <H>/scripts/normalize_win.sh <H>/rawn-<cc>
+  sh <H>/scripts/assemble.sh <H>/rawn-<cc> <H>/c-<cc>
+
+  08d3fa3f5a597705d585233bd648fb0350d738f511cd9c476ea5f448915d2d98  raw-msvc.tar
+  9e4e46afd3ba1c6466fc5f8c79e0f435235148530cc931ccca3c481be4498620  raw-clang.tar
+
+Comparison A (step 6), with <wt> the worktree of the task and <scratch> the logs:
+
+  awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_nodyn.pos   (probe: prints differences)
+  awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_kin.pos   (probe: prints only lines-that-differ 0)
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <wt>/testdata/reference <scratch>/A-self
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-msvc <scratch>/A-msvc
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-clang <scratch>/A-clang
+  sh <H>/scripts/compare.sh <H>/c-msvc <H>/c-clang <scratch>/A-msvc-clang
+
+Rule K1 (host; R is <wt>/testdata/reference, C is <H>/c-<cc>):
+
+  awk '!/^%/{printf "%s %.0f\n", $1, $2}' R/rtk_gps_kin.pos > k1-M.txt (the same for C: k1-<cc>.txt; cmp)
+  awk '!/^%/{print; exit}' R/rtk_gps_kin.pos > k2-M.txt (the same for C: k2-<cc>.txt; cmp)
+  cmp k1-M.txt k1-<cc>.txt and cmp k2-M.txt k2-<cc>.txt
+  awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{q[i]=$6; next} q[i]!=$6{d++; print "epoch", i-1, $1, $2, "M-Q", q[i], "Z-Q", $6} END{print "q", d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos   (k3)
+  awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{t[i]=$1" "$2; next} t[i]!=$1" "$2{d++} END{print d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos
+  wc -l R/rtk_gps_kin.pos R/rtk_gps_kin.pos.stat R/rtk_gps_kin_trace.txt   (the same for C)
+  grep -c '^\$SAT' R/rtk_gps_kin.pos.stat   (the same for C)
+
+Comparison B (step 7). The files of the C output take the place of the stored files; the
+tar files are made on the Mac without metadata files (the `grep -c` printed 0), the
+SHA-256 values of the Mac and of the machine are equal, and `copy` printed
+`72 file(s) copied`. <cc> is msvc and clang:
+
+  COPYFILE_DISABLE=1 tar --no-mac-metadata -c -f <H>/c-<cc>.tar -C <H> c-<cc>
+  tar -t -f <H>/c-<cc>.tar | grep -c '\._'
+  shasum -a 256 <H>/c-<cc>.tar
+  scp -F <config> <H>/c-<cc>.tar '<vm>:C:/rr/RR-151-<role>/'
+  ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\c-<cc>.tar SHA256'
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && tar -x -f c-<cc>.tar && copy /y c-<cc>\* port-<cc>\testdata\reference\'
+
+  7df16eec45acf664d266908117be1f53b6ae467870bdc10433a1f4f8b8239932  c-msvc.tar
+  83ad3acdaa153b50bd308f2a3987ad43db248bc8f73b6c0a5c393650df5af753  c-clang.tar
+
+For each tree <T> in m, msvc and clang (the tag is the same word; the script runs the four
+cargo commands of the task record with `--offline --locked`, with the target folder
+target-<T>, and writes `out\<T>-exit.txt`, `out\<T>-suite-debug.log`,
+`out\<T>-suite-release.log`, `out\<T>-t1-debug.log` and `out\<T>-t1-release.log`):
+
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && call test_port.cmd <T> <T>'
+  scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/<file>' <H>/out/   (for each of the five files of the tree)
+
+The lines of test T1 and the check of the trees (the log is <H>/out/<T>-t1-<debug|release>.log
+for T1 and <H>/out/<T>-suite-<debug|release>.log for the trees; the T1 files have 202 lines):
+
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <log> | tr -d '\r' | LC_ALL=C sort > t1-<T>-<debug|release>.txt
+  grep -F 'Compiling rtklib2-formats' <log> | grep -c -F '\port-<T>\crates\rtklib2-formats)'
+  grep -F 'Running ' <log> | grep -c -v -F '\target-<T>\'
+
+The three one-line checks on the logs and files of the runs (as used):
+
+  W (`c n t`), on each rtk_reference log of a tree:
+  grep -h '.pos lines with the whole C text' <rtk log> | awk '{n+=$(NF-2); t+=$NF; c++} END{print c, n, t}'
+  The variance (prints nothing when it holds), on each file of T1 lines:
+  awk '/largest difference of \$SAT variance:/ && $1 != "multi_kin:" && $1 != "multi_l3:" && $7 + 0 > 1.000e-6' <T1 file>
+  The solution lines of rtk_gps_kin whose time text differs (R, C as in rule K1 above):
+  awk 'FNR==1{f++; i=0} /^%/{next} {i++} f==1{t[i]=$1" "$2; next} t[i]!=$1" "$2{d++} END{print d+0}' R/rtk_gps_kin.pos C/rtk_gps_kin.pos
+
+Static check of the port (tree m; the target folder is target-m). Each `--no-run`
+command prints `Executable tests\rtk_reference.rs (<test program>)`:
+
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\RR-151-<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run'
+  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\RR-151-<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run'
+  ssh -F <config> <vm> 'call "<vcvars>" >nul && dumpbin /nologo /imports <test program> > C:\rr\RR-151-<role>\out\imports-port-<debug|release>.txt'
+  scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/imports-port-<debug|release>.txt' <H>/out/
+
+Calibration (step 8):
+
+  gh run view --repo dark-defence/rtklib2-rust --job 146606455486 --log > <scratch>/ci.log
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <scratch>/ci.log | tr -d '\r' | LC_ALL=C sort > t1-ci.txt
+  cmp t1-ci.txt t1-m-debug.txt
+
+Checks D1 to D4 of the rule for comparison B (as in section 16 (c), host; R, C as in rule
+K1, L the folder of the logs; <the 20 runs> is the list of section 16 (c)). In D3 each log
+is read without CR (`tr -d '\r' < <log> | awk ...`, the three awk lines of D3):
+
+  D1: for s in .pos .pos.stat _trace.txt; do for r in <the 20 runs>; do m=$(wc -c < R/rtk_$r$s | tr -d ' '); z=$(wc -c < C/rtk_$r$s | tr -d ' '); [ "$m" = "$z" ] || echo "$s $r $z $m"; done; done > L/sizes-<cc>.txt
+  D2: awk '!seen[$1]++ {t = ($1 == ".pos" ? "solution_files_have_the_counts_of_section_14" : ($1 == ".pos.stat" ? "status_files_have_the_counts_of_section_14" : "trace_extracts_have_the_counts_of_section_14")); print t, $2, $3, $4}' L/sizes-<cc>.txt | LC_ALL=C sort > L/predicted-<cc>.txt
+  D3: awk '/^test .* \.\.\. FAILED$/{print $2}' <ws log> | LC_ALL=C sort > L/failed-<T>-<build>.txt
+      awk -v q="'" '/^thread .* panicked at /{t=$2; gsub(q, "", t); getline; if ($NF != "size") {print t, "NOT-SIZE"; next} r=$(NF-1); getline; a=$2; getline; b=$2; print t, r, a, b}' <ws log> | LC_ALL=C sort > L/observed-<T>-<build>.txt
+      awk '/^test result:/{p+=$4; f+=$6; i+=$8; if ($3 == "FAILED.") n++} END{print p, f, i, n}' <ws log>
+      cut -d' ' -f1 L/predicted-<cc>.txt | cmp - L/failed-<T>-<build>.txt
+      cmp L/predicted-<cc>.txt L/observed-<T>-<build>.txt
+  D4: for r in <the 20 runs>; do awk -F, '/^\$POS,/{print $2, $3, $4}' C/rtk_$r.pos.stat > L/s.txt; awk '!/^%/{print $1, $2, $6}' C/rtk_$r.pos > L/p.txt; cmp -s L/s.txt L/p.txt || echo "pairing differs: $r"; done
+
+The rule for D2 and D3 is the one of section 16 (c). In this run the tree of the tag msvc
+takes predicted-msvc.txt and the tree of the tag clang takes predicted-clang.txt; the
+totals `p0` and `i0` are those of B0 of the same build.
+
+(c2) Notes for a repeat
+
+Notes 1 to 3 and 5 of section 16 (c2) hold here too. The trees in the machine are clones
+with `core.autocrlf=false`. Four more notes:
+
+  1. Each `ssh` and `scp` call goes through the SSH server of the machine, whose
+     default shell is cmd.exe. In one `cmd` line `%errorlevel%` is expanded before the
+     line runs, so the `.cmd` files read it on its own line, after the command.
+  2. The `.cmd` files need CR LF line ends (cmd.exe can miss a label in a file with LF
+     only). The copies in this file have LF line ends (check C12 of the task record);
+     convert them with the `perl` command above before the first copy.
+  3. The C program prints its progress to the console, and a run of `run_c.cmd` returns
+     a long text; only the file `exit_codes.txt` and the files in the raw folder count.
+  4. `cl`, `clang`, `link` and `dumpbin` are on the path only inside `<vcvars>`;
+     `build_c.cmd` calls it first, and the command that runs `dumpbin` for the test
+     program of the port calls it too.
+
+The scripts as used (the files of <H>/scripts/). Each line of a script is indented here
+by two spaces; remove these two spaces to get the file. The .cmd files are printed with
+LF line ends. The four scripts of section 16 are not printed again.
+
+--- build_c.cmd
+  @echo off
+  rem build_c.cmd <vcvarsarm64.bat>: the builds V (MSVC) and K (Clang) of commands.txt,
+  rem section 17, and the static checks of both programs. Working folder: repo.
+  setlocal
+  call %1 >nul || exit /b 1
+  if not exist ..\out mkdir ..\out
+  set R=reference\RTKLIB-EX
+  set SRC=%R%\app\consapp\rnx2rtkp\rnx2rtkp.c %R%\src\rtkcmn.c %R%\src\trace.c %R%\src\rinex.c %R%\src\rtkpos.c %R%\src\postpos.c %R%\src\solution.c %R%\src\lambda.c %R%\src\geoid.c %R%\src\sbas.c %R%\src\preceph.c %R%\src\pntpos.c %R%\src\ephemeris.c %R%\src\options.c %R%\src\ppp.c %R%\src\ppp_ar.c %R%\src\rtcm.c %R%\src\rtcm2.c %R%\src\rtcm3.c %R%\src\rtcm3e.c %R%\src\ionex.c %R%\src\tides.c %R%\src\sofa.c
+  set DEF=-DWIN32 -DWIN_STATIC -D_CRT_SECURE_NO_DEPRECATE -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3
+  mkdir reference\bin-msvc reference\obj-msvc reference\bin-clang
+  cl /nologo /O2 /fp:precise /MD /w /std:c11 /I%R%\src %DEF% /Foreference\obj-msvc\ /Fereference\bin-msvc\rnx2rtkp.exe %SRC% /link /MAP:reference\bin-msvc\rnx2rtkp.map winmm.lib > ..\out\build-msvc.log 2>&1
+  >>..\out\build-exit.txt echo msvc-c11 %ERRORLEVEL%
+  if exist reference\bin-msvc\rnx2rtkp.exe goto clang
+  cl /nologo /O2 /fp:precise /MD /w /I%R%\src %DEF% /Foreference\obj-msvc\ /Fereference\bin-msvc\rnx2rtkp.exe %SRC% /link /MAP:reference\bin-msvc\rnx2rtkp.map winmm.lib > ..\out\build-msvc-default.log 2>&1
+  >>..\out\build-exit.txt echo msvc-default %ERRORLEVEL%
+  :clang
+  clang --target=aarch64-pc-windows-msvc -O2 -ffp-contract=off -fms-runtime-lib=dll -w -std=c99 -I%R%\src %DEF% -o reference\bin-clang\rnx2rtkp.exe %SRC% -lwinmm > ..\out\build-clang.log 2>&1
+  >>..\out\build-exit.txt echo clang %ERRORLEVEL%
+  if exist reference\bin-msvc\rnx2rtkp.map copy /y reference\bin-msvc\rnx2rtkp.map ..\out\ >nul
+  for %%c in (msvc clang) do if exist reference\bin-%%c\rnx2rtkp.exe (
+      dumpbin /nologo /imports reference\bin-%%c\rnx2rtkp.exe > ..\out\imports-%%c.txt
+      dumpbin /nologo /disasm reference\bin-%%c\rnx2rtkp.exe > ..\out\disasm-%%c.txt
+      certutil -hashfile reference\bin-%%c\rnx2rtkp.exe SHA256 > ..\out\sha256-%%c.txt
+  )
+
+--- run_c.cmd
+  @echo off
+  rem run_c.cmd <cc> <raw>: the 30 runs of run_c.sh (commands.txt, section 16), with \ in
+  rem every path: on WIN32, expath (src/rtkcmn.c) takes the folder of an input file only from
+  rem the last \. Working folder: repo. <raw> is a new folder, an absolute path.
+  setlocal
+  set B=reference\bin-%1\rnx2rtkp.exe
+  set R=%~2
+  set GR=testdata\rinex\07590920.05o
+  set GB=testdata\rinex\30400920.05o
+  set GB60=testdata\rinex\30400920_60s.05o
+  set GN=testdata\rinex\07590920.05n
+  set GLO=testdata\rinex\brdc0910.09g
+  set OBS=testdata\rinex\STR100AUS_R_20263000000_01H_30S_MO.rnx
+  set OBS2=testdata\rinex\STR200AUS_R_20263000000_01H_30S_MO.rnx
+  set NAV=testdata\rinex\STR100AUS_R_20263000000_01D_MN.rnx
+  set FAULT=testdata\rinex\str1_raim_fault.rnx
+  set C=testdata\reference
+  mkdir "%R%" || exit /b 1
+  set ID=spp_gps_0759
+  set A=-p 0 -sys G -o %R%\spp_gps_0759\spp_gps_0759.pos %GR% %GN%
+  call :run
+  set ID=spp_gps_0759_x4
+  set A=-x 4 -p 0 -sys G -o %R%\spp_gps_0759_x4\spp_gps_0759.pos %GR% %GN%
+  call :run
+  set ID=spp_multi_str1
+  set A=-p 0 -sys G,R,E,J,C -o %R%\spp_multi_str1\spp_multi_str1.pos %OBS% %NAV%
+  call :run
+  set ID=spp_multi_str1_x4
+  set A=-x 4 -p 0 -sys G,R,E,J,C -o %R%\spp_multi_str1_x4\spp_multi_str1.pos %OBS% %NAV%
+  call :run
+  set ID=spp_nogps_str1
+  set A=-p 0 -sys R,E,J,C -o %R%\spp_nogps_str1\spp_nogps_str1.pos %OBS% %NAV%
+  call :run
+  set ID=spp_vel_str1
+  set A=-k %C%\spp_vel.conf -p 0 -sys G,R,E,J,C -o %R%\spp_vel_str1\spp_vel_str1.pos %OBS% %NAV%
+  call :run
+  set ID=glo2
+  set A=-x 4 -p 0 -sys R -o %R%\glo2\glo2.pos %GR% %GLO%
+  call :run
+  set ID=spp_raim_off_fault
+  set A=-x 3 -p 0 -sys G,R,E,J,C -o %R%\spp_raim_off_fault\spp_raim_off_fault.pos %FAULT% %NAV%
+  call :run
+  set ID=spp_raim_on_fault
+  set A=-k %C%\spp_raim.conf -x 3 -p 0 -sys G,R,E,J,C -o %R%\spp_raim_on_fault\spp_raim_on_fault.pos %FAULT% %NAV%
+  call :run
+  set ID=spp_raim_vel_fault
+  set A=-k %C%\spp_raim_vel.conf -p 0 -sys G,R,E,J,C -o %R%\spp_raim_vel_fault\spp_raim_vel_fault.pos %FAULT% %NAV%
+  call :run
+  for %%r in (gps_kin gps_static gps_nodyn gps_l1 gps_age gps_outage gps_reject gps_gf gps_mask gps_niter gps_iono gps_ztd gps_ztdgrad gps_iflc gps_baselen) do (
+      set ID=rtk_%%r
+      set A=-k %C%\rtk_%%r.conf -y 2 -x 3 -o %R%\rtk_%%r\rtk_%%r.pos %GR% %GB% %GN%
+      call :run
+  )
+  set ID=rtk_gps_intp
+  set A=-k %C%\rtk_gps_intp.conf -y 2 -x 3 -o %R%\rtk_gps_intp\rtk_gps_intp.pos %GR% %GB60% %GN%
+  call :run
+  for %%r in (multi_kin multi_static multi_dop multi_l3) do (
+      set ID=rtk_%%r
+      set A=-k %C%\rtk_%%r.conf -y 2 -x 3 -o %R%\rtk_%%r\rtk_%%r.pos %OBS% %OBS2% %NAV%
+      call :run
+  )
+  exit /b 0
+
+  :run
+  mkdir "%R%\%ID%" || exit /b 1
+  if exist rnx2rtkp.trace del rnx2rtkp.trace
+  %B% %A%
+  >>"%R%\exit_codes.txt" echo %ID% %ERRORLEVEL%
+  if exist rnx2rtkp.trace del rnx2rtkp.trace
+  exit /b 0
+
+--- test_port.cmd
+  @echo off
+  rem test_port.cmd <tree> <tag>: the four test commands of comparison B (commands.txt,
+  rem section 17) in port-<tree>. Working folder: the task folder. Logs go to out\.
+  setlocal
+  set "CARGO_TARGET_DIR=%CD%\target-%1"
+  if not exist out mkdir out
+  pushd port-%1 || exit /b 1
+  cargo test --offline --locked --workspace --exclude rtklib2-gui --no-fail-fast > ..\out\%2-suite-debug.log 2>&1
+  >>..\out\%2-exit.txt echo suite-debug %ERRORLEVEL%
+  cargo test --offline --locked --workspace --exclude rtklib2-gui --no-fail-fast --release > ..\out\%2-suite-release.log 2>&1
+  >>..\out\%2-exit.txt echo suite-release %ERRORLEVEL%
+  cargo test --offline --locked -p rtklib2-formats --test rtk_reference -- --nocapture --test-threads=1 > ..\out\%2-t1-debug.log 2>&1
+  >>..\out\%2-exit.txt echo t1-debug %ERRORLEVEL%
+  cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release -- --nocapture --test-threads=1 > ..\out\%2-t1-release.log 2>&1
+  >>..\out\%2-exit.txt echo t1-release %ERRORLEVEL%
+  popd
+
+--- normalize_win.sh
+  #!/bin/sh
+  # normalize_win.sh <folder>: N1 and N2 of commands.txt section 17, in place.
+  # N1: the status file and the trace are written in the text mode of Windows (src/rtkpos.c
+  # lines 193 and 341, src/trace.c lines 32 and 43): each CR LF becomes LF.
+  # N2: the input paths have \ (src/rtkcmn.c, expath); in the header lines "% inp file  : "
+  # of a .pos file each \ becomes /.
+  F=$1
+  find "$F" -type f \( -name '*.pos.stat' -o -name '*.pos.trace' \) -exec perl -pi -e 's/\r\n\z/\n/' {} +
+  find "$F" -type f -name '*.pos' -exec perl -pi -e 's{\\}{/}g if /^% inp file  : /' {} +
+  find "$F" -type f \( -name '*.pos.stat' -o -name '*.pos.trace' \) | while read -r f; do
+      n=$(LC_ALL=C tr -cd '\r' < "$f" | wc -c | tr -d ' ')
+      [ "$n" -eq 0 ] || echo "CR LEFT $f $n"
+  done
+  echo normalized
+
+--- ver.cmd
+  @echo off
+  call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsarm64.bat" >nul
+  cl 2>&1 | findstr /i Version
+  clang --version
+  link 2>&1 | findstr /i Version
+  echo %VSCMD_VER% %WindowsSDKVersion%
+  where vcruntime140.dll
+
+(d) Programs
+
+SHA-256 of the programs. They depend on the text of <ref> (section 10, F7 of the task
+record of RR-150: `__FILE__` in `src/lambda.c`); they are not compared with section 14 or
+section 16.
+
+  6dcf98ff9500d7c8b3cd1b8c74f5ee616051a4a7965a5594df02340136ba9d89  V (MSVC)  reference\bin-msvc\rnx2rtkp.exe
+  c414fbae1058ffe9864a8acb3f42aa2363bd51a2caac3e6d05f97aa6934e2658  K (Clang) reference\bin-clang\rnx2rtkp.exe
+
+Build lines (step 2, in `build_c.cmd` above): MSVC `cl /nologo /O2 /fp:precise /MD /w
+/std:c11` and Clang `clang --target=aarch64-pc-windows-msvc -O2 -ffp-contract=off
+-fms-runtime-lib=dll -w -std=c99`, both with the defines `-DWIN32 -DWIN_STATIC
+-D_CRT_SECURE_NO_DEPRECATE -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN
+-DNFREQ=4 -DNEXOBS=3` and the 23 source files of section 2. Both builds ended with
+exit 0 and the MSVC build needed no run without `/std:c11`.
+
+Fused multiply-add instructions (fmadd, fmsub, fnmadd, fnmsub in the disassembly): V 2,
+K 0. The two lines of V are `fnmadd s23,s11,s1,s11` at 0000000140008E20 and
+`fnmsub s16,s31,s11,s23` at 00000001400093F0. Both lie in the part of `rtkcmn.obj`
+(the functions `moonpos_eci` and `nmf` of the map file) that holds the constant tables
+of these functions: the words around them are not instructions (for example
+`3F8AA1F2`, `3FEE6CF4`; the disassembler shows them as instructions), and the two
+registers are single-precision registers. So the count of 2 is read as data, not as
+fused instructions of the double-precision code; this reading was made from the
+listing, it was not checked with a debugger.
+
+Imported functions of the math library (`dumpbin /imports`, all names of the DLL
+`api-ms-win-crt-math-l1-1-0.dll`, which Windows maps to the system `ucrtbase.dll`, except
+`__setusermatherr`, a start hook of the C runtime that every program has; the
+other imports of the two C programs, which have the same DLLs, are `KERNEL32.dll`,
+`WINMM.dll`, `VCRUNTIME140.dll` and the `api-ms-win-crt-*` sets for stdio, runtime,
+convert, string, filesystem, heap, utility, time and locale; the test program of the
+port also imports `VCRUNTIME140.dll` and `api-ms-win-crt-*` sets (heap, locale, math,
+runtime, stdio, string), so all three use the DLL C runtime; no program imports
+`sincos`, which Windows does not have):
+
+  V (MSVC):  acos asin atan atan2 cos exp fmod pow round sin tan
+  K (Clang): acos asin atan atan2 cos exp exp2 fmod log10 log2 pow sin sqrt tan
+  Test program of the port (rtk_reference, debug):   asin atan atan2 cos exp fmod pow sin tan
+  Test program of the port (rtk_reference, release): asin atan atan2 cos exp fmod pow sin tan
+
+Lines of the map file of the MSVC link that name a function of the math library (the
+pattern of the task record; all of them are from `ucrt:api-ms-win-crt-math-l1-1-0.dll`).
+V has no line for `sqrt` (the task record reads that `/O2` makes the instruction
+`fsqrt`; part (j)) and the pattern has no `round`, which V also imports; K imports
+`sqrt`:
+
+  0001:00050078 asin 0000000140051078 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:00050084 atan 0000000140051084 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:00050090 atan2 0000000140051090 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:0005009c cos 000000014005109c f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:000500a8 exp 00000001400510a8 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:000500b4 fmod 00000001400510b4 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:000500c0 pow 00000001400510c0 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:000500cc sin 00000001400510cc f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:000500fc tan 00000001400510fc f ucrt:api-ms-win-crt-math-l1-1-0.dll
+  0001:00050108 acos 0000000140051108 f ucrt:api-ms-win-crt-math-l1-1-0.dll
+
+Versions of the runtime (read again in this run): `ucrtbase.dll` 10.0.26100.9444,
+`vcruntime140.dll` 14.52.37029.0, with the SHA-256 values of part (b); inside
+`<vcvars>` the first `vcruntime140.dll` is the one of the MSVC folder
+`...\VC\Tools\MSVC\14.52.37025\bin\HostARM64\arm64\`, and its version is the same
+(the list of `where`: that file, then `...\Common7\IDE\`, then `C:\Windows\System32`).
+
+(e) Result A: C on Windows 11 on ARM64 against the stored output (M)
+
+Probes: comparison of M with M gives 72 lines `equal`. The comparison of rtk_gps_kin.pos
+with rtk_gps_nodyn.pos by `fields.awk` prints differences (`lines-that-differ 114`); the
+comparison of rtk_gps_kin.pos with itself prints only `lines-that-differ 0`.
+
+V (MSVC): 37 files are equal, 35 differ. 32 differ with the same structure; 3 files have
+another structure: the three files of the run rtk_gps_kin. K (Clang): `files.txt`,
+`largest.txt` and `fields_all.txt` are the same as those of V (`diff -q` prints
+nothing for each). No file has `CR LEFT` after `normalize_win.sh`. Lines `files.txt` of
+V (and of K):
+
+  glo2_brdc0910_trace.txt equal
+  rtk_gps_age_trace.txt equal
+  rtk_gps_age.pos differs same-structure lines=30 length-differs=0
+  rtk_gps_age.pos.stat equal
+  rtk_gps_baselen_trace.txt equal
+  rtk_gps_baselen.pos differs same-structure lines=104 length-differs=0
+  rtk_gps_baselen.pos.stat equal
+  rtk_gps_gf_trace.txt equal
+  rtk_gps_gf.pos differs same-structure lines=51 length-differs=0
+  rtk_gps_gf.pos.stat differs same-structure lines=1 length-differs=0
+  rtk_gps_iflc_trace.txt differs same-structure lines=2 length-differs=0
+  rtk_gps_iflc.pos differs same-structure lines=1 length-differs=0
+  rtk_gps_iflc.pos.stat equal
+  rtk_gps_intp_trace.txt equal
+  rtk_gps_intp.pos differs same-structure lines=27 length-differs=0
+  rtk_gps_intp.pos.stat equal
+  rtk_gps_iono_trace.txt differs same-structure lines=3 length-differs=0
+  rtk_gps_iono.pos differs same-structure lines=43 length-differs=0
+  rtk_gps_iono.pos.stat differs same-structure lines=1 length-differs=0
+  rtk_gps_kin_trace.txt differs OTHER-STRUCTURE lines=4958 length-differs=1
+  rtk_gps_kin.pos differs OTHER-STRUCTURE lines=119 length-differs=0
+  rtk_gps_kin.pos.stat differs OTHER-STRUCTURE lines=1735 length-differs=1
+  rtk_gps_l1_trace.txt equal
+  rtk_gps_l1.pos differs same-structure lines=20 length-differs=0
+  rtk_gps_l1.pos.stat differs same-structure lines=2 length-differs=0
+  rtk_gps_mask_trace.txt equal
+  rtk_gps_mask.pos differs same-structure lines=13 length-differs=0
+  rtk_gps_mask.pos.stat differs same-structure lines=2 length-differs=0
+  rtk_gps_niter_trace.txt differs same-structure lines=8 length-differs=0
+  rtk_gps_niter.pos differs same-structure lines=16 length-differs=0
+  rtk_gps_niter.pos.stat differs same-structure lines=30 length-differs=0
+  rtk_gps_nodyn_trace.txt equal
+  rtk_gps_nodyn.pos differs same-structure lines=62 length-differs=0
+  rtk_gps_nodyn.pos.stat equal
+  rtk_gps_outage_trace.txt equal
+  rtk_gps_outage.pos differs same-structure lines=62 length-differs=0
+  rtk_gps_outage.pos.stat equal
+  rtk_gps_reject_trace.txt equal
+  rtk_gps_reject.pos equal
+  rtk_gps_reject.pos.stat equal
+  rtk_gps_static_trace.txt equal
+  rtk_gps_static.pos differs same-structure lines=1 length-differs=0
+  rtk_gps_static.pos.stat differs same-structure lines=15 length-differs=0
+  rtk_gps_ztd_trace.txt equal
+  rtk_gps_ztd.pos differs same-structure lines=41 length-differs=0
+  rtk_gps_ztd.pos.stat equal
+  rtk_gps_ztdgrad_trace.txt equal
+  rtk_gps_ztdgrad.pos differs same-structure lines=58 length-differs=0
+  rtk_gps_ztdgrad.pos.stat equal
+  rtk_multi_dop_trace.txt equal
+  rtk_multi_dop.pos differs same-structure lines=58 length-differs=0
+  rtk_multi_dop.pos.stat differs same-structure lines=44 length-differs=0
+  rtk_multi_kin_trace.txt differs same-structure lines=2 length-differs=0
+  rtk_multi_kin.pos differs same-structure lines=119 length-differs=0
+  rtk_multi_kin.pos.stat differs same-structure lines=7 length-differs=0
+  rtk_multi_l3_trace.txt equal
+  rtk_multi_l3.pos differs same-structure lines=116 length-differs=0
+  rtk_multi_l3.pos.stat differs same-structure lines=5 length-differs=0
+  rtk_multi_static_trace.txt equal
+  rtk_multi_static.pos equal
+  rtk_multi_static.pos.stat differs same-structure lines=108 length-differs=0
+  spp_gps_0759_trace.txt equal
+  spp_gps_0759.pos equal
+  spp_multi_str1_trace.txt equal
+  spp_multi_str1.pos equal
+  spp_nogps_str1.pos equal
+  spp_raim_off_fault_trace.txt equal
+  spp_raim_off_fault.pos equal
+  spp_raim_on_fault_trace.txt equal
+  spp_raim_on_fault.pos equal
+  spp_raim_vel_fault.pos equal
+  spp_vel_str1.pos differs same-structure lines=15 length-differs=0
+
+Lines of `largest.txt` of V (and of K; 68 lines): group (rtk.pos, rtk.stat, rtk.trace,
+spp.pos), field of the line kind, largest difference, file, line number:
+
+  rtk.pos 1316#10 100.211 rtk_gps_kin.pos 18
+  rtk.pos 1316#11 159.259 rtk_gps_kin.pos 17
+  rtk.pos 1316#12 157.462 rtk_gps_kin.pos 17
+  rtk.pos 1316#13 179.312 rtk_gps_kin.pos 17
+  rtk.pos 1316#2 0.005 rtk_gps_kin.pos 125
+  rtk.pos 1316#3 0.000612902 rtk_gps_kin.pos 18
+  rtk.pos 1316#4 0.00140692 rtk_gps_kin.pos 18
+  rtk.pos 1316#5 207.303 rtk_gps_kin.pos 18
+  rtk.pos 1316#6 2 rtk_gps_kin.pos 18
+  rtk.pos 1316#7 4 rtk_gps_kin.pos 18
+  rtk.pos 1316#8 208.789 rtk_gps_kin.pos 17
+  rtk.pos 1316#9 59.5103 rtk_gps_kin.pos 18
+  rtk.pos 2442#10 0.0013 rtk_multi_l3.pos 107
+  rtk.pos 2442#11 0.0075 rtk_multi_l3.pos 126
+  rtk.pos 2442#12 0.0051 rtk_multi_l3.pos 128
+  rtk.pos 2442#13 0.0053 rtk_multi_kin.pos 122
+  rtk.pos 2442#8 0.0049 rtk_multi_l3.pos 77
+  rtk.pos 2442#9 0.0061 rtk_multi_l3.pos 123
+  rtk.stat $CLK#10 1 rtk_gps_kin.pos.stat 1811
+  rtk.stat $CLK#3 30.005 rtk_gps_kin.pos.stat 1824
+  rtk.stat $CLK#4 2 rtk_gps_kin.pos.stat 122
+  rtk.stat $CLK#5 3.97622e+06 rtk_gps_kin.pos.stat 1798
+  rtk.stat $CLK#6 4.60432e+06 rtk_gps_kin.pos.stat 1850
+  rtk.stat $CLK#7 3.65251e+06 rtk_gps_kin.pos.stat 1798
+  rtk.stat $CLK#8 0.2849 rtk_gps_kin.pos.stat 1850
+  rtk.stat $CLK#9 0.0017 rtk_gps_kin.pos.stat 1850
+  rtk.stat $POS#10 1 rtk_gps_kin.pos.stat 1796
+  rtk.stat $POS#3 30.005 rtk_gps_kin.pos.stat 1822
+  rtk.stat $POS#4 2 rtk_gps_kin.pos.stat 120
+  rtk.stat $POS#5 3.97622e+06 rtk_gps_kin.pos.stat 1822
+  rtk.stat $POS#6 3.38211e+06 rtk_gps_kin.pos.stat 1796
+  rtk.stat $POS#7 3.65246e+06 rtk_gps_kin.pos.stat 1809
+  rtk.stat $POS#8 0.3812 rtk_gps_kin.pos.stat 1796
+  rtk.stat $POS#9 0.0025 rtk_gps_kin.pos.stat 1848
+  rtk.stat $SAT#10 1.00081 rtk_gps_kin.pos.stat 1799
+  rtk.stat $SAT#15 2 rtk_gps_kin.pos.stat 1805
+  rtk.stat $SAT#17 4 rtk_gps_kin.pos.stat 125
+  rtk.stat $SAT#18 6.47203e+07 rtk_gps_kin.pos.stat 1805
+  rtk.stat $SAT#19 46.8364 rtk_gps_kin.pos.stat 201
+  rtk.stat $SAT#3 30.005 rtk_gps_kin.pos.stat 1825
+  rtk.stat $SAT#5 3.97622e+06 rtk_gps_kin.pos.stat 1826
+  rtk.stat $SAT#6 4.7307e+06 rtk_gps_kin.pos.stat 1854
+  rtk.stat $SAT#7 3.65248e+06 rtk_gps_kin.pos.stat 1826
+  rtk.stat $SAT#8 198.759 rtk_gps_kin.pos.stat 129
+  rtk.stat $SAT#9 198.607 rtk_gps_kin.pos.stat 130
+  rtk.stat $VELACC#10 1.00081 rtk_gps_kin.pos.stat 1797
+  rtk.stat $VELACC#3 30.005 rtk_gps_kin.pos.stat 1823
+  rtk.stat $VELACC#4 2 rtk_gps_kin.pos.stat 121
+  rtk.stat $VELACC#5 4.5673 rtk_gps_kin.pos.stat 104
+  rtk.stat $VELACC#6 277.002 rtk_gps_kin.pos.stat 1849
+  rtk.stat $VELACC#7 59.3117 rtk_gps_kin.pos.stat 1797
+  rtk.stat $VELACC#8 0.72088 rtk_gps_kin.pos.stat 1823
+  rtk.stat $VELACC#9 0.12961 rtk_gps_kin.pos.stat 104
+  rtk.trace 2#1 1 rtk_gps_kin_trace.txt 5032
+  rtk.trace 2#9 6.53013 rtk_gps_kin_trace.txt 5032
+  rtk.trace 3_rtkpos#1 1 rtk_gps_kin_trace.txt 344
+  rtk.trace 3_sat#1 1 rtk_gps_kin_trace.txt 345
+  rtk.trace 3_sat#10 4880.99 rtk_gps_kin_trace.txt 401
+  rtk.trace 3_sat#15 0.001 rtk_multi_kin_trace.txt 824
+  rtk.trace 3_sat#16 7.74407e+07 rtk_gps_kin_trace.txt 4886
+  rtk.trace 3_sat#18 771.038 rtk_gps_kin_trace.txt 405
+  rtk.trace 3_sat#4 21 rtk_gps_kin_trace.txt 443
+  rtk.trace 3_sat#7 28.918 rtk_gps_kin_trace.txt 365
+  rtk.trace 3_sat#9 9.99996 rtk_gps_kin_trace.txt 5040
+  rtk.trace 3_udbias#9 4.18169 rtk_gps_kin_trace.txt 2586
+  spp.pos 2442#16 1e-05 spp_vel_str1.pos 34
+  spp.pos 2442#17 1e-05 spp_vel_str1.pos 33
+  spp.pos 2442#18 1e-05 spp_vel_str1.pos 37
+
+SHA-256 of each file of V that differs from the stored file (35 files; the files of K are
+the same bytes):
+
+  d1d1f3456dfc96cb8f4fec163c789b8acc246975ee948e0b1e10d2a03a99e8a8  rtk_gps_age.pos
+  fb04aeda0c2abbf5a14ac7393d605422415acb7c5b59c4f7a004e9ccbbb3490e  rtk_gps_baselen.pos
+  92607e18b8135613836a317045785adcb700856420cefc71304e7919c78fcfba  rtk_gps_gf.pos
+  aa5ab196ff09081a145877e3147e6d9cd399d9edf29fa10d16f6aa446063493d  rtk_gps_gf.pos.stat
+  c6a7ebe235c6b1d25ee7d10e6b547a0b4557e5fb5a1393ebc44ca6b3ffed6016  rtk_gps_iflc_trace.txt
+  758a4681524edd40be29f58a7443eaf29c654983f50334fa52b29a95542cad77  rtk_gps_iflc.pos
+  2b19b7b46cda2b4b6d94784ae7ebfaab7d4487420afedbd0685e0cb6f505b2b9  rtk_gps_intp.pos
+  e8aff2675924863417953389914f99617205309c4a69f18a9d8f98a907f496e8  rtk_gps_iono_trace.txt
+  5cd2721da2c9dbad037f2fde372755ac7dcdbdab265379461b15504e460982ac  rtk_gps_iono.pos
+  efcd87587b06fb2f9825c5f170de443ce5d866a0c170631e37ef63d0efc51290  rtk_gps_iono.pos.stat
+  f09377b10d138c70e83917f473cbc3aaf4761d3560c27dbd97115a45c38074cf  rtk_gps_kin_trace.txt
+  a357d609a4f3fbd96eb2a13296f22f77017a90cb4a9410fc24fbb11ea41679c8  rtk_gps_kin.pos
+  2b7e1ae9b4a6edea87ec92592e608dc3042136610a5e6e71e93a6c5051f80add  rtk_gps_kin.pos.stat
+  c44d341744dc29c2ca7aee4e3ba92a80eb223744ca819c55248f540a15d85215  rtk_gps_l1.pos
+  b94ce9e93af61b721a498f1155e19c3c696df6dfc8072143caa577b21d2e113d  rtk_gps_l1.pos.stat
+  62815b7f3340c46e9dcca31f95bf87e825c44895c1e4a3bdf898396ce24b5a05  rtk_gps_mask.pos
+  2f26e9339ba072e5250925c591c58952399ae4f2a1172e84d614e9bb62060d3e  rtk_gps_mask.pos.stat
+  129efc4741a79bb80f9073e887ef6c07ee33f1265ee26f8cb78707a68de11efd  rtk_gps_niter_trace.txt
+  2c9e2d7e51fe66434dbec25399c75754de1d2ca68ed54c7b54492bd4f10ed11e  rtk_gps_niter.pos
+  3ec222318cf7bb0d7a2a710561dd382bf791d25814e7eb5b2dcb707f5b09fcbf  rtk_gps_niter.pos.stat
+  1abb84a422f1ae5c3f93f35a9dff3a505aa631569db3778915ae6c598609b286  rtk_gps_nodyn.pos
+  1abb84a422f1ae5c3f93f35a9dff3a505aa631569db3778915ae6c598609b286  rtk_gps_outage.pos
+  bb2e3da975328ab0c00b6764f1fe1c564a380ffe39c2cadcddc2fdce037a7168  rtk_gps_static.pos
+  e6a54fca77e82aaee29d3a5578e32f3647945739e0cd6360a8d60102cbf3273a  rtk_gps_static.pos.stat
+  cb13da592f5a942e1aa804ac7c8f8d57b1df729b6ff88baec79353aa1efbd4c1  rtk_gps_ztd.pos
+  1b1a263b382edf13e88da79869ea321bd8e9116d0b79c8aaadce4e49cdfda3e2  rtk_gps_ztdgrad.pos
+  fba280777e0b209ecaaef1fcff1b0e0347cf595eb0e412192d80f95c059eeb11  rtk_multi_dop.pos
+  49520c8479f1b215b8b5679608c4d9b60801c5c96fa6ce25931b30e329568d87  rtk_multi_dop.pos.stat
+  48cc98693c16d4a3e6844f488d07782f16b6bb67f4b43dd20cc18009f6bc01e6  rtk_multi_kin_trace.txt
+  27e1087c1491e4cbb9f02520ff64e4f49f2f4ec964a5772f8eba89ca03f85f98  rtk_multi_kin.pos
+  8fc76e946dbdc84140b416f9825f66f67fb6c5668779f79c92880605f827032f  rtk_multi_kin.pos.stat
+  d9b0737a95ee4a2ba7600bae63dfcdaf775d5a2951abc36396cabc7a831e24b8  rtk_multi_l3.pos
+  77fa6784cb386937965acdfba2faa9277d2009b78ba6347b191f50313652e7f7  rtk_multi_l3.pos.stat
+  621fa5d9edd791614f68845b6ca2c965faf776cf7e8b67a3e7bdee9f8f827292  rtk_multi_static.pos.stat
+  dafd03dc3e87fb53ef2e9e75e67fb397189564a508b4c38ebc1a4fe52aa72ca1  spp_vel_str1.pos
+
+The run rtk_gps_kin. K1 (rule of task RR-150, used by task RR-151): the 120 epochs are
+the same in M and in V (k1: 120 lines, `cmp` exit 0), the first solution line is equal
+(k2: `cmp` exit 0), and k3 prints `epoch 7 1316 518610.000 M-Q 4 Z-Q 2` and `q 1`: in one
+epoch the status is 4 in M and 2 in V (and in K). The time text differs in 24 solution
+lines. Lines of the files in M, V, K: rtk_gps_kin.pos 130, 130, 130;
+rtk_gps_kin.pos.stat 1864, 1860, 1860; rtk_gps_kin_trace.txt 5174, 5163, 5163. Lines
+`$SAT` of the status files: 1504, 1500, 1500. The run rtk_gps_kin is kinematic with
+dynamics; its filter is ill-conditioned, so a last bit can change its later epochs.
+Outside a release build on macOS on ARM64 the tests hold the solution of the port in
+this run only at its first epoch (and the age column, which comes from the input times);
+its other values are information. K1 holds for V and for K.
+
+(f) V against K
+
+The comparison of the 72 files of V with those of K gives 72 equal files, 0 files that
+differ. Both builds gave the same bytes.
+
+(g) Result B: the port with the files of the C output
+
+Exit codes of the four commands (debug workspace, release workspace, debug rtk_reference,
+release rtk_reference):
+
+  B0 (tree m, stored files):  0 0 0 0   (workspace: 1205 passed, 0 failed, 24 ignored)
+  B(V) (tree msvc):           101 101 0 0
+  B(K) (tree clang):          101 101 0 0
+
+The 101 of B(V) and B(K) are the three tests of part (g2). `rtk_reference` (39 tests)
+passed with the files of V and of K, in debug and in release. Checks of each tree, for
+each workspace log (compiling lines of rtklib2-formats in the folder of the tree,
+`Running` lines outside the target folder of the tree): 1 and 0 for every tree and
+every log. Each file of T1 lines has 202 lines; for every tree the debug file equals
+the release file; the files of V and of K are equal line by line (`diff` prints 0 lines);
+16 lines of the file of V differ from those of tree m.
+
+Lines `.pos lines with the whole C text` (`c n t`: runs, lines with the whole C text,
+solution lines; awk of part (c)):
+
+  tree m (stored files):  debug 20 1366 2307, release 20 1366 2307
+  tree msvc:              debug 20 2307 2307, release 20 2307 2307
+  tree clang:             debug 20 2307 2307, release 20 2307 2307
+
+So against the C output of this platform the port gave the whole text of the C line in
+every solution line of the 20 RTK runs, in a debug and in a release build, for V and for
+K; against the stored files on this platform it gave it in 1366 of 2307.
+
+Lines "largest difference of $SAT variance" of the 17 sound runs (all runs of T1 except
+multi_kin and multi_l3); debug and release are equal in every tree:
+
+  stored files (M):
+    gps_age 4.988e-7 at epoch 71
+    gps_baselen 4.997e-7 at epoch 26
+    gps_gf 5.000e-7 at epoch 22
+    gps_iflc 4.995e-7 at epoch 55
+    gps_intp 4.999e-7 at epoch 11
+    gps_iono 4.999e-7 at epoch 57
+    gps_l1 5.000e-7 at epoch 77
+    gps_mask 4.998e-7 at epoch 76
+    gps_niter 4.996e-7 at epoch 37
+    gps_nodyn 4.991e-7 at epoch 99
+    gps_outage 4.991e-7 at epoch 99
+    gps_reject 4.998e-7 at epoch 43
+    gps_static 9.864e-7 at epoch 1
+    gps_ztd 5.000e-7 at epoch 103
+    gps_ztdgrad 4.999e-7 at epoch 19
+    multi_dop 8.758e-7 at epoch 70
+    multi_static 9.361e-6 at epoch 1
+  V:
+    gps_age 4.988e-7 at epoch 71
+    gps_baselen 4.997e-7 at epoch 26
+    gps_gf 5.000e-7 at epoch 22
+    gps_iflc 4.995e-7 at epoch 55
+    gps_intp 4.999e-7 at epoch 11
+    gps_iono 4.999e-7 at epoch 57
+    gps_l1 5.000e-7 at epoch 77
+    gps_mask 4.998e-7 at epoch 76
+    gps_niter 4.996e-7 at epoch 37
+    gps_nodyn 4.991e-7 at epoch 99
+    gps_outage 4.991e-7 at epoch 99
+    gps_reject 4.998e-7 at epoch 43
+    gps_static 4.994e-7 at epoch 8
+    gps_ztd 5.000e-7 at epoch 103
+    gps_ztdgrad 4.999e-7 at epoch 19
+    multi_dop 5.000e-7 at epoch 45
+    multi_static 5.000e-7 at epoch 45
+  K:
+    gps_age 4.988e-7 at epoch 71
+    gps_baselen 4.997e-7 at epoch 26
+    gps_gf 5.000e-7 at epoch 22
+    gps_iflc 4.995e-7 at epoch 55
+    gps_intp 4.999e-7 at epoch 11
+    gps_iono 4.999e-7 at epoch 57
+    gps_l1 5.000e-7 at epoch 77
+    gps_mask 4.998e-7 at epoch 76
+    gps_niter 4.996e-7 at epoch 37
+    gps_nodyn 4.991e-7 at epoch 99
+    gps_outage 4.991e-7 at epoch 99
+    gps_reject 4.998e-7 at epoch 43
+    gps_static 4.994e-7 at epoch 8
+    gps_ztd 5.000e-7 at epoch 103
+    gps_ztdgrad 4.999e-7 at epoch 19
+    multi_dop 5.000e-7 at epoch 45
+    multi_static 5.000e-7 at epoch 45
+
+For the stored files the largest value is 9.361e-6 (multi_static), above one print step
+of %.6f, and gps_static has 9.864e-7; for V and for K the 17 values are at most 5.000e-7.
+The two other runs, multi_kin and multi_l3, print 5.001e-7 and 5.000e-7 for the stored
+files and 5.000e-7 in both for V and K. The variance holds for V and for K (the `awk`
+of part (c) prints nothing for the four files of V and K; for tree m it prints the line
+of multi_static).
+
+Calibration. The 202 T1 lines of the job 146606455486 of CI (windows-11-arm, stable,
+rustc 1.100.1, host aarch64-pc-windows-msvc) equal the T1 lines of tree m, debug (`cmp`
+exit 0). That job ran on Windows 11 build 26200; the machine of this run has build
+26300, and the lines are equal, so this machine stands for the runner in this test.
+
+(g2) Tests of the stored files
+
+In comparison B the C output of this platform takes the place of the stored files. Three
+tests in `crates/rtklib2-formats/tests/rtk_reference_data.rs` check the stored files
+themselves against the counts of section 14 and run no code of the port:
+`solution_files_have_the_counts_of_section_14`, `status_files_have_the_counts_of_section_14`
+and `trace_extracts_have_the_counts_of_section_14`. With the files of V and of K they
+failed, as comparison A predicts: the size of `rtk_gps_kin.pos` is 16656 bytes against
+16658, of `rtk_gps_kin.pos.stat` 181579 against 180714, of `rtk_gps_kin_trace.txt` 533934
+against 528349. These failures show that the C output on this platform differs from the
+stored output; they say nothing about the port. Each of the three tests stops at its
+first run, so it did not check the other 19 runs; for them comparison A gives: (1) of
+the other runs only `rtk_gps_niter.pos.stat` has another size (174931 bytes against
+174933), so the status test would have failed there too; (2) all other files of the 19
+runs are equal or have the same structure, so every count that the three tests check
+(solution lines, lines per Q, status line kinds and lines, reject counts of 2 or more,
+extract line kinds, messages, lines) is the one of M; (3) the pairing of each status
+epoch with its solution line (week, time of week, status) holds in all 20 runs of V and
+of K (D4 prints nothing). Every other test of the workspace passed with the files of V
+and of K: 1202 passed, 3 failed (these three), 24 ignored, in a debug and in a release
+build; with the stored files (B0): 1205 passed, 0 failed, 24 ignored. (A run on Windows
+has 4 tests less than a run on Linux: 1205 and 1209.)
+
+The two trace files `spp_gps_0759_trace.txt` and `spp_multi_str1_trace.txt` are `equal`
+in A(V) (and in A(K)). So the core unit tests with values copied from them
+(`crates/rtklib2-core/src/ephemeris.rs`, `ephemeris/str1_data.rs`) compared the port with
+values that are also the output of V.
+
+Checks D1 to D4 (V and K give the same lines):
+
+  D1, `sizes-<cc>.txt`:
+    .pos gps_kin 16656 16658
+    .pos.stat gps_kin 181579 180714
+    .pos.stat gps_niter 174931 174933
+    _trace.txt gps_kin 533934 528349
+  D2, `predicted-<cc>.txt` (3 lines, one for each test, run gps_kin, the numbers above).
+  D2a: the only files of comparison A with another structure are the three files of
+  gps_kin, the predicted run of each suffix. D2b: spp_raim_off_fault.pos and
+  spp_raim_on_fault.pos are equal in V and K, so `stored_runs_agree_before_the_fault`
+  is predicted to pass.
+  D3 (msvc and clang, debug and release): the failed tests equal the three predicted
+  tests; the observed panics equal the prediction (`cmp` exit 0 in all four cases);
+  totals `1202 3 24 1` (passed, failed, ignored, programs that failed).
+  D4: no line `pairing differs`; 120 status epochs and 120 solution lines in the last run.
+
+(h) Outcome
+
+Outcome S of the task record (amendments A1, A2 and A3): B(V) holds (both workspace
+commands pass the rule, both rtk_reference commands end with exit 0, the variance
+holds), the calibration holds, and no rule X applies. The three files of the run
+rtk_gps_kin were not counted for rule X (rule K1 of task RR-150). The three tests of
+part (g2) failed as comparison A predicts (rule of task RR-150, amendment A2). These
+results are measured on these runs on this platform.
+
+(i) Normalizations of the C output of Windows
+
+The C output of a Windows program is changed in two ways before comparison A. Both are
+made by `normalize_win.sh` (printed above) on a copy, and both come from the way the
+program writes its files.
+
+  N1. The status file `.pos.stat` and the trace `.pos.trace` are opened with mode "w"
+  (`src/rtkpos.c` lines 193 and 341, `src/trace.c` lines 32 and 43). In the text mode
+  of Windows each LF is written as CR LF. N1 turns each CR LF back into LF. It changed
+  771088 line ends in 45 files (20 status files and 25 trace files of the 30 runs);
+  after N1 no file has a CR (the script prints no `CR LEFT`). The `.pos` file is
+  opened with "wb" (`src/postpos.c` line 1006), so it needs no N1: its header lines
+  have LF and its solution lines CR LF, as on macOS.
+  N2. On Windows the function `expath` (`src/rtkcmn.c`, the part under `WIN32`) takes
+  the folder of an input file only from the last `\`; a path with `/` would open the bare
+  file name and read no input. So every path on the command line has `\`, and
+  `src/postpos.c` line 157 writes the path as given into the lines `% inp file  : ` of
+  a `.pos` file. N2 turns each `\` of these lines into `/`. It changed 160 lines in 60
+  `.pos` files (80 lines in the 30 solution files that `assemble.sh` copies, and 80 in
+  the 30 files `*_events.pos`, which it does not use).
+
+The counts were made with `LC_ALL=C tr -cd '\r' < <file> | wc -c` on each raw file and
+with `diff` of each raw `.pos` file and its normalized copy.
+
+Both normalizations leave the numbers alone; comparison A would show a difference in a
+number that they changed. The 37 files that are `equal` to M after N1 and N2 are also a
+check of them.
+
+(j) Not checked
+
+Not checked by a run of the C program: Windows on x86-64, macOS on Intel and Linux on
+x86-64 (the x64 math libraries choose code paths by the CPU; a run under emulation is
+not the CI machine). Read, not checked: that the name of the API set loads the
+`ucrtbase.dll` that was measured; that `/O2` turns `sqrt` into `fsqrt` (the same value:
+IEEE 754 rounds a square root exactly); that the `printf` and `strtod` of the UCRT
+round exactly (Microsoft C++ team blog, 2019); that MSVC makes no fused multiply-add
+under `/fp:precise` without `/fp:contract` (Microsoft documentation of `/fp`); the
+reading of the two fused instructions of part (d) as data. No file of the C output goes
+into Git.
