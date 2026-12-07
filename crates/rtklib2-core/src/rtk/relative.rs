@@ -182,7 +182,7 @@ fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
 /// record of the ephemeris is chosen with `selection_time`, the time of the first rover
 /// observation (`src/ephemeris.c:818` and `825`), the transmission time comes from the first
 /// pseudorange of the record (797-804).
-fn satellite_states(
+pub(super) fn satellite_states(
     epoch: &ObsEpoch,
     selection_time: Time,
     nav: &Navigation,

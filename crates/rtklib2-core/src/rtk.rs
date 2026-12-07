@@ -105,6 +105,8 @@ mod state;
 
 mod filter;
 
+mod interpolation;
+
 mod relative;
 
 mod residuals;
