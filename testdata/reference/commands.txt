@@ -3392,7 +3392,7 @@ Clang build.
   Virtual machine:   QEMU 11.1.4 (Homebrew), `qemu-system-aarch64 -M virt -accel hvf
                      -cpu host` (Apple hypervisor on), 6 CPUs, 8 GB memory, edk2
                      firmware, NVMe disk, `virtio-net` network card. Host: a Mac with
-                     an Apple M2 Pro, macOS 27.0.1.
+                     ARM64 (Apple silicon), macOS 27.0.1.
   Windows:           Windows 11 Pro, ARM64, display version 26H2. `cmd /c ver` prints
                      Microsoft Windows [Version 10.0.26300.9457]. Image
                      Windows11_Client_arm64_en-us_26300_9457.iso, SHA-256
@@ -3479,15 +3479,16 @@ files were given CR LF line ends before the first copy to the machine:
 
   perl -pi -e 's/\r?\n/\r\n/' <H>/scripts/*.cmd
 
-Copy to the machine (the bundle is made of the task branch, which has <base> as its head;
-the first two commands print one line `<base> refs/heads/task/RR-151-windows-arm64-c`
-for `list-heads`):
+Copy to the machine (the bundle is made of any branch that contains <base>; here the
+task branch). `list-heads` prints one line
+`<sha> refs/heads/task/RR-151-windows-arm64-c`; <sha> is <base> for the implementer
+and the head for the tester:
 
   git -C <main> bundle create <H>/task.bundle task/RR-151-windows-arm64-c
   git -C <main> bundle list-heads <H>/task.bundle
   git -C <main>/reference/RTKLIB-EX archive --format=tar --prefix=reference/RTKLIB-EX/ -o <H>/ref.tar 62d4677ed8425a4e2748c6d390b500d1afb493fc
   shasum -a 256 <H>/task.bundle <H>/ref.tar
-  ssh -F <config> <vm> 'dir /b C:\rr'   (prints nothing: the folder is empty)
+  ssh -F <config> <vm> 'dir /b C:\rr'   (lists the folders that are there; in the run of this record it printed nothing and ended with exit 0)
   ssh -F <config> <vm> 'mkdir C:\rr\RR-151-<role>'
   scp -F <config> <H>/task.bundle <H>/ref.tar <H>/scripts/build_c.cmd <H>/scripts/run_c.cmd <H>/scripts/test_port.cmd '<vm>:C:/rr/RR-151-<role>/'
   ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\task.bundle SHA256'
@@ -3530,11 +3531,15 @@ line without it did not run):
   grep -i -E '\b_?(sin|cos|tan|asin|acos|atan2?|exp|log|log10|pow|fmod|sqrt|hypot)\b' <H>/rnx2rtkp.map
   grep -i -E 'dll|sin|cos|tan|exp|log|pow|fmod|sqrt' <H>/imports-<cc>.txt
 
-The versions of the compilers and of the C runtime. The first script (ver.cmd, 6 lines,
-printed below) was copied with `scp` and run once; its lines are the source of the
-compiler versions of part (b):
+The versions of the compilers and of the C runtime. A script ver.cmd (7 lines, printed
+below) was made on the Mac with `printf`, which wrote the CR LF line ends itself (the
+`perl` command above did not run on it; the file lies in <H>, not in <H>/scripts/). It
+was copied with `scp` and run once; its lines are the source of the compiler versions of
+part (b). In the `printf` command `<vcvars>` stands for the path of part (b):
 
-  scp -F <config> <H>/ver.cmd '<vm>:C:/rr/RR-151-<role>/ver.cmd'
+  printf '@echo off\r\ncall "<vcvars>" >nul\r\ncl 2>&1 | findstr /i Version\r\nclang --version\r\nlink 2>&1 | findstr /i Version\r\necho %%VSCMD_VER%% %%WindowsSDKVersion%%\r\nwhere vcruntime140.dll\r\n' > <L>/ver.cmd
+  cp <L>/ver.cmd <H>/ver.cmd
+  scp -F <config> <L>/ver.cmd '<vm>:C:/rr/RR-151-<role>/ver.cmd'
   ssh -F <config> <vm> 'C:\rr\RR-151-<role>\ver.cmd'
   ssh -F <config> <vm> 'cmd /c ver & rustc -vV & cargo -V & git --version'
   ssh -F <config> <vm> 'powershell -NoProfile -Command "(Get-Item C:\Windows\System32\ucrtbase.dll).VersionInfo.FileVersion; (Get-Item C:\Windows\System32\vcruntime140.dll).VersionInfo.FileVersion"'
@@ -3561,14 +3566,15 @@ each tar file are equal; `normalize_win.sh` printed only `normalized`, no line
   08d3fa3f5a597705d585233bd648fb0350d738f511cd9c476ea5f448915d2d98  raw-msvc.tar
   9e4e46afd3ba1c6466fc5f8c79e0f435235148530cc931ccca3c481be4498620  raw-clang.tar
 
-Comparison A (step 6), with <wt> the worktree of the task and <scratch> the logs:
+Comparison A (step 6), with <wt> the worktree of the task and <L> the folder of the
+logs:
 
   awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_nodyn.pos   (probe: prints differences)
   awk -v A=<wt>/testdata/reference/rtk_gps_kin.pos -f <H>/scripts/fields.awk <wt>/testdata/reference/rtk_gps_kin.pos   (probe: prints only lines-that-differ 0)
-  sh <H>/scripts/compare.sh <wt>/testdata/reference <wt>/testdata/reference <scratch>/A-self
-  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-msvc <scratch>/A-msvc
-  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-clang <scratch>/A-clang
-  sh <H>/scripts/compare.sh <H>/c-msvc <H>/c-clang <scratch>/A-msvc-clang
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <wt>/testdata/reference <L>/A-self
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-msvc <L>/A-msvc
+  sh <H>/scripts/compare.sh <wt>/testdata/reference <H>/c-clang <L>/A-clang
+  sh <H>/scripts/compare.sh <H>/c-msvc <H>/c-clang <L>/A-msvc-clang
 
 Rule K1 (host; R is <wt>/testdata/reference, C is <H>/c-<cc>):
 
@@ -3603,8 +3609,9 @@ target-<T>, and writes `out\<T>-exit.txt`, `out\<T>-suite-debug.log`,
   ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && call test_port.cmd <T> <T>'
   scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/<file>' <H>/out/   (for each of the five files of the tree)
 
-The lines of test T1 and the check of the trees (the log is <H>/out/<T>-t1-<debug|release>.log
-for T1 and <H>/out/<T>-suite-<debug|release>.log for the trees; the T1 files have 202 lines):
+The lines of test T1 and the check of the trees (the log is
+<H>/out/<T>-t1-<debug|release>.log for T1 and <H>/out/<T>-suite-<debug|release>.log for
+the trees; the T1 files have 202 lines):
 
   grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <log> | tr -d '\r' | LC_ALL=C sort > t1-<T>-<debug|release>.txt
   grep -F 'Compiling rtklib2-formats' <log> | grep -c -F '\port-<T>\crates\rtklib2-formats)'
@@ -3629,8 +3636,8 @@ command prints `Executable tests\rtk_reference.rs (<test program>)`:
 
 Calibration (step 8):
 
-  gh run view --repo dark-defence/rtklib2-rust --job 146606455486 --log > <scratch>/ci.log
-  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <scratch>/ci.log | tr -d '\r' | LC_ALL=C sort > t1-ci.txt
+  gh run view --repo dark-defence/rtklib2-rust --job 146606455486 --log > <L>/ci.log
+  grep -o -E '[a-z][a-z0-9_]*: largest difference of \$.*' <L>/ci.log | tr -d '\r' | LC_ALL=C sort > t1-ci.txt
   cmp t1-ci.txt t1-m-debug.txt
 
 Checks D1 to D4 of the rule for comparison B (as in section 16 (c), host; R, C as in rule
@@ -3653,7 +3660,7 @@ totals `p0` and `i0` are those of B0 of the same build.
 (c2) Notes for a repeat
 
 Notes 1 to 3 and 5 of section 16 (c2) hold here too. The trees in the machine are clones
-with `core.autocrlf=false`. Four more notes:
+with `core.autocrlf=false`. Five more notes:
 
   1. Each `ssh` and `scp` call goes through the SSH server of the machine, whose
      default shell is cmd.exe. In one `cmd` line `%errorlevel%` is expanded before the
@@ -3666,10 +3673,14 @@ with `core.autocrlf=false`. Four more notes:
   4. `cl`, `clang`, `link` and `dumpbin` are on the path only inside `<vcvars>`;
      `build_c.cmd` calls it first, and the command that runs `dumpbin` for the test
      program of the port calls it too.
+  5. A long `ssh` call (the suite commands run for minutes) may need a keep-alive
+     option, for example `-o ServerAliveInterval=60`. No such option was needed in this
+     run.
 
-The scripts as used (the files of <H>/scripts/). Each line of a script is indented here
-by two spaces; remove these two spaces to get the file. The .cmd files are printed with
-LF line ends. The four scripts of section 16 are not printed again.
+The scripts as used (the files of <H>/scripts/, and <H>/ver.cmd). Each line of a
+script is indented here by two spaces; remove these two spaces to get the file. The .cmd
+files are printed with LF line ends. The four scripts of section 16 are not printed
+again.
 
 --- build_c.cmd
   @echo off
@@ -3815,8 +3826,11 @@ LF line ends. The four scripts of section 16 are not printed again.
 (d) Programs
 
 SHA-256 of the programs. They depend on the text of <ref> (section 10, F7 of the task
-record of RR-150: `__FILE__` in `src/lambda.c`); they are not compared with section 14 or
-section 16.
+record of RR-150: `__FILE__` in `src/lambda.c`); they are not compared with section 14
+or section 16. They also change with every link: the header of a Windows program holds
+the time of the link, and a second build of the same source in this task differed only
+in those bytes. So these values name only the programs of this run; a repeat gets other
+values.
 
   6dcf98ff9500d7c8b3cd1b8c74f5ee616051a4a7965a5594df02340136ba9d89  V (MSVC)  reference\bin-msvc\rnx2rtkp.exe
   c414fbae1058ffe9864a8acb3f42aa2363bd51a2caac3e6d05f97aa6934e2658  K (Clang) reference\bin-clang\rnx2rtkp.exe
@@ -3830,16 +3844,19 @@ exit 0 and the MSVC build needed no run without `/std:c11`.
 
 Fused multiply-add instructions (fmadd, fmsub, fnmadd, fnmsub in the disassembly): V 2,
 K 0. The two lines of V are `fnmadd s23,s11,s1,s11` at 0000000140008E20 and
-`fnmsub s16,s31,s11,s23` at 00000001400093F0. Both lie in the part of `rtkcmn.obj`
-(the functions `moonpos_eci` and `nmf` of the map file) that holds the constant tables
-of these functions: the words around them are not instructions (for example
-`3F8AA1F2`, `3FEE6CF4`; the disassembler shows them as instructions), and the two
-registers are single-precision registers. So the count of 2 is read as data, not as
-fused instructions of the double-precision code; this reading was made from the
-listing, it was not checked with a debugger.
+`fnmsub s16,s31,s11,s23` at 00000001400093F0. The map file has a label at each of the
+two addresses, in `rtkcmn.obj`: `$LN72` at 0x140008E20 (after the start of `moonpos_eci`
+at 0x1400089E0) and `$LN105` at 0x1400093F0 (after the start of `nmf` at 0x140008EA0).
+The neighbouring labels are 8 bytes apart (`$LN71` 0x140008E18, `$LN73` 0x140008E28;
+`$LN104` 0x1400093E8, `$LN106` 0x1400093F8), so these are entries of 8 bytes of
+constant data, and the disassembler shows them as instructions. The two registers it
+names are single-precision registers, which the double-precision code does not use for
+this. So the count of 2 is read as data, not as fused instructions of the code; this
+reading was made from the listing and the map file, it was not checked with a debugger.
 
 Imported functions of the math library (`dumpbin /imports`, all names of the DLL
-`api-ms-win-crt-math-l1-1-0.dll`, which Windows maps to the system `ucrtbase.dll`, except
+`api-ms-win-crt-math-l1-1-0.dll`, which Windows maps to the system `ucrtbase.dll` (read,
+part (j)), except
 `__setusermatherr`, a start hook of the C runtime that every program has; the
 other imports of the two C programs, which have the same DLLs, are `KERNEL32.dll`,
 `WINMM.dll`, `VCRUNTIME140.dll` and the `api-ms-win-crt-*` sets for stdio, runtime,
@@ -4185,7 +4202,8 @@ of multi_static).
 Calibration. The 202 T1 lines of the job 146606455486 of CI (windows-11-arm, stable,
 rustc 1.100.1, host aarch64-pc-windows-msvc) equal the T1 lines of tree m, debug (`cmp`
 exit 0). That job ran on Windows 11 build 26200; the machine of this run has build
-26300, and the lines are equal, so this machine stands for the runner in this test.
+26300, and the lines are equal, so for the T1 lines of the port this machine gave the
+result of the runner.
 
 (g2) Tests of the stored files
 
@@ -4208,7 +4226,9 @@ epoch with its solution line (week, time of week, status) holds in all 20 runs o
 of K (D4 prints nothing). Every other test of the workspace passed with the files of V
 and of K: 1202 passed, 3 failed (these three), 24 ignored, in a debug and in a release
 build; with the stored files (B0): 1205 passed, 0 failed, 24 ignored. (A run on Windows
-has 4 tests less than a run on Linux: 1205 and 1209.)
+has 4 tests less than a run on Linux: 1205 and 1209. The 4 tests of the module `pty` in
+`crates/rtklib2-stream/src/serial.rs` are compiled only on Linux, by
+`#[cfg(target_os = "linux")]`.)
 
 The two trace files `spp_gps_0759_trace.txt` and `spp_multi_str1_trace.txt` are `equal`
 in A(V) (and in A(K)). So the core unit tests with values copied from them
