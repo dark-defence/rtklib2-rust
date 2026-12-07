@@ -442,6 +442,22 @@ pub struct DoubleDifference {
     pub bias_variance: Option<f64>,
 }
 
+/// The baseline length row of one pass of `ddres`, as C `constbl` makes it
+/// (`src/rtkpos.c:1118-1156`).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BaselineResidual {
+    /// The pass of `ddres` that made it.
+    pub pass: DoubleDifferencePass,
+    /// The length of the options minus the length of the baseline from the position states
+    /// of the pass (m). C: `v[index]`, line 1146.
+    pub residual: f64,
+    /// The square of the sigma of the options (m^2). C: `Rj[index]`, line 1151. The part of
+    /// the reference is 0 (C `Ri`, 1150), so this is also the diagonal element of `R`
+    /// (`ddcov`, 1112).
+    pub variance: f64,
+}
+
 /// The kind of the solution. C: `pos1-posmode`, `PMODE_KINEMA` and `PMODE_STATIC`
 /// (`src/rtklib.h`).
 #[non_exhaustive]

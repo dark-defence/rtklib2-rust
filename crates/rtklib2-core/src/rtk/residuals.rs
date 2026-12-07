@@ -8,8 +8,9 @@
 //! ionosphere, or with the ionosphere-free combination (`zdres_sat` 968-989, `varerr` 445 and
 //! the bias term of `ddres` 1326-1331).
 //!
-//! The part that a later task adds is named in a comment at its C place: the baseline constraint
-//! (S4-9, RR-71). Not ported here: the antenna correction (`antmodel` gives 0 without antenna
+//! The baseline length constraint (`constbl`, 1118-1156, called at the end of `ddres`,
+//! 1430-1434) is a row and a group of its own after the double differences: see
+//! [`double_differences`]. Not ported here: the antenna correction (`antmodel` gives 0 without antenna
 //! data, S6), the SNR mask (`testsnr`, S6), the excluded satellites of the options (`exsats`,
 //! S6), the receiver standard deviation term of `varerr` (`err[7]`, open question Q4 of epic
 //! RR-62), the `icbias` terms of GLONASS and SBAS (S5), and the earth tide (`tidecorr`, outside
@@ -37,10 +38,10 @@ use super::slip::{
     IonoFreeCombination, LLI_HALFC, LLI_SLIP, slot_frequency, state_frequencies, track_for,
 };
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States, Tracks};
-use super::update::{MIN_POSITION_NORM, baseline_length};
+use super::update::{MIN_POSITION_NORM, baseline_length, baseline_vector};
 use super::{
-    DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, RtkEvent, RtkIonosphere,
-    RtkOptions,
+    BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, RtkEvent,
+    RtkIonosphere, RtkOptions,
 };
 use crate::atmos::{niell_mapping, saastamoinen_delay};
 use crate::consts::CLIGHT;
@@ -457,7 +458,9 @@ pub(crate) struct DoubleDifferenceInput<'a> {
     /// `prectrop(rtk->sol.time,...)`, `src/rtkpos.c:1246-1247`). It is not the time of the
     /// records.
     pub(crate) time: Time,
-    /// The time difference of base and rover (s) (C `dt`).
+    /// The time difference of base and rover (s) (C `dt`). With
+    /// [`RtkOptions::interpolate_base`] it is the value that `intpres` gives (see
+    /// `interpolation`), else the plain difference of the two times.
     pub(crate) dt: f64,
     /// The options.
     pub(crate) options: &'a RtkOptions,
@@ -467,25 +470,32 @@ pub(crate) struct DoubleDifferenceInput<'a> {
 /// `ddres`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DoubleDifferences {
-    /// The rows of the measurement update: the residual and the coefficients. Empty when
-    /// the caller does not ask for rows (C `H` is NULL).
+    /// The rows of the measurement update: the residual and the coefficients, one for each
+    /// row of C `v`, the baseline row last. Empty when the caller does not ask for rows (C `H`
+    /// is NULL).
     pub(crate) rows: Vec<Measurement>,
-    /// The number of double differences of each group, one for each `(system, frequency,
-    /// kind)` that has a reference satellite (C `nb`, with `b` groups); a group can be 0.
+    /// The number of rows of each group, one for each `(system, frequency, kind)` that has a
+    /// reference satellite (C `nb`, with `b` groups); a group can be 0. The baseline row is a
+    /// group of its own, the last one (1433).
     pub(crate) group_sizes: Vec<usize>,
-    /// The variances of the reference satellites, one for each double difference (C `Ri`).
+    /// The variances of the reference satellites, one for each row of C `v` (C `Ri`); 0.0 for
+    /// the baseline row (1150).
     pub(crate) reference_variances: Vec<f64>,
-    /// The variances of the other satellites (C `Rj`).
+    /// The variances of the other satellites, one for each row (C `Rj`); the square of the
+    /// sigma of the options for the baseline row (1151).
     pub(crate) satellite_variances: Vec<f64>,
     /// One entry for each double difference, also in a pass without rows (the trace line
-    /// of C and the input of `valpos`).
+    /// of C and the input of `valpos`). It has no entry for the baseline row.
     pub(crate) trace: Vec<DoubleDifference>,
+    /// The baseline length row (C `constbl`), also in a pass without rows; `None` without a
+    /// constraint or with a length of 0.
+    pub(crate) baseline: Option<BaselineResidual>,
 }
 
-/// The double differences of the residuals. C: `ddres`, `src/rtkpos.c:1213-1444`, without
-/// the part of S4-9 (see the seam comment in the code); the ionosphere terms of
-/// the estimated ionosphere (1241-1244 and 1294-1303) and the troposphere terms of the
-/// estimated troposphere (1245-1248 and 1304-1312) are in.
+/// The double differences of the residuals, and the baseline length row after them. C:
+/// `ddres`, `src/rtkpos.c:1213-1444`; the ionosphere terms of the estimated ionosphere
+/// (1241-1244 and 1294-1303) and the troposphere terms of the estimated troposphere
+/// (1245-1248 and 1304-1312) are in.
 ///
 /// It writes the tracks of the satellites: first all `code_residual` and `phase_residual`
 /// become `None` (1235-1237); then the residual of each satellite that is the second one of
@@ -507,6 +517,12 @@ pub(crate) struct DoubleDifferences {
 ///
 /// With [`RtkIonosphere::IonoFree`] there is one frequency (C `NF`, 1221): a phase group and
 /// a code group, both of slot 0, and the phase row has the biases in m (1326-1331).
+///
+/// With [`RtkOptions::baseline`] set and a length above 0, the baseline row of C `constbl`
+/// (1430-1434) comes after all groups, in both passes: its entries are the last of `rows`
+/// (only in a pass with rows), `reference_variances`, `satellite_variances` and `group_sizes`
+/// (a group of 1), and it is given as `baseline`. It counts as a row for the caller, as `nv`
+/// does in C. See [`baseline_constraint`].
 ///
 /// For the position states the coefficient is `-e_i+e_j` of the rover unit vectors (1291); a
 /// phase row has also the two phase biases, with `CLIGHT/freq` (1313-1325), or 1.0 and -1.0 with
@@ -596,9 +612,48 @@ pub(crate) fn double_differences(
             out.group_sizes.push(count); // 1424 and 1426
         }
     }
-    // Seam S4-9 (RR-71): the baseline length constraint `constbl` (1430-1434) adds a row and
-    // a group here.
+    if let Some((residual, row)) = baseline_constraint(input, pass) {
+        out.reference_variances.push(0.0); // 1150
+        out.satellite_variances.push(residual.variance);
+        out.group_sizes.push(1); // 1432-1433
+        out.rows.extend(row);
+        out.baseline = Some(residual);
+    }
     out
+}
+
+/// The baseline length constraint. C: `constbl`, `src/rtkpos.c:1118-1156`, called after all
+/// groups when `baseline[0]>0.0` (1431). The residual is the length of the options minus the
+/// length of the baseline from the position states of the pass (1146); the variance is the
+/// square of the sigma of the options (1151). The row, with the coefficients `b[i]/bb` of
+/// the three position states (1147-1149), is made only in a pass of the iteration loop (C
+/// `H` is NULL in the post-fit pass).
+///
+/// The check of the variance of the position (1135-1144) only writes a trace line in C (the
+/// `return 0` is commented out), so it is not ported: the row is always made. When the
+/// position states equal the base position (`bb` = 0.0) the coefficients are NaN, as in C
+/// (`b[i]/bb`).
+fn baseline_constraint(
+    input: &DoubleDifferenceInput,
+    pass: DoubleDifferencePass,
+) -> Option<(BaselineResidual, Option<Measurement>)> {
+    let constraint = input.options.baseline.filter(|c| c.length > 0.0)?; // 1431
+    let b = baseline_vector(input.states, input.base_position); // 1128-1131
+    let bb = norm(&b); // 1132
+    let residual = constraint.length - bb; // 1146
+    let row = matches!(pass, DoubleDifferencePass::Iteration(_)).then(|| Measurement {
+        v: residual,
+        h: b.iter()
+            .enumerate()
+            .map(|(i, x)| (StateKey::Position(i), x / bb)) // 1148
+            .collect(),
+    });
+    let baseline = BaselineResidual {
+        pass,
+        residual,
+        variance: constraint.sigma * constraint.sigma, // 1151
+    };
+    Some((baseline, row))
 }
 
 /// The satellite of the pair `j` for the check `validobs`: rover and base residual of the
@@ -847,7 +902,7 @@ mod tests {
     use crate::ephemeris::GroupDelay;
     use crate::rtk::atmosphere::tests::c_prectrop;
     use crate::rtk::slip::tests::c_iono_free;
-    use crate::rtk::{RtkIonosphere, RtkTroposphere};
+    use crate::rtk::{BaselineConstraint, RtkIonosphere, RtkTroposphere};
     use crate::signal::Code;
 
     fn sat(system: System, prn: u8) -> Satellite {
@@ -2588,5 +2643,142 @@ mod tests {
         }
         expected.extend([StateKey::Bias(0, g(1)), StateKey::Bias(0, g(2))]);
         assert_eq!(keys, expected);
+    }
+
+    // ---- the baseline length constraint (RR-71) ----
+
+    /// A case with the baseline constraint of `length` and `sigma` (m). The position states
+    /// are (3, 4, 0) and the base position is the origin, so the baseline vector is (3, 4, 0)
+    /// and its length is 5 (C 1128-1132).
+    fn baseline_case(list: &[(Satellite, f64)], length: f64, sigma: f64) -> Case {
+        let mut case = Case::new(list);
+        case.options.baseline = Some(BaselineConstraint::new(length, sigma));
+        case
+    }
+
+    /// D21, C 1128-1151: in a pass of the iteration loop the last row has `v` = 5.5 - 5 = 0.5
+    /// and the coefficients `b[i]/bb` = (0.6, 0.8, 0.0), worked out by hand; `Ri` is 0.0 and
+    /// `Rj` is the square of 0.2; the group has the size 1. The input has no pair, so the
+    /// baseline row is the only row and the only group.
+    #[test]
+    fn the_baseline_row_has_the_c_residual_coefficients_and_variances() {
+        let out = baseline_case(&[], 5.5, 0.2).run(true);
+        assert_eq!(
+            out.rows,
+            vec![Measurement {
+                v: 0.5,
+                h: vec![
+                    (StateKey::Position(0), 0.6),
+                    (StateKey::Position(1), 0.8),
+                    (StateKey::Position(2), 0.0),
+                ],
+            }]
+        );
+        assert_eq!(out.reference_variances, vec![0.0]);
+        assert_eq!(out.satellite_variances, vec![0.2 * 0.2]);
+        assert_eq!(out.group_sizes, vec![1]);
+        assert!(out.trace.is_empty());
+        assert_eq!(
+            out.baseline,
+            Some(BaselineResidual {
+                pass: DoubleDifferencePass::Iteration(0),
+                residual: 0.5,
+                variance: 0.2 * 0.2,
+            })
+        );
+    }
+
+    /// C 1430-1434 with double differences: the baseline row is the last row, after the
+    /// double differences of all groups, and the last group. The rows and the variances have
+    /// one entry more than the trace; the trace has no baseline entry.
+    #[test]
+    fn the_baseline_row_comes_after_the_double_differences() {
+        let list = [(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)];
+        let plain = Case::new(&list).run(true);
+        let out = baseline_case(&list, 5.5, 0.2).run(true);
+        assert_eq!(out.trace, plain.trace);
+        assert_eq!(out.rows[..plain.rows.len()], plain.rows[..]);
+        assert_eq!(out.rows.len(), plain.rows.len() + 1);
+        assert_eq!(out.rows.last().map(|row| row.v), Some(0.5));
+        assert_eq!(out.reference_variances.len(), plain.rows.len() + 1);
+        assert_eq!(out.reference_variances.last(), Some(&0.0));
+        assert_eq!(out.satellite_variances.last(), Some(&(0.2 * 0.2)));
+        assert_eq!(
+            out.group_sizes[..plain.group_sizes.len()],
+            plain.group_sizes[..]
+        );
+        assert_eq!(out.group_sizes.last(), Some(&1));
+        assert_eq!(out.group_sizes.len(), plain.group_sizes.len() + 1);
+    }
+
+    /// D22, C 2118: in the post-fit pass (C `H` is NULL) there is no row, but the variances,
+    /// the group and the residual are there, and the residual uses the states of the pass.
+    #[test]
+    fn the_post_fit_pass_has_no_baseline_row_but_the_rest() {
+        let out = baseline_case(&[], 5.5, 0.2).run(false);
+        assert!(out.rows.is_empty());
+        assert_eq!(out.reference_variances, vec![0.0]);
+        assert_eq!(out.satellite_variances, vec![0.2 * 0.2]);
+        assert_eq!(out.group_sizes, vec![1]);
+        assert_eq!(
+            out.baseline,
+            Some(BaselineResidual {
+                pass: DoubleDifferencePass::PostFit,
+                residual: 0.5,
+                variance: 0.2 * 0.2,
+            })
+        );
+    }
+
+    /// D23, C 1431 (`baseline[0]>0.0`): a length of 0 and no constraint give no row, no group
+    /// and no baseline, and the result equals the one without the option.
+    #[test]
+    fn a_zero_length_or_no_constraint_gives_no_baseline_row() {
+        let list = [(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)];
+        let plain = Case::new(&list).run(true);
+        assert_eq!(plain.baseline, None);
+        let zero = baseline_case(&list, 0.0, 0.2).run(true);
+        assert_eq!(zero, plain);
+        let empty = baseline_case(&[], 0.0, 0.2).run(true);
+        assert_eq!(empty, DoubleDifferences::default());
+    }
+
+    /// D24, C 1146-1149 (N2): the rover position equals the base position, so `bb` is 0.0:
+    /// `v` is the length and the three coefficients are `0.0/0.0`, NaN. No panic.
+    #[test]
+    fn a_baseline_of_length_zero_gives_nan_coefficients_as_c_does() {
+        let mut case = baseline_case(&[], 5.5, 0.2);
+        case.base_position = [3.0, 4.0, 0.0];
+        let out = case.run(true);
+        assert_eq!(out.rows.len(), 1);
+        assert_eq!(out.rows[0].v, 5.5);
+        assert_eq!(out.rows[0].h.len(), 3);
+        assert!(out.rows[0].h.iter().all(|(_, value)| value.is_nan()));
+        assert_eq!(out.group_sizes, vec![1]);
+    }
+
+    /// C 1146 with a NaN position state: the residual is NaN and the row is made; the
+    /// coefficients are NaN. No panic (the states of the engine are finite in practice).
+    #[test]
+    fn a_nan_position_gives_a_nan_baseline_row() {
+        let mut case = baseline_case(&[], 5.5, 0.2);
+        case.states.init(StateKey::Position(0), f64::NAN, 1.0);
+        let out = case.run(true);
+        assert!(out.rows[0].v.is_nan());
+        assert!(out.rows[0].h.iter().all(|(_, value)| value.is_nan()));
+        assert!(out.baseline.is_some_and(|row| row.residual.is_nan()));
+    }
+
+    /// D25, C 1112: the covariance of a group list that ends with the baseline group. The
+    /// first group has 2 rows (`ri` 1 and 2, `rj` 10 and 20), the baseline group has `ri` 0.0
+    /// and `rj` the square of 0.2: the last diagonal element is `0.0 + 0.2*0.2`, and the other
+    /// elements of its row and column are 0.0.
+    #[test]
+    fn the_covariance_of_the_baseline_group_is_its_own_block() {
+        let sigma_squared = 0.2 * 0.2;
+        let r =
+            double_difference_covariance(&[2, 1], &[1.0, 2.0, 0.0], &[10.0, 20.0, sigma_squared]);
+        let expected = vec![11.0, 2.0, 0.0, 1.0, 22.0, 0.0, 0.0, 0.0, sigma_squared];
+        assert_eq!(r, expected);
     }
 }
