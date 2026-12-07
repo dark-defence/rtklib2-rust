@@ -3,28 +3,46 @@
 //! This is the crate that users add to their projects. It re-exports the modules of
 //! `rtklib2-core` and `rtklib2-formats`, so one dependency is enough.
 //!
-//! # What it can do now (slices S2 and S3)
+//! # What it can do now (slices S2 to S4)
 //!
 //! - Read RINEX 2 and RINEX 3 observation and navigation files
 //!   ([`rinex::read_obs_file`], [`rinex::read_nav_file`]).
 //! - Compute a single point position of each epoch with the pseudoranges of GPS,
 //!   GLONASS, Galileo, BeiDou and QZSS, with an optional RAIM check, and the receiver
 //!   velocity from the Doppler measurements ([`spp::Spp`]).
+//! - Compute a relative (RTK) position of each rover epoch against a base receiver from
+//!   the carrier phases and the pseudoranges ([`rtk::Rtk`]): the float solution, forward
+//!   in time, static or kinematic, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
+//!   frequencies. Options: the ionosphere (off, estimated, or the ionosphere-free
+//!   combination), the troposphere (model, estimated, with gradients), the slip checks,
+//!   a known baseline length and the time interpolation of the base.
 //! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
 //!   columns ([`pos::PosWriter`]).
 //!
-//! The solutions of the stored data sets (GPS data of slice S2, one hour of the station
-//! STR1 with five systems) agree with the C program RTKLIB-EX epoch by epoch within the
-//! tolerances of the tests. NavIC follows the rules of the C program, but no stored data
-//! set checks it. RTK and the other file formats come in later slices.
+//! The tests compare the solutions with the stored output of the C program RTKLIB-EX
+//! epoch by epoch: for the single point position the GPS data of slice S2 and one hour
+//! of the station STR1 with five systems; for RTK the same GPS data with a base
+//! receiver, and STR1 with the base station STR2. Each test names the values that it
+//! holds within a tolerance and the values that it only prints. The stored C output was
+//! made on macOS on ARM64. On another target one value of the RTK status views, the
+//! variance of a phase bias, is held only to the print step of the C trace (0.001 m^2);
+//! no run of the C program on that target has checked the reason, the last bits of its
+//! math library. NavIC follows the rules of the C program, but no stored data set checks
+//! it. The module [`rtk`] names the known differences of the RTK engine from C. The RTK
+//! engine has no ambiguity resolution (no fixed solution), no backward or combined run,
+//! no moving base, no antenna models, no SNR mask and no excluded satellites. Results
+//! can differ in the last bits between targets and, on macOS and iOS, between a debug
+//! and a release build (see the feature `std` of `rtklib2-core`). The other file formats
+//! come in later slices.
 //!
 //! # Errors
 //!
 //! The readers return an error for a line or a field that C skips or reads as 0.0
 //! (known difference K7); use `?` to pass it on. [`CoreError`] is the error of the
-//! engine and [`FormatsError`] is the error of the readers and the writer. An epoch
-//! that has no solution gives an `Err` from [`spp::Spp::solve`]; it is not a failure of
-//! the run, the epoch gets no line in the `.pos` file (as in the C program).
+//! engines and [`FormatsError`] is the error of the readers and the writer. An epoch
+//! that has no solution gives an `Err` from [`spp::Spp::solve`] or [`rtk::Rtk::solve`];
+//! it is not a failure of the run, the epoch gets no line in the `.pos` file (as in the
+//! C program).
 //!
 //! # Example
 //!
@@ -66,11 +84,44 @@
 //!     Ok(())
 //! }
 //! ```
+//!
+//! # RTK example
+//!
+//! Solve each rover epoch against the base epoch of the same time:
+//!
+//! ```no_run
+//! use rtklib2::rinex::{read_nav_file, read_obs_file};
+//! use rtklib2::rtk::{Rtk, RtkOptions};
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let rover = read_obs_file("rover.05o")?;
+//!     let base = read_obs_file("base.05o")?;
+//!     let nav = read_nav_file("brdc.05n")?;
+//!     // The ECEF position of the base antenna (m).
+//!     let base_position = [-3_978_242.4348, 3_382_841.1715, 3_649_902.7667];
+//!
+//!     // One engine for the whole run: it keeps its states from epoch to epoch.
+//!     let mut rtk = Rtk::new(RtkOptions::default())?;
+//!     for epoch in &rover.epochs {
+//!         // The caller pairs the epochs: here the base epoch of the same time.
+//!         let paired = base.epochs.iter().find(|b| b.time == epoch.time);
+//!         let Some(base_epoch) = paired else {
+//!             continue; // no base epoch at this time
+//!         };
+//!         if let Ok(solution) = rtk.solve(epoch, base_epoch, &base_position, &nav) {
+//!             println!("{:?} {:?}", solution.status, solution.position);
+//!         }
+//!     }
+//!     Ok(())
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub use rtklib2_core::Error as CoreError;
-pub use rtklib2_core::{atmos, consts, coord, ephemeris, geometry, obs, sat, signal, spp, time};
+pub use rtklib2_core::{
+    atmos, consts, coord, ephemeris, geometry, obs, rtk, sat, signal, spp, time,
+};
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{pos, rinex};
