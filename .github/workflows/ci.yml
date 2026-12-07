@@ -104,3 +104,14 @@ jobs:
         run: |
           rustup target add "${{ matrix.nostd }}"
           cargo build -p rtklib2-core --lib --no-default-features --features libm --target "${{ matrix.nostd }}"
+      # Why: the tests run again in a release build. An optimized build can give
+      # other last bits than a debug build (on macOS, for example, the optimizer
+      # joins sin and cos of one angle into one call of the system library). This
+      # step is short and runs first, so that a failure of the next step does not
+      # hide it.
+      - run: cargo test -p rtklib2-core --no-default-features --features libm --release
+      # Why: on macOS on ARM64 the RTK tests of a release build also hold that
+      # every solution line of the 20 stored RTK runs is the whole C text (rule RT,
+      # crates/rtklib2-formats/tests/rtk_reference.rs). The draw tests of
+      # rtklib2-gui need debug assertions, so they do not run in this step.
+      - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
