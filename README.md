@@ -34,17 +34,17 @@ status than the stored output in 1 of its 120 epochs. Against that C output, a d
 and a release build of the port both gave the whole text of the C line in every
 solution line of the 20 RTK runs. All of this is measured on the stored runs on that
 target; see `testdata/reference/commands.txt`, section 16. On Windows, macOS on Intel
-and Linux on x86-64 the reading is not checked by a run of the C program. NavIC follows the rules of the
-C program, but no stored data set checks it. Results can differ in the last bits
-between targets and, on macOS and iOS, between a debug and a release build. In the RTK
-filter such a difference can grow: on macOS on ARM64, with the 20 RTK runs of the
-tests, a release build gives the text of the stored C output in every solution line (a
-test holds this), and a debug build gave it only in 3 runs. In the debug build the
-positions stayed less than 0.0001 m away from the C output, but other values moved,
-for example a standard deviation by up to 0.22 m and the time of a solution by up to
-0.005 s (measured on 2026-12-07, on that target only). More file formats, the stream
-server, the converter of raw receiver data to RINEX and the fixed RTK solution come
-next.
+and Linux on x86-64 the reading is not checked by a run of the C program. NavIC
+follows the rules of the C program, but no stored data set checks it. Results can
+differ in the last bits between targets and, on macOS and iOS, between a debug and a
+release build. In the RTK filter such a difference can grow: on macOS on ARM64, with
+the 20 RTK runs of the tests, a release build gives the text of the stored C output in
+every solution line (a test holds this), and a debug build gave it only in 3 runs. In
+the debug build the positions stayed less than 0.0001 m away from the C output, but
+other values moved, for example a standard deviation by up to 0.22 m and the time of a
+solution by up to 0.005 s (measured on 2026-12-07, on that target only). More file
+formats, the stream server, the converter of raw receiver data to RINEX and the fixed
+RTK solution come next.
 
 The Cargo checks run on GitHub Actions on Linux, macOS and Windows, each on x86-64 and
 ARM64; the tests run there in a debug and in a release build. The libraries build for
