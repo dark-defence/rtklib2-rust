@@ -1,17 +1,14 @@
 //! The port map: the data file `testdata/port-map/port-map.tsv` lists every C function
 //! of the reference (RTKLIB-EX v2.5.1, commit 62d4677) with its status in this port.
-//! This test checks the data file (rules PM-D1 to PM-D7 of task RR-237), makes the
-//! picture `testdata/port-map/port-map.svg` and the block of `README.md` from it, and
-//! fails when the stored files differ.
+//! This test checks the data file (rules PM-D1 to PM-D7 and PM-D11 of task RR-237) and makes
+//! the block of `README.md` (a table of the public C API) from it. It fails when the
+//! stored `README.md` differs.
 //!
-//! Make the files again with
+//! Make the block again with
 //! `RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map`.
 //!
 //! Sources of the constants: "RR-153, section 2" is the study of the C functions of
-//! epic RR-153; "WCAG 2.1" is the Web Content Accessibility Guidelines 2.1 (relative
-//! luminance and contrast ratio, success criteria 1.4.3 and 1.4.11); "RR-237" is the
-//! task record of this test. The picture is made by integer arithmetic only, so it has
-//! the same bytes on every platform; the contrast check uses `f64` and writes nothing.
+//! epic RR-153; "RR-237" is the task record of this test, "A6" its sixth amendment.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -32,8 +29,9 @@ const EXPECTED_ROWS: usize = 1729;
 const EXPECTED_C_FILES: usize = 69;
 
 /// The column names of the data file, in order (RR-237, D4).
-const HEADER: [&str; 10] = [
+const HEADER: [&str; 11] = [
     "c_file", "line", "function", "area", "status", "issue", "question", "rust", "check", "note",
+    "api",
 ];
 const COL_C_FILE: usize = 0;
 const COL_LINE: usize = 1;
@@ -45,6 +43,14 @@ const COL_QUESTION: usize = 6;
 const COL_RUST: usize = 7;
 const COL_CHECK: usize = 8;
 const COL_NOTE: usize = 9;
+const COL_API: usize = 10;
+/// The value of column `api` for a public row (RR-237, A6, PM-D11).
+const API_YES: &str = "yes";
+/// Number of public rows: the functions that `src/rtklib.h` declares with `EXPORT` (RR-237, A6,
+/// PM-U1; made by `pub_rows.py` at the reference commit).
+const PUBLIC_API_ROWS: usize = 334;
+/// Only a row of a C file under this folder can be public (RR-237, A6, PM-D11).
+const PUBLIC_SRC_PREFIX: &str = "src/";
 
 const STATUS_DONE: &str = "Done";
 const STATUS_PARTLY: &str = "Partly";
@@ -91,7 +97,6 @@ const ITEM_KEYWORDS: [&str; 8] = [
 ];
 
 const DATA_FILE: &str = "testdata/port-map/port-map.tsv";
-const SVG_FILE: &str = "testdata/port-map/port-map.svg";
 const README_FILE: &str = "README.md";
 const README_BEGIN: &str = "<!-- port-map:begin -->";
 const README_END: &str = "<!-- port-map:end -->";
@@ -112,86 +117,23 @@ const README_CRATE_DOC_TEXT: &str =
 /// Wrap width of the README block (RR-237, 9.2).
 const README_WRAP: usize = 88;
 
-// Picture layout (RR-237, 9.2, final values of the implementer). All in pixels.
-/// Corner radius of the panel (RR-237, 9.2; decoration).
-const PANEL_RADIUS: u32 = 6;
-/// Divisor of the font size for the depth of a text box below its baseline (RR-237,
-/// 9.2: baseline plus a quarter of the font size).
-const TEXT_DEPTH_DIVISOR: u32 = 4;
-/// Number of statuses of the picture: ported, partly, not yet, no task (RR-237, D5).
-const SEGMENTS: usize = 4;
-/// Number of number columns of the table: the four statuses and the total (RR-237, PM-S5).
-const NUMBER_COLUMNS: usize = 5;
-/// Percent base of the width factor (RR-237, 9.2).
-const PERCENT: u32 = 100;
-/// Length of a year, of a month, and of the date pattern `YYYY-MM` that PM-S4 refuses.
-const YEAR_DIGITS: usize = 4;
-const MONTH_DIGITS: usize = 2;
-const DATE_PATTERN_LEN: usize = YEAR_DIGITS + 1 + MONTH_DIGITS;
-// WCAG 2.1: thresholds of success criteria 1.4.3 (text) and 1.4.11 (graphics), and the
-// formulas of relative luminance and contrast ratio.
-const TEXT_CONTRAST_MIN: f64 = 4.5;
-const GRAPHIC_CONTRAST_MIN: f64 = 3.0;
-const SRGB_LINEAR_LIMIT: f64 = 0.03928;
-const SRGB_LINEAR_DIVISOR: f64 = 12.92;
-const SRGB_OFFSET: f64 = 0.055;
-const SRGB_SCALE: f64 = 1.055;
-const SRGB_GAMMA: f64 = 2.4;
-const LUMA_RED: f64 = 0.2126;
-const LUMA_GREEN: f64 = 0.7152;
-const LUMA_BLUE: f64 = 0.0722;
-const CONTRAST_OFFSET: f64 = 0.05;
-/// Largest value of one colour channel.
-const CHANNEL_MAX: f64 = 255.0;
-const WIDTH: u32 = 840;
-const MARGIN: u32 = 16;
-const FONT_FAMILY: &str = "ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace";
-/// Width of a character in 1/100 em (RR-237, 9.2: 0.62 em, unverified).
-const WIDTH_FACTOR_PERCENT: u32 = 62;
-const MIN_FONT_SIZE: u32 = 12;
-const TITLE_SIZE: u32 = 18;
-const BODY_SIZE: u32 = 13;
-const SMALL_SIZE: u32 = 12;
-const TITLE_Y: u32 = 34;
-const MEASURE_Y: u32 = 56;
-const LEGEND_Y: u32 = 78;
-const SAMPLE_SIZE: u32 = 12;
-const SAMPLE_TOP_OFFSET: u32 = 11;
-const SAMPLE_TEXT_GAP: u32 = 6;
-const LEGEND_ITEM_GAP: u32 = 24;
-const WHOLE_BAR_Y: u32 = 92;
-const WHOLE_BAR_HEIGHT: u32 = 20;
-const WHOLE_WORDS_Y: u32 = 132;
-const HEADER_Y: u32 = 162;
-const FIRST_ROW_Y: u32 = 184;
-const ROW_PITCH: u32 = 22;
-const AREA_BAR_X: u32 = 286;
-const AREA_BAR_WIDTH: u32 = 226;
-const AREA_BAR_HEIGHT: u32 = 12;
-const AREA_BAR_TOP_OFFSET: u32 = 11;
-/// Width of the name column: 32 characters x 13 px x 0.62, rounded up.
-const NAME_COLUMN_WIDTH: u32 = 258;
-const NUMBER_COLUMN_WIDTH: u32 = 60;
-/// Right edges of the five number columns: ported, partly, not yet, no task, total.
-const COLUMN_EDGES: [u32; 5] = [584, 644, 704, 764, 824];
-const COLUMN_WORDS: [&str; 5] = ["ported", "partly", "not yet", "no task", "total"];
-const BAR_GAP: u32 = 2;
-const MIN_SEGMENT: u32 = 2;
-const MAX_SVG_BYTES: usize = 65536;
-
-const COLOR_PANEL: &str = "#ffffff";
-const COLOR_PANEL_BORDER: &str = "#d1d9e0";
-const COLOR_TEXT: &str = "#1f2328";
-const COLOR_TEXT_SECOND: &str = "#59636e";
-const COLOR_OUTLINE: &str = "#59636e";
-const COLOR_PORTED: &str = "#1f6fd1";
-const COLOR_PARTLY: &str = "#00876c";
-const COLOR_NO_TASK: &str = "#6e7781";
-
-const TITLE_TEXT: &str = "Port of RTKLIB-EX v2.5.1 to Rust";
-const MEASURE_TEXT: &str =
-    "Count: C function definitions, commit 62d4677. A full bar is all C functions of its row.";
-const LEGEND_WORDS: [&str; 4] = ["Ported", "Partly ported", "Not ported yet", "No task"];
+/// Squares of a bar (RR-237, A6, PM-U3).
+const BAR_CELLS: usize = 10;
+/// The three squares of the table: ported, partly, not yet (RR-237, A6, PM-U4). They are the
+/// only characters outside ASCII in `README.md`.
+const SQUARE_PORTED: char = '\u{1F7E9}';
+const SQUARE_PARTLY: char = '\u{1F7E8}';
+const SQUARE_NOT_YET: char = '\u{2B1C}';
+/// Number of statuses that the table shows (RR-237, A6, PM-U2).
+const SHOWN_STATUSES: usize = 3;
+/// The table head, the align line and the name of the row of all areas (RR-237, A6.3).
+const TABLE_HEADER: &str = "| Area | Status | ported | partly | not yet | total |";
+const TABLE_ALIGN: &str = "|:---|:---|---:|---:|---:|---:|";
+const TABLE_ALL_NAME: &str = "**All**";
+/// The first words of the open paragraph of the block (RR-237, A6, PM-R1).
+const README_OPEN_START: &str = "Table counts public C API of RTKLIB-EX v2.5.1 ";
+/// The open text of the block (paragraph and legend) has at most this many lines (PM-R5).
+const README_OPEN_LINES_MAX: usize = 4;
 
 // ---------------------------------------------------------------------------------
 // Rows
@@ -209,50 +151,44 @@ struct Row {
     rust: String,
     check: String,
     note: String,
+    api: String,
 }
 
 impl Row {
+    fn is_public(&self) -> bool {
+        self.api == API_YES
+    }
+
     fn id(&self) -> String {
         format!("{}:{} {}", self.c_file, self.line, self.function)
     }
 }
 
+/// Counts of the three statuses that the README shows (RR-237, A6, PM-U2): `Done` is ported,
+/// `Partly` is partly, `Planned`, `New` and `Out` are not yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Counts {
     ported: u32,
     partly: u32,
     not_yet: u32,
-    no_task: u32,
 }
 
 impl Counts {
     fn total(&self) -> u32 {
-        self.ported + self.partly + self.not_yet + self.no_task
+        self.ported + self.partly + self.not_yet
     }
 
     fn add(&mut self, status: &str) {
         match status {
             STATUS_DONE => self.ported += 1,
             STATUS_PARTLY => self.partly += 1,
-            STATUS_PLANNED | STATUS_NEW => self.not_yet += 1,
-            STATUS_OUT => self.no_task += 1,
+            STATUS_PLANNED | STATUS_NEW | STATUS_OUT => self.not_yet += 1,
             _ => {}
         }
     }
 
-    fn as_array(&self) -> [u32; SEGMENTS] {
-        [self.ported, self.partly, self.not_yet, self.no_task]
-    }
-
-    fn words(&self) -> String {
-        format!(
-            "{} ported, {} partly, {} not yet, {} no task, of {} C functions",
-            self.ported,
-            self.partly,
-            self.not_yet,
-            self.no_task,
-            self.total()
-        )
+    fn as_array(&self) -> [u32; SHOWN_STATUSES] {
+        [self.ported, self.partly, self.not_yet]
     }
 }
 
@@ -324,6 +260,7 @@ fn parse_rows(text: &str) -> Result<Vec<Row>, Vec<String>> {
             rust: f[COL_RUST].to_string(),
             check: f[COL_CHECK].to_string(),
             note: f[COL_NOTE].to_string(),
+            api: f[COL_API].to_string(),
         });
     }
     if bad.is_empty() { Ok(rows) } else { Err(bad) }
@@ -362,6 +299,43 @@ fn check_table(rows: &[Row]) -> Vec<String> {
                 bad.push(format!("PM-D3 {}: the rows are not sorted", b.id()))
             }
         }
+    }
+    bad
+}
+
+/// PM-D11: column `api`, the public rows.
+fn check_api(rows: &[Row]) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    let mut public = 0;
+    for r in rows {
+        if !r.api.is_empty() && !r.is_public() {
+            bad.push(format!(
+                "PM-D11 {}: `api` is `{}`, not `{API_YES}` or empty",
+                r.id(),
+                r.api
+            ));
+        }
+        if r.is_public() {
+            public += 1;
+            if !r.c_file.starts_with(PUBLIC_SRC_PREFIX) {
+                bad.push(format!(
+                    "PM-D11 {}: `api` is `{API_YES}` on a file outside `{PUBLIC_SRC_PREFIX}`",
+                    r.id()
+                ));
+            }
+            if !names.insert(r.function.as_str()) {
+                bad.push(format!(
+                    "PM-D11 {}: two public rows have this function name",
+                    r.id()
+                ));
+            }
+        }
+    }
+    if public != PUBLIC_API_ROWS {
+        bad.push(format!(
+            "PM-D11 {public} rows have `api` `{API_YES}`, not {PUBLIC_API_ROWS}"
+        ));
     }
     bad
 }
@@ -656,6 +630,7 @@ fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
         Err(bad) => return (Vec::new(), bad),
     };
     let mut bad = check_table(&rows);
+    bad.extend(check_api(&rows));
     for r in &rows {
         bad.extend(check_row_rules(r));
         let id = r.id();
@@ -676,662 +651,91 @@ fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
 }
 
 // ---------------------------------------------------------------------------------
-// Counts
+// Counts and table (RR-237, A6, PM-U1 to PM-U3)
 // ---------------------------------------------------------------------------------
 
-fn count_rows(rows: &[Row]) -> (Counts, BTreeMap<String, Counts>) {
+/// The counts of the rows that `keep` accepts: of all of them and of each area.
+fn count_rows(rows: &[Row], keep: impl Fn(&Row) -> bool) -> (Counts, BTreeMap<String, Counts>) {
     let mut all = Counts::default();
     let mut by_area: BTreeMap<String, Counts> = BTreeMap::new();
-    for r in rows {
+    for r in rows.iter().filter(|r| keep(r)) {
         all.add(&r.status);
         by_area.entry(r.area.clone()).or_default().add(&r.status);
     }
     (all, by_area)
 }
 
-// ---------------------------------------------------------------------------------
-// Picture
-// ---------------------------------------------------------------------------------
-
-/// Estimated width of a text: characters x font size x factor, rounded up (RR-237, PM-S8).
-fn text_width(chars: usize, size: u32) -> u32 {
-    let chars = u32::try_from(chars).unwrap_or(u32::MAX);
-    (chars * size * WIDTH_FACTOR_PERCENT).div_ceil(PERCENT)
-}
-
-/// The widths of the segments of a bar; a count of 0 gets no segment. The segments and
-/// the gaps between filled segments fill `width` exactly; a count above 0 gets at least
-/// `MIN_SEGMENT`. The rest after the rounding goes to the longest segment.
-fn split_bar(width: u32, counts: [u32; SEGMENTS]) -> [u32; SEGMENTS] {
-    let filled = counts.iter().filter(|&&c| c > 0).count() as u32;
-    let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
-    let mut out = [0u32; SEGMENTS];
-    if filled == 0 || total == 0 {
-        return out;
+/// PM-U3: the split of the squares of a bar. Step 1: whole part of `BAR_CELLS * c / t`.
+/// Step 2: the squares that are left go one each to the statuses with the largest
+/// remainder, an earlier status first on a tie. Step 3: a status with a count and no square
+/// takes one from the status with the most squares, a later status first on a tie.
+fn split_cells(c: [u32; SHOWN_STATUSES]) -> [usize; SHOWN_STATUSES] {
+    let t: usize = c.iter().map(|&x| x as usize).sum();
+    let mut n = [0usize; SHOWN_STATUSES];
+    if t == 0 {
+        return n;
     }
-    let available = width - BAR_GAP * (filled - 1);
-    for (w, &c) in out.iter_mut().zip(&counts) {
-        if c > 0 {
-            let share = (u64::from(available) * u64::from(c) / total) as u32;
-            *w = share.max(MIN_SEGMENT);
+    let mut rest = [0usize; SHOWN_STATUSES];
+    for k in 0..SHOWN_STATUSES {
+        n[k] = BAR_CELLS * c[k] as usize / t;
+        rest[k] = BAR_CELLS * c[k] as usize % t;
+    }
+    let mut order = [0usize, 1, 2];
+    order.sort_by_key(|&k| (std::cmp::Reverse(rest[k]), k));
+    let left = BAR_CELLS - n.iter().sum::<usize>();
+    for &k in order.iter().take(left) {
+        n[k] += 1;
+    }
+    for k in 0..SHOWN_STATUSES {
+        if c[k] > 0 && n[k] == 0 {
+            let big = (0..SHOWN_STATUSES).max_by_key(|&j| (n[j], j)).unwrap_or(0);
+            n[big] -= 1;
+            n[k] += 1;
         }
     }
-    let sum: u32 = out.iter().sum();
-    let longest = (0..SEGMENTS)
-        .rev()
-        .max_by_key(|&i| out[i])
-        .expect("PM-S6 a bar has segments");
-    out[longest] = out[longest] + available - sum;
-    out
+    n
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Text {
-    x: u32,
-    y: u32,
-    size: u32,
-    end: bool,
-    bold: bool,
-    fill: &'static str,
-    content: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum RectKind {
-    Panel,
-    Sample,
-    Segment,
-    Outline,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Rect {
-    kind: RectKind,
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-    fill: &'static str,
-    stroke: Option<&'static str>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Elem {
-    Text(Text),
-    Rect(Rect),
-}
-
-fn txt(x: u32, y: u32, size: u32, fill: &'static str, content: &str) -> Text {
-    Text {
-        x,
-        y,
-        size,
-        end: false,
-        bold: false,
-        fill,
-        content: content.to_string(),
-    }
-}
-
-fn height_for(areas: usize) -> u32 {
-    HEADER_Y + ROW_PITCH * areas as u32 + MARGIN
-}
-
-/// Draws a bar: panel-colour box with the outline on top, and the segments.
-fn push_bar(elems: &mut Vec<Elem>, x: u32, y: u32, w: u32, h: u32, counts: &Counts) {
-    let widths = split_bar(w, counts.as_array());
-    let fills = [COLOR_PORTED, COLOR_PARTLY, COLOR_PANEL, COLOR_NO_TASK];
-    let mut at = x;
-    let mut first = true;
-    for (width, fill) in widths.iter().zip(fills) {
-        if *width == 0 {
-            continue;
-        }
-        if !first {
-            at += BAR_GAP;
-        }
-        first = false;
-        elems.push(Elem::Rect(Rect {
-            kind: RectKind::Segment,
-            x: at,
-            y,
-            w: *width,
-            h,
-            fill,
-            stroke: None,
-        }));
-        at += width;
-    }
-    elems.push(Elem::Rect(Rect {
-        kind: RectKind::Outline,
-        x,
-        y,
-        w,
-        h,
-        fill: "none",
-        stroke: Some(COLOR_OUTLINE),
-    }));
-}
-
-/// The elements of the picture in file order (RR-237, PM-S5, PM-S6).
-fn layout(whole: &Counts, areas: &BTreeMap<String, Counts>) -> Vec<Elem> {
-    let height = height_for(areas.len());
-    let mut e: Vec<Elem> = Vec::new();
-    e.push(Elem::Rect(Rect {
-        kind: RectKind::Panel,
-        x: 0,
-        y: 0,
-        w: WIDTH,
-        h: height,
-        fill: COLOR_PANEL,
-        stroke: Some(COLOR_PANEL_BORDER),
-    }));
-    let mut title = txt(MARGIN, TITLE_Y, TITLE_SIZE, COLOR_TEXT, TITLE_TEXT);
-    title.bold = true;
-    e.push(Elem::Text(title));
-    e.push(Elem::Text(txt(
-        MARGIN,
-        MEASURE_Y,
-        SMALL_SIZE,
-        COLOR_TEXT_SECOND,
-        MEASURE_TEXT,
-    )));
-    // Legend: a colour sample and its name, left to right.
-    let sample_fills = [COLOR_PORTED, COLOR_PARTLY, COLOR_PANEL, COLOR_NO_TASK];
-    let mut x = MARGIN;
-    for (word, fill) in LEGEND_WORDS.iter().zip(sample_fills) {
-        e.push(Elem::Rect(Rect {
-            kind: RectKind::Sample,
-            x,
-            y: LEGEND_Y - SAMPLE_TOP_OFFSET,
-            w: SAMPLE_SIZE,
-            h: SAMPLE_SIZE,
-            fill,
-            stroke: Some(COLOR_OUTLINE),
-        }));
-        let name_x = x + SAMPLE_SIZE + SAMPLE_TEXT_GAP;
-        e.push(Elem::Text(txt(
-            name_x, LEGEND_Y, SMALL_SIZE, COLOR_TEXT, word,
-        )));
-        x = name_x + text_width(word.len(), SMALL_SIZE) + LEGEND_ITEM_GAP;
-    }
-    push_bar(
-        &mut e,
-        MARGIN,
-        WHOLE_BAR_Y,
-        WIDTH - 2 * MARGIN,
-        WHOLE_BAR_HEIGHT,
-        whole,
-    );
-    e.push(Elem::Text(txt(
-        MARGIN,
-        WHOLE_WORDS_Y,
-        BODY_SIZE,
-        COLOR_TEXT,
-        &whole.words(),
-    )));
-    e.push(Elem::Text(txt(
-        MARGIN,
-        HEADER_Y,
-        SMALL_SIZE,
-        COLOR_TEXT_SECOND,
-        "Area",
-    )));
-    for (word, edge) in COLUMN_WORDS.iter().zip(COLUMN_EDGES) {
-        let mut t = txt(edge, HEADER_Y, SMALL_SIZE, COLOR_TEXT_SECOND, word);
-        t.end = true;
-        e.push(Elem::Text(t));
-    }
-    for (i, (name, c)) in areas.iter().enumerate() {
-        let y = FIRST_ROW_Y + ROW_PITCH * i as u32;
-        e.push(Elem::Text(txt(MARGIN, y, BODY_SIZE, COLOR_TEXT, name)));
-        push_bar(
-            &mut e,
-            AREA_BAR_X,
-            y - AREA_BAR_TOP_OFFSET,
-            AREA_BAR_WIDTH,
-            AREA_BAR_HEIGHT,
-            c,
-        );
-        let numbers = [c.ported, c.partly, c.not_yet, c.no_task, c.total()];
-        for (n, edge) in numbers.iter().zip(COLUMN_EDGES) {
-            let mut t = txt(edge, y, BODY_SIZE, COLOR_TEXT, &n.to_string());
-            t.end = true;
-            e.push(Elem::Text(t));
-        }
-    }
-    e
-}
-
-/// Escapes the three characters of XML text (RR-237, PM-T6).
-fn xml_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-fn alt_text(whole: &Counts) -> String {
-    format!("{TITLE_TEXT}: {}", whole.words())
-}
-
-/// The bytes of the picture.
-fn render_svg(whole: &Counts, areas: &BTreeMap<String, Counts>) -> String {
-    let height = height_for(areas.len());
+/// The bar of a row: ported squares, then partly, then not yet (PM-U3).
+fn bar(c: &Counts) -> String {
+    let n = split_cells(c.as_array());
     let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{WIDTH}\" height=\"{height}\" viewBox=\"0 0 {WIDTH} {height}\">"
-    );
-    let _ = writeln!(s, "<title>{}</title>", xml_escape(&alt_text(whole)));
-    let _ = writeln!(s, "<g font-family=\"{FONT_FAMILY}\">");
-    for el in layout(whole, areas) {
-        match el {
-            Elem::Rect(r) => {
-                let _ = write!(
-                    s,
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"",
-                    r.x, r.y, r.w, r.h, r.fill
-                );
-                if let Some(stroke) = r.stroke {
-                    let _ = write!(s, " stroke=\"{stroke}\"");
-                }
-                if r.kind == RectKind::Panel {
-                    let _ = write!(s, " rx=\"{PANEL_RADIUS}\"");
-                }
-                let _ = writeln!(s, "/>");
-            }
-            Elem::Text(t) => {
-                let _ = write!(
-                    s,
-                    "<text x=\"{}\" y=\"{}\" font-size=\"{}\"",
-                    t.x, t.y, t.size
-                );
-                if t.end {
-                    let _ = write!(s, " text-anchor=\"end\"");
-                }
-                if t.bold {
-                    let _ = write!(s, " font-weight=\"bold\"");
-                }
-                let _ = writeln!(s, " fill=\"{}\">{}</text>", t.fill, xml_escape(&t.content));
-            }
-        }
+    for (k, square) in [SQUARE_PORTED, SQUARE_PARTLY, SQUARE_NOT_YET]
+        .into_iter()
+        .enumerate()
+    {
+        s.extend(std::iter::repeat_n(square, n[k]));
     }
-    let _ = writeln!(s, "</g>");
-    let _ = writeln!(s, "</svg>");
     s
 }
 
-// --- contrast (WCAG 2.1) -----------------------------------------------------------
-
-fn hex_channel(color: &str, i: usize) -> f64 {
-    let v = u8::from_str_radix(&color[1 + 2 * i..3 + 2 * i], 16).expect("PM-S7 a hex colour");
-    let c = f64::from(v) / CHANNEL_MAX;
-    if c <= SRGB_LINEAR_LIMIT {
-        c / SRGB_LINEAR_DIVISOR
-    } else {
-        ((c + SRGB_OFFSET) / SRGB_SCALE).powf(SRGB_GAMMA)
-    }
+/// One line of the table (PM-U2).
+fn table_row(name: &str, c: &Counts) -> String {
+    format!(
+        "| {name} | {} | {} | {} | {} | {} |",
+        bar(c),
+        c.ported,
+        c.partly,
+        c.not_yet,
+        c.total()
+    )
 }
 
-/// Relative luminance, WCAG 2.1.
-fn luminance(color: &str) -> f64 {
-    LUMA_RED * hex_channel(color, 0)
-        + LUMA_GREEN * hex_channel(color, 1)
-        + LUMA_BLUE * hex_channel(color, 2)
-}
-
-/// Contrast ratio, WCAG 2.1.
-fn contrast(a: &str, b: &str) -> f64 {
-    let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
-    (hi + CONTRAST_OFFSET) / (lo + CONTRAST_OFFSET)
-}
-
-/// Contrast rules PM-S7.
-fn check_contrast() -> Vec<String> {
-    let mut bad = Vec::new();
-    for color in [COLOR_TEXT, COLOR_TEXT_SECOND] {
-        if contrast(color, COLOR_PANEL) < TEXT_CONTRAST_MIN {
-            bad.push(format!(
-                "PM-S7 text colour {color} is below {TEXT_CONTRAST_MIN}:1"
-            ));
-        }
-    }
-    for color in [COLOR_OUTLINE, COLOR_PORTED, COLOR_PARTLY, COLOR_NO_TASK] {
-        if contrast(color, COLOR_PANEL) < GRAPHIC_CONTRAST_MIN {
-            bad.push(format!(
-                "PM-S7 graphic colour {color} is below {GRAPHIC_CONTRAST_MIN}:1"
-            ));
-        }
-    }
-    bad
-}
-
-// --- fit (PM-S8) -----------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug)]
-struct BoxArea {
-    x0: u32,
-    y0: i64,
-    x1: u32,
-    y1: i64,
-}
-
-fn text_box(t: &Text) -> BoxArea {
-    let w = text_width(t.content.len(), t.size);
-    let x0 = if t.end { t.x.saturating_sub(w) } else { t.x };
-    BoxArea {
-        x0,
-        y0: i64::from(t.y) - i64::from(t.size),
-        x1: x0 + w,
-        y1: i64::from(t.y) + i64::from(t.size / TEXT_DEPTH_DIVISOR),
-    }
-}
-
-fn rect_box(r: &Rect) -> BoxArea {
-    BoxArea {
-        x0: r.x,
-        y0: i64::from(r.y),
-        x1: r.x + r.w,
-        y1: i64::from(r.y + r.h),
-    }
-}
-
-fn overlap(a: &BoxArea, b: &BoxArea) -> bool {
-    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
-}
-
-/// PM-S8 on the elements.
-fn check_fit(elems: &[Elem], areas: usize) -> Vec<String> {
-    let mut bad = Vec::new();
-    let height = height_for(areas);
-    let inner = (MARGIN, WIDTH - MARGIN);
-    let mut boxes: Vec<(String, BoxArea)> = Vec::new();
-    for el in elems {
-        match el {
-            Elem::Text(t) => {
-                let b = text_box(t);
-                let what = format!("text `{}`", t.content);
-                if t.size < MIN_FONT_SIZE {
-                    bad.push(format!(
-                        "PM-S8 {what}: font size {} is below {MIN_FONT_SIZE}",
-                        t.size
-                    ));
-                }
-                if b.x0 < inner.0 || b.x1 > inner.1 || b.y0 < 0 || b.y1 > i64::from(height) {
-                    bad.push(format!("PM-S8 {what}: outside the inner picture"));
-                }
-                boxes.push((what, b));
-            }
-            Elem::Rect(r) => {
-                if matches!(r.kind, RectKind::Outline | RectKind::Sample) {
-                    let b = rect_box(r);
-                    let what = format!("{:?} at {},{}", r.kind, r.x, r.y);
-                    if b.x0 < inner.0 || b.x1 > inner.1 || b.y0 < 0 || b.y1 > i64::from(height) {
-                        bad.push(format!("PM-S8 {what}: outside the inner picture"));
-                    }
-                    boxes.push((what, b));
-                }
-            }
-        }
-    }
-    for (i, (na, a)) in boxes.iter().enumerate() {
-        for (nb, b) in &boxes[i + 1..] {
-            if overlap(a, b) {
-                bad.push(format!("PM-S8 {na} overlaps {nb}"));
-            }
-        }
-    }
-    let name_limit = text_width(AREA_LENGTH_LIMIT, BODY_SIZE);
-    if name_limit > NAME_COLUMN_WIDTH {
-        bad.push(format!(
-            "PM-S8 the area length limit needs {name_limit} px, the column has {NAME_COLUMN_WIDTH}"
-        ));
-    }
-    // Header words and numbers inside the width of their column.
-    for el in elems {
-        if let Elem::Text(t) = el
-            && t.end
-        {
-            let w = text_width(t.content.len(), t.size);
-            if w > NUMBER_COLUMN_WIDTH {
-                bad.push(format!(
-                    "PM-S8 text `{}` needs {w} px, the column has {NUMBER_COLUMN_WIDTH}",
-                    t.content
-                ));
-            }
-        }
-    }
-    // The bar column lies between the name column and the first number column.
-    let bar_end = AREA_BAR_X + AREA_BAR_WIDTH;
-    if AREA_BAR_X < MARGIN + NAME_COLUMN_WIDTH || bar_end > COLUMN_EDGES[0] - NUMBER_COLUMN_WIDTH {
-        bad.push(
-            "PM-S8 the bar column does not lie between the name and number columns".to_string(),
-        );
-    }
-    bad
-}
-
-/// PM-S2, PM-S3, PM-S4 and PM-S5 on the rendered text.
-fn check_svg_text(svg: &str, whole: &Counts, areas: usize) -> Vec<String> {
-    let mut bad = Vec::new();
-    let height = height_for(areas);
-    if !svg.is_ascii() || svg.contains('\r') || !svg.ends_with('\n') {
-        bad.push("PM-S2 the picture must be ASCII with LF and end with LF".to_string());
-    }
-    if svg.len() > MAX_SVG_BYTES {
-        bad.push(format!(
-            "PM-S2 the picture has {} bytes, more than {MAX_SVG_BYTES}",
-            svg.len()
-        ));
-    }
-    let head = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{WIDTH}\" height=\"{height}\" viewBox=\"0 0 {WIDTH} {height}\">\n<title>{}</title>\n",
-        xml_escape(&alt_text(whole))
+/// The table: head, align line, the row of all, then a row of each area that has a public
+/// row, in byte order of the names (PM-U2).
+fn table_lines(public: &Counts, areas: &BTreeMap<String, Counts>) -> Vec<String> {
+    let mut lines = vec![
+        TABLE_HEADER.to_string(),
+        TABLE_ALIGN.to_string(),
+        table_row(TABLE_ALL_NAME, public),
+    ];
+    lines.extend(
+        areas
+            .iter()
+            .filter(|(_, c)| c.total() > 0)
+            .map(|(name, c)| table_row(name, c)),
     );
-    if !svg.starts_with(&head) {
-        bad.push("PM-S2 the root element or the title is wrong".to_string());
-    }
-    for banned in [
-        "<script",
-        "<style",
-        "<foreignObject",
-        "<image",
-        "<tspan",
-        "href",
-        "url(",
-        "@import",
-    ] {
-        if svg.contains(banned) {
-            bad.push(format!("PM-S3 the picture contains `{banned}`"));
-        }
-    }
-    if svg.contains(" on")
-        && svg
-            .split_whitespace()
-            .any(|w| w.starts_with("on") && w.contains('='))
-    {
-        bad.push("PM-S3 the picture has an event attribute".to_string());
-    }
-    for line in svg.lines().filter(|l| l.contains("font-family")) {
-        let value = line
-            .split("font-family=\"")
-            .nth(1)
-            .and_then(|v| v.split('"').next());
-        if !value.is_some_and(|v| v.ends_with("monospace")) {
-            bad.push("PM-S3 a font-family does not end with monospace".to_string());
-        }
-    }
-    let text_lines = svg.lines().filter(|l| l.starts_with("<text ")).count();
-    if text_lines != svg.matches("<text").count() {
-        bad.push("PM-S5 a text element is not on its own line".to_string());
-    }
-    for line in svg.lines().filter(|l| l.starts_with("<text ")) {
-        let ok = line.starts_with("<text x=\"")
-            && line.contains("\" y=\"")
-            && line.contains(" font-size=\"")
-            && line.ends_with("</text>")
-            && line.matches('<').count() == 2;
-        if !ok {
-            bad.push(format!("PM-S5 a text element has the wrong form: {line}"));
-        }
-    }
-    // No date and no time (PM-S4): four digits, a minus, two digits.
-    let b = svg.as_bytes();
-    if b.windows(DATE_PATTERN_LEN).any(|w| {
-        w[..YEAR_DIGITS].iter().all(u8::is_ascii_digit)
-            && w[YEAR_DIGITS] == b'-'
-            && w[YEAR_DIGITS + 1..].iter().all(u8::is_ascii_digit)
-    }) {
-        bad.push("PM-S4 the picture holds a date".to_string());
-    }
-    bad
-}
-
-/// PM-S5 order of the legend and the whole-port words on the elements, PM-S6 fill of the
-/// bars and PM-S9 numbers against the counts.
-fn check_layout(elems: &[Elem], whole: &Counts, areas: &BTreeMap<String, Counts>) -> Vec<String> {
-    let mut bad = Vec::new();
-    let texts: Vec<&Text> = elems
-        .iter()
-        .filter_map(|e| if let Elem::Text(t) = e { Some(t) } else { None })
-        .collect();
-    let mut expected: Vec<String> = vec![TITLE_TEXT.to_string(), MEASURE_TEXT.to_string()];
-    expected.extend(LEGEND_WORDS.iter().map(|w| w.to_string()));
-    expected.push(whole.words());
-    expected.push("Area".to_string());
-    expected.extend(COLUMN_WORDS.iter().map(|w| w.to_string()));
-    for (name, c) in areas {
-        expected.push(name.clone());
-        expected
-            .extend([c.ported, c.partly, c.not_yet, c.no_task, c.total()].map(|n| n.to_string()));
-    }
-    let got: Vec<String> = texts.iter().map(|t| t.content.clone()).collect();
-    if got != expected {
-        bad.push("PM-S5 the texts are not the expected texts in the expected order".to_string());
-    }
-    // Number texts: x of the header word of the column, y of the area name (PM-S9).
-    let digit_texts = texts
-        .iter()
-        .filter(|t| t.content.bytes().all(|b| b.is_ascii_digit()))
-        .count();
-    if digit_texts != NUMBER_COLUMNS * areas.len() {
-        bad.push(format!(
-            "PM-S9 {digit_texts} texts hold only digits, expected {}",
-            NUMBER_COLUMNS * areas.len()
-        ));
-    }
-    // PM-S6: the segments of each bar fill it exactly.
-    let mut bars: Vec<(&Rect, Vec<&Rect>)> = Vec::new();
-    let mut pending: Vec<&Rect> = Vec::new();
-    for e in elems {
-        if let Elem::Rect(r) = e {
-            match r.kind {
-                RectKind::Segment => pending.push(r),
-                RectKind::Outline => bars.push((r, std::mem::take(&mut pending))),
-                _ => {}
-            }
-        }
-    }
-    if bars.len() != areas.len() + 1 {
-        bad.push(format!(
-            "PM-S6 {} bars, expected {}",
-            bars.len(),
-            areas.len() + 1
-        ));
-    }
-    for (outline, segments) in &bars {
-        let used: u32 = segments.iter().map(|s| s.w).sum::<u32>()
-            + BAR_GAP * segments.len().saturating_sub(1) as u32;
-        if used != outline.w || segments.iter().any(|s| s.w < MIN_SEGMENT) {
-            bad.push(format!(
-                "PM-S6 the bar at {},{} is not filled exactly",
-                outline.x, outline.y
-            ));
-        }
-        if segments
-            .iter()
-            .any(|s| s.y != outline.y || s.h != outline.h)
-        {
-            bad.push(format!(
-                "PM-S6 a segment of the bar at {},{} has the wrong height",
-                outline.x, outline.y
-            ));
-        }
-    }
-    bad
-}
-
-/// PM-S10: each header word and number text stands at the right edge of its column,
-/// each number has the y of its area name, and each area bar lies inside the vertical
-/// extent of the text box of its area name.
-fn check_columns(elems: &[Elem]) -> Vec<String> {
-    let mut bad = Vec::new();
-    let texts: Vec<&Text> = elems
-        .iter()
-        .filter_map(|e| if let Elem::Text(t) = e { Some(t) } else { None })
-        .collect();
-    for (word, edge) in COLUMN_WORDS.iter().zip(COLUMN_EDGES) {
-        let ok = texts
-            .iter()
-            .any(|t| t.content == *word && t.y == HEADER_Y && t.end && t.x == edge);
-        if !ok {
-            bad.push(format!(
-                "PM-S10 the header word `{word}` is not at x {edge}, y {HEADER_Y}"
-            ));
-        }
-    }
-    let below_header = |t: &&&Text| t.y > HEADER_Y;
-    let names: Vec<&Text> = texts
-        .iter()
-        .filter(below_header)
-        .filter(|t| t.x == MARGIN && !t.end)
-        .copied()
-        .collect();
-    let numbers: Vec<&Text> = texts
-        .iter()
-        .filter(below_header)
-        .filter(|t| t.end)
-        .copied()
-        .collect();
-    let bars: Vec<&Rect> = elems
-        .iter()
-        .filter_map(|e| match e {
-            Elem::Rect(r) if r.kind == RectKind::Outline && r.x == AREA_BAR_X => Some(r),
-            _ => None,
-        })
-        .collect();
-    if numbers.len() != NUMBER_COLUMNS * names.len() || bars.len() != names.len() {
-        bad.push("PM-S10 the rows do not have a name, a bar and the numbers".to_string());
-        return bad;
-    }
-    for (i, name) in names.iter().enumerate() {
-        let row = &numbers[i * NUMBER_COLUMNS..(i + 1) * NUMBER_COLUMNS];
-        for (number, edge) in row.iter().zip(COLUMN_EDGES) {
-            if number.x != edge || number.y != name.y {
-                bad.push(format!(
-                    "PM-S10 a number of `{}` is at x {}, y {}, expected x {edge}, y {}",
-                    name.content, number.x, number.y, name.y
-                ));
-            }
-        }
-        let b = text_box(name);
-        let r = rect_box(bars[i]);
-        if r.y0 < b.y0 || r.y1 > b.y1 {
-            bad.push(format!(
-                "PM-S10 the bar of `{}` is outside the vertical extent of its name",
-                name.content
-            ));
-        }
-    }
-    bad
+    lines
 }
 
 // ---------------------------------------------------------------------------------
@@ -1362,32 +766,70 @@ fn wrap(text: &str, width: usize, first: &str, next: &str) -> String {
     out
 }
 
-/// The text between the two marker lines of the README (RR-237, PM-R2, A3.3).
-fn readme_block(rows: &[Row], whole: &Counts, areas: usize) -> String {
-    let files: BTreeSet<&str> = rows.iter().map(|r| r.c_file.as_str()).collect();
-    let questions = rows.iter().filter(|r| !r.question.is_empty()).count();
+/// The text between the two marker lines of the README (RR-237, A6.4, PM-R2).
+fn readme_block(rows: &[Row]) -> String {
+    let (public, areas) = count_rows(rows, Row::is_public);
+    let (whole, all_areas) = count_rows(rows, |_| true);
+    let public_files: BTreeSet<&str> = rows
+        .iter()
+        .filter(|r| r.is_public())
+        .map(|r| r.c_file.as_str())
+        .collect();
+    let all_files: BTreeSet<&str> = rows.iter().map(|r| r.c_file.as_str()).collect();
+    let shown_areas = areas.values().filter(|c| c.total() > 0).count();
+    let questions = rows
+        .iter()
+        .filter(|r| r.is_public() && r.status == STATUS_OUT && !r.question.is_empty())
+        .count();
     let mut s = String::new();
-    // The image line: `!` and `[alt](path)`, one line, nothing between them.
-    let _ = writeln!(s, "![{}]({SVG_FILE})", alt_text(whole));
-    s.push('\n');
     s.push_str(&wrap(
         &format!(
-            "Picture counts C function definitions of RTKLIB-EX v2.5.1 (commit 62d4677) per area. Status of each function: `{DATA_FILE}`."
+            "{README_OPEN_START}(commit 62d4677): {} functions of `src/rtklib.h`. Ported {}, partly {}, not yet {}. All {} C functions: `{DATA_FILE}`, column `api` marks public ones.",
+            public.total(),
+            public.ported,
+            public.partly,
+            public.not_yet,
+            whole.total()
         ),
         README_WRAP,
         "",
         "",
     ));
     s.push('\n');
+    let _ = writeln!(
+        s,
+        "{SQUARE_PORTED} ported, {SQUARE_PARTLY} partly, {SQUARE_NOT_YET} not yet. Bar: {BAR_CELLS} squares per row."
+    );
+    s.push('\n');
+    for line in table_lines(&public, &areas) {
+        let _ = writeln!(s, "{line}");
+    }
+    s.push('\n');
     let _ = writeln!(s, "{README_DETAILS_OPEN}");
     let _ = writeln!(s, "{README_SUMMARY}");
     s.push('\n');
     s.push_str(&wrap(
         &format!(
-            "Reference of this port: RTKLIB-EX v2.5.1. Picture counts its {} function definitions in {} files, {} areas. Top bar: whole port. Each table bar: one area. Full bar length: all C functions of its row. A test makes picture and this text from the data file.",
+            "Counted set: each function that a line of `src/rtklib.h` starting with `EXPORT` declares, at its one definition in `src/` that is not `static` and not in a `LAPACK` block. Callbacks that a program writes (`showmsg`, `settspan`, `settime`) do not count. {} functions in {} files. Table shows the {} of {} areas that have one. Squares split by largest remainder; status above 0 gets one square at least. A test makes table and this text from the data file.",
+            public.total(),
+            public_files.len(),
+            shown_areas,
+            all_areas.len()
+        ),
+        README_WRAP,
+        "",
+        "",
+    ));
+    s.push('\n');
+    s.push_str(&wrap(
+        &format!(
+            "Whole data file: {} C function definitions in {} files, {} areas. Ported {}, partly {}, not yet {}.",
             whole.total(),
-            files.len(),
-            areas
+            all_files.len(),
+            all_areas.len(),
+            whole.ported,
+            whole.partly,
+            whole.not_yet
         ),
         README_WRAP,
         "",
@@ -1396,20 +838,16 @@ fn readme_block(rows: &[Row], whole: &Counts, areas: usize) -> String {
     s.push('\n');
     let items = [
         format!(
-            "Ported ({}, `Done` in data file): Rust code in a library crate does the work of the C function. Named test (column `check`) checks result against output of C program built from reference commit, C unit test (`test/utest`), or cited standard. Some tests need receiver logs not in repo; their names start with `local_`. Port differs from C on purpose in a case its checks do not have, or inside stated tolerance of a check: column `note` names the known difference.",
-            whole.ported
+            "Ported ({}, `Done` in data file): Rust code in a library crate does the work of the C function. Named test (column `check`) checks result against output of C program built from reference commit, C unit test (`test/utest`), or cited standard. Some tests need receiver logs not in repo; their names start with `local_`. Port differs from C on purpose in a case its checks do not have, or inside stated tolerance of a check; rustdoc of the Rust item (column `rust`) names the known difference.",
+            public.ported
         ),
         format!(
             "Partly ported ({}, `Partly`): Rust code does part of the work, or all of it without named check. Column `note`: what is missing.",
-            whole.partly
+            public.partly
         ),
         format!(
-            "Not ported yet ({}, `Planned` or `New`): data file does not count the work as ported. Rust code for a part can exist without check; column `note` says so where known.",
-            whole.not_yet
-        ),
-        format!(
-            "No task ({}, `Out`): port has no task for it. Column `note`: reason, for example dead code or stub in C, or job Rust does by itself. For {} of them a project question is still open (column `question`).",
-            whole.no_task, questions
+            "Not ported yet ({}, `Planned`, `New` or `Out`): data file does not count the work as ported. Rust code for a part can exist without check; column `note` says so where known. `Out`: port has no task for it; column `note` gives reason, for example dead code or stub in C, or job Rust does by itself. For {} `Out` rows a project question is still open (column `question`).",
+            public.not_yet, questions
         ),
     ];
     for item in items {
@@ -1424,8 +862,51 @@ fn readme_block(rows: &[Row], whole: &Counts, areas: usize) -> String {
     s
 }
 
-/// PM-R1: the Status heading is line 7, line 8 is empty and line 9 is the begin marker; after
-/// the end marker stands exactly one empty line, then the heading of the next section.
+/// PM-R5: the open text of the block (paragraph and legend, not the table) has at most
+/// `README_OPEN_LINES_MAX` lines, each at most `README_WRAP` bytes.
+fn check_open_text(block: &str) -> Vec<String> {
+    let open: Vec<&str> = block
+        .lines()
+        .take_while(|l| *l != README_DETAILS_OPEN)
+        .filter(|l| !l.is_empty() && !l.starts_with('|'))
+        .collect();
+    let mut bad = Vec::new();
+    if open.len() > README_OPEN_LINES_MAX {
+        bad.push(format!(
+            "PM-R5 the open text has {} lines, at most {README_OPEN_LINES_MAX}",
+            open.len()
+        ));
+    }
+    bad.extend(
+        open.iter()
+            .filter(|l| l.len() > README_WRAP)
+            .map(|l| format!("PM-R5 an open line has more than {README_WRAP} bytes: {l}")),
+    );
+    bad
+}
+
+/// PM-U4: outside the block `README.md` is ASCII; inside it only the three squares are not.
+fn check_characters(readme: &str) -> Vec<String> {
+    let (Some(b), Some(e)) = (readme.find(README_BEGIN), readme.find(README_END)) else {
+        return vec!["PM-U4 the markers are missing".to_string()];
+    };
+    let squares = [SQUARE_PORTED, SQUARE_PARTLY, SQUARE_NOT_YET];
+    let mut bad = Vec::new();
+    for (pos, c) in readme.char_indices() {
+        let inside = b < pos && pos < e;
+        if !c.is_ascii() && !(inside && squares.contains(&c)) {
+            bad.push(format!(
+                "PM-U4 character U+{:04X} at byte {pos} of the README is not allowed there",
+                u32::from(c)
+            ));
+        }
+    }
+    bad
+}
+
+/// PM-R1: the Status heading is line 7, line 8 is empty, line 9 is the begin marker and line 10
+/// starts the open paragraph; after the end marker stands exactly one empty line, then the
+/// heading of the next section.
 fn check_block_lines(readme: &str) -> Result<(), String> {
     let lines: Vec<&str> = readme.lines().collect();
     let at = |n: usize| lines.get(n - 1).copied();
@@ -1441,6 +922,12 @@ fn check_block_lines(readme: &str) -> Result<(), String> {
         return Err(format!(
             "line {} must be `{README_BEGIN}`",
             README_STATUS_LINE + 2
+        ));
+    }
+    if !at(README_STATUS_LINE + 3).is_some_and(|l| l.starts_with(README_OPEN_START)) {
+        return Err(format!(
+            "line {} must start with `{README_OPEN_START}`",
+            README_STATUS_LINE + 3
         ));
     }
     let end = lines
@@ -1481,7 +968,6 @@ fn replace_block(readme: &str, block: &str) -> Result<String, String> {
             "the markers are not inside section `{README_STATUS_HEADING}`"
         ));
     }
-    check_block_lines(readme)?;
     let mut out = String::new();
     out.push_str(&readme[..b + begin_line.len()]);
     out.push_str(block);
@@ -1503,42 +989,31 @@ fn port_map_matches_its_files() {
     let update = std::env::var_os(UPDATE_VARIABLE).is_some_and(|v| v == "1");
     let data = read(DATA_FILE);
     let mut src = Sources::new(root());
-    let (rows, mut bad) = check_data(&data, &mut src);
+    let (rows, bad) = check_data(&data, &mut src);
     assert!(
         bad.is_empty(),
-        "{}\nPM-D1 to PM-D7: {DATA_FILE} breaks {} rule(s)",
+        "{}\nPM-D1 to PM-D7 and PM-D11: {DATA_FILE} breaks {} rule(s)",
         bad.join("\n"),
         bad.len()
     );
-    let (whole, areas) = count_rows(&rows);
-    let elems = layout(&whole, &areas);
-    bad.extend(check_contrast());
-    bad.extend(check_fit(&elems, areas.len()));
-    bad.extend(check_layout(&elems, &whole, &areas));
-    bad.extend(check_columns(&elems));
-    let svg = render_svg(&whole, &areas);
-    bad.extend(check_svg_text(&svg, &whole, areas.len()));
-    assert!(
-        bad.is_empty(),
-        "{}\nPM-S1 to PM-S10: the picture breaks {} rule(s)",
-        bad.join("\n"),
-        bad.len()
-    );
-
-    let block = readme_block(&rows, &whole, areas.len());
+    let block = readme_block(&rows);
     let readme = read(README_FILE);
     let new_readme = replace_block(&readme, &block).unwrap_or_else(|e| panic!("PM-R1 {e}"));
+    let mut bad = check_open_text(&block);
+    bad.extend(check_characters(&new_readme));
+    assert!(
+        bad.is_empty(),
+        "{}\nPM-R5 and PM-U4: the block breaks {} rule(s)",
+        bad.join("\n"),
+        bad.len()
+    );
     if update {
-        std::fs::write(root().join(SVG_FILE), &svg).expect("PM-T2 cannot write the picture");
+        check_block_lines(&new_readme).unwrap_or_else(|e| panic!("PM-R1 {e}"));
         std::fs::write(root().join(README_FILE), &new_readme)
             .expect("PM-T2 cannot write the README");
         return;
     }
-    let stored_svg = std::fs::read_to_string(root().join(SVG_FILE)).unwrap_or_default();
-    assert!(
-        stored_svg == svg,
-        "PM-S1 {SVG_FILE} differs from the picture made from {DATA_FILE}; run: {UPDATE_COMMAND}"
-    );
+    check_block_lines(&readme).unwrap_or_else(|e| panic!("PM-R1 {e}"));
     assert!(
         readme == new_readme,
         "PM-R1 the block of {README_FILE} differs from the text made from {DATA_FILE}; run: {UPDATE_COMMAND}"
@@ -1546,7 +1021,7 @@ fn port_map_matches_its_files() {
 }
 
 // ---------------------------------------------------------------------------------
-// Unit tests of the helpers (RR-237, PM-T6)
+// Unit tests of the helpers (RR-237, PM-T10)
 // ---------------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1566,52 +1041,6 @@ mod helpers {
 
     fn rules(r: &Row) -> Vec<String> {
         check_row_rules(r)
-    }
-
-    #[test]
-    fn wcag_values() {
-        // WCAG 2.1 values of the task record, section 3.
-        assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 1e-9);
-        assert!((contrast("#ffffff", "#ffffff") - 1.0).abs() < 1e-9);
-        assert!((contrast("#767676", "#ffffff") - 4.54).abs() < 0.01);
-        assert!((contrast("#1f6fd1", "#ffffff") - 4.938).abs() < 0.001);
-        assert!(check_contrast().is_empty());
-    }
-
-    #[test]
-    fn bar_split_fills_exactly() {
-        // The counts of the whole port at the time of the task; any counts fill the bar.
-        for width in [AREA_BAR_WIDTH, WIDTH - 2 * MARGIN] {
-            for counts in [
-                [166, 50, 1285, 228],
-                [1, 0, 0, 500],
-                [0, 0, 0, 7],
-                [3, 1, 1, 1],
-            ] {
-                let w = split_bar(width, counts);
-                let filled = counts.iter().filter(|&&c| c > 0).count() as u32;
-                let used: u32 = w.iter().sum::<u32>() + BAR_GAP * filled.saturating_sub(1);
-                assert_eq!(used, width, "{counts:?}");
-                for (c, w) in counts.iter().zip(w) {
-                    assert_eq!(*c > 0, w >= MIN_SEGMENT, "{counts:?}");
-                }
-            }
-        }
-        assert!(split_bar(AREA_BAR_WIDTH, [166, 50, 1285, 228])[3] > 0);
-        // A count of 1 among 5000 still gets the minimum width.
-        assert_eq!(split_bar(AREA_BAR_WIDTH, [1, 0, 0, 5000])[0], MIN_SEGMENT);
-    }
-
-    #[test]
-    fn width_estimate_rounds_up() {
-        // 7 characters at 12 px with 0.62 em: 52.08, rounded up to 53.
-        assert_eq!(text_width(7, 12), 53);
-        assert_eq!(text_width(AREA_LENGTH_LIMIT, BODY_SIZE), NAME_COLUMN_WIDTH);
-    }
-
-    #[test]
-    fn xml_escape_three_characters() {
-        assert_eq!(xml_escape("a&b<c>d"), "a&amp;b&lt;c&gt;d");
     }
 
     #[test]
@@ -1771,7 +1200,7 @@ mod helpers {
                 .unwrap()
                 .starts_with("PM-D6")
         );
-        let this = "crates/rtklib2/tests/port_map.rs::wcag_values";
+        let this = "crates/rtklib2/tests/port_map.rs::paths_must_be_clean";
         assert_eq!(check_test_entry(&mut src, "id", this), None);
         let bad = "crates/rtklib2/tests/port_map.rs::wrap";
         assert!(
@@ -1791,10 +1220,10 @@ mod helpers {
             parse_rows(&format!("{head}\na\tb\n")).is_err(),
             "field count"
         );
-        let one = format!("{head}\nsrc/a.c\t1\tf\tA\tOut\t\t\t\t\tn\n");
+        let one = format!("{head}\nsrc/a.c\t1\tf\tA\tOut\t\t\t\t\tn\t\n");
         assert_eq!(parse_rows(&one).unwrap().len(), 1);
         let rows = parse_rows(&format!(
-            "{head}\nsrc/b.c\t1\tf\tA\tOut\t\t\t\t\tn\nsrc/a.c\t1\tf\tA\tOut\t\t\t\t\tn\n"
+            "{head}\nsrc/b.c\t1\tf\tA\tOut\t\t\t\t\tn\t\nsrc/a.c\t1\tf\tA\tOut\t\t\t\t\tn\t\n"
         ))
         .unwrap();
         assert!(check_table(&rows).iter().any(|m| m.contains("not sorted")));
@@ -1804,7 +1233,7 @@ mod helpers {
     /// one empty line and the next heading.
     fn readme_of_form() -> String {
         format!(
-            "1\n2\n3\n4\n5\n6\n{README_STATUS_HEADING}\n\n{README_BEGIN}\nold\n{README_END}\n\n{README_NEXT_HEADING}\n"
+            "1\n2\n3\n4\n5\n6\n{README_STATUS_HEADING}\n\n{README_BEGIN}\n{README_OPEN_START}old\n{README_END}\n\n{README_NEXT_HEADING}\n"
         )
     }
 
@@ -1838,105 +1267,130 @@ mod helpers {
             1,
         );
         assert!(check_block_lines(&d).is_err());
-        // The same four faults stop the replace function.
-        for text in [&a, &b, &c, &d] {
-            assert!(replace_block(text, "new\n").is_err());
-        }
+        // Line 10 does not start the open paragraph.
+        let e = ok.replacen(README_OPEN_START, "Other text ", 1);
+        assert!(check_block_lines(&e).is_err());
     }
 
     #[test]
-    fn picture_rules_on_made_up_counts() {
-        let mut areas = BTreeMap::new();
-        areas.insert(
-            "First area".to_string(),
-            Counts {
-                ported: 3,
-                partly: 1,
-                not_yet: 0,
-                no_task: 2,
-            },
+    fn bar_split_follows_pm_u3() {
+        // The seven value sets of rule PM-U3 (RR-237, A6.3; planner model of the rule).
+        let cases: [([u32; 3], [usize; 3]); 7] = [
+            ([50, 35, 249], [2, 1, 7]),
+            ([1, 0, 53], [1, 0, 9]),
+            ([1, 1, 1], [4, 3, 3]),
+            ([1, 10, 10], [1, 5, 4]),
+            ([0, 0, 1], [0, 0, 10]),
+            ([1, 1, 30], [1, 1, 8]),
+            ([22, 3, 6], [7, 1, 2]),
+        ];
+        for (c, want) in cases {
+            assert_eq!(split_cells(c), want, "{c:?}");
+            assert_eq!(split_cells(c).iter().sum::<usize>(), BAR_CELLS, "{c:?}");
+        }
+        assert_eq!(split_cells([0, 0, 0]), [0, 0, 0]);
+    }
+
+    #[test]
+    fn table_row_text_for_made_up_counts() {
+        let c = Counts {
+            ported: 50,
+            partly: 35,
+            not_yet: 249,
+        };
+        let line = table_row("**All**", &c);
+        let want = format!(
+            "| **All** | {}{}{}{}{}{}{}{}{}{} | 50 | 35 | 249 | 334 |",
+            SQUARE_PORTED,
+            SQUARE_PORTED,
+            SQUARE_PARTLY,
+            SQUARE_NOT_YET,
+            SQUARE_NOT_YET,
+            SQUARE_NOT_YET,
+            SQUARE_NOT_YET,
+            SQUARE_NOT_YET,
+            SQUARE_NOT_YET,
+            SQUARE_NOT_YET
         );
+        assert_eq!(line, want);
+    }
+
+    #[test]
+    fn area_without_public_rows_has_no_row() {
+        let mut areas = BTreeMap::new();
+        areas.insert("Beta".to_string(), Counts::default());
         areas.insert(
-            "Second & third".to_string(),
+            "Alpha".to_string(),
             Counts {
-                ported: 0,
+                ported: 1,
                 partly: 0,
-                not_yet: 5,
-                no_task: 0,
+                not_yet: 1,
             },
         );
         let whole = Counts {
-            ported: 3,
-            partly: 1,
-            not_yet: 5,
-            no_task: 2,
+            ported: 1,
+            partly: 0,
+            not_yet: 1,
         };
-        let elems = layout(&whole, &areas);
-        assert_eq!(check_fit(&elems, 2), Vec::<String>::new());
-        assert_eq!(check_layout(&elems, &whole, &areas), Vec::<String>::new());
-        let svg = render_svg(&whole, &areas);
-        assert_eq!(check_svg_text(&svg, &whole, 2), Vec::<String>::new());
-        assert!(svg.contains("Second &amp; third"));
-        // A text made too long fails the fit rule.
-        let mut long = elems.clone();
-        if let Some(Elem::Text(t)) = long
-            .iter_mut()
-            .find(|e| matches!(e, Elem::Text(t) if t.content == "Area"))
-        {
-            t.content = "x".repeat(200);
+        let lines = table_lines(&whole, &areas);
+        assert_eq!(lines.len(), 4, "head, align, all, one area");
+        assert!(lines[3].starts_with("| Alpha |"));
+        assert!(!lines.iter().any(|l| l.contains("Beta")));
+    }
+
+    fn api_row(c_file: &str, function: &str, api: &str) -> Row {
+        Row {
+            c_file: c_file.into(),
+            line: 1,
+            function: function.into(),
+            area: "Area".into(),
+            status: STATUS_OUT.into(),
+            note: "n".into(),
+            api: api.into(),
+            ..Row::default()
         }
-        assert!(!check_fit(&long, 2).is_empty());
+    }
+
+    fn public_rows(n: usize) -> Vec<Row> {
+        (0..n)
+            .map(|i| api_row("src/x.c", &format!("f{i}"), API_YES))
+            .collect()
     }
 
     #[test]
-    fn column_rule_finds_shifted_layout() {
-        let mut areas = BTreeMap::new();
-        areas.insert(
-            "First area".to_string(),
-            Counts {
-                ported: 3,
-                partly: 1,
-                not_yet: 0,
-                no_task: 2,
-            },
-        );
-        let whole = Counts {
-            ported: 3,
-            partly: 1,
-            not_yet: 0,
-            no_task: 2,
-        };
-        let elems = layout(&whole, &areas);
-        assert_eq!(check_columns(&elems), Vec::<String>::new());
-        let number = |e: &Elem| matches!(e, Elem::Text(t) if t.end && t.y > HEADER_Y);
-        // A number 1 px off its column.
-        let mut off_x = elems.clone();
-        if let Some(Elem::Text(t)) = off_x.iter_mut().find(|e| number(e)) {
-            t.x += 1;
-        }
-        assert!(!check_columns(&off_x).is_empty());
-        // A number 1 px off its row.
-        let mut off_y = elems.clone();
-        if let Some(Elem::Text(t)) = off_y.iter_mut().find(|e| number(e)) {
-            t.y += 1;
-        }
-        assert!(!check_columns(&off_y).is_empty());
-        // An area bar outside the text box of its name.
-        let mut off_bar = elems.clone();
-        if let Some(Elem::Rect(r)) = off_bar.iter_mut().find(
-            |e| matches!(e, Elem::Rect(r) if r.kind == RectKind::Outline && r.x == AREA_BAR_X),
-        ) {
-            r.y += ROW_PITCH;
-        }
-        assert!(!check_columns(&off_bar).is_empty());
-        // A header word 1 px off its column.
-        let mut off_head = elems.clone();
-        if let Some(Elem::Text(t)) = off_head
-            .iter_mut()
-            .find(|e| matches!(e, Elem::Text(t) if t.content == "partly"))
-        {
-            t.x += 1;
-        }
-        assert!(!check_columns(&off_head).is_empty());
+    fn api_rules_on_four_planted_texts() {
+        assert!(check_api(&public_rows(PUBLIC_API_ROWS)).is_empty());
+        // `api` is not `yes` or empty.
+        let mut a = public_rows(PUBLIC_API_ROWS);
+        a[0].api = "no".into();
+        assert!(check_api(&a).iter().any(|m| m.starts_with("PM-D11")));
+        // `yes` on a row of a file outside `src/`.
+        let mut b = public_rows(PUBLIC_API_ROWS);
+        b[0].c_file = "app/x.c".into();
+        assert!(check_api(&b).iter().any(|m| m.starts_with("PM-D11")));
+        // Two public rows with one function name.
+        let mut c = public_rows(PUBLIC_API_ROWS);
+        c[1].function = c[0].function.clone();
+        assert!(check_api(&c).iter().any(|m| m.starts_with("PM-D11")));
+        // One public row too few.
+        let d = public_rows(PUBLIC_API_ROWS - 1);
+        assert!(check_api(&d).iter().any(|m| m.starts_with("PM-D11")));
+    }
+
+    #[test]
+    fn open_text_and_characters_are_checked() {
+        let ok = "one\n\ntwo\n\n| a |\n\n<details>\n";
+        assert!(check_open_text(ok).is_empty());
+        let long = format!("{}\n\n<details>\n", "x".repeat(README_WRAP + 1));
+        assert!(!check_open_text(&long).is_empty());
+        let many = "1\n2\n3\n4\n5\n<details>\n";
+        assert!(!check_open_text(many).is_empty());
+        let readme = format!("a\n{README_BEGIN}\n{SQUARE_PORTED}\n{README_END}\nb\n");
+        assert!(check_characters(&readme).is_empty());
+        let outside = format!("{SQUARE_PORTED}\n{README_BEGIN}\n{README_END}\n");
+        assert!(!check_characters(&outside).is_empty());
+        let accent = '\u{00E9}';
+        let other = format!("{README_BEGIN}\n{accent}\n{README_END}\n");
+        assert!(!check_characters(&other).is_empty());
     }
 }

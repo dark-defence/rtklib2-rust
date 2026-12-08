@@ -7,31 +7,70 @@ own projects with little effort.
 ## Status
 
 <!-- port-map:begin -->
-![Port of RTKLIB-EX v2.5.1 to Rust: 116 ported, 98 partly, 1287 not yet, 228 no task, of 1729 C functions](testdata/port-map/port-map.svg)
+Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 334 functions of
+`src/rtklib.h`. Ported 50, partly 35, not yet 249. All 1729 C functions:
+`testdata/port-map/port-map.tsv`, column `api` marks public ones.
 
-Picture counts C function definitions of RTKLIB-EX v2.5.1 (commit 62d4677) per area.
-Status of each function: `testdata/port-map/port-map.tsv`.
+🟩 ported, 🟨 partly, ⬜ not yet. Bar: 10 squares per row.
+
+| Area | Status | ported | partly | not yet | total |
+|:---|:---|---:|---:|---:|---:|
+| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 50 | 35 | 249 | 334 |
+| Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
+| Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
+| Common utilities | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 10 | 6 | 38 | 54 |
+| Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 13 | 13 |
+| Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 5 | 12 |
+| Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
+| PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| Post-processing (rnx2rtkp) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
+| Precise products and antennas | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
+| RINEX reading | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 2 | 4 | 6 |
+| RINEX writing, convbin | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
+| RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| RTCM 3 decoding | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| RTCM 3 encoding | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 1 | 1 |
+| RTK fix, ambiguity resolution | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| RTK float and RTK modes | 🟨🟨🟨🟨🟨🟨🟨⬜⬜⬜ | 0 | 2 | 1 | 3 |
+| Real-time server, rtkrcv | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 19 | 19 |
+| Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 8 | 8 |
+| Receiver: Septentrio | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 18 | 18 |
+| Receiver: u-blox | 🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 2 | 3 |
+| SBAS | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
+| Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟨🟨⬜⬜ | 9 | 4 | 3 | 16 |
+| Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
+| Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 4 | 11 | 15 |
+| Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
+| Stream server (str2str) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 6 | 6 |
+| Streams, NTRIP, downloads | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 21 | 21 |
+| Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜ | 22 | 3 | 6 | 31 |
 
 <details>
 <summary>Status meaning</summary>
 
-Reference of this port: RTKLIB-EX v2.5.1. Picture counts its 1729 function definitions
-in 69 files, 30 areas. Top bar: whole port. Each table bar: one area. Full bar length:
-all C functions of its row. A test makes picture and this text from the data file.
+Counted set: each function that a line of `src/rtklib.h` starting with `EXPORT`
+declares, at its one definition in `src/` that is not `static` and not in a `LAPACK`
+block. Callbacks that a program writes (`showmsg`, `settspan`, `settime`) do not count.
+334 functions in 42 files. Table shows the 29 of 30 areas that have one. Squares split
+by largest remainder; status above 0 gets one square at least. A test makes table and
+this text from the data file.
 
-- Ported (116, `Done` in data file): Rust code in a library crate does the work of the C
+Whole data file: 1729 C function definitions in 69 files, 30 areas. Ported 115, partly
+98, not yet 1516.
+
+- Ported (50, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
-  purpose in a case its checks do not have, or inside stated tolerance of a check:
-  column `note` names the known difference.
-- Partly ported (98, `Partly`): Rust code does part of the work, or all of it without
+  purpose in a case its checks do not have, or inside stated tolerance of a check;
+  rustdoc of the Rust item (column `rust`) names the known difference.
+- Partly ported (35, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (1287, `Planned` or `New`): data file does not count the work as
+- Not ported yet (249, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
-  known.
-- No task (228, `Out`): port has no task for it. Column `note`: reason, for example dead
-  code or stub in C, or job Rust does by itself. For 44 of them a project question is
+  known. `Out`: port has no task for it; column `note` gives reason, for example dead
+  code or stub in C, or job Rust does by itself. For 18 `Out` rows a project question is
   still open (column `question`).
 
 Column `issue`: owner of the row's work in project tracker (not public): a task, or the
