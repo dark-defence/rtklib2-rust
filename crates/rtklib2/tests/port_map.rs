@@ -69,7 +69,7 @@ const STATUSES: [&str; 5] = [
 const NO_TEST_WORDS: &str = "no test checks it against C";
 /// The start of a value in the column `question` (RR-237, part 2, 2.4).
 const QUESTION_PREFIX: &str = "RR-153 Q";
-/// The longest area name (RR-237, 9.2, area length limit).
+/// The longest area name (RR-237, area length limit of the data file, PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
 /// The four library crates whose code and tests a row may name (RR-237, PM-D6, PM-D7).
@@ -105,16 +105,16 @@ const README_STATUS_HEADING: &str = "## Status";
 const README_STATUS_LINE: usize = 7;
 /// The heading that follows the block (PM-R1).
 const README_NEXT_HEADING: &str = "## Checks against the C program";
-/// Summary line of the folded status text (RR-237, A3.3).
+/// Summary line of the folded status text (RR-237, A6.4, PM-R2).
 const README_SUMMARY: &str = "<summary>Status meaning</summary>";
 /// Folded block tags (RR-237, A3.2, PM-R2).
 const README_DETAILS_OPEN: &str = "<details>";
 const README_DETAILS_CLOSE: &str = "</details>";
-/// Last paragraphs of the folded text (RR-237, A3.3).
+/// Last paragraphs of the folded text (RR-237, A6.4, PM-R2).
 const README_ISSUE_TEXT: &str = "Column `issue`: owner of the row's work in project tracker (not public): a task, or the epic of the port when no task owns it yet. A check covers data and options of its test, not every input of the function.";
 const README_CRATE_DOC_TEXT: &str =
     "Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does today.";
-/// Wrap width of the README block (RR-237, 9.2).
+/// Wrap width of the README block (RR-237, A6.4, PM-R5).
 const README_WRAP: usize = 88;
 
 /// Squares of a bar (RR-237, A6, PM-U3).
@@ -132,6 +132,13 @@ const TABLE_ALIGN: &str = "|:---|:---|---:|---:|---:|---:|";
 const TABLE_ALL_NAME: &str = "**All**";
 /// The first words of the open paragraph of the block (RR-237, A6, PM-R1).
 const README_OPEN_START: &str = "Table counts public C API of RTKLIB-EX v2.5.1 ";
+/// The open paragraph of the block (RR-237, A6.4); `{public}`, `{ported}`, `{partly}`,
+/// `{not_yet}`, `{all}` and `{data_file}` are filled in.
+const README_OPEN_TEMPLATE: &str = "Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): {public} functions of `src/rtklib.h`. Ported {ported}, partly {partly}, not yet {not_yet}. All {all} C functions: `{data_file}`, column `api` marks public ones.";
+/// The legend line of the block (RR-237, A6.4); `{ported}`, `{partly}`, `{not_yet}` are the
+/// three squares and `{cells}` is the number of squares of a bar.
+const README_LEGEND_TEMPLATE: &str =
+    "{ported} ported, {partly} partly, {not_yet} not yet. Bar: {cells} squares per row.";
 /// The open text of the block (paragraph and legend) has at most this many lines (PM-R5).
 const README_OPEN_LINES_MAX: usize = 4;
 
@@ -782,24 +789,21 @@ fn readme_block(rows: &[Row]) -> String {
         .filter(|r| r.is_public() && r.status == STATUS_OUT && !r.question.is_empty())
         .count();
     let mut s = String::new();
-    s.push_str(&wrap(
-        &format!(
-            "{README_OPEN_START}(commit 62d4677): {} functions of `src/rtklib.h`. Ported {}, partly {}, not yet {}. All {} C functions: `{DATA_FILE}`, column `api` marks public ones.",
-            public.total(),
-            public.ported,
-            public.partly,
-            public.not_yet,
-            whole.total()
-        ),
-        README_WRAP,
-        "",
-        "",
-    ));
+    let open = README_OPEN_TEMPLATE
+        .replace("{public}", &public.total().to_string())
+        .replace("{ported}", &public.ported.to_string())
+        .replace("{partly}", &public.partly.to_string())
+        .replace("{not_yet}", &public.not_yet.to_string())
+        .replace("{all}", &whole.total().to_string())
+        .replace("{data_file}", DATA_FILE);
+    s.push_str(&wrap(&open, README_WRAP, "", ""));
     s.push('\n');
-    let _ = writeln!(
-        s,
-        "{SQUARE_PORTED} ported, {SQUARE_PARTLY} partly, {SQUARE_NOT_YET} not yet. Bar: {BAR_CELLS} squares per row."
-    );
+    let legend = README_LEGEND_TEMPLATE
+        .replace("{ported}", &SQUARE_PORTED.to_string())
+        .replace("{partly}", &SQUARE_PARTLY.to_string())
+        .replace("{not_yet}", &SQUARE_NOT_YET.to_string())
+        .replace("{cells}", &BAR_CELLS.to_string());
+    let _ = writeln!(s, "{legend}");
     s.push('\n');
     for line in table_lines(&public, &areas) {
         let _ = writeln!(s, "{line}");
@@ -838,7 +842,7 @@ fn readme_block(rows: &[Row]) -> String {
     s.push('\n');
     let items = [
         format!(
-            "Ported ({}, `Done` in data file): Rust code in a library crate does the work of the C function. Named test (column `check`) checks result against output of C program built from reference commit, C unit test (`test/utest`), or cited standard. Some tests need receiver logs not in repo; their names start with `local_`. Port differs from C on purpose in a case its checks do not have, or inside stated tolerance of a check; rustdoc of the Rust item (column `rust`) names the known difference.",
+            "Ported ({}, `Done` in data file): Rust code in a library crate does the work of the C function. Named test (column `check`) checks result against output of C program built from reference commit, C unit test (`test/utest`), or cited standard. Some tests need receiver logs not in repo; their names start with `local_`. Port differs from C on purpose in a case its checks do not have, or inside stated tolerance of a check; rustdoc in the file of the Rust item (column `rust`) names the known difference.",
             public.ported
         ),
         format!(

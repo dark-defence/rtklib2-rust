@@ -64,7 +64,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas. Ported 115, 
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
-  rustdoc of the Rust item (column `rust`) names the known difference.
+  rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (35, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
 - Not ported yet (249, `Planned`, `New` or `Out`): data file does not count the work as
