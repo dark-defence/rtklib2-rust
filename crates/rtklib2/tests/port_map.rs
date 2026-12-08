@@ -1,9 +1,8 @@
 //! The port map: the data file `testdata/port-map/port-map.tsv` lists every C function
 //! of the reference (RTKLIB-EX v2.5.1, commit 62d4677) with its status in this port.
 //! This test checks the data file (rules PM-D1 to PM-D7 and PM-D11 of task RR-237 and PM-D12
-//! of task RR-238) and makes
-//! the block of `README.md` (a table of the public C API) from it. It fails when the
-//! stored `README.md` differs.
+//! of task RR-238) and makes the block of `README.md` (a table of the public C API) from it.
+//! It fails when the stored `README.md` differs.
 //!
 //! Make the block again with
 //! `RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map`.
@@ -666,9 +665,9 @@ fn check_left_out(rows: &[Row]) -> Vec<String> {
     let mut bad = Vec::new();
     for r in rows {
         let class = left_out_class(&r.note);
-        let not_out = r.status != STATUS_OUT;
+        let is_out = r.status == STATUS_OUT;
         if let Some(i) = class
-            && not_out
+            && !is_out
         {
             bad.push(format!(
                 "PM-D12 {}: note starts `{}` on a row that is not `{STATUS_OUT}`",
@@ -676,7 +675,7 @@ fn check_left_out(rows: &[Row]) -> Vec<String> {
                 LEFT_OUT_CLASSES[i].0
             ));
         }
-        let public_out = r.is_public() && !not_out;
+        let public_out = r.is_public() && is_out;
         let no_question = r.question.is_empty();
         if public_out && class.is_none() && no_question {
             bad.push(format!(
@@ -694,7 +693,7 @@ fn check_left_out(rows: &[Row]) -> Vec<String> {
     bad
 }
 
-/// PM-D1 to PM-D7 and PM-D12 on the data file text.
+/// PM-D1 to PM-D7, PM-D11 and PM-D12 on the data file text.
 fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
     let rows = match parse_rows(text) {
         Ok(rows) => rows,
@@ -1495,21 +1494,10 @@ mod helpers {
     }
 
     fn out_row(function: &str, public: bool, note: &str, question: &str) -> Row {
-        Row {
-            c_file: "src/x.c".into(),
-            line: 1,
-            function: function.into(),
-            area: "Area".into(),
-            status: STATUS_OUT.into(),
-            note: note.into(),
-            question: question.into(),
-            api: if public {
-                API_YES.into()
-            } else {
-                String::new()
-            },
-            ..Row::default()
-        }
+        let mut r = api_row("src/x.c", function, if public { API_YES } else { "" });
+        r.note = note.into();
+        r.question = question.into();
+        r
     }
 
     /// Base rows that satisfy PM-D12: `LEFT_OUT_ROWS` left-out rows, one waiting row, one
