@@ -316,7 +316,8 @@ fn check_api(rows: &[Row]) -> Vec<String> {
     let mut names: BTreeSet<&str> = BTreeSet::new();
     let mut public = 0;
     for r in rows {
-        if !r.api.is_empty() && !r.is_public() {
+        let marked = !r.api.is_empty();
+        if marked && !r.is_public() {
             bad.push(format!(
                 "PM-D11 {}: `api` is `{}`, not `{API_YES}` or empty",
                 r.id(),
@@ -872,7 +873,10 @@ fn check_open_text(block: &str) -> Vec<String> {
     let open: Vec<&str> = block
         .lines()
         .take_while(|l| *l != README_DETAILS_OPEN)
-        .filter(|l| !l.is_empty() && !l.starts_with('|'))
+        .filter(|l| {
+            let table_or_empty = l.is_empty() || l.starts_with('|');
+            !table_or_empty
+        })
         .collect();
     let mut bad = Vec::new();
     if open.len() > README_OPEN_LINES_MAX {
@@ -898,7 +902,8 @@ fn check_characters(readme: &str) -> Vec<String> {
     let mut bad = Vec::new();
     for (pos, c) in readme.char_indices() {
         let inside = b < pos && pos < e;
-        if !c.is_ascii() && !(inside && squares.contains(&c)) {
+        let allowed = c.is_ascii() || (inside && squares.contains(&c));
+        if !allowed {
             bad.push(format!(
                 "PM-U4 character U+{:04X} at byte {pos} of the README is not allowed there",
                 u32::from(c)
