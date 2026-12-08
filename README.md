@@ -7,57 +7,58 @@ own projects with little effort.
 ## Status
 
 <!-- port-map:begin -->
-Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 334 functions of
-`src/rtklib.h`. Ported 50, partly 35, not yet 249. All 1729 C functions:
-`testdata/port-map/port-map.tsv`, column `api` marks public ones.
+Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 299 of 334 functions of
+`src/rtklib.h`. Left out 35: Rust or its standard library replaces them, or they are
+dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 🟩 ported, 🟨 partly, ⬜ not yet. Bar: 10 squares per row.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 50 | 35 | 249 | 334 |
+| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 50 | 35 | 214 | 299 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
-| Common utilities | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 10 | 6 | 38 | 54 |
-| Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 13 | 13 |
-| Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 5 | 12 |
+| Common utilities | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 10 | 6 | 26 | 42 |
+| Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
+| Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
-| PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Post-processing (rnx2rtkp) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
 | Precise products and antennas | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
-| RINEX reading | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 2 | 4 | 6 |
+| RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
 | RINEX writing, convbin | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
-| RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
-| RTCM 3 decoding | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
+| RTCM 3 decoding | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | RTCM 3 encoding | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 1 | 1 |
 | RTK fix, ambiguity resolution | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
-| RTK float and RTK modes | 🟨🟨🟨🟨🟨🟨🟨⬜⬜⬜ | 0 | 2 | 1 | 3 |
-| Real-time server, rtkrcv | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 19 | 19 |
-| Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 8 | 8 |
-| Receiver: Septentrio | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
-| Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 18 | 18 |
+| RTK float and RTK modes | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 2 | 0 | 2 |
+| Real-time server, rtkrcv | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 16 | 16 |
+| Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
+| Receiver: Septentrio | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
+| Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 17 | 17 |
 | Receiver: u-blox | 🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 2 | 3 |
 | SBAS | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟨🟨⬜⬜ | 9 | 4 | 3 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
 | Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 4 | 11 | 15 |
-| Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
-| Stream server (str2str) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 6 | 6 |
-| Streams, NTRIP, downloads | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 21 | 21 |
+| Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
+| Stream server (str2str) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
+| Streams, NTRIP, downloads | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 18 | 18 |
 | Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜ | 22 | 3 | 6 | 31 |
 
 <details>
 <summary>Status meaning</summary>
 
-Counted set: each function that a line of `src/rtklib.h` starting with `EXPORT`
+Public C API: each function that a line of `src/rtklib.h` starting with `EXPORT`
 declares, at its one definition in `src/` that is not `static` and not in a `LAPACK`
-block. Callbacks that a program writes (`showmsg`, `settspan`, `settime`) do not count.
-334 functions in 42 files. Table shows the 29 of 30 areas that have one. Squares split
-by largest remainder; status above 0 gets one square at least. A test makes table and
-this text from the data file.
+block; column `api` is `yes` on its row. Callbacks that a program writes (`showmsg`,
+`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 299 of
+them, all but the left-out ones (last item below), and shows the 29 of 30 areas that
+have a counted function. Squares split by largest remainder; status above 0 gets one
+square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas. Ported 115, partly
-98, not yet 1516.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 115, `Partly`
+98, `Planned` 391, `New` 896, `Out` 229.
 
 - Ported (50, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -67,11 +68,15 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas. Ported 115, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (35, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (249, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (214, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
-  known. `Out`: port has no task for it; column `note` gives reason, for example dead
-  code or stub in C, or job Rust does by itself. For 18 `Out` rows a project question is
-  still open (column `question`).
+  known. Its `Out` rows (16) have no task and wait for an open project question (column
+  `question`).
+- Left out (35, `Out`): port needs no Rust function of its own. Column `note` starts
+  with the reason: `replaced by Rust means:` (29; Rust or its standard library replaces
+  it, for example `Drop`, `Vec`, `Mutex`), `dead code in C:` (4; C build does not use
+  it), `stub in C:` (2; C has only a stub). For 2 of them column `question` names an
+  open project question.
 
 Column `issue`: owner of the row's work in project tracker (not public): a task, or the
 epic of the port when no task owns it yet. A check covers data and options of its test,
