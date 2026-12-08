@@ -1,8 +1,8 @@
 //! The port map: the data file `testdata/port-map/port-map.tsv` lists every C function
 //! of the reference (RTKLIB-EX v2.5.1, commit 62d4677) with its status in this port.
-//! This test checks the data file (rules PM-D1 to PM-D7 and PM-D11 of task RR-237) and makes
-//! the block of `README.md` (a table of the public C API) from it. It fails when the
-//! stored `README.md` differs.
+//! This test checks the data file (rules PM-D1 to PM-D7 and PM-D11 of task RR-237 and PM-D12
+//! of task RR-238) and makes the block of `README.md` (a table of the public C API) from it.
+//! It fails when the stored `README.md` differs.
 //!
 //! Make the block again with
 //! `RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map`.
@@ -69,6 +69,18 @@ const STATUSES: [&str; 5] = [
 const NO_TEST_WORDS: &str = "no test checks it against C";
 /// The start of a value in the column `question` (RR-237, part 2, 2.4).
 const QUESTION_PREFIX: &str = "RR-153 Q";
+/// The three note starts of a left-out row, each with its reason for the README (RR-238, D1,
+/// PM-D12, PM-U5; reasons of `Out` rows: RR-153, section 2; `stub in C:` also RR-237, PM-N1).
+const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
+    (
+        "replaced by Rust means:",
+        "Rust or its standard library replaces it, for example `Drop`, `Vec`, `Mutex`",
+    ),
+    ("dead code in C:", "C build does not use it"),
+    ("stub in C:", "C has only a stub"),
+];
+/// Number of left-out public rows (RR-238, PM-D12; planner script `counted.py` of the record).
+const LEFT_OUT_ROWS: usize = 35;
 /// The longest area name (RR-237, area length limit of the data file, PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
@@ -132,9 +144,9 @@ const TABLE_ALIGN: &str = "|:---|:---|---:|---:|---:|---:|";
 const TABLE_ALL_NAME: &str = "**All**";
 /// The first words of the open paragraph of the block (RR-237, A6, PM-R1).
 const README_OPEN_START: &str = "Table counts public C API of RTKLIB-EX v2.5.1 ";
-/// The open paragraph of the block (RR-237, A6.4); `{public}`, `{ported}`, `{partly}`,
-/// `{not_yet}`, `{all}` and `{data_file}` are filled in.
-const README_OPEN_TEMPLATE: &str = "Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): {public} functions of `src/rtklib.h`. Ported {ported}, partly {partly}, not yet {not_yet}. All {all} C functions: `{data_file}`, column `api` marks public ones.";
+/// The open paragraph of the block (RR-238, PM-U5); `{counted}`, `{public}`, `{left_out}`,
+/// `{all}` and `{data_file}` are filled in.
+const README_OPEN_TEMPLATE: &str = "Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): {counted} of {public} functions of `src/rtklib.h`. Left out {left_out}: Rust or its standard library replaces them, or they are dead code or stubs in C. All {all} C functions: `{data_file}`.";
 /// The legend line of the block (RR-237, A6.4); `{ported}`, `{partly}`, `{not_yet}` are the
 /// three squares and `{cells}` is the number of squares of a bar.
 const README_LEGEND_TEMPLATE: &str =
@@ -169,6 +181,23 @@ impl Row {
     fn id(&self) -> String {
         format!("{}:{} {}", self.c_file, self.line, self.function)
     }
+
+    /// Public, `Out`, and the note starts with a start of `LEFT_OUT_CLASSES` (RR-238, D1).
+    fn is_left_out(&self) -> bool {
+        self.is_public() && self.status == STATUS_OUT && left_out_class(&self.note).is_some()
+    }
+
+    /// Public and not left out (RR-238, PM-U5).
+    fn is_counted(&self) -> bool {
+        self.is_public() && !self.is_left_out()
+    }
+}
+
+/// Index in `LEFT_OUT_CLASSES` of the first start that `note` starts with (RR-238, D1).
+fn left_out_class(note: &str) -> Option<usize> {
+    LEFT_OUT_CLASSES
+        .iter()
+        .position(|(start, _)| note.starts_with(start))
 }
 
 /// Counts of the three statuses that the README shows (RR-237, A6, PM-U2): `Done` is ported,
@@ -631,7 +660,40 @@ fn check_test_entry(src: &mut Sources, id: &str, entry: &str) -> Option<String> 
     }
 }
 
-/// PM-D1 to PM-D7 on the data file text.
+/// PM-D12 (RR-238): the left-out rows.
+fn check_left_out(rows: &[Row]) -> Vec<String> {
+    let mut bad = Vec::new();
+    for r in rows {
+        let class = left_out_class(&r.note);
+        let is_out = r.status == STATUS_OUT;
+        if let Some(i) = class
+            && !is_out
+        {
+            bad.push(format!(
+                "PM-D12 {}: note starts `{}` on a row that is not `{STATUS_OUT}`",
+                r.id(),
+                LEFT_OUT_CLASSES[i].0
+            ));
+        }
+        let public_out = r.is_public() && is_out;
+        let no_question = r.question.is_empty();
+        if public_out && class.is_none() && no_question {
+            bad.push(format!(
+                "PM-D12 {}: public `{STATUS_OUT}` row needs a left-out note start or a `question`",
+                r.id()
+            ));
+        }
+    }
+    let left_out = rows.iter().filter(|r| r.is_left_out()).count();
+    if left_out != LEFT_OUT_ROWS {
+        bad.push(format!(
+            "PM-D12 {left_out} public rows are left out, not {LEFT_OUT_ROWS}"
+        ));
+    }
+    bad
+}
+
+/// PM-D1 to PM-D7, PM-D11 and PM-D12 on the data file text.
 fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
     let rows = match parse_rows(text) {
         Ok(rows) => rows,
@@ -639,6 +701,7 @@ fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
     };
     let mut bad = check_table(&rows);
     bad.extend(check_api(&rows));
+    bad.extend(check_left_out(&rows));
     for r in &rows {
         bad.extend(check_row_rules(r));
         let id = r.id();
@@ -729,7 +792,7 @@ fn table_row(name: &str, c: &Counts) -> String {
     )
 }
 
-/// The table: head, align line, the row of all, then a row of each area that has a public
+/// The table: head, align line, the row of all, then a row of each area that has a counted
 /// row, in byte order of the names (PM-U2).
 fn table_lines(public: &Counts, areas: &BTreeMap<String, Counts>) -> Vec<String> {
     let mut lines = vec![
@@ -776,7 +839,7 @@ fn wrap(text: &str, width: usize, first: &str, next: &str) -> String {
 
 /// The text between the two marker lines of the README (RR-237, A6.4, PM-R2).
 fn readme_block(rows: &[Row]) -> String {
-    let (public, areas) = count_rows(rows, Row::is_public);
+    let (counted, areas) = count_rows(rows, Row::is_counted);
     let (whole, all_areas) = count_rows(rows, |_| true);
     let public_files: BTreeSet<&str> = rows
         .iter()
@@ -784,17 +847,39 @@ fn readme_block(rows: &[Row]) -> String {
         .map(|r| r.c_file.as_str())
         .collect();
     let all_files: BTreeSet<&str> = rows.iter().map(|r| r.c_file.as_str()).collect();
+    let public_rows = rows.iter().filter(|r| r.is_public()).count();
+    let left_out: Vec<&Row> = rows.iter().filter(|r| r.is_left_out()).collect();
     let shown_areas = areas.values().filter(|c| c.total() > 0).count();
     let questions = rows
         .iter()
-        .filter(|r| r.is_public() && r.status == STATUS_OUT && !r.question.is_empty())
+        .filter(|r| r.is_counted() && r.status == STATUS_OUT && !r.question.is_empty())
         .count();
+    let left_out_questions = left_out.iter().filter(|r| !r.question.is_empty()).count();
+    let status_counts: Vec<usize> = STATUSES
+        .iter()
+        .map(|s| rows.iter().filter(|r| r.status == *s).count())
+        .collect();
+    let whole_statuses: Vec<String> = STATUSES
+        .iter()
+        .zip(&status_counts)
+        .map(|(s, n)| format!("`{s}` {n}"))
+        .collect();
+    let class_texts: Vec<String> = LEFT_OUT_CLASSES
+        .iter()
+        .enumerate()
+        .map(|(i, (start, why))| {
+            let n = left_out
+                .iter()
+                .filter(|r| left_out_class(&r.note) == Some(i))
+                .count();
+            format!("`{start}` ({n}; {why})")
+        })
+        .collect();
     let mut s = String::new();
     let open = README_OPEN_TEMPLATE
-        .replace("{public}", &public.total().to_string())
-        .replace("{ported}", &public.ported.to_string())
-        .replace("{partly}", &public.partly.to_string())
-        .replace("{not_yet}", &public.not_yet.to_string())
+        .replace("{counted}", &counted.total().to_string())
+        .replace("{public}", &public_rows.to_string())
+        .replace("{left_out}", &left_out.len().to_string())
         .replace("{all}", &whole.total().to_string())
         .replace("{data_file}", DATA_FILE);
     s.push_str(&wrap(&open, README_WRAP, "", ""));
@@ -806,7 +891,7 @@ fn readme_block(rows: &[Row]) -> String {
         .replace("{cells}", &BAR_CELLS.to_string());
     let _ = writeln!(s, "{legend}");
     s.push('\n');
-    for line in table_lines(&public, &areas) {
+    for line in table_lines(&counted, &areas) {
         let _ = writeln!(s, "{line}");
     }
     s.push('\n');
@@ -815,9 +900,10 @@ fn readme_block(rows: &[Row]) -> String {
     s.push('\n');
     s.push_str(&wrap(
         &format!(
-            "Counted set: each function that a line of `src/rtklib.h` starting with `EXPORT` declares, at its one definition in `src/` that is not `static` and not in a `LAPACK` block. Callbacks that a program writes (`showmsg`, `settspan`, `settime`) do not count. {} functions in {} files. Table shows the {} of {} areas that have one. Squares split by largest remainder; status above 0 gets one square at least. A test makes table and this text from the data file.",
-            public.total(),
+            "Public C API: each function that a line of `src/rtklib.h` starting with `EXPORT` declares, at its one definition in `src/` that is not `static` and not in a `LAPACK` block; column `api` is `yes` on its row. Callbacks that a program writes (`showmsg`, `settspan`, `settime`) are not in it. {} functions in {} files. Table counts {} of them, all but the left-out ones (last item below), and shows the {} of {} areas that have a counted function. Squares split by largest remainder; status above 0 gets one square at least. A test makes table and this text from the data file.",
+            public_rows,
             public_files.len(),
+            counted.total(),
             shown_areas,
             all_areas.len()
         ),
@@ -828,13 +914,11 @@ fn readme_block(rows: &[Row]) -> String {
     s.push('\n');
     s.push_str(&wrap(
         &format!(
-            "Whole data file: {} C function definitions in {} files, {} areas. Ported {}, partly {}, not yet {}.",
+            "Whole data file: {} C function definitions in {} files, {} areas: {}.",
             whole.total(),
             all_files.len(),
             all_areas.len(),
-            whole.ported,
-            whole.partly,
-            whole.not_yet
+            whole_statuses.join(", ")
         ),
         README_WRAP,
         "",
@@ -844,15 +928,21 @@ fn readme_block(rows: &[Row]) -> String {
     let items = [
         format!(
             "Ported ({}, `Done` in data file): Rust code in a library crate does the work of the C function. Named test (column `check`) checks result against output of C program built from reference commit, C unit test (`test/utest`), or cited standard. Some tests need receiver logs not in repo; their names start with `local_`. Port differs from C on purpose in a case its checks do not have, or inside stated tolerance of a check; rustdoc in the file of the Rust item (column `rust`) names the known difference.",
-            public.ported
+            counted.ported
         ),
         format!(
             "Partly ported ({}, `Partly`): Rust code does part of the work, or all of it without named check. Column `note`: what is missing.",
-            public.partly
+            counted.partly
         ),
         format!(
-            "Not ported yet ({}, `Planned`, `New` or `Out`): data file does not count the work as ported. Rust code for a part can exist without check; column `note` says so where known. `Out`: port has no task for it; column `note` gives reason, for example dead code or stub in C, or job Rust does by itself. For {} `Out` rows a project question is still open (column `question`).",
-            public.not_yet, questions
+            "Not ported yet ({}, `Planned`, `New` or `Out`): data file does not count the work as ported. Rust code for a part can exist without check; column `note` says so where known. Its `Out` rows ({}) have no task and wait for an open project question (column `question`).",
+            counted.not_yet, questions
+        ),
+        format!(
+            "Left out ({}, `{STATUS_OUT}`): port needs no Rust function of its own. Column `note` starts with the reason: {}. For {} of them column `question` names an open project question.",
+            left_out.len(),
+            class_texts.join(", "),
+            left_out_questions
         ),
     ];
     for item in items {
@@ -1001,7 +1091,7 @@ fn port_map_matches_its_files() {
     let (rows, bad) = check_data(&data, &mut src);
     assert!(
         bad.is_empty(),
-        "{}\nPM-D1 to PM-D7 and PM-D11: {DATA_FILE} breaks {} rule(s)",
+        "{}\nPM-D1 to PM-D7, PM-D11 and PM-D12: {DATA_FILE} breaks {} rule(s)",
         bad.join("\n"),
         bad.len()
     );
@@ -1401,5 +1491,95 @@ mod helpers {
         let accent = '\u{00E9}';
         let other = format!("{README_BEGIN}\n{accent}\n{README_END}\n");
         assert!(!check_characters(&other).is_empty());
+    }
+
+    fn out_row(function: &str, public: bool, note: &str, question: &str) -> Row {
+        let mut r = api_row("src/x.c", function, if public { API_YES } else { "" });
+        r.note = note.into();
+        r.question = question.into();
+        r
+    }
+
+    /// Base rows that satisfy PM-D12: `LEFT_OUT_ROWS` left-out rows, one waiting row, one
+    /// non-public `Out` row.
+    fn left_out_base() -> Vec<Row> {
+        let mut rows: Vec<Row> = (0..LEFT_OUT_ROWS)
+            .map(|i| out_row(&format!("f{i}"), true, "stub in C: n", ""))
+            .collect();
+        rows.push(out_row("wait", true, "n", "RR-153 Q2"));
+        rows.push(out_row("hidden", false, "n", ""));
+        rows
+    }
+
+    fn only_d12(bad: &[String]) -> bool {
+        !bad.is_empty() && bad.iter().all(|m| m.starts_with("PM-D12 "))
+    }
+
+    #[test]
+    fn left_out_rules_on_planted_rows() {
+        assert!(check_left_out(&left_out_base()).is_empty());
+        // (a) a class start on a row that is not `Out`.
+        let mut a = left_out_base();
+        let mut new_row = out_row("late", false, "dead code in C: n", "");
+        new_row.status = STATUS_NEW.into();
+        new_row.issue = "RR-9".into();
+        a.push(new_row);
+        assert!(only_d12(&check_left_out(&a)));
+        // (b) a public `Out` row with no class and no question.
+        let mut b = left_out_base();
+        b[LEFT_OUT_ROWS].question.clear();
+        assert!(only_d12(&check_left_out(&b)));
+        // (c) one left-out row fewer.
+        let mut c = left_out_base();
+        c.remove(0);
+        assert!(only_d12(&check_left_out(&c)));
+        // One note start in other case is no class.
+        let mut d = left_out_base();
+        d[0].note = "Stub in C: n".into();
+        assert!(only_d12(&check_left_out(&d)));
+    }
+
+    #[test]
+    fn counted_and_left_out_rows() {
+        let mut done = out_row("a", true, "x", "");
+        done.status = STATUS_DONE.into();
+        assert!(done.is_counted() && !done.is_left_out());
+        let class_with_question = out_row("b", true, "replaced by Rust means: x", "RR-153 Q2");
+        assert!(class_with_question.is_left_out() && !class_with_question.is_counted());
+        let waiting = out_row("c", true, "x", "RR-153 Q2");
+        assert!(waiting.is_counted() && !waiting.is_left_out());
+        let hidden = out_row("d", false, "stub in C: x", "");
+        assert!(!hidden.is_counted() && !hidden.is_left_out());
+        let mut new = out_row("e", true, "x", "");
+        new.status = STATUS_NEW.into();
+        assert!(new.is_counted());
+    }
+
+    #[test]
+    fn block_of_made_up_rows() {
+        let mut alpha = out_row("a", true, "x", "");
+        alpha.status = STATUS_DONE.into();
+        alpha.area = "Alpha".into();
+        let mut beta = out_row("b", true, "stub in C: x", "");
+        beta.area = "Beta".into();
+        let mut gamma = out_row("c", false, "x", "");
+        gamma.area = "Gamma".into();
+        let block = readme_block(&[alpha, beta, gamma]);
+        let all = table_row(
+            TABLE_ALL_NAME,
+            &Counts {
+                ported: 1,
+                partly: 0,
+                not_yet: 0,
+            },
+        );
+        assert!(block.lines().any(|l| l == all));
+        assert!(block.lines().any(|l| l.starts_with("| Alpha |")));
+        assert!(!block.lines().any(|l| l.starts_with("| Beta |")));
+        assert!(!block.lines().any(|l| l.starts_with("| Gamma |")));
+        let joined = block.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(joined.contains("1 of 2 functions"));
+        assert!(joined.contains("Left out 1:"));
+        assert!(joined.contains("shows the 1 of 3 areas"));
     }
 }

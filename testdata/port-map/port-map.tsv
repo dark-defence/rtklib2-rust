@@ -1547,7 +1547,7 @@ src/stream.c	2599	readmembuf	Streams, NTRIP, downloads	New	RR-221
 src/stream.c	2618	writemembuf	Streams, NTRIP, downloads	New	RR-221					
 src/stream.c	2642	statemembuf	Streams, NTRIP, downloads	New	RR-221					
 src/stream.c	2647	statexmembuf	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out					platform code (Windows WSAStartup); std::net does it	yes
+src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out					replaced by Rust means: std::net does the Windows socket start (WSAStartup)	yes
 src/stream.c	2681	strinit	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
 src/stream.c	2805	stropen	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
 src/stream.c	2840	strclose	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
