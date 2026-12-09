@@ -910,7 +910,7 @@ mod tests {
         assert_eq!(t.format(3), "2000/01/01 00:01:00.000");
     }
 
-    /// Times at the limits of the `i64` range give no panic and no wrap (RR-4-F1).
+    /// Times at the limits of the `i64` range give no panic and no wrap.
     #[test]
     fn extreme_times_do_not_panic() {
         let base = cal([1975.0, 1.0, 1.0, 0.0, 0.0, 0.0]);

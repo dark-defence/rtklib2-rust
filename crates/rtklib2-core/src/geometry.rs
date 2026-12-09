@@ -291,9 +291,9 @@ mod tests {
     // derived in each test; the end-to-end checks are the SPP reference tests of
     // `rtklib2-formats`.
 
-    /// Outcome rule 3 (C: `src/rtkcmn.c:3604`): a satellite below the Earth radius
-    /// gives `None`; exactly the radius is still valid. The test uses the satellite
-    /// norm, not the receiver norm.
+    /// C (`src/rtkcmn.c:3604`): a satellite below the Earth radius gives `None`;
+    /// exactly the radius is still valid. The test uses the satellite norm, not the
+    /// receiver norm.
     #[test]
     fn satellite_inside_earth_radius_gives_none() {
         let rr = [RE_WGS84, 0.0, 0.0];
@@ -311,8 +311,8 @@ mod tests {
         assert!(geometric_distance(&[2.6e7, 0.0, 0.0], &[0.0, 0.0, 0.0]).is_some());
     }
 
-    /// Outcome rule 4: two points on the z axis have no Sagnac term, so the distance is
-    /// exact and the unit vector is (0, 0, 1).
+    /// Two points on the z axis have no Sagnac term, so the distance is exact and the
+    /// unit vector is (0, 0, 1).
     #[test]
     fn z_axis_points_have_no_sagnac_term() {
         let (d, e) =
@@ -340,8 +340,8 @@ mod tests {
         assert!((d2 - (d0 - sagnac)).abs() < 1e-6);
     }
 
-    /// Outcome rule 3 (C: `src/rtkcmn.c:3620-3622`): a height of exactly `-RE_WGS84`
-    /// gives azimuth 0 and elevation PI/2 for any vector.
+    /// C (`src/rtkcmn.c:3620-3622`): a height of exactly `-RE_WGS84` gives azimuth 0
+    /// and elevation PI/2 for any vector.
     #[test]
     fn height_minus_earth_radius_gives_zenith() {
         assert_eq!(

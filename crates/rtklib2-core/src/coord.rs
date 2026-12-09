@@ -310,8 +310,8 @@ mod tests {
         assert!((e[2] - 0.309152).abs() < 1e-6);
     }
 
-    /// Outcome rule 3 (C: `src/rtkcmn.c:2132-2134`): the origin gives latitude -PI/2,
-    /// longitude 0 and height -RE_WGS84.
+    /// C (`src/rtkcmn.c:2132-2134`): the origin gives latitude -PI/2, longitude 0 and
+    /// height -RE_WGS84.
     #[test]
     fn origin_gives_south_pole_and_minus_radius() {
         assert_eq!(
@@ -334,7 +334,7 @@ mod tests {
         }
     }
 
-    /// Outcome rule 4: rows of the rotation matrix have norm 1 and are orthogonal.
+    /// Rows of the rotation matrix have norm 1 and are orthogonal.
     #[test]
     fn enu_rotation_is_orthonormal() {
         for pos in [
@@ -354,8 +354,8 @@ mod tests {
         }
     }
 
-    /// Outcome rule 4: at latitude 0 and longitude 0, east is ECEF y, north is ECEF z
-    /// and up is ECEF x.
+    /// At latitude 0 and longitude 0, east is ECEF y, north is ECEF z and up is ECEF
+    /// x.
     #[test]
     fn enu_axes_at_origin_of_angles() {
         let m = enu_rotation(&[0.0, 0.0, 0.0]);
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(m[2], [1.0, 0.0, 0.0]);
     }
 
-    /// Outcome rule 4: the covariance of the identity is the identity.
+    /// The covariance of the identity is the identity.
     #[test]
     fn covariance_of_identity_is_identity() {
         let id = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -467,11 +467,10 @@ mod tests {
         ([lat, lon, (r2 + z * z).sqrt() - v], rounds)
     }
 
-    /// Known difference K6 (design, section 7): the limit `MAX_HEIGHT_ITER` of rounds.
-    /// Points at the surface and at 60 km from the centre need fewer rounds than the
-    /// limit, so the result is exactly the one of the C loop. The point
-    /// `[43000, 0, 1]` is near the centre; C needs more rounds than the limit there
-    /// and the result differs.
+    /// Known difference K6: the limit `MAX_HEIGHT_ITER` of rounds. Points at the
+    /// surface and at 60 km from the centre need fewer rounds than the limit, so the
+    /// result is exactly the one of the C loop. The point `[43000, 0, 1]` is near the
+    /// centre; C needs more rounds than the limit there and the result differs.
     #[test]
     fn k6_iteration_limit() {
         let same = [

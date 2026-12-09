@@ -611,8 +611,8 @@ pub(crate) struct SppForRtk {
     /// C `sol->time` after `pntpos`: the observation time (`src/pntpos.c:663`), or the time
     /// of the converged estimate that C keeps (`src/pntpos.c:441`). For an epoch without
     /// records C returns before line 663 (`src/pntpos.c:659-662`) and keeps the old time;
-    /// here it is `epoch.time` (known difference D15 of the RTK design, the empty rover
-    /// epoch).
+    /// here it is `epoch.time` (known difference D15 of `rtklib2_core::rtk`, the empty
+    /// rover epoch).
     pub time: Time,
     /// The converged estimate that C keeps in `sol`, also when its validation failed (C
     /// writes before `valsol`, `src/pntpos.c:440-459`): the first estimate or a kept RAIM
@@ -1452,7 +1452,7 @@ impl Spp {
                 let gdop = dops(&azels, elevation_mask).map(|d| d.gdop);
                 let geometry_ok = matches!(gdop, Some(g) if g > 0.0 && g <= MAX_GDOP);
                 // Without `kept` nothing reads the `Solution` on this path, so the test comes
-                // first and nothing is built (before RR-64 the test came first).
+                // first and nothing is built.
                 if kept.is_none() && !geometry_ok {
                     return Err(Error::BadGeometry { gdop });
                 }
@@ -1926,7 +1926,7 @@ mod tests {
         );
     }
 
-    /// Outcome rule 3: `SOLQ_SINGLE` is 5 (`src/rtklib.h:413`). All six numbers.
+    /// `SOLQ_SINGLE` is 5 (`src/rtklib.h:413`). All six numbers.
     #[test]
     fn status_numbers_are_those_of_c() {
         // src/rtklib.h:409-414
@@ -2593,10 +2593,10 @@ mod tests {
         );
     }
 
-    // RAIM rule tests. C: `pntpos`, `raim_fde` and `estpos` (`src/pntpos.c:401-547` and
-    // `646-695`). The records are made from `synthetic` with the atmosphere of the model added
-    // (see `with_model_atmosphere`), so a trial without the faulty record is consistent and
-    // finds the receiver; the expected position is the one that the records are made from.
+    // RAIM tests. C: `pntpos`, `raim_fde` and `estpos` (`src/pntpos.c:401-547` and `646-695`).
+    // The records are made from `synthetic` with the atmosphere of the model added (see
+    // `with_model_atmosphere`), so a trial without the faulty record is consistent and finds
+    // the receiver; the expected position is the one that the records are made from.
 
     /// An rms that counts as about 0 in the RAIM tests (m).
     const ABOUT_ZERO_RMS: f64 = 1e-3;
@@ -3081,13 +3081,13 @@ mod tests {
     // ---- the receiver velocity ----
     //
     // The expected values come from a model of the range rate that the test writes from the
-    // C lines of `resdop` (`src/pntpos.c:559-592`, printed 2026-12-06): `e` is the unit
-    // vector from the receiver to the satellite (569-573), `vs` the satellite velocity minus
-    // the receiver velocity (576-578), `rate` the sum of `dot3(vs,e)` and the Earth rotation
-    // term (580-581), and the residual is zero (587) when
-    // `-D*CLIGHT/freq = rate + x[3] - CLIGHT*dts[1+i*2]`. The receiver velocity, its clock
-    // drift, the satellite velocities and the satellite clock drifts are inputs; the Doppler
-    // of each record is made from them. The engine must give the receiver values back.
+    // C lines of `resdop` (`src/pntpos.c:559-592`): `e` is the unit vector from the receiver
+    // to the satellite (569-573), `vs` the satellite velocity minus the receiver velocity
+    // (576-578), `rate` the sum of `dot3(vs,e)` and the Earth rotation term (580-581), and
+    // the residual is zero (587) when `-D*CLIGHT/freq = rate + x[3] - CLIGHT*dts[1+i*2]`.
+    // The receiver velocity, its clock drift, the satellite velocities and the satellite
+    // clock drifts are inputs; the Doppler of each record is made from them. The engine must
+    // give the receiver values back.
 
     use crate::consts::DFRQ1_GLO;
 
@@ -3100,8 +3100,8 @@ mod tests {
     /// The receiver clock drift of the velocity tests (s/s).
     const RECEIVER_DRIFT: f64 = 2.5e-9;
 
-    /// The bound of a velocity component and of the drift (m/s) in the rule tests. The model
-    /// is exact; the position of the solution differs from the receiver by about 1e-4 m at
+    /// The bound of a velocity component and of the drift (m/s) in these tests. The model is
+    /// exact; the position of the solution differs from the receiver by about 1e-4 m at
     /// most, which moves the line of sight by about 1e-11 rad.
     const VELOCITY_RULE_BOUND: f64 = 1e-6;
 
@@ -3524,7 +3524,7 @@ mod tests {
         assert_eq!(solution.enu_deviations().north, 0.0);
     }
 
-    // Rule tests of the data for the RTK engine, C `pntpos`, `estpos`, `rescode` and
+    // Tests of the data for the RTK engine, C `pntpos`, `estpos`, `rescode` and
     // `raim_fde` (`src/pntpos.c:277-547`, `646-715`): the angles are those of `satazel`
     // (`:311`), the use and the residual those of `vsat` and `resp` (`:353`).
 
