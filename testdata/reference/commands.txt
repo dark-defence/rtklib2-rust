@@ -4331,6 +4331,7 @@ Run spp_gps_0759_nmea
               each), 27373 bytes. Every line ends with CR LF.
   Not stored: <out>/spp_gps_0759_events.pos. It is empty for this run.
   Rebuild:    run the command, then cmp <out>/spp_gps_0759.nmea with the stored file.
+  Platform:   section 3 (stored output made on macOS on ARM64).
 
 (b) Line kinds of the file
 

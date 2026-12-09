@@ -23,6 +23,11 @@
 //! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 (`dop=1.0`,
 //!   `src/solution.c:1350`) and prints 0 for the age of a single solution. Here `hdop: None`
 //!   prints 1.0 and `age: None` prints 0.0; a value in the field prints that value.
+//! - KD-R37-5, carry of the second. C tests the fraction of its time type against 0.995. The
+//!   calendar second of [`GgaFix::utc`] has lost low bits of that fraction, so the port tests
+//!   the fraction of the calendar second against 0.995 minus 2^-47 s (about 7.1e-15 s). It
+//!   carries a fraction in the 7.1e-15 s below 0.995 that C does not. Every carry of C is
+//!   also a carry here.
 
 use alloc::format;
 use alloc::string::String;
@@ -34,8 +39,8 @@ const TALKER: &str = "GP";
 /// HDOP that C prints. C: `dop=1.0`, `src/solution.c:1350`.
 const DEFAULT_HDOP: f64 = 1.0;
 
-/// Seconds of a minute. Minutes of an hour are the same number.
-const SIXTY: u64 = 60;
+/// Seconds of a minute. Where the code counts minutes of an hour it is the same number.
+const SECONDS_PER_MINUTE: u64 = 60;
 
 /// Hours of a day.
 const HOURS_PER_DAY: u64 = 24;
@@ -45,10 +50,14 @@ const HOURS_PER_DAY: u64 = 24;
 /// of 0.995 or more would print as 60.00 seconds.
 const SECOND_CARRY: f64 = 0.995;
 
-/// Float margin of the carry test (s). A calendar second such as 59.995 is stored a few
-/// units of the last bit below the decimal value, so the test takes a fraction within this
-/// margin below [`SECOND_CARRY`] as reaching it.
-const SECOND_CARRY_MARGIN: f64 = 1e-9;
+/// Margin of the carry test (s): 2^-47. C tests the fraction of `gtime_t`
+/// (`src/solution.c:1365`); the port gets a calendar second. `Time::to_calendar` adds the
+/// fraction to the whole seconds (`crates/rtklib2-core/src/time.rs:325`), and that sum is
+/// rounded to the nearest `f64`: for a second below 64 the step of `f64` is 2^-47, so the
+/// fraction changes by at most 2^-48. A fraction of C that is 0.995 or more thus comes back as
+/// 0.995 minus 2^-48 or more, and the margin of 2^-47 holds twice that. Known difference
+/// KD-R37-5.
+const SECOND_CARRY_MARGIN: f64 = 1.0 / 140_737_488_355_328.0;
 
 /// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. C:
 /// `pow(0.1,ndec)` with `ndec` 7, `src/rtkcmn.c:2091`; call with 7 at
@@ -161,7 +170,8 @@ fn degrees_minutes(angle: f64) -> (f64, f64) {
 ///
 /// C: `src/solution.c:1365-1366`. C adds the second to the integer `time` before
 /// `time2epoch`, so a carry from 59 s goes through the minute and the hour. The day is not
-/// printed, so a carry from 24 h gives hour 0.
+/// printed, so a carry from 24 h gives hour 0. The carry test has a margin (known difference
+/// KD-R37-5).
 fn clock(utc: &[f64; 6]) -> (u64, u64, f64) {
     let mut hour = utc[3] as u64;
     let mut minute = utc[4] as u64;
@@ -171,11 +181,11 @@ fn clock(utc: &[f64; 6]) -> (u64, u64, f64) {
         whole += 1;
         fraction = 0.0;
     }
-    if whole >= SIXTY {
-        whole -= SIXTY;
+    if whole >= SECONDS_PER_MINUTE {
+        whole -= SECONDS_PER_MINUTE;
         minute += 1;
-        if minute >= SIXTY {
-            minute -= SIXTY;
+        if minute >= SECONDS_PER_MINUTE {
+            minute -= SECONDS_PER_MINUTE;
             hour = (hour + 1) % HOURS_PER_DAY;
         }
     }
@@ -257,7 +267,7 @@ mod tests {
         text.split(',').nth(1).expect("time field")
     }
 
-    /// Source: C `src/solution.c:1357-1359`. The text has the talker, 14 commas, and the check
+    /// By hand from `src/solution.c:1357-1359`. The text has the talker, 14 commas, and the check
     /// sum of the bytes between `$` and `*`. By hand: the XOR of `GPGGA` is 0x56, and the 14
     /// commas (0x2C) cancel each other. Information about the shape; the stored C run has no
     /// epoch without a solution.
@@ -266,11 +276,15 @@ mod tests {
         assert_eq!(gga_empty(), "$GPGGA,,,,,,,,,,,,,,*56\r\n");
     }
 
-    /// Source: C `src/solution.c:1365` (carry before `time2epoch`) and `1371` (`%02.0f%02.0f%05.2f`).
+    /// By hand from `src/solution.c:1365` (carry before `time2epoch`) and `1371`
+    /// (`%02.0f%02.0f%05.2f`).
     #[test]
     fn second_carry_rule() {
         let below = gga(&fix(59.994));
         assert_eq!(time_field(&below), "125959.99");
+        // Far below the margin of KD-R37-5: no carry.
+        let just_below = gga(&fix(59.994_999_99));
+        assert_eq!(time_field(&just_below), "125959.99");
         let edge = gga(&fix(59.995));
         assert_eq!(time_field(&edge), "130000.00");
         // A carry goes through the day end: the hour is 0.
@@ -306,19 +320,12 @@ mod tests {
     }
 
     /// By hand from `src/rtkcmn.c:2092-2101`: arc seconds that round to 60 go to the minute,
-    /// and 60 minutes go to the degree.
+    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: without the
+    /// carry the text is `1060.0000000`, with it `1100.0000000`. A carry of the seconds into
+    /// a minute below 59 prints the same text with and without the carry block, so it has
+    /// no case here.
     #[test]
     fn minute_and_degree_carry() {
-        let almost_minute = 10.0 + 5.0 / 60.0 + 59.999_999_96 / 3600.0;
-        let text = gga(&GgaFix::new(
-            [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
-            almost_minute,
-            0.0,
-            0.0,
-            1,
-            1,
-        ));
-        assert!(text.contains(",1006.0000000,N,"), "{text}");
         let almost_degree = 10.0 + 59.0 / 60.0 + 59.999_999_96 / 3600.0;
         let text = gga(&GgaFix::new(
             [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
@@ -332,7 +339,7 @@ mod tests {
     }
 
     /// Altitude is height minus separation; the separation field is the separation;
-    /// `hdop`, `age` and `station` print as set. Format of `src/solution.c:1371-1375`.
+    /// `hdop`, `age` and `station` print as set. By hand from the format of `src/solution.c:1371-1375`.
     #[test]
     fn optional_fields_print() {
         let mut full = fix(0.0);
@@ -348,8 +355,8 @@ mod tests {
         );
     }
 
-    /// Source: table `nmea_solq`, `src/solution.c:98-110`, and the search at lines 1362-1363;
-    /// the `SOLQ_` numbers are at `src/rtklib.h:408-415`.
+    /// By hand from table `nmea_solq`, `src/solution.c:98-110`, and the search at lines
+    /// 1362-1363; the `SOLQ_` numbers are at `src/rtklib.h:408-415`.
     #[test]
     fn quality_rows_of_nmea_solq() {
         assert_eq!(gga_quality(SolutionStatus::Single), 1);
