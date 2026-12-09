@@ -194,10 +194,15 @@ pub(crate) fn send_block<S: NoWait>(
     if taken >= bytes.len() {
         return Ok(bytes.len());
     }
+    // The deadline comes first: when it fails, the socket is still in no-wait mode.
+    let deadline = deadline_after(timeout)?;
     socket.set_no_wait(false)?;
-    let result = write_before(socket, deadline_after(timeout)?, &bytes[taken..]);
-    socket.set_no_wait(true)?;
-    result.map(|()| bytes.len())
+    let result = write_before(socket, deadline, &bytes[taken..]);
+    let restored = socket.set_no_wait(true);
+    // The write error comes before the error of the restore.
+    result?;
+    restored?;
+    Ok(bytes.len())
 }
 
 /// The addresses of a host name or an address text, in the order of the system. The
@@ -1039,6 +1044,8 @@ mod tests {
         timeouts: Vec<Duration>,
         /// The modes that `set_no_wait` got, in order.
         modes: Vec<bool>,
+        /// When true, `set_no_wait(true)` records the mode and fails.
+        restore_fails: bool,
     }
 
     impl FakeSocket {
@@ -1049,6 +1056,7 @@ mod tests {
                 writes: Vec::new(),
                 timeouts: Vec::new(),
                 modes: Vec::new(),
+                restore_fails: false,
             }
         }
     }
@@ -1078,6 +1086,9 @@ mod tests {
     impl NoWait for FakeSocket {
         fn set_no_wait(&mut self, no_wait: bool) -> std::io::Result<()> {
             self.modes.push(no_wait);
+            if no_wait && self.restore_fails {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
             Ok(())
         }
     }
@@ -1244,6 +1255,35 @@ mod tests {
         let (result, socket) = block_run(vec![Err(ErrorKind::Interrupted.into())]);
         assert_eq!(result.expect("all"), 10);
         assert_eq!(socket.writes, [10, 10]);
+    }
+
+    // S8: a timeout that is too large for an `Instant` fails before the mode changes, so
+    // the socket stays in no-wait mode (the doc of `send_block`).
+    #[test]
+    fn send_block_too_large_timeout_keeps_no_wait_mode() {
+        let mut socket = FakeSocket::new(vec![Ok(3)], Duration::ZERO);
+        let result = send_block(&mut socket, &BLOCK, Duration::MAX);
+        assert_eq!(kind_of(result), ErrorKind::InvalidInput);
+        assert!(socket.modes.is_empty(), "{:?}", socket.modes);
+        assert_eq!(socket.writes, [10]);
+    }
+
+    // S9: the write error is given back even when the restore of the mode fails too.
+    #[test]
+    fn send_block_gives_the_write_error_before_the_restore_error() {
+        let mut socket = FakeSocket::new(
+            vec![Ok(3), Err(ErrorKind::ConnectionReset.into())],
+            Duration::ZERO,
+        );
+        socket.restore_fails = true;
+        let result = send_block(&mut socket, &BLOCK, TIMEOUT_10_S);
+        assert_eq!(kind_of(result), ErrorKind::ConnectionReset);
+        assert_eq!(socket.modes, [false, true]);
+        // A restore error alone is given back.
+        let mut socket = FakeSocket::new(vec![Ok(3)], Duration::ZERO);
+        socket.restore_fails = true;
+        let result = send_block(&mut socket, &BLOCK, TIMEOUT_10_S);
+        assert_eq!(kind_of(result), ErrorKind::PermissionDenied);
     }
 
     // Rule 11 (client socket): TCP_NODELAY (C `setsock` line 1037). Connecting to a
