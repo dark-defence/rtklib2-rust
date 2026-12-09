@@ -45,6 +45,10 @@ const COUNT_BITS: usize = 5;
 /// `619`).
 const TIME_STEP: f64 = 0.001;
 
+/// Two times of an epoch are the same when they differ by at most this (s)
+/// (`fabs(tt)>1E-9`, `src/rtcm3.c:370`).
+const SAME_TIME: f64 = 1e-9;
+
 /// The reason of an error for a message that is too short.
 const REASON_LENGTH: &str = "length error";
 
@@ -70,6 +74,9 @@ const CNR_BITS: usize = 8;
 /// Width of the GLONASS channel field, channel + 7 (`src/rtcm3.c:660`).
 const FCN_BITS: usize = 5;
 
+/// Offset of the GLONASS channel field (`fcn-7`, `src/rtcm3.c:671`).
+const FCN_OFFSET: i32 = 7;
+
 /// Width of the L2 code field (`src/rtcm3.c:411`).
 const CODE2_BITS: usize = 2;
 
@@ -78,6 +85,24 @@ const PR_DIFF_BITS: usize = 14;
 
 /// Bits of the L2 part of a satellite of 1004 and 1012 (`src/rtcm3.c:411-415`).
 const BAND2_BITS: usize = CODE2_BITS + PR_DIFF_BITS + PHASE_BITS + LOCK_BITS + CNR_BITS;
+
+/// Step of the pseudorange and of the pseudorange difference in m (`*0.02`,
+/// `src/rtcm3.c:372`, `429`, `676`, `731`).
+const PR_STEP: f64 = 0.02;
+
+/// Step of the carrier phase minus pseudorange in m (`*0.0005`, `src/rtcm3.c:376`).
+const PHASE_STEP: f64 = 0.0005;
+
+/// Step of the carrier to noise ratio in dB-Hz (`*0.25`, `src/rtcm3.c:380`).
+const CNR_STEP: f64 = 0.25;
+
+/// The phase value that means "not valid": `(int)0xFFF80000`, the smallest 20-bit number
+/// (`src/rtcm3.c:375`).
+const PHASE_INVALID: i32 = -(1 << (PHASE_BITS - 1));
+
+/// The L2 pseudorange difference that means "not valid": `(int)0xFFFFE000`, the smallest
+/// 14-bit number (`src/rtcm3.c:440`).
+const PR_DIFF_INVALID: i32 = -(1 << (PR_DIFF_BITS - 1));
 
 /// One ambiguity unit of GPS pseudoranges in m (`PRUNIT_GPS`, `src/rtcm3.c:55`).
 const PRUNIT_GPS: f64 = 299_792.458;
@@ -333,6 +358,89 @@ impl Rtcm3Decoder {
         let head = self.decode_head(frame, layout)?;
         self.obs_complete = !head.sync;
         Ok(!head.sync)
+    }
+
+    /// The body of the satellite loop of the four decoders: the records of the satellite in
+    /// the epoch under construction (`src/rtcm3.c:359-381`, `416-449`, `666-686`,
+    /// `721-753`). A satellite with no number is skipped.
+    fn store_satellite(
+        &mut self,
+        layout: &Layout,
+        time: Time,
+        band1: &Band1,
+        band2: Option<&Band2>,
+    ) {
+        let Some(satellite) = layout.satellite(band1.prn) else {
+            return;
+        };
+        if layout.glonass {
+            self.store_glonass_channel(band1.prn, band1.fcn);
+        }
+        // A new time starts a new epoch (`tt=timediff(rtcm->obs.data[0].time,rtcm->time)`).
+        if self
+            .first_obs_time()
+            .is_some_and(|first| (first - time).abs() > SAME_TIME)
+        {
+            self.clear_obs();
+        }
+        let Some(index) = self.obsindex(time, satellite) else {
+            return;
+        };
+        let channel = band1.fcn as i32 - FCN_OFFSET;
+        let pr1 =
+            f64::from(band1.pseudorange) * PR_STEP + f64::from(band1.ambiguity) * layout.pr_unit;
+        let phase1 = self.phase_of(layout, satellite, 0, channel, pr1, band1.phase);
+        let lli1 = self.lossoflock(satellite, 0, band1.lock);
+        let code1 = if band1.code == 0 {
+            Code::L1C
+        } else {
+            Code::L1P
+        };
+        let snr1 = Rtcm3Decoder::snratio(f64::from(band1.cnr) * CNR_STEP);
+        let record = self.obs_record(index);
+        record.pseudorange[0] = pr1;
+        if let Some(phase) = phase1 {
+            record.phase[0] = phase;
+        }
+        record.lli[0] = lli1;
+        record.snr[0] = snr1;
+        record.code[0] = Some(code1);
+        let Some(band2) = band2 else {
+            return;
+        };
+        let phase2 = self.phase_of(layout, satellite, 1, channel, pr1, band2.phase);
+        let lli2 = self.lossoflock(satellite, 1, band2.lock);
+        let snr2 = Rtcm3Decoder::snratio(f64::from(band2.cnr) * CNR_STEP);
+        let record = self.obs_record(index);
+        if band2.pr_diff != PR_DIFF_INVALID {
+            record.pseudorange[1] = pr1 + f64::from(band2.pr_diff) * PR_STEP;
+        }
+        if let Some(phase) = phase2 {
+            record.phase[1] = phase;
+        }
+        record.lli[1] = lli2;
+        record.snr[1] = snr2;
+        record.code[1] = Some(layout.code2(band2.code));
+    }
+
+    /// The carrier phase of a band in cycles, or `None` when the field is not valid:
+    /// `pr1*freq/CLIGHT+adjcp(ppr*0.0005*freq/CLIGHT)` (`src/rtcm3.c:375-378`, `432-435`,
+    /// `443-446`, `679-683`, `734-738`, `746-750`).
+    fn phase_of(
+        &mut self,
+        layout: &Layout,
+        satellite: Satellite,
+        band: usize,
+        channel: i32,
+        pr1: f64,
+        raw: i32,
+    ) -> Option<f64> {
+        if raw == PHASE_INVALID {
+            return None;
+        }
+        let freq = layout.frequency(band, channel);
+        let cp = self.adjcp(satellite, band, f64::from(raw) * PHASE_STEP * freq / CLIGHT);
+        Some(pr1 * freq / CLIGHT + cp)
     }
 }
 
