@@ -3178,7 +3178,8 @@ pub struct IonLine {
 /// The ION lines of a 3.04 file. A line is split at blanks, not at columns, because a value
 /// of 10 to the power n prints one digit more and moves the later columns (template (e)).
 /// The values are 4, or 3 for the first token `GAL` (C `out_iono_sys`,
-/// `src/rinex.c:2616-2619`). `None` when a value of a line does not parse.
+/// `src/rinex.c:2616-2619`). `None` when a line has a wrong count of values or a value
+/// that does not parse.
 pub fn ion_lines(text: &str) -> Option<Vec<IonLine>> {
     let mut lines = Vec::new();
     for (index, line) in text

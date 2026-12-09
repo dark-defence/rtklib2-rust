@@ -64,11 +64,12 @@ use crate::Error;
 /// `src/rinex.c:2632`.
 const VERSION_2_11: u16 = 211;
 
-/// First version with QZSS and BeiDou. C: `opt->rnxver>=302`, `src/rinex.c:2638`, `2800`,
-/// `3136`, `3170`.
+/// First version with QZSS and BeiDou. C: `opt->rnxver>=302`, `src/rinex.c:2638`, `2800`;
+/// `opt->rnxver<302`, `3136`, `3170`.
 const VERSION_3_02: u16 = 302;
 
-/// First version with NavIC. C: `opt->rnxver>=303`, `src/rinex.c:2644`, `2801`, `3204`.
+/// First version with NavIC. C: `opt->rnxver>=303`, `src/rinex.c:2644`, `2801`;
+/// `opt->rnxver<303`, `3204`.
 const VERSION_3_03: u16 = 303;
 
 /// First version with the GLONASS line of flags, `dtaun`, accuracy and extended health.

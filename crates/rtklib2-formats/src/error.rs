@@ -80,7 +80,7 @@ pub enum Error {
         /// The token as given.
         token: String,
     },
-    /// A navigation record whose system does not fit the kind of the file (KD-NW2).
+    /// Navigation record whose system does not fit the file kind (KD-NW2).
     NavFileKind {
         /// What is wrong.
         reason: &'static str,

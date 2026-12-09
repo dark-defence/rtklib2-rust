@@ -425,7 +425,7 @@ fn local_round_trip(
 /// written text equals the C text. A failing assert prints no value of a local file, only
 /// ids and counts.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_rinex_nav_writer_roundtrip() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -567,8 +567,8 @@ fn header_text(header: &NavHeader) -> (bool, String) {
     (written, out)
 }
 
-/// 20 chars of text and the label, the form `%-20s` of the version line and of
-/// `END OF HEADER`.
+/// Text padded to 60 chars, then the label padded to 20: the form `%-60.60s%-20s` of
+/// `COMMENT` (`src/rinex.c:2768`) and `%60s%-20s` of `END OF HEADER` (`2774`).
 fn label(text: &str, label: &str) -> String {
     format!("{text:<60}{label:<20}")
 }
