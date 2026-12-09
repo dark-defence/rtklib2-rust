@@ -1060,4 +1060,56 @@ mod tests {
             }
         ));
     }
+
+    /// Starts a server with no logs on test streams.
+    fn start_plain(
+        config: ServerConfig,
+        input: TestStream,
+        outputs: Vec<TestStream>,
+    ) -> StreamServer {
+        let logs = (0..=outputs.len()).map(|_| None).collect();
+        let outputs = outputs.into_iter().map(boxed).collect();
+        StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start")
+    }
+
+    #[test]
+    fn bytes_that_a_stream_does_not_take_are_dropped() {
+        // Three blocks of 1000 bytes. A stream that takes none drops 3000; one that
+        // takes half of each block drops 1500. The other output gets every byte.
+        for (take, dropped) in [(Take::Nothing, 3000), (Take::Half, 1500)] {
+            let (input, input_probe) = test_stream();
+            let (mut slow, _) = test_stream();
+            slow.take = take;
+            let (full, full_probe) = test_stream();
+            for _ in 0..3 {
+                input_probe.give(&[1u8; 1000]);
+            }
+            let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+            let server = start_plain(config, input, vec![slow, full]);
+            wait_until("every byte", || full_probe.written_len() == 3000);
+            wait_until("dropped", || server.status().streams[1].dropped == dropped);
+            let status = server.stop();
+            assert_eq!(status.streams[1].bytes_written, 3000 - dropped);
+            assert_eq!(status.streams[2].dropped, 0);
+            assert_eq!(status.streams[2].bytes_written, 3000);
+        }
+    }
+
+    #[test]
+    fn failed_stream_is_not_called_again() {
+        let (input, input_probe) = test_stream();
+        let (mut failing, failing_probe) = test_stream();
+        failing.fail_write = true;
+        input_probe.give(&[1u8; 1000]);
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![failing]);
+        wait_until("state Error", || {
+            server.status().streams[1].state == StreamState::Error
+        });
+        input_probe.give(&[2u8; 1000]);
+        wait_until("dropped", || server.status().streams[1].dropped == 2000);
+        let status = server.stop();
+        let message = status.streams[1].message.clone().unwrap_or_default();
+        assert!(message.contains("test failure"), "message: {message}");
+        assert_eq!(failing_probe.write_calls.load(Ordering::SeqCst), 1);
+    }
 }
