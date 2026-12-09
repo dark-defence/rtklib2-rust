@@ -1,12 +1,13 @@
 //! Tests of the observation types of the converter (`rtklib2_formats::convert::obstypes`,
 //! task RR-104).
 //!
-//! Source of expected values: the type lines (`# / TYPES OF OBSERV`, `SYS / # / OBS
-//! TYPES`) of the local C output of `convbin` (section 10 of
-//! `testdata/reference/commands.txt`, Q3, never in Git): run 1 (2.11, `-ro -MULTICODE
-//! -od -os`), run 2 (3.04, the same options) and run 9 (3.04, `-od -os` with the combined
-//! codes of C). The tests of single rules, by hand from the C lines, are unit tests in
-//! `src/convert/obstypes.rs` and `src/ubx/ids.rs`; they are no check against C output.
+//! Source of expected values: the type lines (`# / TYPES OF OBSERV`,
+//! `SYS / # / OBS TYPES`) of the local C output of `convbin` (section 10 of
+//! `testdata/reference/commands.txt`, Q3, never in Git): run 1 (2.11,
+//! `-ro -MULTICODE -od -os`), run 2 (3.04, the same options) and run 9 (3.04, `-od -os`
+//! with the combined codes of C). The tests of single rules, by hand from the C lines,
+//! are unit tests in `src/convert/obstypes.rs` and `src/ubx/ids.rs`; they are no check
+//! against C output.
 //!
 //! The local test prints nothing. It compares with `assert!` and an id, never with a
 //! macro that shows a value.
@@ -29,7 +30,8 @@ use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask, select_obs_types}
 use rtklib2_formats::rinex::{ObsHeader, write_obs_header};
 use rtklib2_formats::ubx::ids::combined_code;
 
-/// Systems of C `navsys` (`app/consapp/convbin/convbin.c:435`), the order of `RNX_SYSTEMS`.
+/// Systems of C `navsys` (`app/consapp/convbin/convbin.c:435`), the order of
+/// `RNX_SYSTEMS`.
 const ALL_SYSTEMS: [System; 7] = [
     System::Gps,
     System::Glonass,
@@ -58,7 +60,8 @@ const LABEL_TYPES_3: &str = "SYS / # / OBS TYPES";
 /// Width of the count in a first type line of version 2 (`%6d`, `src/rinex.c:2108`).
 const COUNT_WIDTH_2: usize = 6;
 
-/// Columns of the count in a first type line of version 3 (`%c  %3d`, `src/rinex.c:2118`).
+/// Columns of the count in a first type line of version 3 (`%c  %3d`,
+/// `src/rinex.c:2118`).
 const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
 /// The codes of one system seen in the data and the kinds seen for each, in the order of
@@ -151,8 +154,8 @@ fn written_type_lines(
     type_lines(&text, label)
 }
 
-/// The count of each system of the first lines of version 3, in record order (G R E S J
-/// C I). A system with no line has 0.
+/// The count of each system of the first lines of version 3, in record order (G R E S J C
+/// I). A system with no line has 0.
 fn counts_3(lines: &[String]) -> [u64; RECORD_SYSTEMS] {
     let mut counts = [0; RECORD_SYSTEMS];
     for line in lines.iter().filter(|line| !line.starts_with(' ')) {
