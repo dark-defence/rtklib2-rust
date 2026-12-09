@@ -1473,32 +1473,32 @@ src/stream.c	817	readfile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2
 src/stream.c	888	writefile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		write of a plain file and of standard output; missing: swap files and time tag (RR-90); no test checks it against C: the write	
 src/stream.c	962	syncfile	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	
 src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: user, password, address, port, mountpoint and string parts	
-src/stream.c	1009	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1011	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1015	setsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1044	accept_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1067	connect_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1099	recv_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1126	send_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1149	gentcp	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1219	discontcp	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1229	opentcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1253	closetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1266	updatetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1289	accsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1326	waittcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1338	readtcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1365	writetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1392	statetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
+src/stream.c	1009	errsock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::io::Error	
+src/stream.c	1011	errsock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::io::Error	
+src/stream.c	1015	setsock	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::set_socket_options		TCP_NODELAY; missing: receive and send buffer size (KD-TC1, std has no setter); no test checks it against C: the socket options	
+src/stream.c	1044	accept_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		accept without wait; no test checks it against C: the accept	
+src/stream.c	1067	connect_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::connect_first		connect with a timeout; no test checks it against C: the connect	
+src/stream.c	1099	recv_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/read_result.rs::map_read_result crates/rtklib2-stream/src/tcp.rs::TcpClientStream		read without wait; no test checks it against C: the receive	
+src/stream.c	1126	send_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::write_now crates/rtklib2-stream/src/tcp.rs::send_block crates/rtklib2-stream/src/tcp.rs::TcpClientStream		write without wait; server: rest of a taken part with a wait up to the timeout (KD-TC4); no test checks it against C: the send	
+src/stream.c	1149	gentcp	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream crates/rtklib2-stream/src/tcp.rs::lookup		method TcpServerStream::bind and the name lookup of the client (KD-TC9); no test checks it against C: socket set-up	
+src/stream.c	1219	discontcp	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream crates/rtklib2-stream/src/tcp.rs::Reconnect		disconnect and reconnect wait; no test checks it against C: the disconnect	
+src/stream.c	1229	opentcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		method bind; no test checks it against C: the open	
+src/stream.c	1253	closetcpsvr	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the sockets	
+src/stream.c	1266	updatetcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		state and message; no test checks it against C: the state and the message	
+src/stream.c	1289	accsock	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		at most 32 clients; no test checks it against C: the accept	
+src/stream.c	1326	waittcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the wait	
+src/stream.c	1338	readtcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the read	
+src/stream.c	1365	writetcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the write	
+src/stream.c	1392	statetcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the state	
 src/stream.c	1397	statextcp	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	1413	statextcpsvr	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	1431	consock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1462	opentcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1484	closetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1492	waittcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1516	readtcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1540	writetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
+src/stream.c	1431	consock	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream crates/rtklib2-stream/src/tcp.rs::Reconnect		no test checks it against C: the connect	
+src/stream.c	1462	opentcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the open	
+src/stream.c	1484	closetcpcli	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the socket	
+src/stream.c	1492	waittcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream crates/rtklib2-stream/src/tcp.rs::Reconnect		no test checks it against C: the wait and the inactivity timeout	
+src/stream.c	1516	readtcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the read	
+src/stream.c	1540	writetcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the write	
+src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the state	
 src/stream.c	1566	statextcpcli	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Done			crates/rtklib2-formats/src/ntrip.rs::base64_encode	crates/rtklib2-formats/src/ntrip.rs::base64_matches_rfc4648_section_10		
 src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
@@ -1549,7 +1549,7 @@ src/stream.c	2642	statemembuf	Streams, NTRIP, downloads	New	RR-221
 src/stream.c	2647	statexmembuf	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out					replaced by Rust means: std::net does the Windows socket start (WSAStartup)	yes
 src/stream.c	2681	strinit	Streams, NTRIP, downloads	Out					replaced by Rust means: a stream exists only after open_stream	yes
-src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/stream.rs::open_stream		missing: tcpsvr and tcpcli (RR-85), file options (RR-90), ntrip client stream (RR-144), ntrips (RR-92), ntripc (RR-93), udpsvr and udpcli (RR-94), membuf (RR-221), ftp and http (RR-225); no test checks it against C: open of file, standard input and output, and serial	yes
+src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/stream.rs::open_stream		missing: file options (RR-90), ntrip client stream (RR-144), ntrips (RR-92), ntripc (RR-93), udpsvr and udpcli (RR-94), membuf (RR-221), ftp and http (RR-225); no test checks it against C: open of file, standard input and output, serial, and TCP server and client	yes
 src/stream.c	2840	strclose	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the stream	yes
 src/stream.c	2882	strsync	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	yes
 src/stream.c	2895	strlock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::sync::Mutex	yes

@@ -18,7 +18,10 @@ use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::{MAX_SOURCE_TABLE, NtripClient, NtripSettings, source_table};
 
-const TIMEOUT: Duration = Duration::from_secs(10);
+mod loopback;
+
+use loopback::{TIMEOUT, accept_before};
+
 const SHORT_TIMEOUT: Duration = Duration::from_millis(400);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -47,27 +50,6 @@ fn caster(handler: Handler) -> Caster {
         port,
         release,
         thread,
-    }
-}
-
-/// Accepts one connection; panics when none comes in `TIMEOUT`, so that a client that
-/// failed before it connected makes the test fail, not hang.
-fn accept_before(listener: &TcpListener) -> TcpStream {
-    listener.set_nonblocking(true).unwrap();
-    let start = Instant::now();
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                // Some systems keep the flag of the listener on the new stream.
-                stream.set_nonblocking(false).unwrap();
-                return stream;
-            }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                assert!(start.elapsed() < TIMEOUT, "no connection to the caster");
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            Err(error) => panic!("accept failed: {error}"),
-        }
     }
 }
 
