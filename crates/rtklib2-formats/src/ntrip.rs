@@ -34,8 +34,9 @@
 //! - KD-N2: [`caster_decision`] gives [`CasterDecision::NeedMore`] for a request that
 //!   lacks `GET`, the line end after it, `User-Agent:` or the line end after that. C
 //!   drops the client at once with no answer (1968-1973), also when the rest of the
-//!   request is still on its way. With the whole request in one read, both decide the
-//!   same.
+//!   request is still on its way. With a request that has all four parts in one read,
+//!   both decide the same. A request that never gets them: C drops it at once, the port
+//!   waits until 32767 bytes or the caller closes.
 //! - KD-N3: [`client_answer`] and [`server_answer`] refuse with a text only when the
 //!   line end is there (CR, or a 0 byte); [`server_answer`] also when 32 bytes came
 //!   (`MAXSTATMSG`, 105). C refuses at once with the bytes it has: server text is the
@@ -328,7 +329,8 @@ fn too_long_or_more(received: &[u8]) -> Answer {
 /// One `STR` line of a source table, fields in the order after `STR`.
 ///
 /// The order is that of the 17 fields that the C GUIs write for the caster
-/// (`app/qtapp/appcmn_qt/mntpoptdlg.cpp:33-49`, `app/winapp/appcmn/mntpoptdlg.cpp:49-52`);
+/// (`app/qtapp/appcmn_qt/mntpoptdlg.cpp:33-49`,
+/// `app/winapp/appcmn/mntpoptdlg.cpp:49-52`);
 /// `misc` is from NTRIP 1.0 only. The NTRIP 1.0 document was not at hand: `misc` and
 /// the meanings that the sources do not agree on are unverified. A number or a flag
 /// that is empty or bad is `None`. Text fields keep the text as it is.
@@ -970,9 +972,19 @@ ENDSOURCETABLE\r\n";
         alloc::format!("{url_line}\r\nUser-Agent: NTRIP test\r\n{extra}\r\n").into_bytes()
     }
 
+    /// Header line built in the test, apart from `basic_authorization` of the code
+    /// under test; the value comes from `base64_encode` (RFC 4648 vectors).
+    fn auth_line(user: &str, password: &str) -> String {
+        let credentials = alloc::format!("{user}:{password}");
+        alloc::format!(
+            "Authorization: Basic {}\r\n",
+            base64_encode(credentials.as_bytes())
+        )
+    }
+
     /// The good header of the tests.
     fn good_auth() -> String {
-        basic_authorization(USER, PASSWORD)
+        auth_line(USER, PASSWORD)
     }
 
     /// The good header with its first base64 symbol changed.
@@ -1003,7 +1015,7 @@ ENDSOURCETABLE\r\n";
             let good = request(&alloc::format!("GET /MOUNT {proto}"), "");
             assert_eq!(caster_decision(&good, "MOUNT", "", ""), accepted());
         }
-        // Bytes after the empty line change nothing: C drops them (`CasterDecision::Accept`).
+        // Bytes after the empty line: C drops them (`CasterDecision::Accept`).
         let mut good = request("GET /MOUNT HTTP/1.0", "");
         good.extend_from_slice(b"junk");
         assert_eq!(caster_decision(&good, "MOUNT", "", ""), accepted());
@@ -1088,7 +1100,7 @@ ENDSOURCETABLE\r\n";
         assert_eq!(caster_decision(&good, "MOUNT", USER, PASSWORD), accepted());
         // Empty user with a password: the text is `:` and the password
         // (`src/stream.c:1994`); the header of `user` does not match it.
-        let empty_user = request(line, &basic_authorization("", PASSWORD));
+        let empty_user = request(line, &auth_line("", PASSWORD));
         assert_eq!(
             caster_decision(&empty_user, "MOUNT", "", PASSWORD),
             accepted()
