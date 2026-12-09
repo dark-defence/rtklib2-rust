@@ -89,9 +89,9 @@
 //!
 //! Not a difference: the subframes of B1I and B2I of one satellite share one buffer (C has one
 //! row set for each satellite); the new-record rule uses the `toe` only (the GPS rule uses more
-//! values); the D1 row 4 is not used, and the row 5 is read only for its page number: C
-//! reads it in the page test right after storing it (`src/rcvraw.c:654`), the port reads the
-//! same bits from the words that came in.
+//! values); C never reads the row of the D1 subframe 4, and reads the row of the subframe 5
+//! only right after it stores it: the page test (`src/rcvraw.c:654`; the port reads the same
+//! bits from the words that came in) and the UTC values (`src/rcvraw.c:656-662`, KB3).
 //!
 //! # Time
 //!

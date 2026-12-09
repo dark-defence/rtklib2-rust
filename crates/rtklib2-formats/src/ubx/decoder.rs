@@ -138,9 +138,9 @@ impl UbxDecoder {
         }
     }
 
-    /// The last Galileo ionosphere values, see
-    /// [`SfrbxDecoder::galileo_ionosphere`] (C `raw->nav.ion_gal`). Pages that wait for
-    /// the first epoch count only after that epoch (KD-UD1). I/NAV only (KE2 of
+    /// The last Galileo ionosphere values, see [`SfrbxDecoder::galileo_ionosphere`] (C
+    /// `raw->nav.ion_gal`). Pages that wait for the first epoch count only after that
+    /// epoch (KD-UD1). I/NAV only (KE2 of
     /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
     pub fn galileo_ionosphere(&self) -> Option<GalileoIonosphere> {
         self.sfrbx.galileo_ionosphere()
