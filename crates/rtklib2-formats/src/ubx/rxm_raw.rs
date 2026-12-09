@@ -330,13 +330,14 @@ pub(crate) mod tests {
     }
 
     /// The time is `week` and `iTOW * 0.001` (`src/rcv/ublox.c:326`): 345600500 ms are
-    /// 345600.5 s. K4: the week and the second come from `Time::to_gps_week`.
+    /// 345600.5 s, by hand from that line. K4: the week and the second come from
+    /// `Time::to_gps_week`.
     #[test]
     fn epoch_time_and_values() {
         let epoch = message(&[rec(18)]).epoch().unwrap();
         let (week, tow) = epoch.time.to_gps_week();
         assert_eq!(week, 1481);
-        assert!((tow - 345_600.5).abs() < 1e-6);
+        assert_eq!(tow, f64::from(345_600_500_u32) * 0.001);
         assert_eq!(epoch.satellites.len(), 1);
         let sat = &epoch.satellites[0];
         assert_eq!(sat.satellite.to_string(), "G18");
@@ -423,15 +424,16 @@ pub(crate) mod tests {
         assert_eq!(epoch.satellites[0].signals[0].pseudorange, Some(1.0));
     }
 
-    /// KD-U6-4: no cap at 96 records (C `i<MAXOBS`, `src/rcv/ublox.c:340`). 97 records
-    /// use the PRN 1 to 32 three times (97 = 32 + 32 + 32 + 1), so the 97 records are read
-    /// and the epoch holds the 32 satellites.
+    /// KD-U6-4: no cap at 96 records (C `i<MAXOBS`, `src/rcv/ublox.c:340`). 97 records:
+    /// PRN 1 to 32 three times, then SBAS PRN 120 as record 97. All 97 are read and the
+    /// epoch holds 33 satellites; with the cap of C, PRN 120 is not in it.
     #[test]
     fn more_than_96_records_are_read() {
-        let records: Vec<RxmRawRecord> = (0..97u8).map(|n| rec(1 + n % 32)).collect();
+        let mut records: Vec<RxmRawRecord> = (0..96u8).map(|n| rec(1 + n % 32)).collect();
+        records.push(rec(120));
         let message = message(&records);
         assert_eq!(message.records.len(), 97);
-        assert_eq!(message.epoch().unwrap().satellites.len(), 32);
+        assert_eq!(message.epoch().unwrap().satellites.len(), 33);
     }
 
     /// The length rule: payload below `8 + 24 * numSV` is an error (KD-U6-1); a longer

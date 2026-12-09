@@ -285,6 +285,7 @@ mod tests {
         events.clear();
 
         decoder.push_frame(&raw_frame(0, &[18]), &mut events);
+        decoder.push_frame(&raw_frame(0, &[18]), &mut events);
         let mut short = raw_payload(RAW_ITOW_MS, RAW_WEEK, &[rec(18)]);
         short.pop();
         let short = Frame::new(RxmRaw::CLASS, RxmRaw::ID, short).unwrap();
@@ -297,7 +298,7 @@ mod tests {
                 stats.bad_messages,
                 stats.rawx_without_epoch
             ),
-            (1, 1, 0)
+            (2, 1, 0)
         );
     }
 
@@ -340,12 +341,16 @@ mod tests {
         assert_eq!(got, expected);
         assert_eq!(decoder.stats(), DecoderStats::default());
 
-        // After the first epoch a subframe is decoded at once with the last epoch time.
+        // After the first epoch a subframe is decoded at once with the last epoch time: the
+        // ionosphere subframe again gives its Klobuchar event.
         events.clear();
-        decoder.push_frame(&sfrb_frame(SUBFRAME_PRN, &sf3), &mut events);
+        decoder.push_frame(&sfrb_frame(SUBFRAME_PRN, &ion), &mut events);
         assert!(
-            events.is_empty(),
-            "a second set of the same words gives nothing"
+            matches!(
+                events.as_slice(),
+                [RawEvent::Navigation(NavEvent::Klobuchar(_))]
+            ),
+            "expected one Klobuchar event, got {events:?}"
         );
     }
 
