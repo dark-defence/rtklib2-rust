@@ -44,7 +44,7 @@
 use core::fmt::Write;
 
 use rtklib2_core::atmos::Klobuchar;
-use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, sisa_value};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
@@ -515,24 +515,6 @@ fn ura_value(sva: i32) -> f64 {
         .unwrap_or(URA_UNKNOWN)
 }
 
-/// Galileo SISA index to nominal value (m). C: `sisa_value`, `src/rinex.c:216-224`.
-fn sisa_value(sisa: i32) -> f64 {
-    // C: ranges and steps of lines 219-222.
-    if sisa < 0 {
-        SISA_UNKNOWN
-    } else if sisa <= 49 {
-        f64::from(sisa) * 0.01
-    } else if sisa <= 74 {
-        0.5 + f64::from(sisa - 50) * 0.02
-    } else if sisa <= 99 {
-        1.0 + f64::from(sisa - 75) * 0.04
-    } else if sisa <= 125 {
-        2.0 + f64::from(sisa - 100) * 0.16
-    } else {
-        SISA_UNKNOWN
-    }
-}
-
 /// Group delays `tgd[0]` and `tgd[1]` of the record; 0 for a value the record has not.
 fn group_delays(eph: &Ephemeris) -> [f64; 2] {
     match eph.group_delay {
@@ -643,7 +625,7 @@ pub fn write_ephemeris(
     // C: spare values are 0.0 (`src/rinex.c:2851`, `2870`, `2892`).
     let flag = if has_flag { f64::from(eph.flag) } else { 0.0 };
     let accuracy = if system == System::Galileo {
-        sisa_value(i32::from(eph.sva))
+        sisa_value(eph.sva).unwrap_or(SISA_UNKNOWN)
     } else {
         ura_value(i32::from(eph.sva))
     };
@@ -802,30 +784,6 @@ mod tests {
         assert_eq!(ura_value(15), 8192.0);
         assert_eq!(ura_value(-1), 8192.0);
         assert_eq!(ura_value(255), 8192.0);
-    }
-
-    #[test]
-    fn sisa_values_of_c() {
-        // By hand from `src/rinex.c:218-223`: the end and the start of each range.
-        let cases: [(i32, f64); 14] = [
-            (-1, -1.0),
-            (0, 0.0),
-            (49, 0.49),
-            (50, 0.5),
-            (74, 0.98),
-            (75, 1.0),
-            (99, 1.96),
-            (100, 2.0),
-            (125, 6.0),
-            (126, -1.0),
-            (255, -1.0),
-            (1, 0.01),
-            (51, 0.52),
-            (76, 1.04),
-        ];
-        for (index, value) in cases {
-            assert!((sisa_value(index) - value).abs() < 1e-12, "{index}");
-        }
     }
 
     // `bdt0` is 2006-01-01, `src/rtkcmn.c:1749`; the week of BDT starts there.
