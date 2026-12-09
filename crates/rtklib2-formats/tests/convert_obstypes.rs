@@ -57,11 +57,11 @@ const LABEL_TYPES_2: &str = "# / TYPES OF OBSERV";
 /// Label of the type lines of version 3.
 const LABEL_TYPES_3: &str = "SYS / # / OBS TYPES";
 
-/// Width of the count in a first type line of version 2 (`%6d`, `src/rinex.c:2108`).
+/// Width of the count in a first type line of version 2 (`%6d`, `src/rinex.c:2099`).
 const COUNT_WIDTH_2: usize = 6;
 
 /// Columns of the count in a first type line of version 3 (`%c  %3d`,
-/// `src/rinex.c:2118`).
+/// `src/rinex.c:2124`).
 const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
 /// The codes of one system seen in the data and the kinds seen for each, in the order of
@@ -224,9 +224,11 @@ fn local_convert_obstypes() {
 
     let plain = scan(&log.epochs, false);
     let combined = scan(&log.epochs, true);
-    // The scan order is the order of the data. C sorts the codes of each system
-    // (`sort_obstype`), so the reverse scan order must give the C lines too: it makes the
-    // sort do work. Equal keys have no part here: they would give an order of their own.
+    // Scan order is data order. C sorts the codes of each system (`sort_obstype`). For
+    // distinct keys (frequency index, priority) the sorted order does not depend on the
+    // input order, so the reverse scan order must give the C lines too: it makes the sort
+    // do work. Premise: no two codes of one system share a key. Equal keys can change
+    // place with the input order, so T4b, T7b or T10b would fail then (no false pass).
     let plain_reversed: Vec<_> = plain.iter().rev().copied().collect();
     let combined_reversed: Vec<_> = combined.iter().rev().copied().collect();
 

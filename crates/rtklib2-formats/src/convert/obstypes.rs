@@ -11,15 +11,16 @@
 //! frequency and priority, and each kind (code, phase, Doppler, strength) that was seen
 //! and is asked for becomes one type.
 //!
-//! RINEX 4 (`ver4code`) is not ported.
-//!
-//! Known differences from C (valid input gives the C result):
+//! Known differences from C (other input gives the C result):
 //!
 //! * KD-OT1: a token of `-mask` or `-nomask` that C skips (`convbin.c:329`, `337`, `339`)
 //!   gives [`Error::SignalMask`]. An empty piece between commas is skipped, as C does
 //!   (`strtok_r`, `convbin.c:328`).
 //! * KD-OT2: `-f` outside 1 to 7 gives [`Error::ObsTypes`]. C takes 0 as no frequency and
 //!   a value above 7 as 7 (`convbin.c:606-612`).
+//! * KD-OT3: version 400 or above (RINEX 4) gives [`Error::UnsupportedVersion`]. C checks
+//!   the codes against table `ver4code` (`src/convrnx.c:415-421`); epic D8 has only
+//!   versions 2.10 to 2.12 and 3.00 to 3.05.
 
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
@@ -28,13 +29,14 @@ use crate::Error;
 use crate::rinex::ObsTypes;
 use crate::rinex::write_obs::{MAX_OBS_TYPES, RNX_SYSTEMS};
 
-/// Last RINEX version number of version 2 (`rnxver<=299`, `src/convrnx.c:447`).
+/// Last RINEX version number of version 2 (`rnxver<=299`, `src/convrnx.c:438`).
 const VERSION_2_LAST: u16 = 299;
 
-/// First version number of RINEX 3 (`rnxver>=300`, `src/convrnx.c:419`).
+/// First version number of RINEX 3 (`rnxver>=300`, `src/convrnx.c:422`).
 const VERSION_3_FIRST: u16 = 300;
 
-/// First version number of RINEX 4 (`rnxver>=400`, `src/convrnx.c:411`). Not ported.
+/// First version number of RINEX 4 (`rnxver>=400`, `src/convrnx.c:415`). Not ported
+/// (KD-OT3).
 const VERSION_4_FIRST: u16 = 400;
 
 /// First version number that has the L1C/L2C names of version 2 (`rnxver>=212`,
@@ -83,7 +85,7 @@ const VER3_ATTRIBUTES: &str =
 
 /// Kinds of one observation code: which values were seen, or which are asked for. C: bit
 /// `j` of `types[i]` (`src/convrnx.c:798-803`) and of `opt->obstype` (`OBSTYPE_PR`,
-/// `OBSTYPE_CP`, `OBSTYPE_DOP`, `OBSTYPE_SNR`, `src/rtklib.h:302-306`).
+/// `OBSTYPE_CP`, `OBSTYPE_DOP`, `OBSTYPE_SNR`, `src/rtklib.h:303-306`).
 ///
 /// The default has no kind. The C default of the options is code and phase
 /// (`app/consapp/convbin/convbin.c:434`); `-od` adds Doppler and `-os` adds strength
@@ -348,7 +350,7 @@ fn sort_obstype(system: System, entries: &mut [(Code, ObsKinds)]) {
 /// # Errors
 ///
 /// [`Error::ObsTypes`] for `frequencies` outside 1 to 7 (KD-OT2).
-/// [`Error::UnsupportedVersion`] for version 4 and later.
+/// [`Error::UnsupportedVersion`] for version 400 and above (KD-OT3).
 pub fn select_obs_types(
     version: u16,
     seen: &[(System, Code, ObsKinds)],
