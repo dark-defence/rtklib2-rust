@@ -16,6 +16,9 @@ use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
 use crate::Error;
 use crate::navmsg::bits::Cursor;
+use rtklib2_core::consts::{CLIGHT, FREQL1, FREQL2};
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
 /// Message numbers (`src/rtcm3.c:2742-2753`).
@@ -73,11 +76,18 @@ const CODE2_BITS: usize = 2;
 /// Width of the L2 pseudorange difference (`getbits(..,14)`, `src/rtcm3.c:412`).
 const PR_DIFF_BITS: usize = 14;
 
+/// Bits of the L2 part of a satellite of 1004 and 1012 (`src/rtcm3.c:411-415`).
+const BAND2_BITS: usize = CODE2_BITS + PR_DIFF_BITS + PHASE_BITS + LOCK_BITS + CNR_BITS;
+
 /// One ambiguity unit of GPS pseudoranges in m (`PRUNIT_GPS`, `src/rtcm3.c:55`).
 const PRUNIT_GPS: f64 = 299_792.458;
 
 /// One ambiguity unit of GLONASS pseudoranges in m (`PRUNIT_GLO`, `src/rtcm3.c:56`).
 const PRUNIT_GLO: f64 = 599_584.916;
+
+/// First PRN that is an SBAS satellite in 1002 and 1004: the PRN field of 40 to 63 is the
+/// PRN 120 to 143 (`prn<40`, `prn+=80`, `src/rtcm3.c:359-364`).
+const SBAS_FIRST_FIELD: u8 = 40;
 
 /// What differs between the GPS and the GLONASS messages.
 struct Layout {
@@ -95,6 +105,58 @@ struct Layout {
     amb_bits: usize,
     /// The ambiguity unit in m.
     pr_unit: f64,
+}
+
+impl Layout {
+    /// Bits of one satellite, with the L2 part when `dual`: 74, 125, 79 and 130 for 1002,
+    /// 1004, 1010 and 1012 (`i+74`, `i+125`, `src/rtcm3.c:351`, `403`, `657`, `707`).
+    const fn satellite_bits(&self, dual: bool) -> usize {
+        let l1 = PRN_BITS
+            + CODE_BITS
+            + self.fcn_bits
+            + self.pr_bits
+            + PHASE_BITS
+            + LOCK_BITS
+            + self.amb_bits
+            + CNR_BITS;
+        if dual { l1 + BAND2_BITS } else { l1 }
+    }
+
+    /// The satellite of a PRN field (`satno`, `src/rtcm3.c:359-365`, `666`).
+    fn satellite(&self, prn: u8) -> Option<Satellite> {
+        let satellite = if self.glonass {
+            Satellite::new(System::Glonass, prn)
+        } else if prn < SBAS_FIRST_FIELD {
+            Satellite::new(System::Gps, prn)
+        } else {
+            Satellite::new(System::Sbas, prn + 80)
+        };
+        satellite.ok()
+    }
+
+    /// The code of the L2 signal of a code field (`L2codes[code2]`, `src/rtcm3.c:396`,
+    /// `449`; `code2?CODE_L2P:CODE_L2C`, `src/rtcm3.c:753`).
+    fn code2(&self, field: u32) -> Code {
+        if self.glonass {
+            if field == 0 { Code::L2C } else { Code::L2P }
+        } else {
+            [Code::L2X, Code::L2P, Code::L2D, Code::L2W][field as usize & 3]
+        }
+    }
+
+    /// The carrier frequency of band 0 (L1) or 1 (L2) in Hz. GLONASS has a frequency for
+    /// each channel number: -7 to 6 (`code2freq`, `src/rtcm3.c:680`, `747`); C gives 0
+    /// for another channel.
+    fn frequency(&self, band: usize, channel: i32) -> f64 {
+        if self.glonass {
+            let code = if band == 0 { Code::L1C } else { Code::L2C };
+            code.glonass_frequency(channel).unwrap_or(0.0)
+        } else if band == 0 {
+            FREQL1
+        } else {
+            FREQL2
+        }
+    }
 }
 
 /// The layout of 1001 to 1004.
@@ -118,6 +180,13 @@ const GLONASS: Layout = Layout {
     amb_bits: 7,
     pr_unit: PRUNIT_GLO,
 };
+
+const _: () = assert!(
+    GPS.satellite_bits(false) == 74
+        && GPS.satellite_bits(true) == 125
+        && GLONASS.satellite_bits(false) == 79
+        && GLONASS.satellite_bits(true) == 130
+);
 
 /// The L1 fields of a satellite.
 struct Band1 {
