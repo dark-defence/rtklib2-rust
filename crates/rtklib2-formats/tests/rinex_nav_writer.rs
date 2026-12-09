@@ -468,12 +468,16 @@ fn local_rinex_nav_writer_roundtrip() {
 // - 4: e = 1, digits 4e11. 108000: e = floor(5.03+1) = 6, digits 1.08e11.
 // - 1481: e = 4, digits 1.481e11. 125: e = 3, digits 1.25e11. 107986: e = 6.
 // - 0.02: e = floor(-1.70+1) = -1, digits 0.02e13 = 2e11.
+// - IODC 314: e = floor(2.50+1) = 3, digits 314e9 = 314000000000.
+// - health 0b11011 = 27: e = floor(1.43+1) = 2, digits 27e10 = 270000000000.
 const ZERO: &str = "  .000000000000D+00";
 const HALF: &str = "  .500000000000D+00";
 const NEG_HALF: &str = " -.500000000000D+00";
 const QUARTER: &str = "  .250000000000D+00";
 const F1: &str = " -.150000000000D-04";
 const FIFTY_EIGHT: &str = "  .580000000000D+02";
+const IODC: &str = "  .314000000000D+03";
+const HEALTH: &str = "  .270000000000D+02";
 const NEG_HUNDRED: &str = " -.100000000000D+03";
 const TWO: &str = "  .200000000000D+01";
 const ONE: &str = "  .100000000000D+01";
@@ -512,9 +516,9 @@ fn made_up(system: System, prn: u8, group_delay: GroupDelay) -> Ephemeris {
     Ephemeris {
         satellite: convbin::satellite(system, prn),
         iode: 58,
-        iodc: 58,
+        iodc: 314,
         sva: 2,
-        svh: 0,
+        svh: 0b11011,
         week: 1481,
         code: 1,
         flag: 1,
@@ -880,7 +884,7 @@ fn gps_record_of_version_3() {
         join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
         join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
         join(&[SEP4, ZERO, ONE, WEEK_GPS, ONE]),
-        join(&[SEP4, FOUR, ZERO, NEG_HALF, FIFTY_EIGHT]),
+        join(&[SEP4, FOUR, HEALTH, NEG_HALF, IODC]),
         join(&[SEP4, TOES, FOUR]),
     ]);
     assert_eq!(text, expected);
@@ -900,7 +904,7 @@ fn gps_record_of_version_2() {
         join(&[SEP3, TOES, ZERO, NEG_ONE, ZERO]),
         join(&[SEP3, HALF, ZERO, ZERO, ZERO]),
         join(&[SEP3, ZERO, ONE, WEEK_GPS, ONE]),
-        join(&[SEP3, FOUR, ZERO, NEG_HALF, FIFTY_EIGHT]),
+        join(&[SEP3, FOUR, HEALTH, NEG_HALF, IODC]),
         join(&[SEP3, TOES, FOUR]),
     ]);
     assert_eq!(text, expected);
@@ -926,7 +930,7 @@ fn galileo_record() {
         join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
         join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
         join(&[SEP4, ZERO, ONE, WEEK_GPS, ZERO]),
-        join(&[SEP4, SISA_002, ZERO, NEG_HALF, QUARTER]),
+        join(&[SEP4, SISA_002, HEALTH, NEG_HALF, QUARTER]),
         join(&[SEP4, TOES, ZERO]),
     ]);
     // The mixed file of 3.04, the Galileo file of 3.04 and the Galileo file of 2.12.
@@ -956,7 +960,7 @@ fn qzss_record() {
             join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
             join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
             join(&[SEP4, ZERO, ONE, WEEK_GPS, ONE]),
-            join(&[SEP4, FOUR, ZERO, NEG_HALF, FIFTY_EIGHT]),
+            join(&[SEP4, FOUR, HEALTH, NEG_HALF, IODC]),
             join(&[SEP4, TOES, last]),
         ])
     };
@@ -989,8 +993,8 @@ fn beidou_record_is_in_bdt() {
             join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
             join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
             join(&[SEP4, ZERO, ONE, week, ZERO]),
-            join(&[SEP4, FOUR, ZERO, NEG_HALF, QUARTER]),
-            join(&[SEP4, ttr, FIFTY_EIGHT]),
+            join(&[SEP4, FOUR, HEALTH, NEG_HALF, QUARTER]),
+            join(&[SEP4, ttr, IODC]),
         ])
     };
     assert_eq!(record_text(&h, &eph).1, expected_with(WEEK_BDT, TTR_BDT));
@@ -1014,7 +1018,7 @@ fn navic_record() {
         join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
         join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
         join(&[SEP4, ZERO, ONE, WEEK_GPS, ZERO]),
-        join(&[SEP4, FOUR, ZERO, NEG_HALF, ZERO]),
+        join(&[SEP4, FOUR, HEALTH, NEG_HALF, ZERO]),
         join(&[SEP4, TOES, ZERO]),
     ]);
     assert_eq!(record_text(&h, &eph).1, expected);
@@ -1088,15 +1092,15 @@ fn made_up_glonass() -> GlonassEphemeris {
         satellite: convbin::satellite(System::Glonass, 5),
         iode: 0,
         channel: -4,
-        svh: 0b1011,
+        svh: 0b11011,
         sva: Some(7),
         age: 3,
         flags: Some(2),
         toe: time([2008.0, 5.0, 26.0, 6.0, 15.0, 14.0]),
         tof: time([2008.0, 5.0, 26.0, 6.0, 15.0, 44.0]),
         position: [1.0e7, -2.0e7, 5.0e6],
-        velocity: [1000.0, 0.0, 0.0],
-        acceleration: [0.0, 0.0, 0.0],
+        velocity: [1000.0, -2000.0, 500.0],
+        acceleration: [0.0, -1500.0, 250.0],
         taun: -0.25,
         gamn: 0.5,
         dtaun: Some(0.5),
@@ -1115,10 +1119,13 @@ fn glonass_text(header: &NavHeader, eph: &GlonassEphemeris) -> (bool, String) {
 // - 22530 (version 2, fmod(108930, 86400)): e = 5, digits 2.253e11.
 // - position 1e7 m / 1E3 = 1e4: e = 5, digits 1e11. -2e7 / 1E3 = -2e4: e = 5, digits
 //   2e11. 5e6 / 1E3 = 5e3: e = 4, digits 5e11.
-// - velocity 1000 / 1E3 = 1: e = 1, digits 1e11.
+// - velocity 1000 / 1E3 = 1: e = 1, digits 1e11. -2000 / 1E3 = -2: e = 1, digits 2e11.
+//   500 / 1E3 = 0.5: e = 0, digits 5e11.
+// - acceleration -1500 / 1E3 = -1.5: e = 1, digits 1.5e11. 250 / 1E3 = 0.25: e = 0,
+//   digits 2.5e11.
 // - health `svh & 1` = 1: ONE. Channel -4: e = 1, digits 4e11. Age 3: e = 1, digits 3e11.
 // - 3.05 line: flags 2 (TWO), `dtaun` 0.5 (HALF), accuracy 7 (e = 1, digits 7e11) and
-//   `(svh >> 1) & 7` of 0b1011 = 5 (e = 1, digits 5e11).
+//   `(svh >> 1) & 7` of 0b11011 = 0b101 = 5 (e = 1, digits 5e11); bit 4 is dropped.
 const TAUN: &str = "  .250000000000D+00";
 const TOF_V3: &str = "  .108930000000D+06";
 const TOF_V2: &str = "  .225300000000D+05";
@@ -1126,6 +1133,8 @@ const POS_X: &str = "  .100000000000D+05";
 const POS_Y: &str = " -.200000000000D+05";
 const POS_Z: &str = "  .500000000000D+04";
 const NEG_FOUR: &str = " -.400000000000D+01";
+const NEG_TWO: &str = " -.200000000000D+01";
+const NEG_ONE_HALF: &str = " -.150000000000D+01";
 const THREE: &str = "  .300000000000D+01";
 const SEVEN: &str = "  .700000000000D+01";
 const FIVE: &str = "  .500000000000D+01";
@@ -1138,8 +1147,8 @@ fn glonass_record_of_version_3() {
     let expected_304 = lines(&[
         join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
         join(&[SEP4, POS_X, ONE, ZERO, ONE]),
-        join(&[SEP4, POS_Y, ZERO, ZERO, NEG_FOUR]),
-        join(&[SEP4, POS_Z, ZERO, ZERO, THREE]),
+        join(&[SEP4, POS_Y, NEG_TWO, NEG_ONE_HALF, NEG_FOUR]),
+        join(&[SEP4, POS_Z, HALF, QUARTER, THREE]),
     ]);
     for kind in [NavFileKind::Mixed, NavFileKind::Glonass] {
         let h = header(304, kind, &ALL_SYSTEMS);
@@ -1150,8 +1159,8 @@ fn glonass_record_of_version_3() {
     let expected_305 = lines(&[
         join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
         join(&[SEP4, POS_X, ONE, ZERO, ONE]),
-        join(&[SEP4, POS_Y, ZERO, ZERO, NEG_FOUR]),
-        join(&[SEP4, POS_Z, ZERO, ZERO, THREE]),
+        join(&[SEP4, POS_Y, NEG_TWO, NEG_ONE_HALF, NEG_FOUR]),
+        join(&[SEP4, POS_Z, HALF, QUARTER, THREE]),
         join(&[SEP4, TWO, HALF, SEVEN, FIVE]),
     ]);
     let h = header(305, NavFileKind::Glonass, &[System::Glonass]);
@@ -1165,8 +1174,8 @@ fn glonass_record_of_version_3() {
     let expected = lines(&[
         join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
         join(&[SEP4, POS_X, ONE, ZERO, ONE]),
-        join(&[SEP4, POS_Y, ZERO, ZERO, NEG_FOUR]),
-        join(&[SEP4, POS_Z, ZERO, ZERO, THREE]),
+        join(&[SEP4, POS_Y, NEG_TWO, NEG_ONE_HALF, NEG_FOUR]),
+        join(&[SEP4, POS_Z, HALF, QUARTER, THREE]),
         join(&[SEP4, ZERO, ZERO, ZERO, ZERO]),
     ]);
     assert_eq!(glonass_text(&h, &bare).1, expected);
@@ -1182,8 +1191,8 @@ fn glonass_record_of_version_2() {
     let expected = lines(&[
         join(&[" 5 08 05 26 06 15 00.0", TAUN, HALF, TOF_V2]),
         join(&[SEP3, POS_X, ONE, ZERO, ONE]),
-        join(&[SEP3, POS_Y, ZERO, ZERO, NEG_FOUR]),
-        join(&[SEP3, POS_Z, ZERO, ZERO, THREE]),
+        join(&[SEP3, POS_Y, NEG_TWO, NEG_ONE_HALF, NEG_FOUR]),
+        join(&[SEP3, POS_Z, HALF, QUARTER, THREE]),
     ]);
     assert_eq!(text, expected);
 }
@@ -1248,7 +1257,7 @@ fn values_that_are_not_finite_do_not_panic() {
 #[test]
 fn header_is_built_with_new_and_set_by_assignment() {
     // E12: `NavHeader` is `#[non_exhaustive]`; a crate of its own builds it with `new`.
-    let h = NavHeader::new(304, NavFileKind::Mixed);
+    let mut h = NavHeader::new(304, NavFileKind::Mixed);
     assert_eq!(h.version, 304);
     assert_eq!(h.kind, NavFileKind::Mixed);
     assert!(h.program.is_empty() && h.run_by.is_empty() && h.date.is_empty());
@@ -1257,4 +1266,9 @@ fn header_is_built_with_new_and_set_by_assignment() {
     let (written, text) = header_text(&h);
     assert!(written);
     assert_eq!(text.lines().count(), 3);
+    // A comment is a line of its own: version, program, comment, end of header.
+    h.comments = vec!["note".into()];
+    let (written, text) = header_text(&h);
+    assert!(written);
+    assert_eq!(text.lines().count(), 4);
 }
