@@ -45,6 +45,14 @@ pub enum Rtcm3Output {
 pub struct Rtcm3Decoder {
     /// C `rtcm->time`: set by the caller, and by the observation and ephemeris decoders.
     time: Option<Time>,
+    /// C `rtcm->staid`, 0 = none (`src/rtcm3.c:287-297`).
+    pub(super) station_id: u16,
+    /// C `rtcm->obsflag`: the last observation message of an epoch was complete. Written by
+    /// the observation decoders.
+    #[allow(dead_code, reason = "the observation decoders of later tasks write it")]
+    pub(super) obs_complete: bool,
+    /// C option `-STA=`: only this station id is decoded.
+    pub(super) station_filter: Option<u16>,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
 }
@@ -67,6 +75,12 @@ impl Rtcm3Decoder {
         self.time
     }
 
+    /// Sets the station filter, C option `-STA=<id>` (`src/rtcm3.c:283-285`): a station
+    /// message of another id is an error. `None` takes every station.
+    pub fn set_station_filter(&mut self, id: Option<u16>) {
+        self.station_filter = id;
+    }
+
     /// The station data decoded so far, C `rtcm->sta`.
     pub fn station(&self) -> &StationInfo {
         &self.station
@@ -79,5 +93,22 @@ impl Rtcm3Decoder {
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let _ = frame;
         Ok(Rtcm3Output::NoData)
+    }
+
+    /// C `test_staid` (`src/rtcm3.c:277-299`): `false` when the message must be dropped.
+    pub(super) fn test_station_id(&mut self, id: u16) -> bool {
+        // option -STA= (283-285)
+        if self.station_filter.is_some_and(|wanted| wanted != id) {
+            return false;
+        }
+        // save the station id (287-289)
+        if self.station_id == 0 || self.obs_complete {
+            self.station_id = id;
+        } else if id != self.station_id {
+            // reset the station id after an id error (290-297)
+            self.station_id = 0;
+            return false;
+        }
+        true
     }
 }
