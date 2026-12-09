@@ -119,6 +119,27 @@ const WORDS: [&str; 10] = [
     "ticket",
 ];
 
+/// Phrases (substrings, case-insensitive). A `true` flag: a digit must follow.
+const PHRASES: [(&str, bool); 4] = [
+    ("task record", false),
+    ("slice s", true),
+    ("design section ", true),
+    ("design, section ", true),
+];
+
+/// Names of local rule files and folders (substrings, case-insensitive).
+const LOCAL_NAMES: [&str; 6] = [
+    "docs/engineering",
+    "docs/superpowers",
+    "rtklib_report",
+    "agents.md",
+    "claude.md",
+    ".agents/",
+];
+
+/// Start byte of a comment line in `.gitignore`.
+const COMMENT_START: u8 = b'#';
+
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
@@ -156,14 +177,41 @@ fn role_word(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
     WORDS.iter().find_map(|w| word_end(low, i, w))
 }
 
+/// Phrase of a task record.
+fn record_phrase(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
+    PHRASES.iter().find_map(|(phrase, digit)| {
+        let end = i + phrase.len();
+        let found = low[i..].starts_with(phrase.as_bytes());
+        let tail = !*digit || low.get(end).is_some_and(u8::is_ascii_digit);
+        (found && tail).then_some(end + usize::from(*digit))
+    })
+}
+
+/// Name of a local rule file or folder.
+fn local_name(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
+    LOCAL_NAMES
+        .iter()
+        .find(|n| low[i..].starts_with(n.as_bytes()))
+        .map(|n| i + n.len())
+}
+
 /// The rules in order: id and matcher.
-const RULES: [(&str, Matcher); 2] = [("G1", task_key), ("G2", role_word)];
+const RULES: [(&str, Matcher); 4] = [
+    ("G1", task_key),
+    ("G2", role_word),
+    ("G3", record_phrase),
+    ("G4", local_name),
+];
 
 /// Hits of one file text. Lines split at LF; one CR at the end of a line is dropped.
+/// In `.gitignore` only comment lines are read.
 fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     for (index, raw) in text.split('\n').enumerate() {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if path == ".gitignore" && line.as_bytes().first() != Some(&COMMENT_START) {
+            continue;
+        }
         let low = line.to_ascii_lowercase();
         for (rule, matcher) in RULES {
             let found = (0..line.len())
