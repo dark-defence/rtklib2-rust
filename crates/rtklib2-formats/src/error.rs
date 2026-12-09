@@ -66,6 +66,11 @@ pub enum Error {
     },
     /// The text sink of a writer returned an error.
     TextWrite,
+    /// A token of a signal mask is not valid (`-mask`, `-nomask`).
+    SignalMask {
+        /// The token as given.
+        token: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -86,6 +91,7 @@ impl fmt::Display for Error {
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
             Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
             Error::TextWrite => write!(f, "the text sink of a writer failed"),
+            Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
         }
     }
 }

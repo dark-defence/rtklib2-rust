@@ -52,13 +52,16 @@ use super::header_text::{
 };
 use crate::Error;
 
+// Module `obs` is private to `rinex`; the converter reads the cap through this path.
+pub(crate) use super::obs::MAX_OBS_TYPES;
+
 /// Number of systems of RINEX tables. C: `RNX_NUMSYS`, `src/rtklib.h:148`.
-const RNX_NUMSYS: usize = 7;
+pub(crate) const RNX_NUMSYS: usize = 7;
 
 /// Systems in order of C tables `RNX_SYS_*` (`src/rtklib.h:141-147`, `navsys` at
-/// `src/rinex.c:133-135`). Letters of `System::letter` are C `syscodes`
-/// (`src/rinex.c:137`).
-const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
+/// `src/rinex.c:133-135` and `src/convrnx.c:91-93`). Letters of `System::letter` are C
+/// `syscodes` (`src/rinex.c:137`).
+pub(crate) const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
     System::Gps,
     System::Glonass,
     System::Galileo,

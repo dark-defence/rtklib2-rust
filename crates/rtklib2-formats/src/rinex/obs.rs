@@ -110,8 +110,9 @@ const EPOCH_3_COUNT_COLUMN: usize = 32;
 const RECORD_3_FIRST_FIELD_COLUMN: usize = 3;
 
 /// Maximum number of observation types of C, with one place for the end mark. C:
-/// `MAXOBSTYPE` (`src/rtklib.h:256`) and `nt>=MAXOBSTYPE-1`, `src/rinex.c:459`.
-const MAX_OBS_TYPES: usize = 64;
+/// `MAXOBSTYPE` (`src/rtklib.h:256`) and `nt>=MAXOBSTYPE-1`, `src/rinex.c:459`. The
+/// converter takes up to this many types (`setopt_obstype`, `src/convrnx.c:447`, `451`).
+pub(crate) const MAX_OBS_TYPES: usize = 64;
 
 /// Column of the epoch flag. C: `str2num(buff,28,1)`, `src/rinex.c:745`.
 const FLAG_COLUMN: usize = 28;
