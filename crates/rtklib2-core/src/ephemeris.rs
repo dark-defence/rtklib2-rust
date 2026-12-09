@@ -2216,8 +2216,8 @@ mod tests {
         Navigation::new(records.iter().map(|r| decode(r)).collect(), None)
     }
 
-    /// Bounds of the trace tests of Galileo, BeiDou, QZSS and NavIC: one axis (m),
-    /// the clock bias (ns), the variance (m^2).
+    /// Bounds of the trace tests (start values): one axis (m), the clock bias (ns),
+    /// the variance (m^2).
     const POSITION_BOUND: f64 = 1e-3;
     const CLOCK_BOUND: f64 = 1e-3;
     const VARIANCE_BOUND: f64 = 1e-3;
