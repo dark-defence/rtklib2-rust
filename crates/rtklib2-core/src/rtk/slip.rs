@@ -1110,7 +1110,7 @@ pub(super) mod tests {
         }
     }
 
-    /// R2 a, C 79: `NF` is 1 with the ionosphere-free combination and `opt.nf` else.
+    /// C 79: `NF` is 1 with the ionosphere-free combination and `opt.nf` else.
     #[test]
     fn state_frequencies_is_one_with_the_ionosphere_free_combination() {
         for frequencies in 1..=3 {
@@ -1125,8 +1125,8 @@ pub(super) mod tests {
         assert_eq!(state_frequencies(&many), MAX_FREQUENCIES);
     }
 
-    /// R2 b, `seliflc` (`src/rtkcmn.c:3768`): slot 1 with 2 frequencies and for GLONASS,
-    /// else slot 2.
+    /// `seliflc` (`src/rtkcmn.c:3768`): slot 1 with 2 frequencies and for GLONASS, else
+    /// slot 2.
     #[test]
     fn iono_free_slot_follows_seliflc() {
         let cases = [
@@ -1146,11 +1146,11 @@ pub(super) mod tests {
         }
     }
 
-    /// R2 c: `combine` and `combine_cycles` equal the C formulas of `c_iono_free` for L1/L2
-    /// and L1/L5. Independent check, the first order ionosphere delay cancels: a delay of 5 m
-    /// on L1 is `5*gamma` m on L2 with `gamma=(f1/f2)^2`, and the combination equals the
-    /// geometric range, also in the form `(p2-gamma*p1)/(1-gamma)` of IS-GPS-200 (the
-    /// section number 20.3.3.3.3.3 is from memory: unverified).
+    /// `combine` and `combine_cycles` equal the C formulas of `c_iono_free` for L1/L2 and
+    /// L1/L5. Independent check, the first order ionosphere delay cancels: a delay of 5 m on
+    /// L1 is `5*gamma` m on L2 with `gamma=(f1/f2)^2`, and the combination equals the
+    /// geometric range, also in the form `(p2-gamma*p1)/(1-gamma)` of IS-GPS-200 (the section
+    /// number 20.3.3.3.3.3 is from memory: unverified).
     #[test]
     fn the_iono_free_combination_follows_the_c_formulas() {
         for (slot, freq2) in [(1, FREQL2), (2, FREQL5)] {
@@ -1175,8 +1175,8 @@ pub(super) mod tests {
         assert!(!equal.combine(1.0, 2.0).is_finite());
     }
 
-    /// R2 d, C 840-844: a track made after 3 calls has the outage counter 3 over the `NF`
-    /// slots only: slot 0 with the ionosphere-free combination, slots 0 and 1 without it.
+    /// C 840-844: a track made after 3 calls has the outage counter 3 over the `NF` slots
+    /// only: slot 0 with the ionosphere-free combination, slots 0 and 1 without it.
     #[test]
     fn track_for_counts_the_outage_of_the_state_frequencies() {
         for (ionosphere, outage) in [

@@ -571,8 +571,8 @@ mod tests {
         }
     }
 
-    /// Outcome rule 3 (C: `src/rtkcmn.c:3685`): elevation 0 or height -2000 m gives 0;
-    /// the limits are `height < -1000` and `elevation <= 0`.
+    /// C (`src/rtkcmn.c:3685`): elevation 0 or height -2000 m gives 0; the limits are
+    /// `height < -1000` and `elevation <= 0`.
     #[test]
     fn klobuchar_guards() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -590,8 +590,8 @@ mod tests {
         assert!(klobuchar_delay(t, Some(&ion), &pos, 1.0, 1e-9) > 1.0);
     }
 
-    /// Outcome rule 3 (C: `src/rtkcmn.c:3678-3686`): `None` and all-zero parameters
-    /// both select the default set, and the default set is the one of the C code.
+    /// C (`src/rtkcmn.c:3678-3686`): `None` and all-zero parameters both select the
+    /// default set, and the default set is the one of the C code.
     #[test]
     fn klobuchar_default_parameters() {
         let t = cal([2007.0, 1.0, 16.0, 1.0, 0.0, 0.0]);
@@ -732,8 +732,8 @@ mod tests {
         );
     }
 
-    /// Outcome rule 3 (C: `src/rtkcmn.c:3785`): 0 for height -101 m, 10001 m and
-    /// elevation 0. The limits are `height < -100`, `height > 1E4`, `elevation <= 0`.
+    /// C (`src/rtkcmn.c:3785`): 0 for height -101 m, 10001 m and elevation 0. The
+    /// limits are `height < -100`, `height > 1E4`, `elevation <= 0`.
     #[test]
     fn saastamoinen_guards() {
         let lat_lon = [35.0 * D2R, 140.0 * D2R];
@@ -814,7 +814,7 @@ mod tests {
         );
     }
 
-    /// R2, C 3724: at the height `HION` and above the factor is exactly 1.0, for any
+    /// C 3724: at the height `HION` and above the factor is exactly 1.0, for any
     /// elevation.
     #[test]
     fn ionospheric_mapping_is_one_at_and_above_the_ionosphere_height() {
@@ -826,7 +826,7 @@ mod tests {
         }
     }
 
-    /// R2, C 3725: at the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is
+    /// C 3725: at the zenith `sin(0.0)` is 0.0, `asin(0.0)` is 0.0 and `cos(0.0)` is
     /// 1.0.
     #[test]
     fn ionospheric_mapping_is_one_at_the_zenith() {
@@ -836,7 +836,7 @@ mod tests {
         }
     }
 
-    /// R2, C 3725 in a second form: `sin(PI/2-el) = cos(el)` and
+    /// C 3725 in a second form: `sin(PI/2-el) = cos(el)` and
     /// `cos(asin(s)) = sqrt(1-s^2)` give `1.0 / sqrt(1.0 - (r * cos(el))^2)` with
     /// `r = (RE_WGS84 + h) / (RE_WGS84 + HION)`. This proves the formula, not the bits.
     #[test]

@@ -11,10 +11,9 @@
 //! the ionosphere update (C `udion`) and the troposphere update (C `udtrop`) of `atmosphere`
 //! between them when the ionosphere or the troposphere is estimated.
 //!
-//! Not ported here, with its owner: the fixed mode (`src/rtkpos.c:491-494`) and the moving
-//! base, out of milestone 1; the receiver bias of GLONASS (`udrcvbias`,
-//! `src/rtkpos.c:952-954`), the instantaneous ambiguity resolution and `icbias`
-//! (`src/rtkpos.c:846-848`, `873-875`), slice S5.
+//! Not ported here: the fixed mode (`src/rtkpos.c:491-494`) and the moving base; the
+//! receiver bias of GLONASS (`udrcvbias`, `src/rtkpos.c:952-954`), the instantaneous
+//! ambiguity resolution and `icbias` (`src/rtkpos.c:846-848`, `873-875`).
 //!
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) `udbias` has one
 //! frequency (C `NF`), a slip of the second slot of the combination resets the bias
@@ -362,7 +361,7 @@ pub(super) fn update_biases(
     }
     // 840: `NF(opt)`
     for k in 0..nf {
-        // expire the outage counter, 842-858 (the instantaneous AR of 846-848 is S5)
+        // expire the outage counter, 842-858 (no instantaneous AR of 846-848)
         for (satellite, track) in tracks.iter_mut() {
             track.outage[k] = track.outage[k].wrapping_add(1);
             let reset = track.outage[k] > options.max_outage; // 844
@@ -398,7 +397,7 @@ pub(super) fn update_biases(
             states.set_zero(key); // 871
             track.reject_count[k] = 0;
             track.lock[k] = options.min_lock.saturating_neg();
-            // C clears `icbias` here for a satellite that is not GLONASS (873-875, S5)
+            // C clears `icbias` here for a satellite that is not GLONASS (873-875)
         }
         // estimate the approximate phase bias by the phase difference minus the code
         // difference, 879-905
@@ -484,7 +483,7 @@ pub(super) fn update_states(
     // the update of the ionosphere (`udion`, 943-945) with the baseline `bl` of 942, which
     // C computes after `udpos` from the position states and the base position; then the
     // update of the troposphere (`udtrop`, 947-949), which does not read `bl` (603). The
-    // update of the receiver bias of GLONASS (`udrcvbias`, 952-954) is S5.
+    // update of the receiver bias of GLONASS (`udrcvbias`, 952-954) is not ported.
     if input.options.ionosphere == RtkIonosphere::Estimate {
         let baseline = baseline_length(states, input.base_position);
         update_ionosphere(
@@ -1102,7 +1101,7 @@ mod tests {
         s.options.min_lock = 5;
         s.call(30.0, &[pair(1)]);
         assert!(s.states.contains(s.key(0, 1)) && s.states.contains(s.key(1, 1)));
-        // the engine sets `outc=0` for a satellite that was used (`relpos`, task RR-68)
+        // the engine sets `outc=0` for a satellite that was used (`relpos`)
         s.track(1).outage = [0; 4];
         // a lock count that only the reset (855-857) can change to `-minlock`
         s.track(1).lock = [11; 4];
@@ -1272,10 +1271,9 @@ mod tests {
         assert!(s.events.is_empty());
     }
 
-    /// RR-70, rule R5, 941-950: with an estimated troposphere `update_states` runs `udpos`,
-    /// then `udtrop` (both zenith wet delays start with `INIT_ZWD` 0.15, with `SQR(std[2])`;
-    /// the gradients with `EstimateGradient`), then `udbias`; with `Model` no troposphere key
-    /// is held.
+    /// C 941-950: with an estimated troposphere `update_states` runs `udpos`, then `udtrop`
+    /// (both zenith wet delays start with `INIT_ZWD` 0.15, with `SQR(std[2])`; the gradients
+    /// with `EstimateGradient`), then `udbias`; with `Model` no troposphere key is held.
     #[test]
     fn update_states_starts_the_troposphere_only_with_an_estimate() {
         let (r1, b1) = pair(1);
@@ -1324,8 +1322,8 @@ mod tests {
         assert!(states.contains(StateKey::Bias(1, r1.satellite)));
     }
 
-    /// RR-80, rule R4, 938-945: with `Estimate` the first call of `update_states` runs
-    /// `udpos`, then `udion`: the common satellite gets the value 1E-6 and the variance
+    /// C 938-945: with `Estimate` the first call of `update_states` runs `udpos`, then
+    /// `udion`: the common satellite gets the value 1E-6 and the variance
     /// `SQR(std[1]*bl/1E4)`, `bl` being the norm of the position after `udpos` minus the
     /// base position (942); then `udbias`. The keys are in the C index order. With `Off` no
     /// ionosphere key is held.
@@ -1373,7 +1371,7 @@ mod tests {
         );
     }
 
-    // ---- the ionosphere-free combination (RR-81) ----
+    // ---- the ionosphere-free combination ----
 
     const GPS_L5: f64 = 1.17645E9; // `Code::L5Q` of GPS
 
@@ -1410,8 +1408,8 @@ mod tests {
         c_iono_free(GPS_L1, freq2, cp, true) - c_iono_free(GPS_L1, freq2, pr, false)
     }
 
-    /// R6 a, C 891-905 and 918-925: with the ionosphere-free combination one call starts one
-    /// bias per satellite, in slot 0, with the bias in m of both slots and the variance
+    /// C 891-905 and 918-925: with the ionosphere-free combination one call starts one bias
+    /// per satellite, in slot 0, with the bias in m of both slots and the variance
     /// `SQR(std[0])`; only the outage counter of slot 0 grows.
     #[test]
     fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
@@ -1438,11 +1436,11 @@ mod tests {
         );
     }
 
-    /// R6 b, C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies
-    /// (slot 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset
-    /// and a slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a
-    /// bias that is not reset keeps its variance plus the noise. Call 3, without a slip after
-    /// the variance is set to 4.0 again, never resets: the clear of the slip bits (815,
+    /// C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies (slot
+    /// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
+    /// slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a bias
+    /// that is not reset keeps its variance plus the noise. Call 3, without a slip after the
+    /// variance is set to 4.0 again, never resets: the clear of the slip bits (815,
     /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
     /// slot of call 2, so that bit does not stay for call 3.
     #[test]
@@ -1478,10 +1476,10 @@ mod tests {
         assert_eq!(s.states.variance(key), 4.0 + noise);
     }
 
-    /// R6 c, C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the
-    /// ionosphere-free combination; the detector of the loss of lock sets slot 1 from the
-    /// base record (true: no flag), and the loop of 835 then gives slot 0 false (a rover flag
-    /// in slots 0 and 1). Without it the loop sets both slots to false.
+    /// C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the ionosphere-free
+    /// combination; the detector of the loss of lock sets slot 1 from the base record (true:
+    /// no flag), and the loop of 835 then gives slot 0 false (a rover flag in slots 0 and 1).
+    /// Without it the loop sets both slots to false.
     #[test]
     fn update_biases_sets_the_half_cycle_flag_of_slot_0_only() {
         for (ionosphere, expected) in [
@@ -1498,8 +1496,8 @@ mod tests {
         }
     }
 
-    /// R6 d, C 899: with a phase or a pseudorange of one of the two slots missing, or no
-    /// code in slot 1 (no frequency), no bias starts.
+    /// C 899: with a phase or a pseudorange of one of the two slots missing, or no code
+    /// in slot 1 (no frequency), no bias starts.
     #[test]
     fn the_ionosphere_free_bias_needs_both_slots() {
         let breaks: [fn(&mut ObsRecord); 5] = [
@@ -1522,10 +1520,10 @@ mod tests {
         assert!(s.states.contains(s.key(0, 1)));
     }
 
-    /// D27, C 451-453: the vector is the position states minus the base position, and the
-    /// length is its norm, bit for bit. The expected vector is (-100, 200, -50) m, worked out
-    /// by hand from `START` and `BASE`; the expected length is the C `norm` loop (the sum of
-    /// the squares from the last axis to the first, `src/rtkcmn.c:1061` in `dot`, which `norm`
+    /// C 451-453: the vector is the position states minus the base position, and the length is
+    /// its norm, bit for bit. The expected vector is (-100, 200, -50) m, worked out by hand
+    /// from `START` and `BASE`; the expected length is the C `norm` loop (the sum of the
+    /// squares from the last axis to the first, `src/rtkcmn.c:1061` in `dot`, which `norm`
     /// calls at 1071-1074, then the square root).
     #[test]
     fn the_baseline_length_is_the_norm_of_the_baseline_vector() {

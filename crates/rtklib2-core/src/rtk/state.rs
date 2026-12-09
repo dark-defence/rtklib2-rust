@@ -234,12 +234,11 @@ impl States {
     }
 }
 
-/// The status of a satellite. C: `ssat_t` without `icbias` (ambiguity resolution, S5), `mw`
-/// (the MW combination) and `phw` (the phase windup of PPP), `src/rtklib.h:1191-1214`; one
-/// array entry for each frequency slot. The
-/// saved loss of lock indicator of the rover is in the bits 7-6 of `slip` and the one of the
-/// base in the bits 5-4: C `getbitu` and `setbitu` count from the most significant bit
-/// (`src/rtkcmn.c:848-877`).
+/// The status of a satellite. C: `ssat_t` without `icbias` (ambiguity resolution), `mw` (the
+/// MW combination) and `phw` (the phase windup of PPP), `src/rtklib.h:1191-1214`; one array
+/// entry for each frequency slot. The saved loss of lock indicator of the rover is in the
+/// bits 7-6 of `slip` and the one of the base in the bits 5-4: C `getbitu` and `setbitu`
+/// count from the most significant bit (`src/rtkcmn.c:848-877`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SatTrack {
     pub(crate) system: System,  // C `sys`
@@ -402,9 +401,9 @@ mod tests {
         (s, keys)
     }
 
-    /// Rule 3: the order of the keys is the C index order (`src/rtkpos.c:88-92`): position
-    /// 0 to 8, ionosphere G01 < R01 < E01 < J01 < C01, troposphere rover 0 to 2 then base 0
-    /// to 2, bias by frequency first then satellite, and the blocks in this order.
+    /// The order of the keys is the C index order (`src/rtkpos.c:88-92`): position 0 to 8,
+    /// ionosphere G01 < R01 < E01 < J01 < C01, troposphere rover 0 to 2 then base 0 to 2,
+    /// bias by frequency first then satellite, and the blocks in this order.
     #[test]
     fn the_order_of_the_keys_is_the_c_index_order() {
         let ascending = |keys: Vec<StateKey>| assert!(keys.windows(2).all(|w| w[0] < w[1]));
@@ -435,8 +434,8 @@ mod tests {
         ]);
     }
 
-    /// Rule 4: `init` clears the row and the column of the key (C `initx`, 460-461) and
-    /// keeps the other entries.
+    /// `init` clears the row and the column of the key (C `initx`, 460-461) and keeps
+    /// the other entries.
     #[test]
     fn init_clears_the_row_and_the_column() {
         let (mut s, [a, b, c]) = three();
@@ -475,7 +474,7 @@ mod tests {
         assert_eq!((s.covariance(a, c), s.variance(ion)), (2.0, 2.0));
     }
 
-    /// Rule 4: `init(key, 0.0, 0.0)` removes the key and a kept variance (C `initx(0,0)`).
+    /// `init(key, 0.0, 0.0)` removes the key and a kept variance (C `initx(0,0)`).
     #[test]
     fn init_with_zero_value_and_variance_removes_the_key() {
         let (mut s, [a, b, c]) = three();
@@ -491,7 +490,7 @@ mod tests {
         assert_eq!(s.variance(bias), 0.0);
     }
 
-    /// Rule 4: `set_zero` keeps only the variance and the key leaves `filter_keys`.
+    /// `set_zero` keeps only the variance and the key leaves `filter_keys`.
     #[test]
     fn set_zero_keeps_only_the_variance() {
         let (mut s, [a, b, c]) = three();
@@ -509,7 +508,7 @@ mod tests {
         assert_eq!(s.variance(StateKey::Position(7)), 0.0);
     }
 
-    /// Rule 4: `add_variance` on a key that is not held makes `variance` return the sum.
+    /// `add_variance` on a key that is not held makes `variance` return the sum.
     #[test]
     fn add_variance_works_for_a_key_that_is_not_held() {
         let (mut s, [a, ..]) = three();
@@ -536,7 +535,7 @@ mod tests {
         assert_eq!(s.value(other), 0.0);
     }
 
-    /// Rule 4 (C 1486 and 528): a held key with the value 0.0 or the variance 0.0 is not in
+    /// C 1486 and 528: a held key with the value 0.0 or the variance 0.0 is not in
     /// `filter_keys`, a position key below `position_states` stays in `transition_keys`,
     /// and the keys come in key order, not in the order of `init`.
     #[test]
@@ -558,8 +557,8 @@ mod tests {
         assert_eq!(s.transition_keys(3), vec![p0, bias(0)]);
     }
 
-    /// Rule 6: a track first needed after 3 calls, with `max_outage` 2 and `min_lock` 5, has
-    /// the outage 3 below `frequencies` and 0 above, and the lock -5 (C 844 and 855-857); a
+    /// A track first needed after 3 calls, with `max_outage` 2 and `min_lock` 5, has the
+    /// outage 3 below `frequencies` and 0 above, and the lock -5 (C 844 and 855-857); a
     /// track that exists is not made again; with 2 calls there is no reset (`>`, 844).
     #[test]
     fn a_new_track_has_the_counters_of_a_satellite_without_a_bias_state() {

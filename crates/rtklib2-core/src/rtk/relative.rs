@@ -16,10 +16,9 @@
 //! (`constbl`) is a row of each pass of the double differences, and its post-fit test is in
 //! [`post_fit_test`].
 //!
-//! Not ported here, with its owner: the static start (`src/rtkpos.c:2386-2394`) and the
-//! ambiguity resolution (2139-2191, S5, the fields `nfix` and `fix` stay 0), the status output
-//! (`outsolstat`, S6), the moving base and the single and PPP modes (`src/rtkpos.c:2397-2410`
-//! and `2417-2449`, out of milestone 1).
+//! Not ported here: the static start (`src/rtkpos.c:2386-2394`) and the ambiguity resolution
+//! (2139-2191, the fields `nfix` and `fix` stay 0), the status output (`outsolstat`), the
+//! moving base and the single and PPP modes (`src/rtkpos.c:2397-2410` and `2417-2449`).
 
 use super::filter;
 use super::interpolation::{BaseInterpolation, interpolate_base};
@@ -221,7 +220,8 @@ pub(super) fn solve(
     rtk.events.clear();
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
-    // `procpos` and `sortobs`; an epoch without records is skipped (D15, `src/postpos.c:461`)
+    // `procpos` and `sortobs`; an epoch without records is skipped (known difference D15,
+    // `src/postpos.c:461`)
     let rover = prepare(rover, &rtk.options.systems);
     if rover.satellites.is_empty() {
         return Err(Error::NoObservations);
@@ -253,8 +253,8 @@ pub(super) fn solve(
     if let (Some(previous), Some(time)) = (previous, rtk.solution.time) {
         rtk.tt = time - previous; // 2383
     }
-    // The static start (2386-2394) is not ported (slice S5). With `RtkMode::Static` the time
-    // update of the position keeps the position (`update_position`).
+    // The static start (2386-2394) is not ported. With `RtkMode::Static` the time update of
+    // the position keeps the position (`update_position`).
     if !rtk.options.output_single {
         rtk.solution.status = None; // 2402-2404
     }
@@ -810,7 +810,8 @@ mod tests {
         assert!(rtk.events().is_empty());
     }
 
-    /// D15: a rover epoch with no record at all gives `Err(NoObservations)` and no event.
+    /// Known difference D15: a rover epoch with no record at all gives
+    /// `Err(NoObservations)` and no event.
     #[test]
     fn a_rover_epoch_without_any_record_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
@@ -983,8 +984,8 @@ mod tests {
         (result, rtk.relative_calls)
     }
 
-    /// D17, C 461 of `postpos.c`: a rover epoch without records is skipped before `rtkpos`, so
-    /// the counter stays 0.
+    /// C 461 of `postpos.c`: a rover epoch without records is skipped before `rtkpos`, so the
+    /// counter stays 0.
     #[test]
     fn the_counter_does_not_count_a_rover_epoch_without_records() {
         let empty = epoch(start(), Vec::new());
@@ -994,8 +995,8 @@ mod tests {
         assert_eq!(calls, 0);
     }
 
-    /// D18, C 2377-2380: without dynamics a failed point position returns before `relpos`;
-    /// the counter stays 0.
+    /// C 2377-2380: without dynamics a failed point position returns before `relpos`; the
+    /// counter stays 0.
     #[test]
     fn the_counter_does_not_count_a_failed_point_position_without_dynamics() {
         let options = RtkOptions {
@@ -1009,8 +1010,8 @@ mod tests {
         assert_eq!(calls, 0);
     }
 
-    /// D19, C 2412-2416: with dynamics a base epoch without records returns before `relpos`;
-    /// the counter stays 0.
+    /// C 2412-2416: with dynamics a base epoch without records returns before `relpos`; the
+    /// counter stays 0.
     #[test]
     fn the_counter_does_not_count_an_empty_base_epoch() {
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
@@ -1020,7 +1021,7 @@ mod tests {
         assert_eq!(calls, 0);
     }
 
-    /// D20, C 2452-2453: `relpos` that fails (the base position is the origin, so the zero
+    /// C 2452-2453: `relpos` that fails (the base position is the origin, so the zero
     /// differences of the base fail at 2016) still counts: 1 after the first call, 2 after
     /// the second. A call that returns early (the empty base epoch) between them does not
     /// count. The branch where `relative_position` gives `Ok` is covered by the stored run
@@ -1109,11 +1110,11 @@ mod tests {
         }
     }
 
-    /// D26, C 1958-1966: the baseline row is the last row of `v`. `R` on its diagonal is
-    /// 0.0 + 0.25. With `v` 2.5: 6.25 > 16 * 0.25 = 4, so the event comes, after the event of
-    /// the double difference (residual 3.0, variances 0.25 and 0.0: 9 > 4), with no satellites,
-    /// the kind `BaselineLength`, the frequency 0 and `sigma` 0.5. With `v` 2.0: 4 == 4, no
-    /// event (the strict test of 1959); a negative residual of the same size is the same.
+    /// C 1958-1966: the baseline row is the last row of `v`. `R` on its diagonal is 0.0 + 0.25.
+    /// With `v` 2.5: 6.25 > 16 * 0.25 = 4, so the event comes, after the event of the double
+    /// difference (residual 3.0, variances 0.25 and 0.0: 9 > 4), with no satellites, the kind
+    /// `BaselineLength`, the frequency 0 and `sigma` 0.5. With `v` 2.0: 4 == 4, no event (the
+    /// strict test of 1959); a negative residual of the same size is the same.
     #[test]
     fn the_baseline_row_is_the_last_row_of_the_post_fit_test() {
         let trace = [dd_row(3.0, 0.25, 0.0)];
