@@ -12,12 +12,13 @@ use crate::navmsg::NavEvent;
 use crate::navmsg::bits::{Cursor, SC2RAD, p2_neg};
 use crate::navmsg::gps_lnav::full_week;
 use alloc::collections::BTreeMap;
-use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 /// Message numbers of the ephemeris messages.
 pub(super) const TYPE_1019: u16 = 1019;
+pub(super) const TYPE_1020: u16 = 1020;
 pub(super) const TYPE_1042: u16 = 1042;
 pub(super) const TYPE_1044: u16 = 1044;
 pub(super) const TYPE_1045: u16 = 1045;
@@ -32,12 +33,16 @@ const REASON_SATELLITE: &str = "satellite number error";
 
 const P2_5: f64 = p2_neg(5);
 const P2_6: f64 = p2_neg(6);
+const P2_11: f64 = p2_neg(11);
 const P2_19: f64 = p2_neg(19);
+const P2_20: f64 = p2_neg(20);
 const P2_29: f64 = p2_neg(29);
+const P2_30: f64 = p2_neg(30);
 const P2_31: f64 = p2_neg(31);
 const P2_33: f64 = p2_neg(33);
 const P2_32: f64 = p2_neg(32);
 const P2_34: f64 = p2_neg(34);
+const P2_40: f64 = p2_neg(40);
 const P2_43: f64 = p2_neg(43);
 const P2_46: f64 = p2_neg(46);
 const P2_50: f64 = p2_neg(50);
@@ -108,6 +113,38 @@ const BDT_WEEK_MIN: i64 = 1;
 /// Seconds of a week.
 const WEEK_SECS: i64 = 604_800;
 
+/// Bits of a 1020 body after the number (`i+348 > rtcm->len*8` is an error,
+/// `src/rtcm3.c:891`).
+const BODY_1020_BITS: usize = 348;
+
+/// Metres in a kilometre: the GLONASS position, velocity and acceleration fields are in km,
+/// km/s and km/s^2 (`*1E3`, `src/rtcm3.c:906-914`).
+const KM_TO_M: f64 = 1E3;
+
+/// Seconds of a half minute: the field `tk_s` of 1020 is 0 or 1 half minute
+/// (`getbitu(...)*30.0`, `src/rtcm3.c:902`).
+const TK_SECONDS_UNIT: f64 = 30.0;
+
+/// Seconds of an hour and of a minute (`tk_h*3600.0+tk_m*60.0`, `src/rtcm3.c:944`).
+const HOUR_S: f64 = 3600.0;
+const MINUTE_S: f64 = 60.0;
+
+/// Unit of the time of ephemeris `tb` in s: 15 minutes (`tb*900.0`, `src/rtcm3.c:948`).
+const TB_UNIT_S: f64 = 900.0;
+
+/// Seconds that GLONASS time is ahead of UTC: 3 hours (`10800.0`, `src/rtcm3.c:944`, `948`).
+const GLONASS_AHEAD_UTC_S: f64 = 10_800.0;
+
+/// Seconds of a day and of half a day (`86400.0`, `43200.0`, `src/rtcm3.c:943-950`).
+const DAY_S: f64 = 86_400.0;
+const HALF_DAY_S: f64 = 43_200.0;
+
+/// The IODE of a GLONASS record is the 7 low bits of `tb` (`tb&0x7F`, `src/rtcm3.c:940`).
+const TB_MASK: u32 = 0x7F;
+
+/// The frequency channel of 1020 is the field minus 7 (`getbitu(...)-7`, `src/rtcm3.c:896`).
+const CHANNEL_OFFSET: i32 = 7;
+
 /// Fit interval of 1044 in hours for the fit flag 0 and 1 (`getbitu(...)?4:2`,
 /// `src/rtcm3.c:1263`).
 const FIT_1044_H: [f64; 2] = [2.0, 4.0];
@@ -130,6 +167,8 @@ pub(super) struct EphemerisTables {
     kepler: BTreeMap<Satellite, Ephemeris>,
     /// C `nav.eph[sat-1+MAXSAT]`: the Galileo F/NAV records.
     fnav: BTreeMap<Satellite, Ephemeris>,
+    /// C `nav.geph[prn-1]`, by the slot number.
+    glonass: BTreeMap<u8, GlonassEphemeris>,
 }
 
 /// Reads the fields of a message at their C bit positions; a field that is not inside the
@@ -158,6 +197,13 @@ impl<'a> Fields<'a> {
     /// `getbitu` of `len` bits as a number.
     fn real(&mut self, len: usize) -> Result<f64, Error> {
         self.unsigned(len).map(f64::from)
+    }
+
+    /// `getbitg` of `len` bits: sign and magnitude.
+    fn sign_magnitude(&mut self, len: usize) -> Result<f64, Error> {
+        self.cursor
+            .sign_magnitude(len)
+            .ok_or_else(|| length_error(self.number))
     }
 
     /// Skips `len` bits.
@@ -653,6 +699,103 @@ impl Rtcm3Decoder {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, false))
+    }
+
+    /// The stored GLONASS record of the slot `slot`, C `nav.geph[slot-1]`.
+    #[allow(
+        dead_code,
+        reason = "read by the decoders of other message families through the same table"
+    )]
+    pub(super) fn glonass_ephemeris(&self, slot: u8) -> Option<&GlonassEphemeris> {
+        self.ephemerides.glonass.get(&slot)
+    }
+
+    /// Decodes a 1020 message: C `decode_type1020` (`src/rtcm3.c:884-961`).
+    pub(super) fn decode_1020(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        check_length(frame, BODY_1020_BITS)?;
+        let number = frame.number();
+        let mut f = Fields::new(frame);
+        let prn = f.unsigned(6)?;
+        let channel = f.unsigned(5)? as i32 - CHANNEL_OFFSET;
+        let cn = f.unsigned(1)?;
+        let cn_a = f.unsigned(1)?;
+        let p1 = f.unsigned(2)?;
+        let tk_h = f.real(5)?;
+        let tk_m = f.real(6)?;
+        let tk_s = f.real(1)? * TK_SECONDS_UNIT;
+        let bn = f.unsigned(1)?;
+        let p2 = f.unsigned(1)?;
+        let tb = f.unsigned(7)?;
+        let mut velocity = [0.0; 3];
+        let mut position = [0.0; 3];
+        let mut acceleration = [0.0; 3];
+        for axis in 0..3 {
+            velocity[axis] = f.sign_magnitude(24)? * P2_20 * KM_TO_M;
+            position[axis] = f.sign_magnitude(27)? * P2_11 * KM_TO_M;
+            acceleration[axis] = f.sign_magnitude(5)? * P2_30 * KM_TO_M;
+        }
+        let p3 = f.unsigned(1)?;
+        let gamn = f.sign_magnitude(11)? * P2_40;
+        let p = f.unsigned(2)?;
+        let ln = f.unsigned(1)?;
+        let taun = f.sign_magnitude(22)? * P2_30;
+        let dtaun = f.sign_magnitude(5)? * P2_30;
+        let age = f.unsigned(5)?;
+        let p4 = f.unsigned(1)?;
+        let sva = f.unsigned(4)?;
+        // C reads M at the bit after FT; the standard has the 11 bits NT there.
+        let m = f.unsigned(2)?;
+        let satellite = satellite(System::Glonass, prn, number)?;
+        let svh = (ln << 3) | (cn_a << 2) | (cn << 1) | bn;
+        let flags = (m << 7) | (p4 << 6) | (p3 << 5) | (p2 << 4) | (p1 << 2) | p;
+        let time = self.time_for(number)?;
+        let (week, tow) = time.gps_to_utc().to_gps_week();
+        let tod = tow % DAY_S;
+        let tow = tow - tod;
+        let day_time = |seconds: f64| -> Result<Time, Error> {
+            // lt -> utc, then the nearest day to the time of the decoder
+            let mut seconds = seconds - GLONASS_AHEAD_UTC_S;
+            if seconds < tod - HALF_DAY_S {
+                seconds += DAY_S;
+            } else if seconds > tod + HALF_DAY_S {
+                seconds -= DAY_S;
+            }
+            Time::from_gps_week(week, tow + seconds)
+                .map(Time::utc_to_gps)
+                .map_err(|_| time_error(number))
+        };
+        let tof = day_time(tk_h * HOUR_S + tk_m * MINUTE_S + tk_s)?;
+        let toe = day_time(f64::from(tb) * TB_UNIT_S)?;
+        let eph = GlonassEphemeris {
+            satellite,
+            iode: (tb & TB_MASK) as i32,
+            channel,
+            svh,
+            sva: Some(sva as i32),
+            age: age as i32,
+            flags: Some(flags as i32),
+            toe,
+            tof,
+            position,
+            velocity,
+            acceleration,
+            taun,
+            gamn,
+            dtaun: Some(dtaun),
+        };
+        // unchanged (`src/rtcm3.c:954-955`)
+        let unchanged = self
+            .ephemerides
+            .glonass
+            .get(&satellite.prn())
+            .is_some_and(|stored| (eph.toe - stored.toe).abs() < 1.0 && eph.svh == stored.svh);
+        if unchanged {
+            return Ok(Rtcm3Output::NoData);
+        }
+        self.ephemerides
+            .glonass
+            .insert(satellite.prn(), eph.clone());
+        Ok(Rtcm3Output::Navigation(NavEvent::GlonassEphemeris(eph)))
     }
 }
 
