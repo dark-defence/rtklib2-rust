@@ -710,9 +710,10 @@ are not in Git (operator decision Q3), and no CI test needs them. This section h
 only tool data: the build and run commands, the tool versions and hashes, the line
 formats and the commands that count. It holds no number that comes from a local file:
 no size, no hash and no count of the log or of its C output. These numbers are only in
-the local record file (see "Local record file") and in the task records (Jira RR-26, RR-77
-for runs 6 to 8, and RR-103 for runs 9 and 10). This section also holds no position, no line of a local file, no
-observation, ephemeris or ION value, no epoch time and no satellite id.
+the local record file (see "Local record file") and in the task records (Jira RR-26,
+RR-77 for runs 6 to 8, and RR-103 for runs 9 and 10). This section also holds no
+position, no line of a local file, no observation, ephemeris or ION value, no epoch time
+and no satellite id.
 
 <name> is zedf9p_20261205.
 
@@ -794,14 +795,15 @@ Runs
   takes the combined codes of ubx_sig_combined (src/rcv/ublox.c lines 231 to 282). Run
   10 has -halfc (src/convrnx.c lines 1079 to 1081) and -sortsats (lines 1083 to 1085).
   "GPS week" below holds for both. Their record block is zedf9p_20261205_rr103 (see
-  "Local record file"). A run in another working folder or with another input path text
-  gives other bytes outside the run time: the header lines "log:" hold the path as given.
+  "Local record file"). A run in another working folder or with another input path
+  text gives other bytes outside the run time: the header lines "log:" hold the path
+  as given.
 
-  Run 1 writes no SBAS and no Galileo navigation file. Runs 1 to 8: options not used: -trace and -x
-  (a trace file would land in the working folder), -k, -halfc (src/convrnx.c lines
-  1079 to 1081 would change phases), -sortsats (src/convrnx.c lines 1083 to 1085 would
-  change the order of the satellites), and every convbin option for time, frequency,
-  mask and header data.
+  Run 1 writes no SBAS and no Galileo navigation file.
+  Runs 1 to 8: options not used: -trace and -x (a trace file would land in the working
+  folder), -k, -halfc (src/convrnx.c lines 1079 to 1081 would change phases), -sortsats
+  (src/convrnx.c lines 1083 to 1085 would change the order of the satellites), and every
+  convbin option for time, frequency, mask and header data.
   Not stored: <out>/<name>_spp_gps_events.pos, <out>/<name>_304_spp_gre_events.pos,
   <out>/<name>_304_spp_all_events.pos, <out>/<name>_305nav_spp_gre_events.pos and
   <out>/<name>_305nav_spp_all_events.pos. rnx2rtkp always writes the header of such
@@ -844,9 +846,10 @@ Site point (task RR-145)
 Local record file
   testdata-local/reference/local-record.txt holds the numbers of the local files: the
   size and the SHA-256 of each file and the result of each count. It is ignored by Git
-  (/testdata-local/ in .gitignore) and is only on the operator's machine. Only the
-  script below writes the block of this data set; nobody types it. The file is a list
-  of blocks; a later local data set appends its own block (>>) with its own script.
+  (/testdata-local/ in .gitignore) and is only on the operator's machine. Each script
+  below writes one block of this data set; nobody types it. The file is a list of
+  blocks; a later block (other runs or another data set) is appended (>>) by its own
+  script.
 
   Format: ASCII, LF line ends, one blank between fields, no empty line.
     # <text>                     a comment line
@@ -939,7 +942,8 @@ Local record file
   echo "end"
   --- end of the record script ---
 
-  Runs 9 and 10 have their own block. Run: sh <script> >> testdata-local/reference/local-record.txt.
+  Runs 9 and 10 have their own block. Run:
+    sh <script> >> testdata-local/reference/local-record.txt
   The first script writes the whole file (>); after it, run this script again. The
   block holds the 4 files of runs 9 and 10 (sorted by path in byte order:
   <name>_304c.nav, <name>_304c.obs, <name>_304h.nav, <name>_304h.obs) and these counts
@@ -4377,7 +4381,8 @@ Input
             62d4677ed8425a4e2748c6d390b500d1afb493fc)
   License:  BSD 2-Clause (RTKLIB-EX), Copyright (c) 2007-2020, T. Takasu. The notice
             is in the LICENSE file of this repository.
-  Content:  u-blox 6 log, UBX-RXM-RAW and UBX-RXM-SFRB frames.
+  Content:  u-blox log, UBX-RXM-RAW and UBX-RXM-SFRB frames (receiver model not
+            named by the source).
   Size:     262144 bytes
   SHA-256:  8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
   The file is a byte copy of the source file (.gitattributes: testdata/** -text).
@@ -4406,7 +4411,8 @@ Runs
     -ts, -te   a window inside the first and the last epoch (u3: 05:59:30 to 06:03:20).
     -ti 2      twice the log interval: removes epochs.
     -x G05     one GPS satellite of the log.
-    -span 0.05 0.05 h = 180 s from -ts 06:00:00 (u4); ends inside the log.
+    -span 0.05 0.05 h = 180 s from -ts 06:00:00 (u4); te = ts + span*3600 - 1e-3
+               (convbin.c lines 603 to 605), so 06:02:59.999, inside the log.
     -tt 0.01   not the default 0.005 (u4).
     -y S       u4 leaves out the SBAS system.
     -hc ... -hd  made-up header text (parse: convbin.c lines 477 to 523); -hc is the
@@ -4442,14 +4448,20 @@ clock of the computer is before GPS week 2504, that is before 2028-01-02 00:00 G
 time (week 2503 starts on 2027-12-26). The stored files have the ephemeris times of
 2008-05-26 (first record 06:00:00). A run outside this window can give other bytes.
 
-Line templates. Section 10 "Parse templates" holds them; they apply as written:
+Line templates. Section 10 "Parse templates" holds them; they apply as written, with
+one note on (b) and one on the navigation files:
   u2 observation file   (a) epoch line and (b) data lines (types C1 L1 D1 S1)
   u1, u3 observation    (c) epoch line and (d) record lines (systems G and S, types
                         C1C L1C D1C S1C)
   u4 observation        as (c) and (d), version 3.03 in the header, system G, types
                         C1C L1C
-  u2 navigation         (f) GPS records; the log has no GLONASS, so no (g)
-  u1, u3, u4 navigation (h) records for G and for S (SBAS); the header version is
-                        3.04 (u1, u3) or 3.03 (u4)
+  u2 navigation         (f) GPS records only: no -g and no -h, so no GLONASS (g) and
+                        no SBAS file (src/convrnx.c lines 1104 and 1137 to 1149)
+  u1, u3 navigation     (h) records for G and S (SBAS); header version 3.04
+  u4 navigation         (h) records for G only (-y S, convbin.c line 570); header
+                        version 3.03
+  Note on (b): this log has UBX-RXM-RAW frames, not RAWX. decode_rxmraw sets Lstd and
+  Pstd to 0 for the slots j >= 1 (src/rcv/ublox.c line 367) and slot 0 keeps the 0 of
+  data0 (src/rcvraw.c line 1356), so column 16 is blank, as in (b).
   Not in these files: ION lines (e). The files with -ti (u3) hold the header line
-  "INTERVAL" with 2.000 (src/rinex.c, observation header).
+  "INTERVAL" with 2.000 (src/rinex.c lines 2336 to 2337).
