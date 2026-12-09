@@ -126,7 +126,7 @@ fn temp_record_path(name: &str) -> std::path::PathBuf {
 
 /// A text with comment lines and a block of another set before and after the wanted
 /// block gives the values of the wanted block. A comment may hold anything that is
-/// printable (rule P3), and the ids of another block are not checked (rule P11).
+/// printable, and the ids of another block are not checked (rule P11).
 #[test]
 fn record_reader_gives_the_values_of_the_wanted_block() {
     let hash = made_up_hash();
@@ -374,7 +374,7 @@ fn record_reader_read_panics_with_path_set_and_rule() {
 }
 
 /// Each rule id that a parse can give reaches the panic text of `read_local_record`.
-/// (The rule P3 is no error: a comment is skipped.)
+/// (A comment line is no error: it is skipped.)
 #[test]
 fn record_reader_read_names_each_rule_in_its_panic_text() {
     let cases = [

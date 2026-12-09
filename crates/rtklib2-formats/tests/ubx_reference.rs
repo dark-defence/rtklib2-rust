@@ -64,10 +64,10 @@ fn counts_per_system(
     counts
 }
 
-/// Rule R4: the block of the data set passes the rules P1 to P11 with the table, it
-/// lists the 12 files of section 10 of `testdata/reference/commands.txt`, and each file
-/// is in the local folder with the size of its line. The SHA-256 values are checked by
-/// hand, not by a test.
+/// Rule R4: the block of the data set passes the rules P1, P2 and P4 to P11 with the
+/// table, it lists the 12 files of section 10 of `testdata/reference/commands.txt`, and
+/// each file is in the local folder with the size of its line. The SHA-256 values are
+/// checked by hand, not by a test.
 ///
 /// The existence of each file is checked by `local_file`, which is `#[track_caller]`, so
 /// the location of a failure names the line of the call.

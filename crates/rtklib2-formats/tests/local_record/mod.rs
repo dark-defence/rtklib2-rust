@@ -6,9 +6,9 @@
 //!
 //! This module prints nothing except the location line that the panic hook of
 //! `quiet_panics` writes, and it never puts the text of a line, a size, a hash
-//! or a count into an error text: an error names a rule id (P1 to P11) and a line
-//! number, so a failing local test cannot leak a value of the record. The types of
-//! this module derive no `Debug` for the same reason.
+//! or a count into an error text: an error names a rule id (P1, P2 or P4 to P11)
+//! and a line number, so a failing local test cannot leak a value of the record.
+//! The types of this module derive no `Debug` for the same reason.
 //!
 //! It also owns the order of the systems in the counts of the record
 //! (`RECORD_SYSTEM_ORDER`).
@@ -147,7 +147,7 @@ struct Block {
 
 /// Parses the record text and returns the block of the set `set`. `counts` is the
 /// table of the ids with the number of values of each; it applies to the wanted block
-/// only (rule P11). The error text starts with the rule id (P1 to P11).
+/// only (rule P11). The error text starts with the rule id (P1, P2 or P4 to P11).
 pub fn parse_local_record(
     text: &str,
     set: &str,
@@ -160,7 +160,7 @@ pub fn parse_local_record(
 
     for (index, line) in lines.iter().enumerate() {
         let number = index + 1;
-        // P3: a comment line.
+        // A comment line is skipped.
         if line.starts_with('#') {
             continue;
         }
@@ -402,9 +402,9 @@ fn rule_panic(path: &Path, set: &str, error: &str) -> ! {
 }
 
 /// Reads and parses the record file. Panics with a text that names the path, the set
-/// and the error text. Each rule id (P1 to P11 except P3, which is no error) panics on
-/// a line of its own below, and a read error and a byte error have lines of their own,
-/// so the location of the panic names the cause.
+/// and the error text. Each rule id (P1, P2 or P4 to P11) panics on a line of its own
+/// below, and a read error and a byte error have lines of their own, so the location
+/// of the panic names the cause.
 pub fn read_local_record(path: &Path, set: &str, counts: &[(&str, usize)]) -> LocalRecord {
     let bytes = std::fs::read(path)
         .unwrap_or_else(|error| panic!("cannot read the record {}: {error}", path.display()));

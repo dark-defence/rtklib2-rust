@@ -1085,7 +1085,8 @@ pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize
 }
 
 // Helpers and bounds of the checks of the RTK float engine. The files, the runs and the
-// formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15.
+// formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15. The
+// bounds below are start values.
 
 /// Largest difference of the age of differential (s): one print step of `%6.2f`, 0.01 s, plus
 /// a margin. C stores the age as `float` (K10 extended).
