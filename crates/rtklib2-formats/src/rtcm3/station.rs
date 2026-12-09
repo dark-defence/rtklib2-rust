@@ -10,7 +10,7 @@
 use super::decoder::Rtcm3Decoder;
 use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
 use crate::Error;
-use crate::navmsg::bits::{get_bits_38, get_bitu};
+use crate::navmsg::bits::{get_bits, get_bits_38, get_bitu};
 use crate::ubx::mon::text;
 
 /// Bit position of the first field after the message number (`i=24+12`, `src/rtcm3.c:464`).
@@ -59,6 +59,7 @@ pub(super) const TYPE_1006: u16 = 1006;
 pub(super) const TYPE_1007: u16 = 1007;
 pub(super) const TYPE_1008: u16 = 1008;
 pub(super) const TYPE_1033: u16 = 1033;
+pub(super) const TYPE_1230: u16 = 1230;
 
 /// Width of a text count (`getbitu(rtcm->buff,i+12,8)`, `src/rtcm3.c:543`).
 const COUNT_BITS: usize = 8;
@@ -77,6 +78,31 @@ const MAX_TEXT: usize = 31;
 /// receiver version and the receiver serial number in the counts and the texts of 1007,
 /// 1008 and 1033 (the order of the fields in the message).
 const TEXT_COUNT: usize = 5;
+
+/// Width of the GLONASS code-phase alignment flag (`src/rtcm3.c:2626`).
+const ALIGN_BITS: usize = 1;
+
+/// Bits after the alignment flag that C skips (`i+= 1+3`, `src/rtcm3.c:2626`).
+const ALIGN_GAP_BITS: usize = 3;
+
+/// Width of the bias mask of 1230 (`src/rtcm3.c:2627`).
+const MASK_BITS: usize = 4;
+
+/// Width of a GLONASS code-phase bias (`src/rtcm3.c:2642`).
+const BIAS_BITS: usize = 16;
+
+/// Number of GLONASS code-phase biases (`j<4`, `src/rtcm3.c:2640`).
+const BIAS_COUNT: usize = 4;
+
+/// Value of a bias that means "invalid" (`bias!=-32768`, `src/rtcm3.c:2643`).
+const BIAS_INVALID: i32 = -32768;
+
+/// Step of a GLONASS code-phase bias in m (`bias*0.02`, `src/rtcm3.c:2644`).
+const BIAS_STEP: f64 = 0.02;
+
+/// Bits of 1230 up to the mask: the message is too short when `i+20>=rtcm->len*8`
+/// (`src/rtcm3.c:2621`).
+const BODY_1230_MIN_BITS: usize = 20;
 
 /// The length error of message `number`.
 fn length_error(number: u16) -> Error {
@@ -267,6 +293,41 @@ impl Rtcm3Decoder {
     /// Message 1033: receiver and antenna descriptors (`src/rtcm3.c:1065-1120`).
     pub(super) fn decode_1033(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
         self.decode_texts(frame, TEXT_COUNT, TYPE_1033)
+    }
+
+    /// Message 1230: GLONASS code-phase biases (`decode_type1230`,
+    /// `src/rtcm3.c:2617-2648`). The station id is checked but the name stays. A bias that
+    /// the mask leaves out, that the message is too short for, or that is -32768 is 0.
+    pub(super) fn decode_1230(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
+        let buff = frame.buff();
+        let bits = frame.bit_len();
+        let mut i = BODY_POS;
+        if i + BODY_1230_MIN_BITS >= bits {
+            return Err(length_error(TYPE_1230));
+        }
+        let id = field(buff, i, STATION_ID_BITS, TYPE_1230)? as u16;
+        i += STATION_ID_BITS;
+        let align = field(buff, i, ALIGN_BITS, TYPE_1230)?;
+        i += ALIGN_BITS + ALIGN_GAP_BITS;
+        let mask = field(buff, i, MASK_BITS, TYPE_1230)?;
+        i += MASK_BITS;
+        self.check_station(id, TYPE_1230)?;
+        self.station.glonass_code_phase_align = align == 1;
+        self.station.glonass_code_phase_bias = [0.0; BIAS_COUNT];
+        for (j, slot) in self.station.glonass_code_phase_bias.iter_mut().enumerate() {
+            if i + BIAS_BITS > bits {
+                break;
+            }
+            if mask & (1 << (BIAS_COUNT - 1 - j)) == 0 {
+                continue;
+            }
+            let bias = get_bits(buff, i, BIAS_BITS).ok_or_else(|| length_error(TYPE_1230))?;
+            i += BIAS_BITS;
+            if bias != BIAS_INVALID {
+                *slot = f64::from(bias) * BIAS_STEP;
+            }
+        }
+        Ok(())
     }
 }
 
