@@ -185,7 +185,9 @@ pub trait ByteStream: Send {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamOptions {
-    /// Inactive timeout. `None` or `Some(0)`: no timeout (C 0).
+    /// Inactive timeout. `None` or `Some(0)`: no timeout (C 0). The TCP kinds also use
+    /// it as the longest wait of a connect and of the rest of a block, 10 s when
+    /// `None` or 0 (KD-TC2 and KD-TC4 of [`tcp`](crate::tcp)).
     pub timeout: Option<Duration>,
     /// Interval to reconnect.
     pub reconnect: Duration,

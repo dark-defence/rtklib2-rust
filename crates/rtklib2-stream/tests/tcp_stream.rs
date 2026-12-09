@@ -129,7 +129,8 @@ fn client_connects_again_after_inactivity() {
 /// make the client time out. A run with a gap of half the timeout (a stalled runner)
 /// proves nothing, so it is made again; when every run stalls the panic text lists the
 /// gaps that were measured. A gap is the time from the end of one step (or from the
-/// start of the connect) to the call of the next one: the sleep and nothing else.
+/// start of the connect) to the call of the next one: the sleep, and in the first gap
+/// also the connect and the accept of the peer.
 fn stays_on_one_connection(mut step: impl FnMut(&mut TcpClientStream, &mut TcpStream)) {
     const INACTIVE: Duration = Duration::from_millis(600);
     const PERIOD: Duration = Duration::from_millis(5);

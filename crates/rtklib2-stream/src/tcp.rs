@@ -895,7 +895,7 @@ mod tests {
     }
 
     // A failed name lookup (KD-TC9). A NUL byte in the host makes std refuse
-    // the name before any system call (read from the std source), so no network is
+    // the name before any name query (read from the std source), so no network is
     // used; the first assert makes a change of std visible.
     #[test]
     fn name_error_waits_the_interval_and_says_why() {
