@@ -21,12 +21,15 @@
 mod common;
 mod convbin;
 
-use convbin::{assert_gps_record, print_bound};
+use convbin::{NavValue, RINEX_VERSION, assert_gps_record, glonass_file_svh, print_bound};
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
 use std::path::Path;
+
+/// Metres in a kilometre: the GLONASS file holds km, km/s and km/s^2 (`src/rinex.c:2967-2987`).
+const KM: f64 = 1e3;
 
 /// Place of the transmission time among the 29 values of a GPS record (template (f)).
 const TTR_INDEX: usize = 27;
@@ -106,6 +109,15 @@ fn same_time(time: Time, printed: [f64; 6]) -> bool {
     Time::from_calendar(printed).is_ok_and(|printed| (time - printed).abs() <= print_bound(1))
 }
 
+/// One value of a GLONASS record: within half a print step of the 12 digits.
+#[track_caller]
+fn same_glonass_value(x: f64, p: &NavValue) {
+    assert!(
+        convbin::nav_value_matches(x, p, convbin::NAV_DIGITS),
+        "E4 a value of the GLONASS record"
+    );
+}
+
 /// E1 no ephemeris frame gives an error; E2 the number of GPS records equals the number of
 /// records of the C file; E3 the satellite, the time of clock and the 29 values of each GPS
 /// record equal the C record in the same place (`assert_gps_record`, template (f)); E6
@@ -132,6 +144,63 @@ fn gps_records_equal_c_navigation_file() {
             let mut checked = eph.clone();
             checked.ttr = Time::from_gps_week(eph.week, printed).expect("ttr");
             assert_gps_record(&checked, &record.values, eph.fit, "E3");
+        }
+    }
+}
+
+/// E5 the number of GLONASS records equals the number of records of the C file; E4 the slot,
+/// the time of ephemeris and the 15 values of each record equal the C record in the same
+/// place (template (g): `-taun`, `gamn`, `tof`, then position, velocity, acceleration and
+/// one more value for each axis).
+#[test]
+fn glonass_records_equal_c_navigation_file() {
+    for case in &CASES {
+        let decoded = decode(case);
+        let gnav = convbin::read_gnav_211(Path::new(&common::testdata(case.gnav)));
+        assert!(!gnav.records.is_empty(), "E5 the C file has no record");
+        assert!(
+            decoded.glonass.len() == gnav.records.len(),
+            "E5 the number of GLONASS records"
+        );
+        for (eph, record) in decoded.glonass.iter().zip(&gnav.records) {
+            assert!(eph.satellite.prn() == record.prn, "E4 the slot");
+            // The time of ephemeris of the first line is UTC (`src/rinex.c:2953-2958`).
+            assert!(same_time(eph.toe.gps_to_utc(), record.toc), "E4 the toe");
+            let [
+                minus_taun,
+                gamn,
+                tof,
+                pos_x,
+                vel_x,
+                acc_x,
+                health,
+                pos_y,
+                vel_y,
+                acc_y,
+                channel,
+                pos_z,
+                vel_z,
+                acc_z,
+                age,
+            ] = record.values.as_slice()
+            else {
+                panic!("E4 the record has 15 values");
+            };
+            same_glonass_value(-eph.taun, minus_taun);
+            same_glonass_value(eph.gamn, gamn);
+            same_glonass_value(convbin::gnav_tof_value(eph.tof), tof);
+            same_glonass_value(eph.position[0] / KM, pos_x);
+            same_glonass_value(eph.velocity[0] / KM, vel_x);
+            same_glonass_value(eph.acceleration[0] / KM, acc_x);
+            same_glonass_value(f64::from(glonass_file_svh(eph.svh, RINEX_VERSION)), health);
+            same_glonass_value(eph.position[1] / KM, pos_y);
+            same_glonass_value(eph.velocity[1] / KM, vel_y);
+            same_glonass_value(eph.acceleration[1] / KM, acc_y);
+            same_glonass_value(f64::from(eph.channel), channel);
+            same_glonass_value(eph.position[2] / KM, pos_z);
+            same_glonass_value(eph.velocity[2] / KM, vel_z);
+            same_glonass_value(eph.acceleration[2] / KM, acc_z);
+            same_glonass_value(f64::from(eph.age), age);
         }
     }
 }
