@@ -8,12 +8,12 @@
 //! that the thing happens and fail only after `TIMEOUT`.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use rtklib2_stream::path::{Direction, parse_stream};
 use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream};
-use rtklib2_stream::tcp::TcpClientStream;
+use rtklib2_stream::tcp::{TcpClientStream, TcpServerStream};
 
 mod loopback;
 
@@ -212,4 +212,98 @@ fn open_stream_tcpcli_reads_the_bytes_of_the_peer() {
     peer.write_all(b"two").expect("peer write");
     let bytes = read_while(&mut *stream, |_, bytes| bytes.len() >= 6);
     assert_eq!(bytes, b"onetwo");
+}
+
+fn server(timeout: Option<Duration>) -> (TcpServerStream, SocketAddr) {
+    let address: SocketAddr = "127.0.0.1:0".parse().expect("address");
+    let server = TcpServerStream::bind(address, &options(timeout)).expect("bind");
+    let local = server.local_addr().expect("local address");
+    (server, local)
+}
+
+/// Reads the server until its message is `text`. Fails after `TIMEOUT`.
+fn read_until_message(server: &mut TcpServerStream, text: &str) {
+    read_while(server, |s, bytes| {
+        assert!(bytes.is_empty(), "unexpected bytes {bytes:?}");
+        s.message().as_deref() == Some(text)
+    });
+}
+
+/// Reads exactly `count` bytes of a test client socket. Fails after `TIMEOUT`.
+fn receive(client: &mut TcpStream, count: usize) -> Vec<u8> {
+    client.set_read_timeout(Some(TIMEOUT)).expect("timeout");
+    let mut bytes = vec![0u8; count];
+    client.read_exact(&mut bytes).expect("client read");
+    bytes
+}
+
+/// Rule 1: bytes of client A are read; written bytes reach A and B in order; after B
+/// closed, A still gets the bytes and no `Err` comes back (C `writetcpsvr` lines
+/// 1373-1389).
+#[test]
+fn server_reads_one_client_and_writes_to_all() {
+    let (mut server, address) = server(None);
+    let mut a = TcpStream::connect(address).expect("connect a");
+    read_until_message(&mut server, "127.0.0.1");
+    let mut b = TcpStream::connect(address).expect("connect b");
+    read_until_message(&mut server, "2 clients");
+    a.write_all(b"from a").expect("write");
+    let bytes = read_while(&mut server, |_, bytes| bytes.len() >= 6);
+    assert_eq!(bytes, b"from a");
+    assert_eq!(server.write(b"one").expect("write"), 3);
+    assert_eq!(server.write(b"two").expect("write"), 3);
+    assert_eq!(receive(&mut a, 6), b"onetwo");
+    assert_eq!(receive(&mut b, 6), b"onetwo");
+    // B has read all bytes, so its close sends no reset.
+    drop(b);
+    let start = Instant::now();
+    let mut sent = 0;
+    while server.message().as_deref() != Some("127.0.0.1") {
+        assert_eq!(server.write(b"z").expect("write must not fail"), 1);
+        sent += 1;
+        assert!(start.elapsed() < TIMEOUT, "the close of B was not seen");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // A still gets the next bytes, and every byte so far.
+    assert_eq!(server.write(b"end").expect("write"), 3);
+    let mut expected = vec![b'z'; sent];
+    expected.extend_from_slice(b"end");
+    assert_eq!(receive(&mut a, expected.len()), expected);
+}
+
+/// Rules 2 and 3: with 32 clients a 33rd connects and gets no byte of the next write;
+/// the 32 get it. After one of the 32 closed and the server saw it, the next write
+/// accepts the 33rd, which gets the bytes of that write and no `Err` came back (C
+/// `accsock` lines 1298-1304, `waittcpsvr` line 1332).
+#[test]
+fn server_keeps_32_clients_and_accepts_the_33rd_when_a_slot_is_free() {
+    const CLIENTS: usize = 32;
+    let (mut server, address) = server(None);
+    let mut clients: Vec<TcpStream> = (0..CLIENTS)
+        .map(|_| TcpStream::connect(address).expect("connect"))
+        .collect();
+    read_until_message(&mut server, "32 clients");
+    let mut late = TcpStream::connect(address).expect("connect 33rd");
+    assert_eq!(server.write(b"abc").expect("write"), 3);
+    for client in &mut clients {
+        assert_eq!(receive(client, 3), b"abc");
+    }
+    // No byte for the 33rd: the wait ends with a timeout kind, not with data.
+    late.set_read_timeout(Some(Duration::from_millis(300)))
+        .expect("timeout");
+    let mut byte = [0u8; 1];
+    match late.read(&mut byte) {
+        Err(error) => assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )),
+        Ok(count) => panic!("the 33rd client got {count} byte(s)"),
+    }
+    // One of the 32 closes; the read that sees it frees the slot.
+    drop(clients.remove(5));
+    read_until_message(&mut server, "31 clients");
+    assert_eq!(server.write(b"later").expect("write"), 5);
+    assert_eq!(receive(&mut late, 5), b"later");
+    assert_eq!(receive(&mut clients[0], 5), b"later");
+    assert_eq!(server.message().as_deref(), Some("32 clients"));
 }
