@@ -612,9 +612,10 @@ mod tests {
     }
 
     // The rows of a solution with a pair. The receiver is at latitude 0 and longitude 0
-    // at 10 m, the solution 1e-5 deg north of it at 10 m: north 1.1057 m (the values of
-    // the north test in `history.rs`, 1.1057428 m, plus 1.7e-6 m for the height), east
-    // 0, up about -1e-7 m, which shows as 0.000 and not as -0.000.
+    // at 10 m, the solution 1e-5 deg north of it at 10 m: north 1.1057 m (1.1057428 m
+    // of the test `difference_of_a_point_north_at_the_equator` of `history.rs`, plus
+    // 1.7e-6 m for the height), east 0, up about -1e-7 m, which shows as 0.000 and not
+    // as -0.000.
     #[test]
     fn the_rows_of_a_solution_with_a_pair() {
         let now = Instant::now();

@@ -170,8 +170,9 @@ impl Model {
         self.tags = tags;
         for (tag, request) in startup {
             match request {
-                // The read at connect: its report fills the data of preset P4. This is
-                // the only place that gives a read this identity.
+                // The read at connect: its report fills the data of the preset
+                // `MessagesBeforeConnect`. This is the only place that gives a read this
+                // identity.
                 Request::Read(read) => {
                     self.purposes.insert(*tag, PURPOSE_CONNECT_READ);
                     self.config.expect_connect_read(*tag, read.keys.clone());
@@ -324,7 +325,8 @@ impl Default for DeviceOptions {
 }
 
 /// The keys of the read at connect: the eight message outputs that the program turns on.
-/// The read keeps their RAM values from before the program changed them, for preset P4.
+/// The read keeps their RAM values from before the program changed them, for the preset
+/// `MessagesBeforeConnect`.
 fn connect_read_keys() -> Vec<KeyId> {
     GUI_MESSAGE_ITEMS
         .iter()
@@ -1113,7 +1115,8 @@ mod tests {
                 .config
                 .preset_active(crate::config_model::Preset::MessagesBeforeConnect)
         );
-        // Now the connect read: it fills P4 and has its own status text.
+        // Now the connect read: it fills `MessagesBeforeConnect` and has
+        // its own status text.
         model.apply(report(connect_tag, answer(Layer::Ram, pairs)));
         assert_eq!(
             model.status,
@@ -1125,7 +1128,7 @@ mod tests {
                 .preset_active(crate::config_model::Preset::MessagesBeforeConnect)
         );
         // A later read that the program makes is not the connect read: no owner takes
-        // it, and the data of P4 do not change.
+        // it, and the data of `MessagesBeforeConnect` do not change.
         let later = model.issue_tag();
         model.note_request(
             later,
@@ -1317,7 +1320,8 @@ mod tests {
         assert!(!model.apply(event));
         let samples: Vec<_> = model.history.differences(now).collect();
         assert_eq!(samples.len(), 1);
-        // The point is 1e-5 deg north of the fix: 1.1057 m (as in `history.rs`).
+        // The point is 1e-5 deg north of the fix: 1.1057 m (test
+        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
         assert!((samples[0].1.north - 1.1057).abs() < 1e-3, "{samples:?}");
         assert_eq!(model.status, status);
         // The solution first.

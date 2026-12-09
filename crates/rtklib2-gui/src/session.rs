@@ -2563,9 +2563,9 @@ mod tests {
     }
 
     // S3: with the startup requests of the program (GUI messages on) the session
-    // writes exactly the VALGET bytes of the read, then (after the ACK-ACK and the
-    // answer) the 42 bytes of the GUI VALSET, then (after its ACK-ACK) the 8 bytes
-    // of the MON-VER poll, and nothing else.
+    // writes exactly the VALGET bytes `READ_RAM_MSGOUT_BYTES`, then (after the
+    // ACK-ACK and the answer) the 42 bytes of the GUI VALSET, then (after its
+    // ACK-ACK) the 8 bytes of the MON-VER poll, and nothing else.
     #[test]
     fn s3_the_connect_writes_exactly_the_read_the_gui_valset_and_the_version_poll() {
         let options = crate::app::DeviceOptions {

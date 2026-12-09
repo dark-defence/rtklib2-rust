@@ -772,7 +772,8 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     app.model.apply(spp_solution(at, gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("Solution"));
-    // The point is 1e-5 deg north of the receiver: 1.1057 m (as in `history.rs`).
+    // The point is 1e-5 deg north of the receiver: 1.1057 m (test
+    // `difference_of_a_point_north_at_the_equator` of `history.rs`).
     assert!(drawn.has("N 1.106 m"), "{}", drawn.text);
     assert!(drawn.has("rtklib2 minus receiver"));
     assert!(drawn.has("1 with a solution, 0 without, 1 paired"));

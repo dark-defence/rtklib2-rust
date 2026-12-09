@@ -859,7 +859,8 @@ pub(crate) mod tests {
         let pairs = model.on_update(update(1, vec![solved(1.0, north_point())], now));
         assert_eq!(pairs.len(), 1);
         assert!(newest_dt(&model).unwrap().abs() < 1e-9);
-        // The point is 1e-5 deg north of the fix (`history.rs`: 1.1057428 m).
+        // The point is 1e-5 deg north of the fix: 1.1057428 m (test
+        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
         assert!(
             (pairs[0].difference.north - 1.1057428).abs() < 1e-5,
             "{pairs:?}"
