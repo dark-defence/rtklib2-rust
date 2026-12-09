@@ -42,8 +42,6 @@
 //!   disconnect until the next call makes a socket (`discontcp` line 1224, `waittcpcli`
 //!   lines 1498-1499), and keeps 0 while the name lookup fails (`gentcp` line 1206).
 
-#![allow(dead_code, unused_imports)] // part A is built up in commits
-
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::thread;
@@ -574,6 +572,23 @@ mod tests {
         });
     }
 
+    // Rule 11 (accepted socket): TCP_NODELAY (C `setsock` line 1037). The accepted
+    // socket is also in no-wait mode: a read with no data gives `Ok(0)`, it does not
+    // block (the macOS accepted socket keeps the listener mode, Linux does not).
+    #[test]
+    fn accepted_socket_has_nodelay_and_no_wait() {
+        with_limit(|| {
+            let (mut server, address) = new_server();
+            let _client = TcpStream::connect(address).expect("connect");
+            assert!(read_until_message(&mut server, "127.0.0.1"));
+            let client = server.slots[0].as_ref().expect("slot");
+            assert!(client.socket.nodelay().expect("nodelay"));
+            let mut byte = [0u8; 1];
+            let error = (&client.socket).read(&mut byte).expect_err("no data");
+            assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        });
+    }
+
     #[test]
     fn socket_options_set_nodelay() {
         with_limit(|| {
@@ -583,6 +598,38 @@ mod tests {
             assert!(!socket.nodelay().expect("nodelay"));
             set_socket_options(&socket).expect("options");
             assert!(socket.nodelay().expect("nodelay"));
+        });
+    }
+
+    // KD-TC7. The failure of the system `accept` cannot be made on loopback, so the
+    // test calls the failure path with a made-up error; the path is the one that
+    // `accept_clients` takes for any error but `WouldBlock` and `Interrupted`.
+    #[test]
+    fn accept_failure_is_kept() {
+        with_limit(|| {
+            let (mut server, _) = new_server();
+            let made_up = std::io::Error::from(ErrorKind::ConnectionAborted);
+            let first = server.accept_failed(&made_up);
+            let expected = format!("accept error ({made_up})");
+            match first {
+                Error::Io(ref error) => {
+                    assert_eq!(error.kind(), ErrorKind::ConnectionAborted);
+                    assert_eq!(error.to_string(), expected);
+                }
+                ref other => panic!("unexpected {other:?}"),
+            }
+            assert_eq!(server.state(), StreamState::Error);
+            assert_eq!(server.message().as_deref(), Some(expected.as_str()));
+            let mut buffer = [0u8; 8];
+            for _ in 0..2 {
+                match server.read(&mut buffer) {
+                    Err(Error::Io(error)) => {
+                        assert_eq!(error.kind(), ErrorKind::ConnectionAborted);
+                        assert_eq!(error.to_string(), expected);
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
         });
     }
 }
