@@ -249,10 +249,31 @@ impl SerialPort {
         Ok(self.inner.write_all(bytes)?)
     }
 
+    /// Discards the bytes that the port has received and not read yet, and the bytes
+    /// not sent yet (serial2 `discard_buffers`: `tcflush` with `TCIOFLUSH` on Unix,
+    /// `PurgeComm` on Windows).
+    pub(crate) fn discard_buffers(&self) -> Result<(), Error> {
+        Ok(self.inner.discard_buffers()?)
+    }
+
     /// The path that the port was opened with.
     pub fn path(&self) -> &str {
         &self.path
     }
+}
+
+/// Test helper, Linux only: a connected pair of pseudo terminals. Gives the raw end
+/// `a` (read timeout 50 ms), the second end `b` (keep it open: the pair stays
+/// connected) and the device path of `b` (for example `/dev/pts/3`).
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn pty_pair() -> (serial2::SerialPort, serial2::SerialPort, String) {
+    use std::os::unix::io::AsRawFd;
+
+    let (mut a, b) = serial2::SerialPort::pair().expect("pair of pseudo terminals");
+    a.set_read_timeout(DEFAULT_READ_TIMEOUT).expect("timeout");
+    let path = std::fs::read_link(format!("/proc/self/fd/{}", b.as_raw_fd()))
+        .expect("path of the second end");
+    (a, b, path.to_str().expect("path text").to_owned())
 }
 
 #[cfg(test)]
@@ -333,7 +354,6 @@ mod tests {
     // read timeout ends.
     #[cfg(target_os = "linux")]
     mod pty {
-        use std::os::unix::io::AsRawFd;
         use std::time::Instant;
 
         use super::*;
@@ -344,15 +364,9 @@ mod tests {
         /// The raw end `a` of a pair, the second end `b` (kept open so that the pair
         /// stays connected), and our port opened on the path of `b`.
         fn open_pair() -> (serial2::SerialPort, serial2::SerialPort, SerialPort) {
-            let (mut a, b) = serial2::SerialPort::pair().expect("pair of pseudo terminals");
-            a.set_read_timeout(DEFAULT_READ_TIMEOUT).expect("timeout");
-            let path = std::fs::read_link(format!("/proc/self/fd/{}", b.as_raw_fd()))
-                .expect("path of the second end");
-            let ours = SerialPort::open(
-                path.to_str().expect("path text"),
-                &SerialSettings::default(),
-            )
-            .expect("open of the pty path");
+            let (a, b, path) = pty_pair();
+            let ours =
+                SerialPort::open(&path, &SerialSettings::default()).expect("open of the pty path");
             (a, b, ours)
         }
 

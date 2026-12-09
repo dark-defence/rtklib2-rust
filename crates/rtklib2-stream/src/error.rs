@@ -49,6 +49,15 @@ pub enum Error {
     },
     /// The stream kind or a stream option is not supported yet. Holds its name.
     Unsupported(&'static str),
+    /// A file or a serial device cannot be opened. Holds its path and the error of the
+    /// operating system (C `file open error: <path>`, `src/stream.c` line 622;
+    /// `<device> open error (<errno>)`, line 467).
+    Open {
+        /// The path of the file, or the device name of the serial port.
+        path: String,
+        /// The error of the operating system.
+        error: std::io::Error,
+    },
 }
 
 impl fmt::Display for Error {
@@ -69,6 +78,7 @@ impl fmt::Display for Error {
                 write!(f, "bad stream path part {part}: {text}")
             }
             Error::Unsupported(what) => write!(f, "stream not supported yet: {what}"),
+            Error::Open { path, error } => write!(f, "open error: {path}: {error}"),
         }
     }
 }
@@ -85,7 +95,7 @@ fn write_with(f: &mut fmt::Formatter<'_>, label: &str, text: &str) -> fmt::Resul
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Error::Io(error) => Some(error),
+            Error::Io(error) | Error::Open { error, .. } => Some(error),
             _ => None,
         }
     }
