@@ -3,7 +3,7 @@
 //! The RTCM 3 decoder: the state of C `rtcm_t` and the dispatch of `decode_rtcm3`.
 
 use super::frame::Rtcm3Frame;
-use super::station::StationInfo;
+use super::station::{StationInfo, TYPE_1005};
 use crate::Error;
 use rtklib2_core::time::Time;
 
@@ -91,8 +91,11 @@ impl Rtcm3Decoder {
     /// [`Rtcm3Output::NoData`] and [`Rtcm3Output::Station`]. A number that has no decoder
     /// gives `NoData`, as the `switch` of C has no `case` for it.
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
-        let _ = frame;
-        Ok(Rtcm3Output::NoData)
+        let station = match frame.number() {
+            TYPE_1005 => self.decode_1005(frame),
+            _ => return Ok(Rtcm3Output::NoData),
+        };
+        station.map(|()| Rtcm3Output::Station(self.station.clone()))
     }
 
     /// C `test_staid` (`src/rtcm3.c:277-299`): `false` when the message must be dropped.

@@ -16,6 +16,9 @@ pub(crate) const PREAMBLE: u8 = 0xD3;
 /// length (C reads the length when `nbyte==3`, `src/rtcm.c:290-291`).
 pub(crate) const HEADER_LEN: usize = 3;
 
+/// Bits in a byte (`len*8`, `src/rtcm.c:300`).
+const BYTE_BITS: usize = 8;
+
 /// Bit position of the payload length in the frame (`getbitu(buff,14,10)`,
 /// `src/rtcm.c:291`).
 pub(crate) const LENGTH_POS: usize = 14;
@@ -102,5 +105,15 @@ impl Rtcm3Frame {
     /// The payload, with the message number in its first 12 bits.
     pub fn payload(&self) -> &[u8] {
         &self.buff[HEADER_LEN..]
+    }
+
+    /// The size of C `rtcm->len*8`: the bits of the header and the payload.
+    pub(crate) fn bit_len(&self) -> usize {
+        self.buff.len() * BYTE_BITS
+    }
+
+    /// The bytes of C `rtcm->buff[0..len]`: 3 header bytes and the payload.
+    pub(crate) fn buff(&self) -> &[u8] {
+        &self.buff
     }
 }

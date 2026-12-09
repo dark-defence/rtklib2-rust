@@ -7,6 +7,124 @@
 //! (1065-1120) and `decode_type1230` (2617-2648). They write the data into the station of
 //! the decoder as C writes `rtcm->sta` (`sta_t`, `src/rtklib.h:900-919`).
 
+use super::decoder::Rtcm3Decoder;
+use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
+use crate::Error;
+use crate::navmsg::bits::{get_bits_38, get_bitu};
+
+/// Bit position of the first field after the message number (`i=24+12`, `src/rtcm3.c:464`).
+const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
+
+/// Width of the station id (`src/rtcm3.c:467`).
+const STATION_ID_BITS: usize = 12;
+
+/// Width of the ITRF year (`src/rtcm3.c:468`).
+const ITRF_BITS: usize = 6;
+
+/// Bits after the ITRF year that C skips: the system indicators and the station indicator
+/// (`i+= 6+4`, `src/rtcm3.c:468`).
+const ITRF_GAP_BITS: usize = 4;
+
+/// Width of a coordinate (`getbits_38`, `src/rtcm3.c:455-458`).
+const COORD_BITS: usize = 38;
+
+/// Bits after a coordinate that C skips (`i+=38+2`, `src/rtcm3.c:469`).
+const COORD_GAP_BITS: usize = 2;
+
+/// Bits of a 1005 body after the number: the exact size (`i+140==rtcm->len*8`,
+/// `src/rtcm3.c:466`).
+const BODY_1005_BITS: usize = 140;
+
+/// Step of a coordinate and of the antenna height in m (`rr[j]*0.0001`,
+/// `src/rtcm3.c:490`, `532`).
+const POSITION_STEP: f64 = 0.0001;
+
+/// The reason of an error for a message that is too short or has a wrong size.
+const REASON_LENGTH: &str = "length error";
+
+/// The reason of an error for a message of another station (`test_staid` returns 0).
+const REASON_STATION: &str = "station id invalid";
+
+/// Message numbers of the station messages.
+pub(super) const TYPE_1005: u16 = 1005;
+
+/// The length error of message `number`.
+fn length_error(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_LENGTH,
+    }
+}
+
+/// The unsigned field `pos`, `len` of the frame; a length error when it is not inside.
+fn field(buff: &[u8], pos: usize, len: usize, number: u16) -> Result<u32, Error> {
+    get_bitu(buff, pos, len).ok_or_else(|| length_error(number))
+}
+
+/// The 38-bit coordinate at `pos`, as C `getbits_38`.
+fn coordinate(buff: &[u8], pos: usize, number: u16) -> Result<f64, Error> {
+    get_bits_38(buff, pos).ok_or_else(|| length_error(number))
+}
+
+/// The fields that 1005 and 1006 share (`src/rtcm3.c:467-471`, `505-509`): the station id,
+/// the ITRF year, the 3 coordinates (unscaled, in 0.0001 m) and the bit position after the
+/// last coordinate.
+fn reference_point(buff: &[u8], number: u16) -> Result<(u16, u8, [f64; 3], usize), Error> {
+    let mut i = BODY_POS;
+    let id = field(buff, i, STATION_ID_BITS, number)?;
+    i += STATION_ID_BITS;
+    let itrf = field(buff, i, ITRF_BITS, number)?;
+    i += ITRF_BITS + ITRF_GAP_BITS;
+    let mut rr = [0.0; 3];
+    for (k, value) in rr.iter_mut().enumerate() {
+        *value = coordinate(buff, i, number)?;
+        i += COORD_BITS;
+        if k < 2 {
+            i += COORD_GAP_BITS;
+        }
+    }
+    // The id has 12 bits and the year 6 bits, so they fit.
+    Ok((id as u16, itrf as u8, rr, i))
+}
+
+impl Rtcm3Decoder {
+    /// The station id test of every station message: an error when `test_staid` gives 0.
+    fn check_station(&mut self, id: u16, number: u16) -> Result<(), Error> {
+        if self.test_station_id(id) {
+            Ok(())
+        } else {
+            Err(Error::Rtcm3 {
+                number,
+                reason: REASON_STATION,
+            })
+        }
+    }
+
+    /// Sets the station position as 1005 and 1006 do (`src/rtcm3.c:487-494`, `526-533`).
+    fn set_reference_point(&mut self, id: u16, itrf: u8, rr: [f64; 3], delta_type: DeltaType) {
+        let station = &mut self.station;
+        station.station_id = Some(id);
+        station.delta_type = delta_type;
+        station.position = rr.map(|x| x * POSITION_STEP);
+        station.delta = [0.0; 3];
+        station.itrf = itrf;
+    }
+
+    /// Message 1005: stationary RTK reference station ARP (`decode_type1005`,
+    /// `src/rtcm3.c:460-496`). The size must be exactly the size of the message.
+    pub(super) fn decode_1005(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
+        let buff = frame.buff();
+        if BODY_POS + BODY_1005_BITS != frame.bit_len() {
+            return Err(length_error(TYPE_1005));
+        }
+        let (id, itrf, rr, _) = reference_point(buff, TYPE_1005)?;
+        self.check_station(id, TYPE_1005)?;
+        self.set_reference_point(id, itrf, rr, DeltaType::Enu);
+        self.station.antenna_height = 0.0;
+        Ok(())
+    }
+}
+
 /// How [`StationInfo::delta`] is given: C `deltype` (`src/rtklib.h:913`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeltaType {
