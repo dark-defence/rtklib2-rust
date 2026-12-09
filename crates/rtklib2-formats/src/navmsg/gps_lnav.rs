@@ -266,7 +266,7 @@ fn group_delay(raw: i32) -> f64 {
 /// C: `adjgpsweek`, `src/rtkcmn.c:2029-2035`. With `w` the week of `time` (at
 /// least 1560) the result is `week + (w - week + 1) / 1024 * 1024`, with the integer
 /// division of C (truncation toward zero).
-fn full_week(week: u32, time: Time) -> i64 {
+pub(crate) fn full_week(week: u32, time: Time) -> i64 {
     let w = i64::from(time.to_gps_week().0).max(MIN_REFERENCE_WEEK);
     let week = i64::from(week);
     week + (w - week + 1) / WEEK_MODULO * WEEK_MODULO

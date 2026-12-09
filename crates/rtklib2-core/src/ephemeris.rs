@@ -223,7 +223,10 @@ pub struct Ephemeris {
     /// Issue of data of the ephemeris. GPS and QZSS: IODE. Galileo: IODnav. BeiDou: AODE
     /// from a RINEX file (C `decode_eph`, `src/rinex.c:1273`); a record decoded from the
     /// subframes of the D1 or D2 message has `(toc / 720) mod 240` with `toc` in seconds of
-    /// the BeiDou week, as in C (`src/rcvraw.c:613` and `793`). NavIC: IODEC.
+    /// the BeiDou week, as in C (`src/rcvraw.c:613` and `793`). A record decoded from RTCM 3
+    /// has the IODE of the message for GPS (1019) and QZSS (1044), the IODnav for Galileo
+    /// (1045, 1046) and the same `(toc / 720) mod 240` for BeiDou (1042; C
+    /// `src/rtcm3.c:1515`). NavIC: IODEC.
     pub iode: i32,
     /// Issue of data of the clock. GPS and QZSS: IODC. BeiDou: AODC. Galileo and NavIC:
     /// not used (0).
@@ -242,16 +245,21 @@ pub struct Ephemeris {
     /// E1-B, bit 1: F/NAV E5a-I, bit 2: I/NAV E5b-I, bit 8: the clock is for E5a/E1,
     /// bit 9: the clock is for E5b/E1). A Galileo record decoded from the I/NAV pages of
     /// a u-blox receiver has bits 0 and 9 (C `src/rcvraw.c:336` and `src/rcv/ublox.c:979`).
-    /// BeiDou: the data source (0: unknown, 1: B1I, 2: B1Q, 3: B2I, 4: B2Q, 5: B3I, 6: B3Q);
-    /// a record read from a RINEX file or decoded from the subframes of the D1 or D2 message
-    /// has 0 (C `src/rinex.c:1200`, `src/rcvraw.c:619` and `807`). NavIC: no meaning. The
-    /// meanings are those of C `src/rtklib.h:659-661`.
+    /// A record decoded from RTCM 3 has bits 1 and 8 for message 1045 (F/NAV, E5a; C
+    /// `src/rtcm3.c:1369`) and bits 0, 2 and 9 for message 1046 (I/NAV, E1 and E5b; C
+    /// `src/rtcm3.c:1450`). A GPS (1019) or QZSS (1044) record of RTCM 3 has the 2 bits of
+    /// the message. BeiDou: the data source (0: unknown, 1: B1I, 2: B1Q, 3: B2I, 4: B2Q, 5:
+    /// B3I, 6: B3Q); a record read from a RINEX file or decoded from the subframes of the D1
+    /// or D2 message has 0 (C `src/rinex.c:1200`, `src/rcvraw.c:619` and `807`). NavIC: no
+    /// meaning. The meanings are those of C `src/rtklib.h:659-661`.
     pub code: i32,
     /// L2 P data flag (GPS and QZSS). BeiDou: 0 from a RINEX file (the RINEX reader of C
     /// sets it only for GPS and QZSS, `src/rinex.c:1225-1236`), 1 for a record decoded from
     /// the subframes of the D1 message (IGSO and MEO, `src/rcvraw.c:620`) and 2 for one from
     /// the subframes of the D2 message (GEO, `src/rcvraw.c:808`). Other systems: no meaning
-    /// (C `src/rtklib.h:662-663`).
+    /// (C `src/rtklib.h:662-663`). A record decoded from RTCM 3 has the L2 P data flag of the
+    /// message for GPS (1019), always 1 for QZSS (1044; C `src/rtcm3.c:1290`) and 0 for BeiDou
+    /// (1042) and Galileo (1045, 1046).
     pub flag: i32,
     /// Time of ephemeris (GPS time).
     pub toe: Time,
