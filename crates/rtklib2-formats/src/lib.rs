@@ -7,6 +7,7 @@
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (now GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2); all receiver formats share it.
+//! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

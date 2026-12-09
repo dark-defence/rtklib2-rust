@@ -20,15 +20,20 @@
 //! This module takes and gives byte slices. It uses only `core` and `alloc`, no clock and
 //! no file.
 //!
-//! Known difference KD-T1: C writes the numbers in the byte order of the computer; this
-//! module always uses little endian. A tag file from a big-endian computer is not read.
-//! Known difference KD-T2: `position` with [`PositionSize::Four`] that does not fit 4 bytes
-//! is an error; C cuts it to 4 bytes (`src/stream.c:935`). Known difference KD-T3: the
-//! reader checks the 14 bytes `TIMETAG RTKLIB` and needs 76 bytes; C writes no check on
-//! read of the header (`src/stream.c:641-643`) and `get_filetime` checks 7 bytes and reads
-//! 68 bytes (`app/consapp/convbin/convbin.c:393-394`). Known difference KD-T4: a start
-//! time with `time.time` outside `0..=u32::MAX` is written cut to 32 bits, as the C cast
-//! `(uint32_t)` does (`src/stream.c:658`).
+//! Known differences from C:
+//!
+//! - KD-T1: numbers always little endian. C writes the byte order of the computer. Tag
+//!   file of a big-endian computer is not read.
+//! - KD-T2: `position` that does not fit 4 bytes with [`PositionSize::Four`] is an error.
+//!   C cuts it to 4 bytes (`src/stream.c:935`).
+//! - KD-T3: [`decode_header`] needs 76 bytes and the 14 bytes `TIMETAG RTKLIB`; else
+//!   error. C `openfile_` on a failed read sets `tick_f` 0 and goes on
+//!   (`src/stream.c:641-651`). `get_filetime` checks 7 bytes and reads 68
+//!   (`app/consapp/convbin/convbin.c:393-394`). Also `time.sec` not finite or not in
+//!   `0.0..=1.0` is an error (`Time::from_parts`). C takes any value (`src/stream.c:646`).
+//!
+//! `time.time` is written as `u32`, cut to 32 bits: same as C cast `(uint32_t)`
+//! (`src/stream.c:658`).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -69,18 +74,18 @@ const RECORD_TICK_LEN: usize = 4;
 
 /// Header of a tag file.
 ///
-/// The writer text is `TIMETAG RTKLIB <program>`; C writes `EX` as program
-/// (`VER_RTKLIB`, `src/rtklib.h:79`). The text is at most 59 bytes: a longer program is
-/// cut at a character boundary, and a zero byte in it ends the text. Build with
-/// [`TagHeader::new`].
+/// Text is `TIMETAG RTKLIB <program>`. C writes `EX` as program (`VER_RTKLIB`,
+/// `src/rtklib.h:79`). Text is at most 59 bytes: longer program is cut at a character
+/// boundary. Zero byte in program ends the text. Build with [`TagHeader::new`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TagHeader {
-    /// Text after `TIMETAG RTKLIB ` (without the blank that follows the prefix).
+    /// Text after `TIMETAG RTKLIB ` (the blank after the prefix is not part of it).
     pub program: String,
-    /// Start tick of the log, C `tick_f` (`src/rtklib.h:157`).
+    /// Start tick of the log in ms, C `tick_f` (`src/stream.c:157`; ms: `src/stream.c:870-872`).
     pub start_tick: u32,
-    /// Start time of the log, C `file->time`.
+    /// Start time of the log, C `file->time`: GPST in `gtime_t` form (C writes
+    /// `utc2gpst(timeget())`, `src/stream.c:602`).
     pub start: Time,
 }
 
@@ -123,12 +128,13 @@ impl PositionSize {
     }
 }
 
-/// One record of a tag file: the tick of a block and the file position of its start.
+/// One record of a tag file: tick and file position after one block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TagRecord {
-    /// Tick of the block, relative to the start tick (`src/stream.c:932-933`).
+    /// Tick in ms, relative to the start tick (`src/stream.c:932-933`).
     pub tick: u32,
-    /// Position of the block in the log file (`src/stream.c:935`, `939`).
+    /// File position after the block: C `ftell` after `fwrite` (`src/stream.c:921-922`).
+    /// Reader reads the log up to it (`src/stream.c:874`).
     pub position: u64,
 }
 
@@ -145,8 +151,8 @@ fn cut_text(text: &str, max: usize) -> &str {
 
 /// Encodes the header: 76 bytes (`src/stream.c:656-662`).
 ///
-/// The text is `TIMETAG RTKLIB <program>` cut to 59 bytes and filled with zero bytes up to
-/// byte 59. See KD-T4 for the cast of the time.
+/// Text is `TIMETAG RTKLIB <program>`, cut to 59 bytes, zero filled up to byte 59.
+/// `time.time` is cut to 32 bits as C does.
 pub fn encode_header(header: &TagHeader) -> [u8; ENCODED_HEADER_LEN] {
     let mut text = String::from(TEXT_PREFIX);
     text.push(' ');
@@ -155,7 +161,7 @@ pub fn encode_header(header: &TagHeader) -> [u8; ENCODED_HEADER_LEN] {
     let mut out = [0u8; ENCODED_HEADER_LEN];
     out[..text.len()].copy_from_slice(text.as_bytes());
     out[TEXT_LEN..HEADER_LEN].copy_from_slice(&header.start_tick.to_le_bytes());
-    // C cast `(uint32_t)` of `time.time`: cut to 32 bits.
+    // Same as C: `(uint32_t)` cast of `time.time` (`src/stream.c:658`).
     let time_time = header.start.secs() as u32;
     let time_end = HEADER_LEN + TIME_TIME_LEN;
     out[HEADER_LEN..time_end].copy_from_slice(&time_time.to_le_bytes());
@@ -172,9 +178,10 @@ fn take<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
 
 /// Decodes the header from the first 76 bytes of a tag file.
 ///
-/// Errors: fewer than 76 bytes, text that does not start with `TIMETAG RTKLIB`, a start
-/// time `time.sec` that is not in `0.0..=1.0`. Bytes after the first zero byte of the
-/// text and bytes after byte 76 are ignored. Invalid UTF-8 in the program text is replaced.
+/// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`;
+/// `time.sec` not finite or not in `0.0..=1.0`. C goes on after a failed read of the
+/// header (`src/stream.c:641-651`). Bytes after the first zero byte of the text and
+/// bytes after byte 76 are ignored. Invalid UTF-8 in the program text is replaced.
 pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     if bytes.len() < ENCODED_HEADER_LEN {
         return Err(Error::TimeTag {
@@ -194,29 +201,14 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     let start_tick = u32::from_le_bytes(take(bytes, TEXT_LEN));
     let time_time = u32::from_le_bytes(take(bytes, HEADER_LEN));
     let time_sec = f64::from_le_bytes(take(bytes, HEADER_LEN + TIME_TIME_LEN));
-    if !(0.0..=1.0).contains(&time_sec) {
-        return Err(Error::TimeTag {
-            reason: "start time fraction is not in 0..1",
-        });
-    }
-    let start = unix_time(i64::from(time_time), time_sec)?;
+    let start = Time::from_parts(i64::from(time_time), time_sec).map_err(|_| Error::TimeTag {
+        reason: "start time fraction is not in 0.0..=1.0",
+    })?;
     Ok(TagHeader {
         program,
         start_tick,
         start,
     })
-}
-
-/// Builds a [`Time`] from whole seconds since 1970-01-01 and a fraction.
-///
-/// `Time` has no constructor for this pair. The seconds are added to the epoch first, so
-/// the fraction is added to zero and keeps all its bits.
-fn unix_time(secs: i64, frac: f64) -> Result<Time, Error> {
-    let epoch =
-        Time::from_calendar([1970.0, 1.0, 1.0, 0.0, 0.0, 0.0]).map_err(|_| Error::TimeTag {
-            reason: "cannot build the time",
-        })?;
-    Ok((epoch + secs as f64) + frac)
 }
 
 /// Appends one record to `out`: tick and position, little endian (`src/stream.c:933-941`).
@@ -350,6 +342,25 @@ mod tests {
         let mut bytes = c_header_bytes();
         bytes[13] = b'C'; // `TIMETAG RTKLIB` has 14 bytes; the last one is checked
         assert!(decode_header(&bytes).is_err());
+    }
+
+    #[test]
+    fn time_top_bit_is_kept() {
+        // `time.time` is `uint32_t` (`src/stream.c:595`): bytes 64..68 = 0x80000000.
+        let mut bytes = c_header_bytes();
+        bytes[64..68].copy_from_slice(&[0x00, 0x00, 0x00, 0x80]);
+        let header = decode_header(&bytes).unwrap();
+        assert_eq!(header.start.secs(), 0x8000_0000);
+        assert_eq!(&encode_header(&header)[64..68], &[0x00, 0x00, 0x00, 0x80]);
+    }
+
+    #[test]
+    fn zero_byte_ends_program() {
+        let header = TagHeader::new(String::from("ab\0cd"), 0, start_time(0.0));
+        let bytes = encode_header(&header);
+        assert_eq!(&bytes[..17], b"TIMETAG RTKLIB ab");
+        assert!(bytes[17..60].iter().all(|&b| b == 0));
+        assert_eq!(decode_header(&bytes).unwrap().program, "ab");
     }
 
     #[test]
