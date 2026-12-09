@@ -3301,8 +3301,8 @@ mod tests {
 
     /// Source `ephclk`, `src/ephemeris.c:536`: a record with
     /// `if (fabs(geph->taun) > 1) return 0;` gives no clock, so no state; `|taun|` = 1 gives a
-    /// state. Both signs. The record that the `selgeph` rule picks is the one that is tested: a
-    /// second record of the same satellite with a good `taun` is farther away.
+    /// state. Both signs. The record that the `selgeph` rule picks is the one that is tested:
+    /// a second record of the same satellite with a good `taun` is farther away.
     #[test]
     fn glonass_clock_check_rejects_taun_above_one() {
         let time = week_time(300_000.0);
