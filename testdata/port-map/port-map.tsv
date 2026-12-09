@@ -874,8 +874,8 @@ src/rcvraw.c	1426	input_raw	Navigation message frames	New	RR-192					yes
 src/rcvraw.c	1454	input_rawf	Navigation message frames	New	RR-192					yes
 src/rinex.c	161	adjweek	RINEX reading	Partly			crates/rtklib2-core/src/time.rs::adjust_week		no test checks it against C: the move by one week when two times are more than half a week apart	
 src/rinex.c	169	adjday	RINEX reading	Partly			crates/rtklib2-core/src/time.rs::adjust_day		no test checks it against C: no compared value depends on the time of frame (tof) that it sets	
-src/rinex.c	177	timestr_rnx	RINEX writing, convbin	Planned	RR-101				helper of the writers	
-src/rinex.c	188	sat2code	RINEX writing, convbin	Planned	RR-101				helper of the writers	
+src/rinex.c	177	timestr_rnx	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/header_text.rs::run_date_text	crates/rtklib2-formats/tests/rinex_obs_writer.rs::run_date_of_c_files	time from caller, library reads no clock (epic RR-82 D9; C timeget has its own row)	
+src/rinex.c	188	sat2code	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::rinex_satellite_id	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: R, E, J, C and I ids	
 src/rinex.c	204	uravalue	RINEX writing, convbin	Planned	RR-102				helper of the navigation writer	
 src/rinex.c	209	uraindex	RINEX reading	Done			crates/rtklib2-core/src/ephemeris.rs::ura_index	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace	no C check for: a URA value that gives an index above 1	
 src/rinex.c	216	sisa_value	RINEX writing, convbin	New	RR-102				not ported; found in RR-237; helper of the navigation writer, like uravalue	
@@ -917,17 +917,17 @@ src/rinex.c	1915	init_rnxctr	RINEX reading	New	RR-189					yes
 src/rinex.c	1968	free_rnxctr	RINEX reading	Out					replaced by Rust means: Drop frees the memory	yes
 src/rinex.c	1984	open_rnxctr	RINEX reading	New	RR-189					yes
 src/rinex.c	2031	input_rnxctr	RINEX reading	New	RR-189					yes
-src/rinex.c	2092	outobstype_ver2	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2113	outobstype_ver3	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2145	outrnx_phase_shift	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2183	outrnx_glo_fcn	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2213	outrnx_glo_bias	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2234	igsanttype	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2280	outrnxobsh	RINEX writing, convbin	Planned	RR-101					yes
-src/rinex.c	2357	outrnxobsf	RINEX writing, convbin	Planned	RR-101					
-src/rinex.c	2374	obsindex	RINEX writing, convbin	Planned	RR-101					
+src/rinex.c	2092	outobstype_ver2	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_header	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: more than 9 types; an empty list	
+src/rinex.c	2113	outobstype_ver3	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_header	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: more than 13 types of a system; BeiDou codes of 3.02	
+src/rinex.c	2145	outrnx_phase_shift	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_header	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a code that is not a reference code; a system other than G and S; BeiDou codes of 3.02	
+src/rinex.c	2183	outrnx_glo_fcn	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_header	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a GLONASS satellite; a system set without GLONASS	
+src/rinex.c	2213	outrnx_glo_bias	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_header	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a bias that is not 0; a system set without GLONASS	
+src/rinex.c	2234	igsanttype	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::igs_antenna_type	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a type with a radome; a name cut to 15 characters	
+src/rinex.c	2280	outrnxobsh	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_header	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: versions 2.10, 2.12, 3.00, 3.01, 3.02 and 3.05; a single system on the version line; a position of 1E8 or more; a text cut to its field width	yes
+src/rinex.c	2357	outrnxobsf	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_epoch	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a value of 1e9 or more; the LLI digits 1, 4, 5, 6 and 7	
+src/rinex.c	2374	obsindex	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_epoch	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a masked code; version 2 types other than C1 L1 D1 S1; version 3 codes other than 1C; two signals that fit one type	
 src/rinex.c	2438	outrinexevent	RINEX writing, convbin	Planned	RR-111					
-src/rinex.c	2472	outrnxobsb	RINEX writing, convbin	Planned	RR-101					yes
+src/rinex.c	2472	outrnxobsb	RINEX writing, convbin	Partly	RR-111		crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_epoch	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	missing: event records of flag 5 (outrinexevent) RR-111 (P1.28); no C check for: more than 12 satellites in a version 2 epoch line; more than 5 types in a version 2 record; more than 96 satellites; a satellite with no signal of a listed type	yes
 src/rinex.c	2596	outnavf_n	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
 src/rinex.c	2603	outnavf	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
 src/rinex.c	2608	out_iono_sys	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
@@ -1186,7 +1186,7 @@ src/rtkcmn.c	1576	str2num	Common utilities	Done			crates/rtklib2-formats/src/rin
 src/rtkcmn.c	1600	str2time	Time and coordinates	Partly			crates/rtklib2-formats/src/rinex/mod.rs::parse_time	crates/rtklib2-formats/src/rinex/mod.rs::time_t_time_c_utest2	known difference K7 (rustdoc of parse_time in rinex/mod.rs): the C unit test case str2time(s3,4,20) (sixth token "9...") gives an error here, C reads the prefix; a month or year out of range is an error, C gives time 0	yes
 src/rtkcmn.c	1620	epoch2time	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::from_calendar	crates/rtklib2-core/src/time.rs::utest3_calendar_round_trip crates/rtklib2-core/src/time.rs::utest3_every_day	no C check for: a year outside 1970..2099 or a month outside 1..12 (Rust gives an error, C gives time 0)	yes
 src/rtkcmn.c	1642	time2epoch	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::to_calendar	crates/rtklib2-core/src/time.rs::utest3_calendar_round_trip crates/rtklib2-core/src/time.rs::utest3_every_day	known difference K4 (design section 7, rustdoc of Time::to_calendar): floor division, so a time before 1970 gives the true date; C divides toward zero.	yes
-src/rtkcmn.c	1660	time2epoch_n	Time and coordinates	Planned	RR-101				used by the RINEX observation writer	yes
+src/rtkcmn.c	1660	time2epoch_n	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::format	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	epoch line takes its fields from the text of Time::format; no C check for: a fraction that rounds to the next second	yes
 src/rtkcmn.c	1672	gpst2time	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::from_gps_week	crates/rtklib2-core/src/time.rs::utest4_gps_week_to_calendar	known difference K7 (design section 7): a time of week beyond 1e9 s in absolute value is an error, C uses 0.0.	yes
 src/rtkcmn.c	1687	time2gpst	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::to_gps_week	crates/rtklib2-core/src/time.rs::utest4_gps_week_round_trip	known difference K4 (design section 7, rustdoc of Time::to_gps_week): floor division, so a time before the GPS origin gives a week below 0; C divides toward zero.	yes
 src/rtkcmn.c	1702	gst2time	Time and coordinates	Done			crates/rtklib2-formats/src/navmsg/galileo_inav.rs::GST_WEEK_OFFSET crates/rtklib2-core/src/time.rs::from_gps_week	crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records	the port has no GST origin: GST week + 1024 is the GPS week (ICD), the time is made with from_gps_week	yes

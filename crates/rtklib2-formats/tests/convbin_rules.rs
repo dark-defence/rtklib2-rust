@@ -33,7 +33,7 @@ use convbin::{
     signal_kind_value, version_3_digit, version_3_takes, written_epochs_304,
 };
 use convbin::{RUN_4_SYSTEMS, RUN_5_SYSTEMS, glonass_file_svh, gps_options};
-use convbin::{ephemeris_frames, ion_frame, rxm_frame, satellite, sfrbx_frame_with};
+use convbin::{ephemeris_frames, ion_frame, rxm_frame, sat_obs, satellite, sfrbx_frame_with};
 use rtklib2_core::Error;
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation};
@@ -60,13 +60,6 @@ fn signal(code: Code, pseudorange: Option<f64>, phase: Option<f64>, lli: u8) -> 
 /// A signal with a pseudorange, no phase and no LLI.
 fn range_only(code: Code) -> SignalObs {
     signal(code, Some(21_000_000.5), None, 0)
-}
-
-fn sat_obs(system: System, prn: u8, signals: Vec<SignalObs>) -> SatObs {
-    SatObs {
-        satellite: satellite(system, prn),
-        signals,
-    }
 }
 
 fn epoch(tow: f64, satellites: Vec<SatObs>) -> ObsEpoch {

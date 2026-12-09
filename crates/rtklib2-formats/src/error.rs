@@ -22,9 +22,9 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
-    /// The RINEX version is not supported by the reader.
+    /// The RINEX version is not supported by the reader or the writer.
     UnsupportedVersion {
-        /// The version of the file.
+        /// The version of the file or of the header.
         version: f64,
     },
     /// The RINEX file type is not the type that the reader reads.
@@ -58,6 +58,14 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// Observation types of a RINEX observation header do not fit its
+    /// version, or a type text is not valid.
+    ObsTypes {
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// The text sink of a writer returned an error.
+    TextWrite,
 }
 
 impl fmt::Display for Error {
@@ -76,6 +84,8 @@ impl fmt::Display for Error {
             Error::TimeTag { reason } => write!(f, "time-tag file: {reason}"),
             Error::PathKeyword { reason } => write!(f, "path keyword: {reason}"),
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
+            Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
+            Error::TextWrite => write!(f, "the text sink of a writer failed"),
         }
     }
 }
@@ -92,5 +102,11 @@ impl std::error::Error for Error {
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Error {
         Error::Io(error)
+    }
+}
+
+impl From<fmt::Error> for Error {
+    fn from(_: fmt::Error) -> Error {
+        Error::TextWrite
     }
 }
