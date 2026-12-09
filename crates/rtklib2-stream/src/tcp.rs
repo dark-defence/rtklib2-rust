@@ -415,10 +415,8 @@ impl TcpServerStream {
 
     /// Keeps the failure of an `accept` (KD-TC7) and gives it back.
     fn accept_failed(&mut self, error: &std::io::Error) -> Error {
-        self.failure.keep(Error::Io(std::io::Error::new(
-            error.kind(),
-            format!("accept error ({error})"),
-        )))
+        let failed = io_error(error.kind(), &format!("accept error ({error})"));
+        self.failure.keep(failed)
     }
 
     /// Makes the message from the clients (C `updatetcpsvr`, lines 1275-1286).
