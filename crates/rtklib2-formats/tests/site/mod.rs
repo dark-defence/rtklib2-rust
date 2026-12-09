@@ -1,12 +1,12 @@
-//! The site point check of task RR-145: the format of the site file, the measure of the
-//! distance of a solution from the site point, the bands, the rule and the count line.
+//! The site point check: the format of the site file, the measure of the distance of a
+//! solution from the site point, the bands, the rule and the count line.
 //!
 //! The site file is `testdata-local/site/<set>.txt`. It is ignored by Git and holds one
 //! private point: the antenna point of a local data set. Its format:
 //!
 //! * ASCII text. Lines are split at LF; a CR before the LF is dropped.
 //! * A line is skipped when it is empty or blank, or when its first character that is
-//!   not blank is `#`. A comment may name the sources; it never goes to Jira.
+//!   not blank is `#`. A comment may name the sources; the file is ignored by Git.
 //! * Every other line has exactly 2 fields, split at blanks or tabs: a key and a number.
 //! * Keys, each exactly once, in any order: `latitude_deg` (WGS84 latitude in decimal
 //!   degrees, north positive, -90 to 90), `longitude_deg` (WGS84 longitude in decimal
@@ -14,9 +14,9 @@
 //!   WGS84 ellipsoid in m, -1000 to 10000; it is not the height above sea level).
 //! * A number is what `f64::from_str` takes, and it must be finite. A value on a limit is
 //!   accepted.
-//! * Template for the writer of the file (4 lines): `# antenna point of zedf9p_20261205
-//!   (RR-145)`, `latitude_deg <degrees>`, `longitude_deg <degrees>`,
-//!   `ellipsoidal_height_m <metres>`.
+//! * Template for the writer of the file (4 lines):
+//!   `# antenna point of zedf9p_20261205`, `latitude_deg <degrees>`,
+//!   `longitude_deg <degrees>`, `ellipsoidal_height_m <metres>`.
 //!
 //! This module owns the format, the parser, the measure, the bands, the rule and the
 //! count line. No item prints, and no item has `panic!`, `assert!`, `unwrap` or `expect`:
@@ -24,7 +24,7 @@
 //! local test cannot show a value. The types derive no `Debug`.
 //!
 //! The check finds only gross errors. It gives no accuracy figure: the error of the site
-//! point is not verified (RR-145).
+//! point is not verified.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
@@ -38,17 +38,15 @@ pub const LONGITUDE_KEY: &str = "longitude_deg";
 /// The key of the height line of the site file.
 pub const HEIGHT_KEY: &str = "ellipsoidal_height_m";
 
-/// The largest absolute latitude (degrees). A check of the unit and of typing errors
-/// (D7 of RR-145).
+/// The largest absolute latitude (degrees). A check of the unit and of typing
+/// errors.
 pub const LATITUDE_LIMIT_DEG: f64 = 90.0;
-/// The largest absolute longitude (degrees). A check of the unit and of typing errors
-/// (D7 of RR-145).
+/// The largest absolute longitude (degrees). A check of the unit and of typing
+/// errors.
 pub const LONGITUDE_LIMIT_DEG: f64 = 180.0;
-/// The smallest ellipsoidal height (m). A check of the unit and of typing errors (D7 of
-/// RR-145).
+/// The smallest ellipsoidal height (m). A check of the unit and of typing errors.
 pub const HEIGHT_MIN_M: f64 = -1000.0;
-/// The largest ellipsoidal height (m). A check of the unit and of typing errors (D7 of
-/// RR-145).
+/// The largest ellipsoidal height (m). A check of the unit and of typing errors.
 pub const HEIGHT_MAX_M: f64 = 10000.0;
 
 /// The point of the site: WGS84 latitude and longitude in degrees and the height above the
@@ -132,14 +130,14 @@ pub struct PositionError {
     pub vertical_m: f64,
 }
 
-/// The measure of D4 of RR-145: the ECEF position of the point (`geodetic_to_ecef`, C
-/// `pos2ecef`), the difference of the solution position and the point, the local frame
-/// (east, north, up) at the site point (`ecef_to_enu`, C `ecef2enu`), then the horizontal
-/// distance `e.hypot(n)` and the vertical distance `u.abs()`.
+/// The measure: the ECEF position of the point (`geodetic_to_ecef`, C `pos2ecef`), the
+/// difference of the solution position and the point, the local frame (east, north, up)
+/// at the site point (`ecef_to_enu`, C `ecef2enu`), then the horizontal distance
+/// `e.hypot(n)` and the vertical distance `u.abs()`.
 ///
 /// The three lines of the difference and the frame are a copy of `enu_offset` of
 /// `crates/rtklib2-gui/src/history.rs`: that item is `pub(crate)` in a program crate and a
-/// test of this crate cannot call it (D4 of RR-145 accepts the copy).
+/// test of this crate cannot call it.
 pub fn position_error(point: &SitePoint, position: &[f64; 3]) -> PositionError {
     let geodetic = [
         point.latitude_deg.to_radians(),
@@ -161,7 +159,7 @@ pub fn position_error(point: &SitePoint, position: &[f64; 3]) -> PositionError {
 
 /// The upper edges of the bands of the count line (m). They include the three bounds of the
 /// rule (`HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`), so the counts show each
-/// rule (D6 of RR-145).
+/// rule.
 pub const BAND_EDGES_M: [f64; 7] = [5.0, 10.0, 20.0, 30.0, 60.0, 100.0, 300.0];
 
 /// The number of bands: one below each edge and one above the last edge.
@@ -185,15 +183,15 @@ pub fn band_counts(errors_m: &[f64]) -> [u64; BANDS] {
     counts
 }
 
-/// The horizontal bound (m) of the share rule (D5 of RR-145).
+/// The horizontal bound (m) of the share rule.
 pub const HORIZONTAL_BOUND_M: f64 = 30.0;
-/// The vertical bound (m) of the share rule (D5 of RR-145).
+/// The vertical bound (m) of the share rule.
 pub const VERTICAL_BOUND_M: f64 = 60.0;
-/// The largest error (m) of any solved epoch on each axis (D5 of RR-145).
+/// The largest error (m) of any solved epoch on each axis.
 pub const MAX_ERROR_M: f64 = 300.0;
-/// The share (percent) of the solved epochs that must be within a bound (D5 of RR-145).
+/// The share (percent) of the solved epochs that must be within a bound.
 pub const SHARE_PERCENT: u64 = 95;
-/// All (percent), the factor of the share rule in whole numbers (D5 of RR-145).
+/// All (percent), the factor of the share rule in whole numbers.
 pub const ALL_PERCENT: u64 = 100;
 
 /// The rule that a set of band counts breaks.
@@ -223,9 +221,9 @@ fn within(counts: &[u64; BANDS], bound_m: f64) -> u64 {
         .sum()
 }
 
-/// The rule of D5 of RR-145 on the band counts of the two axes, in this order: `Empty`,
-/// `Counts`, `Horizontal95`, `Vertical95`, `HorizontalMax`, `VerticalMax`. The share rule
-/// in whole numbers is `ALL_PERCENT * within >= SHARE_PERCENT * solved`.
+/// The rule on the band counts of the two axes, in this order: `Empty`, `Counts`,
+/// `Horizontal95`, `Vertical95`, `HorizontalMax`, `VerticalMax`. The share rule in whole
+/// numbers is `ALL_PERCENT * within >= SHARE_PERCENT * solved`.
 pub fn check_site_bands(
     horizontal: &[u64; BANDS],
     vertical: &[u64; BANDS],

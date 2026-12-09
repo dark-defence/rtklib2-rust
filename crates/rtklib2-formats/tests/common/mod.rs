@@ -4,7 +4,7 @@
 //!
 //! The format of the extract is owned by `testdata/reference/commands.txt` (the
 //! section "Run spp_gps_0759_trace", "Kept line kinds"). This file is the one parser
-//! of it; tests of other tasks use it and extend it.
+//! of it; tests of other files use it and extend it.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
@@ -415,13 +415,13 @@ pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
     }
 }
 
-// Helpers of the multi-system data set STR1 (task RR-52). The format of the extract
+// Helpers of the multi-system data set STR1. The format of the extract
 // `testdata/reference/spp_multi_str1_trace.txt` is the one of `parse_trace_extract` and
 // the extra line `4 uniqgeph: ng=`; see `testdata/reference/commands.txt`, section 9.
 
 /// First C satellite number of each system, minus one: the number of the satellite with
-/// the PRN `MINPRN` of the system is this value plus one (R17 of the task RR-50;
-/// `satno`, `src/rtkcmn.c:398-430`).
+/// the PRN `MINPRN` of the system is this value plus one (`satno`,
+/// `src/rtkcmn.c:398-430`).
 const C_NUMBER_GLONASS_BASE: u8 = 32;
 const C_NUMBER_GALILEO_BASE: u8 = 59;
 const C_NUMBER_QZSS_BASE: u8 = 95;
@@ -490,30 +490,30 @@ pub fn read_multi_trace_extract() -> MultiTraceExtract {
 }
 
 /// Name of the environment variable with the absolute path of the local test data
-/// folder (rule "Local data (Q3)" of the GUI epic).
+/// folder (receiver logs stay local).
 pub const LOCAL_TESTDATA_VARIABLE: &str = "RTKLIB2_LOCAL_TESTDATA";
 
 /// The folder of the local test data, from the value of the variable
 /// `RTKLIB2_LOCAL_TESTDATA`. Panics when the value is missing or is not a folder.
 ///
-/// Receiver logs and the C output made from them are local and not in Git (Q3).
+/// Receiver logs and the C output made from them are local and not in Git.
 pub fn local_testdata_dir_from(value: Option<std::ffi::OsString>) -> PathBuf {
     let value = value.unwrap_or_else(|| {
         panic!(
             "set the variable {LOCAL_TESTDATA_VARIABLE} to the absolute path of the local \
-             test data folder (Q3: receiver logs stay local, not in Git)"
+             test data folder (receiver logs stay local, not in Git)"
         )
     });
     let dir = PathBuf::from(value);
     assert!(
         dir.is_dir(),
-        "the variable {LOCAL_TESTDATA_VARIABLE} is {} and that is not a folder (Q3)",
+        "the variable {LOCAL_TESTDATA_VARIABLE} is {} and that is not a folder",
         dir.display()
     );
     dir
 }
 
-/// The folder of the local test data, read from the environment (Q3).
+/// The folder of the local test data, read from the environment.
 pub fn local_testdata_dir() -> PathBuf {
     local_testdata_dir_from(std::env::var_os(LOCAL_TESTDATA_VARIABLE))
 }
@@ -524,7 +524,7 @@ pub fn local_testdata(relative: &str) -> PathBuf {
     let path = local_testdata_dir().join(relative);
     assert!(
         path.is_file(),
-        "the local test data file {} does not exist (Q3)",
+        "the local test data file {} does not exist",
         path.display()
     );
     path
@@ -537,8 +537,8 @@ fn uniqgeph_of_line(line: &str) -> usize {
 }
 
 /// Reads the number `ng` of the single line `4 uniqgeph: ng=<int>` of a stored trace file
-/// of the folder `testdata/reference/` (for example `glo2_brdc0910_trace.txt`, task
-/// RR-48). Panics when the file or the line is missing.
+/// of the folder `testdata/reference/` (for example `glo2_brdc0910_trace.txt`). Panics
+/// when the file or the line is missing.
 pub fn read_uniqgeph_count(relative: &str) -> usize {
     let path = testdata("reference").join(relative);
     let text = std::fs::read_to_string(&path)
@@ -561,7 +561,7 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// (times its cosine), and 5e-5 m of height. The measured largest differences of this
 /// head are 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print
 /// rounding. The bound is 1e-4 m, a little below twice the largest print rounding. The
-/// old start value of the record was 0.001 m. `untested`.
+/// old start value was 0.001 m. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
 
 /// Start value of the bound of the GDOP of a rejected epoch: the trace prints 1
@@ -603,8 +603,8 @@ pub const NANO: f64 = 1e9;
 pub const SATPOSS_PSEUDORANGE_BOUND: f64 = 0.0005 + 1e-9;
 
 // Helpers of the comparison of a run with a stored `.pos` file (moved here from
-// `spp_reference.rs` and `spp_multi_reference.rs`, task RR-55) and of the trace of a run with
-// RAIM. The format of the RAIM lines is in `testdata/reference/commands.txt`, section 11.
+// `spp_reference.rs` and `spp_multi_reference.rs`) and of the trace of a run with RAIM. The
+// format of the RAIM lines is in `testdata/reference/commands.txt`, section 11.
 
 /// Time of day (s) of a trace time text `hh:mm:ss.ss`.
 pub fn trace_seconds(text: &str) -> f64 {
@@ -889,8 +889,8 @@ pub fn read_raim_trace_extract(name: &str) -> Vec<RaimEpochBlock> {
 }
 
 // Helpers of the comparison of the receiver velocity with the velocity columns of a `.pos` file
-// made with `out-outvel=on` (task RR-56). The columns are in `testdata/reference/commands.txt`,
-// section 9, run `spp_vel_str1`, and section 12.
+// made with `out-outvel=on`. The columns are in `testdata/reference/commands.txt`, section 9,
+// run `spp_vel_str1`, and section 12.
 
 /// One print step of the velocity columns of the `.pos` file (m/s): 5 decimals. C: the format
 /// `%10.5f` of the three velocities in `outpos`, `src/solution.c:1269`.
@@ -1071,8 +1071,7 @@ impl VelocityLargest {
 /// For one solution, the number of print steps between the velocity rounded to 5 decimals and
 /// the printed C value, for north, east and up. The rounding is half away from zero, as C
 /// `%10.5f` of a double does for these sizes; a tie is not expected. `None` when the solution
-/// has no velocity. The result is information for the tester, not a rule: the rule is
-/// `VELOCITY_BOUND`.
+/// has no velocity. The result is information, not a rule: the rule is `VELOCITY_BOUND`.
 pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize; 3]> {
     let [east, north, up] = solution.velocity_enu()?;
     let mut steps = [0; 3];
@@ -1087,10 +1086,10 @@ pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize
     Some(steps)
 }
 
-// Helpers and bounds of the checks of the RTK float engine (slice S4, task RR-63). The files,
-// the runs and the formats of the lines are in `testdata/reference/commands.txt`, sections 13
-// to 15. The start values of the bounds are from the record of RR-62 (section 8); the tasks
-// that compare the engine with the C output record the final values.
+// Helpers and bounds of the checks of the RTK float engine. The files, the runs and the
+// formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15. The
+// bounds are start values; the final values are recorded by the checks that compare the
+// engine with the C output.
 
 /// Largest difference of the age of differential (s): one print step of `%6.2f`, 0.01 s, plus
 /// a margin. C stores the age as `float` (K10 extended).
@@ -1905,12 +1904,12 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
 }
 
 /// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
-/// `gps_nodyn`. Planner of RR-68, macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one
-/// unit in the last place 1.71e-4. Implementer of RR-68, with the exact C inverse, macOS
-/// ARM64, local stable: debug build 1.833e-4 (sdn, epoch 97), release build 4.999e-5. The
-/// check passes inside 1e-3 on Linux, macOS and Windows in the CI of the head `2c7b9fb`
-/// (the values are not printed there). The filter of a kinematic run is ill-conditioned, so
-/// a last bit of the input moves the print by more than one print step.
+/// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
+/// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
+/// (sdn, epoch 97), release build 4.999e-5. The check passes inside 1e-3 on Linux, macOS
+/// and Windows in the CI of the head `2c7b9fb` (the values are not printed there). The
+/// filter of a kinematic run is ill-conditioned, so a last bit of the input moves the print
+/// by more than one print step.
 pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
 
 /// Bound of the Doppler difference and of its mean in the trace line "slip detected
@@ -1924,7 +1923,7 @@ pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
 /// Whether the tests run on the host of the stored C output: macOS on ARM64
 /// (`testdata/reference/commands.txt`, section 3). Only there the port calls the same math
 /// library as the C program. On another target the last bits of `sin`, `cos` and the other
-/// functions of the system math library can differ (known difference K15).
+/// functions of the system math library can differ.
 pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 
 /// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
@@ -1932,9 +1931,9 @@ pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch =
 /// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
 /// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and test T2 holds that print on every
 /// target. Reason, a reading: at the first epochs of a static run the value can move by
-/// more than one step of `%.6f` when the last bits of the math library change (RR-146,
-/// parts 2 and 3 of the task record). Runs of the C program on other targets that check
-/// this reading are in `testdata/reference/commands.txt`, section 16 and later.
+/// more than one step of `%.6f` when the last bits of the math library change. Runs of the C
+/// program on other targets that check this reading are in
+/// `testdata/reference/commands.txt`, section 16 and later.
 pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
     STAT_VARIANCE_BOUND
 } else {

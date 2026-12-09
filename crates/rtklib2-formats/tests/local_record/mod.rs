@@ -1,4 +1,4 @@
-//! The reader of the local record file (Q3, task RR-29).
+//! The reader of the local record file.
 //!
 //! The file `testdata-local/reference/local-record.txt` holds the sizes, the SHA-256
 //! values and the counts of the local files. Its format and the script that writes it
@@ -27,8 +27,7 @@ pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 pub const ZEDF9P_20261205: &str = "zedf9p_20261205";
 
 /// Ids of the counts of the data set `zedf9p_20261205` and the number of values of each
-/// (RR-26 comment 19211, NB2; N11 and N12 with 5 values and N17 to N19: task RR-77; the ids
-/// are the ones of "Counts of this data set" in section 10 of
+/// (the ids are the ones of "Counts of this data set" in section 10 of
 /// `testdata/reference/commands.txt`).
 pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
@@ -53,12 +52,12 @@ pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
 ];
 
 /// Name of the local data set of runs 9 and 10 of section 10 of
-/// `testdata/reference/commands.txt` (task RR-103).
+/// `testdata/reference/commands.txt`.
 pub const ZEDF9P_20261205_RR103: &str = "zedf9p_20261205_rr103";
 
 /// Ids of the counts of the data set `zedf9p_20261205_rr103` and the number of values of
-/// each (RR-103; M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of
-/// that set in section 10 of `testdata/reference/commands.txt`).
+/// each (M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of that set
+/// in section 10 of `testdata/reference/commands.txt`).
 pub const ZEDF9P_20261205_RR103_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
@@ -390,10 +389,7 @@ pub fn data_set_files(set: &str) -> Vec<String> {
 #[track_caller]
 pub fn local_file(folder: &Path, relative: &str) -> PathBuf {
     let path = folder.join(relative);
-    assert!(
-        path.is_file(),
-        "the local test data file does not exist (Q3)"
-    );
+    assert!(path.is_file(), "the local test data file does not exist");
     path
 }
 

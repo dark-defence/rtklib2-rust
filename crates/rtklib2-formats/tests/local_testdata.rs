@@ -1,4 +1,4 @@
-//! Tests of the helpers that find the local test data folder (Q3 of the GUI epic).
+//! Tests of the helpers that find the local test data folder.
 //!
 //! The helpers are in `tests/common/mod.rs`. The tests give the value of the variable
 //! to `local_testdata_dir_from`, so they change no environment variable and race with
@@ -28,7 +28,7 @@ fn panic_text(result: std::thread::Result<std::path::PathBuf>) -> String {
 fn missing_variable_panics_with_its_name() {
     let text = panic_text(catch_unwind(|| common::local_testdata_dir_from(None)));
     assert!(text.contains("RTKLIB2_LOCAL_TESTDATA"), "{text}");
-    assert!(text.contains("Q3"), "{text}");
+    assert!(text.contains("receiver logs stay local"), "{text}");
 }
 
 #[test]
@@ -48,9 +48,8 @@ fn existing_folder_is_returned() {
     assert_eq!(got, dir);
 }
 
-/// A file in the local folder is ignored by Git (rule "Local data (Q3)": a receiver log
-/// and the site point of RR-145 are never committed). `git check-ignore -q` exits 0 when
-/// the path is ignored.
+/// A file in the local folder is ignored by Git (a receiver log and the site point are
+/// never committed). `git check-ignore -q` exits 0 when the path is ignored.
 #[test]
 fn local_folder_is_ignored_by_git() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -69,9 +68,9 @@ fn local_folder_is_ignored_by_git() {
     }
 }
 
-// Tests of the reader of the local record file (`tests/local_record/mod.rs`, task
-// RR-29). The texts are made up here: their names, sizes and counts are not the ones of
-// a real record, and no test reads `testdata-local/`.
+// Tests of the reader of the local record file (`tests/local_record/mod.rs`). The texts
+// are made up here: their names, sizes and counts are not the ones of a real record,
+// and no test reads `testdata-local/`.
 
 /// A made-up SHA-256 value.
 fn made_up_hash() -> String {
@@ -125,9 +124,9 @@ fn temp_record_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("rtklib2-made-up-{name}-{}.txt", std::process::id()))
 }
 
-/// Rule R1: a text with comment lines and a block of another set before and after the
-/// wanted block gives the values of the wanted block. A comment may hold anything that
-/// is printable (rule P3), and the ids of another block are not checked (rule P11).
+/// A text with comment lines and a block of another set before and after the wanted
+/// block gives the values of the wanted block. A comment may hold anything that is
+/// printable (rule P3), and the ids of another block are not checked (rule P11).
 #[test]
 fn record_reader_gives_the_values_of_the_wanted_block() {
     let hash = made_up_hash();
@@ -165,7 +164,7 @@ fn record_reader_gives_the_values_of_the_wanted_block() {
     assert_eq!(files, vec![("p/a", 12), ("p/b", 14)]);
 }
 
-/// Rule R1: the values of a count may be as large as `u64`.
+/// The values of a count may be as large as `u64`.
 #[test]
 fn record_reader_accepts_the_largest_u64() {
     let text = record_text(&[
@@ -345,7 +344,7 @@ fn record_reader_error_texts_hold_no_line_text() {
     }
 }
 
-/// Rule R3: a missing id or path panics, and the panic text names it.
+/// A missing id or path panics, and the panic text names it.
 #[test]
 fn record_reader_missing_id_and_path_panic_with_their_names() {
     let text = join_owned(&good_block(&[]));
@@ -422,7 +421,7 @@ fn record_reader_read_panics_with_p1_for_bytes_that_are_not_utf8() {
     assert!(text.contains("rtklib2-made-up-not-utf8-"), "{text}");
     assert!(text.contains("P1 the bytes are not ASCII"), "{text}");
     // A lossy copy of the bytes or the `Debug` text of the `FromUtf8Error` would show
-    // them (N6 of the review of RR-29, stage 1).
+    // them.
     assert!(!text.contains('\u{fffd}'), "{text}");
     assert!(!text.contains("bytes: ["), "{text}");
 }
@@ -462,9 +461,8 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
     );
 }
 
-/// The table of the data set `zedf9p_20261205` has the 19 ids with the number of
-/// values of RR-26 comment 19211, NB2, and of RR-77 (a table of the record, not a number
-/// of a file).
+/// The table of the data set `zedf9p_20261205` has the 19 ids with the number of values
+/// as the record file keeps them (a table of the record, not a number of a file).
 #[test]
 fn record_reader_table_of_the_first_data_set() {
     assert_eq!(local_record::ZEDF9P_20261205, "zedf9p_20261205");
