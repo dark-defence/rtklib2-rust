@@ -125,14 +125,14 @@ pub(crate) fn get_bitg(buff: &[u8], pos: usize, len: usize) -> Option<f64> {
 }
 
 /// Width of the high part of a 38-bit field (`getbits(buff,pos,32)`, `src/rtcm3.c:457`).
-const BITS_38_HIGH: usize = 32;
+pub(crate) const BITS_38_HIGH: usize = 32;
 
 /// Width of the low part of a 38-bit field (`getbitu(buff,pos+32,6)`, `src/rtcm3.c:457`).
-const BITS_38_LOW: usize = 6;
+pub(crate) const BITS_38_LOW: usize = 6;
 
 /// Weight of the high part of a 38-bit field: `64.0`, the size of the low part
 /// (`src/rtcm3.c:457`).
-const BITS_38_SCALE: f64 = 64.0;
+pub(crate) const BITS_38_SCALE: f64 = 64.0;
 
 /// Reads a 38-bit two's complement field as a `f64`: the 32 high bits as a signed number
 /// times 64, plus the 6 low bits.

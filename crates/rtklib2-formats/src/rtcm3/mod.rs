@@ -39,6 +39,7 @@ mod decoder;
 mod encoder;
 mod frame;
 mod station;
+mod station_encode;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use encoder::Rtcm3Encoder;

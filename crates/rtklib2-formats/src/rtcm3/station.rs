@@ -45,7 +45,7 @@ const BODY_1006_BITS: usize = 156;
 
 /// Step of a coordinate and of the antenna height in m (`rr[j]*0.0001`,
 /// `src/rtcm3.c:490`, `532`).
-const POSITION_STEP: f64 = 0.0001;
+pub(super) const POSITION_STEP: f64 = 0.0001;
 
 /// The reason of an error for a message that is too short or has a wrong size.
 const REASON_LENGTH: &str = "length error";
