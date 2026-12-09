@@ -748,3 +748,102 @@ pub fn write_glonass_ephemeris(
     Ok(true)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number(value: f64, digits: u8) -> String {
+        let mut out = String::new();
+        nav_number(&mut out, value, digits).unwrap();
+        out
+    }
+
+    // By hand from `src/rinex.c:2598-2601`: `e = floor(log10(|v|)+1)`, digits
+    // `|v| / 10^(e-n)` as `%0*.0f`, text ` `, sign, `.`, digits, `D`, `%+03.0f` of `e`.
+    #[test]
+    fn number_text_of_outnavf_n() {
+        // 0: below 1E-99, e = 0, digits 0.
+        assert_eq!(number(0.0, 12), "  .000000000000D+00");
+        // 1E-100 is below 1E-99: e = 0, digits 1E-100 * 1E12 = 1E-88, printed 0.
+        assert_eq!(number(1e-100, 12), "  .000000000000D+00");
+        // -0.5: sign, e = 0, digits 5E11.
+        assert_eq!(number(-0.5, 12), " -.500000000000D+00");
+        // 1.5E100: e = floor(100.18+1) = 101, digits 1.5E100 / 10^89 = 1.5E11; the
+        // exponent `%+03.0f` has 3 digits.
+        assert_eq!(number(1.5e100, 12), "  .150000000000D+101");
+        // 2.5E-50: e = floor(-49.60+1) = -49, digits 2.5E-50 / 10^-61 = 2.5E11.
+        assert_eq!(number(2.5e-50, 12), "  .250000000000D-49");
+        // ION values have 4 digits: 0.5 gives 5000, -1 gives e = 1 and 1000.
+        assert_eq!(number(0.5, 4), "  .5000D+00");
+        assert_eq!(number(-1.0, 4), " -.1000D+01");
+    }
+
+    // Quirk of C, kept: digits that round up to 10^n print n+1 digits with the old
+    // exponent. By hand from `src/rinex.c:2598-2601`: 0.9999999999999 has `e` =
+    // floor(-4.3E-14 + 1) = 0; digits 0.9999999999999 * 1E12 = 999999999999.9, `%012.0f`
+    // prints 1000000000000.
+    #[test]
+    fn mantissa_that_rounds_up_has_one_digit_more() {
+        assert_eq!(number(0.9999999999999, 12), "  .1000000000000D+00");
+    }
+
+    #[test]
+    fn ura_nominal_values_of_c() {
+        // `ura_nominal`, `src/rinex.c:145-148`, literal.
+        let table = [
+            2.0, 2.8, 4.0, 5.7, 8.0, 11.3, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0,
+            4096.0,
+        ];
+        for (index, value) in table.iter().enumerate() {
+            assert_eq!(ura_value(index as i32), *value, "{index}");
+        }
+        // `0<=sva&&sva<15`, else 8192.0 (`src/rinex.c:206`): index 15 is outside.
+        assert_eq!(ura_value(15), 8192.0);
+        assert_eq!(ura_value(-1), 8192.0);
+        assert_eq!(ura_value(255), 8192.0);
+    }
+
+    #[test]
+    fn sisa_values_of_c() {
+        // By hand from `src/rinex.c:218-223`: the end and the start of each range.
+        let cases: [(i32, f64); 14] = [
+            (-1, -1.0),
+            (0, 0.0),
+            (49, 0.49),
+            (50, 0.5),
+            (74, 0.98),
+            (75, 1.0),
+            (99, 1.96),
+            (100, 2.0),
+            (125, 6.0),
+            (126, -1.0),
+            (255, -1.0),
+            (1, 0.01),
+            (51, 0.52),
+            (76, 1.04),
+        ];
+        for (index, value) in cases {
+            assert!((sisa_value(index) - value).abs() < 1e-12, "{index}");
+        }
+    }
+
+    // `bdt0` is 2006-01-01, `src/rtkcmn.c:1749`; the week of BDT starts there.
+    #[test]
+    fn bdt_week_counts_from_2006() {
+        let time = |calendar| Time::from_calendar(calendar).unwrap();
+        // 2008-05-26 05:59:46 as BDT: GPS week 1481, BDT week 1481 - 1356 = 125, time of
+        // week 1 day and 6 hours minus 14 s = 107986 s.
+        assert_eq!(
+            bdt_week(time([2008.0, 5.0, 26.0, 5.0, 59.0, 46.0])),
+            (125, 107_986.0)
+        );
+        // The origin: week 0, time 0.
+        assert_eq!(bdt_week(time([2006.0, 1.0, 1.0, 0.0, 0.0, 0.0])), (0, 0.0));
+        // K4: before the origin the week floors (-1, time of week 604790); C truncates to
+        // week 0 and gives -10.
+        assert_eq!(
+            bdt_week(time([2005.0, 12.0, 31.0, 23.0, 59.0, 50.0])),
+            (-1, 604_790.0)
+        );
+    }
+}
