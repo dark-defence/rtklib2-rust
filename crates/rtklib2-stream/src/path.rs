@@ -1,4 +1,4 @@
-//! Parser of the stream texts of the C program `str2str` (`-in`, `-out`, `-log`).
+//! Parser of the stream texts of the C program `str2str` (`-in`, `-out`).
 //!
 //! [`parse_stream`] turns a text like `ntrip://user:pass@host:2101/MOUNT#rtcm3` into a
 //! [`StreamPath`] and an optional [`StreamFormat`]. It ports C `decodefmt` and
@@ -6,6 +6,9 @@
 //! (`src/stream.c` lines 970-1006), the path part of C `openserial` (`src/stream.c`
 //! lines 386-403) and the `::` options of C `openfile` (`src/stream.c` lines 705-713).
 //! It opens nothing.
+//!
+//! The text of `-log` is no stream text: C passes it as it is to `stropen(STR_FILE)`
+//! (`src/streamsvr.c` lines 699-700). [`parse_file_path`] reads it.
 //!
 //! # Known differences from C
 //!
@@ -16,46 +19,61 @@
 //! - KD-P1: C does not check the direction. This parser gives
 //!   [`Error::DirectionNotAllowed`] for `ntrips`, `ntripc` and `udpcli` as input and for
 //!   `udpsvr` as output (help of `str2str.c` lines 74-77).
-//! - KD-P2: C keeps an unknown `#name` in the path (`str2str.c` line 171). This
-//!   parser gives [`Error::UnknownFormat`]. A `#` in a path (a file name or a password)
-//!   therefore needs a known format name after its last `#`.
+//! - KD-P2: C keeps an unknown `#name` in the path (`str2str.c` line 171). This parser
+//!   does the same when the name after the last `#` is empty or has a byte that is not
+//!   an ASCII letter or digit (for example a `#` in a password). A name of ASCII
+//!   letters and digits that is not a format name gives [`Error::UnknownFormat`] with
+//!   that name.
 //! - KD-P3: C compares only the first 4 to 6 characters of the text with a scheme
 //!   (`strncmp`, `str2str.c` lines 191-199), so `serialx://` is serial. This parser
 //!   compares the whole scheme before `://`.
 //! - KD-P4: C takes the baud rate from the list of its platform (`stream.c` lines
-//!   352-355, 363-365 and 370-373). This parser takes the 13 values of the Linux list
-//!   (300 to 921600) on every platform; a rate that the system refuses (460800 and
-//!   921600 on macOS) fails later, when the port opens.
+//!   352-355 Windows, 363-365 macOS, 370-373 Linux). This parser takes the 13 values of
+//!   the Linux list (300 to 921600) on every platform; a rate that the system refuses
+//!   fails at open (C on macOS lists only up to 230400, `stream.c` lines 363-365).
 //! - KD-P5: C on Unix sets 7 data bits for 7 and 8 for every other value
 //!   (`stream.c` line 480). This parser takes 5 to 8 and sets that size (C on Windows
 //!   takes them from `BuildCommDCB`, lines 424-425). C on Unix reads parity `O` and
 //!   `E` and takes every other letter as none (line 481), and stop bits 2 or else 1
 //!   (line 482). This parser takes `N`, `O` and `E` (either case), and 1 or 2; other
 //!   values are errors.
-//! - KD-P6: C cuts the user, password, mountpoint and port to 255 bytes and the
-//!   mountpoint string to 255 bytes (`%.255s`, `NTRIP_MAXSTR-1`, `stream.c` lines
-//!   989-1005). This parser keeps the whole text.
+//! - KD-P6: C cuts the user, password and mountpoint to 255 bytes (`%.255s`,
+//!   `stream.c` lines 991, 996, 998), the string to 255 bytes (`NTRIP_MAXSTR-1`, line
+//!   989), and the port and the address to 255 bytes (lines 1003, 1005). This parser
+//!   keeps the whole text.
 //! - KD-P7: C ignores a left-out or bad number of a `::` file option and an unknown
 //!   `::` option (`sscanf`, `stream.c` lines 705-711). This parser gives
 //!   [`Error::InvalidPathPart`]. `::P=` takes only 4 or 8.
 //! - KD-P8: C ignores a user, a password, a mountpoint and a string in `tcpsvr`,
 //!   `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them), a host in
 //!   `udpsvr`, and a host in `ntripc`. This parser gives [`Error::InvalidPathPart`].
-//!   C `tcpsvr` binds to a host that the text gives (`stream.c` lines 1180-1190);
-//!   [`StreamPath::TcpServer`] has no host field, so a host in a `tcpsvr` text gives
-//!   [`Error::InvalidPathPart`] and the server listens on every address. C needs a
-//!   port for `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli` (lines 1239, 1472, 2203,
-//!   2263), and the help line 72 shows it as optional for `tcpcli`; this parser
-//!   requires it and gives [`Error::InvalidPort`] for an empty port. C needs a
-//!   mountpoint for `ntripc` (line 1896); so does this parser.
+//!   C `tcpsvr` binds to a host that the text gives (`stream.c` lines 1180-1190). A
+//!   host in a `tcpsvr` text gives [`Error::InvalidPathPart`]; [`StreamPath::TcpServer`]
+//!   has no host, so its server listens on every address. C needs a port for `tcpsvr`,
+//!   `tcpcli`, `udpsvr` and `udpcli` (lines 1239, 1472, 2203, 2263), and the help line
+//!   72 shows it as optional for `tcpcli`; this parser requires it and gives
+//!   [`Error::InvalidPort`] for an empty port. C needs a mountpoint for `ntripc` (line
+//!   1896); so does this parser.
 //! - KD-P9: a serial text has a field left out between two colons (`port::8`): C
 //!   stops reading at the empty field and keeps the defaults of the rest; this parser
 //!   takes the default for that field only and reads the next ones.
+//! - KD-P10: a file text with an empty path and options (`::T`, `file://::x2`): C uses
+//!   standard input or output (`stream.c` lines 607-611; the path is cut at the first
+//!   `::`, line 719) and opens no tag file. This parser gives
+//!   [`Error::InvalidPathPart`]. An empty file text with no option (`file://`) is
+//!   [`StreamPath::Stdio`], as in C.
+//! - KD-P11: C reads a number with `sscanf %d` (`stream.c` lines 388, 1239, 1472, 2203,
+//!   2263): it takes leading blanks and a sign, stops at the first byte that is not a
+//!   digit (`80x` is 80; a serial text then keeps the defaults of the next fields), and
+//!   gives a port of 0 or above 65535 to the socket call. This parser takes only ASCII
+//!   digits for a port, a baud rate, data bits and stop bits; a port is 1 to 65535
+//!   ([`Error::InvalidPort`]); a serial value outside its list gives
+//!   [`Error::InvalidSerialSetting`].
 
 use std::fmt;
 
 use crate::Error;
-use crate::serial::{FlowControl, Parity, SerialSettings};
+use crate::serial::{FlowControl, Parity, SerialSettings, char_size, stop_bits};
 
 /// Default baud rate of a serial text (`src/stream.c` line 349, `brate=115200`).
 const DEFAULT_SERIAL_BAUD_RATE: u32 = 115_200;
@@ -65,10 +83,6 @@ const DEFAULT_SERIAL_BAUD_RATE: u32 = 115_200;
 const SERIAL_BAUD_RATES: [u32; 13] = [
     300, 600, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600,
 ];
-
-/// Smallest and largest number of data bits (`BuildCommDCB`, `src/stream.c` lines
-/// 424-425; Unix sets 7 or 8, line 480).
-const SERIAL_DATA_BITS: std::ops::RangeInclusive<u8> = 5..=8;
 
 /// Text of the flow control field that switches RTS and CTS on (`src/stream.c` lines
 /// 432 and 483).
@@ -241,7 +255,7 @@ pub enum StreamFormat {
 pub enum Direction {
     /// Input stream (`-in`).
     Input,
-    /// Output stream (`-out`, `-log`).
+    /// Output stream (`-out`).
     Output,
 }
 
@@ -301,7 +315,8 @@ pub fn parse_stream(
 }
 
 /// Splits the format name after the last `#` (C `decodefmt`, `str2str.c` lines
-/// 148-174).
+/// 148-174). A name that is empty or has a byte that is not an ASCII letter or digit
+/// stays in the path, as C keeps an unknown name (line 171; known difference KD-P2).
 fn split_format(text: &str) -> Result<(&str, Option<StreamFormat>), Error> {
     let Some(index) = text.rfind('#') else {
         return Ok((text, None));
@@ -310,12 +325,15 @@ fn split_format(text: &str) -> Result<(&str, Option<StreamFormat>), Error> {
     if let Some((_, format)) = FORMAT_NAMES.iter().find(|(known, _)| *known == name) {
         return Ok((body, Some(*format)));
     }
+    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Ok((text, None));
+    }
     // A serial `#port` is read by `parse_serial` (one owner of that rule); the text
     // goes through whole.
     if text.starts_with("serial://") && digits::<u32>(name).is_some() {
         return Ok((text, None));
     }
-    Err(Error::UnknownFormat(alphanumeric_or_empty(name)))
+    Err(Error::UnknownFormat(name.to_owned()))
 }
 
 /// Parses the text without the format (C `decodepath`, `str2str.c` lines 176-206).
@@ -347,6 +365,9 @@ fn parse_body(body: &str) -> Result<StreamPath, Error> {
         "ntrip" => Ok(StreamPath::NtripClient(ntrip_path(rest, true, false)?)),
         "ntrips" => Ok(StreamPath::NtripServer(ntrip_path(rest, true, false)?)),
         "ntripc" => Ok(StreamPath::NtripCaster(ntrip_path(rest, false, true)?)),
+        // `file://` with nothing behind it: standard input or output (`str2str.c` lines
+        // 197 and 204; `src/stream.c` lines 607-611).
+        "file" if rest.is_empty() => Ok(StreamPath::Stdio),
         "file" => Ok(StreamPath::File(parse_file(rest)?)),
         other => Err(Error::UnknownScheme(alphanumeric_or_empty(other))),
     }
@@ -541,9 +562,9 @@ fn parse_serial(text: &str) -> Result<StreamPath, Error> {
             .ok_or_else(|| setting_error("baud rate", field))?;
     }
     if let Some(field) = next() {
-        settings.data_bits = digits::<u8>(field)
-            .filter(|bits| SERIAL_DATA_BITS.contains(bits))
-            .ok_or_else(|| setting_error("data bits", field))?;
+        let bits = digits::<u8>(field).ok_or_else(|| setting_error("data bits", field))?;
+        char_size(bits)?;
+        settings.data_bits = bits;
     }
     if let Some(field) = next() {
         settings.parity = match field {
@@ -554,11 +575,9 @@ fn parse_serial(text: &str) -> Result<StreamPath, Error> {
         };
     }
     if let Some(field) = next() {
-        settings.stop_bits = match field {
-            "1" => 1,
-            "2" => 2,
-            _ => return Err(setting_error("stop bits", field)),
-        };
+        let bits = digits::<u8>(field).ok_or_else(|| setting_error("stop bits", field))?;
+        stop_bits(bits)?;
+        settings.stop_bits = bits;
     }
     if let Some(field) = next() {
         if field != FLOW_CONTROL_RTS {
@@ -573,6 +592,32 @@ fn parse_serial(text: &str) -> Result<StreamPath, Error> {
         port: port.to_owned(),
         settings,
     })
+}
+
+/// Parses the text of a file stream that has no scheme and no format, as C passes a
+/// `-log` text to `stropen(STR_FILE)` (`src/streamsvr.c` lines 699-700):
+/// `path[::T][::+start][::xspeed][::S=swap][::P={4|8}]`. A `#` and `file://` stay part
+/// of the file name. The caller treats an empty `-log` text as no log.
+///
+/// # Errors
+///
+/// [`Error::InvalidPathPart`] for an empty path (also with options, known difference
+/// KD-P10) and for a bad or unknown option (KD-P7).
+///
+/// # Example
+///
+/// ```
+/// use rtklib2_stream::path::parse_file_path;
+///
+/// # fn main() -> Result<(), rtklib2_stream::Error> {
+/// let file = parse_file_path("a#ubx.log::T")?;
+/// assert_eq!(file.path, "a#ubx.log");
+/// assert!(file.time_tag);
+/// # Ok(())
+/// # }
+/// ```
+pub fn parse_file_path(text: &str) -> Result<FilePath, Error> {
+    parse_file(text)
 }
 
 /// Parses `path[::T][::+start][::xspeed][::S=swap][::P={4|8}]` (`src/stream.c` lines
@@ -833,7 +878,8 @@ mod tests {
             "a::x1e999",
             "a::xnan",
             "::T",
-            "file://",
+            "file://::x2",
+            "file://::T",
         ] {
             assert!(
                 matches!(
@@ -1244,7 +1290,6 @@ mod tests {
     #[test]
     fn unknown_formats() {
         for text in [
-            "tcpcli://h:1#",
             "tcpcli://h:1#RTCM3",
             "tcpcli://h:1#rtcm",
             "a.ubx#xyz",
@@ -1256,6 +1301,61 @@ mod tests {
                     parse_stream(text, Direction::Input),
                     Err(Error::UnknownFormat(_))
                 ),
+                "{text}"
+            );
+        }
+    }
+
+    // A name that is empty or has a byte that is not a letter or digit stays in the
+    // path, as C keeps an unknown name (`str2str.c` line 171; KD-P2).
+    #[test]
+    fn unknown_name_with_other_bytes_stays_in_the_path() {
+        let (parsed, format) = ok("ntrip://user:pw#1@host:2101/M", Direction::Input);
+        assert_eq!(format, None);
+        assert!(matches!(
+            parsed,
+            StreamPath::NtripClient(parts)
+                if parts == ntrip("user", "pw#1", "host", Some(2101), "M", "")
+        ));
+        for (text, name) in [("rec#raw.ubx", "rec#raw.ubx"), ("rec#", "rec#")] {
+            assert_eq!(
+                ok(text, Direction::Output),
+                (StreamPath::File(file(name)), None),
+                "{text}"
+            );
+        }
+        assert!(matches!(
+            parse_stream("rec#xyz", Direction::Output),
+            Err(Error::UnknownFormat(name)) if name == "xyz"
+        ));
+    }
+
+    // `str2str.c` lines 197 and 204 and `src/stream.c` lines 607-611: `file://` with
+    // nothing behind it is standard input or output, as the empty text.
+    #[test]
+    fn file_scheme_with_empty_path_is_stdio() {
+        assert_eq!(ok("file://", Direction::Input), (StreamPath::Stdio, None));
+        assert_eq!(
+            ok("file://#ubx", Direction::Output),
+            (StreamPath::Stdio, Some(StreamFormat::Ubx))
+        );
+    }
+
+    // `-log` text, `src/streamsvr.c` lines 699-700, and `src/stream.c` lines 705-711.
+    #[test]
+    fn log_text_is_a_file_path() {
+        let mut tagged = file("a.log");
+        tagged.time_tag = true;
+        assert_eq!(parse_file_path("a.log::T").unwrap(), tagged);
+        assert_eq!(parse_file_path("a#ubx.log").unwrap(), file("a#ubx.log"));
+        assert_eq!(
+            parse_file_path("file://a.log").unwrap(),
+            file("file://a.log")
+        );
+        assert_eq!(parse_file_path("a#rtcm3").unwrap(), file("a#rtcm3"));
+        for text in ["", "::T", "a.log::Q"] {
+            assert!(
+                matches!(parse_file_path(text), Err(Error::InvalidPathPart { .. })),
                 "{text}"
             );
         }
@@ -1339,22 +1439,19 @@ mod tests {
             let shown = format!("{error} {error:?}");
             assert!(!shown.contains(PASSWORD), "{shown}");
         }
-        // A `#` inside the password, no format name: the text after the last `#` holds
-        // the end of the password and the rest of the path (B1).
+        // No `@`, or the password in the scheme part, or after a bad format name: no
+        // error text holds a piece of it (B1).
         for text in [
-            "ntrip://user:s3cr#3tPW@host:2101/MNT".to_owned(),
-            "ntrips://:s3cr#3tPW@host:80/MNT".to_owned(),
-            "ntripc://user:s3cr#3tPW@:2101/MNT".to_owned(),
-            "ntrip://user:s3cr#3tPW@host".to_owned(),
-            "ntrip://user:s3cr#3tPW@host#".to_owned(),
             // No `@`: the password stands where the port would be.
             format!("ntrip://user:{PASSWORD}/MNT"),
             format!("ntrips://user:{PASSWORD}/MNT"),
             format!("ntripc://user:{PASSWORD}/MNT"),
             // The password stands in the scheme part.
             format!("user:{PASSWORD}@host://MNT"),
-            // The password stands in the host part of a caster, and with a bad format.
-            format!("ntripc://user:{PASSWORD}@host:1/MNT#nofmt"),
+            "user:s3cr#3tPW@host://MNT".to_owned(),
+            // Bad format name behind a path with a `#` in the password.
+            "ntripc://user:s3cr#3tPW@host:1/MNT#nofmt".to_owned(),
+            "ntrip://user:s3cr#3tPW@host:1/MNT#nofmt".to_owned(),
         ] {
             for direction in [Direction::Input, Direction::Output] {
                 let Err(error) = parse_stream(&text, direction) else {
@@ -1366,15 +1463,48 @@ mod tests {
                 }
             }
         }
-        // The first two have no valid format: both give an error.
-        for text in [
-            "ntrip://user:s3cr#3tPW@host:2101/MNT",
-            "ntrips://:s3cr#3tPW@host:80/MNT",
+        // A `#` inside the password: C keeps the text (`str2str.c` line 171), so the
+        // password reaches the parts whole and `Debug` still hides it.
+        for (text, direction) in [
+            ("ntrip://user:s3cr#3tPW@host:2101/MNT", Direction::Input),
+            ("ntrips://user:s3cr#3tPW@host:2101/MNT", Direction::Output),
+            ("ntripc://user:s3cr#3tPW@:2101/MNT", Direction::Output),
         ] {
-            assert!(matches!(
-                parse_stream(text, Direction::Output),
-                Err(Error::UnknownFormat(name)) if name.is_empty()
-            ));
+            let (parsed, format) = ok(text, direction);
+            assert_eq!(format, None, "{text}");
+            let host = if text.starts_with("ntripc") {
+                ""
+            } else {
+                "host"
+            };
+            let parts = match &parsed {
+                StreamPath::NtripClient(parts)
+                | StreamPath::NtripServer(parts)
+                | StreamPath::NtripCaster(parts) => parts,
+                other => panic!("{text}: {other:?}"),
+            };
+            assert_eq!(
+                *parts,
+                ntrip("user", "s3cr#3tPW", host, Some(2101), "MNT", ""),
+                "{text}"
+            );
+            let shown = format!("{parsed:?} {parsed:#?}");
+            for piece in PIECES {
+                assert!(!shown.contains(piece), "{shown}");
+            }
         }
+        // A `#` in the password and a format name after it.
+        let (parsed, format) = ok("ntrip://user:pw#1@host/M#rtcm3", Direction::Input);
+        assert_eq!(format, Some(StreamFormat::Rtcm3));
+        assert!(matches!(
+            parsed,
+            StreamPath::NtripClient(parts) if parts == ntrip("user", "pw#1", "host", None, "M", "")
+        ));
+        // A `#` in the password and a bad format name: the name has only letters and
+        // digits, so it is no part of the password; it is an error with that name.
+        assert!(matches!(
+            parse_stream("ntrip://user:pw#1@host/M#xyz", Direction::Input),
+            Err(Error::UnknownFormat(name)) if name == "xyz"
+        ));
     }
 }

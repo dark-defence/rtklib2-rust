@@ -24,9 +24,9 @@ pub enum Error {
         /// The text of the value.
         value: String,
     },
-    /// The text after the last `#` of a stream text is not a format name. Holds it
-    /// when it is ASCII letters and digits only (all C names are, `str2str.c` lines
-    /// 155-170), else empty text (a `#` in a password cuts the text there).
+    /// The text after the last `#` of a stream text is ASCII letters and digits only
+    /// (as all C names, `str2str.c` lines 155-170) and is not a format name. Holds it.
+    /// Another text after a `#` stays in the path (it may be part of a password).
     UnknownFormat(String),
     /// A serial stream text has `#port` (a TCP port that repeats the stream). Holds
     /// the port text when it is ASCII digits only, else empty text.

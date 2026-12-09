@@ -13,12 +13,40 @@ use serial2::{CharSize, StopBits};
 use crate::Error;
 use crate::read_result::map_read_result;
 
-/// The error of a setting that [`SerialPort::open`] cannot use.
-fn invalid_setting(text: String) -> Error {
-    Error::Io(std::io::Error::new(
-        std::io::ErrorKind::InvalidInput,
-        format!("invalid serial setting: {text}"),
-    ))
+/// The `serial2` size of a number of data bits.
+///
+/// # Errors
+///
+/// [`Error::InvalidSerialSetting`] for a value outside 5 to 8 (C on Windows takes them
+/// from `BuildCommDCB`, `src/stream.c` lines 424-425).
+pub(crate) fn char_size(data_bits: u8) -> Result<CharSize, Error> {
+    match data_bits {
+        5 => Ok(CharSize::Bits5),
+        6 => Ok(CharSize::Bits6),
+        7 => Ok(CharSize::Bits7),
+        8 => Ok(CharSize::Bits8),
+        other => Err(Error::InvalidSerialSetting {
+            setting: "data bits",
+            value: other.to_string(),
+        }),
+    }
+}
+
+/// The `serial2` value of a number of stop bits.
+///
+/// # Errors
+///
+/// [`Error::InvalidSerialSetting`] for a value other than 1 or 2 (`src/stream.c`
+/// line 482).
+pub(crate) fn stop_bits(stop_bits: u8) -> Result<StopBits, Error> {
+    match stop_bits {
+        1 => Ok(StopBits::One),
+        2 => Ok(StopBits::Two),
+        other => Err(Error::InvalidSerialSetting {
+            setting: "stop bits",
+            value: other.to_string(),
+        }),
+    }
 }
 
 /// Default baud rate: the factory value of UART1 of a u-blox F9 receiver
@@ -139,9 +167,9 @@ impl SerialPort {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Io`] when the port does not exist, cannot be opened or
-    /// refuses the settings, and (kind `InvalidInput`) when `data_bits` is not 5 to 8
-    /// or `stop_bits` is not 1 or 2.
+    /// Returns [`Error::InvalidSerialSetting`] when `data_bits` is not 5 to 8 or
+    /// `stop_bits` is not 1 or 2 (checked before the port opens), and [`Error::Io`]
+    /// when the port does not exist, cannot be opened or refuses the settings.
     ///
     /// # Example
     ///
@@ -162,18 +190,8 @@ impl SerialPort {
     /// ```
     pub fn open(path: &str, settings: &SerialSettings) -> Result<SerialPort, Error> {
         let baud_rate = settings.baud_rate;
-        let char_size = match settings.data_bits {
-            5 => CharSize::Bits5,
-            6 => CharSize::Bits6,
-            7 => CharSize::Bits7,
-            8 => CharSize::Bits8,
-            other => return Err(invalid_setting(format!("data bits {other}"))),
-        };
-        let stop_bits = match settings.stop_bits {
-            1 => StopBits::One,
-            2 => StopBits::Two,
-            other => return Err(invalid_setting(format!("stop bits {other}"))),
-        };
+        let char_size = char_size(settings.data_bits)?;
+        let stop_bits = stop_bits(settings.stop_bits)?;
         let parity = match settings.parity {
             Parity::Odd => serial2::Parity::Odd,
             Parity::Even => serial2::Parity::Even,
@@ -255,7 +273,8 @@ mod tests {
     }
 
     // Own check of the guard in `open`: it runs before the port is opened, so the
-    // path does not matter.
+    // path does not matter. Values: 5 to 8 data bits (`src/stream.c` lines 424-425),
+    // 1 or 2 stop bits (line 482).
     #[test]
     fn open_rejects_bad_frame_values() {
         for (data_bits, stop_bits) in [(4, 1), (9, 1), (8, 0), (8, 3)] {
@@ -264,9 +283,17 @@ mod tests {
                 stop_bits,
                 ..SerialSettings::default()
             };
+            let (name, value) = if data_bits == 8 {
+                ("stop bits", stop_bits)
+            } else {
+                ("data bits", data_bits)
+            };
             match SerialPort::open("/nonexistent/rtklib2-stream-test-port", &settings) {
-                Err(Error::Io(error)) => {
-                    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput)
+                Err(Error::InvalidSerialSetting {
+                    setting,
+                    value: found,
+                }) => {
+                    assert_eq!((setting, found), (name, value.to_string()));
                 }
                 other => panic!("unexpected {other:?}"),
             }
