@@ -31,8 +31,7 @@
 //! - A value of 0.0 is `None`, the same rule as [`RawxDecoder`](super::rawx::RawxDecoder)
 //!   (C writes 0.0 as blank, `src/rinex.c:2359-2360`).
 //! - Two records of one PRN in one message give one satellite: the later record replaces
-//!   the earlier one, as for one code in RXM-RAWX. C keeps both; `sortobs` later drops all
-//!   but one of equal satellite and time (`src/rtkcmn.c:3121-3127`).
+//!   the earlier one, as for one code in RXM-RAWX (KD-U6-5).
 //!
 //! # Known differences from C
 //!
@@ -44,9 +43,15 @@
 //!   (`src/rcv/ublox.c:360-362`) and passes it to a later RXM-RAWX message of the same
 //!   satellite (`src/rcv/ublox.c:503`, `507`). The results are the same for a log with
 //!   only one of the two messages.
-//! - KD-U6-4. Every record of a message is kept. C reads at most `MAXOBS` 96 records
+//! - KD-U6-4. Every record of a message is read. C reads at most `MAXOBS` 96 records
 //!   (`i<nsat&&i<MAXOBS`, `src/rcv/ublox.c:340`; `src/rtklib.h:253`). Same as K2 of
 //!   [`rawx`](super::rawx). It differs only for a message with more than 96 records.
+//! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values of
+//!   the later record. C keeps both records (`src/rcv/ublox.c:340-371`): `convbin` writes
+//!   the satellite twice in the epoch (`src/convrnx.c:1087`; `outrnxobsb`,
+//!   `src/rinex.c:2483-2504`); `rtksvr` keeps one through `sortobs` (`src/rtksvr.c:175`,
+//!   `src/rtkcmn.c:3118-3128`), and `qsort` decides which one. It differs only for a
+//!   message that repeats a PRN.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -407,7 +412,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Two records of one PRN give one satellite; the later record wins.
+    /// KD-U6-5: two records of one PRN give one satellite; the later record wins.
     #[test]
     fn later_record_of_one_prn_wins() {
         let mut later = rec(7);

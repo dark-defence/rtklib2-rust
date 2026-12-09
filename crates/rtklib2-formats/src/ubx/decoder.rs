@@ -100,7 +100,7 @@ pub struct UbxDecoder {
     sfrbx: SfrbxDecoder,
     /// The time of the last epoch; `None` until the first epoch.
     last_time: Option<Time>,
-    /// The SFRBX messages that wait for the first epoch.
+    /// The SFRBX and GPS RXM-SFRB messages that wait for the first epoch.
     waiting: VecDeque<Sfrbx>,
     stats: DecoderStats,
 }
