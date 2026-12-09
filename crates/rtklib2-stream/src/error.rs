@@ -68,6 +68,31 @@ pub enum Error {
     /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
     /// `rtklib2_formats::ntrip`). The error names the field, never its text.
     NtripRequest(rtklib2_formats::Error),
+    /// The number of outputs is not 1 to 4 (C: one input and at most four outputs,
+    /// `MAXSTR`, `app/consapp/str2str/str2str.c` lines 39 and 319). Holds the
+    /// number.
+    OutputCount(usize),
+    /// The relay back names no output. Holds the number (outputs count from 1).
+    RelayBack(usize),
+    /// An output path is the input path (C `output path error`, `src/streamsvr.c`
+    /// line 679; KD-SV1 of [`crate::server`]). Holds the number of the output, from
+    /// 1.
+    OutputPath(usize),
+    /// A log is given for a file stream or for standard input or output (KD-SV2 of
+    /// [`crate::server`]). Holds the number of the stream: 0 is the input, 1 to 4
+    /// the outputs.
+    LogNotAllowed(usize),
+    /// A log path is not a file (KD-SV2 of [`crate::server`]). Holds the number of
+    /// the stream: 0 is the input, 1 to 4 the outputs.
+    LogPath(usize),
+    /// The number of streams or logs given to `start_streams` is not the number of
+    /// the configuration.
+    StreamCount {
+        /// The number that the configuration needs.
+        expected: usize,
+        /// The number that was given.
+        given: usize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -92,6 +117,19 @@ impl fmt::Display for Error {
             Error::NtripRefused(refusal) => write!(f, "NTRIP caster refused: {refusal}"),
             Error::SourceTable(error) => write!(f, "NTRIP source table: {error}"),
             Error::NtripRequest(error) => write!(f, "{error}"),
+            Error::OutputCount(count) => write!(f, "number of outputs is not 1 to 4: {count}"),
+            Error::RelayBack(number) => write!(f, "relay back names no output: {number}"),
+            Error::OutputPath(number) => {
+                write!(f, "output path error: output {number} is the input path")
+            }
+            Error::LogNotAllowed(stream) => {
+                write!(f, "no log for a file or standard stream: stream {stream}")
+            }
+            Error::LogPath(stream) => write!(f, "log path is not a file: stream {stream}"),
+            Error::StreamCount { expected, given } => write!(
+                f,
+                "number of streams is not the one of the configuration: {given}, not {expected}"
+            ),
         }
     }
 }
