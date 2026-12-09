@@ -13,43 +13,12 @@ mod common;
 mod convbin;
 mod local_record;
 
-use convbin::{ION_DIGITS, ION_VALUES_PER_LINE, NavValue, nav_value_matches, parse_nav_value};
+use convbin::{ION_DIGITS, ION_VALUES_PER_LINE, IonLine, ion_lines, nav_value_matches};
 use local_record::{
     ZEDF9P_20261205, local_file, quiet_panics, rinex3_nav_relative, ubx_log_relative,
 };
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_formats::navmsg::NavEvent;
-
-/// The label of an ION line of a 3.04 file (template (e); C `label2` of `out_iono_sys`,
-/// `src/rinex.c:2610`).
-const ION_LABEL: &str = "IONOSPHERIC CORR";
-
-/// One `IONOSPHERIC CORR` line: the first token (`GPSA`, `GPSB`, `GAL`, `QZSA`, `QZSB`,
-/// `BDSA`, `BDSB`) and the values.
-struct IonLine {
-    system: String,
-    values: Vec<NavValue>,
-}
-
-/// The ION lines of a 3.04 file. A line is split at blanks, not at columns, because a value
-/// of 10 to the power n prints one digit more and moves the later columns (template (e)).
-/// `None` when a value of a line does not parse.
-fn ion_lines(text: &str) -> Option<Vec<IonLine>> {
-    let mut lines = Vec::new();
-    for line in text.lines().filter(|line| line.contains(ION_LABEL)) {
-        let mut tokens = line.split_whitespace();
-        let system = tokens.next()?.to_string();
-        let mut values = Vec::new();
-        for token in tokens {
-            if token == ION_LABEL.split(' ').next()? {
-                break;
-            }
-            values.push(parse_nav_value(token)?);
-        }
-        lines.push(IonLine { system, values });
-    }
-    Some(lines)
-}
 
 /// Whether the C writer prints the lines of a set: not when its norm is 0
 /// (`if (norm(ion,n)<=0.0) return;`, `src/rinex.c:2614`).
