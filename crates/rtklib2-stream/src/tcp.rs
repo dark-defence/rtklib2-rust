@@ -78,6 +78,83 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
 }
 
+/// The reconnect and inactivity rules of the TCP client kinds. All methods take the
+/// time as an argument.
+///
+/// - A first try is allowed at once (`tcon` 0, `opentcpcli` line 1478).
+/// - After a disconnect or a failed name lookup the next try waits the interval from
+///   that time (`discontcp` lines 1219-1227, `gentcp` lines 1206-1208, `consock` lines
+///   1438-1441).
+/// - A failed connect changes nothing: the next call tries again (`consock` lines
+///   1444-1449).
+/// - Data that moved in a read or a write count as activity (`readtcpcli` line 1535,
+///   `writetcpcli` line 1556); `timeout` with no activity is inactivity (`waittcpcli`
+///   lines 1505-1506, strict "longer than").
+#[cfg_attr(not(test), allow(dead_code))] // used by `TcpClientStream`
+#[derive(Clone, Debug)]
+pub(crate) struct Reconnect {
+    /// Wait between a disconnect and the next try (`options.reconnect`).
+    interval: Duration,
+    /// Inactivity timeout (`options.timeout`); `None`: no timeout.
+    timeout: Option<Duration>,
+    /// When the last disconnect or name error happened (C `tdis`).
+    disconnect: Option<Instant>,
+    /// When data moved last, or the connect time (C `svr.tact`).
+    activity: Option<Instant>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // used by `TcpClientStream`
+impl Reconnect {
+    /// Rules of `options`.
+    pub(crate) fn new(options: &StreamOptions) -> Self {
+        Reconnect {
+            interval: options.reconnect,
+            timeout: options.timeout,
+            disconnect: None,
+            activity: None,
+        }
+    }
+
+    /// True when a connect try is allowed at `now`.
+    pub(crate) fn may_connect(&self, now: Instant) -> bool {
+        match self.disconnect {
+            Some(time) => now.saturating_duration_since(time) >= self.interval,
+            None => true,
+        }
+    }
+
+    /// The connection is made at `now` (C line 1458).
+    pub(crate) fn connected(&mut self, now: Instant) {
+        self.activity = Some(now);
+    }
+
+    /// `count` bytes moved at `now`; nothing for 0.
+    pub(crate) fn moved(&mut self, count: usize, now: Instant) {
+        if count > 0 {
+            self.activity = Some(now);
+        }
+    }
+
+    /// True when a timeout is set and the connection had no activity for longer than
+    /// it at `now`.
+    pub(crate) fn inactive(&self, now: Instant) -> bool {
+        match (self.timeout, self.activity) {
+            (Some(timeout), Some(time)) => now.saturating_duration_since(time) > timeout,
+            _ => false,
+        }
+    }
+
+    /// The connection was closed at `now`.
+    pub(crate) fn disconnected(&mut self, now: Instant) {
+        self.disconnect = Some(now);
+    }
+
+    /// The name lookup failed at `now`: the same wait as after a disconnect.
+    pub(crate) fn name_error(&mut self, now: Instant) {
+        self.disconnected(now);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
