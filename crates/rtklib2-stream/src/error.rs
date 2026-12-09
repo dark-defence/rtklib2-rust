@@ -8,13 +8,12 @@ use crate::path::Direction;
 pub enum Error {
     /// An operation of the operating system failed.
     Io(std::io::Error),
-    /// The scheme before `://` of a stream text is not known. Holds the scheme when it
-    /// is ASCII letters and digits only, else empty text (the text before `://` may
-    /// hold a user and a password).
+    /// The scheme before `://` of a stream text is not known. Holds the scheme when
+    /// it is ASCII letters and digits only, else empty text (the text before `://`
+    /// may hold a user and a password).
     UnknownScheme(String),
-    /// A port is not a number from 1 to 65535. Holds the text of the port when it is
-    /// ASCII digits only, else empty text (a text with no `@` may take a password for
-    /// the port).
+    /// A port is not a number from 1 to 65535. Holds the text of the port when it
+    /// is ASCII digits only, else empty text.
     InvalidPort(String),
     /// A serial setting has a value outside the C values.
     InvalidSerialSetting {
@@ -24,9 +23,10 @@ pub enum Error {
         /// The text of the value.
         value: String,
     },
-    /// The text after the last `#` of a stream text is ASCII letters and digits only
-    /// (as all C names, `str2str.c` lines 155-170) and is not a format name. Holds it.
-    /// Another text after a `#` stays in the path (it may be part of a password).
+    /// The text after the last `#` of a stream text is ASCII letters and digits
+    /// only (as all C names, `str2str.c` lines 155-170) and is not a format name.
+    /// Holds it. Another text after a `#` stays in the path (it may be part of a
+    /// password).
     UnknownFormat(String),
     /// A serial stream text has `#port` (a TCP port that repeats the stream). Holds
     /// the port text when it is ASCII digits only, else empty text.
@@ -42,7 +42,9 @@ pub enum Error {
     InvalidPathPart {
         /// Name of the part.
         part: &'static str,
-        /// The text of the part. It never holds a password.
+        /// The text of the part. It holds no password (module doc of
+        /// [`crate::path`], section Passwords); for a text with no `@` it may hold
+        /// any part.
         text: String,
     },
 }

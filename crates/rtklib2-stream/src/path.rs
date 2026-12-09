@@ -10,6 +10,15 @@
 //! The text of `-log` is no stream text: C passes it as it is to `stropen(STR_FILE)`
 //! (`src/streamsvr.c` lines 699-700). [`parse_file_path`] reads it.
 //!
+//! # Passwords
+//!
+//! A password is the text between the first `:` and the last `@` of a TCP or NTRIP
+//! text, as C `decodetcppath` reads it (`src/stream.c` lines 985 and 993-998). No
+//! `Debug` text and no error holds it. A text with no `@` has no user and no password
+//! (C reads it as host, port and mountpoint), and a file or serial text has none. An
+//! error may show a part of such a text (a port, a mountpoint, a file option, a format
+//! name), also when the user meant that part as a password.
+//!
 //! # Known differences from C
 //!
 //! C parses with `sscanf` and `strncmp` and ignores what it does not know. This parser
@@ -159,7 +168,7 @@ pub enum StreamPath {
     },
     /// File, `[file://]path[::T][::+start][::xspeed][::S=swap][::P={4|8}]`.
     File(FilePath),
-    /// Standard input or output: the empty text.
+    /// Standard input or output: the empty text or `file://`.
     Stdio,
 }
 
@@ -199,7 +208,7 @@ impl fmt::Debug for NtripPath {
 
 /// Parts of a file stream text (`openfile`, `src/stream.c` lines 705-713).
 ///
-/// Made by [`parse_stream`].
+/// Made by [`parse_stream`] and [`parse_file_path`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilePath {
@@ -270,10 +279,11 @@ impl fmt::Display for Direction {
 
 /// Parses a stream text of `str2str`.
 ///
-/// The text is `[scheme://]path[#format]`. The last `#` starts the format name. No
-/// `://` means a file; an empty text (after the format) means standard input or output.
-/// Schemes: `serial`, `tcpsvr`, `tcpcli`, `ntrip`, `ntrips`, `ntripc`, `file`, `udpsvr`,
-/// `udpcli`.
+/// The text is `[scheme://]path[#format]`. The text after the last `#` is the format
+/// name when it is ASCII letters and digits only (known difference KD-P2); another text
+/// stays in the path. No `://` means a file; an empty text (after the format) or
+/// `file://` means standard input or output. Schemes: `serial`, `tcpsvr`, `tcpcli`,
+/// `ntrip`, `ntrips`, `ntripc`, `file`, `udpsvr`, `udpcli`.
 ///
 /// Known differences from C are in the [module documentation](self).
 ///
@@ -284,7 +294,8 @@ impl fmt::Display for Direction {
 ///   where it is needed.
 /// - [`Error::InvalidSerialSetting`]: a serial rate, size, parity, stop bits or flow
 ///   control value is outside the C values.
-/// - [`Error::UnknownFormat`]: the text after the last `#` is not a format name.
+/// - [`Error::UnknownFormat`]: the text after the last `#` is ASCII letters and digits
+///   and not a format name (KD-P2).
 /// - [`Error::SerialTcpPort`]: a serial text has `#port`.
 /// - [`Error::DirectionNotAllowed`]: the kind cannot have `direction`.
 /// - [`Error::InvalidPathPart`]: another part is missing, empty or not valid.
@@ -295,7 +306,8 @@ impl fmt::Display for Direction {
 /// use rtklib2_stream::path::{parse_stream, Direction, StreamFormat, StreamPath};
 ///
 /// # fn main() -> Result<(), rtklib2_stream::Error> {
-/// let (path, format) = parse_stream("tcpcli://base.example:5000#ubx", Direction::Input)?;
+/// let (path, format) =
+///     parse_stream("tcpcli://base.example:5000#ubx", Direction::Input)?;
 /// assert_eq!(
 ///     path,
 ///     StreamPath::TcpClient { host: "base.example".to_owned(), port: 5000 }
@@ -397,8 +409,9 @@ fn digits<T: std::str::FromStr>(text: &str) -> Option<T> {
     text.parse().ok()
 }
 
-/// The text when it is ASCII letters and digits only, else empty text. An error holds
-/// no other text of a path: the part may be a user or a password.
+/// The text when it is ASCII letters and digits only, else empty text. For the scheme:
+/// a text before `://` with other bytes is no scheme name and may hold a user and a
+/// password (`user:pw@host://...`, scheme left out), so the error does not show it.
 fn alphanumeric_or_empty(text: &str) -> String {
     if text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         text.to_owned()
@@ -407,8 +420,9 @@ fn alphanumeric_or_empty(text: &str) -> String {
     }
 }
 
-/// The text when it is ASCII digits only, else empty text (see
-/// [`alphanumeric_or_empty`]).
+/// The text when it is ASCII digits only, else empty text. For a port and a serial
+/// `#port`: other text there is no number and is not shown. Best effort for a text with
+/// a left-out `@`, no promise (module doc, section Passwords).
 fn digits_or_empty(text: &str) -> String {
     if text.bytes().all(|byte| byte.is_ascii_digit()) {
         text.to_owned()
@@ -479,6 +493,8 @@ fn split_tcp_path(path: &str) -> TcpParts<'_> {
 /// host; a client needs one. Gives the host and the port.
 fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
     let parts = split_tcp_path(text);
+    // The part name is enough: the host is empty, or a host where none is allowed;
+    // no error shows the user part.
     if !parts.user.is_empty() || !parts.password.is_empty() {
         return Err(part_error("user and password", ""));
     }
@@ -542,7 +558,8 @@ fn setting_error(setting: &'static str, value: &str) -> Error {
 /// Parses `port[:brate[:bsize[:parity[:stopb[:fctr]]]]]` (`src/stream.c` lines
 /// 386-403). An empty field takes the default value (known difference KD-P9).
 fn parse_serial(text: &str) -> Result<StreamPath, Error> {
-    // C reads the TCP port at the first `#` (`src/stream.c` lines 392-393); not supported.
+    // C reads the TCP port at the first `#` (`src/stream.c` lines 392-393); not
+    // supported.
     if let Some((_, tcp_port)) = text.split_once('#') {
         return Err(Error::SerialTcpPort(digits_or_empty(tcp_port)));
     }
@@ -1439,10 +1456,12 @@ mod tests {
             let shown = format!("{error} {error:?}");
             assert!(!shown.contains(PASSWORD), "{shown}");
         }
-        // No `@`, or the password in the scheme part, or after a bad format name: no
-        // error text holds a piece of it (B1).
+        // Best effort, no promise (module doc, Passwords): a secret typed where C reads
+        // no password. A port that is not digits, a scheme that is no name and a format
+        // text that is not letters and digits are not shown (B1).
         for text in [
-            // No `@`: the password stands where the port would be.
+            // No `@`: C reads the secret as the port; it is not digits, so the error
+            // hides it.
             format!("ntrip://user:{PASSWORD}/MNT"),
             format!("ntrips://user:{PASSWORD}/MNT"),
             format!("ntripc://user:{PASSWORD}/MNT"),
