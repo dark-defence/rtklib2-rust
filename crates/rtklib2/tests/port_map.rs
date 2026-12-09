@@ -1,14 +1,12 @@
 //! The port map: the data file `testdata/port-map/port-map.tsv` lists every C function
 //! of the reference (RTKLIB-EX v2.5.1, commit 62d4677) with its status in this port.
-//! This test checks the data file (rules PM-D1 to PM-D7 and PM-D11 of task RR-237 and PM-D12
-//! of task RR-238) and makes the block of `README.md` (a table of the public C API) from it.
-//! It fails when the stored `README.md` differs.
+//! This test checks the data file and makes the block of `README.md` (a table of the public
+//! C API) from it. It fails when the stored `README.md` differs. A failure message starts
+//! with the id of its rule: PM-D1 to PM-D7, PM-D11 and PM-D12 for the data file; PM-R1,
+//! PM-R5 and PM-U4 for `README.md`; PM-T2 for a file that cannot be read or written.
 //!
 //! Make the block again with
 //! `RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map`.
-//!
-//! Sources of the constants: "RR-153, section 2" is the study of the C functions of
-//! epic RR-153; "RR-237" is the task record of this test, "A6" its sixth amendment.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -18,17 +16,17 @@ use std::path::PathBuf;
 // Constants
 // ---------------------------------------------------------------------------------
 
-/// The variable that switches the test to the mode that writes the files (RR-237, D3).
+/// The variable that switches the test to the mode that writes the files.
 const UPDATE_VARIABLE: &str = "RTKLIB2_UPDATE_PORT_MAP";
-/// The command that makes the files again (RR-237, D3).
+/// The command that makes the files again.
 const UPDATE_COMMAND: &str = "RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map";
 
-/// Number of rows of the data file (RR-153, section 2).
+/// Number of rows of the data file: the C function definitions of the reference commit.
 const EXPECTED_ROWS: usize = 1729;
-/// Number of distinct C files of the data file (RR-153, section 2).
+/// Number of distinct C files of the data file.
 const EXPECTED_C_FILES: usize = 69;
 
-/// The column names of the data file, in order (RR-237, D4).
+/// The column names of the data file, in order.
 const HEADER: [&str; 9] = [
     "c_file", "line", "function", "area", "status", "rust", "check", "note", "api",
 ];
@@ -41,12 +39,12 @@ const COL_RUST: usize = 5;
 const COL_CHECK: usize = 6;
 const COL_NOTE: usize = 7;
 const COL_API: usize = 8;
-/// The value of column `api` for a public row (RR-237, A6, PM-D11).
+/// The value of column `api` for a public row.
 const API_YES: &str = "yes";
-/// Number of public rows: the functions that `src/rtklib.h` declares with `EXPORT` (RR-237, A6,
-/// PM-U1; made by `pub_rows.py` at the reference commit).
+/// Number of public rows: the functions that `src/rtklib.h` declares with `EXPORT` at the
+/// reference commit.
 const PUBLIC_API_ROWS: usize = 334;
-/// Only a row of a C file under this folder can be public (RR-237, A6, PM-D11).
+/// Only a row of a C file under this folder can be public.
 const PUBLIC_SRC_PREFIX: &str = "src/";
 
 const STATUS_DONE: &str = "Done";
@@ -62,10 +60,9 @@ const STATUSES: [&str; 5] = [
     STATUS_OUT,
 ];
 
-/// The words that a `Partly` row without a test must have in its note (RR-237, PM-D5).
+/// The words that a `Partly` row without a test must have in its note.
 const NO_TEST_WORDS: &str = "no test checks it against C";
-/// The three note starts of a left-out row, each with its reason for the README (RR-238, D1,
-/// PM-D12, PM-U5; reasons of `Out` rows: RR-153, section 2; `stub in C:` also RR-237, PM-N1).
+/// The three note starts of a left-out row, each with its reason for the README.
 const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     (
         "replaced by Rust means:",
@@ -74,31 +71,31 @@ const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     ("dead code in C:", "C build does not use it"),
     ("stub in C:", "C has only a stub"),
 ];
-/// Number of left-out public rows (RR-238, PM-D12; planner script `counted.py` of the record).
+/// Number of left-out public rows (PM-D12).
 const LEFT_OUT_ROWS: usize = 37;
-/// The longest area name (RR-237, area length limit of the data file, PM-D4).
+/// The longest area name (PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
-/// The four library crates whose code and tests a row may name (RR-237, PM-D6, PM-D7).
+/// The four library crates whose code and tests a row may name (PM-D6, PM-D7).
 const LIBRARY_CRATES: [&str; 4] = [
     "rtklib2",
     "rtklib2-core",
     "rtklib2-formats",
     "rtklib2-stream",
 ];
-/// Folder of the local-only tests that need receiver logs (RR-237, part 2, 2.5 c).
+/// Folder of the local-only tests that need receiver logs.
 const LOCAL_TEST_PREFIX: &str = "crates/rtklib2-formats/tests/";
 /// Name start of a test that needs receiver logs.
 const LOCAL_TEST_NAME: &str = "local_";
 /// Start of a comment in Rust code.
 const COMMENT_START: &str = "//";
-/// Parts of a library crate that a path may name (RR-237, PM-D6, PM-D7).
+/// Parts of a library crate that a path may name (PM-D6, PM-D7).
 const SRC_PART: &str = "src";
 const TESTS_PART: &str = "tests";
 /// The attribute lines that PM-D7 looks for.
 const TEST_ATTRIBUTE: &str = "#[test]";
 const IGNORE_ATTRIBUTE: &str = "#[ignore";
-/// Words that define a Rust item (RR-237, PM-D6).
+/// Words that define a Rust item (PM-D6).
 const ITEM_KEYWORDS: [&str; 8] = [
     "fn", "struct", "enum", "const", "static", "type", "trait", "mod",
 ];
@@ -112,39 +109,39 @@ const README_STATUS_HEADING: &str = "## Status";
 const README_STATUS_LINE: usize = 7;
 /// The heading that follows the block (PM-R1).
 const README_NEXT_HEADING: &str = "## Checks against the C program";
-/// Summary line of the folded status text (RR-237, A6.4, PM-R2).
+/// Summary line of the folded status text.
 const README_SUMMARY: &str = "<summary>Status meaning</summary>";
-/// Folded block tags (RR-237, A3.2, PM-R2).
+/// Folded block tags.
 const README_DETAILS_OPEN: &str = "<details>";
 const README_DETAILS_CLOSE: &str = "</details>";
-/// Last paragraphs of the folded text (RR-237, A6.4, PM-R2).
+/// Last paragraphs of the folded text.
 const README_CHECK_TEXT: &str =
     "A check covers data and options of its test, not every input of the function.";
 const README_CRATE_DOC_TEXT: &str =
     "Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does today.";
-/// Wrap width of the README block (RR-237, A6.4, PM-R5).
+/// Wrap width of the README block (PM-R5).
 const README_WRAP: usize = 88;
 
-/// Squares of a bar (RR-237, A6, PM-U3).
+/// Squares of a bar.
 const BAR_CELLS: usize = 10;
-/// The three squares of the table: ported, partly, not yet (RR-237, A6, PM-U4). They are the
-/// only characters outside ASCII in `README.md`.
+/// The three squares of the table: ported, partly, not yet (PM-U4). They are the only
+/// characters outside ASCII in `README.md`.
 const SQUARE_PORTED: char = '\u{1F7E9}';
 const SQUARE_PARTLY: char = '\u{1F7E8}';
 const SQUARE_NOT_YET: char = '\u{2B1C}';
-/// Number of statuses that the table shows (RR-237, A6, PM-U2).
+/// Number of statuses that the table shows.
 const SHOWN_STATUSES: usize = 3;
-/// The table head, the align line and the name of the row of all areas (RR-237, A6.3).
+/// The table head, the align line and the name of the row of all areas.
 const TABLE_HEADER: &str = "| Area | Status | ported | partly | not yet | total |";
 const TABLE_ALIGN: &str = "|:---|:---|---:|---:|---:|---:|";
 const TABLE_ALL_NAME: &str = "**All**";
-/// The first words of the open paragraph of the block (RR-237, A6, PM-R1).
+/// The first words of the open paragraph of the block (PM-R1).
 const README_OPEN_START: &str = "Table counts public C API of RTKLIB-EX v2.5.1 ";
-/// The open paragraph of the block (RR-238, PM-U5); `{counted}`, `{public}`, `{left_out}`,
-/// `{all}` and `{data_file}` are filled in.
+/// The open paragraph of the block; `{counted}`, `{public}`, `{left_out}`, `{all}` and
+/// `{data_file}` are filled in.
 const README_OPEN_TEMPLATE: &str = "Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): {counted} of {public} functions of `src/rtklib.h`. Left out {left_out}: Rust or its standard library replaces them, or they are dead code or stubs in C. All {all} C functions: `{data_file}`.";
-/// The legend line of the block (RR-237, A6.4); `{ported}`, `{partly}`, `{not_yet}` are the
-/// three squares and `{cells}` is the number of squares of a bar.
+/// The legend line of the block; `{ported}`, `{partly}`, `{not_yet}` are the three squares
+/// and `{cells}` is the number of squares of a bar.
 const README_LEGEND_TEMPLATE: &str =
     "{ported} ported, {partly} partly, {not_yet} not yet. Bar: {cells} squares per row.";
 /// The open text of the block (paragraph and legend) has at most this many lines (PM-R5).
@@ -176,25 +173,25 @@ impl Row {
         format!("{}:{} {}", self.c_file, self.line, self.function)
     }
 
-    /// Public, `Out`, and the note starts with a start of `LEFT_OUT_CLASSES` (RR-238, D1).
+    /// Public, `Out`, and the note starts with a start of `LEFT_OUT_CLASSES`.
     fn is_left_out(&self) -> bool {
         self.is_public() && self.status == STATUS_OUT && left_out_class(&self.note).is_some()
     }
 
-    /// Public and not left out (RR-238, PM-U5).
+    /// Public and not left out.
     fn is_counted(&self) -> bool {
         self.is_public() && !self.is_left_out()
     }
 }
 
-/// Index in `LEFT_OUT_CLASSES` of the first start that `note` starts with (RR-238, D1).
+/// Index in `LEFT_OUT_CLASSES` of the first start that `note` starts with.
 fn left_out_class(note: &str) -> Option<usize> {
     LEFT_OUT_CLASSES
         .iter()
         .position(|(start, _)| note.starts_with(start))
 }
 
-/// Counts of the three statuses that the README shows (RR-237, A6, PM-U2): `Done` is ported,
+/// Counts of the three statuses that the README shows: `Done` is ported,
 /// `Partly` is partly, `Planned`, `New` and `Out` are not yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Counts {
@@ -424,7 +421,7 @@ fn words(line: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The code of a line: empty for a line that starts with `//`, else the text before
-/// the first `//` (RR-237, PM-T7).
+/// the first `//`.
 fn code_part(line: &str) -> &str {
     let t = line.trim_start();
     if t.starts_with(COMMENT_START) {
@@ -434,9 +431,9 @@ fn code_part(line: &str) -> &str {
         .map_or(line, |(code, _)| code)
 }
 
-/// The words of a code line after the visibility and qualifier words (RR-237, PM-T7):
-/// `pub`, `pub(crate)`, `pub(super)`, `pub(in <path>)`, `async`, `unsafe`, `extern`, and
-/// `const` when `fn` follows it.
+/// The words of a code line after the visibility and qualifier words: `pub`, `pub(crate)`,
+/// `pub(super)`, `pub(in <path>)`, `async`, `unsafe`, `extern`, and `const` when `fn`
+/// follows it.
 fn definition_words(code: &str) -> Vec<&str> {
     let mut rest = code.trim_start();
     if let Some(after) = rest.strip_prefix("pub(") {
@@ -477,8 +474,7 @@ fn is_fn_definition(line: &str, name: &str) -> bool {
 }
 
 /// Number of definitions of the item in the source: the keyword is the first word of
-/// the code line after the qualifier words, and the next word is the name (RR-237,
-/// PM-T7, PM-D6).
+/// the code line after the qualifier words, and the next word is the name (PM-D6).
 fn count_definitions(source: &str, name: &str) -> usize {
     source
         .lines()
@@ -499,8 +495,7 @@ fn split_entry(entry: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// True when the path has no empty component, no `.` or `..` component and no backslash
-/// (RR-237, PM-T7).
+/// True when the path has no empty component, no `.` or `..` component and no backslash.
 fn path_is_clean(path: &str) -> bool {
     !path.contains('\\')
         && path
@@ -624,7 +619,7 @@ fn check_test_entry(src: &mut Sources, id: &str, entry: &str) -> Option<String> 
     }
 }
 
-/// PM-D12 (RR-238): the left-out rows.
+/// PM-D12: the left-out rows.
 fn check_left_out(rows: &[Row]) -> Vec<String> {
     let mut bad = Vec::new();
     for r in rows {
@@ -678,7 +673,7 @@ fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
 }
 
 // ---------------------------------------------------------------------------------
-// Counts and table (RR-237, A6, PM-U1 to PM-U3)
+// Counts and table
 // ---------------------------------------------------------------------------------
 
 /// The counts of the rows that `keep` accepts: of all of them and of each area.
@@ -692,7 +687,7 @@ fn count_rows(rows: &[Row], keep: impl Fn(&Row) -> bool) -> (Counts, BTreeMap<St
     (all, by_area)
 }
 
-/// PM-U3: the split of the squares of a bar. Step 1: whole part of `BAR_CELLS * c / t`.
+/// The split of the squares of a bar. Step 1: whole part of `BAR_CELLS * c / t`.
 /// Step 2: the squares that are left go one each to the statuses with the largest
 /// remainder, an earlier status first on a tie. Step 3: a status with a count and no square
 /// takes one from the status with the most squares, a later status first on a tie.
@@ -723,7 +718,7 @@ fn split_cells(c: [u32; SHOWN_STATUSES]) -> [usize; SHOWN_STATUSES] {
     n
 }
 
-/// The bar of a row: ported squares, then partly, then not yet (PM-U3).
+/// The bar of a row: ported squares, then partly, then not yet.
 fn bar(c: &Counts) -> String {
     let n = split_cells(c.as_array());
     let mut s = String::new();
@@ -736,7 +731,7 @@ fn bar(c: &Counts) -> String {
     s
 }
 
-/// One line of the table (PM-U2).
+/// One line of the table.
 fn table_row(name: &str, c: &Counts) -> String {
     format!(
         "| {name} | {} | {} | {} | {} | {} |",
@@ -749,7 +744,7 @@ fn table_row(name: &str, c: &Counts) -> String {
 }
 
 /// The table: head, align line, the row of all, then a row of each area that has a counted
-/// row, in byte order of the names (PM-U2).
+/// row, in byte order of the names.
 fn table_lines(public: &Counts, areas: &BTreeMap<String, Counts>) -> Vec<String> {
     let mut lines = vec![
         TABLE_HEADER.to_string(),
@@ -793,7 +788,7 @@ fn wrap(text: &str, width: usize, first: &str, next: &str) -> String {
     out
 }
 
-/// The text between the two marker lines of the README (RR-237, A6.4, PM-R2).
+/// The text between the two marker lines of the README.
 fn readme_block(rows: &[Row]) -> String {
     let (counted, areas) = count_rows(rows, Row::is_counted);
     let (whole, all_areas) = count_rows(rows, |_| true);
@@ -1074,7 +1069,7 @@ fn port_map_matches_its_files() {
 }
 
 // ---------------------------------------------------------------------------------
-// Unit tests of the helpers (RR-237, PM-T10)
+// Unit tests of the helpers
 // ---------------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1168,7 +1163,7 @@ mod helpers {
 
     #[test]
     fn definition_search_reads_only_code() {
-        // False: a doc comment, a comment, a string and a trailing comment (PM-T7).
+        // False: a doc comment, a comment, a string and a trailing comment.
         for line in [
             "//! The C type obsd_t",
             "// fn x(",
@@ -1313,7 +1308,7 @@ mod helpers {
 
     #[test]
     fn bar_split_follows_pm_u3() {
-        // The seven value sets of rule PM-U3 (RR-237, A6.3; planner model of the rule).
+        // Seven value sets of the split of the squares of a bar.
         let cases: [([u32; 3], [usize; 3]); 7] = [
             ([50, 35, 249], [2, 1, 7]),
             ([1, 0, 53], [1, 0, 9]),
