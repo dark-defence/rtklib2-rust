@@ -42,6 +42,15 @@ const ALL_SYSTEMS: [System; 7] = [
     System::Navic,
 ];
 
+/// Systems that C keeps for version 2.11: `sys_GRS|SYS_GAL` is GPS, GLONASS, SBAS and
+/// Galileo (`src/convrnx.c:1470`, `1480`). C limits `navsys` by version before the scan
+/// (`src/convrnx.c:1479-1484`) and `scan_file` gets that copy (`1493`). Above 3.02 there
+/// is no limit.
+const SYSTEMS_2_11: [System; 4] = [System::Gps, System::Glonass, System::Galileo, System::Sbas];
+
+/// RINEX version number 2.11 (run 1).
+const VERSION_2_11: u16 = 211;
+
 /// Most codes of one system that the scan keeps (`n[l]<32`, `src/convrnx.c:795`).
 const SCAN_CODES_PER_SYSTEM: usize = 32;
 
@@ -133,17 +142,22 @@ fn written_type_lines(
     first: &ObsEpoch,
 ) -> Vec<String> {
     let kinds = ObsKinds::new(true, true, true, true); // `-od -os`, code and phase on
+    let systems: &[System] = if version == VERSION_2_11 {
+        &SYSTEMS_2_11
+    } else {
+        &ALL_SYSTEMS
+    };
     let types = select_obs_types(
         version,
         seen,
-        &ALL_SYSTEMS,
+        systems,
         DEFAULT_FREQUENCIES,
         &SignalMask::new(),
         kinds,
     )
     .expect("the options are valid");
     let mut header = ObsHeader::new(version, types, first.time, first.time);
-    header.systems = ALL_SYSTEMS.to_vec();
+    header.systems = systems.to_vec();
     let mut text = String::new();
     write_obs_header(&mut text, &header).expect("the header is valid");
     let label = if version < 300 {
