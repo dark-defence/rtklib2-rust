@@ -335,3 +335,62 @@ fn nav_value(out: &mut impl Write, value: f64) -> core::fmt::Result {
     nav_number(out, value, NAV_DIGITS)
 }
 
+/// Writes ionosphere lines of one system. C: `out_iono_sys`, `src/rinex.c:2608-2625`.
+/// `tag` is empty for GPS up to 2.11. No line when the norm is 0.
+fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fmt::Result {
+    const LABEL_ALPHA_BETA: [&str; 2] = ["ION ALPHA", "ION BETA"];
+    const LABEL_CORRECTION: &str = "IONOSPHERIC CORR";
+    // C: `j<4`, `src/rinex.c:2619`.
+    const VALUES_PER_LINE: usize = 4;
+    // C: `(!*sys||n<4)?' ':'A'+i`, `!*sys?1:4`, `src/rinex.c:2617-2618`.
+    const TAG_WIDTH: usize = 4;
+    const TAG_WIDTH_EMPTY: usize = 1;
+    // C: `!*sys?10:7+12*(4-j)`, `src/rinex.c:2623`.
+    const GAP_EMPTY: usize = 10;
+    const GAP_BASE: usize = 7;
+    const GAP_PER_VALUE: usize = 12;
+    const LABEL_WIDTH: usize = 20;
+
+    let norm = values.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if norm <= 0.0 {
+        return Ok(());
+    }
+    for (index, line) in values.chunks(VALUES_PER_LINE).enumerate() {
+        let suffix = if tag.is_empty() || values.len() < VALUES_PER_LINE {
+            ' '
+        } else {
+            char::from(b'A'.saturating_add(u8::try_from(index).unwrap_or(0)))
+        };
+        let width = if tag.is_empty() {
+            TAG_WIDTH_EMPTY
+        } else {
+            TAG_WIDTH
+        };
+        write!(out, "{:<width$} ", format!("{tag}{suffix}"))?;
+        for value in line {
+            write!(out, " ")?;
+            nav_number(out, *value, ION_DIGITS)?;
+        }
+        let (gap, label) = if tag.is_empty() {
+            (
+                GAP_EMPTY,
+                LABEL_ALPHA_BETA.get(index).copied().unwrap_or_default(),
+            )
+        } else {
+            (
+                GAP_BASE + GAP_PER_VALUE * (VALUES_PER_LINE - line.len()),
+                LABEL_CORRECTION,
+            )
+        };
+        writeln!(out, "{:gap$}{label:<LABEL_WIDTH$}", "")?;
+    }
+    Ok(())
+}
+
+/// Values of Klobuchar set in the order of C `ion_*[8]`: alpha then beta.
+fn klobuchar_values(klobuchar: &Klobuchar) -> [f64; 8] {
+    let [a0, a1, a2, a3] = klobuchar.alpha;
+    let [b0, b1, b2, b3] = klobuchar.beta;
+    [a0, a1, a2, a3, b0, b1, b2, b3]
+}
+
