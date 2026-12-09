@@ -1,0 +1,1280 @@
+//! Parser of the stream texts of the C program `str2str` (`-in`, `-out`, `-log`).
+//!
+//! [`parse_stream`] turns a text like `ntrip://user:pass@host:2101/MOUNT#rtcm3` into a
+//! [`StreamPath`] and an optional [`StreamFormat`]. It ports C `decodefmt` and
+//! `decodepath` (`app/consapp/str2str/str2str.c` lines 148-206), C `decodetcppath`
+//! (`src/stream.c` lines 970-1006), the path part of C `openserial` (`src/stream.c`
+//! lines 386-403) and the `::` options of C `openfile` (`src/stream.c` lines 705-713).
+//! It opens nothing.
+//!
+//! # Known differences from C
+//!
+//! C parses with `sscanf` and `strncmp` and ignores what it does not know. This parser
+//! gives a typed [`Error`] instead, so a bad text never runs with a silent default
+//! (epic RR-82, decision D4). Each item below is a known difference, with its id.
+//!
+//! - KD-P1: C does not check the direction. This parser gives
+//!   [`Error::DirectionNotAllowed`] for `ntrips`, `ntripc` and `udpcli` as input and for
+//!   `udpsvr` as output (help of `str2str.c` lines 74-77).
+//! - KD-P2: C keeps an unknown `#name` in the path (`str2str.c` line 171). This
+//!   parser gives [`Error::UnknownFormat`]. A `#` in a path (a file name or a password)
+//!   therefore needs a known format name after its last `#`.
+//! - KD-P3: C compares only the first 4 to 6 characters of the text with a scheme
+//!   (`strncmp`, `str2str.c` lines 191-199), so `serialx://` is serial. This parser
+//!   compares the whole scheme before `://`.
+//! - KD-P4: C takes the baud rate from the list of its platform (`stream.c` lines
+//!   352-355, 363-365 and 370-373). This parser takes the 13 values of the Linux list
+//!   (300 to 921600) on every platform; a rate that the system refuses (460800 and
+//!   921600 on macOS) fails later, when the port opens.
+//! - KD-P5: C on Unix sets 7 data bits for 7 and 8 for every other value
+//!   (`stream.c` line 480). This parser takes 5 to 8 and sets that size (C on Windows
+//!   takes them from `BuildCommDCB`, lines 424-425). C on Unix reads parity `O` and
+//!   `E` and takes every other letter as none (line 481), and stop bits 2 or else 1
+//!   (line 482). This parser takes `N`, `O` and `E` (either case), and 1 or 2; other
+//!   values are errors.
+//! - KD-P6: C cuts the user, password, mountpoint and port to 255 bytes and the
+//!   mountpoint string to 255 bytes (`%.255s`, `NTRIP_MAXSTR-1`, `stream.c` lines
+//!   989-1005). This parser keeps the whole text.
+//! - KD-P7: C ignores a left-out or bad number of a `::` file option and an unknown
+//!   `::` option (`sscanf`, `stream.c` lines 705-711). This parser gives
+//!   [`Error::InvalidPathPart`]. `::P=` takes only 4 or 8.
+//! - KD-P8: C ignores a user, a password, a mountpoint and a string in `tcpsvr`,
+//!   `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them), a host in
+//!   `udpsvr`, and a host in `ntripc`. This parser gives [`Error::InvalidPathPart`].
+//!   C `tcpsvr` binds to a host that the text gives (`stream.c` lines 1180-1190);
+//!   [`StreamPath::TcpServer`] has no host field, so a host in a `tcpsvr` text gives
+//!   [`Error::InvalidPathPart`] and the server listens on every address. C needs a
+//!   port for `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli` (lines 1239, 1472, 2203,
+//!   2263), and the help line 72 shows it as optional for `tcpcli`; this parser
+//!   requires it and gives [`Error::InvalidPort`] for an empty port. C needs a
+//!   mountpoint for `ntripc` (line 1896); so does this parser.
+//! - KD-P9: a serial text has a field left out between two colons (`port::8`): C
+//!   stops reading at the empty field and keeps the defaults of the rest; this parser
+//!   takes the default for that field only and reads the next ones.
+
+use std::fmt;
+
+use crate::Error;
+use crate::serial::{FlowControl, Parity, SerialSettings};
+
+/// Default baud rate of a serial text (`src/stream.c` line 349, `brate=115200`).
+const DEFAULT_SERIAL_BAUD_RATE: u32 = 115_200;
+
+/// Baud rates of a serial text: the list `br` of Linux and Windows (`src/stream.c`
+/// lines 370-373 and 352-355).
+const SERIAL_BAUD_RATES: [u32; 13] = [
+    300, 600, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600,
+];
+
+/// Smallest and largest number of data bits (`BuildCommDCB`, `src/stream.c` lines
+/// 424-425; Unix sets 7 or 8, line 480).
+const SERIAL_DATA_BITS: std::ops::RangeInclusive<u8> = 5..=8;
+
+/// Text of the flow control field that switches RTS and CTS on (`src/stream.c` lines
+/// 432 and 483).
+const FLOW_CONTROL_RTS: &str = "rts";
+
+/// Default value of `::P=` of a file (`size_fpos=4`, `src/stream.c` line 698).
+const DEFAULT_TAG_POSITION_BYTES: u8 = 4;
+
+/// Default replay speed of a file (`speed=1.0`, `src/stream.c` line 696).
+const DEFAULT_FILE_SPEED: f64 = 1.0;
+
+/// Format names after `#` (`app/consapp/str2str/str2str.c` lines 155-170; `#cnav` of
+/// line 159 is under `RTK_DISABLED`, so it is not here).
+const FORMAT_NAMES: [(&str, StreamFormat); 13] = [
+    ("rtcm2", StreamFormat::Rtcm2),
+    ("rtcm3", StreamFormat::Rtcm3),
+    ("nov", StreamFormat::Novatel),
+    ("ubx", StreamFormat::Ubx),
+    ("swift", StreamFormat::Swift),
+    ("hemis", StreamFormat::Hemisphere),
+    ("stq", StreamFormat::Skytraq),
+    ("javad", StreamFormat::Javad),
+    ("nvs", StreamFormat::Nvs),
+    ("binex", StreamFormat::Binex),
+    ("rt17", StreamFormat::Rt17),
+    ("sbf", StreamFormat::Sbf),
+    ("unicore", StreamFormat::Unicore),
+];
+
+/// A stream of a stream text, with the parts of its text.
+///
+/// The default port of an NTRIP stream (C `NTRIP_CLI_PORT` 2101 and `NTRIP_SVR_PORT`
+/// 80, `src/stream.c` lines 109-110) is applied when the stream opens, so a left-out
+/// port is `None`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamPath {
+    /// Serial port, `serial://port[:brate[:bsize[:parity[:stopb[:fctr]]]]]`.
+    Serial {
+        /// Port name as in the text (for example `ttyACM0` or `COM3`).
+        port: String,
+        /// The settings of the text; the read timeout is the default one.
+        settings: SerialSettings,
+    },
+    /// TCP server, `tcpsvr://:port`.
+    TcpServer {
+        /// Port to listen on.
+        port: u16,
+    },
+    /// TCP client, `tcpcli://addr:port`.
+    TcpClient {
+        /// Host name or address.
+        host: String,
+        /// Port to connect to.
+        port: u16,
+    },
+    /// NTRIP client, `ntrip://[user[:passwd]@]addr[:port][/mntpnt[:str]]`.
+    NtripClient(NtripPath),
+    /// NTRIP server, `ntrips://[:passwd@]addr[:port]/mntpnt[:str]` (output only).
+    NtripServer(NtripPath),
+    /// NTRIP caster, `ntripc://[user:passwd@][:port]/mntpnt[:srctbl]` (output only).
+    NtripCaster(NtripPath),
+    /// UDP server, `udpsvr://:port` (input only).
+    UdpServer {
+        /// Port to listen on.
+        port: u16,
+    },
+    /// UDP client, `udpcli://addr:port` (output only).
+    UdpClient {
+        /// Host name or address.
+        host: String,
+        /// Port to send to.
+        port: u16,
+    },
+    /// File, `[file://]path[::T][::+start][::xspeed][::S=swap][::P={4|8}]`.
+    File(FilePath),
+    /// Standard input or output: the empty text.
+    Stdio,
+}
+
+/// Parts of an NTRIP stream text (`src/stream.c` lines 970-1006).
+///
+/// Made by [`parse_stream`]. The `Debug` text has no password.
+#[non_exhaustive]
+#[derive(Clone, PartialEq)]
+pub struct NtripPath {
+    /// User name, empty when left out.
+    pub user: String,
+    /// Password, empty when left out.
+    pub password: String,
+    /// Host name or address, empty for a caster.
+    pub host: String,
+    /// Port, `None` when left out.
+    pub port: Option<u16>,
+    /// Mountpoint, empty when left out.
+    pub mountpoint: String,
+    /// Text after the first `:` behind the mountpoint (`str` of a client and a
+    /// server, source table text of a caster), empty when left out.
+    pub extra: String,
+}
+
+impl fmt::Debug for NtripPath {
+    // The password is left out of the text (RR-36, decision 2).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NtripPath")
+            .field("user", &self.user)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("mountpoint", &self.mountpoint)
+            .field("extra", &self.extra)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Parts of a file stream text (`openfile`, `src/stream.c` lines 705-713).
+///
+/// Made by [`parse_stream`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilePath {
+    /// File path, the text before the first `::`.
+    pub path: String,
+    /// `::T`: the file has a time tag file.
+    pub time_tag: bool,
+    /// `::+start`: start offset in seconds, 0 when left out or not positive.
+    pub start: f64,
+    /// `::xspeed`: replay speed, 1 when left out.
+    pub speed: f64,
+    /// `::S=swap`: swap interval in hours, `None` when left out or not positive.
+    pub swap_hours: Option<f64>,
+    /// `::P=4` or `::P=8`: bytes of the file position in a time tag file, 4 when left
+    /// out.
+    pub tag_position_bytes: u8,
+}
+
+/// Format of a stream (the name after `#`, `str2str.c` lines 155-170).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamFormat {
+    /// `#rtcm2`.
+    Rtcm2,
+    /// `#rtcm3`.
+    Rtcm3,
+    /// `#nov`: NovAtel OEM4.
+    Novatel,
+    /// `#ubx`: u-blox.
+    Ubx,
+    /// `#swift`: Swift Piksi.
+    Swift,
+    /// `#hemis`: Hemisphere.
+    Hemisphere,
+    /// `#stq`: SkyTraq.
+    Skytraq,
+    /// `#javad`.
+    Javad,
+    /// `#nvs`.
+    Nvs,
+    /// `#binex`.
+    Binex,
+    /// `#rt17`: Trimble RT17.
+    Rt17,
+    /// `#sbf`: Septentrio.
+    Sbf,
+    /// `#unicore`.
+    Unicore,
+}
+
+/// Direction of a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// Input stream (`-in`).
+    Input,
+    /// Output stream (`-out`, `-log`).
+    Output,
+}
+
+impl fmt::Display for Direction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Direction::Input => "input",
+            Direction::Output => "output",
+        })
+    }
+}
+
+/// Parses a stream text of `str2str`.
+///
+/// The text is `[scheme://]path[#format]`. The last `#` starts the format name. No
+/// `://` means a file; an empty text (after the format) means standard input or output.
+/// Schemes: `serial`, `tcpsvr`, `tcpcli`, `ntrip`, `ntrips`, `ntripc`, `file`, `udpsvr`,
+/// `udpcli`.
+///
+/// Known differences from C are in the [module documentation](self).
+///
+/// # Errors
+///
+/// - [`Error::UnknownScheme`]: the scheme is not in the list.
+/// - [`Error::InvalidPort`]: a port is not a number from 1 to 65535, or is left out
+///   where it is needed.
+/// - [`Error::InvalidSerialSetting`]: a serial rate, size, parity, stop bits or flow
+///   control value is outside the C values.
+/// - [`Error::UnknownFormat`]: the text after the last `#` is not a format name.
+/// - [`Error::SerialTcpPort`]: a serial text ends in `#port`.
+/// - [`Error::DirectionNotAllowed`]: the kind cannot have `direction`.
+/// - [`Error::InvalidPathPart`]: another part is missing, empty or not valid.
+///
+/// # Example
+///
+/// ```
+/// use rtklib2_stream::path::{parse_stream, Direction, StreamFormat, StreamPath};
+///
+/// # fn main() -> Result<(), rtklib2_stream::Error> {
+/// let (path, format) = parse_stream("tcpcli://base.example:5000#ubx", Direction::Input)?;
+/// assert_eq!(
+///     path,
+///     StreamPath::TcpClient { host: "base.example".to_owned(), port: 5000 }
+/// );
+/// assert_eq!(format, Some(StreamFormat::Ubx));
+/// # Ok(())
+/// # }
+/// ```
+pub fn parse_stream(
+    text: &str,
+    direction: Direction,
+) -> Result<(StreamPath, Option<StreamFormat>), Error> {
+    let (body, format) = split_format(text)?;
+    let path = parse_body(body)?;
+    check_direction(&path, direction)?;
+    Ok((path, format))
+}
+
+/// Splits the format name after the last `#` (C `decodefmt`, `str2str.c` lines
+/// 148-174).
+fn split_format(text: &str) -> Result<(&str, Option<StreamFormat>), Error> {
+    let Some(index) = text.rfind('#') else {
+        return Ok((text, None));
+    };
+    let (body, name) = (&text[..index], &text[index + 1..]);
+    if let Some((_, format)) = FORMAT_NAMES.iter().find(|(known, _)| *known == name) {
+        return Ok((body, Some(*format)));
+    }
+    if body.starts_with("serial://") && is_number(name) {
+        return Err(Error::SerialTcpPort(name.to_owned()));
+    }
+    Err(Error::UnknownFormat(name.to_owned()))
+}
+
+/// Parses the text without the format (C `decodepath`, `str2str.c` lines 176-206).
+fn parse_body(body: &str) -> Result<StreamPath, Error> {
+    if body.is_empty() {
+        return Ok(StreamPath::Stdio);
+    }
+    let Some((scheme, rest)) = body.split_once("://") else {
+        return Ok(StreamPath::File(parse_file(body)?));
+    };
+    match scheme {
+        "serial" => parse_serial(rest),
+        "tcpsvr" => {
+            let (_, port) = plain_tcp(rest, false)?;
+            Ok(StreamPath::TcpServer { port })
+        }
+        "tcpcli" => {
+            let (host, port) = plain_tcp(rest, true)?;
+            Ok(StreamPath::TcpClient { host, port })
+        }
+        "udpsvr" => {
+            let (_, port) = plain_tcp(rest, false)?;
+            Ok(StreamPath::UdpServer { port })
+        }
+        "udpcli" => {
+            let (host, port) = plain_tcp(rest, true)?;
+            Ok(StreamPath::UdpClient { host, port })
+        }
+        "ntrip" => Ok(StreamPath::NtripClient(ntrip_path(rest, true, false)?)),
+        "ntrips" => Ok(StreamPath::NtripServer(ntrip_path(rest, true, false)?)),
+        "ntripc" => Ok(StreamPath::NtripCaster(ntrip_path(rest, false, true)?)),
+        "file" => Ok(StreamPath::File(parse_file(rest)?)),
+        other => Err(Error::UnknownScheme(other.to_owned())),
+    }
+}
+
+/// Checks the direction (help of `str2str.c` lines 74-77).
+fn check_direction(path: &StreamPath, direction: Direction) -> Result<(), Error> {
+    let (scheme, allowed) = match path {
+        StreamPath::NtripServer(_) => ("ntrips", Direction::Output),
+        StreamPath::NtripCaster(_) => ("ntripc", Direction::Output),
+        StreamPath::UdpClient { .. } => ("udpcli", Direction::Output),
+        StreamPath::UdpServer { .. } => ("udpsvr", Direction::Input),
+        _ => return Ok(()),
+    };
+    if direction == allowed {
+        Ok(())
+    } else {
+        Err(Error::DirectionNotAllowed { scheme, direction })
+    }
+}
+
+/// True for a non-empty text of ASCII digits.
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Parses a port text: a number from 1 to 65535.
+fn parse_port(text: &str) -> Result<u16, Error> {
+    text.parse::<u16>()
+        .ok()
+        .filter(|port| is_number(text) && *port != 0)
+        .ok_or_else(|| Error::InvalidPort(text.to_owned()))
+}
+
+/// Parts of a TCP or NTRIP path.
+struct TcpParts<'a> {
+    user: &'a str,
+    password: &'a str,
+    host: &'a str,
+    port: &'a str,
+    mountpoint: &'a str,
+    extra: &'a str,
+}
+
+/// Splits `[user[:passwd]@]addr[:port][/mntpnt[:str]]` as C `decodetcppath`
+/// (`src/stream.c` lines 970-1006): the last `@` ends the user part (and its first `:`
+/// splits the user and the password), the first `/` behind it starts the mountpoint,
+/// the first `:` behind that `/` starts the string, the first `:` of the rest splits
+/// the host and the port.
+fn split_tcp_path(path: &str) -> TcpParts<'_> {
+    let at_start = path.rfind('@').unwrap_or(0);
+    let mut head = path;
+    let mut mountpoint = "";
+    let mut extra = "";
+    if let Some(offset) = path[at_start..].find('/') {
+        let slash = at_start + offset;
+        let tail = &path[slash + 1..];
+        match tail.split_once(':') {
+            Some((name, rest)) => {
+                mountpoint = name;
+                extra = rest;
+            }
+            None => mountpoint = tail,
+        }
+        head = &path[..slash];
+    }
+    let (user, password, rest) = match head.rfind('@') {
+        Some(index) => {
+            let info = &head[..index];
+            let (user, password) = info.split_once(':').unwrap_or((info, ""));
+            (user, password, &head[index + 1..])
+        }
+        None => ("", "", head),
+    };
+    let (host, port) = rest.split_once(':').unwrap_or((rest, ""));
+    TcpParts {
+        user,
+        password,
+        host,
+        port,
+        mountpoint,
+        extra,
+    }
+}
+
+/// Path of `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli`: `[addr]:port`. A server has no
+/// host; a client needs one. Gives the host and the port.
+fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
+    let parts = split_tcp_path(text);
+    if !parts.user.is_empty() || !parts.password.is_empty() {
+        return Err(part_error("user and password", ""));
+    }
+    if !parts.mountpoint.is_empty() || !parts.extra.is_empty() {
+        return Err(part_error("mountpoint", parts.mountpoint));
+    }
+    if need_host && parts.host.is_empty() {
+        return Err(part_error("host", ""));
+    }
+    if !need_host && !parts.host.is_empty() {
+        return Err(part_error("host", parts.host));
+    }
+    let port = parse_port(parts.port)?;
+    Ok((parts.host.to_owned(), port))
+}
+
+/// Path of `ntrip`, `ntrips` and `ntripc`. A client and a server need a host; a caster
+/// has none and needs a mountpoint (`src/stream.c` line 1896).
+fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<NtripPath, Error> {
+    let parts = split_tcp_path(text);
+    if need_host && parts.host.is_empty() {
+        return Err(part_error("host", ""));
+    }
+    if !need_host && !parts.host.is_empty() {
+        return Err(part_error("host", parts.host));
+    }
+    if need_mountpoint && parts.mountpoint.is_empty() {
+        return Err(part_error("mountpoint", ""));
+    }
+    let port = if parts.port.is_empty() {
+        None
+    } else {
+        Some(parse_port(parts.port)?)
+    };
+    Ok(NtripPath {
+        user: parts.user.to_owned(),
+        password: parts.password.to_owned(),
+        host: parts.host.to_owned(),
+        port,
+        mountpoint: parts.mountpoint.to_owned(),
+        extra: parts.extra.to_owned(),
+    })
+}
+
+/// An [`Error::InvalidPathPart`].
+fn part_error(part: &'static str, text: &str) -> Error {
+    Error::InvalidPathPart {
+        part,
+        text: text.to_owned(),
+    }
+}
+
+/// An [`Error::InvalidSerialSetting`].
+fn setting_error(setting: &'static str, value: &str) -> Error {
+    Error::InvalidSerialSetting {
+        setting,
+        value: value.to_owned(),
+    }
+}
+
+/// Parses `port[:brate[:bsize[:parity[:stopb[:fctr]]]]]` (`src/stream.c` lines
+/// 386-403). An empty field takes the default value (known difference KD-P9).
+fn parse_serial(text: &str) -> Result<StreamPath, Error> {
+    let mut fields = text.split(':');
+    let port = fields.next().unwrap_or("");
+    if port.is_empty() {
+        return Err(part_error("serial port", ""));
+    }
+    let mut next = || fields.next().filter(|field| !field.is_empty());
+    let mut settings = SerialSettings {
+        baud_rate: DEFAULT_SERIAL_BAUD_RATE,
+        ..SerialSettings::default()
+    };
+    if let Some(field) = next() {
+        settings.baud_rate = field
+            .parse::<u32>()
+            .ok()
+            .filter(|rate| is_number(field) && SERIAL_BAUD_RATES.contains(rate))
+            .ok_or_else(|| setting_error("baud rate", field))?;
+    }
+    if let Some(field) = next() {
+        settings.data_bits = field
+            .parse::<u8>()
+            .ok()
+            .filter(|bits| is_number(field) && SERIAL_DATA_BITS.contains(bits))
+            .ok_or_else(|| setting_error("data bits", field))?;
+    }
+    if let Some(field) = next() {
+        settings.parity = match field {
+            "N" | "n" => Parity::None,
+            "O" | "o" => Parity::Odd,
+            "E" | "e" => Parity::Even,
+            _ => return Err(setting_error("parity", field)),
+        };
+    }
+    if let Some(field) = next() {
+        settings.stop_bits = match field {
+            "1" => 1,
+            "2" => 2,
+            _ => return Err(setting_error("stop bits", field)),
+        };
+    }
+    if let Some(field) = next() {
+        if field != FLOW_CONTROL_RTS {
+            return Err(setting_error("flow control", field));
+        }
+        settings.flow_control = FlowControl::RtsCts;
+    }
+    if let Some(extra) = next() {
+        return Err(part_error("serial settings", extra));
+    }
+    Ok(StreamPath::Serial {
+        port: port.to_owned(),
+        settings,
+    })
+}
+
+/// Parses `path[::T][::+start][::xspeed][::S=swap][::P={4|8}]` (`src/stream.c` lines
+/// 705-713). A later option of the same kind wins, as in C.
+fn parse_file(text: &str) -> Result<FilePath, Error> {
+    let (path, options) = match text.split_once("::") {
+        Some((path, options)) => (path, Some(options)),
+        None => (text, None),
+    };
+    if path.is_empty() {
+        return Err(part_error("file path", ""));
+    }
+    let mut file = FilePath {
+        path: path.to_owned(),
+        time_tag: false,
+        start: 0.0,
+        speed: DEFAULT_FILE_SPEED,
+        swap_hours: None,
+        tag_position_bytes: DEFAULT_TAG_POSITION_BYTES,
+    };
+    for option in options.into_iter().flat_map(|options| options.split("::")) {
+        if option == "T" {
+            file.time_tag = true;
+        } else if let Some(value) = option.strip_prefix('+') {
+            file.start = file_number(option, value)?.max(0.0);
+        } else if let Some(value) = option.strip_prefix('x') {
+            file.speed = file_number(option, value)?;
+        } else if let Some(value) = option.strip_prefix("S=") {
+            let hours = file_number(option, value)?;
+            file.swap_hours = (hours > 0.0).then_some(hours);
+        } else if let Some(value) = option.strip_prefix("P=") {
+            file.tag_position_bytes = match value {
+                "4" => 4,
+                "8" => 8,
+                _ => return Err(part_error("file option", option)),
+            };
+        } else {
+            return Err(part_error("file option", option));
+        }
+    }
+    Ok(file)
+}
+
+/// The finite number of a file option.
+fn file_number(option: &str, value: &str) -> Result<f64, Error> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| part_error("file option", option))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected values of this module come from the C lines that each test names
+    // (printed at the reference commit `62d4677`). C prints no parse result, so no
+    // stored C output exists; these tests do not count for the port map column `check`.
+
+    fn ok(text: &str, direction: Direction) -> (StreamPath, Option<StreamFormat>) {
+        parse_stream(text, direction).unwrap_or_else(|error| panic!("{text}: {error}"))
+    }
+
+    fn path(text: &str, direction: Direction) -> StreamPath {
+        ok(text, direction).0
+    }
+
+    fn ntrip(
+        user: &str,
+        password: &str,
+        host: &str,
+        port: Option<u16>,
+        mount: &str,
+        extra: &str,
+    ) -> NtripPath {
+        NtripPath {
+            user: user.to_owned(),
+            password: password.to_owned(),
+            host: host.to_owned(),
+            port,
+            mountpoint: mount.to_owned(),
+            extra: extra.to_owned(),
+        }
+    }
+
+    fn serial(
+        port: &str,
+        rate: u32,
+        bits: u8,
+        parity: Parity,
+        stop: u8,
+        flow: FlowControl,
+    ) -> StreamPath {
+        StreamPath::Serial {
+            port: port.to_owned(),
+            settings: SerialSettings {
+                baud_rate: rate,
+                data_bits: bits,
+                parity,
+                stop_bits: stop,
+                flow_control: flow,
+                ..SerialSettings::default()
+            },
+        }
+    }
+
+    fn file(path: &str) -> FilePath {
+        FilePath {
+            path: path.to_owned(),
+            time_tag: false,
+            start: 0.0,
+            speed: 1.0,
+            swap_hours: None,
+            tag_position_bytes: 4,
+        }
+    }
+
+    // `str2str.c` 155-170: each name gives its format; no `#` gives none.
+    #[test]
+    fn format_names() {
+        let names = [
+            ("rtcm2", StreamFormat::Rtcm2),
+            ("rtcm3", StreamFormat::Rtcm3),
+            ("nov", StreamFormat::Novatel),
+            ("ubx", StreamFormat::Ubx),
+            ("swift", StreamFormat::Swift),
+            ("hemis", StreamFormat::Hemisphere),
+            ("stq", StreamFormat::Skytraq),
+            ("javad", StreamFormat::Javad),
+            ("nvs", StreamFormat::Nvs),
+            ("binex", StreamFormat::Binex),
+            ("rt17", StreamFormat::Rt17),
+            ("sbf", StreamFormat::Sbf),
+            ("unicore", StreamFormat::Unicore),
+        ];
+        assert_eq!(names.len(), 13);
+        for (name, format) in names {
+            let (parsed, found) = ok(&format!("tcpcli://host:1#{name}"), Direction::Input);
+            assert_eq!(found, Some(format), "{name}");
+            assert_eq!(
+                parsed,
+                StreamPath::TcpClient {
+                    host: "host".to_owned(),
+                    port: 1
+                }
+            );
+        }
+        assert_eq!(ok("tcpcli://host:1", Direction::Input).1, None);
+        // The last `#` starts the name (`strrchr`, line 154).
+        let (parsed, found) = ok("a#b.ubx#ubx", Direction::Input);
+        assert_eq!(parsed, StreamPath::File(file("a#b.ubx")));
+        assert_eq!(found, Some(StreamFormat::Ubx));
+        // `#cnav` is under RTK_DISABLED (line 158): unknown here.
+        assert_eq!(
+            parse_stream("x#cnav", Direction::Input)
+                .unwrap_err()
+                .to_string(),
+            "unknown stream format: #cnav"
+        );
+    }
+
+    // `str2str.c` 62-64 and 186-190: empty text is standard input or output; no `://`
+    // is a file.
+    #[test]
+    fn stdio_and_plain_file() {
+        assert_eq!(ok("", Direction::Input), (StreamPath::Stdio, None));
+        assert_eq!(ok("", Direction::Output), (StreamPath::Stdio, None));
+        assert_eq!(
+            ok("#rtcm3", Direction::Output),
+            (StreamPath::Stdio, Some(StreamFormat::Rtcm3))
+        );
+        assert_eq!(
+            path("log.ubx", Direction::Output),
+            StreamPath::File(file("log.ubx"))
+        );
+        assert_eq!(
+            path("file://dir/log.ubx", Direction::Input),
+            StreamPath::File(file("dir/log.ubx"))
+        );
+    }
+
+    // `stream.c` 705-713 (options), 696 and 698 (defaults).
+    #[test]
+    fn file_options() {
+        let mut expected = file("a.ubx");
+        expected.time_tag = true;
+        expected.start = 12.5;
+        expected.speed = 2.0;
+        expected.swap_hours = Some(0.5);
+        expected.tag_position_bytes = 8;
+        assert_eq!(
+            path("a.ubx::T::+12.5::x2::S=0.5::P=8", Direction::Input),
+            StreamPath::File(expected.clone())
+        );
+        assert_eq!(
+            path("file://a.ubx::P=8::S=0.5::x2::+12.5::T", Direction::Input),
+            StreamPath::File(expected)
+        );
+        // Each option left out gives its default.
+        let mut only_start = file("a.ubx");
+        only_start.start = 3.0;
+        assert_eq!(
+            path("a.ubx::+3", Direction::Input),
+            StreamPath::File(only_start)
+        );
+        let mut only_tag = file("a.ubx");
+        only_tag.time_tag = true;
+        assert_eq!(
+            path("a.ubx::T", Direction::Input),
+            StreamPath::File(only_tag)
+        );
+        let mut only_speed = file("a.ubx");
+        only_speed.speed = 0.25;
+        assert_eq!(
+            path("a.ubx::x0.25", Direction::Input),
+            StreamPath::File(only_speed)
+        );
+        let mut only_size = file("a.ubx");
+        only_size.tag_position_bytes = 4;
+        assert_eq!(
+            path("a.ubx::P=4", Direction::Input),
+            StreamPath::File(only_size)
+        );
+        // Lines 712-713: a start or swap that is not positive becomes 0.
+        assert_eq!(
+            path("a.ubx::+-5::S=-1", Direction::Input),
+            StreamPath::File(file("a.ubx"))
+        );
+        assert_eq!(
+            path("a.ubx::S=0", Direction::Input),
+            StreamPath::File(file("a.ubx"))
+        );
+        // A Windows drive letter is no option.
+        assert_eq!(
+            path(r"C:\data\a.ubx::T", Direction::Input),
+            StreamPath::File({
+                let mut f = file(r"C:\data\a.ubx");
+                f.time_tag = true;
+                f
+            })
+        );
+    }
+
+    #[test]
+    fn file_option_errors() {
+        for text in [
+            "a::Q",
+            "a::+",
+            "a::+x",
+            "a::xfast",
+            "a::S=",
+            "a::P=5",
+            "a::P=",
+            "a::",
+            "a::T::",
+            "a::x1e999",
+            "a::xnan",
+            "::T",
+            "file://",
+        ] {
+            assert!(
+                matches!(
+                    parse_stream(text, Direction::Input),
+                    Err(Error::InvalidPathPart { .. })
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    // Help `str2str.c` 70 and defaults `stream.c` 349-350.
+    #[test]
+    fn serial_forms_and_defaults() {
+        use FlowControl as F;
+        use Parity as P;
+        let table = [
+            (
+                "serial://ttyUSB0",
+                serial("ttyUSB0", 115_200, 8, P::None, 1, F::None),
+            ),
+            (
+                "serial://ttyUSB0:9600",
+                serial("ttyUSB0", 9600, 8, P::None, 1, F::None),
+            ),
+            (
+                "serial://ttyUSB0:921600:7",
+                serial("ttyUSB0", 921_600, 7, P::None, 1, F::None),
+            ),
+            (
+                "serial://COM3:300:5:O",
+                serial("COM3", 300, 5, P::Odd, 1, F::None),
+            ),
+            (
+                "serial://COM3:38400:6:e:2",
+                serial("COM3", 38_400, 6, P::Even, 2, F::None),
+            ),
+            (
+                "serial://ttyS1:230400:8:N:1:rts",
+                serial("ttyS1", 230_400, 8, P::None, 1, F::RtsCts),
+            ),
+            // Parity is made upper case (line 403).
+            (
+                "serial://ttyS1:115200:8:n:2:rts",
+                serial("ttyS1", 115_200, 8, P::None, 2, F::RtsCts),
+            ),
+            // An empty field takes its default (KD-P9).
+            (
+                "serial://ttyS1::7",
+                serial("ttyS1", 115_200, 7, P::None, 1, F::None),
+            ),
+        ];
+        for (text, expected) in table {
+            assert_eq!(path(text, Direction::Input), expected, "{text}");
+        }
+        for rate in SERIAL_BAUD_RATES {
+            let text = format!("serial://p:{rate}");
+            assert!(matches!(
+                path(&text, Direction::Output),
+                StreamPath::Serial { settings, .. } if settings.baud_rate == rate
+            ));
+        }
+        // Read timeout stays the default.
+        match path("serial://p:9600", Direction::Input) {
+            StreamPath::Serial { settings, .. } => {
+                assert_eq!(
+                    settings.read_timeout,
+                    SerialSettings::default().read_timeout
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn serial_errors() {
+        let setting =
+            |text: &str, name: &str, value: &str| match parse_stream(text, Direction::Input) {
+                Err(Error::InvalidSerialSetting {
+                    setting,
+                    value: found,
+                }) => {
+                    assert_eq!((setting, found.as_str()), (name, value), "{text}");
+                }
+                other => panic!("{text}: {other:?}"),
+            };
+        // Rates outside lines 370-373.
+        setting("serial://p:115201", "baud rate", "115201");
+        setting("serial://p:0", "baud rate", "0");
+        setting("serial://p:fast", "baud rate", "fast");
+        setting("serial://p:-9600", "baud rate", "-9600");
+        setting("serial://p:1843200", "baud rate", "1843200");
+        setting("serial://p:9600:4", "data bits", "4");
+        setting("serial://p:9600:9", "data bits", "9");
+        setting("serial://p:9600:x", "data bits", "x");
+        setting("serial://p:9600:8:X", "parity", "X");
+        setting("serial://p:9600:8:NO", "parity", "NO");
+        setting("serial://p:9600:8:N:3", "stop bits", "3");
+        setting("serial://p:9600:8:N:0", "stop bits", "0");
+        setting("serial://p:9600:8:N:1:cts", "flow control", "cts");
+        setting("serial://p:9600:8:N:1:RTS", "flow control", "RTS");
+        for text in [
+            "serial://",
+            "serial://:9600",
+            "serial://p:9600:8:N:1:rts:extra",
+        ] {
+            assert!(
+                matches!(
+                    parse_stream(text, Direction::Input),
+                    Err(Error::InvalidPathPart { .. })
+                ),
+                "{text}"
+            );
+        }
+        // Serial `#port` (line 392 of stream.c) is not supported.
+        assert!(matches!(
+            parse_stream("serial://p:9600#4000", Direction::Output),
+            Err(Error::SerialTcpPort(port)) if port == "4000"
+        ));
+        // A format name after it still works.
+        assert_eq!(
+            ok("serial://p:9600#ubx", Direction::Input).1,
+            Some(StreamFormat::Ubx)
+        );
+    }
+
+    // Help `str2str.c` 71-77 and `decodetcppath` lines 970-1006.
+    #[test]
+    fn tcp_and_udp_forms() {
+        assert_eq!(
+            path("tcpsvr://:5000", Direction::Output),
+            StreamPath::TcpServer { port: 5000 }
+        );
+        assert_eq!(
+            path("tcpcli://base.example:2101", Direction::Input),
+            StreamPath::TcpClient {
+                host: "base.example".to_owned(),
+                port: 2101
+            }
+        );
+        assert_eq!(
+            path("udpsvr://:65535", Direction::Input),
+            StreamPath::UdpServer { port: 65535 }
+        );
+        assert_eq!(
+            path("udpcli://192.0.2.7:1", Direction::Output),
+            StreamPath::UdpClient {
+                host: "192.0.2.7".to_owned(),
+                port: 1
+            }
+        );
+        // Both directions are fine for tcpsvr and tcpcli.
+        assert!(parse_stream("tcpsvr://:5000", Direction::Input).is_ok());
+        assert!(parse_stream("tcpcli://h:5", Direction::Output).is_ok());
+    }
+
+    #[test]
+    fn tcp_and_udp_errors() {
+        for text in [
+            "tcpsvr://",
+            "tcpsvr://:",
+            "tcpsvr://:0",
+            "tcpsvr://:65536",
+            "tcpsvr://:-1",
+            "tcpsvr://:+80",
+            "tcpsvr://:80x",
+            "tcpcli://h",
+            "tcpcli://h:",
+            "udpsvr://:x",
+            "udpcli://h:99999",
+        ] {
+            assert!(
+                matches!(
+                    parse_stream(text, Direction::Input),
+                    Err(Error::InvalidPort(_))
+                ) || matches!(
+                    parse_stream(text, Direction::Output),
+                    Err(Error::InvalidPort(_))
+                ),
+                "{text}"
+            );
+        }
+        for text in [
+            "tcpsvr://host:5000",
+            "tcpcli://:5000",
+            "tcpcli://u:p@h:5",
+            "tcpcli://h:5/m",
+            "udpsvr://h:5",
+            "udpcli://:5",
+            "tcpsvr://:5/m:x",
+        ] {
+            let result = parse_stream(text, Direction::Input)
+                .or_else(|_| parse_stream(text, Direction::Output));
+            assert!(
+                matches!(result, Err(Error::InvalidPathPart { .. })),
+                "{text}: {result:?}"
+            );
+        }
+    }
+
+    // Help `str2str.c` 73-75 and `decodetcppath` lines 985-1005.
+    #[test]
+    fn ntrip_forms() {
+        let table = [
+            (
+                "ntrip://u:p@host:2101/MNT:str",
+                Direction::Input,
+                ntrip("u", "p", "host", Some(2101), "MNT", "str"),
+            ),
+            (
+                "ntrip://u:p@host:2101/MNT",
+                Direction::Input,
+                ntrip("u", "p", "host", Some(2101), "MNT", ""),
+            ),
+            (
+                "ntrip://u:p@host:2101",
+                Direction::Input,
+                ntrip("u", "p", "host", Some(2101), "", ""),
+            ),
+            (
+                "ntrip://u:p@host/MNT",
+                Direction::Input,
+                ntrip("u", "p", "host", None, "MNT", ""),
+            ),
+            (
+                "ntrip://u@host:80/MNT",
+                Direction::Input,
+                ntrip("u", "", "host", Some(80), "MNT", ""),
+            ),
+            (
+                "ntrip://host:2101/MNT",
+                Direction::Input,
+                ntrip("", "", "host", Some(2101), "MNT", ""),
+            ),
+            (
+                "ntrip://host",
+                Direction::Input,
+                ntrip("", "", "host", None, "", ""),
+            ),
+            // The user part is left out but its `@` stays.
+            (
+                "ntrip://:p@host/MNT",
+                Direction::Input,
+                ntrip("", "p", "host", None, "MNT", ""),
+            ),
+            // Password with `@` and `:` (last `@`, first `:`; lines 985, 993, 995).
+            (
+                "ntrip://u:p@ss:w@rd@host:2101/MNT",
+                Direction::Input,
+                ntrip("u", "p@ss:w@rd", "host", Some(2101), "MNT", ""),
+            ),
+            (
+                "ntrip://u:p:q@host/MNT",
+                Direction::Input,
+                ntrip("u", "p:q", "host", None, "MNT", ""),
+            ),
+            // A `/` in the password stays before the last `@` (line 987).
+            (
+                "ntrip://u:p/q@host/MNT",
+                Direction::Input,
+                ntrip("u", "p/q", "host", None, "MNT", ""),
+            ),
+            // String with `:` (first `:` after the `/`, line 988).
+            (
+                "ntrip://host/MNT:a:b",
+                Direction::Input,
+                ntrip("", "", "host", None, "MNT", "a:b"),
+            ),
+            (
+                "ntrips://:pw@host:80/MNT:str",
+                Direction::Output,
+                ntrip("", "pw", "host", Some(80), "MNT", "str"),
+            ),
+            (
+                "ntrips://:pw@host/MNT",
+                Direction::Output,
+                ntrip("", "pw", "host", None, "MNT", ""),
+            ),
+            (
+                "ntripc://u:p@:2101/MNT:tbl",
+                Direction::Output,
+                ntrip("u", "p", "", Some(2101), "MNT", "tbl"),
+            ),
+            (
+                "ntripc://:2101/MNT",
+                Direction::Output,
+                ntrip("", "", "", Some(2101), "MNT", ""),
+            ),
+            (
+                "ntripc:///MNT",
+                Direction::Output,
+                ntrip("", "", "", None, "MNT", ""),
+            ),
+        ];
+        for (text, direction, expected) in table {
+            let kind = match path(text, direction) {
+                StreamPath::NtripClient(parts)
+                | StreamPath::NtripServer(parts)
+                | StreamPath::NtripCaster(parts) => parts,
+                other => panic!("{text}: {other:?}"),
+            };
+            assert_eq!(kind, expected, "{text}");
+        }
+        assert!(matches!(
+            path("ntrip://h", Direction::Input),
+            StreamPath::NtripClient(_)
+        ));
+        assert!(matches!(
+            path("ntrips://h/m", Direction::Output),
+            StreamPath::NtripServer(_)
+        ));
+        assert!(matches!(
+            path("ntripc://:1/m", Direction::Output),
+            StreamPath::NtripCaster(_)
+        ));
+        // Long parts are kept whole (KD-P6).
+        let long = "m".repeat(300);
+        match path(&format!("ntrip://h/{long}"), Direction::Input) {
+            StreamPath::NtripClient(parts) => assert_eq!(parts.mountpoint, long),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn ntrip_errors() {
+        for text in [
+            "ntrip://h:0",
+            "ntrip://h:70000",
+            "ntrip://h:x/m",
+            "ntrips://h:-5/m",
+            "ntripc://:x/m",
+        ] {
+            let result = parse_stream(text, Direction::Output)
+                .or_else(|_| parse_stream(text, Direction::Input));
+            assert!(
+                matches!(result, Err(Error::InvalidPort(_))),
+                "{text}: {result:?}"
+            );
+        }
+        // A client and a server need a host; a caster needs a mountpoint and has no host.
+        for text in [
+            "ntrip://",
+            "ntrip://:2101/m",
+            "ntrips:///m",
+            "ntripc://:2101",
+            "ntripc://host:2101/m",
+        ] {
+            let result = parse_stream(text, Direction::Output)
+                .or_else(|_| parse_stream(text, Direction::Input));
+            assert!(
+                matches!(result, Err(Error::InvalidPathPart { .. })),
+                "{text}: {result:?}"
+            );
+        }
+    }
+
+    // Lines 191-199 compare 4 to 6 characters; this parser compares the whole scheme
+    // (KD-P3).
+    #[test]
+    fn unknown_schemes() {
+        for scheme in [
+            "ftp", "http", "serialx", "ntripq", "NTRIP", "tcp", "udp", "fil", "",
+        ] {
+            let text = format!("{scheme}://x:1");
+            match parse_stream(&text, Direction::Input) {
+                Err(Error::UnknownScheme(found)) => assert_eq!(found, scheme),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_formats() {
+        for text in [
+            "tcpcli://h:1#",
+            "tcpcli://h:1#RTCM3",
+            "tcpcli://h:1#rtcm",
+            "a.ubx#xyz",
+            "tcpcli://h:1#4000",
+            "#cnav",
+        ] {
+            assert!(
+                matches!(
+                    parse_stream(text, Direction::Input),
+                    Err(Error::UnknownFormat(_))
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    // Help `str2str.c` 74-77: ntrips, ntripc and udpcli only out; udpsvr only in.
+    #[test]
+    fn directions() {
+        let output_only = [
+            ("ntrips://h/m", "ntrips"),
+            ("ntripc://:1/m", "ntripc"),
+            ("udpcli://h:1", "udpcli"),
+        ];
+        for (text, scheme) in output_only {
+            assert!(parse_stream(text, Direction::Output).is_ok(), "{text}");
+            match parse_stream(text, Direction::Input) {
+                Err(Error::DirectionNotAllowed {
+                    scheme: found,
+                    direction,
+                }) => {
+                    assert_eq!((found, direction), (scheme, Direction::Input));
+                }
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        assert!(parse_stream("udpsvr://:1", Direction::Input).is_ok());
+        match parse_stream("udpsvr://:1", Direction::Output) {
+            Err(Error::DirectionNotAllowed { scheme, direction }) => {
+                assert_eq!((scheme, direction), ("udpsvr", Direction::Output));
+            }
+            other => panic!("{other:?}"),
+        }
+        // The other kinds take both directions.
+        for text in [
+            "",
+            "a.ubx",
+            "serial://p",
+            "tcpsvr://:1",
+            "tcpcli://h:1",
+            "ntrip://h/m",
+            "file://a",
+        ] {
+            assert!(parse_stream(text, Direction::Input).is_ok(), "{text}");
+            assert!(parse_stream(text, Direction::Output).is_ok(), "{text}");
+        }
+    }
+
+    // Rule 4 of the task: no password in a `Debug` text of a path or of an error.
+    #[test]
+    fn debug_has_no_password() {
+        const PASSWORD: &str = "s3cr3tPW";
+        for (text, direction) in [
+            (
+                format!("ntrip://user:{PASSWORD}@host:2101/MNT"),
+                Direction::Input,
+            ),
+            (format!("ntrips://:{PASSWORD}@host/MNT"), Direction::Output),
+            (
+                format!("ntripc://user:{PASSWORD}@:2101/MNT"),
+                Direction::Output,
+            ),
+        ] {
+            let (parsed, _) = ok(&text, direction);
+            let shown = format!("{parsed:?} {parsed:#?}");
+            assert!(!shown.contains(PASSWORD), "{shown}");
+            assert!(shown.contains("NtripPath"), "{shown}");
+        }
+        // The user stays in the text.
+        let (parsed, _) = ok("ntrip://alice:pw@host/m", Direction::Input);
+        assert!(format!("{parsed:?}").contains("alice"));
+        // An error text has no password either, also with a bad port.
+        for text in [
+            format!("ntrip://user:{PASSWORD}@host:99999/MNT"),
+            format!("ntripc://user:{PASSWORD}@host:1/MNT"),
+            format!("tcpcli://user:{PASSWORD}@host:1"),
+            format!("ntrips://user:{PASSWORD}@host:1/MNT#bad"),
+        ] {
+            let error = parse_stream(&text, Direction::Output).unwrap_err();
+            let shown = format!("{error} {error:?}");
+            assert!(!shown.contains(PASSWORD), "{shown}");
+        }
+    }
+}
