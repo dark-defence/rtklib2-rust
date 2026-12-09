@@ -420,6 +420,40 @@ impl Worker {
     }
 }
 
+/// Where the bytes read back from an output go (C `src/streamsvr.c` lines 527-539).
+struct ReadBack {
+    /// The log of the output.
+    log: Option<Queue>,
+    /// The input worker, when this output is the relay back.
+    relay: Option<Queue>,
+}
+
+/// The loop of an output or a log: write each block, then, for an output, read back.
+fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
+    let mut buffer = [0u8; READ_BACK_SIZE];
+    while !worker.stopped() {
+        match queue.recv_timeout(cycle) {
+            Ok(block) => worker.write(&block),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        let Some(back) = &back else { continue };
+        while !worker.stopped() && worker.connected() {
+            let count = worker.read(&mut buffer);
+            if count == 0 {
+                break;
+            }
+            let block: Block = Arc::from(&buffer[..count]);
+            if let Some(log) = &back.log {
+                log.push(&block);
+            }
+            if let Some(relay) = &back.relay {
+                relay.push(&block);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
