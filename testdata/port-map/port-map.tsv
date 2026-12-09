@@ -987,10 +987,10 @@ src/rtcm3.c	344	decode_type1002	RTCM 3 decoding	Planned	RR-109				the helpers ar
 src/rtcm3.c	386	decode_type1003	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	394	decode_type1004	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Done			crates/rtklib2-formats/src/navmsg/bits.rs::get_bits_38	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header		
-src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1005	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: itrf, delta type	
+src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1005	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: itrf, delta type, the length error, the station id reject	
 src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1006		no test checks it against C: all (no public 1006)	
-src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1007	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: 1033 of the same file sets the same fields later	
-src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1008	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: 1033 of the same file sets the same fields later	
+src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1007	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial (descriptor and serial empty in public data and in C output; C prints no setup), the length error, the station id reject, texts longer than 31 characters	
+src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1008	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: the 1007 before each 1008 in the public data writes the same station id, and the texts are empty	
 src/rtcm3.c	607	decode_head1009	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	642	decode_type1009	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	650	decode_type1010	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
@@ -1010,7 +1010,7 @@ src/rtcm3.c	1012	decode_type1029	RTCM 3 decoding	New	RR-220				RR-109 excludes 1
 src/rtcm3.c	1044	decode_type1030	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1051	decode_type1031	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1058	decode_type1032	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
-src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial, receiver version, receiver serial (empty in public data)	
+src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial, receiver version, receiver serial (empty in public data), the length error, the station id reject, texts longer than 31 characters	
 src/rtcm3.c	1122	decode_type1034	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1129	decode_type1035	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
