@@ -93,8 +93,9 @@ const MAG_Q_AT: usize = 20;
 
 /// Reads a nul-terminated string out of a fixed field: the text ends at the first
 /// zero byte or at the end of the field. Bytes that are not valid UTF-8 become the
-/// replacement character.
-fn text(field: &[u8]) -> String {
+/// replacement character. The module `rtcm3` reads its station texts with it (one owner
+/// of the rule).
+pub(crate) fn text(field: &[u8]) -> String {
     let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
     String::from_utf8_lossy(&field[..end]).into_owned()
 }
