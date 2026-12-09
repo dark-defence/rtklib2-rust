@@ -22,9 +22,10 @@ use rtklib2_core::time::Time;
 )]
 #[non_exhaustive]
 pub enum Rtcm3Output {
-    /// The frame gave no data: this version has no decoder for the message number. C
-    /// also returns 0 for a number with no `case` in `src/rtcm3.c:2741-2875`, and decodes
-    /// the other numbers (for example 1004, `src/rtcm3.c:2745`).
+    /// The frame gave no data: the message has no decoder in this version, or an epoch
+    /// of observation messages goes on (C returns 0). C also returns 0 for a number with
+    /// no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example
+    /// 1013, `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
@@ -41,7 +42,8 @@ pub enum Rtcm3Output {
 ///
 /// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
-///   (`src/rtcm3.c:204`, `225`, `941`). No message of this version needs the time.
+///   (`src/rtcm3.c:204`, `225`, `941`). The observation messages 1001 to 1004 and 1009 to
+///   1012 need it.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
 ///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`): only the monitor windows of C read
@@ -98,9 +100,10 @@ impl Rtcm3Decoder {
     }
 
     /// Decodes one frame: C `decode_rtcm3` (`src/rtcm3.c:2726-2882`). C returns -1 for a
-    /// bad message, 0 for no data and 5 for a station message; these are `Err`,
-    /// [`Rtcm3Output::NoData`] and [`Rtcm3Output::Station`]. A number that has no decoder
-    /// in this version gives `NoData`.
+    /// bad message, 0 for no data, 1 for a complete observation epoch and 5 for a station
+    /// message; these are `Err`, [`Rtcm3Output::NoData`], [`Rtcm3Output::Epoch`] and
+    /// [`Rtcm3Output::Station`]. A number that has no decoder in this version gives
+    /// `NoData`.
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let station = match frame.number() {
             TYPE_1005 => self.decode_1005(frame),
@@ -192,7 +195,7 @@ mod tests {
     #[test]
     fn unknown_number_gives_no_data() {
         let mut payload = [0_u8; 4];
-        set_bitu(&mut payload, 0, 12, 1004).unwrap();
+        set_bitu(&mut payload, 0, 12, 1013).unwrap();
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         let mut decoder = Rtcm3Decoder::new();
         assert!(matches!(
