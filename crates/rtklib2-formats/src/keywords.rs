@@ -129,6 +129,7 @@ pub fn has_time_keyword(path: &str) -> bool {
 /// A keyword that is not in the table stays in the text.
 ///
 /// Known differences: KD-KW1 and KD-KW2 (module doc).
+/// `%W`, `%D`: known difference K4, module doc.
 pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Error> {
     let mut text = path.to_string();
     if !text.contains('%') {
@@ -198,6 +199,8 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
 /// to the one before is dropped (`src/rtkcmn.c:3585`). The list has at most `max_paths`
 /// paths (C `nmax`, `src/rtkcmn.c:3583`). `start` after `end` gives an empty list
 /// (`src/rtkcmn.c:3575`).
+///
+/// `%W`, `%D`: known difference K4, module doc.
 ///
 /// C also returns 0 when `start` or `end` is time 0 (`src/rtkcmn.c:3575`); the port has
 /// no such "no time" value, so the caller checks its `Option<Time>` first.
