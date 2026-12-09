@@ -1500,11 +1500,11 @@ src/stream.c	1516	readtcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket h
 src/stream.c	1540	writetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1566	statextcpcli	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1640	rspntrip_s	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Planned	RR-91					
+src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Done			crates/rtklib2-formats/src/ntrip.rs::base64_encode	crates/rtklib2-formats/src/ntrip.rs::base64_matches_rfc4648_section_10		
+src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
+src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::client_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
+src/stream.c	1640	rspntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_answer		no test checks it against C: the answer texts, the ERROR answer and the 32767 byte limit	
+src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::client_answer		no test checks it against C: the answer texts, the HTTP/ answer and the 32767 byte limit	
 src/stream.c	1736	waitntrip	Streams, NTRIP, downloads	Planned	RR-36				also RR-92 and RR-144	
 src/stream.c	1767	openntrip	Streams, NTRIP, downloads	Planned	RR-36				also RR-92 and RR-144	
 src/stream.c	1808	closentrip	Streams, NTRIP, downloads	Planned	RR-144					
@@ -1515,8 +1515,8 @@ src/stream.c	1854	statexntrip	Streams, NTRIP, downloads	New	RR-228
 src/stream.c	1875	openntripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	1916	closentripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	1924	discon_ntripc	Streams, NTRIP, downloads	Planned	RR-93					
-src/stream.c	1934	send_srctbl	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1952	rsp_ntripc	Streams, NTRIP, downloads	Planned	RR-91					
+src/stream.c	1934	send_srctbl	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::source_table_answer		no test checks it against C: the status line, the headers and the body	
+src/stream.c	1952	rsp_ntripc	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::caster_decision		no test checks it against C: the request checks, the request in two reads and the 32767 byte limit	
 src/stream.c	2016	wait_ntripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	2050	readntripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	2078	writentripc	Streams, NTRIP, downloads	Planned	RR-93					
