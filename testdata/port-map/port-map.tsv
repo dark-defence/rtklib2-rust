@@ -1455,21 +1455,21 @@ src/solution.c	1866	outsolex	Solution output	New	RR-183					yes
 src/stream.c	283	readseribuff	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
 src/stream.c	298	writeseribuff	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
 src/stream.c	322	serialthread	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
-src/stream.c	346	openserial	Streams, NTRIP, downloads	Partly	RR-84		crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/serial.rs::SerialPort		path text and port settings done (method SerialPort::open); missing: the open of a serial stream from the path (RR-84); no test checks it against C: the path text and the settings	
-src/stream.c	499	closeserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
-src/stream.c	518	readserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text; Rust code exists (crates/rtklib2-stream/src/serial.rs, read and write_all); this file does not check it	
-src/stream.c	544	writeserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text; Rust code exists (crates/rtklib2-stream/src/serial.rs, read and write_all); this file does not check it	
-src/stream.c	568	stateserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
+src/stream.c	346	openserial	Streams, NTRIP, downloads	Partly	RR-221		crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/serial.rs::SerialPort crates/rtklib2-stream/src/stream.rs::SerialStream		device name and open done (method SerialPort::open); missing: TCP port of a serial stream (RR-221); no test checks it against C: the path text, the settings and the open	
+src/stream.c	499	closeserial	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the port	
+src/stream.c	518	readserial	Streams, NTRIP, downloads	Partly	RR-221		crates/rtklib2-stream/src/serial.rs::SerialPort crates/rtklib2-stream/src/stream.rs::SerialStream		methods read; missing: copy of read bytes to the TCP port of a serial stream (RR-221); no test checks it against C: the read	
+src/stream.c	544	writeserial	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/serial.rs::SerialPort crates/rtklib2-stream/src/stream.rs::SerialStream		methods SerialPort::write_all and SerialStream::write; no test checks it against C: the write	
+src/stream.c	568	stateserial	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/stream.rs::SerialStream		method state; no test checks it against C: the state	
 src/stream.c	573	statexserial	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	591	openfile_	Streams, NTRIP, downloads	Planned	RR-84				also RR-89 and RR-90	
-src/stream.c	678	closefile_	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
+src/stream.c	591	openfile_	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdinStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		open of a plain file, its folder, standard input and output; missing: path keywords, time tag file, removal of an old tag file (RR-90); no test checks it against C: the open	
+src/stream.c	678	closefile_	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream		Drop closes the file; missing: close of tag and swap files and the time reset (RR-90; clock rows RR-226); no test checks it against C: the close	
 src/stream.c	692	openfile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
-src/stream.c	743	closefile	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
+src/stream.c	743	closefile	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the file	
 src/stream.c	752	swapfile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
 src/stream.c	777	swapclose	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
-src/stream.c	786	statefile	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
+src/stream.c	786	statefile	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/file.rs::FileStream		method state; no test checks it against C: the state	
 src/stream.c	791	statexfile	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	817	readfile	Streams, NTRIP, downloads	Planned	RR-84				also RR-89 and RR-90	
+src/stream.c	817	readfile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdinStream		read of a plain file and of standard input; missing: replay by time tag (RR-90); no test checks it against C: the read	
 src/stream.c	888	writefile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
 src/stream.c	962	syncfile	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	
 src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: user, password, address, port, mountpoint and string parts	
@@ -1548,18 +1548,18 @@ src/stream.c	2618	writemembuf	Streams, NTRIP, downloads	New	RR-221
 src/stream.c	2642	statemembuf	Streams, NTRIP, downloads	New	RR-221					
 src/stream.c	2647	statexmembuf	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out					replaced by Rust means: std::net does the Windows socket start (WSAStartup)	yes
-src/stream.c	2681	strinit	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
-src/stream.c	2805	stropen	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
-src/stream.c	2840	strclose	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
+src/stream.c	2681	strinit	Streams, NTRIP, downloads	Out					replaced by Rust means: a stream exists only after open_stream	yes
+src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/stream.rs::open_stream		missing: tcpsvr and tcpcli (RR-85), file options (RR-90), ntrip client stream (RR-144), ntrips (RR-92), ntripc (RR-93), udpsvr and udpcli (RR-94), membuf (RR-221), ftp and http (RR-225); no test checks it against C: open of file, standard input and output, and serial	yes
+src/stream.c	2840	strclose	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the stream	yes
 src/stream.c	2882	strsync	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	yes
 src/stream.c	2895	strlock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::sync::Mutex	yes
 src/stream.c	2896	strunlock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::sync::Mutex	yes
-src/stream.c	2906	strread	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
-src/stream.c	2956	strwrite	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
-src/stream.c	3004	strstat	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
+src/stream.c	2906	strread	Streams, NTRIP, downloads	Partly	RR-86		crates/rtklib2-stream/src/stream.rs::ByteStream		read by direction; missing: byte count and rate (RR-86); no test checks it against C: the read	yes
+src/stream.c	2956	strwrite	Streams, NTRIP, downloads	Partly	RR-86		crates/rtklib2-stream/src/stream.rs::ByteStream		write by direction; missing: byte count and rate (RR-86); no test checks it against C: the write	yes
+src/stream.c	3004	strstat	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/stream.rs::ByteStream crates/rtklib2-stream/src/stream.rs::active_state		state and message of a stream; no test checks it against C: the state and the message	yes
 src/stream.c	3045	strstatx	Streams, NTRIP, downloads	New	RR-228					yes
 src/stream.c	3088	strsum	Streams, NTRIP, downloads	Planned	RR-86					yes
-src/stream.c	3112	strsetopt	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	yes
+src/stream.c	3112	strsetopt	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/stream.rs::StreamOptions		method checked; no test checks it against C: the limits	yes
 src/stream.c	3130	strsettimeout	Streams, NTRIP, downloads	New	RR-221					yes
 src/stream.c	3152	strsetdir	Streams, NTRIP, downloads	New	RR-225				uses an outside program (question Q3 of RR-153)	yes
 src/stream.c	3163	strsetproxy	Streams, NTRIP, downloads	Planned	RR-144					yes

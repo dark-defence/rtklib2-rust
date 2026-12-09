@@ -80,7 +80,7 @@ const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     ("stub in C:", "C has only a stub"),
 ];
 /// Number of left-out public rows (RR-238, PM-D12; planner script `counted.py` of the record).
-const LEFT_OUT_ROWS: usize = 35;
+const LEFT_OUT_ROWS: usize = 37;
 /// The longest area name (RR-237, area length limit of the data file, PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
