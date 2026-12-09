@@ -5,9 +5,9 @@
 //! UBX-RXM-SFRBX is 3.17.9.1. The rules of the routing are the module documentation of
 //! `rtklib2_formats::ubx::decoder`. A test here proves that the decoder and the oracle
 //! agree; both use the same message decoders, so it says nothing about the message
-//! decoders (the tests of those are in `src/ubx/`). The local test is the last one. Each assert
-//! message of the log checks starts with the id of its check (`D0` to `D6`); search the id in this
-//! file to find the check.
+//! decoders (the tests of those are in `src/ubx/`). The local test is the last one. Each
+//! assert message of the log checks starts with the id of its check (`D0` to `D6`); search
+//! the id in this file to find the check.
 
 mod common;
 mod convbin;

@@ -12,8 +12,8 @@
 //!   (u2), in order. The u1 navigation file also holds SBAS records, which this library
 //!   does not decode.
 //!
-//! Each assert message starts with the id of its check; search the id in this file to find the
-//! check.
+//! Each assert message starts with the id of its check; search the id in this file to find
+//! the check.
 //!
 //! Known difference K4: the times of the epochs and of the ephemerides come from
 //! `Time::to_gps_week` and `Time::to_calendar`, which floor; it matters only before 1970.
