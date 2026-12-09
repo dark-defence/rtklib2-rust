@@ -1258,7 +1258,7 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
         "M0G a GLONASS record has dtaun against the version of the file"
     );
 
-    // M1 to M3: the rules S1 to S3 of `compare_spp_run` on the results of the engine.
+    // The rules S1 to S3 of `compare_spp_run` on the results of the engine.
     let results = convbin::run_spp(convbin::options_of(systems), &obs.epochs, &nav);
     let lines = local_pos_lines(&folder, run);
     let counts = spp_counts(&record, run);

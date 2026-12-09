@@ -559,8 +559,8 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// PI/180 * RE_WGS84), 5e-10 deg of longitude is 4.55e-5 m at the latitude 35.16 deg
 /// (times its cosine), and 5e-5 m of height. The measured largest differences of this
 /// head are 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print
-/// rounding. The bound is 1e-4 m, a little below twice the largest print rounding. The
-/// old start value was 0.001 m. `untested`.
+/// rounding. The bound is 1e-4 m, a little below twice the largest print rounding.
+/// `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
 
 /// Start value of the bound of the GDOP of a rejected epoch: the trace prints 1
