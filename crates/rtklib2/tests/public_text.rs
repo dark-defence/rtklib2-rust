@@ -92,10 +92,118 @@ fn file_set(root: &Path) -> Vec<String> {
     out
 }
 
+/// One finding: file, line number (from 1), rule id and the matched text.
+#[derive(Debug, PartialEq)]
+struct Hit {
+    path: String,
+    line: usize,
+    rule: &'static str,
+    text: String,
+}
+
+/// A rule: tries to match at byte `i` and returns the end of the match. Arguments: the
+/// line, the line folded to ASCII lower case (same length), the start.
+type Matcher = fn(&[u8], &[u8], usize) -> Option<usize>;
+
+/// Role words (whole words, case-insensitive, with an optional plural `s`).
+const WORDS: [&str; 10] = [
+    "planner",
+    "coordinator",
+    "implementer",
+    "reviewer",
+    "tester",
+    "amendment",
+    "epic",
+    "milestone",
+    "jira",
+    "ticket",
+];
+
+fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// True when the byte before `i` is not a word byte (or `i` is the start).
+fn edge_before(line: &[u8], i: usize) -> bool {
+    i == 0 || !is_word(line[i - 1])
+}
+
+/// True when the byte at `i` is not a word byte (or `i` is the end).
+fn edge_after(line: &[u8], i: usize) -> bool {
+    i >= line.len() || !is_word(line[i])
+}
+
+/// End of `word` at `i` in `low` with an optional plural `s`, then a word edge.
+fn word_end(low: &[u8], i: usize, word: &str) -> Option<usize> {
+    if !edge_before(low, i) || !low[i..].starts_with(word.as_bytes()) {
+        return None;
+    }
+    let end = i + word.len();
+    if low.get(end) == Some(&b's') && edge_after(low, end + 1) {
+        return Some(end + 1);
+    }
+    edge_after(low, end).then_some(end)
+}
+
+/// Task key: `RR-` and a digit.
+fn task_key(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    let ok = line[i..].starts_with(b"RR-") && line.get(i + 3).is_some_and(u8::is_ascii_digit);
+    ok.then_some(i + 4)
+}
+
+/// Role word.
+fn role_word(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
+    WORDS.iter().find_map(|w| word_end(low, i, w))
+}
+
+/// The rules in order: id and matcher.
+const RULES: [(&str, Matcher); 2] = [("G1", task_key), ("G2", role_word)];
+
+/// Hits of one file text. Lines split at LF; one CR at the end of a line is dropped.
+fn scan_text(path: &str, text: &str) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    for (index, raw) in text.split('\n').enumerate() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        let low = line.to_ascii_lowercase();
+        for (rule, matcher) in RULES {
+            let found = (0..line.len())
+                .find_map(|i| matcher(line.as_bytes(), low.as_bytes(), i).map(|e| (i, e)));
+            if let Some((start, end)) = found {
+                let text = String::from_utf8_lossy(&line.as_bytes()[start..end]).into_owned();
+                hits.push(Hit {
+                    path: path.to_string(),
+                    line: index + 1,
+                    rule,
+                    text,
+                });
+            }
+        }
+    }
+    hits
+}
+
+/// The report lines of all hits: `path:line: rule match`.
+fn report(hits: &[Hit]) -> Vec<String> {
+    hits.iter()
+        .map(|h| format!("{}:{}: {} {}", h.path, h.line, h.rule, h.text))
+        .collect()
+}
+
 #[test]
 fn files_of_the_repository_hold_no_internal_text() {
     let root = root();
     let files = file_set(&root);
     println!("public_text: {} files", files.len());
-    assert!(!files.is_empty());
+    let mut hits = Vec::new();
+    for rel in &files {
+        let bytes = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"));
+        hits.extend(scan_text(rel, &String::from_utf8_lossy(&bytes)));
+    }
+    let lines = report(&hits);
+    assert!(
+        lines.is_empty(),
+        "internal text in {} places:\n{}",
+        lines.len(),
+        lines.join("\n")
+    );
 }
