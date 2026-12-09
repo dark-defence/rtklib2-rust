@@ -48,6 +48,37 @@ const REASON_LENGTH: &str = "length error";
 /// The reason of an error for a message of another station.
 const REASON_STATION: &str = "station id invalid";
 
+/// Width of the satellite number (`src/rtcm3.c:352`).
+const PRN_BITS: usize = 6;
+
+/// Width of a code flag (`src/rtcm3.c:353`).
+const CODE_BITS: usize = 1;
+
+/// Width of the carrier-phase minus pseudorange field of the L1 phase and of the L2 phase
+/// (`getbits(..,20)`, `src/rtcm3.c:355`).
+const PHASE_BITS: usize = 20;
+
+/// Width of the lock time (`src/rtcm3.c:356`).
+const LOCK_BITS: usize = 7;
+
+/// Width of the carrier to noise ratio (`src/rtcm3.c:358`).
+const CNR_BITS: usize = 8;
+
+/// Width of the GLONASS channel field, channel + 7 (`src/rtcm3.c:660`).
+const FCN_BITS: usize = 5;
+
+/// Width of the L2 code field (`src/rtcm3.c:411`).
+const CODE2_BITS: usize = 2;
+
+/// Width of the L2 pseudorange difference (`getbits(..,14)`, `src/rtcm3.c:412`).
+const PR_DIFF_BITS: usize = 14;
+
+/// One ambiguity unit of GPS pseudoranges in m (`PRUNIT_GPS`, `src/rtcm3.c:55`).
+const PRUNIT_GPS: f64 = 299_792.458;
+
+/// One ambiguity unit of GLONASS pseudoranges in m (`PRUNIT_GLO`, `src/rtcm3.c:56`).
+const PRUNIT_GLO: f64 = 599_584.916;
+
 /// What differs between the GPS and the GLONASS messages.
 struct Layout {
     /// Bits of the header after the number (`i+52`, `src/rtcm3.c:311`; `i+49`, `617`).
@@ -56,6 +87,14 @@ struct Layout {
     time_bits: usize,
     /// The time field is the time of day in GLONASS time, not the time of week.
     glonass: bool,
+    /// Width of the channel field: 0 for GPS.
+    fcn_bits: usize,
+    /// Width of the L1 pseudorange (`src/rtcm3.c:354`, `661`).
+    pr_bits: usize,
+    /// Width of the ambiguity (`src/rtcm3.c:357`, `664`).
+    amb_bits: usize,
+    /// The ambiguity unit in m.
+    pr_unit: f64,
 }
 
 /// The layout of 1001 to 1004.
@@ -63,6 +102,10 @@ const GPS: Layout = Layout {
     head_bits: 52,
     time_bits: 30,
     glonass: false,
+    fcn_bits: 0,
+    pr_bits: 24,
+    amb_bits: 8,
+    pr_unit: PRUNIT_GPS,
 };
 
 /// The layout of 1009 to 1012.
@@ -70,7 +113,32 @@ const GLONASS: Layout = Layout {
     head_bits: 49,
     time_bits: 27,
     glonass: true,
+    fcn_bits: FCN_BITS,
+    pr_bits: 25,
+    amb_bits: 7,
+    pr_unit: PRUNIT_GLO,
 };
+
+/// The L1 fields of a satellite.
+struct Band1 {
+    prn: u8,
+    code: u32,
+    fcn: u32,
+    pseudorange: u32,
+    phase: i32,
+    lock: u16,
+    ambiguity: u32,
+    cnr: u32,
+}
+
+/// The L2 fields of a satellite of 1004 or 1012.
+struct Band2 {
+    code: u32,
+    pr_diff: i32,
+    phase: i32,
+    lock: u16,
+    cnr: u32,
+}
 
 /// The fields of a header (`decode_head1001`, `decode_head1009`).
 struct Head {
@@ -80,6 +148,46 @@ struct Head {
     sync: bool,
     /// The time of the decoder after the header.
     time: Time,
+}
+
+/// The L1 fields and, when `dual`, the L2 fields of the satellite at `pos`
+/// (`src/rtcm3.c:352-358`, `404-415`, `658-665`, `708-720`). `None` when they are not inside the buffer.
+fn read_satellite(
+    buff: &[u8],
+    pos: usize,
+    layout: &Layout,
+    dual: bool,
+) -> Option<(Band1, Option<Band2>)> {
+    let mut c = Cursor::at(buff, pos);
+    let prn = c.unsigned(PRN_BITS)? as u8;
+    let code = c.unsigned(CODE_BITS)?;
+    let fcn = c.unsigned(layout.fcn_bits)?;
+    let pseudorange = c.unsigned(layout.pr_bits)?;
+    let phase = c.signed(PHASE_BITS)?;
+    let lock = c.unsigned(LOCK_BITS)? as u16;
+    let ambiguity = c.unsigned(layout.amb_bits)?;
+    let cnr = c.unsigned(CNR_BITS)?;
+    let band1 = Band1 {
+        prn,
+        code,
+        fcn,
+        pseudorange,
+        phase,
+        lock,
+        ambiguity,
+        cnr,
+    };
+    if !dual {
+        return Some((band1, None));
+    }
+    let band2 = Band2 {
+        code: c.unsigned(CODE2_BITS)?,
+        pr_diff: c.signed(PR_DIFF_BITS)?,
+        phase: c.signed(PHASE_BITS)?,
+        lock: c.unsigned(LOCK_BITS)? as u16,
+        cnr: c.unsigned(CNR_BITS)?,
+    };
+    Some((band1, Some(band2)))
 }
 
 /// The length error of message `number`.
