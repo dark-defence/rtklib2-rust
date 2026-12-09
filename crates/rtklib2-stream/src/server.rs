@@ -480,11 +480,12 @@ struct ReadBack {
     relay: Option<Queue>,
 }
 
-/// The loop of an output or a log; the thread keeps `queue` after it. A write pass takes the first block, waiting at most
-/// one cycle, then each block that waits already, at most [`QUEUE_BLOCKS`] in one pass;
-/// a block that is taken after the stop is not written but counted as dropped. For an
-/// output, one read back pass follows each write pass, also after a pass with no block
-/// (C `src/streamsvr.c` lines 507-539: every block is written before the read back).
+/// The loop of an output or a log; the thread keeps `queue` after it. A write pass
+/// takes the first block, waiting at most one cycle, then each block that waits
+/// already, at most [`QUEUE_BLOCKS`] in one pass; a block that is taken after the stop
+/// is not written but counted as dropped. For an output, one read back pass follows
+/// each write pass, also after a pass with no block (C `src/streamsvr.c` lines
+/// 507-539: every block is written before the read back).
 fn sink_loop(
     worker: &mut Worker,
     queue: &Receiver<Block>,
@@ -529,9 +530,9 @@ fn sink_loop(
     }
 }
 
-/// The loop of the input; the thread keeps `relay` after it. Read blocks and give each to every output and to the log
-/// (C `src/streamsvr.c` lines 507-522), write the read back bytes to the input (lines
-/// 533-535), wait the rest of the cycle (line 553).
+/// The loop of the input; the thread keeps `relay` after it. Read blocks and give each
+/// to every output and to the log (C `src/streamsvr.c` lines 507-522), write the read
+/// back bytes to the input (lines 533-535), wait the rest of the cycle (line 553).
 fn input_loop(
     worker: &mut Worker,
     relay: &Receiver<Block>,
