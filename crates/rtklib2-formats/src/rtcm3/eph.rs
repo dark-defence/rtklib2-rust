@@ -5,13 +5,18 @@
 //!
 //! The code uses `core` and `alloc` only.
 
+use super::decoder::{Rtcm3Decoder, Rtcm3Output, time_error};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
+use crate::navmsg::NavEvent;
 use crate::navmsg::bits::Cursor;
 use alloc::collections::BTreeMap;
 use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
+
+/// Half a week (s) (`302400.0`, `src/rtcm3.c:869-870`).
+const HALF_WEEK: f64 = 302_400.0;
 
 /// The reason of an error for a satellite number that does not exist
 /// (`satno` gives 0, `src/rtcm3.c:862`, `927`, `1277`, `1352`, `1433`, `1510`).
@@ -118,5 +123,39 @@ fn blank(satellite: Satellite, times: [Time; 3], group_delay: GroupDelay) -> Eph
         f1: 0.0,
         f2: 0.0,
         group_delay,
+    }
+}
+
+impl Rtcm3Decoder {
+    /// The week of a GPS-like record whose week is `week` and whose time of ephemeris in
+    /// the week is `toes` (s): `week` plus 1 when `toe` is more than half a week before the
+    /// time of the decoder, `week` minus 1 when it is half a week or more after it
+    /// (`src/rtcm3.c:868-870`).
+    fn week_near_time(&self, week: i32, toes: f64, number: u16) -> Result<i32, Error> {
+        let time = self.time_for(number)?;
+        let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
+        let tt = toe - time;
+        Ok(if tt < -HALF_WEEK {
+            week + 1
+        } else if tt >= HALF_WEEK {
+            week - 1
+        } else {
+            week
+        })
+    }
+
+    /// Stores a Kepler record and makes the output: C returns 2.
+    fn store_kepler(&mut self, eph: Ephemeris) -> Rtcm3Output {
+        self.ephemerides.kepler.insert(eph.satellite, eph.clone());
+        Rtcm3Output::Navigation(NavEvent::Ephemeris(eph))
+    }
+
+    /// The `iode` of the stored record of `satellite`, 0 when there is none (the C table
+    /// starts as zeros).
+    fn stored_iode(&self, satellite: Satellite) -> i32 {
+        self.ephemerides
+            .kepler
+            .get(&satellite)
+            .map_or(0, |eph| eph.iode)
     }
 }

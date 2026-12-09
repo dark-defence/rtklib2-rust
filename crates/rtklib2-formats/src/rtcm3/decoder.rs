@@ -8,7 +8,22 @@ use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
+use crate::navmsg::NavEvent;
 use rtklib2_core::time::Time;
+
+/// The reason of an error for a message that needs the time when the decoder has none.
+pub(super) const REASON_NO_TIME: &str = "time of the decoder is not set";
+
+/// The reason of an error for a time that is out of range.
+const REASON_TIME: &str = "time out of range";
+
+/// The error of message `number` whose time cannot be made.
+pub(super) fn time_error(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_TIME,
+    }
+}
 
 /// The result of [`Rtcm3Decoder::decode_frame`] when the frame was valid.
 ///
@@ -27,6 +42,14 @@ pub enum Rtcm3Output {
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
     Station(StationInfo),
+    /// A new ephemeris was decoded (C returns 2): the record of one GPS, GLONASS, BeiDou,
+    /// QZSS or Galileo satellite, or of an SBAS satellite for a 1019 with a PRN of 40 or
+    /// more (`src/rtcm3.c:851-852`). A record equal to the last one of the satellite gives
+    /// [`Rtcm3Output::NoData`], as C returns 0. The field `ttr` (time of reception) of an
+    /// `Ephemeris` is the time of the decoder at the frame ([`Rtcm3Decoder::time`]), as in
+    /// C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an ephemeris message does not change
+    /// that time.
+    Navigation(NavEvent),
 }
 
 /// Decodes RTCM 3 frames. It has the state that C keeps in one `rtcm_t` for all message
@@ -78,6 +101,14 @@ impl Rtcm3Decoder {
     /// The time of the decoder, `None` before [`set_time`](Rtcm3Decoder::set_time).
     pub fn time(&self) -> Option<Time> {
         self.time
+    }
+
+    /// The time of the decoder, or the error of message `number` that needs it (KD-RC5).
+    pub(super) fn time_for(&self, number: u16) -> Result<Time, Error> {
+        self.time.ok_or(Error::Rtcm3 {
+            number,
+            reason: REASON_NO_TIME,
+        })
     }
 
     /// Sets the station filter, C option `-STA=<id>` (`src/rtcm3.c:283-285`): a station
