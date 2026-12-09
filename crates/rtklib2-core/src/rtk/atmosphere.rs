@@ -337,7 +337,7 @@ pub(super) mod tests {
     // Expected values are worked out from the C lines of `src/rtkpos.c` at the reference
     // commit (named at each test), in the C order of the operations, with exact binary
     // numbers for the inputs. The wet mapping function is `atmos::niell_mapping` (checked
-    // against `test/utest/t_atmos.c` by task S4-2).
+    // against `test/utest/t_atmos.c`).
 
     fn options(troposphere: RtkTroposphere) -> RtkOptions {
         RtkOptions {
@@ -598,7 +598,7 @@ pub(super) mod tests {
         }
     }
 
-    // ---- the ionosphere (RR-80) ----
+    // ---- the ionosphere ----
 
     /// The baseline of the tests (m): 0.03 * 2.5e4 / 1E4 is the start standard deviation.
     const BASELINE: f64 = 2.5e4;

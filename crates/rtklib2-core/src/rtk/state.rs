@@ -234,12 +234,11 @@ impl States {
     }
 }
 
-/// The status of a satellite. C: `ssat_t` without `icbias` (ambiguity resolution, S5), `mw`
-/// (the MW combination) and `phw` (the phase windup of PPP), `src/rtklib.h:1191-1214`; one
-/// array entry for each frequency slot. The
-/// saved loss of lock indicator of the rover is in the bits 7-6 of `slip` and the one of the
-/// base in the bits 5-4: C `getbitu` and `setbitu` count from the most significant bit
-/// (`src/rtkcmn.c:848-877`).
+/// The status of a satellite. C: `ssat_t` without `icbias` (ambiguity resolution), `mw` (the
+/// MW combination) and `phw` (the phase windup of PPP), `src/rtklib.h:1191-1214`; one array
+/// entry for each frequency slot. The saved loss of lock indicator of the rover is in the
+/// bits 7-6 of `slip` and the one of the base in the bits 5-4: C `getbitu` and `setbitu`
+/// count from the most significant bit (`src/rtkcmn.c:848-877`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SatTrack {
     pub(crate) system: System,  // C `sys`

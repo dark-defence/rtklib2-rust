@@ -3,15 +3,15 @@
 //! Relative positioning (RTK) with a rover and a base station: the options, the public
 //! types, and the building blocks of the float engine.
 //!
-//! Slice S4 ports the float path of the C functions `rtkpos` and `relpos`
+//! This module ports the float path of the C functions `rtkpos` and `relpos`
 //! (`src/rtkpos.c:2346` and `1977`), without ambiguity resolution: the rover and base
-//! observations give zero-difference residuals (`zdres`), double differences (`ddres`),
-//! a time update of the states (`udstate`, with the cycle slip detection `detslp_*`) and
-//! a Kalman filter measurement update (`filter`, `src/rtkcmn.c:1479`). The C chain of one
-//! epoch is `rtkpos`, then `pntpos` for the rover (not when the variance of the first
-//! position state is negative or NaN, `src/rtkpos.c:2373`), then `relpos` with `udstate`, the
-//! iterations of `zdres`, `ddres` and `filter`, the post-fit `ddres` and `valpos`. A solution
-//! is a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! observations give zero-difference residuals (`zdres`), double differences (`ddres`), a time
+//! update of the states (`udstate`, with the cycle slip detection `detslp_*`) and a Kalman
+//! filter measurement update (`filter`, `src/rtkcmn.c:1479`). The C chain of one epoch is
+//! `rtkpos`, then `pntpos` for the rover (not when the variance of the first position state is
+//! negative or NaN, `src/rtkpos.c:2373`), then `relpos` with `udstate`, the iterations of
+//! `zdres`, `ddres` and `filter`, the post-fit `ddres` and `valpos`. A solution is a float
+//! solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
 //! [`RtkOptions::output_single`] it can be a single point solution when `relpos` ends early or
 //! its iteration fails (`src/rtkpos.c:2096-2099`, `2231`).
 //!
@@ -781,7 +781,7 @@ impl RtkOptions {
     /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used, `src/rtkpos.c:437`)
     /// and `min_lock` (the lock count of a new bias is `-min_lock`, `src/rtkpos.c:856`).
     /// A value of 0 passes for the ratios and standard deviations; what a ratio of 0 does
-    /// is the rule of C `varerr` (`src/rtkpos.c:401-447`), ported by RR-66.
+    /// is the rule of C `varerr` (`src/rtkpos.c:401-447`).
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1041,8 +1041,8 @@ mod tests {
     use super::*;
     use core::f64::consts::PI;
 
-    /// Rule 1: every default is the C value, with the C line of `prcopt_default`
-    /// printed at the reference commit on 2026-12-06.
+    /// Every default is the C value, with the C line of `prcopt_default` at the
+    /// reference commit.
     #[test]
     fn default_options_equal_the_c_defaults() {
         let o = RtkOptions::default();
@@ -1316,9 +1316,9 @@ mod tests {
         rejects(|o| o.error_ratio[0] = -300.0);
     }
 
-    /// D28: `Rtk::new` takes the default options and, each one alone, the baseline constraint
-    /// and the base interpolation (RR-71: before, both gave `InvalidOptions`); the new view of
-    /// a fresh engine is empty. It still rejects an invalid option (`validate` runs first).
+    /// `Rtk::new` takes the default options and, each one alone, the baseline constraint and
+    /// the base interpolation; the new view of a fresh engine is empty. It still rejects an
+    /// invalid option (`validate` runs first).
     #[test]
     fn new_accepts_the_baseline_constraint_and_the_base_interpolation() {
         assert!(Rtk::new(RtkOptions::default()).is_ok());
@@ -1342,8 +1342,8 @@ mod tests {
         assert_eq!(Rtk::new(invalid).unwrap_err(), Error::InvalidOptions);
     }
 
-    /// RR-81, rule R1: `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3
-    /// frequencies (C `rtkinit` takes every `ionoopt`).
+    /// `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3 frequencies (C
+    /// `rtkinit` takes every `ionoopt`).
     #[test]
     fn new_accepts_the_ionosphere_free_combination() {
         for frequencies in 1..=3 {
@@ -1356,7 +1356,7 @@ mod tests {
         }
     }
 
-    /// RR-70, rule R1: `Rtk::new` takes both estimated troposphere options. C `rtkinit`
+    /// `Rtk::new` takes both estimated troposphere options. C `rtkinit`
     /// (`src/rtkpos.c:2241-2273`) takes every `tropopt`.
     #[test]
     fn new_accepts_the_estimated_troposphere() {
@@ -1369,7 +1369,7 @@ mod tests {
         }
     }
 
-    /// RR-80, rule R1: `Rtk::new` takes the estimated ionosphere. C `rtkinit`
+    /// `Rtk::new` takes the estimated ionosphere. C `rtkinit`
     /// (`src/rtkpos.c:2241-2273`) takes every `ionoopt`.
     #[test]
     fn new_accepts_the_estimated_ionosphere() {
@@ -1396,8 +1396,8 @@ mod tests {
         Satellite::new(System::Gps, prn).unwrap()
     }
 
-    /// RR-80, rule R6, C 282: `satellites()` gives the state `Ionosphere` of a satellite as
-    /// `Some`; a state set to 0.0 with `set_zero` and a track without the state give `None`.
+    /// C 282: `satellites()` gives the state `Ionosphere` of a satellite as `Some`; a state
+    /// set to 0.0 with `set_zero` and a track without the state give `None`.
     #[test]
     fn satellites_gives_the_ionosphere_state() {
         let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
@@ -1414,11 +1414,11 @@ mod tests {
         assert_eq!(values, [Some(0.00390625), None, None]);
     }
 
-    /// RR-75, `satellites()`: each field is the one that C `$SAT` prints (`src/rtkpos.c:306-317`
-    /// and the field rules of the task): the order of the satellites, the angles as `Some`
-    /// only when known, the slip bits `slip & (LLI_SLIP|LLI_HALFC)` (315), `None` for a zero
-    /// SNR, a zero bias and a zero bias variance, and a bias of 0 (`set_zero`) that keeps its
-    /// variance (`bias` `None`, `bias_variance` `Some`).
+    /// `satellites()`: each field is the one that C `$SAT` prints (`src/rtkpos.c:306-317`): the
+    /// order of the satellites, the angles as `Some` only when known, the slip bits
+    /// `slip & (LLI_SLIP|LLI_HALFC)` (315), `None` for a zero SNR, a zero bias and a zero bias
+    /// variance, and a bias of 0 (`set_zero`) that keeps its variance (`bias` `None`,
+    /// `bias_variance` `Some`).
     #[test]
     fn satellites_maps_each_track_as_c_prints_it() {
         let mut rtk = Rtk::new(RtkOptions {
@@ -1476,7 +1476,7 @@ mod tests {
         );
     }
 
-    /// RR-81, rule R7, C 225-229: with the ionosphere-free combination each satellite has one
+    /// C 225-229: with the ionosphere-free combination each satellite has one
     /// `FrequencyStatus`, the one of slot 0 with the bias state of slot 0 (in m); without it
     /// each satellite has one for every used frequency.
     #[test]
@@ -1500,8 +1500,8 @@ mod tests {
         }
     }
 
-    /// RR-75: a new engine has empty views; the position block is `Some` after `init` of the
-    /// three position states and the other blocks stay `None`.
+    /// A new engine has empty views; the position block is `Some` after `init` of the three
+    /// position states and the other blocks stay `None`.
     #[test]
     fn a_new_engine_has_empty_views() {
         let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
@@ -1525,9 +1525,9 @@ mod tests {
         );
     }
 
-    /// RR-70, rule R6: the troposphere of a receiver is `Some([x0, x1, x2])` when its zenith
-    /// wet delay state is held (C `$TROP`, `src/rtkpos.c:286-293`, the keys of `udtrop`
-    /// 611-616), and `None` otherwise; a gradient that is not held is 0.0.
+    /// The troposphere of a receiver is `Some([x0, x1, x2])` when its zenith wet delay state
+    /// is held (C `$TROP`, `src/rtkpos.c:286-293`, the keys of `udtrop` 611-616), and `None`
+    /// otherwise; a gradient that is not held is 0.0.
     #[test]
     fn states_view_gives_the_troposphere_states() {
         let mut rtk = Rtk::new(RtkOptions::default()).unwrap();

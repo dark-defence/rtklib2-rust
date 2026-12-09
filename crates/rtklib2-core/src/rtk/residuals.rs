@@ -11,10 +11,9 @@
 //! The baseline length constraint (`constbl`, 1118-1156, called at the end of `ddres`,
 //! 1430-1434) is a row and a group of its own after the double differences: see
 //! [`double_differences`]. Not ported here: the antenna correction (`antmodel` gives 0 without
-//! antenna data, S6), the SNR mask (`testsnr`, S6), the excluded satellites of the options
-//! (`exsats`, S6), the receiver standard deviation term of `varerr` (`err[7]`, open question Q4
-//! of epic RR-62), the `icbias` terms of GLONASS and SBAS (S5), and the earth tide (`tidecorr`,
-//! outside milestone 1).
+//! antenna data), the SNR mask (`testsnr`), the excluded satellites of the options (`exsats`),
+//! the receiver standard deviation term of `varerr` (`err[7]`), the `icbias` terms of GLONASS
+//! and SBAS, and the earth tide (`tidecorr`).
 //!
 //! # Notes on the C arrays
 //!
@@ -64,8 +63,9 @@ const D2R: f64 = PI / 180.0;
 const ZENITH_ELEVATION: f64 = 90.0 * D2R;
 /// The humidity for the hydrostatic delay. C: `tropmodel(...,0.0)`, `src/rtkpos.c:1063`.
 const DRY_HUMIDITY: f64 = 0.0;
-/// The antenna correction: C `antmodel` gives 0 without antenna data (S6 adds the real
-/// one), `src/rtkpos.c:1067-1069` and `dant[NFREQ]={0}`, line 1027.
+/// The antenna correction: C `antmodel` gives 0 without antenna data (the real
+/// correction is not ported yet), `src/rtkpos.c:1067-1069` and `dant[NFREQ]={0}`, line
+/// 1027.
 const NO_ANTENNA_CORRECTION: f64 = 0.0;
 /// The frequency that C writes for the ionosphere-free combination. C: `freq[0]=1.0`,
 /// `src/rtkpos.c:988`.
@@ -145,7 +145,8 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// [`IonoFreeCombination`]. A record with no carrier frequency in one of the two slots gets
 /// no residual and no `frequency` (973); a phase or a pseudorange of one of the two slots
 /// that is missing or 0.0 leaves that residual out (982, 985), and `frequency[0]` is 1.0
-/// (988). The SNR mask of 975-976 and the antenna term `dant` (980) are S6; `dant` is 0.0.
+/// (988). The SNR mask of 975-976 and the antenna term `dant` (980) are not ported; `dant` is
+/// 0.0.
 ///
 /// `states[i]` is the satellite state of `records[i]` (`None` when the satellite has none);
 /// `position` is the receiver position (ECEF, m); `receiver` names the receiver in the
@@ -165,7 +166,7 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// The system test of C `satexclude` (`if (!(sys&opt->navsys)) return 1;`,
 /// `src/rtkcmn.c:540`) is not made here: the caller drops the records of systems that are not
 /// used before it calls this function, as C `procpos` does (`if ((satsys(obs_ptr[i].sat,NULL)
-/// &popt->navsys)&&...`, `src/postpos.c:457-461`); the engine of RR-68 does it. The test of
+/// &popt->navsys)&&...`, `src/postpos.c:457-461`); the engine does it. The test of
 /// [`is_excluded`] here is the health and variance test only.
 pub(crate) fn zero_difference(
     receiver: Receiver,
@@ -235,13 +236,13 @@ fn record_difference(
     r += -CLIGHT * state.clock_bias; // 1060
     let (mapfh, _) = niell_mapping(record.time, site.geodetic, elevation); // 1064
     r += mapfh * site.zhd; // 1065
-    let dant = NO_ANTENNA_CORRECTION; // 1067-1069, S6
+    let dant = NO_ANTENNA_CORRECTION; // 1067-1069
     if options.ionosphere == RtkIonosphere::IonoFree {
         // zdres_sat, 968-989: one combined phase and code residual in slot 0
         let Some(combination) = IonoFreeCombination::for_record(record, options, nav) else {
             return out; // 973
         };
-        // 975-976: the SNR mask of the two slots is S6
+        // 975-976: no SNR mask of the two slots
         let dant_if = combination.combine(dant, dant); // 980
         let slot = combination.slot();
         // both values of the two slots, not 0.0 (982, 985)
@@ -260,7 +261,7 @@ fn record_difference(
     }
     // C `NF(opt)` (`src/rtkpos.c:79`, line 1029)
     let slots = state_frequencies(options);
-    // zdres_sat, 991-1003; the SNR mask of 995-997 is S6
+    // zdres_sat, 991-1003; no SNR mask (995-997)
     let values = record.phase.iter().zip(&record.pseudorange);
     for (slot, (phase, pseudorange)) in values.enumerate().take(slots) {
         let Some(frequency) = slot_frequency(record, slot, nav) else {
@@ -350,9 +351,9 @@ pub(crate) struct VarianceTerms {
 /// The variance of the single difference (rover minus base) of one satellite and one
 /// measurement (m^2). C: `varerr`, `src/rtkpos.c:401-447`: the factor 2.0 of line 434 and the
 /// two SNR terms of lines 437-438 (rover and base) count both receivers. It is without
-/// the receiver standard deviation term (440-443, `err[7]`, open question Q4). With
-/// [`RtkIonosphere::IonoFree`] the variance is multiplied by 9 as the last step (445); the
-/// factor is always 9, it is not taken from the coefficients of the combination.
+/// the receiver standard deviation term (440-443, `err[7]`). With [`RtkIonosphere::IonoFree`]
+/// the variance is multiplied by 9 as the last step (445); the factor is always 9, it is not
+/// taken from the coefficients of the combination.
 ///
 /// The factor `fact` is the code error ratio of the frequency for code, and for phase the
 /// ratio of the frequency to the ratio of the first frequency (413-415). The options check
@@ -814,7 +815,7 @@ fn pair_row(
             h.push((key_j, -CLIGHT / freq_j));
         }
     }
-    // 1336-1358: the GLONASS and SBAS terms subtract icbias terms that are 0.0 here (S5)
+    // 1336-1358: the GLONASS and SBAS terms subtract icbias terms that are 0.0 here
     let kind = if code {
         ResidualKind::Code
     } else {
@@ -1463,11 +1464,11 @@ mod tests {
         }
     }
 
-    /// Rule 4 and the fact of RR-65: `validate` does not reject an error ratio of 0, so
-    /// `varerr` runs with it (C 413-415). Phase with `eratio[0]` of 0: `0/0` is NaN for the
-    /// first frequency, and another ratio above 0 divided by 0 is infinity (the variance
-    /// is infinity, or NaN with an error term of 0 since `inf*0` is NaN); code with a ratio
-    /// of 0 has the factor 0 and keeps the baseline and clock terms.
+    /// `validate` does not reject an error ratio of 0, so `varerr` runs with it (C
+    /// 413-415). Phase with `eratio[0]` of 0: `0/0` is NaN for the first frequency, and
+    /// another ratio above 0 divided by 0 is infinity (the variance is infinity, or NaN
+    /// with an error term of 0 since `inf*0` is NaN); code with a ratio of 0 has the factor
+    /// 0 and keeps the baseline and clock terms.
     #[test]
     fn an_error_ratio_of_zero_does_what_c_does() {
         let o = RtkOptions {
@@ -1896,7 +1897,7 @@ mod tests {
         assert!(full.tracks.get(g(1)).unwrap().valid[0]);
     }
 
-    /// RR-75: every trace row carries the pass of the call (C 2096 and 2118). A pass of the
+    /// Every trace row carries the pass of the call (C 2096 and 2118). A pass of the
     /// iteration loop also makes the rows of the measurement update, one for each trace row
     /// here (no row is rejected); the pass after the update makes none.
     #[test]
@@ -2139,10 +2140,10 @@ mod tests {
         );
     }
 
-    /// N6, C 766-785 and 623-635: a GLONASS satellite with a record of the navigation data
-    /// has the channel of the first record (`fcn=nav->geph[i].frq`, line 778). Channel 3 gives
-    /// G1 `1.602e9 + 0.5625e6*3 = 1603687500` Hz and G2 `1.246e9 + 0.4375e6*3 = 1247312500`
-    /// Hz (`FREQ1_GLO`, `DFRQ1_GLO`, `FREQ2_GLO`, `DFRQ2_GLO`, `src/rtklib.h:110-113`).
+    /// C 766-785 and 623-635: a GLONASS satellite with a record of the navigation data has the
+    /// channel of the first record (`fcn=nav->geph[i].frq`, line 778). Channel 3 gives G1
+    /// `1.602e9 + 0.5625e6*3 = 1603687500` Hz and G2 `1.246e9 + 0.4375e6*3 = 1247312500` Hz
+    /// (`FREQ1_GLO`, `DFRQ1_GLO`, `FREQ2_GLO`, `DFRQ2_GLO`, `src/rtklib.h:110-113`).
     #[test]
     fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
         use crate::ephemeris::GlonassEphemeris;
@@ -2187,7 +2188,7 @@ mod tests {
         assert_eq!(out[0].phase[1], Some(7.0e7 * CLIGHT / f2 - r - 0.0));
     }
 
-    // ---- the cases of two receivers (RR-70, RR-80) ----
+    // ---- the cases of two receivers ----
 
     /// Two GPS satellites, G01 first with the rover elevation 60 degrees, a rover and a base
     /// on the earth and other look angles for each receiver, no phase bias state with a value.
@@ -2237,7 +2238,7 @@ mod tests {
             .collect()
     }
 
-    // ---- the troposphere terms (RR-70) ----
+    // ---- the troposphere terms ----
 
     /// The troposphere states of `troposphere_case`: the zenith delay and the two gradients of
     /// the rover and of the base.
@@ -2292,13 +2293,13 @@ mod tests {
         case
     }
 
-    /// RR-70, rule R4, C 1229, 1241-1248 and 1304-1312: with an estimated troposphere the
-    /// phase row and the code row of the second satellite have `v` of the model case minus
+    /// C 1229, 1241-1248 and 1304-1312: with an estimated troposphere the phase row and the code
+    /// row of the second satellite have `v` of the model case minus
     /// `(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` and the coefficients `dtdxu[k+i*3]-dtdxu[k+j*3]`
-    /// of the rover and the negative of the base ones, 1 per receiver with `Estimate` and 3
-    /// with `EstimateGradient`. The rover delays use the geodetic position of the states and
-    /// the rover look angles, the base ones the base position and the base look angles. With
-    /// `Model` no row has a troposphere key and the other coefficients do not change.
+    /// of the rover and the negative of the base ones, 1 per receiver with `Estimate` and 3 with
+    /// `EstimateGradient`. The rover delays use the geodetic position of the states and the rover
+    /// look angles, the base ones the base position and the base look angles. With `Model` no row
+    /// has a troposphere key and the other coefficients do not change.
     #[test]
     fn the_troposphere_terms_change_the_residual_and_the_coefficients() {
         let mut model = troposphere_case(RtkTroposphere::Model);
@@ -2349,8 +2350,8 @@ mod tests {
         }
     }
 
-    /// RR-70, rule R4, C 1306 and `H` NULL (2118): the pass after the update has no rows and
-    /// its residuals carry the troposphere term, equal to the `v` of the first pass.
+    /// C 1306 and `H` NULL (2118): the pass after the update has no rows and its residuals
+    /// carry the troposphere term, equal to the `v` of the first pass.
     #[test]
     fn the_post_fit_pass_has_the_troposphere_term_in_the_residual() {
         let mut case = troposphere_case(RtkTroposphere::EstimateGradient);
@@ -2367,7 +2368,7 @@ mod tests {
         assert_ne!(post_v, model_v);
     }
 
-    // ---- the ionosphere terms (RR-80) ----
+    // ---- the ionosphere terms ----
 
     /// The case of two receivers with the rover frequency of both satellites `FREQL2` (so
     /// `(FREQL1/f)^2` is neither 1 nor `FREQL1/f`) and the ionosphere option; with `Estimate`
@@ -2407,11 +2408,11 @@ mod tests {
         })
     }
 
-    /// RR-80, rule R5, C 1229, 1241-1244 and 1294-1303: with the estimated ionosphere the
-    /// phase row and the code row of the second satellite have `v` of the case without it
-    /// minus `didxi*x[II(i)]-didxj*x[II(j)]` with `didx=(code?-1:1)*im*SQR(FREQL1/freq)` and
-    /// the coefficients `didxi` and `-didxj`. With `Off` no row has an ionosphere key. A
-    /// base look of G02 that is missing gives the base elevation 0.0 (the zeros of 1996).
+    /// C 1229, 1241-1244 and 1294-1303: with the estimated ionosphere the phase row and the
+    /// code row of the second satellite have `v` of the case without it minus
+    /// `didxi*x[II(i)]-didxj*x[II(j)]` with `didx=(code?-1:1)*im*SQR(FREQL1/freq)` and the
+    /// coefficients `didxi` and `-didxj`. With `Off` no row has an ionosphere key. A base
+    /// look of G02 that is missing gives the base elevation 0.0 (the zeros of 1996).
     #[test]
     fn the_ionosphere_terms_change_the_residual_and_the_coefficients() {
         let mut off = ionosphere_case(RtkIonosphere::Off);
@@ -2454,8 +2455,8 @@ mod tests {
         }
     }
 
-    /// RR-80, rule R5, C 1298 and `H` NULL (2118): the pass after the update has no rows and
-    /// its residuals carry the ionosphere term, equal to the `v` of the first pass.
+    /// C 1298 and `H` NULL (2118): the pass after the update has no rows and its residuals
+    /// carry the ionosphere term, equal to the `v` of the first pass.
     #[test]
     fn the_post_fit_pass_has_the_ionosphere_term_in_the_residual() {
         let mut case = ionosphere_case(RtkIonosphere::Estimate);
@@ -2472,10 +2473,10 @@ mod tests {
         assert_ne!(post_v, off_v);
     }
 
-    /// RR-80, review item M1, C 1298 then 1306: with the estimated ionosphere and the
-    /// estimated troposphere both held (values that are not 0.0) each row, phase and code,
-    /// has `v = ((v_off - iono) - trop)` in this order, with `v_off` the `v` of the same
-    /// zero differences with the model troposphere and without the estimated ionosphere,
+    /// C 1298 then 1306: with the estimated ionosphere and the estimated troposphere both
+    /// held (values that are not 0.0) each row, phase and code, has
+    /// `v = ((v_off - iono) - trop)` in this order, with `v_off` the `v` of the same zero
+    /// differences with the model troposphere and without the estimated ionosphere,
     /// `iono=didxi*x[II(i)]-didxj*x[II(j)]` (1298) and
     /// `trop=(tropu[i]-tropu[j])-(tropr[i]-tropr[j])` (1306). The row `h` has the ionosphere
     /// and the troposphere coefficients. A swap of the two blocks changes the last bits of
@@ -2503,7 +2504,7 @@ mod tests {
         }
     }
 
-    // ---- the ionosphere-free combination (RR-81) ----
+    // ---- the ionosphere-free combination ----
 
     /// The bias states of the ionosphere-free case (m, exact in binary) and their variance.
     const BIAS_G01: f64 = 1734651.875;
@@ -2656,7 +2657,7 @@ mod tests {
         assert_eq!(keys, expected);
     }
 
-    // ---- the baseline length constraint (RR-71) ----
+    // ---- the baseline length constraint ----
 
     /// A case with the baseline constraint of `length` and `sigma` (m). The position states
     /// are (3, 4, 0) and the base position is the origin, so the baseline vector is (3, 4, 0)
@@ -2667,10 +2668,10 @@ mod tests {
         case
     }
 
-    /// D21, C 1128-1151: in a pass of the iteration loop the last row has `v` = 5.5 - 5 = 0.5
-    /// and the coefficients `b[i]/bb` = (0.6, 0.8, 0.0), worked out by hand; `Ri` is 0.0 and
-    /// `Rj` is the square of 0.2; the group has the size 1. The input has no pair, so the
-    /// baseline row is the only row and the only group.
+    /// C 1128-1151: in a pass of the iteration loop the last row has `v` = 5.5 - 5 = 0.5 and
+    /// the coefficients `b[i]/bb` = (0.6, 0.8, 0.0), worked out by hand; `Ri` is 0.0 and `Rj`
+    /// is the square of 0.2; the group has the size 1. The input has no pair, so the baseline
+    /// row is the only row and the only group.
     #[test]
     fn the_baseline_row_has_the_c_residual_coefficients_and_variances() {
         let out = baseline_case(&[], 5.5, 0.2).run(true);
@@ -2722,8 +2723,8 @@ mod tests {
         assert_eq!(out.group_sizes.len(), plain.group_sizes.len() + 1);
     }
 
-    /// D22, C 2118: in the post-fit pass (C `H` is NULL) there is no row, but the variances,
-    /// the group and the residual are there, and the residual uses the states of the pass.
+    /// C 2118: in the post-fit pass (C `H` is NULL) there is no row, but the variances, the
+    /// group and the residual are there, and the residual uses the states of the pass.
     #[test]
     fn the_post_fit_pass_has_no_baseline_row_but_the_rest() {
         let out = baseline_case(&[], 5.5, 0.2).run(false);
@@ -2741,8 +2742,8 @@ mod tests {
         );
     }
 
-    /// D23, C 1431 (`baseline[0]>0.0`): a length of 0 and no constraint give no row, no group
-    /// and no baseline, and the result equals the one without the option.
+    /// C 1431 (`baseline[0]>0.0`): a length of 0 and no constraint give no row, no group and
+    /// no baseline, and the result equals the one without the option.
     #[test]
     fn a_zero_length_or_no_constraint_gives_no_baseline_row() {
         let list = [(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)];
@@ -2754,8 +2755,8 @@ mod tests {
         assert_eq!(empty, DoubleDifferences::default());
     }
 
-    /// D24, C 1146-1149 (N2): the rover position equals the base position, so `bb` is 0.0:
-    /// `v` is the length and the three coefficients are `0.0/0.0`, NaN. No panic.
+    /// C 1146-1149: the rover position equals the base position, so `bb` is 0.0: `v` is
+    /// the length and the three coefficients are `0.0/0.0`, NaN. No panic.
     #[test]
     fn a_baseline_of_length_zero_gives_nan_coefficients_as_c_does() {
         let mut case = baseline_case(&[], 5.5, 0.2);
@@ -2790,9 +2791,9 @@ mod tests {
         assert!(out.baseline.is_some_and(|row| row.variance.is_nan()));
     }
 
-    /// D25, C 1112: the covariance of a group list that ends with the baseline group. The
-    /// first group has 2 rows (`ri` 1 and 2, `rj` 10 and 20), the baseline group has `ri` 0.0
-    /// and `rj` the square of 0.2: the last diagonal element is `0.0 + 0.2*0.2`, and the other
+    /// C 1112: the covariance of a group list that ends with the baseline group. The first
+    /// group has 2 rows (`ri` 1 and 2, `rj` 10 and 20), the baseline group has `ri` 0.0 and
+    /// `rj` the square of 0.2: the last diagonal element is `0.0 + 0.2*0.2`, and the other
     /// elements of its row and column are 0.0.
     #[test]
     fn the_covariance_of_the_baseline_group_is_its_own_block() {
