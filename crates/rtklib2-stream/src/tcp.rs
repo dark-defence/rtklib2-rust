@@ -810,6 +810,8 @@ mod tests {
         delay: Duration,
         writes: Vec<usize>,
         timeouts: Vec<Duration>,
+        /// The modes that `set_no_wait` got, in order.
+        modes: Vec<bool>,
     }
 
     impl FakeSocket {
@@ -819,6 +821,7 @@ mod tests {
                 delay,
                 writes: Vec::new(),
                 timeouts: Vec::new(),
+                modes: Vec::new(),
             }
         }
     }
@@ -845,7 +848,14 @@ mod tests {
         }
     }
 
-    fn kind_of(result: Result<(), Error>) -> ErrorKind {
+    impl NoWait for FakeSocket {
+        fn set_no_wait(&mut self, no_wait: bool) -> std::io::Result<()> {
+            self.modes.push(no_wait);
+            Ok(())
+        }
+    }
+
+    fn kind_of<T: std::fmt::Debug>(result: Result<T, Error>) -> ErrorKind {
         match result {
             Err(Error::Io(error)) => error.kind(),
             other => panic!("unexpected {other:?}"),
@@ -946,5 +956,66 @@ mod tests {
             let socket = connect_first(&addresses, deadline).expect("connect");
             assert_eq!(socket.peer_addr().expect("peer").port(), port);
         });
+    }
+
+    // Rules S1 to S7 of the plan (A2, section 5, rule 13). No C value: C `send_nb` does
+    // not wait (lines 1126-1147); the rest-with-wait rule is KD-TC4.
+    const BLOCK: [u8; 10] = [0; 10];
+    const TIMEOUT_10_S: Duration = Duration::from_secs(10);
+
+    fn block_run(script: Vec<std::io::Result<usize>>) -> (Result<usize, Error>, FakeSocket) {
+        let mut socket = FakeSocket::new(script, Duration::ZERO);
+        let result = send_block(&mut socket, &BLOCK, TIMEOUT_10_S);
+        (result, socket)
+    }
+
+    #[test]
+    fn send_block_all_taken_or_nothing_taken() {
+        // S1: all taken, one write, no mode change.
+        let (result, socket) = block_run(vec![Ok(10)]);
+        assert_eq!(result.expect("all"), 10);
+        assert_eq!(socket.writes, [10]);
+        assert!(socket.modes.is_empty());
+        // S2: `WouldBlock`: nothing taken, one write, no mode change.
+        let (result, socket) = block_run(vec![Err(ErrorKind::WouldBlock.into())]);
+        assert_eq!(result.expect("none"), 0);
+        assert_eq!(socket.writes, [10]);
+        assert!(socket.modes.is_empty());
+        // S7: empty bytes: no write.
+        let mut socket = FakeSocket::new(Vec::new(), Duration::ZERO);
+        assert_eq!(
+            send_block(&mut socket, &[], TIMEOUT_10_S).expect("empty"),
+            0
+        );
+        assert!(socket.writes.is_empty());
+    }
+
+    #[test]
+    fn send_block_part_taken_writes_the_rest_with_wait() {
+        // S3: 3 bytes taken, then the rest: writes [10, 7], waiting mode only inside.
+        let (result, socket) = block_run(vec![Ok(3)]);
+        assert_eq!(result.expect("all"), 10);
+        assert_eq!(socket.writes, [10, 7]);
+        assert_eq!(socket.modes, [false, true]);
+        // S4: 3 bytes taken, then a full socket: timeout error, mode back to no-wait.
+        let (result, socket) = block_run(vec![Ok(3), Err(ErrorKind::WouldBlock.into())]);
+        let text = format!("{result:?}");
+        assert!(text.contains("write timeout"), "{text}");
+        assert_eq!(kind_of(result), ErrorKind::TimedOut);
+        assert_eq!(socket.modes, [false, true]);
+    }
+
+    #[test]
+    fn send_block_errors() {
+        // S5: a reset is an error of that kind.
+        let (result, _) = block_run(vec![Err(ErrorKind::ConnectionReset.into())]);
+        assert_eq!(kind_of(result), ErrorKind::ConnectionReset);
+        // S6: a socket that takes 0 bytes.
+        let (result, _) = block_run(vec![Ok(0)]);
+        assert_eq!(kind_of(result), ErrorKind::WriteZero);
+        // An interrupted write is written again.
+        let (result, socket) = block_run(vec![Err(ErrorKind::Interrupted.into())]);
+        assert_eq!(result.expect("all"), 10);
+        assert_eq!(socket.writes, [10, 10]);
     }
 }
