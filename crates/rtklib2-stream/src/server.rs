@@ -573,6 +573,7 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
     }));
     if outcome.is_err() {
         worker.panicked();
+        worker.publish();
     }
     for block in queue.iter() {
         worker.drop_block(&block);
@@ -596,6 +597,7 @@ fn run_input(
     }));
     if outcome.is_err() {
         worker.panicked();
+        worker.publish();
     }
     for block in relay.iter() {
         worker.drop_block(&block);
@@ -1033,6 +1035,10 @@ mod tests {
         events: Mutex<String>,
         /// State that `state()` gives when it is set.
         state: Mutex<Option<StreamState>>,
+        /// `message()` waits while this is set, and counts each wait in
+        /// `message_waits`.
+        message_hold: AtomicBool,
+        message_waits: AtomicUsize,
     }
 
     impl Probe {
@@ -1076,6 +1082,8 @@ mod tests {
         message: Option<String>,
         take: Take,
         fail_write: bool,
+        /// `write` panics.
+        panic_write: bool,
         /// `write` call number `k` and later wait until the gate is open.
         gate: Option<(usize, Arc<Gate>)>,
         /// Each `read` waits until the gate is open.
@@ -1147,6 +1155,7 @@ mod tests {
             {
                 gate.pass();
             }
+            assert!(!self.panic_write, "test panic in write");
             if self.fail_write {
                 return Err(Error::Io(std::io::Error::other("test failure")));
             }
@@ -1164,6 +1173,14 @@ mod tests {
         }
 
         fn message(&self) -> Option<String> {
+            let probe = &self.probe;
+            if probe.message_hold.load(Ordering::SeqCst) {
+                probe.message_waits.fetch_add(1, Ordering::SeqCst);
+                let start = Instant::now();
+                while probe.message_hold.load(Ordering::SeqCst) && start.elapsed() < TIMEOUT {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
             self.message.clone()
         }
     }
@@ -1177,6 +1194,7 @@ mod tests {
             message: None,
             take: Take::All,
             fail_write: false,
+            panic_write: false,
             gate: None,
             read_gate: None,
         };
@@ -1613,5 +1631,103 @@ mod tests {
             status.streams[1].bytes_written + status.streams[1].dropped,
             all
         );
+    }
+
+    /// Gives `blocks` of 1000 bytes, each filled with its index, to the probe.
+    fn give_big(probe: &Probe, first: usize, last: usize) -> usize {
+        probe.give_all((first..=last).map(|index| vec![index as u8; 1000]))
+    }
+
+    #[test]
+    fn relay_back_blocks_left_at_stop_are_not_written() {
+        // The input waits in its first relay write. The stop flag is set, then the
+        // gate opens: the two other relay blocks are not written but counted.
+        let (mut input, input_probe) = test_stream();
+        let gate = Gate::closed();
+        input.gate = Some((1, Arc::clone(&gate)));
+        let (output1, _) = test_stream();
+        let (output2, output2_probe) = test_stream();
+        give_big(&output2_probe, 1, 3);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        config.relay_back = Some(2);
+        let server = start_plain(config, input, vec![output1, output2]);
+        wait_until("read back", || {
+            output2_probe.empty_reads.load(Ordering::SeqCst) >= 1
+        });
+        wait_until("relay write", || {
+            input_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(status.streams[0].bytes_written, 1000);
+        assert_eq!(status.streams[0].dropped, 2000);
+        assert_eq!(status.streams[2].bytes_read, 3000);
+    }
+
+    #[test]
+    fn log_state_follows_the_stream_with_no_data() {
+        // A log thread that gets no block publishes its state at each cycle.
+        let (input, _) = test_stream();
+        let (output, _) = test_stream();
+        let (log, log_probe) = test_stream();
+        *log_probe.state.lock().unwrap() = Some(StreamState::Active);
+        let logs = vec![Some(boxed(log)), None];
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        let log_state = || server.status().logs[0].as_ref().map(|log| log.state);
+        wait_until("Active", || log_state() == Some(StreamState::Active));
+        *log_probe.state.lock().unwrap() = Some(StreamState::Connected);
+        wait_until("Connected", || log_state() == Some(StreamState::Connected));
+        let _ = server.stop();
+    }
+
+    #[test]
+    fn panic_in_write_ends_the_calls_of_that_stream_only() {
+        let (input, input_probe) = test_stream();
+        let (mut panicking, panicking_probe) = test_stream();
+        panicking.panic_write = true;
+        let (fine, fine_probe) = test_stream();
+        give_big(&input_probe, 1, 1);
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![panicking, fine]);
+        wait_until("panic status", || {
+            let status = server.status();
+            status.streams[1].state == StreamState::Error
+                && status.streams[1].message.as_deref() == Some("thread panicked")
+        });
+        give_big(&input_probe, 2, 3);
+        wait_until("later blocks", || {
+            server.status().streams[1].dropped == 2000 && fine_probe.written_len() == 3000
+        });
+        let _ = server.stop();
+        for probe in [&input_probe, &panicking_probe, &fine_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn status_does_not_wait_for_a_stream_that_waits_in_message() {
+        let (input, _) = test_stream();
+        let (output, probe) = test_stream();
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![output]);
+        probe.message_hold.store(true, Ordering::SeqCst);
+        wait_until("a wait in message", || {
+            probe.message_waits.load(Ordering::SeqCst) >= 1
+        });
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _ = server.status();
+                done.store(true, Ordering::SeqCst);
+            });
+            wait_until("status", || done.load(Ordering::SeqCst));
+        });
+        probe.message_hold.store(false, Ordering::SeqCst);
+        let _ = server.stop();
     }
 }
