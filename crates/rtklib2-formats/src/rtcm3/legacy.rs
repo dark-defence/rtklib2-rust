@@ -11,6 +11,12 @@
 //! ([`Rtcm3Decoder::set_time`]); the records are kept in [`Rtcm3Decoder`] until the
 //! last message of the epoch (flag "more messages follow" 0) gives
 //! [`Rtcm3Output::Epoch`].
+//!
+//! Values that C writes as 0 are `None`. C sets the flag of a complete epoch at the end
+//! of 1004 and 1012 and in the header-only messages (`src/rtcm3.c:340`, `390`, `451`,
+//! `646`, `695`, `755`), not in 1002 and 1010; a new header clears a finished epoch
+//! (`307`, `613`), and a satellite of a new time clears the records of the old one (`370`,
+//! `427`, `674`, `729`). The port does the same.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
@@ -301,6 +307,10 @@ impl Rtcm3Decoder {
         let complete = match number {
             TYPE_1001 | TYPE_1003 => self.decode_head_only(frame, &GPS)?,
             TYPE_1009 | TYPE_1011 => self.decode_head_only(frame, &GLONASS)?,
+            TYPE_1002 => self.decode_observations(frame, &GPS, false)?,
+            TYPE_1004 => self.decode_observations(frame, &GPS, true)?,
+            TYPE_1010 => self.decode_observations(frame, &GLONASS, false)?,
+            TYPE_1012 => self.decode_observations(frame, &GLONASS, true)?,
             _ => return Ok(Rtcm3Output::NoData),
         };
         if complete {
@@ -357,6 +367,34 @@ impl Rtcm3Decoder {
     fn decode_head_only(&mut self, frame: &Rtcm3Frame, layout: &Layout) -> Result<bool, Error> {
         let head = self.decode_head(frame, layout)?;
         self.obs_complete = !head.sync;
+        Ok(!head.sync)
+    }
+
+    /// 1002, 1004, 1010 and 1012 (`src/rtcm3.c:344-384`, `394-453`, `650-689`, `699-757`): the header and the
+    /// satellites. A satellite that does not fit in the message ends the loop without an
+    /// error (`i+74<=rtcm->len*8` in the loop condition, `351`). C sets the flag of a complete
+    /// epoch for the dual messages only (`451`, `755`). Returns `!sync`.
+    fn decode_observations(
+        &mut self,
+        frame: &Rtcm3Frame,
+        layout: &Layout,
+        dual: bool,
+    ) -> Result<bool, Error> {
+        let head = self.decode_head(frame, layout)?;
+        let size = layout.satellite_bits(dual);
+        let mut pos = BODY_POS + layout.head_bits;
+        for _ in 0..head.satellites {
+            if pos + size > frame.bit_len() {
+                break;
+            }
+            let (band1, band2) = read_satellite(frame.buff(), pos, layout, dual)
+                .ok_or_else(|| length_error(frame.number()))?;
+            pos += size;
+            self.store_satellite(layout, head.time, &band1, band2.as_ref());
+        }
+        if dual {
+            self.obs_complete = !head.sync;
+        }
         Ok(!head.sync)
     }
 
