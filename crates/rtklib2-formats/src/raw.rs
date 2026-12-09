@@ -18,8 +18,8 @@ use crate::navmsg::NavEvent;
 
 /// One result of a raw decoder, in the order of the input.
 ///
-/// More variants come with later formats (RTCM 3 station data), so the enum is
-/// `#[non_exhaustive]`: a `match` needs an arm for the rest.
+/// The enum is `#[non_exhaustive]`: a later version may add variants, so a
+/// `match` needs an arm for the rest.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 #[allow(

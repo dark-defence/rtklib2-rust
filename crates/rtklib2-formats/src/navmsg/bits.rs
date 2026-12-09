@@ -2,16 +2,16 @@
 
 //! Bit fields of a byte buffer, most significant bit first.
 //!
-//! The functions are the owner of the bit access of all navigation message decoders
-//! (GPS and QZSS LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2 now, RTCM 3 later). They port
-//! `getbitu` (`src/rtkcmn.c:848`), `getbits` (`src/rtkcmn.c:855`), `setbitu`
-//! (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg` (`src/rcvraw.c:110-114`) and the
-//! readers of a field that is split in parts, `getbitu2`, `getbitu3`, `getbits2` and
-//! `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and `get_bits_parts`, of the
-//! reference commit. It also owns the exact power of two `p2_neg`, the moving reader `Cursor`
-//! that the decoders use for the index `i` of the C code, the CRC-24Q `crc24q`
-//! (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule `week_of_toe`, which
-//! more than one decoder needs.
+//! The functions are the owner of the bit access of all navigation message decoders (GPS and
+//! QZSS LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2) and of the RTCM 3 frame reader and
+//! station decoder (`rtcm3`). They port `getbitu` (`src/rtkcmn.c:848`), `getbits`
+//! (`src/rtkcmn.c:855`), `setbitu` (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg`
+//! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
+//! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
+//! `get_bits_parts`, of the reference commit. It also owns the exact power of two `p2_neg`,
+//! the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
+//! CRC-24Q `crc24q` (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule
+//! `week_of_toe`, which more than one decoder needs.
 //!
 //! Known difference from C: the C functions read and write outside the buffer when
 //! the position is too large and take `int` arguments; these functions give `None`
