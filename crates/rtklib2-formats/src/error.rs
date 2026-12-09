@@ -58,6 +58,13 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
+    /// [`crate::ntrip`]). Holds the name of the field, never its text.
+    NtripRequest {
+        /// Name of the field: `mountpoint`, `agent`, `proxy URL`, `password` or
+        /// `STR text`.
+        field: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -76,6 +83,12 @@ impl fmt::Display for Error {
             Error::TimeTag { reason } => write!(f, "time-tag file: {reason}"),
             Error::PathKeyword { reason } => write!(f, "path keyword: {reason}"),
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
+            Error::NtripRequest { field } => {
+                write!(
+                    f,
+                    "NTRIP request field {field} holds a CR, an LF or a 0 byte"
+                )
+            }
         }
     }
 }

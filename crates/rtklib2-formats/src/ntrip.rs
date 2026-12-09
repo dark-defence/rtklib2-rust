@@ -51,6 +51,16 @@
 //!   request` (C `no mountp. reconnect...`, 1704, names a reconnect that this module
 //!   does not do); `TooLong` gives `answer of 32767 bytes with no status` (C text
 //!   `response overflow`, 1668, 1725, is never reached: KD-N1).
+//! - KD-N5: [`client_request`] and [`server_request`] give [`Error::NtripRequest`] when
+//!   a text that goes into the request as it is (mountpoint, agent, proxy URL, server
+//!   password, `STR` text) holds a CR, an LF or a 0 byte. C writes these texts with
+//!   `sprintf` (`src/stream.c:1598-1600`, 1617-1618, 1796), so a CR or an LF makes
+//!   extra header lines; a 0 byte cannot be in a C text. User and password of a client
+//!   go base64 coded and are not checked, as in C.
+//! - KD-N6: `Display` of [`Refusal::Http`] and [`Refusal::Error`] shows each control
+//!   character of the peer text (`char::is_control`, for example ESC or LF) as
+//!   `\u{..}` (`char::escape_unicode`). C copies the bytes into `msg` as they are
+//!   (`src/stream.c:1659-1660`, 1716-1717). The value in the variant stays as received.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -138,13 +148,21 @@ pub fn proxy_url(address: &str, port: Option<&str>, default_port: u16) -> String
 /// when `proxy_url` is `None`. An empty `user` gives `Accept` and `Connection` lines;
 /// else an `Authorization: Basic` line with base64 of `user:password`. `agent` is the
 /// text after `NTRIP `.
+///
+/// # Errors
+///
+/// [`Error::NtripRequest`] when `mountpoint`, `agent` or `proxy_url` holds a CR, an LF
+/// or a 0 byte (KD-N5).
 pub fn client_request(
     mountpoint: &str,
     user: &str,
     password: &str,
     agent: &str,
     proxy_url: Option<&str>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, Error> {
+    check_request_field("mountpoint", mountpoint)?;
+    check_request_field("agent", agent)?;
+    check_request_field("proxy URL", proxy_url.unwrap_or(""))?;
     let mut text = alloc::format!(
         "GET {}/{} HTTP/1.0\r\nUser-Agent: NTRIP {}\r\n",
         proxy_url.unwrap_or(""),
@@ -157,18 +175,42 @@ pub fn client_request(
         text.push_str(&basic_authorization(user, password));
     }
     text.push_str("\r\n");
-    text.into_bytes()
+    Ok(text.into_bytes())
+}
+
+/// KD-N5: a text of a request must hold no CR, LF or 0 byte. The error names `field`,
+/// never the text.
+fn check_request_field(field: &'static str, text: &str) -> Result<(), Error> {
+    if text.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | 0)) {
+        Err(Error::NtripRequest { field })
+    } else {
+        Ok(())
+    }
 }
 
 /// Request of an NTRIP server (C `reqntrip_s`, `src/stream.c:1592`).
 ///
 /// C writes the password before the mountpoint: `SOURCE <password> <mountpoint>`.
 /// `str_text` is the text of the `STR:` line. `agent` is the text after `NTRIP `.
-pub fn server_request(mountpoint: &str, password: &str, str_text: &str, agent: &str) -> Vec<u8> {
-    alloc::format!(
+///
+/// # Errors
+///
+/// [`Error::NtripRequest`] when `password`, `mountpoint`, `str_text` or `agent` holds a
+/// CR, an LF or a 0 byte (KD-N5).
+pub fn server_request(
+    mountpoint: &str,
+    password: &str,
+    str_text: &str,
+    agent: &str,
+) -> Result<Vec<u8>, Error> {
+    check_request_field("password", password)?;
+    check_request_field("mountpoint", mountpoint)?;
+    check_request_field("STR text", str_text)?;
+    check_request_field("agent", agent)?;
+    Ok(alloc::format!(
         "SOURCE {password} {mountpoint}\r\nSource-Agent: NTRIP {agent}\r\nSTR: {str_text}\r\n\r\n"
     )
-    .into_bytes()
+    .into_bytes())
 }
 
 /// Judgment of the bytes that a caster answered to a client or server request.
@@ -226,7 +268,16 @@ impl core::fmt::Display for Refusal {
             Refusal::BadPassword => f.write_str(RSP_BAD_PASSWORD),
             Refusal::BadMountpoint => f.write_str(RSP_BAD_MOUNTPOINT),
             Refusal::NoMountpoint => f.write_str("source table answer to a mountpoint request"),
-            Refusal::Http(text) | Refusal::Error(text) => f.write_str(text),
+            Refusal::Http(text) | Refusal::Error(text) => {
+                // KD-N6: the peer text may hold control characters.
+                text.chars().try_for_each(|ch| {
+                    if ch.is_control() {
+                        core::fmt::Display::fmt(&ch.escape_unicode(), f)
+                    } else {
+                        core::fmt::Write::write_char(f, ch)
+                    }
+                })
+            }
             Refusal::TooLong => f.write_str("answer of 32767 bytes with no status"),
         }
     }
@@ -674,25 +725,25 @@ mod tests {
     fn client_request_texts_follow_the_c_lines() {
         // `src/stream.c:1617-1630`, typed from the C lines.
         assert_eq!(
-            text(&client_request("MOUNT", "", "", AGENT, None)),
+            text(&client_request("MOUNT", "", "", AGENT, None).unwrap()),
             "GET /MOUNT HTTP/1.0\r\nUser-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
              Accept: */*\r\nConnection: close\r\n\r\n"
         );
         assert_eq!(
-            text(&client_request("MOUNT", USER, PASSWORD, AGENT, None)),
+            text(&client_request("MOUNT", USER, PASSWORD, AGENT, None).unwrap()),
             "GET /MOUNT HTTP/1.0\r\nUser-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
              Authorization: Basic dXNlcjpwdw==\r\n\r\n"
         );
         // No mountpoint: the source table request.
         assert_eq!(
-            text(&client_request("", "", "", AGENT, None)),
+            text(&client_request("", "", "", AGENT, None).unwrap()),
             "GET / HTTP/1.0\r\nUser-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
              Accept: */*\r\nConnection: close\r\n\r\n"
         );
         // Proxy: the url of the caster comes before the mountpoint.
         let url = proxy_url("caster.example", Some("2101"), DEFAULT_CLIENT_PORT);
         assert_eq!(
-            text(&client_request("MOUNT", USER, PASSWORD, AGENT, Some(&url))),
+            text(&client_request("MOUNT", USER, PASSWORD, AGENT, Some(&url)).unwrap()),
             "GET http://caster.example:2101/MOUNT HTTP/1.0\r\n\
              User-Agent: NTRIP RTKLIB/EX_2.5.1\r\nAuthorization: Basic dXNlcjpwdw==\r\n\r\n"
         );
@@ -718,12 +769,7 @@ mod tests {
     fn server_request_text_follows_the_c_lines() {
         // `src/stream.c:1598-1601`: the password comes first.
         assert_eq!(
-            text(&server_request(
-                "MOUNT",
-                PASSWORD,
-                "MOUNT;id;RTCM 3.2",
-                AGENT
-            )),
+            text(&server_request("MOUNT", PASSWORD, "MOUNT;id;RTCM 3.2", AGENT).unwrap()),
             "SOURCE pw MOUNT\r\nSource-Agent: NTRIP RTKLIB/EX_2.5.1\r\n\
              STR: MOUNT;id;RTCM 3.2\r\n\r\n"
         );
@@ -1210,8 +1256,8 @@ ENDSOURCETABLE\r\n";
 
     #[test]
     fn no_password_in_debug_or_error_text() {
-        let request = client_request("M", USER, PASSWORD, AGENT, None);
-        let server = server_request("M", PASSWORD, "STR", AGENT);
+        let request = client_request("M", USER, PASSWORD, AGENT, None).unwrap();
+        let server = server_request("M", PASSWORD, "STR", AGENT).unwrap();
         // The request bytes carry the password by design; the typed results do not.
         assert!(text(&server).contains("SOURCE pw M"));
         assert!(!text(&request).contains("user:pw"));
@@ -1254,5 +1300,41 @@ ENDSOURCETABLE\r\n";
         assert!(source_table_complete(b"ENDSOURCETABLE"));
         assert!(!source_table_complete(b"STR;ENDSOURCETABLE\r\n"));
         assert!(!source_table_complete(b"STR;a\r\n"));
+    }
+
+    // Rule of KD-N5; the expected fields come from the rule, not from the code.
+    #[test]
+    fn request_fields_with_a_line_end_are_refused() {
+        let field = |result: Result<Vec<u8>, Error>| match result {
+            Err(Error::NtripRequest { field }) => field,
+            other => panic!("unexpected {other:?}"),
+        };
+        let client = |mountpoint, agent, url| client_request(mountpoint, "", "", agent, url);
+        assert_eq!(field(client("M\r\nX: 1", AGENT, None)), "mountpoint");
+        assert_eq!(field(client("M\0", AGENT, None)), "mountpoint");
+        assert_eq!(field(client("M", "a\n", None)), "agent");
+        assert_eq!(field(client("M", AGENT, Some("http://h\r:1"))), "proxy URL");
+        // A space is sent as it is (C does the same).
+        assert!(client("a b", AGENT, None).is_ok());
+        let server = |password, mountpoint, str_text, agent| {
+            server_request(mountpoint, password, str_text, agent)
+        };
+        let refused = server("p\r\n", "M", "s", AGENT);
+        let text_of_error = alloc::format!("{}", refused.as_ref().unwrap_err());
+        assert!(!text_of_error.contains("p\r"), "{text_of_error}");
+        assert_eq!(field(refused), "password");
+        assert_eq!(field(server("p", "M\n", "s", AGENT)), "mountpoint");
+        assert_eq!(field(server("p", "M", "s\n", AGENT)), "STR text");
+        assert_eq!(field(server("p", "M", "s", "a\r")), "agent");
+    }
+
+    // KD-N6: the text of the rule, with `\u{1b}` and `\u{a}` written as text.
+    #[test]
+    fn refusal_display_escapes_control_characters() {
+        let shown = Refusal::Http("HTTP/1.0 500 x\u{1b}[2J\ny".into()).to_string();
+        assert_eq!(shown, "HTTP/1.0 500 x\\u{1b}[2J\\u{a}y");
+        let shown = Refusal::Error("ERROR a\rb".into()).to_string();
+        assert_eq!(shown, "ERROR a\\u{d}b");
+        assert_eq!(Refusal::Http("plain".into()).to_string(), "plain");
     }
 }
