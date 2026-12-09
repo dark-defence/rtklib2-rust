@@ -840,12 +840,12 @@ impl Navigation {
     /// A record is a duplicate of a held record when both have the same satellite, the
     /// same whole seconds of `toe` and the same `svh`; of the two, the one that sorts
     /// first stays (the one with the earlier `tof`), and for equal sort keys the one that
-    /// was added first. This is the rule D11 of [`Navigation::new`] with the key of C
-    /// `uniqgeph`. C `uniqgeph` compares each record only with the last record that it
-    /// kept (`src/rtkcmn.c:3026-3031`); two duplicates with any record between them that C
-    /// kept both stay in C, and only the earlier one stays here. So the list does not
-    /// depend on the order in which the records are added, with the exception of records
-    /// that have equal sort keys: see [`Navigation::new`].
+    /// was added first. This is known difference D11 of [`Navigation::new`] with the key
+    /// of C `uniqgeph`. C `uniqgeph` compares each record only with the last record that
+    /// it kept (`src/rtkcmn.c:3026-3031`); two duplicates with any record between them
+    /// that C kept both stay in C, and only the earlier one stays here. So the list does
+    /// not depend on the order in which the records are added, with the exception of
+    /// records that have equal sort keys: see [`Navigation::new`].
     ///
     /// [`Navigation::new`] takes no GLONASS records; a decoder adds them with this
     /// function, and [`Navigation::merge`] joins two containers with the same rule.
@@ -1765,12 +1765,12 @@ mod tests {
         *worst = worst.max(diff);
     }
 
-    /// Outcome rule 2. Expected values: the trace lines of `CASES`. The ephemeris
-    /// records are the literals of `RECORDS` (lines of `07590920.05n`). The record
-    /// for each satellite is chosen by `Navigation::select` from all candidates; for
-    /// every case the record list holds a second candidate 7200 s away (or, for G01,
-    /// G04 and G23, no earlier one), so a wrong choice gives another position.
-    /// The bounds are half a unit of the printed digit plus a slack.
+    /// Expected values: the trace lines of `CASES`. The ephemeris records are the
+    /// literals of `RECORDS` (lines of `07590920.05n`). The record for each
+    /// satellite is chosen by `Navigation::select` from all candidates; for every
+    /// case the record list holds a second candidate 7200 s away (or, for G01, G04
+    /// and G23, no earlier one), so a wrong choice gives another position. The
+    /// bounds are half a unit of the printed digit plus a slack.
     #[test]
     fn satellite_state_matches_the_c_trace() {
         let nav = trace_navigation();
@@ -2156,7 +2156,7 @@ mod tests {
         assert!(eph.position(time + 1.0e15).is_some());
     }
 
-    // ---- Tests for Galileo, BeiDou, QZSS and NavIC (task RR-50) ----
+    // ---- Tests for Galileo, BeiDou, QZSS and NavIC ----
 
     /// Satellite from its id text, for example `E13`.
     fn sat_of(id: &str) -> Satellite {
@@ -2216,8 +2216,8 @@ mod tests {
         Navigation::new(records.iter().map(|r| decode(r)).collect(), None)
     }
 
-    /// Bounds of the trace tests of the new systems (the start values of the record
-    /// RR-50): one axis (m), the clock bias (ns), the variance (m^2).
+    /// Bounds of the trace tests of the new systems: one axis (m), the clock bias
+    /// (ns), the variance (m^2).
     const POSITION_BOUND: f64 = 1e-3;
     const CLOCK_BOUND: f64 = 1e-3;
     const VARIANCE_BOUND: f64 = 1e-3;
@@ -2236,7 +2236,7 @@ mod tests {
         )
     }
 
-    /// Outcome rule 1. Expected values: the lines `4 satposs` of
+    /// Expected values: the lines `4 satposs` of
     /// `testdata/reference/spp_multi_str1_trace.txt` named in `str1_data.rs`, made by
     /// the C chain `satposs`, `ephclk`, `satpos`, `ephpos`, `seleph`, `eph2clk` and
     /// `eph2pos`. The records are copied from the navigation file. Cases: Galileo
@@ -2271,11 +2271,11 @@ mod tests {
         }
     }
 
-    /// Outcome rule 3. The satellites E13, E23 and E14 have an I/NAV record and an F/NAV
-    /// record at the toe that C chose (the trace shows the F/NAV clock: the later `ttr`
-    /// wins the tie of `seleph`, `src/ephemeris.c:462`). With both records the state is
-    /// the one of the trace; with the I/NAV records alone the clock differs by more than
-    /// the bound (the two records have another `af0`).
+    /// The satellites E13, E23 and E14 have an I/NAV record and an F/NAV record at the
+    /// toe that C chose (the trace shows the F/NAV clock: the later `ttr` wins the tie
+    /// of `seleph`, `src/ephemeris.c:462`). With both records the state is the one of
+    /// the trace; with the I/NAV records alone the clock differs by more than the bound
+    /// (the two records have another `af0`).
     #[test]
     fn galileo_inav_and_fnav_records_follow_the_c_choice() {
         for id in ["E13", "E23", "E14"] {
@@ -2297,11 +2297,11 @@ mod tests {
         }
     }
 
-    /// Outcome rule 5. C01 is a BeiDou GEO satellite (PRN 5 or less): the trace matches
-    /// the GEO branch (`src/ephemeris.c:264-275`). The same record under the satellite
-    /// C06 (a satellite that is not GEO) uses the other branch and is far from the trace
-    /// (more than 1 m). The record of the IGSO satellite C07 under C05 (GEO) is far from
-    /// its trace too, and under C06 it gives the same position (the PRN 6 limit).
+    /// C01 is a BeiDou GEO satellite (PRN 5 or less): the trace matches the GEO branch
+    /// (`src/ephemeris.c:264-275`). The same record under the satellite C06 (a satellite
+    /// that is not GEO) uses the other branch and is far from the trace (more than 1 m).
+    /// The record of the IGSO satellite C07 under C05 (GEO) is far from its trace too,
+    /// and under C06 it gives the same position (the PRN 6 limit).
     #[test]
     fn beidou_geo_branch_is_used_for_geo_satellites_only() {
         let far = |got: &[f64; 3], want: &[f64; 3]| {
@@ -2387,8 +2387,8 @@ mod tests {
         }
     }
 
-    /// Outcome rule 7. Source: the printed lines of `sisa_index`, `src/rinex.c:226-241`.
-    /// Every edge of the four ranges: the value of the edge and the next value.
+    /// Source: the printed lines of `sisa_index`, `src/rinex.c:226-241`. Every edge of
+    /// the four ranges: the value of the edge and the next value.
     #[test]
     fn sisa_index_follows_the_c_ranges() {
         let cases = [
@@ -2473,10 +2473,10 @@ mod tests {
     const INAV: i32 = 517;
     const FNAV: i32 = 258;
 
-    /// Outcome rule 2, source `seleph`, `src/ephemeris.c:454-460`: a Galileo record with
-    /// `toe` equal to the time or after it is skipped; a record 1 s before is chosen,
-    /// although the record at the time is nearer. A GPS record with `toe` equal to the
-    /// time is chosen (the test is for Galileo only).
+    /// Source `seleph`, `src/ephemeris.c:454-460`: a Galileo record with `toe` equal to
+    /// the time or after it is skipped; a record 1 s before is chosen, although the
+    /// record at the time is nearer. A GPS record with `toe` equal to the time is chosen
+    /// (the test is for Galileo only).
     #[test]
     fn galileo_record_at_the_time_is_skipped() {
         let time = week_time(100_000.0);
@@ -2492,10 +2492,10 @@ mod tests {
         assert!(nav.select(gps(5), time).is_some());
     }
 
-    /// Outcome rule 2, source `seleph`, `src/ephemeris.c:442-446` and `460` with
-    /// `src/rtklib.h:262-267`: the largest `|toe - time|` of a candidate is Galileo
-    /// 14400 s, BeiDou 21601 s, QZSS and NavIC 7201 s. Each limit is tested at the
-    /// limit and 1 s above; the three limits differ, so a wrong table gives another result.
+    /// Source `seleph`, `src/ephemeris.c:442-446` and `460` with `src/rtklib.h:262-267`:
+    /// the largest `|toe - time|` of a candidate is Galileo 14400 s, BeiDou 21601 s, QZSS
+    /// and NavIC 7201 s. Each limit is tested at the limit and 1 s above; the three limits
+    /// differ, so a wrong table gives another result.
     #[test]
     fn select_limit_of_each_system() {
         let time = week_time(300_000.0);
@@ -2525,10 +2525,10 @@ mod tests {
         }
     }
 
-    /// Outcome rule 2, source `seleph`, `src/ephemeris.c:462` (`t<=tmin`): on equal
-    /// distances the later record of the sorted list wins. BeiDou: two `toe` at equal
-    /// distance on both sides. Galileo: two records with the same `toe`, one I/NAV and
-    /// one F/NAV with the same `ttr` and `iode`: the F/NAV record sorts later (`cmpeph`,
+    /// Source `seleph`, `src/ephemeris.c:462` (`t<=tmin`): on equal distances the later
+    /// record of the sorted list wins. BeiDou: two `toe` at equal distance on both
+    /// sides. Galileo: two records with the same `toe`, one I/NAV and one F/NAV with the
+    /// same `ttr` and `iode`: the F/NAV record sorts later (`cmpeph`,
     /// `src/rtkcmn.c:2964-2967`) and wins, for both orders of the input.
     #[test]
     fn select_on_a_tie_picks_the_later_record_of_the_other_systems() {
@@ -2549,11 +2549,11 @@ mod tests {
         }
     }
 
-    /// Outcome rule 4, source `cmpeph`, `src/rtkcmn.c:2961-2969` and `uniqeph`,
-    /// `src/rtkcmn.c:2988-2992`: two Galileo records with the same `toe` and `iode`, one
-    /// I/NAV and one F/NAV, are both kept. They sort by `ttr`, so the earlier `ttr`
-    /// comes first (the F/NAV record first when it has the earlier `ttr`); on equal `ttr`
-    /// the I/NAV record comes first. The input order does not change the result.
+    /// Source `cmpeph`, `src/rtkcmn.c:2961-2969` and `uniqeph`, `src/rtkcmn.c:2988-2992`:
+    /// two Galileo records with the same `toe` and `iode`, one I/NAV and one F/NAV, are
+    /// both kept. They sort by `ttr`, so the earlier `ttr` comes first (the F/NAV record
+    /// first when it has the earlier `ttr`); on equal `ttr` the I/NAV record comes first.
+    /// The input order does not change the result.
     #[test]
     fn galileo_inav_and_fnav_are_both_kept_in_order() {
         let toe = week_time(5000.0);
@@ -2571,9 +2571,9 @@ mod tests {
         }
     }
 
-    /// Outcome rule 4: two records of one GPS satellite with the same `toe` and `iode`
-    /// are duplicates; the one with the earlier `ttr` stays, for both orders of the
-    /// input (the code bits of GPS are not part of the key).
+    /// Two records of one GPS satellite with the same `toe` and `iode` are duplicates;
+    /// the one with the earlier `ttr` stays, for both orders of the input (the code
+    /// bits of GPS are not part of the key).
     #[test]
     fn gps_duplicate_keeps_the_earlier_ttr() {
         let toe = week_time(5000.0);
@@ -2586,9 +2586,9 @@ mod tests {
         }
     }
 
-    /// Outcome rule 4, known difference D11. The records A (satellite 5, `ttr` 100),
-    /// B (satellite 6, `ttr` 100) and A2 (satellite 5, `ttr` 101) sort as A, B, A2.
-    /// C `uniqeph` compares A2 with the last kept record B, so it keeps all three
+    /// Known difference D11. The records A (satellite 5, `ttr` 100), B (satellite 6,
+    /// `ttr` 100) and A2 (satellite 5, `ttr` 101) sort as A, B, A2. C `uniqeph`
+    /// compares A2 with the last kept record B, so it keeps all three
     /// (`src/rtkcmn.c:2980-2993`); this code removes A2. A record with another `iode`
     /// stays (it is not a duplicate). `insert` of the earlier twin after the later one
     /// leaves the earlier one; `insert` of the later one changes nothing.
@@ -2647,10 +2647,10 @@ mod tests {
         assert_eq!(nav.ephemerides().len(), all.len() - 1);
     }
 
-    /// Outcome rule 6. For a mix of real records (all records of `STR1_CASES`, with twin
-    /// pairs) and made-up duplicates: `Navigation::new` of all records, a chain of
-    /// `insert` calls in the input order, in the reverse order and in an interleaved
-    /// order, and `merge` of two parts in both directions give the same list.
+    /// For a mix of real records (all records of `STR1_CASES`, with twin pairs) and
+    /// made-up duplicates: `Navigation::new` of all records, a chain of `insert` calls
+    /// in the input order, in the reverse order and in an interleaved order, and `merge`
+    /// of two parts in both directions give the same list.
     #[test]
     fn insert_and_merge_give_the_list_of_new() {
         let mut all: Vec<Ephemeris> = Vec::new();
@@ -2717,7 +2717,7 @@ mod tests {
         }
     }
 
-    /// Outcome rule 6, source `readobsnav`, `src/postpos.c:749-770`, and `decode_navh`,
+    /// Source `readobsnav`, `src/postpos.c:749-770`, and `decode_navh`,
     /// `src/rinex.c:530-553`: the files are read in order and the parameters of a later
     /// header overwrite the earlier ones; a file without parameters leaves them. So
     /// `other` replaces the parameters of `self` when it has some, and `self` keeps its
@@ -2740,15 +2740,14 @@ mod tests {
         assert_eq!(merged(None, None), None);
     }
 
-    /// Outcome rule 8, source `gettgd`, `src/pntpos.c:89-92`: the group delay is the one
-    /// of the first record of the satellite in the sorted list, not of the record that
-    /// `seleph` chose. G05 has two records (TGD 1e-8 s with the earlier `ttr`, 2e-8 s
-    /// with the later one); at the `toe` of the later one it is chosen, and the state has
-    /// the group delay of the earlier one. A record of G06 with an even earlier `ttr`
-    /// has another delay and must not be taken (the first record of the list is not the
-    /// first of the satellite). Records of a Galileo satellite give the same rule for
-    /// the Galileo variant. A record that is inserted with an earlier `ttr` becomes the
-    /// first one.
+    /// Source `gettgd`, `src/pntpos.c:89-92`: the group delay is the one of the first
+    /// record of the satellite in the sorted list, not of the record that `seleph` chose.
+    /// G05 has two records (TGD 1e-8 s with the earlier `ttr`, 2e-8 s with the later
+    /// one); at the `toe` of the later one it is chosen, and the state has the group
+    /// delay of the earlier one. A record of G06 with an even earlier `ttr` has another
+    /// delay and must not be taken (the first record of the list is not the first of the
+    /// satellite). Records of a Galileo satellite give the same rule for the Galileo
+    /// variant. A record that is inserted with an earlier `ttr` becomes the first one.
     #[test]
     fn group_delay_comes_from_the_first_record_of_the_satellite() {
         let toe_a = week_time(100_000.0);
@@ -2785,11 +2784,11 @@ mod tests {
         assert_eq!(state.group_delay, delay(1e-9, 2e-9));
     }
 
-    /// Outcome rule 9. The records are copied from the navigation file; `svh` is the
-    /// value of the file (`data[24]`, `decode_eph`, `src/rinex.c:1234`, `1259`, `1282`,
-    /// `1294`). E14: line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16, J09
-    /// has 55, J02 has 1 (file lines 117, 101, 77); G15 has 63 (line 19493). The health
-    /// is the value of the selected record, no rule is applied to it.
+    /// The records are copied from the navigation file; `svh` is the value of the file
+    /// (`data[24]`, `decode_eph`, `src/rinex.c:1234`, `1259`, `1282`, `1294`). E14:
+    /// line 829 (I/NAV) has 130, line 877 (F/NAV) has 16; J04 has 16, J09 has 55, J02
+    /// has 1 (file lines 117, 101, 77); G15 has 63 (line 19493). The health is the
+    /// value of the selected record, no rule is applied to it.
     #[test]
     fn health_is_the_value_of_the_file() {
         let state_of = |records: &[&Record], id: &str| {
@@ -2928,7 +2927,7 @@ mod tests {
         }
     }
 
-    // ---- Tests for GLONASS (task RR-51) ----
+    // ---- Tests for GLONASS ----
 
     /// Version of the stored navigation file (RINEX 3.04, header line `RINEX VERSION / TYPE`).
     const STR1_NAV_VERSION: f64 = 3.04;
@@ -3148,18 +3147,17 @@ mod tests {
             .fold(0.0, f64::max)
     }
 
-    /// Outcome rules 1 and 2. Expected values: the lines `4 satposs` of
-    /// `testdata/reference/spp_multi_str1_trace.txt` named in `str1_data.rs`, made by the
-    /// C chain `satposs`, `ephclk`, `selgeph`, `geph2clk`, `satpos`, `ephpos` and
-    /// `geph2pos`. The records are copied from the navigation file and mapped as C
-    /// `decode_geph` does. The cases: R14 before the `toe` of its record (about -918 s,
-    /// 15 full steps and a short one), R15 after it (about +162 s), R17 18 s before it
-    /// (one short backward step), R15 12 s after it (one short forward step) and R15 at
-    /// 00:30:30, where the record of 00:45 is chosen (about -888 s). The transmission
-    /// time has a fraction, so no case has a time difference that is a multiple of 60 s.
-    /// Each case also holds the other record: it is not chosen, and its position at the
-    /// same time is at least 0.1 m away from the trace line (the cases give 0.4 to 2.2 m, the
-    /// bound is 1e-3 m), so a wrong choice would show.
+    /// Expected values: the lines `4 satposs` of
+    /// `testdata/reference/spp_multi_str1_trace.txt` named in `str1_data.rs`, made by the C
+    /// chain `satposs`, `ephclk`, `selgeph`, `geph2clk`, `satpos`, `ephpos` and `geph2pos`.
+    /// The records are copied from the navigation file and mapped as C `decode_geph` does.
+    /// The cases: R14 before the `toe` of its record (about -918 s, 15 full steps and a short
+    /// one), R15 after it (about +162 s), R17 18 s before it (one short backward step), R15
+    /// 12 s after it (one short forward step) and R15 at 00:30:30, where the record of 00:45
+    /// is chosen (about -888 s). The transmission time has a fraction, so no case has a time
+    /// difference that is a multiple of 60 s. Each case also holds the other record: it is
+    /// not chosen, and its position at the same time is at least 0.1 m away from the trace
+    /// line (the cases give 0.4 to 2.2 m, the bound is 1e-3 m), so a wrong choice would show.
     #[test]
     fn glonass_state_matches_the_c_trace() {
         let mut worst = [0.0_f64; 3];
@@ -3215,14 +3213,14 @@ mod tests {
         );
     }
 
-    /// Outcome rule 2. The steps of C are 60 s and a last short step, forward or back. The
-    /// test uses a record of the file (R15, line 133) and the orbit of the test transcription
-    /// `c_orbit`: 120 s are two full steps, 90 s and -90 s have a short step of 30 s, 12 s
-    /// and -18 s are one short step. The trace has no time difference of exactly 120 s (its
-    /// times have a fraction), so this expected value is the transcription of the C lines,
-    /// not a trace value. The values are equal to the last bit: the orbit uses `+`, `-`,
-    /// `*`, `/` and `sqrt` only. A single step of 120 s or steps of 30 s give another result
-    /// (the difference is below the bound of the trace tests, so the test compares the bits).
+    /// The steps of C are 60 s and a last short step, forward or back. The test uses a record
+    /// of the file (R15, line 133) and the orbit of the test transcription `c_orbit`: 120 s
+    /// are two full steps, 90 s and -90 s have a short step of 30 s, 12 s and -18 s are one
+    /// short step. The trace has no time difference of exactly 120 s (its times have a
+    /// fraction), so this expected value is the transcription of the C lines, not a trace
+    /// value. The values are equal to the last bit: the orbit uses `+`, `-`, `*`, `/` and
+    /// `sqrt` only. A single step of 120 s or steps of 30 s give another result (the
+    /// difference is below the bound of the trace tests, so the test compares the bits).
     #[test]
     fn glonass_orbit_uses_steps_of_60_seconds() {
         let eph = decode_glonass(&L133);
@@ -3244,11 +3242,10 @@ mod tests {
         );
     }
 
-    /// Outcome rule 3, source `selgeph`, `src/ephemeris.c:484-486` with
-    /// `MAXDTOE_GLO` 1800 (`src/rtklib.h:266`): the candidate has `|toe - time|` of at most
-    /// 1800 s, not 1801 s. The limit is the same before and after `toe`. A record of
-    /// another satellite that is nearer is ignored, and a satellite of another system
-    /// gives `None`.
+    /// Source `selgeph`, `src/ephemeris.c:484-486` with `MAXDTOE_GLO` 1800
+    /// (`src/rtklib.h:266`): the candidate has `|toe - time|` of at most 1800 s, not 1801
+    /// s. The limit is the same before and after `toe`. A record of another satellite that
+    /// is nearer is ignored, and a satellite of another system gives `None`.
     #[test]
     fn glonass_select_limit_is_1800_seconds() {
         let time = week_time(300_000.0);
@@ -3279,10 +3276,10 @@ mod tests {
         assert!(nav.select_glonass(glo(7), time).is_none());
     }
 
-    /// Outcome rule 3, source `selgeph`, `src/ephemeris.c:486` (`t<=tmin`): the nearest
-    /// `toe` wins, and on a tie the later record of the sorted list wins. The sort is by
-    /// `tof`, so the later record is the one with the larger `tof`, and the test gives the
-    /// larger `tof` to each of the two records in turn.
+    /// Source `selgeph`, `src/ephemeris.c:486` (`t<=tmin`): the nearest `toe` wins, and on
+    /// a tie the later record of the sorted list wins. The sort is by `tof`, so the later
+    /// record is the one with the larger `tof`, and the test gives the larger `tof` to
+    /// each of the two records in turn.
     #[test]
     fn glonass_select_picks_the_nearest_and_on_a_tie_the_later_record() {
         let time = week_time(300_000.0);
@@ -3302,9 +3299,9 @@ mod tests {
         assert!(nav.select_glonass(glo(5), time + f64::NAN).is_none());
     }
 
-    /// Outcome rule 4, source `ephclk`, `src/ephemeris.c:536`: a record with
-    /// `if (fabs(geph->taun) > 1) return 0;` gives no clock, so no state; `|taun|` = 1 gives
-    /// a state. Both signs. The record that the `selgeph` rule picks is the one that is tested: a
+    /// Source `ephclk`, `src/ephemeris.c:536`: a record with
+    /// `if (fabs(geph->taun) > 1) return 0;` gives no clock, so no state; `|taun|` = 1 gives a
+    /// state. Both signs. The record that the `selgeph` rule picks is the one that is tested: a
     /// second record of the same satellite with a good `taun` is farther away.
     #[test]
     fn glonass_clock_check_rejects_taun_above_one() {
@@ -3330,11 +3327,11 @@ mod tests {
         }
     }
 
-    /// Outcome rule 5, source `cmpgeph` and `uniqgeph`, `src/rtkcmn.c:3008-3033`: the sort is
-    /// by whole seconds of `tof` first, then `toe`, then the satellite. Record 1 has the
-    /// smaller `toe` and the larger `tof` than record 2, so the order by `toe` would be
-    /// 1, 2 and the order of C is 2, 1. Among equal `tof` the smaller `toe` comes first,
-    /// and among equal `tof` and `toe` the smaller satellite. The fractions are ignored.
+    /// Source `cmpgeph` and `uniqgeph`, `src/rtkcmn.c:3008-3033`: the sort is by whole
+    /// seconds of `tof` first, then `toe`, then the satellite. Record 1 has the smaller `toe`
+    /// and the larger `tof` than record 2, so the order by `toe` would be 1, 2 and the order
+    /// of C is 2, 1. Among equal `tof` the smaller `toe` comes first, and among equal `tof`
+    /// and `toe` the smaller satellite. The fractions are ignored.
     #[test]
     fn glonass_sort_is_by_tof_toe_and_satellite() {
         let mut nav = Navigation::new(Vec::new(), None);
@@ -3352,14 +3349,14 @@ mod tests {
         assert_eq!(glonass_ids(&nav), vec![2, 3, 5, 4, 1, 7, 6]);
     }
 
-    /// Known difference K9 for GLONASS (rule R13), source `cmpgeph`, `src/rtkcmn.c:3010-3011`:
-    /// C returns `(int)(q1->tof.time - q2->tof.time)` and the same for `toe`, which wraps for
-    /// a difference of 2^31 s or more, and `uniqgeph` sorts with `qsort`
-    /// (`src/rtkcmn.c:3024`), which is not stable. Records A and B have a `tof` that is
-    /// 4000 weeks apart (4000 * 604800 = 2_419_200_000 s); C would cast the difference
-    /// to -1_875_767_296 and sort B before A. This code sorts A before B, for the input B,
-    /// A. The same holds for two records with an equal `tof` and a `toe` 4000 weeks apart.
-    /// Records with equal sort keys and another `svh` keep the order of the input.
+    /// Known difference K9 for GLONASS, source `cmpgeph`, `src/rtkcmn.c:3010-3011`: C returns
+    /// `(int)(q1->tof.time - q2->tof.time)` and the same for `toe`, which wraps for a
+    /// difference of 2^31 s or more, and `uniqgeph` sorts with `qsort` (`src/rtkcmn.c:3024`),
+    /// which is not stable. Records A and B have a `tof` that is 4000 weeks apart (4000 *
+    /// 604800 = 2_419_200_000 s); C would cast the difference to -1_875_767_296 and sort B
+    /// before A. This code sorts A before B, for the input B, A. The same holds for two
+    /// records with an equal `tof` and a `toe` 4000 weeks apart. Records with equal sort keys
+    /// and another `svh` keep the order of the input.
     #[test]
     fn glonass_k9_sort_is_stable_and_exact() {
         let far = Time::from_gps_week(1316 + 4000, 0.0).unwrap();
@@ -3418,11 +3415,11 @@ mod tests {
         assert_eq!(nav.glonass_channel(gps(5)), None);
     }
 
-    /// Outcome rule 5, the key of `uniqgeph` (`src/rtkcmn.c:3027-3029`) with the rule D11:
-    /// the same satellite and `toe` with another `svh` are two records, both kept in the
-    /// order of `tof`; with an equal `svh` one is kept, the one with the earlier `tof`,
-    /// for both orders of the input. A `toe` that differs by a whole second is another
-    /// record; one that differs by a fraction only is the same.
+    /// The key of `uniqgeph` (`src/rtkcmn.c:3027-3029`) with known difference D11: the
+    /// same satellite and `toe` with another `svh` are two records, both kept in the order
+    /// of `tof`; with an equal `svh` one is kept, the one with the earlier `tof`, for both
+    /// orders of the input. A `toe` that differs by a whole second is another record; one
+    /// that differs by a fraction only is the same.
     #[test]
     fn glonass_duplicates_follow_the_key_of_uniqgeph() {
         let toe = week_time(5000.0);
@@ -3442,18 +3439,19 @@ mod tests {
                 nav.insert_glonass(eph.clone());
             }
             // `c` and `e` have the key of `a` (same satellite, whole second of `toe`, `svh`),
-            // so this code removes them (rule D11). C keeps all 5 records: it compares each
-            // record only with the last kept record (`src/rtkcmn.c:3027-3030`), and `b`
-            // or `d` is between them. The expected list is the D11 rule, not the C result.
+            // so this code removes them (known difference D11). C keeps all 5 records: it
+            // compares each record only with the last kept record (`src/rtkcmn.c:3027-3030`),
+            // and `b` or `d` is between them. The expected list is known difference D11, not
+            // the C result.
             assert_eq!(glonass_ids(&nav), vec![1, 2, 4]);
         }
     }
 
-    /// Outcome rule 5, known difference D11, source `uniqgeph`, `src/rtkcmn.c:3026-3031`:
-    /// the records A (satellite 5, `tof` 100), B (satellite 6, `tof` 100) and A2
-    /// (satellite 5, `tof` 101) sort as A, B, A2. C compares A2 with the last kept
-    /// record B and so keeps all three; this code removes A2. `insert_glonass` of the
-    /// earlier twin after the later one leaves the earlier one.
+    /// Known difference D11, source `uniqgeph`, `src/rtkcmn.c:3026-3031`: the records A
+    /// (satellite 5, `tof` 100), B (satellite 6, `tof` 100) and A2 (satellite 5, `tof`
+    /// 101) sort as A, B, A2. C compares A2 with the last kept record B and so keeps all
+    /// three; this code removes A2. `insert_glonass` of the earlier twin after the later
+    /// one leaves the earlier one.
     #[test]
     fn glonass_d11_removes_a_twin_that_is_not_next_to_its_pair() {
         let toe = week_time(5000.0);
@@ -3493,12 +3491,11 @@ mod tests {
         }
     }
 
-    /// Outcome rule 6. For a mix of real records (the records of `GLONASS_CASES` and a
-    /// Kepler record for the other list) and made-up duplicates: chains of
-    /// `insert_glonass` in the input order, in the reverse order and in an interleaved
-    /// order, and `merge` of two parts in both directions give the same list, and this
-    /// list is the one that the rules give by hand (the expected ids below). `merge` keeps
-    /// the Kepler records of both sides.
+    /// For a mix of real records (the records of `GLONASS_CASES` and a Kepler record for
+    /// the other list) and made-up duplicates: chains of `insert_glonass` in the input
+    /// order, in the reverse order and in an interleaved order, and `merge` of two parts
+    /// in both directions give the same list, and this list is the one that the rules give
+    /// by hand (the expected ids below). `merge` keeps the Kepler records of both sides.
     #[test]
     fn glonass_insert_and_merge_give_one_list() {
         let toe = week_time(5000.0);
@@ -3558,14 +3555,14 @@ mod tests {
         assert_eq!(b.glonass_ephemerides(), expected.glonass_ephemerides());
     }
 
-    /// Outcome rule 7, source `gettgd`, `src/pntpos.c:82-86`, and `sat2freq`,
-    /// `src/rtkcmn.c:772-779`: the group delay and the channel are the ones of the first
-    /// GLONASS record of the satellite in the order of the store (the earliest `tof`),
-    /// not of the record that `selgeph` chose. R05 has two records: the earlier `tof` with
-    /// `dtaun` 1e-9 and channel 1, the later with 2e-9 and channel 2; at the `toe` of the
-    /// later one it is chosen, and the state has the values of the earlier one. A record of
-    /// R06 with an even earlier `tof` has other values and is not taken. A record that is
-    /// added later with an earlier `tof` becomes the first one.
+    /// Source `gettgd`, `src/pntpos.c:82-86`, and `sat2freq`, `src/rtkcmn.c:772-779`: the
+    /// group delay and the channel are the ones of the first GLONASS record of the
+    /// satellite in the order of the store (the earliest `tof`), not of the record that
+    /// `selgeph` chose. R05 has two records: the earlier `tof` with `dtaun` 1e-9 and
+    /// channel 1, the later with 2e-9 and channel 2; at the `toe` of the later one it is
+    /// chosen, and the state has the values of the earlier one. A record of R06 with an
+    /// even earlier `tof` has other values and is not taken. A record that is added later
+    /// with an earlier `tof` becomes the first one.
     #[test]
     fn glonass_group_delay_and_channel_come_from_the_first_record() {
         let toe_a = week_time(100_000.0);
