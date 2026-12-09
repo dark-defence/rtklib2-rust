@@ -307,3 +307,34 @@ fn version_of(text: &str) -> u16 {
     (version * 100.0).round() as u16
 }
 
+/// Round trip of one stored file.
+fn round_trip(name: &str, systems: &[System]) {
+    let c_text = stored_text(name);
+    let navigation = read_nav_file(stored(name)).expect("read the C file");
+    let header = header_from_text(
+        &c_text,
+        version_of(&c_text),
+        NavFileKind::Mixed,
+        systems,
+        NavIonosphere::default(),
+    );
+    let written = write_all(&header, &navigation);
+    // The header of public files has no number: equal text, run date blanked.
+    let header_end = c_text.find(END_LABEL).expect("end of header") + END_LABEL.len();
+    let written_end = written.find(END_LABEL).expect("end of header") + END_LABEL.len();
+    assert_same_text(name, &written[..written_end], &c_text[..header_end]);
+    match compare_files(&written, &c_text, true) {
+        Ok(count) => assert!(count > 0, "{name}: no record"),
+        Err(error) => panic!("{name}: {error}"),
+    }
+}
+
+#[test]
+fn round_trip_c_files() {
+    // u1: 3.04; u2: 2.11; u3: 3.04 with a comment; u4: 3.03, SBAS off.
+    round_trip("ubx_20080526_304.nav", &ALL_SYSTEMS);
+    round_trip("ubx_20080526_211.nav", &ALL_SYSTEMS);
+    round_trip("ubx_20080526_u3.nav", &ALL_SYSTEMS);
+    round_trip("ubx_20080526_u4.nav", &NO_SBAS_SYSTEMS);
+}
+
