@@ -38,7 +38,7 @@
 use std::time::Duration;
 
 use crate::path::StreamPath;
-use crate::stream::StreamOptions;
+use crate::stream::{StreamOptions, StreamState};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
 const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
@@ -96,5 +96,88 @@ impl ServerConfig {
             relay_back: None,
             cycle: DEFAULT_CYCLE,
         }
+    }
+}
+
+/// The status of one stream or log of the server.
+///
+/// The counts and the rate are `u64` and do not wrap (KD-SV5).
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct StreamStatus {
+    /// State of the stream (C `strstat`, `src/stream.c` line 3002).
+    pub state: StreamState,
+    /// Bytes read from the stream (C `inb`).
+    pub bytes_read: u64,
+    /// Bytes that the stream took in `write` (C `outb`).
+    pub bytes_written: u64,
+    /// Bits per second: of the read bytes for the input, of the written bytes for an
+    /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778).
+    pub rate_bps: u64,
+    /// Bytes that this stream did not take: blocks dropped while its queue was full
+    /// (KD-SV3), and the part of a block that its `write` did not take. A TCP server
+    /// takes a block when one client takes it (C `writetcpsvr` gives the largest
+    /// count, `src/stream.c` lines 1385 and 1389).
+    pub dropped: u64,
+    /// Last status text of the stream.
+    pub message: Option<String>,
+}
+
+/// The status of the server: every stream and every log.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct ServerStatus {
+    /// The streams, the input first.
+    pub streams: Vec<StreamStatus>,
+    /// The logs, one entry for each stream in the same order; `None` for a stream
+    /// with no log.
+    pub logs: Vec<Option<StreamStatus>>,
+}
+
+impl ServerStatus {
+    /// The status texts of the streams as C `strsvrstat` joins them (`src/streamsvr.c`
+    /// line 780): `(<i>) <message> ` for each stream `i` (0 is the input) whose
+    /// message is not empty, joined with nothing.
+    #[must_use]
+    pub fn message_text(&self) -> String {
+        let mut text = String::new();
+        for (index, stream) in self.streams.iter().enumerate() {
+            if let Some(message) = stream.message.as_deref().filter(|m| !m.is_empty()) {
+                text.push_str(&format!("({index}) {message} "));
+            }
+        }
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(message: Option<&str>) -> StreamStatus {
+        StreamStatus {
+            state: StreamState::Connected,
+            bytes_read: 0,
+            bytes_written: 0,
+            rate_bps: 0,
+            dropped: 0,
+            message: message.map(str::to_owned),
+        }
+    }
+
+    fn server_status(messages: &[Option<&str>]) -> ServerStatus {
+        ServerStatus {
+            streams: messages.iter().map(|m| status(*m)).collect(),
+            logs: vec![None; messages.len()],
+        }
+    }
+
+    #[test]
+    fn message_text_numbers_streams_from_zero_and_skips_empty() {
+        // C `strsvrstat` prints "(%d) %s " for a non-empty message (line 780).
+        let text = server_status(&[Some("a"), None, Some("b")]).message_text();
+        assert_eq!(text, "(0) a (2) b ");
+        let text = server_status(&[Some(""), Some("x")]).message_text();
+        assert_eq!(text, "(1) x ");
     }
 }
