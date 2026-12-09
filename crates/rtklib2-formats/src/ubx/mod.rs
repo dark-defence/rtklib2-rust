@@ -71,8 +71,8 @@ pub fn message_name(class: u8, id: u8) -> Option<&'static str> {
     use rxm_sfrb::RxmSfrb;
     use sfrbx::Sfrbx;
 
-    // One row per library type with `impl Message`. A change that adds such a type adds
-    // its row here and its triple to the test `names_of_decoded_messages`.
+    // One row per library type with `impl Message`. A change that adds such a type
+    // adds its row here and its triple to the test `names_of_decoded_messages`.
     let names: &[(u8, u8, &str)] = &[
         (AckAck::CLASS, AckAck::ID, AckAck::NAME),
         (AckNak::CLASS, AckNak::ID, AckNak::NAME),
