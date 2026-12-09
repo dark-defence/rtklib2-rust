@@ -18,6 +18,7 @@ use rtklib2_core::time::Time;
 
 /// Message numbers of the ephemeris messages.
 pub(super) const TYPE_1019: u16 = 1019;
+pub(super) const TYPE_1042: u16 = 1042;
 pub(super) const TYPE_1044: u16 = 1044;
 pub(super) const TYPE_1045: u16 = 1045;
 pub(super) const TYPE_1046: u16 = 1046;
@@ -30,6 +31,7 @@ const HALF_WEEK: f64 = 302_400.0;
 const REASON_SATELLITE: &str = "satellite number error";
 
 const P2_5: f64 = p2_neg(5);
+const P2_6: f64 = p2_neg(6);
 const P2_19: f64 = p2_neg(19);
 const P2_29: f64 = p2_neg(29);
 const P2_31: f64 = p2_neg(31);
@@ -38,8 +40,10 @@ const P2_32: f64 = p2_neg(32);
 const P2_34: f64 = p2_neg(34);
 const P2_43: f64 = p2_neg(43);
 const P2_46: f64 = p2_neg(46);
+const P2_50: f64 = p2_neg(50);
 const P2_55: f64 = p2_neg(55);
 const P2_59: f64 = p2_neg(59);
+const P2_66: f64 = p2_neg(66);
 
 /// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
 /// `src/rtcm3.c:815`).
@@ -76,6 +80,33 @@ const FNAV_CODE: i32 = (1 << 1) + (1 << 8);
 /// The data sources of a 1046 record: I/NAV, E1 and E5b (`(1<<0)+(1<<2)+(1<<9)`,
 /// `src/rtcm3.c:1450`).
 const INAV_CODE: i32 = (1 << 0) + (1 << 2) + (1 << 9);
+
+/// Bits of a 1042 body after the number (`i+499<=rtcm->len*8`, `src/rtcm3.c:1468`).
+const BODY_1042_BITS: usize = 499;
+
+/// Unit of `toc` and `toes` of 1042 in s (`*8.0`, `src/rtcm3.c:1474`).
+const TIME_UNIT_8: f64 = 8.0;
+
+/// Unit of the group delays of 1042 in s (`*1E-10`, `src/rtcm3.c:1494-1495`).
+const TGD_UNIT_1042: f64 = 1E-10;
+
+/// Bits of the AODE field of 1042 that C skips (`i+= 5`, `src/rtcm3.c:1473`).
+const AODE_BITS: usize = 5;
+
+/// The IODE of a BeiDou record is `toc` in units of this many seconds, modulo `IODE_MODULO`
+/// (`((int)(toc/720.0))%240`, `src/rtcm3.c:1515`).
+const IODE_UNIT_S: f64 = 720.0;
+const IODE_MODULO: i32 = 240;
+
+/// The BeiDou week number field has 13 bits: C completes it in steps of 8192 weeks and adds
+/// 4095 first to round (`src/rtcm3.c:216`); it takes the week 1 for a time before
+/// 2006-01-01 (`src/rtcm3.c:215`).
+const BDT_WEEK_MODULO: i64 = 8192;
+const BDT_WEEK_ROUND: i64 = 4095;
+const BDT_WEEK_MIN: i64 = 1;
+
+/// Seconds of a week.
+const WEEK_SECS: i64 = 604_800;
 
 /// Fit interval of 1044 in hours for the fit flag 0 and 1 (`getbitu(...)?4:2`,
 /// `src/rtcm3.c:1263`).
@@ -127,6 +158,11 @@ impl<'a> Fields<'a> {
     /// `getbitu` of `len` bits as a number.
     fn real(&mut self, len: usize) -> Result<f64, Error> {
         self.unsigned(len).map(f64::from)
+    }
+
+    /// Skips `len` bits.
+    fn skip(&mut self, len: usize) {
+        self.cursor.skip(len);
     }
 
     /// `getbits` of `len` bits as a number.
@@ -511,6 +547,112 @@ impl Rtcm3Decoder {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, fnav))
+    }
+
+    /// The BeiDou week of `week` (13 bits) with the BeiDou week of the time of the decoder,
+    /// at least 1. C: `adjbdtweek`, `src/rtcm3.c:211-217`: `week+(w-week+4095)/8192*8192`
+    /// with the integer division of C (toward zero).
+    fn full_beidou_week(week: u32, time: Time, number: u16) -> Result<i32, Error> {
+        let origin = Time::from_bdt_week(0, 0.0).map_err(|_| time_error(number))?;
+        let w = (time.gps_to_bdt().secs() - origin.secs())
+            .div_euclid(WEEK_SECS)
+            .max(BDT_WEEK_MIN);
+        let week = i64::from(week);
+        i32::try_from(week + (w - week + BDT_WEEK_ROUND) / BDT_WEEK_MODULO * BDT_WEEK_MODULO)
+            .map_err(|_| time_error(number))
+    }
+
+    /// Decodes a 1042 message: C `decode_type1042` (`src/rtcm3.c:1461-1533`).
+    pub(super) fn decode_1042(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        check_length(frame, BODY_1042_BITS)?;
+        let number = frame.number();
+        let mut f = Fields::new(frame);
+        let prn = f.unsigned(6)?;
+        let week = f.unsigned(13)?;
+        let sva = f.unsigned(4)?;
+        let idot = f.signed(14)? * P2_43 * SC2RAD;
+        f.skip(AODE_BITS);
+        let toc = f.real(17)? * TIME_UNIT_8;
+        let f2 = f.signed(11)? * P2_66;
+        let f1 = f.signed(22)? * P2_50;
+        let f0 = f.signed(24)? * P2_33;
+        let iodc = f.unsigned(5)?;
+        let crs = f.signed(18)? * P2_6;
+        let deln = f.signed(16)? * P2_43 * SC2RAD;
+        let m0 = f.signed(32)? * P2_31 * SC2RAD;
+        let cuc = f.signed(18)? * P2_31;
+        let e = f.real(32)? * P2_33;
+        let cus = f.signed(18)? * P2_31;
+        let sqrt_a = f.real(32)? * P2_19;
+        let toes = f.real(17)? * TIME_UNIT_8;
+        let cic = f.signed(18)? * P2_31;
+        let omg0 = f.signed(32)? * P2_31 * SC2RAD;
+        let cis = f.signed(18)? * P2_31;
+        let i0 = f.signed(32)? * P2_31 * SC2RAD;
+        let crc = f.signed(18)? * P2_6;
+        let omg = f.signed(32)? * P2_31 * SC2RAD;
+        let omgd = f.signed(24)? * P2_43 * SC2RAD;
+        let tgd1 = f.signed(10)? * TGD_UNIT_1042;
+        let tgd2 = f.signed(10)? * TGD_UNIT_1042;
+        let svh = f.unsigned(1)?;
+        let satellite = satellite(System::BeiDou, prn, number)?;
+        let time = self.time_for(number)?;
+        let mut week = Rtcm3Decoder::full_beidou_week(week, time, number)?;
+        let iode = ((toc / IODE_UNIT_S) as i32) % IODE_MODULO;
+        let bdt_toe = |week: i32| {
+            Time::from_bdt_week(week, toes)
+                .map(Time::bdt_to_gps)
+                .map_err(|_| time_error(number))
+        };
+        let tt = bdt_toe(week)? - time;
+        if tt < -HALF_WEEK {
+            week += 1;
+        } else if tt >= HALF_WEEK {
+            week -= 1;
+        }
+        let toe = bdt_toe(week)?;
+        let toc = Time::from_bdt_week(week, toc)
+            .map(Time::bdt_to_gps)
+            .map_err(|_| time_error(number))?;
+        let eph = Ephemeris {
+            iode,
+            iodc: iodc as i32,
+            sva: sva as u8,
+            svh,
+            week,
+            a: sqrt_a * sqrt_a,
+            e,
+            i0,
+            omg0,
+            omg,
+            m0,
+            deln,
+            omgd,
+            idot,
+            crc,
+            crs,
+            cuc,
+            cus,
+            cic,
+            cis,
+            toes,
+            f0,
+            f1,
+            f2,
+            ..blank(
+                satellite,
+                [toe, toc, time],
+                GroupDelay::BeiDou { tgd1, tgd2 },
+            )
+        };
+        // unchanged (`src/rtcm3.c:1525-1527`)
+        let unchanged = self.table(false).get(&satellite).is_some_and(|stored| {
+            (stored.toe - eph.toe).abs() < 1.0 && stored.iode == eph.iode && stored.iodc == eph.iodc
+        });
+        if unchanged {
+            return Ok(Rtcm3Output::NoData);
+        }
+        Ok(self.store_kepler(eph, false))
     }
 }
 
