@@ -89,3 +89,72 @@ fn length_error(number: u16) -> Error {
         reason: REASON_LENGTH,
     }
 }
+
+impl Rtcm3Decoder {
+    /// Decodes a message 1001 to 1004 or 1009 to 1012 (`src/rtcm3.c:2742-2753`). The result
+    /// is [`Rtcm3Output::Epoch`] when C returns 1 (the epoch is complete) and
+    /// [`Rtcm3Output::NoData`] when it returns 0 (more messages follow).
+    pub(super) fn decode_legacy(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        let number = frame.number();
+        let complete = match number {
+            TYPE_1001 | TYPE_1003 => self.decode_head_only(frame, &GPS)?,
+            TYPE_1009 | TYPE_1011 => self.decode_head_only(frame, &GLONASS)?,
+            _ => return Ok(Rtcm3Output::NoData),
+        };
+        if complete {
+            Ok(Rtcm3Output::Epoch(self.obs_epoch(number)?))
+        } else {
+            Ok(Rtcm3Output::NoData)
+        }
+    }
+
+    /// The header: `decode_head1001` (`src/rtcm3.c:301-334`) and `decode_head1009`
+    /// (`607-640`). A finished epoch is cleared first (`307`, `613`). The size is checked
+    /// before the station id; the time is completed last (`adjweek`, `adjday_glot`).
+    fn decode_head(&mut self, frame: &Rtcm3Frame, layout: &Layout) -> Result<Head, Error> {
+        let number = frame.number();
+        if self.obs_complete {
+            self.clear_obs();
+        }
+        if BODY_POS + layout.head_bits > frame.bit_len() {
+            return Err(length_error(number));
+        }
+        let mut cursor = Cursor::at(frame.buff(), BODY_POS);
+        let fields = (
+            cursor.unsigned(STATION_ID_BITS),
+            cursor.unsigned(layout.time_bits),
+            cursor.unsigned(1),
+            cursor.unsigned(COUNT_BITS),
+        );
+        let (Some(id), Some(raw_time), Some(sync), Some(count)) = fields else {
+            return Err(length_error(number));
+        };
+        // 12 bits: the value fits in a u16.
+        if !self.test_station_id(id as u16) {
+            return Err(Error::Rtcm3 {
+                number,
+                reason: REASON_STATION,
+            });
+        }
+        let time = f64::from(raw_time) * TIME_STEP;
+        let time = if layout.glonass {
+            self.adjday_glot(time, number)?
+        } else {
+            self.adjweek(time, number)?
+        };
+        Ok(Head {
+            satellites: count as usize,
+            sync: sync == 1,
+            time,
+        })
+    }
+
+    /// 1001, 1003, 1009 and 1011 (`decode_type1001`, `336-342`, and the same in `386-392`,
+    /// `642-648`, `691-697`): the header, then the flag of a complete epoch. Returns
+    /// `!sync`.
+    fn decode_head_only(&mut self, frame: &Rtcm3Frame, layout: &Layout) -> Result<bool, Error> {
+        let head = self.decode_head(frame, layout)?;
+        self.obs_complete = !head.sync;
+        Ok(!head.sync)
+    }
+}
