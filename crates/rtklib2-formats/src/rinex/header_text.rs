@@ -1,7 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Header lines of RINEX observation writer; navigation writer (RR-102) is to use same
-//! ones.
+//! Header lines of RINEX observation and navigation writers.
 //!
 //! One owner for lines with one C format: version and type line, `PGM / RUN BY / DATE`,
 //! `COMMENT`, `END OF HEADER`. Obs header: `src/rinex.c:2299-2307`, `2354`. Nav header:

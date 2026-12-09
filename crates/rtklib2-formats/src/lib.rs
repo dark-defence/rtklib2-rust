@@ -11,8 +11,9 @@
 //! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
 //! The module [`keywords`] replaces date, time and station keywords in file paths.
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
-//! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation text
-//! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`]); no file, no clock.
+//! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
+//! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
+//! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`]); no file, no clock.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
