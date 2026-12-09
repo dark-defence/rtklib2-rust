@@ -394,3 +394,84 @@ fn klobuchar_values(klobuchar: &Klobuchar) -> [f64; 8] {
     [a0, a1, a2, a3, b0, b1, b2, b3]
 }
 
+/// Writes ionosphere lines of the systems of the file. C: `out_iono`,
+/// `src/rinex.c:2627-2647`; the mask is all systems for the mixed file (`2770`) and the
+/// system of the file for the others (`3116`, `3150`, `3184`, `3218`).
+fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Result {
+    let version = header.version;
+    let ion = &header.ionosphere;
+    let mixed = header.kind == NavFileKind::Mixed;
+    let wanted = |system: System| {
+        header.has_system(system) && (mixed || kind_system(header.kind) == Some(system))
+    };
+    if wanted(System::Gps)
+        && let Some(klobuchar) = &ion.gps
+    {
+        let tag = if version <= VERSION_2_11 { "" } else { "GPS" };
+        write_ion_system(out, tag, &klobuchar_values(klobuchar))?;
+    }
+    if wanted(System::Galileo)
+        && version >= VERSION_2_12
+        && let Some(values) = &ion.galileo
+    {
+        write_ion_system(out, "GAL", values)?;
+    }
+    if wanted(System::Qzss)
+        && version >= VERSION_3_02
+        && let Some(klobuchar) = &ion.qzss
+    {
+        write_ion_system(out, "QZS", &klobuchar_values(klobuchar))?;
+    }
+    if wanted(System::BeiDou)
+        && version >= VERSION_3_02
+        && let Some(klobuchar) = &ion.beidou
+    {
+        write_ion_system(out, "BDS", &klobuchar_values(klobuchar))?;
+    }
+    if wanted(System::Navic)
+        && version >= VERSION_3_03
+        && let Some(klobuchar) = &ion.navic
+    {
+        write_ion_system(out, "IRN", &klobuchar_values(klobuchar))?;
+    }
+    Ok(())
+}
+
+/// Writes header of RINEX navigation file.
+///
+/// C: `outrnxnavh` (`src/rinex.c:2736-2775`) for [`NavFileKind::Mixed`], `outrnxgnavh`
+/// (`2903-2931`) for GLONASS, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh`
+/// (`3095-3223`) for the others. Lines in C order: version, program, comments, ionosphere
+/// (not for GLONASS), end. `TIME SYSTEM CORR` and `LEAP SECONDS` are not written (epic).
+///
+/// Gates, `Ok(false)` and nothing written: Galileo kind below 2.12, QZSS and BeiDou kinds
+/// below 3.02, NavIC kind below 3.03. Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00
+/// too): [`Error::UnsupportedVersion`] (KD-NW1). Known differences: module doc.
+pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool, Error> {
+    check_version(header.version)?;
+    if !header_is_written(header.kind, header.version) {
+        return Ok(false);
+    }
+    let is_v2 = header.version <= VERSION_2_LAST;
+    // C: `src/rinex.c:2745-2761`, `2912-2918`, `3106-3107` and its siblings.
+    let (file_type, system) = match (header.kind, is_v2) {
+        (NavFileKind::Mixed, true) => (TYPE_GPS_V2, ""),
+        (NavFileKind::Mixed, false) => (TYPE_GNSS, mixed_system_text(&header.systems)),
+        (NavFileKind::Glonass, true) => (TYPE_GLONASS_V2, ""),
+        (NavFileKind::Glonass, false) => (TYPE_GNSS, TEXT_GLONASS),
+        (NavFileKind::Galileo, _) => (TYPE_GNSS, TEXT_GALILEO),
+        (NavFileKind::Qzss, _) => (TYPE_GNSS, TEXT_QZSS),
+        (NavFileKind::BeiDou, _) => (TYPE_GNSS, TEXT_BEIDOU),
+        (NavFileKind::NavIc, _) => (TYPE_GNSS, TEXT_NAVIC),
+    };
+    write_version_line(out, header.version, file_type, system)?;
+    write_program_line(out, &header.program, &header.run_by, &header.date)?;
+    write_comment_lines(out, &header.comments)?;
+    // C: `outrnxgnavh` has no `out_iono` call (`src/rinex.c:2927`).
+    if header.kind != NavFileKind::Glonass {
+        write_ionosphere(out, header)?;
+    }
+    write_end_of_header(out)?;
+    Ok(true)
+}
+
