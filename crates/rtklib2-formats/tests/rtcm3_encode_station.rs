@@ -89,3 +89,87 @@ fn height_out_of_range_equals_c_str2str() {
     let bytes = encode_joined(&mut encoder, &[1005, 1006, 1007, 1008, 1033]);
     assert_eq!(bytes, read_bytes("rtcm/str2str_station_c.rtcm3"));
 }
+
+/// A frame that the reader gives is written again with the same bytes: header and CRC-24Q
+/// of every message of two public files (their frames are contiguous from the byte
+/// `start`; the C bytes of the files are the expected value, not the encoder).
+#[test]
+fn public_frames_are_written_again() {
+    for (file, start, end, count) in [
+        ("rtcm/testglo.rtcm3", 58, None, 429),
+        ("rtcm/GMSD7_20121014.rtcm3", 0, Some(261_842), 1143),
+    ] {
+        let bytes = read_bytes(file);
+        let end = end.unwrap_or(bytes.len());
+        let frames = read_frames(&bytes);
+        assert_eq!(frames.len(), count, "{file}");
+        let joined: Vec<u8> = frames.iter().flat_map(Rtcm3Frame::to_bytes).collect();
+        assert_eq!(joined, bytes[start..end], "{file}");
+    }
+}
+
+/// Agreement only, no C result: the station messages of two public files go through the
+/// decoder of this crate and the encoder, and come out as they went in. Message 1005 of
+/// `testglo.rtcm3` has the GLONASS indicator and the oscillator indicator 0; C writes both
+/// as 1 (`src/rtcm3e.c:538`, `542`), so these 2 bits differ.
+#[test]
+fn public_station_frames_encode_again() {
+    let bytes = read_bytes("rtcm/GMSD7_20121014.rtcm3");
+    let mut decoder = Rtcm3Decoder::new();
+    let mut checked = 0;
+    for frame in read_frames(&bytes) {
+        if ![1007, 1008, 1033].contains(&frame.number()) {
+            continue;
+        }
+        decoder.decode_frame(&frame).expect("decode");
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_station(decoder.station().clone());
+        encoder
+            .set_station_id(decoder.station().station_id.expect("id"))
+            .unwrap();
+        let again = encoder.encode(frame.number(), false).unwrap();
+        assert_eq!(again.to_bytes(), frame.to_bytes(), "{}", frame.number());
+        checked += 1;
+    }
+    assert_eq!(checked, 84);
+    let bytes = read_bytes("rtcm/testglo.rtcm3");
+    let mut decoder = Rtcm3Decoder::new();
+    let mut checked = 0;
+    for frame in read_frames(&bytes) {
+        if frame.number() != 1005 {
+            continue;
+        }
+        decoder.decode_frame(&frame).expect("decode");
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_station(decoder.station().clone());
+        let again = encoder.encode(1005, false).unwrap();
+        let differing: Vec<usize> = (0..frame.payload().len() * 8)
+            .filter(|&bit| bit_of(frame.payload(), bit) != bit_of(again.payload(), bit))
+            .collect();
+        assert_eq!(differing, [31, 72]);
+        assert_eq!(bit_of(frame.payload(), 31), 0);
+        assert_eq!(bit_of(again.payload(), 31), 1);
+        checked += 1;
+    }
+    assert_eq!(checked, 19);
+}
+
+/// The bit `index` of a payload, bit 0 first.
+fn bit_of(payload: &[u8], index: usize) -> u8 {
+    payload[index / 8] >> (7 - index % 8) & 1
+}
+
+/// The encoder and the station can be made and read outside the crate.
+#[test]
+fn encoder_builds_outside_the_crate() {
+    for encoder in [Rtcm3Encoder::new(), Rtcm3Encoder::default()] {
+        assert_eq!(encoder.station_id(), 0);
+        assert_eq!(*encoder.station(), StationInfo::default());
+    }
+    let mut station = StationInfo::default();
+    station.position = [1.0, 2.0, 3.0];
+    station.antenna_setup = 9;
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_station(station.clone());
+    assert_eq!(*encoder.station(), station);
+}
