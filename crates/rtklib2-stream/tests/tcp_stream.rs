@@ -99,3 +99,80 @@ fn client_reads_writes_and_connects_again_after_the_peer_closed() {
     // Two accepts on the one listener: the second is the new connection.
     let _second = accept_before(&listener);
 }
+
+/// Rule 5: a connection with no data for the timeout is closed (message `timeout`) and
+/// made again after the reconnect interval (C `waittcpcli` lines 1505-1510).
+#[test]
+fn client_connects_again_after_inactivity() {
+    const INACTIVE: Duration = Duration::from_millis(300);
+    let (listener, address) = listener();
+    let mut client = client_to(address, Some(INACTIVE));
+    // The connect is inside the first read, so the connection is not older than this.
+    let before = Instant::now();
+    read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
+    let _first = accept_before(&listener);
+    read_while(&mut client, |c, _| {
+        c.message().as_deref() == Some("timeout")
+    });
+    assert!(before.elapsed() >= INACTIVE, "{:?}", before.elapsed());
+    assert_eq!(client.state(), StreamState::Waiting);
+    read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
+    // Two accepts on the one listener: the second is the new connection.
+    let _second = accept_before(&listener);
+}
+
+/// Rule 6: a write counts as activity (C `writetcpcli` line 1556). A client with a
+/// timeout of 300 ms that writes every 100 ms and gets nothing stays on one connection
+/// for 1 s. A run in which a sleep took too long (a gap of half the timeout) proves
+/// nothing, so it is made again; a slow runner cannot fail the test by that.
+#[test]
+fn client_writes_count_as_activity() {
+    const INACTIVE: Duration = Duration::from_millis(300);
+    const PERIOD: Duration = Duration::from_millis(100);
+    const SPAN: Duration = Duration::from_secs(1);
+    const RUNS: usize = 5;
+    for _ in 0..RUNS {
+        let (listener, address) = listener();
+        let mut client = client_to(address, Some(INACTIVE));
+        read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
+        let _peer = accept_before(&listener);
+        let end = Instant::now() + SPAN;
+        let mut last = Instant::now();
+        let mut longest_gap = Duration::ZERO;
+        while Instant::now() < end {
+            std::thread::sleep(PERIOD);
+            longest_gap = longest_gap.max(last.elapsed());
+            client.write(b"x").expect("write");
+            last = Instant::now();
+        }
+        if longest_gap >= INACTIVE / 2 {
+            continue;
+        }
+        assert_ne!(client.state(), StreamState::Waiting);
+        match listener.accept() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("second connection: {other:?}"),
+        }
+        return;
+    }
+    panic!("every run had a gap that is too long for the timeout");
+}
+
+/// Rule 7 and the client half of rule 12: no listener gives `Ok(0)`, state `Waiting`
+/// and a message that starts with `connect error (`. A call takes at least the poll
+/// time (a sleep is never shorter; the measure starts before the call). No time of
+/// the connect is asserted (on Windows a refused connect may take long).
+#[test]
+fn client_without_listener_waits_and_says_why() {
+    const POLL: Duration = Duration::from_millis(10);
+    let (listener, address) = listener();
+    drop(listener);
+    let mut client = client_to(address, Some(Duration::from_secs(2)));
+    let mut buffer = [0u8; 8];
+    let start = Instant::now();
+    assert_eq!(client.read(&mut buffer).expect("read"), 0);
+    assert!(start.elapsed() >= POLL);
+    assert_eq!(client.state(), StreamState::Waiting);
+    let message = client.message().expect("message");
+    assert!(message.starts_with("connect error ("), "{message}");
+}
