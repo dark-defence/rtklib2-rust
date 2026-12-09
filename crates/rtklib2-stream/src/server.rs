@@ -1448,20 +1448,33 @@ mod tests {
         });
         let done = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&done);
+        let stop_flag = Arc::clone(&server.stop);
         let stopper = std::thread::spawn(move || {
-            let _ = server.stop();
+            let status = server.stop();
             flag.store(true, Ordering::SeqCst);
+            status
         });
+        // No block is written after the stop flag is set: wait for it, then open.
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
         std::thread::sleep(Duration::from_millis(100));
         assert!(
             !done.load(Ordering::SeqCst),
             "stop returned during the write"
         );
         gate.open();
-        stopper.join().expect("stop thread");
-        for probe in [input_probe, slow_probe, fast_probe] {
+        let status = stopper.join().expect("stop thread");
+        for probe in [&input_probe, &slow_probe, &fast_probe] {
             assert!(probe.dropped.load(Ordering::SeqCst));
         }
+        // Output 1 took the block of its first write only; every other block of it
+        // is counted as dropped, so the counts of each output add up to the input.
+        let read = status.streams[0].bytes_read;
+        assert_eq!(read, (BLOCKS * BLOCK) as u64);
+        assert_eq!(status.streams[1].bytes_written, BLOCK as u64);
+        for output in &status.streams[1..] {
+            assert_eq!(output.bytes_written + output.dropped, read);
+        }
+        assert_eq!(status.streams[2].dropped, 0);
     }
 
     /// Bytes in a test block.
