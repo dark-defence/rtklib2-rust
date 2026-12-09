@@ -123,21 +123,26 @@ fn client_connects_again_after_inactivity() {
 }
 
 /// Rule 6: a write counts as activity (C `writetcpcli` line 1556). A client with a
-/// timeout of 300 ms that writes every 100 ms and gets nothing stays on one connection
-/// for 1 s. A run in which a sleep took too long (a gap of half the timeout) proves
-/// nothing, so it is made again; a slow runner cannot fail the test by that.
+/// timeout of 600 ms that writes every 5 ms and gets nothing stays on one connection
+/// for 1.5 s, longer than the timeout and the reconnect interval together. The write
+/// period is far under the timeout, so a sleep that wakes 100 to 200 ms late cannot
+/// make the client time out. A run with a gap of half the timeout (a stalled runner)
+/// proves nothing, so it is made again; when every run stalls the panic text lists the
+/// gaps that were measured.
 #[test]
 fn client_writes_count_as_activity() {
-    const INACTIVE: Duration = Duration::from_millis(300);
-    const PERIOD: Duration = Duration::from_millis(100);
-    const SPAN: Duration = Duration::from_secs(1);
-    const RUNS: usize = 5;
+    const INACTIVE: Duration = Duration::from_millis(600);
+    const PERIOD: Duration = Duration::from_millis(5);
+    const SPAN: Duration = Duration::from_millis(1500);
+    const RUNS: usize = 3;
+    let mut stalls = Vec::new();
     for _ in 0..RUNS {
         let (listener, address) = listener();
         let mut client = client_to(address, Some(INACTIVE));
         read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
         let _peer = accept_before(&listener);
         let end = Instant::now() + SPAN;
+        // Time from one write to the next call of `write`: the sleep and nothing else.
         let mut last = Instant::now();
         let mut longest_gap = Duration::ZERO;
         while Instant::now() < end {
@@ -147,6 +152,7 @@ fn client_writes_count_as_activity() {
             last = Instant::now();
         }
         if longest_gap >= INACTIVE / 2 {
+            stalls.push(longest_gap);
             continue;
         }
         assert_ne!(client.state(), StreamState::Waiting);
@@ -156,7 +162,7 @@ fn client_writes_count_as_activity() {
         }
         return;
     }
-    panic!("every run had a gap that is too long for the timeout");
+    panic!("every run had a gap of half the timeout or more: {stalls:?}");
 }
 
 /// Rule 7 and the client half of rule 12: no listener gives `Ok(0)`, state `Waiting`
