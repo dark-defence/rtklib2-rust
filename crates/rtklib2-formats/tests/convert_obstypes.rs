@@ -44,8 +44,8 @@ const ALL_SYSTEMS: [System; 7] = [
 
 /// Systems that C keeps for version 2.11: `sys_GRS|SYS_GAL` is GPS, GLONASS, SBAS and
 /// Galileo (`src/convrnx.c:1470`, `1480`). C limits `navsys` by version before the scan
-/// (`src/convrnx.c:1479-1484`) and `scan_file` gets that copy (`1493`). Above 3.02 there
-/// is no limit.
+/// (`src/convrnx.c:1479-1484`); `convrnx_s` gets that copy (`1493`) and gives it to
+/// `scan_file` (`1332`). Above 3.02 there is no limit.
 const SYSTEMS_2_11: [System; 4] = [System::Gps, System::Glonass, System::Galileo, System::Sbas];
 
 /// RINEX version number 2.11 (run 1).
@@ -248,11 +248,11 @@ fn local_convert_obstypes() {
 
     // Run 1, version 2.11: one list; the count of the record N04.
     let lines_c = type_lines(&text_2, LABEL_TYPES_2);
-    let lines_rust = written_type_lines(211, &plain, first);
+    let lines_rust = written_type_lines(VERSION_2_11, &plain, first);
     assert!(!lines_c.is_empty(), "T3 run 1 has type lines");
     assert!(lines_rust == lines_c, "T4 run 1 type lines equal C");
     assert!(
-        written_type_lines(211, &plain_reversed, first) == lines_c,
+        written_type_lines(VERSION_2_11, &plain_reversed, first) == lines_c,
         "T4b run 1 type lines equal C for the reverse scan order"
     );
     assert!(
