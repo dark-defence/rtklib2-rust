@@ -1,0 +1,938 @@
+//! The byte stream interface and the stream kinds file, standard input and output,
+//! and serial port.
+//!
+//! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
+//! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
+//! functions `stropen`, `strread`, `strwrite`, `strstat` and `strsetopt`
+//! (`src/stream.c` lines 2805, 2906, 2956, 3004 and 3112).
+//!
+//! # Known differences from C
+//!
+//! - KD-S1: a serial read error. C gives 0 bytes and the state stays 2
+//!   (`readserial` line 532, `stateserial` line 570). The port gives `Err` from
+//!   `read`, the state `Error` and the error text in `message()` (rule E13 of epic
+//!   RR-82).
+//! - KD-S2: a serial write. C writes what the device takes, and a failure sets the
+//!   state -1 (`writeserial` lines 555-561, `stateserial` line 570). The port writes
+//!   all bytes or gives `Err` (at once on a device error, else after the 3 s timeout
+//!   of [`SerialPort::write_all`](crate::serial::SerialPort::write_all)), and the state
+//!   is `Error`.
+//! - KD-S3: standard input. C on Windows reads nothing (`readfile` lines 837-838). The
+//!   port reads it on every platform. At the end of input the port state is `Closed`
+//!   and `message()` is `end of input`; C keeps the state 2 (`statefile` line 788) and
+//!   reads 0 bytes.
+//! - KD-S4: the end of a plain file. C sets the message `end` (`readfile` line 882);
+//!   the port message is `end of file`. C sets it in the read that gives the last
+//!   bytes when they are fewer than asked; the port sets it in the first read that
+//!   gives 0 bytes. In both the message stays and no byte that is added to the file
+//!   later is read. C reads with `fread` (line 879) and never clears the end-of-file
+//!   indicator: no `clearerr`, no new open; the `fseek` of lines 859-861 runs only with
+//!   a time tag file (RR-90). By the C standard (C11 7.21.7.1, 7.21.8.1) and the macOS
+//!   page `getc(3)` a read with the indicator set gives no byte. Not checked by a run
+//!   of C: a C library that does not keep the indicator reads the added bytes.
+//! - KD-S5: the length of the message. C cuts it at 1023 bytes (`MAXSTRMSG` 1024,
+//!   `rtklib.h` line 284; `strstat` line 3012). The port keeps the whole text.
+//! - KD-S6: a long serial port text. C copies the text before the first `:` into
+//!   `port[128]` with no length check (`openserial` lines 387, 390) and on Unix opens
+//!   `/dev/` and at most 122 bytes of it (line 460). The port opens `/dev/` and the
+//!   whole text.
+//! - KD-S7: after a failure of a serial port each later `read` and `write` gives `Err`
+//!   of the same kind and text and does not use the device; the state stays `Error`
+//!   and `message()` is the error text. C keeps the state -1 after a write failure
+//!   (`writeserial` line 561, `stateserial` line 570) but uses the device again in each
+//!   call; after a read failure its state stays 2 (line 532). The C message stays the
+//!   device name (line 486; Windows line 458).
+//! - KD-S8: a failed read of standard input. C gives 0 bytes and the state stays 2
+//!   (`readfile` line 835, `statefile` line 788). The port gives `Err`, the state
+//!   `Error` and the error text in `message()`, and each later `read` gives `Err` again
+//!   (rule E13 of epic RR-82).
+//! - KD-S9: a failed read or write of a plain file, or a failed write of standard
+//!   output. C gives the count of `fread` or `fwrite`, maybe 0 or a part, and the
+//!   state stays 2 (`readfile` line 879, `writefile` line 921, `statefile` line 788).
+//!   The port gives `Err`, the state `Error` and the error text in `message()`; each
+//!   later `read` and `write` gives `Err` of the same kind and text (rule E13 of epic
+//!   RR-82). A part of the bytes may be written before the `Err`.
+//!
+//! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
+//! TCP, NTRIP, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and a file
+//! path with a time keyword (`%Y`, `%h` and the others of
+//! `rtklib2_formats::keywords::has_time_keyword`; RR-90).
+
+use std::io;
+use std::time::{Duration, Instant};
+
+use crate::Error;
+use crate::file::FileStream;
+use crate::path::{Direction, StreamPath, parse_file_path};
+use crate::serial::{SerialPort, SerialSettings};
+use crate::stdio::{StdinStream, StdoutStream};
+use rtklib2_formats::keywords::has_time_keyword;
+
+/// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
+const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
+
+/// How long a `read` waits for data at most. Start value, not tested on a receiver: the
+/// C cycle of `str2str` is 10 ms (`opts[4]`, `str2str.c` line 295, `streamsvr.c` line
+/// 658).
+pub(crate) const POLL_TIME: Duration = Duration::from_millis(10);
+
+/// Default timeout, 10 s (`opts[0]`, `str2str.c` line 295; `streamsvr.c` line 655).
+const DEFAULT_TIMEOUT: Duration = Duration::from_millis(10_000);
+/// Default reconnect interval, 10 s (`opts[1]`, `str2str.c` line 295).
+const DEFAULT_RECONNECT: Duration = Duration::from_millis(10_000);
+/// Default window of the data rate, 2 s (`opts[2]`, `str2str.c` line 295).
+const DEFAULT_RATE_WINDOW: Duration = Duration::from_millis(2_000);
+/// Default buffer size, 32768 bytes (`opts[3]`, `str2str.c` line 295).
+const DEFAULT_BUFFER_SIZE: usize = 32_768;
+/// Default file swap margin, 30 s (`opts[6]`, `str2str.c` line 295; it goes to
+/// `stropt[4]` at `streamsvr.c` line 656).
+const DEFAULT_SWAP_MARGIN: Duration = Duration::from_secs(30);
+
+/// Least timeout above 0 (`strsetopt`, `src/stream.c` line 3117).
+const MIN_TIMEOUT: Duration = Duration::from_millis(1_000);
+/// Least reconnect interval (`strsetopt`, `src/stream.c` line 3118).
+const MIN_RECONNECT: Duration = Duration::from_millis(1_000);
+/// Least window of the data rate (`strsetopt`, `src/stream.c` line 3119).
+const MIN_RATE_WINDOW: Duration = Duration::from_millis(100);
+/// Least buffer size (`strsetopt`, `src/stream.c` line 3120).
+const MIN_BUFFER_SIZE: usize = 4_096;
+
+/// Unix device folder of a serial port (`openserial`, `src/stream.c` line 460:
+/// `sprintf(dev,"/dev/%.*s",...)`).
+#[cfg(unix)]
+const DEVICE_PREFIX: &str = "/dev/";
+
+/// State of a stream (`strstat`, `src/stream.c` lines 3002-3037).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamState {
+    /// Failed (C -1).
+    Error,
+    /// Closed (C 0).
+    Closed,
+    /// Waiting for a connection (C 1).
+    Waiting,
+    /// Open, no data in the last 200 ms (C 2).
+    Connected,
+    /// Open, data moved in the last 200 ms (C 3).
+    Active,
+}
+
+/// A byte stream: one interface for every stream kind.
+///
+/// # Read contract
+///
+/// - `Ok(n)` with `n > 0` is data.
+/// - `Ok(0)` is "no data in this call" (a read timeout, an empty buffer, an
+///   interruption). The caller reads again.
+/// - An end of stream never shows only as `Ok(0)`: the kind changes [`state`] and
+///   [`message`] in the same call, or `read` gives `Err`. A timeout and an end of
+///   stream never look the same.
+/// - Exception, as C `readfile` (`src/stream.c` lines 817-886): a plain file at its
+///   end gives `Ok(0)` and stays [`StreamState::Connected`] (`Active` within 200 ms of
+///   data); [`message`] is `end of file` from then on, and bytes that are added to the
+///   file later are not read (KD-S4).
+///
+/// A stream opened for output gives `Ok(0)` from `read`, and a stream opened for input
+/// gives `Ok(0)` from `write`, with no change of the state (C `strread` line 2914 and
+/// `strwrite` line 2964). Standard input and output are such streams: C opens them as a
+/// file with an empty path (`src/stream.c` lines 608-610). A serial port works both
+/// ways, whatever the direction: C `strsvrstart` opens every kind but a file for read
+/// and write (`src/streamsvr.c` lines 685-690).
+///
+/// [`state`]: ByteStream::state
+/// [`message`]: ByteStream::message
+pub trait ByteStream: Send {
+    /// Reads bytes into `buffer` and gives how many were read.
+    ///
+    /// Waits for data for at most a short poll time (10 ms).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the read fails. After an `Err` the stream has failed: the
+    /// state is `Error`, `message()` is the error text, and each later `read` or
+    /// `write` that the direction allows gives `Err` of the same kind and text (KD-S7
+    /// to KD-S9).
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error>;
+
+    /// Writes `bytes` and gives how many were taken.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the write fails; a part of `bytes` may be written. After an
+    /// `Err` the stream has failed, as for `read`.
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error>;
+
+    /// State of the stream. [`StreamState::Active`] when data moved in the last 200
+    /// ms.
+    fn state(&self) -> StreamState;
+
+    /// Last status text, `None` when there is none.
+    fn message(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Options of the streams (C `strsetopt`, `src/stream.c` lines 3099-3122).
+///
+/// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
+/// that is under its limit. The file kinds of this crate version use no option yet; the
+/// network kinds use them.
+///
+/// [`checked`]: StreamOptions::checked
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamOptions {
+    /// Inactive timeout. `None`: no timeout (C 0).
+    pub timeout: Option<Duration>,
+    /// Interval to reconnect.
+    pub reconnect: Duration,
+    /// Averaging time of the data rate.
+    pub rate_window: Duration,
+    /// Receive and send buffer size in bytes.
+    pub buffer_size: usize,
+    /// File swap margin.
+    pub swap_margin: Duration,
+}
+
+impl Default for StreamOptions {
+    /// The values that `str2str` gives to `strsetopt`: timeout 10 s, reconnect 10 s,
+    /// rate window 2 s, buffer 32768 bytes, swap margin 30 s (`str2str.c` line 295).
+    fn default() -> Self {
+        StreamOptions {
+            timeout: Some(DEFAULT_TIMEOUT),
+            reconnect: DEFAULT_RECONNECT,
+            rate_window: DEFAULT_RATE_WINDOW,
+            buffer_size: DEFAULT_BUFFER_SIZE,
+            swap_margin: DEFAULT_SWAP_MARGIN,
+        }
+    }
+}
+
+impl StreamOptions {
+    /// Raises each value that is under its limit, as C `strsetopt` does
+    /// (`src/stream.c` lines 3117-3121).
+    ///
+    /// - `timeout`: `Some(0)` becomes `None` (C 0: no timeout); a value above 0 and
+    ///   under 1 s becomes 1 s.
+    /// - `reconnect`: at least 1 s.
+    /// - `rate_window`: at least 100 ms.
+    /// - `buffer_size`: at least 4096 bytes.
+    /// - `swap_margin`: no limit (C raises a negative value to 0; a `Duration` has
+    ///   none).
+    #[must_use]
+    pub fn checked(mut self) -> Self {
+        self.timeout = match self.timeout {
+            Some(timeout) if timeout.is_zero() => None,
+            Some(timeout) => Some(timeout.max(MIN_TIMEOUT)),
+            None => None,
+        };
+        self.reconnect = self.reconnect.max(MIN_RECONNECT);
+        self.rate_window = self.rate_window.max(MIN_RATE_WINDOW);
+        self.buffer_size = self.buffer_size.max(MIN_BUFFER_SIZE);
+        self
+    }
+}
+
+/// Opens the stream of `path`.
+///
+/// A file opens read only for [`Direction::Input`] and write only for
+/// [`Direction::Output`] (the folder of an output file is made). [`StreamPath::Stdio`]
+/// is standard input or output. A serial port opens both ways; its read timeout is the
+/// poll time. `options` are for the kinds that come later.
+///
+/// # Errors
+///
+/// - [`Error::Unsupported`]: the kind is TCP, NTRIP or UDP, a file has an option
+///   other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file path has a
+///   time keyword (RR-90).
+/// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
+///   the serial port cannot be opened.
+/// - [`Error::Io`]: the reader thread of standard input cannot start.
+/// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
+/// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
+///   changed is empty or has a bad `::` option.
+///
+/// # Example
+///
+/// ```
+/// use rtklib2_stream::path::{parse_stream, Direction};
+/// use rtklib2_stream::stream::{open_stream, StreamOptions};
+///
+/// # fn main() -> Result<(), rtklib2_stream::Error> {
+/// let (path, _format) = parse_stream("tcpcli://host:5000", Direction::Input)?;
+/// let result = open_stream(&path, Direction::Input, &StreamOptions::default());
+/// assert!(result.is_err()); // TCP is not supported yet
+/// # Ok(())
+/// # }
+/// ```
+pub fn open_stream(
+    path: &StreamPath,
+    direction: Direction,
+    _options: &StreamOptions,
+) -> Result<Box<dyn ByteStream>, Error> {
+    match path {
+        StreamPath::File(file) => {
+            // `file.path` holds no `::` (the parser cuts the text at the first `::`, as
+            // C `openfile` line 719), so `parse_file_path` of it gives the defaults. A
+            // field off its default is a file option (RR-90).
+            if *file != parse_file_path(&file.path)? {
+                return Err(Error::Unsupported("file options"));
+            }
+            // C replaces the time keywords with the time of the open (`reppath`,
+            // `src/stream.c` line 613); that needs the clock (RR-90). `%r` and `%b`
+            // stay as they are, as in C (empty rover and base, `src/rtkcmn.c` lines
+            // 3520-3521).
+            if has_time_keyword(&file.path) {
+                return Err(Error::Unsupported("path keywords"));
+            }
+            Ok(Box::new(FileStream::open(&file.path, direction)?))
+        }
+        StreamPath::Stdio => match direction {
+            Direction::Input => Ok(Box::new(StdinStream::new()?)),
+            Direction::Output => Ok(Box::new(StdoutStream::new())),
+        },
+        StreamPath::Serial { port, settings } => Ok(Box::new(SerialStream::open(port, settings)?)),
+        StreamPath::TcpServer { .. } => Err(Error::Unsupported("tcpsvr")),
+        StreamPath::TcpClient { .. } => Err(Error::Unsupported("tcpcli")),
+        StreamPath::NtripClient(_) => Err(Error::Unsupported("ntrip")),
+        StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
+        StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
+        StreamPath::UdpServer { .. } => Err(Error::Unsupported("udpsvr")),
+        StreamPath::UdpClient { .. } => Err(Error::Unsupported("udpcli")),
+    }
+}
+
+/// The state of a stream that is open, with the rule of C `strstat` (`src/stream.c`
+/// line 3035): `Connected` is `Active` when data moved at most 200 ms before `now`.
+///
+/// `last_data` is when a read gave bytes or a write took bytes (C lines 2934-2936 and
+/// 2984-2986). Another state stays as it is.
+pub(crate) fn active_state(
+    state: StreamState,
+    last_data: Option<Instant>,
+    now: Instant,
+) -> StreamState {
+    match last_data {
+        Some(last) if state == StreamState::Connected => {
+            if now.saturating_duration_since(last) <= ACTIVE_WINDOW {
+                StreamState::Active
+            } else {
+                StreamState::Connected
+            }
+        }
+        _ => state,
+    }
+}
+
+/// When data moved last. Kinds keep one and call [`active_state`].
+#[derive(Debug, Default)]
+pub(crate) struct Activity {
+    last_data: Option<Instant>,
+}
+
+impl Activity {
+    /// Notes that `count` bytes moved (nothing for 0).
+    pub(crate) fn moved(&mut self, count: usize) {
+        if count > 0 {
+            self.last_data = Some(Instant::now());
+        }
+    }
+
+    /// `base` with the active rule applied.
+    pub(crate) fn state(&self, base: StreamState) -> StreamState {
+        active_state(base, self.last_data, Instant::now())
+    }
+}
+
+/// The device name of a serial port text. Unix: `/dev/` and the port text (C line 460).
+/// Windows: the port text as it is, because `serial2` adds the `\\.\` of C line 406.
+fn device_name(port: &str) -> String {
+    #[cfg(unix)]
+    {
+        format!("{DEVICE_PREFIX}{port}")
+    }
+    #[cfg(not(unix))]
+    {
+        port.to_owned()
+    }
+}
+
+/// A failure that a stream keeps: each later call gives it again (KD-S7 to KD-S9).
+///
+/// Keeps the kind and the text of the `io::Error`, so a later error has the same kind
+/// and the same text.
+#[derive(Debug, Default)]
+pub(crate) struct Failure {
+    kept: Option<(io::ErrorKind, String)>,
+}
+
+impl Failure {
+    /// `Err` with the kept kind and text when a failure is kept, else `Ok`.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        match &self.kept {
+            Some((kind, text)) => Err(Error::Io(io::Error::new(*kind, text.clone()))),
+            None => Ok(()),
+        }
+    }
+
+    /// Keeps the first failure and gives `error` back. An `Error::Io` keeps its kind and
+    /// its text without the prefix of the `Error` display; another variant keeps the
+    /// kind `Other` and its display text.
+    pub(crate) fn keep(&mut self, error: Error) -> Error {
+        if self.kept.is_none() {
+            self.kept = Some(match &error {
+                Error::Io(io_error) => (io_error.kind(), io_error.to_string()),
+                other => (io::ErrorKind::Other, other.to_string()),
+            });
+        }
+        error
+    }
+
+    /// True when a failure is kept.
+    pub(crate) fn is_set(&self) -> bool {
+        self.kept.is_some()
+    }
+
+    /// The text of the kept failure.
+    pub(crate) fn text(&self) -> Option<&str> {
+        self.kept.as_ref().map(|(_, text)| text.as_str())
+    }
+}
+
+/// A serial port as a byte stream. Works both ways.
+///
+/// Known differences: KD-S1, KD-S2, KD-S6 and KD-S7 in the [module documentation](self).
+#[derive(Debug)]
+pub struct SerialStream {
+    port: SerialPort,
+    activity: Activity,
+    failure: Failure,
+}
+
+impl SerialStream {
+    /// Opens the serial port named `port` (for example `ttyACM0`, as in the C stream
+    /// text; on Unix the device is `/dev/` and the text, on Windows `COM3`). The read
+    /// timeout of `settings` is replaced by the poll time of 10 ms.
+    /// C reads without a wait (`O_NONBLOCK`, `src/stream.c` line 466; Windows line 358),
+    /// and its server loop waits its cycle of 10 ms (`src/streamsvr.c` line 658).
+    /// [`SerialPort::open`] keeps the read timeout of `settings`.
+    ///
+    /// Discards the bytes that the port has received and not read yet and the bytes
+    /// not sent yet (C `tcflush` with `TCIOFLUSH`, `src/stream.c` line 485; Windows
+    /// `PurgeComm`, line 438); as in C, a failed discard is no error.
+    /// [`SerialPort::open`] discards nothing. `message()` is the device name (C lines
+    /// 486 and 458) until a failure.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Open`] with the device name when the port cannot be opened, and
+    /// [`Error::InvalidSerialSetting`] as for [`SerialPort::open`].
+    pub fn open(port: &str, settings: &SerialSettings) -> Result<SerialStream, Error> {
+        let mut settings = settings.clone();
+        settings.read_timeout = POLL_TIME;
+        let device = device_name(port);
+        let port = match SerialPort::open(&device, &settings) {
+            Ok(port) => port,
+            Err(Error::Io(error)) => {
+                return Err(Error::Open {
+                    path: device,
+                    error,
+                });
+            }
+            Err(other) => return Err(other),
+        };
+        // C ignores the result of `tcflush` and `PurgeComm`.
+        let _ = port.discard_buffers();
+        Ok(SerialStream {
+            port,
+            activity: Activity::default(),
+            failure: Failure::default(),
+        })
+    }
+}
+
+impl ByteStream for SerialStream {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.failure.check()?;
+        match self.port.read(buffer) {
+            Ok(count) => {
+                self.activity.moved(count);
+                Ok(count)
+            }
+            Err(error) => Err(self.failure.keep(error)),
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.failure.check()?;
+        match self.port.write_all(bytes) {
+            Ok(()) => {
+                self.activity.moved(bytes.len());
+                Ok(bytes.len())
+            }
+            Err(error) => Err(self.failure.keep(error)),
+        }
+    }
+
+    fn state(&self) -> StreamState {
+        if self.failure.is_set() {
+            StreamState::Error
+        } else {
+            self.activity.state(StreamState::Connected)
+        }
+    }
+
+    fn message(&self) -> Option<String> {
+        match self.failure.text() {
+            Some(text) => Some(text.to_owned()),
+            None => Some(self.port.path().to_owned()),
+        }
+    }
+}
+
+/// Helpers of the tests of the stream modules.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::PathBuf;
+
+    /// A unique path in the temp folder; a file or a folder under it is removed on
+    /// drop, also when the test fails.
+    pub(crate) struct Temp(pub(crate) PathBuf);
+
+    impl Temp {
+        pub(crate) fn new(name: &str) -> Temp {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+            Temp(std::env::temp_dir().join(format!(
+                "rtklib2-stream-{}-{unique}-{name}",
+                std::process::id()
+            )))
+        }
+
+        pub(crate) fn text(&self) -> &str {
+            self.0.to_str().expect("path text")
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected values: the limits and defaults printed from `src/stream.c` lines
+    // 3117-3121 and `str2str.c` line 295 (hand values from the C source).
+    #[test]
+    fn default_options_are_the_str2str_values() {
+        let options = StreamOptions::default();
+        assert_eq!(options.timeout, Some(Duration::from_millis(10_000)));
+        assert_eq!(options.reconnect, Duration::from_millis(10_000));
+        assert_eq!(options.rate_window, Duration::from_millis(2_000));
+        assert_eq!(options.buffer_size, 32_768);
+        assert_eq!(options.swap_margin, Duration::from_secs(30));
+        // The defaults are over every limit: `checked` changes nothing.
+        assert_eq!(options.clone().checked(), options);
+    }
+
+    fn ms(value: u64) -> Duration {
+        Duration::from_millis(value)
+    }
+
+    // C line 3117: `0<opt[0]&&opt[0]<1000?1000:opt[0]`.
+    #[test]
+    fn checked_timeout() {
+        let make = |timeout| StreamOptions {
+            timeout,
+            ..StreamOptions::default()
+        };
+        assert_eq!(make(Some(ms(1))).checked().timeout, Some(ms(1_000)));
+        assert_eq!(make(Some(ms(999))).checked().timeout, Some(ms(1_000)));
+        assert_eq!(make(Some(ms(1_000))).checked().timeout, Some(ms(1_000)));
+        assert_eq!(make(Some(ms(1_001))).checked().timeout, Some(ms(1_001)));
+        // 0 is "no timeout" in C and stays so.
+        assert_eq!(make(Some(Duration::ZERO)).checked().timeout, None);
+        assert_eq!(make(None).checked().timeout, None);
+        // The other fields stay.
+        let checked = make(Some(ms(5))).checked();
+        assert_eq!(checked.reconnect, StreamOptions::default().reconnect);
+        assert_eq!(checked.buffer_size, 32_768);
+    }
+
+    // C line 3118: `opt[1]<1000?1000:opt[1]`.
+    #[test]
+    fn checked_reconnect() {
+        let make = |reconnect| StreamOptions {
+            reconnect,
+            ..StreamOptions::default()
+        };
+        assert_eq!(make(Duration::ZERO).checked().reconnect, ms(1_000));
+        assert_eq!(make(ms(999)).checked().reconnect, ms(1_000));
+        assert_eq!(make(ms(1_000)).checked().reconnect, ms(1_000));
+        assert_eq!(make(ms(1_001)).checked().reconnect, ms(1_001));
+        assert_eq!(
+            make(ms(5)).checked().timeout,
+            StreamOptions::default().timeout
+        );
+    }
+
+    // C line 3119: `opt[2]<100 ?100 :opt[2]`.
+    #[test]
+    fn checked_rate_window() {
+        let make = |rate_window| StreamOptions {
+            rate_window,
+            ..StreamOptions::default()
+        };
+        assert_eq!(make(Duration::ZERO).checked().rate_window, ms(100));
+        assert_eq!(make(ms(99)).checked().rate_window, ms(100));
+        assert_eq!(make(ms(100)).checked().rate_window, ms(100));
+        assert_eq!(make(ms(101)).checked().rate_window, ms(101));
+        assert_eq!(
+            make(ms(5)).checked().reconnect,
+            StreamOptions::default().reconnect
+        );
+    }
+
+    // C line 3120: `opt[3]<4096?4096:opt[3]`.
+    #[test]
+    fn checked_buffer_size() {
+        let make = |buffer_size| StreamOptions {
+            buffer_size,
+            ..StreamOptions::default()
+        };
+        assert_eq!(make(0).checked().buffer_size, 4_096);
+        assert_eq!(make(4_095).checked().buffer_size, 4_096);
+        assert_eq!(make(4_096).checked().buffer_size, 4_096);
+        assert_eq!(make(4_097).checked().buffer_size, 4_097);
+        assert_eq!(
+            make(1).checked().rate_window,
+            StreamOptions::default().rate_window
+        );
+    }
+
+    // C line 3121: `opt[4]<0?0:opt[4]`. A `Duration` is never negative: no change.
+    #[test]
+    fn checked_keeps_swap_margin() {
+        for margin in [Duration::ZERO, ms(1), Duration::from_secs(30)] {
+            let options = StreamOptions {
+                swap_margin: margin,
+                ..StreamOptions::default()
+            };
+            assert_eq!(options.checked().swap_margin, margin);
+        }
+    }
+
+    // C line 3035: `state==2&&(int)(tickget()-stream->tact)<=TINTACT` gives 3.
+    #[test]
+    fn active_state_rule() {
+        let start = Instant::now();
+        let later = |millis| start + ms(millis);
+        let connected = StreamState::Connected;
+        // No data yet.
+        assert_eq!(active_state(connected, None, later(0)), connected);
+        // At 200 ms: still active (`<=`). At 201 ms: no.
+        assert_eq!(
+            active_state(connected, Some(start), later(0)),
+            StreamState::Active
+        );
+        assert_eq!(
+            active_state(connected, Some(start), later(200)),
+            StreamState::Active
+        );
+        assert_eq!(active_state(connected, Some(start), later(201)), connected);
+        // Only state 2 changes.
+        for other in [
+            StreamState::Error,
+            StreamState::Closed,
+            StreamState::Waiting,
+        ] {
+            assert_eq!(active_state(other, Some(start), later(0)), other);
+        }
+    }
+
+    // C lines 2934-2936: only n > 0 counts as data.
+    #[test]
+    fn activity_counts_only_bytes() {
+        let mut activity = Activity::default();
+        activity.moved(0);
+        assert_eq!(
+            activity.state(StreamState::Connected),
+            StreamState::Connected
+        );
+        activity.moved(1);
+        assert_eq!(activity.state(StreamState::Connected), StreamState::Active);
+    }
+
+    // C line 460 (unix) and line 406 (Windows, `serial2` adds the prefix).
+    #[test]
+    fn device_name_rule() {
+        #[cfg(unix)]
+        assert_eq!(device_name("ttyACM0"), "/dev/ttyACM0");
+        #[cfg(not(unix))]
+        assert_eq!(device_name("COM3"), "COM3");
+    }
+
+    #[test]
+    fn unsupported_kinds() {
+        let options = StreamOptions::default();
+        let cases = [
+            ("tcpsvr://:5000", Direction::Input, "tcpsvr"),
+            ("tcpcli://host:5000", Direction::Input, "tcpcli"),
+            ("ntrip://host/MNT", Direction::Input, "ntrip"),
+            ("ntrips://:pw@host/MNT", Direction::Output, "ntrips"),
+            ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
+            ("udpsvr://:5000", Direction::Input, "udpsvr"),
+            ("udpcli://host:5000", Direction::Output, "udpcli"),
+            ("file://a::T", Direction::Input, "file options"),
+            ("file://a::S=1", Direction::Output, "file options"),
+            ("a::+5", Direction::Input, "file options"),
+            ("a::x2", Direction::Input, "file options"),
+            ("a::P=8", Direction::Input, "file options"),
+        ];
+        for (text, direction, name) in cases {
+            let (path, _) = crate::path::parse_stream(text, direction).expect(text);
+            match open_stream(&path, direction, &options) {
+                Err(Error::Unsupported(found)) => assert_eq!(found, name, "{text}"),
+                Err(other) => panic!("{text}: unexpected {other:?}"),
+                Ok(_) => panic!("{text}: opened"),
+            }
+        }
+    }
+
+    // KD-S7 to KD-S9 (P3): the kept failure gives the kind and the text of the first
+    // error each time, and the display of a later error equals the display of the
+    // first one.
+    #[test]
+    fn failure_keeps_kind_and_text() {
+        let mut failure = Failure::default();
+        assert!(failure.check().is_ok());
+        assert!(!failure.is_set());
+        assert_eq!(failure.text(), None);
+        let first = failure.keep(Error::Io(io::Error::from(io::ErrorKind::BrokenPipe)));
+        // A second failure does not replace the first.
+        failure.keep(Error::Io(io::Error::from(io::ErrorKind::NotFound)));
+        assert!(failure.is_set());
+        for _ in 0..2 {
+            match failure.check() {
+                Err(Error::Io(error)) => {
+                    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+                    assert_eq!(Error::Io(error).to_string(), first.to_string());
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(failure.text(), Some("broken pipe"));
+        // Another variant keeps the kind `Other` and its display text.
+        let mut other = Failure::default();
+        other.keep(Error::Unsupported("x"));
+        match other.check() {
+            Err(Error::Io(error)) => assert_eq!(error.kind(), io::ErrorKind::Other),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(other.text(), Some("stream not supported yet: x"));
+    }
+
+    // P4: a time keyword in a file path is refused before RR-90; no file is made.
+    // `%r` is no time keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521).
+    #[test]
+    fn file_path_with_time_keyword_is_refused() {
+        use test_support::Temp;
+        let folder = Temp::new("keywords");
+        let options = StreamOptions::default();
+        let base = folder.text().to_owned();
+        for direction in [Direction::Input, Direction::Output] {
+            let text = format!("{base}/a_%Y.bin");
+            let (path, _) = crate::path::parse_stream(&text, direction).expect(&text);
+            match open_stream(&path, direction, &options) {
+                Err(Error::Unsupported(name)) => assert_eq!(name, "path keywords"),
+                Err(other) => panic!("unexpected {other:?}"),
+                Ok(_) => panic!("opened"),
+            }
+        }
+        assert!(!folder.0.exists(), "a folder or file was made");
+        let text = format!("{base}/b_%r.bin");
+        let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+        let mut stream = open_stream(&path, Direction::Output, &options).expect("open");
+        stream.write(&[1, 2]).unwrap();
+        assert_eq!(std::fs::read(folder.0.join("b_%r.bin")).unwrap(), [1, 2]);
+    }
+
+    // Rule 12 through `open_stream`: the error holds the path that the caller gave.
+    #[test]
+    fn missing_input_file_gives_open_error_with_path() {
+        use test_support::Temp;
+        let folder = Temp::new("missing-api");
+        let text = folder.0.join("none.bin").to_str().unwrap().to_owned();
+        let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
+        match open_stream(&path, Direction::Input, &StreamOptions::default()) {
+            Err(error @ Error::Open { .. }) => {
+                assert!(error.to_string().contains(&text), "{error}");
+                match error {
+                    Error::Open { path, error } => {
+                        assert_eq!(path, text);
+                        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            Err(other) => panic!("unexpected {other:?}"),
+            Ok(_) => panic!("opened"),
+        }
+    }
+
+    // A serial port that does not exist: `Error::Open` with the device name (C line
+    // 467 `<device> open error`).
+    #[cfg(unix)]
+    #[test]
+    fn missing_serial_port_gives_open_error_with_device() {
+        match SerialStream::open("rtklib2-no-such-port", &SerialSettings::default()) {
+            Err(Error::Open { path, error }) => {
+                assert_eq!(path, "/dev/rtklib2-no-such-port");
+                assert_eq!(error.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    // Serial through `open_stream` on a pseudo terminal. Linux only (serial2 sets the
+    // speed of a pseudo terminal with an ioctl that macOS refuses).
+    #[cfg(target_os = "linux")]
+    mod pty {
+        use std::thread;
+
+        use super::*;
+        use crate::serial::pty_pair;
+
+        const DEADLINE: Duration = Duration::from_secs(5);
+
+        // The pair `a`, `b`, our stream opened on the device of `b`, and that device.
+        fn open_pair() -> (
+            serial2::SerialPort,
+            serial2::SerialPort,
+            Box<dyn ByteStream>,
+            String,
+        ) {
+            let (a, b, device) = pty_pair();
+            let port = device.strip_prefix(DEVICE_PREFIX).expect("port text");
+            assert!(port.starts_with("pts/"), "{port}");
+            let path = StreamPath::Serial {
+                port: port.to_owned(),
+                settings: SerialSettings::default(),
+            };
+            let ours = open_stream(&path, Direction::Input, &StreamOptions::default())
+                .expect("open of the pty");
+            (a, b, ours, device)
+        }
+
+        #[test]
+        fn serial_bytes_arrive_in_order() {
+            let (a, _b, mut ours, _device) = open_pair();
+            assert_eq!(ours.state(), StreamState::Connected);
+            let sent: Vec<u8> = (0..=255).collect();
+            a.write_all(&sent).unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0u8; 64];
+            let start = Instant::now();
+            while received.len() < sent.len() {
+                assert!(start.elapsed() < DEADLINE, "data is missing");
+                let count = ours.read(&mut buffer).unwrap();
+                received.extend_from_slice(&buffer[..count]);
+            }
+            assert_eq!(received, sent);
+            assert_eq!(ours.state(), StreamState::Active);
+            // Write: the bytes arrive on the other end.
+            assert_eq!(ours.write(&sent).unwrap(), sent.len());
+            let mut received = Vec::new();
+            let start = Instant::now();
+            while received.len() < sent.len() {
+                assert!(start.elapsed() < DEADLINE, "data is missing");
+                match a.read(&mut buffer) {
+                    Ok(count) => received.extend_from_slice(&buffer[..count]),
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => (),
+                    Err(error) => panic!("read failed: {error}"),
+                }
+            }
+            assert_eq!(received, sent);
+        }
+
+        // F3: C sets the message to the device name at open (`src/stream.c` line 486)
+        // and nothing clears it.
+        #[test]
+        fn serial_message_is_the_device_name() {
+            let (_a, _b, ours, device) = open_pair();
+            assert_eq!(ours.message(), Some(device));
+        }
+
+        // P2: C discards the received bytes at open (`tcflush` with `TCIOFLUSH`,
+        // `src/stream.c` line 485). Bytes written before the open are gone.
+        #[test]
+        fn serial_open_discards_old_bytes() {
+            let (a, b, device) = pty_pair();
+            a.write_all(&[1, 2, 3]).unwrap();
+            thread::sleep(Duration::from_millis(200));
+            let port = device.strip_prefix(DEVICE_PREFIX).expect("port text");
+            let path = StreamPath::Serial {
+                port: port.to_owned(),
+                settings: SerialSettings::default(),
+            };
+            let mut ours = open_stream(&path, Direction::Input, &StreamOptions::default())
+                .expect("open of the pty");
+            a.write_all(&[4, 5]).unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0u8; 16];
+            let start = Instant::now();
+            while received.len() < 2 {
+                assert!(start.elapsed() < DEADLINE, "data is missing");
+                let count = ours.read(&mut buffer).unwrap();
+                received.extend_from_slice(&buffer[..count]);
+            }
+            // No more bytes come.
+            for _ in 0..5 {
+                let count = ours.read(&mut buffer).unwrap();
+                received.extend_from_slice(&buffer[..count]);
+            }
+            assert_eq!(received, [4, 5]);
+            drop(b);
+        }
+
+        // KD-S1, KD-S7, F2, F3: a hang-up gives `Err`, the state `Error` and a
+        // message that is the error text and no more the device name. Each later
+        // `read` and `write` gives an error of the same kind and display.
+        #[test]
+        fn serial_hang_up_gives_error_state() {
+            let (a, b, mut ours, device) = open_pair();
+            drop(a);
+            drop(b);
+            let mut buffer = [0u8; 16];
+            let start = Instant::now();
+            let first = loop {
+                match ours.read(&mut buffer) {
+                    Err(Error::Io(error)) => break error,
+                    Ok(0) => assert!(start.elapsed() < DEADLINE, "no error after hang-up"),
+                    other => panic!("unexpected {other:?}"),
+                }
+            };
+            assert_eq!(ours.state(), StreamState::Error);
+            let message = ours.message().expect("message");
+            assert_ne!(message, device);
+            assert_eq!(message, first.to_string());
+            let later = [ours.read(&mut buffer), ours.write(&[1])];
+            for result in later {
+                match result {
+                    Err(Error::Io(error)) => {
+                        assert_eq!(error.kind(), first.kind());
+                        assert_eq!(error.to_string(), first.to_string());
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+    }
+}

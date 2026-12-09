@@ -7,15 +7,15 @@ own projects with little effort.
 ## Status
 
 <!-- port-map:begin -->
-Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 299 of 334 functions of
-`src/rtklib.h`. Left out 35: Rust or its standard library replaces them, or they are
+Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 functions of
+`src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 🟩 ported, 🟨 partly, ⬜ not yet. Bar: 10 squares per row.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 53 | 37 | 209 | 299 |
+| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 53 | 42 | 202 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨⬜⬜⬜⬜⬜⬜ | 12 | 6 | 24 | 42 |
@@ -43,7 +43,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 5 | 10 | 15 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Stream server (str2str) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
-| Streams, NTRIP, downloads | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 18 | 18 |
+| Streams, NTRIP, downloads | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 5 | 11 | 16 |
 | Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜ | 23 | 3 | 5 | 31 |
 
 <details>
@@ -52,13 +52,13 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 Public C API: each function that a line of `src/rtklib.h` starting with `EXPORT`
 declares, at its one definition in `src/` that is not `static` and not in a `LAPACK`
 block; column `api` is `yes` on its row. Callbacks that a program writes (`showmsg`,
-`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 299 of
+`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 297 of
 them, all but the left-out ones (last item below), and shows the 29 of 30 areas that
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
 Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 120, `Partly`
-110, `Planned` 374, `New` 896, `Out` 229.
+123, `Planned` 357, `New` 896, `Out` 233.
 
 - Ported (53, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -66,14 +66,14 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 120, 
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (37, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (42, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (209, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (202, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) have no task and wait for an open project question (column
   `question`).
-- Left out (35, `Out`): port needs no Rust function of its own. Column `note` starts
-  with the reason: `replaced by Rust means:` (29; Rust or its standard library replaces
+- Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts
+  with the reason: `replaced by Rust means:` (31; Rust or its standard library replaces
   it, for example `Drop`, `Vec`, `Mutex`), `dead code in C:` (4; C build does not use
   it), `stub in C:` (2; C has only a stub). For 2 of them column `question` names an
   open project question.
