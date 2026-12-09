@@ -1,17 +1,16 @@
-//! Tests of the RINEX observation writer (`rtklib2_formats::rinex::write_obs`, task
-//! RR-101).
+//! Tests of RINEX observation writer (`rtklib2_formats::rinex::write_obs`, task RR-101).
 //!
 //! Sources of expected values:
 //! - the 8 stored C files of `convbin` (`testdata/reference/ubx_20080526_*.{obs,nav}`,
 //!   section 19 of `testdata/reference/commands.txt`): tests `round_trip_c_files` and
 //!   `run_date_of_c_files`;
-//! - the C format strings of `src/rinex.c` at the reference commit 62d4677, worked out
-//!   by hand: each such value says "By hand from <C lines>". These tests check the
-//!   branches that the 4 stored files do not reach; they are no check against C output.
+//! - C format strings of `src/rinex.c` at reference commit 62d4677, worked out by hand:
+//!   each such value says "By hand from <C lines>". These tests check branches that the 4
+//!   stored files do not reach; they are no check against C output.
 //!
-//! The header values of the round trip are written here from the public files. The
-//! order of the satellites of each epoch comes from the C text, through the parsers of
-//! `tests/convbin/mod.rs` (the reader of the library sorts them).
+//! Header values of round trip are written here from public files. Order of satellites of
+//! each epoch comes from C text, through parsers of `tests/convbin/mod.rs` (reader of
+//! library sorts them).
 
 mod common;
 mod convbin;
@@ -28,20 +27,20 @@ use rtklib2_formats::rinex::{
     ObsHeader, ObsTypes, read_obs_file, run_date_text, write_obs_epoch, write_obs_header,
 };
 
-/// First column (0-based) of the run date in the line `PGM / RUN BY / DATE`. C:
+/// First column (0-based) of run date in line `PGM / RUN BY / DATE`. C:
 /// `%-20.20s%-20.20s%-20.20s`, `src/rinex.c:2301`.
 const RUN_DATE_START: usize = 40;
 
-/// Width of the run date field. C: `%-20.20s`, `src/rinex.c:2301`.
+/// Width of run date field. C: `%-20.20s`, `src/rinex.c:2301`.
 const RUN_DATE_WIDTH: usize = 20;
 
-/// Width of the date text `yyyymmdd hhmmss UTC`. C: `src/rinex.c:184`.
+/// Width of date text `yyyymmdd hhmmss UTC`. C: `src/rinex.c:184`.
 const RUN_DATE_TEXT_WIDTH: usize = 19;
 
-/// Label of the program line.
+/// Label of program line.
 const PROGRAM_LABEL: &str = "PGM / RUN BY / DATE";
 
-/// The stored C files of section 19 (the obs and the nav files).
+/// Stored C files of section 19 (obs and nav files).
 const C_FILES: [&str; 8] = [
     "ubx_20080526_304.obs",
     "ubx_20080526_304.nav",
@@ -61,17 +60,17 @@ fn stored_text(name: &str) -> String {
     std::fs::read_to_string(stored(name)).expect("stored C file")
 }
 
-/// First column (0-based) of the label of a header line. C: `%-60.60s`, `src/rinex.c:2306`.
+/// First column (0-based) of label of header line. C: `%-60.60s`, `src/rinex.c:2306`.
 const LABEL_START: usize = 60;
 
-/// Whether the line is the program line.
+/// Whether line is program line.
 fn is_program_line(line: &str) -> bool {
     line.get(LABEL_START..)
         .is_some_and(|label| label.starts_with(PROGRAM_LABEL))
 }
 
-/// The text with the 20 columns of the run date removed from the program line (section
-/// 10 of `commands.txt`).
+/// Text with the 20 columns of run date removed from program line (section 10 of
+/// `commands.txt`).
 fn without_run_date(text: &str) -> Vec<String> {
     text.split('\n')
         .map(|line| {
@@ -86,7 +85,7 @@ fn without_run_date(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Asserts equal lines; the first difference of public data is printed.
+/// Asserts equal lines; first difference of public data is printed.
 fn assert_same_text(name: &str, written: &str, stored: &str) {
     let left = without_run_date(written);
     let right = without_run_date(stored);
@@ -96,11 +95,11 @@ fn assert_same_text(name: &str, written: &str, stored: &str) {
     assert_eq!(left.len(), right.len(), "{name}: number of lines");
 }
 
-// ---------------------------------------------------------------------------------
-// Round trip on the stored C files
+// --------------------------------------------------------------------------------- Round
+// trip on stored C files
 // ---------------------------------------------------------------------------------
 
-/// Systems of the C default of `convbin` (the C `navsys`), all seven.
+/// Systems of C default of `convbin` (C `navsys`), all seven.
 const ALL_SYSTEMS: [System; 7] = [
     System::Gps,
     System::Glonass,
@@ -111,7 +110,7 @@ const ALL_SYSTEMS: [System; 7] = [
     System::Sbas,
 ];
 
-/// Satellite order of each epoch (as in the C text) and the types, from the parsers of
+/// Satellite order of each epoch (as in C text) and types, from parsers of
 /// `tests/convbin/mod.rs`.
 struct CText {
     types: ObsTypes,
@@ -127,8 +126,8 @@ fn c_text_211(name: &str) -> CText {
     CText { types, order }
 }
 
-/// Files of version 3.04 and 3.03: `convbin::parse_obs_304`. The parser takes only the
-/// version 3.04; the text of u4 gets its version line changed in memory (same layout).
+/// Files of version 3.04 and 3.03: `convbin::parse_obs_304`. Parser takes only version
+/// 3.04; text of u4 gets its version line changed in memory (same layout).
 fn c_text_304(name: &str, version_text: &str) -> CText {
     let text = stored_text(name).replacen(version_text, "     3.04", 1);
     let parsed = convbin::parse_obs_304(&text).expect("parse stored C file");
@@ -140,8 +139,7 @@ fn c_text_304(name: &str, version_text: &str) -> CText {
     CText { types, order }
 }
 
-/// The header values that the C run put into the file (section 19 of `commands.txt`,
-/// options of the run).
+/// Header values that C run put into file (section 19 of `commands.txt`, options of run).
 fn c_header(version: u16, text: CText, epochs: &[ObsEpoch]) -> (ObsHeader, Vec<Vec<Satellite>>) {
     let first = epochs.first().expect("epochs").time;
     let last = epochs.last().expect("epochs").time;
@@ -152,7 +150,7 @@ fn c_header(version: u16, text: CText, epochs: &[ObsEpoch]) -> (ObsHeader, Vec<V
     (header, text.order)
 }
 
-/// The epochs of the file in the order of the C text.
+/// Epochs of file in order of C text.
 fn ordered_epochs(read: &[ObsEpoch], order: &[Vec<Satellite>]) -> Vec<ObsEpoch> {
     assert_eq!(read.len(), order.len(), "number of epochs");
     read.iter()
@@ -188,15 +186,14 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
     text
 }
 
-/// Check against C: the writer gives the 4 stored observation files of `convbin`, byte
-/// for byte except columns 41 to 60 of `PGM / RUN BY / DATE` (E7). u1 is 3.04 with the
-/// systems G and S, u2 is 2.11, u3 has the header options of the run (`-hc -hm -hn -ht
-/// -ho -hr -ha -hp -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03 without SBAS
-/// (`-y S`).
+/// Check against C: writer gives the 4 stored observation files of `convbin`, byte for
+/// byte except columns 41 to 60 of `PGM / RUN BY / DATE` (E7). U1 is 3.04 with systems G
+/// and S, u2 is 2.11, u3 has header options of run (`-hc -hm -hn -ht -ho -hr -ha -hp
+/// -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03 without SBAS (`-y S`).
 ///
 /// E14: no effect. Values: `%14.3f` of `fmod`, `%14.4f`, `%9.2f`, calendar fields of
-/// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`) is an exact
-/// power of ten (E14 item 8); port uses `powi`. No platform math function on the path.
+/// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`) is exact
+/// power of ten (E14 item 8); port uses `powi`. No platform math function on path.
 #[test]
 fn round_trip_c_files() {
     let comments = vec![
@@ -205,7 +202,7 @@ fn round_trip_c_files() {
     ];
     let position = [-3869302.1924, 3436557.7997, 3717357.2463];
 
-    // u1
+    // U1
     let name = "ubx_20080526_304.obs";
     let read = read_obs_file(stored(name)).expect("read u1");
     let text = c_text_304(name, "     3.04");
@@ -215,7 +212,7 @@ fn round_trip_c_files() {
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
-    // u2
+    // U2
     let name = "ubx_20080526_211.obs";
     let read = read_obs_file(stored(name)).expect("read u2");
     let (mut header, order) = c_header(211, c_text_211(name), &read.epochs);
@@ -224,7 +221,7 @@ fn round_trip_c_files() {
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
-    // u3
+    // U3
     let name = "ubx_20080526_u3.obs";
     let read = read_obs_file(stored(name)).expect("read u3");
     let (mut header, order) = c_header(304, c_text_304(name, "     3.04"), &read.epochs);
@@ -247,7 +244,7 @@ fn round_trip_c_files() {
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
-    // u4
+    // U4
     let name = "ubx_20080526_u4.obs";
     let read = read_obs_file(stored(name)).expect("read u4");
     let (mut header, order) = c_header(303, c_text_304(name, "     3.03"), &read.epochs);
@@ -261,10 +258,10 @@ fn round_trip_c_files() {
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 }
 
-/// Check against C: the date text of `PGM / RUN BY / DATE` (`timestr_rnx`,
-/// `src/rinex.c:177-186`). The six numbers of columns 41 to 59 of each of the 8 stored
-/// files build a time; `run_date_text` of it gives the text of the file. The seconds
-/// part of the time is made non-zero first: C cuts it (`time.sec=0.0`, line 182).
+/// Check against C: date text of `PGM / RUN BY / DATE` (`timestr_rnx`,
+/// `src/rinex.c:177-186`). Six numbers of columns 41 to 59 of each of the 8 stored files
+/// build time; `run_date_text` of it gives text of file. Seconds part of time is made
+/// non-zero first: C cuts it (`time.sec=0.0`, line 182).
 #[test]
 fn run_date_of_c_files() {
     for name in C_FILES {
@@ -289,18 +286,18 @@ fn run_date_of_c_files() {
 }
 
 // ---------------------------------------------------------------------------------
-// Header lines. Expected text: by hand from the C format strings of `src/rinex.c`.
+// Header lines. Expected text: by hand from C format strings of `src/rinex.c`.
 // ---------------------------------------------------------------------------------
 
-/// Width of the text part of a header line and of its label (`%-60.60s%-20s`,
+/// Width of text part of header line and of its label (`%-60.60s%-20s`,
 /// `src/rinex.c:2306`).
 const CONTENT_WIDTH: usize = 60;
 const LABEL_WIDTH: usize = 20;
 
-/// Time of the first observation of the made-up headers.
+/// Time of first observation of made-up headers.
 const FIRST: [f64; 6] = [2008.0, 5.0, 26.0, 5.0, 59.0, 24.999];
 
-/// Time of the last observation of the made-up headers.
+/// Time of last observation of made-up headers.
 const LAST: [f64; 6] = [2010.0, 12.0, 31.0, 23.0, 59.0, 59.5];
 
 fn time(calendar: [f64; 6]) -> Time {
@@ -315,12 +312,12 @@ fn right(text: &str, width: usize) -> String {
     format!("{text:>width$}")
 }
 
-/// A header line of the C layout: the content padded to 60, then the label padded to 20.
+/// Header line of C layout: content padded to 60, then label padded to 20.
 fn l80(content: &str, label: &str) -> String {
     format!("{}{}", pad(content, CONTENT_WIDTH), pad(label, LABEL_WIDTH))
 }
 
-/// Types of version 3 from a list of systems and their type texts.
+/// Types of version 3 from list of systems and their type texts.
 fn types3(lists: &[(System, &[&str])]) -> ObsTypes {
     let mut types = ObsTypes::new();
     for (system, list) in lists {
@@ -335,7 +332,7 @@ fn types2(list: &[&str]) -> ObsTypes {
     types
 }
 
-/// A header with the system GPS and the made-up times.
+/// Header with system GPS and made-up times.
 fn header(version: u16, types: ObsTypes) -> ObsHeader {
     let mut header = ObsHeader::new(version, types, time(FIRST), time(LAST));
     header.systems = vec![System::Gps];
@@ -348,7 +345,7 @@ fn header_text(header: &ObsHeader) -> String {
     text
 }
 
-/// The lines of the header that carry the label.
+/// Lines of header that carry label.
 fn labelled(text: &str, label: &str) -> Vec<String> {
     text.lines()
         .filter(|line| {
@@ -359,14 +356,14 @@ fn labelled(text: &str, label: &str) -> Vec<String> {
         .collect()
 }
 
-/// The first line of the header: the version line.
+/// First line of header: version line.
 fn first_line(header: &ObsHeader) -> String {
     header_text(header).lines().next().unwrap().to_string()
 }
 
-/// By hand from `src/rinex.c:2290-2300`: `%9.2f`, 11 blanks, `OBSERVATION DATA`, the
-/// system text of 20 chars, the label. One system gives its own text, any other set gives
-/// `M: Mixed`.
+/// By hand from `src/rinex.c:2290-2300`: `%9.2f`, 11 blanks, `OBSERVATION DATA`, system
+/// text of 20 chars, label. One system gives its own text, any other set gives `M:
+/// Mixed`.
 #[test]
 fn version_line_names_the_system() {
     let rows: [(&[System], &str); 10] = [
@@ -399,7 +396,7 @@ fn version_line_names_the_system() {
     assert_eq!(first_line(&h), expected);
 }
 
-/// By hand from `src/rinex.c:2301-2302`: three texts cut to 20 chars, then the label.
+/// By hand from `src/rinex.c:2301-2302`: three texts cut to 20 chars, then label.
 #[test]
 fn program_line_cuts_each_text() {
     let mut h = header(304, ObsTypes::new());
@@ -418,8 +415,8 @@ fn program_line_cuts_each_text() {
     );
 }
 
-/// By hand from `src/rinex.c:2304-2307`: one line for each comment that is not empty,
-/// cut to 60 chars, in the order of the list.
+/// By hand from `src/rinex.c:2304-2307`: one line for each comment that is not empty, cut
+/// to 60 chars, in order of list.
 #[test]
 fn comment_lines_skip_empty_and_cut() {
     let mut h = header(304, ObsTypes::new());
@@ -439,8 +436,8 @@ fn comment_lines_skip_empty_and_cut() {
     );
 }
 
-/// By hand from `src/rinex.c:2308-2317`: marker, observer and receiver lines. The marker
-/// type line exists from version 3.00 (line 2311).
+/// By hand from `src/rinex.c:2308-2317`: marker, observer and receiver lines. Marker type
+/// line exists from version 3.00 (line 2311).
 #[test]
 fn marker_observer_receiver_lines() {
     let mut h = header(304, ObsTypes::new());
@@ -479,25 +476,25 @@ fn marker_observer_receiver_lines() {
     assert!(labelled(&header_text(&h), "MARKER TYPE").is_empty());
 }
 
-/// By hand from `igsanttype`, `src/rinex.c:2234-2271`, and `src/rinex.c:2318-2320`: the
-/// antenna number of 20 chars, then the type in the IGS form of 20 chars (name up to 15
-/// chars from column 1, radome up to 4 chars from column 17).
+/// By hand from `igsanttype`, `src/rinex.c:2234-2271`, and `src/rinex.c:2318-2320`:
+/// antenna number of 20 chars, then type in IGS form of 20 chars (name up to 15 chars
+/// from column 1, radome up to 4 chars from column 17).
 #[test]
 fn antenna_type_in_igs_form() {
     let rows = [
-        // name 11 chars, 5 blanks, radome (lines 2246-2249, 2262-2266)
+        // Name 11 chars, 5 blanks, radome (lines 2246-2249, 2262-2266)
         ("TRM41249.00     NONE", "TRM41249.00     NONE"),
-        // leading blanks skipped (2241), 6 blanks to column 17
+        // Leading blanks skipped (2241), 6 blanks to column 17
         ("  LEIAR25.R3      LEIT", "LEIAR25.R3      LEIT"),
-        // 20 chars without a blank: name cut at 15, rest skipped (2250-2254)
+        // 20 chars without blank: name cut at 15, rest skipped (2250-2254)
         ("ABCDEFGHIJKLMNOPQRST", "ABCDEFGHIJKLMNO     "),
-        // radome of 10 chars: 4 are taken (2263-2266)
+        // Radome of 10 chars: 4 are taken (2263-2266)
         ("ANT   LONGRADOME", "ANT             LONG"),
-        // radome of 2 chars
+        // Radome of 2 chars
         ("ANT AB", "ANT             AB  "),
-        // no radome (2258-2259)
+        // No radome (2258-2259)
         ("ANTENNA", "ANTENNA            "),
-        // empty and blank types (2242)
+        // Empty and blank types (2242)
         ("", "                    "),
         ("    ", "                    "),
     ];
@@ -513,8 +510,8 @@ fn antenna_type_in_igs_form() {
     }
 }
 
-/// By hand from `src/rinex.c:2322-2327`: three `%14.4f` values and 18 blanks; a value
-/// whose absolute value is 1E8 or more, or that is not a number, is written as 0.
+/// By hand from `src/rinex.c:2322-2327`: three `%14.4f` values and 18 blanks; value whose
+/// absolute value is 1E8 or more, or that is not number, is written as 0.
 #[test]
 fn position_and_delta_lines() {
     let mut h = header(304, ObsTypes::new());
@@ -544,8 +541,8 @@ fn position_and_delta_lines() {
 }
 
 /// By hand from `src/rinex.c:2329-2332` and `outobstype_ver2`, `src/rinex.c:2092-2111`:
-/// the line `WAVELENGTH FACT L1/2` and the types: the count `%6d`, 9 types of `%6s` on a
-/// line, a continuation line of 6 blanks, the blank fill to column 60.
+/// line `WAVELENGTH FACT L1/2` and types: count `%6d`, 9 types of `%6s` on line,
+/// continuation line of 6 blanks, blank fill to column 60.
 #[test]
 fn version_2_type_lines() {
     let wavelength = l80(
@@ -560,7 +557,7 @@ fn version_2_type_lines() {
         labelled(&text, "# / TYPES OF OBSERV"),
         vec![l80(&content, "# / TYPES OF OBSERV")]
     );
-    // 9 types: one line (the fill is empty, line 2108).
+    // 9 types: one line (fill is empty, line 2108).
     let nine = ["C1", "L1", "D1", "S1", "C2", "L2", "D2", "S2", "P1"];
     let content = [
         "     9".to_string(),
@@ -588,7 +585,7 @@ fn version_2_type_lines() {
             l80(&second, "# / TYPES OF OBSERV")
         ]
     );
-    // No type: the count 0 and 54 blanks (line 2108-2109).
+    // No type: count 0 and 54 blanks (line 2108-2109).
     let h = header(211, ObsTypes::new());
     assert_eq!(
         labelled(&header_text(&h), "# / TYPES OF OBSERV"),
@@ -596,9 +593,9 @@ fn version_2_type_lines() {
     );
 }
 
-/// By hand from `outobstype_ver3`, `src/rinex.c:2113-2143`: the system letter, 2 blanks,
-/// the count `%3d`, 13 types of `" %3s"` on a line, 2 blanks and the label; a list of
-/// more than 13 types goes on a line that starts with 6 blanks.
+/// By hand from `outobstype_ver3`, `src/rinex.c:2113-2143`: system letter, 2 blanks,
+/// count `%3d`, 13 types of `" %3s"` on line, 2 blanks and label; list of more than 13
+/// types goes on line that starts with 6 blanks.
 #[test]
 fn version_3_type_lines() {
     let label = "SYS / # / OBS TYPES";
@@ -623,9 +620,9 @@ fn version_3_type_lines() {
     );
 }
 
-/// By hand from `src/rinex.c:2121-2122`: the lists come in the C order of the systems
-/// (GPS, GLONASS, Galileo, QZSS, SBAS, BeiDou, NavIC), not in the order of the calls; a
-/// system that is not in the header or that has no type is left out.
+/// By hand from `src/rinex.c:2121-2122`: lists come in C order of systems (GPS, GLONASS,
+/// Galileo, QZSS, SBAS, BeiDou, NavIC), not in order of calls; system that is not in
+/// header or that has no type is left out.
 #[test]
 fn version_3_type_lists_follow_c_order() {
     let label = "SYS / # / OBS TYPES";
@@ -637,7 +634,7 @@ fn version_3_type_lists_follow_c_order() {
     types.set(System::Qzss, Vec::new());
     types.set(System::Sbas, vec!["C1C".to_string()]);
     let mut h = header(304, types);
-    // GLONASS and SBAS are not in the header.
+    // GLONASS and SBAS are not in header.
     h.systems = vec![System::BeiDou, System::Galileo, System::Gps, System::Qzss];
     assert_eq!(
         labelled(&header_text(&h), label),
@@ -649,8 +646,8 @@ fn version_3_type_lists_follow_c_order() {
     );
 }
 
-/// By hand from `src/rinex.c:2131-2134`: BeiDou types with `2` as second char are
-/// written with `1` in version 3.02 only; other versions and other systems keep them.
+/// By hand from `src/rinex.c:2131-2134`: BeiDou types with `2` as second char are written
+/// with `1` in version 3.02 only; other versions and other systems keep them.
 #[test]
 fn beidou_types_of_version_3_02() {
     let label = "SYS / # / OBS TYPES";
@@ -671,8 +668,8 @@ fn beidou_types_of_version_3_02() {
     );
 }
 
-/// By hand from `src/rinex.c:2336-2338`: the line `INTERVAL` (`%10.3f`, 50 blanks) only
-/// when the interval is above 0.
+/// By hand from `src/rinex.c:2336-2338`: line `INTERVAL` (`%10.3f`, 50 blanks) only when
+/// interval is above 0.
 #[test]
 fn interval_line() {
     let label = "INTERVAL";
@@ -688,10 +685,10 @@ fn interval_line() {
     }
 }
 
-/// By hand from `src/rinex.c:2339-2345`: `  %04.0f    %02.0f    %02.0f    %02.0f    %02.0f
-///   %010.7f     %-12s` with the system text `GPS`. `time2epoch` has no carry and no
-/// rounding to the next second (unlike `time2epoch_n` of the epoch line): second 59.99999996
-/// prints `60.0000000` and keeps the minute.
+/// By hand from `src/rinex.c:2339-2345`: `  %04.0f    %02.0f    %02.0f    %02.0f
+/// %02.0f %010.7f     %-12s` with system text `GPS`. `time2epoch` has no carry and no
+/// rounding to next second (unlike `time2epoch_n` of epoch line): second 59.99999996
+/// prints `60.0000000` and keeps minute.
 #[test]
 fn time_lines() {
     let text = header_text(&header(304, ObsTypes::new()));
@@ -720,10 +717,10 @@ fn time_lines() {
     );
 }
 
-/// By hand from `outrnx_phase_shift`, `src/rinex.c:2145-2181`, and the table
-/// `ref_code` (2148-2156): a line for each `L` type; a reference code of the system gets
-/// no value, any other code gets `%8.5f` of the shift, which is 0 here. Lines exist
-/// from version 3.01 (line 2347). BeiDou types of 3.02 are named `1x` after the check.
+/// By hand from `outrnx_phase_shift`, `src/rinex.c:2145-2181`, and table `ref_code`
+/// (2148-2156): line for each `L` type; reference code of system gets no value, any other
+/// code gets `%8.5f` of shift, which is 0 here. Lines exist from version 3.01 (line
+/// 2347). BeiDou types of 3.02 are named `1x` after check.
 #[test]
 fn phase_shift_lines() {
     let label = "SYS / PHASE SHIFT";
@@ -754,7 +751,7 @@ fn phase_shift_lines() {
         l80("C L7I", label),
     ];
     assert_eq!(labelled(&header_text(&h), label), expected);
-    // Version 3.02: B2 is named B1 in the printed type, the reference test is on `2I`.
+    // Version 3.02: B2 is named B1 in printed type, reference test is on `2I`.
     h.version = 302;
     let expected302 = vec![
         l80("G L1C", label),
@@ -773,15 +770,15 @@ fn phase_shift_lines() {
     assert!(labelled(&header_text(&h), label).is_empty());
 }
 
-/// By hand from `outrnx_glo_fcn`, `src/rinex.c:2183-2211`: `%3d` of the count, then
-/// ` R%02d %2d` for each slot, 8 on a line, the fill of 7 blanks for each missing slot,
-/// one blank and the label; slots in the order of the slot number; none when the system
-/// GLONASS is not in the header. The lines exist from version 3.02 (line 2350).
+/// By hand from `outrnx_glo_fcn`, `src/rinex.c:2183-2211`: `%3d` of count, then ` R%02d
+/// %2d` for each slot, 8 on line, fill of 7 blanks for each missing slot, one blank and
+/// label; slots in order of slot number; none when system GLONASS is not in header. Lines
+/// exist from version 3.02 (line 2350).
 #[test]
 fn glonass_slot_lines() {
     let label = "GLONASS SLOT / FRQ #";
     let mut h = header(302, ObsTypes::new());
-    // GLONASS not in the header: count 0.
+    // GLONASS not in header: count 0.
     h.glonass_slots = vec![(3, -4)];
     assert_eq!(labelled(&header_text(&h), label), vec![l80("  0", label)]);
     h.systems = vec![System::Glonass];
@@ -790,7 +787,7 @@ fn glonass_slot_lines() {
         labelled(&header_text(&h), label),
         vec![l80("  2 R01  5 R03 -4", label)]
     );
-    // 9 slots: two lines, the second starts with 3 blanks.
+    // 9 slots: two lines, second starts with 3 blanks.
     h.glonass_slots = (1..=9).map(|prn| (prn, 1)).collect();
     let first = format!(
         "  9{}",
@@ -806,7 +803,7 @@ fn glonass_slot_lines() {
 }
 
 /// By hand from `outrnx_glo_bias`, `src/rinex.c:2213-2227`: with GLONASS four pairs of
-/// the code and `%8.3f`, then 8 blanks; without GLONASS 60 blanks. From version 3.02.
+/// code and `%8.3f`, then 8 blanks; without GLONASS 60 blanks. From version 3.02.
 #[test]
 fn glonass_bias_line() {
     let label = "GLONASS COD/PHS/BIS";
@@ -821,7 +818,7 @@ fn glonass_bias_line() {
 }
 
 /// By hand from `src/rinex.c:2288-2354`: whole made-up header with no value set, version
-/// 3.04, lines in C order. Also the E12 test: header built with `ObsHeader::new` and
+/// 3.04, lines in C order. Also E12 test: header built with `ObsHeader::new` and
 /// `ObsTypes::new`, fields set by assignment.
 #[test]
 fn whole_header_in_c_order() {
@@ -867,7 +864,7 @@ fn whole_header_in_c_order() {
 }
 
 /// Version rules (epic D8): 2.10 to 2.12 and 3.00 to 3.05 are written; version 4.00 and
-/// the others give `UnsupportedVersion` and nothing is written.
+/// others give `UnsupportedVersion` and nothing is written.
 #[test]
 fn unsupported_versions() {
     for version in [210, 211, 212, 300, 301, 302, 303, 304, 305] {
@@ -902,8 +899,8 @@ fn unsupported_versions() {
     }
 }
 
-/// Lists of types that do not fit the version, and a type text that is not 2 or 3 ASCII
-/// chars, give `Error::ObsTypes` and nothing is written (KD-O3).
+/// Lists of types that do not fit version, and type text that is not 2 or 3 ASCII chars,
+/// give `Error::ObsTypes` and nothing is written (KD-O3).
 #[test]
 fn obs_types_that_do_not_fit() {
     let mut cases = vec![
@@ -913,7 +910,7 @@ fn obs_types_that_do_not_fit() {
         header(304, types3(&[(System::Gps, &["C1CX"])])),
         header(211, types2(&["C\u{e9}"])),
     ];
-    // A list of version 3 for a system that the header does not write is also checked.
+    // List of version 3 for system that header does not write is also checked.
     let mut other = header(304, types3(&[(System::Glonass, &["C1CX"])]));
     other.systems = vec![System::Gps];
     cases.push(other);
@@ -936,15 +933,15 @@ fn obs_types_that_do_not_fit() {
     }
 }
 
-// ---------------------------------------------------------------------------------
-// Epoch records. Expected text: by hand from `outrnxobsb`, `src/rinex.c:2472-2594`, and
+// --------------------------------------------------------------------------------- Epoch
+// records. Expected text: by hand from `outrnxobsb`, `src/rinex.c:2472-2594`, and
 // `outrnxobsf`, `src/rinex.c:2357-2372`.
 // ---------------------------------------------------------------------------------
 
-/// Width of one observation field: `%14.3f`, the LLI digit, the strength digit.
+/// Width of one observation field: `%14.3f`, LLI digit, strength digit.
 const FIELD_TEXT_WIDTH: usize = 16;
 
-/// A signal with the four values.
+/// Signal with four values.
 fn signal(code: Code, values: [f64; 4], lli: u8) -> SignalObs {
     SignalObs {
         code,
@@ -956,7 +953,7 @@ fn signal(code: Code, values: [f64; 4], lli: u8) -> SignalObs {
     }
 }
 
-/// A signal with a pseudorange only.
+/// Signal with pseudorange only.
 fn pseudorange_only(code: Code, value: f64) -> SignalObs {
     SignalObs {
         code,
@@ -982,7 +979,7 @@ fn epoch_text(header: &ObsHeader, epoch: &ObsEpoch) -> String {
     text
 }
 
-/// The text of one field: `%14.3f` of the value, the LLI digit, a blank.
+/// Text of one field: `%14.3f` of value, LLI digit, blank.
 fn field(value: &str, lli: &str) -> String {
     format!("{}{}", right(value, 14), pad(lli, 2))
 }
@@ -991,8 +988,8 @@ fn blank_field() -> String {
     " ".repeat(FIELD_TEXT_WIDTH)
 }
 
-/// Epoch line of version 3 with the first time of the made-up header and `count`
-/// satellites. C: `"> %04.0f %02.0f ... %010.7f  %d%3d%21s"`, `src/rinex.c:2521`.
+/// Epoch line of version 3 with first time of made-up header and `count` satellites. C:
+/// `"> %04.0f %02.0f ... %010.7f  %d%3d%21s"`, `src/rinex.c:2521`.
 fn epoch_line_3(count: usize) -> String {
     format!(
         "> 2008 05 26 05 59 24.9990000  0{count:3}{}\n",
@@ -1002,12 +999,12 @@ fn epoch_line_3(count: usize) -> String {
 
 const GPS_TYPES: [&str; 4] = ["C1C", "L1C", "D1C", "S1C"];
 
-/// Values of the first record: pseudorange, phase, doppler, strength.
+/// Values of first record: pseudorange, phase, doppler, strength.
 const VALUES: [f64; 4] = [21234567.891, 111598765.4321, -1234.5, 45.0];
 
-/// A version 3 record: the satellite id of 3 chars and the four fields. By hand from
-/// `%14.3f` of each value (lines 2363, 2534, 2546-2570); the pseudorange, the doppler and
-/// the strength have a blank LLI (the C call passes -1).
+/// Version 3 record: satellite id of 3 chars and four fields. By hand from `%14.3f` of
+/// each value (lines 2363, 2534, 2546-2570); pseudorange, doppler and strength have blank
+/// LLI (C call passes -1).
 #[test]
 fn version_3_epoch_and_record() {
     let h = header(304, types3(&[(System::Gps, &GPS_TYPES)]));
@@ -1031,9 +1028,9 @@ fn version_3_epoch_and_record() {
     assert_eq!(epoch_text(&h, &e), [epoch_line_3(1), record].concat());
 }
 
-/// By hand from `src/rinex.c:2365-2370`: the LLI digit is `lli & 7`, blank for 0; the bits
-/// 0x40 and 0x80 are not printed. Only the phase field has the digit (the other C calls
-/// pass -1: lines 2559, 2568, 2569).
+/// By hand from `src/rinex.c:2365-2370`: LLI digit is `lli & 7`, blank for 0; bits 0x40
+/// and 0x80 are not printed. Only phase field has digit (other C calls pass -1: lines
+/// 2559, 2568, 2569).
 #[test]
 fn lli_digit_of_the_phase_field() {
     let h = header(304, types3(&[(System::Gps, &GPS_TYPES)]));
@@ -1075,10 +1072,9 @@ fn lli_digit_of_the_phase_field() {
     }
 }
 
-/// By hand from `src/rinex.c:2359-2364`: a value of 0 is 14 blanks; a value of 1e9 or more
-/// is `fmod(value,1e9)` (the test for 0 comes first, so exactly 1e9 gives `0.000`); a
-/// negative value keeps its sign. A blank phase keeps its LLI digit (line 2365 tests
-/// only `lli`).
+/// By hand from `src/rinex.c:2359-2364`: value of 0 is 14 blanks; value of 1e9 or more is
+/// `fmod(value,1e9)` (test for 0 comes first, so exactly 1e9 gives `0.000`); negative
+/// value keeps its sign. Blank phase keeps its LLI digit (line 2365 tests only `lli`).
 #[test]
 fn value_forms_of_a_field() {
     let types = ["L1C"];
@@ -1114,10 +1110,10 @@ fn value_forms_of_a_field() {
     }
 }
 
-/// By hand from `src/rinex.c:2483-2504`, `2524-2539`: the written satellites keep the
-/// order of the epoch; an excluded satellite, a satellite of a system that is not in the
-/// header, a satellite with no signal of a listed type and a satellite of a system with
-/// no type list are left out, and the count of the epoch line is the number written.
+/// By hand from `src/rinex.c:2483-2504`, `2524-2539`: written satellites keep order of
+/// epoch; excluded satellite, satellite of system that is not in header, satellite with
+/// no signal of listed type and satellite of system with no type list are left out, and
+/// count of epoch line is number written.
 #[test]
 fn satellite_selection() {
     let mut h = header(
@@ -1154,7 +1150,7 @@ fn satellite_selection() {
     assert_eq!(epoch_text(&h, &e), expected);
 }
 
-/// By hand from `src/rinex.c:2505`: an epoch with no written satellite writes nothing.
+/// By hand from `src/rinex.c:2505`: epoch with no written satellite writes nothing.
 #[test]
 fn epoch_without_satellites_writes_nothing() {
     let h = header(304, types3(&[(System::Gps, &["C1C"])]));
@@ -1172,8 +1168,8 @@ fn epoch_without_satellites_writes_nothing() {
 }
 
 /// By hand from `src/rinex.c:2483`: at most 96 satellites (`MAXOBS`, `src/rtklib.h:253`).
-/// 97 satellites that would all be written: 32 GPS, 27 GLONASS, 36 Galileo, 2 BeiDou; the
-/// last (C02) is left out and the count is 96.
+/// 97 satellites that would all be written: 32 GPS, 27 GLONASS, 36 Galileo, 2 BeiDou;
+/// last (C02) is left out and count is 96.
 #[test]
 fn at_most_96_satellites() {
     let list: &[&str] = &["C1C"];
@@ -1212,10 +1208,10 @@ fn at_most_96_satellites() {
     assert_eq!(text.lines().count(), 97);
 }
 
-/// By hand from `obsindex`, `src/rinex.c:2380-2385`, `2497-2501`, `2529-2531`: a masked
-/// code is not used. Version 3: the mask of the system. A satellite whose only signal is
-/// masked is not written. Version 2: the filter uses the GPS mask and the GPS type list
-/// for every system (line 2497); the field uses the mask of the satellite's system (2531).
+/// By hand from `obsindex`, `src/rinex.c:2380-2385`, `2497-2501`, `2529-2531`: masked
+/// code is not used. Version 3: mask of system. Satellite whose only signal is masked is
+/// not written. Version 2: filter uses GPS mask and GPS type list for every system (line
+/// 2497); field uses mask of satellite's system (2531).
 #[test]
 fn code_mask() {
     // Version 3: C1C is masked, C2W is not.
@@ -1241,7 +1237,7 @@ fn code_mask() {
     ]
     .concat();
     assert_eq!(epoch_text(&h, &e), expected);
-    // Version 2: the GLONASS mask is used for the field only.
+    // Version 2: GLONASS mask is used for field only.
     let mut h = header(211, types2(&["C1"]));
     h.systems = vec![System::Gps, System::Glonass];
     h.masked = vec![(System::Glonass, Code::L1C)];
@@ -1259,7 +1255,7 @@ fn code_mask() {
     ]
     .concat();
     assert_eq!(epoch_text(&h, &e), expected);
-    // Version 2: the GPS mask drops a satellite of another system too (line 2497).
+    // Version 2: GPS mask drops satellite of another system too (line 2497).
     h.masked = vec![(System::Gps, Code::L1C)];
     let e = epoch(
         FIRST,
@@ -1272,10 +1268,9 @@ fn code_mask() {
     assert_eq!(epoch_text(&h, &e), "");
 }
 
-/// By hand from the version 2 branch of `obsindex`, `src/rinex.c:2387-2429`, with the
-/// order of its `else if` chain. Each row: the version, the type, the system, the code
-/// and whether the signal fills the type. A row where a rule on the frequency digit alone
-/// would give the other answer is marked.
+/// By hand from version 2 branch of `obsindex`, `src/rinex.c:2387-2429`, with order of
+/// its `else if` chain. Each row: version, type, system, code and whether signal fills
+/// type. Row where rule on frequency digit alone would give other answer is marked.
 #[test]
 fn version_2_type_matching() {
     use System::{BeiDou, Galileo, Glonass, Gps, Qzss, Sbas};
@@ -1341,8 +1336,8 @@ fn version_2_type_matching() {
     }
 }
 
-/// By hand from `src/rinex.c:2430-2433`: in version 3 the code text must equal the type
-/// without its first char.
+/// By hand from `src/rinex.c:2430-2433`: in version 3 code text must equal type without
+/// its first char.
 #[test]
 fn version_3_type_matching() {
     let h = header(304, types3(&[(System::Gps, &["C1W"])]));
@@ -1359,8 +1354,8 @@ fn version_3_type_matching() {
     }
 }
 
-/// By hand from `src/rinex.c:2380-2433`: the first signal in the list that fits the type
-/// is the one that is written (the C slot order), also when a later one fits too.
+/// By hand from `src/rinex.c:2380-2433`: first signal in list that fits type is one that
+/// is written (C slot order), also when later one fits too.
 #[test]
 fn first_matching_signal_wins() {
     let h = header(211, types2(&["L1"]));
@@ -1389,10 +1384,10 @@ fn first_matching_signal_wins() {
     assert_eq!(epoch_text(&h, &e), expected);
 }
 
-/// Version 2 epoch: 13 satellites need two satellite lines (12 on the first, a
-/// continuation of 32 blanks), 6 types need two field lines (5 on the first). By hand
-/// from `src/rinex.c:2512-2519`, `2538-2542`, `2593`. The signals have `L1C` codes; type
-/// `C1` and `L1` find the signal, `C2` and `L2` find none.
+/// Version 2 epoch: 13 satellites need two satellite lines (12 on first, continuation of
+/// 32 blanks), 6 types need two field lines (5 on first). By hand from
+/// `src/rinex.c:2512-2519`, `2538-2542`, `2593`. Signals have `L1C` codes; type `C1` and
+/// `L1` find signal, `C2` and `L2` find none.
 #[test]
 fn version_2_epoch_lines() {
     let h = header(211, types2(&["C1", "L1", "D1", "S1", "C2", "L2"]));
@@ -1424,7 +1419,7 @@ fn version_2_epoch_lines() {
     assert_eq!(epoch_text(&h, &epoch(FIRST, sats)), expected);
 }
 
-/// By hand from `src/rinex.c:2514`: the year of the version 2 line is `(int)ep[0]%100`.
+/// By hand from `src/rinex.c:2514`: year of version 2 line is `(int)ep[0]%100`.
 #[test]
 fn version_2_year_has_two_digits() {
     let h = header(211, types2(&["C1"]));
@@ -1447,9 +1442,9 @@ fn version_2_year_has_two_digits() {
     }
 }
 
-/// By hand from `time2epoch_n`, `src/rtkcmn.c:1660-1665`: the time is rounded to 7
-/// decimals, and a fraction with `1-frac < 0.5e-7` rounds to the next second. 0.99999996
-/// rounds up (4e-8 < 5e-8), 0.99999994 does not (6e-8) and prints 7 decimals.
+/// By hand from `time2epoch_n`, `src/rtkcmn.c:1660-1665`: time is rounded to 7 decimals,
+/// and fraction with `1-frac < 0.5e-7` rounds to next second. 0.99999996 rounds up (4e-8
+/// < 5e-8), 0.99999994 does not (6e-8) and prints 7 decimals.
 #[test]
 fn epoch_time_rounds_to_7_decimals() {
     let h = header(304, types3(&[(System::Gps, &["C1C"])]));
