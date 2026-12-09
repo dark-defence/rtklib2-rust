@@ -296,4 +296,61 @@ mod tests {
             }
         }
     }
+
+    /// The bytes that `write_text` writes for `text`.
+    fn text_bytes(text: &str) -> Vec<u8> {
+        let mut writer = BitWriter::new();
+        write_text(&mut writer, text);
+        writer.into_bytes()
+    }
+
+    /// Count, then the bytes up to the first 0 byte, at most 31 (`src/rtcm3e.c:585`).
+    #[test]
+    fn text_is_a_count_and_at_most_31_bytes() {
+        assert_eq!(text_bytes(""), [0]);
+        assert_eq!(text_bytes("AB\0CD"), [2, b'A', b'B']);
+        assert_eq!(text_bytes("\u{e9}"), [2, 0xC3, 0xA9]);
+        let long = "0123456789".repeat(4);
+        assert_eq!(text_bytes(&long[..31])[0], 31);
+        let cut = text_bytes(&long[..32]);
+        assert_eq!((cut[0], cut.len()), (31, 32));
+        assert_eq!(cut[1..], long.as_bytes()[..31]);
+    }
+
+    /// The order of the fields of 1007, 1008 and 1033 (`src/rtcm3e.c:589-597`,
+    /// `610-623`, `992-1016`), worked out by hand: number and id take 3 bytes.
+    #[test]
+    fn messages_1007_1008_and_1033_have_the_c_order() {
+        let station = StationInfo {
+            antenna_descriptor: "AD".into(),
+            antenna_setup: 7,
+            antenna_serial: "S".into(),
+            receiver_type: "RT".into(),
+            receiver_version: String::new(),
+            receiver_serial: "R".into(),
+            ..StationInfo::default()
+        };
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_station(station);
+        let payload = |encoder: &mut Rtcm3Encoder, number| {
+            encoder.encode(number, false).unwrap().payload().to_vec()
+        };
+        // 1007 = 0x3EF, id 0: 3E F0 00, then 2 "AD", setup 7
+        assert_eq!(
+            payload(&mut encoder, 1007),
+            [0x3E, 0xF0, 0x00, 2, b'A', b'D', 7]
+        );
+        // 1008 = 0x3F0
+        assert_eq!(
+            payload(&mut encoder, 1008),
+            [0x3F, 0x00, 0x00, 2, b'A', b'D', 7, 1, b'S']
+        );
+        // 1033 = 0x409: antenna serial, receiver type, empty version, receiver serial
+        assert_eq!(
+            payload(&mut encoder, 1033),
+            [
+                0x40, 0x90, 0x00, 2, b'A', b'D', 7, 1, b'S', 2, b'R', b'T', 0, 1, b'R'
+            ]
+        );
+    }
 }
