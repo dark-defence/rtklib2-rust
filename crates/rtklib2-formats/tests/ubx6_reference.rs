@@ -24,9 +24,9 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
+use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::decoder::{DecoderStats, UbxDecoder};
 use rtklib2_formats::ubx::rxm_raw::RxmRaw;
-use rtklib2_formats::ubx::{FrameReader, Message};
 
 /// The number of epoch lines (`>`) of the stored file of run u1: `grep -c '^>'` on
 /// `testdata/reference/ubx_20080526_304.obs` gives 242. It is also the number of RXM-RAW
