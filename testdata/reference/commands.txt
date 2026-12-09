@@ -42,7 +42,7 @@ arm64, but GCC in ISO mode (as in the makefile of the fork) and Rust do not.
   cc --version:  Apple clang version 21.0.0 (clang-2100.3.34.2)
 
 The output can be made again byte for byte on this platform. A run on another OS or
-CPU may give other bytes (other math library, other compiler). Section 16 and later
+CPU may give other bytes (other math library, other compiler). Sections 16 and 17
 record such runs.
 
 
@@ -710,8 +710,8 @@ are not in Git (operator decision Q3), and no CI test needs them. This section h
 only tool data: the build and run commands, the tool versions and hashes, the line
 formats and the commands that count. It holds no number that comes from a local file:
 no size, no hash and no count of the log or of its C output. These numbers are only in
-the local record file (see "Local record file") and in the task records (Jira RR-26, and
-RR-77 for runs 6 to 8). This section also holds no position, no line of a local file, no
+the local record file (see "Local record file") and in the task records (Jira RR-26, RR-77
+for runs 6 to 8, and RR-103 for runs 9 and 10). This section also holds no position, no line of a local file, no
 observation, ephemeris or ION value, no epoch time and no satellite id.
 
 <name> is zedf9p_20261205.
@@ -767,6 +767,8 @@ Runs
   6  <bin>/convbin -r ubx -ro -MULTICODE -v 3.05 -od -os -oi -o <out>/<name>_305.obs -n <out>/<name>_305.nav testdata-local/ubx/<name>.ubx
   7  <bin>/rnx2rtkp -p 0 -sys G,R,E -o <out>/<name>_305nav_spp_gre.pos testdata-local/reference/<name>_304.obs testdata-local/reference/<name>_305.nav
   8  <bin>/rnx2rtkp -p 0 -sys G,R,E,J,C -o <out>/<name>_305nav_spp_all.pos testdata-local/reference/<name>_304.obs testdata-local/reference/<name>_305.nav
+  9  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/<name>_304c.obs -n <out>/<name>_304c.nav testdata-local/ubx/<name>.ubx
+  10 <bin>/convbin -r ubx -ro -MULTICODE -v 3.04 -od -os -oi -halfc -sortsats -o <out>/<name>_304h.obs -n <out>/<name>_304h.nav testdata-local/ubx/<name>.ubx
 
   Runs 6 to 8 (task RR-77). Date of the runs: 2026-12-06. Builds, platform, working
   folder and <out> as for runs 1 to 5, with no options file and no -k file. After
@@ -785,7 +787,17 @@ Runs
   version digit test of src/convrnx.c lines 422 to 428 can give it other types.
   "GPS week" below holds for run 6 as for runs 1 and 2.
 
-  Run 1 writes no SBAS and no Galileo navigation file. Options not used: -trace and -x
+  Runs 9 and 10 (task RR-103). Date of the runs: 2026-12-09. Builds, platform,
+  working folder (the main checkout root, the only one with testdata-local/), <out>
+  and the input path text as for runs 1 and 2, with no options file and no -k file. The
+  4 files are copied to testdata-local/reference/. Run 9 has no -ro -MULTICODE, so C
+  takes the combined codes of ubx_sig_combined (src/rcv/ublox.c lines 231 to 282). Run
+  10 has -halfc (src/convrnx.c lines 1079 to 1081) and -sortsats (lines 1083 to 1085).
+  "GPS week" below holds for both. Their record block is zedf9p_20261205_rr103 (see
+  "Local record file"). A run in another working folder or with another input path text
+  gives other bytes outside the run time: the header lines "log:" hold the path as given.
+
+  Run 1 writes no SBAS and no Galileo navigation file. Runs 1 to 8: options not used: -trace and -x
   (a trace file would land in the working folder), -k, -halfc (src/convrnx.c lines
   1079 to 1081 would change phases), -sortsats (src/convrnx.c lines 1083 to 1085 would
   change the order of the satellites), and every convbin option for time, frequency,
@@ -926,6 +938,41 @@ Local record file
   echo "count N19$(each navs5 $SYS)"
   echo "end"
   --- end of the record script ---
+
+  Runs 9 and 10 have their own block. Run: sh <script> >> testdata-local/reference/local-record.txt.
+  The first script writes the whole file (>); after it, run this script again. The
+  block holds the 4 files of runs 9 and 10 (sorted by path in byte order:
+  <name>_304c.nav, <name>_304c.obs, <name>_304h.nav, <name>_304h.obs) and these counts
+  (the systems always in the order G R E S J C I):
+    M01  epoch lines of the 3.04 observation file of run 9 and of run 10 (2 values)
+    M02  satellite record lines of the run 9 observation file, per system
+    M03  the same for the run 10 observation file
+    M04  observation types of the run 9 header, per system
+    M05  the same for the run 10 header
+
+  --- begin of the record script of runs 9 and 10 ---
+  N=zedf9p_20261205
+  F=testdata-local/reference/$N
+  O9=${F}_304c.obs; O10=${F}_304h.obs
+  SYS="G R E S J C I"
+  body() { awk '/END OF HEADER/{b=1;next} b' "$1"; }
+  each() { fn=$1; shift; for s in "$@"; do printf ' %s' "$($fn $s)"; done; }
+  recs9() { body $O9 | grep -c "^$1"; }
+  recs10() { body $O10 | grep -c "^$1"; }
+  types() { awk -v s="$1" '/SYS \/ # \/ OBS TYPES/&&substr($0,1,1)==s{n=$2} END{print n+0}' "$2"; }
+  types9() { types "$1" $O9; }
+  types10() { types "$1" $O10; }
+  echo "set ${N}_rr103"
+  for f in ${F}_304c.nav $O9 ${F}_304h.nav $O10; do
+    echo "file $f $(wc -c < $f | tr -d ' ') $(shasum -a 256 $f | cut -c1-64)"
+  done
+  echo "count M01 $(body $O9 | grep -c '^>') $(body $O10 | grep -c '^>')"
+  echo "count M02$(each recs9 $SYS)"
+  echo "count M03$(each recs10 $SYS)"
+  echo "count M04$(each types9 $SYS)"
+  echo "count M05$(each types10 $SYS)"
+  echo "end"
+  --- end of the record script of runs 9 and 10 ---
 
 Parse templates (line kinds that tests read)
   All C lines are in src/rinex.c at the reference commit unless said otherwise. A
