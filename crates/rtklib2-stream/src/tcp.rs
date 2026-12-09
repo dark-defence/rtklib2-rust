@@ -261,6 +261,72 @@ impl TcpServerStream {
             Some(_) => format!("{count} clients"),
         };
     }
+
+    /// Reads from the first client that has data, in slot order. New clients are
+    /// accepted first (C `readtcpsvr` line 1344). A client at its end or with an error
+    /// is closed in this call. With no data the call waits [`POLL_TIME`] and gives
+    /// `Ok(0)`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] after a failed accept (KD-TC7).
+    #[cfg_attr(not(test), allow(dead_code))] // becomes `ByteStream::read` with the write
+    pub(crate) fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.failure.check()?;
+        self.accept_clients()?;
+        let mut closed = false;
+        let mut count = 0;
+        for slot in &mut self.slots {
+            let Some(client) = slot.as_mut() else {
+                continue;
+            };
+            let result = std::io::Read::read(&mut client.socket, buffer);
+            match map_read_result(buffer.len(), result, DISCONNECTED_TEXT) {
+                Ok(0) => {}
+                Ok(read) => {
+                    count = read;
+                    break;
+                }
+                Err(_) => {
+                    *slot = None;
+                    closed = true;
+                }
+            }
+        }
+        if closed {
+            self.update_message();
+        }
+        if count > 0 {
+            self.activity.moved(count);
+        } else {
+            thread::sleep(POLL_TIME);
+        }
+        Ok(count)
+    }
+
+    /// `Waiting` with no client, else `Connected`, or `Active` when data moved in the
+    /// last 200 ms (C `updatetcpsvr` lines 1280-1285). `Error` after a failed accept.
+    #[cfg_attr(not(test), allow(dead_code))] // becomes `ByteStream::state` with the write
+    pub(crate) fn state(&self) -> StreamState {
+        if self.failure.is_set() {
+            StreamState::Error
+        } else if self.slots.iter().all(Option::is_none) {
+            StreamState::Waiting
+        } else {
+            self.activity.state(StreamState::Connected)
+        }
+    }
+
+    /// The message: `waiting...` with no client, the address of the client with one,
+    /// `<n> clients` with more (C `updatetcpsvr` lines 1282 and 1286); the failure
+    /// text after a failed accept.
+    #[cfg_attr(not(test), allow(dead_code))] // becomes `ByteStream::message` with the write
+    pub(crate) fn message(&self) -> Option<String> {
+        match self.failure.text() {
+            Some(text) => Some(text.to_owned()),
+            None => Some(self.message.clone()),
+        }
+    }
 }
 
 #[cfg(test)]
