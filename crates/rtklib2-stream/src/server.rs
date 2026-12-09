@@ -20,11 +20,17 @@
 //!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
 //!   name and does not check that open (line 700).
 //! - KD-SV3: each stream and each log has its own thread, and an output or a log gets
-//!   its blocks through a queue of 64 blocks. A stream that waits in `write` stops no
-//!   other stream: while its queue is full, a new block is dropped for that stream
-//!   only and its length is added to `dropped`. C reads and writes all streams in one
-//!   thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the input
-//!   and every output.
+//!   its blocks through a queue of 64 blocks. When the input is a file or standard
+//!   input (C opens both as a file, `src/stream.c` lines 608-610), the input thread
+//!   waits while the queue of an output is full, so no block is dropped for a full
+//!   queue, as in C. For another input the thread does not wait: while the queue of an
+//!   output or a log is full, a new block is dropped for that stream only and its
+//!   length is added to `dropped`, so a stream that waits in `write` stops no other
+//!   output and not the reads of the input. The input thread writes the relay back
+//!   bytes itself, so a relay back write that waits delays the reads of the input, as
+//!   in C. C reads and writes all streams in one thread (`src/streamsvr.c` lines
+//!   503-554), so a write that waits stops the input and every output, whatever the
+//!   input.
 //! - KD-SV4: `stop` waits until each thread has ended its current call. The stream
 //!   sets the time limit of a call: a TCP server `write` waits up to the timeout for
 //!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
@@ -307,16 +313,35 @@ fn lock(status: &SharedStatus) -> MutexGuard<'_, StreamStatus> {
 struct Queue {
     sender: SyncSender<Block>,
     status: SharedStatus,
+    /// Wait for room in a full queue (a file or standard input), else drop (KD-SV3).
+    wait: bool,
 }
 
 impl Queue {
-    /// Gives `block` to the worker. A full queue drops the block for this stream only
-    /// and adds its length to `dropped` (KD-SV3).
+    /// Gives `block` to the thread. A full queue makes a waiting queue wait for room
+    /// and a dropping queue drop the block for this stream only. A block that cannot
+    /// be given (the queue is closed, or full and not waiting) adds its length to
+    /// `dropped` (KD-SV3).
     fn push(&self, block: &Block) {
-        if self.sender.try_send(Arc::clone(block)).is_err() {
+        let block_copy = Arc::clone(block);
+        let given = if self.wait {
+            self.sender.send(block_copy).is_ok()
+        } else {
+            self.sender.try_send(block_copy).is_ok()
+        };
+        if !given {
             lock(&self.status).dropped += block.len() as u64;
         }
     }
+}
+
+/// True when the input thread waits for room in the queue of an output. C opens a
+/// file and standard input as a file stream, and a file is read at disk speed, so C
+/// writes each block to every output before it reads the next (`src/streamsvr.c`
+/// lines 507-519). Every other kind is live: data that is not read is lost, so its
+/// thread never waits for an output.
+fn waits_for_outputs(path: &StreamPath) -> bool {
+    matches!(path, StreamPath::File(_) | StreamPath::Stdio)
 }
 
 /// A stream with its counts and its shared status. One worker thread owns it.
@@ -577,7 +602,11 @@ impl StreamServer {
     }
 
     /// Starts a server on streams that the caller opened. The paths of `config` are
-    /// not opened. `logs` has one entry for each stream, the input first.
+    /// not opened. `logs` has one entry for each stream, the input first; the `log`
+    /// fields of `config` are only checked ([`ServerConfig::check`]). The kind of
+    /// `config.input.path` sets what the input thread does when the queue of an
+    /// output is full (KD-SV3): for a file or standard input it waits, for another
+    /// kind it drops the block for that output.
     ///
     /// # Errors
     ///
@@ -637,9 +666,11 @@ impl StreamServer {
             log_queues.push(Some(Queue {
                 sender,
                 status: Arc::clone(&log_worker.status),
+                wait: false,
             }));
             server.spawn(move || run_sink(log_worker, receiver, cycle, None))?;
         }
+        let wait = waits_for_outputs(&config.input.path);
         let (relay_sender, relay_receiver) = sync_channel(QUEUE_BLOCKS);
         let mut output_queues = Vec::new();
         for (index, output_worker) in output_workers.into_iter().enumerate() {
@@ -647,10 +678,12 @@ impl StreamServer {
             output_queues.push(Queue {
                 sender,
                 status: Arc::clone(&output_worker.status),
+                wait,
             });
             let relay = (config.relay_back == Some(index + 1)).then(|| Queue {
                 sender: relay_sender.clone(),
                 status: Arc::clone(&input_worker.status),
+                wait: false,
             });
             let back = ReadBack {
                 log: log_queues[index + 1].take(),
@@ -1095,6 +1128,19 @@ mod tests {
                 assert!(input_probe.written().is_empty());
             }
             let _ = server.stop();
+        }
+    }
+
+    #[test]
+    fn only_file_and_standard_input_wait_for_outputs() {
+        for (text, waits) in [
+            ("file://a", true),
+            ("", true),
+            ("serial://ttyUSB0:9600", false),
+            ("tcpsvr://:2101", false),
+            ("tcpcli://127.0.0.1:2101", false),
+        ] {
+            assert_eq!(waits_for_outputs(&path(text)), waits, "{text}");
         }
     }
 
