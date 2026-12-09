@@ -57,8 +57,8 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 135, `Partly`
-126, `Planned` 339, `New` 896, `Out` 233.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 139, `Partly`
+127, `Planned` 334, `New` 896, `Out` 233.
 
 - Ported (55, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built

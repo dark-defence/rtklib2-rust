@@ -52,6 +52,16 @@ pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
     ("N19", 7),
 ];
 
+/// Name of the local data set of runs 9 and 10 of section 10 of
+/// `testdata/reference/commands.txt` (task RR-103).
+pub const ZEDF9P_20261205_RR103: &str = "zedf9p_20261205_rr103";
+
+/// Ids of the counts of the data set `zedf9p_20261205_rr103` and the number of values of
+/// each (RR-103; M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of
+/// that set in section 10 of `testdata/reference/commands.txt`).
+pub const ZEDF9P_20261205_RR103_COUNTS: [(&str, usize); 5] =
+    [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
+
 /// The number of systems in a count of the record that is given per system.
 pub const RECORD_SYSTEMS: usize = 7;
 
@@ -308,6 +318,11 @@ pub fn rinex3_nav_relative(set: &str) -> String {
 /// The 3.04 observation file of run 2, relative to the local folder.
 pub fn rinex3_obs_relative(set: &str) -> String {
     reference_relative(set, "_304.obs")
+}
+
+/// The 3.04 observation file of run 9 (combined codes), relative to the local folder.
+pub fn rinex3_obs_combined_relative(set: &str) -> String {
+    reference_relative(set, "_304c.obs")
 }
 
 /// The 3.05 navigation file of run 6, relative to the local folder.

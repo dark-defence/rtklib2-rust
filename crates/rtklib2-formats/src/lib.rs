@@ -39,4 +39,6 @@ pub mod ntrip;
 
 pub mod raw;
 
+pub mod convert;
+
 pub use error::Error;

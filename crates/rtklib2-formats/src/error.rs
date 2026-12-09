@@ -22,7 +22,8 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
-    /// The RINEX version is not supported by the reader or the writer.
+    /// The RINEX version is not supported by the reader, a writer or the type
+    /// selection of the converter.
     UnsupportedVersion {
         /// The version of the file or of the header.
         version: f64,
@@ -59,7 +60,8 @@ pub enum Error {
         reason: &'static str,
     },
     /// Observation types of a RINEX observation header do not fit its
-    /// version, or a type text is not valid.
+    /// version, a type text is not valid, or the value of `-f` for the type
+    /// selection is outside 1 to 7.
     ObsTypes {
         /// What is wrong.
         reason: &'static str,
@@ -72,6 +74,11 @@ pub enum Error {
         /// Name of the field: `mountpoint`, `agent`, `proxy URL`, `password` or
         /// `STR text`.
         field: &'static str,
+    },
+    /// A token of a signal mask is not valid (`-mask`, `-nomask`).
+    SignalMask {
+        /// The token as given.
+        token: String,
     },
 }
 
@@ -99,6 +106,7 @@ impl fmt::Display for Error {
                     "NTRIP request field {field} holds a CR, an LF or a 0 byte"
                 )
             }
+            Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
         }
     }
 }
