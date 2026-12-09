@@ -682,3 +682,69 @@ pub fn write_ephemeris(
     Ok(true)
 }
 
+/// Writes one GLONASS record.
+///
+/// C: `outrnxgnavb`, `src/rinex.c:2939-2997`. Check order: version (KD-NW1), kind
+/// (KD-NW2: version 2 takes the GLONASS kind only, version 3 the mixed and the GLONASS
+/// kind), then `Ok(false)` with nothing written when GLONASS is not in
+/// [`NavHeader::systems`] (`2948`). Time of ephemeris and of frame are written in UTC
+/// (`2950-2954`); version 2 writes the frame time of the day. From 3.05 a fifth line has
+/// flags, `dtaun`, accuracy and extended health (`2989-2995`); a value that the record
+/// has not is 0.
+///
+/// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
+/// toward zero; they differ only before 1970.
+pub fn write_glonass_ephemeris(
+    out: &mut impl Write,
+    header: &NavHeader,
+    eph: &GlonassEphemeris,
+) -> Result<bool, Error> {
+    check_version(header.version)?;
+    let is_v2 = header.version <= VERSION_2_LAST;
+    if eph.satellite.system() != System::Glonass {
+        return Err(kind_error("record system is not GLONASS"));
+    }
+    let fits = match header.kind {
+        NavFileKind::Glonass => true,
+        NavFileKind::Mixed => !is_v2,
+        _ => false,
+    };
+    if !fits {
+        return Err(kind_error("record system is not the system of the file"));
+    }
+    if !header.has_system(System::Glonass) {
+        return Ok(false);
+    }
+    // C: `v.3: tow in utc`, `v.2: tod in utc` (`src/rinex.c:2950-2951`).
+    let (_, utc_tow) = eph.tof.gps_to_utc().to_gps_week();
+    let tof = if is_v2 {
+        utc_tow % DAY_SECONDS
+    } else {
+        utc_tow
+    };
+    let toe = eph.toe.gps_to_utc();
+    let sep = write_record_start(out, !is_v2, eph.satellite, toe.to_calendar())?;
+    let [px, py, pz] = eph.position.map(|value| value / KILO);
+    let [vx, vy, vz] = eph.velocity.map(|value| value / KILO);
+    let [ax, ay, az] = eph.acceleration.map(|value| value / KILO);
+    let health = f64::from(eph.svh & GLONASS_HEALTH_MASK);
+    let mut lines: Vec<Vec<f64>> = vec![
+        vec![-eph.taun, eph.gamn, tof],
+        vec![px, vx, ax, health],
+        vec![py, vy, ay, f64::from(eph.channel)],
+        vec![pz, vz, az, f64::from(eph.age)],
+    ];
+    if header.version >= VERSION_3_05 {
+        lines.push(vec![
+            f64::from(eph.flags.unwrap_or(0)),
+            eph.dtaun.unwrap_or(0.0),
+            f64::from(eph.sva.unwrap_or(0)),
+            f64::from((eph.svh >> 1) & GLONASS_EXTENDED_MASK),
+        ]);
+    }
+    let lines: Vec<&[f64]> = lines.iter().map(Vec::as_slice).collect();
+    write_lines(out, sep, &lines)?;
+    writeln!(out)?;
+    Ok(true)
+}
+
