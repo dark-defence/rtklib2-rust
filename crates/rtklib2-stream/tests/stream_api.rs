@@ -7,6 +7,15 @@ use std::time::Duration;
 use rtklib2_stream::path::{Direction, parse_stream};
 use rtklib2_stream::stream::{StreamOptions, StreamState, open_stream};
 
+/// Removes the file on drop, also when the test fails.
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[test]
 fn options_are_built_with_default_and_a_file_is_read() {
     let mut options = StreamOptions::default();
@@ -14,26 +23,18 @@ fn options_are_built_with_default_and_a_file_is_read() {
     assert_eq!(options.timeout, Some(Duration::from_secs(3)));
     assert_eq!(options.buffer_size, 32_768);
 
-    let file = std::env::temp_dir().join(format!("rtklib2-stream-api-{}.bin", std::process::id()));
+    let file = RemoveOnDrop(
+        std::env::temp_dir().join(format!("rtklib2-stream-api-{}.bin", std::process::id())),
+    );
     let data: Vec<u8> = (0..200).collect();
-    std::fs::write(&file, &data).expect("write the input file");
+    std::fs::write(&file.0, &data).expect("write the input file");
 
-    let text = file.to_str().expect("path text");
+    let text = file.0.to_str().expect("path text");
     let (path, _format) = parse_stream(text, Direction::Input).expect("file text");
-    let result = open_stream(&path, Direction::Input, &options);
-    let mut stream = match result {
-        Ok(stream) => stream,
-        Err(error) => {
-            let _ = std::fs::remove_file(&file);
-            panic!("open failed: {error}");
-        }
-    };
+    let mut stream = open_stream(&path, Direction::Input, &options).expect("open");
     let mut buffer = [0u8; 256];
     let count = stream.read(&mut buffer).expect("read");
-    let state = stream.state();
-    let end = stream.read(&mut buffer).expect("read at the end");
-    let _ = std::fs::remove_file(&file);
     assert_eq!(&buffer[..count], &data[..]);
-    assert_eq!(state, StreamState::Active);
-    assert_eq!(end, 0);
+    assert_eq!(stream.state(), StreamState::Active);
+    assert_eq!(stream.read(&mut buffer).expect("read at the end"), 0);
 }
