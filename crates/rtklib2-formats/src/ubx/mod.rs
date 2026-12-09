@@ -38,6 +38,7 @@ mod frame;
 
 pub mod ack;
 pub mod cfg;
+pub mod decoder;
 pub mod ids;
 pub mod mon;
 pub mod nav;
