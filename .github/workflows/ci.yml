@@ -123,10 +123,10 @@ jobs:
       - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
 
   # Why: checks every package of Cargo.lock against RustSec advisory database
-  # (https://rustsec.org). Vulnerability: job fails (exit 1). Warning
-  # (unmaintained, unsound, notice, yanked): printed, job passes. Tool error,
-  # for example database fetch fails: job fails (exit 2). One run covers whole
-  # Cargo.lock; tree under each finding names workspace crate that needs it.
+  # (https://rustsec.org). Vulnerability: job fails. Warning (unmaintained,
+  # unsound, notice, yanked): printed, job passes. Tool error, for example
+  # database fetch fails: job fails too. One run covers whole Cargo.lock;
+  # tree under each finding names workspace crates that need it.
   # Tool: built from crates.io, one exact version, own Cargo.lock (--locked).
   # Ignored advisory: one more "--ignore RUSTSEC-YYYY-NNNN" on last command,
   # comment line above that step: id, crate, reason, date, decision (Jira
