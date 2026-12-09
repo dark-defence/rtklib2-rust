@@ -19,6 +19,8 @@ use rtklib2_core::time::Time;
 /// Message numbers of the ephemeris messages.
 pub(super) const TYPE_1019: u16 = 1019;
 pub(super) const TYPE_1044: u16 = 1044;
+pub(super) const TYPE_1045: u16 = 1045;
+pub(super) const TYPE_1046: u16 = 1046;
 
 /// Half a week (s) (`302400.0`, `src/rtcm3.c:869-870`).
 const HALF_WEEK: f64 = 302_400.0;
@@ -32,8 +34,12 @@ const P2_19: f64 = p2_neg(19);
 const P2_29: f64 = p2_neg(29);
 const P2_31: f64 = p2_neg(31);
 const P2_33: f64 = p2_neg(33);
+const P2_32: f64 = p2_neg(32);
+const P2_34: f64 = p2_neg(34);
 const P2_43: f64 = p2_neg(43);
+const P2_46: f64 = p2_neg(46);
 const P2_55: f64 = p2_neg(55);
+const P2_59: f64 = p2_neg(59);
 
 /// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
 /// `src/rtcm3.c:815`).
@@ -49,6 +55,27 @@ const BODY_1044_BITS: usize = 473;
 
 /// Number that C adds to the 4-bit PRN of 1044 (`getbitu(...)+192`, `src/rtcm3.c:1235`).
 const QZSS_PRN_OFFSET: u32 = 192;
+
+/// Bits of a 1045 body after the number (`i+484<=rtcm->len*8`, `src/rtcm3.c:1310`).
+const BODY_1045_BITS: usize = 484;
+
+/// Bits of a 1046 body after the number (`i+492<=rtcm->len*8`, `src/rtcm3.c:1389`).
+const BODY_1046_BITS: usize = 492;
+
+/// Unit of `toc` and `toes` of the Galileo messages in s (`*60.0`, `src/rtcm3.c:1316`).
+const TIME_UNIT_60: f64 = 60.0;
+
+/// Weeks that C adds to the Galileo week of the message to get the GPS week: "gal-week =
+/// gst-week + 1024" (`src/rtcm3.c:1359`, `1440`).
+const GALILEO_WEEK_OFFSET: i32 = 1024;
+
+/// The data sources of a 1045 record: F/NAV and the clock for E5a/E1 (`(1<<1)+(1<<8)`,
+/// `src/rtcm3.c:1369`).
+const FNAV_CODE: i32 = (1 << 1) + (1 << 8);
+
+/// The data sources of a 1046 record: I/NAV, E1 and E5b (`(1<<0)+(1<<2)+(1<<9)`,
+/// `src/rtcm3.c:1450`).
+const INAV_CODE: i32 = (1 << 0) + (1 << 2) + (1 << 9);
 
 /// Fit interval of 1044 in hours for the fit flag 0 and 1 (`getbitu(...)?4:2`,
 /// `src/rtcm3.c:1263`).
@@ -379,6 +406,111 @@ impl Rtcm3Decoder {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, false))
+    }
+
+    /// Decodes a 1045 message: C `decode_type1045` (`src/rtcm3.c:1301-1378`).
+    pub(super) fn decode_1045(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        self.decode_galileo(frame, true)
+    }
+
+    /// Decodes a 1046 message: C `decode_type1046` (`src/rtcm3.c:1380-1459`).
+    pub(super) fn decode_1046(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        self.decode_galileo(frame, false)
+    }
+
+    /// The decoder of 1045 (`fnav`) and 1046: the fields up to the group delay are the
+    /// same, the rest differs.
+    fn decode_galileo(&mut self, frame: &Rtcm3Frame, fnav: bool) -> Result<Rtcm3Output, Error> {
+        check_length(frame, if fnav { BODY_1045_BITS } else { BODY_1046_BITS })?;
+        let number = frame.number();
+        let mut f = Fields::new(frame);
+        let prn = f.unsigned(6)?;
+        let week = f.unsigned(12)?;
+        let iode = f.unsigned(10)?;
+        let sva = f.unsigned(8)?;
+        let idot = f.signed(14)? * P2_43 * SC2RAD;
+        let toc = f.real(14)? * TIME_UNIT_60;
+        let f2 = f.signed(6)? * P2_59;
+        let f1 = f.signed(21)? * P2_46;
+        let f0 = f.signed(31)? * P2_34;
+        let crs = f.signed(16)? * P2_5;
+        let deln = f.signed(16)? * P2_43 * SC2RAD;
+        let m0 = f.signed(32)? * P2_31 * SC2RAD;
+        let cuc = f.signed(16)? * P2_29;
+        let e = f.real(32)? * P2_33;
+        let cus = f.signed(16)? * P2_29;
+        let sqrt_a = f.real(32)? * P2_19;
+        let toes = f.real(14)? * TIME_UNIT_60;
+        let cic = f.signed(16)? * P2_29;
+        let omg0 = f.signed(32)? * P2_31 * SC2RAD;
+        let cis = f.signed(16)? * P2_29;
+        let i0 = f.signed(32)? * P2_31 * SC2RAD;
+        let crc = f.signed(16)? * P2_5;
+        let omg = f.signed(32)? * P2_31 * SC2RAD;
+        let omgd = f.signed(24)? * P2_43 * SC2RAD;
+        let bgd_e5a = f.signed(10)? * P2_32;
+        let (svh, code, bgd_e5b) = if fnav {
+            // E5a health and data validity; the 7 reserved bits are not used.
+            let hs = f.unsigned(2)?;
+            let dvs = f.unsigned(1)?;
+            (((hs << 4) + (dvs << 3)), FNAV_CODE, 0.0)
+        } else {
+            let bgd_e5b = f.signed(10)? * P2_32;
+            let e5b_hs = f.unsigned(2)?;
+            let e5b_dvs = f.unsigned(1)?;
+            let e1_hs = f.unsigned(2)?;
+            let e1_dvs = f.unsigned(1)?;
+            (
+                (e5b_hs << 7) + (e5b_dvs << 6) + (e1_hs << 1) + e1_dvs,
+                INAV_CODE,
+                bgd_e5b,
+            )
+        };
+        let satellite = satellite(System::Galileo, prn, number)?;
+        let time = self.time_for(number)?;
+        let week = self.week_near_time(week as i32 + GALILEO_WEEK_OFFSET, toes, number)?;
+        let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
+        let toc = Time::from_gps_week(week, toc).map_err(|_| time_error(number))?;
+        let eph = Ephemeris {
+            iode: iode as i32,
+            iodc: iode as i32,
+            sva: sva as u8,
+            svh,
+            week,
+            code,
+            a: sqrt_a * sqrt_a,
+            e,
+            i0,
+            omg0,
+            omg,
+            m0,
+            deln,
+            omgd,
+            idot,
+            crc,
+            crs,
+            cuc,
+            cus,
+            cic,
+            cis,
+            toes,
+            f0,
+            f1,
+            f2,
+            ..blank(
+                satellite,
+                [toe, toc, time],
+                GroupDelay::Galileo {
+                    e1_e5a: bgd_e5a,
+                    e1_e5b: bgd_e5b,
+                },
+            )
+        };
+        // unchanged (`src/rtcm3.c:1372`, `1453`)
+        if eph.iode == self.stored_iode(satellite, fnav) {
+            return Ok(Rtcm3Output::NoData);
+        }
+        Ok(self.store_kepler(eph, fnav))
     }
 }
 
