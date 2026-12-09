@@ -80,8 +80,7 @@ Run spp_gps_0759
   Command:    <bin>/rnx2rtkp -p 0 -sys G -o <out>/spp_gps_0759.pos testdata/rinex/07590920.05o testdata/rinex/07590920.05n
   Stored:     testdata/reference/spp_gps_0759.pos
   Not stored: <out>/spp_gps_0759_events.pos. The program always writes it. For this
-              data it has only header lines, and time events are not in the first
-              milestone.
+              data it has only header lines.
               No status file is made (no -y option) and no trace file is made (no -x
               option). The trace has the run time in it, so two runs differ.
 
@@ -327,8 +326,7 @@ broadcast file BRDC00IGS_R_20263000000_01D_MN.rnx.gz is at
 https://ga-gnss-data-rinex-v1.s3.amazonaws.com/public/daily/2026/300/BRDC00IGS_R_20263000000_01D_MN.rnx.gz
 (1313118 bytes, SHA-256 db176dafb1b03df705d39a2ed73396772a1f245542d8073590ca388becdadbf3).
 Unpacked it is 11693686 bytes. With the observation file the data set would be
-13728076 bytes, more than the limit of 10 MB, so the file of the station is used (the
-rule of the record). The merged file is not stored. The hour 00 has the satellites of
+13728076 bytes, more than the limit of 10 MB, so the file of the station is used. The merged file is not stored. The hour 00 has the satellites of
 all five systems in every epoch (section 9, run spp_multi_str1_trace), so no later
 hour was needed.
 
@@ -703,23 +701,20 @@ Run glo2_count
               the full trace and rnx2rtkp.trace in the working folder (delete it).
 
 
-10. Local data set zedf9p_20261205 (local only, Q3)
+10. Local data set zedf9p_20261205 (local only)
 
-The files of this section are only in testdata-local/ of the operator's machine. They
-are not in Git (operator decision Q3), and no CI test needs them. This section holds
+The files of this section are only in testdata-local/ of a local machine. They are not in Git, and no CI test needs them. This section holds
 only tool data: the build and run commands, the tool versions and hashes, the line
 formats and the commands that count. It holds no number that comes from a local file:
 no size, no hash and no count of the log or of its C output. These numbers are only in
-the local record file (see "Local record file") and in the task records (Jira RR-26,
-RR-77 for runs 6 to 8, and RR-103 for runs 9 and 10). This section also holds no
+the local record file (see "Local record file"). This section also holds no
 position, no line of a local file, no observation, ephemeris or ION value, no epoch time
 and no satellite id.
 
 <name> is zedf9p_20261205.
 
 Input
-  testdata-local/ubx/<name>.ubx, made by the coordinator check of task RR-44 on
-  2026-12-05 with the test receiver_record_raw_log of
+  testdata-local/ubx/<name>.ubx, recorded on 2026-12-05 with the test receiver_record_raw_log of
   crates/rtklib2-stream/tests/receiver.rs, for 1200 s. Receiver: u-blox ZED-F9P,
   firmware HPG 1.32, USB. Only UBX-RXM-RAWX and UBX-RXM-SFRBX frames.
 
@@ -771,7 +766,7 @@ Runs
   9  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/<name>_304c.obs -n <out>/<name>_304c.nav testdata-local/ubx/<name>.ubx
   10 <bin>/convbin -r ubx -ro -MULTICODE -v 3.04 -od -os -oi -halfc -sortsats -o <out>/<name>_304h.obs -n <out>/<name>_304h.nav testdata-local/ubx/<name>.ubx
 
-  Runs 6 to 8 (task RR-77). Date of the runs: 2026-12-06. Builds, platform, working
+  Runs 6 to 8. Date of the runs: 2026-12-06. Builds, platform, working
   folder and <out> as for runs 1 to 5, with no options file and no -k file. After
   run 6 only <name>_305.nav is copied to testdata-local/reference/. Runs 7 and 8
   read this copy and the 3.04 observation file of run 2 by the relative path; then
@@ -788,7 +783,7 @@ Runs
   version digit test of src/convrnx.c lines 422 to 428 can give it other types.
   "GPS week" below holds for run 6 as for runs 1 and 2.
 
-  Runs 9 and 10 (task RR-103). Date of the runs: 2026-12-09. Builds, platform,
+  Runs 9 and 10. Date of the runs: 2026-12-09. Builds, platform,
   working folder (the main checkout root, the only one with testdata-local/), <out>
   and the input path text as for runs 1 and 2, with no options file and no -k file. The
   4 files are copied to testdata-local/reference/. Run 9 has no -ro -MULTICODE, so C
@@ -830,11 +825,11 @@ Runs
   the computer is in GPS week 2446 to 3469 (2026-11-22 to 2046-07-07; computed with the
   formula of adjgpsweek). A run outside this window can give other bytes.
 
-Site point (task RR-145)
+Site point
   testdata-local/site/zedf9p_20261205.txt holds one point of the antenna of this data
   set: the latitude and the longitude in WGS84 degrees and the height above the WGS84
   ellipsoid in metres. The format is in the doc of
-  crates/rtklib2-formats/tests/site/mod.rs. The coordinator writes the file by hand: the
+  crates/rtklib2-formats/tests/site/mod.rs. The file is written by hand: the
   horizontal point from a map, the height from a public terrain model (SRTM 1 arc
   second, heights above the EGM96 geoid), plus the height of the antenna above the
   ground, plus the geoid height of the embedded table of src/geoid.c. The error of this
@@ -846,7 +841,7 @@ Site point (task RR-145)
 Local record file
   testdata-local/reference/local-record.txt holds the numbers of the local files: the
   size and the SHA-256 of each file and the result of each count. It is ignored by Git
-  (/testdata-local/ in .gitignore) and is only on the operator's machine. Each script
+  (/testdata-local/ in .gitignore) and is only on a local machine. Each script
   below writes one block of this data set; nobody types it. The file is a list of
   blocks; a later block (other runs or another data set) is appended (>>) by its own
   script.
@@ -1112,7 +1107,7 @@ section 4. NAV is as in section 9. OBS is the file of section 8:
   NAV = testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
   FAULT = testdata/rinex/str1_raim_fault.rnx
 
-Date of the runs: 2026-12-06. Platform: as section 3. Task RR-55.
+Date of the runs: 2026-12-06. Platform: as section 3.
 
 The fault file FAULT (changed data of Geoscience Australia, CC BY 4.0: the attribution of
 section 8 applies; it is OBS cut after the epoch 20 with 10 changed values)
@@ -1257,7 +1252,7 @@ section 4. NAV is as in section 9. FAULT is the file of section 11:
   NAV = testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
   FAULT = testdata/rinex/str1_raim_fault.rnx
 
-Date of the run: 2026-12-06. Platform: as section 3. Task RR-56.
+Date of the run: 2026-12-06. Platform: as section 3.
 
 Run spp_raim_vel_fault
   Purpose:    the fault file with RAIM on and the velocity output. It is the only C
@@ -1303,7 +1298,7 @@ Run spp_raim_vel_fault
               values), as the other 10 lines.
 
 
-13. Input files of the RTK runs (slice S4, task RR-63)
+13. Input files of the RTK runs
 
 The working folder is the repository root. <bin>, <out>, <data> and <tools> are as in
 sections 4, 7 and 8. Date of the work: 2026-12-06. Platform: as section 3. The runs
@@ -1386,7 +1381,7 @@ the data archive names the Creative Commons Attribution 3.0 Australia Licence,
 https://creativecommons.org/licenses/by/3.0/au/ ; both allow copying and
 redistribution with attribution, and the attribution is kept for both). The text of
 the two pages of Geoscience Australia in section 8 was read on 2026-12-05 and again on
-2026-12-06 (by the coordinator of the task RR-63): the quoted sentences have the
+2026-12-06: the quoted sentences have the
 same text; the copyright page shows "last updated 21 May 2026" and the data page
 "15 December 2023". The file has no copyright or license statement of its
 own (a search for "copyright" and "licen" finds 0 lines). Citation of the IGS: the data
@@ -1406,8 +1401,7 @@ one of section 7.
   <tools>/rnxcmp-4.2.0/CRX2RNX <data>/STR200AUS_R_20263000000_01H_30S_MO.crx
 
 Downloaded files:
-  STR200AUS_R_20263000000_01H_30S_MO.crx.gz   161860 bytes (the size of the bucket
-      listing of the record of this task)
+  STR200AUS_R_20263000000_01H_30S_MO.crx.gz   161860 bytes (the size of the bucket listing)
       SHA-256 68baabcd715c98f256b38d1112f8b7f91bc92ca86efaf76f2a2e0bd35ebfca72
       unpacked by gunzip: .crx, 427798 bytes,
       SHA-256 d97dc01c7f89e902208f65c7d1d74712361d70d0f0c3844d77505afb85bfbdc9
@@ -1500,7 +1494,7 @@ code.
 
 (c) Option files. The 20 option files testdata/reference/rtk_<run>.conf of section 14
 are written by a script (not stored); the files are the record. Each file has the 82
-keys of the common option file of the record of RR-63 in the same order (the key names
+keys of the common option file in the same order (the key names
 are the names of the table sysopts of src/options.c lines 68 to 200; the keys that the
 list does not name keep the default of -k: -k sets all options to the defaults of the
 library before it loads the file, app/consapp/rnx2rtkp/rnx2rtkp.c lines 118 to 124).
@@ -1520,18 +1514,17 @@ of the files is the whole name of its entry. Line ends LF.
   mask 15, dynamics on, ionosphere brdc, troposphere saas, navsys 1, no ambiguity
   resolution (pos2-armode=off, pos2-gloarmode=off, pos2-bdsarmode=off), the position
   of the base ant2-postype=xyz with the XYZ of the header of testdata/rinex/30400920.05o
-  (ant2-pos1, ant2-pos2, ant2-pos3), and the other values of the record.
-  rtk_multi_kin.conf differs from it in five lines: pos1-dynamics=off (task RR-76, see
-  section 14), pos1-navsys=61 (GPS, GLONASS, Galileo, QZSS, BeiDou: 1+4+8+16+32) and
+  (ant2-pos1, ant2-pos2, ant2-pos3), and the other values.
+  rtk_multi_kin.conf differs from it in five lines: pos1-dynamics=off (see section 14), pos1-navsys=61 (GPS, GLONASS, Galileo, QZSS, BeiDou: 1+4+8+16+32) and
   ant2-pos1, ant2-pos2, ant2-pos3 with the XYZ of the header of the STR2 file.
   Every other file differs from rtk_gps_kin.conf (GPS runs) or from rtk_multi_kin.conf
   (multi runs) only in the lines that section 14 lists for the run.
 The 20 files have 1981 to 1996 bytes each (39733 bytes in all).
 
-Size of the new files of the task (bytes): see the end of section 14.
+Size of the new files (bytes): see the end of section 14.
 
 
-14. Runs of rnx2rtkp for the RTK float checks (slice S4, task RR-63)
+14. Runs of rnx2rtkp for the RTK float checks
 
 The working folder is the repository root. <bin>, <out> and the line ends are as in
 section 4. Date of the runs: 2026-12-06. Platform: as section 3. The program is the
@@ -1588,14 +1581,14 @@ rnx2rtkp.trace in the working folder (delete it after each run).
 Result of the 20 runs: every run ends with exit code 0, writes a .pos file with at
 least one solution line and writes a status file. The run was repeated into a new
 folder: the 20 .pos files, the 20 .pos.stat files and the 20 extracts are byte equal
-(cmp, 60 files). Every run of task RR-63 was also made once more without -y and -x:
+(cmp, 60 files). Every run was also made once more without -y and -x:
 the .pos file is byte equal to the stored one, and the events file (not stored) to
 the events file of the run with -y and -x, for all 20 runs (cmp). The command of
 run gps_kin without -y and -x is:
 
   <bin>/rnx2rtkp -k testdata/reference/rtk_gps_kin.conf -o <out>/rtk_gps_kin.pos GPS_ROVER GPS_BASE GPS_NAV
 
-Task RR-76 (2026-12-06). The 16 runs of list L (gps_age, gps_baselen, gps_gf,
+Runs made again (2026-12-06). The 16 runs of list L (gps_age, gps_baselen, gps_gf,
 gps_iflc, gps_intp, gps_iono, gps_l1, gps_mask, gps_niter, gps_outage, gps_reject,
 gps_ztd, gps_ztdgrad, multi_kin, multi_dop, multi_l3: all runs except gps_kin,
 gps_static, gps_nodyn and multi_static) were made again with pos1-dynamics=off, and
@@ -1603,11 +1596,10 @@ the run gps_nodyn was made again with filter B. The program, the command and the
 filters are the ones above. Why dynamics off: with pos1-dynamics=on the initial
 acceleration variance VAR_ACC (src/rtkpos.c line 69) goes through the state
 transition into the position variance, and the covariance after the update is not
-positive (17 of the 20 runs were not sound; counts per run: Jira RR-76, fact F2; the
-decision of task RR-68, Jira comment 19544). Without dynamics rtkpos sets the
+positive (17 of the 20 runs were not sound). Without dynamics rtkpos sets the
 position state again in every epoch (src/rtkpos.c lines 507 to 511). The run gps_kin
 stays as it was (with dynamics: the one kinematic run with dynamics; only its epoch
-0 is a rule of the engine comparison, RR-68 test C; the rest is information); the
+0 is a rule of the engine comparison; the rest is information); the
 runs gps_static and multi_static are static (udpos returns at src/rtkpos.c line 505
 before the state transition) and stay as they were.
 Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write a
@@ -1615,21 +1607,18 @@ Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write
 second time into a new folder: the 17 .pos files, the 17 .pos.stat files and the 17
 extracts are byte equal (cmp, 51 files). Every run was also made once more without
 -y and -x: the .pos file is byte equal to the stored one, and the events file (not
-stored) to the events file of the run with -y and -x, for all 17 runs (cmp; the events
-files were compared on the local output in review round 2). The
-.pos and .pos.stat of gps_nodyn are byte equal to the files that task RR-63 stored
+stored) to the events file of the run with -y and -x, for all 17 runs (cmp). The
+.pos and .pos.stat of gps_nodyn are byte equal to the files stored before
 (cmp) and are not changed; only its extract is new (4880 lines "3 sat=", count of
 the filter B pattern). The 16 option files of list L have the line
 "pos1-dynamics      =off" in place of "pos1-dynamics      =on" (same column); the file
 rtk_gps_baselen.conf also has "pos2-basesig       =0.01" in place of "=0.001"
-(Targets). Section 13 (c) was updated by task RR-76 (the five lines in which
+(Targets). Section 13 (c) was updated for these runs (the five lines in which
 rtk_multi_kin.conf differs from rtk_gps_kin.conf, and the sizes of the option files).
 
-Targets. Five runs have a start value that may change (the record of RR-63, rule 5;
-the run gps_baselen was added by task RR-76). This table lists every value that was
+Targets. Five runs have a start value that may change (the run gps_baselen was added when the runs were made again). This table lists every value that was
 tried, in order, and what the run gave. The runs were made with the commands above;
-the output of the values that were not kept is not stored. Every count below is on
-the new runs of task RR-76, except the counts that the entry gps_mask gives for the
+the output of the values that were not kept is not stored. Every count below is on the new runs, except the counts that the entry gps_mask gives for the
 old run with dynamics.
 
   gps_reject  pos2-rejphase=0.02, pos2-rejcode=2: 1751 lines "outlier rejected" (message
@@ -1638,7 +1627,7 @@ old run with dynamics.
               869 to 876). Target met. Kept; no other value was tried.
   gps_gf      pos2-slipthres=0.01: 28 lines "slip detected GF jump" (message 747).
               Target met. Kept; no other value was tried.
-  gps_mask    Made again on 2026-12-06 (task RR-76) with pos1-dynamics=off. The old
+  gps_mask    Made again on 2026-12-06 with pos1-dynamics=off. The old
               target (an epoch with Q=4 or a line "not enough double-differenced
               residual", message 2097) is met by no value without dynamics:
               pos1-elmask 35, 40, 45 and 30 gave 72, 61, 28 and 92 solution lines,
@@ -1646,33 +1635,26 @@ old run with dynamics.
               2097 (the output of 35, 40 and 45 is not stored). Without dynamics
               rtkpos returns at line 2379 when pntpos fails, so relpos runs only
               with 4 or more rover satellites, and in each such epoch the base has
-              the same satellites above the mask (4 or 5; planner measurement on the
-              full trace, not stored). The 4 lines 2097 of the old run with
+              the same satellites above the mask (4 or 5; measured on the full trace, not stored). The 4 lines 2097 of the old run with
               dynamics came from the rejection of all 16 residuals (v up to
-              84472 m), not from the mask. New target (planner decision on
-              RR-76, 2026-12-06): fewer solution lines than gps_nodyn (92 against
+              84472 m), not from the mask. New target: fewer solution lines than gps_nodyn (92 against
               115), each epoch without a line has a line "point pos error" (28, all
               "gdop error": 23 with 4 and 5 with 5 satellites), and no $SAT line
-              below 30 degrees (0 of 822). Target met. Kept: 30, the value that the
-              coordinator accepted on 2026-12-06 for RR-63. Message 2097 is in no
-              stored run (a rule test of task RR-75 covers it); Q=4 is in the run
+              below 30 degrees (0 of 822). Target met. Kept: 30, the value of the earlier runs. Message 2097 is in no stored run; Q=4 is in the run
               gps_reject (78 lines, each with ns below 4).
   multi_dop   pos2-dopthres=1.0: 5142 lines "slip detected doppler" (message 798).
               Target met. Kept; no other value was tried.
-  gps_baselen Made again on 2026-12-06 (task RR-76) with pos1-dynamics=off. Target
-              (planner decision on RR-76, 2026-12-06): (1) the run is sound by the
+  gps_baselen Made again on 2026-12-06 with pos1-dynamics=off. Target: (1) the run is sound by the
               block "Soundness" below (both counts 0); (2) at least 50 solution lines
               whose position differs from the line of gps_nodyn of the same time by
               more than 1e-3 m on one local axis (north = delta latitude in rad *
               6378137, east = delta longitude in rad * 6378137 * cos(latitude), up =
               delta height). Values of pos2-basesig tried, in order, with the count (a)
               and (b) of the block "Soundness" and the count of check (2) on the 115
-              solution lines: 0.001 (the value of task RR-63): 1, 37 and 115, not sound;
+              solution lines: 0.001 (the value of the earlier runs): 1, 37 and 115, not sound;
               0.01: 0, 0 and 115, target met, kept; 0.03: 0, 0 and 114 and 0.1: 0, 0
               and 109 were also run, after 0.01 had passed (not needed; their output
-              is not stored). The output of 0.001 is not stored. The coordinator
-              accepted the kept value 0.01 on 2026-12-06 (recorded in the Jira issue
-              RR-76). The constraint is a pseudo-measurement of the baseline length
+              is not stored). The output of 0.001 is not stored. The kept value is 0.01. The constraint is a pseudo-measurement of the baseline length
               with the variance basesig^2 (src/rtkpos.c lines 1146 to 1151); with 0.001
               m (1e-6 m2) the north deviation falls to the mm level and the covariance
               breaks by rounding (see "Soundness").
@@ -1689,7 +1671,6 @@ Run rtk_gps_kin
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): none
   Filter:     B
-  Used by:    S4-6 (RR-68)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_kin.conf, 1984 bytes
@@ -1711,7 +1692,6 @@ Run rtk_gps_static
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-posmode=static
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_static.conf, 1981 bytes
@@ -1729,11 +1709,10 @@ Run rtk_gps_static
   messages:   "point pos error" 5
 
 Run rtk_gps_nodyn
-  Purpose:    kinematic without the dynamics model. Since task RR-76 every kinematic run of the GPS pair but gps_kin is without dynamics; gps_nodyn is the one that has no other option.
+  Purpose:    kinematic without the dynamics model. Every kinematic run of the GPS pair but gps_kin is without dynamics; gps_nodyn is the one that has no other option.
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off
-  Filter:     B (the double differences; filter A before task RR-76)
-  Used by:    S4-7 (RR-69), RR-75 (the double differences of filter B), RR-68 (test A)
+  Filter:     B (the double differences; filter A before the runs were made again)
   Same files: rtk_gps_outage.pos and .pos.stat have the SHA-256 of this run (its extract differs)
   Exit code:  0
   Stored:
@@ -1756,7 +1735,6 @@ Run rtk_gps_l1
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos1-frequency=l1
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_l1.conf, 1982 bytes
@@ -1778,7 +1756,6 @@ Run rtk_gps_age
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos2-maxage=0.005, out-outsingle=on
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_age.conf, 1987 bytes
@@ -1813,7 +1790,7 @@ Run rtk_gps_age
               difference): above 0.005 s in 47 epochs (42 have the message; the 5
               others are the epochs of the "point pos error"), exactly 0.005 s in 7
               epochs (none has the message), below in 66 epochs (none has the
-              message). Before task RR-76 (pos1-dynamics=on) the 47 epochs all had the
+              message). Before the runs were made again (pos1-dynamics=on) the 47 epochs all had the
               message. The 7 epochs are the epochs 67 to 73 of the files: the rover
               times 00:33:00.003, 00:33:30.003, 00:34:00.003, 00:34:30.003,
               00:35:00.003, 00:35:30.003 and 00:36:00.003, each with the base epoch at
@@ -1841,7 +1818,6 @@ Run rtk_gps_outage
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos2-aroutcnt=2
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_outage.conf, 1984 bytes
@@ -1863,7 +1839,6 @@ Run rtk_gps_reject
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos2-rejphase=0.02, pos2-rejcode=2 (start values, kept)
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_reject.conf, 1987 bytes
@@ -1885,7 +1860,6 @@ Run rtk_gps_gf
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos2-slipthres=0.01 (start value, kept)
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_gf.conf, 1985 bytes
@@ -1907,7 +1881,6 @@ Run rtk_gps_mask
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos1-elmask=30 (kept value; 35, 40 and 45 were tried, see Targets)
   Filter:     A
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_mask.conf, 1985 bytes
@@ -1929,7 +1902,6 @@ Run rtk_gps_niter
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos2-niter=3
   Filter:     B
-  Used by:    S4-7 (RR-69)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_niter.conf, 1985 bytes
@@ -1951,7 +1923,6 @@ Run rtk_gps_iono
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos1-ionoopt=est-stec
   Filter:     B
-  Used by:    S4-8b (RR-80)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_iono.conf, 1989 bytes
@@ -1973,7 +1944,6 @@ Run rtk_gps_ztd
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos1-tropopt=est-ztd
   Filter:     A
-  Used by:    S4-8 (RR-70)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_ztd.conf, 1988 bytes
@@ -1995,7 +1965,6 @@ Run rtk_gps_ztdgrad
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos1-tropopt=est-ztdgrad
   Filter:     A
-  Used by:    S4-8 (RR-70)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_ztdgrad.conf, 1992 bytes
@@ -2017,7 +1986,6 @@ Run rtk_gps_iflc
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos1-ionoopt=dual-freq
   Filter:     B
-  Used by:    S4-8c (RR-81)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_iflc.conf, 1990 bytes
@@ -2039,7 +2007,6 @@ Run rtk_gps_baselen
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, pos2-baselen=3335.4252, pos2-basesig=0.01 (kept value; 0.001 is not sound, see Targets)
   Filter:     C
-  Used by:    S4-9 (RR-71)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_baselen.conf, 1996 bytes
@@ -2061,7 +2028,6 @@ Run rtk_gps_intp
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE60, GPS_NAV
   Differences from the common option file (section 13): pos1-dynamics=off, misc-timeinterp=on, pos2-maxage=60
   Filter:     A
-  Used by:    S4-9 (RR-71)
   Exit code:  0
   Stored:
     testdata/reference/rtk_gps_intp.conf, 1984 bytes
@@ -2083,7 +2049,6 @@ Run rtk_multi_kin
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): none (it is the common option file of the multi runs; it differs from rtk_gps_kin.conf in the five lines of section 13 (c), pos1-dynamics=off among them)
   Filter:     B
-  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_kin.conf, 1987 bytes
@@ -2105,7 +2070,6 @@ Run rtk_multi_static
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): pos1-posmode=static, pos1-dynamics=on
   Filter:     A
-  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_static.conf, 1983 bytes
@@ -2127,7 +2091,6 @@ Run rtk_multi_dop
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): pos2-dopthres=1.0 (start value, kept)
   Filter:     A
-  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_dop.conf, 1989 bytes
@@ -2149,7 +2112,6 @@ Run rtk_multi_l3
   Files:      rover, base, navigation = STR1_OBS, STR2_OBS, STR_NAV
   Differences from the common option file (section 13): pos1-frequency=l1+l2+l5
   Filter:     A
-  Used by:    S4-9b (RR-146)
   Exit code:  0
   Stored:
     testdata/reference/rtk_multi_l3.conf, 1990 bytes
@@ -2166,7 +2128,7 @@ Run rtk_multi_l3
               "3 sat=" L 0, "3 sat=" P 0, "3 constbl" 0
   messages:   "slip detected forward" 11, "slip detected GF jump" 8, "large residual" 3
 
-Soundness (task RR-76). A run is sound when the covariance that C prints is a
+Soundness. A run is sound when the covariance that C prints is a
 covariance. C prints 0 for a negative or NaN variance (src/solution.c line 63:
 #define SQRT(x) ((x)<0.0||(x)!=(x)?0.0:sqrt(x)), used at lines 1261 and 1262 for sdn,
 sde and sdu) and the signed root of a covariance (sqvar, lines 132 to 135) for sdne, sdeu
@@ -2183,7 +2145,7 @@ repository root; the field numbers are those of the .pos file of section 15 (p))
 
 Result on the stored files (run, solution lines, count (a), count (b)):
 
-  rtk_gps_kin          120    69    94   with dynamics; only epoch 0 is a rule (RR-68, test C)
+  rtk_gps_kin          120    69    94   with dynamics; only epoch 0 is a rule
   rtk_gps_static       120     0     0
   rtk_gps_nodyn        115     0     0
   rtk_gps_l1           115     0     0
@@ -2206,12 +2168,9 @@ Result on the stored files (run, solution lines, count (a), count (b)):
 
 Why the runs of list L are mostly sound without dynamics and not with it: with
 dynamics the initial acceleration variance goes through two 30 s steps of the state
-transition into the position variance (a fact of the task RR-68, Jira comment 19544,
-not measured by the task RR-76: the predicted position variance at the third epoch
+transition into the position variance (an earlier measurement, not repeated here: the predicted position variance at the third epoch
 is 8.1e7 m2 against a phase variance of 9.0e-5 m2), and the matrix that C inverts
-(src/rtkcmn.c lines 1468 to 1470) is then badly conditioned. Before task RR-76, 17
-of the 20 runs were not sound (counted with the two commands above on the files of
-the commit before this task: the runs with pos1-dynamics=on in kinematic mode); the
+(src/rtkcmn.c lines 1468 to 1470) is then badly conditioned. Before the runs were made again, 17 of the 20 runs were not sound (counted with the two commands above on the earlier files: the runs with pos1-dynamics=on in kinematic mode); the
 three sound runs were gps_static, multi_static and gps_nodyn.
 
 multi_kin and multi_l3 are stored although they are not sound by (a) and (b). The
@@ -2219,32 +2178,23 @@ cause is rounding after the position is set again in every epoch (src/rtkpos.c l
 507 to 511: without dynamics every epoch starts the position with VAR_POS, 900 m2,
 line 66, and the update must bring the variance of the best axis from 900 m2 to the
 mm level; the result is a difference of numbers of size 900, so the rounding comes
-near a variance of 1e-6 m2; this reading is the planner's, not measured here). The break
+near a variance of 1e-6 m2; this is a reading, not measured here). The break
 is small and is only where sdn is at the mm level. Measured on the stored files: lines
 with sdn below 0.0025 m (grep -v '^%' file | awk '$8<0.0025' | wc -l): multi_kin 10 of
-120, multi_l3 18 of 120. Later rules (planner decision of 2026-12-06 on the task RR-76)
-use, on every line of these two runs, the time, Q, ns, age, ratio and the position (the
+120, multi_l3 18 of 120. Later rules use, on every line of these two runs, the time, Q, ns, age, ratio and the position (the
 position within POSITION_BOUND) as rules, and use their six deviations only as
 information. gps_kin (with dynamics): only its epoch 0 is a rule of the engine
-comparison (RR-68, test C); the rest is information. The runs gps_static, multi_static,
-gps_nodyn and the 14 other runs of list L are sound by (a) and (b). A deviation of a
-kinematic run is a rule only after the second gate of epic RR-62, section 8 (comment
-19556). Comment 19554 measured it below the bound for gps_nodyn, gps_l1, gps_age,
-gps_outage, gps_reject, gps_gf, gps_mask, gps_niter and multi_dop, the task RR-70 for
-gps_ztd and gps_ztdgrad, the task RR-80 for gps_iono, the task RR-81 for gps_iflc and
-the task RR-71 for gps_intp. For gps_baselen the task RR-71 found outcome G5 of rule G
-(RR-71, part 5 of the task record): a deviation is above the bound in the debug build,
-the release build gives the whole C text in all 115 lines, and the six deviations of
-gps_baselen are information. The tables that measure how far the deviations of each
-run move when the last bit of the input changes are in the Jira issues RR-76 (planner
-decision, comment 19554), RR-70 (comments 19710 and 19717), RR-80, RR-81 and RR-71
-(the gate table of the implementer of each); they are measures of the
-port, not of the C output. On macOS on ARM64 a release build of the tests holds more:
-rule RT of the task RR-149 (crates/rtklib2-formats/tests/rtk_reference.rs) asks that
+comparison; the rest is information. The runs gps_static, multi_static,
+gps_nodyn and the 14 other runs of list L are sound by (a) and (b). A deviation of a kinematic run is a rule only when it is measured below the bound. It is below the bound for gps_nodyn, gps_l1,
+gps_age, gps_outage, gps_reject, gps_gf, gps_mask, gps_niter, multi_dop, gps_ztd, gps_ztdgrad, gps_iono, gps_iflc and gps_intp. For
+gps_baselen a deviation is above the bound in the debug build, the release build gives the whole C text in all 115 lines, and the six
+deviations of gps_baselen are information. The tables that measure how far the deviations of each run move when the last bit of the
+input changes are measures of the port, not of the C output. On macOS on ARM64 a release build of the tests holds more:
+rule RT of the test file crates/rtklib2-formats/tests/rtk_reference.rs asks that
 every solution line of the 20 runs is the whole C text, so there the values that this
 paragraph calls information are held too.
 
-Size of the new data files of the task RR-63 (bytes, without commands.txt):
+Size of the first data files (bytes, without commands.txt):
   testdata/rinex/30400920.05o                  74854
   testdata/rinex/30400920_60s.05o              38100
   testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx   1329649
@@ -2253,9 +2203,9 @@ Size of the new data files of the task RR-63 (bytes, without commands.txt):
   20 status files (rtk_*.pos.stat)           6351728
   20 trace extracts (rtk_*_trace.txt)        6006679
   Total                                     14164946
-The limit of the task is 15 MB.
+The limit is 15 MB.
 
-Size of the data files of the slice S4 after task RR-76 (bytes, without commands.txt;
+Size of the data files after the runs were made again (bytes, without commands.txt;
 method of the table above: ls -l and the sum of the sizes):
   testdata/rinex/30400920.05o                  74854
   testdata/rinex/30400920_60s.05o              38100
@@ -2265,10 +2215,10 @@ method of the table above: ls -l and the sum of the sizes):
   20 status files (rtk_*.pos.stat)           6346003
   20 trace extracts (rtk_*_trace.txt)        6357830
   Total                                     14507129
-The limit of the task is 15 MB (RR-62, Q5): the total is 14.51 MB.
+The limit is 15 MB: the total is 14.51 MB.
 
 
-15. Line formats of the output of the RTK runs (slice S4, task RR-63)
+15. Line formats of the output of the RTK runs
 
 The line ends of the three files are as in section 4: the .pos file has CR LF in its
 column legend and its solution lines, the status file and the extract have LF (checked:
@@ -2342,16 +2292,14 @@ the text of satno2id (Gnn, Rnn, Enn, Jnn, Cnn, Inn; src/rtkcmn.c lines 508 to 52
     - "not enough double-differenced residual" (the iteration loop of relpos stops
       at the break of line 2099 after the message of line 2097, with stat NONE; the
       state copy is not reached). With out-outsingle=off the epoch has no line. No
-      stored run has this message since task RR-76 (the old runs gps_mask and
+      stored run has this message since the runs were made again (the old runs gps_mask and
       gps_ztdgrad with dynamics had 4 and 54; the new runs without dynamics have 0).
     - "no base station observation data for rtk" (line 2413, outsolstat at line
-      2414 with sol.stat NONE): no stored run has it since task RR-76. The old run
+      2414 with sol.stat NONE): no stored run has it since the runs were made again. The old run
       gps_intp with dynamics had it in its last epoch (00:59:30). In the new run
       without dynamics pntpos fails first in that epoch ("point pos error", gdop
       error) and rtkpos returns at line 2379, before the test of line 2412; the
-      epoch has no line. No stored run reaches this path since task RR-76; rule 3 of
-      task RR-75 (an empty base epoch, C lines 2412 to 2416) is its check (RR-75
-      description; planner comment 19564 on RR-75).
+      epoch has no line. No stored run reaches this path since the runs were made again; its check is a test of an empty base epoch (C lines 2412 to 2416).
     - "point pos error" with pos1-dynamics=off (rtkpos returns at line 2379 after
       outsolstat): the epoch has no line. Run gps_nodyn and every GPS run of L except
       gps_mask: 5 epochs (00:57:30 to 00:59:30, all "gdop error"); gps_mask: 28
@@ -2461,7 +2409,7 @@ the text of satno2id (Gnn, Rnn, Enn, Jnn, Cnn, Inn; src/rtkcmn.c lines 508 to 52
     without dynamics this message ends the group, line 2379);
     then, when the epoch has no base record, (b) "no base station observation data for
     rtk" (line 2413) and nothing else: relpos does not run, so none of the following
-    lines is in the group (no stored run has this case since task RR-76; the old run
+    lines is in the group (no stored run has this case since the runs were made again; the old run
     gps_intp with dynamics had it in its last epoch: (a), "point pos error" and this
     message); otherwise, of relpos, the messages (b) of the base ("initial base station
     position error"), of the age ("age of differential error"), of the satellite
@@ -2649,7 +2597,7 @@ the text of satno2id (Gnn, Rnn, Enn, Jnn, Cnn, Inn; src/rtkcmn.c lines 508 to 52
       (e) of that pass.
 
 
-16. Runs of the C program on Linux on ARM64 (task RR-150)
+16. Runs of the C program on Linux on ARM64
 
 (a) The question
 
@@ -2744,7 +2692,7 @@ Container, packages, Rust (steps 1 to 3):
 Trees (step 4). Each tree is a clone of a Git bundle of the task branch, checked out at
 <base> (the bundle is made of any branch that contains <base>; here the task branch):
 
-  git -C <main> bundle create <H>/task.bundle task/RR-150-linux-arm64-c
+  git -C <main> bundle create <H>/task.bundle task/linux-arm64-c
   docker exec <container> git clone -q --no-checkout /out/task.bundle /build/<T>
   docker exec <container> git -C /build/<T> checkout -q --detach <base>
   git -C <main>/reference/RTKLIB-EX archive --format=tar --prefix=reference/RTKLIB-EX/ 62d4677ed8425a4e2748c6d390b500d1afb493fc | docker exec -i <container> tar -x -C /build/repo
@@ -3048,8 +2996,7 @@ of the here-document in assemble.sh must start in column 1):
 
 (d) Programs
 
-SHA-256 of the programs. They depend on the text of <ref> (section 10, F7 of the task
-record: `__FILE__` in `src/lambda.c`); they are not compared with section 14.
+SHA-256 of the programs. They depend on the text of <ref> (section 10: `__FILE__` in `src/lambda.c`); they are not compared with section 14.
 
   f8836336afb31c3cf2fc3e6070dd9c08e008d1f4f1cbfd5d101d5f447f33954a  GCC   reference/bin-gcc/rnx2rtkp
   a028b4477727344bb881b4f2ed11783ee15e7bb5949d14fd988b73917d934060  Clang reference/bin-clang/rnx2rtkp
@@ -3267,7 +3214,7 @@ same bytes):
   c853f887c9e76547d023a1d298e5d38e9168957c1f0fe1f5aac09ca648ef5e28  spp_raim_vel_fault.pos
   586611cf7d2b4b2d10ef54fd77a0ae0b58840d828552177dd95a37bb90018176  spp_vel_str1.pos
 
-The run rtk_gps_kin. K1 (rule of task RR-150): the 120 epochs are the same in M and in G
+The run rtk_gps_kin. K1: the 120 epochs are the same in M and in G
 (k1: 120 lines, `cmp` exit 0), the first solution line is equal (k2: `cmp` exit 0), and
 k3 prints `epoch 7 1316 518610.000 M-Q 4 Z-Q 2` and `q 1`: in one epoch the status is 4
 in M and 2 in G (and in K). The time text differs in 24 solution lines (up to 0.005 s).
@@ -3415,14 +3362,12 @@ Checks D1 to D4 (G and K give the same lines):
 
 (h) Outcome
 
-Outcome S of the task record (amendments A1 and A2): B(G) holds (both workspace commands
+Result: B(G) holds (both workspace commands
 pass the rule, both rtk_reference commands end with exit 0, the variance holds), and no
-rule X applies. The three files of the run rtk_gps_kin were not counted for rule X (rule
-K1 of task RR-150). The three tests of part (g2) failed as comparison A predicts (rule
-of task RR-150, amendment A2). These results are measured on these runs on this platform.
+rule X applies. The three files of the run rtk_gps_kin were not counted for rule X (rule K1 above). The three tests of part (g2) failed as comparison A predicts. These results are measured on these runs on this platform.
 
 
-17. Runs of the C program on Windows 11 on ARM64 (task RR-151)
+17. Runs of the C program on Windows 11 on ARM64
 
 (a) The question
 
@@ -3490,12 +3435,8 @@ Rust (`rustc -vV` and `cargo -V`; `cargo fetch --locked` was done once, at the c
 
 <config> is the SSH configuration file of the machine and <vm> its host alias on the
 Mac. <main> is the main checkout, <wt> the worktree of the task, <H> the folder of the
-host for the data of this role (<main>/reference/windows-arm64/RR-151/<role>/), <scratch>
-the folder of the logs of the agents and <L> = <scratch>/RR-151-<role>/. <role> is
-implementer or tester. <base> is 51861662ef34abcd7bd8d85ec5b864fd09db273b (the commit of
-the trees), <vcvars> is the path of `vcvarsarm64.bat` of part (b). In the machine the
-folder of a role is C:\rr\RR-151-<role>\ (called <V> in the text of the task record),
-with the trees repo, port-m, port-msvc and port-clang, the target folders target-m,
+host for the data of this run (<main>/reference/windows-arm64/<role>/), <scratch> the folder of the logs and <L> = <scratch>/<role>/. <role> is the name of the run (first or second). <base> is 51861662ef34abcd7bd8d85ec5b864fd09db273b (the commit of
+the trees), <vcvars> is the path of `vcvarsarm64.bat` of part (b). In the machine the folder of a run is C:\rr\<role>\, with the trees repo, port-m, port-msvc and port-clang, the target folders target-m,
 target-msvc and target-clang, the raw output raw-msvc and raw-clang, and the logs in
 out\. <test program> is the path that a `--no-run` command prints (see below). <cc> is
 msvc or clang. <build> is debug or release, and <ws log> is the log of the workspace
@@ -3508,15 +3449,15 @@ k1-M.txt, t1-ci.txt and t1-<T>-<debug|release>.txt) ran with <L> as the working 
 those of section 16 (c) ran in its folder of the logs. Each command ended with exit 0
 unless the text says so (a `grep -c` that prints 0 ends with exit 1).
 
-Start check (host and machine). The sentence that RR-150 wrote has 1 match in the joined
+Start check (host and machine). The README sentence below has 1 match in the joined
 text of the README (the plain `grep -c -F` prints 0 because the sentence is wrapped):
 
   ssh -F <config> <vm> 'git --version'
   git -C <wt> rev-parse HEAD   (prints <base>)
   git -C <wt> status --short   (prints nothing)
-  git log --oneline <base> | grep -c 'RR-150'   (prints 4)
+  git log --oneline <base> | grep -c '<task key>'   (prints 4)
   tr '\n' ' ' < README.md | tr -s ' ' | grep -o -F 'On Windows, macOS on Intel and Linux on x86-64 the reading is not checked by a run of the C program.' | wc -l   (prints 1)
-  grep -c -x -F '16. Runs of the C program on Linux on ARM64 (task RR-150)' testdata/reference/commands.txt   (prints 1)
+  grep -c -x -F '16. Runs of the C program on Linux on ARM64' testdata/reference/commands.txt   (prints 1)
   git diff e7f0741 <base> -- Cargo.lock | wc -l   (prints 0)
 
 Folders on the Mac, each made before the first command that writes into it:
@@ -3526,8 +3467,7 @@ Folders on the Mac, each made before the first command that writes into it:
   mkdir -p <H>/out
 
 The four scripts of section 16, taken from the file with this command, once for each
-<name> in run_c.sh, assemble.sh, compare.sh and fields.awk, and their SHA-256 (they are
-the values that the task record expects):
+<name> in run_c.sh, assemble.sh, compare.sh and fields.awk, and their SHA-256:
 
   awk -v n=<name> '$0 == "--- " n {p = 1; next} p && $0 != "" && !/^  / {exit} p {b[++k] = $0} END {while (k > 0 && b[k] == "") k--; for (i = 1; i <= k; i++) print b[i]}' <wt>/testdata/reference/commands.txt | sed 's/^  //' > <H>/scripts/<name>
   shasum -a 256 <H>/scripts/run_c.sh <H>/scripts/assemble.sh <H>/scripts/compare.sh <H>/scripts/fields.awk
@@ -3544,18 +3484,17 @@ files were given CR LF line ends before the first copy to the machine:
 
 Copy to the machine (the bundle is made of any branch that contains <base>; here the
 task branch). `list-heads` prints one line
-`<sha> refs/heads/task/RR-151-windows-arm64-c`; <sha> is <base> for the implementer
-and the head for the tester:
+`<sha> refs/heads/task/windows-arm64-c`; <sha> is <base> for the first run and the head for the second:
 
-  git -C <main> bundle create <H>/task.bundle task/RR-151-windows-arm64-c
+  git -C <main> bundle create <H>/task.bundle task/windows-arm64-c
   git -C <main> bundle list-heads <H>/task.bundle
   git -C <main>/reference/RTKLIB-EX archive --format=tar --prefix=reference/RTKLIB-EX/ -o <H>/ref.tar 62d4677ed8425a4e2748c6d390b500d1afb493fc
   shasum -a 256 <H>/task.bundle <H>/ref.tar
   ssh -F <config> <vm> 'dir /b C:\rr'   (lists the folders that are there; in the run of this record it printed nothing and ended with exit 0)
-  ssh -F <config> <vm> 'mkdir C:\rr\RR-151-<role>'
-  scp -F <config> <H>/task.bundle <H>/ref.tar <H>/scripts/build_c.cmd <H>/scripts/run_c.cmd <H>/scripts/test_port.cmd '<vm>:C:/rr/RR-151-<role>/'
-  ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\task.bundle SHA256'
-  ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\ref.tar SHA256'
+  ssh -F <config> <vm> 'mkdir C:\rr\<role>'
+  scp -F <config> <H>/task.bundle <H>/ref.tar <H>/scripts/build_c.cmd <H>/scripts/run_c.cmd <H>/scripts/test_port.cmd '<vm>:C:/rr/<role>/'
+  ssh -F <config> <vm> 'certutil -hashfile C:\rr\<role>\task.bundle SHA256'
+  ssh -F <config> <vm> 'certutil -hashfile C:\rr\<role>\ref.tar SHA256'
 
 The two SHA-256 values of each file are equal:
 
@@ -3565,31 +3504,31 @@ The two SHA-256 values of each file are equal:
 The trees: for each <T> in repo, port-m, port-msvc and port-clang (one command per
 call). Each `rev-parse` printed <base>:
 
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && git clone -q --no-checkout -c core.autocrlf=false task.bundle <T>'
-  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> checkout -q --detach <base>'
-  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> rev-parse HEAD'
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && tar -x -f ref.tar -C repo'
+  ssh -F <config> <vm> 'cd /d C:\rr\<role> && git clone -q --no-checkout -c core.autocrlf=false task.bundle <T>'
+  ssh -F <config> <vm> 'git -C C:\rr\<role>\<T> checkout -q --detach <base>'
+  ssh -F <config> <vm> 'git -C C:\rr\<role>\<T> rev-parse HEAD'
+  ssh -F <config> <vm> 'cd /d C:\rr\<role> && tar -x -f ref.tar -C repo'
 
 The checks of each <T> (the first and the second printed nothing, the third printed
 `false`, and the first and the third ended with exit 0), and one check of the ignore rule
 (exit 0):
 
-  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> status --porcelain'
-  ssh -F <config> <vm> 'if exist C:\rr\RR-151-<role>\<T>\testdata-local echo FOUND'
-  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\<T> config --get core.autocrlf'
-  ssh -F <config> <vm> 'git -C C:\rr\RR-151-<role>\port-m check-ignore -q testdata-local/ubx/x.ubx'
+  ssh -F <config> <vm> 'git -C C:\rr\<role>\<T> status --porcelain'
+  ssh -F <config> <vm> 'if exist C:\rr\<role>\<T>\testdata-local echo FOUND'
+  ssh -F <config> <vm> 'git -C C:\rr\<role>\<T> config --get core.autocrlf'
+  ssh -F <config> <vm> 'git -C C:\rr\<role>\port-m check-ignore -q testdata-local/ubx/x.ubx'
 
 The two builds and the static checks of both programs (step 2; the working folder of the
 script is the tree repo, <ref> is reference\RTKLIB-EX; the script prints the lines of
 `build-exit.txt`: `msvc-c11 0` and `clang 0`, so the build with `/std:c11` worked and the
 line without it did not run):
 
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\repo && call C:\rr\RR-151-<role>\build_c.cmd "<vcvars>"'
-  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\build-exit.txt'
-  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\sha256-msvc.txt & type C:\rr\RR-151-<role>\out\sha256-clang.txt'
-  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\build-msvc.log'
-  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\out\build-clang.log'
-  scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/<file>' <H>/   (for each of: imports-msvc.txt imports-clang.txt disasm-msvc.txt disasm-clang.txt rnx2rtkp.map sha256-msvc.txt sha256-clang.txt build-exit.txt build-msvc.log build-clang.log)
+  ssh -F <config> <vm> 'cd /d C:\rr\<role>\repo && call C:\rr\<role>\build_c.cmd "<vcvars>"'
+  ssh -F <config> <vm> 'type C:\rr\<role>\out\build-exit.txt'
+  ssh -F <config> <vm> 'type C:\rr\<role>\out\sha256-msvc.txt & type C:\rr\<role>\out\sha256-clang.txt'
+  ssh -F <config> <vm> 'type C:\rr\<role>\out\build-msvc.log'
+  ssh -F <config> <vm> 'type C:\rr\<role>\out\build-clang.log'
+  scp -F <config> '<vm>:C:/rr/<role>/out/<file>' <H>/   (for each of: imports-msvc.txt imports-clang.txt disasm-msvc.txt disasm-clang.txt rnx2rtkp.map sha256-msvc.txt sha256-clang.txt build-exit.txt build-msvc.log build-clang.log)
   grep -c -E '\bf(n)?m(add|sub)\b' <H>/disasm-<cc>.txt
   grep -i -E '\b_?(sin|cos|tan|asin|acos|atan2?|exp|log|log10|pow|fmod|sqrt|hypot)\b' <H>/rnx2rtkp.map
   grep -i -E 'dll|sin|cos|tan|exp|log|pow|fmod|sqrt' <H>/imports-<cc>.txt
@@ -3605,8 +3544,8 @@ conversion. Its only placeholder is <L>:
 
   printf '@echo off\r\ncall "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Auxiliary\\Build\\vcvarsarm64.bat" >nul\r\ncl 2>&1 | findstr /i Version\r\nclang --version\r\nlink 2>&1 | findstr /i Version\r\necho %%VSCMD_VER%% %%WindowsSDKVersion%%\r\nwhere vcruntime140.dll\r\n' > <L>/ver.cmd
   cp <L>/ver.cmd <H>/ver.cmd
-  scp -F <config> <L>/ver.cmd '<vm>:C:/rr/RR-151-<role>/ver.cmd'
-  ssh -F <config> <vm> 'C:\rr\RR-151-<role>\ver.cmd'
+  scp -F <config> <L>/ver.cmd '<vm>:C:/rr/<role>/ver.cmd'
+  ssh -F <config> <vm> 'C:\rr\<role>\ver.cmd'
   ssh -F <config> <vm> 'cmd /c ver & rustc -vV & cargo -V & git --version'
   ssh -F <config> <vm> 'powershell -NoProfile -Command "(Get-Item C:\Windows\System32\ucrtbase.dll).VersionInfo.FileVersion; (Get-Item C:\Windows\System32\vcruntime140.dll).VersionInfo.FileVersion"'
   ssh -F <config> <vm> 'certutil -hashfile C:\Windows\System32\ucrtbase.dll SHA256 & certutil -hashfile C:\Windows\System32\vcruntime140.dll SHA256'
@@ -3614,15 +3553,15 @@ conversion. Its only placeholder is <L>:
 The runs (step 3; each prints the text of the program, then the 30 lines of
 `exit_codes.txt` all end with 0). <cc> is msvc and clang:
 
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\repo && call C:\rr\RR-151-<role>\run_c.cmd <cc> C:\rr\RR-151-<role>\raw-<cc>'
-  ssh -F <config> <vm> 'type C:\rr\RR-151-<role>\raw-<cc>\exit_codes.txt'
+  ssh -F <config> <vm> 'cd /d C:\rr\<role>\repo && call C:\rr\<role>\run_c.cmd <cc> C:\rr\<role>\raw-<cc>'
+  ssh -F <config> <vm> 'type C:\rr\<role>\raw-<cc>\exit_codes.txt'
 
 Copy back, normalize, the 72 files (steps 4 and 5; the `certutil` and `shasum` values of
 each tar file are equal; `normalize_win.sh` printed only `normalized`, no line
 `CR LEFT`; `assemble.sh` printed 72):
 
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && tar -c -f raw-<cc>.tar raw-<cc> && certutil -hashfile raw-<cc>.tar SHA256'
-  scp -F <config> '<vm>:C:/rr/RR-151-<role>/raw-<cc>.tar' <H>/
+  ssh -F <config> <vm> 'cd /d C:\rr\<role> && tar -c -f raw-<cc>.tar raw-<cc> && certutil -hashfile raw-<cc>.tar SHA256'
+  scp -F <config> '<vm>:C:/rr/<role>/raw-<cc>.tar' <H>/
   shasum -a 256 <H>/raw-<cc>.tar
   tar -x -f <H>/raw-<cc>.tar -C <H>
   cp -R <H>/raw-<cc> <H>/rawn-<cc>
@@ -3660,20 +3599,19 @@ SHA-256 values of the Mac and of the machine are equal, and `copy` printed
   COPYFILE_DISABLE=1 tar --no-mac-metadata -c -f <H>/c-<cc>.tar -C <H> c-<cc>
   tar -t -f <H>/c-<cc>.tar | grep -c '\._'
   shasum -a 256 <H>/c-<cc>.tar
-  scp -F <config> <H>/c-<cc>.tar '<vm>:C:/rr/RR-151-<role>/'
-  ssh -F <config> <vm> 'certutil -hashfile C:\rr\RR-151-<role>\c-<cc>.tar SHA256'
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && tar -x -f c-<cc>.tar && copy /y c-<cc>\* port-<cc>\testdata\reference\'
+  scp -F <config> <H>/c-<cc>.tar '<vm>:C:/rr/<role>/'
+  ssh -F <config> <vm> 'certutil -hashfile C:\rr\<role>\c-<cc>.tar SHA256'
+  ssh -F <config> <vm> 'cd /d C:\rr\<role> && tar -x -f c-<cc>.tar && copy /y c-<cc>\* port-<cc>\testdata\reference\'
 
   7df16eec45acf664d266908117be1f53b6ae467870bdc10433a1f4f8b8239932  c-msvc.tar
   83ad3acdaa153b50bd308f2a3987ad43db248bc8f73b6c0a5c393650df5af753  c-clang.tar
 
-For each tree <T> in m, msvc and clang (the tag is the same word; the script runs the four
-cargo commands of the task record with `--offline --locked`, with the target folder
+For each tree <T> in m, msvc and clang (the tag is the same word; the script runs the four cargo commands with `--offline --locked`, with the target folder
 target-<T>, and writes `out\<T>-exit.txt`, `out\<T>-suite-debug.log`,
 `out\<T>-suite-release.log`, `out\<T>-t1-debug.log` and `out\<T>-t1-release.log`):
 
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role> && call test_port.cmd <T> <T>'
-  scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/<file>' <H>/out/   (for each of the five files of the tree)
+  ssh -F <config> <vm> 'cd /d C:\rr\<role> && call test_port.cmd <T> <T>'
+  scp -F <config> '<vm>:C:/rr/<role>/out/<file>' <H>/out/   (for each of the five files of the tree)
 
 The lines of test T1 and the check of the trees (the log is
 <H>/out/<T>-t1-<debug|release>.log for T1 and <H>/out/<T>-suite-<debug|release>.log for
@@ -3696,10 +3634,10 @@ Static check of the port (tree m; the target folder is target-m). Each `--no-run
 command prints `Executable tests\rtk_reference.rs (<path>)`; <test program> is that
 <path> with its one `/` written as `\`:
 
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\RR-151-<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run'
-  ssh -F <config> <vm> 'cd /d C:\rr\RR-151-<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\RR-151-<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run'
-  ssh -F <config> <vm> 'call "<vcvars>" >nul && dumpbin /nologo /imports <test program> > C:\rr\RR-151-<role>\out\imports-port-<debug|release>.txt'
-  scp -F <config> '<vm>:C:/rr/RR-151-<role>/out/imports-port-<debug|release>.txt' <H>/out/
+  ssh -F <config> <vm> 'cd /d C:\rr\<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run'
+  ssh -F <config> <vm> 'cd /d C:\rr\<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run'
+  ssh -F <config> <vm> 'call "<vcvars>" >nul && dumpbin /nologo /imports <test program> > C:\rr\<role>\out\imports-port-<debug|release>.txt'
+  scp -F <config> '<vm>:C:/rr/<role>/out/imports-port-<debug|release>.txt' <H>/out/
 
 Calibration (step 8):
 
@@ -3733,7 +3671,7 @@ with `core.autocrlf=false`. Five more notes:
      default shell is cmd.exe. In one `cmd` line `%errorlevel%` is expanded before the
      line runs, so the `.cmd` files read it on its own line, after the command.
   2. The `.cmd` files need CR LF line ends (cmd.exe can miss a label in a file with LF
-     only). The copies in this file have LF line ends (check C12 of the task record);
+     only). The copies in this file have LF line ends;
      convert them with the `perl` command above before the first copy.
   3. The C program prints its progress to the console, and a run of `run_c.cmd` returns
      a long text; only the file `exit_codes.txt` and the files in the raw folder count.
@@ -3892,10 +3830,9 @@ again.
 
 (d) Programs
 
-SHA-256 of the programs. They depend on the text of <ref> (section 10, F7 of the task
-record of RR-150: `__FILE__` in `src/lambda.c`); they are not compared with section 14
+SHA-256 of the programs. They depend on the text of <ref> (section 10: `__FILE__` in `src/lambda.c`); they are not compared with section 14
 or section 16. They also change with every link: the header of a Windows program holds
-the time of the link, and a second build of the same source in this task differed only
+the time of the link, and a second build of the same source in these runs differed only
 in those bytes. So these values name only the programs of this run; a repeat gets other
 values.
 
@@ -3936,9 +3873,8 @@ imports `sincos`, which Windows does not have):
   Test program of the port (rtk_reference, debug):   asin atan atan2 cos exp fmod pow sin tan
   Test program of the port (rtk_reference, release): asin atan atan2 cos exp fmod pow sin tan
 
-Lines of the map file of the MSVC link that name a function of the math library (the
-pattern of the task record; all of them are from `ucrt:api-ms-win-crt-math-l1-1-0.dll`).
-V has no line for `sqrt` (the task record reads that `/O2` makes the instruction
+Lines of the map file of the MSVC link that name a function of the math library (by a fixed pattern; all of them are from `ucrt:api-ms-win-crt-math-l1-1-0.dll`).
+V has no line for `sqrt` (`/O2` makes the instruction
 `fsqrt`; part (j)) and the pattern has no `round`, which V also imports; K imports
 `sqrt`:
 
@@ -4155,7 +4091,7 @@ the same bytes):
   621fa5d9edd791614f68845b6ca2c965faf776cf7e8b67a3e7bdee9f8f827292  rtk_multi_static.pos.stat
   dafd03dc3e87fb53ef2e9e75e67fb397189564a508b4c38ebc1a4fe52aa72ca1  spp_vel_str1.pos
 
-The run rtk_gps_kin. K1 (rule of task RR-150, used by task RR-151): the 120 epochs are
+The run rtk_gps_kin. K1: the 120 epochs are
 the same in M and in V (k1: 120 lines, `cmp` exit 0), the first solution line is equal
 (k2: `cmp` exit 0), and k3 prints `epoch 7 1316 518610.000 M-Q 4 Z-Q 2` and `q 1`: in one
 epoch the status is 4 in M and 2 in V (and in K). The time text differs in 24 solution
@@ -4320,11 +4256,10 @@ Checks D1 to D4 (V and K give the same lines):
 
 (h) Outcome
 
-Outcome S of the task record (amendments A1, A2 and A3): B(V) holds (both workspace
+Result: B(V) holds (both workspace
 commands pass the rule, both rtk_reference commands end with exit 0, the variance
 holds), the calibration holds, and no rule X applies. The three files of the run
-rtk_gps_kin were not counted for rule X (rule K1 of task RR-150). The three tests of
-part (g2) failed as comparison A predicts (rule of task RR-150, amendment A2). These
+rtk_gps_kin were not counted for rule X (rule K1 above). The three tests of part (g2) failed as comparison A predicts. These
 results are measured on these runs on this platform.
 
 (i) Normalizations of the C output of Windows
@@ -4368,7 +4303,7 @@ reading of the two fused instructions of part (d) as data. No file of the C outp
 into Git.
 
 
-18. Run of rnx2rtkp with NMEA output (task RR-37)
+18. Run of rnx2rtkp with NMEA output
 
 (a) The run
 
@@ -4414,7 +4349,7 @@ GGA lines. The RMC and GST lines are kept as C wrote them.
               in degrees.
 
 
-19. Public UBX log and convbin runs (task RR-103)
+19. Public UBX log and convbin runs
 
 This section holds the public raw log and the C output of 4 runs of convbin on it, for
 CI. Tool data only. The program, its build, the run time mask and the line templates
@@ -4436,8 +4371,7 @@ Input
 Runs
   Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
   ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the task worktree of RR-103 for these
-  runs). The programs are called by absolute path. <bin> and <out> are as in section
+  folder is the repository root (the root of the worktree for these runs). The programs are called by absolute path. <bin> and <out> are as in section
   10: <out> is a new empty folder outside the repository. The input path is exactly
   testdata/raw/ubx_20080526.ubx: convbin writes it into the header lines "log:" of
   every file (src/convrnx.c lines 355 to 364), so another folder or another path text
