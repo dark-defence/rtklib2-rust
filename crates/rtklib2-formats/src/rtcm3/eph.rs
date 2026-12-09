@@ -1097,4 +1097,115 @@ mod tests {
             Ok(Rtcm3Output::NoData)
         ));
     }
+
+    /// The fields of a 1042 message.
+    fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
+        vec![
+            (6, prn),
+            (13, 644),
+            (4, 3),
+            (14, -1234),
+            (5, iode_seed),
+            (17, 12502),
+            (11, -5),
+            (22, -300),
+            (24, -100_000),
+            (5, iodc),
+            (18, -2000),
+            (16, 1500),
+            (32, -123_456_789),
+            (18, 700),
+            (32, 19_088_743),
+            (18, -800),
+            (32, 2_684_354_560),
+            (17, 12500),
+            (18, -900),
+            (32, 987_654_321),
+            (18, 1100),
+            (32, 1_000_000_000),
+            (18, -3000),
+            (32, -2_000_000_000),
+            (24, -4000),
+            (10, -123),
+            (10, 77),
+            (1, 1),
+        ]
+    }
+
+    /// 1042: the layout of `src/rtcm3.c:1469-1496`. The time of the decoder is BeiDou week
+    /// 644, time of week 99986 s; `toe` 12500 * 8 s = 100000 s of the BeiDou week is GPS time
+    /// of week 100014 s of week 2000. The IODE is `(toc/720)%240` with `toc` 12502 * 8 =
+    /// 100016: 138 (the 5 bits of AODE are skipped, the IODC is the AODC).
+    #[test]
+    fn decodes_1042_with_the_c_scales() {
+        let mut decoder = decoder();
+        let eph =
+            kepler(decoder.decode_frame(&frame(1042, &fields_1042(3, 9, 17), BODY_1042_BITS)));
+        let toe = Time::from_gps_week(2000, 100_014.0).unwrap();
+        let toc = Time::from_gps_week(2000, 100_030.0).unwrap();
+        let expected = Ephemeris {
+            iode: 138,
+            iodc: 17,
+            sva: 3,
+            svh: 1,
+            week: 644,
+            a: 5120.0 * 5120.0,
+            e: scaled(19_088_743, -33),
+            i0: semicircles(1_000_000_000, -31),
+            omg0: semicircles(987_654_321, -31),
+            omg: semicircles(-2_000_000_000, -31),
+            m0: semicircles(-123_456_789, -31),
+            deln: semicircles(1500, -43),
+            omgd: semicircles(-4000, -43),
+            idot: semicircles(-1234, -43),
+            crc: scaled(-3000, -6),
+            crs: scaled(-2000, -6),
+            cuc: scaled(700, -31),
+            cus: scaled(-800, -31),
+            cic: scaled(-900, -31),
+            cis: scaled(1100, -31),
+            toes: 100_000.0,
+            f0: scaled(-100_000, -33),
+            f1: scaled(-300, -50),
+            f2: scaled(-5, -66),
+            ..blank(
+                satellite(System::BeiDou, 3, 1042).unwrap(),
+                [toe, toc, decoder_time()],
+                GroupDelay::BeiDou {
+                    tgd1: -123.0 * 1e-10,
+                    tgd2: 77.0 * 1e-10,
+                },
+            )
+        };
+        assert_eq!(eph, expected);
+    }
+
+    /// 1042 is unchanged only when `toe` (within 1 s), IODE and IODC are equal
+    /// (`src/rtcm3.c:1525-1527`); the AODE is not part of the record.
+    #[test]
+    fn unchanged_1042_compares_toe_iode_and_iodc() {
+        let mut decoder = decoder();
+        let first = frame(1042, &fields_1042(3, 9, 17), BODY_1042_BITS);
+        kepler(decoder.decode_frame(&first));
+        let other_aode = frame(1042, &fields_1042(3, 10, 17), BODY_1042_BITS);
+        assert!(matches!(
+            decoder.decode_frame(&other_aode),
+            Ok(Rtcm3Output::NoData)
+        ));
+        let other_iodc = frame(1042, &fields_1042(3, 9, 18), BODY_1042_BITS);
+        assert_eq!(kepler(decoder.decode_frame(&other_iodc)).iodc, 18);
+    }
+
+    /// `adjbdtweek` (`src/rtcm3.c:211-217`): the 13-bit week 808 with a time in the BeiDou week
+    /// 9000 is the week 9000 (808 + 8192); a time before the BeiDou origin counts as week 1.
+    #[test]
+    fn beidou_week_is_completed_from_the_time() {
+        let late = Time::from_bdt_week(9000, 1000.0).unwrap().bdt_to_gps();
+        assert_eq!(
+            Rtcm3Decoder::full_beidou_week(808, late, 1042).unwrap(),
+            9000
+        );
+        let early = Time::from_gps_week(1000, 0.0).unwrap();
+        assert_eq!(Rtcm3Decoder::full_beidou_week(5, early, 1042).unwrap(), 5);
+    }
 }
