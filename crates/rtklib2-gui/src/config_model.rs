@@ -1311,7 +1311,7 @@ impl ConfigModel {
         }
         let mut set = 0;
         for (id, raw) in self.preset_values(preset) {
-            // P5 may set the time mode, which no edit can set (OQ-3).
+            // P5 may set the time mode, which no edit can set.
             let time_mode = id == keys::TMODE_MODE.id
                 && preset == Preset::TimeModeOff
                 && self.ram_value(id).is_some();

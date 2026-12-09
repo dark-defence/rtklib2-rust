@@ -1461,7 +1461,7 @@ mod tests {
         }
         // Best effort, no promise (module doc, Passwords): a secret typed where C reads
         // no password. A port that is not digits, a scheme that is no name and a format
-        // text that is not letters and digits are not shown (B1).
+        // text that is not letters and digits are not shown.
         for text in [
             // No `@`: C reads the secret as the port; it is not digits, so the error
             // hides it.
