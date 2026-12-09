@@ -4,7 +4,7 @@
 //! run as `testdata/reference/commands.txt` says (section 13: inputs, section 14: runs and
 //! counts, section 15: line formats). The test reads each stored file with the parsers of
 //! `tests/common/mod.rs` and asserts the counts of section 14. It does not run the engine; the
-//! tasks that port it compare against these files.
+//! tests in `rtk_reference.rs` compare the engine with these files.
 
 mod common;
 

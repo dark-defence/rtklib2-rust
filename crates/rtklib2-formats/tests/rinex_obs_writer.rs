@@ -745,7 +745,7 @@ fn glonass_bias_line() {
 }
 
 /// By hand from `src/rinex.c:2288-2354`: whole made-up header with no value set, version
-/// 3.04, lines in C order. Also E12 test: header built with `ObsHeader::new` and
+/// 3.04, lines in C order. Also a header built with `ObsHeader::new` and
 /// `ObsTypes::new`, fields set by assignment.
 #[test]
 fn whole_header_in_c_order() {

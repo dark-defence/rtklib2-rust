@@ -1055,11 +1055,12 @@ fn assert_status_pairing(
     assert_eq!(c.stat, solution.status.q(), "{name}: epoch {index}: stat"); // C 240
 }
 
-/// The runs of tests T1 and T2 whose covariance is not sound by the counts (a) and (b) of
-/// `commands.txt`, paragraph "Soundness": `multi_kin` (1 and 5) and `multi_l3` (9 and 16). The
-/// covariance that C prints for them is not a covariance, so the covariance fields of
-/// `assert_status_views` and `assert_double_differences` (the field "$SAT variance" and the field
-/// "P") are information for them; tests T1 and T2 pass `covariance_rule` as
+/// The runs of test T1 and of `rtk_double_differences_agree_with_the_c_trace` whose covariance is
+/// not sound by the counts (a) and (b) of `commands.txt`, paragraph "Soundness": `multi_kin` (1
+/// and 5) and `multi_l3` (9 and 16). The covariance that C prints for them is not a covariance,
+/// so the covariance fields of `assert_status_views` and `assert_double_differences` (the field
+/// "$SAT variance" and the field "P") are information for them; test T1 and
+/// `rtk_double_differences_agree_with_the_c_trace` pass `covariance_rule` as
 /// `!UNSOUND_RUNS.contains(&name)`.
 const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 
@@ -1183,10 +1184,10 @@ fn check_status_run(
     );
 }
 
-/// Test T2: the double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono`,
-/// of `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five systems) against
-/// the `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the count, the keys,
-/// the lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of `PostFit`: the C order,
+/// The double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono`, of
+/// `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five systems) against the
+/// `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the count, the keys, the
+/// lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of `PostFit`: the C order,
 /// `commands.txt` (t); helper `assert_double_differences`), and the numbers within the `TRACE_*`
 /// bounds. The sums of the rows per pass label are the counts of the stored files: `gps_nodyn` 2440
 /// and 2440, `gps_niter` 2440 for each of `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and
@@ -1258,16 +1259,16 @@ fn rtk_double_differences_agree_with_the_c_trace() {
     }
 }
 
-/// The event totals of the nineteen runs of test T10 in the order of the 9 slots of
-/// [`event_counts`]: point position error, outlier rejected, large residual, position reset, outage
-/// reset, age of differential, geometry-free slip, loss-of-lock slip, Doppler slip. Source: the
-/// counts of the stored trace extracts in `commands.txt`, section 14 (point pos error, outlier
-/// rejected, large residual, "2 reset" (0 in all nineteen runs), udbias, age of differential error
-/// and GF jump lines of each run), counted again on the stored files with
-/// `grep -c '<message text>' testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for
-/// example `outlier rejected`; for the position reset `reset rtk position`; for the last two slots
-/// `slip detected forward` and `slip detected doppler`, 0 in the fifteen GPS runs; for the four
-/// multi runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of
+/// The event totals of the nineteen runs of `rtk_events_agree_with_the_c_trace_messages` in the
+/// order of the 9 slots of [`event_counts`]: point position error, outlier rejected, large
+/// residual, position reset, outage reset, age of differential, geometry-free slip, loss-of-lock
+/// slip, Doppler slip. Source: the counts of the stored trace extracts in `commands.txt`, section
+/// 14 (point pos error, outlier rejected, large residual, "2 reset" (0 in all nineteen runs),
+/// udbias, age of differential error and GF jump lines of each run), counted again on the stored
+/// files with `grep -c '<message text>' testdata/reference/rtk_<run>_trace.txt` (the text of each
+/// kind, for example `outlier rejected`; for the position reset `reset rtk position`; for the last
+/// two slots `slip detected forward` and `slip detected doppler`, 0 in the fifteen GPS runs; for
+/// the four multi runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of
 /// `multi_dop` and the 11 and 0 of `multi_l3`).
 const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("gps_static", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
@@ -1291,11 +1292,11 @@ const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("multi_l3", [0, 0, 3, 0, 27, 0, 8, 11, 0]),
 ];
 
-/// Test T10 (`gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets;
-/// the four multi runs `multi_kin`, `multi_static`, `multi_dop` and `multi_l3` with the
-/// loss-of-lock and Doppler slips): the events of every call (`Ok` or `Err`) of the nineteen runs
-/// (helper `run_engine`; `multi_kin` and `multi_l3` are not sound, but the events are a rule for
-/// all nineteen runs) against the message, reset and udbias lines of the same epoch of the stored
+/// Case (`gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets; the
+/// four multi runs `multi_kin`, `multi_static`, `multi_dop` and `multi_l3` with the loss-of-lock
+/// and Doppler slips): the events of every call (`Ok` or `Err`) of the nineteen runs (helper
+/// `run_engine`; `multi_kin` and `multi_l3` are not sound, but the events are a rule for all
+/// nineteen runs) against the message, reset and udbias lines of the same epoch of the stored
 /// trace extract (helper `assert_events`: kind, order, satellites, receiver, frequency, `lli`,
 /// numbers), and the totals of each run equal [`EVENT_TOTALS`]. The totals follow from the
 /// per-epoch pairs; they show that each kind except the position reset (0 in the nineteen runs) is
@@ -1318,7 +1319,7 @@ fn rtk_events_agree_with_the_c_trace_messages() {
     }
 }
 
-/// Test T3 (C 2374-2382, 2402-2404, 2412-2416): `output_single` on, a base epoch without
+/// Case (C 2374-2382, 2402-2404, 2412-2416): `output_single` on, a base epoch without
 /// records: the solution is the single point solution of the engine's `Spp` (`==`), with the
 /// age 0 (C `src/pntpos.c:456`), the event `NoBaseObservations`, no double difference, and no
 /// state. The tracks are the 8 GPS satellites of the rover epoch (7 used).
@@ -1364,7 +1365,7 @@ fn rtk_without_base_records_gives_the_single_point_position() {
     );
 }
 
-/// Test T4 (C 1036, 2014-2019): the base position `[0, 0, 0]` gives `BasePositionUnknown`
+/// Case (C 1036, 2014-2019): the base position `[0, 0, 0]` gives `BasePositionUnknown`
 /// and the event `BasePositionError`; no double difference; the time update did not run,
 /// so no state.
 #[test]
@@ -1383,7 +1384,7 @@ fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     );
 }
 
-/// Test T5 (C 2374-2381, 496-503, 1036, 2079-2082): a rover epoch without pseudoranges. The
+/// Case (C 2374-2381, 496-503, 1036, 2079-2082): a rover epoch without pseudoranges. The
 /// single point position fails (the error of the engine's `Spp` on the same epoch), the
 /// dynamics let the call go on, the states come from the zero solution of `rtkinit` (C
 /// `initx` from `sol.rr`), and `RoverPositionUnknown` comes before the first `ddres`.
@@ -1408,7 +1409,7 @@ fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     assert!(rtk.double_differences().is_empty());
 }
 
-/// Test T6 (C 2096-2099): a base epoch with only the record of G11 leaves no common double
+/// Case (C 2096-2099): a base epoch with only the record of G11 leaves no common double
 /// difference: `TooFewDoubleDifferences` with count 0 and its event. The pass `Iteration(0)`
 /// made no row.
 #[test]
@@ -1448,7 +1449,7 @@ fn first_pass_keys() -> Vec<(u8, u8, bool, u8)> {
 /// in each of the two passes of `ddres` (C 2096 and 2118), counted in the stored file.
 const FIRST_EPOCH_TRACE_LINES: usize = 48;
 
-/// Test T7 (C 1985, 496-511, 1036, 2065-2113, 2115, 2121, 2124-2125, 2192-2199, 2231), for the
+/// Case (C 1985, 496-511, 1036, 2065-2113, 2115, 2121, 2124-2125, 2192-2199, 2231), for the
 /// options of `gps_kin` with huge innovation limits (A) and the same without dynamics (B). The
 /// pseudoranges of the base epoch are moved by `-(u . p)`: `p` is the float position of a
 /// helper engine on the same epochs, `u` the unit vector to the satellite from the angles of
@@ -1560,7 +1561,7 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
     }
 }
 
-/// Test T8 (`src/postpos.c:461`, known difference D15 of `rtklib2_core::rtk`): a rover epoch
+/// Case (`src/postpos.c:461`, known difference D15 of `rtklib2_core::rtk`): a rover epoch
 /// without records after a good epoch gives `NoObservations`, clears the double differences
 /// and keeps the satellites and the states.
 #[test]
@@ -1582,13 +1583,13 @@ fn rtk_without_rover_records_keeps_the_views() {
     assert_eq!(rtk.states(), states);
 }
 
-/// Test T9 (`src/solution.c:132-134`, `outpos` 1259-1263): for each of the 20 runs,
-/// `PosWriter` writes the solution lines of the stored `.pos` file byte for byte when its
-/// input is built from the line itself (helpers `solution_from_pos_line` and
-/// `pos_solution_lines`). The header is not compared: the RTK header has the line `% ref pos`
-/// that `PosWriter` does not write. The round trip changes each value by about 1e-15 of its
-/// size, far below half a print step, so the text does not depend on the last bits of the
-/// math library; this is not a byte rule on the output of the engine. 2307 lines.
+/// Case (`src/solution.c:132-134`, `outpos` 1259-1263): for each of the 20 runs, `PosWriter`
+/// writes the solution lines of the stored `.pos` file byte for byte when its input is built
+/// from the line itself (helpers `solution_from_pos_line` and `pos_solution_lines`). The
+/// header is not compared: the RTK header has the line `% ref pos` that `PosWriter` does not
+/// write. The round trip changes each value by about 1e-15 of its size, far below half a
+/// print step, so the text does not depend on the last bits of the math library; this is not
+/// a byte rule on the output of the engine. 2307 lines.
 #[test]
 fn pos_writer_writes_every_c_line_of_the_rtk_runs() {
     let mut total = 0;
