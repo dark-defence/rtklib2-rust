@@ -7,7 +7,7 @@
 //! bytes before it. The message number is the first 12 bits of the payload.
 
 use crate::Error;
-use crate::navmsg::bits::{get_bitu, set_bitu};
+use crate::navmsg::bits::{crc24q, get_bitu, set_bitu};
 
 /// First byte of a frame (`RTCM3PREAMB`, `src/rtcm.c:58`).
 pub(crate) const PREAMBLE: u8 = 0xD3;
@@ -18,6 +18,12 @@ pub(crate) const HEADER_LEN: usize = 3;
 
 /// Bits in a byte (`len*8`, `src/rtcm.c:300`).
 const BYTE_BITS: usize = 8;
+
+/// Bytes of the CRC-24Q after the payload (`getbitu(buff,len*8,24)`, `src/rtcm.c:300`).
+const CRC_LEN: usize = 3;
+
+/// Width of the CRC-24Q in bits (`src/rtcm.c:300`).
+const CRC_BITS: usize = 24;
 
 /// Bit position of the payload length in the frame (`getbitu(buff,14,10)`,
 /// `src/rtcm.c:291`).
@@ -115,6 +121,121 @@ impl Rtcm3Frame {
     /// The bytes of C `rtcm->buff[0..len]`: 3 header bytes and the payload.
     pub(crate) fn buff(&self) -> &[u8] {
         &self.buff
+    }
+}
+
+/// Counters of an [`Rtcm3Reader`].
+///
+/// The sum of `skipped_bytes`, the bytes of the returned frames (header, payload and CRC)
+/// and the bytes that the reader still holds is the number of bytes that were pushed.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReaderStats {
+    /// Frames with a good CRC that were returned.
+    pub frames: u64,
+    /// Frames that were dropped because the CRC was wrong.
+    pub bad_crc: u64,
+    /// Frames with a good CRC and a payload under 2 bytes that were dropped (KD-RC2).
+    pub short_frames: u64,
+    /// Bytes that are not part of a returned frame: other data, the bytes of the false
+    /// starts and the dropped short frames.
+    pub skipped_bytes: u64,
+}
+
+/// Cuts RTCM 3 frames out of a byte stream.
+///
+/// Push bytes in pieces of any size with [`push`](Rtcm3Reader::push) and take frames with
+/// [`next_frame`](Rtcm3Reader::next_frame) until it gives `None`. The result does not
+/// depend on how the stream is split into pieces. The stream can hold other data: the
+/// reader skips it and counts the bytes. No input is an error and no input makes a panic.
+///
+/// A frame starts at 0xD3. The length is the 10 bits at bit 14 (`src/rtcm.c:291`). The 6
+/// reserved bits are not read: C does not read them either. A false start with a length
+/// holds the reader until that many bytes have come, as in C.
+///
+/// Known differences from C:
+///
+/// - KD-RC1: after a wrong CRC the reader searches again from the byte after the 0xD3, as
+///   the C file reader does (`input_rtcm3f`, `src/rtcm.c:343-347`). The C stream reader
+///   drops the whole frame (`src/rtcm.c:296-302`). A good frame inside the bytes of a false
+///   start is not lost.
+/// - KD-RC2: a frame with a good CRC and a payload under 2 bytes (for example the
+///   keep-alive `D3 00 00 47 EA 4B`) is dropped, counted in `short_frames`, and its bytes
+///   are counted in `skipped_bytes`. C reads the message number from the CRC bits
+///   (`src/rtcm3.c:2729`) and decodes no data.
+///
+/// The reader drops the bytes that it has used.
+#[derive(Clone, Debug, Default)]
+pub struct Rtcm3Reader {
+    buf: Vec<u8>,
+    /// Index of the first byte of `buf` that is not used yet.
+    start: usize,
+    stats: ReaderStats,
+}
+
+impl Rtcm3Reader {
+    /// Makes a reader with no data.
+    pub fn new() -> Rtcm3Reader {
+        Rtcm3Reader::default()
+    }
+
+    /// Adds bytes of the stream. An empty slice is allowed.
+    pub fn push(&mut self, bytes: &[u8]) {
+        if self.start > 0 {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
+        self.buf.extend_from_slice(bytes);
+    }
+
+    /// The next frame with a good CRC, or `None` when the bytes pushed so far hold no
+    /// complete frame.
+    pub fn next_frame(&mut self) -> Option<Rtcm3Frame> {
+        loop {
+            let pending = &self.buf[self.start..];
+            let Some(offset) = pending.iter().position(|&b| b == PREAMBLE) else {
+                let all = pending.len();
+                self.skip(all);
+                return None;
+            };
+            self.skip(offset);
+            let pending = &self.buf[self.start..];
+            if pending.len() < HEADER_LEN {
+                return None;
+            }
+            let length = get_bitu(pending, LENGTH_POS, LENGTH_BITS)? as usize;
+            let covered = HEADER_LEN + length;
+            let total = covered + CRC_LEN;
+            if pending.len() < total {
+                return None;
+            }
+            let crc = get_bitu(pending, covered * BYTE_BITS, CRC_BITS)?;
+            if crc24q(&pending[..covered]) != crc {
+                self.stats.bad_crc += 1;
+                self.skip(1);
+                continue;
+            }
+            if length < MIN_PAYLOAD {
+                self.stats.short_frames += 1;
+                self.skip(total);
+                continue;
+            }
+            let frame = Rtcm3Frame::from_buff(pending[..covered].to_vec());
+            self.start += total;
+            self.stats.frames += 1;
+            return Some(frame);
+        }
+    }
+
+    /// The counters of the reader.
+    pub fn stats(&self) -> ReaderStats {
+        self.stats
+    }
+
+    /// Drops `count` bytes that are not part of a frame.
+    fn skip(&mut self, count: usize) {
+        self.start += count;
+        self.stats.skipped_bytes += count as u64;
     }
 }
 

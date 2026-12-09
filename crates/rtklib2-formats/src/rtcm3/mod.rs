@@ -11,5 +11,5 @@ mod frame;
 pub mod station;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
-pub use frame::Rtcm3Frame;
+pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
 pub use station::{DeltaType, StationInfo};
