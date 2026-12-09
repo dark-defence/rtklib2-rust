@@ -22,8 +22,8 @@ const HEIGHT_ITER_TOL: f64 = 1e-4;
 const POLAR_AXIS_R2: f64 = 1e-12;
 
 /// Largest number of rounds of the height iteration of `ecef_to_geodetic`. The C
-/// loop has no limit (`src/rtkcmn.c:2126`); this is the known difference K6 (design,
-/// section 7). It keeps every input from looping without end.
+/// loop has no limit (`src/rtkcmn.c:2126`); this is the known difference K6. It
+/// keeps every input from looping without end.
 ///
 /// Why 100 is enough from about 52 km outward: each round shrinks the step `z - zk` by a
 /// factor of at most `e2 * RE_WGS84 / |r|` (the slope of the map of `z`), and the
@@ -354,8 +354,8 @@ mod tests {
         }
     }
 
-    /// At latitude 0 and longitude 0, east is ECEF y, north is ECEF z and up is ECEF
-    /// x.
+    /// At latitude 0 and longitude 0, east is ECEF y, north is ECEF z and up is
+    /// ECEF x.
     #[test]
     fn enu_axes_at_origin_of_angles() {
         let m = enu_rotation(&[0.0, 0.0, 0.0]);

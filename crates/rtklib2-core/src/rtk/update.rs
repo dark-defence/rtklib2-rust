@@ -1408,8 +1408,8 @@ mod tests {
         c_iono_free(GPS_L1, freq2, cp, true) - c_iono_free(GPS_L1, freq2, pr, false)
     }
 
-    /// R6 a, C 891-905 and 918-925: with the ionosphere-free combination one call starts one
-    /// bias per satellite, in slot 0, with the bias in m of both slots and the variance
+    /// C 891-905 and 918-925: with the ionosphere-free combination one call starts one bias
+    /// per satellite, in slot 0, with the bias in m of both slots and the variance
     /// `SQR(std[0])`; only the outage counter of slot 0 grows.
     #[test]
     fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
@@ -1436,11 +1436,11 @@ mod tests {
         );
     }
 
-    /// R6 b, C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies
-    /// (slot 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset
-    /// and a slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a
-    /// bias that is not reset keeps its variance plus the noise. Call 3, without a slip after
-    /// the variance is set to 4.0 again, never resets: the clear of the slip bits (815,
+    /// C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies (slot
+    /// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
+    /// slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a bias
+    /// that is not reset keeps its variance plus the noise. Call 3, without a slip after the
+    /// variance is set to 4.0 again, never resets: the clear of the slip bits (815,
     /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
     /// slot of call 2, so that bit does not stay for call 3.
     #[test]
@@ -1476,10 +1476,10 @@ mod tests {
         assert_eq!(s.states.variance(key), 4.0 + noise);
     }
 
-    /// R6 c, C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the
-    /// ionosphere-free combination; the detector of the loss of lock sets slot 1 from the
-    /// base record (true: no flag), and the loop of 835 then gives slot 0 false (a rover flag
-    /// in slots 0 and 1). Without it the loop sets both slots to false.
+    /// C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the ionosphere-free
+    /// combination; the detector of the loss of lock sets slot 1 from the base record (true:
+    /// no flag), and the loop of 835 then gives slot 0 false (a rover flag in slots 0 and 1).
+    /// Without it the loop sets both slots to false.
     #[test]
     fn update_biases_sets_the_half_cycle_flag_of_slot_0_only() {
         for (ionosphere, expected) in [
@@ -1496,8 +1496,8 @@ mod tests {
         }
     }
 
-    /// R6 d, C 899: with a phase or a pseudorange of one of the two slots missing, or no
-    /// code in slot 1 (no frequency), no bias starts.
+    /// C 899: with a phase or a pseudorange of one of the two slots missing, or no code
+    /// in slot 1 (no frequency), no bias starts.
     #[test]
     fn the_ionosphere_free_bias_needs_both_slots() {
         let breaks: [fn(&mut ObsRecord); 5] = [

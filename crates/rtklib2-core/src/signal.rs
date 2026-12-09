@@ -663,9 +663,9 @@ mod tests {
         }
     }
 
-    /// Two codes of one band where a reversed order would pick the other one (R5). The
-    /// Galileo E5b string is "XIQ" (rtkcmn.c:273), the GPS L5 string is "IQX" (rtkcmn.c:271):
-    /// the same three letters rank in a different order.
+    /// Two codes of one band where a reversed order would pick the other one. The Galileo E5b
+    /// string is "XIQ" (rtkcmn.c:273), the GPS L5 string is "IQX" (rtkcmn.c:271): the same
+    /// three letters rank in a different order.
     #[test]
     fn priority_order_differs_between_systems() {
         assert!(Code::L7X.priority(System::Galileo) > Code::L7I.priority(System::Galileo));

@@ -220,7 +220,8 @@ pub(super) fn solve(
     rtk.events.clear();
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
-    // `procpos` and `sortobs`; an epoch without records is skipped (D15, `src/postpos.c:461`)
+    // `procpos` and `sortobs`; an epoch without records is skipped (known difference D15,
+    // `src/postpos.c:461`)
     let rover = prepare(rover, &rtk.options.systems);
     if rover.satellites.is_empty() {
         return Err(Error::NoObservations);
@@ -809,7 +810,8 @@ mod tests {
         assert!(rtk.events().is_empty());
     }
 
-    /// D15: a rover epoch with no record at all gives `Err(NoObservations)` and no event.
+    /// Known difference D15: a rover epoch with no record at all gives
+    /// `Err(NoObservations)` and no event.
     #[test]
     fn a_rover_epoch_without_any_record_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();

@@ -1112,9 +1112,8 @@ impl Spp {
     ///
     /// Differences from C, besides K10 and K11 (K13 is the last bullet; K14 is the one before):
     ///
-    /// * C reads only the first 96 observations (`MAXOBS`, `src/pntpos.c:293`; the velocity
-    ///   estimate too, `resdop`, `src/pntpos.c:561`, difference D6); this function has no
-    ///   limit.
+    /// * D6: C reads only the first 96 observations (`MAXOBS`, `src/pntpos.c:293`; the
+    ///   velocity estimate too, `resdop`, `src/pntpos.c:561`); this function has no limit.
     /// * The chi-square test of `valsol` (`src/pntpos.c:382-385`) only writes a warning
     ///   in C and is not ported.
     /// * The normal matrix is inverted as in C `matinv`, but with the reduced system
@@ -2353,8 +2352,8 @@ mod tests {
     /// The pseudoranges have no atmosphere and the engine models one (a few metres), so
     /// the position and the clock values are right within 60 m. The clock values of the
     /// groups are far apart (1000 m to 5000 m), so a value taken for another group is a
-    /// failure. Rule 8: the offsets are listed in the C order GLONASS, Galileo, BeiDou,
-    /// NavIC, QZSS (`src/pntpos.c:443-448`); the clock of GPS is `clock_bias`.
+    /// failure. The offsets are listed in the C order GLONASS, Galileo, BeiDou, NavIC,
+    /// QZSS (`src/pntpos.c:443-448`); the clock of GPS is `clock_bias`.
     #[test]
     fn time_offsets_are_listed_in_the_c_order() {
         use System::{BeiDou, Galileo, Glonass, Gps, Navic, Qzss};
@@ -2440,8 +2439,8 @@ mod tests {
         assert!(solution.time_offsets.is_empty());
     }
 
-    /// Rule 5: the least number of used satellites is 3 plus the number of groups with a
-    /// used satellite (C: `nv>=NX` with the constraint rows, `used + (6 - groups) >= 9`,
+    /// The least number of used satellites is 3 plus the number of groups with a used
+    /// satellite (C: `nv>=NX` with the constraint rows, `used + (6 - groups) >= 9`,
     /// `src/pntpos.c:362-367` and `421`). One group: 4 give a solution, 3 do not. Two
     /// groups: 5 give a solution, 4 do not (also without GPS). Three groups: 6 and 5.
     #[test]
@@ -2484,7 +2483,7 @@ mod tests {
         );
     }
 
-    /// Rule 5: a geometry with a GDOP above 30 gives `BadGeometry` (C: `valsol`,
+    /// A geometry with a GDOP above 30 gives `BadGeometry` (C: `valsol`,
     /// `src/pntpos.c:394-397`). Four satellites within 2 degrees of each other; the
     /// matrix is not singular but the GDOP is far above 30. With a good geometry of the
     /// same number of satellites the same code gives a solution.
@@ -3113,7 +3112,7 @@ mod tests {
     /// `FREQ1_GLO` (C: `sat2freq`, `src/rtkcmn.c:772-779`).
     const GLONASS_TEST_CHANNEL: i32 = 5;
 
-    /// Rule 3: each part of the Earth rotation term must be above this factor times
+    /// Each part of the Earth rotation term must be above this factor times
     /// `VELOCITY_RULE_BOUND` for at least one record.
     const EARTH_ROTATION_FACTOR: f64 = 10.0;
 

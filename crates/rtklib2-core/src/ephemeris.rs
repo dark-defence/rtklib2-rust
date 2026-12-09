@@ -2216,8 +2216,8 @@ mod tests {
         Navigation::new(records.iter().map(|r| decode(r)).collect(), None)
     }
 
-    /// Bounds of the trace tests of the new systems: one axis (m), the clock bias
-    /// (ns), the variance (m^2).
+    /// Bounds of the trace tests of Galileo, BeiDou, QZSS and NavIC: one axis (m),
+    /// the clock bias (ns), the variance (m^2).
     const POSITION_BOUND: f64 = 1e-3;
     const CLOCK_BOUND: f64 = 1e-3;
     const VARIANCE_BOUND: f64 = 1e-3;
@@ -3243,9 +3243,9 @@ mod tests {
     }
 
     /// Source `selgeph`, `src/ephemeris.c:484-486` with `MAXDTOE_GLO` 1800
-    /// (`src/rtklib.h:266`): the candidate has `|toe - time|` of at most 1800 s, not 1801
-    /// s. The limit is the same before and after `toe`. A record of another satellite that
-    /// is nearer is ignored, and a satellite of another system gives `None`.
+    /// (`src/rtklib.h:266`): the candidate has `|toe - time|` of at most 1800 s, not
+    /// 1801 s. The limit is the same before and after `toe`. A record of another satellite
+    /// that is nearer is ignored, and a satellite of another system gives `None`.
     #[test]
     fn glonass_select_limit_is_1800_seconds() {
         let time = week_time(300_000.0);
@@ -3441,17 +3441,17 @@ mod tests {
             // `c` and `e` have the key of `a` (same satellite, whole second of `toe`, `svh`),
             // so this code removes them (known difference D11). C keeps all 5 records: it
             // compares each record only with the last kept record (`src/rtkcmn.c:3027-3030`),
-            // and `b` or `d` is between them. The expected list is known difference D11, not
-            // the C result.
+            // and `b` or `d` is between them. The expected list follows known difference D11,
+            // not the C result.
             assert_eq!(glonass_ids(&nav), vec![1, 2, 4]);
         }
     }
 
     /// Known difference D11, source `uniqgeph`, `src/rtkcmn.c:3026-3031`: the records A
-    /// (satellite 5, `tof` 100), B (satellite 6, `tof` 100) and A2 (satellite 5, `tof`
-    /// 101) sort as A, B, A2. C compares A2 with the last kept record B and so keeps all
-    /// three; this code removes A2. `insert_glonass` of the earlier twin after the later
-    /// one leaves the earlier one.
+    /// (satellite 5, `tof` 100), B (satellite 6, `tof` 100) and A2 (satellite 5,
+    /// `tof` 101) sort as A, B, A2. C compares A2 with the last kept record B and so
+    /// keeps all three; this code removes A2. `insert_glonass` of the earlier twin after
+    /// the later one leaves the earlier one.
     #[test]
     fn glonass_d11_removes_a_twin_that_is_not_next_to_its_pair() {
         let toe = week_time(5000.0);
