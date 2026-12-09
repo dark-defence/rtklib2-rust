@@ -575,7 +575,7 @@ mod tests {
     fn type_1033_reads_all_texts() {
         let payload = message(
             1033,
-            611,
+            4095,
             &[
                 &counted(b"ANT"),
                 &[9],
@@ -588,7 +588,7 @@ mod tests {
         let (decoder, result) = decode(&payload);
         assert!(result.is_ok());
         let station = decoder.station();
-        assert_eq!(station.station_id, Some(611));
+        assert_eq!(station.station_id, Some(4095));
         assert_eq!(station.antenna_descriptor, "ANT");
         assert_eq!(station.antenna_setup, 9);
         assert_eq!(station.antenna_serial, "S1");
@@ -651,23 +651,46 @@ mod tests {
     }
 
     /// 1006 and the text messages with another station id than 1005 (`src/rtcm3.c:524`,
-    /// `561`, `598`, `1108`): an error and the station does not change.
+    /// `561`, `598`, `1108`): an error and the station does not change. A reject sets the
+    /// stored id to 0 (`src/rtcm3.c:295`), so each case starts after a new 1005.
     #[test]
     fn other_station_id_changes_nothing() {
-        let mut decoder = Rtcm3Decoder::new();
-        let frame = Rtcm3Frame::from_payload(&PAYLOAD_1005).unwrap();
-        decoder.decode_frame(&frame).unwrap();
+        let (mut decoder, _) = decode(&PAYLOAD_1005);
         let before = decoder.station().clone();
         let mut payload = PAYLOAD_1006;
         set_bitu(&mut payload, 12, 12, 612).unwrap();
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         let result = decoder.decode_frame(&frame);
-        assert!(matches!(result, Err(Error::Rtcm3 { number: 1006, .. })));
+        assert!(matches!(
+            result,
+            Err(Error::Rtcm3 {
+                number: 1006,
+                reason: REASON_STATION
+            })
+        ));
         assert_eq!(decoder.station(), &before);
-        let payload = message(1033, 612, &[&counted(b"ANT"), &[1], &counted(b"S")]);
+        let (mut decoder, _) = decode(&PAYLOAD_1005);
+        let payload = message(
+            1033,
+            612,
+            &[
+                &counted(b"ANT"),
+                &[1],
+                &counted(b"S"),
+                &counted(b"R"),
+                &counted(b"V"),
+                &counted(b"N"),
+            ],
+        );
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         let result = decoder.decode_frame(&frame);
-        assert!(matches!(result, Err(Error::Rtcm3 { number: 1033, .. })));
+        assert!(matches!(
+            result,
+            Err(Error::Rtcm3 {
+                number: 1033,
+                reason: REASON_STATION
+            })
+        ));
         assert_eq!(decoder.station(), &before);
     }
 
