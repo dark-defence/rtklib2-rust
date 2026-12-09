@@ -1071,8 +1071,8 @@ const _: () = {
     }
     assert!(sum == NAV_RECORD_VALUES);
 };
-/// Values on an ION line of the 2.11 header: `j<4` (`src/rinex.c:2619`).
-const ION_VALUES_PER_LINE: usize = 4;
+/// Values on an ION line of the 2.11 and 3.04 headers: `j<4` (`src/rinex.c:2619`).
+pub const ION_VALUES_PER_LINE: usize = 4;
 /// Blanks between the last ION value and the label: `%*s` of width 10 (`src/rinex.c:2623`).
 const ION_LABEL_GAP: usize = 10;
 /// The label of the alpha line and of the beta line (`src/rinex.c:2610`).

@@ -13,7 +13,7 @@ mod common;
 mod convbin;
 mod local_record;
 
-use convbin::{NavValue, nav_value_matches, parse_nav_value};
+use convbin::{ION_DIGITS, ION_VALUES_PER_LINE, NavValue, nav_value_matches, parse_nav_value};
 use local_record::{
     ZEDF9P_20261205, local_file, quiet_panics, rinex3_nav_relative, ubx_log_relative,
 };
@@ -23,12 +23,6 @@ use rtklib2_formats::navmsg::NavEvent;
 /// The label of an ION line of a 3.04 file (template (e); C `label2` of `out_iono_sys`,
 /// `src/rinex.c:2610`).
 const ION_LABEL: &str = "IONOSPHERIC CORR";
-
-/// The digits of an ION value (C `outnavf_n(fp,ion[i*4+j],4)`, `src/rinex.c:2621`).
-const ION_DIGITS: i32 = 4;
-
-/// The number of values on a line of a Klobuchar set (C: `j<4`, `src/rinex.c:2619`).
-const VALUES_PER_LINE: usize = 4;
 
 /// One `IONOSPHERIC CORR` line: the first token (`GPSA`, `GPSB`, `GAL`, `QZSA`, `QZSB`,
 /// `BDSA`, `BDSB`) and the values.
@@ -81,8 +75,8 @@ fn compare_system(lines: &[IonLine], labels: &[&str], values: Option<&[f64]>) ->
     }
     for (index, label) in labels.iter().enumerate() {
         let line = found.iter().find(|line| line.system == *label)?;
-        let start = index * VALUES_PER_LINE;
-        let end = (start + VALUES_PER_LINE).min(values.len());
+        let start = index * ION_VALUES_PER_LINE;
+        let end = (start + ION_VALUES_PER_LINE).min(values.len());
         let expected = values.get(start..end)?;
         if line.values.len() != expected.len() {
             return None;
@@ -214,17 +208,15 @@ fn local_nav_ionosphere_304() {
         "I4 Galileo lines and values differ"
     );
 
-    // Every ION line of the file belongs to a system that was compared: no line is left
-    // over for a system that the test does not know.
+    // Every ION line of the file was compared: the count of compared lines is the count of
+    // all lines, so a line of a system that the test does not know fails here.
     let compared = gps_lines.unwrap_or(0)
         + qzss_lines.unwrap_or(0)
         + beidou_lines.unwrap_or(0)
         + galileo_lines.unwrap_or(0);
-    let known = ["GPSA", "GPSB", "QZSA", "QZSB", "BDSA", "BDSB", "GAL"];
-    let in_file = lines
-        .iter()
-        .filter(|line| known.contains(&line.system.as_str()))
-        .count();
-    assert!(compared == in_file, "I6 a compared line is missing");
+    assert!(
+        compared == lines.len(),
+        "I6 a line of the file was not compared"
+    );
     assert!(compared > 0, "I7 no ION line was compared");
 }

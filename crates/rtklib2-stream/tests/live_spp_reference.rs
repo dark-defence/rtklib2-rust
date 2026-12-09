@@ -342,7 +342,7 @@ fn epoch_events(events: &[SessionEvent]) -> Vec<(Time, &Result<Solution, Error>)
 ///   (`glonass_ephemerides()`) and the Klobuchar values of the store equal those of the
 ///   full store, and the numbers of `Ephemeris` and `Klobuchar` events equal those of the
 ///   oracle (L2C counts the `Ephemeris` events of the session, Kepler and GLONASS, against
-///   the events of the log that are not Klobuchar events);
+///   the `Ephemeris` and `GlonassEphemeris` events of the log);
 /// * L3 no waiting message was dropped (the log is within `EARLY_SUBFRAME_LIMIT`);
 /// * L4 the log has a complete epoch, and one where both runs give `Ok`; for each system of
 ///   `shown`, a complete epoch where both runs give `Ok` and the solution of the session
