@@ -661,8 +661,8 @@ mod tests {
         ];
         assert!(clear.iter().all(|&f| !f));
 
-        // Planner change of RR-19: BeiDou svId 60 has no library satellite (the C range
-        // is 1 to 50) but the entry is kept with its raw ids.
+        // BeiDou svId 60 has no library satellite (the C range is 1 to 50) but the
+        // entry is kept with its raw ids.
         let c = &nav.satellites[2];
         assert_eq!((c.gnss_id, c.sv_id), (3, 60));
         assert_eq!(c.satellite, None);

@@ -2,16 +2,16 @@
 
 //! Bit fields of a byte buffer, most significant bit first.
 //!
-//! The functions are the owner of the bit access of all navigation message decoders
-//! (GPS and QZSS LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2 now, RTCM 3 later). They port
-//! `getbitu` (`src/rtkcmn.c:848`), `getbits` (`src/rtkcmn.c:855`), `setbitu`
-//! (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg` (`src/rcvraw.c:110-114`) and the
-//! readers of a field that is split in parts, `getbitu2`, `getbitu3`, `getbits2` and
-//! `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and `get_bits_parts`, of the
-//! reference commit. It also owns the exact power of two `p2_neg`, the moving reader `Cursor`
-//! that the decoders use for the index `i` of the C code, the CRC-24Q `crc24q`
-//! (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule `week_of_toe`, which
-//! more than one decoder needs.
+//! The functions are the owner of the bit access of all navigation message decoders (GPS and
+//! QZSS LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2) and of the RTCM 3 frame reader and
+//! station decoder (`rtcm3`). They port `getbitu` (`src/rtkcmn.c:848`), `getbits`
+//! (`src/rtkcmn.c:855`), `setbitu` (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg`
+//! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
+//! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
+//! `get_bits_parts`, of the reference commit. It also owns the exact power of two `p2_neg`,
+//! the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
+//! CRC-24Q `crc24q` (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule
+//! `week_of_toe`, which more than one decoder needs.
 //!
 //! Known difference from C: the C functions read and write outside the buffer when
 //! the position is too large and take `int` arguments; these functions give `None`
@@ -863,20 +863,20 @@ mod tests {
     /// Half a week in s, by hand: 3.5 days of 24 hours of 3600 s.
     const HALF_WEEK_BY_HAND: f64 = 84.0 * 3600.0;
 
-    /// The five cases of the record of RR-31 (T1 to T5), on plain numbers. C uses `<` and
-    /// `>` (`src/rcvraw.c:1086-1087`, `src/rcvraw.c:330-332`), so the limits themselves
-    /// do not change the week.
+    /// The five cases below, on plain numbers. C uses `<` and `>`
+    /// (`src/rcvraw.c:1086-1087`, `src/rcvraw.c:330-332`), so the limits themselves do
+    /// not change the week.
     #[test]
     fn week_of_toe_changes_the_week_beyond_half_a_week() {
         let week = 7;
-        // T1: `toes` a little after `tow`, and a little before it
+        // `toes` a little after `tow`, and a little before it
         assert_eq!(week_of_toe(week, 5000.0, 6000.0), week);
         assert_eq!(week_of_toe(week, 6000.0, 5000.0), week);
-        // T2: `toes - tow` below -302400: `toe` is in the next week
+        // `toes - tow` below -302400: `toe` is in the next week
         assert_eq!(week_of_toe(week, 393_216.0, 6000.0), week + 1);
-        // T3: `toes - tow` above 302400: `toe` is in the week before
+        // `toes - tow` above 302400: `toe` is in the week before
         assert_eq!(week_of_toe(week, 131_072.0, 540_000.0), week - 1);
-        // T4 and T5: exactly the limit gives no change
+        // exactly the limit gives no change
         assert_eq!(week_of_toe(week, 0.0, HALF_WEEK_BY_HAND), week);
         assert_eq!(week_of_toe(week, HALF_WEEK_BY_HAND, 0.0), week);
         // one second beyond the limit changes the week

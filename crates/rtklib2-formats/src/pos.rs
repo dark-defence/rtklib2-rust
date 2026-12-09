@@ -586,7 +586,7 @@ mod tests {
         assert!(text.ends_with("\r\n"));
     }
 
-    /// Source: the design rule that bad input never panics: a header time that is NaN.
+    /// Source: not a C result; bad input must not panic: a header time that is NaN.
     #[test]
     fn a_header_with_a_time_that_is_not_finite_does_not_panic() {
         let mut bad = header();

@@ -21,7 +21,7 @@
 //!   [`SfrbxDecoder`](super::sfrbx::SfrbxDecoder); this module has none.
 //! - An SBAS satellite (PRN 120 and above, `src/rcv/ublox.c:1291`): C decodes the message
 //!   (`sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`). This library does not decode SBAS
-//!   messages (RR-196).
+//!   messages.
 //! - A PRN with no satellite is an error in C (`src/rcv/ublox.c:1293-1296`).
 //!   [`RxmSfrb::satellite`] gives `None`.
 //!

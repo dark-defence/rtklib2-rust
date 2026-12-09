@@ -3,8 +3,8 @@
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
 //! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] and RXM-RAW to [`RxmRaw`] (an epoch),
 //! RXM-SFRBX to [`SfrbxDecoder`] with the time of the last epoch (navigation data), GPS
-//! RXM-SFRB the same way as an SFRBX message. The session of `rtklib2-stream` uses it; the
-//! converter is to use it. It does no input or output and uses only `core` and `alloc`.
+//! RXM-SFRB the same way as an SFRBX message. The session of `rtklib2-stream` uses it. It
+//! does no input or output and uses only `core` and `alloc`.
 //!
 //! # Routing
 //!
@@ -65,10 +65,9 @@ use super::{Frame, FrameReader, ReaderStats};
 use crate::navmsg::GalileoIonosphere;
 use crate::raw::{RawDecoder, RawEvent};
 
-/// The most SFRBX and RXM-SFRB messages that wait for the first epoch (rule D5 of the task
-/// RR-33). When the queue is full the oldest message is dropped. A start value that is not
-/// tested on a receiver: a receiver that sends SFRBX and no RAWX must not make the memory
-/// grow without end.
+/// The most SFRBX and RXM-SFRB messages that wait for the first epoch. When the queue is
+/// full the oldest message is dropped. A start value that is not tested on a receiver: a
+/// receiver that sends SFRBX and no RAWX must not make the memory grow without end.
 pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 
 /// Counters of a [`UbxDecoder`].
@@ -88,7 +87,7 @@ pub struct DecoderStats {
     pub dropped_subframes: u64,
     /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
     pub rxm_raw_without_epoch: u64,
-    /// SBAS RXM-SFRB messages, not decoded (RR-196).
+    /// SBAS RXM-SFRB messages, not decoded.
     pub skipped_sbas_subframes: u64,
 }
 
