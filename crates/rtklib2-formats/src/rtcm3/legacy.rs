@@ -913,4 +913,105 @@ mod tests {
         assert_eq!(epoch.time.to_calendar()[5], 56.0);
         assert_eq!(decoder.glonass_channel(28), None);
     }
+
+    /// The satellites of an epoch from several messages: the first message has the flag
+    /// "more follow" and gives no data, the last gives the epoch with both satellites.
+    /// The next message of a later time starts a new epoch (a finished epoch is cleared by
+    /// the header, `src/rtcm3.c:307`).
+    #[test]
+    fn epoch_collects_messages_until_the_sync_flag_is_0() {
+        let sat7 = L1 { prn: 7, ..SAT5 };
+        let mut decoder = gps_decoder();
+        let first = message(
+            &GPS,
+            TYPE_1004,
+            515_220_000,
+            (1, 1),
+            &[(SAT5, Some(SAT5_L2))],
+        );
+        assert_eq!(decoder.decode_frame(&first).unwrap(), Rtcm3Output::NoData);
+        assert!(!decoder.obs_complete);
+        let last = message(
+            &GPS,
+            TYPE_1004,
+            515_220_000,
+            (0, 1),
+            &[(sat7, Some(SAT5_L2))],
+        );
+        let epoch = epoch_of(&mut decoder, &last);
+        let prns: Vec<u8> = epoch.satellites.iter().map(|s| s.satellite.prn()).collect();
+        assert_eq!(prns, [5, 7]);
+        let next = message(
+            &GPS,
+            TYPE_1004,
+            515_221_000,
+            (0, 1),
+            &[(sat7, Some(SAT5_L2))],
+        );
+        let epoch = epoch_of(&mut decoder, &next);
+        assert_eq!(epoch.satellites.len(), 1);
+        assert_eq!(epoch.time.to_gps_week(), (1562, 515_221.0));
+    }
+
+    /// 1002 does not set the flag of a complete epoch (`src/rtcm3.c:344-384`), so the
+    /// records of the old epoch go when a satellite of a new time comes (`src/rtcm3.c:369-370`),
+    /// and a satellite that is seen twice at one time keeps one record.
+    #[test]
+    fn type_1002_epochs_are_separated_by_the_time() {
+        let sat7 = L1 { prn: 7, ..SAT5 };
+        let mut decoder = gps_decoder();
+        let a = message(&GPS, TYPE_1002, 515_220_000, (0, 1), &[(SAT5, None)]);
+        assert_eq!(epoch_of(&mut decoder, &a).satellites.len(), 1);
+        let b = message(
+            &GPS,
+            TYPE_1002,
+            515_220_000,
+            (0, 2),
+            &[(SAT5, None), (sat7, None)],
+        );
+        assert_eq!(epoch_of(&mut decoder, &b).satellites.len(), 2);
+        let c = message(&GPS, TYPE_1002, 515_221_000, (0, 1), &[(sat7, None)]);
+        let epoch = epoch_of(&mut decoder, &c);
+        assert_eq!(epoch.satellites.len(), 1);
+        assert_eq!(epoch.time.to_gps_week(), (1562, 515_221.0));
+    }
+
+    /// The count says 3 satellites, the message holds 2: the loop ends at the end of the
+    /// message with no error (`i+125<=rtcm->len*8`, `src/rtcm3.c:403`).
+    #[test]
+    fn missing_satellites_end_the_loop_without_an_error() {
+        let sat7 = L1 { prn: 7, ..SAT5 };
+        let sats = [(SAT5, Some(SAT5_L2)), (sat7, Some(SAT5_L2))];
+        let frame = message(&GPS, TYPE_1004, 515_220_000, (0, 3), &sats);
+        let epoch = epoch_of(&mut gps_decoder(), &frame);
+        assert_eq!(epoch.satellites.len(), 2);
+    }
+
+    /// The lock time of the next epoch is smaller (40 then 10): LLI 1 (`lossoflock`). The
+    /// L1 phase of 400000 * 0.0005 m is 1051.0070937 cycles and of -400000 it is
+    /// -1051.0070937; that jump is more than 750 cycles, so `adjcp` adds 1500 and the phase
+    /// is 1500 - 1051.0070937 = 448.9929063 cycles. The phase is the pseudorange of
+    /// `SAT5` (21005472.06 m, 110385500.7093714 cycles) plus that value (decimal
+    /// arithmetic outside this code): 110385551.7164651 and 110384949.7022777.
+    #[test]
+    fn lock_time_and_phase_rollover_follow_the_earlier_epochs() {
+        let mut decoder = gps_decoder();
+        let first = L1 {
+            ppr: 400_000,
+            ..SAT5
+        };
+        let a = message(&GPS, TYPE_1002, 515_220_000, (0, 1), &[(first, None)]);
+        let signal = epoch_of(&mut decoder, &a).satellites[0].signals[0].clone();
+        assert!((signal.phase.unwrap() - 110_385_551.716_465_13).abs() < 1e-6);
+        assert_eq!(signal.lli, 0);
+        let second = L1 {
+            ppr: -400_000,
+            lock: 10,
+            ..SAT5
+        };
+        let b = message(&GPS, TYPE_1002, 515_221_000, (0, 1), &[(second, None)]);
+        let signal = epoch_of(&mut decoder, &b).satellites[0].signals[0].clone();
+        assert!((signal.phase.unwrap() - 110_384_949.702_277_7).abs() < 1e-6);
+        assert_eq!(signal.lli, 1);
+    }
 }
