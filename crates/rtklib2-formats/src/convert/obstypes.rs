@@ -28,21 +28,14 @@ use rtklib2_core::signal::Code;
 
 use crate::Error;
 use crate::rinex::ObsTypes;
+use crate::rinex::header_text::{
+    VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, unsupported_version,
+};
 use crate::rinex::write_obs::{MAX_OBS_TYPES, RNX_NUMSYS, RNX_SYSTEMS};
-
-/// Last RINEX version number of version 2 (`rnxver<=299`, `src/convrnx.c:438`).
-const VERSION_2_LAST: u16 = 299;
-
-/// First version number of RINEX 3 (`rnxver>=300`, `src/convrnx.c:422`).
-const VERSION_3_FIRST: u16 = 300;
 
 /// First version number of RINEX 4 (`rnxver>=400`, `src/convrnx.c:415`). Not ported
 /// (KD-OT3).
 const VERSION_4_FIRST: u16 = 400;
-
-/// First version number that has the L1C/L2C names of version 2 (`rnxver>=212`,
-/// `src/convrnx.c:128`).
-const VERSION_2_12: u16 = 212;
 
 /// Greatest value of `-f`; 7 gives all 6 frequency bits, as 6 does (`nf>=7`,
 /// `app/consapp/convbin/convbin.c:606-612`, `FREQTYPE_ALL` 0x3F, `src/rtklib.h:309-315`).
@@ -368,9 +361,7 @@ pub fn select_obs_types(
         });
     }
     if version >= VERSION_4_FIRST {
-        return Err(Error::UnsupportedVersion {
-            version: f64::from(version) / 100.0,
-        });
+        return Err(unsupported_version(version));
     }
     let is_version_2 = version <= VERSION_2_LAST;
     let mut types = ObsTypes::new();
@@ -929,8 +920,9 @@ mod tests {
                 select_obs_types(304, &[], &RNX_SYSTEMS, frequencies, &mask, kinds("CL")).is_ok()
             );
         }
+        // The value is as C prints it, `opt->rnxver/100.0` (`src/rinex.c:2299`).
         let result = select_obs_types(400, &[], &RNX_SYSTEMS, 6, &mask, kinds("CL"));
-        assert!(matches!(result, Err(Error::UnsupportedVersion { .. })));
+        assert!(matches!(result, Err(Error::UnsupportedVersion { version }) if version == 4.0));
     }
 
     /// At most 64 types in a list (`nobs<MAXOBSTYPE`, `src/convrnx.c:447`, `451`). GPS
