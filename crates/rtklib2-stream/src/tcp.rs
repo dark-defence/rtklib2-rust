@@ -256,7 +256,7 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 /// - Data that moved in a read or a write count as activity (`readtcpcli` line 1535,
 ///   `writetcpcli` line 1556); `timeout` with no activity is inactivity (`waittcpcli`
 ///   lines 1505-1506, strict "longer than").
-#[cfg_attr(not(test), allow(dead_code))] // used by `TcpClientStream`
+#[allow(dead_code)] // used by the ByteStream impl of the client
 #[derive(Clone, Debug)]
 pub(crate) struct Reconnect {
     /// Wait between a disconnect and the next try (`options.reconnect`).
@@ -269,7 +269,7 @@ pub(crate) struct Reconnect {
     activity: Option<Instant>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // used by `TcpClientStream`
+#[allow(dead_code)] // used by the ByteStream impl of the client
 impl Reconnect {
     /// Rules of `options`.
     pub(crate) fn new(options: &StreamOptions) -> Self {
@@ -530,6 +530,110 @@ impl ByteStream for TcpServerStream {
         match self.failure.text() {
             Some(text) => Some(text.to_owned()),
             None => Some(self.message.clone()),
+        }
+    }
+}
+
+/// A TCP client stream: connects to a host and a port, and connects again after the
+/// peer closed or the connection was silent too long.
+///
+/// It connects inside its first `read` or `write`, as C `opentcpcli` does no connect
+/// (line 1462), and again after the reconnect interval of the options. A failed connect
+/// is no error of `read` or `write`: the state is [`StreamState::Waiting`] and
+/// `message()` names the failure, as C keeps trying. With a timeout set, a connection
+/// with no data moved for that time is closed and connected again (C `waittcpcli`, line
+/// 1492). Known differences: KD-TC1, KD-TC2, KD-TC5, KD-TC6 and KD-TC8 in the
+/// [module documentation](self).
+#[allow(dead_code)] // used by the ByteStream impl of the client
+#[derive(Debug)]
+pub struct TcpClientStream {
+    host: String,
+    port: u16,
+    /// Longest wait of one connect: the timeout of the options, 10 s when `None`.
+    connect_timeout: Duration,
+    socket: Option<TcpStream>,
+    reconnect: Reconnect,
+    message: Option<String>,
+    activity: Activity,
+}
+
+#[allow(dead_code)] // used by the ByteStream impl of the client
+impl TcpClientStream {
+    /// Makes the stream. It connects at its first `read` or `write`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the timeout of `options` is too large for an `Instant`.
+    pub fn new(host: &str, port: u16, options: &StreamOptions) -> Result<Self, Error> {
+        let connect_timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        deadline_after(connect_timeout)?;
+        Ok(TcpClientStream {
+            host: host.to_owned(),
+            port,
+            connect_timeout,
+            socket: None,
+            reconnect: Reconnect::new(options),
+            message: None,
+            activity: Activity::default(),
+        })
+    }
+
+    /// Closes the connection and keeps `message` (C `discontcp`, line 1219).
+    fn close(&mut self, message: String, now: Instant) {
+        self.socket = None;
+        self.message = Some(message);
+        self.reconnect.disconnected(now);
+    }
+
+    /// Makes sure that the stream is connected, as C `waittcpcli` (line 1492). Gives
+    /// true when it is. A connection with no activity for too long is closed first
+    /// (message `timeout`). A connect is tried only when the reconnect interval has
+    /// passed since the last disconnect. A name error and a connect error give
+    /// `address error (<host>)` and `connect error (<error text>)` (C lines 1202 and
+    /// 1445) and no `Err`.
+    fn ready(&mut self) -> bool {
+        let now = Instant::now();
+        if self.socket.is_some() {
+            if self.reconnect.inactive(now) {
+                self.close("timeout".to_owned(), now);
+                return false;
+            }
+            return true;
+        }
+        if !self.reconnect.may_connect(now) {
+            return false;
+        }
+        let addresses = match lookup(&self.host, self.port) {
+            Ok(addresses) if !addresses.is_empty() => addresses,
+            _ => {
+                self.message = Some(format!("address error ({})", self.host));
+                self.reconnect.name_error(now);
+                return false;
+            }
+        };
+        let connected = deadline_after(self.connect_timeout)
+            .and_then(|deadline| connect_first(&addresses, deadline))
+            .and_then(|socket| {
+                // C only writes a message for a failed option (`setsock`, line 1039).
+                let _ = set_socket_options(&socket);
+                socket.set_read_timeout(Some(POLL_TIME))?;
+                Ok(socket)
+            });
+        match connected {
+            Ok(socket) => {
+                self.socket = Some(socket);
+                self.message = Some(self.host.clone());
+                self.reconnect.connected(Instant::now());
+                true
+            }
+            Err(error) => {
+                let text = match error {
+                    Error::Io(error) => error.to_string(),
+                    other => other.to_string(),
+                };
+                self.message = Some(format!("connect error ({text})"));
+                false
+            }
         }
     }
 }
