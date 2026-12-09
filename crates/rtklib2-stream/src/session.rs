@@ -36,7 +36,8 @@
 //!
 //! The rules of the routing are those of the test oracle `decode_ubx_log` of the tests of
 //! `rtklib2-formats` (the input loop of the C program `convbin`), except the limit of the
-//! waiting queue and the sort of the satellites before the solve.
+//! waiting queue, the sort of the satellites before the solve, and RXM-RAW and RXM-SFRB,
+//! which the oracle skips.
 //!
 //! # C and the known differences
 //!
@@ -562,9 +563,8 @@ mod tests {
     /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By hand
     /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
     /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB message of PRN 120 and 42 bytes passes the
-    /// length test and is SBAS (`src/rcv/ublox.c:1286-1291`).
-    /// The SBAS frame is pushed twice, so the counts differ (1, 2) and a swap of the two
-    /// fields fails.
+    /// length test and is SBAS (`src/rcv/ublox.c:1286-1291`). The SBAS frame is pushed
+    /// twice, so the counts differ (1, 2) and a swap of the two fields fails.
     #[test]
     fn rxm_counters_are_copied() {
         let mut session = UbxSppSession::new(SppOptions::default());

@@ -271,7 +271,8 @@ mod tests {
 
     /// RXM-RAW gives an epoch event (C `raw->obs`, `src/rcv/ublox.c:373-375`). Week 0 gives
     /// none and counts in `rxm_raw_without_epoch` (`src/rcv/ublox.c:328-331`); a payload
-    /// that is too short counts in `bad_messages` (KD-U6-1).
+    /// that is too short counts in `bad_messages` (KD-U6-1). Two frames of week 0 and one
+    /// short frame: counts (2, 1) differ, so a swap of the two counters fails.
     #[test]
     fn rxm_raw_gives_epochs_and_counts() {
         let mut decoder = UbxDecoder::new();
