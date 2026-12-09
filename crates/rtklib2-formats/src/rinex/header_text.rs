@@ -13,6 +13,8 @@ use core::fmt::{self, Write};
 
 use rtklib2_core::time::Time;
 
+use crate::Error;
+
 /// Width of text part of header line. C: `%-60.60s`, `src/rinex.c:2306`.
 pub(crate) const CONTENT_WIDTH: usize = 60;
 
@@ -42,6 +44,26 @@ const LABEL_END: &str = "END OF HEADER";
 /// Divisor of RINEX version number (301 is 3.01). C: `opt->rnxver/100.0`,
 /// `src/rinex.c:2299`.
 const VERSION_DIVISOR: f64 = 100.0;
+
+/// Last version of RINEX 2 layout. C: `rnxver<=299`, `src/rinex.c:2329`, `2745`, `2807`;
+/// `src/convrnx.c:438`.
+pub(crate) const VERSION_2_LAST: u16 = 299;
+
+/// First version of RINEX 3 layout. C: `rnxver>=300`, `src/rinex.c:2311`, `2799`;
+/// `src/convrnx.c:422`.
+pub(crate) const VERSION_3_FIRST: u16 = 300;
+
+/// Version 2.12: first with the type names of RINEX 2.12 and with Galileo navigation
+/// data. C: `rnxver>=212`, `src/rinex.c:2407`, `2635`, `2799`; `src/convrnx.c:128`.
+pub(crate) const VERSION_2_12: u16 = 212;
+
+/// Error of a version that a writer or the converter does not take. Value as C prints it
+/// (`opt->rnxver/100.0`, `src/rinex.c:2299`).
+pub(crate) fn unsupported_version(version: u16) -> Error {
+    Error::UnsupportedVersion {
+        version: f64::from(version) / VERSION_DIVISOR,
+    }
+}
 
 /// Text after date of line `PGM / RUN BY / DATE`. C: `" UTC"` in format of `timestr_rnx`,
 /// `src/rinex.c:184`.

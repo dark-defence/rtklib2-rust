@@ -47,18 +47,22 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
 use super::header_text::{
-    write_comment_lines, write_content_line, write_end_of_header, write_label, write_program_line,
-    write_text_field, write_version_line,
+    VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, unsupported_version, write_comment_lines,
+    write_content_line, write_end_of_header, write_label, write_program_line, write_text_field,
+    write_version_line,
 };
 use crate::Error;
 
+// Module `obs` is private to `rinex`; the converter reads the cap through this path.
+pub(crate) use super::obs::MAX_OBS_TYPES;
+
 /// Number of systems of RINEX tables. C: `RNX_NUMSYS`, `src/rtklib.h:148`.
-const RNX_NUMSYS: usize = 7;
+pub(crate) const RNX_NUMSYS: usize = 7;
 
 /// Systems in order of C tables `RNX_SYS_*` (`src/rtklib.h:141-147`, `navsys` at
-/// `src/rinex.c:133-135`). Letters of `System::letter` are C `syscodes`
-/// (`src/rinex.c:137`).
-const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
+/// `src/rinex.c:133-135` and `src/convrnx.c:91-93`). Letters of `System::letter` are C
+/// `syscodes` (`src/rinex.c:137`).
+pub(crate) const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
     System::Gps,
     System::Glonass,
     System::Galileo,
@@ -76,12 +80,6 @@ const RNX_SYS_GPS: usize = 0;
 /// `src/rinex.c:2483`.
 const MAXOBS: usize = 96;
 
-/// Last version of RINEX 2 layout. C: `opt->rnxver<=299`, `src/rinex.c:2329`.
-const VERSION_2_LAST: u16 = 299;
-
-/// First version of RINEX 3 layout. C: `opt->rnxver>=300`, `src/rinex.c:2311`.
-const VERSION_3_FIRST: u16 = 300;
-
 /// First version with `SYS / PHASE SHIFT`. C: `opt->rnxver>=301`, `src/rinex.c:2347`.
 const VERSION_PHASE_SHIFT: u16 = 301;
 
@@ -89,10 +87,6 @@ const VERSION_PHASE_SHIFT: u16 = 301;
 /// names BeiDou B2 types as B1. C: `opt->rnxver>=302`, `src/rinex.c:2350`; `==302`,
 /// `src/rinex.c:2133`.
 const VERSION_GLONASS_LINES: u16 = 302;
-
-/// First version that has version 2 type codes of RINEX 2.12. C: `rnxver>=212`,
-/// `src/rinex.c:2407`.
-const VERSION_2_12: u16 = 212;
 
 /// Versions that writer takes: 2.10 to 2.12 and 3.00 to 3.05 (epic D8).
 const VERSIONS_2: core::ops::RangeInclusive<u16> = 210..=VERSION_2_12;
@@ -431,9 +425,7 @@ pub(crate) fn rinex_satellite_id(satellite: Satellite) -> String {
 fn check_header(header: &ObsHeader) -> Result<(), Error> {
     let version = header.version;
     if !VERSIONS_2.contains(&version) && !VERSIONS_3.contains(&version) {
-        return Err(Error::UnsupportedVersion {
-            version: f64::from(version) / 100.0,
-        });
+        return Err(unsupported_version(version));
     }
     let is_v2 = version <= VERSION_2_LAST;
     let lists_3_used = header.types.by_system.iter().any(|list| !list.is_empty());

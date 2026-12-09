@@ -4,6 +4,10 @@
 //! (interface version 27.31). Section numbers in this module are sections of that
 //! document.
 //!
+//! Modules `rxm_raw` and `rxm_sfrb` decode two u-blox 6 messages that this document
+//! does not have, with the layout that C reads (`src/rcv/ublox.c:302-376`,
+//! `1277-1312`).
+//!
 //! This module is the one owner of the UBX frame:
 //!
 //! - [`Frame`] builds a frame (`to_bytes`), builds a poll frame and gives the class,
@@ -16,8 +20,8 @@
 //! - [`ack`] decodes UBX-ACK-ACK and UBX-ACK-NAK (3.9).
 //!
 //! The decoders take byte slices and use only `core` and `alloc` items. The message
-//! decoders live in the modules `nav`, `nav_sat`, `mon`, `cfg`, `rawx` and `sfrbx`;
-//! each module documents the messages that it decodes.
+//! decoders live in the modules `nav`, `nav_sat`, `mon`, `cfg`, `rawx`, `sfrbx`,
+//! `rxm_raw` and `rxm_sfrb`; each module documents the messages that it decodes.
 //!
 //! ```
 //! use rtklib2_formats::ubx::{Frame, FrameReader};
@@ -45,6 +49,9 @@ pub mod nav_sat;
 pub mod rawx;
 pub mod sfrbx;
 
+pub mod rxm_raw;
+pub mod rxm_sfrb;
+
 pub mod decoder;
 
 pub use frame::{FRAME_OVERHEAD, Frame, FrameReader, MAX_PAYLOAD, Message, ReaderStats, checksum};
@@ -60,6 +67,8 @@ pub fn message_name(class: u8, id: u8) -> Option<&'static str> {
     use nav::{NavDop, NavHpPosLlh, NavPvt};
     use nav_sat::{NavSat, NavSig};
     use rawx::Rawx;
+    use rxm_raw::RxmRaw;
+    use rxm_sfrb::RxmSfrb;
     use sfrbx::Sfrbx;
 
     // One row per library type with `impl Message`. A task that adds such a type adds
@@ -77,6 +86,8 @@ pub fn message_name(class: u8, id: u8) -> Option<&'static str> {
         (NavSig::CLASS, NavSig::ID, NavSig::NAME),
         (Rawx::CLASS, Rawx::ID, Rawx::NAME),
         (Sfrbx::CLASS, Sfrbx::ID, Sfrbx::NAME),
+        (RxmRaw::CLASS, RxmRaw::ID, RxmRaw::NAME),
+        (RxmSfrb::CLASS, RxmSfrb::ID, RxmSfrb::NAME),
     ];
     names
         .iter()
@@ -93,9 +104,11 @@ mod tests {
     // MON-RF 0a 38 (3.14.9), MON-VER 0a 04 (3.14.15), NAV-DOP 01 04 (3.15.3),
     // NAV-HPPOSLLH 01 14 (3.15.7), NAV-PVT 01 07 (3.15.13), NAV-SAT 01 35 (3.15.16),
     // NAV-SIG 01 43 (3.15.18), RXM-RAWX 02 15 (3.17.6), RXM-SFRBX 02 13 (3.17.9).
+    // RXM-RAW 02 10, RXM-SFRB 02 11: ids C src/rcv/ublox.c:90-91, names C comments
+    // 301, 1276.
     #[test]
     fn names_of_decoded_messages() {
-        let expected: [(u8, u8, &str); 12] = [
+        let expected: [(u8, u8, &str); 14] = [
             (0x05, 0x01, "ACK-ACK"),
             (0x05, 0x00, "ACK-NAK"),
             (0x06, 0x8b, "CFG-VALGET"),
@@ -108,6 +121,8 @@ mod tests {
             (0x01, 0x43, "NAV-SIG"),
             (0x02, 0x15, "RXM-RAWX"),
             (0x02, 0x13, "RXM-SFRBX"),
+            (0x02, 0x10, "RXM-RAW"),
+            (0x02, 0x11, "RXM-SFRB"),
         ];
         for (class, id, name) in expected {
             assert_eq!(message_name(class, id), Some(name));

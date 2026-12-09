@@ -10,7 +10,7 @@
 mod nav;
 mod obs;
 
-mod header_text;
+pub(crate) mod header_text;
 pub mod write_obs;
 
 pub mod write_nav;

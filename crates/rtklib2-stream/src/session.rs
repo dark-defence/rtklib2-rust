@@ -3,9 +3,9 @@
 //! A live SPP session for the byte stream of a u-blox receiver.
 //!
 //! [`UbxSppSession`] takes the bytes (or the frames) of a receiver as they come. For each
-//! UBX-RXM-RAWX epoch it gives the result of the SPP engine ([`Spp`]) with the navigation
-//! data that came before: a [`Solution`], or the typed reason why there is none. The
-//! session does no input or output itself: the caller reads a port and pushes the bytes.
+//! epoch (RXM-RAWX or RXM-RAW) it gives the result of the SPP engine ([`Spp`]) with the
+//! navigation data that came before: a [`Solution`], or the typed reason why there is none.
+//! The session does no input or output itself: the caller reads a port and pushes the bytes.
 //!
 //! It joins the owners [`UbxDecoder`], [`Navigation`] and [`Spp`] and adds no decoding or
 //! positioning logic.
@@ -17,7 +17,7 @@
 //!
 //! # Routing
 //!
-//! Frame routing, counters and the queue of early SFRBX messages are those of
+//! Frame routing, counters and the queue of early subframe messages are those of
 //! [`UbxDecoder`] (module doc of `ubx::decoder` in `rtklib2-formats`). The session adds:
 //!
 //! * An epoch is solved at once; the result goes into [`SessionEvent::Epoch`] unchanged,
@@ -36,7 +36,8 @@
 //!
 //! The rules of the routing are those of the test oracle `decode_ubx_log` of the tests of
 //! `rtklib2-formats` (the input loop of the C program `convbin`), except the limit of the
-//! waiting queue and the sort of the satellites before the solve.
+//! waiting queue, the sort of the satellites before the solve, and RXM-RAW and RXM-SFRB,
+//! which the oracle skips.
 //!
 //! # C and the known differences
 //!
@@ -48,8 +49,10 @@
 //! previous record of each satellite (`update_eph`, `src/rtksvr.c:188-199`) and copies
 //! the ionosphere parameters at each message (`update_ionutc`, `src/rtksvr.c:251`).
 //! `update_obs` sorts the observations of each epoch by satellite (`sortobs`,
-//! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`); SFRBX
-//! goes to the decoder of its system (`src/rcv/ublox.c:1200-1217`).
+//! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`), RXM-RAW
+//! too (`src/rcv/ublox.c:328-331`); SFRBX goes to the decoder of its system
+//! (`src/rcv/ublox.c:1200-1217`), GPS RXM-SFRB goes to the subframe store
+//! (`src/rcv/ublox.c:1297-1304`).
 //!
 //! Known differences from C `rtksvr`:
 //!
@@ -125,9 +128,9 @@ pub enum SessionEvent {
     },
     /// New Klobuchar values replaced the old ones.
     Klobuchar,
-    /// One RAWX epoch: its time and the result of [`Spp::solve`].
+    /// One epoch (RAWX or RXM-RAW): its time and the result of [`Spp::solve`].
     Epoch {
-        /// The time of the epoch (the receiver time of the RAWX message).
+        /// The time of the epoch (the receiver time of the message).
         time: Time,
         /// The solution, or the reason why the epoch gives none.
         result: Result<Solution, Error>,
@@ -140,13 +143,19 @@ pub enum SessionEvent {
 pub struct SessionStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// RAWX or SFRBX messages whose payload does not decode, and SFRBX messages that the
-    /// navigation decoder rejects.
+    /// RAWX, SFRBX, RXM-RAW or RXM-SFRB messages whose payload does not decode, RXM-SFRB
+    /// messages of a PRN with no satellite, and subframes that the navigation decoder
+    /// rejects.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
-    /// SFRBX messages before the first epoch that were dropped (the queue was full).
+    /// SFRBX and RXM-SFRB messages before the first epoch that were dropped (the queue was
+    /// full).
     pub dropped_subframes: u64,
+    /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
+    pub rxm_raw_without_epoch: u64,
+    /// SBAS RXM-SFRB messages, not decoded (RR-196).
+    pub skipped_sbas_subframes: u64,
 }
 
 /// The live SPP session of a u-blox receiver. See the module documentation.
@@ -196,6 +205,8 @@ impl UbxSppSession {
             bad_messages: stats.bad_messages,
             rawx_without_epoch: stats.rawx_without_epoch,
             dropped_subframes: stats.dropped_subframes,
+            rxm_raw_without_epoch: stats.rxm_raw_without_epoch,
+            skipped_sbas_subframes: stats.skipped_sbas_subframes,
         }
     }
 
@@ -267,6 +278,8 @@ mod tests {
     use rtklib2_core::signal::Code;
     use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
     use rtklib2_formats::ubx::rawx::Rawx;
+    use rtklib2_formats::ubx::rxm_raw::RxmRaw;
+    use rtklib2_formats::ubx::rxm_sfrb::RxmSfrb;
     use rtklib2_formats::ubx::sfrbx::Sfrbx;
     use rtklib2_formats::ubx::{FrameReader, Message};
 
@@ -293,6 +306,15 @@ mod tests {
     const TEST_WEEK: u16 = 1 << 10;
     /// A time of week of the made-up RAWX messages (s).
     const TEST_TOW: f64 = 1e3;
+    /// Size of the RXM-RAW header (`src/rcv/ublox.c:319-325`): iTOW (4), week (2), numSV
+    /// (1), reserved (1).
+    const RXM_RAW_HEADER_LEN: usize = 8;
+    /// Size of the RXM-SFRB payload: chn, svid and 10 words (`src/rcv/ublox.c:1286-1298`).
+    const RXM_SFRB_LEN: usize = 42;
+    /// Byte offset of `svid` in the RXM-SFRB payload (`src/rcv/ublox.c:1290`).
+    const RXM_SFRB_PRN_AT: usize = 1;
+    /// The first SBAS PRN: C `MINPRNSBS` (`src/rtklib.h:244`).
+    const SBAS_PRN: u8 = 120;
     /// A class that is not RXM, for a frame that the session must ignore.
     const OTHER_CLASS: u8 = 0x01;
     /// The piece sizes of the epic: 1, 7, 10 * 10 and 1 << 12 bytes.
@@ -536,6 +558,31 @@ mod tests {
         );
         assert!(session.navigation().ephemerides().is_empty());
         assert!(session.navigation().klobuchar().is_none());
+    }
+
+    /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By hand
+    /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
+    /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB message of PRN 120 and 42 bytes passes the
+    /// length test and is SBAS (`src/rcv/ublox.c:1286-1291`). The SBAS frame is pushed
+    /// twice, so the counts differ (1, 2) and a swap of the two fields fails.
+    #[test]
+    fn rxm_counters_are_copied() {
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        let raw = Frame::new(RxmRaw::CLASS, RxmRaw::ID, vec![0u8; RXM_RAW_HEADER_LEN]).unwrap();
+        let mut payload = vec![0u8; RXM_SFRB_LEN];
+        payload[RXM_SFRB_PRN_AT] = SBAS_PRN;
+        let sfrb = Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, payload).unwrap();
+        session.push_frame(&raw, &mut events);
+        session.push_frame(&sfrb, &mut events);
+        session.push_frame(&sfrb, &mut events);
+        assert!(events.is_empty());
+        let stats = session.stats();
+        assert_eq!(
+            (stats.rxm_raw_without_epoch, stats.skipped_sbas_subframes),
+            (1, 2)
+        );
+        assert_eq!(stats.bad_messages, 0);
     }
 
     /// A made-up satellite observation with one signal (the values are not used).

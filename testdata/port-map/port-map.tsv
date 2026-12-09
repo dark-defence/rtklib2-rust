@@ -2,7 +2,7 @@ c_file	line	function	area	status	issue	question	rust	check	note	api
 app/consapp/convbin/convbin.c	178	printhelp	RINEX writing, convbin	Planned	RR-108					
 app/consapp/convbin/convbin.c	185	showmsg	RINEX writing, convbin	Planned	RR-108					
 app/consapp/convbin/convbin.c	193	convbin	RINEX writing, convbin	Planned	RR-108					
-app/consapp/convbin/convbin.c	321	setmask	RINEX writing, convbin	Planned	RR-104					
+app/consapp/convbin/convbin.c	321	setmask	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/convert/obstypes.rs::SignalMask		no test checks it against C: the tokens of -mask and -nomask	
 app/consapp/convbin/convbin.c	345	setglofcn	RINEX writing, convbin	Planned	RR-105				option --glofcn	
 app/consapp/convbin/convbin.c	379	get_filetime	RINEX writing, convbin	Planned	RR-111					
 app/consapp/convbin/convbin.c	425	cmdopts	RINEX writing, convbin	Planned	RR-108					
@@ -100,7 +100,7 @@ src/convkml.c	100	savekml	Solution reading and export	New	RR-184
 src/convkml.c	166	convkml	Solution reading and export	New	RR-184					yes
 src/convkml.c	226	savecsv	Solution reading and export	New	RR-184					
 src/convkml.c	280	convcsv	Solution reading and export	New	RR-184					yes
-src/convrnx.c	126	convcode	RINEX writing, convbin	Planned	RR-104					
+src/convrnx.c	126	convcode	RINEX writing, convbin	Done			crates/rtklib2-formats/src/convert/obstypes.rs::version2_type	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: names of version 2.12, the BeiDou name 2, the names P1 and P2	
 src/convrnx.c	165	gen_strfile	RINEX writing, convbin	Planned	RR-105				gen_strfile, input_strfile, open_strfile, close_strfile, unsetopt_file, setopt_phshift are not named in the RR-105 text	
 src/convrnx.c	230	free_strfile	RINEX writing, convbin	Out					replaced by Rust means: Drop frees the memory	
 src/convrnx.c	260	input_strfile	RINEX writing, convbin	Planned	RR-105				gen_strfile, input_strfile, open_strfile, close_strfile, unsetopt_file, setopt_phshift are not named in the RR-105 text	
@@ -108,8 +108,8 @@ src/convrnx.c	306	open_strfile	RINEX writing, convbin	Planned	RR-105				gen_strf
 src/convrnx.c	340	close_strfile	RINEX writing, convbin	Planned	RR-105				gen_strfile, input_strfile, open_strfile, close_strfile, unsetopt_file, setopt_phshift are not named in the RR-105 text	
 src/convrnx.c	355	setopt_file	RINEX writing, convbin	Planned	RR-105				gen_strfile, input_strfile, open_strfile, close_strfile, unsetopt_file, setopt_phshift are not named in the RR-105 text	
 src/convrnx.c	367	unsetopt_file	RINEX writing, convbin	Planned	RR-105				gen_strfile, input_strfile, open_strfile, close_strfile, unsetopt_file, setopt_phshift are not named in the RR-105 text	
-src/convrnx.c	378	sort_obstype	RINEX writing, convbin	Planned	RR-104					
-src/convrnx.c	394	setopt_obstype	RINEX writing, convbin	Planned	RR-104					
+src/convrnx.c	378	sort_obstype	RINEX writing, convbin	Done			crates/rtklib2-formats/src/convert/obstypes.rs::select_obs_types	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: two codes of one frequency, a code with no frequency index	
+src/convrnx.c	394	setopt_obstype	RINEX writing, convbin	Done			crates/rtklib2-formats/src/convert/obstypes.rs::select_obs_types	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: a code with no frequency index, -f below 6, -mask, -nomask, the version digits of 3.00 to 3.03 and 3.05, a code that the version lacks, more than 64 types, a codeless code, an obs kind not asked for, an obs kind not seen, a system outside navsys	
 src/convrnx.c	458	setopt_phshift	RINEX writing, convbin	Planned	RR-105				gen_strfile, input_strfile, open_strfile, close_strfile, unsetopt_file, setopt_phshift are not named in the RR-105 text	
 src/convrnx.c	512	setopt_sta_list	RINEX writing, convbin	Planned	RR-111				dump_stas is not named; outrnxevent is ported as outrinexevent	
 src/convrnx.c	532	setopt_sta	RINEX writing, convbin	Planned	RR-111				dump_stas is not named; outrnxevent is ported as outrinexevent	
@@ -782,9 +782,9 @@ src/rcv/ublox.c	142	checksum	Receiver: u-blox	Done			crates/rtklib2-formats/src/
 src/rcv/ublox.c	152	setcs	Receiver: u-blox	New	RR-198					
 src/rcv/ublox.c	164	ubx_sys	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/ids.rs::system	crates/rtklib2-formats/src/ubx/ids.rs::gnss_ids_of_table_1 crates/rtklib2-formats/tests/ubx_reference.rs::local_observations		
 src/rcv/ublox.c	178	ubx_sig	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/ids.rs::signal	crates/rtklib2-formats/src/ubx/ids.rs::signals_of_table_4 crates/rtklib2-formats/tests/ubx_reference.rs::local_observations	no C check for: Galileo E6, BeiDou B3I, B1 Cd, B2 ad (only unit tests with C source lines)	
-src/rcv/ublox.c	231	ubx_sig_combined	Receiver: u-blox	Planned	RR-104					
+src/rcv/ublox.c	231	ubx_sig_combined	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/ids.rs::combined_code	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: part of the rows of the table, a code with no combined code	
 src/rcv/ublox.c	284	sig_idx	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/rawx.rs::sig_idx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations	known difference K1 (rustdoc of sig_idx, module doc of ubx/rawx.rs): C keeps decoder state per frequency slot, the port per satellite and code; known difference KS1 (module doc of ubx/rawx.rs): slots of the reference build NFREQ 4, NEXOBS 3; no C check for: the drop of a BeiDou B1C signal	
-src/rcv/ublox.c	302	decode_rxmraw	Receiver: u-blox	Planned	RR-99					
+src/rcv/ublox.c	302	decode_rxmraw	Receiver: u-blox	Partly	RR-197		crates/rtklib2-formats/src/ubx/rxm_raw.rs::RxmRaw crates/rtklib2-formats/src/ubx/rxm_raw.rs::epoch	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_observations	missing: options -TADJ and -INVCP RR-197 (WP44); no C check for: week 0, a PRN with no satellite	
 src/rcv/ublox.c	378	decode_rxmrawx	Receiver: u-blox	Partly	RR-197		crates/rtklib2-formats/src/ubx/rawx.rs::RawxDecoder crates/rtklib2-formats/src/ubx/rawx.rs::Rawx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations	decoding done (ubx/rawx.rs); receiver options -TADJ, -STD_SLIP, -MAX_STD_CP, -RCVSTDS, -INVCP RR-197 (WP44); the C default code choice without -MULTICODE (ubx_sig_combined) is not ported, the port always uses ubx_sig	
 src/rcv/ublox.c	549	decode_navsol	Receiver: u-blox	New	RR-196					
 src/rcv/ublox.c	568	decode_navtime	Receiver: u-blox	New	RR-196					
@@ -801,12 +801,12 @@ src/rcv/ublox.c	1110	decode_gnav	Receiver: u-blox	Partly	RR-191		crates/rtklib2-
 src/rcv/ublox.c	1168	decode_snav	Receiver: u-blox	New	RR-196					
 src/rcv/ublox.c	1189	decode_rxmsfrbx	Receiver: u-blox	Partly	RR-196		crates/rtklib2-formats/src/ubx/sfrbx.rs::SfrbxDecoder	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_glonass_records crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records crates/rtklib2-formats/tests/ubx_reference.rs::local_beidou_records	GPS, QZSS, Galileo I/NAV, BeiDou, GLONASS done; SBAS frames RR-196 (WP43), Galileo F/NAV RR-194 (WP41)	
 src/rcv/ublox.c	1248	decode_trksfrbx	Receiver: u-blox	New	RR-195					
-src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Planned	RR-99					
+src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Partly	RR-196		crates/rtklib2-formats/src/ubx/rxm_sfrb.rs::RxmSfrb crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation	missing: SBAS messages (sbsdecodemsg) RR-196 (WP43); no C check for: the ionosphere values of subframe 4, a PRN with no satellite	
 src/rcv/ublox.c	1314	decode_timtm2	Receiver: u-blox	New	RR-196					
 src/rcv/ublox.c	1367	decode_ubx	Receiver: u-blox	Partly	RR-196		crates/rtklib2-formats/src/ubx/frame.rs::Frame crates/rtklib2-formats/src/ubx/frame.rs::Message crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/sfrbx.rs::Sfrbx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	RXM-RAWX and RXM-SFRBX done; RXM-RAW and RXM-SFRB RR-99, TRK RR-195 (WP42), NAV and TIM RR-196 (WP43)	
 src/rcv/ublox.c	1397	sync_ubx	Receiver: u-blox	Partly			crates/rtklib2-formats/src/ubx/frame.rs::FrameReader		no test checks it against C: the search for the sync bytes between frames	
 src/rcv/ublox.c	1436	input_ubx	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/frame.rs::FrameReader	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	methods FrameReader::push and next_frame cut frames; no C check for: a bad length or a bad checksum (the reader searches again, C returns an error)	yes
-src/rcv/ublox.c	1466	input_ubxf	Receiver: u-blox	Partly			crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder		the bytes of a file go to UbxDecoder::push_bytes; no test checks it against C: its tests compare it with the test oracle decode_ubx_log	yes
+src/rcv/ublox.c	1466	input_ubxf	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_observations crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation	the bytes of a file go to UbxDecoder::push_bytes; no C check for: a frame longer than MAXRAWLEN; more than 4096 bytes before a frame; a frame with a bad checksum	yes
 src/rcv/ublox.c	1495	stoi	Receiver: u-blox	New	RR-198					
 src/rcv/ublox.c	1547	gen_ubx	Receiver: u-blox	New	RR-198					yes
 src/rcv/unicore.c	41	U2	Receiver: NovAtel, Unicore	New	RR-212					
@@ -1505,8 +1505,8 @@ src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-f
 src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::client_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
 src/stream.c	1640	rspntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_answer		no test checks it against C: the answer texts, the ERROR answer and the 32767 byte limit	
 src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::client_answer		no test checks it against C: the answer texts, the HTTP/ answer and the 32767 byte limit	
-src/stream.c	1736	waitntrip	Streams, NTRIP, downloads	Planned	RR-36				also RR-92 and RR-144	
-src/stream.c	1767	openntrip	Streams, NTRIP, downloads	Planned	RR-36				also RR-92 and RR-144	
+src/stream.c	1736	waitntrip	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/ntrip.rs::handshake		TCP connect, client request and answer of one connection; missing: server request (RR-92), state of a stream that connects again (RR-144); no test checks it against C: connect, request and answer	
+src/stream.c	1767	openntrip	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/ntrip.rs::NtripClient crates/rtklib2-formats/src/ntrip.rs::proxy_url		method connect: default port and proxy URL; missing: server type (RR-92), stream path and global proxy (RR-144); no test checks it against C: the open	
 src/stream.c	1808	closentrip	Streams, NTRIP, downloads	Planned	RR-144					
 src/stream.c	1816	readntrip	Streams, NTRIP, downloads	Planned	RR-144					
 src/stream.c	1840	writentrip	Streams, NTRIP, downloads	Planned	RR-144					

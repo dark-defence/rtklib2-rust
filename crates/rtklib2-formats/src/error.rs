@@ -22,7 +22,8 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
-    /// The RINEX version is not supported by the reader or the writer.
+    /// The RINEX version is not supported by the reader, a writer or the type
+    /// selection of the converter.
     UnsupportedVersion {
         /// The version of the file or of the header.
         version: f64,
@@ -59,13 +60,26 @@ pub enum Error {
         reason: &'static str,
     },
     /// Observation types of a RINEX observation header do not fit its
-    /// version, or a type text is not valid.
+    /// version, a type text is not valid, or the value of `-f` for the type
+    /// selection is outside 1 to 7.
     ObsTypes {
         /// What is wrong.
         reason: &'static str,
     },
     /// The text sink of a writer returned an error.
     TextWrite,
+    /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
+    /// [`crate::ntrip`]). Holds the name of the field, never its text.
+    NtripRequest {
+        /// Name of the field: `mountpoint`, `agent`, `proxy URL`, `password` or
+        /// `STR text`.
+        field: &'static str,
+    },
+    /// A token of a signal mask is not valid (`-mask`, `-nomask`).
+    SignalMask {
+        /// The token as given.
+        token: String,
+    },
     /// A navigation record whose system does not fit the kind of the file (KD-NW2).
     NavFileKind {
         /// What is wrong.
@@ -91,6 +105,13 @@ impl fmt::Display for Error {
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
             Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
             Error::TextWrite => write!(f, "the text sink of a writer failed"),
+            Error::NtripRequest { field } => {
+                write!(
+                    f,
+                    "NTRIP request field {field} holds a CR, an LF or a 0 byte"
+                )
+            }
+            Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
             Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
         }
     }

@@ -1,10 +1,10 @@
 //! One decoder from UBX bytes to observation epochs and navigation data.
 //!
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
-//! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] (an epoch), RXM-SFRBX to [`SfrbxDecoder`]
-//! with the time of the last epoch (navigation data). The session of `rtklib2-stream`
-//! uses it; the converter is to use it. It does no input or output and uses only `core`
-//! and `alloc`.
+//! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] and RXM-RAW to [`RxmRaw`] (an epoch),
+//! RXM-SFRBX to [`SfrbxDecoder`] with the time of the last epoch (navigation data), GPS
+//! RXM-SFRB the same way as an SFRBX message. The session of `rtklib2-stream` uses it; the
+//! converter is to use it. It does no input or output and uses only `core` and `alloc`.
 //!
 //! # Routing
 //!
@@ -17,6 +17,13 @@
 //!   it). The waiting messages are decoded, in order, with the time of the first epoch;
 //!   their events come before the epoch event. Later messages are decoded with the time
 //!   of the last epoch. A decoder error counts in `bad_messages`.
+//! * RXM-RAW: a payload that does not decode counts in [`DecoderStats::bad_messages`]. A
+//!   message that gives no epoch (week 0, a time that is not valid) counts in
+//!   [`DecoderStats::rxm_raw_without_epoch`]. An epoch gives [`RawEvent::Epoch`].
+//! * RXM-SFRB: a payload that does not decode, or a PRN with no satellite, counts in
+//!   `bad_messages`. GPS: the subframe goes as an SFRBX message (low 24 bits of each word,
+//!   `src/rcv/ublox.c:1298`). SBAS: counts in [`DecoderStats::skipped_sbas_subframes`] (C
+//!   decodes it, `src/rcv/ublox.c:1306-1309`).
 //! * Every other frame is ignored.
 //!
 //! # C and the known differences
@@ -26,18 +33,19 @@
 //! comes from the RAWX messages (`src/rcv/ublox.c:472-474`), see
 //! [`RawxDecoder::glonass_channel`].
 //!
-//! * KD-UD1 SFRBX before first RAWX epoch waits (KD-UD2), then is decoded in order with
-//!   time of first epoch; its events come just before that epoch event. C decodes at once
-//!   with `raw->time`. `convbin` pass: set at file open to `str->tstart`
-//!   (`src/convrnx.c:1357`, `:1402`, `:322`), time of first message with time in scan
-//!   pass (`:298-300`); without `-ts` time of first epoch, as here, when no NAV-SOL,
-//!   NAV-TIME or TRK message comes first (`src/rcv/ublox.c:563`, `582`, `722`, `837`);
-//!   with `-ts` can be `ts` - 1 s (`src/convrnx.c:1325`). `rtksvr`: 0 until first message
-//!   with time (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it,
-//!   `src/rcv/ublox.c:544`). C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer
-//!   clock, `src/rcvraw.c:1084`). Values that C takes from `raw->time` can differ in
-//!   these cases (`rtksvr`; `convbin` with `-ts` or with such a message first): GLONASS
-//!   `tof` (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`, `src/rcv/ublox.c:880`).
+//! * KD-UD1 SFRBX or GPS RXM-SFRB before first epoch (RAWX or RXM-RAW) waits (KD-UD2), then
+//!   is decoded in order with time of first epoch; its events come just before that epoch
+//!   event. C decodes at once with `raw->time`. `convbin` pass: set at file open to
+//!   `str->tstart` (`src/convrnx.c:1357`, `:1402`, `:322`), time of first message with time
+//!   in scan pass (`:298-300`); without `-ts` time of first epoch, as here, when no
+//!   NAV-SOL, NAV-TIME or TRK message comes first (`src/rcv/ublox.c:563`, `582`, `722`,
+//!   `837`); with `-ts` can be `ts` - 1 s (`src/convrnx.c:1325`). `rtksvr`: 0 until first
+//!   message with time (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it,
+//!   `src/rcv/ublox.c:544`; RXM-RAW, `src/rcv/ublox.c:373`). C GPS LNAV week reads no
+//!   `raw->time` (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`). Values that C takes
+//!   from `raw->time` can differ in these cases (`rtksvr`; `convbin` with `-ts` or with
+//!   such a message first): GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week
+//!   (`adj_utcweek`, `src/rcv/ublox.c:880`).
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
@@ -46,19 +54,21 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::rawx::{Rawx, RawxDecoder};
+use super::rxm_raw::RxmRaw;
+use super::rxm_sfrb::RxmSfrb;
 use super::sfrbx::{Sfrbx, SfrbxDecoder};
 use super::{Frame, FrameReader, ReaderStats};
 use crate::navmsg::GalileoIonosphere;
 use crate::raw::{RawDecoder, RawEvent};
 
-/// The most SFRBX messages that wait for the first epoch (rule D5 of the task RR-33). When
-/// the queue is full the oldest message is dropped. A start value that is not tested on a
-/// receiver: a receiver that sends SFRBX and no RAWX must not make the memory grow
-/// without end.
+/// The most SFRBX and RXM-SFRB messages that wait for the first epoch (rule D5 of the task
+/// RR-33). When the queue is full the oldest message is dropped. A start value that is not
+/// tested on a receiver: a receiver that sends SFRBX and no RAWX must not make the memory
+/// grow without end.
 pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 
 /// Counters of a [`UbxDecoder`].
@@ -67,13 +77,19 @@ pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 pub struct DecoderStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// RAWX or SFRBX messages whose payload does not decode, and SFRBX messages that the
-    /// navigation decoder rejects.
+    /// RAWX, SFRBX, RXM-RAW or RXM-SFRB messages whose payload does not decode, RXM-SFRB
+    /// messages of a PRN with no satellite, and subframes that the navigation decoder
+    /// rejects.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
-    /// SFRBX messages before the first epoch that were dropped (the queue was full).
+    /// SFRBX and RXM-SFRB messages before the first epoch that were dropped (the queue was
+    /// full).
     pub dropped_subframes: u64,
+    /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
+    pub rxm_raw_without_epoch: u64,
+    /// SBAS RXM-SFRB messages, not decoded (RR-196).
+    pub skipped_sbas_subframes: u64,
 }
 
 /// The decoder of a UBX log or stream. See the module documentation.
@@ -84,7 +100,7 @@ pub struct UbxDecoder {
     sfrbx: SfrbxDecoder,
     /// The time of the last epoch; `None` until the first epoch.
     last_time: Option<Time>,
-    /// The SFRBX messages that wait for the first epoch.
+    /// The SFRBX and GPS RXM-SFRB messages that wait for the first epoch.
     waiting: VecDeque<Sfrbx>,
     stats: DecoderStats,
 }
@@ -122,9 +138,25 @@ impl UbxDecoder {
         } else if let Some(decoded) = frame.decode::<Sfrbx>() {
             match decoded {
                 Err(_) => self.stats.bad_messages += 1,
-                Ok(sfrbx) => match self.last_time {
-                    Some(time) => self.decode_sfrbx(&sfrbx, time, out),
-                    None => self.wait(sfrbx),
+                Ok(sfrbx) => self.route_sfrbx(sfrbx, out),
+            }
+        } else if let Some(decoded) = frame.decode::<RxmRaw>() {
+            match decoded {
+                Err(_) => self.stats.bad_messages += 1,
+                Ok(message) => match message.epoch() {
+                    None => self.stats.rxm_raw_without_epoch += 1,
+                    Some(epoch) => self.take_epoch(epoch, out),
+                },
+            }
+        } else if let Some(decoded) = frame.decode::<RxmSfrb>() {
+            match decoded {
+                Err(_) => self.stats.bad_messages += 1,
+                Ok(message) => match message.satellite() {
+                    None => self.stats.bad_messages += 1,
+                    Some(satellite) if satellite.system() == System::Sbas => {
+                        self.stats.skipped_sbas_subframes += 1;
+                    }
+                    Some(_) => self.route_sfrbx(message.sfrbx(), out),
                 },
             }
         }
@@ -146,6 +178,15 @@ impl UbxDecoder {
         self.sfrbx.galileo_ionosphere()
     }
 
+    /// An SFRBX message, or a GPS RXM-SFRB message as one: decoded with the time of the
+    /// last epoch, or put in the waiting queue before the first epoch.
+    fn route_sfrbx(&mut self, sfrbx: Sfrbx, out: &mut Vec<RawEvent>) {
+        match self.last_time {
+            Some(time) => self.decode_sfrbx(&sfrbx, time, out),
+            None => self.wait(sfrbx),
+        }
+    }
+
     /// Puts an SFRBX message in the waiting queue; the oldest message goes when it is full.
     fn wait(&mut self, sfrbx: Sfrbx) {
         if self.waiting.len() >= EARLY_SUBFRAME_LIMIT {
@@ -155,8 +196,8 @@ impl UbxDecoder {
         self.waiting.push_back(sfrbx);
     }
 
-    /// An epoch from the RAWX decoder: at the first one, the waiting messages are decoded
-    /// with its time; then the epoch event follows.
+    /// An epoch of RAWX or RXM-RAW: at the first one, the waiting messages are decoded with
+    /// its time; then the epoch event follows.
     fn take_epoch(&mut self, epoch: ObsEpoch, out: &mut Vec<RawEvent>) {
         if self.last_time.is_none() {
             let waiting = core::mem::take(&mut self.waiting);
@@ -195,9 +236,154 @@ impl RawDecoder for UbxDecoder {
 mod tests {
     use super::super::Message;
     use super::super::rawx::tests::{payload as rawx_payload, rawx};
+    use super::super::rxm_raw::tests::{payload as raw_payload, rec};
+    use super::super::rxm_sfrb::tests::payload as sfrb_payload;
     use super::super::sfrbx::tests::payload as sfrbx_payload;
     use super::*;
+    use crate::navmsg::NavEvent;
     use crate::navmsg::galileo_inav::tests::pages_in_order;
+    use crate::navmsg::gps_lnav::tests::sample_words;
+
+    /// iTOW of the made-up RXM-RAW messages: 345600500 ms.
+    const RAW_ITOW_MS: u32 = 345_600_500;
+    /// Week of the made-up RXM-RAW messages.
+    const RAW_WEEK: u16 = 1481;
+    /// The PRN of the made-up GPS subframes.
+    const SUBFRAME_PRN: u8 = 5;
+    /// Bits above the 24 data bits of a word of RXM-SFRB (C keeps the low 24,
+    /// `src/rcv/ublox.c:1298`), set to a value that must not reach the decoder.
+    const WORD_JUNK: u32 = 0xab00_0000;
+
+    fn raw_frame(week: u16, prns: &[u8]) -> Frame {
+        let records: Vec<_> = prns.iter().map(|prn| rec(*prn)).collect();
+        Frame::new(
+            RxmRaw::CLASS,
+            RxmRaw::ID,
+            raw_payload(RAW_ITOW_MS, week, &records),
+        )
+        .unwrap()
+    }
+
+    fn sfrb_frame(prn: u8, words: &[u32; 10]) -> Frame {
+        let words = words.map(|word| (word >> 6) | WORD_JUNK);
+        Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(7, prn, words)).unwrap()
+    }
+
+    /// RXM-RAW gives an epoch event (C `raw->obs`, `src/rcv/ublox.c:373-375`). Week 0 gives
+    /// none and counts in `rxm_raw_without_epoch` (`src/rcv/ublox.c:328-331`); a payload
+    /// that is too short counts in `bad_messages` (KD-U6-1). Two frames of week 0 and one
+    /// short frame: counts (2, 1) differ, so a swap of the two counters fails.
+    #[test]
+    fn rxm_raw_gives_epochs_and_counts() {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&raw_frame(RAW_WEEK, &[18, 129]), &mut events);
+        let [RawEvent::Epoch(epoch)] = events.as_slice() else {
+            panic!("expected one epoch, got {events:?}");
+        };
+        assert_eq!(epoch.satellites.len(), 2);
+        assert_eq!(epoch.time.to_gps_week().0, i32::from(RAW_WEEK));
+        events.clear();
+
+        decoder.push_frame(&raw_frame(0, &[18]), &mut events);
+        decoder.push_frame(&raw_frame(0, &[18]), &mut events);
+        let mut short = raw_payload(RAW_ITOW_MS, RAW_WEEK, &[rec(18)]);
+        short.pop();
+        let short = Frame::new(RxmRaw::CLASS, RxmRaw::ID, short).unwrap();
+        decoder.push_frame(&short, &mut events);
+        assert!(events.is_empty());
+        let stats = decoder.stats();
+        assert_eq!(
+            (
+                stats.rxm_raw_without_epoch,
+                stats.bad_messages,
+                stats.rawx_without_epoch
+            ),
+            (2, 1, 0)
+        );
+    }
+
+    /// GPS RXM-SFRB goes the SFRBX way: the events equal those of the SFRBX decoder fed
+    /// with the same words as RXM-SFRBX messages (30-bit words, the data in bits 6 to 29).
+    /// The subframes come before the first epoch and wait (KD-UD1); the high bits of each
+    /// word of RXM-SFRB are junk and must not matter. The values are those of the SFRBX
+    /// decoder (`ubx/sfrbx.rs` tests, the local and public C checks).
+    #[test]
+    fn gps_rxm_sfrb_goes_the_sfrbx_way() {
+        let (sf1, sf2, sf3, ion) = sample_words();
+        let subframes = [sf1, sf2, sf3, ion];
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        for words in &subframes {
+            decoder.push_frame(&sfrb_frame(SUBFRAME_PRN, words), &mut events);
+        }
+        assert!(events.is_empty(), "subframes wait for the first epoch");
+        decoder.push_frame(&raw_frame(RAW_WEEK, &[SUBFRAME_PRN]), &mut events);
+        let Some(RawEvent::Epoch(epoch)) = events.last() else {
+            panic!("the last event must be the epoch");
+        };
+        let mut reference = SfrbxDecoder::new();
+        let expected: Vec<NavEvent> = subframes
+            .iter()
+            .filter_map(|words| {
+                let sfrbx = sfrbx_payload(0, SUBFRAME_PRN, words);
+                let sfrbx = Sfrbx::from_payload(&sfrbx).unwrap();
+                reference.decode(&sfrbx, epoch.time).unwrap()
+            })
+            .collect();
+        assert_eq!(expected.len(), 2, "an ephemeris and a Klobuchar set");
+        let got: Vec<NavEvent> = events[..events.len() - 1]
+            .iter()
+            .map(|event| match event {
+                RawEvent::Navigation(event) => event.clone(),
+                other => panic!("unexpected event {other:?}"),
+            })
+            .collect();
+        assert_eq!(got, expected);
+        assert_eq!(decoder.stats(), DecoderStats::default());
+
+        // After the first epoch a subframe is decoded at once with the last epoch time: the
+        // ionosphere subframe again gives its Klobuchar event.
+        events.clear();
+        decoder.push_frame(&sfrb_frame(SUBFRAME_PRN, &ion), &mut events);
+        assert!(
+            matches!(
+                events.as_slice(),
+                [RawEvent::Navigation(NavEvent::Klobuchar(_))]
+            ),
+            "expected one Klobuchar event, got {events:?}"
+        );
+    }
+
+    /// SBAS RXM-SFRB is counted and not decoded (`src/rcv/ublox.c:1291`, `1306-1309`); a
+    /// PRN with no satellite (PRN 0, 33, 119, 159) and a payload below 42 bytes count in
+    /// `bad_messages` (`src/rcv/ublox.c:1286-1296`, KD-U6-2).
+    #[test]
+    fn rxm_sfrb_sbas_and_bad_messages_are_counted() {
+        let (sf1, ..) = sample_words();
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        for prn in [120, 129, 158] {
+            decoder.push_frame(&sfrb_frame(prn, &sf1), &mut events);
+        }
+        for prn in [0, 33, 119, 159] {
+            decoder.push_frame(&sfrb_frame(prn, &sf1), &mut events);
+        }
+        let mut short = sfrb_payload(7, SUBFRAME_PRN, sf1);
+        short.pop();
+        let short = Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, short).unwrap();
+        decoder.push_frame(&short, &mut events);
+        assert!(events.is_empty());
+        let stats = decoder.stats();
+        assert_eq!(
+            (
+                stats.skipped_sbas_subframes,
+                stats.bad_messages,
+                stats.dropped_subframes
+            ),
+            (3, 5, 0)
+        );
+    }
 
     /// The forwarder gives the value of the SFRBX decoder, after the first epoch only
     /// (KD-UD1). Pages: Galileo satellite 5, six pages of the test encoder, `sigId` 0 (C
