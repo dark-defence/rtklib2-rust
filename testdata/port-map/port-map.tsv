@@ -1461,7 +1461,7 @@ src/stream.c	518	readserial	Streams, NTRIP, downloads	Partly	RR-221		crates/rtkl
 src/stream.c	544	writeserial	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/serial.rs::SerialPort crates/rtklib2-stream/src/stream.rs::SerialStream		methods SerialPort::write_all and SerialStream::write; no test checks it against C: the write	
 src/stream.c	568	stateserial	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/stream.rs::SerialStream		method state; no test checks it against C: the state	
 src/stream.c	573	statexserial	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	591	openfile_	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdinStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		open of a plain file, its folder, standard input and output; missing: path keywords, time tag file, removal of an old tag file (RR-90); no test checks it against C: the open	
+src/stream.c	591	openfile_	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdinStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		open of a plain file, its folder, standard input and output; a time keyword in the path is refused; missing: path keywords, time tag file, removal of an old tag file (RR-90); no test checks it against C: the open	
 src/stream.c	678	closefile_	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream		Drop closes the file; missing: close of tag and swap files and the time reset (RR-90; clock rows RR-226); no test checks it against C: the close	
 src/stream.c	692	openfile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
 src/stream.c	743	closefile	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the file	
@@ -1470,7 +1470,7 @@ src/stream.c	777	swapclose	Streams, NTRIP, downloads	Planned	RR-90				also RR-83
 src/stream.c	786	statefile	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/file.rs::FileStream		method state; no test checks it against C: the state	
 src/stream.c	791	statexfile	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	817	readfile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdinStream		read of a plain file and of standard input; missing: replay by time tag (RR-90); no test checks it against C: the read	
-src/stream.c	888	writefile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
+src/stream.c	888	writefile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		write of a plain file and of standard output; missing: swap files and time tag (RR-90); no test checks it against C: the write	
 src/stream.c	962	syncfile	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	
 src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: user, password, address, port, mountpoint and string parts	
 src/stream.c	1009	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
