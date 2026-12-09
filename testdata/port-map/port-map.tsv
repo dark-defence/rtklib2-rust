@@ -945,10 +945,10 @@ src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Planned	RR-102				outnavf is
 src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
 src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
 src/rinex.c	3197	outrnxinavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Planned	RR-38				init_rtcm: decoder state; not named in the RR-38 text	yes
+src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Partly	RR-82		crates/rtklib2-formats/src/rtcm3/decoder.rs::Rtcm3Decoder		missing: observation, lock, navigation and SSR state (RR-109, RR-39, RR-110, RR-122); no test checks it against C: the initial state	yes
 src/rtcm.c	141	free_rtcm	RTCM 3 decoding	Out					replaced by Rust means: Drop frees the memory	yes
 src/rtcm.c	164	input_rtcm2	RTCM 2	New	RR-219					yes
-src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Planned	RR-38				init_rtcm: decoder state; not named in the RR-38 text	yes
+src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/frame.rs::Rtcm3Reader crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::frames_equal_c_trace crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: bad CRC (KD-RC1), payload under 2 bytes (KD-RC2)	yes
 src/rtcm.c	315	input_rtcm2f	RTCM 2	New	RR-219					yes
 src/rtcm.c	334	input_rtcm3f	RTCM 3 decoding	Planned	RR-111				file input of RTCM 3 for the converter	yes
 src/rtcm.c	359	gen_rtcm2	RTCM 2	Out					stub in C: "not yet implemented", returns 0 (src/rtcm.c)	yes
@@ -980,17 +980,17 @@ src/rtcm3.c	235	adjcp	RTCM 3 decoding	Planned	RR-109				the helpers are shared w
 src/rtcm3.c	244	lossoflock	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	251	snratio	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	256	obsindex	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
-src/rtcm3.c	277	test_staid	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	277	test_staid	RTCM 3 decoding	Partly	RR-38		crates/rtklib2-formats/src/rtcm3/decoder.rs::test_station_id	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: station id change, -STA= (public data have one id)	
 src/rtcm3.c	301	decode_head1001	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	336	decode_type1001	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	344	decode_type1002	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	386	decode_type1003	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	394	decode_type1004	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
-src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Done			crates/rtklib2-formats/src/navmsg/bits.rs::get_bits_38	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header		
+src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1005	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: itrf, delta type	
+src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Partly	RR-38		crates/rtklib2-formats/src/rtcm3/station.rs::decode_1006		no test checks it against C: all (no public 1006)	
+src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Partly	RR-38		crates/rtklib2-formats/src/rtcm3/station.rs::decode_1007	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: 1033 of the same file sets the same fields later	
+src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Partly	RR-38		crates/rtklib2-formats/src/rtcm3/station.rs::decode_1008	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: 1033 of the same file sets the same fields later	
 src/rtcm3.c	607	decode_head1009	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	642	decode_type1009	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	650	decode_type1010	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
@@ -1010,7 +1010,7 @@ src/rtcm3.c	1012	decode_type1029	RTCM 3 decoding	New	RR-220				RR-109 excludes 1
 src/rtcm3.c	1044	decode_type1030	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1051	decode_type1031	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1058	decode_type1032	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
-src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial, receiver version, receiver serial (empty in public data)	
 src/rtcm3.c	1122	decode_type1034	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1129	decode_type1035	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
@@ -1041,10 +1041,10 @@ src/rtcm3.c	2367	decode_msm4	RTCM 3 decoding	Planned	RR-39
 src/rtcm3.c	2421	decode_msm5	RTCM 3 decoding	Planned	RR-39					
 src/rtcm3.c	2489	decode_msm6	RTCM 3 decoding	Planned	RR-39					
 src/rtcm3.c	2543	decode_msm7	RTCM 3 decoding	Planned	RR-39					
-src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Partly	RR-38		crates/rtklib2-formats/src/rtcm3/station.rs::decode_1230		no test checks it against C: all (no public 1230)	
 src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	2663	decode_type4076	RTCM 3 decoding	Planned	RR-122					
-src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Partly	RR-82		crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	missing: families of RR-109, RR-39, RR-110, RR-122, RR-220; -RT_INP and nmsg3 (KD-RC6)	
 src/rtcm3e.c	90	setbitg	RTCM 3 encoding	Planned	RR-114					
 src/rtcm3e.c	96	set38bits	RTCM 3 encoding	Planned	RR-112				set38bits, encode_rtcm3: helper and dispatch	
 src/rtcm3e.c	104	locktime	RTCM 3 encoding	Planned	RR-115				fcn_glo is also used by RR-113	
