@@ -1473,8 +1473,8 @@ mod helpers {
         let mut done = out_row("a", true, "x");
         done.status = STATUS_DONE.into();
         assert!(done.is_counted() && !done.is_left_out());
-        let class_with_question = out_row("b", true, "replaced by Rust means: x");
-        assert!(class_with_question.is_left_out() && !class_with_question.is_counted());
+        let left_out_note = out_row("b", true, "replaced by Rust means: x");
+        assert!(left_out_note.is_left_out() && !left_out_note.is_counted());
         let waiting = out_row("c", true, "x");
         assert!(waiting.is_counted() && !waiting.is_left_out());
         let hidden = out_row("d", false, "stub in C: x");
