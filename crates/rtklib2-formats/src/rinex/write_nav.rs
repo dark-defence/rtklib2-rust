@@ -20,12 +20,15 @@
 //! [`Error::TextWrite`]: sink failed; text written before failure stays in `out`.
 //!
 //! Number text `outnavf_n` (`src/rinex.c:2596-2602`) uses `log10` and `pow` of C.
-//! Decision D1 exception (coordinator, 2026-12-09): `nav_number` calls std `f64::log10`
-//! and `f64::powf`; scope is this writer module only. Result can differ from C text by
-//! one print step of `%0*.0f` (`src/rinex.c:2600`) on a platform whose C library `log10`
-//! or `pow` differs. A C token of 12 digits read back gives a quotient near an integer,
-//! so a small `log10` or `pow` error cannot change its rounding; at a power of ten the
-//! exponent may differ by one with the same value.
+//! Decision D1 exception (coordinator, 2026-12-09): `nav_number` calls std `f64::log10`,
+//! `f64::powf` and `f64::floor`, the ionosphere norm and `sqrt(A)` call `f64::sqrt`;
+//! scope is this writer module only. `floor` and `sqrt` are exact (IEEE 754), as in C. On
+//! a platform whose C library `log10` or `pow` differs from std, text can differ from C
+//! text. A C token of 12 digits read back gives a quotient near an integer, so a small
+//! `log10` or `pow` error cannot change its rounding. Near a power of ten `e` can differ
+//! by one: one too large gives a leading 0 and one digit less; one too small gives
+//! `digits` + 1 digits, so the value read back is 10 times too small (C quirk of
+//! `%0*.0f`, `src/rinex.c:2600`).
 //!
 //! # Known differences from C
 //!
@@ -33,13 +36,15 @@
 //!   [`Error::UnsupportedVersion`] (epic D8). C writes any number.
 //! * KD-NW2: record whose system does not fit `kind` gives [`Error::NavFileKind`].
 //!   Version 2: [`NavFileKind::Mixed`] takes GPS only, other kinds take their own system.
-//!   Version 3: [`NavFileKind::Mixed`] takes every system, other kinds their own. C
-//!   writes the record into the open file.
+//!   Version 3: [`NavFileKind::Mixed`] takes GPS, Galileo, QZSS, BeiDou and NavIC, other
+//!   kinds their own. C writes the record into the open file. An [`Ephemeris`] of GLONASS
+//!   or SBAS gives the error in every kind; C returns 0 (`src/rinex.c:2812-2814`).
 //! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
 //!   the C library); no panic.
 //! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
 //! * K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides toward zero;
-//!   differ before 1970 (calendar) and before 2006 (BeiDou week).
+//!   differ before 1970 (calendar), before 1980-01-06 (GPS week of `ttr`, frame time of
+//!   GLONASS) and before 2006 (BeiDou week).
 
 use core::fmt::Write;
 
@@ -132,8 +137,8 @@ const WEEK_SECONDS: f64 = 604_800.0;
 const DAY_SECONDS: f64 = 86_400.0;
 
 /// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01).
-/// Both origins are a Sunday 00:00, so the time of week is the same. C: `bdt0`,
-/// `src/rtkcmn.c:1749`; 9492 days.
+/// Both origins are a Sunday 00:00, so the time of week is the same. C: `gpst0` and
+/// `bdt0`, `src/rtkcmn.c:167`, `169`; 9492 days.
 const BDT_WEEK_OFFSET: i32 = 1356;
 
 /// URA nominal values. C: `ura_nominal`, `src/rinex.c:145-148`.
@@ -225,7 +230,8 @@ pub struct NavHeader {
     pub run_by: String,
     /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives C text.
     pub date: String,
-    /// Comments, 60 chars each; empty one is not written (`comment`).
+    /// Comments, cut to 60 chars (KD-O1); empty one is not written; no limit of 100
+    /// comments (KD-O7) (`comment`).
     pub comments: Vec<String>,
     /// Systems of file (`navsys`). Version 3 mixed file with one system gives its name on
     /// the version line, else `Mixed`. A record of another system is not written.
@@ -467,7 +473,7 @@ pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool
     write_version_line(out, header.version, file_type, system)?;
     write_program_line(out, &header.program, &header.run_by, &header.date)?;
     write_comment_lines(out, &header.comments)?;
-    // C: `outrnxgnavh` has no `out_iono` call (`src/rinex.c:2927`).
+    // C: `outrnxgnavh` (`src/rinex.c:2903-2931`) has no `out_iono` call.
     if header.kind != NavFileKind::Glonass {
         write_ionosphere(out, header)?;
     }
@@ -589,7 +595,8 @@ fn write_lines(out: &mut impl Write, sep: &str, lines: &[&[f64]]) -> Result<(), 
 /// 3 form from 3.00.
 ///
 /// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
-/// toward zero; they differ only before 1970 (calendar) and before 2006 (BeiDou week).
+/// toward zero; they differ only before 1970 (calendar), before 1980-01-06 (GPS week of
+/// `ttr`) and before 2006 (BeiDou week).
 pub fn write_ephemeris(
     out: &mut impl Write,
     header: &NavHeader,
@@ -676,7 +683,8 @@ pub fn write_ephemeris(
 /// has not is 0.
 ///
 /// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
-/// toward zero; they differ only before 1970.
+/// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (week of
+/// the frame time).
 pub fn write_glonass_ephemeris(
     out: &mut impl Write,
     header: &NavHeader,
@@ -786,7 +794,7 @@ mod tests {
         assert_eq!(ura_value(255), 8192.0);
     }
 
-    // `bdt0` is 2006-01-01, `src/rtkcmn.c:1749`; the week of BDT starts there.
+    // `bdt0` is 2006-01-01, `src/rtkcmn.c:169`; the week of BDT starts there.
     #[test]
     fn bdt_week_counts_from_2006() {
         let time = |calendar| Time::from_calendar(calendar).unwrap();
