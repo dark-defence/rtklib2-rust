@@ -15,9 +15,9 @@ use rtklib2_core::signal::Code;
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{RinexObs, read_obs, read_obs_file};
 
-/// Bound of the pseudorange difference (m): the trace prints 3 decimals, so the
-/// rounding error is at most 0.0005; 1e-6 is a float margin. `untested`: the
-/// measured difference is printed by the test below.
+/// Start value of the bound of the pseudorange difference (m): the trace prints
+/// 3 decimals, so the rounding error is at most 0.0005; 1e-6 is a float margin.
+/// `untested`: the measured difference is printed by the test below.
 const PSEUDORANGE_BOUND: f64 = 0.0005 + 1e-6;
 
 fn stored_file() -> Vec<u8> {
@@ -317,8 +317,8 @@ fn header_that_is_not_complete_gives_header_errors() {
 fn time_system_beidou_and_navic_give_a_header_error() {
     // Source: `decode_obsh`, `src/rinex.c:477-482`; the C reader keeps these times
     // without a conversion (`src/rinex.c:1170`), this reader gives an error (known
-    // difference D4). This reader also reads GLO, GAL and QZS times (see
-    // `tests/rinex3_obs_reference.rs`).
+    // difference D4 of `rtklib2_formats::rinex::read_obs`). This reader also reads
+    // GLO, GAL and QZS times (see `tests/rinex3_obs_reference.rs`).
     for system in ["BDT", "IRN"] {
         let text = [
             header(

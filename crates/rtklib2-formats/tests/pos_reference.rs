@@ -9,8 +9,8 @@
 //! `rnx2rtkp -p 0 -sys G`, see `testdata/reference/commands.txt`.
 //!
 //! The writer prints the standard deviations from `f64`, C from `float` (known
-//! difference K10). The six standard deviation fields can differ in the last digit;
-//! every other field is equal as text.
+//! difference K10 of `rtklib2_formats::pos`). The six standard deviation fields can
+//! differ in the last digit; every other field is equal as text.
 
 mod common;
 mod convbin;

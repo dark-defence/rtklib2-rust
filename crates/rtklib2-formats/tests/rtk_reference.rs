@@ -1,5 +1,5 @@
-//! The RTK reference tests: what the engine gets as input, and later what it gives, against
-//! the stored output of the C program `rnx2rtkp` built from the reference commit.
+//! The RTK reference tests: what the engine gets as input and what it gives, against the
+//! stored output of the C program `rnx2rtkp` built from the reference commit.
 //!
 //! Source of every expected value: the stored C output under `testdata/reference/` (`.pos` files,
 //! status files and trace extracts), described in `testdata/reference/commands.txt`, sections 13 to
@@ -1292,16 +1292,16 @@ const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("multi_l3", [0, 0, 3, 0, 27, 0, 8, 11, 0]),
 ];
 
-/// Case (`gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets; the
-/// four multi runs `multi_kin`, `multi_static`, `multi_dop` and `multi_l3` with the loss-of-lock
-/// and Doppler slips): the events of every call (`Ok` or `Err`) of the nineteen runs (helper
-/// `run_engine`; `multi_kin` and `multi_l3` are not sound, but the events are a rule for all
-/// nineteen runs) against the message, reset and udbias lines of the same epoch of the stored
-/// trace extract (helper `assert_events`: kind, order, satellites, receiver, frequency, `lli`,
-/// numbers), and the totals of each run equal [`EVENT_TOTALS`]. The totals follow from the
-/// per-epoch pairs; they show that each kind except the position reset (0 in the nineteen runs) is
-/// in the compared data. Source: the stored `rtk_<run>_trace.txt` and `commands.txt`, section 14.
-/// Information: the largest difference of each field.
+/// The events of every call (`Ok` or `Err`) of the nineteen runs (helper `run_engine`; `multi_kin`
+/// and `multi_l3` are not sound, but the events are a rule for all nineteen runs) against the
+/// message, reset and udbias lines of the same epoch of the stored trace extract (helper
+/// `assert_events`: kind, order, satellites, receiver, frequency, `lli`, numbers), and the totals
+/// of each run equal [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that
+/// each kind except the position reset (0 in the nineteen runs) is in the compared data. Source:
+/// the stored `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest
+/// difference of each field. The runs include `gps_intp` and `gps_baselen`, each with 5 point
+/// position errors and 2 outage resets, and the four multi runs with the loss-of-lock and Doppler
+/// slips.
 #[test]
 fn rtk_events_agree_with_the_c_trace_messages() {
     for (name, expected) in EVENT_TOTALS {

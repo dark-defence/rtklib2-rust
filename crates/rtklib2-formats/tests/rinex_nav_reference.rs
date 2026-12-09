@@ -224,7 +224,7 @@ fn largest(slot: &mut f64, difference: f64) {
 // from `read_obs_file` on testdata/rinex/07590920.05o, the navigation from
 // `read_nav_file`. The pseudorange of the trace is the first non-zero `P[]` of C; the
 // reader of the observations must give the same value (`first_pseudorange`), which is
-// the path that the SPP task uses.
+// the path that single point positioning uses.
 #[test]
 fn satellite_states_match_the_c_trace() {
     let trace = read_trace_extract();
@@ -333,10 +333,11 @@ fn other_file_types_give_wrong_file_type() {
     ));
 }
 
-// Source: known difference K7: C ignores a file without `END OF HEADER` (`readrnxh`
-// returns 0, `src/rinex.c:732`) or without a version line (`readrnxfp` returns 0
-// for the blank type, `src/rinex.c:1674-1675`), and reads a version that does not
-// parse as 0.0 (`src/rinex.c:673`).
+// Source: known difference K7 of `rtklib2_formats::rinex::read_nav`: C ignores a
+// file without `END OF HEADER` (`readrnxh` returns 0, `src/rinex.c:732`) or without
+// a version line (`readrnxfp` returns 0 for the blank type,
+// `src/rinex.c:1674-1675`), and reads a version that does not parse as 0.0
+// (`src/rinex.c:673`).
 #[test]
 fn header_errors() {
     // No END OF HEADER.
