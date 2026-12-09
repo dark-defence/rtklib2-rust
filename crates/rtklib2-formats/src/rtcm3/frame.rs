@@ -17,7 +17,7 @@ pub(crate) const PREAMBLE: u8 = 0xD3;
 pub(crate) const HEADER_LEN: usize = 3;
 
 /// Bytes of the CRC-24Q after the payload (`getbitu(buff,len*8,24)`, `src/rtcm.c:300`).
-const CRC_LEN: usize = 3;
+pub(crate) const CRC_LEN: usize = 3;
 
 /// Bits in a byte (`len*8`, `src/rtcm.c:300`).
 const BYTE_BITS: usize = 8;
