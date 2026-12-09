@@ -54,27 +54,15 @@ use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
 use super::header_text::{
-    write_comment_lines, write_end_of_header, write_label, write_program_line, write_version_line,
+    VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version, write_comment_lines,
+    write_end_of_header, write_label, write_program_line, write_version_line,
 };
 use super::write_obs::rinex_satellite_id;
 use crate::Error;
 
-/// Divisor of the version number. C: `opt->rnxver/100.0`, `src/rinex.c:2746`.
-const VERSION_DIVISOR: f64 = 100.0;
-
-/// Last version of RINEX 2 layout. C: `opt->rnxver<=299`, `src/rinex.c:2745`.
-const VERSION_2_LAST: u16 = 299;
-
-/// First version of RINEX 3 layout. C: `opt->rnxver>=300`, `src/rinex.c:2799`.
-const VERSION_3_FIRST: u16 = 300;
-
 /// Last version with ionosphere lines of GPS without system tag. C: `opt->rnxver<=211`,
 /// `src/rinex.c:2632`.
 const VERSION_2_11: u16 = 211;
-
-/// First version with Galileo records and ionosphere. C: `opt->rnxver>=212`,
-/// `src/rinex.c:2635`, `2799`, `3102`.
-const VERSION_2_12: u16 = 212;
 
 /// First version with QZSS and BeiDou. C: `opt->rnxver>=302`, `src/rinex.c:2638`, `2800`,
 /// `3136`, `3170`.
@@ -86,15 +74,6 @@ const VERSION_3_03: u16 = 303;
 /// First version with the GLONASS line of flags, `dtaun`, accuracy and extended health.
 /// C: `opt->rnxver>=305`, `src/rinex.c:2989`.
 const VERSION_3_05: u16 = 305;
-
-/// First version that the writer takes. Epic D8.
-const VERSION_FIRST: u16 = 210;
-
-/// Last version that the writer takes. Epic D8.
-const VERSION_LAST: u16 = 305;
-
-/// Last version of RINEX 2 that the writer takes.
-const VERSION_2_LAST_TAKEN: u16 = VERSION_2_12;
 
 /// Text of file type in a version 2 GPS file. C: `src/rinex.c:2747`.
 const TYPE_GPS_V2: &str = "N: GPS NAV DATA";
@@ -259,19 +238,6 @@ impl NavHeader {
     /// Whether the system is in `navsys`. C: `sys&opt->navsys`.
     fn has_system(&self, system: System) -> bool {
         self.systems.contains(&system)
-    }
-}
-
-/// Checks the version. KD-NW1.
-fn check_version(version: u16) -> Result<(), Error> {
-    if (VERSION_FIRST..=VERSION_LAST).contains(&version)
-        && (version <= VERSION_2_LAST_TAKEN || version >= VERSION_3_FIRST)
-    {
-        Ok(())
-    } else {
-        Err(Error::UnsupportedVersion {
-            version: f64::from(version) / VERSION_DIVISOR,
-        })
     }
 }
 
