@@ -6,8 +6,10 @@
 //! `rtcm->buff` does, so a decoder reads with the C bit positions. The code uses `core` and
 //! `alloc` only.
 
+mod decoder;
 mod frame;
 pub mod station;
 
+pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use frame::Rtcm3Frame;
 pub use station::{DeltaType, StationInfo};
