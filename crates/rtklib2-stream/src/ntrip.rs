@@ -64,11 +64,14 @@
 //!   connects again. Here [`NtripClient::read`] gives `Ok(0)` as long as the
 //!   connection is open; the caller decides (the stream that connects again does it,
 //!   RR-144).
-//! - KD-NC7: [`NtripClient::write_all`] waits until the caster takes all bytes, at most
-//!   the `timeout` of [`NtripClient::connect`] for the whole call, else `Err` of kind
-//!   `TimedOut`. C `send_nb` does not wait (`select` with zero time,
+//! - KD-NC7: [`NtripClient::write_all`] waits until the system has taken all bytes for
+//!   sending, at most the `timeout` of [`NtripClient::connect`] for the whole call,
+//!   else `Err` of kind `TimedOut`. `Ok` does not say that the caster has read them.
+//!   Each socket write gets at most 32768 bytes, and the time is checked between the
+//!   writes. C `send_nb` does not wait (`select` with zero time,
 //!   `src/stream.c:1126-1147`): it sends what the socket takes now, maybe nothing or a
-//!   part, and the rest is lost.
+//!   part, and the rest is lost. C sets the socket buffers to 32768 bytes
+//!   (`src/stream.c:1032-1033`); the port keeps the sizes of the system.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -102,6 +105,11 @@ pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
 /// Size of one read of the answer and of the source table.
 const HANDSHAKE_READ_SIZE: usize = 4096;
+
+/// Most bytes that one socket write gets: the default buffer of the C stream server,
+/// which reads and writes at most that many bytes per call (`opts[3]`, `str2str.c:295`;
+/// `src/streamsvr.c:507`, 515). It bounds each hand-off to the system (KD-NC7).
+const WRITE_CHUNK: usize = 32_768;
 
 /// Settings of one NTRIP 1.0 client connection.
 ///
@@ -210,19 +218,38 @@ fn deadline_after(timeout: Duration) -> Result<Instant, Error> {
         .ok_or_else(|| io_error(std::io::ErrorKind::InvalidInput, "timeout is too large"))
 }
 
-/// Writes all `bytes` in at most the time left to `deadline`. Every write waits at most
-/// the time left (at least [`MIN_READ_TIMEOUT`]). No time left, or a socket that is
-/// full for that time, gives `TimedOut` on every platform (the std kind is `WouldBlock`
-/// on Unix and `TimedOut` on Windows). After an `Err` a part of `bytes` may be sent.
-fn write_before(stream: &mut TcpStream, deadline: Instant, bytes: &[u8]) -> Result<(), Error> {
+/// A writer with a write timeout: the socket, or a fake in the unit tests.
+trait TimedWrite: Write {
+    /// Sets the longest wait of one write.
+    fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()>;
+}
+
+impl TimedWrite for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        self.set_write_timeout(Some(timeout))
+    }
+}
+
+/// Writes all `bytes` in at most the time left to `deadline`. Each write gets at most
+/// [`WRITE_CHUNK`] bytes and waits at most the time left (at least
+/// [`MIN_READ_TIMEOUT`]); the time is checked before each write. No time left, or a
+/// socket that is full for that time, gives `TimedOut` on every platform (the std kind
+/// is `WouldBlock` on Unix and `TimedOut` on Windows). After an `Err` a part of
+/// `bytes` may be sent.
+fn write_before<W: TimedWrite>(
+    writer: &mut W,
+    deadline: Instant,
+    bytes: &[u8],
+) -> Result<(), Error> {
     let mut sent = 0;
     while sent < bytes.len() {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(io_error(std::io::ErrorKind::TimedOut, "write timeout"));
         }
-        stream.set_write_timeout(Some(left.max(MIN_READ_TIMEOUT)))?;
-        match stream.write(&bytes[sent..]) {
+        writer.set_timeout(left.max(MIN_READ_TIMEOUT))?;
+        let end = bytes.len().min(sent + WRITE_CHUNK);
+        match writer.write(&bytes[sent..end]) {
             Ok(0) => {
                 return Err(io_error(
                     std::io::ErrorKind::WriteZero,
@@ -396,8 +423,9 @@ impl NtripClient {
 
     /// Writes all `bytes` to the caster (for example a GGA line). Waits at most the
     /// `timeout` of [`NtripClient::connect`] for the whole call (KD-NC7); then `Err` of
-    /// kind `TimedOut`. After an `Err` a part of `bytes` may be sent: the client is not
-    /// usable; drop it.
+    /// kind `TimedOut`. `Ok` means that the system took all bytes for sending, not that
+    /// the caster read them; bytes not sent yet are lost when the connection ends.
+    /// After an `Err` a part of `bytes` may be sent: the client is not usable; drop it.
     pub fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
         write_before(&mut self.stream, deadline_after(self.timeout)?, bytes)
     }
@@ -471,4 +499,118 @@ pub fn source_table(
     // The table text is the body (KD-NC3).
     let text = String::from_utf8_lossy(source_table_body(&received[header_len..]));
     parse_source_table(&text).map_err(Error::SourceTable)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::io::ErrorKind;
+
+    use super::*;
+
+    /// A socket for the tests: gives the next result of `script` first, else takes each
+    /// write whole after `delay`. Records the size of each write and each timeout.
+    struct FakeSocket {
+        script: VecDeque<std::io::Result<usize>>,
+        delay: Duration,
+        writes: Vec<usize>,
+        timeouts: Vec<Duration>,
+    }
+
+    impl FakeSocket {
+        fn new(script: Vec<std::io::Result<usize>>, delay: Duration) -> FakeSocket {
+            FakeSocket {
+                script: script.into(),
+                delay,
+                writes: Vec::new(),
+                timeouts: Vec::new(),
+            }
+        }
+    }
+
+    impl Write for FakeSocket {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.writes.push(bytes.len());
+            if let Some(result) = self.script.pop_front() {
+                return result;
+            }
+            std::thread::sleep(self.delay);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl TimedWrite for FakeSocket {
+        fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+            self.timeouts.push(timeout);
+            Ok(())
+        }
+    }
+
+    fn kind_of(result: Result<(), Error>) -> ErrorKind {
+        match result {
+            Err(Error::Io(error)) => error.kind(),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    // Rule of the `write_before` doc; no C value (C does not wait).
+    #[test]
+    fn write_before_hands_at_most_one_chunk_per_write() {
+        let mut socket = FakeSocket::new(Vec::new(), Duration::ZERO);
+        let bytes = vec![0u8; 3 * WRITE_CHUNK + 5];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        write_before(&mut socket, deadline, &bytes).unwrap();
+        assert_eq!(socket.writes, [WRITE_CHUNK, WRITE_CHUNK, WRITE_CHUNK, 5]);
+    }
+
+    // One deadline for the whole call: a loop with no deadline check, or a fresh
+    // timeout for each write, would write all 20 chunks and give `Ok`.
+    #[test]
+    fn write_before_checks_the_deadline_between_writes() {
+        const LIMIT: Duration = Duration::from_millis(100);
+        let mut socket = FakeSocket::new(Vec::new(), Duration::from_millis(30));
+        let bytes = vec![0u8; 20 * WRITE_CHUNK];
+        let start = Instant::now();
+        let result = write_before(&mut socket, start + LIMIT, &bytes);
+        let elapsed = start.elapsed();
+        assert_eq!(kind_of(result), ErrorKind::TimedOut);
+        // 20 writes take at least 600 ms, so the deadline must stop the loop.
+        assert!(socket.writes.len() < 20, "{:?}", socket.writes);
+        assert!(!socket.timeouts.is_empty());
+        for pair in socket.timeouts.windows(2) {
+            assert!(pair[1] <= pair[0], "{:?}", socket.timeouts);
+        }
+        assert!(
+            socket.timeouts.iter().all(|t| *t <= LIMIT),
+            "{:?}",
+            socket.timeouts
+        );
+        assert!(elapsed < LIMIT + Duration::from_secs(2), "{elapsed:?}");
+    }
+
+    #[test]
+    fn write_before_maps_write_errors() {
+        let run = |script: Vec<std::io::Result<usize>>| {
+            let mut socket = FakeSocket::new(script, Duration::ZERO);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let result = write_before(&mut socket, deadline, &[0u8; 10]);
+            (result, socket.writes.len())
+        };
+        let error = |kind| Err(std::io::Error::from(kind));
+        // An interrupted write is tried again.
+        let (result, writes) = run(vec![error(ErrorKind::Interrupted)]);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(writes, 2);
+        // The two kinds of a write timeout give one kind.
+        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            assert_eq!(kind_of(run(vec![error(kind)]).0), ErrorKind::TimedOut);
+        }
+        assert_eq!(kind_of(run(vec![Ok(0)]).0), ErrorKind::WriteZero);
+        let reset = run(vec![error(ErrorKind::ConnectionReset)]).0;
+        assert_eq!(kind_of(reset), ErrorKind::ConnectionReset);
+    }
 }
