@@ -815,6 +815,7 @@ fn ionosphere_of_each_system_and_its_gates() {
     ];
     assert_eq!(with(305, NavFileKind::Mixed, &ALL_SYSTEMS), all);
     // 3.03: no NavIC below, no QZSS and BeiDou below 3.02, no Galileo below 2.12.
+    assert_eq!(with(303, NavFileKind::Mixed, &ALL_SYSTEMS), all);
     assert_eq!(with(302, NavFileKind::Mixed, &ALL_SYSTEMS)[..7], all[..7]);
     assert_eq!(with(302, NavFileKind::Mixed, &ALL_SYSTEMS).len(), 7);
     assert_eq!(
