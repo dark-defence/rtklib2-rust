@@ -4362,3 +4362,94 @@ round exactly (Microsoft C++ team blog, 2019); that MSVC makes no fused multiply
 under `/fp:precise` without `/fp:contract` (Microsoft documentation of `/fp`); the
 reading of the two fused instructions of part (d) as data. No file of the C output goes
 into Git.
+
+
+19. Public UBX log and convbin runs (task RR-103)
+
+This section holds the public raw log and the C output of 4 runs of convbin on it, for
+CI. Tool data only. The program, its build, the run time mask and the line templates
+are in section 10; this section says only what differs.
+
+Input
+  testdata/raw/ubx_20080526.ubx
+  Source:   test/data/rcvraw/ubx_20080526.ubx at the reference commit
+            (https://github.com/rtklibexplorer/RTKLIB, commit
+            62d4677ed8425a4e2748c6d390b500d1afb493fc)
+  License:  BSD 2-Clause (RTKLIB-EX), Copyright (c) 2007-2020, T. Takasu. The notice
+            is in the LICENSE file of this repository.
+  Content:  u-blox 6 log, UBX-RXM-RAW and UBX-RXM-SFRB frames.
+  Size:     262144 bytes
+  SHA-256:  8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
+  The file is a byte copy of the source file (.gitattributes: testdata/** -text).
+
+Runs
+  Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
+  folder is the repository root (the root of the task worktree of RR-103 for these
+  runs). The programs are called by absolute path. <bin> and <out> are as in section
+  10: <out> is a new empty folder outside the repository. The input path is exactly
+  testdata/raw/ubx_20080526.ubx: convbin writes it into the header lines "log:" of
+  every file (src/convrnx.c lines 355 to 364), so another folder or another path text
+  gives other bytes outside the run time. With -o and -n given, convbin makes no other
+  output name (app/consapp/convbin/convbin.c lines 206 to 207 and 211 to 294), so no
+  SBAS file is written. The 8 files are copied to testdata/reference/. No options file,
+  no -k file, no -trace.
+
+  u1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/ubx_20080526_304.obs -n <out>/ubx_20080526_304.nav testdata/raw/ubx_20080526.ubx
+  u2  <bin>/convbin -r ubx -v 2.11 -od -os -oi -o <out>/ubx_20080526_211.obs -n <out>/ubx_20080526_211.nav testdata/raw/ubx_20080526.ubx
+  u3  <bin>/convbin -r ubx -v 3.04 -od -os -oi -ts 2008/05/26 05:59:30 -te 2008/05/26 06:03:20 -ti 2 -hc RTKLIB2_TEST -hm MARKER -hn 0001 -ht GEODETIC -ho OBSERVER/AGENCY -hr 0001/RECEIVER/1.0 -ha 0001/ANTENNA -hp 1000.0/2000.0/3000.0 -hd 0.1/0.2/0.3 -x G05 -sortsats -o <out>/ubx_20080526_u3.obs -n <out>/ubx_20080526_u3.nav testdata/raw/ubx_20080526.ubx
+  u4  <bin>/convbin -r ubx -v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S -o <out>/ubx_20080526_u4.obs -n <out>/ubx_20080526_u4.nav testdata/raw/ubx_20080526.ubx
+
+  Values of u3 and u4, taken from the epoch lines of the u1 observation file (the
+  epochs have the form hh:mm:ss.999; the log has 242 epochs at 1 s, from 05:59:24.999
+  to 06:03:25.999 GPS time):
+    -ts, -te   a window inside the first and the last epoch (u3: 05:59:30 to 06:03:20).
+    -ti 2      twice the log interval: removes epochs.
+    -x G05     one GPS satellite of the log.
+    -span 0.05 0.05 h = 180 s from -ts 06:00:00 (u4); ends inside the log.
+    -tt 0.01   not the default 0.005 (u4).
+    -y S       u4 leaves out the SBAS system.
+    -hc ... -hd  made-up header text (parse: convbin.c lines 477 to 523); -hc is the
+               format argument of rnxcomment (src/rinex.c line 1713) and has no %.
+  -sortsats of u3: src/convrnx.c lines 1083 to 1085. -v 3.03 of u4 gives rnxver 303.
+
+Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
+the time of the first run)
+  ubx_20080526_211.nav  11241  d232d83c5180358170779d890654e9565503748d94638173b443cfeeba0f6668
+  ubx_20080526_211.obs  190298 af8a130a35598119d6b267f0a912ed09c83f23af09856d249e6bd722bb8aa1f7
+  ubx_20080526_304.nav  12681  316529b98903204c0611b8c27ab4504259cc87be7d807bd2832788e3bb390288
+  ubx_20080526_304.obs  196511 00519fd9eacaade6828ddd8e94f50934cf5881a686fa83a029553b7ca77994e5
+  ubx_20080526_u3.nav   10894  59ad5425a0b26d6a2ebbf365e9185997fda241c2980b7d60a1cb188c7d19b2d0
+  ubx_20080526_u3.obs   86618  c0c7b96fed88738416bf686dcf44ca7b2e8d39600b2e4115026f83af8177fadc
+  ubx_20080526_u4.nav   11385  a07ab807e8d582c3cd3438145c3e2d28825acaa3ee76b9702afda45a82ae39e0
+  ubx_20080526_u4.obs   70119  e42ab91d2d2d106cfcd44bd12630a9b0c8a012dba05d180bddfaa2646a942c4f
+  The logs of the runs hold only the epoch scan and the count of epochs; they are not
+  stored.
+
+Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
+header line "PGM / RUN BY / DATE" of every file. A second run of u1 to u4 gives files
+equal to the stored ones after the sed command of that item (cmp status 0 for each of
+the 8 files). The files have only LF line ends.
+
+GPS week. As "GPS week" in section 10, with the week of this log. The first observation
+epoch is 2008-05-26 05:59:24.999 (header line "TIME OF FIRST OBS" of u1). 2008-05-26 is
+a Monday. GPS week 2048 starts on 2019-04-07; 567 weeks before it is 2008-05-25, the
+start of GPS week 1481. So W = 1481. adjgpsweek (src/rtkcmn.c lines 2029 to 2035) uses
+the clock week w, at least 1560, and gives week + (w - week + 1) / 1024 * 1024 with the
+10-bit week. For log week W this is W when w is W-1 to W+1022 (1480 to 2503); an
+earlier clock works through the floor 1560. So a run gives the stored week while the
+clock of the computer is before GPS week 2504, that is before 2028-01-02 00:00 GPS
+time (week 2503 starts on 2027-12-26). The stored files have the ephemeris times of
+2008-05-26 (first record 06:00:00). A run outside this window can give other bytes.
+
+Line templates. Section 10 "Parse templates" holds them; they apply as written:
+  u2 observation file   (a) epoch line and (b) data lines (types C1 L1 D1 S1)
+  u1, u3 observation    (c) epoch line and (d) record lines (systems G and S, types
+                        C1C L1C D1C S1C)
+  u4 observation        as (c) and (d), version 3.03 in the header, system G, types
+                        C1C L1C
+  u2 navigation         (f) GPS records; the log has no GLONASS, so no (g)
+  u1, u3, u4 navigation (h) records for G and for S (SBAS); the header version is
+                        3.04 (u1, u3) or 3.03 (u4)
+  Not in these files: ION lines (e). The files with -ti (u3) hold the header line
+  "INTERVAL" with 2.000 (src/rinex.c, observation header).
