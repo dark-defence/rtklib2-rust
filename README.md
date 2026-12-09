@@ -70,17 +70,13 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 155, 
   named check. Column `note`: what is missing.
 - Not ported yet (188, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
-  known. Its `Out` rows (16) have no task and wait for an open project question (column
-  `question`).
+  known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts
   with the reason: `replaced by Rust means:` (31; Rust or its standard library replaces
   it, for example `Drop`, `Vec`, `Mutex`), `dead code in C:` (4; C build does not use
-  it), `stub in C:` (2; C has only a stub). For 2 of them column `question` names an
-  open project question.
+  it), `stub in C:` (2; C has only a stub).
 
-Column `issue`: owner of the row's work in project tracker (not public): a task, or the
-epic of the port when no task owns it yet. A check covers data and options of its test,
-not every input of the function.
+A check covers data and options of its test, not every input of the function.
 
 Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does today.
 
