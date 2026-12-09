@@ -489,6 +489,30 @@ pub fn source_table_skipped(text: &str) -> usize {
         .count()
 }
 
+/// Table text of a source table answer. `after_status` is the bytes after the status
+/// line `SOURCETABLE 200 OK`. The text starts after the first empty line (end of the
+/// HTTP header); with no empty line it is all of `after_status`. Give it to
+/// [`parse_source_table`] and [`source_table_skipped`].
+pub fn source_table_body(after_status: &[u8]) -> &[u8] {
+    let mut start = 0;
+    while let Some(offset) = after_status[start..].iter().position(|byte| *byte == b'\n') {
+        let line = &after_status[start..start + offset];
+        if line.is_empty() || line == b"\r" {
+            return &after_status[start + offset + 1..];
+        }
+        start += offset + 1;
+    }
+    after_status
+}
+
+/// True when a line of `body` is `ENDSOURCETABLE` (`NTRIP_RSP_TBLEND`,
+/// `src/stream.c:116`), the line that ends [`parse_source_table`]. A line ends with
+/// CR LF or LF.
+pub fn source_table_complete(body: &[u8]) -> bool {
+    body.split(|byte| *byte == b'\n')
+        .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == RSP_TABLE_END.as_bytes())
+}
+
 /// What a caster does with the bytes of a client request.
 #[non_exhaustive]
 #[derive(Debug, PartialEq)]
@@ -1207,5 +1231,28 @@ ENDSOURCETABLE\r\n";
         shown.push_str(&alloc::format!("{error:?}{error}"));
         assert!(!shown.contains(PASSWORD), "{shown}");
         assert!(!shown.contains(&base64_encode(b"user:pw")));
+    }
+
+    // Hand-made cases of the table text rule.
+    #[test]
+    fn source_table_body_cases() {
+        assert_eq!(
+            source_table_body(b"Server: x\r\n\r\nSTR;a\r\n"),
+            b"STR;a\r\n"
+        );
+        assert_eq!(source_table_body(b"\r\nSTR;a\r\n"), b"STR;a\r\n");
+        assert_eq!(source_table_body(b"\nSTR;a\n"), b"STR;a\n");
+        // No empty line: all of it.
+        let all = b"STR;a\r\nENDSOURCETABLE\r\n";
+        assert_eq!(source_table_body(all), all);
+        assert_eq!(source_table_body(b""), b"");
+    }
+
+    #[test]
+    fn source_table_complete_cases() {
+        assert!(source_table_complete(b"STR;a\r\nENDSOURCETABLE\r\n"));
+        assert!(source_table_complete(b"ENDSOURCETABLE"));
+        assert!(!source_table_complete(b"STR;ENDSOURCETABLE\r\n"));
+        assert!(!source_table_complete(b"STR;a\r\n"));
     }
 }
