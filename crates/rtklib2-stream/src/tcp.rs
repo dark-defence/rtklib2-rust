@@ -53,10 +53,29 @@ use crate::Error;
 use crate::read_result::map_read_result;
 use crate::stream::{Activity, Failure, POLL_TIME, StreamOptions, StreamState};
 
+/// Most clients of a TCP server (`MAXCLI`, `src/stream.c` line 104).
+const MAX_CLIENTS: usize = 32;
+
+/// Text of the server message with no client (`updatetcpsvr`, `src/stream.c` line
+/// 1282).
+const WAITING_MESSAGE: &str = "waiting...";
+
+/// Text that `read` of a client gives at the end of its stream (`readtcpcli`,
+/// `src/stream.c` line 1530; the server closes the client with no message).
+const DISCONNECTED_TEXT: &str = "disconnected";
+
 /// Sets the options of a connected socket: `TCP_NODELAY` (`setsock`, `src/stream.c`
 /// line 1037). The buffer sizes are KD-TC1.
 pub(crate) fn set_socket_options(socket: &TcpStream) -> std::io::Result<()> {
     socket.set_nodelay(true)
+}
+
+/// The address that a `tcpsvr` stream listens on: every address of the host, `0.0.0.0`
+/// (C binds `INADDR_ANY` when the stream text has no host, `gentcp` lines 1169-1171;
+/// the parser rejects a host in a `tcpsvr` text).
+#[cfg_attr(not(test), allow(dead_code))] // used by `open_stream` when the stream is complete
+pub(crate) fn server_address(port: u16) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
 }
 
 #[cfg(test)]
@@ -83,6 +102,13 @@ mod tests {
             panic!("test body did not end");
         }
         handle.join().expect("test body panicked");
+    }
+
+    // Source: the plan (A2, section 3 item 6, `0.0.0.0:<port>`); C binds `INADDR_ANY`
+    // (`gentcp` lines 1169-1171).
+    #[test]
+    fn server_address_is_any_address() {
+        assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
     }
 
     #[test]
