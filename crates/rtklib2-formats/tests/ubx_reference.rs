@@ -1191,11 +1191,11 @@ fn local_observations_304() {
     }
 }
 
-/// Rules M0 to M5: the SPP engine with `systems`, on the 3.04 observation file of run 2 and the
-/// navigation file `nav_run` (run 2, 3.04, or run 6, 3.05), against the `.pos` file and the counts
-/// of `run` (4, 5, 7 or 8). The pattern is `local_spp_rinex`. `shown` lists the systems that M4
-/// needs. M5A and M5 run for the 3.05 file only. The reader sets the code selection and sorts the
-/// satellites, so the engine reads the files as `rnx2rtkp` does.
+/// Rules M0, S1 to S3, M4 and M5: the SPP engine with `systems`, on the 3.04 observation file of
+/// run 2 and the navigation file `nav_run` (run 2, 3.04, or run 6, 3.05), against the `.pos` file
+/// and the counts of `run` (4, 5, 7 or 8). The pattern is `local_spp_rinex`. `shown` lists the
+/// systems that M4 needs. M5A and M5 run for the 3.05 file only. The reader sets the code
+/// selection and sorts the satellites, so the engine reads the files as `rnx2rtkp` does.
 fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown: &[System]) {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1309,8 +1309,8 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     );
 }
 
-/// Rules M0 to M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the shown systems
-/// are GLONASS and Galileo. Source of the run: section 10 of
+/// Rules M0, S1 to S3 and M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the
+/// shown systems are GLONASS and Galileo. Source of the run: section 10 of
 /// `testdata/reference/commands.txt`; the digit rule is the number rule of `convbin/mod.rs`.
 #[test]
 #[ignore = "local data"]
@@ -1323,8 +1323,8 @@ fn local_spp_304_gre() {
     );
 }
 
-/// Rules M0 to M4 for run 5 (`rnx2rtkp -p 0 -sys G,R,E,J,C` on the 3.04 files): the shown
-/// systems are GLONASS, Galileo and BeiDou.
+/// Rules M0, S1 to S3 and M4 for run 5 (`rnx2rtkp -p 0 -sys G,R,E,J,C` on the 3.04
+/// files): the shown systems are GLONASS, Galileo and BeiDou.
 #[test]
 #[ignore = "local data"]
 fn local_spp_304_all() {
@@ -1454,9 +1454,9 @@ fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
     rebuilt
 }
 
-/// Rules M0 to M5 for run 7 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 observation file and the
-/// 3.05 navigation file of run 6): the shown systems are GLONASS and Galileo. The run differs
-/// from run 4 only in the GLONASS `dtaun` and health (section 10 of
+/// Rules M0, S1 to S3, M4 and M5 for run 7 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04
+/// observation file and the 3.05 navigation file of run 6): the shown systems are GLONASS and
+/// Galileo. The run differs from run 4 only in the GLONASS `dtaun` and health (section 10 of
 /// `testdata/reference/commands.txt`, "Runs 6 to 8").
 #[test]
 #[ignore = "local data"]
@@ -1469,8 +1469,9 @@ fn local_spp_305nav_gre() {
     );
 }
 
-/// Rules M0 to M5 for run 8 (`rnx2rtkp -p 0 -sys G,R,E,J,C` on the 3.04 observation file and
-/// the 3.05 navigation file): the shown systems are GLONASS, Galileo and BeiDou.
+/// Rules M0, S1 to S3, M4 and M5 for run 8 (`rnx2rtkp -p 0 -sys G,R,E,J,C` on the 3.04
+/// observation file and the 3.05 navigation file): the shown systems are GLONASS, Galileo
+/// and BeiDou.
 #[test]
 #[ignore = "local data"]
 fn local_spp_305nav_all() {

@@ -557,10 +557,9 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// and longitude with 9 decimals and the height with 4 decimals, so a printed value is
 /// off by at most half a print step: 5e-10 deg of latitude is 5.57e-5 m (5e-10 *
 /// PI/180 * RE_WGS84), 5e-10 deg of longitude is 4.55e-5 m at the latitude 35.16 deg
-/// (times its cosine), and 5e-5 m of height. The measured largest differences of this
-/// head are 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print
-/// rounding. The bound is 1e-4 m, a little below twice the largest print rounding.
-/// `untested`.
+/// (times its cosine), and 5e-5 m of height. The measured largest differences are
+/// 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print rounding. The
+/// bound is 1e-4 m, a little below twice the largest print rounding. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
 
 /// Start value of the bound of the GDOP of a rejected epoch: the trace prints 1
@@ -1926,11 +1925,12 @@ pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch =
 /// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
 /// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
 /// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
-/// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and test T2 holds that print on every
-/// target. Reason, a reading: at the first epochs of a static run the value can move by
-/// more than one step of `%.6f` when the last bits of the math library change. Runs of the C
-/// program on other targets that check this reading are in
-/// `testdata/reference/commands.txt`, section 16 and later.
+/// the trace line "3 sat=" (`src/rtkpos.c:1418-1420`), and the test
+/// `rtk_double_differences_agree_with_the_c_trace` holds that print on every target. Reason,
+/// a reading: at the first epochs of a static run the value can move by more than one step
+/// of `%.6f` when the last bits of the math library change. Runs of the C program on other
+/// targets that check this reading are in `testdata/reference/commands.txt`, section 16 and
+/// later.
 pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
     STAT_VARIANCE_BOUND
 } else {
