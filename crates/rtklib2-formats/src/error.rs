@@ -41,6 +41,11 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A time-tag file header or record cannot be read or built.
+    TimeTag {
+        /// What is wrong.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -56,6 +61,7 @@ impl fmt::Display for Error {
             Error::Ubx { class, id, reason } => {
                 write!(f, "UBX message {class:#04x} {id:#04x}: {reason}")
             }
+            Error::TimeTag { reason } => write!(f, "time-tag file: {reason}"),
         }
     }
 }

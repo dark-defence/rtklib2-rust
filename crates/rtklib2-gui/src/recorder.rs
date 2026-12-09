@@ -19,17 +19,15 @@ const FILE_NAME_EXTENSION: &str = ".ubx";
 /// File name when the system clock gives no usable time.
 const FALLBACK_FILE_NAME: &str = "ubx_log.ubx";
 
-/// Year, month, day, hour, minute and second of the time 0 of the system clock
-/// (1970-01-01 00:00:00 UTC).
-const UNIX_EPOCH_CALENDAR: [f64; 6] = [1970.0, 1.0, 1.0, 0.0, 0.0, 0.0];
-
 /// The time at `unix_seconds` whole seconds after 1970-01-01 00:00:00 UTC.
 ///
-/// `Time` counts whole seconds since the same origin, so the calendar functions of
-/// `Time` give the UTC date and clock time of a system clock reading.
+/// Made with `Time::from_parts`: `Time` counts whole seconds since the same
+/// origin, so the calendar functions of `Time` give the UTC date and clock time
+/// of a system clock reading. `None` when the seconds do not fit `i64`.
 pub(crate) fn time_from_unix_seconds(unix_seconds: u64) -> Option<Time> {
-    let origin = Time::from_calendar(UNIX_EPOCH_CALENDAR).ok()?;
-    Some(origin + unix_seconds as f64)
+    i64::try_from(unix_seconds)
+        .ok()
+        .and_then(|secs| Time::from_parts(secs, 0.0).ok())
 }
 
 /// The default file name for the system clock now (UTC, second resolution). It is
