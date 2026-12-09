@@ -404,20 +404,24 @@ impl Worker {
         self.publish();
     }
 
+    /// Adds the length of `block`, which is not written, to `dropped`.
+    fn drop_block(&self, block: &Block) {
+        lock(&self.status).dropped += block.len() as u64;
+    }
+
     /// Copies the state, the message and the counts to the shared status. A failed
     /// stream keeps the state `Error` and the error text.
+    ///
+    /// The state and the message are taken before the lock, so that a stream that waits
+    /// in `state` or `message` does not block `status`.
     fn publish(&self) {
+        let (state, message) = match &self.failed {
+            Some(text) => (StreamState::Error, Some(text.clone())),
+            None => (self.stream.state(), self.stream.message()),
+        };
         let mut status = lock(&self.status);
-        match &self.failed {
-            Some(text) => {
-                status.state = StreamState::Error;
-                status.message = Some(text.clone());
-            }
-            None => {
-                status.state = self.stream.state();
-                status.message = self.stream.message();
-            }
-        }
+        status.state = state;
+        status.message = message;
         status.bytes_read = self.counter.read_bytes;
         status.bytes_written = self.counter.write_bytes;
         status.rate_bps = if self.is_input {
@@ -436,13 +440,31 @@ struct ReadBack {
     relay: Option<Queue>,
 }
 
-/// The loop of an output or a log: write each block, then, for an output, read back.
+/// The loop of an output or a log. A write pass takes the first block, waiting at most
+/// one cycle, then each block that waits already, at most [`QUEUE_BLOCKS`] in one pass;
+/// a block that is taken after the stop is not written but counted as dropped. For an
+/// output, one read back pass follows each write pass, also after a pass with no block
+/// (C `src/streamsvr.c` lines 507-539: every block is written before the read back).
 fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
     let mut buffer = [0u8; READ_BACK_SIZE];
     while !worker.stopped() {
         match queue.recv_timeout(cycle) {
-            Ok(block) => worker.write(&block),
-            Err(RecvTimeoutError::Timeout) => {}
+            Ok(first) => {
+                let mut next = Some(first);
+                let mut taken = 0;
+                while let Some(block) = next.take() {
+                    if worker.stopped() {
+                        worker.drop_block(&block);
+                    } else {
+                        worker.write(&block);
+                    }
+                    taken += 1;
+                    if taken < QUEUE_BLOCKS {
+                        next = queue.try_recv().ok();
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => worker.publish(),
             Err(RecvTimeoutError::Disconnected) => break,
         }
         let Some(back) = &back else { continue };
@@ -489,7 +511,8 @@ fn run_input(
                 log.push(&block);
             }
         }
-        while let Ok(block) = relay.try_recv() {
+        while !worker.stopped() {
+            let Ok(block) = relay.try_recv() else { break };
             worker.write(&block);
         }
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
