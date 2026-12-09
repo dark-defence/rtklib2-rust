@@ -22,8 +22,8 @@
 //! # Known differences from C
 //!
 //! C parses with `sscanf` and `strncmp` and ignores what it does not know. This parser
-//! gives a typed [`Error`] instead, so a bad text never runs with a silent default
-//! (epic RR-82, decision D4). Each item below is a known difference, with its id.
+//! gives a typed [`Error`] instead, so a bad text never runs with a silent default.
+//! Each item below is a known difference, with its id.
 //!
 //! - KD-P1: C does not check the direction. This parser gives
 //!   [`Error::DirectionNotAllowed`] for `ntrips`, `ntripc` and `udpcli` as input and for
@@ -194,7 +194,7 @@ pub struct NtripPath {
 }
 
 impl fmt::Debug for NtripPath {
-    // The password is left out of the text (RR-36, decision 2).
+    // The password is left out of the text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NtripPath")
             .field("user", &self.user)
@@ -696,8 +696,8 @@ mod tests {
 
     // Expected values of this module come from the C lines that each test names
     // (printed at the reference commit `62d4677`). These values are worked out by hand
-    // from the C source, not from C output (RR-83 amendment A1); the tests do not count
-    // for the port map column `check`.
+    // from the C source, not from C output; the tests do not count for the port map
+    // column `check`.
 
     fn ok(text: &str, direction: Direction) -> (StreamPath, Option<StreamFormat>) {
         parse_stream(text, direction).unwrap_or_else(|error| panic!("{text}: {error}"))

@@ -281,7 +281,7 @@ mod tests {
     use super::*;
 
     // Source: UBX-22008968 R01, section 6.9.31 and Table 107 (UART1 default 38400
-    // baud); 50 ms is the start value of the task RR-16 and is untested on a receiver.
+    // baud); 50 ms is a start value and is untested on a receiver.
     #[test]
     fn default_settings() {
         let settings = SerialSettings::default();

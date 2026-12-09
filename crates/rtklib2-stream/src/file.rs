@@ -2,8 +2,8 @@
 //!
 //! Port of the plain-file part of C `openfile_`, `readfile`, `writefile` and
 //! `statefile` (`src/stream.c` lines 591-676, 817-886, 888-960 and 786). The file
-//! options (time tag file, start, speed, swap) and path keywords come with RR-90: C
-//! also removes an old `<path>.tag` file when it opens a file for output without
+//! options (time tag file, start, speed, swap) and path keywords are not ported yet:
+//! C also removes an old `<path>.tag` file when it opens a file for output without
 //! `::T` (lines 669-674), and the port does not yet. Known differences from C: KD-S4
 //! and KD-S9 in the [module documentation of `stream`](crate::stream).
 
@@ -42,7 +42,7 @@ impl FileStream {
     /// then makes the file or empties an old one (C `fopen` mode `wb`, line 619).
     ///
     /// Path keywords are not replaced and an old `.tag` file is not removed yet (C
-    /// lines 613, 669-674; RR-90).
+    /// lines 613, 669-674).
     ///
     /// # Errors
     ///

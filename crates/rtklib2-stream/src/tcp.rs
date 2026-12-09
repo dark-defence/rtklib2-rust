@@ -37,9 +37,9 @@
 //!   the first IPv4 address (`gentcp` lines 1170, 1201 and 1211).
 //! - KD-TC7: a failed `accept` that is not "no client waiting": from then on `read`
 //!   and `write` give `Err`, the state is [`StreamState::Error`] and `message()` is
-//!   `accept error (<error text>)` (rule E13 of epic RR-82). C closes the listener,
-//!   sets the state 0 and the message `accept error (<n>)`, and reads and writes
-//!   nothing more (`accsock` lines 1305-1310, `waittcpsvr` line 1330).
+//!   `accept error (<error text>)`. C closes the listener, sets the state 0 and the
+//!   message `accept error (<n>)`, and reads and writes nothing more (`accsock`
+//!   lines 1305-1310, `waittcpsvr` line 1330).
 //! - KD-TC8: the state of `TcpClientStream` is [`StreamState::Waiting`] from a
 //!   disconnect or a failed name lookup until it is connected. C has 0 after a
 //!   disconnect until the next call makes a socket (`discontcp` line 1224, `waittcpcli`
@@ -829,10 +829,10 @@ mod tests {
         false
     }
 
-    // Rule R1 to R5 of the plan: instants are made from one `Instant::now()` plus
-    // offsets, so no test depends on the speed of the runner. Expected values are the
-    // comparisons of C `consock` lines 1438-1441 and `waittcpcli` lines 1505-1506
-    // (`>` strict for inactivity, "not under the interval" for the reconnect wait).
+    // Instants are made from one `Instant::now()` plus offsets, so no test depends on
+    // the speed of the runner. Expected values are the comparisons of C `consock`
+    // lines 1438-1441 and `waittcpcli` lines 1505-1506 (`>` strict for inactivity,
+    // "not under the interval" for the reconnect wait).
     #[test]
     fn reconnect_first_try_at_once() {
         let reconnect = Reconnect::new(&StreamOptions::default());
@@ -935,8 +935,8 @@ mod tests {
         assert!(!reconnect.inactive(t + Duration::from_secs(3_600)));
     }
 
-    // Source: the plan (A2, section 3 item 6, `0.0.0.0:<port>`); C binds `INADDR_ANY`
-    // (`gentcp` lines 1169-1171).
+    // Source: the address is `0.0.0.0:<port>`; C binds `INADDR_ANY` (`gentcp` lines
+    // 1169-1171).
     #[test]
     fn server_address_is_any_address() {
         assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
@@ -1275,8 +1275,8 @@ mod tests {
         });
     }
 
-    // Rules S1 to S7 of the plan (A2, section 5, rule 13). No C value: C `send_nb` does
-    // not wait (lines 1126-1147); the rest-with-wait rule is KD-TC4.
+    // No C value: C `send_nb` does not wait (lines 1126-1147); the rest-with-wait
+    // rule is KD-TC4.
     const BLOCK: [u8; 10] = [0; 10];
     const TIMEOUT_10_S: Duration = Duration::from_secs(10);
 

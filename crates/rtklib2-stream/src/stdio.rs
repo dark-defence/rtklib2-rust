@@ -460,7 +460,7 @@ mod tests {
         wait_for("thread did not end", || dropped.load(Ordering::Relaxed));
     }
 
-    // F1: the thread ends after the drop although the reader never gives data.
+    // The thread ends after the drop although the reader never gives data.
     #[test]
     fn stdin_thread_ends_after_drop() {
         let (stream, _calls, dropped) = idle_stream();
