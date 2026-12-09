@@ -487,7 +487,8 @@ fn ntrip_source_table_longer_than_the_limit_is_invalid_data() {
 #[test]
 fn ntrip_source_table_of_exactly_the_limit_is_invalid_data() {
     // Rule of the limit (own value, no C value): `MAX_SOURCE_TABLE` bytes since the
-    // request, the answer line counted, no end line: `InvalidData`, not a parse error.
+    // request, the answer line counted, no end line: `InvalidData`, not a parse
+    // error.
     let caster = caster(Box::new(|stream, _| {
         let status: &[u8] = b"SOURCETABLE 200 OK\r\n\r\n";
         stream.write_all(status).unwrap();

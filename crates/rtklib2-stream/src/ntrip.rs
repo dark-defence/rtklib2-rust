@@ -70,8 +70,9 @@
 //!   Each socket write gets at most 32768 bytes, and the time is checked between the
 //!   writes. C `send_nb` does not wait (`select` with zero time,
 //!   `src/stream.c:1126-1147`): it sends what the socket takes now, maybe nothing or a
-//!   part, and the rest is lost. C sets the socket buffers to 32768 bytes
-//!   (`src/stream.c:1032-1033`); the port keeps the sizes of the system.
+//!   part, and the rest is lost. C sets the socket buffers to `buffsize`, 32768 bytes
+//!   by default (`src/stream.c:275`, 1032-1033; `strsetopt` changes it, 3120); the
+//!   port keeps the sizes of the system.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -107,8 +108,9 @@ pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 const HANDSHAKE_READ_SIZE: usize = 4096;
 
 /// Most bytes that one socket write gets: the default buffer of the C stream server,
-/// which reads and writes at most that many bytes per call (`opts[3]`, `str2str.c:295`;
-/// `src/streamsvr.c:507`, 515). It bounds each hand-off to the system (KD-NC7).
+/// which reads and writes at most that many bytes per call (`opts[3]`,
+/// `app/consapp/str2str/str2str.c:295`; `src/streamsvr.c:507`, 515). It bounds each
+/// hand-off to the system (KD-NC7).
 const WRITE_CHUNK: usize = 32_768;
 
 /// Settings of one NTRIP 1.0 client connection.
@@ -582,7 +584,7 @@ mod tests {
         assert!(socket.writes.len() < 20, "{:?}", socket.writes);
         assert!(!socket.timeouts.is_empty());
         for pair in socket.timeouts.windows(2) {
-            assert!(pair[1] <= pair[0], "{:?}", socket.timeouts);
+            assert!(pair[1] < pair[0], "{:?}", socket.timeouts);
         }
         assert!(
             socket.timeouts.iter().all(|t| *t <= LIMIT),
