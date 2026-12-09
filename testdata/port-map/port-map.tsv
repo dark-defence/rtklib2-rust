@@ -875,10 +875,10 @@ src/rcvraw.c	1454	input_rawf	Navigation message frames	New	RR-192					yes
 src/rinex.c	161	adjweek	RINEX reading	Partly			crates/rtklib2-core/src/time.rs::adjust_week		no test checks it against C: the move by one week when two times are more than half a week apart	
 src/rinex.c	169	adjday	RINEX reading	Partly			crates/rtklib2-core/src/time.rs::adjust_day		no test checks it against C: no compared value depends on the time of frame (tof) that it sets	
 src/rinex.c	177	timestr_rnx	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/header_text.rs::run_date_text	crates/rtklib2-formats/tests/rinex_obs_writer.rs::run_date_of_c_files	time from caller, library reads no clock (epic RR-82 D9; C timeget has its own row)	
-src/rinex.c	188	sat2code	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::rinex_satellite_id	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: R, E, J, C and I ids	
-src/rinex.c	204	uravalue	RINEX writing, convbin	Planned	RR-102				helper of the navigation writer	
+src/rinex.c	188	sat2code	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::rinex_satellite_id	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: J and I ids	
+src/rinex.c	204	uravalue	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::ura_value	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: an index outside 0 to 14	
 src/rinex.c	209	uraindex	RINEX reading	Done			crates/rtklib2-core/src/ephemeris.rs::ura_index	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace	no C check for: a URA value that gives an index above 1	
-src/rinex.c	216	sisa_value	RINEX writing, convbin	New	RR-102				not ported; found in RR-237; helper of the navigation writer, like uravalue	
+src/rinex.c	216	sisa_value	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::sisa_value	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: an index outside 100 to 125	
 src/rinex.c	226	sisa_index	RINEX reading	Done			crates/rtklib2-core/src/ephemeris.rs::sisa_index	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace	no C check for: a SISA of 1.96 m or less, a value above 6.0 m or a negative value	
 src/rinex.c	243	init_sta	RINEX reading	New	RR-164				station data of the header (marker, receiver, antenna, position)	
 src/rinex.c	266	convcode	RINEX reading	Done			crates/rtklib2-formats/src/rinex/obs.rs::convert_type	crates/rtklib2-formats/tests/rinex_obs_reference.rs::stored_file_matches_the_c_trace	no C check for: P1, C1 and C2 of the later versions, the types A to D, band 1 of version 2.12 or later, bands 5 to 8, and the systems other than GPS	
@@ -928,23 +928,23 @@ src/rinex.c	2357	outrnxobsf	RINEX writing, convbin	Done			crates/rtklib2-formats
 src/rinex.c	2374	obsindex	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_epoch	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	no C check for: a masked code; version 2 types other than C1 L1 D1 S1; version 3 codes other than 1C; two signals that fit one type	
 src/rinex.c	2438	outrinexevent	RINEX writing, convbin	Planned	RR-111					
 src/rinex.c	2472	outrnxobsb	RINEX writing, convbin	Partly	RR-111		crates/rtklib2-formats/src/rinex/write_obs.rs::write_obs_epoch	crates/rtklib2-formats/tests/rinex_obs_writer.rs::round_trip_c_files	missing: event records of flag 5 (outrinexevent) RR-111 (P1.28); no C check for: more than 12 satellites in a version 2 epoch line; more than 5 types in a version 2 record; more than 96 satellites; a satellite with no signal of a listed type	yes
-src/rinex.c	2596	outnavf_n	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
-src/rinex.c	2603	outnavf	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
-src/rinex.c	2608	out_iono_sys	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
-src/rinex.c	2627	out_iono	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	
+src/rinex.c	2596	outnavf_n	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::nav_number	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: a value below 1E-99 that is not 0; a mantissa that rounds up to 10^n	
+src/rinex.c	2603	outnavf	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::nav_number	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	outnavf is outnavf_n with 12 digits	
+src/rinex.c	2608	out_iono_sys	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		
+src/rinex.c	2627	out_iono	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: QZSS and NavIC lines, version 2.12	
 src/rinex.c	2649	out_time_sys	RINEX writing, convbin	New	RR-191				RR-102 excludes them	
 src/rinex.c	2669	out_time	RINEX writing, convbin	New	RR-191				RR-102 excludes them	
 src/rinex.c	2701	out_leaps	RINEX writing, convbin	New	RR-191				RR-102 excludes them	
-src/rinex.c	2736	outrnxnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rinex.c	2783	outrnxnavb	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rinex.c	2903	outrnxgnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rinex.c	2939	outrnxgnavb	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
+src/rinex.c	2736	outrnxnavh	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: the version line of one system	yes
+src/rinex.c	2783	outrnxnavb	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::write_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: QZSS and NavIC records, version 2.12	yes
+src/rinex.c	2903	outrnxgnavh	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: the header of version 3	yes
+src/rinex.c	2939	outrnxgnavb	RINEX writing, convbin	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::write_glonass_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		yes
 src/rinex.c	3005	outrnxhnavh	SBAS	New	RR-177				RR-102 excludes them	yes
 src/rinex.c	3041	outrnxhnavb	SBAS	New	RR-177				RR-102 excludes them	yes
-src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
-src/rinex.c	3197	outrnxinavh	RINEX writing, convbin	Planned	RR-102				outnavf is a helper of outnavf_n	yes
+src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the Galileo file	yes
+src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the QZSS file	yes
+src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the BeiDou file	yes
+src/rinex.c	3197	outrnxinavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the NavIC file	yes
 src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Planned	RR-38				init_rtcm: decoder state; not named in the RR-38 text	yes
 src/rtcm.c	141	free_rtcm	RTCM 3 decoding	Out					replaced by Rust means: Drop frees the memory	yes
 src/rtcm.c	164	input_rtcm2	RTCM 2	New	RR-219					yes
@@ -1192,7 +1192,7 @@ src/rtkcmn.c	1687	time2gpst	Time and coordinates	Done			crates/rtklib2-core/src/
 src/rtkcmn.c	1702	gst2time	Time and coordinates	Done			crates/rtklib2-formats/src/navmsg/galileo_inav.rs::GST_WEEK_OFFSET crates/rtklib2-core/src/time.rs::from_gps_week	crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records	the port has no GST origin: GST week + 1024 is the GPS week (ICD), the time is made with from_gps_week	yes
 src/rtkcmn.c	1717	time2gst	Time and coordinates	New	RR-172					yes
 src/rtkcmn.c	1732	bdt2time	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::from_bdt_week	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace		yes
-src/rtkcmn.c	1747	time2bdt	Time and coordinates	Planned	RR-102				used by the RINEX navigation writer and the RTCM 3 codecs	yes
+src/rtkcmn.c	1747	time2bdt	Time and coordinates	Done			crates/rtklib2-formats/src/rinex/write_nav.rs::bdt_week	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		yes
 src/rtkcmn.c	1762	timeadd	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::add	crates/rtklib2-core/src/time.rs::utest5_add		yes
 src/rtkcmn.c	1774	timediff	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::Time	crates/rtklib2-core/src/time.rs::utest6_diff	the difference is Time - Time (impl Sub<Time> for Time)	yes
 src/rtkcmn.c	1785	timeget	Real-time server, rtkrcv	New	RR-226				global clock of the real-time code; file replay moves it (src/stream.c)	yes
@@ -1203,7 +1203,7 @@ src/rtkcmn.c	1854	read_leaps_usno	Time and coordinates	New	RR-172
 src/rtkcmn.c	1892	read_leaps	Time and coordinates	New	RR-172					yes
 src/rtkcmn.c	1914	gpst2utc	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::gps_to_utc	crates/rtklib2-core/src/time.rs::utest7_gps_to_utc		yes
 src/rtkcmn.c	1931	utc2gpst	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::utc_to_gps	crates/rtklib2-core/src/time.rs::utest8_round_trip	C utest8 is the round trip with gpst2utc	yes
-src/rtkcmn.c	1948	gpst2bdt	Time and coordinates	Partly			crates/rtklib2-core/src/time.rs::gps_to_bdt		no test checks it against C; no caller in the port yet (the RINEX nav writer and the RTCM encoder are not ported)	yes
+src/rtkcmn.c	1948	gpst2bdt	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::gps_to_bdt	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		yes
 src/rtkcmn.c	1958	bdt2gpst	Time and coordinates	Done			crates/rtklib2-core/src/time.rs::bdt_to_gps	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace		yes
 src/rtkcmn.c	1963	time2sec	Earth models, geoid, datums	New	RR-171					
 src/rtkcmn.c	1978	utc2gmst	Earth models, geoid, datums	New	RR-171					yes
