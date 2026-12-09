@@ -69,16 +69,18 @@ pub enum Error {
     /// `rtklib2_formats::ntrip`). The error names the field, never its text.
     NtripRequest(rtklib2_formats::Error),
     /// The number of outputs is not 1 to 4 (C: one input and at most four outputs,
-    /// `MAXSTR`, `app/consapp/str2str/str2str.c` lines 39 and 319). Holds the number.
+    /// `MAXSTR`, `app/consapp/str2str/str2str.c` lines 39 and 319). Holds the
+    /// number.
     OutputCount(usize),
     /// The relay back names no output. Holds the number (outputs count from 1).
     RelayBack(usize),
     /// An output path is the input path (C `output path error`, `src/streamsvr.c`
-    /// line 679; KD-SV1 of [`crate::server`]). Holds the number of the output, from 1.
+    /// line 679; KD-SV1 of [`crate::server`]). Holds the number of the output, from
+    /// 1.
     OutputPath(usize),
     /// A log is given for a file stream or for standard input or output (KD-SV2 of
-    /// [`crate::server`]). Holds the number of the stream: 0 is the input, 1 to 4 the
-    /// outputs.
+    /// [`crate::server`]). Holds the number of the stream: 0 is the input, 1 to 4
+    /// the outputs.
     LogNotAllowed(usize),
     /// A log path is not a file (KD-SV2 of [`crate::server`]). Holds the number of
     /// the stream: 0 is the input, 1 to 4 the outputs.
