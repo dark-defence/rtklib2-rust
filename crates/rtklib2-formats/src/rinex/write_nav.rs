@@ -585,3 +585,100 @@ fn write_record_start(
     }
 }
 
+/// Writes values, then line end and `sep`, for each group; no separator after the last.
+fn write_lines(out: &mut impl Write, sep: &str, lines: &[&[f64]]) -> Result<(), Error> {
+    for (index, line) in lines.iter().enumerate() {
+        for value in *line {
+            nav_value(out, *value)?;
+        }
+        if index + 1 < lines.len() {
+            write!(out, "\n{sep}")?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes one Kepler record: GPS, Galileo, QZSS, BeiDou or NavIC.
+///
+/// C: `outrnxnavb`, `src/rinex.c:2783-2895`. Check order: version (KD-NW1), kind
+/// (KD-NW2), then the C gates, each `Ok(false)` with nothing written: system not in
+/// [`NavHeader::systems`] (`2791`); version gates (`2799-2814`): Galileo from 2.12, QZSS
+/// and BeiDou from 3.02, NavIC from 3.03, GPS in version 2 form up to 2.99 and in version
+/// 3 form from 3.00.
+///
+/// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
+/// toward zero; they differ only before 1970 (calendar) and before 2006 (BeiDou week).
+pub fn write_ephemeris(
+    out: &mut impl Write,
+    header: &NavHeader,
+    eph: &Ephemeris,
+) -> Result<bool, Error> {
+    check_version(header.version)?;
+    let satellite = eph.satellite;
+    let system = satellite.system();
+    check_record_kind(header, system)?;
+    if !header.has_system(system) {
+        return Ok(false);
+    }
+    let version = header.version;
+    // C: the gates of `src/rinex.c:2799-2814`.
+    let is_v3_form = (version >= VERSION_3_FIRST && system == System::Gps)
+        || (version >= VERSION_2_12 && system == System::Galileo)
+        || (version >= VERSION_3_02 && matches!(system, System::Qzss | System::BeiDou))
+        || (version >= VERSION_3_03 && system == System::Navic);
+    if !is_v3_form && !(version <= VERSION_2_LAST && system == System::Gps) {
+        return Ok(false);
+    }
+    let is_beidou = system == System::BeiDou;
+    // C: BeiDou time of clock goes through `gpst2bdt` (`src/rinex.c:2797`).
+    let toc = if is_beidou {
+        eph.toc.gps_to_bdt()
+    } else {
+        eph.toc
+    };
+    let sep = write_record_start(out, is_v3_form, satellite, toc.to_calendar())?;
+    let [tgd0, tgd1] = group_delays(eph);
+    let has_flag = matches!(system, System::Gps | System::Qzss);
+    // C: spare values are 0.0 (`src/rinex.c:2851`, `2870`, `2892`).
+    let flag = if has_flag { f64::from(eph.flag) } else { 0.0 };
+    let accuracy = if system == System::Galileo {
+        sisa_value(i32::from(eph.sva))
+    } else {
+        ura_value(i32::from(eph.sva))
+    };
+    let delay2 = match system {
+        System::Galileo | System::BeiDou => tgd1,
+        System::Gps | System::Qzss => f64::from(eph.iodc),
+        _ => 0.0,
+    };
+    // C: `ttr` in GPS time, or in BDT for BeiDou (`src/rinex.c:2874-2880`).
+    let (week, tow) = if is_beidou {
+        bdt_week(eph.ttr.gps_to_bdt())
+    } else {
+        eph.ttr.to_gps_week()
+    };
+    let ttr = tow + (i64::from(week) - i64::from(eph.week)) as f64 * WEEK_SECONDS;
+    let last = match system {
+        System::Gps => eph.fit,
+        System::Qzss => f64::from(u8::from(eph.fit > QZSS_FIT_LIMIT)),
+        System::BeiDou => f64::from(eph.iodc),
+        _ => 0.0,
+    };
+    write_lines(
+        out,
+        sep,
+        &[
+            &[eph.f0, eph.f1, eph.f2],
+            &[f64::from(eph.iode), eph.crs, eph.deln, eph.m0],
+            &[eph.cuc, eph.e, eph.cus, eph.a.sqrt()],
+            &[eph.toes, eph.cic, eph.omg0, eph.cis],
+            &[eph.i0, eph.crc, eph.omg, eph.omgd],
+            &[eph.idot, f64::from(eph.code), f64::from(eph.week), flag],
+            &[accuracy, f64::from(eph.svh), tgd0, delay2],
+            &[ttr, last],
+        ],
+    )?;
+    writeln!(out)?;
+    Ok(true)
+}
+
