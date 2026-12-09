@@ -224,19 +224,6 @@ fn local_observations() {
     }
 }
 
-/// Checks one value of a navigation record: `|x - p| <= 0.51 * 10^(E-12)` (19147 of
-/// RR-13, rule N2), and for a printed zero `|x| < 1e-99` (see `nav_value_matches`; C
-/// prints a zero only for a value below 1e-99, `src/rinex.c:2598`). `#[track_caller]`
-/// gives the line of the call, so the location that the hook prints names the field. The
-/// text holds no data.
-#[track_caller]
-fn same_nav_value(x: f64, p: &NavValue) {
-    assert!(
-        convbin::nav_value_matches(x, p, convbin::NAV_DIGITS),
-        "N2 a value of the record"
-    );
-}
-
 /// Checks one ION value: `|x - p| <= 0.51 * 10^(E-4)` (D9) and for a printed zero
 /// `|x| < 1e-99`. One call for each value, so the location names the value.
 #[track_caller]
@@ -318,74 +305,7 @@ fn local_navigation() {
             "N2 the toc"
         );
 
-        // N2 the 29 values in the order of template (f).
-        let [
-            f0,
-            f1,
-            f2,
-            iode,
-            crs,
-            deln,
-            m0,
-            cuc,
-            e,
-            cus,
-            sqrt_a,
-            toes,
-            cic,
-            omg0,
-            cis,
-            i0,
-            crc,
-            omg,
-            omgd,
-            idot,
-            code,
-            week,
-            flag,
-            ura,
-            svh,
-            tgd,
-            iodc,
-            ttr,
-            fit,
-        ] = rec.values.as_slice()
-        else {
-            panic!("N2 the record has 29 values");
-        };
-        let GroupDelay::Tgd(tgd_value) = eph.group_delay else {
-            panic!("N2 the group delay is a GPS TGD");
-        };
-        same_nav_value(eph.f0, f0);
-        same_nav_value(eph.f1, f1);
-        same_nav_value(eph.f2, f2);
-        same_nav_value(f64::from(eph.iode), iode);
-        same_nav_value(eph.crs, crs);
-        same_nav_value(eph.deln, deln);
-        same_nav_value(eph.m0, m0);
-        same_nav_value(eph.cuc, cuc);
-        same_nav_value(eph.e, e);
-        same_nav_value(eph.cus, cus);
-        same_nav_value(eph.a.sqrt(), sqrt_a);
-        same_nav_value(eph.toes, toes);
-        same_nav_value(eph.cic, cic);
-        same_nav_value(eph.omg0, omg0);
-        same_nav_value(eph.cis, cis);
-        same_nav_value(eph.i0, i0);
-        same_nav_value(eph.crc, crc);
-        same_nav_value(eph.omg, omg);
-        same_nav_value(eph.omgd, omgd);
-        same_nav_value(eph.idot, idot);
-        same_nav_value(f64::from(eph.code), code);
-        same_nav_value(f64::from(eph.week), week);
-        same_nav_value(f64::from(eph.flag), flag);
-        // The URA is printed as a value in m (`uravalue`); C reads it back as an index.
-        assert!(ura_index(ura.value) == eph.sva, "N2 the URA index");
-        same_nav_value(f64::from(eph.svh), svh);
-        same_nav_value(tgd_value, tgd);
-        same_nav_value(f64::from(eph.iodc), iodc);
-        same_nav_value(convbin::ttr_value(eph.ttr, eph.week), ttr);
-        same_nav_value(eph.fit, fit);
+        convbin::assert_gps_record(eph, &rec.values, eph.fit, "N2");
     }
 
     // N3 the ION lines, against the record, and the values (D9). C writes no ION line
@@ -432,10 +352,10 @@ fn local_navigation() {
 /// (`src/rinex.c:2972-2986`).
 const M_TO_KM: f64 = 1E3;
 
-/// Checks one value of a GLONASS record: `|x - p| <= 0.51 * 10^(E-12)` as `same_nav_value`
-/// does (the fixed rule of 19147 of RR-13 with the printed-zero rule of RR-29). It has its
-/// own text and its own `#[track_caller]` line for each value that the caller names. The
-/// text holds no data.
+/// Checks one value of a GLONASS record: `|x - p| <= 0.51 * 10^(E-12)` as
+/// `assert_gps_record` does (the fixed rule of 19147 of RR-13 with the printed-zero rule of
+/// RR-29). It has its own text and its own `#[track_caller]` line for each value that the
+/// caller names. The text holds no data.
 #[track_caller]
 fn same_gnav_value(x: f64, p: &NavValue) {
     assert!(
@@ -550,9 +470,9 @@ fn local_glonass_records() {
     }
 }
 
-/// Checks one value of a Galileo record: `|x - p| <= 0.51 * 10^(E-12)` as `same_nav_value`
-/// does. It has its own text and its own `#[track_caller]` line for each value that the
-/// caller names. The text holds no data.
+/// Checks one value of a Galileo record: `|x - p| <= 0.51 * 10^(E-12)` as
+/// `assert_gps_record` does. It has its own text and its own `#[track_caller]` line for
+/// each value that the caller names. The text holds no data.
 #[track_caller]
 fn same_galileo_value(x: f64, p: &NavValue) {
     assert!(
@@ -871,15 +791,6 @@ fn local_beidou_records() {
     }
 }
 
-/// Checks one value of a QZSS record, with its own text.
-#[track_caller]
-fn same_qzss_value(x: f64, p: &NavValue) {
-    assert!(
-        convbin::nav_value_matches(x, p, convbin::NAV_DIGITS),
-        "J2 a value of the record"
-    );
-}
-
 /// Rules J0 to J2 (RR-32): the QZSS ephemerides that the SFRBX decoder gives, against the `J`
 /// records of the 3.04 navigation file of run 2 and against the record. The k-th QZSS event
 /// pairs with the k-th `J` record.
@@ -948,73 +859,7 @@ fn local_qzss_records() {
             "J2 the toc"
         );
 
-        // J2 the 29 values in the order of template (h) for QZSS.
-        let [
-            f0,
-            f1,
-            f2,
-            iode,
-            crs,
-            deln,
-            m0,
-            cuc,
-            e,
-            cus,
-            sqrt_a,
-            toes,
-            cic,
-            omg0,
-            cis,
-            i0,
-            crc,
-            omg,
-            omgd,
-            idot,
-            code,
-            week,
-            flag,
-            ura,
-            svh,
-            tgd,
-            iodc,
-            ttr,
-            fit,
-        ] = rec.values.as_slice()
-        else {
-            panic!("J2 the record has 29 values");
-        };
-        let GroupDelay::Tgd(eph_tgd) = eph.group_delay else {
-            panic!("J2 the group delay is a TGD one");
-        };
-        same_qzss_value(eph.f0, f0);
-        same_qzss_value(eph.f1, f1);
-        same_qzss_value(eph.f2, f2);
-        same_qzss_value(f64::from(eph.iode), iode);
-        same_qzss_value(eph.crs, crs);
-        same_qzss_value(eph.deln, deln);
-        same_qzss_value(eph.m0, m0);
-        same_qzss_value(eph.cuc, cuc);
-        same_qzss_value(eph.e, e);
-        same_qzss_value(eph.cus, cus);
-        same_qzss_value(eph.a.sqrt(), sqrt_a);
-        same_qzss_value(eph.toes, toes);
-        same_qzss_value(eph.cic, cic);
-        same_qzss_value(eph.omg0, omg0);
-        same_qzss_value(eph.cis, cis);
-        same_qzss_value(eph.i0, i0);
-        same_qzss_value(eph.crc, crc);
-        same_qzss_value(eph.omg, omg);
-        same_qzss_value(eph.omgd, omgd);
-        same_qzss_value(eph.idot, idot);
-        same_qzss_value(f64::from(eph.code), code);
-        same_qzss_value(f64::from(eph.week), week);
-        same_qzss_value(f64::from(eph.flag), flag);
-        assert!(ura_index(ura.value) == eph.sva, "J2 the URA index");
-        same_qzss_value(f64::from(eph.svh), svh);
-        same_qzss_value(eph_tgd, tgd);
-        same_qzss_value(f64::from(eph.iodc), iodc);
-        same_qzss_value(convbin::ttr_value(eph.ttr, eph.week), ttr);
-        same_qzss_value(convbin::qzss_fit_value(eph.fit), fit);
+        convbin::assert_gps_record(eph, &rec.values, convbin::qzss_fit_value(eph.fit), "J2");
     }
 }
 

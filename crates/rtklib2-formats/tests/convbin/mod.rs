@@ -66,7 +66,7 @@ use std::str::FromStr;
 use rtklib2_core::Error;
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, ura_index};
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -1228,6 +1228,93 @@ pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
         return x.abs() < NAV_ZERO_BELOW;
     }
     (x - p.value).abs() <= PRINT_BOUND_FACTOR * 10f64.powi(p.exponent - digits)
+}
+
+/// Checks the 29 values of a GPS or QZSS record against the ephemeris (template (f) of
+/// version 2 and template (h) of QZSS in version 3 have the same order): each value within
+/// half a print step (`nav_value_matches`), the URA as an index (C prints `uravalue` and
+/// reads it back as an index). `fit` is the value that the file holds for the fit interval
+/// (GPS: `eph.fit`; QZSS: `qzss_fit_value(eph.fit)`). `tag` is the rule id of the caller
+/// (XS3, N2, J2); the messages hold no data, so local tests may call it. Not
+/// `#[track_caller]`: a failure names the line of the field here.
+pub fn assert_gps_record(eph: &Ephemeris, values: &[NavValue], fit: f64, tag: &str) {
+    let [
+        f0,
+        f1,
+        f2,
+        iode,
+        crs,
+        deln,
+        m0,
+        cuc,
+        e,
+        cus,
+        sqrt_a,
+        toes,
+        cic,
+        omg0,
+        cis,
+        i0,
+        crc,
+        omg,
+        omgd,
+        idot,
+        code,
+        week,
+        flag,
+        ura,
+        svh,
+        tgd,
+        iodc,
+        ttr,
+        fit_text,
+    ] = values
+    else {
+        panic!("{tag} the record has 29 values");
+    };
+    let GroupDelay::Tgd(tgd_value) = eph.group_delay else {
+        panic!("{tag} the group delay is a TGD");
+    };
+    assert_record_value(eph.f0, f0, tag);
+    assert_record_value(eph.f1, f1, tag);
+    assert_record_value(eph.f2, f2, tag);
+    assert_record_value(f64::from(eph.iode), iode, tag);
+    assert_record_value(eph.crs, crs, tag);
+    assert_record_value(eph.deln, deln, tag);
+    assert_record_value(eph.m0, m0, tag);
+    assert_record_value(eph.cuc, cuc, tag);
+    assert_record_value(eph.e, e, tag);
+    assert_record_value(eph.cus, cus, tag);
+    assert_record_value(eph.a.sqrt(), sqrt_a, tag);
+    assert_record_value(eph.toes, toes, tag);
+    assert_record_value(eph.cic, cic, tag);
+    assert_record_value(eph.omg0, omg0, tag);
+    assert_record_value(eph.cis, cis, tag);
+    assert_record_value(eph.i0, i0, tag);
+    assert_record_value(eph.crc, crc, tag);
+    assert_record_value(eph.omg, omg, tag);
+    assert_record_value(eph.omgd, omgd, tag);
+    assert_record_value(eph.idot, idot, tag);
+    assert_record_value(f64::from(eph.code), code, tag);
+    assert_record_value(f64::from(eph.week), week, tag);
+    assert_record_value(f64::from(eph.flag), flag, tag);
+    // The URA is printed as a value in m (`uravalue`); C reads it back as an index.
+    assert!(ura_index(ura.value) == eph.sva, "{tag} the URA index");
+    assert_record_value(f64::from(eph.svh), svh, tag);
+    assert_record_value(tgd_value, tgd, tag);
+    assert_record_value(f64::from(eph.iodc), iodc, tag);
+    assert_record_value(ttr_value(eph.ttr, eph.week), ttr, tag);
+    assert_record_value(fit, fit_text, tag);
+}
+
+/// One value of a record (`nav_value_matches`, `NAV_DIGITS`). `#[track_caller]`: a failure
+/// names the line of the field in `assert_gps_record`.
+#[track_caller]
+fn assert_record_value(x: f64, p: &NavValue, tag: &str) {
+    assert!(
+        nav_value_matches(x, p, NAV_DIGITS),
+        "{tag} a value of the record"
+    );
 }
 
 /// One record of a navigation file. GPS: 29 values (template (f)), `prn` the PRN, `toc`
