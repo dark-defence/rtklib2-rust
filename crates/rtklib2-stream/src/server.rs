@@ -171,10 +171,9 @@ impl ServerConfig {
         if !(1..=MAX_OUTPUTS).contains(&self.outputs.len()) {
             return Err(Error::OutputCount(self.outputs.len()));
         }
-        if let Some(number) = self.relay_back {
-            if !(1..=self.outputs.len()).contains(&number) {
-                return Err(Error::RelayBack(number));
-            }
+        let outputs = 1..=self.outputs.len();
+        if let Some(number) = self.relay_back.filter(|number| !outputs.contains(number)) {
+            return Err(Error::RelayBack(number));
         }
         let specs = || {
             std::iter::once(&self.input)
