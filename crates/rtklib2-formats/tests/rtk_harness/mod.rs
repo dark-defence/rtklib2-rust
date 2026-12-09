@@ -4,11 +4,11 @@
 //! 14). [`read_rtk_run`] reads its option file, its three input files, the base position
 //! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
 //! The tests that compare the RTK engine with the stored C output use this module. It also
-//! has `engine_base` and the helper `assert_baseline_residuals`; for the four multi-system
-//! runs it has the argument `covariance_rule` of `assert_status_views` and
-//! `assert_double_differences`, and the rules of the loss-of-lock and Doppler slips in
-//! `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
-//! shared helpers as `crate::common`.
+//! has `engine_base` and the helper `assert_baseline_residuals`; the argument
+//! `covariance_rule` of `assert_status_views` and `assert_double_differences` (false for the
+//! runs that are not sound); and the rules of the loss-of-lock and Doppler slips of the four
+//! multi-system runs in `assert_events`. A test file uses it as
+//! `mod common; mod rtk_harness;` and reaches the shared helpers as `crate::common`.
 
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
@@ -117,11 +117,12 @@ pub fn navsys_systems(mask: u32) -> Vec<System> {
 /// closer only when it is less than `2 * DTTOL` after the first. The harness always starts
 /// with a normal closest search. In the 20 stored runs rover and base start at the same time,
 /// and every step between base epochs is within 1 ms of 30 s or of 60 s (counted over the whole
-/// stored files), so the harness gives the base epoch of C. Rule 3 of `rtk_reference.rs` checks
-/// the epoch for `gps_kin` (a wrong epoch would give an age of about 30 s).
+/// stored files), so the harness gives the base epoch of C. The test
+/// `age_of_gps_kin_is_the_float_difference` of `rtk_reference.rs` checks the epoch for
+/// `gps_kin` (a wrong epoch would give an age of about 30 s).
 ///
-/// Each list is sorted by time. The command line tool of S6 moves this rule into the
-/// library; the harness then calls it.
+/// Each list is sorted by time. This rule of C `inputobs` is not ported to the
+/// library yet; the harness holds it.
 pub fn pair_base_epochs(rover: &[Time], base: &[Time], interpolate: bool) -> Vec<Option<usize>> {
     let mut index = 0;
     rover
@@ -329,7 +330,9 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed C line 2203; the `Single` solution after the age
-/// error returns at line 2034, before it, so the identity would not hold for it.
+/// error returns at line 2034, before it, so the identity would not hold for it. No run that this
+/// helper checks has dynamics on with a `Single` solution: `rtk_gps_static.pos` and
+/// `rtk_multi_static.pos` have only Q2 lines, and `gps_kin` is checked only at epoch 0 (Q2).
 ///
 /// * a. Every view has `options.frequencies` entries (C 228-229 and 310), or 1 entry with the
 ///   ionosphere-free combination (C `NF`, `src/rtkpos.c:79`, used at 225).
