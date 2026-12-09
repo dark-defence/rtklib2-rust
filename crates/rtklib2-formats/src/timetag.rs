@@ -2,10 +2,10 @@
 
 //! Time-tag file (`<file>.tag`) of RTKLIB: header and records as bytes.
 //!
-//! The C code writes the header at open (`openfile_`, `src/stream.c:591`, lines 656-662)
-//! and one record per block (`writefile`, `src/stream.c:888`, lines 931-941). It reads
-//! them in `openfile_` (lines 641-646) and `readfile` (`src/stream.c:817`, lines 854-864).
-//! `get_filetime` (`app/consapp/convbin/convbin.c:379`, lines 391-398) reads the start time.
+//! C writes header at open (`openfile_`, `src/stream.c:591`, lines 656-662), one record
+//! per block (`writefile`, `src/stream.c:888`, lines 931-941). Reads them in `openfile_`
+//! (lines 641-646) and `readfile` (`src/stream.c:817`, lines 854-864). `get_filetime`
+//! (`app/consapp/convbin/convbin.c:379`, lines 391-398) reads start time.
 //!
 //! File layout (all numbers little endian):
 //!
@@ -17,8 +17,7 @@
 //! | 68..76 | start time `time.sec` (`f64`) |
 //! | 76.. | records: tick (`u32`), file position (`u32` or `u64`) |
 //!
-//! This module takes and gives byte slices. It uses only `core` and `alloc`, no clock and
-//! no file.
+//! Takes and gives byte slices. Only `core` and `alloc`; no clock, no file.
 //!
 //! Known differences from C:
 //!
@@ -82,7 +81,8 @@ const RECORD_TICK_LEN: usize = 4;
 pub struct TagHeader {
     /// Text after `TIMETAG RTKLIB ` (the blank after the prefix is not part of it).
     pub program: String,
-    /// Start tick of the log in ms, C `tick_f` (`src/stream.c:157`; ms: `src/stream.c:870-872`).
+    /// Start tick of log in ms, C `tick_f` (`src/stream.c:157`;
+    /// ms: `src/stream.c:870-872`).
     pub start_tick: u32,
     /// Start time of the log, C `file->time`: GPST in `gtime_t` form (C writes
     /// `utc2gpst(timeget())`, `src/stream.c:602`).
@@ -138,8 +138,8 @@ pub struct TagRecord {
     pub position: u64,
 }
 
-/// Longest prefix of `text` that has at most `max` bytes and ends at a character
-/// boundary and before the first zero byte.
+/// Longest prefix of `text`: at most `max` bytes, ends at char boundary, before first
+/// zero byte.
 fn cut_text(text: &str, max: usize) -> &str {
     let text = text.split('\0').next().unwrap_or("");
     let mut end = text.len().min(max);

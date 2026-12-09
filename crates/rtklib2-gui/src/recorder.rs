@@ -21,9 +21,9 @@ const FALLBACK_FILE_NAME: &str = "ubx_log.ubx";
 
 /// The time at `unix_seconds` whole seconds after 1970-01-01 00:00:00 UTC.
 ///
-/// Made with `Time::from_parts`: `Time` counts whole seconds since the same origin, so
-/// the calendar functions of `Time` give the UTC date and clock time of a system clock
-/// reading. `None` when the seconds do not fit `i64`.
+/// Made with `Time::from_parts`: `Time` counts whole seconds since the same
+/// origin, so the calendar functions of `Time` give the UTC date and clock time
+/// of a system clock reading. `None` when the seconds do not fit `i64`.
 pub(crate) fn time_from_unix_seconds(unix_seconds: u64) -> Option<Time> {
     i64::try_from(unix_seconds)
         .ok()
