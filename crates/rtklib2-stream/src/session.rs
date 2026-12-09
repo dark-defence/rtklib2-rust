@@ -573,11 +573,12 @@ mod tests {
         let sfrb = Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, payload).unwrap();
         session.push_frame(&raw, &mut events);
         session.push_frame(&sfrb, &mut events);
+        session.push_frame(&sfrb, &mut events);
         assert!(events.is_empty());
         let stats = session.stats();
         assert_eq!(
             (stats.rxm_raw_without_epoch, stats.skipped_sbas_subframes),
-            (1, 1)
+            (1, 2)
         );
         assert_eq!(stats.bad_messages, 0);
     }
