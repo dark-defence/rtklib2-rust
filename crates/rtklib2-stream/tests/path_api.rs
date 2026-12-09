@@ -1,5 +1,5 @@
-//! Use of the stream path API from another crate (epic RR-82, rule E12): the values
-//! that the public types cannot be built from by a struct expression.
+//! Use of the stream path API from another crate: the values that the public types
+//! cannot be built from by a struct expression.
 
 use rtklib2_stream::path::{Direction, StreamFormat, StreamPath, parse_stream};
 use rtklib2_stream::serial::{FlowControl, Parity, SerialSettings};

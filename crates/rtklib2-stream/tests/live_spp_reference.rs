@@ -1,9 +1,9 @@
-//! Checks of the live SPP session (`rtklib2_stream::session`, task RR-33).
+//! Checks of the live SPP session (`rtklib2_stream::session`).
 //!
 //! `start_position_does_not_change_the_result` (rule C8) and
-//! `start_position_does_not_change_the_multi_system_result` (rule C8M, task RR-35) run on
-//! public data. The tests that start with `local_` read the local receiver log (Q3). They
-//! are ignored and run only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
+//! `start_position_does_not_change_the_multi_system_result` (rule C8M) run on public
+//! data. The tests that start with `local_` read the local receiver log. They are
+//! ignored and run only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
 //! `local_live_spp` uses the options of run 3 (GPS only). `local_live_spp_gre` and
 //! `local_live_spp_all` use the systems of runs 4 and 5 of section 10 of
 //! `testdata/reference/commands.txt`; all three share the function `check_live`.
@@ -57,7 +57,7 @@ use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 /// position of the epoch before, on public data.
 const LIVE_POSITION_BOUND: f64 = 1e-6;
 
-/// The piece sizes of the epic RR-13 for the byte stream: 1, 7, 10 * 10 and 1 << 12 bytes.
+/// The piece sizes for the byte stream: 1, 7, 10 * 10 and 1 << 12 bytes.
 const PIECE_SIZES: [usize; 4] = [1, 7, 10 * 10, 1 << 12];
 
 /// The two results of one epoch must agree: both `Ok` or both `Err`; two errors of the
@@ -140,8 +140,8 @@ fn start_position_does_not_change_the_result() {
     );
 }
 
-/// C8M (public data, rule A3 of RR-35): the same as C8 for the systems of run 5 (`-sys
-/// G,R,E,J,C`, `convbin::RUN_5_SYSTEMS`) on the files of the station STR1 of
+/// C8M (public data): the same as C8 for the systems of run 5 (`-sys G,R,E,J,C`,
+/// `convbin::RUN_5_SYSTEMS`) on the files of the station STR1 of
 /// `rtklib2-formats/tests/spp_multi_reference.rs`. It is the basis of L5 for all systems.
 #[test]
 fn start_position_does_not_change_the_multi_system_result() {
@@ -242,10 +242,10 @@ struct LiveRun {
 /// An epoch is complete when, for each satellite of the epoch of the oracle whose system
 /// is in the options, the session and the full store select the same record at the epoch
 /// time and hold the same first record of the satellite (that one gives the group delay;
-/// for GLONASS also the channel), and both hold the same Klobuchar values (decision D4 of
-/// RR-35). For a GLONASS satellite the records are the GLONASS records (`select_glonass`);
-/// for every other system they are the Kepler records (`select`). An epoch that the oracle
-/// does not have is not complete (the rule L1A fails then).
+/// for GLONASS also the channel), and both hold the same Klobuchar values. For a GLONASS
+/// satellite the records are the GLONASS records (`select_glonass`); for every other
+/// system they are the Kepler records (`select`). An epoch that the oracle does not have
+/// is not complete (the rule L1A fails then).
 fn is_complete(
     epoch: Option<&ObsEpoch>,
     time: Time,
@@ -490,14 +490,14 @@ fn check_live(options: SppOptions, shown: &[System]) {
 /// Rules L0 to L5 with the options of run 3 (`-sys G`, `convbin::gps_options`): no system
 /// is shown.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_live_spp() {
     check_live(convbin::gps_options(), &[]);
 }
 
 /// Rules L0 to L5 with the systems of run 4 (`-sys G,R,E`): GLONASS and Galileo are shown.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_live_spp_gre() {
     check_live(
         convbin::options_of(&convbin::RUN_4_SYSTEMS),
@@ -508,7 +508,7 @@ fn local_live_spp_gre() {
 /// Rules L0 to L5 with the systems of run 5 (`-sys G,R,E,J,C`): GLONASS, Galileo and BeiDou
 /// are shown.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_live_spp_all() {
     check_live(
         convbin::options_of(&convbin::RUN_5_SYSTEMS),
@@ -520,7 +520,7 @@ fn local_live_spp_all() {
 /// `PIECE_SIZES` gives the events of the frame run, the same store, and a reader that
 /// cut the same number of frames.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_live_chunks() {
     let local = read_local_log(convbin::gps_options());
     let run = run_frames(&local);

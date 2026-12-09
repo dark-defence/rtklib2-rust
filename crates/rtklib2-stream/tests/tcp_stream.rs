@@ -1,11 +1,10 @@
-//! Loopback tests of the TCP server and client streams (RR-85). The test peers are
-//! sockets of the test on `127.0.0.1` port 0. No test talks to another host.
+//! Loopback tests of the TCP server and client streams. The test peers are sockets
+//! of the test on `127.0.0.1` port 0. No test talks to another host.
 //!
-//! Expected values come from the rules of the task record (the C behaviours that they
-//! name are `src/stream.c` lines 1289-1390 for the server and 1431-1560 for the client).
-//! Timing: every lower bound is measured from an instant taken before the call that
-//! starts the wait, so a slow runner cannot break it. Waits end at the first moment
-//! that the thing happens and fail only after `TIMEOUT`.
+//! Expected values come from the C behaviours in `src/stream.c` lines 1289-1390 for the
+//! server and 1431-1560 for the client. Timing: every lower bound is measured from an
+//! instant taken before the call that starts the wait, so a slow runner cannot break it.
+//! Waits end at the first moment that the thing happens and fail only after `TIMEOUT`.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -58,7 +57,7 @@ fn read_while(
     }
 }
 
-/// Rule 4: connect, bytes in order both ways, the end of the peer, a new connection.
+/// Connect, bytes in order both ways, the end of the peer, a new connection.
 #[test]
 fn client_reads_writes_and_connects_again_after_the_peer_closed() {
     let (listener, address) = listener();
@@ -101,8 +100,8 @@ fn client_reads_writes_and_connects_again_after_the_peer_closed() {
     let _second = accept_before(&listener);
 }
 
-/// Rule 5: a connection with no data for the timeout is closed (message `timeout`) and
-/// made again after the reconnect interval (C `waittcpcli` lines 1505-1510).
+/// A connection with no data for the timeout is closed (message `timeout`) and made
+/// again after the reconnect interval (C `waittcpcli` lines 1505-1510).
 #[test]
 fn client_connects_again_after_inactivity() {
     const INACTIVE: Duration = Duration::from_millis(300);
@@ -165,8 +164,8 @@ fn stays_on_one_connection(mut step: impl FnMut(&mut TcpClientStream, &mut TcpSt
     panic!("every run had a gap of half the timeout or more: {stalls:?}");
 }
 
-/// Rule 6: a write counts as activity (C `writetcpcli` line 1556). The client writes
-/// and gets nothing.
+/// A write counts as activity (C `writetcpcli` line 1556). The client writes and
+/// gets nothing.
 #[test]
 fn client_writes_count_as_activity() {
     stays_on_one_connection(|client, _| {
@@ -270,10 +269,10 @@ fn client_write_makes_the_state_active() {
     });
 }
 
-/// Rule 7 and the client half of rule 12: no listener gives `Ok(0)`, state `Waiting`
-/// and a message that starts with `connect error (`. A call takes at least the poll
-/// time (a sleep is never shorter; the measure starts before the call). No time of
-/// the connect is asserted (on Windows a refused connect may take long).
+/// No listener gives `Ok(0)`, state `Waiting` and a message that starts with
+/// `connect error (`. A call takes at least the poll time (a sleep is never shorter;
+/// the measure starts before the call). No time of the connect is asserted (on
+/// Windows a refused connect may take long).
 #[test]
 fn client_without_listener_waits_and_says_why() {
     const POLL: Duration = Duration::from_millis(10);
@@ -289,8 +288,8 @@ fn client_without_listener_waits_and_says_why() {
     assert!(message.starts_with("connect error ("), "{message}");
 }
 
-/// Rule 8: a connection that is open with no data and no timeout gives `Ok(0)` and
-/// stays connected (a timeout of a read is not an end of stream, rule E13).
+/// A connection that is open with no data and no timeout gives `Ok(0)` and stays
+/// connected (a timeout of a read is not an end of stream).
 #[test]
 fn client_with_no_timeout_stays_connected_without_data() {
     let (listener, address) = listener();
@@ -308,8 +307,8 @@ fn client_with_no_timeout_stays_connected_without_data() {
     assert_eq!(client.message().as_deref(), Some("127.0.0.1"));
 }
 
-/// Rule 16: `open_stream` makes a `tcpcli` stream that reads the bytes of the test
-/// listener in order.
+/// `open_stream` makes a `tcpcli` stream that reads the bytes of the test listener
+/// in order.
 #[test]
 fn open_stream_tcpcli_reads_the_bytes_of_the_peer() {
     let (listener, address) = listener();
@@ -348,9 +347,8 @@ fn receive(client: &mut TcpStream, count: usize) -> Vec<u8> {
     bytes
 }
 
-/// Rule 1: bytes of client A are read; written bytes reach A and B in order; after B
-/// closed, A still gets the bytes and no `Err` comes back (C `writetcpsvr` lines
-/// 1373-1389).
+/// Bytes of client A are read; written bytes reach A and B in order; after B closed,
+/// A still gets the bytes and no `Err` comes back (C `writetcpsvr` lines 1373-1389).
 #[test]
 fn server_reads_one_client_and_writes_to_all() {
     let (mut server, address) = server(None);
@@ -382,10 +380,10 @@ fn server_reads_one_client_and_writes_to_all() {
     assert_eq!(receive(&mut a, expected.len()), expected);
 }
 
-/// Rules 2 and 3: with 32 clients a 33rd connects and gets no byte of the next write;
-/// the 32 get it. After one of the 32 closed and the server saw it, the next write
-/// accepts the 33rd, which gets the bytes of that write and no `Err` came back (C
-/// `accsock` lines 1298-1304, `waittcpsvr` line 1332).
+/// With 32 clients a 33rd connects and gets no byte of the next write; the 32 get it.
+/// After one of the 32 closed and the server saw it, the next write accepts the 33rd,
+/// which gets the bytes of that write and no `Err` came back (C `accsock` lines
+/// 1298-1304, `waittcpsvr` line 1332).
 #[test]
 fn server_keeps_32_clients_and_accepts_the_33rd_when_a_slot_is_free() {
     const CLIENTS: usize = 32;
@@ -428,15 +426,15 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Rule 10: one client reads and one never reads. The server writes 16 MiB in 64 KiB
-/// blocks of a known pattern, each block after the reading client has all bytes before
-/// it. The reading client gets every byte in order; no `write` call takes longer than
-/// the timeout plus 2 s; the stuck client has a prefix of the pattern, whole blocks
-/// when it was not closed (KD-TC4). No assert says that the stuck client is closed:
-/// the system may take all bytes (read for Windows, not checked by a run), or the
-/// buffers may fill at a block end so that each later write skips it (as C
-/// `send_nb`). The upper bound of a call is the only wall-clock assert; it holds
-/// unless a runner stalls for 2 s.
+/// One client reads and one never reads. The server writes 16 MiB in 64 KiB blocks of
+/// a known pattern, each block after the reading client has all bytes before it. The
+/// reading client gets every byte in order; no `write` call takes longer than the
+/// timeout plus 2 s; the stuck client has a prefix of the pattern, whole blocks when
+/// it was not closed (KD-TC4). No assert says that the stuck client is closed: the
+/// system may take all bytes (read for Windows, not checked by a run), or the buffers
+/// may fill at a block end so that each later write skips it (as C `send_nb`). The
+/// upper bound of a call is the only wall-clock assert; it holds unless a runner
+/// stalls for 2 s.
 #[test]
 fn server_with_a_stuck_client_serves_the_other_client() {
     const BLOCK: usize = 64 * 1024;
