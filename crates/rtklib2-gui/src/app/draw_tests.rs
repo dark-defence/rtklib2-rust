@@ -1,4 +1,4 @@
-//! Tests that draw the views without a window, a display, a port or a thread (RR-60).
+//! Tests that draw the views without a window, a display, a port or a thread.
 //!
 //! A frame runs through `egui::Context::run_ui`, the call that eframe makes for each
 //! frame. The shapes of the frame are tessellated, as eframe does before the paint.
@@ -611,11 +611,11 @@ fn the_configuration_screen_and_every_dialog_draw_with_accesskit_on() {
     }
 }
 
-// ---- the view "rtklib2" (RR-34) -----------------------------------------------------
+// ---- the view "rtklib2" -------------------------------------------------------------
 
-// The states of the view D1 to D8. Each is drawn with AccessKit on for `FRAMES` frames
-// with made-up data. The app has no session, queues no request and keeps its status text;
-// a frame with no input never changes the switch.
+// The states of the view. Each is drawn with AccessKit on for `FRAMES` frames with
+// made-up data. The app has no session, queues no request and keeps its status text; a
+// frame with no input never changes the switch.
 
 /// A window on the view "rtklib2": the switch is `on`; with `connected` a port is
 /// taken as open (the model only) and a run exists.
@@ -714,7 +714,7 @@ fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     let mut app = spp_app(true, false);
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
-    // N1: an epoch of an earlier connection is kept: the text still says that no port is
+    // An epoch of an earlier connection is kept: the text still says that no port is
     // open, the rows stay.
     let mut app = spp_app(true, false);
     app.model.spp.start(SppRun::test(1));
@@ -778,7 +778,7 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     app.model.apply(spp_solution(at, gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("Solution"));
-    // The point is 1e-5 deg north of the receiver: 1.1057 m (T7 of `history.rs`).
+    // The point is 1e-5 deg north of the receiver: 1.1057 m (as in `history.rs`).
     assert!(drawn.has("N 1.106 m"), "{}", drawn.text);
     assert!(drawn.has("rtklib2 minus receiver"));
     assert!(drawn.has("1 with a solution, 0 without, 1 paired"));
@@ -842,8 +842,8 @@ fn the_rtklib2_view_draws_the_longest_texts() {
     assert!(drawn.has("No solution: too few satellites: 3 used"));
 }
 
-// D10: the row "other systems" of a solution. The option text also holds the same names,
-// so the whole galley (name and value, each followed by a newline) shows the row.
+// The row "other systems" of a solution. The option text also holds the same names, so
+// the whole galley (name and value, each followed by a newline) shows the row.
 #[test]
 fn the_rtklib2_view_draws_the_other_systems_of_a_solution() {
     let mut app = spp_app(true, true);
@@ -866,7 +866,7 @@ fn the_rtklib2_view_draws_the_other_systems_of_a_solution() {
     assert!(drawn.has("\nGLONASS, Galileo, QZSS, BeiDou\n"));
 }
 
-// D11: a solution that used no other system.
+// A solution that used no other system.
 #[test]
 fn the_rtklib2_view_draws_a_solution_with_no_other_system() {
     let mut app = spp_app(true, true);
