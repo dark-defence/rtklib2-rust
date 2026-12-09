@@ -251,7 +251,7 @@ impl StreamOptions {
 /// - [`Error::Io`]: the reader thread of standard input cannot start.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
-///   built has a bad `::` option.
+///   changed is empty or has a bad `::` option.
 ///
 /// # Example
 ///
