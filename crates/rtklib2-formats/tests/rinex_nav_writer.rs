@@ -573,3 +573,129 @@ fn version_line(version: &str, file_type: &str, system: &str) -> String {
     )
 }
 
+#[test]
+fn header_version_2_gps_file() {
+    // By hand from `src/rinex.c:2745-2747`, `2763-2774`: text `N: GPS NAV DATA`, empty
+    // system.
+    let mut h = header(211, NavFileKind::Mixed, &[System::Gps]);
+    h.program = "PROG".into();
+    h.run_by = "ME".into();
+    h.date = "20261209 110322 UTC".into();
+    h.comments = vec!["first".into(), String::new(), "second".into()];
+    let (written, text) = header_text(&h);
+    assert!(written);
+    let expected = lines(&[
+        version_line("2.11", "N: GPS NAV DATA", ""),
+        format!(
+            "{:<20}{:<20}{:<20}{:<20}",
+            "PROG", "ME", "20261209 110322 UTC", "PGM / RUN BY / DATE"
+        ),
+        label("first", "COMMENT"),
+        label("second", "COMMENT"),
+        label("", "END OF HEADER"),
+    ]);
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn header_version_3_mixed_file_names_its_systems() {
+    // By hand from `src/rinex.c:2750-2761`: one system gives its text, else `M: Mixed`.
+    let cases: [(&[System], &str); 8] = [
+        (&[System::Gps], "G: GPS"),
+        (&[System::Glonass], "R: GLONASS"),
+        (&[System::Galileo], "E: Galileo"),
+        (&[System::Qzss], "J: QZSS"),
+        (&[System::BeiDou], "C: BeiDou"),
+        (&[System::Navic], "I: IRNSS"),
+        (&[System::Sbas], "S: SBAS Payload"),
+        (&[System::Gps, System::Glonass], "M: Mixed"),
+    ];
+    for (systems, text) in cases {
+        let (written, out) = header_text(&header(304, NavFileKind::Mixed, systems));
+        assert!(written);
+        let first = out.lines().next().expect("a line");
+        assert_eq!(
+            first,
+            version_line("3.04", "N: GNSS NAV DATA", text),
+            "{text}"
+        );
+    }
+    // No system: C `navsys` is 0, so no text matches and `sep_nav` is 0: `Mixed`.
+    let (_, out) = header_text(&header(304, NavFileKind::Mixed, &[]));
+    assert_eq!(
+        out.lines().next().expect("a line"),
+        version_line("3.04", "N: GNSS NAV DATA", "M: Mixed")
+    );
+}
+
+#[test]
+fn header_of_the_files_of_one_system() {
+    // By hand from `src/rinex.c:2912-2918` (GLONASS), `3106-3107`, `3140-3141`,
+    // `3174-3175`, `3208-3209`.
+    let cases: [(u16, NavFileKind, &str, &str, &str); 8] = [
+        (211, NavFileKind::Glonass, "2.11", "GLONASS NAV DATA", ""),
+        (
+            304,
+            NavFileKind::Glonass,
+            "3.04",
+            "N: GNSS NAV DATA",
+            "R: GLONASS",
+        ),
+        (
+            212,
+            NavFileKind::Galileo,
+            "2.12",
+            "N: GNSS NAV DATA",
+            "E: Galileo",
+        ),
+        (
+            304,
+            NavFileKind::Galileo,
+            "3.04",
+            "N: GNSS NAV DATA",
+            "E: Galileo",
+        ),
+        (
+            302,
+            NavFileKind::Qzss,
+            "3.02",
+            "N: GNSS NAV DATA",
+            "J: QZSS",
+        ),
+        (
+            302,
+            NavFileKind::BeiDou,
+            "3.02",
+            "N: GNSS NAV DATA",
+            "C: BeiDou",
+        ),
+        (
+            303,
+            NavFileKind::NavIc,
+            "3.03",
+            "N: GNSS NAV DATA",
+            "I: IRNSS",
+        ),
+        (
+            305,
+            NavFileKind::NavIc,
+            "3.05",
+            "N: GNSS NAV DATA",
+            "I: IRNSS",
+        ),
+    ];
+    for (version, kind, text, file_type, system) in cases {
+        let (written, out) = header_text(&header(version, kind, &ALL_SYSTEMS));
+        assert!(written, "{version} {kind:?}");
+        assert_eq!(
+            out,
+            lines(&[
+                version_line(text, file_type, system),
+                format!("{:<60}{:<20}", "", "PGM / RUN BY / DATE"),
+                label("", "END OF HEADER"),
+            ]),
+            "{version} {kind:?}"
+        );
+    }
+}
+
