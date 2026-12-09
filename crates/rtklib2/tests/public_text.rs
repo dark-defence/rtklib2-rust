@@ -362,3 +362,100 @@ fn files_of_the_repository_hold_no_internal_text() {
         lines.join("\n")
     );
 }
+
+/// Rule ids that `scan_text` finds in one made-up line.
+fn rules_of(line: &str) -> Vec<&'static str> {
+    scan_text("x.rs", line).iter().map(|h| h.rule).collect()
+}
+
+#[test]
+fn each_rule_hits_its_made_up_line() {
+    let cases = [
+        ("RR-0", "G1"),
+        ("Planners", "G2"),
+        ("JIRA", "G2"),
+        ("ticket", "G2"),
+        ("Task Record", "G3"),
+        ("slice S0", "G3"),
+        ("design, section 0", "G3"),
+        ("see CLAUDE.md", "G4"),
+        ("(WP0)", "G5"),
+        ("(P0.0)", "G5"),
+        ("comment 0000", "G6"),
+        ("question Q0", "G7"),
+        ("A0.0", "G8"),
+    ];
+    for (line, rule) in cases {
+        assert_eq!(rules_of(line), vec![rule], "line {line:?}");
+    }
+}
+
+#[test]
+fn near_misses_give_no_hit() {
+    let lines = [
+        "RR-",
+        "Receiver Operator",
+        "operator",
+        "epicycle",
+        "slices",
+        "design section",
+        "the record",
+        "ticketing",
+        "WPA",
+        "P1 and P2",
+        "Q5 of the run",
+        "comment 12",
+        "A1",
+        "version 2.5.1",
+    ];
+    for line in lines {
+        assert!(rules_of(line).is_empty(), "line {line:?}");
+    }
+}
+
+#[test]
+fn hit_reports_line_and_matched_text() {
+    let hits = scan_text("a.rs", "ok\nsee Planners now\r\nlast jira\r\n");
+    let seen: Vec<(usize, &str)> = hits.iter().map(|h| (h.line, h.text.as_str())).collect();
+    assert_eq!(seen, vec![(2, "Planners"), (3, "jira")]);
+}
+
+#[test]
+fn ignore_file_reads_only_comment_lines() {
+    let text = "CLAUDE.md\n# see CLAUDE.md\n";
+    let hits = scan_text(".gitignore", text);
+    assert_eq!(hits.iter().map(|h| h.line).collect::<Vec<_>>(), vec![2]);
+    assert_eq!(scan_text("other", text).len(), 2);
+}
+
+#[test]
+fn allow_entry_needs_the_exact_count() {
+    let hit = |line| Hit {
+        path: "a.rs".into(),
+        line,
+        rule: "G1",
+        text: "RR-0".into(),
+    };
+    let hits = || vec![hit(1), hit(2)];
+    assert!(report(hits(), &[("a.rs", "G1", 2)]).is_empty());
+    assert_eq!(report(hits(), &[("a.rs", "G1", 1)]).len(), 1);
+    assert_eq!(report(hits(), &[("a.rs", "G1", 3)]).len(), 1);
+    assert_eq!(report(hits(), &[("b.rs", "G1", 1)]).len(), 3);
+    assert_eq!(report(hits(), &[]).len(), 2);
+}
+
+#[test]
+fn file_set_is_sorted_and_leaves_out_this_file() {
+    let files = file_set(&root());
+    assert!(files.windows(2).all(|w| w[0] < w[1]));
+    assert!(!files.iter().any(|f| f == GUARD_FILE));
+    assert!(files.iter().all(|f| !f.contains('\\')));
+    for fixed in FIXED_FILES {
+        assert!(files.iter().any(|f| f == fixed), "{fixed}");
+    }
+    assert!(
+        files
+            .iter()
+            .any(|f| f == "crates/rtklib2/tests/pipeline.rs")
+    );
+}
