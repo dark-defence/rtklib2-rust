@@ -13,13 +13,12 @@
 //! Header values of round trip are written here from the C header text. Records are
 //! paired by key (satellite and time of clock, first 23 chars of line 1 for version 3, 22
 //! for version 2), because the reader of the library sorts the records and C writes them
-//! in its own order. A C record of SBAS is dropped (the reader does not keep it, D10;
-//! RR-177).
+//! in its own order. A C record of SBAS is dropped (the reader does not keep it).
 //!
-//! Number text depends on `log10` and `pow` of the math library (epic rule E14). On the
-//! host of the stored output, in a release build, the written text equals the C text.
-//! Elsewhere each number token is within one print step of `%0*.0f` (`src/rinex.c:2600`),
-//! and every other byte is equal.
+//! Number text depends on `log10` and `pow` of the math library. On the host of the
+//! stored output, in a release build, the written text equals the C text. Elsewhere each
+//! number token is within one print step of `%0*.0f` (`src/rinex.c:2600`), and every
+//! other byte is equal.
 
 mod common;
 mod convbin;
@@ -92,7 +91,7 @@ const NO_SBAS_SYSTEMS: [System; 6] = [
 // ---------------------------------------------------------------------------------
 
 /// Whether the run is a release build on the host of the stored output: the written text
-/// must equal the C text byte for byte (epic rule E14).
+/// must equal the C text byte for byte.
 const EXACT: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// A file split into header lines and records.
@@ -380,8 +379,8 @@ fn ionosphere_of_lines(lines: &[IonLine]) -> NavIonosphere {
     ionosphere
 }
 
-/// One local file: size as in the record, round trip. Gives the count of records, or the
-/// rule id of the first failure.
+/// One local file: size as in the local record file, round trip. Gives the count of
+/// records, or the rule id of the first failure.
 fn local_round_trip(
     folder: &std::path::Path,
     record: &local_record::LocalRecord,
@@ -423,7 +422,8 @@ fn local_round_trip(
 }
 
 /// Local C navigation files of runs 1 (2.11 GPS and GLONASS), 2 (3.04) and 6 (3.05): the
-/// written text equals the C text (epic rule E14). Ids and counts only (rule E8).
+/// written text equals the C text. A failing assert prints no value of a local file, only
+/// ids and counts.
 #[test]
 #[ignore = "local data (Q3)"]
 fn local_rinex_nav_writer_roundtrip() {
@@ -858,7 +858,7 @@ fn ionosphere_of_each_system_and_its_gates() {
 
 #[test]
 fn nothing_but_the_version_is_checked_for_the_header_kind() {
-    // KD-NW1: 2.09, 2.13, 2.99 and 3.06 give the error; 4.00 too (epic D8).
+    // KD-NW1: 2.09, 2.13, 2.99 and 3.06 give the error; 4.00 too.
     for version in [0, 209, 213, 299, 306, 400] {
         let mut out = String::new();
         let result = write_nav_header(&mut out, &header(version, NavFileKind::Mixed, &[]));
@@ -1256,7 +1256,7 @@ fn values_that_are_not_finite_do_not_panic() {
 
 #[test]
 fn header_is_built_with_new_and_set_by_assignment() {
-    // E12: `NavHeader` is `#[non_exhaustive]`; a crate of its own builds it with `new`.
+    // `NavHeader` is `#[non_exhaustive]`; a crate of its own builds it with `new`.
     let mut h = NavHeader::new(304, NavFileKind::Mixed);
     assert_eq!(h.version, 304);
     assert_eq!(h.kind, NavFileKind::Mixed);

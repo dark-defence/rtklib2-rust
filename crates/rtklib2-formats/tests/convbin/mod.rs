@@ -7,7 +7,7 @@
 //! line is cited as `<path>.c:<n>`.
 //!
 //! The blocks "The stored C files and the run date" and "The ionosphere lines of a 3.xx
-//! navigation header" hold the helpers of the writer tests (tasks RR-101 and RR-102).
+//! navigation header" hold the helpers of the RINEX writer tests.
 //!
 //! The ports here are the oracle of the local tests `local_observations`,
 //! `local_navigation`, `local_spp`, `local_glonass_records`, `local_galileo_records`,

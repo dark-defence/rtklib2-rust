@@ -5,8 +5,8 @@
 //! Port of `outrnxnavh`, `outrnxgnavh`, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`,
 //! `outrnxinavh` (headers, `src/rinex.c:2736-2775`, `2903-2931`, `3095-3223`) and
 //! `outrnxnavb`, `outrnxgnavb` (records, `src/rinex.c:2783-2895`, `2939-2997`) with their
-//! helpers. Text goes into `core::fmt::Write`; no file, no clock (epic D3, D9). Versions
-//! 2.10, 2.11, 2.12, 3.00 to 3.05.
+//! helpers. Text goes into `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11,
+//! 2.12, 3.00 to 3.05.
 //!
 //! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, Galileo from 2.12; QZSS,
 //! BeiDou, NavIC files stay empty as in C (`Ok(false)`, nothing written). Version 3 has
@@ -20,20 +20,20 @@
 //! [`Error::TextWrite`]: sink failed; text written before failure stays in `out`.
 //!
 //! Number text `outnavf_n` (`src/rinex.c:2596-2602`) uses `log10` and `pow` of C.
-//! Decision D1 exception (coordinator, 2026-12-09): `nav_number` calls std `f64::log10`,
-//! `f64::powf` and `f64::floor`, the ionosphere norm and `sqrt(A)` call `f64::sqrt`;
-//! scope is this writer module only. `floor` and `sqrt` are exact (IEEE 754), as in C. On
-//! a platform whose C library `log10` or `pow` differs from std, text can differ from C
-//! text. A C token of 12 digits read back gives a quotient near an integer, so a small
-//! `log10` or `pow` error cannot change its rounding. Near a power of ten `e` can differ
-//! by one: one too large gives a leading 0 and one digit less; one too small gives
-//! `digits` + 1 digits, so the value read back is 10 times too small (C quirk of
-//! `%0*.0f`, `src/rinex.c:2600`).
+//! Exception to the core and alloc rule of this crate: `nav_number` calls std
+//! `f64::log10`, `f64::powf` and `f64::floor`, the ionosphere norm and `sqrt(A)` call
+//! `f64::sqrt`; scope is this writer module only. `floor` and `sqrt` are exact (IEEE
+//! 754), as in C. On a platform whose C library `log10` or `pow` differs from std, text
+//! can differ from C text. A C token of 12 digits read back gives a quotient near an
+//! integer, so a small `log10` or `pow` error cannot change its rounding. Near a power of
+//! ten `e` can differ by one: one too large gives a leading 0 and one digit less; one too
+//! small gives `digits` + 1 digits, so the value read back is 10 times too small (C quirk
+//! of `%0*.0f`, `src/rinex.c:2600`).
 //!
 //! # Known differences from C
 //!
 //! * KD-NW1: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
-//!   [`Error::UnsupportedVersion`] (epic D8). C writes any number.
+//!   [`Error::UnsupportedVersion`]. C writes any number.
 //! * KD-NW2: record whose system does not fit `kind` gives [`Error::NavFileKind`].
 //!   Version 2: [`NavFileKind::Mixed`] takes GPS only, other kinds take their own system.
 //!   Version 3: [`NavFileKind::Mixed`] takes GPS, Galileo, QZSS, BeiDou and NavIC, other
@@ -318,8 +318,8 @@ fn header_is_written(kind: NavFileKind, version: u16) -> bool {
 /// `src/rinex.c:2596-2602`.
 ///
 /// Digits are `|value| / 10^(e-digits)` with 0 decimals (`%0*.0f`): when they round up to
-/// 10^digits the text has one digit more with the old exponent (C quirk, kept). D1
-/// exception: std `log10` and `powf` (module doc).
+/// 10^digits the text has one digit more with the old exponent (C quirk, kept). Uses std
+/// `log10` and `powf` (exception in the module doc).
 fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result {
     let size = value.abs();
     let exponent = if size < NAV_ZERO_BELOW {
@@ -449,7 +449,8 @@ fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Resu
 /// C: `outrnxnavh` (`src/rinex.c:2736-2775`) for [`NavFileKind::Mixed`], `outrnxgnavh`
 /// (`2903-2931`) for GLONASS, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh`
 /// (`3095-3223`) for the others. Lines in C order: version, program, comments, ionosphere
-/// (not for GLONASS), end. `TIME SYSTEM CORR` and `LEAP SECONDS` are not written (epic).
+/// (not for GLONASS), end. `TIME SYSTEM CORR` and `LEAP SECONDS` (C `out_time`,
+/// `out_leaps`) are not written; the header has no values for them.
 ///
 /// Gates, `Ok(false)` and nothing written: Galileo kind below 2.12, QZSS and BeiDou kinds
 /// below 3.02, NavIC kind below 3.03. Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00
