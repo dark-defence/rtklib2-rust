@@ -130,20 +130,46 @@ fn header_numbers(value: &str) -> [f64; 3] {
     numbers
 }
 
-/// RS2: the station of the decoder after all frames equals the station lines of the C
-/// header; each station message of a type gives the same station as the first of its type.
+/// The fields that C writes for message `number` (`src/rtcm3.c:487-494` for 1005,
+/// `526-533` for 1006, `563-566` for 1007, `600-603` for 1008, `1110-1116` for 1033), as a
+/// comparable value: the station id first, then the fields of the message.
+fn written_fields(number: u16, s: &StationInfo) -> String {
+    let reference_point = format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?}",
+        s.station_id, s.delta_type, s.position, s.delta, s.antenna_height, s.itrf
+    );
+    let antenna = format!(
+        "{:?} {:?} {:?} {:?}",
+        s.station_id, s.antenna_descriptor, s.antenna_setup, s.antenna_serial
+    );
+    match number {
+        1005 | 1006 => reference_point,
+        1007 | 1008 => antenna,
+        _ => format!(
+            "{antenna} {:?} {:?} {:?}",
+            s.receiver_type, s.receiver_version, s.receiver_serial
+        ),
+    }
+}
+
+/// RS2: every frame 1005, 1006, 1007, 1008 and 1033 gives `Ok(Station(s))`. After all
+/// frames, the fields that C writes for the number of each `s` (`written_fields`) equal the
+/// same fields of the final `decoder.station()`, the first message of a number included. C
+/// prints the state after the last station message: `update_stainf` copies `*str->sta` into
+/// the station list at each type 5 (`src/convrnx.c:624-628`, call at `815`) and
+/// `setopt_sta` takes that copy (`541-548`). Premise: the values are constant in each file
+/// and the antenna serial is empty in both, so the clear by 1007 (`src/rtcm3.c:566`) equals
+/// what 1008 and 1033 write. The final `station()` equals the station lines of the 3.04
+/// observation header of the C run.
 #[test]
 fn station_equals_c_header() {
-    let station_numbers = [1005, 1007, 1008, 1033];
+    let station_numbers = [1005, 1006, 1007, 1008, 1033];
     for case in &CASES {
         let bytes = read_bytes(case.file);
         let (frames, _) = read_frames(&bytes, 4096);
         let mut decoder = Rtcm3Decoder::new();
         decoder.set_time(Time::from_calendar(case.time).expect("time"));
-        // The station after a message holds the fields of the earlier messages, so the
-        // first message of a type differs from the later ones. Premise: the values are
-        // constant, so every message of a type after its second equals its second.
-        let mut seen: BTreeMap<u16, Vec<StationInfo>> = BTreeMap::new();
+        let mut outputs: Vec<(u16, StationInfo)> = Vec::new();
         for frame in &frames {
             let result = decoder.decode_frame(frame);
             if !station_numbers.contains(&frame.number()) {
@@ -152,12 +178,15 @@ fn station_equals_c_header() {
             let Ok(Rtcm3Output::Station(station)) = result else {
                 panic!("{}: message {} gave {result:?}", case.file, frame.number());
             };
-            let list = seen.entry(frame.number()).or_default();
-            if let Some(second) = list.get(1) {
-                assert_eq!(*second, station, "{} message {}", case.file, frame.number());
-            } else {
-                list.push(station);
-            }
+            outputs.push((frame.number(), station));
+        }
+        for (number, station) in &outputs {
+            assert_eq!(
+                written_fields(*number, station),
+                written_fields(*number, decoder.station()),
+                "{} message {number}",
+                case.file
+            );
         }
         let station = decoder.station();
         let header = read_text(case.header);
