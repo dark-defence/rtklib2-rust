@@ -1554,11 +1554,11 @@ src/stream.c	2840	strclose	Streams, NTRIP, downloads	Out			replaced by Rust mean
 src/stream.c	2882	strsync	Real-time server, rtkrcv	New			time sync of two replayed files in the real-time server	yes
 src/stream.c	2895	strlock	Streams, NTRIP, downloads	Out			replaced by Rust means: std::sync::Mutex	yes
 src/stream.c	2896	strunlock	Streams, NTRIP, downloads	Out			replaced by Rust means: std::sync::Mutex	yes
-src/stream.c	2906	strread	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::ByteStream		read by direction; missing: byte count and rate; no test checks it against C: the read	yes
-src/stream.c	2956	strwrite	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::ByteStream		write by direction; missing: byte count and rate; no test checks it against C: the write	yes
+src/stream.c	2906	strread	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::ByteStream crates/rtklib2-stream/src/server.rs::StreamCounter		read by direction, byte count and rate; no test checks it against C: the read, byte count and rate	yes
+src/stream.c	2956	strwrite	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::ByteStream crates/rtklib2-stream/src/server.rs::StreamCounter		write by direction, byte count and rate; no test checks it against C: the write, byte count and rate	yes
 src/stream.c	3004	strstat	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::ByteStream crates/rtklib2-stream/src/stream.rs::active_state		state and message of a stream; no test checks it against C: the state and the message	yes
 src/stream.c	3045	strstatx	Streams, NTRIP, downloads	New				yes
-src/stream.c	3088	strsum	Streams, NTRIP, downloads	Planned				yes
+src/stream.c	3088	strsum	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/server.rs::StreamCounter		byte counts and rates; no test checks it against C: counts and rates	yes
 src/stream.c	3112	strsetopt	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::StreamOptions		method checked; no test checks it against C: the limits	yes
 src/stream.c	3130	strsettimeout	Streams, NTRIP, downloads	New				yes
 src/stream.c	3152	strsetdir	Streams, NTRIP, downloads	New			uses an outside program	yes
@@ -1584,11 +1584,11 @@ src/streamsvr.c	365	write_nav_cycle	Stream server (str2str)	Planned
 src/streamsvr.c	398	write_sta_cycle	Stream server (str2str)	Planned				
 src/streamsvr.c	425	strconv	Stream server (str2str)	Planned				
 src/streamsvr.c	457	periodic_cmd	Stream server (str2str)	Planned				
-src/streamsvr.c	489	strsvrthread	Stream server (str2str)	Planned				
-src/streamsvr.c	569	strsvrinit	Stream server (str2str)	Planned				yes
-src/streamsvr.c	642	strsvrstart	Stream server (str2str)	Planned				yes
-src/streamsvr.c	736	strsvrstop	Stream server (str2str)	Planned				yes
-src/streamsvr.c	764	strsvrstat	Stream server (str2str)	Planned				yes
+src/streamsvr.c	489	strsvrthread	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		relay, logs and relay back; missing: periodic commands, NMEA request, conversion; no test checks it against C: the relay	
+src/streamsvr.c	569	strsvrinit	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::ServerConfig		method new; no test checks it against C: the start values	yes
+src/streamsvr.c	642	strsvrstart	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		method start; missing: start commands, NMEA cycle and position, converters; no test checks it against C: open of streams and logs, path check	yes
+src/streamsvr.c	736	strsvrstop	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		method stop; missing: stop commands; no test checks it against C: the stop	yes
+src/streamsvr.c	764	strsvrstat	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::ServerStatus		methods StreamServer::status and ServerStatus::message_text; no test checks it against C: states, counts and message text	yes
 src/streamsvr.c	791	strsvrpeek	Stream server (str2str)	New			no caller in C; library API	
 src/tides.c	32	step2lon_	Earth models, geoid, datums	Planned			earth tides	
 src/tides.c	84	step2diu_	Earth models, geoid, datums	Planned			earth tides	
