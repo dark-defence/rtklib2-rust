@@ -971,10 +971,10 @@ mod tests {
     }
 
     /// `setbits` of C (`src/rtkcmn.c:878-882`): the 16-bit patterns are worked out by hand.
+    /// 40000 = 0x9C40 loses the sign bit 0x8000 and gives 0x1C40; -40000 = 0xFFFF63C0 keeps it
+    /// and gives the low 16 bits 0xE3C0.
     #[test]
     fn set_bits_writes_the_sign_bit_and_the_low_bits() {
-        // 40000 = 0x9C40: the sign bit 0x8000 is cleared, so 0x1C40.
-        // -40000 = 0xFFFF63C0: the sign bit is set, so the low 16 bits are 0xE3C0.
         for (value, field) in [
             (-1, 0xFFFF_u32),
             (-32768, 0x8000),
