@@ -475,3 +475,61 @@ pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool
     Ok(true)
 }
 
+/// Error of a record whose system does not fit the file kind. KD-NW2.
+fn kind_error(reason: &'static str) -> Error {
+    Error::NavFileKind { reason }
+}
+
+/// Checks that a Kepler record fits the kind of file. KD-NW2.
+fn check_record_kind(header: &NavHeader, system: System) -> Result<(), Error> {
+    if matches!(system, System::Glonass | System::Sbas) {
+        return Err(kind_error("system has no Kepler record"));
+    }
+    match kind_system(header.kind) {
+        None if header.version <= VERSION_2_LAST && system != System::Gps => {
+            Err(kind_error("version 2 mixed file takes GPS records only"))
+        }
+        Some(own) if own != system => {
+            Err(kind_error("record system is not the system of the file"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Time of the week of BeiDou time and its week number counted from the BeiDou origin. C:
+/// `time2bdt`, `src/rtkcmn.c:1747-1755`. `time` is in BDT (C `gpst2bdt` goes first).
+///
+/// Known difference K4: [`Time::to_gps_week`] floors, C divides toward zero (`(int)`,
+/// line 1751); they differ only before 2006.
+fn bdt_week(time: Time) -> (i32, f64) {
+    let (week, tow) = time.to_gps_week();
+    (week.saturating_sub(BDT_WEEK_OFFSET), tow)
+}
+
+/// URA index to nominal value (m). C: `uravalue`, `src/rinex.c:204-207`.
+fn ura_value(sva: i32) -> f64 {
+    usize::try_from(sva)
+        .ok()
+        .filter(|_| sva <= URA_LAST_INDEX)
+        .and_then(|index| URA_NOMINAL.get(index).copied())
+        .unwrap_or(URA_UNKNOWN)
+}
+
+/// Galileo SISA index to nominal value (m). C: `sisa_value`, `src/rinex.c:216-224`.
+fn sisa_value(sisa: i32) -> f64 {
+    // C: ranges and steps of lines 219-222.
+    if sisa < 0 {
+        SISA_UNKNOWN
+    } else if sisa <= 49 {
+        f64::from(sisa) * 0.01
+    } else if sisa <= 74 {
+        0.5 + f64::from(sisa - 50) * 0.02
+    } else if sisa <= 99 {
+        1.0 + f64::from(sisa - 75) * 0.04
+    } else if sisa <= 125 {
+        2.0 + f64::from(sisa - 100) * 0.16
+    } else {
+        SISA_UNKNOWN
+    }
+}
+
