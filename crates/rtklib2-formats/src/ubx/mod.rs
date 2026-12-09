@@ -104,7 +104,8 @@ mod tests {
     // MON-RF 0a 38 (3.14.9), MON-VER 0a 04 (3.14.15), NAV-DOP 01 04 (3.15.3),
     // NAV-HPPOSLLH 01 14 (3.15.7), NAV-PVT 01 07 (3.15.13), NAV-SAT 01 35 (3.15.16),
     // NAV-SIG 01 43 (3.15.18), RXM-RAWX 02 15 (3.17.6), RXM-SFRBX 02 13 (3.17.9).
-    // RXM-RAW 02 10, RXM-SFRB 02 11: ids C src/rcv/ublox.c:90-91, names C comments 301, 1276.
+    // RXM-RAW 02 10, RXM-SFRB 02 11: ids C src/rcv/ublox.c:90-91, names C comments
+    // 301, 1276.
     #[test]
     fn names_of_decoded_messages() {
         let expected: [(u8, u8, &str); 14] = [

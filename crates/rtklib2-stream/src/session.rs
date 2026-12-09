@@ -4,9 +4,8 @@
 //!
 //! [`UbxSppSession`] takes the bytes (or the frames) of a receiver as they come. For each
 //! epoch (RXM-RAWX or RXM-RAW) it gives the result of the SPP engine ([`Spp`]) with the
-//! navigation data that came before: a [`Solution`], or the typed reason why there is
-//! none. The session does no input or output itself: the caller reads a port and pushes
-//! the bytes.
+//! navigation data that came before: a [`Solution`], or the typed reason why there is none.
+//! The session does no input or output itself: the caller reads a port and pushes the bytes.
 //!
 //! It joins the owners [`UbxDecoder`], [`Navigation`] and [`Spp`] and adds no decoding or
 //! positioning logic.
@@ -49,8 +48,8 @@
 //! previous record of each satellite (`update_eph`, `src/rtksvr.c:188-199`) and copies
 //! the ionosphere parameters at each message (`update_ionutc`, `src/rtksvr.c:251`).
 //! `update_obs` sorts the observations of each epoch by satellite (`sortobs`,
-//! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`),
-//! RXM-RAW too (`src/rcv/ublox.c:328-331`); SFRBX goes to the decoder of its system
+//! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`), RXM-RAW
+//! too (`src/rcv/ublox.c:328-331`); SFRBX goes to the decoder of its system
 //! (`src/rcv/ublox.c:1200-1217`), GPS RXM-SFRB goes to the subframe store
 //! (`src/rcv/ublox.c:1297-1304`).
 //!
@@ -560,10 +559,10 @@ mod tests {
         assert!(session.navigation().klobuchar().is_none());
     }
 
-    /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder.
-    /// By hand from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no
-    /// epoch (`src/rcv/ublox.c:319-331`); an RXM-SFRB message of PRN 120 and 42 bytes
-    /// passes the length test and is SBAS (`src/rcv/ublox.c:1286-1291`).
+    /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By hand
+    /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
+    /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB message of PRN 120 and 42 bytes passes the
+    /// length test and is SBAS (`src/rcv/ublox.c:1286-1291`).
     #[test]
     fn rxm_counters_are_copied() {
         let mut session = UbxSppSession::new(SppOptions::default());

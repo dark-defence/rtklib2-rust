@@ -8,9 +8,9 @@
 //!
 //! - `ubx6_observations` (rule ids XR): the epochs against `ubx_20080526_304.obs` (u1),
 //!   after the rules that `convbin` applies to the epochs (`convbin::written_epochs_304`).
-//! - `ubx6_navigation` (rule ids XS): the GPS ephemerides against
-//!   `ubx_20080526_211.nav` (u2), in order. The u1 navigation file also holds SBAS
-//!   records, which this library does not decode (RR-196).
+//! - `ubx6_navigation` (rule ids XS): the GPS ephemerides against `ubx_20080526_211.nav`
+//!   (u2), in order. The u1 navigation file also holds SBAS records, which this library
+//!   does not decode (RR-196).
 //!
 //! Known difference K4: the times of the epochs and of the ephemerides come from
 //! `Time::to_gps_week` and `Time::to_calendar`, which floor; it matters only before 1970.
@@ -27,12 +27,13 @@ use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::ubx::decoder::{DecoderStats, UbxDecoder};
 
 /// The number of epoch lines (`>`) of the stored file of run u1: `grep -c '^>'` on
-/// `testdata/reference/ubx_20080526_304.obs` gives 242. It is also the number of
-/// RXM-RAW frames of the log.
+/// `testdata/reference/ubx_20080526_304.obs` gives 242. It is also the number of RXM-RAW
+/// frames of the log.
 const EPOCH_LINES: usize = 242;
 
 /// The number of GPS records of the stored file of run u2: the records of
-/// `testdata/reference/ubx_20080526_211.nav` (18; 5 header lines, 8 lines for each record).
+/// `testdata/reference/ubx_20080526_211.nav` (18; 5 header lines, 8 lines for each
+/// record).
 const NAV_RECORDS: usize = 18;
 
 /// The public log and what `UbxDecoder` gives for it.
@@ -68,7 +69,8 @@ fn decode_public_log() -> Decoded {
 /// Rules XR1 to XR5: every written epoch of the decoder against the 3.04 observation file
 /// of run u1.
 ///
-/// - XR1: no message of the log is bad or gives no epoch, and the decoder gives 242 epochs.
+/// - XR1: no message of the log is bad or gives no epoch, and the decoder gives 242
+///   epochs.
 /// - XR2: the number of epochs of the file is 242 and the number of written epochs equals
 ///   it. Premise: no slot has two signals (`written_epochs_304` counts them).
 /// - XR3: the same satellites in the same order, and the time within the print bound.
@@ -143,8 +145,8 @@ fn ubx6_observations() {
 }
 
 /// Checks one value of a navigation record: `|x - p| <= 0.51 * 10^(E-12)`, and for a
-/// printed zero `|x| < 1e-99` (`convbin::nav_value_matches`). `#[track_caller]` gives
-/// the line of the call, so a failure names the field.
+/// printed zero `|x| < 1e-99` (`convbin::nav_value_matches`). `#[track_caller]` gives the
+/// line of the call, so a failure names the field.
 #[track_caller]
 fn same_nav_value(x: f64, p: &NavValue) {
     assert!(

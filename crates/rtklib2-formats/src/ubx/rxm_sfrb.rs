@@ -3,9 +3,8 @@
 //! UBX-RXM-SFRB of u-blox 6 receivers: one subframe buffer of a GPS or SBAS satellite.
 //!
 //! The message is not in UBX-22008968 R01. The layout is the one that C reads
-//! (`decode_rxmsfrb`, `src/rcv/ublox.c:1277-1312` at the reference commit). The id and
-//! the name come from C (`ID_RXMSFRB`, `src/rcv/ublox.c:91`; comment
-//! `src/rcv/ublox.c:1276`).
+//! (`decode_rxmsfrb`, `src/rcv/ublox.c:1277-1312` at the reference commit). The id and the
+//! name come from C (`ID_RXMSFRB`, `src/rcv/ublox.c:91`; comment `src/rcv/ublox.c:1276`).
 //!
 //! # Layout (C offsets, little-endian)
 //!
@@ -16,9 +15,10 @@
 //!
 //! - A GPS satellite (PRN 1 to 32): each word holds 24 data bits in its low 24 bits, C
 //!   keeps only these (`setbitu(buff,24*i,24,U4(p))`, `src/rcv/ublox.c:1298`).
-//!   [`RxmSfrb::sfrbx`] gives the message as an [`Sfrbx`] with `(word & 0x00FF_FFFF) << 6`:
-//!   the layout of an RXM-SFRBX word without its 6 parity bits. The one owner of the
-//!   subframe rules is [`SfrbxDecoder`](super::sfrbx::SfrbxDecoder); this module has none.
+//!   [`RxmSfrb::sfrbx`] gives the message as an [`Sfrbx`] with
+//!   `(word & 0x00FF_FFFF) << 6`: the layout of an RXM-SFRBX word without its 6 parity
+//!   bits. The one owner of the subframe rules is
+//!   [`SfrbxDecoder`](super::sfrbx::SfrbxDecoder); this module has none.
 //! - An SBAS satellite (PRN 120 and above, `src/rcv/ublox.c:1291`): C decodes the message
 //!   (`sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`). This library does not decode SBAS
 //!   messages (RR-196).
@@ -27,10 +27,10 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-U6-2. A payload below 42 bytes is an error ([`Error::Ubx`]; the decoder counts
-//!   it in `bad_messages`). C tests `raw->len<42` (`src/rcv/ublox.c:1286`), where
-//!   `raw->len` is the payload plus 8, so it accepts a payload from 34 bytes and reads
-//!   past it. A longer payload is accepted; the bytes after the words are ignored.
+//! - KD-U6-2. A payload below 42 bytes is an error ([`Error::Ubx`]; the decoder counts it
+//!   in `bad_messages`). C tests `raw->len<42` (`src/rcv/ublox.c:1286`), where `raw->len`
+//!   is the payload plus 8, so it accepts a payload from 34 bytes and reads past it. A
+//!   longer payload is accepted; the bytes after the words are ignored.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -146,8 +146,8 @@ pub(crate) mod tests {
     use super::*;
     use rtklib2_core::sat::System;
 
-    // Sources of the expected values: the C lines of `decode_rxmsfrb` that each test
-    // names (`src/rcv/ublox.c:1277-1312` at the reference commit), worked by hand.
+    // Sources of the expected values: the C lines of `decode_rxmsfrb` that each test names
+    // (`src/rcv/ublox.c:1277-1312` at the reference commit), worked by hand.
 
     pub(crate) fn payload(chn: u8, prn: u8, words: [u32; WORD_COUNT]) -> Vec<u8> {
         let mut bytes = vec![chn, prn];

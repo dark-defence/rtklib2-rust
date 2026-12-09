@@ -33,18 +33,19 @@
 //! comes from the RAWX messages (`src/rcv/ublox.c:472-474`), see
 //! [`RawxDecoder::glonass_channel`].
 //!
-//! * KD-UD1 SFRBX or GPS RXM-SFRB before first epoch (RAWX or RXM-RAW) waits (KD-UD2),
-//!   then is decoded in order with time of first epoch; its events come just before that epoch event. C decodes at once
-//!   with `raw->time`. `convbin` pass: set at file open to `str->tstart`
-//!   (`src/convrnx.c:1357`, `:1402`, `:322`), time of first message with time in scan
-//!   pass (`:298-300`); without `-ts` time of first epoch, as here, when no NAV-SOL,
-//!   NAV-TIME or TRK message comes first (`src/rcv/ublox.c:563`, `582`, `722`, `837`);
-//!   with `-ts` can be `ts` - 1 s (`src/convrnx.c:1325`). `rtksvr`: 0 until first message
-//!   with time (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it,
-//!   `src/rcv/ublox.c:544`; RXM-RAW, `src/rcv/ublox.c:373`). C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer
-//!   clock, `src/rcvraw.c:1084`). Values that C takes from `raw->time` can differ in
-//!   these cases (`rtksvr`; `convbin` with `-ts` or with such a message first): GLONASS
-//!   `tof` (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`, `src/rcv/ublox.c:880`).
+//! * KD-UD1 SFRBX or GPS RXM-SFRB before first epoch (RAWX or RXM-RAW) waits (KD-UD2), then
+//!   is decoded in order with time of first epoch; its events come just before that epoch
+//!   event. C decodes at once with `raw->time`. `convbin` pass: set at file open to
+//!   `str->tstart` (`src/convrnx.c:1357`, `:1402`, `:322`), time of first message with time
+//!   in scan pass (`:298-300`); without `-ts` time of first epoch, as here, when no
+//!   NAV-SOL, NAV-TIME or TRK message comes first (`src/rcv/ublox.c:563`, `582`, `722`,
+//!   `837`); with `-ts` can be `ts` - 1 s (`src/convrnx.c:1325`). `rtksvr`: 0 until first
+//!   message with time (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it,
+//!   `src/rcv/ublox.c:544`; RXM-RAW, `src/rcv/ublox.c:373`). C GPS LNAV week reads no
+//!   `raw->time` (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`). Values that C takes
+//!   from `raw->time` can differ in these cases (`rtksvr`; `convbin` with `-ts` or with
+//!   such a message first): GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week
+//!   (`adj_utcweek`, `src/rcv/ublox.c:880`).
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
@@ -64,10 +65,10 @@ use super::{Frame, FrameReader, ReaderStats};
 use crate::navmsg::GalileoIonosphere;
 use crate::raw::{RawDecoder, RawEvent};
 
-/// The most SFRBX and RXM-SFRB messages that wait for the first epoch (rule D5 of the task RR-33). When
-/// the queue is full the oldest message is dropped. A start value that is not tested on a
-/// receiver: a receiver that sends SFRBX and no RAWX must not make the memory grow
-/// without end.
+/// The most SFRBX and RXM-SFRB messages that wait for the first epoch (rule D5 of the task
+/// RR-33). When the queue is full the oldest message is dropped. A start value that is not
+/// tested on a receiver: a receiver that sends SFRBX and no RAWX must not make the memory
+/// grow without end.
 pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 
 /// Counters of a [`UbxDecoder`].
@@ -195,8 +196,8 @@ impl UbxDecoder {
         self.waiting.push_back(sfrbx);
     }
 
-    /// An epoch of RAWX or RXM-RAW: at the first one, the waiting messages are decoded
-    /// with its time; then the epoch event follows.
+    /// An epoch of RAWX or RXM-RAW: at the first one, the waiting messages are decoded with
+    /// its time; then the epoch event follows.
     fn take_epoch(&mut self, epoch: ObsEpoch, out: &mut Vec<RawEvent>) {
         if self.last_time.is_none() {
             let waiting = core::mem::take(&mut self.waiting);
@@ -300,9 +301,9 @@ mod tests {
         );
     }
 
-    /// GPS RXM-SFRB goes the SFRBX way: the events equal those of the SFRBX decoder fed with
-    /// the same words as RXM-SFRBX messages (30-bit words, the data in bits 6 to 29). The
-    /// subframes come before the first epoch and wait (KD-UD1); the high bits of each
+    /// GPS RXM-SFRB goes the SFRBX way: the events equal those of the SFRBX decoder fed
+    /// with the same words as RXM-SFRBX messages (30-bit words, the data in bits 6 to 29).
+    /// The subframes come before the first epoch and wait (KD-UD1); the high bits of each
     /// word of RXM-SFRB are junk and must not matter. The values are those of the SFRBX
     /// decoder (`ubx/sfrbx.rs` tests, the local and public C checks).
     #[test]
