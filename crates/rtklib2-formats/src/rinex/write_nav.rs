@@ -256,3 +256,55 @@ impl NavHeader {
     }
 }
 
+/// Checks the version. KD-NW1.
+fn check_version(version: u16) -> Result<(), Error> {
+    if (VERSION_FIRST..=VERSION_LAST).contains(&version)
+        && (version <= VERSION_2_LAST_TAKEN || version >= VERSION_3_FIRST)
+    {
+        Ok(())
+    } else {
+        Err(Error::UnsupportedVersion {
+            version: f64::from(version) / VERSION_DIVISOR,
+        })
+    }
+}
+
+/// System of a file kind that has one system.
+fn kind_system(kind: NavFileKind) -> Option<System> {
+    match kind {
+        NavFileKind::Glonass => Some(System::Glonass),
+        NavFileKind::Galileo => Some(System::Galileo),
+        NavFileKind::Qzss => Some(System::Qzss),
+        NavFileKind::BeiDou => Some(System::BeiDou),
+        NavFileKind::NavIc => Some(System::Navic),
+        _ => None,
+    }
+}
+
+/// Text of the system on the version line of the mixed file of version 3. C:
+/// `src/rinex.c:2750-2758`: one system gives its text, else `Mixed`.
+fn mixed_system_text(systems: &[System]) -> &'static str {
+    let first = systems.first().copied();
+    match first.filter(|first| systems.iter().all(|system| system == first)) {
+        Some(System::Gps) => TEXT_GPS,
+        Some(System::Glonass) => TEXT_GLONASS,
+        Some(System::Galileo) => TEXT_GALILEO,
+        Some(System::Qzss) => TEXT_QZSS,
+        Some(System::BeiDou) => TEXT_BEIDOU,
+        Some(System::Navic) => TEXT_NAVIC,
+        Some(System::Sbas) => TEXT_SBAS,
+        _ => TEXT_MIXED,
+    }
+}
+
+/// Whether the header of this kind and version is written. C: `src/rinex.c:3102`, `3136`,
+/// `3170`, `3204` (`return 0`).
+fn header_is_written(kind: NavFileKind, version: u16) -> bool {
+    match kind {
+        NavFileKind::Galileo => version >= VERSION_2_12,
+        NavFileKind::Qzss | NavFileKind::BeiDou => version >= VERSION_3_02,
+        NavFileKind::NavIc => version >= VERSION_3_03,
+        _ => true,
+    }
+}
+
