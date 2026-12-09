@@ -214,6 +214,53 @@ impl TcpServerStream {
     pub fn local_addr(&self) -> Result<SocketAddr, Error> {
         Ok(self.listener.local_addr()?)
     }
+
+    /// Accepts the clients that wait, while a slot is free (C `waittcpsvr` line 1332,
+    /// `accsock` lines 1298-1304: with 32 clients nothing is accepted and the others
+    /// wait in the listen queue).
+    fn accept_clients(&mut self) -> Result<(), Error> {
+        while let Some(index) = self.slots.iter().position(Option::is_none) {
+            match self.listener.accept() {
+                Ok((socket, peer)) => {
+                    // Some systems keep the mode of the listener in the new socket,
+                    // some do not: set it. A socket that cannot be set is dropped.
+                    if socket.set_nonblocking(true).is_err() {
+                        continue;
+                    }
+                    // C only writes a message that `updatetcpsvr` overwrites in the
+                    // same call (`accsock` line 1313, `waittcpsvr` line 1334).
+                    let _ = set_socket_options(&socket);
+                    self.slots[index] = Some(Client {
+                        socket,
+                        address: peer.ip().to_string(),
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(self.accept_failed(&error)),
+            }
+        }
+        self.update_message();
+        Ok(())
+    }
+
+    /// Keeps the failure of an `accept` (KD-TC7) and gives it back.
+    fn accept_failed(&mut self, error: &std::io::Error) -> Error {
+        self.failure.keep(Error::Io(std::io::Error::new(
+            error.kind(),
+            format!("accept error ({error})"),
+        )))
+    }
+
+    /// Makes the message from the clients (C `updatetcpsvr`, lines 1275-1286).
+    fn update_message(&mut self) {
+        let count = self.slots.iter().flatten().count();
+        self.message = match self.slots.iter().flatten().next() {
+            None => WAITING_MESSAGE.to_owned(),
+            Some(client) if count == 1 => client.address.clone(),
+            Some(_) => format!("{count} clients"),
+        };
+    }
 }
 
 #[cfg(test)]
