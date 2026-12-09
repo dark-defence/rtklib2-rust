@@ -340,8 +340,8 @@ mod tests {
         ZeroDifference::default()
     }
 
-    /// D1, C 1457-1461: with nothing saved the current epoch is saved, the result is `tt` and
-    /// the residuals do not change. The base is 30 s after the rover: `tt` is -30.
+    /// C 1457-1461: with nothing saved the current epoch is saved, the result is `tt` and the
+    /// residuals do not change. The base is 30 s after the rover: `tt` is -30.
     #[test]
     fn the_first_call_saves_the_epoch_and_returns_tt() {
         let out = Call::new(30.0, None).run();
@@ -352,8 +352,8 @@ mod tests {
         assert_eq!(out.residuals, unchanged());
     }
 
-    /// D2, C 1457: a counter of 0 saves the current epoch again, also when an epoch is saved;
-    /// the result is `tt`, nothing else changes.
+    /// C 1457: a counter of 0 saves the current epoch again, also when an epoch is saved; the
+    /// result is `tt`, nothing else changes.
     #[test]
     fn a_counter_of_zero_replaces_the_saved_epoch() {
         let call = Call {
@@ -366,8 +366,8 @@ mod tests {
         assert_eq!(out.residuals, unchanged());
     }
 
-    /// D3, C 1457: `fabs(tt) < DTTOL` saves; 0.02 saves and stops, 0.025 (equal to `DTTOL`)
-    /// does not save and goes on, so the residuals become missing (the saved residuals are).
+    /// C 1457: `fabs(tt) < DTTOL` saves; 0.02 saves and stops, 0.025 (equal to `DTTOL`) does
+    /// not save and goes on, so the residuals become missing (the saved residuals are).
     #[test]
     fn a_base_within_the_tolerance_replaces_the_saved_epoch() {
         let near = Call::new(0.02, Some(-20.0)).run();
@@ -380,8 +380,8 @@ mod tests {
         assert_eq!(edge.result, -0.025);
     }
 
-    /// D4, C 1468: a saved epoch with `|ttb|` above twice the maximum age (30 s) gives `tt`
-    /// and no change; with `|ttb|` equal to 60 s the function goes on (the strict `>`).
+    /// C 1468: a saved epoch with `|ttb|` above twice the maximum age (30 s) gives `tt` and
+    /// no change; with `|ttb|` equal to 60 s the function goes on (the strict `>`).
     #[test]
     fn a_saved_epoch_that_is_too_old_is_not_used() {
         let old = Call::new(30.0, Some(-61.0)).run();
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(edge.result, -30.0);
     }
 
-    /// D5, C 1468: `ttb == tt` gives `tt` and no change. A saved epoch at the time of the
+    /// C 1468: `ttb == tt` gives `tt` and no change. A saved epoch at the time of the
     /// current one has the same time difference.
     #[test]
     fn equal_time_differences_give_tt_and_no_change() {
@@ -407,8 +407,8 @@ mod tests {
         assert_eq!(near.result, -30.0);
     }
 
-    /// D6, C 1477-1480: when the residuals of the saved records fail (the base position is
-    /// the origin) the result is `tt` and nothing changes; the same call with a valid base
+    /// C 1477-1480: when the residuals of the saved records fail (the base position is the
+    /// origin) the result is `tt` and nothing changes; the same call with a valid base
     /// position goes on, and its result is `ttb` (20 against 30).
     #[test]
     fn a_failed_residual_of_the_saved_records_gives_tt() {
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(valid.residuals, missing());
     }
 
-    /// D7, C 1502: the result is `ttb` when `|ttb| < |tt|` (`tt` -40, `ttb` 20 gives 20); `tt`
+    /// C 1502: the result is `ttb` when `|ttb| < |tt|` (`tt` -40, `ttb` 20 gives 20); `tt`
     /// when `|ttb|` is larger (`tt` -20, `ttb` 40 gives -20); `tt` on a tie (`tt` -30, `ttb`
     /// 30 gives -30). The stored epoch is kept in all three.
     #[test]
@@ -436,10 +436,10 @@ mod tests {
         assert_eq!(tie.saved.expect("saved").epoch.time, at(-30.0));
     }
 
-    /// N1, C 1482 and the loop `k<nf*2` of 1493: the number of slots is `NF(opt)`, so with 3
+    /// C 1482 and the loop `k<nf*2` of 1493: the number of slots is `NF(opt)`, so with 3
     /// frequencies the slots 0 to 2 of the phase and of the code become missing (the saved
-    /// residuals are missing), and slot 3 stays. The result is `ttb` (20 against 30). With
-    /// the ionosphere-free combination `NF` is 1: only slot 0 changes, slot 1 keeps its value.
+    /// residuals are missing), and slot 3 stays. The result is `ttb` (20 against 30). With the
+    /// ionosphere-free combination `NF` is 1: only slot 0 changes, slot 1 keeps its value.
     #[test]
     fn the_number_of_slots_comes_from_the_options() {
         let three = Call {
@@ -466,9 +466,9 @@ mod tests {
         assert_eq!(out.residuals.code, [None, Some(4.0), None, None]);
     }
 
-    /// L2: a NaN base position does not panic. `zero_difference` does not test for NaN, and
-    /// here no satellite state exists, so the saved residuals are missing and the call goes on
-    /// as one with a valid position.
+    /// A NaN base position does not panic. `zero_difference` does not test for NaN, and here
+    /// no satellite state exists, so the saved residuals are missing and the call goes on as
+    /// one with a valid position.
     #[test]
     fn a_nan_base_position_does_not_panic() {
         let call = Call {
@@ -479,8 +479,8 @@ mod tests {
         assert!(out.result.is_finite());
     }
 
-    /// L2: a NaN time of the base epoch gives a NaN `tt`. The tests of C 1457 and 1468 are
-    /// false for NaN, so the call goes on as C does; it does not panic, and the result is NaN
+    /// A NaN time of the base epoch gives a NaN `tt`. The tests of C 1457 and 1468 are false
+    /// for NaN, so the call goes on as C does; it does not panic, and the result is NaN
     /// (`fabs(ttb)<fabs(tt)` is false, so it is `tt`). The saved residuals are missing (no
     /// satellite state), so the residuals of the base become missing.
     #[test]
@@ -526,8 +526,8 @@ mod tests {
         current.remove(0)
     }
 
-    /// D8, C 1499: `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value
-    /// is (30 + 90)/60 = 2; with `tt` -10, `ttb` 20, `p` 4, `q` 1 it is (80 + 10)/30 = 3. All
+    /// C 1499: `(ttb*p - tt*q)/(ttb - tt)`. With `tt` -30, `ttb` 30, `p` 1, `q` 3 the value is
+    /// (30 + 90)/60 = 2; with `tt` -10, `ttb` 20, `p` 4, `q` 1 it is (80 + 10)/30 = 3. All
     /// numbers are exact in `f64`. Both slots and both kinds are interpolated.
     #[test]
     fn the_formula_is_the_c_formula() {
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// D9, C 1494-1496: a slip bit in `lli[1]` of the current record gives no value for the
+    /// C 1494-1496: a slip bit in `lli[1]` of the current record gives no value for the
     /// phase and the code of slot 1; slot 0 is interpolated. The half-cycle bit (2) is not a
     /// slip.
     #[test]
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(half_cycle.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// D10, C 1495-1496: the same for a slip bit of the saved record.
+    /// C 1495-1496: the same for a slip bit of the saved record.
     #[test]
     fn a_slip_of_the_saved_record_clears_the_slot() {
         let out = combined([0; 4], [LLI_SLIP, 0, 0, 0], 2);
@@ -561,8 +561,8 @@ mod tests {
         assert_eq!(out.code, [None, Some(30.0), None, None]);
     }
 
-    /// D11, C 1494: a missing value on either side gives no value, for each kind (the current
-    /// phase, the saved code, the saved phase and the current code), each in a slot of its own.
+    /// C 1494: a missing value on either side gives no value, for each kind (the current phase,
+    /// the saved code, the saved phase and the current code), each in a slot of its own.
     #[test]
     fn a_missing_value_on_either_side_gives_none() {
         let records = records_of(&[1], [0; 4]);
@@ -584,15 +584,15 @@ mod tests {
         assert_eq!(current[0].code, [Some(3.0), None, None, None]);
     }
 
-    /// D12, C 1499 and `validobs`: a result of exactly 0.0 is no value. With `tt` -1, `ttb` 1,
-    /// `p` 1 and `q` -1 the value is (1 - 1)/2 = 0.
+    /// C 1499 and `validobs`: a result of exactly 0.0 is no value. With `tt` -1, `ttb` 1, `p`
+    /// 1 and `q` -1 the value is (1 - 1)/2 = 0.
     #[test]
     fn a_zero_result_is_none() {
         assert_eq!(merge(Some(1.0), Some(-1.0), false, (-1.0, 1.0)), None);
         assert_eq!(merge(Some(1.0), Some(-3.0), false, (-1.0, 1.0)), Some(-1.0));
     }
 
-    /// D13, C 1485-1488: a current record without a saved record of its satellite does not
+    /// C 1485-1488: a current record without a saved record of its satellite does not
     /// change, and the saved record is found by its satellite, not by its place. The current
     /// records are G01 and G02, the saved ones G02 and G03.
     #[test]
@@ -613,11 +613,11 @@ mod tests {
         assert_eq!(current[1].code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// D14 and L3, C 1482 and 1494-1495 with the ionosphere-free combination (one slot): all
-    /// the options of the function are on in one call: a satellite with a saved record and
-    /// one without, a slip bit in `lli[1]` of both records (not read), the residuals of both
-    /// kinds, and a second satellite whose saved record has the slip bit in `lli[0]` (read).
-    /// Only slot 0 changes; slot 1 keeps its values.
+    /// C 1482 and 1494-1495 with the ionosphere-free combination (one slot): all the options
+    /// of the function are on in one call: a satellite with a saved record and one without,
+    /// a slip bit in `lli[1]` of both records (not read), the residuals of both kinds, and a
+    /// second satellite whose saved record has the slip bit in `lli[0]` (read). Only slot 0
+    /// changes; slot 1 keeps its values.
     #[test]
     fn with_one_slot_only_the_first_slot_and_its_flag_count() {
         let mut records = records_of(&[1, 2, 3], [0, LLI_SLIP, 0, 0]);
@@ -644,8 +644,8 @@ mod tests {
         assert_eq!(current[2], difference([1.0, 10.0], [2.0, 20.0]));
     }
 
-    /// D15 and L2, C 1494 and 1499: a NaN residual is not "no value". A NaN current or saved
-    /// residual gives NaN, a NaN time difference gives NaN, and none of them panics.
+    /// C 1494 and 1499: a NaN residual is not "no value". A NaN current or saved residual
+    /// gives NaN, a NaN time difference gives NaN, and none of them panics.
     #[test]
     fn a_nan_residual_gives_nan() {
         let nan = f64::NAN;
@@ -666,8 +666,8 @@ mod tests {
         assert!(merge(Some(1.0), Some(3.0), false, (nan, nan)).is_some_and(f64::is_nan));
     }
 
-    /// D16, C 1482-1493: the slots from `slots` on do not change, also when the saved values
-    /// and the flags would change them. With 2 slots of 4 the slots 2 and 3 keep their values.
+    /// C 1482-1493: the slots from `slots` on do not change, also when the saved values and
+    /// the flags would change them. With 2 slots of 4 the slots 2 and 3 keep their values.
     #[test]
     fn the_slots_from_the_slot_count_on_do_not_change() {
         let records = records_of(&[1], [0, 0, LLI_SLIP, 0]);
