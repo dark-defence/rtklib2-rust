@@ -3627,12 +3627,13 @@ SHA-256 values of the Mac and of the machine are equal, and `copy` printed
   7df16eec45acf664d266908117be1f53b6ae467870bdc10433a1f4f8b8239932  c-msvc.tar
   83ad3acdaa153b50bd308f2a3987ad43db248bc8f73b6c0a5c393650df5af753  c-clang.tar
 
-For each tree <T> in m, msvc and clang (the tag is the same word; the script runs the four cargo commands with `--offline --locked`, with the target folder
-target-<T>, and writes `out\<T>-exit.txt`, `out\<T>-suite-debug.log`,
+For each tree <T> in m, msvc and clang (the tag is the same word; the script runs the
+four cargo commands of comparison B of section 16 (c) with `--offline --locked`, with
+the target folder target-<T>, and writes `out\<T>-exit.txt`, `out\<T>-suite-debug.log`,
 `out\<T>-suite-release.log`, `out\<T>-t1-debug.log` and `out\<T>-t1-release.log`):
 
-  ssh -F <config> <vm> 'cd /d C:\rr\<role> && call test_port.cmd <T> <T>'
-  scp -F <config> '<vm>:C:/rr/<role>/out/<file>' <H>/out/   (for each of the five files of the tree)
+  ssh -F <config> <vm> 'cd /d C:\rr\<pass> && call test_port.cmd <T> <T>'
+  scp -F <config> '<vm>:C:/rr/<pass>/out/<file>' <H>/out/   (for each of the five files of the tree)
 
 The lines of test T1 and the check of the trees (the log is
 <H>/out/<T>-t1-<debug|release>.log for T1 and <H>/out/<T>-suite-<debug|release>.log for
@@ -3655,10 +3656,10 @@ Static check of the port (tree m; the target folder is target-m). Each `--no-run
 command prints `Executable tests\rtk_reference.rs (<path>)`; <test program> is that
 <path> with its one `/` written as `\`:
 
-  ssh -F <config> <vm> 'cd /d C:\rr\<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run'
-  ssh -F <config> <vm> 'cd /d C:\rr\<role>\port-m && set "CARGO_TARGET_DIR=C:\rr\<role>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run'
-  ssh -F <config> <vm> 'call "<vcvars>" >nul && dumpbin /nologo /imports <test program> > C:\rr\<role>\out\imports-port-<debug|release>.txt'
-  scp -F <config> '<vm>:C:/rr/<role>/out/imports-port-<debug|release>.txt' <H>/out/
+  ssh -F <config> <vm> 'cd /d C:\rr\<pass>\port-m && set "CARGO_TARGET_DIR=C:\rr\<pass>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --no-run'
+  ssh -F <config> <vm> 'cd /d C:\rr\<pass>\port-m && set "CARGO_TARGET_DIR=C:\rr\<pass>\target-m" && cargo test --offline --locked -p rtklib2-formats --test rtk_reference --release --no-run'
+  ssh -F <config> <vm> 'call "<vcvars>" >nul && dumpbin /nologo /imports <test program> > C:\rr\<pass>\out\imports-port-<debug|release>.txt'
+  scp -F <config> '<vm>:C:/rr/<pass>/out/imports-port-<debug|release>.txt' <H>/out/
 
 Calibration (step 8):
 
@@ -3692,8 +3693,8 @@ with `core.autocrlf=false`. Five more notes:
      default shell is cmd.exe. In one `cmd` line `%errorlevel%` is expanded before the
      line runs, so the `.cmd` files read it on its own line, after the command.
   2. The `.cmd` files need CR LF line ends (cmd.exe can miss a label in a file with LF
-     only). The copies in this file have LF line ends;
-     convert them with the `perl` command above before the first copy.
+     only). The copies in this file have LF line ends; convert them with the `perl`
+     command above before the first copy.
   3. The C program prints its progress to the console, and a run of `run_c.cmd` returns
      a long text; only the file `exit_codes.txt` and the files in the raw folder count.
   4. `cl`, `clang`, `link` and `dumpbin` are on the path only inside `<vcvars>`;
@@ -3851,11 +3852,11 @@ again.
 
 (d) Programs
 
-SHA-256 of the programs. They depend on the text of <ref> (section 10: `__FILE__` in `src/lambda.c`); they are not compared with section 14
-or section 16. They also change with every link: the header of a Windows program holds
-the time of the link, and a second build of the same source in these runs differed only
-in those bytes. So these values name only the programs of this run; a repeat gets other
-values.
+SHA-256 of the programs. They depend on the text of <ref> (section 10: `__FILE__` in
+`src/lambda.c`); they are not compared with section 14 or section 16. They also change
+with every link: the header of a Windows program holds the time of the link, and a
+second build of the same source in these runs differed only in those bytes. So these
+values name only the programs of this run; a repeat gets other values.
 
   6dcf98ff9500d7c8b3cd1b8c74f5ee616051a4a7965a5594df02340136ba9d89  V (MSVC)  reference\bin-msvc\rnx2rtkp.exe
   c414fbae1058ffe9864a8acb3f42aa2363bd51a2caac3e6d05f97aa6934e2658  K (Clang) reference\bin-clang\rnx2rtkp.exe
@@ -3894,10 +3895,11 @@ imports `sincos`, which Windows does not have):
   Test program of the port (rtk_reference, debug):   asin atan atan2 cos exp fmod pow sin tan
   Test program of the port (rtk_reference, release): asin atan atan2 cos exp fmod pow sin tan
 
-Lines of the map file of the MSVC link that name a function of the math library (by a fixed pattern; all of them are from `ucrt:api-ms-win-crt-math-l1-1-0.dll`).
-V has no line for `sqrt` (`/O2` makes the instruction
-`fsqrt`; part (j)) and the pattern has no `round`, which V also imports; K imports
-`sqrt`:
+Lines of the map file of the MSVC link that name a function of the math library (the
+pattern of the `grep -i -E` command on `rnx2rtkp.map` in part (c); all of them are from
+`ucrt:api-ms-win-crt-math-l1-1-0.dll`). V has no line for `sqrt` (read, not checked:
+`/O2` makes the instruction `fsqrt`; part (j)) and the pattern has no `round`, which V
+also imports; K imports `sqrt`:
 
   0001:00050078 asin 0000000140051078 f ucrt:api-ms-win-crt-math-l1-1-0.dll
   0001:00050084 atan 0000000140051084 f ucrt:api-ms-win-crt-math-l1-1-0.dll
@@ -4112,17 +4114,17 @@ the same bytes):
   621fa5d9edd791614f68845b6ca2c965faf776cf7e8b67a3e7bdee9f8f827292  rtk_multi_static.pos.stat
   dafd03dc3e87fb53ef2e9e75e67fb397189564a508b4c38ebc1a4fe52aa72ca1  spp_vel_str1.pos
 
-The run rtk_gps_kin. K1: the 120 epochs are
-the same in M and in V (k1: 120 lines, `cmp` exit 0), the first solution line is equal
-(k2: `cmp` exit 0), and k3 prints `epoch 7 1316 518610.000 M-Q 4 Z-Q 2` and `q 1`: in one
-epoch the status is 4 in M and 2 in V (and in K). The time text differs in 24 solution
-lines. Lines of the files in M, V, K: rtk_gps_kin.pos 130, 130, 130;
-rtk_gps_kin.pos.stat 1864, 1860, 1860; rtk_gps_kin_trace.txt 5174, 5163, 5163. Lines
-`$SAT` of the status files: 1504, 1500, 1500. The run rtk_gps_kin is kinematic with
-dynamics; its filter is ill-conditioned, so a last bit can change its later epochs.
-Outside a release build on macOS on ARM64 the tests hold the solution of the port in
-this run only at its first epoch (and the age column, which comes from the input times);
-its other values are information. K1 holds for V and for K.
+The run rtk_gps_kin. K1: the 120 epochs are the same in M and in V (k1: 120 lines, `cmp`
+exit 0), the first solution line is equal (k2: `cmp` exit 0), and k3 prints
+`epoch 7 1316 518610.000 M-Q 4 Z-Q 2` and `q 1`: in one epoch the status is 4 in M and 2
+in V (and in K). The time text differs in 24 solution lines. Lines of the files in M, V,
+K: rtk_gps_kin.pos 130, 130, 130; rtk_gps_kin.pos.stat 1864, 1860, 1860;
+rtk_gps_kin_trace.txt 5174, 5163, 5163. Lines `$SAT` of the status files: 1504, 1500,
+1500. The run rtk_gps_kin is kinematic with dynamics; its filter is ill-conditioned, so
+a last bit can change its later epochs. Outside a release build on macOS on ARM64 the
+tests hold the solution of the port in this run only at its first epoch (and the age
+column, which comes from the input times); its other values are information. K1 holds
+for V and for K.
 
 (f) V against K
 
@@ -4277,11 +4279,12 @@ Checks D1 to D4 (V and K give the same lines):
 
 (h) Outcome
 
-Result: B(V) holds (both workspace
-commands pass the rule, both rtk_reference commands end with exit 0, the variance
-holds), the calibration holds, and no rule X applies. The three files of the run
-rtk_gps_kin were not counted for rule X (rule K1 above). The three tests of part (g2) failed as comparison A predicts. These
-results are measured on these runs on this platform.
+Result: B(V) holds (both workspace commands pass the rule, both rtk_reference commands
+end with exit 0, the variance holds), and the calibration holds. Apart from the three
+files of the run rtk_gps_kin (rule K1 above), no line of `files.txt` of comparison A has
+`OTHER-STRUCTURE` or `length-differs=1` (a text that is not a number differs). The three
+tests of part (g2) failed as comparison A predicts. These results are measured on these
+runs on this platform.
 
 (i) Normalizations of the C output of Windows
 
@@ -4392,14 +4395,15 @@ Input
 Runs
   Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
   ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the worktree for these runs). The programs are called by absolute path. <bin> and <out> are as in section
-  10: <out> is a new empty folder outside the repository. The input path is exactly
-  testdata/raw/ubx_20080526.ubx: convbin writes it into the header lines "log:" of
-  every file (src/convrnx.c lines 355 to 364), so another folder or another path text
-  gives other bytes outside the run time. With -o and -n given, convbin makes no other
-  output name (app/consapp/convbin/convbin.c lines 206 to 207 and 211 to 294), so no
-  SBAS file is written. The 8 files are copied to testdata/reference/. No options file,
-  no -k file, no -trace.
+  folder is the repository root (the root of the worktree for these runs). The programs
+  are called by absolute path. <bin> and <out> are as in section 10: <out> is a new
+  empty folder outside the repository. The input path is exactly
+  testdata/raw/ubx_20080526.ubx: convbin writes it into the header lines "log:" of every
+  file (src/convrnx.c lines 355 to 364), so another folder or another path text gives
+  other bytes outside the run time. With -o and -n given, convbin makes no other output
+  name (app/consapp/convbin/convbin.c lines 206 to 207 and 211 to 294), so no SBAS file
+  is written. The 8 files are copied to testdata/reference/. No options file, no -k
+  file, no -trace.
 
   u1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/ubx_20080526_304.obs -n <out>/ubx_20080526_304.nav testdata/raw/ubx_20080526.ubx
   u2  <bin>/convbin -r ubx -v 2.11 -od -os -oi -o <out>/ubx_20080526_211.obs -n <out>/ubx_20080526_211.nav testdata/raw/ubx_20080526.ubx
