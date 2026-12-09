@@ -352,10 +352,10 @@ fn local_navigation() {
 /// (`src/rinex.c:2972-2986`).
 const M_TO_KM: f64 = 1E3;
 
-/// Checks one value of a GLONASS record: `|x - p| <= 0.51 * 10^(E-12)` as `assert_gps_record`
-/// does (the fixed rule of 19147 of RR-13 with the printed-zero rule of RR-29). It has its
-/// own text and its own `#[track_caller]` line for each value that the caller names. The
-/// text holds no data.
+/// Checks one value of a GLONASS record: `|x - p| <= 0.51 * 10^(E-12)` as
+/// `assert_gps_record` does (the fixed rule of 19147 of RR-13 with the printed-zero rule of
+/// RR-29). It has its own text and its own `#[track_caller]` line for each value that the
+/// caller names. The text holds no data.
 #[track_caller]
 fn same_gnav_value(x: f64, p: &NavValue) {
     assert!(
@@ -470,9 +470,9 @@ fn local_glonass_records() {
     }
 }
 
-/// Checks one value of a Galileo record: `|x - p| <= 0.51 * 10^(E-12)` as `assert_gps_record`
-/// does. It has its own text and its own `#[track_caller]` line for each value that the
-/// caller names. The text holds no data.
+/// Checks one value of a Galileo record: `|x - p| <= 0.51 * 10^(E-12)` as
+/// `assert_gps_record` does. It has its own text and its own `#[track_caller]` line for
+/// each value that the caller names. The text holds no data.
 #[track_caller]
 fn same_galileo_value(x: f64, p: &NavValue) {
     assert!(
