@@ -3,8 +3,8 @@
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
 //! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] and RXM-RAW to [`RxmRaw`] (an epoch),
 //! RXM-SFRBX to [`SfrbxDecoder`] with the time of the last epoch (navigation data), GPS
-//! RXM-SFRB the same way as an SFRBX message. The session of `rtklib2-stream` uses it; the
-//! converter is to use it. It does no input or output and uses only `core` and `alloc`.
+//! RXM-SFRB the same way as an SFRBX message. The session of `rtklib2-stream` uses it. It
+//! does no input or output and uses only `core` and `alloc`.
 //!
 //! # Routing
 //!
