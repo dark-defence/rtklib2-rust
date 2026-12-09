@@ -610,6 +610,26 @@ impl StreamServer {
         Ok(())
     }
 
+    /// The status of every stream and log now.
+    #[must_use]
+    pub fn status(&self) -> ServerStatus {
+        let copy = |status: &SharedStatus| lock(status).clone();
+        ServerStatus {
+            streams: self.streams.iter().map(copy).collect(),
+            logs: self.logs.iter().map(|log| log.as_ref().map(copy)).collect(),
+        }
+    }
+
+    /// Ends every thread, closes the streams and the logs, and gives the last status.
+    ///
+    /// Waits until each thread has ended its current call (KD-SV4): a stream that
+    /// waits in `write` delays the return up to its own time limit.
+    #[must_use]
+    pub fn stop(mut self) -> ServerStatus {
+        self.shutdown();
+        self.status()
+    }
+
     fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         for handle in self.handles.drain(..) {
