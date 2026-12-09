@@ -69,7 +69,7 @@ const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
 ];
 
 /// Index of GPS in `RNX_SYSTEMS`. C: `RNX_SYS_GPS`, `src/rtklib.h:141`. Version 2 has one
-/// one type list, GPS list (`src/rinex.c:2099`, `2497`).
+/// type list, GPS list (`src/rinex.c:2099`, `2497`).
 const RNX_SYS_GPS: usize = 0;
 
 /// Most satellites of epoch that writer takes. C: `MAXOBS`, `src/rtklib.h:253`, loop

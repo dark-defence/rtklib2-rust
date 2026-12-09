@@ -194,7 +194,7 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
 ///
 /// E14: no effect. Values: `%14.3f` of `fmod`, `%14.4f`, `%9.2f`, calendar fields of
 /// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`): C
-/// `pow(10.0,n)` and port `powi` give exact 1e7, so the threshold has the same bits (E14
+/// `pow(10.0,n)` and port `powi` give exact 1e7, so threshold has same bits (E14
 /// item 8). No platform math function on path.
 #[test]
 fn round_trip_c_files() {
@@ -939,7 +939,6 @@ fn obs_types_that_do_not_fit() {
 // ---------------------------------------------------------------------------------
 // Epoch records. Expected text: by hand from `outrnxobsb`, `src/rinex.c:2472-2594`, and
 // `outrnxobsf`, `src/rinex.c:2357-2372`.
-// ---------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------
 
 /// Width of one observation field: `%14.3f`, LLI digit, strength digit.
