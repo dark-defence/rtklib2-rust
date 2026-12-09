@@ -23,4 +23,6 @@ pub mod ubx;
 
 pub mod navmsg;
 
+pub mod timetag;
+
 pub use error::Error;
