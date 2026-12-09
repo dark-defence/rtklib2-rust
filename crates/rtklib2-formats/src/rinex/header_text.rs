@@ -1,13 +1,14 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Header lines that the RINEX observation writer and the RINEX navigation writer share.
+//! Header lines of the RINEX observation writer; the navigation writer (RR-102) is to use
+//! the same ones.
 //!
-//! One owner for the lines with one C format: version and type line, `PGM / RUN BY /
-//! DATE`, `COMMENT`, `END OF HEADER`. Obs header: `src/rinex.c:2299-2307`, `2354`. Nav
-//! header: `src/rinex.c:2746-2769`, `2774`. All text goes into a `core::fmt::Write`.
+//! One owner for lines with one C format: version and type line, `PGM / RUN BY / DATE`,
+//! `COMMENT`, `END OF HEADER`. Obs header: `src/rinex.c:2299-2307`, `2354`. Nav header:
+//! `src/rinex.c:2746-2769`, `2774`. Text goes into `core::fmt::Write`.
 //!
-//! Known difference KD-O1: width and cut of a text field (`%-20.20s`) count chars, C
-//! counts bytes. Same for ASCII text.
+//! Known difference KD-O1: width and cut of text field (`%-20.20s`) count chars; C counts
+//! bytes. Same for ASCII.
 
 use core::fmt::{self, Write};
 

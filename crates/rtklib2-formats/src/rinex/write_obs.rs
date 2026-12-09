@@ -3,29 +3,41 @@
 //! RINEX observation writer: header and epoch records, text of C.
 //!
 //! Port of `outrnxobsh` (header, `src/rinex.c:2280-2355`) and `outrnxobsb` (epoch,
-//! `src/rinex.c:2472-2594`) with their helpers. Text goes into a `core::fmt::Write`; no
-//! file, no clock (epic D3, D9). Versions 2.10, 2.11, 2.12 and 3.00 to 3.05.
+//! `src/rinex.c:2472-2594`) with their helpers. Text goes into `core::fmt::Write`; no
+//! file, no clock (epic D3, D9). Versions 2.10, 2.11, 2.12, 3.00 to 3.05.
+//!
+//! Version 2 mask rule (`src/rinex.c:2497-2501`, `2529-2531`): satellite filter uses GPS
+//! mask and GPS type list for every system; field write uses mask of satellite system.
+//!
+//! [`Error::TextWrite`]: sink failed. Text written before the failure stays in `out`.
 //!
 //! # Known differences from C
 //!
-//! * KD-O1: a text field is cut and padded by chars, C counts bytes (`%-20.20s`). Same
-//!   for ASCII.
-//! * KD-O2: a version outside 2.10 to 2.12 and 3.00 to 3.05 gives
+//! * KD-O1: text field cut and padded by chars; C counts bytes (`%-20.20s`). Same for
+//!   ASCII.
+//! * KD-O2: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
 //!   [`Error::UnsupportedVersion`]. C writes any number (epic D8).
-//! * KD-O3: a list of observation types that does not fit the version, or a type text
-//!   that is not 2 or 3 ASCII chars, gives [`Error::ObsTypes`]. C has one list for
-//!   version 2 and takes the text as it is.
-//! * KD-O4: the phase shift of every type is 0 (the header has no field for it). C takes
+//! * KD-O3: type list that does not fit the version, or type text that is not 2 or 3
+//!   ASCII chars, gives [`Error::ObsTypes`]. C has one list for version 2, takes text as
+//!   is.
+//! * KD-O4: phase shift of every type is 0 (header has no field for it). C takes
 //!   `opt->shift`; `convbin` never sets `phshift`, so `setopt_phshift` does not run
-//!   (`src/convrnx.c:851-853`). The shift `dL` of the record is 0 too
-//!   (`src/rinex.c:2550`).
-//! * KD-O5: the strength digit is always blank. C writes it from `Pstd` and `Lstd`
+//!   (`src/convrnx.c:851-853`). Record shift `dL` is 0 too (`src/rinex.c:2550`).
+//! * KD-O5: strength digit always blank. C writes it from `Pstd` and `Lstd`
 //!   (`src/rinex.c:2557-2565`); [`SignalObs`] has no deviation field.
 //! * KD-O6: epoch flag 5 (event record, `outrinexevent`, `src/rinex.c:2508-2510`,
-//!   `2588-2589`) is not written. RR-111 adds it. [`write_obs_epoch`] writes flag 0.
-//! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`) and of 64 chars
+//!   `2588-2589`) not written. RR-111 adds it. [`write_obs_epoch`] writes flag 0.
+//! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`), none of 64 chars
 //!   per comment before the cut to 60.
-//! * K4: [`Time::to_calendar`] floors, C divides toward zero; they differ only before 1970.
+//! * KD-O8: NaN value prints `NaN`; C `printf` prints `nan` (or `-nan` on some systems).
+//!   Same rule as `.pos` writer (`crate::pos`). Infinite observation value is NaN after
+//!   modulo (C `fmod(obs,1e9)`, `src/rinex.c:2363`), so prints `NaN` too. Infinite
+//!   GLONASS bias (`%8.3f`, `src/rinex.c:2219`): `inf` or `-inf` in both. C path has no
+//!   filter: RXM-RAWX takes `prMes`, `cpMes`, `doMes` as sent (`src/rcv/ublox.c:444-446`;
+//!   only `trkStat` sets 0, `:456-457`), `convobs` passes them on
+//!   (`src/convrnx.c:1038-1098`), `outrnxobsb` writes them (`src/rinex.c:2559`, `2565`,
+//!   `2568`).
+//! * K4: [`Time::to_calendar`] floors, C divides toward zero; differ only before 1970.
 
 use core::fmt::Write;
 
@@ -183,17 +195,16 @@ const RADOME_COLUMN: usize = 16;
 /// Width of the antenna type buffer of `igsanttype`. C: `buff[21]`, `src/rinex.c:2234`.
 const ANTENNA_TYPE_WIDTH: usize = 20;
 
-/// Fewest and most chars of an observation type text. C: `tobs[4]`, `src/rtklib.h:1015`;
-/// the code part is read at `tobs[1]` (`src/rinex.c:2427`, `2432`).
+/// Fewest and most chars of an observation type text. C: `tobs[4]` of `rnxopt_t`,
+/// `src/rtklib.h:1186`; code part read at `tobs[1]` (`src/rinex.c:2427`, `2432`).
 const TYPE_TEXT_LENGTHS: core::ops::RangeInclusive<usize> = 2..=3;
-
-/// First PRN of QZSS. C: `MINPRNQZS`, `src/rtklib.h:195`.
-const FIRST_PRN_QZSS: u8 = 193;
 
 /// Number taken from the PRN of an SBAS satellite. C: `prn-100`, `src/rinex.c:195`.
 const SBAS_ID_OFFSET: u8 = 100;
 
-/// Label of the line `MARKER NAME`. C: `src/rinex.c:2308`.
+// Header labels. C: `src/rinex.c:2308-2345` (`MARKER NAME` to `TIME OF LAST OBS`),
+// `2094` (`# / TYPES OF OBSERV`), `2115` (`SYS / # / OBS TYPES`), `2157`
+// (`SYS / PHASE SHIFT`), `2185` (`GLONASS SLOT / FRQ #`), `2215` (`GLONASS COD/PHS/BIS`).
 const LABEL_MARKER_NAME: &str = "MARKER NAME";
 const LABEL_MARKER_NUMBER: &str = "MARKER NUMBER";
 const LABEL_MARKER_TYPE: &str = "MARKER TYPE";
@@ -346,7 +357,8 @@ pub struct ObsHeader {
     pub systems: Vec<System>,
     /// The observation types (`nobs`, `tobs`).
     pub types: ObsTypes,
-    /// Codes that are switched off (`mask` with `0`); empty is the C default, all on.
+    /// Codes switched off (`mask` with `0`); empty = C default, all on. Version 2: filter
+    /// of satellite uses GPS mask, field uses mask of satellite system (module doc).
     pub masked: Vec<(System, Code)>,
     /// Interval (s); written when above 0 (`tint`).
     pub interval: Option<f64>,
@@ -408,16 +420,15 @@ fn rnx_index(system: System) -> Option<usize> {
         .position(|&candidate| candidate == system)
 }
 
-/// The id of a satellite in a RINEX record: the system letter and two digits. C:
-/// `sat2code`, `src/rinex.c:188-202`. SBAS is `S` and the PRN minus 100 (line 195).
+/// Id of satellite in RINEX record. C: `sat2code`, `src/rinex.c:188-202`. Same text as
+/// [`Satellite`] `Display` (C `satno2id`, `src/rtkcmn.c:508-522`), except SBAS: `S` and
+/// PRN minus 100 (`src/rinex.c:195`).
 pub(crate) fn rinex_satellite_id(satellite: Satellite) -> String {
-    let prn = satellite.prn();
-    let (letter, number) = match satellite.system() {
-        System::Qzss => ('J', prn - FIRST_PRN_QZSS + 1),
-        System::Sbas => ('S', prn - SBAS_ID_OFFSET),
-        system => (system.letter(), prn),
-    };
-    format!("{letter}{number:02}")
+    if satellite.system() == System::Sbas {
+        format!("S{:02}", satellite.prn() - SBAS_ID_OFFSET)
+    } else {
+        satellite.to_string()
+    }
 }
 
 /// Checks the version, the lists of types and their texts. KD-O2, KD-O3.
@@ -681,17 +692,17 @@ fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), 
     Ok(())
 }
 
-/// Writes the header of a RINEX observation file.
+/// Writes header of RINEX observation file.
 ///
-/// C: `outrnxobsh`, `src/rinex.c:2280-2355`. The lines come in the order of C. The version
-/// gates: `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, the two GLONASS lines
-/// from 3.02. A version that is not 2.10 to 2.12 or 3.00 to 3.05 gives
-/// [`Error::UnsupportedVersion`] (version 4.00 too), and lists of types that do not fit
-/// the version give [`Error::ObsTypes`]; nothing is written then. Known differences: the
-/// list in the module doc (KD-O1 to KD-O7).
+/// C: `outrnxobsh`, `src/rinex.c:2280-2355`. Lines in C order. Version gates:
+/// `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS lines from 3.02.
+/// Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`].
+/// Type lists that do not fit version: [`Error::ObsTypes`]. Both write nothing.
+/// [`Error::TextWrite`]: sink failed; text before the failure stays in `out`. Known
+/// differences: module doc (KD-O1 to KD-O8).
 ///
-/// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; they differ
-/// only before 1970 (the two time lines).
+/// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; differ only
+/// before 1970 (the two time lines).
 pub fn write_obs_header(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> {
     check_header(header)?;
     let version = header.version;
@@ -834,20 +845,21 @@ struct Selected<'a> {
     signals: &'a [SignalObs],
 }
 
-/// Writes one epoch of a RINEX observation file: the epoch line and the record of each
-/// satellite. Flag 0 only (KD-O6).
+/// Writes one epoch of RINEX observation file: epoch line, then record of each satellite.
+/// Flag 0 only (KD-O6).
 ///
-/// C: `outrnxobsb`, `src/rinex.c:2472-2594`, with `obsindex` and `outrnxobsf`. A satellite
+/// C: `outrnxobsb`, `src/rinex.c:2472-2594`, with `obsindex` and `outrnxobsf`. Satellite
 /// is written when its system is in [`ObsHeader::systems`], it is not in
-/// [`ObsHeader::excluded`], and one type of the header matches one of its signals; at most
-/// 96 satellites. The satellites keep the order of the epoch. A signal is chosen by the
-/// order of [`SignalObs`] in the satellite (C: the order of the slots). An epoch with no
-/// written satellite writes nothing. The epoch time is rounded to 7 decimals as
-/// `time2epoch_n` (it takes the text of [`Time::format`]). The header gives version,
-/// types, systems, mask and exclusions. The errors are those of [`write_obs_header`].
+/// [`ObsHeader::excluded`], and one header type matches one of its signals; at most 96
+/// satellites. Version 2: filter uses GPS mask and GPS type list for every system
+/// (`src/rinex.c:2497-2501`); field uses mask of satellite system (`2529-2531`). Order of
+/// epoch kept. Signal chosen by order of [`SignalObs`] in satellite (C: slot order).
+/// Epoch with no written satellite writes nothing. Epoch time rounded to 7 decimals as
+/// `time2epoch_n` (text of [`Time::format`]). Errors: those of [`write_obs_header`],
+/// also [`Error::TextWrite`] (text before the failure stays in `out`).
 ///
-/// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; they differ
-/// only before 1970. Other known differences: module doc.
+/// Known difference K4: [`Time::to_calendar`] floors, C divides toward zero; differ only
+/// before 1970. Other known differences: module doc.
 pub fn write_obs_epoch(
     out: &mut impl Write,
     header: &ObsHeader,
@@ -966,9 +978,9 @@ fn write_epoch_line(
 mod tests {
     use super::*;
 
-    /// Source of the expected ids: C `sat2code`, `src/rinex.c:192-198`, with
-    /// `MINPRNQZS` 193 and the SBAS offset 100 (`src/rtklib.h:195`, `src/rinex.c:195`).
-    /// Each row is a system, a C PRN and the id that the format of its line gives.
+    /// By hand from `src/rinex.c:192-198` (`sat2code`) with `MINPRNQZS` 193
+    /// (`src/rtklib.h:195`) and SBAS offset 100 (`src/rinex.c:195`). Row: system, C PRN,
+    /// id that the format of its line gives.
     #[test]
     fn satellite_id_by_c_format() {
         let rows = [
@@ -986,6 +998,17 @@ mod tests {
         for (system, prn, expected) in rows {
             let satellite = Satellite::new(system, prn).unwrap();
             assert_eq!(rinex_satellite_id(satellite), expected);
+        }
+    }
+
+    /// KD-O8: NaN and infinite value print `NaN`, no panic. Source: KD-O8 (Rust
+    /// `std::fmt` text; C text differs by C library, so no C value).
+    #[test]
+    fn non_finite_value_prints_nan() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut text = String::new();
+            write_field(&mut text, Some(value), Some(0)).unwrap();
+            assert_eq!(text, "           NaN  ");
         }
     }
 }

@@ -194,8 +194,9 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
 /// -ho -hr -ha -hp -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03 without SBAS
 /// (`-y S`).
 ///
-/// E14: no effect. The values are written with `%14.3f` of `fmod`, `%14.4f`, `%9.2f`
-/// and calendar fields of `floor`; none goes through a platform math function.
+/// E14: no effect. Values: `%14.3f` of `fmod`, `%14.4f`, `%9.2f`, calendar fields of
+/// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`) is an exact
+/// power of ten (E14 item 8); port uses `powi`. No platform math function on the path.
 #[test]
 fn round_trip_c_files() {
     let comments = vec![
@@ -317,10 +318,6 @@ fn right(text: &str, width: usize) -> String {
 /// A header line of the C layout: the content padded to 60, then the label padded to 20.
 fn l80(content: &str, label: &str) -> String {
     format!("{}{}", pad(content, CONTENT_WIDTH), pad(label, LABEL_WIDTH))
-}
-
-fn sat_id(system: System, prn: u8) -> Satellite {
-    Satellite::new(system, prn).unwrap()
 }
 
 /// Types of version 3 from a list of systems and their type texts.
@@ -692,7 +689,9 @@ fn interval_line() {
 }
 
 /// By hand from `src/rinex.c:2339-2345`: `  %04.0f    %02.0f    %02.0f    %02.0f    %02.0f
-///   %010.7f     %-12s` with the system text `GPS`; the second is not rounded.
+///   %010.7f     %-12s` with the system text `GPS`. `time2epoch` has no carry and no
+/// rounding to the next second (unlike `time2epoch_n` of the epoch line): second 59.99999996
+/// prints `60.0000000` and keeps the minute.
 #[test]
 fn time_lines() {
     let text = header_text(&header(304, ObsTypes::new()));
@@ -707,6 +706,15 @@ fn time_lines() {
         labelled(&text, "TIME OF LAST OBS"),
         vec![l80(
             "  2010    12    31    23    59   59.5000000     GPS",
+            "TIME OF LAST OBS"
+        )]
+    );
+    let mut h = header(304, ObsTypes::new());
+    h.last = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]) + 0.99999996;
+    assert_eq!(
+        labelled(&header_text(&h), "TIME OF LAST OBS"),
+        vec![l80(
+            "  2010    12    31    23    59   60.0000000     GPS",
             "TIME OF LAST OBS"
         )]
     );
@@ -812,9 +820,9 @@ fn glonass_bias_line() {
     assert!(labelled(&header_text(&h), label).is_empty());
 }
 
-/// Whole header of the made-up header with no value set, version 3.04, from the lines of
-/// `src/rinex.c:2288-2354` in their order. Also the E12 test: the header is built with
-/// `ObsHeader::new` and `ObsTypes::new`, and fields are set by assignment.
+/// By hand from `src/rinex.c:2288-2354`: whole made-up header with no value set, version
+/// 3.04, lines in C order. Also the E12 test: header built with `ObsHeader::new` and
+/// `ObsTypes::new`, fields set by assignment.
 #[test]
 fn whole_header_in_c_order() {
     let mut h = ObsHeader::new(304, ObsTypes::new(), time(FIRST), time(LAST));
@@ -960,13 +968,6 @@ fn pseudorange_only(code: Code, value: f64) -> SignalObs {
     }
 }
 
-fn satellite(system: System, prn: u8, signals: Vec<SignalObs>) -> SatObs {
-    SatObs {
-        satellite: sat_id(system, prn),
-        signals,
-    }
-}
-
 fn epoch(calendar: [f64; 6], satellites: Vec<SatObs>) -> ObsEpoch {
     ObsEpoch {
         time: time(calendar),
@@ -1012,7 +1013,7 @@ fn version_3_epoch_and_record() {
     let h = header(304, types3(&[(System::Gps, &GPS_TYPES)]));
     let e = epoch(
         FIRST,
-        vec![satellite(
+        vec![convbin::sat_obs(
             System::Gps,
             5,
             vec![signal(Code::L1C, VALUES, 0)],
@@ -1051,7 +1052,7 @@ fn lli_digit_of_the_phase_field() {
     for (lli, digit) in rows {
         let e = epoch(
             FIRST,
-            vec![satellite(
+            vec![convbin::sat_obs(
                 System::Gps,
                 1,
                 vec![signal(Code::L1C, VALUES, lli)],
@@ -1102,7 +1103,7 @@ fn value_forms_of_a_field() {
     for (value, lli, text) in rows {
         let e = epoch(
             FIRST,
-            vec![satellite(System::Gps, 1, vec![phase(value, lli)])],
+            vec![convbin::sat_obs(System::Gps, 1, vec![phase(value, lli)])],
         );
         let record = ["G01", &text, "\n"].concat();
         assert_eq!(
@@ -1128,18 +1129,18 @@ fn satellite_selection() {
         ]),
     );
     h.systems = vec![System::Gps, System::Galileo, System::Glonass];
-    h.excluded = vec![sat_id(System::Gps, 3)];
+    h.excluded = vec![convbin::satellite(System::Gps, 3)];
     let p = |code| vec![pseudorange_only(code, 20000000.0)];
     let e = epoch(
         FIRST,
         vec![
-            satellite(System::Gps, 18, p(Code::L1C)),
-            satellite(System::Gps, 3, p(Code::L1C)),
-            satellite(System::Gps, 5, p(Code::L2W)),
-            satellite(System::Galileo, 7, p(Code::L1X)),
-            satellite(System::BeiDou, 6, p(Code::L2I)),
-            satellite(System::Glonass, 2, p(Code::L1C)),
-            satellite(System::Gps, 9, p(Code::L1C)),
+            convbin::sat_obs(System::Gps, 18, p(Code::L1C)),
+            convbin::sat_obs(System::Gps, 3, p(Code::L1C)),
+            convbin::sat_obs(System::Gps, 5, p(Code::L2W)),
+            convbin::sat_obs(System::Galileo, 7, p(Code::L1X)),
+            convbin::sat_obs(System::BeiDou, 6, p(Code::L2I)),
+            convbin::sat_obs(System::Glonass, 2, p(Code::L1C)),
+            convbin::sat_obs(System::Gps, 9, p(Code::L1C)),
         ],
     );
     let value = field("20000000.000", "");
@@ -1161,7 +1162,7 @@ fn epoch_without_satellites_writes_nothing() {
     assert_eq!(epoch_text(&h, &none), "");
     let other = epoch(
         FIRST,
-        vec![satellite(
+        vec![convbin::sat_obs(
             System::Gps,
             1,
             vec![pseudorange_only(Code::L2W, 2e7)],
@@ -1200,7 +1201,7 @@ fn at_most_96_satellites() {
         (System::BeiDou, 2),
     ] {
         for prn in 1..=last {
-            sats.push(satellite(system, prn, one()));
+            sats.push(convbin::sat_obs(system, prn, one()));
         }
     }
     assert_eq!(sats.len(), 97);
@@ -1223,7 +1224,7 @@ fn code_mask() {
     let e = epoch(
         FIRST,
         vec![
-            satellite(
+            convbin::sat_obs(
                 System::Gps,
                 1,
                 vec![
@@ -1231,7 +1232,7 @@ fn code_mask() {
                     pseudorange_only(Code::L2W, 2.0e7),
                 ],
             ),
-            satellite(System::Gps, 2, vec![pseudorange_only(Code::L1C, 1.0e7)]),
+            convbin::sat_obs(System::Gps, 2, vec![pseudorange_only(Code::L1C, 1.0e7)]),
         ],
     );
     let expected = [
@@ -1247,8 +1248,8 @@ fn code_mask() {
     let e = epoch(
         FIRST,
         vec![
-            satellite(System::Glonass, 4, vec![pseudorange_only(Code::L1C, 1.0e7)]),
-            satellite(System::Gps, 4, vec![pseudorange_only(Code::L1C, 1.0e7)]),
+            convbin::sat_obs(System::Glonass, 4, vec![pseudorange_only(Code::L1C, 1.0e7)]),
+            convbin::sat_obs(System::Gps, 4, vec![pseudorange_only(Code::L1C, 1.0e7)]),
         ],
     );
     let expected = [
@@ -1262,7 +1263,7 @@ fn code_mask() {
     h.masked = vec![(System::Gps, Code::L1C)];
     let e = epoch(
         FIRST,
-        vec![satellite(
+        vec![convbin::sat_obs(
             System::Glonass,
             4,
             vec![pseudorange_only(Code::L1C, 1.0e7)],
@@ -1321,7 +1322,7 @@ fn version_2_type_matching() {
         h.systems = vec![system];
         let e = epoch(
             FIRST,
-            vec![satellite(
+            vec![convbin::sat_obs(
                 system,
                 match system {
                     Qzss => 193,
@@ -1348,7 +1349,11 @@ fn version_3_type_matching() {
     for (code, found) in [(Code::L1W, true), (Code::L1C, false), (Code::L2W, false)] {
         let e = epoch(
             FIRST,
-            vec![satellite(System::Gps, 3, vec![pseudorange_only(code, 2e7)])],
+            vec![convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![pseudorange_only(code, 2e7)],
+            )],
         );
         assert_eq!(!epoch_text(&h, &e).is_empty(), found, "{code:?}");
     }
@@ -1372,7 +1377,10 @@ fn first_matching_signal_wins() {
         phase: Some(200.0),
         ..first.clone()
     };
-    let e = epoch(FIRST, vec![satellite(System::Gps, 3, vec![first, second])]);
+    let e = epoch(
+        FIRST,
+        vec![convbin::sat_obs(System::Gps, 3, vec![first, second])],
+    );
     let expected = [
         " 08 05 26 05 59 24.9990000  0  1G03\n".to_string(),
         format!("{}\n", field("100.000", "")),
@@ -1390,7 +1398,7 @@ fn version_2_epoch_lines() {
     let h = header(211, types2(&["C1", "L1", "D1", "S1", "C2", "L2"]));
     let sats: Vec<SatObs> = (1..=13)
         .map(|prn| {
-            satellite(
+            convbin::sat_obs(
                 System::Gps,
                 prn,
                 vec![pseudorange_only(Code::L1C, 2e7 + f64::from(prn))],
@@ -1428,7 +1436,7 @@ fn version_2_year_has_two_digits() {
     ] {
         let e = epoch(
             [year, 1.0, 2.0, 3.0, 4.0, 5.0],
-            vec![satellite(
+            vec![convbin::sat_obs(
                 System::Gps,
                 1,
                 vec![pseudorange_only(Code::L1C, 1.0)],
@@ -1446,7 +1454,7 @@ fn version_2_year_has_two_digits() {
 fn epoch_time_rounds_to_7_decimals() {
     let h = header(304, types3(&[(System::Gps, &["C1C"])]));
     let one = || {
-        vec![satellite(
+        vec![convbin::sat_obs(
             System::Gps,
             1,
             vec![pseudorange_only(Code::L1C, 1.0)],
@@ -1467,8 +1475,8 @@ fn epoch_time_rounds_to_7_decimals() {
     }
 }
 
-/// The satellite ids of a record follow `sat2code`, `src/rinex.c:192-198`: SBAS 120 is
-/// `S20` and QZSS 193 is `J01`.
+/// By hand from `sat2code`, `src/rinex.c:192-198`: SBAS 120 is `S20` (line 195), QZSS 193
+/// is `J01` (line 196).
 #[test]
 fn record_ids_of_sbas_and_qzss() {
     let mut h = header(
@@ -1479,8 +1487,8 @@ fn record_ids_of_sbas_and_qzss() {
     let e = epoch(
         FIRST,
         vec![
-            satellite(System::Sbas, 120, vec![pseudorange_only(Code::L1C, 1.0)]),
-            satellite(System::Qzss, 193, vec![pseudorange_only(Code::L1C, 1.0)]),
+            convbin::sat_obs(System::Sbas, 120, vec![pseudorange_only(Code::L1C, 1.0)]),
+            convbin::sat_obs(System::Qzss, 193, vec![pseudorange_only(Code::L1C, 1.0)]),
         ],
     );
     let text = epoch_text(&h, &e);

@@ -1,9 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! RINEX readers, the observation writer and the helpers that they share.
+//! RINEX readers with their byte helpers, and the observation writer (text, KD-O1).
 //!
 //! Column positions are the ones of the RINEX 2.11 and RINEX 3 documents and of the C reader
-//! (`src/rinex.c` of RTKLIB-EX). All helpers work on bytes, because a RINEX line can
+//! (`src/rinex.c` of RTKLIB-EX). All reader helpers work on bytes, because a RINEX line can
 //! hold bytes that are not UTF-8 (for example in a `COMMENT` line), and a column
 //! position can cut a multi-byte character.
 
