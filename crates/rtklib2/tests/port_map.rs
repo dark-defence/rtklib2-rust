@@ -73,7 +73,7 @@ const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
 ];
 /// Number of left-out public rows (PM-D12).
 const LEFT_OUT_ROWS: usize = 37;
-/// The longest area name (PM-D4).
+/// Largest allowed length of an area name in characters (PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
 /// The four library crates whose code and tests a row may name (PM-D6, PM-D7).
