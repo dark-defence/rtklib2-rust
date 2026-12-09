@@ -281,4 +281,140 @@ mod tests {
         }
         assert!(Rtcm3Frame::from_payload(&payload_of(2)).is_ok());
     }
+
+    /// Keep-alive frame: payload length 0, CRC good (planner literal, own bit writer).
+    const KEEP_ALIVE: [u8; 6] = [0xD3, 0x00, 0x00, 0x47, 0xEA, 0x4B];
+
+    /// Frame of message 1005 with a 19-byte payload (planner literal; the CRC-24Q of the
+    /// first 22 bytes is 0x78A89E).
+    const FRAME_1005: [u8; 25] = [
+        0xD3, 0x00, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
+        0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0x78, 0xA8, 0x9E,
+    ];
+
+    /// The same frame with the 6 reserved bits set to 1 (byte 1 = 0xFC). C does not read
+    /// them (`src/rtcm.c:291`). CRC 0xFA9BF4 (planner literal).
+    const FRAME_1005_RESERVED: [u8; 25] = [
+        0xD3, 0xFC, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
+        0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0xFA, 0x9B, 0xF4,
+    ];
+
+    /// All frames of a byte stream, pushed in pieces of `piece` bytes.
+    fn read_all(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
+        let mut reader = Rtcm3Reader::new();
+        let mut frames = Vec::new();
+        for chunk in bytes.chunks(piece) {
+            reader.push(chunk);
+            while let Some(frame) = reader.next_frame() {
+                frames.push(frame);
+            }
+        }
+        (frames, reader)
+    }
+
+    /// The bytes of a frame with the CRC of `crc24q` (test helper only; the owner of the
+    /// writer is a later task).
+    fn frame_bytes(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = Rtcm3Frame::from_payload(payload).unwrap().buff().to_vec();
+        let crc = crc24q(&bytes);
+        bytes.extend_from_slice(&crc.to_be_bytes()[1..]);
+        bytes
+    }
+
+    /// KD-RC2: the keep-alive frame is dropped and counted.
+    #[test]
+    fn short_frame_is_dropped_and_counted() {
+        let (frames, _) = read_all(&KEEP_ALIVE, 6);
+        assert!(frames.is_empty());
+        let mut reader = Rtcm3Reader::new();
+        reader.push(&KEEP_ALIVE);
+        assert!(reader.next_frame().is_none());
+        let stats = reader.stats();
+        assert_eq!(
+            (stats.short_frames, stats.skipped_bytes, stats.frames),
+            (1, 6, 0)
+        );
+    }
+
+    /// A literal frame comes out whole and byte by byte; the helper gives the same bytes.
+    #[test]
+    fn literal_frame_is_read_in_any_split() {
+        for piece in [25, 1, 7] {
+            let (frames, reader) = read_all(&FRAME_1005, piece);
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].number(), 1005);
+            assert_eq!(frames[0].payload(), &FRAME_1005[3..22]);
+            assert_eq!(reader.stats().frames, 1);
+        }
+        assert_eq!(frame_bytes(&FRAME_1005[3..22]), FRAME_1005);
+    }
+
+    /// KD-RC1: a false start `D3 00 05` fails the CRC and the good frame after it is found.
+    #[test]
+    fn bad_crc_keeps_the_good_frame_inside() {
+        let mut bytes = vec![0x00, 0xD3, 0x00, 0x05];
+        bytes.extend_from_slice(&FRAME_1005);
+        let (frames, reader) = read_all(&bytes, bytes.len());
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].number(), 1005);
+        let stats = reader.stats();
+        assert_eq!((stats.bad_crc, stats.frames), (1, 1));
+        // skipped: 1 byte 0x00, the false 0xD3, and the 2 bytes 0x00 0x05 before the frame
+        assert_eq!(stats.skipped_bytes, 4);
+    }
+
+    /// A frame without its last byte is not returned; the last byte completes it.
+    #[test]
+    fn cut_frame_waits_for_its_last_byte() {
+        let mut reader = Rtcm3Reader::new();
+        reader.push(&FRAME_1005[..24]);
+        assert!(reader.next_frame().is_none());
+        reader.push(&FRAME_1005[24..]);
+        assert_eq!(reader.next_frame().map(|f| f.number()), Some(1005));
+        assert!(reader.next_frame().is_none());
+    }
+
+    /// The reserved bits are not checked (`src/rtcm.c:291` reads bits 14 to 23 only).
+    #[test]
+    fn reserved_bits_are_not_checked() {
+        let (frames, _) = read_all(&FRAME_1005_RESERVED, 25);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].payload(), &FRAME_1005[3..22]);
+    }
+
+    /// The longest payload (1023 bytes) is a frame.
+    #[test]
+    fn longest_payload_is_a_frame() {
+        let bytes = frame_bytes(&payload_of(MAX_PAYLOAD));
+        assert_eq!(bytes.len(), HEADER_LEN + MAX_PAYLOAD + CRC_LEN);
+        let (frames, _) = read_all(&bytes, 100);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].payload().len(), MAX_PAYLOAD);
+    }
+
+    /// Skipped + returned + held bytes are the pushed bytes, and the split of the stream
+    /// does not change the frames.
+    #[test]
+    fn stats_add_up_and_split_does_not_matter() {
+        let mut bytes = b"junk".to_vec();
+        bytes.extend_from_slice(&FRAME_1005);
+        bytes.extend_from_slice(&KEEP_ALIVE);
+        bytes.extend_from_slice(&[0xD3, 0x00, 0x13, 0x01]);
+        bytes.extend_from_slice(&frame_bytes(&payload_of(40)));
+        bytes.extend_from_slice(&FRAME_1005[..10]);
+        let (whole, reader) = read_all(&bytes, bytes.len());
+        for piece in [1, 3, 64] {
+            let (frames, other) = read_all(&bytes, piece);
+            assert_eq!(frames, whole);
+            assert_eq!(other.stats(), reader.stats());
+        }
+        let stats = reader.stats();
+        // the literal frame and the made frame; the false start `D3 00 13 01` fails the CRC
+        assert_eq!(whole.len(), 2);
+        assert_eq!((stats.bad_crc, stats.short_frames), (1, 1));
+        let returned: usize = whole.iter().map(|f| f.buff().len() + CRC_LEN).sum();
+        let held = reader.buf.len() - reader.start;
+        assert_eq!(stats.skipped_bytes as usize + returned + held, bytes.len());
+        assert_eq!(held, 10);
+    }
 }
