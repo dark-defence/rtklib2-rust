@@ -47,6 +47,8 @@ pub enum Error {
         /// any part.
         text: String,
     },
+    /// The stream kind or a stream option is not supported yet. Holds its name.
+    Unsupported(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -66,6 +68,7 @@ impl fmt::Display for Error {
             Error::InvalidPathPart { part, text } => {
                 write!(f, "bad stream path part {part}: {text}")
             }
+            Error::Unsupported(what) => write!(f, "stream not supported yet: {what}"),
         }
     }
 }
