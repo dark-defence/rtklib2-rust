@@ -915,6 +915,30 @@ mod tests {
         }
     }
 
+    /// The L1 code bit of the L1-only messages: 1002 stores `code?CODE_L1P:CODE_L1C`
+    /// (`src/rtcm3.c:381`) and 1010 the same (`src/rtcm3.c:686`).
+    #[test]
+    fn l1_only_messages_store_the_l1_code_bit() {
+        for (field, code) in [(0, Code::L1C), (1, Code::L1P)] {
+            let gps = L1 {
+                code: field,
+                ..SAT5
+            };
+            let frame = message(&GPS, TYPE_1002, 515_220_000, (0, 1), &[(gps, None)]);
+            let epoch = epoch_of(&mut gps_decoder(), &frame);
+            assert_eq!(epoch.satellites[0].signals[0].code, code);
+            let glo = L1 {
+                code: field,
+                ..GLO3
+            };
+            let frame = message(&GLONASS, TYPE_1010, 7_600_000, (0, 1), &[(glo, None)]);
+            let mut decoder = Rtcm3Decoder::new();
+            decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+            let epoch = epoch_of(&mut decoder, &frame);
+            assert_eq!(epoch.satellites[0].signals[0].code, code);
+        }
+    }
+
     /// Message 1010 (`src/rtcm3.c:650-689`): the L1 fields only, no flag. The first channel
     /// stays in the table (`src/rtcm3.c:670-672`); a channel above 6 has no frequency in C
     /// (`code2freq_GLO`, `src/rtkcmn.c:629`), so the phase is 0 and the value is `None`,
