@@ -80,25 +80,25 @@ pub(super) const MAX_TEXT: usize = 31;
 const TEXT_COUNT: usize = 5;
 
 /// Width of the GLONASS code-phase alignment flag (`src/rtcm3.c:2626`).
-const ALIGN_BITS: usize = 1;
+pub(super) const ALIGN_BITS: usize = 1;
 
 /// Bits after the alignment flag that C skips (`i+= 1+3`, `src/rtcm3.c:2626`).
-const ALIGN_GAP_BITS: usize = 3;
+pub(super) const ALIGN_GAP_BITS: usize = 3;
 
 /// Width of the bias mask of 1230 (`src/rtcm3.c:2627`).
-const MASK_BITS: usize = 4;
+pub(super) const MASK_BITS: usize = 4;
 
 /// Width of a GLONASS code-phase bias (`src/rtcm3.c:2642`).
-const BIAS_BITS: usize = 16;
+pub(super) const BIAS_BITS: usize = 16;
 
 /// Number of GLONASS code-phase biases (`j<4`, `src/rtcm3.c:2640`).
-const BIAS_COUNT: usize = 4;
+pub(super) const BIAS_COUNT: usize = 4;
 
 /// Value of a bias that means "invalid" (`bias!=-32768`, `src/rtcm3.c:2643`).
-const BIAS_INVALID: i32 = -32768;
+pub(super) const BIAS_INVALID: i32 = -32768;
 
 /// Step of a GLONASS code-phase bias in m (`bias*0.02`, `src/rtcm3.c:2644`).
-const BIAS_STEP: f64 = 0.02;
+pub(super) const BIAS_STEP: f64 = 0.02;
 
 /// Bits of 1230 up to the mask: the message is too short when `i+20>=rtcm->len*8`
 /// (`src/rtcm3.c:2621`).

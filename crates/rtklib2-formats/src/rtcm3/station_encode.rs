@@ -10,8 +10,9 @@
 use super::encoder::{Rtcm3Encoder, floor_i64, round_i64};
 use super::frame::NUMBER_BITS;
 use super::station::{
-    ANT_HEIGHT_BITS, CHAR_BITS, COUNT_BITS, ITRF_BITS, MAX_TEXT, POSITION_STEP, SETUP_BITS,
-    STATION_ID_BITS, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033,
+    ALIGN_BITS, ALIGN_GAP_BITS, ANT_HEIGHT_BITS, BIAS_BITS, BIAS_COUNT, BIAS_INVALID, BIAS_STEP,
+    CHAR_BITS, COUNT_BITS, ITRF_BITS, MASK_BITS, MAX_TEXT, POSITION_STEP, SETUP_BITS,
+    STATION_ID_BITS, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
 use crate::navmsg::bits::{BITS_38_HIGH, BITS_38_LOW, BITS_38_SCALE, BitWriter};
@@ -50,6 +51,16 @@ const QUARTER_CYCLE_BITS: usize = 2;
 /// Quarter cycle indicator: always 0 (`src/rtcm3e.c:545`).
 const QUARTER_CYCLE: u32 = 0;
 
+/// Reserved bits of message 1230: always 0 (`src/rtcm3e.c:2636`).
+const RESERVED_1230: u32 = 0;
+
+/// Mask of the GLONASS signals of message 1230: always 15 (`src/rtcm3e.c:2621`, `2637`).
+const SIGNAL_MASK: u32 = 15;
+
+/// Largest bias in units that a 16-bit signed field holds (`bias[j]>32767`,
+/// `src/rtcm3e.c:2629`).
+const BIAS_MAX: i64 = 32767;
+
 /// The reason of the error for a position that the 38-bit field cannot hold (KD-RW2).
 const REASON_POSITION: &str = "station position is not finite or is outside the 38-bit field";
 
@@ -83,6 +94,18 @@ impl Rtcm3Encoder {
         self.write_reference_station(writer, TYPE_1006)?;
         writer.unsigned(ANT_HEIGHT_BITS, height_units(self.station.antenna_height));
         Ok(())
+    }
+
+    /// Message 1230: the GLONASS code-phase alignment flag and four biases (C
+    /// `encode_type1230`, `src/rtcm3e.c:2619-2644`).
+    pub(super) fn encode_1230(&self, writer: &mut BitWriter) {
+        self.write_header(writer, TYPE_1230);
+        writer.unsigned(ALIGN_BITS, u32::from(self.station.glonass_code_phase_align));
+        writer.unsigned(ALIGN_GAP_BITS, RESERVED_1230);
+        writer.unsigned(MASK_BITS, SIGNAL_MASK);
+        for bias in &self.station.glonass_code_phase_bias[..BIAS_COUNT] {
+            writer.signed(BIAS_BITS, bias_units(*bias));
+        }
     }
 
     /// The message number and the station id, the start of every station message
@@ -161,6 +184,15 @@ fn write_text(writer: &mut BitWriter, text: &str) {
     writer.unsigned(COUNT_BITS, bytes.len() as u32);
     for &byte in bytes {
         writer.unsigned(CHAR_BITS, u32::from(byte));
+    }
+}
+
+/// A GLONASS code-phase bias of message 1230 in units of 0.02 m (`src/rtcm3e.c:2628-2631`):
+/// the rounded bias, or -32768 (invalid) when it is outside the 16-bit field or NaN (KD-RW3).
+fn bias_units(bias: f64) -> i32 {
+    match round_i64(bias / BIAS_STEP) {
+        Some(units) if units > i64::from(BIAS_INVALID) && units <= BIAS_MAX => units as i32,
+        _ => BIAS_INVALID,
     }
 }
 

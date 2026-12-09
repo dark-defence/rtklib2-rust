@@ -16,6 +16,7 @@
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
+//! - KD-RW1 to KD-RW5: [`Rtcm3Encoder`].
 //!
 //! ```
 //! use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};

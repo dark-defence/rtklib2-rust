@@ -4,7 +4,9 @@
 //! `encode_rtcm3`.
 
 use super::frame::Rtcm3Frame;
-use super::station::{StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033};
+use super::station::{
+    StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
+};
 use crate::Error;
 use crate::navmsg::bits::BitWriter;
 
@@ -27,6 +29,10 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// writes `rtcm->staid` (`src/rtcm3e.c:535`); the field `station_id` of the station is not
 /// written. The fields `itrf`, `delta_type` and `delta` of the station are not written
 /// either.
+///
+/// Message 1230 writes the alignment flag, 3 reserved bits 0, the signal mask 15 and the four
+/// biases as `ROUND(bias / 0.02)` in 16 bits; a bias outside the field is written as -32768
+/// (`src/rtcm3e.c:2625-2641`).
 ///
 /// Messages 1007, 1008 and 1033 write each text as a count and its bytes, up to the first 0
 /// byte and at most 31 (`src/rtcm3e.c:585`, `593-596`); a longer text is cut. The antenna
@@ -59,6 +65,9 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// - KD-RW2: messages 1005 and 1006 give [`Error::Rtcm3`] when a coordinate is not finite or
 ///   `coordinate / 0.0001` is outside the 38-bit field (below -2^37, or 2^37 and above). C
 ///   converts `floor(value/64.0)` to `int` there, which is undefined (`src/rtcm3e.c:98`).
+/// - KD-RW3: a GLONASS code-phase bias that is NaN is written as -32768 (invalid). C `ROUND`
+///   of NaN is undefined (`src/rtcm3e.c:62`, `2628`), so the C value depends on compiler and
+///   CPU.
 /// - KD-RW4: a new encoder has the GLONASS alignment flag off and the four biases 0
 ///   ([`StationInfo::default`]). C `init_rtcm` sets neither (`src/rtcm.c:76-86`), so a 1230
 ///   of C before any station data writes what the memory holds.
@@ -125,6 +134,7 @@ impl Rtcm3Encoder {
             TYPE_1007 => self.encode_1007(&mut writer),
             TYPE_1008 => self.encode_1008(&mut writer),
             TYPE_1033 => self.encode_1033(&mut writer),
+            TYPE_1230 => self.encode_1230(&mut writer),
             _ => {
                 return Err(Error::Rtcm3 {
                     number,
