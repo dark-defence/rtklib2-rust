@@ -734,4 +734,93 @@ mod tests {
             other => panic!("no epoch: {other:?}"),
         }
     }
+
+    /// Message 1004 (`src/rtcm3.c:394-453`) with two satellites and a satellite that has no
+    /// number (GPS 33). Values by hand from the fields of `SAT5` and `SAT5_L2`:
+    /// L1 phase = 21005472.06 * 1575420000 / 299792458 - 2.6275177 = 110384498.0818537
+    /// cycles; L2 phase = 21005472.06 * 1227600000 / 299792458 + 1 * 1227600000 /
+    /// 299792458 = 86013900.7514859 cycles (decimal arithmetic outside this code). The L2
+    /// lock time 0 after 0 is a loss of lock (LLI 1); the L1 lock time 40 is not. SBAS: the
+    /// field 45 is PRN 125; pseudorange 2000000 * 0.02 = 40000 m; phase -524288 and
+    /// difference -8192 are "not valid".
+    #[test]
+    fn type_1004_gives_both_bands_and_skips_invalid_fields() {
+        let sbas = L1 {
+            prn: 45,
+            code: 0,
+            fcn: 0,
+            pr: 2_000_000,
+            ppr: -524_288,
+            lock: 0,
+            amb: 0,
+            cnr: 0,
+        };
+        let sbas_l2 = L2 {
+            code: 0,
+            pr_diff: -8192,
+            ppr: -524_288,
+            lock: 5,
+            cnr: 4,
+        };
+        let unknown = L1 { prn: 33, ..SAT5 };
+        let sats = [
+            (SAT5, Some(SAT5_L2)),
+            (sbas, Some(sbas_l2)),
+            (unknown, Some(SAT5_L2)),
+        ];
+        let frame = message(&GPS, TYPE_1004, 515_220_000, (0, 3), &sats);
+        let mut decoder = gps_decoder();
+        let epoch = epoch_of(&mut decoder, &frame);
+        assert_eq!(epoch.satellites.len(), 2);
+        assert_eq!(epoch.time.to_gps_week(), (1562, 515_220.0));
+        let gps = &epoch.satellites[0];
+        assert_eq!(gps.satellite, Satellite::new(System::Gps, 5).unwrap());
+        let (l1, l2) = (&gps.signals[0], &gps.signals[1]);
+        assert_eq!((l1.code, l2.code), (Code::L1P, Code::L2W));
+        assert!((l1.pseudorange.unwrap() - 21_005_472.06).abs() < 1e-6);
+        assert!((l2.pseudorange.unwrap() - 21_005_462.06).abs() < 1e-6);
+        assert!((l1.phase.unwrap() - 110_384_498.081_853_68).abs() < 1e-6);
+        assert!((l2.phase.unwrap() - 86_013_900.751_485_88).abs() < 1e-6);
+        assert_eq!((l1.snr, l2.snr), (Some(45.0), Some(35.0)));
+        assert_eq!((l1.lli, l2.lli), (0, 1));
+        assert_eq!(l1.doppler, None);
+        let sbas = &epoch.satellites[1];
+        assert_eq!(sbas.satellite, Satellite::new(System::Sbas, 125).unwrap());
+        let (l1, l2) = (&sbas.signals[0], &sbas.signals[1]);
+        assert_eq!((l1.code, l2.code), (Code::L1C, Code::L2X));
+        assert!((l1.pseudorange.unwrap() - 40_000.0).abs() < 1e-6);
+        assert_eq!((l2.pseudorange, l1.phase, l2.phase), (None, None, None));
+        assert_eq!((l1.snr, l2.snr), (None, Some(1.0)));
+        // the flag of a complete epoch is set by 1004 (`src/rtcm3.c:451`)
+        assert!(decoder.obs_complete);
+    }
+
+    /// Message 1002 (`src/rtcm3.c:344-384`): the L1 fields only, and no flag of a complete
+    /// epoch (C does not set `obsflag` here). The L2 code field of 1004 is an L2 code table
+    /// `L2X, L2P, L2D, L2W`.
+    #[test]
+    fn type_1002_gives_l1_only_and_leaves_the_flag() {
+        let frame = message(&GPS, TYPE_1002, 515_220_000, (0, 1), &[(SAT5, None)]);
+        let mut decoder = gps_decoder();
+        let epoch = epoch_of(&mut decoder, &frame);
+        assert_eq!(epoch.satellites[0].signals.len(), 1);
+        assert!(
+            (epoch.satellites[0].signals[0].phase.unwrap() - 110_384_498.081_853_68).abs() < 1e-6
+        );
+        assert!(!decoder.obs_complete);
+        for (field, code) in [
+            (0, Code::L2X),
+            (1, Code::L2P),
+            (2, Code::L2D),
+            (3, Code::L2W),
+        ] {
+            let l2 = L2 {
+                code: field,
+                ..SAT5_L2
+            };
+            let frame = message(&GPS, TYPE_1004, 515_221_000, (0, 1), &[(SAT5, Some(l2))]);
+            let epoch = epoch_of(&mut gps_decoder(), &frame);
+            assert_eq!(epoch.satellites[0].signals[1].code, code);
+        }
+    }
 }
