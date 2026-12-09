@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
-use rtklib2_stream::ntrip::{NtripClient, NtripSettings, source_table};
+use rtklib2_stream::ntrip::{MAX_SOURCE_TABLE, NtripClient, NtripSettings, source_table};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SHORT_TIMEOUT: Duration = Duration::from_millis(400);
@@ -38,7 +38,7 @@ fn caster(handler: Handler) -> Caster {
     let port = listener.local_addr().unwrap().port();
     let (release, wait) = mpsc::channel();
     let thread = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept_before(&listener);
         let request = read_request(&mut stream);
         handler(&mut stream, &wait);
         request
@@ -47,6 +47,27 @@ fn caster(handler: Handler) -> Caster {
         port,
         release,
         thread,
+    }
+}
+
+/// Accepts one connection; panics when none comes in `TIMEOUT`, so that a client that
+/// failed before it connected makes the test fail, not hang.
+fn accept_before(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // Some systems keep the flag of the listener on the new stream.
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(start.elapsed() < TIMEOUT, "no connection to the caster");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => panic!("accept failed: {error}"),
+        }
     }
 }
 
@@ -145,7 +166,10 @@ fn ntrip_connect_request_with_user_and_write_all() {
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), b"$GPGGA,1*");
     let request = caster.finish();
     let agent = format!("rtklib2/{VERSION}");
-    assert_eq!(request, client_request("MOUNT", "user", "pw", &agent, None));
+    assert_eq!(
+        request,
+        client_request("MOUNT", "user", "pw", &agent, None).unwrap()
+    );
     let text = String::from_utf8(request).unwrap();
     assert!(text.contains("\r\nAuthorization: Basic dXNlcjpwdw==\r\n"));
     // The agent line has the crate version, once.
@@ -198,10 +222,10 @@ fn ntrip_connect_refusals_are_typed() {
             .unwrap();
     }));
     let result = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT);
-    assert!(matches!(
-        result,
-        Err(Error::NtripRefused(Refusal::Unauthorized))
-    ));
+    assert!(
+        matches!(result, Err(Error::NtripRefused(Refusal::Unauthorized))),
+        "{result:?}"
+    );
     c.finish();
     // Source table for a mountpoint request.
     let c = caster(Box::new(|stream, wait| {
@@ -211,10 +235,10 @@ fn ntrip_connect_refusals_are_typed() {
         let _ = wait.recv_timeout(TIMEOUT);
     }));
     let result = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT);
-    assert!(matches!(
-        result,
-        Err(Error::NtripRefused(Refusal::NoMountpoint))
-    ));
+    assert!(
+        matches!(result, Err(Error::NtripRefused(Refusal::NoMountpoint))),
+        "{result:?}"
+    );
     c.finish();
     // Answer of 32767 bytes with no status (KD-N1 of the message module).
     let c = caster(Box::new(|stream, wait| {
@@ -222,7 +246,10 @@ fn ntrip_connect_refusals_are_typed() {
         let _ = wait.recv_timeout(TIMEOUT);
     }));
     let result = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT);
-    assert!(matches!(result, Err(Error::NtripRefused(Refusal::TooLong))));
+    assert!(
+        matches!(result, Err(Error::NtripRefused(Refusal::TooLong))),
+        "{result:?}"
+    );
     c.finish();
 }
 
@@ -310,19 +337,24 @@ fn ntrip_proxy_without_valid_port_is_typed_error() {
     let mut settings = NtripSettings::new("caster.test", "MOUNT");
     // No port: C "port error" (src/stream.c:1472-1476).
     settings.proxy = Some("127.0.0.1".to_owned());
-    assert!(matches!(
-        NtripClient::connect(&settings, TIMEOUT),
-        Err(Error::InvalidPort(text)) if text.is_empty()
-    ));
+    let result = NtripClient::connect(&settings, TIMEOUT);
+    assert!(
+        matches!(&result, Err(Error::InvalidPort(text)) if text.is_empty()),
+        "{result:?}"
+    );
     // A user and a password are no part of a proxy text (KD-NC4, KD-P8).
     settings.proxy = Some("user:pw@127.0.0.1:80".to_owned());
-    assert!(matches!(
-        NtripClient::connect(&settings, TIMEOUT),
-        Err(Error::InvalidPathPart {
-            part: "user and password",
-            ..
-        })
-    ));
+    let result = NtripClient::connect(&settings, TIMEOUT);
+    assert!(
+        matches!(
+            result,
+            Err(Error::InvalidPathPart {
+                part: "user and password",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
     for text in [
         "127.0.0.1:",
         "127.0.0.1:abc",
@@ -330,12 +362,10 @@ fn ntrip_proxy_without_valid_port_is_typed_error() {
         "127.0.0.1:70000",
     ] {
         settings.proxy = Some(text.to_owned());
+        let result = NtripClient::connect(&settings, TIMEOUT);
         assert!(
-            matches!(
-                NtripClient::connect(&settings, TIMEOUT),
-                Err(Error::InvalidPort(_))
-            ),
-            "{text}"
+            matches!(result, Err(Error::InvalidPort(_))),
+            "{text}: {result:?}"
         );
     }
 }
@@ -379,4 +409,161 @@ fn ntrip_settings_defaults() {
     assert!(settings.proxy.is_none());
     assert_eq!(settings.agent, format!("rtklib2/{VERSION}"));
     assert_eq!(settings.read_timeout, Duration::from_millis(50));
+}
+
+/// Largest bytes that a test caster may send: more than `MAX_SOURCE_TABLE`.
+fn table_filler_lines() -> Vec<u8> {
+    // 64 KiB of lines that are no `ENDSOURCETABLE` line and no `STR` line.
+    let mut block = Vec::new();
+    while block.len() < 64 * 1024 {
+        block.extend_from_slice(&[b'x'; 62]);
+        block.extend_from_slice(b"\r\n");
+    }
+    block
+}
+
+#[test]
+fn ntrip_connect_empty_mountpoint_hands_out_the_answer_from_the_first_byte() {
+    let answer: &[u8] = b"SOURCETABLE 200 OK\r\nServer: x\r\n\r\nENDSOURCETABLE\r\n";
+    let caster = caster(Box::new(move |stream, wait| {
+        stream.write_all(answer).unwrap();
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let mut client = NtripClient::connect(&settings(caster.port, ""), TIMEOUT).unwrap();
+    let mut data = Vec::new();
+    let mut buffer = [0u8; 16];
+    let start = Instant::now();
+    while data.len() < answer.len() {
+        let count = client.read(&mut buffer).unwrap();
+        data.extend_from_slice(&buffer[..count]);
+        assert!(start.elapsed() < TIMEOUT, "{data:?}");
+    }
+    assert_eq!(data, answer);
+    let request = String::from_utf8(caster.finish()).unwrap();
+    assert!(request.starts_with("GET / HTTP/1.0\r\n"), "{request}");
+}
+
+#[test]
+fn ntrip_read_hands_out_bytes_of_the_answer_packet_in_buffer_sized_parts() {
+    let caster = caster(Box::new(|stream, wait| {
+        stream
+            .write_all(b"ICY 200 OK\r\n0123456789abcdefghij")
+            .unwrap();
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let mut client = NtripClient::connect(&settings(caster.port, "MOUNT"), TIMEOUT).unwrap();
+    let mut buffer = [0u8; 7];
+    let mut parts = Vec::new();
+    for _ in 0..3 {
+        let count = client.read(&mut buffer).unwrap();
+        parts.push(buffer[..count].to_vec());
+    }
+    // The 20 bytes after the answer line, 7 at a time, none lost.
+    assert_eq!(
+        parts,
+        [b"0123456".to_vec(), b"789abcd".to_vec(), b"efghij".to_vec()]
+    );
+    caster.finish();
+}
+
+#[test]
+fn ntrip_source_table_longer_than_the_limit_is_invalid_data() {
+    let caster = caster(Box::new(|stream, wait| {
+        let _ = stream.write_all(b"SOURCETABLE 200 OK\r\n\r\n");
+        let block = table_filler_lines();
+        for _ in 0..(MAX_SOURCE_TABLE / block.len() + 2) {
+            if stream.write_all(&block).is_err() {
+                break;
+            }
+        }
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let error = source_table(&settings(caster.port, ""), TIMEOUT).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::InvalidData, "{error:?}");
+    caster.finish();
+}
+
+#[test]
+fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
+    let caster = caster(Box::new(|stream, wait| {
+        stream.write_all(b"SOURCETABLE 200 OK\r\n\r\n").unwrap();
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let mut long_read = settings(caster.port, "");
+    long_read.read_timeout = TIMEOUT;
+    let start = Instant::now();
+    let error = source_table(&long_read, SHORT_TIMEOUT).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
+    assert!(start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(1));
+    caster.finish();
+}
+
+#[test]
+fn ntrip_timeout_too_large_for_the_clock_is_invalid_input() {
+    // No caster: the check comes before any connection.
+    let settings = NtripSettings::new("127.0.0.1", "MOUNT");
+    let error = NtripClient::connect(&settings, Duration::MAX).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::InvalidInput, "{error:?}");
+    let error = source_table(&settings, Duration::MAX).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::InvalidInput, "{error:?}");
+}
+
+#[test]
+fn ntrip_client_can_move_to_a_thread() {
+    fn assert_send<T: Send>() {}
+    assert_send::<NtripClient>();
+    assert_send::<NtripSettings>();
+}
+
+#[test]
+fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
+    let caster = caster(Box::new(|stream, wait| {
+        stream.write_all(b"ICY 200 OK\r\n").unwrap();
+        // Read nothing until the test is done.
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let mut client = NtripClient::connect(&settings(caster.port, "MOUNT"), SHORT_TIMEOUT).unwrap();
+    // The zero bytes are not touched until a socket takes them.
+    let bytes = vec![0u8; 64 * 1024 * 1024];
+    let start = Instant::now();
+    let error = client.write_all(&bytes).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
+    assert!(
+        start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    caster.finish();
+}
+
+#[test]
+fn ntrip_request_field_with_a_line_end_opens_no_connection() {
+    // A port that nobody listens on: a connect would give an io error, not this one.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let result = NtripClient::connect(&settings(port, "M\r\nX: 1"), TIMEOUT);
+    assert!(matches!(result, Err(Error::NtripRequest(_))), "{result:?}");
+    let error = result.unwrap_err();
+    assert!(!error.to_string().contains("X: 1"), "{error}");
+    let result = source_table(&settings(port, ""), TIMEOUT);
+    assert!(result.is_err());
+    let mut with_agent = settings(port, "M");
+    with_agent.agent = "a\n".to_owned();
+    let result = source_table(&with_agent, TIMEOUT);
+    assert!(matches!(result, Err(Error::NtripRequest(_))), "{result:?}");
+}
+
+#[test]
+fn ntrip_debug_of_settings_shows_only_the_host_part_of_the_proxy() {
+    let secret = ["prox", "y-sec", "ret"].concat();
+    let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
+    settings.proxy = Some(format!("user:{secret}@127.0.0.1:3128"));
+    let debug = format!("{settings:?}");
+    assert!(!debug.contains(&secret), "{debug}");
+    assert!(debug.contains("127.0.0.1:3128"), "{debug}");
+    settings.proxy = Some("127.0.0.1:3128".to_owned());
+    assert!(format!("{settings:?}").contains("127.0.0.1:3128"));
 }

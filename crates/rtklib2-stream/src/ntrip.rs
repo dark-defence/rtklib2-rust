@@ -4,17 +4,18 @@
 //! [`rtklib2_formats::ntrip`]; this module only runs it over one TCP connection. It
 //! has no reconnect: a stream that connects again is a later task (RR-144).
 //!
-//! C source: `src/stream.c` at the reference commit. `openntrip` (1767) makes the TCP
-//! connection, `waitntrip` (1736) sends the request and waits for the answer, the
-//! answer test is `rspntrip_c` (1679). Default port 2101 is `NTRIP_CLI_PORT` (109).
+//! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
+//! caster address, the default port and the proxy; it opens no connection
+//! (`opentcpcli`, 1462). `waitntrip` (1736) makes the TCP connection (`waittcpcli`,
+//! 1492), sends the request and waits for the answer; the answer test is `rspntrip_c`
+//! (1679). Default port 2101 is `NTRIP_CLI_PORT` (109).
 //!
 //! # Read contract (epic rule E13)
 //!
 //! [`NtripClient::read`]: `Ok(n)` with `n > 0` is data; `Ok(0)` is no data within the
 //! read timeout, or an empty buffer; `Err` means the connection is gone. A close by
 //! the caster is `Err` of kind `UnexpectedEof` with the text `disconnected` (C
-//! `src/stream.c:1530`), never `Ok(0)`. The mapping is
-//! `read_result::map_read_result`.
+//! `src/stream.c:1530`), never `Ok(0)`. The mapping is `read_result::map_read_result`.
 //!
 //! # Passwords
 //!
@@ -31,7 +32,7 @@
 //!   when the caster then closes, C connects again and this client gives `Err` of kind
 //!   `UnexpectedEof`.
 //! - KD-NC2: agent text is `rtklib2/<crate version>` (request line `User-Agent: NTRIP
-//!   rtklib2/<version>`). C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`, 108).
+//!   rtklib2/<version>`). C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`, `src/stream.c:108`).
 //! - KD-NC3: [`source_table`] has no C function. The C table readers (program
 //!   `srctblbrows` and the NTRIP button of the TCP option dialog,
 //!   `app/qtapp/srctblbrows_qt/browsmain.cpp:46-83`,
@@ -51,16 +52,18 @@
 //!   (KD-P11 there). The request URL is `http://<caster>:<port>` (1789-1796).
 //! - KD-NC5: the client tries each address of the host name in order, IPv4 and IPv6,
 //!   until one connects; `timeout` is for all of them together. C makes an IPv4 socket
-//!   and takes the first address of `gethostbyname` (1159, 1170, 1201, 1211). In both,
-//!   the name lookup has no time limit.
+//!   and takes the first address of `gethostbyname` (`src/stream.c` lines 1159, 1170,
+//!   1201, 1211). In both, the name lookup has no time limit.
 //! - KD-NC6: no inactivity timeout. C closes a connection that read and sent no byte for
-//!   `toinact` ms (default 10000, line 272; `waittcpcli`, 1504-1511) and connects again.
+//!   `toinact` ms (default 10000, `src/stream.c:272`; `waittcpcli`, 1504-1511) and
+//!   connects again.
 //!   Here [`NtripClient::read`] gives `Ok(0)` as long as the connection is open; the
 //!   caller decides (the stream that connects again does it, RR-144).
 //! - KD-NC7: [`NtripClient::write_all`] waits until the caster takes all bytes, at most
-//!   the `timeout` of [`NtripClient::connect`], else `Err`. C `send_nb` does not wait
-//!   (`select` with zero time, 1126-1147): it sends what the socket takes now, maybe
-//!   nothing or a part, and the rest is lost.
+//!   the `timeout` of [`NtripClient::connect`] for the whole call, else `Err` of kind
+//!   `TimedOut`. C `send_nb` does not wait (`select` with zero time,
+//!   `src/stream.c:1126-1147`): it sends what the socket takes now, maybe nothing or a
+//!   part, and the rest is lost.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -80,7 +83,7 @@ use crate::read_result::map_read_result;
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_millis(50);
 
-/// Smallest read timeout. A std socket refuses a zero timeout.
+/// Smallest read or write timeout of a socket. A std socket refuses a zero timeout.
 const MIN_READ_TIMEOUT: Duration = Duration::from_millis(1);
 
 /// Text of the error when the caster closes the connection (C `disconnected`,
@@ -92,7 +95,7 @@ const DISCONNECTED: &str = "disconnected";
 /// `app/qtapp/srctblbrows_qt/browsmain.cpp:31`) and use the part they have (KD-NC3).
 pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
-/// Size of one read of the handshake.
+/// Size of one read of the answer and of the source table.
 const HANDSHAKE_READ_SIZE: usize = 4096;
 
 /// Settings of one NTRIP 1.0 client connection.
@@ -149,7 +152,14 @@ impl std::fmt::Debug for NtripSettings {
             .field("port", &self.port)
             .field("mountpoint", &self.mountpoint)
             .field("user", &self.user)
-            .field("proxy", &self.proxy)
+            // Only the part after the last `@`: it may hold a user and a password.
+            .field(
+                "proxy",
+                &self
+                    .proxy
+                    .as_deref()
+                    .and_then(|text| text.rsplit('@').next()),
+            )
             .field("agent", &self.agent)
             .field("read_timeout", &self.read_timeout)
             .finish_non_exhaustive()
@@ -187,6 +197,49 @@ fn read_before(
     map_read_result(buffer.len(), stream.read(buffer), DISCONNECTED)
 }
 
+/// The end of a call that may take `timeout`. A `timeout` that is too large for an
+/// `Instant` (for example `Duration::MAX`) is an `InvalidInput` error.
+fn deadline_after(timeout: Duration) -> Result<Instant, Error> {
+    Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| io_error(std::io::ErrorKind::InvalidInput, "timeout is too large"))
+}
+
+/// Writes all `bytes` in at most the time left to `deadline`. Every write waits at most
+/// the time left (at least [`MIN_READ_TIMEOUT`]). No time left, or a socket that is
+/// full for that time, gives `TimedOut` on every platform (the std kind is `WouldBlock`
+/// on Unix and `TimedOut` on Windows). After an `Err` a part of `bytes` may be sent.
+fn write_before(stream: &mut TcpStream, deadline: Instant, bytes: &[u8]) -> Result<(), Error> {
+    let mut sent = 0;
+    while sent < bytes.len() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io_error(std::io::ErrorKind::TimedOut, "write timeout"));
+        }
+        stream.set_write_timeout(Some(left.max(MIN_READ_TIMEOUT)))?;
+        match stream.write(&bytes[sent..]) {
+            Ok(0) => {
+                return Err(io_error(
+                    std::io::ErrorKind::WriteZero,
+                    "the caster takes no bytes",
+                ));
+            }
+            Ok(count) => sent += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(io_error(std::io::ErrorKind::TimedOut, "write timeout"));
+            }
+            Err(error) => return Err(Error::Io(error)),
+        }
+    }
+    Ok(())
+}
+
 /// TCP connect with a limit for the whole call over all addresses of the name.
 fn tcp_connect(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, Error> {
     let mut last = io_error(
@@ -213,26 +266,31 @@ fn handshake(
     mountpoint: &str,
     timeout: Duration,
 ) -> Result<Handshake, Error> {
-    let deadline = Instant::now() + timeout;
-    let (url, mut stream) = match &settings.proxy {
+    let deadline = deadline_after(timeout)?;
+    // Proxy text, URL and request come first: a bad field opens no connection.
+    let (proxy_address, url) = match &settings.proxy {
         Some(proxy) => {
             // C reads the proxy text as a `tcpcli` text (KD-NC4).
-            let (proxy_host, proxy_port) = plain_tcp(proxy, true)?;
+            let address = plain_tcp(proxy, true)?;
             let port_text = settings.port.to_string();
             let url = proxy_url(&settings.host, Some(&port_text), DEFAULT_CLIENT_PORT);
-            (Some(url), tcp_connect(&proxy_host, proxy_port, deadline)?)
+            (Some(address), Some(url))
         }
-        None => (None, tcp_connect(&settings.host, settings.port, deadline)?),
+        None => (None, None),
     };
-    stream.set_write_timeout(Some(timeout.max(MIN_READ_TIMEOUT)))?;
     let request = client_request(
         mountpoint,
         &settings.user,
         &settings.password,
         &settings.agent,
         url.as_deref(),
-    );
-    stream.write_all(&request)?;
+    )
+    .map_err(Error::NtripRequest)?;
+    let mut stream = match proxy_address {
+        Some((host, port)) => tcp_connect(&host, port, deadline)?,
+        None => tcp_connect(&settings.host, settings.port, deadline)?,
+    };
+    write_before(&mut stream, deadline, &request)?;
     let has_mountpoint = !mountpoint.is_empty();
     let mut received = Vec::new();
     let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
@@ -271,6 +329,8 @@ pub struct NtripClient {
     pending: Vec<u8>,
     /// Bytes of `pending` that are handed out already.
     taken: usize,
+    /// The `timeout` of `connect`; every `write_all` may take that long.
+    timeout: Duration,
 }
 
 impl NtripClient {
@@ -279,7 +339,8 @@ impl NtripClient {
     /// `timeout` limits the connect and the wait for the answer, and later each
     /// [`NtripClient::write_all`] (KD-NC7). After `ICY 200 OK` the client is ready;
     /// bytes of the same packet after the answer line are the first bytes of
-    /// [`NtripClient::read`] (C 1686-1690). With an empty `settings.mountpoint` the
+    /// [`NtripClient::read`] (C `src/stream.c:1686-1690`). With an empty
+    /// `settings.mountpoint` the
     /// caster sends the source table, and [`NtripClient::read`] hands out the answer
     /// bytes from the first byte, as C (it keeps the status line in its buffer,
     /// `src/stream.c:1697-1702`, 1822-1835).
@@ -287,10 +348,15 @@ impl NtripClient {
     /// # Errors
     ///
     /// - [`Error::NtripRefused`]: the caster refused ([`Refusal`]).
-    /// - [`Error::Io`] of kind `TimedOut`: no answer in `timeout`; kind
-    ///   `UnexpectedEof`: the caster closed before the answer is complete.
+    /// - [`Error::Io`] of kind `TimedOut`: no answer in `timeout` (also a zero
+    ///   `timeout`); kind `UnexpectedEof`: the caster closed before the answer is
+    ///   complete; kind `InvalidInput`: no address for the host name, or a `timeout`
+    ///   too large for the clock (for example `Duration::MAX`); other kinds: the
+    ///   operating system refused the lookup, the connect, the write or the read.
     /// - [`Error::InvalidPathPart`] and [`Error::InvalidPort`]: a bad proxy text
     ///   (KD-NC4).
+    /// - [`Error::NtripRequest`]: a text of the request holds a CR, an LF or a 0 byte
+    ///   (KD-N5 of [`rtklib2_formats::ntrip`]); no connection is opened.
     pub fn connect(settings: &NtripSettings, timeout: Duration) -> Result<NtripClient, Error> {
         let Handshake {
             stream,
@@ -307,6 +373,7 @@ impl NtripClient {
             stream,
             pending: received,
             taken: skip,
+            timeout,
         })
     }
 
@@ -324,11 +391,11 @@ impl NtripClient {
     }
 
     /// Writes all `bytes` to the caster (for example a GGA line). Waits at most the
-    /// `timeout` of [`NtripClient::connect`] (KD-NC7); then `Err` of kind `WouldBlock`
-    /// or `TimedOut` (the kind depends on the operating system).
+    /// `timeout` of [`NtripClient::connect`] for the whole call (KD-NC7); then `Err` of
+    /// kind `TimedOut`. After an `Err` a part of `bytes` may be sent: the client is not
+    /// usable; drop it.
     pub fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.stream.write_all(bytes)?;
-        Ok(())
+        write_before(&mut self.stream, deadline_after(self.timeout)?, bytes)
     }
 }
 
@@ -340,9 +407,15 @@ impl NtripClient {
 /// # Errors
 ///
 /// - [`Error::NtripRefused`]: the caster refused.
-/// - [`Error::Io`]: kind `TimedOut` (no answer or no end of table in `timeout`),
-///   `UnexpectedEof` (close before the answer), `InvalidData` (more than
-///   [`MAX_SOURCE_TABLE`] bytes).
+/// - [`Error::Io`]: kind `TimedOut` (no answer or no end of table in `timeout`; also a
+///   zero `timeout`), `UnexpectedEof` (close before the answer), `InvalidData` (more
+///   than [`MAX_SOURCE_TABLE`] bytes with no line `ENDSOURCETABLE`), `InvalidInput` (no
+///   address for the host name, or a `timeout` too large for the clock, for example
+///   `Duration::MAX`); other kinds: the operating system refused the lookup, the
+///   connect, the write or the read.
+/// - [`Error::InvalidPathPart`] and [`Error::InvalidPort`]: a bad proxy text (KD-NC4).
+/// - [`Error::NtripRequest`]: a text of the request holds a CR, an LF or a 0 byte
+///   (KD-N5 of [`rtklib2_formats::ntrip`]); no connection is opened.
 /// - [`Error::SourceTable`]: the table does not parse; also a close before the line
 ///   `ENDSOURCETABLE`.
 pub fn source_table(
@@ -360,23 +433,35 @@ pub fn source_table(
         _ => 0,
     };
     let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
+    // Start of the last line that has no LF yet: lines before it were checked.
+    let mut scanned = header_len;
     loop {
-        let body = source_table_body(&received[header_len..]);
-        if source_table_complete(body) || received.len() >= MAX_SOURCE_TABLE {
+        if source_table_complete(&received[scanned..]) {
             break;
         }
-        match read_before(&mut stream, &mut chunk, deadline, "no end of source table") {
+        if let Some(position) = received[scanned..].iter().rposition(|byte| *byte == b'\n') {
+            scanned += position + 1;
+        }
+        // Cap each read, so that the error at the limit is the same for every read size.
+        let room = MAX_SOURCE_TABLE.saturating_sub(received.len());
+        if room == 0 {
+            return Err(io_error(
+                std::io::ErrorKind::InvalidData,
+                "source table is too long",
+            ));
+        }
+        let want = room.min(chunk.len());
+        match read_before(
+            &mut stream,
+            &mut chunk[..want],
+            deadline,
+            "no end of source table",
+        ) {
             Ok(count) => received.extend_from_slice(&chunk[..count]),
             // The caster closed: parse what came; a cut table is an error there.
             Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(error) => return Err(error),
         }
-    }
-    if received.len() > MAX_SOURCE_TABLE {
-        return Err(io_error(
-            std::io::ErrorKind::InvalidData,
-            "source table is too long",
-        ));
     }
     // The table text is the body (KD-NC3).
     let text = String::from_utf8_lossy(source_table_body(&received[header_len..]));
