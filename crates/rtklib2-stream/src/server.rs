@@ -930,6 +930,37 @@ mod tests {
         message: Option<String>,
         take: Take,
         fail_write: bool,
+        /// `write` waits until the gate is open.
+        gate: Option<Arc<Gate>>,
+    }
+
+    /// A gate that a test holds closed to make `write` wait.
+    struct Gate {
+        open: Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Gate {
+        fn closed() -> Arc<Gate> {
+            Arc::new(Gate {
+                open: Mutex::new(false),
+                changed: std::sync::Condvar::new(),
+            })
+        }
+
+        fn open(&self) {
+            *self.open.lock().unwrap() = true;
+            self.changed.notify_all();
+        }
+
+        /// Waits until the gate is open, at most `TIMEOUT`.
+        fn pass(&self) {
+            let mut open = self.open.lock().unwrap();
+            let start = Instant::now();
+            while !*open && start.elapsed() < TIMEOUT {
+                open = self.changed.wait_timeout(open, TIMEOUT).unwrap().0;
+            }
+        }
     }
 
     impl Drop for TestStream {
@@ -956,6 +987,9 @@ mod tests {
 
         fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
             self.probe.write_calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(gate) = &self.gate {
+                gate.pass();
+            }
             if self.fail_write {
                 return Err(Error::Io(std::io::Error::other("test failure")));
             }
@@ -986,6 +1020,7 @@ mod tests {
             message: None,
             take: Take::All,
             fail_write: false,
+            gate: None,
         };
         (stream, probe)
     }
@@ -1175,6 +1210,51 @@ mod tests {
             let _ = server.stop();
             let sizes = input_probe.read_sizes.lock().unwrap().clone();
             assert!(sizes.iter().all(|size| *size == expected), "{sizes:?}");
+        }
+    }
+
+    #[test]
+    fn slow_output_stops_no_other_stream_but_delays_stop() {
+        // Output 1 waits in `write` on a gate. Output 2 still gets every byte of 200
+        // blocks, and output 1 drops blocks. `stop` waits for the call of output 1.
+        const BLOCKS: usize = 200;
+        const BLOCK: usize = 100;
+        const BATCH: usize = 32;
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some(Arc::clone(&gate));
+        let (fast, fast_probe) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![slow, fast]);
+        // Batches that fit in a queue, so that output 2 never drops a block.
+        for sent in (0..BLOCKS).step_by(BATCH) {
+            let batch = BATCH.min(BLOCKS - sent);
+            for _ in 0..batch {
+                input_probe.give(&[9u8; BLOCK]);
+            }
+            wait_until("output 2", || {
+                fast_probe.written_len() == (sent + batch) * BLOCK
+            });
+        }
+        wait_until("drops of output 1", || {
+            server.status().streams[1].dropped > 0
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        let stopper = std::thread::spawn(move || {
+            let _ = server.stop();
+            flag.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !done.load(Ordering::SeqCst),
+            "stop returned during the write"
+        );
+        gate.open();
+        stopper.join().expect("stop thread");
+        for probe in [input_probe, slow_probe, fast_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
         }
     }
 }
