@@ -1351,4 +1351,130 @@ mod tests {
         let early = Time::from_gps_week(1000, 0.0).unwrap();
         assert_eq!(Rtcm3Decoder::full_beidou_week(5, early, 1042).unwrap(), 5);
     }
+
+    /// A sign-magnitude field of `width` bits: the first bit is the sign, the rest is the size.
+    fn sign_magnitude(width: usize, value: i64) -> (usize, i64) {
+        let sign = if value < 0 { 1_i64 << (width - 1) } else { 0 };
+        (width, sign | value.abs())
+    }
+
+    /// The fields of a 1020 message; `tb` is the time of ephemeris in units of 15 minutes.
+    fn fields_1020(prn: i64, tb: i64, bn: i64) -> Vec<(usize, i64)> {
+        vec![
+            (6, prn),
+            (5, 12),
+            (1, 1),
+            (1, 0),
+            (2, 2),
+            (5, 6),
+            (6, 46),
+            (1, 1),
+            (1, bn),
+            (1, 1),
+            (7, tb),
+            sign_magnitude(24, -1_000_000),
+            sign_magnitude(27, 12_345_678),
+            sign_magnitude(5, -3),
+            sign_magnitude(24, 777),
+            sign_magnitude(27, -2_345_678),
+            sign_magnitude(5, 15),
+            sign_magnitude(24, 555_555),
+            sign_magnitude(27, 3_000_000),
+            sign_magnitude(5, -15),
+            (1, 1),
+            sign_magnitude(11, -300),
+            (2, 3),
+            (1, 1),
+            sign_magnitude(22, -123_456),
+            sign_magnitude(5, 7),
+            (5, 9),
+            (1, 1),
+            (4, 6),
+            // C reads M here; the standard has the 11 bits NT.
+            (2, 2),
+        ]
+    }
+
+    /// The record of a 1020 test frame.
+    fn glonass(output: Result<Rtcm3Output, Error>) -> GlonassEphemeris {
+        match output {
+            Ok(Rtcm3Output::Navigation(NavEvent::GlonassEphemeris(eph))) => eph,
+            other => panic!("expected a GLONASS ephemeris, got {other:?}"),
+        }
+    }
+
+    /// 1020: the layout of `src/rtcm3.c:895-924` and the rules of `src/rtcm3.c:938-951`. The
+    /// time of the decoder is GPS week 2000, time of week 100000 s, which is UTC time of week
+    /// 99982 s (18 leap seconds), the UTC day starts at 86400 s and the time of day is 13582 s.
+    /// `tk` 6:46:30 GLONASS time is 13590 s of the UTC day, so `tof` is GPS time of week
+    /// 86400 + 13590 + 18 = 100008 s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS time
+    /// of week 99918 s.
+    #[test]
+    fn decodes_1020_with_the_c_scales() {
+        let mut decoder = decoder();
+        let eph =
+            glonass(decoder.decode_frame(&frame(1020, &fields_1020(8, 27, 1), BODY_1020_BITS)));
+        let expected = GlonassEphemeris {
+            satellite: satellite(System::Glonass, 8, 1020).unwrap(),
+            iode: 27,
+            channel: 5,
+            svh: 8 + 2 + 1,
+            sva: Some(6),
+            age: 9,
+            flags: Some((2 << 7) + (1 << 6) + (1 << 5) + (1 << 4) + (2 << 2) + 3),
+            toe: Time::from_gps_week(2000, 99_918.0).unwrap(),
+            tof: Time::from_gps_week(2000, 100_008.0).unwrap(),
+            position: [
+                scaled(12_345_678, -11) * 1e3,
+                scaled(-2_345_678, -11) * 1e3,
+                scaled(3_000_000, -11) * 1e3,
+            ],
+            velocity: [
+                scaled(-1_000_000, -20) * 1e3,
+                scaled(777, -20) * 1e3,
+                scaled(555_555, -20) * 1e3,
+            ],
+            acceleration: [
+                scaled(-3, -30) * 1e3,
+                scaled(15, -30) * 1e3,
+                scaled(-15, -30) * 1e3,
+            ],
+            taun: scaled(-123_456, -30),
+            gamn: scaled(-300, -40),
+            dtaun: Some(scaled(7, -30)),
+        };
+        assert_eq!(eph, expected);
+    }
+
+    /// A `tb` that is more than half a day after the time of day moves back one day
+    /// (`src/rtcm3.c:948-951`): `tb` 127 is 114300 s, 103500 s in UTC, which is 17100 s of the
+    /// next day.
+    #[test]
+    fn time_of_ephemeris_of_1020_moves_by_a_day() {
+        let mut decoder = decoder();
+        let eph =
+            glonass(decoder.decode_frame(&frame(1020, &fields_1020(8, 127, 1), BODY_1020_BITS)));
+        assert_eq!(eph.toe, Time::from_gps_week(2000, 103_518.0).unwrap());
+    }
+
+    /// 1020 is unchanged when `toe` is within 1 s and the health is equal
+    /// (`src/rtcm3.c:954-955`); the table is by slot.
+    #[test]
+    fn unchanged_1020_compares_toe_and_health() {
+        let mut decoder = decoder();
+        let first = frame(1020, &fields_1020(8, 27, 1), BODY_1020_BITS);
+        glonass(decoder.decode_frame(&first));
+        assert!(matches!(
+            decoder.decode_frame(&first),
+            Ok(Rtcm3Output::NoData)
+        ));
+        let other_health = frame(1020, &fields_1020(8, 27, 0), BODY_1020_BITS);
+        assert_eq!(glonass(decoder.decode_frame(&other_health)).svh, 10);
+        let other_toe = frame(1020, &fields_1020(8, 28, 0), BODY_1020_BITS);
+        assert_eq!(glonass(decoder.decode_frame(&other_toe)).iode, 28);
+        assert_eq!(decoder.glonass_ephemeris(8).map(|eph| eph.iode), Some(28));
+        assert!(decoder.glonass_ephemeris(9).is_none());
+        let slot_28 = frame(1020, &fields_1020(28, 27, 0), BODY_1020_BITS);
+        assert!(decoder.decode_frame(&slot_28).is_err());
+    }
 }
