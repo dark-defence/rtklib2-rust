@@ -35,7 +35,7 @@
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::path::StreamPath;
 use crate::stream::{StreamOptions, StreamState};
@@ -100,19 +100,17 @@ impl ServerConfig {
 }
 
 /// The status of one stream or log of the server.
-///
-/// The counts and the rate are `u64` and do not wrap (KD-SV5).
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct StreamStatus {
     /// State of the stream (C `strstat`, `src/stream.c` line 3002).
     pub state: StreamState,
-    /// Bytes read from the stream (C `inb`).
+    /// Bytes read from the stream (C `inb`; KD-SV5).
     pub bytes_read: u64,
-    /// Bytes that the stream took in `write` (C `outb`).
+    /// Bytes that the stream took in `write` (C `outb`; KD-SV5).
     pub bytes_written: u64,
     /// Bits per second: of the read bytes for the input, of the written bytes for an
-    /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778).
+    /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
     pub rate_bps: u64,
     /// Bytes that this stream did not take: blocks dropped while its queue was full
     /// (KD-SV3), and the part of a block that its `write` did not take. A TCP server
@@ -150,6 +148,72 @@ impl ServerStatus {
     }
 }
 
+/// Byte counts and rates of one stream (C `stream_t` fields `inb`, `inr`, `outb`, `outr`
+/// and their ticks; `strread` and `strwrite`, `src/stream.c` lines 2906-2997).
+///
+/// Each method takes the time as an argument, so a test needs no clock.
+#[derive(Debug)]
+pub(crate) struct StreamCounter {
+    window_ms: u128,
+    read_bytes: u64,
+    read_rate: u64,
+    read_tick: Instant,
+    read_mark: u64,
+    write_bytes: u64,
+    write_rate: u64,
+    write_tick: Instant,
+    write_mark: u64,
+}
+
+impl StreamCounter {
+    /// Starts the counts at `start`, the time the server takes the stream (C `stropen`
+    /// sets both ticks, `src/stream.c` lines 2812-2814). `window` is the rate window.
+    pub(crate) fn new(start: Instant, window: Duration) -> StreamCounter {
+        StreamCounter {
+            window_ms: window.as_millis(),
+            read_bytes: 0,
+            read_rate: 0,
+            read_tick: start,
+            read_mark: 0,
+            write_bytes: 0,
+            write_rate: 0,
+            write_tick: start,
+            write_mark: 0,
+        }
+    }
+
+    /// Notes a `read` call at `now` that gave `count` bytes. The rate is updated when
+    /// the time since its last update is at least the window (C line 2939, on every
+    /// call, also for 0 bytes).
+    pub(crate) fn read(&mut self, count: usize, now: Instant) {
+        self.read_bytes += count as u64;
+        let elapsed = now.saturating_duration_since(self.read_tick).as_millis();
+        if elapsed >= self.window_ms {
+            self.read_rate = rate(self.read_bytes - self.read_mark, elapsed);
+            self.read_tick = now;
+            self.read_mark = self.read_bytes;
+        }
+    }
+
+    /// Notes a `write` call at `now` that took `count` bytes. The rate is updated when
+    /// the time since its last update is more than the window (C line 2989).
+    pub(crate) fn write(&mut self, count: usize, now: Instant) {
+        self.write_bytes += count as u64;
+        let elapsed = now.saturating_duration_since(self.write_tick).as_millis();
+        if elapsed > self.window_ms {
+            self.write_rate = rate(self.write_bytes - self.write_mark, elapsed);
+            self.write_tick = now;
+            self.write_mark = self.write_bytes;
+        }
+    }
+}
+
+/// Bits per second of `bytes` in `elapsed_ms`, cut to an integer (C lines 2940-2941 and
+/// 2990-2991: `(uint32_t)((double)(n*8)/(tt*0.001))`).
+fn rate(bytes: u64, elapsed_ms: u128) -> u64 {
+    ((bytes * 8) as f64 / (elapsed_ms as f64 * 0.001)) as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +243,39 @@ mod tests {
         assert_eq!(text, "(0) a (2) b ");
         let text = server_status(&[Some(""), Some("x")]).message_text();
         assert_eq!(text, "(1) x ");
+    }
+
+    const WINDOW: Duration = Duration::from_millis(2_000);
+
+    fn ms(base: Instant, millis: u64) -> Instant {
+        base + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn read_rate_updates_at_the_window_and_cuts() {
+        // C line 2939 uses `>=`: 1000 bytes at 2000 ms are 8000 bit / 2 s.
+        let start = Instant::now();
+        let mut counter = StreamCounter::new(start, WINDOW);
+        counter.read(1000, ms(start, 1_999));
+        assert_eq!(counter.read_rate, 0);
+        counter.read(0, ms(start, 2_000));
+        assert_eq!(counter.read_rate, 4_000);
+        assert_eq!(counter.read_bytes, 1000);
+        // 1 byte in the next 3000 ms: 8 / 3 = 2.67, cut to 2 (C line 2941).
+        counter.read(1, ms(start, 5_000));
+        assert_eq!(counter.read_rate, 2);
+    }
+
+    #[test]
+    fn write_rate_updates_above_the_window() {
+        // C line 2989 uses `>`: no update at 2000 ms, one at 2001 ms:
+        // 8000 / 2.001 = 3998.0.
+        let start = Instant::now();
+        let mut counter = StreamCounter::new(start, WINDOW);
+        counter.write(1000, ms(start, 2_000));
+        assert_eq!(counter.write_rate, 0);
+        counter.write(0, ms(start, 2_001));
+        assert_eq!(counter.write_rate, 3_998);
+        assert_eq!(counter.write_bytes, 1000);
     }
 }
