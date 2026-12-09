@@ -2,7 +2,7 @@
 
 //! The RTCM 3 decoder: the state of C `rtcm_t` and the dispatch of `decode_rtcm3`.
 
-use super::eph::EphemerisTables;
+use super::eph::{EphemerisTables, TYPE_1019};
 use super::frame::Rtcm3Frame;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
@@ -134,6 +134,7 @@ impl Rtcm3Decoder {
             TYPE_1008 => self.decode_1008(frame),
             TYPE_1033 => self.decode_1033(frame),
             TYPE_1230 => self.decode_1230(frame),
+            TYPE_1019 => return self.decode_1019(frame),
             _ => return Ok(Rtcm3Output::NoData),
         };
         station.map(|()| Rtcm3Output::Station(self.station.clone()))
