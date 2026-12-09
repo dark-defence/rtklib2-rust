@@ -1,7 +1,9 @@
 //! Checks on a real u-blox receiver.
 //!
-//! These tests run only by hand, with the receiver connected. They are ignored
-//! by default; run them with `--ignored`.
+//! The tests `receiver_mon_ver_poll` and `receiver_record_raw_log` run only by
+//! hand, with the receiver on the port that `RTKLIB2_RECEIVER_PORT` names. They
+//! are ignored by default; run them with `--ignored`. The other tests need no
+//! receiver.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -1371,7 +1373,7 @@ fn recorder_gives_the_values_back_at_once_when_the_enable_has_no_answer() {
     let mut out = Vec::new();
     let error = record(&mut receiver, &mut out, &test_config()).unwrap_err();
     assert!(error.contains("no ACK for the VALSET"), "{error}");
-    // The ACK of the restore cannot be told from a late ACK of the enable (R2-1).
+    // The ACK of the restore cannot be told from a late ACK of the enable.
     assert!(
         error.contains("restore sent; its ACK cannot be told"),
         "{error}"

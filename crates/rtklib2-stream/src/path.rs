@@ -1034,7 +1034,7 @@ mod tests {
                 "{text}"
             );
         }
-        // Any field after an empty one is checked (B6).
+        // Any field after an empty one is checked.
         for text in [
             "serial://p:9600:8:N:1:rts::junk",
             "serial://p:9600:8:N:1::junk",
@@ -1423,7 +1423,7 @@ mod tests {
         }
     }
 
-    // Rule 4 of the task: no password in a `Debug` text of a path or of an error.
+    // No password in a `Debug` text of a path or of an error.
     #[test]
     fn debug_has_no_password() {
         // Made-up word. A `#` cuts it in two pieces; no error may hold either piece.

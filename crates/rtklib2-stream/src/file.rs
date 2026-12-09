@@ -153,7 +153,7 @@ mod tests {
         }
     }
 
-    // Rule 1: all bytes in order for buffers of 1, 7 and 4096 bytes; `Ok(0)` and
+    // All bytes in order for buffers of 1, 7 and 4096 bytes; `Ok(0)` and
     // `Connected` at the end.
     #[test]
     fn file_read_in_order() {
@@ -175,7 +175,7 @@ mod tests {
         }
     }
 
-    // Rule 4: Active right after data, Connected after a pause over 200 ms (C
+    // Active right after data, Connected after a pause over 200 ms (C
     // `TINTACT`, `src/stream.c` line 101).
     #[test]
     fn file_state_active_then_connected() {
@@ -191,10 +191,10 @@ mod tests {
         assert_eq!(stream.state(), StreamState::Connected);
     }
 
-    // KD-S4 (P1): the end of a file is final. Expected values: the C read path (`fread`
-    // at `src/stream.c` line 879, no `clearerr`, no new open) and the C standard rule
-    // that a read with the end-of-file indicator set gives no byte (C11 7.21.7.1,
-    // 7.21.8.1). Not checked by a run of C.
+    // KD-S4: the end of a file is final. Expected values: the C read path (`fread` at
+    // `src/stream.c` line 879, no `clearerr`, no new open) and the C standard rule that
+    // a read with the end-of-file indicator set gives no byte (C11 7.21.7.1, 7.21.8.1).
+    // Not checked by a run of C.
     #[test]
     fn file_end_is_final() {
         let temp = Temp::new("grow.bin");
@@ -219,7 +219,7 @@ mod tests {
         }
     }
 
-    // Rule 2: creates, truncates, and the bytes are on disk after each `write`.
+    // Output: creates, truncates, and the bytes are on disk after each `write`.
     #[test]
     fn file_write_creates_truncates_and_is_unbuffered() {
         let temp = Temp::new("write.bin");
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(std::fs::read(&fresh.0).unwrap(), [5, 6]);
     }
 
-    // Rule 10: wrong direction gives `Ok(0)`, no change of the file or the state.
+    // The wrong direction gives `Ok(0)`, no change of the file or the state.
     #[test]
     fn file_direction() {
         let temp = Temp::new("direction.bin");
@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(std::fs::read(&temp.0).unwrap(), [4, 5, 6]);
     }
 
-    // Rule 11: the missing folder is made.
+    // The missing folder is made.
     #[test]
     fn file_output_makes_the_folder() {
         let folder = Temp::new("folder");
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3]);
     }
 
-    // Rule 12: a missing input file is an error with the path (C
+    // A missing input file is an error with the path (C
     // `file open error: <path>`, `src/stream.c` line 622).
     #[test]
     fn file_missing_input_is_an_open_error() {

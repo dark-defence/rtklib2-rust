@@ -276,7 +276,7 @@ mod tests {
 
     const DEADLINE: Duration = Duration::from_secs(5);
 
-    // Rule 8: a reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
+    // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
     #[test]
     fn stdin_end_of_input_is_closed() {
         let data: Vec<u8> = (100..110).collect();
@@ -295,8 +295,8 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("end of input"));
     }
 
-    // Rule 8: a pipe with no bytes and its writer open: `Ok(0)` and `Connected`; the
-    // read gives the bytes that come later; the end shows when the writer closes.
+    // A pipe with no bytes and its writer open: `Ok(0)` and `Connected`; the read
+    // gives the bytes that come later; the end shows when the writer closes.
     #[test]
     fn stdin_pipe_without_data_is_not_an_end() {
         let (reader, mut writer) = io::pipe().unwrap();

@@ -2,9 +2,11 @@
 //! of the test on `127.0.0.1` port 0. No test talks to another host.
 //!
 //! Expected values come from the C behaviours in `src/stream.c` lines 1289-1390 for the
-//! server and 1431-1560 for the client. Timing: every lower bound is measured from an
-//! instant taken before the call that starts the wait, so a slow runner cannot break it.
-//! Waits end at the first moment that the thing happens and fail only after `TIMEOUT`.
+//! server and 1431-1560 for the client and, where the port differs from C, from the
+//! known differences of `rtklib2_stream::tcp` (for example KD-TC4, a stuck client, and
+//! KD-TC8, the state `Waiting`). Timing: every lower bound is measured from an instant
+//! taken before the call that starts the wait, so a slow runner cannot break it. Waits
+//! end at the first moment that the thing happens and fail only after `TIMEOUT`.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};

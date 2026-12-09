@@ -218,7 +218,7 @@ impl UbxSppSession {
                 RawEvent::Epoch(epoch) => self.solve_epoch(epoch, out),
                 RawEvent::Navigation(event) => self.apply_nav_event(event, out),
                 // `RawEvent` is `#[non_exhaustive]` and lives in another crate. A variant
-                // that a later task adds is ignored until that task adds its own arm.
+                // that is added later is ignored until an arm for it is added here.
                 _ => {}
             }
         }
@@ -244,8 +244,8 @@ impl UbxSppSession {
                 out.push(SessionEvent::Ephemeris { satellite });
             }
             // `NavEvent` is `#[non_exhaustive]` and lives in another crate, so the match
-            // needs this arm. A variant that a later task adds is ignored until that task
-            // adds its own arm.
+            // needs this arm. A variant that is added later is ignored until an arm for
+            // it is added here.
             _ => {}
         }
     }

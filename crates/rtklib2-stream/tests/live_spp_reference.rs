@@ -2,8 +2,8 @@
 //!
 //! `start_position_does_not_change_the_result` (rule C8) and
 //! `start_position_does_not_change_the_multi_system_result` (rule C8M) run on public
-//! data. The tests that start with `local_` read the local receiver log. They are
-//! ignored and run only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
+//! data. The tests that start with `local_` read the local receiver log. They are ignored
+//! and run only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
 //! `local_live_spp` uses the options of run 3 (GPS only). `local_live_spp_gre` and
 //! `local_live_spp_all` use the systems of runs 4 and 5 of section 10 of
 //! `testdata/reference/commands.txt`; all three share the function `check_live`.

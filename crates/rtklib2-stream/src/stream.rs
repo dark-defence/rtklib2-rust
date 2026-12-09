@@ -722,7 +722,7 @@ mod tests {
         }
     }
 
-    // KD-S7 to KD-S9 (P3): the kept failure gives the kind and the text of the first
+    // KD-S7 to KD-S9: the kept failure gives the kind and the text of the first
     // error each time, and the display of a later error equals the display of the
     // first one.
     #[test]
@@ -780,7 +780,8 @@ mod tests {
         assert_eq!(std::fs::read(folder.0.join("b_%r.bin")).unwrap(), [1, 2]);
     }
 
-    // Rule 12 through `open_stream`: the error holds the path that the caller gave.
+    // A missing input file through `open_stream`: the error holds the path that the
+    // caller gave.
     #[test]
     fn missing_input_file_gives_open_error_with_path() {
         use test_support::Temp;
@@ -886,7 +887,7 @@ mod tests {
             assert_eq!(ours.message(), Some(device));
         }
 
-        // P2: C discards the received bytes at open (`tcflush` with `TCIOFLUSH`,
+        // C discards the received bytes at open (`tcflush` with `TCIOFLUSH`,
         // `src/stream.c` line 485). Bytes written before the open are gone.
         #[test]
         fn serial_open_discards_old_bytes() {

@@ -200,7 +200,7 @@ fn read_before(
 }
 
 /// Connect, send the request, read until the answer is decided (C `openntrip` and
-/// `waitntrip`). One function for every new connection (task decision 3).
+/// `waitntrip`). One function for every new connection.
 fn handshake(
     settings: &NtripSettings,
     mountpoint: &str,
