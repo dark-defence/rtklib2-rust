@@ -183,3 +183,75 @@ impl Rtcm3Decoder {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtklib2_core::sat::System;
+
+    fn gps(prn: u8) -> Satellite {
+        Satellite::new(System::Gps, prn).unwrap()
+    }
+
+    fn time() -> Time {
+        Time::from_gps_week(1562, 515_220.0).unwrap()
+    }
+
+    /// `obsindex` (`src/rtcm3.c:256-275`): a known satellite gives its index, a new one
+    /// is added with zeros, and the 97th record is refused (`MAXOBS` 96, `:263`).
+    #[test]
+    fn obsindex_finds_adds_and_limits() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert_eq!(decoder.obsindex(time(), gps(5)), Some(0));
+        assert_eq!(decoder.obsindex(time(), gps(7)), Some(1));
+        assert_eq!(decoder.obsindex(time(), gps(5)), Some(0));
+        let record = decoder.obs_record(1);
+        assert_eq!(record.pseudorange, [0.0; SLOTS]);
+        assert_eq!(record.code, [None; SLOTS]);
+        // 32 GPS and 64 more satellites fill the epoch; the next one is refused.
+        let mut decoder = Rtcm3Decoder::new();
+        let sbas = (120..=158).map(|p| Satellite::new(System::Sbas, p).unwrap());
+        let others = (1..=27).map(|p| Satellite::new(System::Glonass, p).unwrap());
+        let all: Vec<Satellite> = (1..=32).map(gps).chain(sbas).chain(others).collect();
+        for (n, satellite) in all.iter().take(MAX_OBS).enumerate() {
+            assert_eq!(decoder.obsindex(time(), *satellite), Some(n));
+        }
+        assert_eq!(decoder.obsindex(time(), all[MAX_OBS]), None);
+        assert_eq!(decoder.obsindex(time(), all[0]), Some(0));
+    }
+
+    /// A value of 0 is `None`, and a slot with no code is left out.
+    #[test]
+    fn epoch_leaves_out_zero_values_and_empty_slots() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(time());
+        let index = decoder.obsindex(time(), gps(5)).unwrap();
+        let record = decoder.obs_record(index);
+        record.code[1] = Some(Code::L2W);
+        record.pseudorange[1] = 2.0e7;
+        record.lli[1] = 1;
+        let epoch = decoder.obs_epoch(1004).unwrap();
+        assert_eq!(epoch.time, time());
+        let signals = &epoch.satellites[0].signals;
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0].code, Code::L2W);
+        assert_eq!(signals[0].pseudorange, Some(2.0e7));
+        assert_eq!((signals[0].phase, signals[0].snr), (None, None));
+        assert_eq!(signals[0].lli, 1);
+    }
+
+    /// The channel table keeps the first channel (`src/rtcm3.c:670-672`): the field is
+    /// `fcn+7` and the table `fcn+8`, so a field of 0 is channel -7.
+    #[test]
+    fn glonass_channel_keeps_the_first_value() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert_eq!(decoder.glonass_channel(3), None);
+        decoder.store_glonass_channel(3, 0);
+        decoder.store_glonass_channel(3, 10);
+        assert_eq!(decoder.glonass_channel(3), Some(-7));
+        decoder.store_glonass_channel(4, 31);
+        assert_eq!(decoder.glonass_channel(4), Some(24));
+        assert_eq!(decoder.glonass_channel(0), None);
+        assert_eq!(decoder.glonass_channel(33), None);
+    }
+}
