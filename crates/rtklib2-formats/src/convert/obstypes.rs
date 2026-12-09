@@ -28,7 +28,7 @@ use rtklib2_core::signal::Code;
 
 use crate::Error;
 use crate::rinex::ObsTypes;
-use crate::rinex::write_obs::{MAX_OBS_TYPES, RNX_SYSTEMS};
+use crate::rinex::write_obs::{MAX_OBS_TYPES, RNX_NUMSYS, RNX_SYSTEMS};
 
 /// Last RINEX version number of version 2 (`rnxver<=299`, `src/convrnx.c:438`).
 const VERSION_2_LAST: u16 = 299;
@@ -66,7 +66,7 @@ const MASK_TOKEN_L_INDEX: usize = 1;
 /// Version 3 table `ver3code`, one row per system in the order of `RNX_SYSTEMS`. C:
 /// `src/convrnx.c:101-107`. A column holds the digit of the minor version that first has
 /// the code, `.` when version 3 never has it.
-const VER3_ROWS: [&str; 7] = [
+const VER3_ROWS: [&str; RNX_NUMSYS] = [
     "00000000...0.0000000000000............................................",
     "00...........0....0..........44.4..........222...................444..",
     "0........0000..........0000000000...000...............................",
