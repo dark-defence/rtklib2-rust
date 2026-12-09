@@ -468,8 +468,8 @@ fn integer_values_keep_their_whole_part_and_sign() {
 // (`src/rtkcmn.c:400`, `:403`) and no record (`src/rinex.c:1207-1210`); the record is read
 // and dropped. Source of 161: the file has 162 records (12 + 162 x 8 lines; `4 uniqeph:
 // n=162` of testdata/reference/spp_gps_0759_trace.txt) and no two of them share satellite,
-// toe and IODE, so one dropped record leaves 161 by the C rules and by the removal of later
-// twins in the core.
+// toe and IODE, so one dropped record leaves 161 by the C rules and by known difference D11
+// of `rtklib2_formats::rinex::read_nav` (the core removes later twins).
 #[test]
 fn prn_outside_gps_and_the_qzss_extension_skips_the_record() {
     for prn in [" 0", "33", "  ", "99"] {
