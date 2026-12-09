@@ -60,6 +60,14 @@ pub enum Error {
         /// The error of the operating system.
         error: std::io::Error,
     },
+    /// The NTRIP caster refused the request. The text of the refusal has no
+    /// password.
+    NtripRefused(rtklib2_formats::ntrip::Refusal),
+    /// An NTRIP source table is not valid, or ends before `ENDSOURCETABLE`.
+    SourceTable(rtklib2_formats::Error),
+    /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
+    /// `rtklib2_formats::ntrip`). The error names the field, never its text.
+    NtripRequest(rtklib2_formats::Error),
 }
 
 impl fmt::Display for Error {
@@ -81,6 +89,9 @@ impl fmt::Display for Error {
             }
             Error::Unsupported(what) => write!(f, "stream not supported yet: {what}"),
             Error::Open { path, error } => write!(f, "open error: {path}: {error}"),
+            Error::NtripRefused(refusal) => write!(f, "NTRIP caster refused: {refusal}"),
+            Error::SourceTable(error) => write!(f, "NTRIP source table: {error}"),
+            Error::NtripRequest(error) => write!(f, "{error}"),
         }
     }
 }
@@ -98,6 +109,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(error) | Error::Open { error, .. } => Some(error),
+            Error::SourceTable(error) | Error::NtripRequest(error) => Some(error),
             _ => None,
         }
     }

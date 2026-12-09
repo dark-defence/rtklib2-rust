@@ -8,8 +8,8 @@
 //! Every stream kind has one interface, [`stream::ByteStream`]: read bytes, write
 //! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
 //! or output, or a serial port.
-//!
-//! The module [`tcp`] has the TCP server and client streams.
+//! [`ntrip`] has the NTRIP 1.0 client for one connection. [`tcp`] has the TCP server and
+//! client streams.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
@@ -29,6 +29,8 @@ pub mod path;
 pub mod file;
 pub mod stdio;
 pub mod stream;
+
+pub mod ntrip;
 
 pub mod tcp;
 
