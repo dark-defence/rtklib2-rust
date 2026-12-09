@@ -31,6 +31,15 @@ const GLO_FCN_SIZE: usize = 32;
 /// (`src/rtcm3.c:670-672`, `src/rtklib.h:890`).
 const GLO_FCN_OFFSET: i32 = 8;
 
+/// A day in s (`86400.0`, `src/rtcm3.c:228`).
+const DAY: f64 = 86_400.0;
+
+/// Half a day in s (`43200.0`, `src/rtcm3.c:229-230`).
+const HALF_DAY: f64 = 43_200.0;
+
+/// GLONASS time is UTC plus 3 hours, in s (`10800.0`, `src/rtcm3.c:225`, `232`).
+const GLONASS_TIME_OFFSET: f64 = 10_800.0;
+
 /// The reason of an error when the time of the decoder is not set.
 const REASON_NO_TIME: &str = "time of the decoder is not set";
 
@@ -101,6 +110,29 @@ impl Rtcm3Decoder {
         let (week, _) = reference.to_gps_week();
         let time = Time::from_gps_week(week, tow).map_err(|_| bad_time(number))?;
         let time = time.adjust_week(reference);
+        self.set_time(time);
+        Ok(time)
+    }
+
+    /// C `adjday_glot` (`src/rtcm3.c:219-233`): completes the GLONASS time of day `tod` (s,
+    /// Moscow time) with the day of the time of the decoder and sets the time of the
+    /// decoder and returns it. It works in GLONASS time, UTC + 3 h, so the day changes at 21:00 UTC. A
+    /// time of day more than half a day away moves by one day (`225-232`).
+    pub(super) fn adjday_glot(&mut self, tod: f64, number: u16) -> Result<Time, Error> {
+        let reference = self.time().ok_or_else(|| no_time(number))?;
+        let glonass_time = reference.gps_to_utc() + GLONASS_TIME_OFFSET;
+        let (week, tow) = glonass_time.to_gps_week();
+        let tod_p = tow % DAY;
+        let tow = tow - tod_p;
+        let tod = if tod < tod_p - HALF_DAY {
+            tod + DAY
+        } else if tod > tod_p + HALF_DAY {
+            tod - DAY
+        } else {
+            tod
+        };
+        let time = Time::from_gps_week(week, tow + tod).map_err(|_| bad_time(number))?;
+        let time = (time - GLONASS_TIME_OFFSET).utc_to_gps();
         self.set_time(time);
         Ok(time)
     }
@@ -306,6 +338,47 @@ mod tests {
             let mut decoder = decoder_at(week, tow);
             decoder.adjweek(message_tow, 1004).unwrap();
             assert_eq!(decoder.time().unwrap().to_gps_week(), expected);
+        }
+    }
+
+    /// Without a time the message is an error (C takes the clock, `src/rtcm3.c:204`).
+    #[test]
+    fn time_helpers_need_the_time_of_the_decoder() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(matches!(
+            decoder.adjweek(1.0, 1004),
+            Err(Error::Rtcm3 { number: 1004, .. })
+        ));
+        assert!(matches!(
+            decoder.adjday_glot(1.0, 1012),
+            Err(Error::Rtcm3 { number: 1012, .. })
+        ));
+        assert!(decoder.time().is_none());
+    }
+
+    /// `adjday_glot` (`src/rtcm3.c:219-233`). In 2009 GPS time is UTC + 15 s, and GLONASS
+    /// time is UTC + 3 h. Values by hand: GPS 2009-12-18 23:07:00 is GLONASS 2009-12-19
+    /// 02:06:45, the time of day 7605 s, so 7600 s gives GLONASS 02:06:40 and GPS 23:06:55.
+    /// GPS 20:59:55 is GLONASS 23:59:40 (86380 s), so 10 s is on the next day: GLONASS
+    /// 00:00:10 on 12-19, UTC 21:00:10 and GPS 21:00:25 on 12-18. GPS 23:07:00 with 86390 s
+    /// is on the day before: GLONASS 23:59:50 on 12-18, UTC 20:59:50 and GPS 21:00:05.
+    #[test]
+    fn adjday_glot_completes_the_glonass_day() {
+        let cases = [
+            ([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0], 7600.0),
+            ([2009.0, 12.0, 18.0, 20.0, 59.0, 55.0], 10.0),
+            ([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0], 86_390.0),
+        ];
+        let expected = [
+            [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0],
+            [2009.0, 12.0, 18.0, 21.0, 0.0, 25.0],
+            [2009.0, 12.0, 18.0, 21.0, 0.0, 5.0],
+        ];
+        for ((start, tod), expected) in cases.into_iter().zip(expected) {
+            let mut decoder = Rtcm3Decoder::new();
+            decoder.set_time(Time::from_calendar(start).unwrap());
+            decoder.adjday_glot(tod, 1012).unwrap();
+            assert_eq!(decoder.time().unwrap().to_calendar(), expected);
         }
     }
 }
