@@ -37,6 +37,7 @@ mod decoder;
 mod frame;
 mod station;
 
+mod legacy;
 mod obs;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
