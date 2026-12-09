@@ -1,8 +1,9 @@
 //! Serial ports and other streams of the Rust rewrite of RTKLIB.
 //!
 //! This crate has the serial port ([`serial::SerialPort`]). The settings are typed
-//! values; there is no port text like `port:brate:bsize:parity:stopb:fctr` of the C
-//! function `openserial`.
+//! values. The stream texts of the C program `str2str` (`serial://port:brate:...`,
+//! `tcpcli://...`, `ntrip://...`, files and the format after `#`) are parsed into
+//! typed values by [`path::parse_stream`].
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
@@ -12,8 +13,11 @@
 #![warn(missing_docs)]
 
 mod error;
+mod read_result;
 
 pub mod serial;
 pub mod session;
+
+pub mod path;
 
 pub use error::Error;

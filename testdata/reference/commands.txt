@@ -42,7 +42,7 @@ arm64, but GCC in ISO mode (as in the makefile of the fork) and Rust do not.
   cc --version:  Apple clang version 21.0.0 (clang-2100.3.34.2)
 
 The output can be made again byte for byte on this platform. A run on another OS or
-CPU may give other bytes (other math library, other compiler). Section 16 and later
+CPU may give other bytes (other math library, other compiler). Sections 16 and 17
 record such runs.
 
 
@@ -710,9 +710,10 @@ are not in Git (operator decision Q3), and no CI test needs them. This section h
 only tool data: the build and run commands, the tool versions and hashes, the line
 formats and the commands that count. It holds no number that comes from a local file:
 no size, no hash and no count of the log or of its C output. These numbers are only in
-the local record file (see "Local record file") and in the task records (Jira RR-26, and
-RR-77 for runs 6 to 8). This section also holds no position, no line of a local file, no
-observation, ephemeris or ION value, no epoch time and no satellite id.
+the local record file (see "Local record file") and in the task records (Jira RR-26,
+RR-77 for runs 6 to 8, and RR-103 for runs 9 and 10). This section also holds no
+position, no line of a local file, no observation, ephemeris or ION value, no epoch time
+and no satellite id.
 
 <name> is zedf9p_20261205.
 
@@ -767,6 +768,8 @@ Runs
   6  <bin>/convbin -r ubx -ro -MULTICODE -v 3.05 -od -os -oi -o <out>/<name>_305.obs -n <out>/<name>_305.nav testdata-local/ubx/<name>.ubx
   7  <bin>/rnx2rtkp -p 0 -sys G,R,E -o <out>/<name>_305nav_spp_gre.pos testdata-local/reference/<name>_304.obs testdata-local/reference/<name>_305.nav
   8  <bin>/rnx2rtkp -p 0 -sys G,R,E,J,C -o <out>/<name>_305nav_spp_all.pos testdata-local/reference/<name>_304.obs testdata-local/reference/<name>_305.nav
+  9  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/<name>_304c.obs -n <out>/<name>_304c.nav testdata-local/ubx/<name>.ubx
+  10 <bin>/convbin -r ubx -ro -MULTICODE -v 3.04 -od -os -oi -halfc -sortsats -o <out>/<name>_304h.obs -n <out>/<name>_304h.nav testdata-local/ubx/<name>.ubx
 
   Runs 6 to 8 (task RR-77). Date of the runs: 2026-12-06. Builds, platform, working
   folder and <out> as for runs 1 to 5, with no options file and no -k file. After
@@ -785,11 +788,22 @@ Runs
   version digit test of src/convrnx.c lines 422 to 428 can give it other types.
   "GPS week" below holds for run 6 as for runs 1 and 2.
 
-  Run 1 writes no SBAS and no Galileo navigation file. Options not used: -trace and -x
-  (a trace file would land in the working folder), -k, -halfc (src/convrnx.c lines
-  1079 to 1081 would change phases), -sortsats (src/convrnx.c lines 1083 to 1085 would
-  change the order of the satellites), and every convbin option for time, frequency,
-  mask and header data.
+  Runs 9 and 10 (task RR-103). Date of the runs: 2026-12-09. Builds, platform,
+  working folder (the main checkout root, the only one with testdata-local/), <out>
+  and the input path text as for runs 1 and 2, with no options file and no -k file. The
+  4 files are copied to testdata-local/reference/. Run 9 has no -ro -MULTICODE, so C
+  takes the combined codes of ubx_sig_combined (src/rcv/ublox.c lines 231 to 282). Run
+  10 has -halfc (src/convrnx.c lines 1079 to 1081) and -sortsats (lines 1083 to 1085).
+  "GPS week" below holds for both. Their record block is zedf9p_20261205_rr103 (see
+  "Local record file"). A run in another working folder or with another input path
+  text gives other bytes outside the run time: the header lines "log:" hold the path
+  as given.
+
+  Run 1 writes no SBAS and no Galileo navigation file.
+  Runs 1 to 8: options not used: -trace and -x (a trace file would land in the working
+  folder), -k, -halfc (src/convrnx.c lines 1079 to 1081 would change phases), -sortsats
+  (src/convrnx.c lines 1083 to 1085 would change the order of the satellites), and every
+  convbin option for time, frequency, mask and header data.
   Not stored: <out>/<name>_spp_gps_events.pos, <out>/<name>_304_spp_gre_events.pos,
   <out>/<name>_304_spp_all_events.pos, <out>/<name>_305nav_spp_gre_events.pos and
   <out>/<name>_305nav_spp_all_events.pos. rnx2rtkp always writes the header of such
@@ -832,9 +846,10 @@ Site point (task RR-145)
 Local record file
   testdata-local/reference/local-record.txt holds the numbers of the local files: the
   size and the SHA-256 of each file and the result of each count. It is ignored by Git
-  (/testdata-local/ in .gitignore) and is only on the operator's machine. Only the
-  script below writes the block of this data set; nobody types it. The file is a list
-  of blocks; a later local data set appends its own block (>>) with its own script.
+  (/testdata-local/ in .gitignore) and is only on the operator's machine. Each script
+  below writes one block of this data set; nobody types it. The file is a list of
+  blocks; a later block (other runs or another data set) is appended (>>) by its own
+  script.
 
   Format: ASCII, LF line ends, one blank between fields, no empty line.
     # <text>                     a comment line
@@ -926,6 +941,42 @@ Local record file
   echo "count N19$(each navs5 $SYS)"
   echo "end"
   --- end of the record script ---
+
+  Runs 9 and 10 have their own block. Run:
+    sh <script> >> testdata-local/reference/local-record.txt
+  The first script writes the whole file (>); after it, run this script again. The
+  block holds the 4 files of runs 9 and 10 (sorted by path in byte order:
+  <name>_304c.nav, <name>_304c.obs, <name>_304h.nav, <name>_304h.obs) and these counts
+  (the systems always in the order G R E S J C I):
+    M01  epoch lines of the 3.04 observation file of run 9 and of run 10 (2 values)
+    M02  satellite record lines of the run 9 observation file, per system
+    M03  the same for the run 10 observation file
+    M04  observation types of the run 9 header, per system
+    M05  the same for the run 10 header
+
+  --- begin of the record script of runs 9 and 10 ---
+  N=zedf9p_20261205
+  F=testdata-local/reference/$N
+  O9=${F}_304c.obs; O10=${F}_304h.obs
+  SYS="G R E S J C I"
+  body() { awk '/END OF HEADER/{b=1;next} b' "$1"; }
+  each() { fn=$1; shift; for s in "$@"; do printf ' %s' "$($fn $s)"; done; }
+  recs9() { body $O9 | grep -c "^$1"; }
+  recs10() { body $O10 | grep -c "^$1"; }
+  types() { awk -v s="$1" '/SYS \/ # \/ OBS TYPES/&&substr($0,1,1)==s{n=$2} END{print n+0}' "$2"; }
+  types9() { types "$1" $O9; }
+  types10() { types "$1" $O10; }
+  echo "set ${N}_rr103"
+  for f in ${F}_304c.nav $O9 ${F}_304h.nav $O10; do
+    echo "file $f $(wc -c < $f | tr -d ' ') $(shasum -a 256 $f | cut -c1-64)"
+  done
+  echo "count M01 $(body $O9 | grep -c '^>') $(body $O10 | grep -c '^>')"
+  echo "count M02$(each recs9 $SYS)"
+  echo "count M03$(each recs10 $SYS)"
+  echo "count M04$(each types9 $SYS)"
+  echo "count M05$(each types10 $SYS)"
+  echo "end"
+  --- end of the record script of runs 9 and 10 ---
 
 Parse templates (line kinds that tests read)
   All C lines are in src/rinex.c at the reference commit unless said otherwise. A
@@ -4315,3 +4366,148 @@ round exactly (Microsoft C++ team blog, 2019); that MSVC makes no fused multiply
 under `/fp:precise` without `/fp:contract` (Microsoft documentation of `/fp`); the
 reading of the two fused instructions of part (d) as data. No file of the C output goes
 into Git.
+
+
+18. Run of rnx2rtkp with NMEA output (task RR-37)
+
+(a) The run
+
+Run spp_gps_0759_nmea
+  Purpose:    NMEA sentences of the single point positioning of run spp_gps_0759 (same
+              input and options, plus -n). The test of the GGA writer reads the GGA lines.
+  Command:    <bin>/rnx2rtkp -p 0 -sys G -n -o <out>/spp_gps_0759.nmea testdata/rinex/07590920.05o testdata/rinex/07590920.05n
+              <bin> is the build of section 2. Run it from the repository root of the
+              main checkout. Option -n: rnx2rtkp.c line 167, solopt.posf=SOLF_NMEA.
+  Stored:     testdata/reference/spp_gps_0759.nmea, 345 lines (115 solutions, 3 lines
+              each), 27373 bytes. Every line ends with CR LF.
+  Not stored: <out>/spp_gps_0759_events.pos. It is empty for this run.
+  Rebuild:    run the command, then cmp <out>/spp_gps_0759.nmea with the stored file.
+  Platform:   section 3 (stored output made on macOS on ARM64).
+
+(b) Line kinds of the file
+
+Per solution, in this order (outsols, src/solution.c lines 1767-1769 for SOLF_NMEA): one
+RMC line (outnmea_rmc, line 1302), one GGA line (outnmea_gga, line 1347), one GST line
+(outnmea_gst, line 1381). The file has no header line. The time of every line is UTC (the
+GPS time of the solution, gpst2utc, lines 1318, 1364 and 1386); a time field with a fraction
+of 0.995 s or more goes to the next second (lines 1319, 1365, 1387). Each line ends with
+"*" and two hex digits (XOR of the bytes between "$" and "*") and CR LF. Tests read only the
+GGA lines. The RMC and GST lines are kept as C wrote them.
+
+  (a) $GPGGA,<hhmmss.ss>,<ddmm.mmmmmmm>,<N|S>,<dddmm.mmmmmmm>,<E|W>,<q>,<ns>,<hdop>,<alt>,M,<sep>,M,<age>,<id>*<cs>
+              hhmmss.ss: UTC time of day, %02.0f%02.0f%05.2f.
+              ddmm.mmmmmmm, dddmm.mmmmmmm: latitude and longitude, absolute value, in
+              degrees and minutes with 7 decimals of the minutes (deg2dms with 7
+              decimals), %02.0f%010.7f and %03.0f%010.7f. The letters come from the sign.
+              q: quality, %d, from table nmea_solq (lines 98-110): 1 for a single
+              solution. ns: satellites, %02d. hdop: always 1.0 here (line 1350), %.1f.
+              alt: height above the geoid in m, %.3f (ellipsoidal height minus sep).
+              sep: geoid height of the C geoid model in m, %.3f (geoidh). age: age of
+              the differential correction in s, %.1f, 0.0 for a single solution. id:
+              reference station id, %04d, 0000 here.
+              Source: outnmea_gga, src/solution.c lines 1371-1377.
+  (b) $GPRMC,<hhmmss.ss>,A,<lat>,<N|S>,<lon>,<E|W>,<speed>,<course>,<ddmmyy>,0.0,E,<mode>,V*<cs>
+              Source: outnmea_rmc, lines 1337-1343. Speed in knots, %4.2f; course in
+              degrees, %4.2f; date of UTC.
+  (c) $GPGST,<hhmmss.ss>,<rms>,<smajor>,<sminor>,<angle>,<lat std>,<lon std>,<height std>*<cs>
+              Source: outnmea_gst, lines 1436-1442. All values in m, except the angle
+              in degrees.
+
+
+19. Public UBX log and convbin runs (task RR-103)
+
+This section holds the public raw log and the C output of 4 runs of convbin on it, for
+CI. Tool data only. The program, its build, the run time mask and the line templates
+are in section 10; this section says only what differs.
+
+Input
+  testdata/raw/ubx_20080526.ubx
+  Source:   test/data/rcvraw/ubx_20080526.ubx at the reference commit
+            (https://github.com/rtklibexplorer/RTKLIB, commit
+            62d4677ed8425a4e2748c6d390b500d1afb493fc)
+  License:  BSD 2-Clause (RTKLIB-EX), Copyright (c) 2007-2020, T. Takasu. The notice
+            is in the LICENSE file of this repository.
+  Content:  u-blox log, UBX-RXM-RAW and UBX-RXM-SFRB frames (receiver model not
+            named by the source).
+  Size:     262144 bytes
+  SHA-256:  8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
+  The file is a byte copy of the source file (.gitattributes: testdata/** -text).
+
+Runs
+  Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
+  folder is the repository root (the root of the task worktree of RR-103 for these
+  runs). The programs are called by absolute path. <bin> and <out> are as in section
+  10: <out> is a new empty folder outside the repository. The input path is exactly
+  testdata/raw/ubx_20080526.ubx: convbin writes it into the header lines "log:" of
+  every file (src/convrnx.c lines 355 to 364), so another folder or another path text
+  gives other bytes outside the run time. With -o and -n given, convbin makes no other
+  output name (app/consapp/convbin/convbin.c lines 206 to 207 and 211 to 294), so no
+  SBAS file is written. The 8 files are copied to testdata/reference/. No options file,
+  no -k file, no -trace.
+
+  u1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/ubx_20080526_304.obs -n <out>/ubx_20080526_304.nav testdata/raw/ubx_20080526.ubx
+  u2  <bin>/convbin -r ubx -v 2.11 -od -os -oi -o <out>/ubx_20080526_211.obs -n <out>/ubx_20080526_211.nav testdata/raw/ubx_20080526.ubx
+  u3  <bin>/convbin -r ubx -v 3.04 -od -os -oi -ts 2008/05/26 05:59:30 -te 2008/05/26 06:03:20 -ti 2 -hc RTKLIB2_TEST -hm MARKER -hn 0001 -ht GEODETIC -ho OBSERVER/AGENCY -hr 0001/RECEIVER/1.0 -ha 0001/ANTENNA -hp 1000.0/2000.0/3000.0 -hd 0.1/0.2/0.3 -x G05 -sortsats -o <out>/ubx_20080526_u3.obs -n <out>/ubx_20080526_u3.nav testdata/raw/ubx_20080526.ubx
+  u4  <bin>/convbin -r ubx -v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S -o <out>/ubx_20080526_u4.obs -n <out>/ubx_20080526_u4.nav testdata/raw/ubx_20080526.ubx
+
+  Values of u3 and u4, taken from the epoch lines of the u1 observation file (the
+  epochs have the form hh:mm:ss.999; the log has 242 epochs at 1 s, from 05:59:24.999
+  to 06:03:25.999 GPS time):
+    -ts, -te   a window inside the first and the last epoch (u3: 05:59:30 to 06:03:20).
+    -ti 2      twice the log interval: removes epochs.
+    -x G05     one GPS satellite of the log.
+    -span 0.05 0.05 h = 180 s from -ts 06:00:00 (u4); te = ts + span*3600 - 1e-3
+               (convbin.c lines 603 to 605), so 06:02:59.999, inside the log.
+    -tt 0.01   not the default 0.005 (u4).
+    -y S       u4 leaves out the SBAS system.
+    -hc ... -hd  made-up header text (parse: convbin.c lines 477 to 523); -hc is the
+               format argument of rnxcomment (src/rinex.c line 1713) and has no %.
+  -sortsats of u3: src/convrnx.c lines 1083 to 1085. -v 3.03 of u4 gives rnxver 303.
+
+Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
+the time of the first run)
+  ubx_20080526_211.nav  11241  d232d83c5180358170779d890654e9565503748d94638173b443cfeeba0f6668
+  ubx_20080526_211.obs  190298 af8a130a35598119d6b267f0a912ed09c83f23af09856d249e6bd722bb8aa1f7
+  ubx_20080526_304.nav  12681  316529b98903204c0611b8c27ab4504259cc87be7d807bd2832788e3bb390288
+  ubx_20080526_304.obs  196511 00519fd9eacaade6828ddd8e94f50934cf5881a686fa83a029553b7ca77994e5
+  ubx_20080526_u3.nav   10894  59ad5425a0b26d6a2ebbf365e9185997fda241c2980b7d60a1cb188c7d19b2d0
+  ubx_20080526_u3.obs   86618  c0c7b96fed88738416bf686dcf44ca7b2e8d39600b2e4115026f83af8177fadc
+  ubx_20080526_u4.nav   11385  a07ab807e8d582c3cd3438145c3e2d28825acaa3ee76b9702afda45a82ae39e0
+  ubx_20080526_u4.obs   70119  e42ab91d2d2d106cfcd44bd12630a9b0c8a012dba05d180bddfaa2646a942c4f
+  The logs of the runs hold only the epoch scan and the count of epochs; they are not
+  stored.
+
+Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
+header line "PGM / RUN BY / DATE" of every file. A second run of u1 to u4 gives files
+equal to the stored ones after the sed command of that item (cmp status 0 for each of
+the 8 files). The files have only LF line ends.
+
+GPS week. As "GPS week" in section 10, with the week of this log. The first observation
+epoch is 2008-05-26 05:59:24.999 (header line "TIME OF FIRST OBS" of u1). 2008-05-26 is
+a Monday. GPS week 2048 starts on 2019-04-07; 567 weeks before it is 2008-05-25, the
+start of GPS week 1481. So W = 1481. adjgpsweek (src/rtkcmn.c lines 2029 to 2035) uses
+the clock week w, at least 1560, and gives week + (w - week + 1) / 1024 * 1024 with the
+10-bit week. For log week W this is W when w is W-1 to W+1022 (1480 to 2503); an
+earlier clock works through the floor 1560. So a run gives the stored week while the
+clock of the computer is before GPS week 2504, that is before 2028-01-02 00:00 GPS
+time (week 2503 starts on 2027-12-26). The stored files have the ephemeris times of
+2008-05-26 (first record 06:00:00). A run outside this window can give other bytes.
+
+Line templates. Section 10 "Parse templates" holds them; they apply as written, with
+one note on (b) and one on the navigation files:
+  u2 observation file   (a) epoch line and (b) data lines (types C1 L1 D1 S1)
+  u1, u3 observation    (c) epoch line and (d) record lines (systems G and S, types
+                        C1C L1C D1C S1C)
+  u4 observation        as (c) and (d), version 3.03 in the header, system G, types
+                        C1C L1C
+  u2 navigation         (f) GPS records only: no -g and no -h, so no GLONASS (g) and
+                        no SBAS file (src/convrnx.c lines 1104 and 1137 to 1149)
+  u1, u3 navigation     (h) records for G and S (SBAS); header version 3.04
+  u4 navigation         (h) records for G only (-y S, convbin.c line 570); header
+                        version 3.03
+  Note on (b): this log has UBX-RXM-RAW frames, not RAWX. decode_rxmraw sets Lstd and
+  Pstd to 0 for the slots j >= 1 (src/rcv/ublox.c line 367) and slot 0 keeps the 0 of
+  data0 (src/rcvraw.c line 1356), so column 16 is blank, as in (b).
+  Not in these files: ION lines (e). The files with -ti (u3) hold the header line
+  "INTERVAL" with 2.000 (src/rinex.c lines 2336 to 2337).

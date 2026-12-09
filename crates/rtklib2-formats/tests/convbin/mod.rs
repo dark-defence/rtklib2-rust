@@ -147,9 +147,11 @@ pub struct UbxLog {
     /// The navigation events of the SFRBX messages, in log order.
     pub nav: Vec<NavEvent>,
     /// The number of the first events of `nav` that come from SFRBX frames before the
-    /// first epoch. C decodes such a frame with `raw->time` 0 (the conversion pass starts
-    /// with a new raw state, `src/convrnx.c:1370-1378`), and `decode_ubx_log` with the time
-    /// of the first epoch; a system whose C path reads `raw->time` (GLONASS,
+    /// first epoch. C decodes such a frame at once with `raw->time`; in the conversion pass
+    /// that is `str->tstart` (`src/convrnx.c:1357`, `:1402`, `:322`), the time of the first
+    /// message with time in the scan pass (`:298-300`): without `-ts` the first epoch when
+    /// no NAV-SOL, NAV-TIME or TRK message comes first. `decode_ubx_log` takes the time of
+    /// the first epoch. A system whose C path reads `raw->time` (GLONASS,
     /// `src/rcvraw.c:961`) needs a check that no event of it is among these.
     pub nav_before_first_epoch: usize,
 }
@@ -2998,4 +3000,110 @@ pub fn read_obs_304(path: &Path) -> Obs304Text {
             _ => rule_panic("3.04 observation file", path, &error),
         },
     }
+}
+
+// Made-up UBX frames for the tests of this folder.
+
+pub fn satellite(system: System, prn: u8) -> Satellite {
+    Satellite::new(system, prn).expect("a valid made-up satellite")
+}
+
+/// A UBX frame of class 0x02 (RXM) with the given id and payload.
+pub fn rxm_frame(id: u8, payload: Vec<u8>) -> Vec<u8> {
+    rtklib2_formats::ubx::Frame::new(0x02, id, payload)
+        .expect("a valid made-up frame")
+        .to_bytes()
+}
+
+/// The 240 data bits of one GPS LNAV subframe, as the layout of IS-GPS-200 (and of C
+/// `decode_frame_eph`, `src/rcvraw.c:1023-1067`) numbers them: a field is given by the
+/// word (1 to 10) and the first bit (1 to 24) inside the word.
+struct SubframeBits([bool; 240]);
+
+impl SubframeBits {
+    /// A subframe with its handover word: the 17-bit truncated time of week count in
+    /// bits 1 to 17 of word 2 and the subframe id in bits 20 to 22 (`src/rcvraw.c:1024-1025`).
+    fn new(tow_count: u32, id: u32) -> SubframeBits {
+        let mut bits = SubframeBits([false; 240]);
+        bits.put(2, 1, 17, tow_count);
+        bits.put(2, 20, 3, id);
+        bits
+    }
+
+    fn put(&mut self, word: usize, first: usize, width: usize, value: u32) {
+        let start = (word - 1) * 24 + first - 1;
+        for k in 0..width {
+            self.0[start + k] = (value >> (width - 1 - k)) & 1 == 1;
+        }
+    }
+
+    /// The 10 words of an SFRBX message: the 24 data bits in bits 6 to 29 and 6 parity
+    /// bits of 0 (the decoder does not check them, `src/rcv/ublox.c:892-924`).
+    fn words(&self) -> [u32; 10] {
+        let mut words = [0; 10];
+        for (n, word) in words.iter_mut().enumerate() {
+            let data = self.0[n * 24..(n + 1) * 24]
+                .iter()
+                .fold(0_u32, |acc, bit| (acc << 1) | u32::from(*bit));
+            *word = data << 6;
+        }
+        words
+    }
+}
+
+/// The SFRBX frame of a GPS satellite (3.17.9.1 of UBX-22008968): `gnssId` 0, the
+/// `svId`, `sigId` 0, `freqId` 0, 10 words, `chn` 7, version 2, one reserved byte, then
+/// the words (little-endian).
+fn sfrbx_gps_frame(sv_id: u8, words: [u32; 10]) -> Vec<u8> {
+    let mut payload = vec![0, sv_id, 0, 0, 10, 7, 2, 0];
+    for word in words {
+        payload.extend(word.to_le_bytes());
+    }
+    rxm_frame(0x13, payload)
+}
+
+/// The three subframes of an ephemeris with the made-up integers that the test
+/// `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch` of `convbin_rules.rs`
+/// lists: the time of week count 1000 (6000 s), the week bits 976, the IODC of
+/// `iodc_high` in its two top bits and `iode` in its low byte, `toc` and `toe` raw 1000
+/// (16000 s). All other fields are 0.
+pub fn ephemeris_frames(sv_id: u8, iode: u32, iodc_high: u32) -> Vec<u8> {
+    let mut sf1 = SubframeBits::new(1000, 1);
+    sf1.put(3, 1, 10, 976);
+    sf1.put(3, 23, 2, iodc_high);
+    sf1.put(8, 1, 8, iode);
+    sf1.put(8, 9, 16, 1000);
+    let mut sf2 = SubframeBits::new(1001, 2);
+    sf2.put(3, 1, 8, iode);
+    sf2.put(10, 1, 16, 1000);
+    let mut sf3 = SubframeBits::new(1002, 3);
+    sf3.put(10, 1, 8, iode);
+    let mut bytes = sfrbx_gps_frame(sv_id, sf1.words());
+    bytes.extend(sfrbx_gps_frame(sv_id, sf2.words()));
+    bytes.extend(sfrbx_gps_frame(sv_id, sf3.words()));
+    bytes
+}
+
+/// The ionosphere page (subframe 4, page SV id 56, data id 2): alpha 0 is the raw
+/// `alpha0` in bits 9 to 16 of word 3 and beta 0 is the raw `beta0` in bits 17 to 24 of
+/// word 4 (`src/rcvraw.c:1224-1232`).
+pub fn ion_frame(sv_id: u8, alpha0: u32, beta0: u32) -> Vec<u8> {
+    let mut page = SubframeBits::new(1003, 4);
+    page.put(3, 1, 2, 2);
+    page.put(3, 3, 6, 56);
+    page.put(3, 9, 8, alpha0);
+    page.put(4, 17, 8, beta0);
+    sfrbx_gps_frame(sv_id, page.words())
+}
+
+/// The bytes of a UBX-RXM-SFRBX frame with the words: `gnss_id`, `sv_id`, `sig_id`, and the
+/// words as the 4 bytes each, little-endian (3.17.9.1).
+pub fn sfrbx_frame_with(gnss_id: u8, sv_id: u8, sig_id: u8, words: &[u32]) -> Vec<u8> {
+    let mut payload = vec![gnss_id, sv_id, sig_id, 0, words.len() as u8, 0, 2, 0];
+    for word in words {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    rtklib2_formats::ubx::Frame::new(0x02, 0x13, payload)
+        .expect("a frame")
+        .to_bytes()
 }

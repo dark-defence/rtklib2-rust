@@ -85,8 +85,8 @@ app/consapp/rtkrcv/vt.c	400	vt_openlog	Real-time server, rtkrcv	New	RR-236
 app/consapp/rtkrcv/vt.c	410	vt_closelog	Real-time server, rtkrcv	New	RR-236					
 app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Planned	RR-87				main: also RR-97 and RR-116 (options)	
 app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Planned	RR-97					
-app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Planned	RR-83					
-app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Planned	RR-83					
+app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the format names	
+app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the stream kinds	
 app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Planned	RR-95					
 app/consapp/str2str/str2str.c	249	daemonise	Stream server (str2str)	Out		RR-153 Q5			platform code (POSIX fork); RR-87 excludes --daemon (question Q5 of RR-153)	
 app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Planned	RR-87				main: also RR-97 and RR-116 (options)	
@@ -806,7 +806,7 @@ src/rcv/ublox.c	1314	decode_timtm2	Receiver: u-blox	New	RR-196
 src/rcv/ublox.c	1367	decode_ubx	Receiver: u-blox	Partly	RR-196		crates/rtklib2-formats/src/ubx/frame.rs::Frame crates/rtklib2-formats/src/ubx/frame.rs::Message crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/sfrbx.rs::Sfrbx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	RXM-RAWX and RXM-SFRBX done; RXM-RAW and RXM-SFRB RR-99, TRK RR-195 (WP42), NAV and TIM RR-196 (WP43)	
 src/rcv/ublox.c	1397	sync_ubx	Receiver: u-blox	Partly			crates/rtklib2-formats/src/ubx/frame.rs::FrameReader		no test checks it against C: the search for the sync bytes between frames	
 src/rcv/ublox.c	1436	input_ubx	Receiver: u-blox	Done			crates/rtklib2-formats/src/ubx/frame.rs::FrameReader	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	methods FrameReader::push and next_frame cut frames; no C check for: a bad length or a bad checksum (the reader searches again, C returns an error)	yes
-src/rcv/ublox.c	1466	input_ubxf	Receiver: u-blox	Planned	RR-98				file input of the one UBX decoder (RR-98 title: used by the session and the converter)	yes
+src/rcv/ublox.c	1466	input_ubxf	Receiver: u-blox	Partly			crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder		the bytes of a file go to UbxDecoder::push_bytes; no test checks it against C: its tests compare it with the test oracle decode_ubx_log	yes
 src/rcv/ublox.c	1495	stoi	Receiver: u-blox	New	RR-198					
 src/rcv/ublox.c	1547	gen_ubx	Receiver: u-blox	New	RR-198					yes
 src/rcv/unicore.c	41	U2	Receiver: NovAtel, Unicore	New	RR-212					
@@ -1212,7 +1212,7 @@ src/rtkcmn.c	2016	time2doy	Time and coordinates	Done			crates/rtklib2-core/src/t
 src/rtkcmn.c	2029	adjgpsweek	Time and coordinates	Partly			crates/rtklib2-formats/src/navmsg/gps_lnav.rs::full_week		the port uses the time of the receiver, not the computer clock; known difference LD1 (module doc of crates/rtklib2-stream/src/session.rs); the formula is the same; no test checks it against C	yes
 src/rtkcmn.c	2041	tickget	Common utilities	Out					replaced by Rust means: std::time::Instant and std::thread::sleep	yes
 src/rtkcmn.c	2069	sleepms	Common utilities	Out					replaced by Rust means: std::time::Instant and std::thread::sleep	yes
-src/rtkcmn.c	2088	deg2dms	Time and coordinates	Planned	RR-37				used by the NMEA GGA writer	yes
+src/rtkcmn.c	2088	deg2dms	Time and coordinates	Done			crates/rtklib2-formats/src/nmea.rs::gga	crates/rtklib2-formats/tests/nmea_reference.rs::gga_lines_agree_with_the_c_program	the conversion with 7 decimals is inside gga, no public function; no C check for: the carry of 60 seconds into the next minute, other numbers of decimals	yes
 src/rtkcmn.c	2110	dms2deg	Time and coordinates	New	RR-180				used by the solution reader only	yes
 src/rtkcmn.c	2122	ecef2pos	Time and coordinates	Done			crates/rtklib2-core/src/coord.rs::ecef_to_geodetic	crates/rtklib2-core/src/coord.rs::utest1_ecef_to_geodetic	known difference K6 (design section 7, rustdoc of ecef_to_geodetic): the loop stops after 100 rounds; only points nearer than 52 km to the centre differ	yes
 src/rtkcmn.c	2143	pos2ecef	Time and coordinates	Done			crates/rtklib2-core/src/coord.rs::geodetic_to_ecef	crates/rtklib2-core/src/coord.rs::utest2_geodetic_round_trip		yes
@@ -1253,9 +1253,9 @@ src/rtkcmn.c	3309	execcmd	Common utilities	New	RR-190				starts outside programs
 src/rtkcmn.c	3342	expath	Common utilities	Planned	RR-108					yes
 src/rtkcmn.c	3407	mkdir_r	Common utilities	Out		RR-153 Q10			replaced by Rust means: std::fs::create_dir_all; the callers (RR-84, RR-90, RR-108, RR-164 (WP11)) must create the folder (question Q10 of RR-153)	
 src/rtkcmn.c	3453	createdir	Common utilities	Out		RR-153 Q10			replaced by Rust means: std::fs::create_dir_all; the callers (RR-84, RR-90, RR-108, RR-164 (WP11)) must create the folder (question Q10 of RR-153)	yes
-src/rtkcmn.c	3466	repstr	Common utilities	Planned	RR-88				repstr is a helper of reppath	
-src/rtkcmn.c	3510	reppath	Common utilities	Planned	RR-88				repstr is a helper of reppath	yes
-src/rtkcmn.c	3566	reppaths	Common utilities	Planned	RR-88				repstr is a helper of reppath	yes
+src/rtkcmn.c	3466	repstr	Common utilities	Done			crates/rtklib2-formats/src/keywords.rs::replace_keywords	crates/rtklib2-formats/src/keywords.rs::utest2_reppath	the text replacement is inside replace_keywords; no C check for: a replacement text that holds its own pattern (unit tests only)	
+src/rtkcmn.c	3510	reppath	Common utilities	Done			crates/rtklib2-formats/src/keywords.rs::replace_keywords crates/rtklib2-formats/src/keywords.rs::has_time_keyword	crates/rtklib2-formats/src/keywords.rs::utest2_reppath	the status 0 or 1 of C is not returned; no ported caller reads it; no C check for: %t, the floor of a fraction second in %S, the error for a time keyword with no time, an empty rover with %r, a rover or base text that holds a time keyword (unit tests only)	yes
+src/rtkcmn.c	3566	reppaths	Common utilities	Done			crates/rtklib2-formats/src/keywords.rs::replace_keywords_span	crates/rtklib2-formats/src/keywords.rs::utest3_reppaths	no C check for: the 900 s step from %M alone or %t alone, the 3600 s step from %h alone or %H alone (unit tests only)	yes
 src/rtkcmn.c	3599	geodist	Time and coordinates	Done			crates/rtklib2-core/src/geometry.rs::geometric_distance	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program		yes
 src/rtkcmn.c	3618	satazel	Time and coordinates	Done			crates/rtklib2-core/src/geometry.rs::azimuth_elevation	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program		yes
 src/rtkcmn.c	3642	dops	Time and coordinates	Done			crates/rtklib2-core/src/geometry.rs::dops	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program	known difference K11 (design section 7, rustdoc of invert_finite): no limit of satellites (C: MAXSAT) and the inverse is invert (C: matinv); None where C gives four zeros	yes
@@ -1439,7 +1439,7 @@ src/solution.c	1207	outecef	Solution output	New	RR-161
 src/solution.c	1234	outpos	Solution output	Partly	RR-161		crates/rtklib2-formats/src/pos.rs::solution_text crates/rtklib2-core/src/spp.rs::enu_deviations_of	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	default LLH format done; degree-minute-second output, geoid height, velocity columns and the separator option RR-161 (WP08)	
 src/solution.c	1279	outenu	Solution output	New	RR-161					
 src/solution.c	1302	outnmea_rmc	Solution output	New	RR-183					yes
-src/solution.c	1347	outnmea_gga	Solution output	Planned	RR-37					yes
+src/solution.c	1347	outnmea_gga	Solution output	Partly	RR-173		crates/rtklib2-formats/src/nmea.rs::gga crates/rtklib2-formats/src/nmea.rs::gga_empty crates/rtklib2-formats/src/nmea.rs::gga_quality	crates/rtklib2-formats/tests/nmea_reference.rs::gga_lines_agree_with_the_c_program	missing: the geoid height of C (geoidh, RR-173): the caller gives the separation, 0 when it has none; the caller gives UTC (Time::gps_to_utc of rtklib2-core does C gpst2utc); no C check for: southern and western values, the empty sentence	yes
 src/solution.c	1381	outnmea_gst	Solution output	New	RR-183					
 src/solution.c	1446	outnmea_gsa	Solution output	New	RR-183					yes
 src/solution.c	1494	outnmea_gsv	Solution output	New	RR-183					yes
@@ -1455,7 +1455,7 @@ src/solution.c	1866	outsolex	Solution output	New	RR-183					yes
 src/stream.c	283	readseribuff	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
 src/stream.c	298	writeseribuff	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
 src/stream.c	322	serialthread	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
-src/stream.c	346	openserial	Streams, NTRIP, downloads	Planned	RR-83				serial path text RR-83; port RR-84	
+src/stream.c	346	openserial	Streams, NTRIP, downloads	Partly	RR-84		crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/serial.rs::SerialPort		path text and port settings done (method SerialPort::open); missing: the open of a serial stream from the path (RR-84); no test checks it against C: the path text and the settings	
 src/stream.c	499	closeserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
 src/stream.c	518	readserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text; Rust code exists (crates/rtklib2-stream/src/serial.rs, read and write_all); this file does not check it	
 src/stream.c	544	writeserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text; Rust code exists (crates/rtklib2-stream/src/serial.rs, read and write_all); this file does not check it	
@@ -1472,7 +1472,7 @@ src/stream.c	791	statexfile	Streams, NTRIP, downloads	New	RR-228
 src/stream.c	817	readfile	Streams, NTRIP, downloads	Planned	RR-84				also RR-89 and RR-90	
 src/stream.c	888	writefile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
 src/stream.c	962	syncfile	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	
-src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Planned	RR-83					
+src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: user, password, address, port, mountpoint and string parts	
 src/stream.c	1009	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1011	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1015	setsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
@@ -1500,11 +1500,11 @@ src/stream.c	1516	readtcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket h
 src/stream.c	1540	writetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1566	statextcpcli	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1640	rspntrip_s	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Planned	RR-91					
+src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Done			crates/rtklib2-formats/src/ntrip.rs::base64_encode	crates/rtklib2-formats/src/ntrip.rs::base64_matches_rfc4648_section_10		
+src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
+src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::client_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
+src/stream.c	1640	rspntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_answer		no test checks it against C: the answer texts, the ERROR answer and the 32767 byte limit	
+src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::client_answer		no test checks it against C: the answer texts, the HTTP/ answer and the 32767 byte limit	
 src/stream.c	1736	waitntrip	Streams, NTRIP, downloads	Planned	RR-36				also RR-92 and RR-144	
 src/stream.c	1767	openntrip	Streams, NTRIP, downloads	Planned	RR-36				also RR-92 and RR-144	
 src/stream.c	1808	closentrip	Streams, NTRIP, downloads	Planned	RR-144					
@@ -1515,8 +1515,8 @@ src/stream.c	1854	statexntrip	Streams, NTRIP, downloads	New	RR-228
 src/stream.c	1875	openntripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	1916	closentripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	1924	discon_ntripc	Streams, NTRIP, downloads	Planned	RR-93					
-src/stream.c	1934	send_srctbl	Streams, NTRIP, downloads	Planned	RR-91					
-src/stream.c	1952	rsp_ntripc	Streams, NTRIP, downloads	Planned	RR-91					
+src/stream.c	1934	send_srctbl	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::source_table_answer		no test checks it against C: the status line, the headers and the body	
+src/stream.c	1952	rsp_ntripc	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::caster_decision		no test checks it against C: the request checks, the request in two reads and the 32767 byte limit	
 src/stream.c	2016	wait_ntripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	2050	readntripc	Streams, NTRIP, downloads	Planned	RR-93					
 src/stream.c	2078	writentripc	Streams, NTRIP, downloads	Planned	RR-93					

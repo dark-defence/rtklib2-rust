@@ -7,8 +7,8 @@
 //! data that came before: a [`Solution`], or the typed reason why there is none. The
 //! session does no input or output itself: the caller reads a port and pushes the bytes.
 //!
-//! It joins the owners `FrameReader`, `RawxDecoder`, `SfrbxDecoder`, [`Navigation`] and
-//! [`Spp`] and adds no decoding or positioning logic.
+//! It joins the owners [`UbxDecoder`], [`Navigation`] and [`Spp`] and adds no decoding or
+//! positioning logic.
 //!
 //! # Events
 //!
@@ -17,22 +17,16 @@
 //!
 //! # Routing
 //!
-//! * RAWX: a payload that does not decode counts in [`SessionStats::bad_messages`]. A
-//!   message that gives no epoch (week 0, a time that is not valid) counts in
-//!   [`SessionStats::rawx_without_epoch`]. An epoch is solved at once; the result goes
-//!   into [`SessionEvent::Epoch`] unchanged, also an error. Before the solve, the
-//!   satellites of the epoch are sorted by [`Satellite`] (the order of the C satellite
-//!   numbers), as C `update_obs` does (`sortobs`, `src/rtksvr.c:175`; the order is that of
-//!   `cmpobs`, `src/rtkcmn.c:3097-3104`). C `sortobs` also removes a satellite that
-//!   comes twice (`src/rtkcmn.c:3121-3127`); the decoder never gives one. One [`Spp`]
-//!   lives as long as the session, so it starts each epoch at the last converged position.
-//! * SFRBX: a payload that does not decode counts in `bad_messages`. Before the first
-//!   epoch the message waits (at most [`EARLY_SUBFRAME_LIMIT`] messages; when the queue is
-//!   full the oldest message is dropped and [`SessionStats::dropped_subframes`] counts
-//!   it). The waiting messages are decoded, in order, with the time of the first epoch.
-//!   Later messages are decoded with the time of the last epoch. A decoder error counts in
-//!   `bad_messages`.
-//! * Every other frame is ignored.
+//! Frame routing, counters and the queue of early SFRBX messages are those of
+//! [`UbxDecoder`] (module doc of `ubx::decoder` in `rtklib2-formats`). The session adds:
+//!
+//! * An epoch is solved at once; the result goes into [`SessionEvent::Epoch`] unchanged,
+//!   also an error. Before the solve, the satellites of the epoch are sorted by
+//!   [`Satellite`] (the order of the C satellite numbers), as C `update_obs` does
+//!   (`sortobs`, `src/rtksvr.c:175`; the order is that of `cmpobs`,
+//!   `src/rtkcmn.c:3097-3104`). C `sortobs` also removes a satellite that comes twice
+//!   (`src/rtkcmn.c:3121-3127`); the decoder never gives one. One [`Spp`] lives as long as
+//!   the session, so it starts each epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
 //!
 //! The store keeps every record that it receives, except a duplicate of a held record
@@ -61,9 +55,7 @@
 //!
 //! * LD1 The GPS week of a subframe comes from the receiver time. C gets it from the
 //!   computer clock (`adjgpsweek`, `src/rtkcmn.c:2029-2034`).
-//! * LD2 SFRBX messages before the first RAWX epoch wait (at most
-//!   [`EARLY_SUBFRAME_LIMIT`]) and are decoded with the time of the first epoch. C decodes
-//!   them at once, with the clock.
+//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case).
 //! * LD3 The store keeps every record, except a duplicate of a held record. C keeps a
 //!   current and a previous record of each satellite (`src/rtksvr.c:188-199`). So
 //!   `select` can find an older record that C has dropped.
@@ -104,8 +96,6 @@
 //! assert!(events.is_empty());
 //! ```
 
-use std::collections::VecDeque;
-
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
@@ -113,15 +103,10 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
-use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
-use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
-use rtklib2_formats::ubx::{Frame, FrameReader, ReaderStats};
-
-/// The most SFRBX messages that wait for the first epoch (rule D5 of the task RR-33). When
-/// the queue is full the oldest message is dropped. A start value that is not tested on a
-/// receiver: a receiver that sends SFRBX and no RAWX must not make the memory grow
-/// without end.
-pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
+use rtklib2_formats::raw::{RawDecoder, RawEvent};
+pub use rtklib2_formats::ubx::decoder::EARLY_SUBFRAME_LIMIT;
+use rtklib2_formats::ubx::decoder::UbxDecoder;
+use rtklib2_formats::ubx::{Frame, ReaderStats};
 
 /// One result of the session. See the module documentation for the order.
 #[non_exhaustive]
@@ -167,62 +152,35 @@ pub struct SessionStats {
 /// The live SPP session of a u-blox receiver. See the module documentation.
 #[derive(Debug)]
 pub struct UbxSppSession {
-    reader: FrameReader,
-    rawx: RawxDecoder,
-    sfrbx: SfrbxDecoder,
+    decoder: UbxDecoder,
     navigation: Navigation,
     spp: Spp,
-    /// The time of the last epoch; `None` until the first epoch.
-    last_time: Option<Time>,
-    /// The SFRBX messages that wait for the first epoch.
-    waiting: VecDeque<Sfrbx>,
-    stats: SessionStats,
 }
 
 impl UbxSppSession {
     /// A session with an empty store. `options` go to the one [`Spp`] of the session.
     pub fn new(options: SppOptions) -> UbxSppSession {
         UbxSppSession {
-            reader: FrameReader::new(),
-            rawx: RawxDecoder::new(),
-            sfrbx: SfrbxDecoder::new(),
+            decoder: UbxDecoder::new(),
             navigation: Navigation::new(Vec::new(), None),
             spp: Spp::new(options),
-            last_time: None,
-            waiting: VecDeque::new(),
-            stats: SessionStats::default(),
         }
     }
 
     /// Appends the events of the frames that are complete now to `out`; `out` is not
     /// cleared. The result does not depend on how the stream is split into pieces.
     pub fn push_bytes(&mut self, bytes: &[u8], out: &mut Vec<SessionEvent>) {
-        self.reader.push(bytes);
-        while let Some(frame) = self.reader.next_frame() {
-            self.push_frame(&frame, out);
-        }
+        let mut raw = Vec::new();
+        self.decoder.push_bytes(bytes, &mut raw);
+        self.apply_raw_events(raw, out);
     }
 
     /// Appends the events of one frame to `out`. For a caller that cuts the frames itself.
-    /// This is the one place of the routing; `push_bytes` calls it.
+    /// The routing is that of [`UbxDecoder::push_frame`].
     pub fn push_frame(&mut self, frame: &Frame, out: &mut Vec<SessionEvent>) {
-        if let Some(decoded) = frame.decode::<Rawx>() {
-            match decoded {
-                Err(_) => self.stats.bad_messages += 1,
-                Ok(rawx) => match self.rawx.decode(&rawx) {
-                    None => self.stats.rawx_without_epoch += 1,
-                    Some(epoch) => self.take_epoch(epoch, out),
-                },
-            }
-        } else if let Some(decoded) = frame.decode::<Sfrbx>() {
-            match decoded {
-                Err(_) => self.stats.bad_messages += 1,
-                Ok(sfrbx) => match self.last_time {
-                    Some(time) => self.decode_sfrbx(&sfrbx, time, out),
-                    None => self.wait(sfrbx),
-                },
-            }
-        }
+        let mut raw = Vec::new();
+        self.decoder.push_frame(frame, &mut raw);
+        self.apply_raw_events(raw, out);
     }
 
     /// The navigation data received so far.
@@ -232,40 +190,26 @@ impl UbxSppSession {
 
     /// The counters of the session.
     pub fn stats(&self) -> SessionStats {
+        let stats = self.decoder.stats();
         SessionStats {
-            reader: self.reader.stats(),
-            ..self.stats
+            reader: stats.reader,
+            bad_messages: stats.bad_messages,
+            rawx_without_epoch: stats.rawx_without_epoch,
+            dropped_subframes: stats.dropped_subframes,
         }
     }
 
-    /// Puts an SFRBX message in the waiting queue; the oldest message goes when it is full.
-    fn wait(&mut self, sfrbx: Sfrbx) {
-        if self.waiting.len() >= EARLY_SUBFRAME_LIMIT {
-            self.waiting.pop_front();
-            self.stats.dropped_subframes += 1;
-        }
-        self.waiting.push_back(sfrbx);
-    }
-
-    /// An epoch from the RAWX decoder: at the first one, the waiting messages are decoded
-    /// with its time; then the epoch is solved.
-    fn take_epoch(&mut self, epoch: ObsEpoch, out: &mut Vec<SessionEvent>) {
-        if self.last_time.is_none() {
-            let waiting = std::mem::take(&mut self.waiting);
-            for sfrbx in &waiting {
-                self.decode_sfrbx(sfrbx, epoch.time, out);
+    /// Applies the events of the decoder in order: a navigation event goes into the
+    /// store, an epoch is solved with the store as it is then.
+    fn apply_raw_events(&mut self, raw: Vec<RawEvent>, out: &mut Vec<SessionEvent>) {
+        for event in raw {
+            match event {
+                RawEvent::Epoch(epoch) => self.solve_epoch(epoch, out),
+                RawEvent::Navigation(event) => self.apply_nav_event(event, out),
+                // `RawEvent` is `#[non_exhaustive]` and lives in another crate. A variant
+                // that a later task adds is ignored until that task adds its own arm.
+                _ => {}
             }
-        }
-        self.last_time = Some(epoch.time);
-        self.solve_epoch(epoch, out);
-    }
-
-    /// Decodes one SFRBX message with `time` and applies the result.
-    fn decode_sfrbx(&mut self, sfrbx: &Sfrbx, time: Time, out: &mut Vec<SessionEvent>) {
-        match self.sfrbx.decode(sfrbx, time) {
-            Ok(Some(event)) => self.apply_nav_event(event, out),
-            Ok(None) => {}
-            Err(_) => self.stats.bad_messages += 1,
         }
     }
 
@@ -322,7 +266,9 @@ mod tests {
     use rtklib2_core::sat::System;
     use rtklib2_core::signal::Code;
     use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
-    use rtklib2_formats::ubx::Message;
+    use rtklib2_formats::ubx::rawx::Rawx;
+    use rtklib2_formats::ubx::sfrbx::Sfrbx;
+    use rtklib2_formats::ubx::{FrameReader, Message};
 
     use super::*;
 

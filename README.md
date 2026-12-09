@@ -15,10 +15,10 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 50 | 35 | 214 | 299 |
+| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 53 | 37 | 209 | 299 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
-| Common utilities | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 10 | 6 | 26 | 42 |
+| Common utilities | 🟩🟩🟩🟨⬜⬜⬜⬜⬜⬜ | 12 | 6 | 24 | 42 |
 | Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
@@ -36,15 +36,15 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
 | Receiver: Septentrio | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 17 | 17 |
-| Receiver: u-blox | 🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 2 | 3 |
+| Receiver: u-blox | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 1 | 1 | 1 | 3 |
 | SBAS | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟨🟨⬜⬜ | 9 | 4 | 3 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
-| Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 4 | 11 | 15 |
+| Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 5 | 10 | 15 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Stream server (str2str) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
 | Streams, NTRIP, downloads | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 18 | 18 |
-| Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜ | 22 | 3 | 6 | 31 |
+| Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟨⬜⬜ | 23 | 3 | 5 | 31 |
 
 <details>
 <summary>Status meaning</summary>
@@ -57,18 +57,18 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 118, `Partly`
-98, `Planned` 388, `New` 896, `Out` 229.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 123, `Partly`
+110, `Planned` 371, `New` 896, `Out` 229.
 
-- Ported (50, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (53, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (35, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (37, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (214, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (209, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) have no task and wait for an open project question (column
   `question`).

@@ -399,6 +399,22 @@ impl Time {
         self.frac
     }
 
+    /// Builds a time from the two fields of C `gtime_t` (`src/rtklib.h:583-586`):
+    /// whole seconds since 1970-01-01 00:00:00 (`time`) and fraction (`sec`).
+    ///
+    /// Inverse of [`Time::secs`] and [`Time::frac`]. Both values are kept bit for bit,
+    /// no normalization. No time scale: the caller knows it (GPST, UTC, ...).
+    ///
+    /// C has no such function and no check; it sets the struct fields by hand
+    /// (`src/stream.c:645-646`). This function returns [`Error::InvalidTime`] when
+    /// `frac` is not finite or not in `0.0..=1.0`.
+    pub fn from_parts(secs: i64, frac: f64) -> Result<Time, Error> {
+        if !(0.0..=1.0).contains(&frac) {
+            return Err(Error::InvalidTime);
+        }
+        Ok(Time { secs, frac })
+    }
+
     /// Moves the time by one week so that it is at most half a week from `reference`.
     ///
     /// C: `adjweek`, `src/rinex.c:161`. It moves by one week only, as C does.
@@ -1224,6 +1240,47 @@ mod tests {
         ];
         for (ep, expected) in cases {
             assert!((cal(ep).day_of_year() - expected).abs() < 1e-6, "{ep:?}");
+        }
+    }
+
+    /// `Time::from_parts` keeps the `gtime_t` fields. Expected values: `gpst0`
+    /// (`src/rtkcmn.c:167`) and `t_time.c` utest3 ep0 to ep4 (lines 58-62, 71-80).
+    #[test]
+    fn from_parts_matches_gtime_fields() {
+        // 1980-01-06 is 3657 days after 1970-01-01 (10 years with 2 leap days = 3652
+        // days, plus 5 days).
+        assert_eq!(3657 * 86_400, GPS_EPOCH_SECS);
+        let gps0 = Time::from_parts(GPS_EPOCH_SECS, 0.0).unwrap();
+        assert_eq!(gps0.to_calendar(), [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]);
+        assert_eq!(gps0.to_gps_week(), (0, 0.0));
+        // Fields kept; calendar meets the asserts of t_time.c:72-80.
+        let eps = [
+            [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0],
+            [2004.0, 2.0, 28.0, 2.0, 0.0, 59.999999],
+            [2004.0, 2.0, 29.0, 2.0, 0.0, 30.0],
+            [2004.0, 12.0, 31.0, 23.0, 59.0, 59.999999],
+            [2037.0, 10.0, 1.0, 0.0, 0.0, 0.0],
+        ];
+        for ep in eps {
+            let t = cal(ep);
+            let u = Time::from_parts(t.secs(), t.frac()).unwrap();
+            assert_eq!(u.secs(), t.secs());
+            assert_eq!(u.frac().to_bits(), t.frac().to_bits());
+            let back = u.to_calendar();
+            assert_eq!(back[..5], ep[..5]);
+            assert!((back[5] - ep[5]).abs() < 1e-14);
+        }
+        assert_eq!(Time::from_parts(7, 1.0).unwrap().frac(), 1.0);
+        assert_eq!(Time::from_parts(7, 0.0).unwrap().frac(), 0.0);
+        // Range rule of the function; no C source.
+        for bad in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -1e-9,
+            1.0 + f64::EPSILON,
+        ] {
+            assert!(matches!(Time::from_parts(7, bad), Err(Error::InvalidTime)));
         }
     }
 }
