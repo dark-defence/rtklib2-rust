@@ -1307,7 +1307,7 @@ mod helpers {
     }
 
     #[test]
-    fn bar_split_follows_pm_u3() {
+    fn split_cells_on_seven_value_sets() {
         // Seven value sets of the split of the squares of a bar.
         let cases: [([u32; 3], [usize; 3]); 7] = [
             ([50, 35, 249], [2, 1, 7]),
@@ -1459,13 +1459,13 @@ mod helpers {
         a.push(new_row);
         assert!(only_d12(&check_left_out(&a)));
         // (b) one left-out row fewer.
-        let mut c = left_out_base();
-        c.remove(0);
-        assert!(only_d12(&check_left_out(&c)));
+        let mut b = left_out_base();
+        b.remove(0);
+        assert!(only_d12(&check_left_out(&b)));
         // One note start in other case is no class.
-        let mut d = left_out_base();
-        d[0].note = "Stub in C: n".into();
-        assert!(only_d12(&check_left_out(&d)));
+        let mut c = left_out_base();
+        c[0].note = "Stub in C: n".into();
+        assert!(only_d12(&check_left_out(&c)));
     }
 
     #[test]
