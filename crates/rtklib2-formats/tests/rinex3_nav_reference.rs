@@ -813,12 +813,13 @@ fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
 // The rounding of the time of clock (C `decode_geph`, `src/rinex.c:1325-1327`):
 // `toc=gpst2time(week,floor((tow+450.0)/900.0)*900);`, taken as UTC, and
 // `geph->toe=utc2gpst(toc);`, with 18 leap seconds in 2026. 00:07:29 gives tow +449+450 = 899 -> 0,
-// so 00:00:00 UTC and 00:00:18 GPST; 00:07:30 gives 900 -> 00:15:00 UTC and 00:15:18 GPST. The time
-// of the frame, a time of the week in RINEX 3: `fmod(data[2],86400.0)` (`:1331`): 173250 gives 450
-// s of the day of `toc` (the day is Tuesday, `dow` 2), so 00:07:30 UTC, 00:07:48 GPST (`tof`,
-// 1332-1336). `iode` is `(int)(fmod(tow+10800.0,86400.0)/900.0+0.5)` (`:1339`) and uses the tow of
-// the file time before the rounding: 173249 s (00:07:29) gives (10800 + 173249) mod 86400 = 11249
-// s, 11249/900 = 12.4989, +0.5 = 12.9989, cast 12; 00:07:30 gives 11250/900 = 12.5, +0.5 = 13.
+// so 00:00:00 UTC and 00:00:18 GPST; 00:07:30 gives 900 -> 00:15:00 UTC and 00:15:18 GPST. The
+// time of the frame, a time of the week in RINEX 3: `fmod(data[2],86400.0)` (`:1331`): 173250
+// gives 450 s of the day of `toc` (the day is Tuesday, `dow` 2), so 00:07:30 UTC, 00:07:48 GPST
+// (`tof`, 1332-1336). `iode` is `(int)(fmod(tow+10800.0,86400.0)/900.0+0.5)` (`:1339`) and uses
+// the tow of the file time before the rounding: 173249 s (00:07:29) gives (10800 + 173249) mod
+// 86400 = 11249 s, 11249/900 = 12.4989, +0.5 = 12.9989, cast 12; 00:07:30 gives 11250/900 = 12.5,
+// +0.5 = 13.
 #[test]
 fn glonass_time_of_clock_is_rounded_to_15_minutes() {
     let values = glonass_values(173250.0, 0.0, 1.0);
