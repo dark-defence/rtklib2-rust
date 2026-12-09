@@ -186,12 +186,12 @@ fn client_reads_count_as_activity() {
 
 /// One case of the `Active` state. `setup` gives a stream that is connected and has
 /// moved no data, and its test peer. `act` moves data with one call. `state()` right
-/// after it is `Active`; after more than 200 ms with no data it is `Connected` (C `strstat` line
-/// 3035, `TINTACT` line 101; the time is noted at `strread` lines 2934-2936 and
-/// `strwrite` lines 2984-2986). The elapsed time is measured from before `act`, so
-/// when it is under 200 ms `Active` is sure and is asserted; else the run proves
-/// nothing and is made again (3 runs at most, then the panic text lists the times).
-/// The sleep of 250 ms is never shorter, so `Connected` is sure.
+/// after it is `Active`; after more than 200 ms with no data it is `Connected` (C
+/// `strstat` line 3035, `TINTACT` line 101; the time is noted at `strread` lines
+/// 2934-2936 and `strwrite` lines 2984-2986). The elapsed time is measured from before
+/// `act`, so when it is under 200 ms `Active` is sure and is asserted; else the run
+/// proves nothing and is made again (3 runs at most, then the panic text lists the
+/// times). The sleep of 250 ms is never shorter, so `Connected` is sure.
 fn active_then_connected<K>(
     mut setup: impl FnMut() -> (Box<dyn ByteStream>, TcpStream, K),
     mut act: impl FnMut(&mut dyn ByteStream, &mut TcpStream),
