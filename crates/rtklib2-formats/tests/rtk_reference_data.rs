@@ -1,5 +1,4 @@
-//! Checks of the stored inputs and the stored C output of the RTK float runs (slice S4, task
-//! RR-63).
+//! Checks of the stored inputs and the stored C output of the RTK float runs.
 //!
 //! Source of every expected number: the C program `rnx2rtkp` built from the reference commit,
 //! run as `testdata/reference/commands.txt` says (section 13: inputs, section 14: runs and

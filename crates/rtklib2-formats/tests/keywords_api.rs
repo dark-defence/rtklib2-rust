@@ -1,4 +1,4 @@
-//! Builds `KeywordValues` from outside the crate (rule E12): `default()`, then fields.
+//! Builds `KeywordValues` from outside the crate: `default()`, then fields.
 
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 

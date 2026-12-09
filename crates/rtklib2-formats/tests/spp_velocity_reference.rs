@@ -1,5 +1,5 @@
 //! Comparison of the receiver velocity of `rtklib2-core` with the velocity columns of the stored
-//! output of the C program `rnx2rtkp` built from the reference commit (task RR-56).
+//! output of the C program `rnx2rtkp` built from the reference commit.
 //!
 //! Source of the expected values: `testdata/reference/spp_vel_str1.pos` (one hour of the station
 //! STR1, `out-outvel=on`) and `spp_raim_vel_fault.pos` (the fault file with RAIM and
@@ -110,7 +110,7 @@ struct Compared {
     without_velocity: usize,
     largest: VelocityLargest,
     /// Per axis (north, east, up): the values that rounded to 5 decimals are one print step
-    /// away from the printed C value. Information for the tester, not a rule.
+    /// away from the printed C value. Information only, not a rule.
     one_step: [usize; 3],
 }
 

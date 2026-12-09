@@ -12,7 +12,7 @@
 //! STR1: `testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx` and
 //! `testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx`.
 //!
-//! The rule tests at the end change copies of the navigation data and of the epochs and
+//! The tests at the end change copies of the navigation data and of the epochs and
 //! compare the engine with the stored C solutions or with itself; each says which C line
 //! defines the rule.
 
@@ -397,10 +397,10 @@ fn a_blank_selected_code_is_not_used_but_the_best_code_is() {
     assert!(larger >= 1);
 }
 
-/// A rule test of the option `systems`: a satellite of a system that is not in the list is
-/// not used, placed where its row changes the solution (the satellites of the system are
-/// used in the C runs of rule 1), and the order and repeats of the list have no meaning. The
-/// C line is `postpos`, `src/postpos.c:457-461`.
+/// A test of the option `systems`: a satellite of a system that is not in the list is not
+/// used, placed where its row changes the solution (the satellites of the system are used in
+/// the C runs of rule 1), and the order and repeats of the list have no meaning. The C line
+/// is `postpos`, `src/postpos.c:457-461`.
 #[test]
 fn a_system_that_is_not_in_the_list_is_not_used() {
     let epoch = &epochs()[0];

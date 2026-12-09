@@ -1,5 +1,5 @@
-//! Public API of `rtklib2_formats::timetag` as another crate uses it (rule E12 of RR-82).
-//! Expected bytes come from the C layout of `openfile_` (`src/stream.c:656-662`).
+//! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes come
+//! from the C layout of `openfile_` (`src/stream.c:656-662`).
 
 use rtklib2_core::time::Time;
 use rtklib2_formats::timetag::{

@@ -440,7 +440,7 @@ fn local_rinex_nav_writer_roundtrip() {
 }
 
 // ---------------------------------------------------------------------------------
-// Rule tests, worked out by hand from the C format strings
+// Tests worked out by hand from the C format strings
 // ---------------------------------------------------------------------------------
 
 // Text of one value (`" %s.%0*.0f%s%+03.0f"`, `src/rinex.c:2600`, 12 digits), each worked

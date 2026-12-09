@@ -9,8 +9,8 @@
 //! `rnx2rtkp -p 0 -sys G`, see `testdata/reference/commands.txt`.
 //!
 //! The writer prints the standard deviations from `f64`, C from `float` (known
-//! difference K10, design section 7). The six standard deviation fields can differ in
-//! the last digit; every other field is equal as text.
+//! difference K10). The six standard deviation fields can differ in the last digit;
+//! every other field is equal as text.
 
 mod common;
 mod convbin;
@@ -73,7 +73,7 @@ fn lines_of(bytes: &[u8]) -> Vec<&[u8]> {
     bytes.split_inclusive(|b| *b == b'\n').collect()
 }
 
-/// Outcome rule 2 of RR-11 and the decision of the second amendment.
+/// Source: the stored C file `spp_gps_0759.pos`.
 #[test]
 fn written_file_matches_the_c_file() {
     let stored_path = testdata("reference").join("spp_gps_0759.pos");

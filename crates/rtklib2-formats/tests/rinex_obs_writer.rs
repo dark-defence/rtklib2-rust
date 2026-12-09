@@ -1,4 +1,4 @@
-//! Tests of RINEX observation writer (`rtklib2_formats::rinex::write_obs`, task RR-101).
+//! Tests of RINEX observation writer (`rtklib2_formats::rinex::write_obs`).
 //!
 //! Sources of expected values:
 //! - the 8 stored C files of `convbin` (`testdata/reference/ubx_20080526_*.{obs,nav}`,
@@ -790,8 +790,8 @@ fn whole_header_in_c_order() {
     assert_eq!(header_text(&h), expected);
 }
 
-/// Version rules (epic D8): 2.10 to 2.12 and 3.00 to 3.05 are written; version 4.00 and
-/// others give `UnsupportedVersion` and nothing is written.
+/// Version rules: 2.10 to 2.12 and 3.00 to 3.05 are written; version 4.00 and others
+/// give `UnsupportedVersion` and nothing is written.
 #[test]
 fn unsupported_versions() {
     for version in [210, 211, 212, 300, 301, 302, 303, 304, 305] {

@@ -1,5 +1,5 @@
 //! Comparison of the RAIM fault detection and exclusion of `rtklib2-core` with the stored
-//! output of the C program `rnx2rtkp` built from the reference commit (task RR-55).
+//! output of the C program `rnx2rtkp` built from the reference commit.
 //!
 //! Source of the expected values: `testdata/reference/spp_raim_off_fault.pos` and
 //! `spp_raim_on_fault.pos` (the solution lines), `spp_raim_off_fault_trace.txt` and
