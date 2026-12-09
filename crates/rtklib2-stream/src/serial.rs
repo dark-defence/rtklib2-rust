@@ -28,10 +28,10 @@ const DEFAULT_BAUD_RATE: u32 = 38_400;
 /// Text of the end-of-file error of [`SerialPort::read`].
 const EOF_TEXT: &str = "end of file on the serial port";
 
-/// Default data bits per character.
+/// Default data bits per character (`bsize=8`, `src/stream.c` line 349).
 const DEFAULT_DATA_BITS: u8 = 8;
 
-/// Default number of stop bits.
+/// Default number of stop bits (`stopb=1`, `src/stream.c` line 349).
 const DEFAULT_STOP_BITS: u8 = 1;
 
 /// Default read timeout. This is a start value that is not tested on a receiver.

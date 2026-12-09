@@ -310,10 +310,12 @@ fn split_format(text: &str) -> Result<(&str, Option<StreamFormat>), Error> {
     if let Some((_, format)) = FORMAT_NAMES.iter().find(|(known, _)| *known == name) {
         return Ok((body, Some(*format)));
     }
-    if body.starts_with("serial://") && is_number(name) {
-        return Err(Error::SerialTcpPort(name.to_owned()));
+    // A serial `#port` is read by `parse_serial` (one owner of that rule); the text
+    // goes through whole.
+    if text.starts_with("serial://") && digits::<u32>(name).is_some() {
+        return Ok((text, None));
     }
-    Err(Error::UnknownFormat(name.to_owned()))
+    Err(Error::UnknownFormat(alphanumeric_or_empty(name)))
 }
 
 /// Parses the text without the format (C `decodepath`, `str2str.c` lines 176-206).
@@ -346,7 +348,7 @@ fn parse_body(body: &str) -> Result<StreamPath, Error> {
         "ntrips" => Ok(StreamPath::NtripServer(ntrip_path(rest, true, false)?)),
         "ntripc" => Ok(StreamPath::NtripCaster(ntrip_path(rest, false, true)?)),
         "file" => Ok(StreamPath::File(parse_file(rest)?)),
-        other => Err(Error::UnknownScheme(other.to_owned())),
+        other => Err(Error::UnknownScheme(alphanumeric_or_empty(other))),
     }
 }
 
@@ -366,17 +368,39 @@ fn check_direction(path: &StreamPath, direction: Direction) -> Result<(), Error>
     }
 }
 
-/// True for a non-empty text of ASCII digits.
-fn is_number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+/// The number of a text of ASCII digits only (no sign, no space), else `None`.
+fn digits<T: std::str::FromStr>(text: &str) -> Option<T> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The text when it is ASCII letters and digits only, else empty text. An error holds
+/// no other text of a path: the part may be a user or a password.
+fn alphanumeric_or_empty(text: &str) -> String {
+    if text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        text.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// The text when it is ASCII digits only, else empty text (see
+/// [`alphanumeric_or_empty`]).
+fn digits_or_empty(text: &str) -> String {
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        text.to_owned()
+    } else {
+        String::new()
+    }
 }
 
 /// Parses a port text: a number from 1 to 65535.
 fn parse_port(text: &str) -> Result<u16, Error> {
-    text.parse::<u16>()
-        .ok()
-        .filter(|port| is_number(text) && *port != 0)
-        .ok_or_else(|| Error::InvalidPort(text.to_owned()))
+    digits::<u16>(text)
+        .filter(|port| *port != 0)
+        .ok_or_else(|| Error::InvalidPort(digits_or_empty(text)))
 }
 
 /// Parts of a TCP or NTRIP path.
@@ -444,7 +468,7 @@ fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
         return Err(part_error("host", ""));
     }
     if !need_host && !parts.host.is_empty() {
-        return Err(part_error("host", parts.host));
+        return Err(part_error("host", ""));
     }
     let port = parse_port(parts.port)?;
     Ok((parts.host.to_owned(), port))
@@ -458,7 +482,7 @@ fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<Ntri
         return Err(part_error("host", ""));
     }
     if !need_host && !parts.host.is_empty() {
-        return Err(part_error("host", parts.host));
+        return Err(part_error("host", ""));
     }
     if need_mountpoint && parts.mountpoint.is_empty() {
         return Err(part_error("mountpoint", ""));
@@ -497,6 +521,10 @@ fn setting_error(setting: &'static str, value: &str) -> Error {
 /// Parses `port[:brate[:bsize[:parity[:stopb[:fctr]]]]]` (`src/stream.c` lines
 /// 386-403). An empty field takes the default value (known difference KD-P9).
 fn parse_serial(text: &str) -> Result<StreamPath, Error> {
+    // C reads the TCP port at the first `#` (`src/stream.c` lines 392-393); not supported.
+    if let Some((_, tcp_port)) = text.split_once('#') {
+        return Err(Error::SerialTcpPort(digits_or_empty(tcp_port)));
+    }
     let mut fields = text.split(':');
     let port = fields.next().unwrap_or("");
     if port.is_empty() {
@@ -508,17 +536,13 @@ fn parse_serial(text: &str) -> Result<StreamPath, Error> {
         ..SerialSettings::default()
     };
     if let Some(field) = next() {
-        settings.baud_rate = field
-            .parse::<u32>()
-            .ok()
-            .filter(|rate| is_number(field) && SERIAL_BAUD_RATES.contains(rate))
+        settings.baud_rate = digits::<u32>(field)
+            .filter(|rate| SERIAL_BAUD_RATES.contains(rate))
             .ok_or_else(|| setting_error("baud rate", field))?;
     }
     if let Some(field) = next() {
-        settings.data_bits = field
-            .parse::<u8>()
-            .ok()
-            .filter(|bits| is_number(field) && SERIAL_DATA_BITS.contains(bits))
+        settings.data_bits = digits::<u8>(field)
+            .filter(|bits| SERIAL_DATA_BITS.contains(bits))
             .ok_or_else(|| setting_error("data bits", field))?;
     }
     if let Some(field) = next() {
@@ -542,7 +566,7 @@ fn parse_serial(text: &str) -> Result<StreamPath, Error> {
         }
         settings.flow_control = FlowControl::RtsCts;
     }
-    if let Some(extra) = next() {
+    if let Some(extra) = fields.find(|field| !field.is_empty()) {
         return Err(part_error("serial settings", extra));
     }
     Ok(StreamPath::Serial {
@@ -708,7 +732,7 @@ mod tests {
             parse_stream("x#cnav", Direction::Input)
                 .unwrap_err()
                 .to_string(),
-            "unknown stream format: #cnav"
+            "unknown stream format: cnav"
         );
     }
 
@@ -769,9 +793,9 @@ mod tests {
             StreamPath::File(only_speed)
         );
         let mut only_size = file("a.ubx");
-        only_size.tag_position_bytes = 4;
+        only_size.tag_position_bytes = 8;
         assert_eq!(
-            path("a.ubx::P=4", Direction::Input),
+            path("a.ubx::P=8", Direction::Input),
             StreamPath::File(only_size)
         );
         // Lines 712-713: a start or swap that is not positive becomes 0.
@@ -865,7 +889,10 @@ mod tests {
         for (text, expected) in table {
             assert_eq!(path(text, Direction::Input), expected, "{text}");
         }
-        for rate in SERIAL_BAUD_RATES {
+        // The 13 values of `stream.c` lines 370-373, written out.
+        for rate in [
+            300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600,
+        ] {
             let text = format!("serial://p:{rate}");
             assert!(matches!(
                 path(&text, Direction::Output),
@@ -924,11 +951,39 @@ mod tests {
                 "{text}"
             );
         }
-        // Serial `#port` (line 392 of stream.c) is not supported.
-        assert!(matches!(
-            parse_stream("serial://p:9600#4000", Direction::Output),
-            Err(Error::SerialTcpPort(port)) if port == "4000"
-        ));
+        // Serial `#port` (lines 392-393 of stream.c; help lines 66 and 70 of str2str.c
+        // allow `#tcp_port` before the format) is not supported, with or without a
+        // format after it.
+        for text in [
+            "serial://p:9600#4000",
+            "serial://p#4000",
+            "serial://p#4000#ubx",
+            "serial://p:115200#4000#ubx",
+        ] {
+            assert!(
+                matches!(
+                    parse_stream(text, Direction::Output),
+                    Err(Error::SerialTcpPort(port)) if port == "4000"
+                ),
+                "{text}"
+            );
+        }
+        // Any field after an empty one is checked (B6).
+        for text in [
+            "serial://p:9600:8:N:1:rts::junk",
+            "serial://p:9600:8:N:1::junk",
+            "serial://p:9600:8:N:1:::x",
+        ] {
+            assert!(
+                matches!(
+                    parse_stream(text, Direction::Input),
+                    Err(Error::InvalidPathPart { .. })
+                ),
+                "{text}"
+            );
+        }
+        // Empty fields at the end are fine.
+        assert!(parse_stream("serial://p:9600:8:N:1:rts:::", Direction::Input).is_ok());
         // A format name after it still works.
         assert_eq!(
             ok("serial://p:9600#ubx", Direction::Input).1,
@@ -1082,6 +1137,11 @@ mod tests {
                 "ntrips://:pw@host:80/MNT:str",
                 Direction::Output,
                 ntrip("", "pw", "host", Some(80), "MNT", "str"),
+            ),
+            (
+                "ntrips://host:80/MNT:str",
+                Direction::Output,
+                ntrip("", "", "host", Some(80), "MNT", "str"),
             ),
             (
                 "ntrips://:pw@host/MNT",
@@ -1246,7 +1306,9 @@ mod tests {
     // Rule 4 of the task: no password in a `Debug` text of a path or of an error.
     #[test]
     fn debug_has_no_password() {
+        // Made-up word. A `#` cuts it in two pieces; no error may hold either piece.
         const PASSWORD: &str = "s3cr3tPW";
+        const PIECES: [&str; 2] = ["s3cr", "3tPW"];
         for (text, direction) in [
             (
                 format!("ntrip://user:{PASSWORD}@host:2101/MNT"),
@@ -1276,6 +1338,43 @@ mod tests {
             let error = parse_stream(&text, Direction::Output).unwrap_err();
             let shown = format!("{error} {error:?}");
             assert!(!shown.contains(PASSWORD), "{shown}");
+        }
+        // A `#` inside the password, no format name: the text after the last `#` holds
+        // the end of the password and the rest of the path (B1).
+        for text in [
+            "ntrip://user:s3cr#3tPW@host:2101/MNT".to_owned(),
+            "ntrips://:s3cr#3tPW@host:80/MNT".to_owned(),
+            "ntripc://user:s3cr#3tPW@:2101/MNT".to_owned(),
+            "ntrip://user:s3cr#3tPW@host".to_owned(),
+            "ntrip://user:s3cr#3tPW@host#".to_owned(),
+            // No `@`: the password stands where the port would be.
+            format!("ntrip://user:{PASSWORD}/MNT"),
+            format!("ntrips://user:{PASSWORD}/MNT"),
+            format!("ntripc://user:{PASSWORD}/MNT"),
+            // The password stands in the scheme part.
+            format!("user:{PASSWORD}@host://MNT"),
+            // The password stands in the host part of a caster, and with a bad format.
+            format!("ntripc://user:{PASSWORD}@host:1/MNT#nofmt"),
+        ] {
+            for direction in [Direction::Input, Direction::Output] {
+                let Err(error) = parse_stream(&text, direction) else {
+                    continue;
+                };
+                let shown = format!("{error} {error:?} {error:#?}");
+                for piece in PIECES {
+                    assert!(!shown.contains(piece), "{text}: {shown}");
+                }
+            }
+        }
+        // The first two have no valid format: both give an error.
+        for text in [
+            "ntrip://user:s3cr#3tPW@host:2101/MNT",
+            "ntrips://:s3cr#3tPW@host:80/MNT",
+        ] {
+            assert!(matches!(
+                parse_stream(text, Direction::Output),
+                Err(Error::UnknownFormat(name)) if name.is_empty()
+            ));
         }
     }
 }
