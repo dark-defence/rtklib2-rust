@@ -11,6 +11,7 @@ use super::decoder::Rtcm3Decoder;
 use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
 use crate::Error;
 use crate::navmsg::bits::{get_bits_38, get_bitu};
+use crate::ubx::mon::text;
 
 /// Bit position of the first field after the message number (`i=24+12`, `src/rtcm3.c:464`).
 const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
@@ -55,6 +56,27 @@ const REASON_STATION: &str = "station id invalid";
 /// Message numbers of the station messages.
 pub(super) const TYPE_1005: u16 = 1005;
 pub(super) const TYPE_1006: u16 = 1006;
+pub(super) const TYPE_1007: u16 = 1007;
+pub(super) const TYPE_1008: u16 = 1008;
+pub(super) const TYPE_1033: u16 = 1033;
+
+/// Width of a text count (`getbitu(rtcm->buff,i+12,8)`, `src/rtcm3.c:543`).
+const COUNT_BITS: usize = 8;
+
+/// Width of an antenna setup id (`src/rtcm3.c:550`).
+const SETUP_BITS: usize = 8;
+
+/// Width of a text character (`src/rtcm3.c:548`).
+const CHAR_BITS: usize = 8;
+
+/// Most characters that C reads into a text (`j<n&&j<31`, `src/rtcm3.c:547`); the C buffer
+/// `des[32]` holds them and the end mark.
+const MAX_TEXT: usize = 31;
+
+/// Index of the antenna descriptor, the antenna serial number, the receiver type, the
+/// receiver version and the receiver serial number in the counts and the texts of 1007,
+/// 1008 and 1033 (the order of the fields in the message).
+const TEXT_COUNT: usize = 5;
 
 /// The length error of message `number`.
 fn length_error(number: u16) -> Error {
@@ -72,6 +94,66 @@ fn field(buff: &[u8], pos: usize, len: usize, number: u16) -> Result<u32, Error>
 /// The 38-bit coordinate at `pos`, as C `getbits_38`.
 fn coordinate(buff: &[u8], pos: usize, number: u16) -> Result<f64, Error> {
     get_bits_38(buff, pos).ok_or_else(|| length_error(number))
+}
+
+/// Reads the text of `count` characters at the bit position `*pos` and moves `*pos`. Only
+/// `min(count, 31)` characters are read and the position moves for them only, as in C
+/// (`src/rtcm3.c:547-549`). The text ends at the first 0 byte (`strncpy`, `564`).
+fn read_text(buff: &[u8], pos: &mut usize, count: usize, number: u16) -> Result<String, Error> {
+    let mut bytes = Vec::new();
+    for _ in 0..count.min(MAX_TEXT) {
+        // 8 bits: the value fits in a byte.
+        bytes.push(field(buff, *pos, CHAR_BITS, number)? as u8);
+        *pos += CHAR_BITS;
+    }
+    Ok(text(&bytes))
+}
+
+/// The counts of the texts of 1007 (1 text), 1008 (2) and 1033 (5) and the bit position
+/// after the last text. A count is read at its place in the message, which depends on the
+/// earlier counts (`src/rtcm3.c:543`, `576-577`, `1071-1075`). The antenna setup id lies
+/// after the first text. A length error when a count lies outside the frame or the message
+/// is longer than the frame (`src/rtcm3.c:545`, `579`, `1077`).
+fn text_counts(
+    frame: &Rtcm3Frame,
+    texts: usize,
+    number: u16,
+) -> Result<[usize; TEXT_COUNT], Error> {
+    let buff = frame.buff();
+    let mut counts = [0; TEXT_COUNT];
+    let mut at = BODY_POS + STATION_ID_BITS;
+    for (k, count) in counts.iter_mut().enumerate().take(texts) {
+        *count = field(buff, at, COUNT_BITS, number)? as usize;
+        at += COUNT_BITS + CHAR_BITS * *count;
+        if k == 0 {
+            at += SETUP_BITS;
+        }
+    }
+    if at > frame.bit_len() {
+        return Err(length_error(number));
+    }
+    Ok(counts)
+}
+
+/// The antenna setup id and the texts of 1007, 1008 and 1033 (`src/rtcm3.c:546-550`,
+/// `580-587`, `1078-1097`): the setup id after the first text; the other texts follow, each
+/// after its count.
+fn read_texts(
+    buff: &[u8],
+    counts: &[usize; TEXT_COUNT],
+    texts: usize,
+    number: u16,
+) -> Result<(u8, [String; TEXT_COUNT]), Error> {
+    let mut i = BODY_POS + STATION_ID_BITS + COUNT_BITS;
+    let mut out: [String; TEXT_COUNT] = Default::default();
+    out[0] = read_text(buff, &mut i, counts[0], number)?;
+    // 8 bits: the value fits in a byte.
+    let setup = field(buff, i, SETUP_BITS, number)? as u8;
+    for k in 1..texts {
+        i += COUNT_BITS + if k == 1 { SETUP_BITS } else { 0 };
+        out[k] = read_text(buff, &mut i, counts[k], number)?;
+    }
+    Ok((setup, out))
 }
 
 /// The fields that 1005 and 1006 share (`src/rtcm3.c:467-471`, `505-509`): the station id,
@@ -146,6 +228,45 @@ impl Rtcm3Decoder {
         self.set_reference_point(id, itrf, rr, DeltaType::Xyz);
         self.station.antenna_height = f64::from(height) * POSITION_STEP;
         Ok(())
+    }
+    /// Message 1007, 1008 or 1033: the texts of a station (`decode_type1007`,
+    /// `src/rtcm3.c:537-568`; `decode_type1008`, `570-605`; `decode_type1033`,
+    /// `1065-1120`). `texts` is 1, 2 or 5. The station id, the antenna descriptor and the
+    /// setup id are set by all; the serial number of the antenna is set by 1007 to empty,
+    /// by 1008 and 1033 to the text; 1033 sets the receiver texts.
+    fn decode_texts(&mut self, frame: &Rtcm3Frame, texts: usize, number: u16) -> Result<(), Error> {
+        let buff = frame.buff();
+        let counts = text_counts(frame, texts, number)?;
+        let id = field(buff, BODY_POS, STATION_ID_BITS, number)? as u16;
+        let (setup, [descriptor, serial, receiver, version, receiver_serial]) =
+            read_texts(buff, &counts, texts, number)?;
+        self.check_station(id, number)?;
+        let station = &mut self.station;
+        station.station_id = Some(id);
+        station.antenna_descriptor = descriptor;
+        station.antenna_setup = setup;
+        station.antenna_serial = serial;
+        if texts == TEXT_COUNT {
+            station.receiver_type = receiver;
+            station.receiver_version = version;
+            station.receiver_serial = receiver_serial;
+        }
+        Ok(())
+    }
+
+    /// Message 1007: antenna descriptor (`src/rtcm3.c:537-568`).
+    pub(super) fn decode_1007(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
+        self.decode_texts(frame, 1, TYPE_1007)
+    }
+
+    /// Message 1008: antenna descriptor and serial number (`src/rtcm3.c:570-605`).
+    pub(super) fn decode_1008(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
+        self.decode_texts(frame, 2, TYPE_1008)
+    }
+
+    /// Message 1033: receiver and antenna descriptors (`src/rtcm3.c:1065-1120`).
+    pub(super) fn decode_1033(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
+        self.decode_texts(frame, TEXT_COUNT, TYPE_1033)
     }
 }
 
