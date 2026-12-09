@@ -1212,7 +1212,7 @@ src/rtkcmn.c	2016	time2doy	Time and coordinates	Done			crates/rtklib2-core/src/t
 src/rtkcmn.c	2029	adjgpsweek	Time and coordinates	Partly			crates/rtklib2-formats/src/navmsg/gps_lnav.rs::full_week		the port uses the time of the receiver, not the computer clock; known difference LD1 (module doc of crates/rtklib2-stream/src/session.rs); the formula is the same; no test checks it against C	yes
 src/rtkcmn.c	2041	tickget	Common utilities	Out					replaced by Rust means: std::time::Instant and std::thread::sleep	yes
 src/rtkcmn.c	2069	sleepms	Common utilities	Out					replaced by Rust means: std::time::Instant and std::thread::sleep	yes
-src/rtkcmn.c	2088	deg2dms	Time and coordinates	Planned	RR-37				used by the NMEA GGA writer	yes
+src/rtkcmn.c	2088	deg2dms	Time and coordinates	Done			crates/rtklib2-formats/src/nmea.rs::gga	crates/rtklib2-formats/tests/nmea_reference.rs::gga_lines_agree_with_the_c_program	the conversion with 7 decimals is inside gga, no public function; no C check for: the carry of 60 seconds into the next minute, other numbers of decimals	yes
 src/rtkcmn.c	2110	dms2deg	Time and coordinates	New	RR-180				used by the solution reader only	yes
 src/rtkcmn.c	2122	ecef2pos	Time and coordinates	Done			crates/rtklib2-core/src/coord.rs::ecef_to_geodetic	crates/rtklib2-core/src/coord.rs::utest1_ecef_to_geodetic	known difference K6 (design section 7, rustdoc of ecef_to_geodetic): the loop stops after 100 rounds; only points nearer than 52 km to the centre differ	yes
 src/rtkcmn.c	2143	pos2ecef	Time and coordinates	Done			crates/rtklib2-core/src/coord.rs::geodetic_to_ecef	crates/rtklib2-core/src/coord.rs::utest2_geodetic_round_trip		yes
@@ -1439,7 +1439,7 @@ src/solution.c	1207	outecef	Solution output	New	RR-161
 src/solution.c	1234	outpos	Solution output	Partly	RR-161		crates/rtklib2-formats/src/pos.rs::solution_text crates/rtklib2-core/src/spp.rs::enu_deviations_of	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	default LLH format done; degree-minute-second output, geoid height, velocity columns and the separator option RR-161 (WP08)	
 src/solution.c	1279	outenu	Solution output	New	RR-161					
 src/solution.c	1302	outnmea_rmc	Solution output	New	RR-183					yes
-src/solution.c	1347	outnmea_gga	Solution output	Planned	RR-37					yes
+src/solution.c	1347	outnmea_gga	Solution output	Partly	RR-173		crates/rtklib2-formats/src/nmea.rs::gga crates/rtklib2-formats/src/nmea.rs::gga_empty crates/rtklib2-formats/src/nmea.rs::gga_quality	crates/rtklib2-formats/tests/nmea_reference.rs::gga_lines_agree_with_the_c_program	missing: the geoid height of C (geoidh, RR-173): the caller gives the separation, 0 when it has none; the caller gives UTC (Time::gps_to_utc of rtklib2-core does C gpst2utc); no C check for: southern and western values, the empty sentence	yes
 src/solution.c	1381	outnmea_gst	Solution output	New	RR-183					
 src/solution.c	1446	outnmea_gsa	Solution output	New	RR-183					yes
 src/solution.c	1494	outnmea_gsv	Solution output	New	RR-183					yes
