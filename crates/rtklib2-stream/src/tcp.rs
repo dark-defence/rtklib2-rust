@@ -172,6 +172,21 @@ impl NoWait for TcpStream {
     }
 }
 
+/// One write without wait, the port of C `send_nb` (`src/stream.c` lines 1126-1147).
+/// Gives `None` when the socket has no room (`WouldBlock`; C lines 1136-1138), else
+/// the bytes that the socket took, maybe 0. `Interrupted`: write again. The caller
+/// sets the no-wait mode.
+fn write_now<W: Write>(socket: &mut W, bytes: &[u8]) -> std::io::Result<Option<usize>> {
+    loop {
+        match socket.write(bytes) {
+            Ok(count) => return Ok(Some(count)),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// Writes one block to a client socket of a server (KD-TC4). The socket is in no-wait
 /// mode before and after the call.
 ///
@@ -191,19 +206,15 @@ pub(crate) fn send_block<S: NoWait>(
     if bytes.is_empty() {
         return Ok(0);
     }
-    let taken = loop {
-        match socket.write(bytes) {
-            Ok(0) => {
-                return Err(io_error(
-                    std::io::ErrorKind::WriteZero,
-                    "the peer takes no bytes",
-                ));
-            }
-            Ok(count) => break count,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(0),
-            Err(error) => return Err(Error::Io(error)),
+    let taken = match write_now(socket, bytes)? {
+        None => return Ok(0),
+        Some(0) => {
+            return Err(io_error(
+                std::io::ErrorKind::WriteZero,
+                "the peer takes no bytes",
+            ));
         }
+        Some(count) => count,
     };
     if taken >= bytes.len() {
         return Ok(bytes.len());
@@ -736,13 +747,8 @@ impl ByteStream for TcpClientStream {
 /// 1136-1138). The socket waits again after the call.
 fn send_nowait<S: NoWait>(socket: &mut S, bytes: &[u8]) -> std::io::Result<usize> {
     socket.set_no_wait(true)?;
-    let result = loop {
-        match socket.write(bytes) {
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(error) if error.kind() == ErrorKind::WouldBlock => break Ok(0),
-            other => break other,
-        }
-    };
+    // `None` (no room) and `Some(0)` both keep the connection (C lines 1548-1558).
+    let result = write_now(socket, bytes).map(Option::unwrap_or_default);
     socket.set_no_wait(false)?;
     result
 }
@@ -1278,6 +1284,31 @@ mod tests {
         assert!(text.contains("write timeout"), "{text}");
         assert_eq!(kind_of(result), ErrorKind::TimedOut);
         assert_eq!(socket.modes, [false, true]);
+    }
+
+    // Rule 23: one write of `send_nowait`.
+    #[test]
+    fn send_nowait_maps_one_write() {
+        let run = |script: Vec<std::io::Result<usize>>| {
+            let mut socket = FakeSocket::new(script, Duration::ZERO);
+            let result = send_nowait(&mut socket, &BLOCK);
+            (result, socket)
+        };
+        let (result, socket) = run(vec![Err(ErrorKind::WouldBlock.into())]);
+        assert_eq!(result.expect("none"), 0);
+        assert_eq!(socket.modes, [true, false]);
+        // C `writetcpcli` lines 1548-1558: 0 keeps the connection.
+        let (result, _) = run(vec![Ok(0)]);
+        assert_eq!(result.expect("zero"), 0);
+        let (result, socket) = run(vec![Err(ErrorKind::Interrupted.into())]);
+        assert_eq!(result.expect("again"), 10);
+        assert_eq!(socket.writes, [10, 10]);
+        let (result, socket) = run(vec![Err(ErrorKind::ConnectionReset.into())]);
+        assert_eq!(
+            result.expect_err("reset").kind(),
+            ErrorKind::ConnectionReset
+        );
+        assert_eq!(socket.modes, [true, false]);
     }
 
     #[test]
