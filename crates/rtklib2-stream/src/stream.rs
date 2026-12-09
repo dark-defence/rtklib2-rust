@@ -1,5 +1,5 @@
 //! The byte stream interface and the stream kinds file, standard input and output,
-//! and serial port.
+//! serial port, TCP server and TCP client.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
 //! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
@@ -54,7 +54,7 @@
 //!   RR-82). A part of the bytes may be written before the `Err`.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! TCP, NTRIP, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and a file
+//! NTRIP, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and a file
 //! path with a time keyword (`%Y`, `%h` and the others of
 //! `rtklib2_formats::keywords::has_time_keyword`; RR-90).
 
@@ -66,6 +66,7 @@ use crate::file::FileStream;
 use crate::path::{Direction, StreamPath, parse_file_path};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
+use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
 use rtklib2_formats::keywords::has_time_keyword;
 
 /// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
@@ -136,9 +137,9 @@ pub enum StreamState {
 /// A stream opened for output gives `Ok(0)` from `read`, and a stream opened for input
 /// gives `Ok(0)` from `write`, with no change of the state (C `strread` line 2914 and
 /// `strwrite` line 2964). Standard input and output are such streams: C opens them as a
-/// file with an empty path (`src/stream.c` lines 608-610). A serial port works both
-/// ways, whatever the direction: C `strsvrstart` opens every kind but a file for read
-/// and write (`src/streamsvr.c` lines 685-690).
+/// file with an empty path (`src/stream.c` lines 608-610). A serial port and the
+/// TCP kinds work both ways, whatever the direction: C `strsvrstart` opens every kind
+/// but a file for read and write (`src/streamsvr.c` lines 685-690).
 ///
 /// [`state`]: ByteStream::state
 /// [`message`]: ByteStream::message
@@ -239,16 +240,20 @@ impl StreamOptions {
 /// A file opens read only for [`Direction::Input`] and write only for
 /// [`Direction::Output`] (the folder of an output file is made). [`StreamPath::Stdio`]
 /// is standard input or output. A serial port opens both ways; its read timeout is the
-/// poll time. `options` are for the kinds that come later.
+/// poll time. [`StreamPath::TcpServer`] listens on every address of the host and
+/// [`StreamPath::TcpClient`] connects at its first read or write (module
+/// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
+/// interval of `options`. The file and serial kinds use no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is TCP, NTRIP or UDP, a file has an option
+/// - [`Error::Unsupported`]: the kind is NTRIP or UDP, a file has an option
 ///   other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file path has a
 ///   time keyword (RR-90).
 /// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
-///   the serial port cannot be opened.
-/// - [`Error::Io`]: the reader thread of standard input cannot start.
+///   the serial port cannot be opened, or the TCP server address cannot be bound.
+/// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
+///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
 ///   changed is empty or has a bad `::` option.
@@ -257,19 +262,20 @@ impl StreamOptions {
 ///
 /// ```
 /// use rtklib2_stream::path::{parse_stream, Direction};
-/// use rtklib2_stream::stream::{open_stream, StreamOptions};
+/// use rtklib2_stream::stream::{open_stream, StreamOptions, StreamState};
 ///
 /// # fn main() -> Result<(), rtklib2_stream::Error> {
-/// let (path, _format) = parse_stream("tcpcli://host:5000", Direction::Input)?;
-/// let result = open_stream(&path, Direction::Input, &StreamOptions::default());
-/// assert!(result.is_err()); // TCP is not supported yet
+/// let (path, _format) = parse_stream("tcpcli://127.0.0.1:5000", Direction::Input)?;
+/// let stream = open_stream(&path, Direction::Input, &StreamOptions::default())?;
+/// // The client connects in its first read or write.
+/// assert_eq!(stream.state(), StreamState::Waiting);
 /// # Ok(())
 /// # }
 /// ```
 pub fn open_stream(
     path: &StreamPath,
     direction: Direction,
-    _options: &StreamOptions,
+    options: &StreamOptions,
 ) -> Result<Box<dyn ByteStream>, Error> {
     match path {
         StreamPath::File(file) => {
@@ -293,8 +299,13 @@ pub fn open_stream(
             Direction::Output => Ok(Box::new(StdoutStream::new())),
         },
         StreamPath::Serial { port, settings } => Ok(Box::new(SerialStream::open(port, settings)?)),
-        StreamPath::TcpServer { .. } => Err(Error::Unsupported("tcpsvr")),
-        StreamPath::TcpClient { .. } => Err(Error::Unsupported("tcpcli")),
+        StreamPath::TcpServer { port } => Ok(Box::new(TcpServerStream::bind(
+            server_address(*port),
+            options,
+        )?)),
+        StreamPath::TcpClient { host, port } => {
+            Ok(Box::new(TcpClientStream::new(host, *port, options)?))
+        }
         StreamPath::NtripClient(_) => Err(Error::Unsupported("ntrip")),
         StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
         StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
@@ -683,8 +694,6 @@ mod tests {
     fn unsupported_kinds() {
         let options = StreamOptions::default();
         let cases = [
-            ("tcpsvr://:5000", Direction::Input, "tcpsvr"),
-            ("tcpcli://host:5000", Direction::Input, "tcpcli"),
             ("ntrip://host/MNT", Direction::Input, "ntrip"),
             ("ntrips://:pw@host/MNT", Direction::Output, "ntrips"),
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),

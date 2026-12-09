@@ -239,7 +239,6 @@ pub(crate) fn tcp_connect(host: &str, port: u16, deadline: Instant) -> Result<Tc
 /// The address that a `tcpsvr` stream listens on: every address of the host, `0.0.0.0`
 /// (C binds `INADDR_ANY` when the stream text has no host, `gentcp` lines 1169-1171;
 /// the parser rejects a host in a `tcpsvr` text).
-#[cfg_attr(not(test), allow(dead_code))] // used by `open_stream` when the stream is complete
 pub(crate) fn server_address(port: u16) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
 }
