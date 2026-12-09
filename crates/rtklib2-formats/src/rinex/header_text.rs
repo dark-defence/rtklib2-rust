@@ -1,6 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Header lines of RINEX observation and navigation writers.
+//! Header lines of RINEX observation and navigation writers, and the version limits that
+//! the writers and the type selection of the converter share.
 //!
 //! One owner for lines with one C format: version and type line, `PGM / RUN BY / DATE`,
 //! `COMMENT`, `END OF HEADER`. Obs header: `src/rinex.c:2299-2307`, `2354`. Nav header:
@@ -62,6 +63,23 @@ pub(crate) const VERSION_2_12: u16 = 212;
 pub(crate) fn unsupported_version(version: u16) -> Error {
     Error::UnsupportedVersion {
         version: f64::from(version) / VERSION_DIVISOR,
+    }
+}
+
+/// Versions that the writers take: 2.10 to 2.12 and 3.00 to 3.05.
+const VERSIONS_2: core::ops::RangeInclusive<u16> = 210..=VERSION_2_12;
+
+/// See [`VERSIONS_2`].
+const VERSIONS_3: core::ops::RangeInclusive<u16> = VERSION_3_FIRST..=305;
+
+/// Checks the version of a writer: 2.10 to 2.12 or 3.00 to 3.05, else
+/// [`Error::UnsupportedVersion`]. C writes any number (KD-O2 of `write_obs`, KD-NW1 of
+/// `write_nav`).
+pub(crate) fn check_version(version: u16) -> Result<(), Error> {
+    if VERSIONS_2.contains(&version) || VERSIONS_3.contains(&version) {
+        Ok(())
+    } else {
+        Err(unsupported_version(version))
     }
 }
 
