@@ -184,9 +184,9 @@ fn client_reads_count_as_activity() {
     });
 }
 
-/// One case of the `Active` state. `setup` gives a stream that is connected and has moved no data,
-/// and its test peer. `act` moves data with one call. `state()` right after it is
-/// `Active`; after more than 200 ms with no data it is `Connected` (C `strstat` line
+/// One case of the `Active` state. `setup` gives a stream that is connected and has
+/// moved no data, and its test peer. `act` moves data with one call. `state()` right
+/// after it is `Active`; after more than 200 ms with no data it is `Connected` (C `strstat` line
 /// 3035, `TINTACT` line 101; the time is noted at `strread` lines 2934-2936 and
 /// `strwrite` lines 2984-2986). The elapsed time is measured from before `act`, so
 /// when it is under 200 ms `Active` is sure and is asserted; else the run proves
