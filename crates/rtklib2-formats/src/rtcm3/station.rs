@@ -629,4 +629,64 @@ mod tests {
         let (other, _) = decode(&payload);
         assert_eq!(other.station().antenna_descriptor, "T".repeat(31));
     }
+
+    /// 1230 (`src/rtcm3.c:2617-2648`): the payload after the head is the flag and the mask
+    /// (1 byte: flag, 3 bits, mask) and the biases of 16 bits each.
+    fn glonass_payload(id: u16, align: bool, mask: u8, biases: &[i16]) -> Vec<u8> {
+        let mut payload = head(1230, id);
+        payload.push(u8::from(align) << 7 | mask);
+        for bias in biases {
+            payload.extend_from_slice(&bias.to_be_bytes());
+        }
+        payload
+    }
+
+    /// The size rule of 1230 (line 2621) and the masked biases.
+    #[test]
+    fn type_1230_reads_masked_biases() {
+        // 4 payload bytes: `i+20>=len*8` is an error; 5 bytes with mask 0 are valid.
+        let mut payload = glonass_payload(611, true, 0, &[]);
+        assert_eq!(payload.len(), 4);
+        let (_, result) = decode(&payload);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1230, .. })));
+        payload.push(0);
+        let (decoder, result) = decode(&payload);
+        assert!(matches!(result, Ok(Rtcm3Output::Station(_))));
+        assert!(decoder.station().glonass_code_phase_align);
+        assert_eq!(decoder.station().glonass_code_phase_bias, [0.0; 4]);
+        // The message does not set the name (C sets no name in 1230).
+        assert_eq!(decoder.station().station_id, None);
+        // mask 1010: the biases belong to L1 C/A and L2 C/A; -32768 is 0.
+        let (decoder, _) = decode(&glonass_payload(611, false, 0b1010, &[100, -32768]));
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [100.0 * 0.02, 0.0, 0.0, 0.0]
+        );
+        assert!(!decoder.station().glonass_code_phase_align);
+        // mask 1111 with 2 values: the loop stops when the bits end (line 2640).
+        let (decoder, result) = decode(&glonass_payload(611, false, 0b1111, &[100, -50]));
+        assert!(result.is_ok());
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [100.0 * 0.02, -50.0 * 0.02, 0.0, 0.0]
+        );
+    }
+
+    /// 1230 after 1005: the station name stays (line 2634 tests the id only), and another
+    /// id is an error.
+    #[test]
+    fn type_1230_keeps_the_station_id() {
+        let mut decoder = Rtcm3Decoder::new();
+        let frame = Rtcm3Frame::from_payload(&PAYLOAD_1005).unwrap();
+        decoder.decode_frame(&frame).unwrap();
+        let payload = glonass_payload(611, true, 0b1000, &[-3]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        assert!(decoder.decode_frame(&frame).is_ok());
+        assert_eq!(decoder.station().station_id, Some(611));
+        assert_eq!(decoder.station().position, literal_position());
+        assert_eq!(decoder.station().glonass_code_phase_bias[0], -3.0 * 0.02);
+        let payload = glonass_payload(612, true, 0b1000, &[-3]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        assert!(decoder.decode_frame(&frame).is_err());
+    }
 }
