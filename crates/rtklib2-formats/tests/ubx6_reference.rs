@@ -1,4 +1,4 @@
-//! Task RR-99: `UbxDecoder` against the C output of the public log of a u-blox 6 receiver
+//! `UbxDecoder` against the C output of the public log of a u-blox 6 receiver
 //! (`testdata/raw/ubx_20080526.ubx`: RXM-RAW and RXM-SFRB messages, no RXM-RAWX).
 //!
 //! Both tests feed the whole log through `UbxDecoder::push_bytes` and compare with the
@@ -10,7 +10,7 @@
 //!   after the rules that `convbin` applies to the epochs (`convbin::written_epochs_304`).
 //! - `ubx6_navigation` (rule ids XS): the GPS ephemerides against `ubx_20080526_211.nav`
 //!   (u2), in order. The u1 navigation file also holds SBAS records, which this library
-//!   does not decode (RR-196).
+//!   does not decode.
 //!
 //! Known difference K4: the times of the epochs and of the ephemerides come from
 //! `Time::to_gps_week` and `Time::to_calendar`, which floor; it matters only before 1970.
@@ -186,8 +186,8 @@ fn ubx6_observations() {
 /// - XS3: the 29 values of template (f), each within half a print step. The week is the
 ///   printed week 1481. C makes it with the computer clock (`adjgpsweek`,
 ///   `src/rtkcmn.c:2029-2035`), the decoder with the time of the epoch; they agree for a
-///   clock before GPS week 2504 (planner derivation, RR-99 A1), so a stored run with a
-///   later clock would fail at the week.
+///   clock before GPS week 2504 (a derivation by hand), so a stored run with a later
+///   clock would fail at the week.
 #[test]
 fn ubx6_navigation() {
     let decoded = decode_public_log();

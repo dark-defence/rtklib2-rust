@@ -2,7 +2,7 @@
 //!
 //! Expected values come from three sources, named at each test:
 //! - the stored extract of the trace of the C program `rnx2rtkp` built from the
-//!   reference commit (`testdata/reference/spp_gps_0759_trace.txt`, task RR-3);
+//!   reference commit (`testdata/reference/spp_gps_0759_trace.txt`);
 //! - the lines of the stored input file `testdata/rinex/07590920.05o`;
 //! - the C source of the reference commit (`src/rinex.c`), for the rules.
 
@@ -15,9 +15,9 @@ use rtklib2_core::signal::Code;
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{RinexObs, read_obs, read_obs_file};
 
-/// Start value of the bound of the pseudorange difference (m): the trace prints
-/// 3 decimals, so the rounding error is at most 0.0005; 1e-6 is a float margin.
-/// `untested`: the measured difference is printed by the test below.
+/// Bound of the pseudorange difference (m): the trace prints 3 decimals, so the
+/// rounding error is at most 0.0005; 1e-6 is a float margin. `untested`: the
+/// measured difference is printed by the test below.
 const PSEUDORANGE_BOUND: f64 = 0.0005 + 1e-6;
 
 fn stored_file() -> Vec<u8> {
@@ -60,7 +60,7 @@ fn stored_obs() -> RinexObs {
 
 // Source: testdata/reference/spp_gps_0759_trace.txt, lines `4 readrnxobs: nobs=948`,
 // the 120 lines `3 satposs : teph=... n=...` and the 948 lines `4 satposs: ... pr=...`
-// (RR-3, commands.txt "Kept line kinds").
+// (commands.txt "Kept line kinds").
 #[test]
 fn stored_file_matches_the_c_trace() {
     let trace = read_trace_extract();
@@ -233,8 +233,8 @@ fn expect_header_error(text: &str, expected_line: usize) {
     }
 }
 
-// Rule source: decision 4 of the task RR-8 and `readrnxh`, `src/rinex.c:672-712`. Task
-// RR-52 reads the versions 3.00 to 3.05, so the first unsupported version is 3.06.
+// Rule source: `readrnxh`, `src/rinex.c:672-712`. This reader reads the versions 3.00
+// to 3.05, so the first unsupported version is 3.06.
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = [
@@ -257,10 +257,10 @@ fn version_3_gives_unsupported_version() {
     assert!(matches!(parse(&old), Err(Error::UnsupportedVersion { .. })));
 }
 
-// Source: the record rule of RR-8 (outcome rule 5: type `N` gives `WrongFileType`);
-// the file type letter is column 20 of `RINEX VERSION / TYPE` (RINEX 2.11 document,
-// header; C `readrnxh`, `src/rinex.c:693`). The blank type is the C default
-// (`*type=' '`, `src/rinex.c:665`).
+// Source: the rule that type `N` gives `WrongFileType`; the file type letter is
+// column 20 of `RINEX VERSION / TYPE` (RINEX 2.11 document, header; C `readrnxh`,
+// `src/rinex.c:693`). The blank type is the C default (`*type=' '`,
+// `src/rinex.c:665`).
 #[test]
 fn other_file_type_gives_wrong_file_type() {
     for (letter, text) in [
@@ -275,9 +275,9 @@ fn other_file_type_gives_wrong_file_type() {
     }
 }
 
-// Source: the record rule of RR-8 (outcome rule 5: no `END OF HEADER` gives `Header`;
-// a missing `# / TYPES OF OBSERV` or `RINEX VERSION / TYPE` gives `Header`). The line
-// numbers are the lines of the texts built here. The count of types is read as in C
+// Source: the rule that no `END OF HEADER` gives `Header`; a missing
+// `# / TYPES OF OBSERV` or `RINEX VERSION / TYPE` gives `Header`. The line numbers
+// are the lines of the texts built here. The count of types is read as in C
 // `decode_obsh` (`src/rinex.c:453`); a count that is not a number or is below 1 is
 // the K7 rule.
 #[test]
@@ -317,8 +317,8 @@ fn header_that_is_not_complete_gives_header_errors() {
 fn time_system_beidou_and_navic_give_a_header_error() {
     // Source: `decode_obsh`, `src/rinex.c:477-482`; the C reader keeps these times
     // without a conversion (`src/rinex.c:1170`), this reader gives an error (known
-    // difference D4 of the task RR-52). Task RR-52 also reads GLO, GAL and QZS times
-    // (see `tests/rinex3_obs_reference.rs`).
+    // difference D4). This reader also reads GLO, GAL and QZS times (see
+    // `tests/rinex3_obs_reference.rs`).
     for system in ["BDT", "IRN"] {
         let text = [
             header(
@@ -477,9 +477,9 @@ fn epochs_and_satellites_are_sorted_and_duplicates_dropped() {
 
 #[test]
 fn satellite_id_forms_and_unknown_ids() {
-    // `Satellite::from_str` (RR-5) reads the fixed-width ids: " 5", " 05", "G 5", "G05"
-    // are GPS 5; "G99" and a blank id give no satellite and the record is dropped.
-    // The data lines of dropped records are still read.
+    // `Satellite::from_str` reads the fixed-width ids: " 5", " 05", "G 5", "G05" are
+    // GPS 5; "G99" and a blank id give no satellite and the record is dropped. The data
+    // lines of dropped records are still read.
     let data = standard_data("1.000", "2.000", "3.000", "4.000");
     for (index, id) in ["  5", " 05", "G 5", "G05"].iter().enumerate() {
         let text = format!(
@@ -781,9 +781,9 @@ fn k8_version_2_11_keeps_the_first_of_two_types_of_one_code() {
 
 #[test]
 fn epoch_flags() {
-    // Source: `readrnxobsb`, `src/rinex.c:1101-1126`, and decision 4 of RR-8. Flag 6
-    // keeps its records; flag 4 applies its header lines (here: one type C1); flag 5
-    // and flag 7 give no epoch; a flag 3 line holds new header lines too.
+    // Source: `readrnxobsb`, `src/rinex.c:1101-1126`. Flag 6 keeps its records; flag
+    // 4 applies its header lines (here: one type C1); flag 5 and flag 7 give no
+    // epoch; a flag 3 line holds new header lines too.
     let data = standard_data("1.000", "2.000", "3.000", "4.000");
     let one_type = obs_field("9.000", ' ', ' ');
     let text = format!(
@@ -837,9 +837,9 @@ fn a_file_that_ends_inside_an_epoch_gives_the_epochs_before_it() {
     assert_eq!(obs.epochs.len(), 1);
 }
 
-// Source: the record rule of RR-8 (no panic on input data) and the C count fields
-// (`src/rinex.c:752`, 3 columns). A count that is huge, negative or has a fraction
-// must end in an error, a skip or the end of the file, never in a panic or a long loop.
+// Source: the rule of no panic on input data and the C count fields (`src/rinex.c:752`,
+// 3 columns). A count that is huge, negative or has a fraction must end in an error, a
+// skip or the end of the file, never in a panic or a long loop.
 #[test]
 fn counts_that_are_huge_do_not_hang_or_panic() {
     let data = standard_data("1.000", "2.000", "3.000", "4.000");
@@ -859,8 +859,8 @@ fn counts_that_are_huge_do_not_hang_or_panic() {
     }
 }
 
-// Source: the record rule of RR-8, decision 3 (bytes that are not UTF-8 are allowed in
-// `COMMENT` lines) and the rule "no panic on input data".
+// Source: bytes that are not UTF-8 are allowed in `COMMENT` lines, and the rule "no
+// panic on input data".
 #[test]
 fn bytes_that_are_not_utf8() {
     let data = standard_data("1.000", "2.000", "3.000", "4.000");
@@ -907,8 +907,8 @@ fn bytes_that_are_not_utf8() {
     ));
 }
 
-// Source: the record rule of RR-8, decision 3 and outcome rule 5 (CR LF gives the same
-// result as LF); the stored file `testdata/rinex/07590920.05o` has LF line ends.
+// Source: the rule that CR LF gives the same result as LF; the stored file
+// `testdata/rinex/07590920.05o` has LF line ends.
 #[test]
 fn crlf_gives_the_same_result_as_lf() {
     let lf = stored_file();
@@ -1007,9 +1007,8 @@ fn every_byte_value_in_every_column_of_a_data_line_never_panics() {
     }
 }
 
-// Source: the record rule of RR-8, decisions 2 and 4: `read_obs_file` gives the result
-// of `read_obs` on the file, and a file that cannot be opened gives `Error::Io` with
-// the I/O error as `source`.
+// Source: `read_obs_file` gives the result of `read_obs` on the file, and a file that
+// cannot be opened gives `Error::Io` with the I/O error as `source`.
 #[test]
 fn read_obs_file_reads_a_path_and_reports_io_errors() {
     let from_path = read_obs_file(testdata("rinex").join("07590920.05o")).unwrap();
@@ -1024,8 +1023,8 @@ fn read_obs_file_reads_a_path_and_reports_io_errors() {
     }
 }
 
-// Source: the record rule of RR-8, decision 2 (`Display` of the error enum); the texts
-// are the ones written in `src/error.rs`.
+// Source: the `Display` of the error enum; the texts are the ones written in
+// `src/error.rs`.
 #[test]
 fn errors_have_readable_text() {
     let texts = [

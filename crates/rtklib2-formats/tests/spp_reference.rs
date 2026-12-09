@@ -36,7 +36,7 @@ fn gps(prn: u8) -> Satellite {
 }
 
 /// Source: the 115 solution lines of the stored `.pos` file and the 5 `gdop error`
-/// lines of the stored trace. Outcome rule 2 of RR-10.
+/// lines of the stored trace.
 #[test]
 fn reference_run_agrees_with_the_c_program() {
     let epochs = spp_gps_0759_epochs();
@@ -114,8 +114,8 @@ fn reference_run_agrees_with_the_c_program() {
 // (`testdata/reference/spp_gps_0759_trace.txt`) and the C position of line 1 of
 // `testdata/reference/spp_gps_0759.pos`; the test `g03_is_below_the_mask_in_the_c_data`
 // computes the elevations (G03 about 9.7 degrees, the next lowest about 16.2 degrees).
-// The rule tests compare the engine with itself on changed inputs; each test says
-// which C line defines the rule.
+// The tests with changed inputs compare the engine with itself; each test says which C
+// line defines the rule.
 
 /// The satellite of the first epoch that is below the elevation mask.
 const MASKED_PRN: u8 = 3;
@@ -165,13 +165,12 @@ fn gps_delay_of(group_delay: GroupDelay) -> f64 {
     }
 }
 
-/// Outcome rule 8 of RR-50: C `gettgd` (`src/pntpos.c:78-94`, called by `prange`,
-/// `src/pntpos.c:165`) takes the TGD of the first record of the satellite in the whole
-/// sorted list, not of the record that `seleph` chose. The engine does the same
-/// (`SatState::group_delay`). A record of G11 one day earlier with another TGD sorts
-/// first in the list (`uniqeph` sorts by `ttr`, `src/rtkcmn.c:2972`) but is not
-/// selected for the epoch. The C result is worked out here by giving the selected record
-/// the TGD that C would take.
+/// C `gettgd` (`src/pntpos.c:78-94`, called by `prange`, `src/pntpos.c:165`) takes the
+/// TGD of the first record of the satellite in the whole sorted list, not of the record
+/// that `seleph` chose. The engine does the same (`SatState::group_delay`). A record of
+/// G11 one day earlier with another TGD sorts first in the list (`uniqeph` sorts by
+/// `ttr`, `src/rtkcmn.c:2972`) but is not selected for the epoch. The C result is worked
+/// out here by giving the selected record the TGD that C would take.
 #[test]
 fn group_delay_comes_from_the_first_record() {
     let epochs = spp_gps_0759_epochs();
@@ -265,7 +264,7 @@ fn group_delay_comes_from_the_first_record() {
     );
 }
 
-/// Outcome rule 3: an empty epoch gives `NoObservations` (C: `n<=0`,
+/// An empty epoch gives `NoObservations` (C: `n<=0`,
 /// `src/pntpos.c:659`).
 #[test]
 fn empty_epoch_gives_no_observations() {
@@ -278,12 +277,12 @@ fn empty_epoch_gives_no_observations() {
     );
 }
 
-/// Outcome rule 3: three usable satellites give `TooFewSatellites { used: 3 }` (C:
-/// `nv<NX`, `src/pntpos.c:421`, with the constraint rows of `rescode` that add 5 to
-/// the 3 used satellites: 8 rows are fewer than 9 states). The fourth satellite is in
-/// the epoch, so its presence would change the result: it is below the mask (G03), or
-/// unhealthy (a record with `svh` 1: `satexclude`, `src/rtkcmn.c:548`), or its
-/// pseudorange is 0 (`src/pntpos.c:123`).
+/// Three usable satellites give `TooFewSatellites { used: 3 }` (C: `nv<NX`,
+/// `src/pntpos.c:421`, with the constraint rows of `rescode` that add 5 to the 3 used
+/// satellites: 8 rows are fewer than 9 states). The fourth satellite is in the epoch,
+/// so its presence would change the result: it is below the mask (G03), or unhealthy
+/// (a record with `svh` 1: `satexclude`, `src/rtkcmn.c:548`), or its pseudorange is 0
+/// (`src/pntpos.c:123`).
 #[test]
 fn three_usable_satellites_are_too_few() {
     let epochs = spp_gps_0759_epochs();
@@ -327,11 +326,10 @@ fn three_usable_satellites_are_too_few() {
     assert_eq!(solve_first(&zero, &nav), too_few);
 }
 
-/// Outcome rule 3: a Galileo satellite in the epoch changes nothing (C: `navsys`
-/// removes it before `pntpos`; the options are the `-sys G` of the S2 run). It stands at the
-/// start, in the middle and at the end, with the PRN of a used GPS satellite (so a
-/// test of the PRN alone would see a duplicate) and with the PRN of the satellite
-/// next to it.
+/// A Galileo satellite in the epoch changes nothing (C: `navsys` removes it before `pntpos`;
+/// the options are the `-sys G` of the S2 run). It stands at the start, in the middle and at
+/// the end, with the PRN of a used GPS satellite (so a test of the PRN alone would see a
+/// duplicate) and with the PRN of the satellite next to it.
 #[test]
 fn a_galileo_satellite_changes_nothing() {
     let epochs = spp_gps_0759_epochs();
@@ -501,7 +499,7 @@ fn the_position_of_a_bad_geometry_epoch_is_the_next_start() {
 /// Elevation of each satellite of the first epoch, from the `rs` values of the stored C
 /// trace and the position of line 1 of the stored `.pos` file (both from the C run).
 /// G03 is below the 15 degree mask, the others are above it. The azimuth and elevation
-/// functions are the ones checked against C in RR-5/RR-6.
+/// functions are checked against C in other tests.
 #[test]
 fn g03_is_below_the_mask_in_the_c_data() {
     let line = &read_pos_lines()[0];
