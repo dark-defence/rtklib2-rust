@@ -6,7 +6,7 @@
 //!
 //! * ASCII text. Lines are split at LF; a CR before the LF is dropped.
 //! * A line is skipped when it is empty or blank, or when its first character that is
-//!   not blank is `#`. A comment may name the sources; the file is ignored by Git.
+//!   not blank is `#`. A comment may name the sources.
 //! * Every other line has exactly 2 fields, split at blanks or tabs: a key and a number.
 //! * Keys, each exactly once, in any order: `latitude_deg` (WGS84 latitude in decimal
 //!   degrees, north positive, -90 to 90), `longitude_deg` (WGS84 longitude in decimal
@@ -38,11 +38,9 @@ pub const LONGITUDE_KEY: &str = "longitude_deg";
 /// The key of the height line of the site file.
 pub const HEIGHT_KEY: &str = "ellipsoidal_height_m";
 
-/// The largest absolute latitude (degrees). A check of the unit and of typing
-/// errors.
+/// The largest absolute latitude (degrees). A check of the unit and of typing errors.
 pub const LATITUDE_LIMIT_DEG: f64 = 90.0;
-/// The largest absolute longitude (degrees). A check of the unit and of typing
-/// errors.
+/// The largest absolute longitude (degrees). A check of the unit and of typing errors.
 pub const LONGITUDE_LIMIT_DEG: f64 = 180.0;
 /// The smallest ellipsoidal height (m). A check of the unit and of typing errors.
 pub const HEIGHT_MIN_M: f64 = -1000.0;

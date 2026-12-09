@@ -420,8 +420,7 @@ fn record_reader_read_panics_with_p1_for_bytes_that_are_not_utf8() {
     let text = any_panic_text(result);
     assert!(text.contains("rtklib2-made-up-not-utf8-"), "{text}");
     assert!(text.contains("P1 the bytes are not ASCII"), "{text}");
-    // A lossy copy of the bytes or the `Debug` text of the `FromUtf8Error` would show
-    // them.
+    // A lossy copy of the bytes or the `Debug` text of the `FromUtf8Error` would show them.
     assert!(!text.contains('\u{fffd}'), "{text}");
     assert!(!text.contains("bytes: ["), "{text}");
 }
@@ -462,7 +461,8 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
 }
 
 /// The table of the data set `zedf9p_20261205` has the 19 ids with the number of values
-/// as the record file keeps them (a table of the record, not a number of a file).
+/// that the record script of section 10 of `testdata/reference/commands.txt` writes for
+/// each id (a fixed table, not a number read from a local file).
 #[test]
 fn record_reader_table_of_the_first_data_set() {
     assert_eq!(local_record::ZEDF9P_20261205, "zedf9p_20261205");

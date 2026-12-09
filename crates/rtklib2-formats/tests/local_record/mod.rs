@@ -28,7 +28,8 @@ pub const ZEDF9P_20261205: &str = "zedf9p_20261205";
 
 /// Ids of the counts of the data set `zedf9p_20261205` and the number of values of each
 /// (the ids are the ones of "Counts of this data set" in section 10 of
-/// `testdata/reference/commands.txt`).
+/// `testdata/reference/commands.txt`; the number of values is the one that the record
+/// script of that section writes for each id).
 pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
     ("N02", 7),

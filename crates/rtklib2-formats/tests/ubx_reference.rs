@@ -225,7 +225,7 @@ fn local_observations() {
     }
 }
 
-/// Checks one ION value: `|x - p| <= 0.51 * 10^(E-4)` (D9) and for a printed zero
+/// Checks one ION value: `|x - p| <= 0.51 * 10^(E-4)` and for a printed zero
 /// `|x| < 1e-99`. One call for each value, so the location names the value.
 #[track_caller]
 fn same_ion_value(x: f64, p: &NavValue) {
@@ -309,8 +309,8 @@ fn local_navigation() {
         convbin::assert_gps_record(eph, &rec.values, eph.fit, "N2");
     }
 
-    // N3 the ION lines, against the record, and the values (D9). C writes no ION line
-    // when all 8 values are 0 (`src/rinex.c:2614`), so then the decoded values are 0.
+    // N3 the ION lines, against the record, and the values. C writes no ION line when
+    // all 8 values are 0 (`src/rinex.c:2614`), so then the decoded values are 0.
     assert!(
         as_record_count(nav.ion_alpha_lines) == record.count("N09")[0],
         "N3 the ION ALPHA lines"
@@ -401,10 +401,11 @@ fn local_glonass_records() {
     assert!(!early_glonass, "G0 a GLONASS event before the first epoch");
 
     // G1 the number of records and of lines left, against the record and the log. The
-    // set must have records, so the loop below cannot pass on an empty set. G1B and G1D
-    // check the parser and the file against the record script, which takes both counts
-    // from the same body lines (`testdata/reference/commands.txt`, N07: lines divided by
-    // 4 and lines modulo 4); G1C is the check of the decoder.
+    // set must have records, so the loop below cannot pass on an empty set. The number
+    // of records and the lines left check the parser and the file against the record
+    // script, which takes both counts from the same body lines
+    // (`testdata/reference/commands.txt`, N07: lines divided by 4 and lines modulo 4);
+    // the number of ephemeris events is the check of the decoder.
     assert!(record.count("N07")[0] > 0, "G1 the file has no records");
     assert!(
         as_record_count(gnav.records.len()) == record.count("N07")[0],
@@ -922,8 +923,8 @@ fn spp_counts(record: &LocalRecord, run: &SppRunRecord) -> SppCounts {
     }
 }
 
-/// The solution lines of the `.pos` file of a run: the one parser of
-/// `tests/common/mod.rs`. A read error and a missing file have a line of their own.
+/// The solution lines of the `.pos` file of a run: the one parser of `tests/common/mod.rs`.
+/// A read error and a missing file have a line of their own.
 fn local_pos_lines(folder: &Path, run: &SppRunRecord) -> Vec<PosLine> {
     let file = local_file(folder, &(run.pos_relative)(ZEDF9P_20261205));
     let text = std::fs::read_to_string(file);
@@ -1281,7 +1282,7 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
         );
     }
 
-    // M4: a system counts as shown when a solution uses one of its satellites (D5).
+    // M4: a system counts as shown when a solution uses one of its satellites.
     let is_shown = |system: System| {
         results
             .iter()
@@ -1484,8 +1485,8 @@ fn local_spp_305nav_all() {
 /// Rules GF0 to GF4B: the GLONASS events of the log against the GLONASS records of the 3.05
 /// navigation file of run 6, read by `read_nav_file`. Each event pairs with the record of
 /// the same satellite and the same whole seconds of `toe` (GF1A to GF1E: the file has one
-/// record for each event, `src/convrnx.c:1132-1136`; the decoder `toe` is a multiple of 900
-/// s in UTC, `src/rcvraw.c:967-969`, then `utc2gpst` at `:970`). Then `dtaun` equals the
+/// record for each event, `src/convrnx.c:1132-1136`; the decoder `toe` is a multiple of
+/// 900 s in UTC, `src/rcvraw.c:967-969`, then `utc2gpst` at `:970`). Then `dtaun` equals the
 /// value that C reads back from its own print (GF2B, exact), the health is the one that the
 /// 3.05 writer keeps (GF3A, `glonass_file_svh`) and the decoder sets no bit above 3 (GF3B),
 /// and `sva` and `flags` are equal (GF4A, GF4B; `src/rinex.c:2991-2993`, `:1353`, `:1355`).
