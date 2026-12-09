@@ -97,6 +97,30 @@ impl Rtcm3Encoder {
     }
 }
 
+/// 2^63: `i64` values lie in `-2^63 <= x < 2^63`.
+const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+
+/// C `floor(x)` followed by the cast to an integer, as `(int)floor(x)` does in `ROUND`
+/// (`src/rtcm3e.c:62`). `f64::floor` is not in `core`, so the cast, which cuts toward 0,
+/// is corrected for a negative value with a fraction. The result is exact.
+///
+/// Gives `None` for NaN and for a value outside the `i64` range, where the C cast is
+/// undefined.
+#[allow(dead_code)]
+pub(super) fn floor_i64(x: f64) -> Option<i64> {
+    if !(-I64_LIMIT..I64_LIMIT).contains(&x) {
+        return None;
+    }
+    let cut = x as i64;
+    Some(if (cut as f64) > x { cut - 1 } else { cut })
+}
+
+/// C `ROUND(x)` before the cast to `int`: `floor(x+0.5)` (`src/rtcm3e.c:62`).
+#[allow(dead_code)]
+pub(super) fn round_i64(x: f64) -> Option<i64> {
+    floor_i64(x + 0.5)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +164,28 @@ mod tests {
                 other => panic!("{number}: {other:?}"),
             }
         }
+    }
+
+    /// C `floor` then the integer cast, worked out by hand.
+    #[test]
+    fn floor_is_exact_and_total() {
+        for (x, floor) in [(2.5, 2), (-2.5, -3), (-0.0, 0), (-1e-300, -1), (3.0, 3)] {
+            assert_eq!(floor_i64(x), Some(floor), "{x}");
+        }
+        assert_eq!(floor_i64(-9_223_372_036_854_775_808.0), Some(i64::MIN));
+        assert_eq!(floor_i64(9_223_372_036_854_775_808.0), None);
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(floor_i64(x), None);
+        }
+    }
+
+    /// C `ROUND` (`src/rtcm3e.c:62`): `floor(x+0.5)`, so halves go up.
+    #[test]
+    fn round_goes_up_on_halves() {
+        assert_eq!(round_i64(2.5), Some(3));
+        assert_eq!(round_i64(-2.5), Some(-2));
+        // 0.49999999999999994 + 0.5 is exactly 1.0 in IEEE 754, so C gives 1.
+        assert_eq!(round_i64(0.499_999_999_999_999_94), Some(1));
+        assert_eq!(round_i64(f64::NAN), None);
     }
 }
