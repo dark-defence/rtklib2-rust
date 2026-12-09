@@ -606,8 +606,9 @@ mod tests {
     use super::*;
 
     // Expected values of this module come from the C lines that each test names
-    // (printed at the reference commit `62d4677`). C prints no parse result, so no
-    // stored C output exists; these tests do not count for the port map column `check`.
+    // (printed at the reference commit `62d4677`). These values are worked out by hand
+    // from the C source, not from C output (RR-83 amendment A1); the tests do not count
+    // for the port map column `check`.
 
     fn ok(text: &str, direction: Direction) -> (StreamPath, Option<StreamFormat>) {
         parse_stream(text, direction).unwrap_or_else(|error| panic!("{text}: {error}"))
