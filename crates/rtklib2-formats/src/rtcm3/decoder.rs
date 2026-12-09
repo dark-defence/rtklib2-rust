@@ -3,10 +3,12 @@
 //! The RTCM 3 decoder: the state of C `rtcm_t` and the dispatch of `decode_rtcm3`.
 
 use super::frame::Rtcm3Frame;
+use super::obs::ObsState;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
+use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 
 /// The result of [`Rtcm3Decoder::decode_frame`] when the frame was valid.
@@ -26,6 +28,9 @@ pub enum Rtcm3Output {
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
     Station(StationInfo),
+    /// An observation epoch is complete (C returns 1): the last message of the epoch had
+    /// no "more messages follow" flag. Holds the records of the epoch.
+    Epoch(ObsEpoch),
 }
 
 /// Decodes RTCM 3 frames. It has the state that C keeps in one `rtcm_t` for all message
@@ -57,6 +62,9 @@ pub struct Rtcm3Decoder {
     pub(super) station_filter: Option<u16>,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
+    /// The epoch under construction, the phase and lock time state of each satellite and
+    /// the GLONASS channels (C `rtcm->obs`, `cp`, `lock`, `nav.glo_fcn`).
+    pub(super) obs: ObsState,
 }
 
 impl Rtcm3Decoder {
