@@ -7,6 +7,9 @@
 //! a signal to a [`Code`] is the C function `ubx_sig` (`src/rcv/ublox.c:178`), because
 //! the document names the signals and the C library names the codes.
 //!
+//! [`combined_code`] is the C function `ubx_sig_combined` (`src/rcv/ublox.c:231`), the code
+//! of a signal when the converter does not use `-ro -MULTICODE`.
+//!
 //! The C table has rows that the document table 4 lacks (Galileo E6, BeiDou B3I, B1 Cd,
 //! B2 ad and B3I D2). They are kept. No row of the C table gives another signal than the
 //! document for a row that both have.
@@ -98,6 +101,50 @@ pub fn signal(gnss_id: u8, sig_id: u8) -> Option<Code> {
         (System::BeiDou, 8) => Some(Code::L5D),
         (System::Navic, 0) => Some(Code::L5A),
         (System::Sbas, 0) => Some(Code::L1C),
+        _ => None,
+    }
+}
+
+/// The combined code of a signal: one code for each frequency. C: `ubx_sig_combined`,
+/// `src/rcv/ublox.c:231-282`, which the converter uses when `-ro -MULTICODE` is not given
+/// (`src/rcv/ublox.c:475-480`).
+///
+/// `code` is the result of [`signal`] for the system. For every `sigId`, the C combined
+/// code is a function of the system and the `ubx_sig` code, so no `sigId` is needed. For
+/// example the GPS codes `L2L` and `L2S` both give `L2X`.
+///
+/// Returns `None` for a pair that [`signal`] never gives (C `CODE_NONE`,
+/// `src/rcv/ublox.c:281`).
+///
+/// ```
+/// use rtklib2_core::sat::System;
+/// use rtklib2_core::signal::Code;
+/// use rtklib2_formats::ubx::ids::combined_code;
+///
+/// assert_eq!(combined_code(System::Gps, Code::L2S), Some(Code::L2X));
+/// assert_eq!(combined_code(System::Gps, Code::L1W), None);
+/// ```
+pub fn combined_code(system: System, code: Code) -> Option<Code> {
+    match (system, code) {
+        (System::Gps, Code::L1C) => Some(Code::L1C),
+        (System::Gps, Code::L2L | Code::L2S) => Some(Code::L2X),
+        (System::Gps, Code::L5I | Code::L5Q) => Some(Code::L5X),
+        (System::Glonass, Code::L1C) => Some(Code::L1C),
+        (System::Glonass, Code::L2C) => Some(Code::L2C),
+        (System::Galileo, Code::L1C | Code::L1B) => Some(Code::L1X),
+        (System::Galileo, Code::L5I | Code::L5Q) => Some(Code::L5X),
+        (System::Galileo, Code::L7I | Code::L7Q) => Some(Code::L7X),
+        (System::Galileo, Code::L6B | Code::L6C | Code::L6A) => Some(Code::L6X),
+        (System::Qzss, Code::L1C | Code::L1Z) => Some(Code::L1C),
+        (System::Qzss, Code::L2S | Code::L2L) => Some(Code::L2X),
+        (System::Qzss, Code::L5I | Code::L5Q) => Some(Code::L5X),
+        (System::BeiDou, Code::L2I) => Some(Code::L2I),
+        (System::BeiDou, Code::L7I) => Some(Code::L7I),
+        (System::BeiDou, Code::L6I) => Some(Code::L6I),
+        (System::BeiDou, Code::L1P | Code::L1D) => Some(Code::L1X),
+        (System::BeiDou, Code::L5P | Code::L5D) => Some(Code::L5X),
+        (System::Navic, Code::L5A) => Some(Code::L5A),
+        (System::Sbas, Code::L1C) => Some(Code::L1C),
         _ => None,
     }
 }
@@ -288,5 +335,73 @@ mod tests {
         for (gnss_id, sig_id) in [(6, 1), (6, 3), (7, 1), (7, 2), (255, 0)] {
             assert_eq!(signal(gnss_id, sig_id), None, "{gnss_id}:{sig_id}");
         }
+    }
+
+    /// Rows of C `ubx_sig` (`src/rcv/ublox.c:178-229`) and `ubx_sig_combined`
+    /// (`src/rcv/ublox.c:231-282`): (gnssId, system, sigId, `ubx_sig` code, combined code).
+    /// Typed from the C text, one row for each `if` of the combined function. Values come
+    /// from the C lines, not from the code under test.
+    const COMBINED_ROWS: [(u8, System, u8, Code, Code); 34] = [
+        (0, System::Gps, 0, Code::L1C, Code::L1C),
+        (0, System::Gps, 3, Code::L2L, Code::L2X),
+        (0, System::Gps, 4, Code::L2S, Code::L2X),
+        (0, System::Gps, 6, Code::L5I, Code::L5X),
+        (0, System::Gps, 7, Code::L5Q, Code::L5X),
+        (6, System::Glonass, 0, Code::L1C, Code::L1C),
+        (6, System::Glonass, 2, Code::L2C, Code::L2C),
+        (2, System::Galileo, 0, Code::L1C, Code::L1X),
+        (2, System::Galileo, 1, Code::L1B, Code::L1X),
+        (2, System::Galileo, 3, Code::L5I, Code::L5X),
+        (2, System::Galileo, 4, Code::L5Q, Code::L5X),
+        (2, System::Galileo, 5, Code::L7I, Code::L7X),
+        (2, System::Galileo, 6, Code::L7Q, Code::L7X),
+        (2, System::Galileo, 8, Code::L6B, Code::L6X),
+        (2, System::Galileo, 9, Code::L6C, Code::L6X),
+        (2, System::Galileo, 10, Code::L6A, Code::L6X),
+        (5, System::Qzss, 0, Code::L1C, Code::L1C),
+        (5, System::Qzss, 1, Code::L1Z, Code::L1C),
+        (5, System::Qzss, 4, Code::L2S, Code::L2X),
+        (5, System::Qzss, 5, Code::L2L, Code::L2X),
+        (5, System::Qzss, 8, Code::L5I, Code::L5X),
+        (5, System::Qzss, 9, Code::L5Q, Code::L5X),
+        (3, System::BeiDou, 0, Code::L2I, Code::L2I),
+        (3, System::BeiDou, 1, Code::L2I, Code::L2I),
+        (3, System::BeiDou, 2, Code::L7I, Code::L7I),
+        (3, System::BeiDou, 3, Code::L7I, Code::L7I),
+        (3, System::BeiDou, 4, Code::L6I, Code::L6I),
+        (3, System::BeiDou, 5, Code::L1P, Code::L1X),
+        (3, System::BeiDou, 6, Code::L1D, Code::L1X),
+        (3, System::BeiDou, 7, Code::L5P, Code::L5X),
+        (3, System::BeiDou, 8, Code::L5D, Code::L5X),
+        (3, System::BeiDou, 10, Code::L6I, Code::L6I),
+        (7, System::Navic, 0, Code::L5A, Code::L5A),
+        (1, System::Sbas, 0, Code::L1C, Code::L1C),
+    ];
+
+    /// Rule 3 of RR-104: for every row, `signal` gives the `ubx_sig` code of the row and
+    /// `combined_code` of it gives the combined code of the row. By hand from
+    /// `src/rcv/ublox.c:178-282`.
+    #[test]
+    fn combined_code_rows_of_c() {
+        for (gnss_id, system, sig_id, plain, combined) in COMBINED_ROWS {
+            assert_eq!(signal(gnss_id, sig_id), Some(plain), "{gnss_id}:{sig_id}");
+            assert_eq!(
+                combined_code(system, plain),
+                Some(combined),
+                "{gnss_id}:{sig_id}"
+            );
+        }
+    }
+
+    /// A pair that `ubx_sig` never gives has no combined code (C `CODE_NONE`, 281), also
+    /// a code that the other system has.
+    #[test]
+    fn combined_code_none_outside_the_table() {
+        assert_eq!(combined_code(System::Gps, Code::L1W), None);
+        assert_eq!(combined_code(System::Gps, Code::L1Z), None);
+        assert_eq!(combined_code(System::Glonass, Code::L5I), None);
+        assert_eq!(combined_code(System::Galileo, Code::L1Z), None);
+        assert_eq!(combined_code(System::Navic, Code::L1C), None);
+        assert_eq!(combined_code(System::Sbas, Code::L5I), None);
     }
 }
