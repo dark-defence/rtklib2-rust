@@ -155,6 +155,67 @@ impl Reconnect {
     }
 }
 
+/// One accepted client of the server.
+#[derive(Debug)]
+struct Client {
+    /// The socket, in no-wait mode.
+    socket: TcpStream,
+    /// The IP address text of the peer, without the port (C `inet_ntoa`, line 1317).
+    address: String,
+}
+
+/// A TCP server stream: listens on one address, keeps at most 32 clients.
+///
+/// A `read` takes the first client that has data, in slot order; a client that is at
+/// its end or has an error is closed in the same call and its slot is free at once.
+/// Known differences: KD-TC1, KD-TC3, KD-TC4, KD-TC5 and KD-TC7 in the
+/// [module documentation](self).
+#[derive(Debug)]
+pub struct TcpServerStream {
+    listener: TcpListener,
+    /// The 32 client slots (C `cli[MAXCLI]`).
+    slots: Vec<Option<Client>>,
+    message: String,
+    activity: Activity,
+    failure: Failure,
+}
+
+impl TcpServerStream {
+    /// Listens on `address`. The listener is in no-wait mode. `options` are used by the
+    /// write of the stream.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::Open`]: the address cannot be bound (C `bind error (<errno>) :
+    ///   <port>`, `src/stream.c` line 1192). Holds the address text.
+    /// - [`Error::Io`]: the listener cannot be set to no-wait mode.
+    pub fn bind(address: SocketAddr, _options: &StreamOptions) -> Result<Self, Error> {
+        let listener = TcpListener::bind(address).map_err(|error| Error::Open {
+            path: address.to_string(),
+            error,
+        })?;
+        listener.set_nonblocking(true)?;
+        let mut slots = Vec::with_capacity(MAX_CLIENTS);
+        slots.resize_with(MAX_CLIENTS, || None);
+        Ok(TcpServerStream {
+            listener,
+            slots,
+            message: WAITING_MESSAGE.to_owned(),
+            activity: Activity::default(),
+            failure: Failure::default(),
+        })
+    }
+
+    /// The address that the server listens on. Useful when the port was 0.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the system gives no address.
+    pub fn local_addr(&self) -> Result<SocketAddr, Error> {
+        Ok(self.listener.local_addr()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +240,13 @@ mod tests {
             panic!("test body did not end");
         }
         handle.join().expect("test body panicked");
+    }
+
+    fn new_server() -> (TcpServerStream, SocketAddr) {
+        let address: SocketAddr = "127.0.0.1:0".parse().expect("address");
+        let server = TcpServerStream::bind(address, &StreamOptions::default()).expect("bind");
+        let local = server.local_addr().expect("local address");
+        (server, local)
     }
 
     // Rule R1 to R5 of the plan: instants are made from one `Instant::now()` plus
@@ -251,6 +319,16 @@ mod tests {
     #[test]
     fn server_address_is_any_address() {
         assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
+    }
+
+    #[test]
+    fn bind_error_is_open_error_with_the_address() {
+        let (server, address) = new_server();
+        match TcpServerStream::bind(address, &StreamOptions::default()) {
+            Err(Error::Open { path, .. }) => assert_eq!(path, address.to_string()),
+            other => panic!("unexpected {other:?}"),
+        }
+        drop(server);
     }
 
     #[test]
