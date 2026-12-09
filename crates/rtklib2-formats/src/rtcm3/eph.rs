@@ -824,4 +824,135 @@ mod tests {
             })
         ));
     }
+
+    /// The fields of 1045 and 1046 up to the group delay E5a/E1.
+    fn fields_galileo(prn: i64, iode: i64) -> Vec<(usize, i64)> {
+        vec![
+            (6, prn),
+            (12, 976),
+            (10, iode),
+            (8, 100),
+            (14, -1234),
+            (14, 1667),
+            (6, -5),
+            (21, -300),
+            (31, -100_000),
+            (16, -2000),
+            (16, 1500),
+            (32, -123_456_789),
+            (16, 700),
+            (32, 19_088_743),
+            (16, -800),
+            (32, 2_684_354_560),
+            (14, 1666),
+            (16, -900),
+            (32, 987_654_321),
+            (16, 1100),
+            (32, 1_000_000_000),
+            (16, -3000),
+            (32, -2_000_000_000),
+            (24, -4000),
+            (10, -123),
+        ]
+    }
+
+    /// The record that the Galileo fields of the tests give, without the data source, the
+    /// health and the group delay: the integers times the exact powers of two of
+    /// `src/rtcm3.c:1311-1338`. `toes` is 1666 times 60 s and `toc` 1667 times 60 s.
+    fn galileo_expected(group_delay: GroupDelay) -> Ephemeris {
+        let toe = Time::from_gps_week(2000, 99_960.0).unwrap();
+        let toc = Time::from_gps_week(2000, 100_020.0).unwrap();
+        Ephemeris {
+            iode: 513,
+            iodc: 513,
+            sva: 100,
+            week: 2000,
+            a: 5120.0 * 5120.0,
+            e: scaled(19_088_743, -33),
+            i0: semicircles(1_000_000_000, -31),
+            omg0: semicircles(987_654_321, -31),
+            omg: semicircles(-2_000_000_000, -31),
+            m0: semicircles(-123_456_789, -31),
+            deln: semicircles(1500, -43),
+            omgd: semicircles(-4000, -43),
+            idot: semicircles(-1234, -43),
+            crc: scaled(-3000, -5),
+            crs: scaled(-2000, -5),
+            cuc: scaled(700, -29),
+            cus: scaled(-800, -29),
+            cic: scaled(-900, -29),
+            cis: scaled(1100, -29),
+            toes: 99_960.0,
+            f0: scaled(-100_000, -34),
+            f1: scaled(-300, -46),
+            f2: scaled(-5, -59),
+            ..blank(
+                satellite(System::Galileo, 7, 1045).unwrap(),
+                [toe, toc, decoder_time()],
+                group_delay,
+            )
+        }
+    }
+
+    /// 1045 (F/NAV): the layout of `src/rtcm3.c:1311-1338`; the health is `(hs<<4)+(dvs<<3)`
+    /// and the data source bits 1 and 8 (`src/rtcm3.c:1368-1369`); the group delay E5b/E1 is 0.
+    #[test]
+    fn decodes_1045_with_the_c_scales() {
+        let mut decoder = decoder();
+        let mut fields = fields_galileo(7, 513);
+        fields.extend([(2, 1), (1, 1), (7, 0x55)]);
+        let eph = kepler(decoder.decode_frame(&frame(1045, &fields, BODY_1045_BITS)));
+        let expected = Ephemeris {
+            svh: (1 << 4) + (1 << 3),
+            code: (1 << 1) + (1 << 8),
+            ..galileo_expected(GroupDelay::Galileo {
+                e1_e5a: scaled(-123, -32),
+                e1_e5b: 0.0,
+            })
+        };
+        assert_eq!(eph, expected);
+    }
+
+    /// 1046 (I/NAV): the layout of `src/rtcm3.c:1390-1419`; the health is
+    /// `(e5b_hs<<7)+(e5b_dvs<<6)+(e1_hs<<1)+e1_dvs` and the data source bits 0, 2 and 9
+    /// (`src/rtcm3.c:1449-1450`).
+    #[test]
+    fn decodes_1046_with_the_c_scales() {
+        let mut decoder = decoder();
+        let mut fields = fields_galileo(7, 513);
+        fields.extend([(10, 77), (2, 2), (1, 1), (2, 3), (1, 1)]);
+        let eph = kepler(decoder.decode_frame(&frame(1046, &fields, BODY_1046_BITS)));
+        let expected = Ephemeris {
+            svh: (2 << 7) + (1 << 6) + (3 << 1) + 1,
+            code: (1 << 0) + (1 << 2) + (1 << 9),
+            ..galileo_expected(GroupDelay::Galileo {
+                e1_e5a: scaled(-123, -32),
+                e1_e5b: scaled(77, -32),
+            })
+        };
+        assert_eq!(eph, expected);
+    }
+
+    /// A 1045 and a 1046 record of one satellite do not replace each other: C keeps them in
+    /// two tables (`src/rtcm3.c:1372`, `1375`, `1453`, `1456`).
+    #[test]
+    fn fnav_and_inav_records_are_kept_apart() {
+        let mut decoder = decoder();
+        let mut fnav = fields_galileo(7, 513);
+        fnav.extend([(2, 0), (1, 0), (7, 0)]);
+        let mut inav = fields_galileo(7, 513);
+        inav.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let fnav = frame(1045, &fnav, BODY_1045_BITS);
+        let inav = frame(1046, &inav, BODY_1046_BITS);
+        kepler(decoder.decode_frame(&fnav));
+        kepler(decoder.decode_frame(&inav));
+        assert!(matches!(
+            decoder.decode_frame(&fnav),
+            Ok(Rtcm3Output::NoData)
+        ));
+        assert!(matches!(
+            decoder.decode_frame(&inav),
+            Ok(Rtcm3Output::NoData)
+        ));
+    }
 }
