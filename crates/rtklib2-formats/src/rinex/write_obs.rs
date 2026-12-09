@@ -16,10 +16,11 @@
 //!   that is not 2 or 3 ASCII chars, gives [`Error::ObsTypes`]. C has one list for
 //!   version 2 and takes the text as it is.
 //! * KD-O4: the phase shift of every type is 0 (the header has no field for it). C takes
-//!   `opt->shift`, which `convbin` never sets (`src/convrnx.c:851`). The shift `dL` of
-//!   the record is 0 too (`src/rinex.c:2550`).
-//! * KD-O5: the strength digit is always blank. C writes it only from `Pstd` and `Lstd`
-//!   (`src/rinex.c:2557-2565`), which the inputs of this library never set.
+//!   `opt->shift`; `convbin` never sets `phshift`, so `setopt_phshift` does not run
+//!   (`src/convrnx.c:851-853`). The shift `dL` of the record is 0 too
+//!   (`src/rinex.c:2550`).
+//! * KD-O5: the strength digit is always blank. C writes it from `Pstd` and `Lstd`
+//!   (`src/rinex.c:2557-2565`); [`SignalObs`] has no deviation field.
 //! * KD-O6: epoch flag 5 (event record, `outrinexevent`, `src/rinex.c:2508-2510`,
 //!   `2588-2589`) is not written. RR-111 adds it. [`write_obs_epoch`] writes flag 0.
 //! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`) and of 64 chars
