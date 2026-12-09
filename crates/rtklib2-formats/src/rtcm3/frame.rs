@@ -117,3 +117,47 @@ impl Rtcm3Frame {
         &self.buff
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A made-up payload of `n` bytes that starts with the message number 1005 (0x3ED:
+    /// bits 0011 1110 1101, then the 4 bits 0000 of the second byte).
+    fn payload_of(n: usize) -> Vec<u8> {
+        let mut payload = vec![0xA5; n];
+        payload[0] = 0x3E;
+        payload[1] = 0xD0;
+        payload
+    }
+
+    /// `from_payload` writes the length at bits 14 to 23 (`src/rtcm.c:291`): the second
+    /// byte keeps the 6 reserved bits 0 and the 2 high bits of the length.
+    #[test]
+    fn from_payload_writes_header_and_number() {
+        // 19 bytes: 0000 0000 | 0001 0011 in the 10 bits after the 6 reserved bits.
+        let frame = Rtcm3Frame::from_payload(&payload_of(19)).unwrap();
+        assert_eq!(frame.buff()[..HEADER_LEN], [0xD3, 0x00, 0x13]);
+        assert_eq!(frame.number(), 1005);
+        assert_eq!(frame.payload().len(), 19);
+        // 1023 bytes: all 10 length bits are 1: byte 1 = 0000 0011, byte 2 = 1111 1111.
+        let frame = Rtcm3Frame::from_payload(&payload_of(1023)).unwrap();
+        assert_eq!(frame.buff()[..HEADER_LEN], [0xD3, 0x03, 0xFF]);
+        assert_eq!(frame.payload().len(), 1023);
+        // 258 bytes = 0x102: byte 1 = 0000 0001, byte 2 = 0000 0010.
+        let frame = Rtcm3Frame::from_payload(&payload_of(258)).unwrap();
+        assert_eq!(frame.buff()[..HEADER_LEN], [0xD3, 0x01, 0x02]);
+    }
+
+    /// 0, 1 and 1024 bytes give an error with number 0; 2 bytes are the shortest payload.
+    #[test]
+    fn from_payload_rejects_a_payload_of_wrong_size() {
+        for payload in [vec![], vec![0x3E], payload_of(1024)] {
+            match Rtcm3Frame::from_payload(&payload) {
+                Err(Error::Rtcm3 { number: 0, .. }) => {}
+                other => panic!("size {}: {other:?}", payload.len()),
+            }
+        }
+        assert!(Rtcm3Frame::from_payload(&payload_of(2)).is_ok());
+    }
+}
