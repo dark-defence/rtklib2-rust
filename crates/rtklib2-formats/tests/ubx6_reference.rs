@@ -25,6 +25,8 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::ubx::decoder::{DecoderStats, UbxDecoder};
+use rtklib2_formats::ubx::rxm_raw::RxmRaw;
+use rtklib2_formats::ubx::{FrameReader, Message};
 
 /// The number of epoch lines (`>`) of the stored file of run u1: `grep -c '^>'` on
 /// `testdata/reference/ubx_20080526_304.obs` gives 242. It is also the number of RXM-RAW
@@ -43,10 +45,15 @@ struct Decoded {
     stats: DecoderStats,
 }
 
+/// The bytes of the public log.
+fn public_log() -> Vec<u8> {
+    let path = common::testdata("raw/ubx_20080526.ubx");
+    std::fs::read(&path).expect("the public log can be read")
+}
+
 /// Feeds the whole log through `push_bytes` in one piece.
 fn decode_public_log() -> Decoded {
-    let path = common::testdata("raw/ubx_20080526.ubx");
-    let bytes = std::fs::read(&path).expect("the public log can be read");
+    let bytes = public_log();
     let mut decoder = UbxDecoder::new();
     let mut events = Vec::new();
     decoder.push_bytes(&bytes, &mut events);
@@ -77,6 +84,10 @@ fn decode_public_log() -> Decoded {
 /// - XR4: the field is blank exactly when the decoder has no value there, and a value
 ///   equals the printed one within half a print step.
 /// - XR5: the LLI digit of a phase field equals the printed one.
+/// - XR6: the log has no RXM-RAW message of week 0, no record whose PRN has no satellite
+///   or repeats a PRN of its message (every record becomes a satellite), and no message
+///   with `MAXOBS` records or more. So the checks above do not reach these branches of C
+///   (`src/rcv/ublox.c:328-331`, `354-357`, `340`) and the port map says so.
 #[test]
 fn ubx6_observations() {
     let decoded = decode_public_log();
@@ -136,6 +147,28 @@ fn ubx6_observations() {
             }
         }
     }
+
+    let mut reader = FrameReader::new();
+    reader.push(&public_log());
+    let (mut records, mut week_zero, mut most) = (0, 0, 0);
+    while let Some(frame) = reader.next_frame() {
+        if let Some(Ok(message)) = frame.decode::<RxmRaw>() {
+            records += message.records.len();
+            most = most.max(message.records.len());
+            week_zero += usize::from(message.week == 0);
+        }
+    }
+    let satellites: usize = decoded
+        .epochs
+        .iter()
+        .map(|epoch| epoch.satellites.len())
+        .sum();
+    assert_eq!(week_zero, 0, "XR6 a message has week 0");
+    assert_eq!(records, satellites, "XR6 a record gives no satellite");
+    assert!(
+        most < convbin::MAXOBS,
+        "XR6 a message has MAXOBS records or more"
+    );
     println!(
         "ubx6_observations: {} epochs, {} written, {} types lists",
         decoded.epochs.len(),
