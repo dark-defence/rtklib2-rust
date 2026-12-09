@@ -308,3 +308,30 @@ fn header_is_written(kind: NavFileKind, version: u16) -> bool {
     }
 }
 
+/// Writes number as `outnavf_n`: blank, sign, point, `digits` digits, `D`, exponent. C:
+/// `src/rinex.c:2596-2602`.
+///
+/// Digits are `|value| / 10^(e-digits)` with 0 decimals (`%0*.0f`): when they round up to
+/// 10^digits the text has one digit more with the old exponent (C quirk, kept). D1
+/// exception: std `log10` and `powf` (module doc).
+fn nav_number(out: &mut impl Write, value: f64, digits: u8) -> core::fmt::Result {
+    let size = value.abs();
+    let exponent = if size < NAV_ZERO_BELOW {
+        0.0
+    } else {
+        (size.log10() + 1.0).floor()
+    };
+    let scaled = size / 10f64.powf(exponent - f64::from(digits));
+    write!(
+        out,
+        " {}.{scaled:0width$.0}{NAV_EXPONENT_LETTER}{exponent:+03.0}",
+        if value < 0.0 { "-" } else { " " },
+        width = usize::from(digits)
+    )
+}
+
+/// `nav_number` with 12 digits. C: `outnavf`, `src/rinex.c:2603-2606`.
+fn nav_value(out: &mut impl Write, value: f64) -> core::fmt::Result {
+    nav_number(out, value, NAV_DIGITS)
+}
+
