@@ -200,3 +200,110 @@ fn header_digits(line: &str) -> i32 {
     }
 }
 
+/// Compares the written text with the C text. `Ok` gives the number of records compared.
+/// The error is a rule id with a line number; `show` adds the two lines (public data
+/// only).
+///
+/// - RN1: same number of records.
+/// - RN2: each key once in each file.
+/// - RN3: records in key order equal.
+/// - RN4: header lines equal.
+fn compare_files(written: &str, c_text: &str, show: bool) -> Result<usize, String> {
+    let fail = |id: &str, number: usize, w: &str, c: &str| {
+        if show {
+            format!("{id} line {number}:\n  written: {w}\n  C:       {c}")
+        } else {
+            format!("{id} line {number}")
+        }
+    };
+    let written = split_file(written)?;
+    let c = split_file(c_text)?;
+    if written.header.len() != c.header.len() {
+        return Err(fail("RN4 header lines", 0, "", ""));
+    }
+    for (index, (w, p)) in written.header.iter().zip(&c.header).enumerate() {
+        if !line_matches(w, p, header_digits(p)) {
+            return Err(fail("RN4", index + 1, w, p));
+        }
+    }
+    if written.records.len() != c.records.len() {
+        return Err(format!(
+            "RN1 records {} against {}",
+            written.records.len(),
+            c.records.len()
+        ));
+    }
+    let width = if c.version < FIRST_VERSION_3 {
+        KEY_WIDTH_V2
+    } else {
+        KEY_WIDTH_V3
+    };
+    for pair in c.records.windows(2).chain(written.records.windows(2)) {
+        if key(&pair[0], width) == key(&pair[1], width) {
+            return Err(fail("RN2", 0, "", ""));
+        }
+    }
+    for (index, (w, p)) in written.records.iter().zip(&c.records).enumerate() {
+        if w.len() != p.len() {
+            return Err(fail("RN3 lines of record", index + 1, "", ""));
+        }
+        for (w_line, p_line) in w.iter().zip(p) {
+            if !line_matches(w_line, p_line, NAV_DIGITS) {
+                return Err(fail("RN3", index + 1, w_line, p_line));
+            }
+        }
+    }
+    Ok(c.records.len())
+}
+
+/// Header values from the C header text: program, run by, date, comments. Version, kind
+/// and systems come from the caller.
+fn header_from_text(
+    text: &str,
+    version: u16,
+    kind: NavFileKind,
+    systems: &[System],
+    ionosphere: NavIonosphere,
+) -> NavHeader {
+    let mut header = NavHeader::new(version, kind);
+    let mut lines = text.lines();
+    let program_line = lines.nth(1).unwrap_or_default();
+    header.program = program_line[..20].trim_end().to_string();
+    header.run_by = program_line[20..40].trim_end().to_string();
+    header.date = program_line[40..60].trim_end().to_string();
+    header.comments = text
+        .lines()
+        .filter(|line| {
+            line.get(LABEL_AT..)
+                .is_some_and(|l| l.starts_with(COMMENT_LABEL))
+        })
+        .map(|line| line[..LABEL_AT].trim_end().to_string())
+        .collect();
+    header.systems = systems.to_vec();
+    header.ionosphere = ionosphere;
+    header
+}
+
+/// Text of header, Kepler records, then GLONASS records, as a converter writes one file.
+fn write_all(header: &NavHeader, navigation: &Navigation) -> String {
+    let mut out = String::new();
+    assert!(write_nav_header(&mut out, header).expect("header"));
+    for eph in navigation.ephemerides() {
+        write_ephemeris(&mut out, header, eph).expect("record");
+    }
+    for eph in navigation.glonass_ephemerides() {
+        write_glonass_ephemeris(&mut out, header, eph).expect("GLONASS record");
+    }
+    out
+}
+
+/// Version number of a file from its first line, as the number of the header (3.04 is
+/// 304).
+fn version_of(text: &str) -> u16 {
+    let version: f64 = text
+        .get(..9)
+        .and_then(|t| t.trim().parse().ok())
+        .expect("version");
+    (version * 100.0).round() as u16
+}
+
