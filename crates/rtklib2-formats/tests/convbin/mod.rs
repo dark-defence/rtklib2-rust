@@ -621,6 +621,7 @@ pub fn header_value<'a>(text: &'a str, label: &str) -> Option<&'a str> {
         .find(|line| line.get(LABEL_AT..).is_some_and(|l| l.trim_end() == label))
         .map(|line| &line[..LABEL_AT])
 }
+
 /// Width of an observation field: 14 value columns, the LLI and the deviation digit
 /// (`outrnxobsf`, `src/rinex.c:2357-2372`).
 const FIELD_WIDTH: usize = 16;

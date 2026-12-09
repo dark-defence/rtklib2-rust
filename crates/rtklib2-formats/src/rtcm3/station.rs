@@ -74,9 +74,9 @@ const CHAR_BITS: usize = 8;
 /// `des[32]` holds them and the end mark.
 const MAX_TEXT: usize = 31;
 
-/// Index of the antenna descriptor, the antenna serial number, the receiver type, the
-/// receiver version and the receiver serial number in the counts and the texts of 1007,
-/// 1008 and 1033 (the order of the fields in the message).
+/// Number of texts of 1033 and size of the arrays of counts and texts: the antenna
+/// descriptor, the antenna serial number, the receiver type, the receiver version and
+/// the receiver serial number, in the order of the message (`src/rtcm3.c:1071-1075`).
 const TEXT_COUNT: usize = 5;
 
 /// Width of the GLONASS code-phase alignment flag (`src/rtcm3.c:2626`).
@@ -255,6 +255,7 @@ impl Rtcm3Decoder {
         self.station.antenna_height = f64::from(height) * POSITION_STEP;
         Ok(())
     }
+
     /// Message 1007, 1008 or 1033: the texts of a station (`decode_type1007`,
     /// `src/rtcm3.c:537-568`; `decode_type1008`, `570-605`; `decode_type1033`,
     /// `1065-1120`). `texts` is 1, 2 or 5. The station id, the antenna descriptor and the
@@ -397,7 +398,7 @@ mod tests {
     use super::*;
     use crate::rtcm3::Rtcm3Output;
 
-    /// Payload of message 1005 (planner literal, own bit writer): station 611, ITRF 5, x
+    /// Payload of message 1005 (own bit writer): station 611, ITRF 5, x
     /// -38692975138, y 34365713345, z 37173693757 (units 0.0001 m). Values checked against
     /// the bit fields by an own Python reader.
     const PAYLOAD_1005: [u8; 19] = [
@@ -595,9 +596,9 @@ mod tests {
         assert_eq!(station.receiver_serial, "RSN");
     }
 
-    /// A text ends at a 0 byte (`strncpy`, line 1111); a byte that is not UTF-8 gives
-    /// U+FFFD (KD-RC3); a count of 64 or more gives the text of 31 characters and no panic
-    /// (KD-RC4).
+    /// A text ends at a 0 byte (`strncpy`, `src/rtcm3.c:1114`); a byte that is not UTF-8
+    /// gives U+FFFD (KD-RC3); a count of 64 or more gives the text of 31 characters and no
+    /// panic (KD-RC4).
     #[test]
     fn texts_end_at_zero_and_replace_bad_bytes() {
         let empty: &[u8] = &[0];

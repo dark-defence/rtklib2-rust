@@ -133,12 +133,13 @@ impl Rtcm3Frame {
 pub struct ReaderStats {
     /// Frames with a good CRC that were returned.
     pub frames: u64,
-    /// Frames that were dropped because the CRC was wrong.
+    /// False starts: a 0xD3 whose frame has a wrong CRC. The search goes on from the
+    /// next byte (KD-RC1).
     pub bad_crc: u64,
     /// Frames with a good CRC and a payload under 2 bytes that were dropped (KD-RC2).
     pub short_frames: u64,
-    /// Bytes that are not part of a returned frame: other data, the bytes of the false
-    /// starts and the dropped short frames.
+    /// Bytes that are not part of a returned frame: other data, the 0xD3 of each false
+    /// start and the bytes of the dropped short frames.
     pub skipped_bytes: u64,
 }
 
@@ -161,8 +162,8 @@ pub struct ReaderStats {
 ///   start is not lost.
 /// - KD-RC2: a frame with a good CRC and a payload under 2 bytes (for example the
 ///   keep-alive `D3 00 00 47 EA 4B`) is dropped, counted in `short_frames`, and its bytes
-///   are counted in `skipped_bytes`. C reads the message number from the CRC bits
-///   (`src/rtcm3.c:2729`) and decodes no data.
+///   are counted in `skipped_bytes`. C takes the message number from bits that run into
+///   the CRC (`src/rtcm3.c:2729`) and decodes no data.
 ///
 /// The reader drops the bytes that it has used.
 #[derive(Clone, Debug, Default)]
@@ -282,10 +283,10 @@ mod tests {
         assert!(Rtcm3Frame::from_payload(&payload_of(2)).is_ok());
     }
 
-    /// Keep-alive frame: payload length 0, CRC good (planner literal, own bit writer).
+    /// Keep-alive frame: payload length 0, CRC good (own bit writer).
     const KEEP_ALIVE: [u8; 6] = [0xD3, 0x00, 0x00, 0x47, 0xEA, 0x4B];
 
-    /// Frame of message 1005 with a 19-byte payload (planner literal; the CRC-24Q of the
+    /// Frame of message 1005 with a 19-byte payload (own bit writer; the CRC-24Q of the
     /// first 22 bytes is 0x78A89E).
     const FRAME_1005: [u8; 25] = [
         0xD3, 0x00, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
@@ -293,7 +294,7 @@ mod tests {
     ];
 
     /// The same frame with the 6 reserved bits set to 1 (byte 1 = 0xFC). C does not read
-    /// them (`src/rtcm.c:291`). CRC 0xFA9BF4 (planner literal).
+    /// them (`src/rtcm.c:291`). CRC 0xFA9BF4 (own bit writer).
     const FRAME_1005_RESERVED: [u8; 25] = [
         0xD3, 0xFC, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
         0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0xFA, 0x9B, 0xF4,
@@ -312,8 +313,8 @@ mod tests {
         (frames, reader)
     }
 
-    /// The bytes of a frame with the CRC of `crc24q` (test helper only; the owner of the
-    /// writer is a later task).
+    /// The bytes of a frame with the CRC of `crc24q` (test helper only; this version has no
+    /// frame writer).
     fn frame_bytes(payload: &[u8]) -> Vec<u8> {
         let mut bytes = Rtcm3Frame::from_payload(payload).unwrap().buff().to_vec();
         let crc = crc24q(&bytes);

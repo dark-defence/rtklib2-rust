@@ -1,9 +1,9 @@
-//! The RTCM 3 frame reader and the station messages (task RR-38) against the C program
+//! The RTCM 3 frame reader and the station messages against the C program
 //! `convbin` at the reference commit, on the two public files of `testdata/rtcm/`.
 //!
 //! Rule ids: RS1 the frames equal the frame list of the C trace; RS2 the station of the
 //! decoder equals the station lines of the 3.04 observation header of `convbin`; RS3 the
-//! public types build outside the crate (E12). The runs, the files and the line formats are
+//! public types build outside the crate. The runs, the files and the line formats are
 //! in section 20 of `testdata/reference/commands.txt`.
 
 mod common;
@@ -15,8 +15,8 @@ use rtklib2_formats::Error;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo};
 use std::collections::BTreeMap;
 
-/// Length of the C frame length column: payload bytes + 3 header bytes (`rtcm->len`,
-/// `src/rtcm3.c:2731`).
+/// Bytes that the C frame length `rtcm->len` has on top of the payload: the 3 header
+/// bytes (`src/rtcm.c:291`; the trace prints `len` at `src/rtcm3.c:2731`).
 const C_LEN_EXTRA: usize = 3;
 
 /// Width of the numbers of the header lines `APPROX POSITION XYZ` and
@@ -199,7 +199,7 @@ fn station_equals_c_header() {
         assert_eq!(field(1), station.receiver_type);
         assert_eq!(field(2), station.receiver_version);
         // The antenna texts are empty in both files; the form of the C descriptor
-        // (`igsanttype`) is the task of the converter.
+        // (`igsanttype`) is read by the converter, not by this decoder.
         let ant = value("ANT # / TYPE");
         assert_eq!(station.antenna_descriptor, "");
         assert_eq!(station.antenna_serial, "");
@@ -213,7 +213,7 @@ fn station_equals_c_header() {
         for (printed, decoded) in position.iter().zip(&station.position) {
             assert!((printed - decoded).abs() <= bound, "{}", case.file);
         }
-        // Delta type 0: C writes H = hgt, E = N = 0 (`src/convrnx.c:601-604`).
+        // Delta 0: C writes H = hgt, E = N = 0 (`src/convrnx.c:601-604`).
         let delta = header_numbers(value("ANTENNA: DELTA H/E/N"));
         assert!((delta[0] - station.antenna_height).abs() <= bound);
         assert_eq!(delta[1..], [0.0, 0.0]);
@@ -221,7 +221,7 @@ fn station_equals_c_header() {
     }
 }
 
-/// RS3 (E12): a caller outside the crate builds a `StationInfo` with `default()` and
+/// RS3: a caller outside the crate builds a `StationInfo` with `default()` and
 /// field assignment, a frame with `from_payload`, and gets the length error of C `466`.
 #[test]
 fn types_build_outside_the_crate() {
