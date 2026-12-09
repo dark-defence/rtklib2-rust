@@ -15,7 +15,7 @@ use super::{
 };
 use crate::message::Latest;
 
-/// Height of the chart in points (start value of RR-23, `untested`).
+/// Height of the chart in points (start value, `untested`).
 const CHART_HEIGHT: f32 = 220.0;
 /// Width of one bar on the argument axis.
 const BAR_WIDTH: f64 = 0.8;

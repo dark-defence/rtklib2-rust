@@ -22,8 +22,8 @@
 //! # Known differences from C
 //!
 //! C parses with `sscanf` and `strncmp` and ignores what it does not know. This parser
-//! gives a typed [`Error`] instead, so a bad text never runs with a silent default
-//! (epic RR-82, decision D4). Each item below is a known difference, with its id.
+//! gives a typed [`Error`] instead, so a bad text never runs with a silent default.
+//! Each item below is a known difference, with its id.
 //!
 //! - KD-P1: C does not check the direction. This parser gives
 //!   [`Error::DirectionNotAllowed`] for `ntrips`, `ntripc` and `udpcli` as input and for
@@ -194,7 +194,7 @@ pub struct NtripPath {
 }
 
 impl fmt::Debug for NtripPath {
-    // The password is left out of the text (RR-36, decision 2).
+    // The password is left out of the text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NtripPath")
             .field("user", &self.user)
@@ -696,8 +696,8 @@ mod tests {
 
     // Expected values of this module come from the C lines that each test names
     // (printed at the reference commit `62d4677`). These values are worked out by hand
-    // from the C source, not from C output (RR-83 amendment A1); the tests do not count
-    // for the port map column `check`.
+    // from the C source, not from C output; the tests do not count for the port map
+    // column `check`.
 
     fn ok(text: &str, direction: Direction) -> (StreamPath, Option<StreamFormat>) {
         parse_stream(text, direction).unwrap_or_else(|error| panic!("{text}: {error}"))
@@ -1034,7 +1034,7 @@ mod tests {
                 "{text}"
             );
         }
-        // Any field after an empty one is checked (B6).
+        // Any field after an empty one is checked.
         for text in [
             "serial://p:9600:8:N:1:rts::junk",
             "serial://p:9600:8:N:1::junk",
@@ -1423,7 +1423,7 @@ mod tests {
         }
     }
 
-    // Rule 4 of the task: no password in a `Debug` text of a path or of an error.
+    // No password in a `Debug` text of a path or of an error.
     #[test]
     fn debug_has_no_password() {
         // Made-up word. A `#` cuts it in two pieces; no error may hold either piece.
@@ -1461,7 +1461,7 @@ mod tests {
         }
         // Best effort, no promise (module doc, Passwords): a secret typed where C reads
         // no password. A port that is not digits, a scheme that is no name and a format
-        // text that is not letters and digits are not shown (B1).
+        // text that is not letters and digits are not shown.
         for text in [
             // No `@`: C reads the secret as the port; it is not digits, so the error
             // hides it.

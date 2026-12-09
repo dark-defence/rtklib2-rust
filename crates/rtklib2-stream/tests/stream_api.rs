@@ -1,6 +1,5 @@
-//! Use of the byte stream API from another crate (epic RR-82, rule E12): the options
-//! are built with `default()` and a field is set by assignment; a file is read through
-//! `open_stream`.
+//! Use of the byte stream API from another crate: the options are built with
+//! `default()` and a field is set by assignment; a file is read through `open_stream`.
 
 use std::time::Duration;
 

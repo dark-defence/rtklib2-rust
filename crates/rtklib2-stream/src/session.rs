@@ -71,7 +71,7 @@
 //!   only when the status is not `SOLQ_NONE` (`src/rtksvr.c:730-738`), and a null
 //!   solution at most once a second when there is none (`src/rtksvr.c:744-748`).
 //! * LD7 The session does not set the computer clock (`timeset`, `src/rtksvr.c:733-734`).
-//! * LD8 (removed by RR-35) The session sorts the satellites as C does.
+//! * LD8 (removed) The session sorts the satellites as C does.
 //! * LD9 An epoch uses only the navigation data of the frames before it. C decodes all
 //!   bytes of one read first and then solves the epochs of that read
 //!   (`src/rtksvr.c:697`, `713-727`), so it also uses navigation data that came after
@@ -154,7 +154,7 @@ pub struct SessionStats {
     pub dropped_subframes: u64,
     /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
     pub rxm_raw_without_epoch: u64,
-    /// SBAS RXM-SFRB messages, not decoded (RR-196).
+    /// SBAS RXM-SFRB messages, not decoded.
     pub skipped_sbas_subframes: u64,
 }
 
@@ -218,7 +218,7 @@ impl UbxSppSession {
                 RawEvent::Epoch(epoch) => self.solve_epoch(epoch, out),
                 RawEvent::Navigation(event) => self.apply_nav_event(event, out),
                 // `RawEvent` is `#[non_exhaustive]` and lives in another crate. A variant
-                // that a later task adds is ignored until that task adds its own arm.
+                // that is added later is ignored until an arm for it is added here.
                 _ => {}
             }
         }
@@ -244,8 +244,8 @@ impl UbxSppSession {
                 out.push(SessionEvent::Ephemeris { satellite });
             }
             // `NavEvent` is `#[non_exhaustive]` and lives in another crate, so the match
-            // needs this arm. A variant that a later task adds is ignored until that task
-            // adds its own arm.
+            // needs this arm. A variant that is added later is ignored until an arm for
+            // it is added here.
             _ => {}
         }
     }
@@ -317,7 +317,7 @@ mod tests {
     const SBAS_PRN: u8 = 120;
     /// A class that is not RXM, for a frame that the session must ignore.
     const OTHER_CLASS: u8 = 0x01;
-    /// The piece sizes of the epic: 1, 7, 10 * 10 and 1 << 12 bytes.
+    /// The piece sizes: 1, 7, 10 * 10 and 1 << 12 bytes.
     const PIECE_SIZES: [usize; 4] = [1, 7, 10 * 10, 1 << 12];
 
     fn rawx_frame(week: u16, tow: f64) -> Frame {
@@ -363,7 +363,7 @@ mod tests {
             .join(name)
     }
 
-    /// The frames of C3, in the order of the record, and the bytes that start them.
+    /// The frames of C3 and the bytes that start them.
     fn c3_frames() -> Vec<Frame> {
         vec![
             sfrbx_frame(SUBFRAME_WORDS - 1),
@@ -529,9 +529,9 @@ mod tests {
         session
     }
 
-    /// C6: the waiting queue (rule D5). The oldest message is the one with 9 words, which
-    /// the decoder rejects: it counts as bad when it is kept, and as dropped when the queue
-    /// is one message too long.
+    /// C6: the waiting queue. The oldest message is the one with 9 words, which the decoder
+    /// rejects: it counts as bad when it is kept, and as dropped when the queue is one
+    /// message too long.
     #[test]
     fn c6_waiting_queue_has_a_limit() {
         let kept = run_waiting(0).stats();
@@ -600,8 +600,8 @@ mod tests {
         }
     }
 
-    /// A1: the sort gives the order of the C satellite numbers. The expected list is written
-    /// by hand from `satno` (`src/rtkcmn.c:398-430`): GPS, GLONASS, Galileo, QZSS, BeiDou,
+    /// The sort gives the order of the C satellite numbers. The expected list is written by
+    /// hand from `satno` (`src/rtkcmn.c:398-430`): GPS, GLONASS, Galileo, QZSS, BeiDou,
     /// NavIC, then SBAS (this build has no LEO). The test does not sort to make it.
     #[test]
     fn sort_follows_the_c_satellite_numbers() {
@@ -644,8 +644,7 @@ mod tests {
     /// A2: the session solves an epoch with reversed satellites as it solves the sorted
     /// epoch (C sorts before it solves, `src/rtksvr.c:175`). Data: the public files of the
     /// station STR1. Premise A2P: the engine alone gives another result for the reversed
-    /// epochs in at least one epoch, so the data can see a missing sort (`untested` before
-    /// the first run).
+    /// epochs in at least one epoch, so the data can see a missing sort.
     #[test]
     fn reversed_epoch_gives_the_result_of_the_sorted_epoch() {
         let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();

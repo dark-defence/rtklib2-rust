@@ -10,8 +10,7 @@
 //!
 //! - KD-S1: a serial read error. C gives 0 bytes and the state stays 2
 //!   (`readserial` line 532, `stateserial` line 570). The port gives `Err` from
-//!   `read`, the state `Error` and the error text in `message()` (rule E13 of epic
-//!   RR-82).
+//!   `read`, the state `Error` and the error text in `message()`.
 //! - KD-S2: a serial write. C writes what the device takes, and a failure sets the
 //!   state -1 (`writeserial` lines 555-561, `stateserial` line 570). The port writes
 //!   all bytes or gives `Err` (at once on a device error, else after the 3 s timeout
@@ -27,9 +26,9 @@
 //!   gives 0 bytes. In both the message stays and no byte that is added to the file
 //!   later is read. C reads with `fread` (line 879) and never clears the end-of-file
 //!   indicator: no `clearerr`, no new open; the `fseek` of lines 859-861 runs only with
-//!   a time tag file (RR-90). By the C standard (C11 7.21.7.1, 7.21.8.1) and the macOS
-//!   page `getc(3)` a read with the indicator set gives no byte. Not checked by a run
-//!   of C: a C library that does not keep the indicator reads the added bytes.
+//!   a time tag file. By the C standard (C11 7.21.7.1, 7.21.8.1) and the macOS page
+//!   `getc(3)` a read with the indicator set gives no byte. Not checked by a run of C:
+//!   a C library that does not keep the indicator reads the added bytes.
 //! - KD-S5: the length of the message. C cuts it at 1023 bytes (`MAXSTRMSG` 1024,
 //!   `rtklib.h` line 284; `strstat` line 3012). The port keeps the whole text.
 //! - KD-S6: a long serial port text. C copies the text before the first `:` into
@@ -44,19 +43,19 @@
 //!   device name (line 486; Windows line 458).
 //! - KD-S8: a failed read of standard input. C gives 0 bytes and the state stays 2
 //!   (`readfile` line 835, `statefile` line 788). The port gives `Err`, the state
-//!   `Error` and the error text in `message()`, and each later `read` gives `Err` again
-//!   (rule E13 of epic RR-82).
+//!   `Error` and the error text in `message()`, and each later `read` gives `Err`
+//!   again.
 //! - KD-S9: a failed read or write of a plain file, or a failed write of standard
 //!   output. C gives the count of `fread` or `fwrite`, maybe 0 or a part, and the
 //!   state stays 2 (`readfile` line 879, `writefile` line 921, `statefile` line 788).
 //!   The port gives `Err`, the state `Error` and the error text in `message()`; each
-//!   later `read` and `write` gives `Err` of the same kind and text (rule E13 of epic
-//!   RR-82). A part of the bytes may be written before the `Err`.
+//!   later `read` and `write` gives `Err` of the same kind and text. A part of the
+//!   bytes may be written before the `Err`.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
 //! NTRIP, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and a file
 //! path with a time keyword (`%Y`, `%h` and the others of
-//! `rtklib2_formats::keywords::has_time_keyword`; RR-90).
+//! `rtklib2_formats::keywords::has_time_keyword`).
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -257,7 +256,7 @@ impl StreamOptions {
 ///
 /// - [`Error::Unsupported`]: the kind is NTRIP or UDP, a file has an option
 ///   other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file path has a
-///   time keyword (RR-90).
+///   time keyword.
 /// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
 ///   the serial port cannot be opened, or the TCP server address cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
@@ -289,13 +288,13 @@ pub fn open_stream(
         StreamPath::File(file) => {
             // `file.path` holds no `::` (the parser cuts the text at the first `::`, as
             // C `openfile` line 719), so `parse_file_path` of it gives the defaults. A
-            // field off its default is a file option (RR-90).
+            // field off its default is a file option.
             if *file != parse_file_path(&file.path)? {
                 return Err(Error::Unsupported("file options"));
             }
             // C replaces the time keywords with the time of the open (`reppath`,
-            // `src/stream.c` line 613); that needs the clock (RR-90). `%r` and `%b`
-            // stay as they are, as in C (empty rover and base, `src/rtkcmn.c` lines
+            // `src/stream.c` line 613); that needs the clock. `%r` and `%b` stay as
+            // they are, as in C (empty rover and base, `src/rtkcmn.c` lines
             // 3520-3521).
             if has_time_keyword(&file.path) {
                 return Err(Error::Unsupported("path keywords"));
@@ -723,7 +722,7 @@ mod tests {
         }
     }
 
-    // KD-S7 to KD-S9 (P3): the kept failure gives the kind and the text of the first
+    // KD-S7 to KD-S9: the kept failure gives the kind and the text of the first
     // error each time, and the display of a later error equals the display of the
     // first one.
     #[test]
@@ -756,8 +755,8 @@ mod tests {
         assert_eq!(other.text(), Some("stream not supported yet: x"));
     }
 
-    // P4: a time keyword in a file path is refused before RR-90; no file is made.
-    // `%r` is no time keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521).
+    // A time keyword in a file path is refused; no file is made. `%r` is no time
+    // keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521).
     #[test]
     fn file_path_with_time_keyword_is_refused() {
         use test_support::Temp;
@@ -781,7 +780,8 @@ mod tests {
         assert_eq!(std::fs::read(folder.0.join("b_%r.bin")).unwrap(), [1, 2]);
     }
 
-    // Rule 12 through `open_stream`: the error holds the path that the caller gave.
+    // A missing input file through `open_stream`: the error holds the path that the
+    // caller gave.
     #[test]
     fn missing_input_file_gives_open_error_with_path() {
         use test_support::Temp;
@@ -879,15 +879,15 @@ mod tests {
             assert_eq!(received, sent);
         }
 
-        // F3: C sets the message to the device name at open (`src/stream.c` line 486)
-        // and nothing clears it.
+        // C sets the message to the device name at open (`src/stream.c` line 486) and
+        // nothing clears it.
         #[test]
         fn serial_message_is_the_device_name() {
             let (_a, _b, ours, device) = open_pair();
             assert_eq!(ours.message(), Some(device));
         }
 
-        // P2: C discards the received bytes at open (`tcflush` with `TCIOFLUSH`,
+        // C discards the received bytes at open (`tcflush` with `TCIOFLUSH`,
         // `src/stream.c` line 485). Bytes written before the open are gone.
         #[test]
         fn serial_open_discards_old_bytes() {
@@ -919,9 +919,9 @@ mod tests {
             drop(b);
         }
 
-        // KD-S1, KD-S7, F2, F3: a hang-up gives `Err`, the state `Error` and a
-        // message that is the error text and no more the device name. Each later
-        // `read` and `write` gives an error of the same kind and display.
+        // KD-S1, KD-S7: a hang-up gives `Err`, the state `Error` and a message
+        // that is the error text and no more the device name. Each later `read`
+        // and `write` gives an error of the same kind and display.
         #[test]
         fn serial_hang_up_gives_error_state() {
             let (a, b, mut ours, device) = open_pair();

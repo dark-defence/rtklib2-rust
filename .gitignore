@@ -32,5 +32,5 @@
 # Task worktrees.
 /.worktrees/
 
-# Receiver logs and the C output made from them stay local (Q3 of the GUI epic).
+# Receiver logs and the C output made from them stay local.
 /testdata-local/

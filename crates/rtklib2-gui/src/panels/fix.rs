@@ -474,7 +474,7 @@ mod tests {
         assert!(text.stale);
     }
 
-    // The five cases of the review, as (HP, PVT) ages, with the tests that hold them:
+    // The five cases, as (HP, PVT) ages, with the tests that hold them:
     // HP fresh, PVT fresh -> HP, not stale: position_uses_the_high_precision_message...;
     // HP fresh, PVT stale -> HP, not stale: this test;
     // HP stale, PVT fresh -> PVT, not stale: a_stale_high_precision_message_does_not...;

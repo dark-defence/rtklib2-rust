@@ -2,7 +2,7 @@
 //!
 //! The message code (request texts, answers, source table, base64) is
 //! [`rtklib2_formats::ntrip`]; this module only runs it over one TCP connection. It
-//! has no reconnect: a stream that connects again is a later task (RR-144).
+//! has no reconnect: a stream that connects again is not ported yet.
 //!
 //! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
 //! caster address, the default port and the proxy; it opens no connection
@@ -10,7 +10,7 @@
 //! 1492), sends the request and waits for the answer; the answer test is `rspntrip_c`
 //! (1679). Default port 2101 is `NTRIP_CLI_PORT` (109).
 //!
-//! # Read contract (epic rule E13)
+//! # Read contract
 //!
 //! [`NtripClient::read`]: `Ok(n)` with `n > 0` is data; `Ok(0)` is no data within the
 //! read timeout, or an empty buffer; `Err` means the connection is gone. A close by
@@ -62,8 +62,7 @@
 //! - KD-NC6: no inactivity timeout. C closes a connection that read and sent no byte for
 //!   `toinact` ms (default 10000, `src/stream.c:272`; `waittcpcli`, 1504-1511) and
 //!   connects again. Here [`NtripClient::read`] gives `Ok(0)` as long as the
-//!   connection is open; the caller decides (the stream that connects again does it,
-//!   RR-144).
+//!   connection is open; the caller decides.
 //! - KD-NC7: [`NtripClient::write_all`] waits until the system has taken all bytes for
 //!   sending, at most the `timeout` of [`NtripClient::connect`] for the whole call,
 //!   else `Err` of kind `TimedOut`. `Ok` does not say that the caster has read them.
@@ -201,7 +200,7 @@ fn read_before(
 }
 
 /// Connect, send the request, read until the answer is decided (C `openntrip` and
-/// `waitntrip`). One function for every new connection (task decision 3).
+/// `waitntrip`). One function for every new connection.
 fn handshake(
     settings: &NtripSettings,
     mountpoint: &str,

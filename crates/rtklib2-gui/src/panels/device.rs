@@ -20,7 +20,7 @@ const CW_NONE: u8 = 0;
 /// `cwSuppression` when there is strong CW jamming (3.14.9.1).
 const CW_STRONG: u8 = 255;
 /// Said on the label of the jamming state: the monitor is off by default.
-/// The key name comes from the library (rule X3 of RR-13).
+/// The key name comes from the library.
 pub(crate) fn jamming_hover() -> String {
     format!(
         "The receiver gives 0 (unknown or monitor off) when its interference monitor is off ({}, default false).",
@@ -106,7 +106,7 @@ fn cw_label() -> String {
     format!("CW suppression ({CW_NONE} none, {CW_STRONG} strong)")
 }
 
-/// The text of each row of one block, in the order of the table of the planner.
+/// The text of each row of one block.
 fn block_cells(block: &RfBlock) -> Vec<(String, String)> {
     vec![
         ("Band".to_owned(), band_text(block.block_id)),
@@ -218,8 +218,7 @@ mod tests {
     use super::*;
 
     // One assert for each code of the document (3.14.9.1).
-    // The hover names the key from the library (rule X3 of RR-13); the words are the old
-    // ones.
+    // The hover names the key from the library; the words are the old ones.
     #[test]
     fn the_jamming_hover_names_the_key_of_the_library() {
         assert!(jamming_hover().contains(keys::ITFM_ENABLE.name));
@@ -280,9 +279,9 @@ mod tests {
         assert_eq!(post_status_text(0xdead_beef), "0xdeadbeef");
     }
 
-    // The MON-VER reply of the operator's receiver: epic comment 19111 of RR-13 (220
-    // bytes = 40 + 6 * 30, 3.14.15). `swVersion` at offset 0, `hwVersion` at 30 and the
-    // six extension strings at 40, 70, 100, 130, 160 and 190, each ended by a zero byte.
+    // A MON-VER reply of a u-blox receiver (220 bytes = 40 + 6 * 30, 3.14.15).
+    // `swVersion` at offset 0, `hwVersion` at 30 and the six extension strings at 40,
+    // 70, 100, 130, 160 and 190, each ended by a zero byte.
     #[test]
     fn the_version_rows_follow_the_message() {
         let mut payload = vec![0u8; 220];

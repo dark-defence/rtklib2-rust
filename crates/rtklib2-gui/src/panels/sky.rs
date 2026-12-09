@@ -15,7 +15,7 @@ use crate::message::Latest;
 
 /// Elevation of the zenith in degrees.
 const ZENITH_DEG: f32 = 90.0;
-/// The elevations of the rings, in degrees (decision 5 of RR-23).
+/// The elevations of the rings, in degrees.
 const RING_ELEVATIONS_DEG: [f32; 3] = [0.0, 30.0, 60.0];
 /// Radius of the mark of a satellite in points.
 const MARK_RADIUS: f32 = 6.0;

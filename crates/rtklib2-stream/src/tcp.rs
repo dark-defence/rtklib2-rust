@@ -37,9 +37,9 @@
 //!   the first IPv4 address (`gentcp` lines 1170, 1201 and 1211).
 //! - KD-TC7: a failed `accept` that is not "no client waiting": from then on `read`
 //!   and `write` give `Err`, the state is [`StreamState::Error`] and `message()` is
-//!   `accept error (<error text>)` (rule E13 of epic RR-82). C closes the listener,
-//!   sets the state 0 and the message `accept error (<n>)`, and reads and writes
-//!   nothing more (`accsock` lines 1305-1310, `waittcpsvr` line 1330).
+//!   `accept error (<error text>)`. C closes the listener, sets the state 0 and the
+//!   message `accept error (<n>)`, and reads and writes nothing more (`accsock`
+//!   lines 1305-1310, `waittcpsvr` line 1330).
 //! - KD-TC8: the state of `TcpClientStream` is [`StreamState::Waiting`] from a
 //!   disconnect or a failed name lookup until it is connected. C has 0 after a
 //!   disconnect until the next call makes a socket (`discontcp` line 1224, `waittcpcli`
@@ -829,10 +829,10 @@ mod tests {
         false
     }
 
-    // Rule R1 to R5 of the plan: instants are made from one `Instant::now()` plus
-    // offsets, so no test depends on the speed of the runner. Expected values are the
-    // comparisons of C `consock` lines 1438-1441 and `waittcpcli` lines 1505-1506
-    // (`>` strict for inactivity, "not under the interval" for the reconnect wait).
+    // Instants are made from one `Instant::now()` plus offsets, so no test depends on
+    // the speed of the runner. Expected values are the comparisons of C `consock`
+    // lines 1438-1441 and `waittcpcli` lines 1505-1506 (`>` strict for inactivity,
+    // "not under the interval" for the reconnect wait).
     #[test]
     fn reconnect_first_try_at_once() {
         let reconnect = Reconnect::new(&StreamOptions::default());
@@ -935,8 +935,8 @@ mod tests {
         assert!(!reconnect.inactive(t + Duration::from_secs(3_600)));
     }
 
-    // Source: the plan (A2, section 3 item 6, `0.0.0.0:<port>`); C binds `INADDR_ANY`
-    // (`gentcp` lines 1169-1171).
+    // Source: C binds `INADDR_ANY`, the address `0.0.0.0:<port>` (`gentcp` lines
+    // 1169-1171).
     #[test]
     fn server_address_is_any_address() {
         assert_eq!(server_address(5000).to_string(), "0.0.0.0:5000");
@@ -952,8 +952,8 @@ mod tests {
         drop(server);
     }
 
-    // Rule 12: a read with no client takes at least the poll time (a sleep is never
-    // shorter, so a slow runner cannot fail it). Also: state and message with no client.
+    // A read with no client takes at least the poll time (a sleep is never shorter, so a
+    // slow runner cannot fail it). Also: state and message with no client.
     #[test]
     fn read_without_client_waits_poll_time() {
         with_limit(|| {
@@ -967,7 +967,7 @@ mod tests {
         });
     }
 
-    // Rule 9 (messages) and rule 1 (bytes of a client are read, in order).
+    // Messages of the server, and the bytes of a client, read in order.
     #[test]
     fn clients_messages_and_bytes_in_order() {
         with_limit(|| {
@@ -1025,9 +1025,9 @@ mod tests {
         });
     }
 
-    // Rule 2 and 3 (read part): with 32 clients a 33rd is not accepted (its bytes are
-    // not read); after one closes, the next call accepts it. Not accepted cannot be
-    // faster than a runner, so the first check holds on any speed.
+    // With 32 clients a 33rd is not accepted (its bytes are not read); after one
+    // closes, the next call accepts it. Not accepted cannot be faster than a runner,
+    // so the first check holds on any speed.
     #[test]
     fn thirty_third_client_waits_for_a_free_slot() {
         with_limit(|| {
@@ -1053,7 +1053,7 @@ mod tests {
         });
     }
 
-    // Rule 11 (accepted socket): TCP_NODELAY (C `setsock` line 1037). The accepted
+    // The accepted socket has TCP_NODELAY (C `setsock` line 1037). The accepted
     // socket is also in no-wait mode: a read with no data gives `Ok(0)`, it does not
     // block (the macOS accepted socket keeps the listener mode, Linux does not).
     #[test]
@@ -1275,8 +1275,8 @@ mod tests {
         });
     }
 
-    // Rules S1 to S7 of the plan (A2, section 5, rule 13). No C value: C `send_nb` does
-    // not wait (lines 1126-1147); the rest-with-wait rule is KD-TC4.
+    // No C value: C `send_nb` does not wait (lines 1126-1147); the rest-with-wait rule
+    // is KD-TC4.
     const BLOCK: [u8; 10] = [0; 10];
     const TIMEOUT_10_S: Duration = Duration::from_secs(10);
 
@@ -1288,17 +1288,17 @@ mod tests {
 
     #[test]
     fn send_block_all_taken_or_nothing_taken() {
-        // S1: all taken, one write, no mode change.
+        // All taken, one write, no mode change.
         let (result, socket) = block_run(vec![Ok(10)]);
         assert_eq!(result.expect("all"), 10);
         assert_eq!(socket.writes, [10]);
         assert!(socket.modes.is_empty());
-        // S2: `WouldBlock`: nothing taken, one write, no mode change.
+        // `WouldBlock`: nothing taken, one write, no mode change.
         let (result, socket) = block_run(vec![Err(ErrorKind::WouldBlock.into())]);
         assert_eq!(result.expect("none"), 0);
         assert_eq!(socket.writes, [10]);
         assert!(socket.modes.is_empty());
-        // S7: empty bytes: no write.
+        // Empty bytes: no write.
         let mut socket = FakeSocket::new(Vec::new(), Duration::ZERO);
         assert_eq!(
             send_block(&mut socket, &[], TIMEOUT_10_S).expect("empty"),
@@ -1309,12 +1309,12 @@ mod tests {
 
     #[test]
     fn send_block_part_taken_writes_the_rest_with_wait() {
-        // S3: 3 bytes taken, then the rest: writes [10, 7], waiting mode only inside.
+        // 3 bytes taken, then the rest: writes [10, 7], waiting mode only inside.
         let (result, socket) = block_run(vec![Ok(3)]);
         assert_eq!(result.expect("all"), 10);
         assert_eq!(socket.writes, [10, 7]);
         assert_eq!(socket.modes, [false, true]);
-        // S4: 3 bytes taken, then a full socket: timeout error, mode back to no-wait.
+        // 3 bytes taken, then a full socket: timeout error, mode back to no-wait.
         let (result, socket) = block_run(vec![Ok(3), Err(ErrorKind::WouldBlock.into())]);
         let text = format!("{result:?}");
         assert!(text.contains("write timeout"), "{text}");
@@ -1377,10 +1377,10 @@ mod tests {
 
     #[test]
     fn send_block_errors() {
-        // S5: a reset is an error of that kind.
+        // A reset is an error of that kind.
         let (result, _) = block_run(vec![Err(ErrorKind::ConnectionReset.into())]);
         assert_eq!(kind_of(result), ErrorKind::ConnectionReset);
-        // S6: a socket that takes 0 bytes.
+        // A socket that takes 0 bytes.
         let (result, _) = block_run(vec![Ok(0)]);
         assert_eq!(kind_of(result), ErrorKind::WriteZero);
         // An interrupted write is written again.
@@ -1389,8 +1389,8 @@ mod tests {
         assert_eq!(socket.writes, [10, 10]);
     }
 
-    // S8: a timeout that is too large for an `Instant` fails before the mode changes, so
-    // the socket stays in no-wait mode (the doc of `send_block`).
+    // A timeout that is too large for an `Instant` fails before the mode changes, so the
+    // socket stays in no-wait mode (the doc of `send_block`).
     #[test]
     fn send_block_too_large_timeout_keeps_no_wait_mode() {
         let mut socket = FakeSocket::new(vec![Ok(3)], Duration::ZERO);
@@ -1400,7 +1400,7 @@ mod tests {
         assert_eq!(socket.writes, [10]);
     }
 
-    // S9: the write error is given back even when the restore of the mode fails too.
+    // The write error is given back even when the restore of the mode fails too.
     #[test]
     fn send_block_gives_the_write_error_before_the_restore_error() {
         let mut socket = FakeSocket::new(
@@ -1418,7 +1418,7 @@ mod tests {
         assert_eq!(kind_of(result), ErrorKind::PermissionDenied);
     }
 
-    // Rule 11 (client socket): TCP_NODELAY (C `setsock` line 1037). Connecting to a
+    // The client socket has TCP_NODELAY (C `setsock` line 1037). Connecting to a
     // listener that never accepts is enough: the connection waits in its queue.
     #[test]
     fn client_socket_has_nodelay_and_the_poll_read_timeout() {
