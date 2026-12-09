@@ -1,0 +1,362 @@
+//! NMEA 0183 text: the GGA sentence.
+//!
+//! Port of C `outnmea_gga` (`src/solution.c:1347`) and of the part of C `deg2dms`
+//! (`src/rtkcmn.c:2088`) that it uses. Many NTRIP casters need a GGA sentence of the
+//! rover position, for example for virtual reference stations.
+//!
+//! The module uses only `core` and `alloc` items and reads no clock.
+//!
+//! Known differences from C:
+//!
+//! - KD-R37-1, geoid. C gives the geoid separation from its geoid model (`geoidh`,
+//!   `src/geoid.c:240`). This module has no geoid model: the caller gives the separation in
+//!   [`GgaFix::geoid_separation`], and `None` means 0. The altitude of the sentence is
+//!   `height - separation`, as in C, so with `None` it is the ellipsoidal height and the
+//!   separation field is `0.000`.
+//! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer (`gpst2utc`). Here the
+//!   caller gives UTC as a calendar array ([`GgaFix::utc`]). With `rtklib2-core` use
+//!   `Time::gps_to_utc` and `Time::to_calendar`.
+//! - KD-R37-3, unit of the arc seconds. C takes the unit `pow(0.1, 7)` of the last digit
+//!   (`src/rtkcmn.c:2091`); here it is the constant `1e-7`. The two values can differ in the
+//!   last bits of the `f64`. This can change a printed digit only when a value lies on a
+//!   rounding edge of the 7th decimal.
+//! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 (`dop=1.0`,
+//!   `src/solution.c:1350`) and prints 0 for the age of a single solution. Here `hdop: None`
+//!   prints 1.0 and `age: None` prints 0.0; a value in the field prints that value.
+
+use alloc::format;
+use alloc::string::String;
+use rtklib2_core::spp::SolutionStatus;
+
+/// Talker id of the sentence. C: `NMEA_TID`, `src/solution.c:83`.
+const TALKER: &str = "GP";
+
+/// HDOP that C prints. C: `dop=1.0`, `src/solution.c:1350`.
+const DEFAULT_HDOP: f64 = 1.0;
+
+/// Seconds of a minute. Minutes of an hour are the same number.
+const SIXTY: u64 = 60;
+
+/// Hours of a day.
+const HOURS_PER_DAY: u64 = 24;
+
+/// A second fraction of this size or more goes to the next whole second. C:
+/// `time.sec>=0.995`, `src/solution.c:1365`. The time prints with 2 decimals, so a fraction
+/// of 0.995 or more would print as 60.00 seconds.
+const SECOND_CARRY: f64 = 0.995;
+
+/// Float margin of the carry test (s). A calendar second such as 59.995 is stored a few
+/// units of the last bit below the decimal value, so the test takes a fraction within this
+/// margin below [`SECOND_CARRY`] as reaching it.
+const SECOND_CARRY_MARGIN: f64 = 1e-9;
+
+/// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. C:
+/// `pow(0.1,ndec)` with `ndec` 7, `src/rtkcmn.c:2091`; call with 7 at
+/// `src/solution.c:1369-1370`. Known difference KD-R37-3.
+const ARC_SECOND_UNIT: f64 = 1e-7;
+
+/// Arc minutes of one degree. Also arc seconds of one arc minute.
+const ARC_STEP: f64 = 60.0;
+
+/// The fix that [`gga`] writes.
+///
+/// Build it with [`GgaFix::new`] and set the other fields by assignment; the struct is
+/// `#[non_exhaustive]`, so a struct expression works only in this crate.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GgaFix {
+    /// UTC as a calendar array: year, month, day, hour, minute, second (the second with its
+    /// fraction). The sentence prints hour, minute and second. A second of 59.995 or more
+    /// goes to the next minute, as in C (`src/solution.c:1365`).
+    pub utc: [f64; 6],
+    /// Geodetic latitude (deg), positive north.
+    pub latitude: f64,
+    /// Geodetic longitude (deg), positive east.
+    pub longitude: f64,
+    /// Height above the ellipsoid (m).
+    pub height: f64,
+    /// Geoid separation (m): height of the geoid above the ellipsoid. `None` means 0
+    /// (known difference KD-R37-1).
+    pub geoid_separation: Option<f64>,
+    /// GPS quality indicator of the sentence, see [`gga_quality`].
+    pub quality: u8,
+    /// Number of satellites used.
+    pub satellites: usize,
+    /// HDOP. `None` prints 1.0, as C does (known difference KD-R37-4).
+    pub hdop: Option<f64>,
+    /// Age of the differential correction (s). `None` prints 0.0.
+    pub age: Option<f64>,
+    /// Id of the reference station, printed with 4 digits.
+    pub station: u16,
+}
+
+impl GgaFix {
+    /// Makes a fix with `geoid_separation`, `hdop` and `age` `None` and `station` 0. Set
+    /// these fields by assignment.
+    pub fn new(
+        utc: [f64; 6],
+        latitude: f64,
+        longitude: f64,
+        height: f64,
+        quality: u8,
+        satellites: usize,
+    ) -> GgaFix {
+        GgaFix {
+            utc,
+            latitude,
+            longitude,
+            height,
+            geoid_separation: None,
+            quality,
+            satellites,
+            hdop: None,
+            age: None,
+            station: 0,
+        }
+    }
+}
+
+/// The GPS quality indicator of the sentence for a solution status.
+///
+/// C: table `nmea_solq`, `src/solution.c:98-110`, searched at `src/solution.c:1362-1363`:
+/// `Single` 1, `Dgps` 2, `Ppp` 3, `Fix` 4, `Float` 5. The table has no `SOLQ_SBAS`, so `Sbas`
+/// gives 0, and so does a status that this version does not know.
+pub fn gga_quality(status: SolutionStatus) -> u8 {
+    match status {
+        SolutionStatus::Single => 1,
+        SolutionStatus::Dgps => 2,
+        SolutionStatus::Ppp => 3,
+        SolutionStatus::Fix => 4,
+        SolutionStatus::Float => 5,
+        SolutionStatus::Sbas => 0,
+        // The enum is `non_exhaustive`: C gives 0 for a status that is not in `nmea_solq`.
+        _ => 0,
+    }
+}
+
+/// Splits a non-negative angle (deg) into whole degrees and arc minutes with 7 decimals.
+///
+/// C: `deg2dms`, `src/rtkcmn.c:2088-2102`, with `ndec` 7, and the sum `dms[1]+dms[2]/60.0`
+/// of `src/solution.c:1373`. A rounding of the arc seconds to 60 goes to the minutes, and 60
+/// minutes go to the degrees. The truncation to whole numbers is the C `floor` of a
+/// non-negative value.
+fn degrees_minutes(angle: f64) -> (f64, f64) {
+    let mut degrees = (angle as u64) as f64;
+    let rest = (angle - degrees) * ARC_STEP;
+    let mut minutes = (rest as u64) as f64;
+    let rest = (rest - minutes) * ARC_STEP;
+    let mut seconds = ((rest / ARC_SECOND_UNIT + 0.5) as u64) as f64 * ARC_SECOND_UNIT;
+    if seconds >= ARC_STEP {
+        seconds = 0.0;
+        minutes += 1.0;
+        if minutes >= ARC_STEP {
+            minutes = 0.0;
+            degrees += 1.0;
+        }
+    }
+    (degrees, minutes + seconds / ARC_STEP)
+}
+
+/// Hour, minute and second of the sentence, with the carry rule of C.
+///
+/// C: `src/solution.c:1365-1366`. C adds the second to the integer `time` before
+/// `time2epoch`, so a carry from 59 s goes through the minute and the hour. The day is not
+/// printed, so a carry from 24 h gives hour 0.
+fn clock(utc: &[f64; 6]) -> (u64, u64, f64) {
+    let mut hour = utc[3] as u64;
+    let mut minute = utc[4] as u64;
+    let mut whole = utc[5] as u64;
+    let mut fraction = utc[5] - whole as f64;
+    if fraction >= SECOND_CARRY - SECOND_CARRY_MARGIN {
+        whole += 1;
+        fraction = 0.0;
+    }
+    if whole >= SIXTY {
+        whole -= SIXTY;
+        minute += 1;
+        if minute >= SIXTY {
+            minute -= SIXTY;
+            hour = (hour + 1) % HOURS_PER_DAY;
+        }
+    }
+    (hour, minute, whole as f64 + fraction)
+}
+
+/// Adds the check sum and the line end to the sentence body that starts after `$`.
+///
+/// C: `src/solution.c:1376-1377`: XOR of the bytes between `$` and `*`, `%02X`, CR LF.
+fn finish(body: &str) -> String {
+    let sum = body.bytes().fold(0u8, |sum, byte| sum ^ byte);
+    format!("${body}*{sum:02X}\r\n")
+}
+
+/// Writes the GGA sentence of a fix, with check sum and CR LF.
+///
+/// C: `outnmea_gga`, `src/solution.c:1371-1377`. Fields: time of day of UTC `hhmmss.ss`;
+/// latitude `ddmm.mmmmmmm` and its letter; longitude `dddmm.mmmmmmm` and its letter; quality;
+/// satellites with 2 digits; HDOP; altitude above the geoid (m) and `M`; geoid separation (m)
+/// and `M`; age (s); station id with 4 digits. The hemisphere letters come from the sign of
+/// the angles, and the numbers are the absolute values.
+///
+/// Known differences KD-R37-1 to KD-R37-4: see the module text.
+///
+/// ```
+/// use rtklib2_formats::nmea::{GgaFix, gga};
+///
+/// let mut fix = GgaFix::new([2005.0, 4.0, 1.0, 23.0, 59.0, 47.0], 35.1608, 139.6138, 34.0, 1, 7);
+/// fix.age = Some(1.5);
+/// let text = gga(&fix);
+/// assert!(text.starts_with("$GPGGA,235947.00,"));
+/// assert!(text.ends_with("\r\n"));
+/// ```
+pub fn gga(fix: &GgaFix) -> String {
+    let (hour, minute, second) = clock(&fix.utc);
+    let (lat_degrees, lat_minutes) = degrees_minutes(fix.latitude.abs());
+    let (lon_degrees, lon_minutes) = degrees_minutes(fix.longitude.abs());
+    let separation = fix.geoid_separation.unwrap_or(0.0);
+    let north = if fix.latitude >= 0.0 { "N" } else { "S" };
+    let east = if fix.longitude >= 0.0 { "E" } else { "W" };
+    let body = format!(
+        "{TALKER}GGA,{hour:02}{minute:02}{second:05.2},{lat_degrees:02.0}{lat_minutes:010.7},{north},\
+         {lon_degrees:03.0}{lon_minutes:010.7},{east},{quality},{satellites:02},{hdop:.1},\
+         {altitude:.3},M,{separation:.3},M,{age:.1},{station:04}",
+        quality = fix.quality,
+        satellites = fix.satellites,
+        hdop = fix.hdop.unwrap_or(DEFAULT_HDOP),
+        altitude = fix.height - separation,
+        age = fix.age.unwrap_or(0.0),
+        station = fix.station,
+    );
+    finish(&body)
+}
+
+/// Writes the GGA sentence for an epoch without a solution: all 14 fields empty.
+///
+/// C: `outnmea_gga`, `src/solution.c:1356-1360`, for a solution status of none or below.
+pub fn gga_empty() -> String {
+    finish(&format!("{TALKER}GGA,,,,,,,,,,,,,,"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fix(utc_second: f64) -> GgaFix {
+        GgaFix::new(
+            [2005.0, 4.0, 1.0, 12.0, 59.0, utc_second],
+            35.0,
+            139.0,
+            10.0,
+            1,
+            7,
+        )
+    }
+
+    /// Time field of a sentence.
+    fn time_field(text: &str) -> &str {
+        text.split(',').nth(1).expect("time field")
+    }
+
+    /// Source: C `src/solution.c:1357-1359`. The text has the talker, 14 commas, and the check
+    /// sum of the bytes between `$` and `*`. By hand: the XOR of `GPGGA` is 0x56, and the 14
+    /// commas (0x2C) cancel each other. Information about the shape; the stored C run has no
+    /// epoch without a solution.
+    #[test]
+    fn empty_sentence_has_c_text() {
+        assert_eq!(gga_empty(), "$GPGGA,,,,,,,,,,,,,,*56\r\n");
+    }
+
+    /// Source: C `src/solution.c:1365` (carry before `time2epoch`) and `1371` (`%02.0f%02.0f%05.2f`).
+    #[test]
+    fn second_carry_rule() {
+        let below = gga(&fix(59.994));
+        assert_eq!(time_field(&below), "125959.99");
+        let edge = gga(&fix(59.995));
+        assert_eq!(time_field(&edge), "130000.00");
+        // A carry goes through the day end: the hour is 0.
+        let mut late = fix(59.996);
+        late.utc[3] = 23.0;
+        assert_eq!(time_field(&gga(&late)), "000000.00");
+        // A fraction of 0.995 inside a minute goes to the next second.
+        let middle = gga(&fix(30.996));
+        assert_eq!(time_field(&middle), "125931.00");
+    }
+
+    /// Southern and western angles print as absolute values with the letters `S` and `W`. By
+    /// hand from `src/solution.c:1373-1374`: 35.5 deg is 35 deg 30 min, 139.25 deg is 139 deg
+    /// 15 min. Check sum by the XOR rule, written out here with an independent fold.
+    #[test]
+    fn southern_and_western_values() {
+        let mut south_west = fix(0.0);
+        south_west.latitude = -35.5;
+        south_west.longitude = -139.25;
+        let text = gga(&south_west);
+        assert!(
+            text.starts_with("$GPGGA,125900.00,3530.0000000,S,13915.0000000,W,1,07,1.0,10.000,M,0.000,M,0.0,0000*"),
+            "{text}"
+        );
+        let star = text.find('*').expect("star");
+        let sum = text[1..star].bytes().fold(0u8, |sum, byte| sum ^ byte);
+        assert_eq!(&text[star + 1..], format!("{sum:02X}\r\n"));
+        // Zero is north and east, as `pos[0]>=0` in C.
+        let mut zero = fix(0.0);
+        zero.latitude = 0.0;
+        zero.longitude = 0.0;
+        assert!(gga(&zero).contains(",0000.0000000,N,00000.0000000,E,"));
+    }
+
+    /// By hand from `src/rtkcmn.c:2092-2101`: arc seconds that round to 60 go to the minute,
+    /// and 60 minutes go to the degree.
+    #[test]
+    fn minute_and_degree_carry() {
+        let almost_minute = 10.0 + 5.0 / 60.0 + 59.999_999_96 / 3600.0;
+        let text = gga(&GgaFix::new(
+            [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
+            almost_minute,
+            0.0,
+            0.0,
+            1,
+            1,
+        ));
+        assert!(text.contains(",1006.0000000,N,"), "{text}");
+        let almost_degree = 10.0 + 59.0 / 60.0 + 59.999_999_96 / 3600.0;
+        let text = gga(&GgaFix::new(
+            [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
+            almost_degree,
+            0.0,
+            0.0,
+            1,
+            1,
+        ));
+        assert!(text.contains(",1100.0000000,N,"), "{text}");
+    }
+
+    /// Altitude is height minus separation; the separation field is the separation;
+    /// `hdop`, `age` and `station` print as set. Format of `src/solution.c:1371-1375`.
+    #[test]
+    fn optional_fields_print() {
+        let mut full = fix(0.0);
+        full.height = 100.0;
+        full.geoid_separation = Some(36.478);
+        full.hdop = Some(0.94);
+        full.age = Some(2.26);
+        full.station = 7;
+        let text = gga(&full);
+        assert!(
+            text.contains(",1,07,0.9,63.522,M,36.478,M,2.3,0007*"),
+            "{text}"
+        );
+    }
+
+    /// Source: table `nmea_solq`, `src/solution.c:98-110`, and the search at lines 1362-1363;
+    /// the `SOLQ_` numbers are at `src/rtklib.h:408-415`.
+    #[test]
+    fn quality_rows_of_nmea_solq() {
+        assert_eq!(gga_quality(SolutionStatus::Single), 1);
+        assert_eq!(gga_quality(SolutionStatus::Dgps), 2);
+        assert_eq!(gga_quality(SolutionStatus::Ppp), 3);
+        assert_eq!(gga_quality(SolutionStatus::Fix), 4);
+        assert_eq!(gga_quality(SolutionStatus::Float), 5);
+        assert_eq!(gga_quality(SolutionStatus::Sbas), 0);
+    }
+}
