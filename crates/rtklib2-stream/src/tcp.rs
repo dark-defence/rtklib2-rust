@@ -143,6 +143,64 @@ pub(crate) fn write_before<W: TimedWrite>(
     Ok(())
 }
 
+/// A socket that can switch between no-wait and waiting writes: the socket, or a fake
+/// in the unit tests.
+#[allow(dead_code)] // used by the server write
+pub(crate) trait NoWait: TimedWrite {
+    /// Sets or clears the no-wait mode of the socket.
+    fn set_no_wait(&mut self, no_wait: bool) -> std::io::Result<()>;
+}
+
+#[allow(dead_code)] // used by the server write
+impl NoWait for TcpStream {
+    fn set_no_wait(&mut self, no_wait: bool) -> std::io::Result<()> {
+        self.set_nonblocking(no_wait)
+    }
+}
+
+/// Writes one block to a client socket of a server (KD-TC4). The socket is in no-wait
+/// mode before and after the call.
+///
+/// - Empty `bytes`: `Ok(0)`, no write.
+/// - One write without wait. All taken: `Ok(len)`. `WouldBlock` before the first byte:
+///   `Ok(0)`, the client stays and gets nothing of this block (C `send_nb` lines
+///   1136-1138). `Interrupted`: write again. `Ok(0)` from the socket: `Err` of kind
+///   `WriteZero`. Another error: `Err`.
+/// - A part taken: the rest goes out with a wait of at most `timeout` ([`write_before`]),
+///   so a client never gets a cut block while it stays. The first `Err` (timeout or
+///   error) is given back; the caller closes that client.
+#[allow(dead_code)] // used by the server write
+pub(crate) fn send_block<S: NoWait>(
+    socket: &mut S,
+    bytes: &[u8],
+    timeout: Duration,
+) -> Result<usize, Error> {
+    if bytes.is_empty() {
+        return Ok(0);
+    }
+    let taken = loop {
+        match socket.write(bytes) {
+            Ok(0) => {
+                return Err(io_error(
+                    std::io::ErrorKind::WriteZero,
+                    "the peer takes no bytes",
+                ));
+            }
+            Ok(count) => break count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(0),
+            Err(error) => return Err(Error::Io(error)),
+        }
+    };
+    if taken >= bytes.len() {
+        return Ok(bytes.len());
+    }
+    socket.set_no_wait(false)?;
+    let result = write_before(socket, deadline_after(timeout)?, &bytes[taken..]);
+    socket.set_no_wait(true)?;
+    result.map(|()| bytes.len())
+}
+
 /// The addresses of a host name or an address text, in the order of the system. The
 /// lookup has no time limit (KD-TC2). The client uses it apart from the connect, so a
 /// name error is told from a connect error (C `gentcp` lines 1201-1209 against
