@@ -307,3 +307,132 @@ fn server_keeps_32_clients_and_accepts_the_33rd_when_a_slot_is_free() {
     assert_eq!(receive(&mut clients[0], 5), b"later");
     assert_eq!(server.message().as_deref(), Some("32 clients"));
 }
+
+/// Tells a reader thread to end when the test function ends, also by a panic.
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Rule 10: one client reads and one never reads. The server writes 16 MiB in 64 KiB
+/// blocks of a known pattern, each block after the reading client has all bytes before
+/// it. The reading client gets every byte in order; no `write` call takes longer than
+/// the timeout plus 2 s; the stuck client has a prefix of the pattern, whole blocks
+/// when it was not closed (KD-TC4). No assert says that the stuck client is closed:
+/// on some systems the system takes all bytes (Windows) or its buffers fill at a block
+/// end and each later write skips it (as C `send_nb`). The upper bound of a call is
+/// the only wall-clock assert; it holds unless a runner stalls for 2 s.
+#[test]
+fn server_with_a_stuck_client_serves_the_other_client() {
+    const BLOCK: usize = 64 * 1024;
+    const TOTAL: usize = 16 * 1024 * 1024;
+    const TIMEOUT_OF_STREAM: Duration = Duration::from_secs(1);
+    const SLACK: Duration = Duration::from_secs(2);
+    // Known pattern: the byte at offset `i`.
+    fn pattern(offset: usize) -> u8 {
+        (offset % 251) as u8
+    }
+    let (mut server, address) = server(Some(TIMEOUT_OF_STREAM));
+    let a = TcpStream::connect(address).expect("connect a");
+    let mut b = TcpStream::connect(address).expect("connect b");
+    read_until_message(&mut server, "2 clients");
+    // Client A reads in a thread and counts; the thread ends when `stop` is set.
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // A failed assert drops this guard, so the reader thread ends in every case.
+    let _guard = StopOnDrop(stop.clone());
+    let reader = {
+        let (count, stop) = (count.clone(), stop.clone());
+        let mut a = a;
+        std::thread::spawn(move || {
+            use std::sync::atomic::Ordering::SeqCst;
+            a.set_read_timeout(Some(Duration::from_millis(50)))
+                .expect("timeout");
+            let mut bytes = Vec::with_capacity(TOTAL);
+            let mut buffer = vec![0u8; BLOCK];
+            loop {
+                match a.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        bytes.extend_from_slice(&buffer[..read]);
+                        count.store(bytes.len(), SeqCst);
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        if stop.load(SeqCst) {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            bytes
+        })
+    };
+    for block in 0..TOTAL / BLOCK {
+        let start = Instant::now();
+        while count.load(std::sync::atomic::Ordering::SeqCst) < block * BLOCK {
+            assert!(start.elapsed() < TIMEOUT, "A did not read block {block}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let bytes: Vec<u8> = (block * BLOCK..(block + 1) * BLOCK).map(pattern).collect();
+        let start = Instant::now();
+        server.write(&bytes).expect("write");
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < TIMEOUT_OF_STREAM + SLACK,
+            "block {block}: {elapsed:?}"
+        );
+    }
+    let start = Instant::now();
+    while count.load(std::sync::atomic::Ordering::SeqCst) < TOTAL {
+        assert!(start.elapsed() < TIMEOUT, "A did not read the last block");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let from_a = reader.join().expect("reader");
+    assert!(
+        from_a
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == pattern(i))
+            && from_a.len() == TOTAL,
+        "A has {} bytes, not the pattern",
+        from_a.len()
+    );
+    // B reads what it has: until the end of the stream or 2 s without data.
+    b.set_read_timeout(Some(SLACK)).expect("timeout");
+    let mut got = Vec::new();
+    let mut buffer = vec![0u8; BLOCK];
+    let ended = loop {
+        match b.read(&mut buffer) {
+            Ok(0) => break true,
+            Ok(read) => got.extend_from_slice(&buffer[..read]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                break false;
+            }
+            // A reset after the close of the server: the end of the stream.
+            Err(_) => break true,
+        }
+    };
+    assert!(got.len() <= TOTAL);
+    assert!(
+        got.iter().enumerate().all(|(i, byte)| *byte == pattern(i)),
+        "B has bytes that are not a prefix of the pattern"
+    );
+    if !ended {
+        assert_eq!(got.len() % BLOCK, 0, "B has a cut block and was not closed");
+    }
+}
