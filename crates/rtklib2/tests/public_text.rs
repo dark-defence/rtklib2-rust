@@ -308,11 +308,40 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     hits
 }
 
-/// The report lines of all hits: `path:line: rule match`.
-fn report(hits: &[Hit]) -> Vec<String> {
-    hits.iter()
+/// Allowed hits: (path, rule id, exact number of hits). A pair passes only with exactly
+/// that number, so an entry that is no longer needed fails the test. An entry holds no
+/// text of a line.
+const ALLOWED: &[(&str, &str, usize)] = &[];
+
+/// Removes the hits that `allowed` lists. Returns the rest and a message for each entry
+/// whose count differs from the real number of hits.
+fn apply_allowed(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> (Vec<Hit>, Vec<String>) {
+    let listed = |h: &Hit, path: &str, rule: &str| h.path == path && h.rule == rule;
+    let mut stale = Vec::new();
+    for &(path, rule, count) in allowed {
+        let found = hits.iter().filter(|h| listed(h, path, rule)).count();
+        if found != count {
+            stale.push(format!(
+                "allow entry {path} {rule}: lists {count}, found {found}"
+            ));
+        }
+    }
+    let rest = hits
+        .into_iter()
+        .filter(|h| !allowed.iter().any(|&(p, r, _)| listed(h, p, r)))
+        .collect();
+    (rest, stale)
+}
+
+/// The report lines: `path:line: rule match` of each hit, then the stale entries.
+fn report(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> Vec<String> {
+    let (rest, stale) = apply_allowed(hits, allowed);
+    let mut lines: Vec<String> = rest
+        .iter()
         .map(|h| format!("{}:{}: {} {}", h.path, h.line, h.rule, h.text))
-        .collect()
+        .collect();
+    lines.extend(stale);
+    lines
 }
 
 #[test]
@@ -325,7 +354,7 @@ fn files_of_the_repository_hold_no_internal_text() {
         let bytes = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"));
         hits.extend(scan_text(rel, &String::from_utf8_lossy(&bytes)));
     }
-    let lines = report(&hits);
+    let lines = report(hits, ALLOWED);
     assert!(
         lines.is_empty(),
         "internal text in {} places:\n{}",
