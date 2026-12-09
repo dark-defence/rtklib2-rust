@@ -875,4 +875,125 @@ mod tests {
         config.input.log = Some(path(&folder));
         assert!(matches!(start_error(config), Error::Open { .. }));
     }
+
+    use std::collections::VecDeque;
+    use std::sync::atomic::AtomicUsize;
+
+    /// Longest time a test waits for a state (start value, untested).
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// Waits until `condition` holds; fails after `TIMEOUT`.
+    fn wait_until(what: &str, condition: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !condition() {
+            assert!(start.elapsed() < TIMEOUT, "timeout: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// What a test stream saw and what it gives; shared with the test.
+    #[derive(Default)]
+    struct Probe {
+        to_read: Mutex<VecDeque<Vec<u8>>>,
+        written: Mutex<Vec<u8>>,
+        write_calls: AtomicUsize,
+        read_calls: AtomicUsize,
+        read_sizes: Mutex<Vec<usize>>,
+        dropped: AtomicBool,
+    }
+
+    impl Probe {
+        fn give(&self, bytes: &[u8]) {
+            self.to_read.lock().unwrap().push_back(bytes.to_vec());
+        }
+
+        fn written(&self) -> Vec<u8> {
+            self.written.lock().unwrap().clone()
+        }
+
+        fn written_len(&self) -> usize {
+            self.written.lock().unwrap().len()
+        }
+    }
+
+    /// How much of a block a test stream takes in `write`.
+    #[derive(Clone, Copy)]
+    enum Take {
+        All,
+        Nothing,
+        Half,
+    }
+
+    struct TestStream {
+        probe: Arc<Probe>,
+        state: StreamState,
+        message: Option<String>,
+        take: Take,
+        fail_write: bool,
+    }
+
+    impl Drop for TestStream {
+        fn drop(&mut self) {
+            self.probe.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl ByteStream for TestStream {
+        fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+            self.probe.read_calls.fetch_add(1, Ordering::SeqCst);
+            self.probe.read_sizes.lock().unwrap().push(buffer.len());
+            let mut queue = self.probe.to_read.lock().unwrap();
+            let Some(mut block) = queue.pop_front() else {
+                return Ok(0);
+            };
+            let count = block.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&block[..count]);
+            if count < block.len() {
+                queue.push_front(block.split_off(count));
+            }
+            Ok(count)
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+            self.probe.write_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_write {
+                return Err(Error::Io(std::io::Error::other("test failure")));
+            }
+            let count = match self.take {
+                Take::All => bytes.len(),
+                Take::Nothing => 0,
+                Take::Half => bytes.len() / 2,
+            };
+            self.probe.written.lock().unwrap().extend(&bytes[..count]);
+            Ok(count)
+        }
+
+        fn state(&self) -> StreamState {
+            self.state
+        }
+
+        fn message(&self) -> Option<String> {
+            self.message.clone()
+        }
+    }
+
+    /// A test stream that takes all bytes, in state `Connected`, and its probe.
+    fn test_stream() -> (TestStream, Arc<Probe>) {
+        let probe = Arc::new(Probe::default());
+        let stream = TestStream {
+            probe: Arc::clone(&probe),
+            state: StreamState::Connected,
+            message: None,
+            take: Take::All,
+            fail_write: false,
+        };
+        (stream, probe)
+    }
+
+    fn boxed(stream: TestStream) -> Box<dyn ByteStream> {
+        Box::new(stream)
+    }
+
+    const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
+    const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
 }
