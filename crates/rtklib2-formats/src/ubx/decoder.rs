@@ -52,6 +52,7 @@ use rtklib2_core::time::Time;
 use super::rawx::{Rawx, RawxDecoder};
 use super::sfrbx::{Sfrbx, SfrbxDecoder};
 use super::{Frame, FrameReader, ReaderStats};
+use crate::navmsg::GalileoIonosphere;
 use crate::raw::{RawDecoder, RawEvent};
 
 /// The most SFRBX messages that wait for the first epoch (rule D5 of the task RR-33). When
@@ -137,6 +138,14 @@ impl UbxDecoder {
         }
     }
 
+    /// The last Galileo ionosphere values, see [`SfrbxDecoder::galileo_ionosphere`] (C
+    /// `raw->nav.ion_gal`). Pages that wait for the first epoch count only after that
+    /// epoch (KD-UD1). I/NAV only (KE2 of
+    /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
+    pub fn galileo_ionosphere(&self) -> Option<GalileoIonosphere> {
+        self.sfrbx.galileo_ionosphere()
+    }
+
     /// Puts an SFRBX message in the waiting queue; the oldest message goes when it is full.
     fn wait(&mut self, sfrbx: Sfrbx) {
         if self.waiting.len() >= EARLY_SUBFRAME_LIMIT {
@@ -179,5 +188,49 @@ impl RawDecoder for UbxDecoder {
 
     fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
         self.rawx.glonass_channel(satellite).map(i32::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Message;
+    use super::super::rawx::tests::{payload as rawx_payload, rawx};
+    use super::super::sfrbx::tests::payload as sfrbx_payload;
+    use super::*;
+    use crate::navmsg::galileo_inav::tests::pages_in_order;
+
+    /// The forwarder gives the value of the SFRBX decoder, after the first epoch only
+    /// (KD-UD1). Pages: Galileo satellite 5, six pages of the test encoder, `sigId` 0 (C
+    /// decodes every `sigId` other than 3 and 8 as I/NAV). The test proves the forwarding
+    /// and the moment, not the values: `SfrbxDecoder` tests (`ubx/sfrbx.rs`) and the local
+    /// test `local_nav_ionosphere_304` own the values.
+    #[test]
+    fn galileo_ionosphere_comes_from_the_sfrbx_decoder() {
+        let frames: Vec<Frame> = pages_in_order('b', 5)
+            .iter()
+            .map(|page| Frame::new(Sfrbx::CLASS, Sfrbx::ID, sfrbx_payload(2, 5, page)).unwrap())
+            .collect();
+        let epoch_frame =
+            Frame::new(Rawx::CLASS, Rawx::ID, rawx_payload(&rawx(1, Vec::new()))).unwrap();
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        for frame in &frames {
+            decoder.push_frame(frame, &mut events);
+        }
+        assert!(events.is_empty(), "pages wait for the first epoch");
+        assert!(decoder.galileo_ionosphere().is_none());
+
+        decoder.push_frame(&epoch_frame, &mut events);
+        // The last event is the epoch; the events of the waiting pages come before it.
+        let Some(RawEvent::Epoch(epoch)) = events.last() else {
+            panic!("the last event must be the epoch");
+        };
+        let mut reference = SfrbxDecoder::new();
+        for frame in &frames {
+            let sfrbx = frame.decode::<Sfrbx>().unwrap().unwrap();
+            reference.decode(&sfrbx, epoch.time).unwrap();
+        }
+        assert!(reference.galileo_ionosphere().is_some());
+        assert_eq!(decoder.galileo_ionosphere(), reference.galileo_ionosphere());
     }
 }

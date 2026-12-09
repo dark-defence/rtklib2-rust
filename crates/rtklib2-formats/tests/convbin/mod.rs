@@ -214,6 +214,13 @@ impl UbxLog {
 /// with a negative return (`src/convrnx.c:1405`, `src/convrnx.c:1415`). Other messages
 /// are skipped.
 pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
+    decode_ubx_log_with_state(bytes).0
+}
+
+/// The same as `decode_ubx_log`, and the `SfrbxDecoder` at the end of the log, for the
+/// values that the decoder keeps as C keeps them in `raw->nav` (the Galileo ionosphere,
+/// `src/rcv/ublox.c:982`).
+pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
     let mut reader = FrameReader::new();
     reader.push(bytes);
     let mut rawx_decoder = RawxDecoder::new();
@@ -250,7 +257,7 @@ pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
             }
         }
     }
-    log
+    (log, sfrbx_decoder)
 }
 
 /// The `gnssId` of Galileo: `case 2: return SYS_GAL` of `ubx_sys` (`src/rcv/ublox.c:169`).
@@ -1064,8 +1071,8 @@ const _: () = {
     }
     assert!(sum == NAV_RECORD_VALUES);
 };
-/// Values on an ION line of the 2.11 header: `j<4` (`src/rinex.c:2619`).
-const ION_VALUES_PER_LINE: usize = 4;
+/// Values on an ION line of the 2.11 and 3.04 headers: `j<4` (`src/rinex.c:2619`).
+pub const ION_VALUES_PER_LINE: usize = 4;
 /// Blanks between the last ION value and the label: `%*s` of width 10 (`src/rinex.c:2623`).
 const ION_LABEL_GAP: usize = 10;
 /// The label of the alpha line and of the beta line (`src/rinex.c:2610`).
