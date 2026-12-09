@@ -228,15 +228,15 @@ pub fn client_answer(received: &[u8], has_mountpoint: bool) -> Answer {
             header_len: pos + RSP_SOURCE_TABLE.len(),
         };
     }
-    if let Some(pos) = find(received, RSP_HTTP) {
-        if let Some(end) = find(&received[pos..], b"\r") {
-            let line = &received[pos..pos + end];
-            return Answer::Refused(if line == &RSP_UNAUTHORIZED[..RSP_UNAUTHORIZED.len() - 2] {
-                Refusal::Unauthorized
-            } else {
-                Refusal::Http(String::from_utf8_lossy(line).into_owned())
-            });
-        }
+    if let Some(pos) = find(received, RSP_HTTP)
+        && let Some(end) = find(&received[pos..], b"\r")
+    {
+        let line = &received[pos..pos + end];
+        return Answer::Refused(if line == &RSP_UNAUTHORIZED[..RSP_UNAUTHORIZED.len() - 2] {
+            Refusal::Unauthorized
+        } else {
+            Refusal::Http(String::from_utf8_lossy(line).into_owned())
+        });
     }
     too_long_or_more(received)
 }
