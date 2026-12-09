@@ -491,7 +491,10 @@ fn split_tcp_path(path: &str) -> TcpParts<'_> {
 
 /// Path of `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli`: `[addr]:port`. A server has no
 /// host; a client needs one. Gives the host and the port.
-fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
+///
+/// Also reads the NTRIP proxy text, as C `opentcpcli` does (`src/stream.c` lines 1471,
+/// 1797-1800; KD-NC4 of [`crate::ntrip`]).
+pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
     let parts = split_tcp_path(text);
     // The part name is enough: the host is empty, or a host where none is allowed;
     // no error shows the user part.

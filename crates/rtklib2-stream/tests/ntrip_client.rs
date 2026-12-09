@@ -168,7 +168,7 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
             .unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    // The mountpoint of the settings is not used for the table (KD-NC4).
+    // The mountpoint of the settings is not used for the table (KD-NC3).
     let entries = source_table(&settings(caster.port, "IGNORED"), TIMEOUT).unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].mountpoint, "MNT1");
@@ -247,6 +247,17 @@ fn ntrip_connect_silent_caster_times_out() {
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
     assert!(start.elapsed() < TIMEOUT);
     c.finish();
+    // A read timeout longer than `timeout` does not make the wait longer.
+    let c = caster(Box::new(|_, wait| {
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let mut long_read = settings(c.port, "MOUNT");
+    long_read.read_timeout = TIMEOUT;
+    let start = Instant::now();
+    let error = NtripClient::connect(&long_read, SHORT_TIMEOUT).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
+    assert!(start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(1));
+    c.finish();
 }
 
 #[test]
@@ -297,10 +308,20 @@ fn ntrip_proxy_gets_full_url_in_request_line() {
 #[test]
 fn ntrip_proxy_without_valid_port_is_typed_error() {
     let mut settings = NtripSettings::new("caster.test", "MOUNT");
+    // No port: C "port error" (src/stream.c:1472-1476).
     settings.proxy = Some("127.0.0.1".to_owned());
     assert!(matches!(
         NtripClient::connect(&settings, TIMEOUT),
-        Err(Error::InvalidPathPart { part: "proxy", .. })
+        Err(Error::InvalidPort(text)) if text.is_empty()
+    ));
+    // A user and a password are no part of a proxy text (KD-NC4, KD-P8).
+    settings.proxy = Some("user:pw@127.0.0.1:80".to_owned());
+    assert!(matches!(
+        NtripClient::connect(&settings, TIMEOUT),
+        Err(Error::InvalidPathPart {
+            part: "user and password",
+            ..
+        })
     ));
     for text in [
         "127.0.0.1:",
@@ -321,7 +342,7 @@ fn ntrip_proxy_without_valid_port_is_typed_error() {
 
 #[test]
 fn ntrip_no_password_in_debug_or_error_text() {
-    // Made-up secret that is no real credential and no Basic header text.
+    // Made-up secret that is no real credential and not a base64 header value.
     let secret = ["sec", "ret", "-pw"].concat();
     let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
     settings.user = "user".to_owned();
