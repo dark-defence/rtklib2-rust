@@ -272,3 +272,129 @@ impl Rtcm3Decoder {
         Ok(self.store_kepler(eph))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::frame::NUMBER_BITS;
+    use super::*;
+    use crate::navmsg::bits::set_bitu;
+    use crate::navmsg::bits::test_support::{scaled, semicircles};
+
+    /// The time of the decoder of the tests: GPS week 2000, time of week 100000 s.
+    fn decoder_time() -> Time {
+        Time::from_gps_week(2000, 100_000.0).unwrap()
+    }
+
+    /// A decoder with the time of the tests.
+    fn decoder() -> Rtcm3Decoder {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(decoder_time());
+        decoder
+    }
+
+    /// A frame of message `number` whose fields `(width, value)` follow the number. A value
+    /// is cut to its width (two's complement for a negative one). The payload holds
+    /// `body_bits` bits after the number, so a field list that is shorter is padded with 0.
+    fn frame(number: u16, fields: &[(usize, i64)], body_bits: usize) -> Rtcm3Frame {
+        let mut payload = vec![0_u8; (NUMBER_BITS + body_bits).div_ceil(8)];
+        set_bitu(&mut payload, 0, NUMBER_BITS, u32::from(number)).unwrap();
+        let mut pos = NUMBER_BITS;
+        for &(width, value) in fields {
+            let mask = (1_i64 << width) - 1;
+            set_bitu(&mut payload, pos, width, (value & mask) as u32).unwrap();
+            pos += width;
+        }
+        Rtcm3Frame::from_payload(&payload).unwrap()
+    }
+
+    /// The ephemeris of an output that must be one.
+    fn kepler(output: Result<Rtcm3Output, Error>) -> Ephemeris {
+        match output {
+            Ok(Rtcm3Output::Navigation(NavEvent::Ephemeris(eph))) => eph,
+            other => panic!("expected an ephemeris, got {other:?}"),
+        }
+    }
+
+    /// The fields of a 1019 message with the widths and the values of the tests; `iode` and
+    /// `prn` are the arguments.
+    fn fields_1019(prn: i64, iode: i64) -> Vec<(usize, i64)> {
+        vec![
+            (6, prn),
+            (10, 976),
+            (4, 3),
+            (2, 1),
+            (14, -1234),
+            (8, iode),
+            (16, 6251),
+            (8, -5),
+            (16, -300),
+            (22, -100_000),
+            (10, 333),
+            (16, -2000),
+            (16, 1500),
+            (32, -123_456_789),
+            (16, 700),
+            (32, 19_088_743),
+            (16, -800),
+            (32, 2_684_354_560),
+            (16, 6250),
+            (16, -900),
+            (32, 987_654_321),
+            (16, 1100),
+            (32, 1_000_000_000),
+            (16, -3000),
+            (32, -2_000_000_000),
+            (24, -4000),
+            (8, -13),
+            (6, 9),
+            (1, 1),
+            (1, 1),
+        ]
+    }
+
+    /// 1019: every field at its C bit position, scale and rule. The week 976 of the message
+    /// is week 2000 with the time of the decoder; the expected values are the raw integers
+    /// times the exact power of two of the C lines (`src/rtcm3.c:816-845`).
+    #[test]
+    fn decodes_1019_with_the_c_scales() {
+        let mut decoder = decoder();
+        let eph = kepler(decoder.decode_frame(&frame(1019, &fields_1019(5, 77), BODY_1019_BITS)));
+        let toe = Time::from_gps_week(2000, 100_000.0).unwrap();
+        let toc = Time::from_gps_week(2000, 100_016.0).unwrap();
+        let expected = Ephemeris {
+            iode: 77,
+            iodc: 333,
+            sva: 3,
+            svh: 9,
+            week: 2000,
+            code: 1,
+            flag: 1,
+            a: 5120.0 * 5120.0,
+            e: scaled(19_088_743, -33),
+            i0: semicircles(1_000_000_000, -31),
+            omg0: semicircles(987_654_321, -31),
+            omg: semicircles(-2_000_000_000, -31),
+            m0: semicircles(-123_456_789, -31),
+            deln: semicircles(1500, -43),
+            omgd: semicircles(-4000, -43),
+            idot: semicircles(-1234, -43),
+            crc: scaled(-3000, -5),
+            crs: scaled(-2000, -5),
+            cuc: scaled(700, -29),
+            cus: scaled(-800, -29),
+            cic: scaled(-900, -29),
+            cis: scaled(1100, -29),
+            toes: 100_000.0,
+            fit: 6.0,
+            f0: scaled(-100_000, -31),
+            f1: scaled(-300, -43),
+            f2: scaled(-5, -55),
+            ..blank(
+                satellite(System::Gps, 5, 1019).unwrap(),
+                [toe, toc, decoder_time()],
+                GroupDelay::Tgd(scaled(-13, -31)),
+            )
+        };
+        assert_eq!(eph, expected);
+    }
+}
