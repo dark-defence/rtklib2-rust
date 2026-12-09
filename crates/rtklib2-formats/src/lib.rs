@@ -8,6 +8,7 @@
 //! The module [`navmsg`] decodes the navigation messages of the satellites (now GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2); all receiver formats share it.
 //! The module [`nmea`] writes the NMEA GGA sentence.
+//! The module [`rtcm3`] reads RTCM 3 frames and decodes the station messages.
 //! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
 //! The module [`keywords`] replaces date, time and station keywords in file paths.
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
@@ -24,6 +25,9 @@ extern crate alloc;
 mod error;
 
 pub mod pos;
+
+pub mod rtcm3;
+
 pub mod rinex;
 
 pub mod ubx;

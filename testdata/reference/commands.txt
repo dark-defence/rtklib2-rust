@@ -4511,3 +4511,133 @@ one note on (b) and one on the navigation files:
   data0 (src/rcvraw.c line 1356), so column 16 is blank, as in (b).
   Not in these files: ION lines (e). The files with -ti (u3) hold the header line
   "INTERVAL" with 2.000 (src/rinex.c lines 2336 to 2337).
+
+20. Public RTCM 3 files and convbin runs
+
+This section holds two public RTCM 3 files, the C output of 4 runs of convbin on them
+and the frame lists of 2 trace runs, for CI. Tool data only. The program, its build,
+the run time mask and the line templates are in section 10; this section says only what
+differs.
+
+Input
+  testdata/rtcm/testglo.rtcm3
+  Source:   test/data/rcvraw/testglo.rtcm3 at the reference commit
+            (https://github.com/rtklibexplorer/RTKLIB, commit
+            62d4677ed8425a4e2748c6d390b500d1afb493fc). The C source got the file in
+            its commit "RTKLIB 2.4.2" (2013-04-29, T. Takasu); no change since.
+  License:  BSD 2-Clause (RTKLIB-EX), Copyright (c) 2007-2020, T. Takasu. The notice
+            is in the LICENSE file of this repository. The C source has no other
+            terms for its test data (license.txt is its only license file).
+  Origin:   not named by the source (no receiver name in the file; station ID 0 in
+            message 1005).
+  Content:  RTCM 3 messages 1004, 1005, 1012, 1019, 1020: 429 frames, 58 bytes
+            before the first frame.
+  Size:     57931 bytes
+  SHA-256:  71fd42a954536dc001bea7f1e046233daaa1c8f056712571b43c33d010d5ce47
+  The file is a byte copy of the source file (.gitattributes: testdata/** -text).
+
+  testdata/rtcm/GMSD7_20121014.rtcm3
+  Source:   test/data/rcvraw/GMSD7_20121014.rtcm3 at the reference commit (as
+            above), from the same commit "RTKLIB 2.4.2"; no change since.
+  License:  as testdata/rtcm/testglo.rtcm3 above.
+  Origin:   not stated by the source. The file name and the receiver type
+            "TRIMBLE NETR9" of message 1033 match the IGS station GMSD00JPN
+            (Nakatane, Japan, DOMES 21749S002). Its site log
+            https://files.igs.org/pub/station/log/gmsd00jpn_20240830.log (read on
+            2026-12-09) names the responsible agency Japan Aerospace Exploration
+            Agency (JAXA) and a TRIMBLE NETR9 receiver from 2012-10-11 to 2013-02-15.
+  Citation of the IGS: for data of an IGS station the IGS "Data and Product
+            Disclaimer and Terms of Use" of 5 August 2020
+            (https://igs.org/wp-content/uploads/2020/09/IGS-Data-and-Product-Disclaimer-and-Terms-of-Use-200805.pdf)
+            says that IGS data "have been made openly available for use without
+            restriction", and: "By accessing data, products, and any other
+            information from the IGS, users agree to appropriately cite and
+            attribute these resources to providers and their sponsors,
+            acknowledgment of IGS and its contributing organizations". Provider of
+            GMSD00JPN: JAXA, for the International GNSS Service (IGS).
+  Content:  RTCM 3 messages 1007, 1008, 1019, 1020, 1033, 1077, 1087, 1117, 1127:
+            1143 frames. The source file is cut at 262144 bytes: the last 302 bytes
+            are a cut frame.
+  Size:     262144 bytes
+  SHA-256:  8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1
+  The file is a byte copy of the source file.
+
+Runs
+  Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
+  folder is the repository root (the root of the checkout for these runs). The
+  programs are called by absolute path. <bin> and <out> are as in section
+  10: <out> is a new empty folder outside the repository. The input path is exactly
+  testdata/rtcm/<file>: convbin writes it into the header line "log:" of every file
+  (src/convrnx.c lines 358 to 364), so another folder or another path text gives other
+  bytes outside the run time. With -o and -n given, convbin makes no other output name.
+  No options file, no -k file. -tr is the first observation epoch of each file
+  (testglo: message 1004, tow 515220 s, week 1562; GMSD7: message 1077, tow 604784 s,
+  week 1709); it sets the time of the decoder (app/consapp/convbin/convbin.c lines 454
+  to 457, src/convrnx.c lines 315 and 1321 to 1322), so no observation time comes from
+  the clock of the computer.
+
+  t1  <bin>/convbin -r rtcm3 -tr 2009/12/18 23:07:00 -v 3.04 -od -os -oi -o <out>/testglo_304.obs -n <out>/testglo_304.nav testdata/rtcm/testglo.rtcm3
+  t2  <bin>/convbin -r rtcm3 -tr 2009/12/18 23:07:00 -v 2.11 -od -os -oi -o <out>/testglo_211.obs -n <out>/testglo_211.nav -g <out>/testglo_211.gnav testdata/rtcm/testglo.rtcm3
+  g1  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -o <out>/GMSD7_20121014_304.obs -n <out>/GMSD7_20121014_304.nav testdata/rtcm/GMSD7_20121014.rtcm3
+  g2  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 2.11 -od -os -oi -o <out>/GMSD7_20121014_211.obs -n <out>/GMSD7_20121014_211.nav -g <out>/GMSD7_20121014_211.gnav testdata/rtcm/GMSD7_20121014.rtcm3
+
+  Trace runs. The working folder is <out>/f1 (f1) or <out>/f2 (f2), a new empty folder
+  outside the repository, because convbin writes the trace file convbin.trace into the
+  working folder. <repo> is the absolute path of the repository root. The RINEX output of
+  these runs is not kept, and the trace is not stored (it holds local paths).
+
+  f1  <bin>/convbin -r rtcm3 -tr 2009/12/18 23:07:00 -v 3.04 -trace 3 -o <out>/f1/x.obs -n <out>/f1/x.nav <repo>/testdata/rtcm/testglo.rtcm3
+  f2  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -trace 3 -o <out>/f2/x.obs -n <out>/f2/x.nav <repo>/testdata/rtcm/GMSD7_20121014.rtcm3
+
+  Frame list of the first pass over the file (the trace has the passes of convbin
+  between "open_strfile:" and "close_strfile:"). F is f1 or f2, <list> is the stored file:
+    awk '/^3 open_strfile:/{p++} /^3 close_strfile:/{q++} p==1 && q==0' <out>/F/convbin.trace | sed -n 's/^3 decode_rtcm3: len= *\([0-9][0-9]*\) type=\([0-9][0-9]*\)$/\2 \1/p' > <list>
+  Line template: "<number> <len>". len is C rtcm->len, the payload bytes + 3 (src/rtcm3.c
+  line 2731). f1 gives 429 lines (testglo_rtcm3_frames.txt), f2 gives 1143 lines
+  (GMSD7_20121014_rtcm3_frames.txt). In both traces the counts of the lines
+  "parity error", "length error" and "staid invalid" are 0 (grep -c).
+
+Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
+the time of the first run)
+  GMSD7_20121014_211.gnav  5525    b04dc0c48914d37edaa7fb4d4a101f2aa296815993fe141325fc50a81bc0e7c8
+  GMSD7_20121014_211.nav   9435    686652b5f1008bc62decb7b3d083d9beb715e1a6d280efff984e40e95563094a
+  GMSD7_20121014_304.obs   355664  450f29d7c445e5839d1cd1f7795d032ce03c7b41adf3f3dcca142d99bc48401b
+  GMSD7_20121014_rtcm3_frames.txt  9859  5a11c51f0b8e0c07ebc24b921e45c0a9e4c3af5cacf82f83ac0ed625f19cf32d
+  testglo_211.gnav         4245    3c43bb769b52427f8114628f1cf338807c5f0d4c5a6e401826ada54e90e0905b
+  testglo_211.nav          9435    39dccbe3e2540681d36dcccfc648d3011e474cbf0dd17f6907be619d4b515cc6
+  testglo_304.obs          309371  0537f63ce2e4ab2bca1c2c40f6e766c2a8450228fc4db800163096fc37babe0e
+  testglo_rtcm3_frames.txt 3788    abbe3a728874273b5042c4b7a41c6a00d0ce252345d65fee69bdf4f4f184b72c
+  Not stored: testglo_304.nav and GMSD7_20121014_304.nav (the test reader has no parser
+  of the G and R records of a 3.04 navigation file, Nav304Text in
+  tests/convbin/mod.rs), testglo_211.obs and GMSD7_20121014_211.obs (the GMSD7 file has
+  0 types and no data; the testglo file is not read by a test of the RTCM 3 decoder). The
+  logs of the runs are not stored.
+
+Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
+header line "PGM / RUN BY / DATE" of every file. A second run of t1, t2, g1, g2 gives
+files equal to the stored ones after the sed command of that item (cmp status 0 for
+each of the 6 files), and a second run of f1 and f2 gives frame lists equal to the
+stored ones (cmp status 0). The files have only LF line ends.
+
+GPS week. As "GPS week" in section 10, with the weeks of these files. adjgpsweek
+(src/rtkcmn.c lines 2029 to 2035) gives week10 + 1024: testglo 538 gives 1562 while the
+clock week is 1561 to 2584; GMSD7 685 gives 1709 while the clock week is 1708 to 2731.
+So a run gives the stored bytes while the clock of the computer is before GPS week 2585
+(it starts on 2029-07-22).
+
+Line templates. Section 10 "Parse templates" holds them; they apply as written:
+  t1 observation file   (c) epoch line and (d) record lines; systems G R S
+  g1 observation file   (c) and (d); system C only. The data hold BeiDou time of week
+                        equal to GPS time of week; C adds 14 s (src/rtcm3.c lines 2299
+                        to 2301) and save_msm_obs resets the epoch (lines 2223 to 2226),
+                        so the GPS, GLONASS and QZSS cells are lost.
+  t2, g2 navigation     (f) GPS records and (g) GLONASS records (the -g file)
+  Station header lines of t1 and g1 (src/rinex.c lines 2308 to 2327, units m, "%14.4f"
+  for the numbers; src/convrnx.c lines 545 to 551, 564 to 580 and 601 to 604):
+    MARKER NAME          "%-60.60s", the station id as %04d (t1 0000, g1 0611)
+    REC # / TYPE / VERS  3 fields of 20 characters: serial, type, version
+    ANT # / TYPE         2 fields of 20 characters: serial, type (igsanttype of the
+                         descriptor, src/rinex.c line 2234)
+    APPROX POSITION XYZ  3 numbers; 0 when the station has no position (g1)
+    ANTENNA: DELTA H/E/N 3 numbers; with delta 0 the height is H, E and N are 0

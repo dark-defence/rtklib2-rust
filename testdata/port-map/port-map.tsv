@@ -945,10 +945,10 @@ src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Partly			crates/rtklib2-form
 src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the QZSS file	yes
 src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the BeiDou file	yes
 src/rinex.c	3197	outrnxinavh	RINEX writing, convbin	Partly			crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		no test checks it against C: the NavIC file	yes
-src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Planned	RR-38				init_rtcm: decoder state; not named in the RR-38 text	yes
+src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Partly	RR-82		crates/rtklib2-formats/src/rtcm3/decoder.rs::Rtcm3Decoder		missing: observation, lock, navigation and SSR state (RR-109, RR-39, RR-110, RR-122); no test checks it against C: the initial state	yes
 src/rtcm.c	141	free_rtcm	RTCM 3 decoding	Out					replaced by Rust means: Drop frees the memory	yes
 src/rtcm.c	164	input_rtcm2	RTCM 2	New	RR-219					yes
-src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Planned	RR-38				init_rtcm: decoder state; not named in the RR-38 text	yes
+src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/frame.rs::Rtcm3Reader crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::frames_equal_c_trace crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: bad CRC (KD-RC1), payload under 2 bytes (KD-RC2)	yes
 src/rtcm.c	315	input_rtcm2f	RTCM 2	New	RR-219					yes
 src/rtcm.c	334	input_rtcm3f	RTCM 3 decoding	Planned	RR-111				file input of RTCM 3 for the converter	yes
 src/rtcm.c	359	gen_rtcm2	RTCM 2	Out					stub in C: "not yet implemented", returns 0 (src/rtcm.c)	yes
@@ -980,17 +980,17 @@ src/rtcm3.c	235	adjcp	RTCM 3 decoding	Planned	RR-109				the helpers are shared w
 src/rtcm3.c	244	lossoflock	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	251	snratio	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	256	obsindex	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
-src/rtcm3.c	277	test_staid	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	277	test_staid	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/decoder.rs::test_station_id	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: station id change, -STA= (public data have one id)	
 src/rtcm3.c	301	decode_head1001	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	336	decode_type1001	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	344	decode_type1002	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	386	decode_type1003	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	394	decode_type1004	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
-src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
-src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Done			crates/rtklib2-formats/src/navmsg/bits.rs::get_bits_38	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header		
+src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1005	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: itrf, delta type, the length error, the station id reject	
+src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1006		no test checks it against C: all (no public 1006)	
+src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1007	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial (descriptor and serial empty in public data and in C output; C prints no setup), the length error, the station id reject, texts longer than 31 characters	
+src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1008	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: the 1007 before each 1008 in the public data writes the same station id, and the texts are empty	
 src/rtcm3.c	607	decode_head1009	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	642	decode_type1009	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
 src/rtcm3.c	650	decode_type1010	RTCM 3 decoding	Planned	RR-109				the helpers are shared with RR-39 and RR-110	
@@ -1010,7 +1010,7 @@ src/rtcm3.c	1012	decode_type1029	RTCM 3 decoding	New	RR-220				RR-109 excludes 1
 src/rtcm3.c	1044	decode_type1030	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1051	decode_type1031	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1058	decode_type1032	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
-src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial, receiver version, receiver serial (empty in public data), the length error, the station id reject, texts longer than 31 characters	
 src/rtcm3.c	1122	decode_type1034	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1129	decode_type1035	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
@@ -1041,10 +1041,10 @@ src/rtcm3.c	2367	decode_msm4	RTCM 3 decoding	Planned	RR-39
 src/rtcm3.c	2421	decode_msm5	RTCM 3 decoding	Planned	RR-39					
 src/rtcm3.c	2489	decode_msm6	RTCM 3 decoding	Planned	RR-39					
 src/rtcm3.c	2543	decode_msm7	RTCM 3 decoding	Planned	RR-39					
-src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Partly			crates/rtklib2-formats/src/rtcm3/station.rs::decode_1230		no test checks it against C: all (no public 1230)	
 src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out					stub in C: only a trace line, returns 0; the dispatch (RR-38) still counts the message	
 src/rtcm3.c	2663	decode_type4076	RTCM 3 decoding	Planned	RR-122					
-src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Planned	RR-38				test_staid, getbits_38, decode_rtcm3: helpers and dispatch; not named in the RR-38 text	
+src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Partly	RR-82		crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	missing: families of RR-109, RR-39, RR-110, RR-122, RR-220; -RT_INP and nmsg3 (KD-RC6)	
 src/rtcm3e.c	90	setbitg	RTCM 3 encoding	Planned	RR-114					
 src/rtcm3e.c	96	set38bits	RTCM 3 encoding	Planned	RR-112				set38bits, encode_rtcm3: helper and dispatch	
 src/rtcm3e.c	104	locktime	RTCM 3 encoding	Planned	RR-115				fcn_glo is also used by RR-113	
@@ -1473,32 +1473,32 @@ src/stream.c	817	readfile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2
 src/stream.c	888	writefile	Streams, NTRIP, downloads	Partly	RR-90		crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		write of a plain file and of standard output; missing: swap files and time tag (RR-90); no test checks it against C: the write	
 src/stream.c	962	syncfile	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	
 src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: user, password, address, port, mountpoint and string parts	
-src/stream.c	1009	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1011	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1015	setsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1044	accept_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1067	connect_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1099	recv_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1126	send_nb	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1149	gentcp	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1219	discontcp	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1229	opentcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1253	closetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1266	updatetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1289	accsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1326	waittcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1338	readtcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1365	writetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1392	statetcpsvr	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
+src/stream.c	1009	errsock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::io::Error	
+src/stream.c	1011	errsock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::io::Error	
+src/stream.c	1015	setsock	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::set_socket_options		TCP_NODELAY; missing: receive and send buffer size (KD-TC1, std has no setter); no test checks it against C: the socket options	
+src/stream.c	1044	accept_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		accept without wait; no test checks it against C: the accept	
+src/stream.c	1067	connect_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::connect_first		connect with a timeout; no test checks it against C: the connect	
+src/stream.c	1099	recv_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/read_result.rs::map_read_result crates/rtklib2-stream/src/tcp.rs::TcpClientStream		read without wait; no test checks it against C: the receive	
+src/stream.c	1126	send_nb	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::write_now crates/rtklib2-stream/src/tcp.rs::send_block crates/rtklib2-stream/src/tcp.rs::TcpClientStream		write without wait; server: rest of a taken part with a wait up to the timeout (KD-TC4); no test checks it against C: the send	
+src/stream.c	1149	gentcp	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream crates/rtklib2-stream/src/tcp.rs::lookup		method TcpServerStream::bind and the name lookup of the client (KD-TC9); no test checks it against C: socket set-up	
+src/stream.c	1219	discontcp	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream crates/rtklib2-stream/src/tcp.rs::Reconnect		disconnect and reconnect wait; no test checks it against C: the disconnect	
+src/stream.c	1229	opentcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		method bind; no test checks it against C: the open	
+src/stream.c	1253	closetcpsvr	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the sockets	
+src/stream.c	1266	updatetcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		state and message; no test checks it against C: the state and the message	
+src/stream.c	1289	accsock	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		at most 32 clients; no test checks it against C: the accept	
+src/stream.c	1326	waittcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the wait	
+src/stream.c	1338	readtcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the read	
+src/stream.c	1365	writetcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the write	
+src/stream.c	1392	statetcpsvr	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpServerStream		no test checks it against C: the state	
 src/stream.c	1397	statextcp	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	1413	statextcpsvr	Streams, NTRIP, downloads	New	RR-228					
-src/stream.c	1431	consock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1462	opentcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1484	closetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1492	waittcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1516	readtcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1540	writetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
-src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
+src/stream.c	1431	consock	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream crates/rtklib2-stream/src/tcp.rs::Reconnect		no test checks it against C: the connect	
+src/stream.c	1462	opentcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the open	
+src/stream.c	1484	closetcpcli	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the socket	
+src/stream.c	1492	waittcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream crates/rtklib2-stream/src/tcp.rs::Reconnect		no test checks it against C: the wait and the inactivity timeout	
+src/stream.c	1516	readtcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the read	
+src/stream.c	1540	writetcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the write	
+src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/tcp.rs::TcpClientStream		no test checks it against C: the state	
 src/stream.c	1566	statextcpcli	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Done			crates/rtklib2-formats/src/ntrip.rs::base64_encode	crates/rtklib2-formats/src/ntrip.rs::base64_matches_rfc4648_section_10		
 src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Partly			crates/rtklib2-formats/src/ntrip.rs::server_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
@@ -1549,7 +1549,7 @@ src/stream.c	2642	statemembuf	Streams, NTRIP, downloads	New	RR-221
 src/stream.c	2647	statexmembuf	Streams, NTRIP, downloads	New	RR-228					
 src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out					replaced by Rust means: std::net does the Windows socket start (WSAStartup)	yes
 src/stream.c	2681	strinit	Streams, NTRIP, downloads	Out					replaced by Rust means: a stream exists only after open_stream	yes
-src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/stream.rs::open_stream		missing: tcpsvr and tcpcli (RR-85), file options (RR-90), ntrip client stream (RR-144), ntrips (RR-92), ntripc (RR-93), udpsvr and udpcli (RR-94), membuf (RR-221), ftp and http (RR-225); no test checks it against C: open of file, standard input and output, and serial	yes
+src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	RR-82		crates/rtklib2-stream/src/stream.rs::open_stream		missing: file options (RR-90), ntrip client stream (RR-144), ntrips (RR-92), ntripc (RR-93), udpsvr and udpcli (RR-94), membuf (RR-221), ftp and http (RR-225); no test checks it against C: open of file, standard input and output, serial, and TCP server and client	yes
 src/stream.c	2840	strclose	Streams, NTRIP, downloads	Out					replaced by Rust means: Drop closes the stream	yes
 src/stream.c	2882	strsync	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	yes
 src/stream.c	2895	strlock	Streams, NTRIP, downloads	Out					replaced by Rust means: std::sync::Mutex	yes

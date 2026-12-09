@@ -80,6 +80,13 @@ pub enum Error {
         /// The token as given.
         token: String,
     },
+    /// An RTCM 3 frame or message cannot be built or read.
+    Rtcm3 {
+        /// Message number, or 0 when the frame has none.
+        number: u16,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// Navigation record whose system does not fit the file kind (KD-NW2).
     NavFileKind {
         /// What is wrong.
@@ -112,6 +119,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
+            Error::Rtcm3 { number, reason } => write!(f, "RTCM 3 message {number}: {reason}"),
             Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
         }
     }

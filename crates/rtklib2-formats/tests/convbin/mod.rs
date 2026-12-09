@@ -618,6 +618,15 @@ pub const LABEL_AT: usize = 60;
 const TYPES_COUNT_WIDTH: usize = 6;
 /// Width of a type of the list: `%6s` (`src/rinex.c:2104`).
 const TYPE_WIDTH: usize = 6;
+
+/// Columns 1 to 60 of the first header line with the label `label` (columns 61 to 80,
+/// trailing blanks ignored). `None` when no line has the label.
+pub fn header_value<'a>(text: &'a str, label: &str) -> Option<&'a str> {
+    text.lines()
+        .find(|line| line.get(LABEL_AT..).is_some_and(|l| l.trim_end() == label))
+        .map(|line| &line[..LABEL_AT])
+}
+
 /// Width of an observation field: 14 value columns, the LLI and the deviation digit
 /// (`outrnxobsf`, `src/rinex.c:2357-2372`).
 const FIELD_WIDTH: usize = 16;

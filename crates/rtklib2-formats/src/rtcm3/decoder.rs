@@ -1,0 +1,200 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! The RTCM 3 decoder: the state of C `rtcm_t` and the dispatch of `decode_rtcm3`.
+
+use super::frame::Rtcm3Frame;
+use super::station::{
+    StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
+};
+use crate::Error;
+use rtklib2_core::time::Time;
+
+/// The result of [`Rtcm3Decoder::decode_frame`] when the frame was valid.
+///
+/// New kinds of results can be added in a later version, so a `match` needs a wildcard arm.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "an output is moved once to the caller and not stored; a Box would add one allocation per message"
+)]
+#[non_exhaustive]
+pub enum Rtcm3Output {
+    /// The frame gave no data: this version has no decoder for the message number. C
+    /// also returns 0 for a number with no `case` in `src/rtcm3.c:2741-2875`, and decodes
+    /// the other numbers (for example 1004, `src/rtcm3.c:2745`).
+    NoData,
+    /// A station message was decoded (C returns 5). Holds the station of the decoder after
+    /// the message.
+    Station(StationInfo),
+}
+
+/// Decodes RTCM 3 frames. It has the state that C keeps in one `rtcm_t` for all message
+/// families, so a message that needs the state of an earlier one finds it.
+///
+/// Known differences from C:
+///
+/// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
+///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
+///   (`src/rtcm3.c:204`, `225`, `941`). No message of this version needs the time.
+/// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
+///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
+///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`): only the monitor windows of C read
+///   it.
+///
+/// The code uses `core` and `alloc` only. The station math is integer bit reads and one
+/// multiply by a decimal step (`* 0.0001`, `* 0.02`), correctly rounded by IEEE 754, so
+/// `libm` has no effect.
+#[derive(Clone, Debug, Default)]
+pub struct Rtcm3Decoder {
+    /// C `rtcm->time`: set by the caller, and by the observation and ephemeris decoders.
+    time: Option<Time>,
+    /// C `rtcm->staid`, 0 = none (`src/rtcm3.c:287-297`).
+    pub(super) station_id: u16,
+    /// C `rtcm->obsflag`: the last observation message of an epoch was complete. Written by
+    /// the observation decoders.
+    pub(super) obs_complete: bool,
+    /// C option `-STA=`: only this station id is decoded.
+    pub(super) station_filter: Option<u16>,
+    /// C `rtcm->sta`.
+    pub(super) station: StationInfo,
+}
+
+impl Rtcm3Decoder {
+    /// Makes a decoder in the state of C `init_rtcm`: no time, no station.
+    pub fn new() -> Rtcm3Decoder {
+        Rtcm3Decoder::default()
+    }
+
+    /// Sets the time, as C `src/convrnx.c:315` does (`str->rtcm.time=str->time`). A message
+    /// that has only a part of its time completes it from this time, as C completes it from
+    /// `rtcm->time` (`adjweek`, `adjday_glot`, `src/rtcm3.c:198-233`).
+    pub fn set_time(&mut self, time: Time) {
+        self.time = Some(time);
+    }
+
+    /// The time of the decoder, `None` before [`set_time`](Rtcm3Decoder::set_time).
+    pub fn time(&self) -> Option<Time> {
+        self.time
+    }
+
+    /// Sets the station filter, C option `-STA=<id>` (`src/rtcm3.c:283-285`): a station
+    /// message of another id is an error. `None` takes every station.
+    pub fn set_station_filter(&mut self, id: Option<u16>) {
+        self.station_filter = id;
+    }
+
+    /// The station data decoded so far, C `rtcm->sta`.
+    pub fn station(&self) -> &StationInfo {
+        &self.station
+    }
+
+    /// Decodes one frame: C `decode_rtcm3` (`src/rtcm3.c:2726-2882`). C returns -1 for a
+    /// bad message, 0 for no data and 5 for a station message; these are `Err`,
+    /// [`Rtcm3Output::NoData`] and [`Rtcm3Output::Station`]. A number that has no decoder
+    /// in this version gives `NoData`.
+    pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        let station = match frame.number() {
+            TYPE_1005 => self.decode_1005(frame),
+            TYPE_1006 => self.decode_1006(frame),
+            TYPE_1007 => self.decode_1007(frame),
+            TYPE_1008 => self.decode_1008(frame),
+            TYPE_1033 => self.decode_1033(frame),
+            TYPE_1230 => self.decode_1230(frame),
+            _ => return Ok(Rtcm3Output::NoData),
+        };
+        station.map(|()| Rtcm3Output::Station(self.station.clone()))
+    }
+
+    /// C `test_staid` (`src/rtcm3.c:277-299`): `false` when the message must be dropped.
+    pub(super) fn test_station_id(&mut self, id: u16) -> bool {
+        // option -STA= (283-285)
+        if self.station_filter.is_some_and(|wanted| wanted != id) {
+            return false;
+        }
+        // save the station id (287-289)
+        if self.station_id == 0 || self.obs_complete {
+            self.station_id = id;
+        } else if id != self.station_id {
+            // reset the station id after an id error (290-297)
+            self.station_id = 0;
+            return false;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmsg::bits::set_bitu;
+
+    /// A 1005 frame of station `id`: 19 bytes, the number 1005 (0x3ED) and the id in the 12
+    /// bits after it; the other fields are 0.
+    fn frame_1005(id: u32) -> Rtcm3Frame {
+        let mut payload = [0_u8; 19];
+        set_bitu(&mut payload, 0, 12, 1005).unwrap();
+        set_bitu(&mut payload, 12, 12, id).unwrap();
+        Rtcm3Frame::from_payload(&payload).unwrap()
+    }
+
+    /// `test_staid` (`src/rtcm3.c:287-297`): a second id is an error and resets the id; the
+    /// next message is taken as the first one.
+    #[test]
+    fn other_station_id_is_an_error_and_resets_the_id() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+        assert_eq!(decoder.station().station_id, Some(611));
+        let result = decoder.decode_frame(&frame_1005(612));
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1005, .. })));
+        assert_eq!(decoder.station_id, 0);
+        // the failed message did not change the station
+        assert_eq!(decoder.station().station_id, Some(611));
+        assert!(decoder.decode_frame(&frame_1005(612)).is_ok());
+        assert_eq!(decoder.station().station_id, Some(612));
+        assert_eq!(decoder.station_id, 612);
+    }
+
+    /// With `obsflag` set C stores the new id (`src/rtcm3.c:287`).
+    #[test]
+    fn complete_observation_epoch_takes_the_new_id() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+        decoder.obs_complete = true;
+        assert!(decoder.decode_frame(&frame_1005(612)).is_ok());
+        assert_eq!(decoder.station_id, 612);
+    }
+
+    /// Option `-STA=` (`src/rtcm3.c:283-285`): another id is an error and the id state
+    /// stays.
+    #[test]
+    fn station_filter_drops_other_stations() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_station_filter(Some(611));
+        assert!(decoder.decode_frame(&frame_1005(612)).is_err());
+        assert_eq!(decoder.station_id, 0);
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+        decoder.set_station_filter(None);
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+    }
+
+    /// A number with no decoder gives no data (no `case` in `src/rtcm3.c:2741-2875`), and
+    /// the time can be set and read.
+    #[test]
+    fn unknown_number_gives_no_data() {
+        let mut payload = [0_u8; 4];
+        set_bitu(&mut payload, 0, 12, 1004).unwrap();
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(matches!(
+            decoder.decode_frame(&frame),
+            Ok(Rtcm3Output::NoData)
+        ));
+        assert!(decoder.time().is_none());
+        let time = Time::from_gps_week(1562, 515_220.0).unwrap();
+        decoder.set_time(time);
+        assert_eq!(
+            decoder.time().map(Time::to_gps_week),
+            Some((1562, 515_220.0))
+        );
+    }
+}
