@@ -82,8 +82,8 @@ const CLASS_RXM: u8 = 0x02;
 /// Id of UBX-RXM-RAW. C: `ID_RXMRAW 0x0210`, `src/rcv/ublox.c:90`.
 const ID_RXM_RAW: u8 = 0x10;
 
-/// Size of the part before the records: 8 bytes. C: `raw->len<12+24*nsat` with `raw->len`
-/// the payload plus 8 (`src/rcv/ublox.c:320`), so 8 bytes of payload before the records.
+/// Size of the part before the records: 8 bytes. C: `p+=8` (`src/rcv/ublox.c:340`). The
+/// length test of C counts only 4 of them (`src/rcv/ublox.c:320`, KD-U6-1).
 const HEADER_LEN: usize = 8;
 
 /// Size of one record: 24 bytes (`p+=24`, `src/rcv/ublox.c:340`).

@@ -87,7 +87,9 @@ fn decode_public_log() -> Decoded {
 /// - XR6: the log has no RXM-RAW message of week 0, no record whose PRN has no satellite
 ///   or repeats a PRN of its message (every record becomes a satellite), and no message
 ///   with `MAXOBS` records or more. So the checks above do not reach these branches of C
-///   (`src/rcv/ublox.c:328-331`, `354-357`, `340`) and the port map says so.
+///   (`src/rcv/ublox.c:328-331`, `354-357`, `340`). Row 302 of the port map names week 0
+///   and a PRN with no satellite; the cap of line 340 and a repeated PRN are known
+///   differences KD-U6-4 and KD-U6-5 of `ubx/rxm_raw.rs`.
 #[test]
 fn ubx6_observations() {
     let decoded = decode_public_log();
