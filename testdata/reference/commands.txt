@@ -1641,8 +1641,10 @@ the counts that the entry gps_mask gives for the old run with dynamics.
               115), each epoch without a line has a line "point pos error" (28, all
               "gdop error": 23 with 4 and 5 with 5 satellites), and no $SAT line below
               30 degrees (0 of 822). Target met. Kept: 30, the value of the earlier
-              runs. Message 2097 is in no stored run; Q=4 is in the run gps_reject (78
-              lines, each with ns below 4).
+              runs. Message 2097 is in no stored run (the test
+              rtk_with_one_common_satellite_gives_too_few_double_differences in
+              crates/rtklib2-formats/tests/rtk_reference.rs covers it); Q=4 is in the
+              run gps_reject (78 lines, each with ns below 4).
   multi_dop   pos2-dopthres=1.0: 5142 lines "slip detected doppler" (message 798).
               Target met. Kept; no other value was tried.
   gps_baselen Made again on 2026-12-06 with pos1-dynamics=off. Target: (1) the run is
@@ -4401,9 +4403,9 @@ Input
 Runs
   Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
   ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the worktree for these runs). The programs
-  are called by absolute path. <bin> and <out> are as in section 10: <out> is a new
-  empty folder outside the repository. The input path is exactly
+  folder is the repository root (the root of a worktree of this repository for these
+  runs). The programs are called by absolute path. <bin> and <out> are as in section 10:
+  <out> is a new empty folder outside the repository. The input path is exactly
   testdata/raw/ubx_20080526.ubx: convbin writes it into the header lines "log:" of every
   file (src/convrnx.c lines 355 to 364), so another folder or another path text gives
   other bytes outside the run time. With -o and -n given, convbin makes no other output
