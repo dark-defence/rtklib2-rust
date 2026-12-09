@@ -18,6 +18,10 @@ pub mod write_nav;
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
 pub use obs::{RinexObs, read_obs, read_obs_file};
+pub use write_nav::{
+    NavFileKind, NavHeader, NavIonosphere, write_ephemeris, write_glonass_ephemeris,
+    write_nav_header,
+};
 pub use write_obs::{ObsHeader, ObsTypes, write_obs_epoch, write_obs_header};
 
 use crate::Error;
