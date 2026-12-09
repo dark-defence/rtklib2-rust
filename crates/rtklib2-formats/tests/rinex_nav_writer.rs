@@ -26,8 +26,9 @@ mod convbin;
 mod local_record;
 
 use convbin::{
-    ION_DIGITS, IonLine, NAV_DIGITS, assert_same_text, ion_lines, nav_value_matches,
-    parse_nav_value, stored, stored_text, without_run_date,
+    END_LABEL, ION_ALPHA_LABEL, ION_BETA_LABEL, ION_DIGITS, IonLine, LABEL_AT, NAV_DIGITS,
+    assert_same_text, ion_lines, nav_value_matches, parse_nav_value, stored, stored_text,
+    without_run_date,
 };
 use local_record::{
     LOCAL_FOLDER_PREFIX, LOCAL_RECORD, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, local_file,
@@ -43,13 +44,6 @@ use rtklib2_formats::rinex::{
     NavFileKind, NavHeader, NavIonosphere, read_nav_file, write_ephemeris, write_glonass_ephemeris,
     write_nav_header,
 };
-
-/// Column (0-based) where the label of a header line starts. C: `%-60.60s%-20s`,
-/// `src/rinex.c:2306`.
-const LABEL_AT: usize = 60;
-
-/// Label of the last header line.
-const END_LABEL: &str = "END OF HEADER";
 
 /// Label of a comment line.
 const COMMENT_LABEL: &str = "COMMENT";
@@ -93,8 +87,8 @@ const NO_SBAS_SYSTEMS: [System; 6] = [
     System::Navic,
 ];
 
-// --------------------------------------------------------------------------------- Round
-// trip: split of C text and comparison
+// ---------------------------------------------------------------------------------
+// Round trip: split of C text and comparison
 // ---------------------------------------------------------------------------------
 
 /// Whether the run is a release build on the host of the stored output: the written text
@@ -192,7 +186,9 @@ fn line_matches(written: &str, c_line: &str, digits: i32) -> bool {
 
 /// Digits of the numbers of a header line: ION lines have 4.
 fn header_digits(line: &str) -> i32 {
-    if line.contains(convbin::ION_LABEL) || line.contains("ION ALPHA") || line.contains("ION BETA")
+    if line.contains(convbin::ION_LABEL)
+        || line.contains(ION_ALPHA_LABEL)
+        || line.contains(ION_BETA_LABEL)
     {
         ION_DIGITS
     } else {
@@ -227,11 +223,15 @@ fn compare_files(written: &str, c_text: &str, show: bool) -> Result<usize, Strin
         }
     }
     if written.records.len() != c.records.len() {
-        return Err(format!(
-            "RN1 records {} against {}",
-            written.records.len(),
-            c.records.len()
-        ));
+        return Err(if show {
+            format!(
+                "RN1 records {} against {}",
+                written.records.len(),
+                c.records.len()
+            )
+        } else {
+            "RN1 number of records".to_string()
+        });
     }
     let width = if c.version < FIRST_VERSION_3 {
         KEY_WIDTH_V2
@@ -338,8 +338,8 @@ fn round_trip_c_files() {
     round_trip("ubx_20080526_u4.nav", &NO_SBAS_SYSTEMS);
 }
 
-// --------------------------------------------------------------------------------- Local
-// round trip
+// ---------------------------------------------------------------------------------
+// Local round trip
 // ---------------------------------------------------------------------------------
 
 /// Klobuchar set from two ION lines (alpha line, beta line); `None` when a line is
@@ -438,15 +438,20 @@ fn local_rinex_nav_writer_roundtrip() {
         (rinex3_nav_relative(set), NavFileKind::Mixed),
         (rinex305_nav_relative(set), NavFileKind::Mixed),
     ];
-    for (relative, kind) in cases {
+    for (index, (relative, kind)) in cases.into_iter().enumerate() {
         let result = local_round_trip(&folder, &record, &relative, kind);
+        // The hook of `quiet_panics` prints the location only: print the case and the id
+        // here. An id is a rule and a line number, never a value of a local file.
+        if let Err(id) = &result {
+            eprintln!("local case {index}: {id}");
+        }
         assert!(result.is_ok(), "the round trip of a local file fails");
         assert!(result.unwrap_or(0) > 0, "a local file has no record");
     }
 }
 
-// --------------------------------------------------------------------------------- Rule
-// tests, worked out by hand from the C format strings
+// ---------------------------------------------------------------------------------
+// Rule tests, worked out by hand from the C format strings
 // ---------------------------------------------------------------------------------
 
 // Text of one value (`" %s.%0*.0f%s%+03.0f"`, `src/rinex.c:2600`, 12 digits), each worked
@@ -783,7 +788,7 @@ fn ionosphere_of_each_system_and_its_gates() {
         text.lines()
             .map(str::trim_end)
             .filter(|line| {
-                ["IONOSPHERIC CORR", "ION ALPHA", "ION BETA"]
+                [convbin::ION_LABEL, ION_ALPHA_LABEL, ION_BETA_LABEL]
                     .iter()
                     .any(|label| line.ends_with(label))
             })
