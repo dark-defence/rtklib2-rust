@@ -937,3 +937,81 @@ fn galileo_record() {
     }
 }
 
+#[test]
+fn qzss_record() {
+    // By hand from `src/rinex.c:2847-2849`, `2866-2868`, `2885-2887`: flag, IODC, and
+    // `fit>2` gives 1.0 (the fit is 4.0 here, so 1.0; with 2.0 it is 0.0).
+    let h = header(302, NavFileKind::Qzss, &[System::Qzss]);
+    let mut eph = made_up(System::Qzss, 194, GroupDelay::Tgd(-0.5));
+    let expected_with = |last: &str| {
+        lines(&[
+            join(&["J02 2008 05 26 06 00 00", HALF, F1, ZERO]),
+            join(&[SEP4, FIFTY_EIGHT, NEG_HUNDRED, ZERO, TWO]),
+            join(&[SEP4, ZERO, QUARTER, ZERO, FOUR]),
+            join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
+            join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
+            join(&[SEP4, ZERO, ONE, WEEK_GPS, ONE]),
+            join(&[SEP4, FOUR, ZERO, NEG_HALF, FIFTY_EIGHT]),
+            join(&[SEP4, TOES, last]),
+        ])
+    };
+    assert_eq!(record_text(&h, &eph).1, expected_with(ONE));
+    eph.fit = 2.0;
+    assert_eq!(record_text(&h, &eph).1, expected_with(ZERO));
+}
+
+#[test]
+fn beidou_record_is_in_bdt() {
+    // By hand from `src/rinex.c:2797`, `2863-2865`, `2877-2880`, `2888-2890`: time of
+    // clock in BDT (GPS time minus 14 s: 05:59:46); transmission time in BDT: week 1481 -
+    // 1356 = 125, time of week 108000 - 14 = 107986; spare in place of the flag; TGD1 and
+    // TGD2; AODC.
+    let h = header(302, NavFileKind::BeiDou, &[System::BeiDou]);
+    let mut eph = made_up(
+        System::BeiDou,
+        5,
+        GroupDelay::BeiDou {
+            tgd1: -0.5,
+            tgd2: 0.25,
+        },
+    );
+    eph.week = 125;
+    let expected_with = |week: &str, ttr: &str| {
+        lines(&[
+            join(&["C05 2008 05 26 05 59 46", HALF, F1, ZERO]),
+            join(&[SEP4, FIFTY_EIGHT, NEG_HUNDRED, ZERO, TWO]),
+            join(&[SEP4, ZERO, QUARTER, ZERO, FOUR]),
+            join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
+            join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
+            join(&[SEP4, ZERO, ONE, week, ZERO]),
+            join(&[SEP4, FOUR, ZERO, NEG_HALF, QUARTER]),
+            join(&[SEP4, ttr, FIFTY_EIGHT]),
+        ])
+    };
+    assert_eq!(record_text(&h, &eph).1, expected_with(WEEK_BDT, TTR_BDT));
+    // A record week one below the week of the transmission time adds 604800 s: 107986 +
+    // 604800 = 712786 (e = 6).
+    eph.week = 124;
+    let week_124 = "  .124000000000D+03";
+    let ttr_next = "  .712786000000D+06";
+    assert_eq!(record_text(&h, &eph).1, expected_with(week_124, ttr_next));
+}
+
+#[test]
+fn navic_record() {
+    // By hand from `src/rinex.c:2801`, `2851`, `2869-2871`, `2891-2892`: spare values.
+    let h = header(303, NavFileKind::NavIc, &[System::Navic]);
+    let eph = made_up(System::Navic, 3, GroupDelay::Tgd(-0.5));
+    let expected = lines(&[
+        join(&["I03 2008 05 26 06 00 00", HALF, F1, ZERO]),
+        join(&[SEP4, FIFTY_EIGHT, NEG_HUNDRED, ZERO, TWO]),
+        join(&[SEP4, ZERO, QUARTER, ZERO, FOUR]),
+        join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
+        join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
+        join(&[SEP4, ZERO, ONE, WEEK_GPS, ZERO]),
+        join(&[SEP4, FOUR, ZERO, NEG_HALF, ZERO]),
+        join(&[SEP4, TOES, ZERO]),
+    ]);
+    assert_eq!(record_text(&h, &eph).1, expected);
+}
+
