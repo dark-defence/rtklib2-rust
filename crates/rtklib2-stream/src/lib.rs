@@ -9,7 +9,8 @@
 //! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
 //! or output, a serial port, a TCP server or a TCP client.
 //! [`ntrip`] has the NTRIP 1.0 client for one connection. [`tcp`] has the TCP server and
-//! client streams.
+//! client streams. [`server`] has the stream server: one input, up to four outputs,
+//! logs and relay back.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
@@ -33,5 +34,7 @@ pub mod stream;
 pub mod ntrip;
 
 pub mod tcp;
+
+pub mod server;
 
 pub use error::Error;
