@@ -7,8 +7,8 @@
 //! a signal to a [`Code`] is the C function `ubx_sig` (`src/rcv/ublox.c:178`), because
 //! the document names the signals and the C library names the codes.
 //!
-//! [`combined_code`] is the C function `ubx_sig_combined` (`src/rcv/ublox.c:231`), the code
-//! of a signal when the converter does not use `-ro -MULTICODE`.
+//! [`combined_code`] is the C function `ubx_sig_combined` (`src/rcv/ublox.c:231`), the
+//! code of a signal when the converter does not use `-ro -MULTICODE`.
 //!
 //! The C table has rows that the document table 4 lacks (Galileo E6, BeiDou B3I, B1 Cd,
 //! B2 ad and B3I D2). They are kept. No row of the C table gives another signal than the
@@ -106,8 +106,8 @@ pub fn signal(gnss_id: u8, sig_id: u8) -> Option<Code> {
 }
 
 /// The combined code of a signal: one code for each frequency. C: `ubx_sig_combined`,
-/// `src/rcv/ublox.c:231-282`, which the converter uses when `-ro -MULTICODE` is not given
-/// (`src/rcv/ublox.c:475-480`).
+/// `src/rcv/ublox.c:231-282`, which the converter uses when `-ro -MULTICODE` is not
+/// given (`src/rcv/ublox.c:475-480`).
 ///
 /// `code` is the result of [`signal`] for the system. For every `sigId`, the C combined
 /// code is a function of the system and the `ubx_sig` code, so no `sigId` is needed. For
@@ -338,9 +338,9 @@ mod tests {
     }
 
     /// Rows of C `ubx_sig` (`src/rcv/ublox.c:178-229`) and `ubx_sig_combined`
-    /// (`src/rcv/ublox.c:231-282`): (gnssId, system, sigId, `ubx_sig` code, combined code).
-    /// Typed from the C text, one row for each `if` of the combined function. Values come
-    /// from the C lines, not from the code under test.
+    /// (`src/rcv/ublox.c:231-282`): (gnssId, system, sigId, `ubx_sig` code, combined
+    /// code). Typed from the C text, one row for each `if` of the combined function.
+    /// Values come from the C lines, not from the code under test.
     const COMBINED_ROWS: [(u8, System, u8, Code, Code); 34] = [
         (0, System::Gps, 0, Code::L1C, Code::L1C),
         (0, System::Gps, 3, Code::L2L, Code::L2X),

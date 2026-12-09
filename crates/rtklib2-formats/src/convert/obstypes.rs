@@ -9,7 +9,8 @@
 //! a code with no frequency, a code of a frequency not asked for (`-f`), a masked code
 //! and, for version 3, a code that the version lacks are left out; the rest is sorted by
 //! frequency and priority, and each kind (code, phase, Doppler, strength) that was seen
-//! and is asked for becomes one type.
+//! and is asked for becomes one type, except the code type of a codeless code (`C?N`,
+//! `src/convrnx.c:436`) and a version 2 name that the list has already (`444-446`).
 //!
 //! Known differences from C (other input gives the C result):
 //!
@@ -129,8 +130,8 @@ impl ObsKinds {
 /// Mask of signals: which code of which system the header may have. C: `opt->mask`, set
 /// by `-mask` and `-nomask` (`setmask`, `app/consapp/convbin/convbin.c:321-343`).
 ///
-/// A new mask allows every signal (C `438-441`). [`SignalMask::only`] allows only the
-/// listed signals; [`SignalMask::remove`] switches the listed signals off.
+/// A new mask allows every signal (C `convbin.c:438-441`). [`SignalMask::only`] allows
+/// only the listed signals; [`SignalMask::remove`] switches the listed signals off.
 ///
 /// A token is `<system letter>L<code>`, for example `GL1C` (GPS, `1C`). System letters:
 /// `G R E J S C I`. Tokens are separated by commas.
@@ -169,8 +170,9 @@ impl SignalMask {
         }
     }
 
-    /// Mask that allows only the listed signals (`-mask`, C `551-557`: all off, then the
-    /// listed ones on). A token that C skips gives [`Error::SignalMask`] (KD-OT1).
+    /// Mask that allows only the listed signals (`-mask`, C `convbin.c:551-557`: all off,
+    /// then the listed ones on). A token that C skips gives [`Error::SignalMask`]
+    /// (KD-OT1).
     pub fn only(text: &str) -> Result<SignalMask, Error> {
         let mut exceptions = Vec::new();
         for signal in parse_mask_tokens(text)? {
@@ -184,9 +186,9 @@ impl SignalMask {
         })
     }
 
-    /// Switches the listed signals off (`-nomask`, C `558-560`); other signals keep their
-    /// state. A token that C skips gives [`Error::SignalMask`] (KD-OT1) and the mask
-    /// stays as it was.
+    /// Switches the listed signals off (`-nomask`, C `convbin.c:558-560`); other signals
+    /// keep their state. A token that C skips gives [`Error::SignalMask`] (KD-OT1) and
+    /// the mask stays as it was.
     pub fn remove(&mut self, text: &str) -> Result<(), Error> {
         let signals = parse_mask_tokens(text)?;
         for signal in signals {
@@ -279,7 +281,7 @@ pub fn version2_type(version: u16, system: System, type3: &str) -> String {
         && matches!(system, System::Gps | System::Qzss | System::Sbas)
         && rest == "1C"
     {
-        Some("A") // L1C/A, C line 128
+        Some("A") // L1C/A, C `src/convrnx.c:128`
     } else if version >= VERSION_2_12
         && matches!(system, System::Gps | System::Qzss)
         && matches!(rest, "1S" | "1L" | "1X")
@@ -322,7 +324,8 @@ fn sort_obstype(system: System, entries: &mut [(Code, ObsKinds)]) {
     for i in 0..entries.len().saturating_sub(1) {
         for j in i + 1..entries.len() {
             let (first, second) = (key(entries[i].0), key(entries[j].0));
-            // `idx1<idx2||(idx1==idx2&&pri1>=pri2)` keeps the pair, C line 388.
+            // `idx1<idx2||(idx1==idx2&&pri1>=pri2)` keeps the pair, C
+            // `src/convrnx.c:388`.
             if first.0 < second.0 || (first.0 == second.0 && first.1 >= second.1) {
                 continue;
             }
@@ -343,9 +346,9 @@ fn sort_obstype(system: System, entries: &mut [(Code, ObsKinds)]) {
 /// * `mask`: signal mask; `kinds`: kinds asked for (`-od`, `-os`).
 ///
 /// Version 3 gives one list for each system ([`ObsTypes::set`]). Version 2 gives one list
-/// for all systems, in the order of `RNX_SYSTEMS`, with the names of [`version2_type`]
-/// and no duplicate ([`ObsTypes::set_version2`]). A list has at most 64 types
-/// (`MAXOBSTYPE`).
+/// for all systems, in the order G R E J S C I (C `navsys`, `src/convrnx.c:91-93`), with
+/// the names of [`version2_type`] and no duplicate ([`ObsTypes::set_version2`]). A list
+/// has at most 64 types (`MAXOBSTYPE`).
 ///
 /// # Errors
 ///
@@ -397,7 +400,7 @@ pub fn select_obs_types(
                 }
                 let name = format!("{letter}{}", code.rinex());
                 if *letter == 'C' && name.ends_with('N') {
-                    continue; // codeless, C line 436
+                    continue; // codeless, C `src/convrnx.c:436`
                 }
                 if is_version_2 {
                     let name = version2_type(version, system, &name);
@@ -591,8 +594,8 @@ mod tests {
         );
     }
 
-    /// `-nomask GL2X`, lines 558-560: only the listed signals go; a second `-nomask` and
-    /// a `-nomask` after `-mask` work on the state that is there.
+    /// `-nomask GL2X`, `convbin.c:558-560`: only the listed signals go; a second
+    /// `-nomask` and a `-nomask` after `-mask` work on the state that is there.
     #[test]
     fn mask_remove_listed() {
         let mut mask = SignalMask::new();
@@ -611,7 +614,7 @@ mod tests {
         assert!(mask.allows(System::Gps, Code::L1C));
     }
 
-    /// Letters of the systems of C `setmask` lines 330-337: G R E J S C I.
+    /// Letters of the systems of C `setmask` (`convbin.c:330-337`): G R E J S C I.
     #[test]
     fn mask_system_letters() {
         let rows = [
@@ -633,7 +636,8 @@ mod tests {
     }
 
     /// KD-OT1: each token that C skips gives an error with the token. Empty pieces are
-    /// skipped as C does (`strtok_r`, line 328). By hand from lines 329, 337, 339.
+    /// skipped as C does (`strtok_r`, `convbin.c:328`). By hand from `convbin.c:329`,
+    /// `337`, `339`.
     #[test]
     fn mask_bad_tokens_and_empty_pieces() {
         let bad = [
@@ -697,7 +701,7 @@ mod tests {
         for frequencies in 1..=7u8 {
             assert!(!frequency_allowed(frequencies, System::Gps, Code::L7Q));
         }
-        // `-f 0`: no bit, C line 606.
+        // `-f 0`: no bit, C `app/consapp/convbin/convbin.c:606`.
         assert!(!frequency_allowed(0, System::Gps, Code::L1C));
     }
 
@@ -720,7 +724,7 @@ mod tests {
         );
     }
 
-    /// A code with no frequency index has index -1 and goes first (C line 388,
+    /// A code with no frequency index has index -1 and goes first (`src/convrnx.c:388`,
     /// `idx1<idx2` is false for the pair `(L1C, L7Q)` and the codes swap). Kinds travel
     /// with the code.
     #[test]
@@ -731,10 +735,10 @@ mod tests {
     }
 
     /// The exchange loop of C is not stable. GPS `L1Z`, `L1E` have no letter in
-    /// `CPYWMNSLX` (priority 0, `src/rtkcmn.c:839`), `L1C` has 14. By hand, loop of lines
-    /// 383-391 on `[Z, E, C]`: pair (0,1) equal keys, kept; pair (0,2) `0>=14` false,
-    /// swap gives `[C, E, Z]`; pair (1,2) equal keys, kept. A stable sort gives
-    /// `[C, Z, E]`.
+    /// `CPYWMNSLX` (priority 0, `src/rtkcmn.c:839`), `L1C` has 14. By hand, loop of
+    /// `src/convrnx.c:383-391` on `[Z, E, C]`: pair (0,1) equal keys, kept; pair (0,2)
+    /// `0>=14` false, swap gives `[C, E, Z]`; pair (1,2) equal keys, kept. A stable sort
+    /// gives `[C, Z, E]`.
     #[test]
     fn sort_is_the_exchange_loop_of_c() {
         let mut entries: Vec<(Code, ObsKinds)> = [Code::L1Z, Code::L1E, Code::L1C]
@@ -763,7 +767,7 @@ mod tests {
         ];
         let types = select_all(304, &seen, &RNX_SYSTEMS);
         // L1C and L1N (priority 14 and 9), L2W, L5Q; `C1N` is codeless (line 436); L7Q
-        // has no frequency (line 409-411).
+        // has no frequency (lines 409-411).
         let expected = types_3(
             System::Gps,
             &[
@@ -771,7 +775,7 @@ mod tests {
             ],
         );
         assert_eq!(types, expected);
-        // Kinds asked for: code and phase only (C default, line 434).
+        // Kinds asked for: code and phase only (C default, `convbin.c:434`).
         let types =
             select_obs_types(304, &seen, &RNX_SYSTEMS, 6, &SignalMask::new(), kinds("CL")).unwrap();
         let expected = types_3(System::Gps, &["C1C", "L1C", "L1N", "C2W", "L2W", "L5Q"]);
@@ -819,7 +823,7 @@ mod tests {
     }
 
     /// Version 2: one list for all systems in the order GPS, GLONASS, no duplicate. By
-    /// hand from lines 438-449: 2.11 keeps `C1`, 2.12 gives `CA` and `P1`.
+    /// hand from `src/convrnx.c:438-449`: 2.11 keeps `C1`, 2.12 gives `CA` and `P1`.
     #[test]
     fn select_version_2_one_list() {
         let seen = [
@@ -831,8 +835,8 @@ mod tests {
             (System::Gps, Code::L2W, kinds("CL")),
         ];
         let systems = [System::Gps, System::Glonass];
-        // 2.11: GPS C1 L1; then P1 (C1W), L1 is a duplicate; then P2 (C2W) L2; GLONASS
-        // C1 and L1 are duplicates, C2 is new, L2 is a duplicate.
+        // 2.11: GPS C1 L1; then P1 (C1W), L1 is a duplicate; then P2 (C2W) L2; GLONASS C1
+        // and L1 are duplicates, C2 is new, L2 is a duplicate.
         assert_eq!(
             select_all(211, &seen, &systems),
             types_2(&["C1", "L1", "P1", "P2", "L2", "C2"])
@@ -850,7 +854,7 @@ mod tests {
     }
 
     /// `systems` gates the lists of version 3, and the mask and `-f` filter the codes. By
-    /// hand from lines 406, 412-414.
+    /// hand from `src/convrnx.c:406`, `412-414`.
     #[test]
     fn select_systems_mask_and_frequencies() {
         let seen = [
@@ -909,7 +913,7 @@ mod tests {
         assert_eq!(removed, expected);
     }
 
-    /// KD-OT2 and the version check.
+    /// KD-OT2 and KD-OT3.
     #[test]
     fn select_input_errors() {
         let mask = SignalMask::new();
@@ -929,13 +933,13 @@ mod tests {
         assert!(matches!(result, Err(Error::UnsupportedVersion { .. })));
     }
 
-    /// At most 64 types in a list (`nobs<MAXOBSTYPE`, lines 447, 451). GPS 3.05 has 22
-    /// codes in the table `ver3code` (`src/convrnx.c:101`): 88 types with 4 kinds, 86
-    /// when the codeless `C1N` and `C2N` are left out. The sort order is by frequency and
-    /// by priority (`codepris` GPS L1 `CPYWMNSLX`, L2 `CPYWMNDLSX`, `src/rtkcmn.c:271`);
-    /// the types of the first codes in that order: 1C 1P 1Y 1W 1M (4 each), 1N (3), 1S 1L
-    /// 1X (4 each) = 35; 2C 2P 2Y 2W 2M (4 each) = 55; 2N (3) = 58; 2D (4) = 62; 2L gives
-    /// 2 of 4, to 64.
+    /// At most 64 types in a list (`nobs<MAXOBSTYPE`, `src/convrnx.c:447`, `451`). GPS
+    /// 3.05 has 22 codes in the table `ver3code` (`src/convrnx.c:101`): 88 types with 4
+    /// kinds, 86 when the codeless `C1N` and `C2N` are left out. The sort order is by
+    /// frequency and by priority (`codepris` GPS L1 `CPYWMNSLX`, L2 `CPYWMNDLSX`,
+    /// `src/rtkcmn.c:271`); the types of the first codes in that order: 1C 1P 1Y 1W 1M (4
+    /// each), 1N (3), 1S 1L 1X (4 each) = 35; 2C 2P 2Y 2W 2M (4 each) = 55; 2N (3) = 58;
+    /// 2D (4) = 62; 2L gives 2 of 4, to 64.
     #[test]
     fn select_cap_of_64() {
         let order = [
