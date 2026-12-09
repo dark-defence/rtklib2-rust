@@ -4,6 +4,10 @@ on:
   push:
     branches: ['**']
   pull_request:
+  # Why: new advisory can come with no code change. Weekly run on main (time
+  # in UTC); only job "audit" runs on this event.
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
@@ -16,6 +20,8 @@ defaults:
 jobs:
   check:
     name: check (${{ matrix.os }}, ${{ matrix.toolchain }})
+    # Why: weekly run is for job "audit" only.
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -114,7 +120,6 @@ jobs:
       # every solution line of the 20 stored RTK runs is the whole C text (rule RT,
       # crates/rtklib2-formats/tests/rtk_reference.rs). The draw tests of
       # rtklib2-gui need debug assertions, so they do not run in this step.
-      - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
       - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
 
   # Why: checks every package of Cargo.lock against RustSec advisory database
