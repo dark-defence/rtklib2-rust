@@ -42,8 +42,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::Error;
-use crate::path::StreamPath;
-use crate::stream::{ByteStream, StreamOptions, StreamState};
+use crate::path::{Direction, StreamPath};
+use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
 const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
@@ -505,6 +505,41 @@ pub struct StreamServer {
 }
 
 impl StreamServer {
+    /// Opens the paths of `config` and starts the server.
+    ///
+    /// The input opens first, then each output in order: the path check (KD-SV1) and
+    /// the open, as C does stream by stream (`src/streamsvr.c` lines 675-696); then
+    /// the logs (KD-SV2). The input opens for [`Direction::Input`], an output and a log
+    /// for [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
+    /// connects at its first read or write. A stream or a log that cannot open is an
+    /// error, and the streams opened before it are closed.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
+    /// is the input path; the errors of [`open_stream`], also for a log; [`Error::Io`]
+    /// when a thread cannot start.
+    pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
+        config.check()?;
+        let options = config.options.clone().checked();
+        let input = open_stream(&config.input.path, Direction::Input, &options)?;
+        let mut outputs = Vec::new();
+        for (index, spec) in config.outputs.iter().enumerate() {
+            if output_is_input(&config.input.path, &spec.path) {
+                return Err(Error::OutputPath(index + 1));
+            }
+            outputs.push(open_stream(&spec.path, Direction::Output, &options)?);
+        }
+        let mut logs = Vec::new();
+        for spec in std::iter::once(&config.input).chain(&config.outputs) {
+            logs.push(match &spec.log {
+                Some(log) => Some(open_stream(log, Direction::Output, &options)?),
+                None => None,
+            });
+        }
+        StreamServer::start_streams(config, input, outputs, logs)
+    }
+
     /// Starts a server on streams that the caller opened. The paths of `config` are
     /// not opened. `logs` has one entry for each stream, the input first.
     ///
@@ -763,5 +798,81 @@ mod tests {
         let tcp = path("tcpcli://127.0.0.1:2101");
         assert!(output_is_input(&tcp, &tcp.clone()));
         assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
+    }
+
+    /// A folder under the temp folder that is removed on drop.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir =
+                std::env::temp_dir().join(format!("rtklib2-server-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("make the test folder");
+            TempDir(dir)
+        }
+
+        fn text(&self, name: &str) -> String {
+            self.0.join(name).to_str().expect("path text").to_owned()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn start_error(config: ServerConfig) -> Error {
+        match StreamServer::start(config) {
+            Ok(_) => panic!("start must fail"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn check_makes_no_file() {
+        let dir = TempDir::new("check");
+        let mut config = config("tcpcli://127.0.0.1:2101", &["tcpcli://127.0.0.1:2102"]);
+        config.outputs[0].log = Some(path(&dir.text("log")));
+        config.check().expect("a valid configuration");
+        config.input.log = Some(path("tcpsvr://:2101"));
+        assert!(matches!(config.check(), Err(Error::LogPath(0))));
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn output_that_is_the_input_is_an_error_before_its_open() {
+        let dir = TempDir::new("same");
+        let input = dir.text("a");
+        std::fs::write(&input, b"x").expect("make the input");
+        let same = format!("{input}::S=1");
+        assert!(matches!(
+            start_error(config(&input, &[&same])),
+            Error::OutputPath(1)
+        ));
+    }
+
+    #[test]
+    fn missing_input_is_an_open_error_before_the_path_check() {
+        let dir = TempDir::new("missing");
+        let input = dir.text("missing");
+        let same = format!("{input}::S=1");
+        assert!(matches!(
+            start_error(config(&input, &[&same])),
+            Error::Open { .. }
+        ));
+    }
+
+    #[test]
+    fn log_that_cannot_open_is_an_open_error() {
+        let dir = TempDir::new("log");
+        let folder = dir.text("folder");
+        std::fs::create_dir(&folder).expect("make the folder");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let mut config = config(&format!("tcpcli://127.0.0.1:{port}"), &[&dir.text("out")]);
+        config.input.log = Some(path(&folder));
+        assert!(matches!(start_error(config), Error::Open { .. }));
     }
 }
