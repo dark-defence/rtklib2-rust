@@ -385,4 +385,51 @@ mod tests {
             ]
         );
     }
+
+    /// The bias rule of `src/rtcm3e.c:2628-2631` with values worked out by hand: the unit is
+    /// 0.02 m, so 655.34 m is 32767 units and 655.35 m is 32767.5, which rounds to 32768.
+    #[test]
+    fn bias_is_rounded_and_invalid_outside_the_field() {
+        for (bias, units) in [
+            (655.34, 32767),
+            (655.33, 32767),
+            (655.35, -32768),
+            (-655.34, -32767),
+            (-655.35, -32767),
+            (-655.36, -32768),
+            (1e300, -32768),
+            (-1e300, -32768),
+            (f64::INFINITY, -32768),
+            (f64::NEG_INFINITY, -32768),
+            (f64::NAN, -32768),
+        ] {
+            assert_eq!(bias_units(bias), units, "{bias}");
+        }
+    }
+
+    /// Message 1230 = 0x4CE, id 0: 4C E0 00, then the flag, 3 zero bits and the mask 1111
+    /// in byte 3, then 4 times 16 bits.
+    #[test]
+    fn message_1230_has_the_c_layout() {
+        let mut encoder = Rtcm3Encoder::new();
+        let frame = encoder.encode(1230, false).unwrap();
+        assert_eq!(
+            frame.payload(),
+            [0x4C, 0xE0, 0x00, 0x0F, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let station = StationInfo {
+            glonass_code_phase_align: true,
+            // 32767 units, -1 unit, 0, invalid
+            glonass_code_phase_bias: [655.34, -0.02, 0.0, 1e300],
+            ..StationInfo::default()
+        };
+        encoder.set_station(station);
+        let frame = encoder.encode(1230, false).unwrap();
+        assert_eq!(
+            frame.payload(),
+            [
+                0x4C, 0xE0, 0x00, 0x8F, 0x7F, 0xFF, 0xFF, 0xFF, 0, 0, 0x80, 0
+            ]
+        );
+    }
 }
