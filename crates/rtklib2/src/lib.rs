@@ -19,6 +19,14 @@
 //!   a known baseline length and the time interpolation of the base.
 //! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
 //!   columns ([`pos::PosWriter`]).
+//! - Write RINEX 2 and RINEX 3 observation and navigation text
+//!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
+//!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
+//!   [`rinex::write_glonass_ephemeris`]).
+//!
+//! The other modules of `rtklib2-formats` (for example RTCM 3 and u-blox UBX) and the
+//! crate `rtklib2-stream` (serial port, TCP, NTRIP and file streams) are not
+//! re-exported here; add those crates to use them.
 //!
 //! The tests compare the solutions with the stored output of the C program RTKLIB-EX
 //! epoch by epoch: for the single point position GPS data and one hour of the station
