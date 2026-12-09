@@ -143,23 +143,40 @@ pub(crate) fn write_before<W: TimedWrite>(
     Ok(())
 }
 
-/// TCP connect with a limit for the whole call over all addresses of the name.
-pub(crate) fn tcp_connect(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, Error> {
+/// The addresses of a host name or an address text, in the order of the system. The
+/// lookup has no time limit (KD-TC2). The client uses it apart from the connect, so a
+/// name error is told from a connect error (C `gentcp` lines 1201-1209 against
+/// `consock` lines 1443-1449).
+pub(crate) fn lookup(host: &str, port: u16) -> Result<Vec<SocketAddr>, Error> {
+    Ok((host, port).to_socket_addrs()?.collect())
+}
+
+/// Connects to the first of `addresses` that takes the connection, with a limit
+/// `deadline` for the whole call. An empty list is an `InvalidInput` error.
+pub(crate) fn connect_first(
+    addresses: &[SocketAddr],
+    deadline: Instant,
+) -> Result<TcpStream, Error> {
     let mut last = io_error(
         std::io::ErrorKind::InvalidInput,
         "no address for the host name",
     );
-    for address in (host, port).to_socket_addrs()? {
+    for address in addresses {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(io_error(std::io::ErrorKind::TimedOut, "connect timeout"));
         }
-        match TcpStream::connect_timeout(&address, left) {
+        match TcpStream::connect_timeout(address, left) {
             Ok(stream) => return Ok(stream),
             Err(error) => last = Error::Io(error),
         }
     }
     Err(last)
+}
+
+/// TCP connect with a limit for the whole call over all addresses of the name.
+pub(crate) fn tcp_connect(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, Error> {
+    connect_first(&lookup(host, port)?, deadline)
 }
 
 /// The address that a `tcpsvr` stream listens on: every address of the host, `0.0.0.0`
@@ -835,5 +852,41 @@ mod tests {
         assert_eq!(kind_of(run(vec![Ok(0)]).0), ErrorKind::WriteZero);
         let reset = run(vec![error(ErrorKind::ConnectionReset)]).0;
         assert_eq!(kind_of(reset), ErrorKind::ConnectionReset);
+    }
+
+    // Hand-made cases of the rules of `connect_first`; no C value (C takes one address).
+    #[test]
+    fn connect_first_with_no_address_or_no_time() {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        match connect_first(&[], deadline) {
+            Err(Error::Io(error)) => {
+                assert_eq!(error.kind(), ErrorKind::InvalidInput);
+                assert_eq!(error.to_string(), "no address for the host name");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // A deadline in the past: no connect is tried, so no network is needed.
+        let address: SocketAddr = "127.0.0.1:9".parse().expect("address");
+        match connect_first(&[address], Instant::now()) {
+            Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::TimedOut),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn lookup_and_connect_first_reach_a_listener() {
+        with_limit(|| {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("address").port();
+            let addresses = lookup("127.0.0.1", port).expect("lookup");
+            assert_eq!(
+                addresses,
+                ["127.0.0.1".parse::<Ipv4Addr>().expect("ip")]
+                    .map(|ip| SocketAddr::from((ip, port)))
+            );
+            let deadline = Instant::now() + WAIT_LIMIT;
+            let socket = connect_first(&addresses, deadline).expect("connect");
+            assert_eq!(socket.peer_addr().expect("peer").port(), port);
+        });
     }
 }
