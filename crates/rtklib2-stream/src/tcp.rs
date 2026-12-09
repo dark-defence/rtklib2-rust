@@ -515,6 +515,65 @@ mod tests {
         });
     }
 
+    // Selection rule: the first client in slot order with data wins, not the first that
+    // sent. B (slot 1) sends before A (slot 0); a wrong rule returns B first (C
+    // `readtcpsvr` lines 1346-1361).
+    #[test]
+    fn read_takes_first_slot_with_data() {
+        with_limit(|| {
+            let (mut server, address) = new_server();
+            let mut a = TcpStream::connect(address).expect("connect a");
+            // A must be accepted before B: wait for A's slot.
+            assert!(read_until_message(&mut server, "127.0.0.1"));
+            let mut b = TcpStream::connect(address).expect("connect b");
+            assert!(read_until_message(&mut server, "2 clients"));
+            b.write_all(b"bb").expect("write");
+            a.write_all(b"aa").expect("write");
+            // Wait until both bytes are in the sockets, with no read of the server.
+            let end = Instant::now() + WAIT_LIMIT;
+            for client in server.slots.iter().take(2).flatten() {
+                let mut byte = [0u8; 1];
+                while client.socket.peek(&mut byte).is_err() {
+                    assert!(Instant::now() < end, "data did not arrive");
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+            let mut buffer = [0u8; 8];
+            let read = server.read(&mut buffer).expect("read");
+            assert_eq!(&buffer[..read], b"aa");
+            let read = server.read(&mut buffer).expect("read");
+            assert_eq!(&buffer[..read], b"bb");
+        });
+    }
+
+    // Rule 2 and 3 (read part): with 32 clients a 33rd is not accepted (its bytes are
+    // not read); after one closes, the next call accepts it. Not accepted cannot be
+    // faster than a runner, so the first check holds on any speed.
+    #[test]
+    fn thirty_third_client_waits_for_a_free_slot() {
+        with_limit(|| {
+            let (mut server, address) = new_server();
+            let mut clients: Vec<TcpStream> = Vec::new();
+            for _ in 0..MAX_CLIENTS {
+                clients.push(TcpStream::connect(address).expect("connect"));
+            }
+            assert!(read_until_message(&mut server, "32 clients"));
+            let mut late = TcpStream::connect(address).expect("connect 33rd");
+            late.write_all(b"late").expect("write");
+            let mut buffer = [0u8; 16];
+            for _ in 0..5 {
+                assert_eq!(server.read(&mut buffer).expect("read"), 0);
+                assert_eq!(server.message().as_deref(), Some("32 clients"));
+            }
+            // One of the 32 closes: the read that sees it frees the slot.
+            drop(clients.remove(7));
+            assert!(read_until_message(&mut server, "31 clients"));
+            // A later call accepts the 33rd; no `Err` came back.
+            assert_eq!(read_bytes(&mut server, 4), b"late");
+            assert_eq!(server.message().as_deref(), Some("32 clients"));
+        });
+    }
+
     #[test]
     fn socket_options_set_nodelay() {
         with_limit(|| {
