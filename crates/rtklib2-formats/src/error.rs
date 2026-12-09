@@ -73,6 +73,13 @@ pub enum Error {
         /// `STR text`.
         field: &'static str,
     },
+    /// An RTCM 3 frame or message cannot be built or read.
+    Rtcm3 {
+        /// Message number, or 0 when the frame has none.
+        number: u16,
+        /// What is wrong.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -99,6 +106,7 @@ impl fmt::Display for Error {
                     "NTRIP request field {field} holds a CR, an LF or a 0 byte"
                 )
             }
+            Error::Rtcm3 { number, reason } => write!(f, "RTCM 3 message {number}: {reason}"),
         }
     }
 }
