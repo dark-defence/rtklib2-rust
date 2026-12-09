@@ -318,6 +318,74 @@ pub(crate) fn set_bitu(buff: &mut [u8], pos: usize, len: usize, data: u32) -> Op
     Some(())
 }
 
+/// Writes the signed value `data` in `len` bits at the bit position `pos`.
+///
+/// C: `setbits`, `src/rtkcmn.c:878-882`. The sign bit of the field is set for a negative
+/// value and cleared for the others, then the low `len` bits are written as by
+/// [`set_bitu`]. A field of 0 bits writes nothing and gives `Some(())`; a field wider than
+/// 32 bits or outside `buff` gives `None`.
+#[allow(dead_code)]
+pub(crate) fn set_bits(buff: &mut [u8], pos: usize, len: usize, data: i32) -> Option<()> {
+    if len == 0 {
+        return set_bitu(buff, pos, len, 0);
+    }
+    if len > MAX_FIELD_BITS {
+        return None;
+    }
+    let sign = 1_i32 << (len - 1);
+    let data = if data < 0 { data | sign } else { data & !sign };
+    set_bitu(buff, pos, len, data as u32)
+}
+
+/// A payload that grows while fields are written one after the other (the index `i` of the
+/// C encoders, `i+=len`). Bit 0 is the most significant bit of byte 0.
+#[allow(dead_code)]
+#[derive(Debug, Default)]
+pub(crate) struct BitWriter {
+    buff: Vec<u8>,
+    pos: usize,
+}
+
+#[allow(dead_code)]
+impl BitWriter {
+    /// A writer with no bits.
+    pub(crate) fn new() -> BitWriter {
+        BitWriter::default()
+    }
+
+    /// Makes room for `len` more bits, which are 0.
+    fn grow(&mut self, len: usize) {
+        self.buff.resize((self.pos + len).div_ceil(BYTE_BITS), 0);
+    }
+
+    /// Writes the low `len` bits of `data` ([`set_bitu`]) and moves on by `len` bits. A
+    /// field wider than 32 bits writes nothing, as C `setbitu` (`src/rtkcmn.c:873`).
+    pub(crate) fn unsigned(&mut self, len: usize, data: u32) {
+        debug_assert!(len <= MAX_FIELD_BITS);
+        self.grow(len);
+        let _ = set_bitu(&mut self.buff, self.pos, len, data);
+        self.pos += len;
+    }
+
+    /// Writes `data` in `len` bits ([`set_bits`]) and moves on by `len` bits.
+    pub(crate) fn signed(&mut self, len: usize, data: i32) {
+        debug_assert!(len <= MAX_FIELD_BITS);
+        self.grow(len);
+        let _ = set_bits(&mut self.buff, self.pos, len, data);
+        self.pos += len;
+    }
+
+    /// The number of bits written so far.
+    pub(crate) fn pos(&self) -> usize {
+        self.pos
+    }
+
+    /// The bytes of the payload: `ceil(pos / 8)` bytes, the unused bits are 0.
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.buff
+    }
+}
+
 /// Helpers of the unit tests of the decoders that make a record from chosen integers. They are
 /// not code of the decoders: the expected values of a test are an integer times an exact power
 /// of two, with the value of pi of the interface documents.
@@ -902,5 +970,52 @@ mod tests {
         assert!(get_bits_38(&buff, 10).is_some());
         assert_eq!(get_bits_38(&buff, 11), None);
         assert_eq!(get_bits_38(&buff, usize::MAX), None);
+    }
+
+    /// `setbits` of C (`src/rtkcmn.c:878-882`): the 16-bit patterns are worked out by hand.
+    #[test]
+    fn set_bits_writes_the_sign_bit_and_the_low_bits() {
+        // 40000 = 0x9C40: the sign bit 0x8000 is cleared, so 0x1C40.
+        // -40000 = 0xFFFF63C0: the sign bit is set, so the low 16 bits are 0xE3C0.
+        for (value, field) in [
+            (-1, 0xFFFF_u32),
+            (-32768, 0x8000),
+            (32767, 0x7FFF),
+            (40000, 0x1C40),
+            (-40000, 0xE3C0),
+        ] {
+            let mut buff = [0xA5_u8; 4];
+            assert_eq!(set_bits(&mut buff, 8, 16, value), Some(()));
+            assert_eq!(get_bitu(&buff, 8, 16), Some(field), "{value}");
+            assert_eq!((buff[0], buff[3]), (0xA5, 0xA5));
+        }
+        let mut buff = [0_u8; 4];
+        assert_eq!(set_bits(&mut buff, 0, 32, i32::MIN), Some(()));
+        assert_eq!(buff, [0x80, 0, 0, 0]);
+        let mut buff = [0xFF_u8; 4];
+        assert_eq!(set_bits(&mut buff, 3, 0, -1), Some(()));
+        assert_eq!(buff, [0xFF; 4]);
+        assert_eq!(set_bits(&mut buff, 0, 33, 1), None);
+        assert_eq!(buff, [0xFF; 4]);
+    }
+
+    /// The writer joins fields as the C index `i` does.
+    #[test]
+    fn bit_writer_joins_fields() {
+        // 1005 = 0x3ED in 12 bits, 611 = 0x263 in 12 bits: 3E D2 63.
+        let mut writer = BitWriter::new();
+        writer.unsigned(12, 1005);
+        writer.unsigned(12, 611);
+        assert_eq!(writer.pos(), 24);
+        assert_eq!(writer.into_bytes(), [0x3E, 0xD2, 0x63]);
+        let mut writer = BitWriter::new();
+        writer.unsigned(1, 1);
+        assert_eq!(writer.into_bytes(), [0x80]);
+        assert!(BitWriter::new().into_bytes().is_empty());
+        // -2 in 3 bits is 110, then 1 in 2 bits is 01: 1100 1000.
+        let mut writer = BitWriter::new();
+        writer.signed(3, -2);
+        writer.unsigned(2, 1);
+        assert_eq!(writer.into_bytes(), [0xC8]);
     }
 }
