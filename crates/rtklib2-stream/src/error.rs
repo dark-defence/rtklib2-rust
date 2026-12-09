@@ -49,11 +49,13 @@ pub enum Error {
     },
     /// The stream kind or a stream option is not supported yet. Holds its name.
     Unsupported(&'static str),
-    /// A file or a serial device cannot be opened. Holds its path and the error
-    /// of the operating system (C `file open error: <path>`, `src/stream.c` line
-    /// 622; `<device> open error (<errno>)`, line 467).
+    /// A file, a serial device or a TCP server address cannot be opened. Holds its
+    /// path and the error of the operating system (C `file open error: <path>`,
+    /// `src/stream.c` line 622; `<device> open error (<errno>)`, line 467;
+    /// `bind error (<errno>) : <port>`, line 1192).
     Open {
-        /// The path of the file, or the device name of the serial port.
+        /// The path of the file, the device name of the serial port, or the address
+        /// text of the TCP server.
         path: String,
         /// The error of the operating system.
         error: std::io::Error,
