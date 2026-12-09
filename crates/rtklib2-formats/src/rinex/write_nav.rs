@@ -112,3 +112,55 @@ const TEXT_NAVIC: &str = "I: IRNSS";
 const TEXT_SBAS: &str = "S: SBAS Payload";
 const TEXT_MIXED: &str = "M: Mixed";
 
+/// Significant digits of a record value. C: `outnavf`, `src/rinex.c:2605`.
+const NAV_DIGITS: u8 = 12;
+
+/// Significant digits of an ionosphere value. C: `src/rinex.c:2621`.
+const ION_DIGITS: u8 = 4;
+
+/// A value below this size is printed with exponent 0. C: `fabs(value)<1E-99`,
+/// `src/rinex.c:2598`.
+const NAV_ZERO_BELOW: f64 = 1e-99;
+
+/// Letter before the exponent. C: `NAVEXP`, `src/rinex.c:126`.
+const NAV_EXPONENT_LETTER: char = 'D';
+
+/// Seconds of a week. C: literal `604800.0`, `src/rinex.c:2880`.
+const WEEK_SECONDS: f64 = 604_800.0;
+
+/// Seconds of a day. C: literal `86400.0`, `src/rinex.c:2951`.
+const DAY_SECONDS: f64 = 86_400.0;
+
+/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01).
+/// Both origins are a Sunday 00:00, so the time of week is the same. C: `bdt0`,
+/// `src/rtkcmn.c:1749`; 9492 days.
+const BDT_WEEK_OFFSET: i32 = 1356;
+
+/// URA nominal values. C: `ura_nominal`, `src/rinex.c:145-148`.
+const URA_NOMINAL: [f64; 16] = [
+    2.0, 2.8, 4.0, 5.7, 8.0, 11.3, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0, 2048.0, 4096.0,
+    8192.0,
+];
+
+/// URA value for an index outside 0 to 14. C: `uravalue`, `src/rinex.c:206`.
+const URA_UNKNOWN: f64 = 8192.0;
+
+/// Largest URA index with a table value. C: `sva<15`, `src/rinex.c:206`.
+const URA_LAST_INDEX: i32 = 14;
+
+/// Value of SISA index outside the ranges. C: `sisa_value`, `src/rinex.c:218`, `223`.
+const SISA_UNKNOWN: f64 = -1.0;
+
+/// Km to m. C: literal `1E3`, `src/rinex.c:2972`.
+const KILO: f64 = 1e3;
+
+/// Mask of bit 0 of GLONASS health. C: `geph->svh & 1`, `src/rinex.c:2975`.
+const GLONASS_HEALTH_MASK: u32 = 1;
+
+/// Mask of extended health after the shift. C: `(geph->svh >> 1) & 7`,
+/// `src/rinex.c:2994`.
+const GLONASS_EXTENDED_MASK: u32 = 7;
+
+/// Fit value above which QZSS writes 1. C: `eph->fit>2?1.0:0.0`, `src/rinex.c:2886`.
+const QZSS_FIT_LIMIT: f64 = 2.0;
+
