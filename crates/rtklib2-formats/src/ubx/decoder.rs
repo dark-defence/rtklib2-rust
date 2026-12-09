@@ -25,11 +25,16 @@
 //! comes from the RAWX messages (`src/rcv/ublox.c:472-474`), see
 //! [`RawxDecoder::glonass_channel`].
 //!
-//! * KD-UD1 SFRBX messages before the first RAWX epoch wait (at most
-//!   [`EARLY_SUBFRAME_LIMIT`]) and are decoded with the time of the first epoch. C decodes
-//!   them at once, with the time that the converter or the server holds.
-//! * KD-UD2 A queue that is full drops the oldest message and counts it. The test oracle
-//!   `decode_ubx_log` of the tests of this crate has no limit.
+//! * KD-UD1 SFRBX before first RAWX epoch waits (KD-UD2), then is decoded in order with
+//!   time of first epoch; its events come just before that epoch event. C decodes at once
+//!   with `raw->time`: in a `convbin` pass 0 until first message with time (`init_raw`,
+//!   `src/convrnx.c:1369-1377`, `src/rcvraw.c:1312`). C GPS LNAV week reads no `raw->time`
+//!   (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`). Values that C takes from
+//!   `raw->time` can differ: GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week
+//!   (`adj_utcweek`, `src/rcv/ublox.c:880`).
+//! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
+//!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
+//!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
