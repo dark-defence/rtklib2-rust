@@ -18,6 +18,7 @@ use rtklib2_core::time::Time;
 
 /// Message numbers of the ephemeris messages.
 pub(super) const TYPE_1019: u16 = 1019;
+pub(super) const TYPE_1044: u16 = 1044;
 
 /// Half a week (s) (`302400.0`, `src/rtcm3.c:869-870`).
 const HALF_WEEK: f64 = 302_400.0;
@@ -42,6 +43,19 @@ const BODY_1019_BITS: usize = 476;
 /// number that C adds (`prn+=80`).
 const SBAS_FIRST_PRN_1019: u32 = 40;
 const SBAS_PRN_OFFSET_1019: u32 = 80;
+
+/// Bits of a 1044 body after the number (`i+473<=rtcm->len*8`, `src/rtcm3.c:1234`).
+const BODY_1044_BITS: usize = 473;
+
+/// Number that C adds to the 4-bit PRN of 1044 (`getbitu(...)+192`, `src/rtcm3.c:1235`).
+const QZSS_PRN_OFFSET: u32 = 192;
+
+/// Fit interval of 1044 in hours for the fit flag 0 and 1 (`getbitu(...)?4:2`,
+/// `src/rtcm3.c:1263`).
+const FIT_1044_H: [f64; 2] = [2.0, 4.0];
+
+/// The L2 P data flag of a QZSS record (`eph.flag=1`, `src/rtcm3.c:1290`).
+const QZSS_FLAG: i32 = 1;
 
 /// Fit interval of 1019 in hours for the fit flag 0 and 1 (`getbitu(...)?6:4`,
 /// `src/rtcm3.c:845`).
@@ -267,6 +281,89 @@ impl Rtcm3Decoder {
         };
         // unchanged (`src/rtcm3.c:876`)
         if eph.iode == self.stored_iode(satellite) {
+            return Ok(Rtcm3Output::NoData);
+        }
+        Ok(self.store_kepler(eph))
+    }
+
+    /// Decodes a 1044 message: C `decode_type1044` (`src/rtcm3.c:1227-1299`).
+    pub(super) fn decode_1044(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        check_length(frame, BODY_1044_BITS)?;
+        let number = frame.number();
+        let mut f = Fields::new(frame);
+        let prn = f.unsigned(4)? + QZSS_PRN_OFFSET;
+        let toc = f.real(16)? * TIME_UNIT_16;
+        let f2 = f.signed(8)? * P2_55;
+        let f1 = f.signed(16)? * P2_43;
+        let f0 = f.signed(22)? * P2_31;
+        let iode = f.unsigned(8)?;
+        let crs = f.signed(16)? * P2_5;
+        let deln = f.signed(16)? * P2_43 * SC2RAD;
+        let m0 = f.signed(32)? * P2_31 * SC2RAD;
+        let cuc = f.signed(16)? * P2_29;
+        let e = f.real(32)? * P2_33;
+        let cus = f.signed(16)? * P2_29;
+        let sqrt_a = f.real(32)? * P2_19;
+        let toes = f.real(16)? * TIME_UNIT_16;
+        let cic = f.signed(16)? * P2_29;
+        let omg0 = f.signed(32)? * P2_31 * SC2RAD;
+        let cis = f.signed(16)? * P2_29;
+        let i0 = f.signed(32)? * P2_31 * SC2RAD;
+        let crc = f.signed(16)? * P2_5;
+        let omg = f.signed(32)? * P2_31 * SC2RAD;
+        let omgd = f.signed(24)? * P2_43 * SC2RAD;
+        let idot = f.signed(14)? * P2_43 * SC2RAD;
+        let code = f.unsigned(2)?;
+        let week = f.unsigned(10)?;
+        let sva = f.unsigned(4)?;
+        let svh = f.unsigned(6)?;
+        let tgd = f.signed(8)? * P2_31;
+        let iodc = f.unsigned(10)?;
+        let fit = FIT_1044_H[f.unsigned(1)? as usize];
+        let satellite = satellite(System::Qzss, prn, number)?;
+        let time = self.time_for(number)?;
+        let week = i32::try_from(full_week(week, time)).map_err(|_| time_error(number))?;
+        let week = self.week_near_time(week, toes, number)?;
+        let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
+        let toc = Time::from_gps_week(week, toc).map_err(|_| time_error(number))?;
+        let eph = Ephemeris {
+            iode: iode as i32,
+            iodc: iodc as i32,
+            sva: sva as u8,
+            svh,
+            week,
+            code: code as i32,
+            flag: QZSS_FLAG,
+            a: sqrt_a * sqrt_a,
+            e,
+            i0,
+            omg0,
+            omg,
+            m0,
+            deln,
+            omgd,
+            idot,
+            crc,
+            crs,
+            cuc,
+            cus,
+            cic,
+            cis,
+            toes,
+            fit,
+            f0,
+            f1,
+            f2,
+            ..blank(satellite, [toe, toc, time], GroupDelay::Tgd(tgd))
+        };
+        // unchanged (`src/rtcm3.c:1292-1293`)
+        let unchanged = self
+            .ephemerides
+            .kepler
+            .get(&satellite)
+            .map_or((0, 0), |stored| (stored.iode, stored.iodc))
+            == (eph.iode, eph.iodc);
+        if unchanged {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph))
