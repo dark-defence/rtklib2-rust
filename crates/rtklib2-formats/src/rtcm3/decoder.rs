@@ -2,6 +2,7 @@
 
 //! The RTCM 3 decoder: the state of C `rtcm_t` and the dispatch of `decode_rtcm3`.
 
+use super::eph::EphemerisTables;
 use super::frame::Rtcm3Frame;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
@@ -57,6 +58,8 @@ pub struct Rtcm3Decoder {
     pub(super) station_filter: Option<u16>,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
+    /// C `rtcm->nav.eph` and `rtcm->nav.geph`: the last ephemeris of each satellite.
+    pub(super) ephemerides: EphemerisTables,
 }
 
 impl Rtcm3Decoder {

@@ -34,6 +34,7 @@
 //! ```
 
 mod decoder;
+mod eph;
 mod frame;
 mod station;
 
