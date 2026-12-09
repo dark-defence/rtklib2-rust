@@ -1247,4 +1247,20 @@ mod tests {
         assert_eq!(result.expect("all"), 10);
         assert_eq!(socket.writes, [10, 10]);
     }
+
+    // Rule 11 (client socket): TCP_NODELAY (C `setsock` line 1037). Connecting to a
+    // listener that never accepts is enough: the connection waits in its queue.
+    #[test]
+    fn client_socket_has_nodelay_and_the_poll_read_timeout() {
+        with_limit(|| {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("address").port();
+            let mut client =
+                TcpClientStream::new("127.0.0.1", port, &StreamOptions::default()).expect("new");
+            assert!(client.ready());
+            let socket = client.socket.as_ref().expect("socket");
+            assert!(socket.nodelay().expect("nodelay"));
+            assert_eq!(socket.read_timeout().expect("timeout"), Some(POLL_TIME));
+        });
+    }
 }

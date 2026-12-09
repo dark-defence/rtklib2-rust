@@ -11,7 +11,8 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::time::{Duration, Instant};
 
-use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState};
+use rtklib2_stream::path::{Direction, parse_stream};
+use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 use rtklib2_stream::tcp::TcpClientStream;
 
 mod loopback;
@@ -175,4 +176,40 @@ fn client_without_listener_waits_and_says_why() {
     assert_eq!(client.state(), StreamState::Waiting);
     let message = client.message().expect("message");
     assert!(message.starts_with("connect error ("), "{message}");
+}
+
+/// Rule 8: a connection that is open with no data and no timeout gives `Ok(0)` and
+/// stays connected (a timeout of a read is not an end of stream, rule E13).
+#[test]
+fn client_with_no_timeout_stays_connected_without_data() {
+    let (listener, address) = listener();
+    let mut client = client_to(address, None);
+    read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
+    let _peer = accept_before(&listener);
+    let mut buffer = [0u8; 8];
+    for _ in 0..3 {
+        assert_eq!(client.read(&mut buffer).expect("read"), 0);
+        assert!(matches!(
+            client.state(),
+            StreamState::Connected | StreamState::Active
+        ));
+    }
+    assert_eq!(client.message().as_deref(), Some("127.0.0.1"));
+}
+
+/// Rule 16: `open_stream` makes a `tcpcli` stream that reads the bytes of the test
+/// listener in order.
+#[test]
+fn open_stream_tcpcli_reads_the_bytes_of_the_peer() {
+    let (listener, address) = listener();
+    let text = format!("tcpcli://127.0.0.1:{}", address.port());
+    let (path, _) = parse_stream(&text, Direction::Input).expect("path");
+    let mut stream = open_stream(&path, Direction::Input, &options(None)).expect("open");
+    assert_eq!(stream.state(), StreamState::Waiting);
+    read_while(&mut *stream, |s, _| s.state() != StreamState::Waiting);
+    let mut peer = accept_before(&listener);
+    peer.write_all(b"one").expect("peer write");
+    peer.write_all(b"two").expect("peer write");
+    let bytes = read_while(&mut *stream, |_, bytes| bytes.len() >= 6);
+    assert_eq!(bytes, b"onetwo");
 }
