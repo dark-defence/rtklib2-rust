@@ -37,6 +37,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::Error;
 use crate::path::StreamPath;
 use crate::stream::{StreamOptions, StreamState};
 
@@ -145,6 +146,65 @@ impl ServerStatus {
             }
         }
         text
+    }
+}
+
+/// Most outputs of the server (C `MAXSTR` 5 streams with the input,
+/// `app/consapp/str2str/str2str.c` lines 39 and 319).
+const MAX_OUTPUTS: usize = 4;
+
+impl ServerConfig {
+    /// Checks the configuration without opening a stream: the number of outputs, the
+    /// relay back and the logs (KD-SV2 of [`crate::server`]). [`StreamServer::start`]
+    /// and [`StreamServer::start_streams`] run it first. The output path check comes
+    /// later, with the opens, as in C.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutputCount`], [`Error::RelayBack`], [`Error::LogNotAllowed`] or
+    /// [`Error::LogPath`].
+    pub fn check(&self) -> Result<(), Error> {
+        if !(1..=MAX_OUTPUTS).contains(&self.outputs.len()) {
+            return Err(Error::OutputCount(self.outputs.len()));
+        }
+        if let Some(number) = self.relay_back {
+            if !(1..=self.outputs.len()).contains(&number) {
+                return Err(Error::RelayBack(number));
+            }
+        }
+        let specs = || {
+            std::iter::once(&self.input)
+                .chain(&self.outputs)
+                .enumerate()
+        };
+        for (index, spec) in specs() {
+            let file_or_stdio = matches!(spec.path, StreamPath::File(_) | StreamPath::Stdio);
+            if spec.log.is_some() && file_or_stdio {
+                return Err(Error::LogNotAllowed(index));
+            }
+        }
+        for (index, spec) in specs() {
+            if spec
+                .log
+                .as_ref()
+                .is_some_and(|log| !matches!(log, StreamPath::File(_)))
+            {
+                return Err(Error::LogPath(index));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// True when `output` is the input path (C `strsvrstart`, `src/streamsvr.c` lines
+/// 674-684; KD-SV1). Standard input has an empty text, which C does not compare. Two
+/// files are compared by their `path` only (C cuts the text at the first `::`); other
+/// kinds by the whole typed path.
+fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
+    match (input, output) {
+        (StreamPath::Stdio, _) => false,
+        (StreamPath::File(input), StreamPath::File(output)) => input.path == output.path,
+        _ => input == output,
     }
 }
 
@@ -277,5 +337,61 @@ mod tests {
         counter.write(0, ms(start, 2_001));
         assert_eq!(counter.write_rate, 3_998);
         assert_eq!(counter.write_bytes, 1000);
+    }
+
+    use crate::path::{Direction, parse_stream};
+
+    fn path(text: &str) -> StreamPath {
+        parse_stream(text, Direction::Input).expect("stream text").0
+    }
+
+    fn spec(text: &str) -> StreamSpec {
+        StreamSpec::new(path(text))
+    }
+
+    fn config(input: &str, outputs: &[&str]) -> ServerConfig {
+        ServerConfig::new(spec(input), outputs.iter().map(|o| spec(o)).collect())
+    }
+
+    #[test]
+    fn check_gives_each_variant() {
+        let tcp = "tcpcli://127.0.0.1:2101";
+        assert!(config(tcp, &["file://a"]).check().is_ok());
+        assert!(matches!(
+            config(tcp, &[]).check(),
+            Err(Error::OutputCount(0))
+        ));
+        let five = ["file://a"; 5];
+        assert!(matches!(
+            config(tcp, &five).check(),
+            Err(Error::OutputCount(5))
+        ));
+        for (number, expected) in [(0, 0), (3, 3)] {
+            let mut two = config(tcp, &["file://a", "file://b"]);
+            two.relay_back = Some(number);
+            assert!(matches!(two.check(), Err(Error::RelayBack(n)) if n == expected));
+        }
+        let mut with_log = config("file://in", &["file://a"]);
+        with_log.input.log = Some(path("file://log"));
+        assert!(matches!(with_log.check(), Err(Error::LogNotAllowed(0))));
+        let mut stdio = config(tcp, &[""]);
+        stdio.outputs[0].log = Some(path("file://log"));
+        assert!(matches!(stdio.check(), Err(Error::LogNotAllowed(1))));
+        let mut not_file = config(tcp, &["file://a"]);
+        not_file.input.log = Some(path("tcpsvr://:2101"));
+        assert!(matches!(not_file.check(), Err(Error::LogPath(0))));
+    }
+
+    #[test]
+    fn output_path_check_follows_the_input_kind() {
+        // Two files clash on the path alone, whatever the `::` options.
+        assert!(output_is_input(&path("file://a"), &path("file://a::S=1")));
+        assert!(!output_is_input(&path("file://a"), &path("file://b")));
+        // Standard input: no check, also for standard output.
+        assert!(!output_is_input(&path(""), &path("")));
+        // Other kinds: the whole typed path.
+        let tcp = path("tcpcli://127.0.0.1:2101");
+        assert!(output_is_input(&tcp, &tcp.clone()));
+        assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
     }
 }
