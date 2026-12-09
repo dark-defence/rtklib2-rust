@@ -2,7 +2,7 @@
 //!
 //! Expected values come from three sources, named at each test:
 //! - the stored extract of the trace of the C program `rnx2rtkp` built from the
-//!   reference commit (`testdata/reference/spp_gps_0759_trace.txt`, task RR-3);
+//!   reference commit (`testdata/reference/spp_gps_0759_trace.txt`);
 //! - the lines of the stored input files `testdata/rinex/07590920.05n` and
 //!   `testdata/rinex/07590920.05o`;
 //! - the C source of the reference commit (`src/rinex.c`), for the rules. The C chain
@@ -333,10 +333,10 @@ fn other_file_types_give_wrong_file_type() {
     ));
 }
 
-// Source: known difference K7 (design, section 7): C ignores a file without `END OF
-// HEADER` (`readrnxh` returns 0, `src/rinex.c:732`) or without a version line
-// (`readrnxfp` returns 0 for the blank type, `src/rinex.c:1674-1675`), and reads a
-// version that does not parse as 0.0 (`src/rinex.c:673`).
+// Source: known difference K7: C ignores a file without `END OF HEADER` (`readrnxh`
+// returns 0, `src/rinex.c:732`) or without a version line (`readrnxfp` returns 0
+// for the blank type, `src/rinex.c:1674-1675`), and reads a version that does not
+// parse as 0.0 (`src/rinex.c:673`).
 #[test]
 fn header_errors() {
     // No END OF HEADER.
@@ -387,8 +387,8 @@ fn klobuchar_missing_lines() {
     assert_eq!(klobuchar.beta, [8.8060e4, 1.6380e4, -1.9660e5, -1.3110e5]);
 }
 
-// Source: known difference K7 (design, section 7): C `readrnxnav` returns 0 for a file
-// with no record (`src/rinex.c:1556`); this reader gives an empty `Navigation`.
+// Source: known difference K7: C `readrnxnav` returns 0 for a file with no record
+// (`src/rinex.c:1556`); this reader gives an empty `Navigation`.
 #[test]
 fn header_only_file_is_an_empty_navigation() {
     let nav = parse(&standard_header()).unwrap();
@@ -468,7 +468,8 @@ fn integer_values_keep_their_whole_part_and_sign() {
 // (`src/rtkcmn.c:400`, `:403`) and no record (`src/rinex.c:1207-1210`); the record is read
 // and dropped. Source of 161: the file has 162 records (12 + 162 x 8 lines; `4 uniqeph:
 // n=162` of testdata/reference/spp_gps_0759_trace.txt) and no two of them share satellite,
-// toe and IODE, so one dropped record leaves 161 by the C rules and by D11.
+// toe and IODE, so one dropped record leaves 161 by the C rules and by the removal of later
+// twins in the core.
 #[test]
 fn prn_outside_gps_and_the_qzss_extension_skips_the_record() {
     for prn in [" 0", "33", "  ", "99"] {
@@ -526,7 +527,7 @@ fn stored_file_cut_after_every_line_never_panics() {
     }
 }
 
-// Source: the rule of RR-9 (design section 6): bad input never panics. No C result.
+// Source: the rule that bad input never panics. No C result.
 #[test]
 fn stored_file_cut_inside_lines_never_panics() {
     let text = stored_text();
@@ -536,9 +537,9 @@ fn stored_file_cut_inside_lines_never_panics() {
     }
 }
 
-// Source: the rule of RR-9 (design section 6): bad input never panics. A byte that
-// is not UTF-8 is not a number; this is known difference K7 (C reads 0.0 or a prefix,
-// `str2num`, `src/rtkcmn.c:1576`).
+// Source: the rule that bad input never panics. A byte that is not UTF-8 is not a
+// number; this is known difference K7 (C reads 0.0 or a prefix, `str2num`,
+// `src/rtkcmn.c:1576`).
 #[test]
 fn bytes_that_are_not_utf8_never_panic() {
     let mut bytes = standard_header().into_bytes();
@@ -596,8 +597,8 @@ fn navigation_new_does_the_sorting_and_the_dedup() {
     assert!(ttrs.windows(2).all(|w| w[0] <= w[1]));
 }
 
-// Source: the rule of RR-9 (design section 6): an error is a typed `Result`. C has no
-// such case: `fopen` fails and `readrnxfile` returns 0 (`src/rinex.c:1695-1697`).
+// Source: the rule that an error is a typed `Result`. C has no such case: `fopen`
+// fails and `readrnxfile` returns 0 (`src/rinex.c:1695-1697`).
 #[test]
 fn missing_file_gives_io_error() {
     let path = testdata("rinex").join("no_such_file.05n");
@@ -694,11 +695,11 @@ fn blank_values_inside_a_record_are_zero() {
     assert_eq!(eph.svh, 0);
 }
 
-// Known difference K7 (design, section 7). A value that starts behind the end of its
-// line: this reader reads 0.0 (a blank value). C reads the bytes that an earlier line
-// left in the buffer of `readrnxnavb`, because `str2num(p,0,19)` with a start of 0
-// skips the length check (`src/rinex.c:1458`, `src/rtkcmn.c:1583`); `fgets` writes only
-// the text of the new line and its NUL.
+// Known difference K7. A value that starts behind the end of its line: this reader
+// reads 0.0 (a blank value). C reads the bytes that an earlier line left in the buffer
+// of `readrnxnavb`, because `str2num(p,0,19)` with a start of 0 skips the length check
+// (`src/rinex.c:1458`, `src/rtkcmn.c:1583`); `fgets` writes only the text of the new
+// line and its NUL.
 //
 // The test line 4 is "   \n" (3 blanks). `fgets` puts `\n` at index 3 and NUL at index
 // 4 of the buffer; the bytes from index 5 on are those of line 3

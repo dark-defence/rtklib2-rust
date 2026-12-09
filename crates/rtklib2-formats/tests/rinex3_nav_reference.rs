@@ -1,9 +1,9 @@
-//! Tests of the RINEX 3 and RINEX 2 GLONASS navigation reader (task RR-53).
+//! Tests of the RINEX 3 and RINEX 2 GLONASS navigation reader.
 //!
 //! Expected values come from these sources, named at each test:
 //! - the stored trace of the C program `rnx2rtkp` built from the reference commit
-//!   (`testdata/reference/spp_multi_str1_trace.txt` and `glo2_brdc0910_trace.txt`,
-//!   task RR-48);
+//!   (`testdata/reference/spp_multi_str1_trace.txt` and
+//!   `glo2_brdc0910_trace.txt`);
 //! - the lines of the stored input files
 //!   `testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx` and `brdc0910.09g`, counted by the
 //!   tests as text, not by the reader;
@@ -179,9 +179,8 @@ fn kepler_of(nav: &Navigation, satellite: Satellite, toc: [f64; 6]) -> &Ephemeri
 
 // Source of the counts: the lines of the stored file counted here as text (commands.txt
 // section 8: G 185, R 450, E 2230, C 458, J 132, I 12) and section 9: `4 uniqeph: n=3010`
-// and `4 uniqgeph: ng=450` of the stored trace. D11 (task RR-50): the core keeps 8 records
-// fewer than C, the later twins of the 15 pairs of the next test, so 3002 = 3010 - 8.
-// Rule 1.
+// and `4 uniqgeph: ng=450` of the stored trace. The core keeps 8 records fewer than C, the
+// later twins of the 15 pairs of the next test, so 3002 = 3010 - 8. Rule 1.
 #[test]
 fn str1_counts_match_the_c_trace() {
     let mut first_letters: BTreeMap<char, usize> = BTreeMap::new();
@@ -214,7 +213,8 @@ fn str1_counts_match_the_c_trace() {
 
     let nav = stored_nav();
     let trace = stored_trace();
-    // D11 removes the later twins of the 8 pairs that C keeps (the test of the pairs below).
+    // The core removes the later twins of the 8 pairs that C keeps (the test of the pairs
+    // below).
     let twins_removed_beyond_c = 8;
     assert_eq!(trace.extract.uniqeph, 3010);
     assert_eq!(
@@ -271,7 +271,7 @@ const TWIN_PAIRS: [(u8, &str, usize, usize); 15] = [
 // satellite, toc, toe and IODnav and a `ttr` 1 s apart; the lines are the first lines of the
 // records of the stored file (checked here against the text of the lines). The pairs differ
 // in `ttr` and the two group delays only. `Navigation` holds the record with the earlier
-// `ttr`: D11 removes the later twin (C keeps both of 8 pairs). Rule 1.
+// `ttr`: the core removes the later twin (C keeps both of 8 pairs). Rule 1.
 #[test]
 fn str1_twin_pairs_differ_in_ttr_and_group_delay_and_the_earlier_stays() {
     let one = |first: usize| {
@@ -919,9 +919,9 @@ fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
 }
 
 // Rule 7, SBAS. C reads an SBAS record of RINEX 3 (the letter `S`, 15 values, 3 lines after
-// the first) into `seph` (`src/rinex.c:1467-1471`); D10: this reader reads it over. The
-// file type `H` of RINEX 2 (`readrnxfp`, `src/rinex.c:1669`) has the same records with the
-// PRN of 2 digits. Both are followed by a good record.
+// the first) into `seph` (`src/rinex.c:1467-1471`); this reader reads it over. The file
+// type `H` of RINEX 2 (`readrnxfp`, `src/rinex.c:1669`) has the same records with the PRN
+// of 2 digits. Both are followed by a good record.
 #[test]
 fn sbas_records_are_read_over() {
     let sbas = glonass_values(0.0, 0.0, 0.0);
@@ -1465,11 +1465,11 @@ fn file_types_and_the_system_letter() {
     // A RINEX 2 `N` file with the system letter S (SBAS) has the PRN and records of 15
     // values. The PRN is 20: C `satno(SYS_SBS,prn+100)` (`src/rinex.c:1436`) gives SBAS 120,
     // which is valid (`MINPRNSBS` is 120, `src/rtklib.h:244`), so C keeps the record in
-    // `seph` (`src/rinex.c:1467-1471`) and this reader keeps none (D10). With the PRN 1 C
-    // would drop it too (`satno` gives 0 and `decode_seph` returns 0, `src/rinex.c:1375`),
-    // and the case would not show D10. The same holds for `S20` and the PRNs 20 and 21 of
-    // the `H` file in `sbas_records_are_read_over`: all three are valid SBAS satellites
-    // in C, so those cases show D10. No error follows.
+    // `seph` (`src/rinex.c:1467-1471`) and this reader keeps none. With the PRN 1 C would
+    // drop it too (`satno` gives 0 and `decode_seph` returns 0, `src/rinex.c:1375`), and the
+    // case would not show the difference. The same holds for `S20` and the PRNs 20 and 21 of
+    // the `H` file in `sbas_records_are_read_over`: all three are valid SBAS satellites in
+    // C, so those cases show the difference. No error follows.
     let sbas = record_text(
         "20 05  4  2  0  0  0.0",
         3,

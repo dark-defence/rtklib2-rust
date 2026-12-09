@@ -1,8 +1,8 @@
-//! Tests of the RINEX 3 observation reader (task RR-52).
+//! Tests of the RINEX 3 observation reader.
 //!
 //! Expected values come from three sources, named at each test:
 //! - the stored trace of the C program `rnx2rtkp` built from the reference commit
-//!   (`testdata/reference/spp_multi_str1_trace.txt`, task RR-48);
+//!   (`testdata/reference/spp_multi_str1_trace.txt`);
 //! - the lines of the stored input file
 //!   `testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx`, counted by the tests as
 //!   text, not by the reader;
@@ -207,9 +207,9 @@ fn selection_of(epoch: &ObsEpoch) -> &CodeSelection {
     epoch.code_selection.as_ref().expect("a code selection")
 }
 
-/// The selected codes of the stored file for the indexes 0 to 3 (planner hand check of the
-/// header lines 12 to 22 of the file with the rule of `set_index`, `src/rinex.c:1026-1032`
-/// and the strings of `src/rtkcmn.c:271-277`; `testdata/reference/commands.txt`).
+/// The selected codes of the stored file for the indexes 0 to 3 (hand check of the header
+/// lines 12 to 22 of the file with the rule of `set_index`, `src/rinex.c:1026-1032` and
+/// the strings of `src/rtkcmn.c:271-277`; `testdata/reference/commands.txt`).
 const STR1_SELECTION: [(System, [Option<Code>; 4]); 6] = [
     (
         System::Gps,
@@ -282,12 +282,11 @@ fn str1_every_epoch_has_the_selection_of_the_c_rule() {
 // Rule 4, counts. A record counts when the selected code of its system and the index has
 // no pseudorange while another code of the same index has one. Expected at index 0:
 // QZSS 360 (J04, J08, J09: 120 each; no C1C in the file) and GLONASS 1 (R02 at 00:03:30,
-// only C1P): `testdata/reference/commands.txt` and the measurement of the planner. The
-// selection gives no value for them, the per-satellite rule gives one. The stored trace
-// has no `4 satposs` line for R02 (C number 34) at 00:03:30: C has no slot value there.
-// The counts of the indexes 1 to 3 are printed (S4 needs them), with the counts of the
-// records where `best_pseudorange` gives a code without a priority (0 at index 0, by the
-// amendment of the comment "Start").
+// only C1P): `testdata/reference/commands.txt` and a count by hand. The selection gives
+// no value for them, the per-satellite rule gives one. The stored trace has no
+// `4 satposs` line for R02 (C number 34) at 00:03:30: C has no slot value there. The
+// counts of the indexes 1 to 3 are printed, with the counts of the records where
+// `best_pseudorange` gives a code without a priority (0 at index 0).
 #[test]
 fn str1_slot_value_counts_per_frequency_index() {
     let obs = stored_obs();
@@ -379,7 +378,7 @@ fn str1_slot_value_counts_per_frequency_index() {
 }
 
 // ---------------------------------------------------------------------------------
-// Rule tests with small texts built here.
+// Tests with small texts built here.
 // ---------------------------------------------------------------------------------
 
 /// A header line: the content padded to column 60, then the label.
@@ -1019,9 +1018,9 @@ fn a_header_without_interval_and_last_obs_reads() {
     assert_eq!(parse(&plain_text).unwrap().epochs.len(), 1);
 }
 
-// Decision D9 and the version range: 3.00 to 3.05 are read; RINEX 4 and the numbers
-// between 2.99 and 3.00 give `UnsupportedVersion` (C reads any version above 2.99 with
-// the version 3 rules, `src/rinex.c:771`).
+// The version range: 3.00 to 3.05 are read; RINEX 4 and the numbers between 2.99 and
+// 3.00 give `UnsupportedVersion` (C reads any version above 2.99 with the version 3
+// rules, `src/rinex.c:771`).
 #[test]
 fn versions_3_00_to_3_05_are_read_and_others_are_not() {
     for version in ["3.00", "3.01", "3.02", "3.03", "3.04", "3.05", "2.99"] {
@@ -1374,8 +1373,8 @@ fn system_types_lines_that_are_not_usual() {
     );
 }
 
-// Rule R6: bad input never panics. The synthetic file has all systems; it is cut after
-// every byte, and every byte value is put in every column of a data line.
+// Bad input never panics. The synthetic file has all systems; it is cut after every
+// byte, and every byte value is put in every column of a data line.
 fn synthetic_file() -> String {
     let types = [
         ('G', &["C1C", "L1C", "D1C"][..]),
@@ -1575,7 +1574,7 @@ fn k8_a_type_list_label_of_the_other_version_is_read_over() {
     assert_eq!(obs.epochs[0].satellites[0].signals[0].code, Code::L1C);
 }
 
-// F1. Source: `src/rinex.c:850` (`p[i]=(ver<=2.11)?ind->idx[i]:ind->pos[i];`) and `:858`
+// Source: `src/rinex.c:850` (`p[i]=(ver<=2.11)?ind->idx[i]:ind->pos[i];`) and `:858`
 // (`if (ver<=2.11) {`): a version later than 2.11, such as 2.115, uses `pos` of
 // `set_index`. G02 has only the 1W type value, the selected code of index 0 is 1C, so it
 // has no pseudorange at index 0.
@@ -1597,7 +1596,7 @@ fn a_version_between_2_11_and_2_12_has_the_selection() {
     assert_eq!(old.epochs[0].code_selection, None);
 }
 
-// F2. Source: `set_index` reads the code of every type of the list, whatever its kind
+// Source: `set_index` reads the code of every type of the list, whatever its kind
 // (`src/rinex.c:999-1003`), and the priority test at `:1028` has no kind test. A list
 // `C1W L1C` has the codes 1W and 1C; 1C has the higher priority, so it is selected
 // although only a phase type lists it. The pseudorange of 1W is then no slot value.
@@ -1617,8 +1616,8 @@ fn the_selection_counts_the_codes_of_phase_types_rinex_3() {
     assert_eq!(g01.pseudorange(0, None), Some((Code::L1W, 20000000.5)));
 }
 
-// F2, RINEX 2.12. Source: `convcode` gives 1W for `P1` of GPS (`src/rinex.c:270-271`) and
-// 1C for `LA` (`:295-296`); the rule is the one of the test above.
+// RINEX 2.12. Source: `convcode` gives 1W for `P1` of GPS (`src/rinex.c:270-271`) and 1C
+// for `LA` (`:295-296`); the rule is the one of the test above.
 #[test]
 fn the_selection_counts_the_codes_of_phase_types_rinex_2() {
     let text = [
@@ -1640,9 +1639,9 @@ fn the_selection_counts_the_codes_of_phase_types_rinex_2() {
     assert_eq!(g01.pseudorange(0, None), Some((Code::L1W, 20000000.5)));
 }
 
-// F7 (a), new point 12 of K8. Port result: a blank type name does not end the list, the
-// later type `L1C` is read. C result: `setstr` trims the name to "" (`src/rtkcmn.c:1568`)
-// and `set_index` stops at the first empty name (`src/rinex.c:999`), so C has only `C1C`.
+// Point 12 of K8. Port result: a blank type name does not end the list, the later type
+// `L1C` is read. C result: `setstr` trims the name to "" (`src/rtkcmn.c:1568`) and
+// `set_index` stops at the first empty name (`src/rinex.c:999`), so C has only `C1C`.
 #[test]
 fn k8_a_blank_type_name_does_not_end_the_list() {
     let types = [('G', &["C1C", "   ", "L1C"][..])];
@@ -1659,9 +1658,9 @@ fn k8_a_blank_type_name_does_not_end_the_list() {
     assert_eq!(g01.signals[0].phase, Some(3.0));
 }
 
-// F7 (b), new point 13 of K8. Port result: the blank pseudorange field with an LLI digit
-// of `P2` does not erase the value of `C2` (both are 2W in a 2.12 file). C result: the
-// field passes `src/rinex.c:914` (the LLI is not 0) and `:916` writes 0.0.
+// Point 13 of K8. Port result: the blank pseudorange field with an LLI digit of `P2`
+// does not erase the value of `C2` (both are 2W in a 2.12 file). C result: the field
+// passes `src/rinex.c:914` (the LLI is not 0) and `:916` writes 0.0.
 #[test]
 fn k8_a_blank_second_type_of_one_code_keeps_the_first_value() {
     let text = [
