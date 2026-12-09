@@ -436,7 +436,7 @@ mod tests {
         (StdinStream::from_reader(reader).unwrap(), calls, dropped)
     }
 
-    /// Waits until `flag` is true or `DEADLINE` ends.
+    /// Waits until `condition` is true or `DEADLINE` ends; panics with `what`.
     fn wait_for(what: &str, condition: impl Fn() -> bool) {
         let start = Instant::now();
         while !condition() {

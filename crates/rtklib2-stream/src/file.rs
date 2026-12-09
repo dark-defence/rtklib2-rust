@@ -273,8 +273,8 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3]);
     }
 
-    // Rule 12: a missing input file is an error with the path (C `file open error:
-    // <path>`, `src/stream.c` line 622).
+    // Rule 12: a missing input file is an error with the path (C
+    // `file open error: <path>`, `src/stream.c` line 622).
     #[test]
     fn file_missing_input_is_an_open_error() {
         let folder = Temp::new("missing");

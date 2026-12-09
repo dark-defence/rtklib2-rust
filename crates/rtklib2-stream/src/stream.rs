@@ -250,6 +250,8 @@ impl StreamOptions {
 ///   the serial port cannot be opened.
 /// - [`Error::Io`]: the reader thread of standard input cannot start.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
+/// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
+///   built has a bad `::` option.
 ///
 /// # Example
 ///
@@ -400,8 +402,7 @@ impl Failure {
 
 /// A serial port as a byte stream. Works both ways.
 ///
-/// Known differences: KD-S1, KD-S2, KD-S6 and KD-S7 in the
-/// [module documentation](self).
+/// Known differences: KD-S1, KD-S2, KD-S6 and KD-S7 in the [module documentation](self).
 #[derive(Debug)]
 pub struct SerialStream {
     port: SerialPort,
