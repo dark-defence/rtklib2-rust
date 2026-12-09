@@ -1287,6 +1287,30 @@ mod tests {
         ));
     }
 
+    /// The two tables are read by their own record (`src/rtcm3.c:1372`, `1453`): an I/NAV
+    /// record with the IODE 513 does not make an F/NAV record with 513 old, and an F/NAV 513
+    /// stays old when an I/NAV record with 514 came between.
+    #[test]
+    fn unchanged_test_reads_the_table_of_its_own_message() {
+        let mut decoder = decoder();
+        let mut fnav = fields_galileo(7, 513);
+        fnav.extend([(2, 0), (1, 0), (7, 0)]);
+        let mut inav = fields_galileo(7, 513);
+        inav.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let mut inav_514 = fields_galileo(7, 514);
+        inav_514.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let fnav = frame(1045, &fnav, BODY_1045_BITS);
+        let inav = frame(1046, &inav, BODY_1046_BITS);
+        let inav_514 = frame(1046, &inav_514, BODY_1046_BITS);
+        kepler(decoder.decode_frame(&inav));
+        assert_eq!(kepler(decoder.decode_frame(&fnav)).iode, 513);
+        kepler(decoder.decode_frame(&inav_514));
+        assert!(matches!(
+            decoder.decode_frame(&fnav),
+            Ok(Rtcm3Output::NoData)
+        ));
+    }
+
     /// The fields of a 1042 message.
     fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
         vec![
@@ -1396,6 +1420,68 @@ mod tests {
         );
         let early = Time::from_gps_week(1000, 0.0).unwrap();
         assert_eq!(Rtcm3Decoder::full_beidou_week(5, early, 1042).unwrap(), 5);
+    }
+
+    /// `adjbdtweek` (`src/rtcm3.c:211-217`) for the 13-bit week 808 and the time of the decoder
+    /// in the BeiDou week `w`: `808 + (w - 808 + 4095) / 8192 * 8192` with the division of C
+    /// toward zero. `w - 808` of 1000 gives 5095 / 8192 = 0, so 808; 4096 gives 8191 / 8192 =
+    /// 0, so 808; 4097 gives 8192 / 8192 = 1, so 9000 (the bound); 4100 is on the same side.
+    #[test]
+    fn beidou_week_has_its_bounds_at_the_c_values() {
+        let week_of = |w: i32, tow: f64| {
+            let time = Time::from_bdt_week(w, tow).unwrap().bdt_to_gps();
+            Rtcm3Decoder::full_beidou_week(808, time, 1042).unwrap()
+        };
+        assert_eq!(week_of(1808, 0.0), 808);
+        assert_eq!(week_of(4904, 0.0), 808);
+        assert_eq!(week_of(4905, 0.0), 9000);
+        assert_eq!(week_of(4908, 0.0), 9000);
+        // A negative `w - week + 4095` is cut toward zero: week 5000 with `w` 1 is
+        // (1 - 5000 + 4095) / 8192 = 0, so 5000.
+        let early = Time::from_bdt_week(1, 0.0).unwrap().bdt_to_gps();
+        assert_eq!(
+            Rtcm3Decoder::full_beidou_week(5000, early, 1042).unwrap(),
+            5000
+        );
+    }
+
+    /// The BeiDou week of the time of the decoder is made from BeiDou time (`gpst2bdt`): the
+    /// time is 10 s before the end of BeiDou week 4904, which is 4 s into the next week when
+    /// read as GPS time (+14 s). So the week is 4904; week 4905 would give 9000 for the
+    /// week 808.
+    #[test]
+    fn beidou_week_of_the_time_uses_beidou_time() {
+        let time = Time::from_bdt_week(4904, 604_790.0).unwrap().bdt_to_gps();
+        assert_eq!(
+            Rtcm3Decoder::full_beidou_week(808, time, 1042).unwrap(),
+            808
+        );
+    }
+
+    /// `w` is at least 1 (`if (w<1) w=1`, `src/rtcm3.c:215`): a time 3000 GPS weeks before the
+    /// GPS origin has BeiDou week about -4356; the week 8191 would give
+    /// (-4356 - 8191 + 4095) / 8192 = -1, so -1; with `w` 1 it is (1 - 8191 + 4095) / 8192 = 0,
+    /// so 8191.
+    #[test]
+    fn beidou_week_of_a_very_early_time_counts_as_week_1() {
+        let time = Time::from_gps_week(-3000, 0.0).unwrap();
+        assert_eq!(
+            Rtcm3Decoder::full_beidou_week(8191, time, 1042).unwrap(),
+            8191
+        );
+    }
+
+    /// 1042 is a new record when only `toe` differs by 8 s (`fabs(timediff(...))<1.0`,
+    /// `src/rtcm3.c:1525`): `toes` 12501 instead of 12500, the same IODE and IODC.
+    #[test]
+    fn changed_toe_of_1042_gives_a_new_record() {
+        let mut decoder = decoder();
+        let first = fields_1042(3, 9, 17);
+        kepler(decoder.decode_frame(&frame(1042, &first, BODY_1042_BITS)));
+        let mut later = first;
+        later[17] = (17, 12501);
+        let eph = kepler(decoder.decode_frame(&frame(1042, &later, BODY_1042_BITS)));
+        assert_eq!(eph.toes, 100_008.0);
     }
 
     /// A sign-magnitude field of `width` bits: the first bit is the sign, the rest is the size.
@@ -1522,5 +1608,21 @@ mod tests {
         assert!(decoder.glonass_ephemeris(9).is_none());
         let slot_28 = frame(1020, &fields_1020(28, 27, 0), BODY_1020_BITS);
         assert!(decoder.decode_frame(&slot_28).is_err());
+    }
+
+    /// UTC and GPS time lie on different days (`gpst2utc`, `src/rtcm3.c:938`): GPS time of
+    /// week 36009 s is UTC 35991 s. `tb` 100 is 90000 s, 79200 s of the UTC day. That is
+    /// 79200 - 35991 = 43209 s after the decoder, more than half a day, so it moves back one
+    /// day to -7200 s UTC, GPS time of week -7182 s (week 1999, 597618 s). With GPS time in
+    /// place of UTC the time would be 79200 s, which is 43191 s after, no move. The IODE is
+    /// `tb & 0x7F`, so 100 (`src/rtcm3.c:935`).
+    #[test]
+    fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(2000, 36_009.0).unwrap());
+        let eph =
+            glonass(decoder.decode_frame(&frame(1020, &fields_1020(8, 100, 1), BODY_1020_BITS)));
+        assert_eq!(eph.toe, Time::from_gps_week(1999, 597_618.0).unwrap());
+        assert_eq!(eph.iode, 100);
     }
 }
