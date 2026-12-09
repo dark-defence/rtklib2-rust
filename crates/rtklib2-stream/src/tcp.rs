@@ -20,15 +20,16 @@
 //! - KD-TC3: the length of the listen queue is set by std. C sets 5 (`gentcp` line
 //!   1198).
 //! - KD-TC4: a client of [`TcpServerStream`] that takes a part of a block gets the
-//!   rest with a wait of at most the timeout of the options (10 s when `None`); then
-//!   it is closed and the other clients go on. C writes to these sockets with a
+//!   rest with a wait of at most the timeout of the options (10 s when `None` or 0);
+//!   then it is closed and the other clients go on. C writes to these sockets with a
 //!   blocking `send` and no send timeout (`src/stream.c:1019-1026`, 1140): when
 //!   `select` reports room and the block does not fit, C waits until that client
-//!   reads, and its whole stream server waits with it (`src/streamsvr.c:751`). A
-//!   client whose socket is full gets nothing of the block and stays, as in C
-//!   (1136-1138). C asks `select` whether the socket is writable; the port tries a
-//!   write without wait, so for a socket with a little room C may skip a block that
-//!   the port sends with the wait above (not checked by a run).
+//!   reads, and its whole stream server waits with it (one thread for all streams,
+//!   `src/streamsvr.c:503-554`; its stop waits for the thread, `src/streamsvr.c:751`).
+//!   A client whose socket is full gets nothing of the block and stays, as in C
+//!   (`src/stream.c:1136-1138`). C asks `select` whether the socket is writable; the
+//!   port tries a write without wait, so for a socket with a little room C may skip a
+//!   block that the port sends with the wait above (not checked by a run).
 //! - KD-TC5: an error text holds the text of the std error. C prints a number
 //!   (for example `accept error (<n>)`, `accsock` line 1306).
 //! - KD-TC6: `TcpClientStream` tries each address of the host name in order, IPv4 and
@@ -43,6 +44,17 @@
 //!   disconnect or a failed name lookup until it is connected. C has 0 after a
 //!   disconnect until the next call makes a socket (`discontcp` line 1224, `waittcpcli`
 //!   lines 1498-1499), and keeps 0 while the name lookup fails (`gentcp` line 1206).
+//! - KD-TC9: `TcpClientStream` looks the host name up right before each connect try,
+//!   and after a disconnect or a failed lookup that try waits the reconnect interval.
+//!   C looks the name up each time it makes a socket (`waittcpcli` lines 1498-1499,
+//!   `gentcp` line 1201): at the first call after a disconnect, and at each call while
+//!   the lookup fails, where each failure sets the disconnect time again (`gentcp`
+//!   lines 1206-1208); it waits the interval from that time only before the connect
+//!   (`consock` lines 1438-1441). After failed lookups C connects one interval after
+//!   the last failed one, and the port connects up to one interval earlier, at its
+//!   first lookup that works (read from the code, not checked by a run). The bytes are
+//!   the same. A lookup at each call would ask the name server up to 100 times a
+//!   second (one call each poll time of 10 ms).
 
 use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -254,9 +266,10 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 /// time as an argument.
 ///
 /// - A first try is allowed at once (`tcon` 0, `opentcpcli` line 1478).
-/// - After a disconnect or a failed name lookup the next try waits the interval from
-///   that time (`discontcp` lines 1219-1227, `gentcp` lines 1206-1208, `consock` lines
-///   1438-1441).
+/// - After a disconnect or a failed name lookup the next try, lookup and connect,
+///   waits the interval from that time (`discontcp` lines 1219-1227, `consock` lines
+///   1438-1441). C waits only before the connect and looks the name up again at each
+///   call while it fails (KD-TC9).
 /// - A failed connect changes nothing: the next call tries again (`consock` lines
 ///   1444-1449).
 /// - Data that moved in a read or a write count as activity (`readtcpcli` line 1535,
@@ -319,7 +332,8 @@ impl Reconnect {
         self.disconnect = Some(now);
     }
 
-    /// The name lookup failed at `now`: the same wait as after a disconnect.
+    /// The name lookup failed at `now`: the next try waits as after a disconnect
+    /// (KD-TC9).
     pub(crate) fn name_error(&mut self, now: Instant) {
         self.disconnected(now);
     }
@@ -484,7 +498,9 @@ impl ByteStream for TcpServerStream {
     /// gives the largest count that one client took (lines 1385 and 1389). New clients
     /// are accepted first. A client that takes none of the block stays; a client that
     /// takes a part gets the rest with a wait of at most the timeout; a client with an
-    /// error or a timeout is closed and the others go on (KD-TC4). No client: `Ok(0)`.
+    /// error or a timeout is closed and the others go on (KD-TC4). Each client that
+    /// takes a part has its own wait, so one call may take up to 32 times the timeout
+    /// (320 s with a timeout of 10 s). No client: `Ok(0)`.
     ///
     /// # Errors
     ///
@@ -545,7 +561,7 @@ impl ByteStream for TcpServerStream {
 /// is no error of `read` or `write`: the state is [`StreamState::Waiting`] and
 /// `message()` names the failure, as C keeps trying. With a timeout set, a connection
 /// with no data moved for that time is closed and connected again (C `waittcpcli`, line
-/// 1492). Known differences: KD-TC1, KD-TC2, KD-TC5, KD-TC6 and KD-TC8 in the
+/// 1492). Known differences: KD-TC1, KD-TC2, KD-TC5, KD-TC6, KD-TC8 and KD-TC9 in the
 /// [module documentation](self).
 #[derive(Debug)]
 pub struct TcpClientStream {
@@ -588,10 +604,10 @@ impl TcpClientStream {
 
     /// Makes sure that the stream is connected, as C `waittcpcli` (line 1492). Gives
     /// true when it is. A connection with no activity for too long is closed first
-    /// (message `timeout`). A connect is tried only when the reconnect interval has
-    /// passed since the last disconnect. A name error and a connect error give
-    /// `address error (<host>)` and `connect error (<error text>)` (C lines 1202 and
-    /// 1445) and no `Err`.
+    /// (message `timeout`). A lookup and a connect are tried only when the reconnect
+    /// interval has passed since the last disconnect or failed lookup (KD-TC9). A name
+    /// error and a connect error give `address error (<host>)` and
+    /// `connect error (<error text>)` (C lines 1202 and 1445) and no `Err`.
     fn ready(&mut self) -> bool {
         let now = Instant::now();
         if self.socket.is_some() {

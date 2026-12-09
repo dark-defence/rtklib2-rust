@@ -178,7 +178,8 @@ pub trait ByteStream: Send {
 ///
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
 /// that is under its limit. The file kinds of this crate version use no option yet; the
-/// network kinds use them.
+/// TCP kinds use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of
+/// [`tcp`](crate::tcp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]

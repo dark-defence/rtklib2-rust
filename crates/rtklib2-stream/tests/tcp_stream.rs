@@ -347,9 +347,10 @@ impl Drop for StopOnDrop {
 /// it. The reading client gets every byte in order; no `write` call takes longer than
 /// the timeout plus 2 s; the stuck client has a prefix of the pattern, whole blocks
 /// when it was not closed (KD-TC4). No assert says that the stuck client is closed:
-/// on some systems the system takes all bytes (Windows) or its buffers fill at a block
-/// end and each later write skips it (as C `send_nb`). The upper bound of a call is
-/// the only wall-clock assert; it holds unless a runner stalls for 2 s.
+/// the system may take all bytes (read for Windows, not checked by a run), or the
+/// buffers may fill at a block end so that each later write skips it (as C
+/// `send_nb`). The upper bound of a call is the only wall-clock assert; it holds
+/// unless a runner stalls for 2 s.
 #[test]
 fn server_with_a_stuck_client_serves_the_other_client() {
     const BLOCK: usize = 64 * 1024;
