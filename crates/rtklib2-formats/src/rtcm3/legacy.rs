@@ -269,4 +269,53 @@ mod tests {
             );
         }
     }
+
+    /// The size check (`i+52<=len*8`, `src/rtcm3.c:311`; `i+49`, `617`): the length of C
+    /// counts the 3 header bytes, so a GPS header needs 36 + 52 = 88 bits and a GLONASS
+    /// header 36 + 49 = 85 bits, both 8 payload bytes (24 + 7 * 8 = 80 bits is too short).
+    /// A short message is an error and changes neither the time nor the flag.
+    #[test]
+    fn short_header_is_a_length_error() {
+        let mut decoder = gps_decoder();
+        let short = gps_header(8, TYPE_1001, 515_220_000, 0, 0).frame_of(7);
+        assert!(matches!(
+            decoder.decode_frame(&short),
+            Err(Error::Rtcm3 { number: 1001, .. })
+        ));
+        let short = glonass_header(8, TYPE_1009, 7_600_000, 0, 0).frame_of(7);
+        assert!(matches!(
+            decoder.decode_frame(&short),
+            Err(Error::Rtcm3 { number: 1009, .. })
+        ));
+        assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_220.0));
+        assert!(!decoder.obs_complete);
+    }
+
+    /// Without a time the message is an error (C takes the clock, `src/rtcm3.c:204`).
+    #[test]
+    fn header_without_time_is_an_error() {
+        let mut decoder = Rtcm3Decoder::new();
+        let frame = gps_header(8, TYPE_1001, 515_220_000, 0, 0).frame();
+        assert!(matches!(
+            decoder.decode_frame(&frame),
+            Err(Error::Rtcm3 { number: 1001, .. })
+        ));
+    }
+
+    /// `test_staid` (`src/rtcm3.c:290-297`): a second station id is an error.
+    #[test]
+    fn other_station_in_an_epoch_is_an_error() {
+        let mut decoder = gps_decoder();
+        let first = gps_header(8, TYPE_1001, 515_220_000, 1, 0).frame();
+        assert!(decoder.decode_frame(&first).is_ok());
+        let mut other = Payload::new(8, TYPE_1001);
+        other.put(STATION_ID_BITS, 612);
+        other.put(30, 515_220_000);
+        let other = other.frame();
+        assert!(matches!(
+            decoder.decode_frame(&other),
+            Err(Error::Rtcm3 { number: 1001, .. })
+        ));
+        assert_eq!(decoder.station_id, 0);
+    }
 }
