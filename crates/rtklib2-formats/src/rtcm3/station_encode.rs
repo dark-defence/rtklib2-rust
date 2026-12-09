@@ -256,6 +256,14 @@ mod tests {
             (-1e-9, 0),
             (f64::NAN, 0),
             (f64::INFINITY, 0),
+            // C tests `0.0<=hgt` first, so a negative height is 0 whatever its rounding
+            (-0.5, 0),
+            (-0.0001, 0),
+            (-0.00004, 0),
+            (0.0, 0),
+            (0.0001, 1),
+            (6.5534, 65534),
+            (7.0, 0),
         ] {
             assert_eq!(height_units(height), units, "{height}");
         }
@@ -343,6 +351,7 @@ mod tests {
         assert_eq!(text_bytes("AB\0CD"), [2, b'A', b'B']);
         assert_eq!(text_bytes("\u{e9}"), [2, 0xC3, 0xA9]);
         let long = "0123456789".repeat(4);
+        assert_eq!(text_bytes(&long[..30])[0], 30);
         assert_eq!(text_bytes(&long[..31])[0], 31);
         let cut = text_bytes(&long[..32]);
         assert_eq!((cut[0], cut.len()), (31, 32));
@@ -397,6 +406,12 @@ mod tests {
             (-655.34, -32767),
             (-655.35, -32767),
             (-655.36, -32768),
+            // 655.36 is 32768 units, one above the field; -655.38 is -32769 units
+            (655.36, -32768),
+            (-655.38, -32768),
+            (655.32, 32766),
+            (0.01, 1),
+            (-0.01, 0),
             (1e300, -32768),
             (-1e300, -32768),
             (f64::INFINITY, -32768),

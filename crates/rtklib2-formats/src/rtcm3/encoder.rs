@@ -193,6 +193,9 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(encoder.station_id(), 4095);
+        assert!(encoder.set_station_id(u16::MAX).is_err());
+        assert!(encoder.set_station_id(0).is_ok());
+        assert_eq!(encoder.station_id(), 0);
     }
 
     /// Number 0 and 4073 have no encoder here (4073 is a stub in C, `src/rtcm3e.c:2646`).
@@ -231,6 +234,9 @@ mod tests {
     fn round_goes_up_on_halves() {
         assert_eq!(round_i64(2.5), Some(3));
         assert_eq!(round_i64(-2.5), Some(-2));
+        for (x, units) in [(0.5, 1), (-0.5, 0), (1.5, 2), (-1.5, -1), (-0.4, 0)] {
+            assert_eq!(round_i64(x), Some(units), "{x}");
+        }
         // 0.49999999999999994 + 0.5 is exactly 1.0 in IEEE 754, so C gives 1.
         assert_eq!(round_i64(0.499_999_999_999_999_94), Some(1));
         assert_eq!(round_i64(f64::NAN), None);
