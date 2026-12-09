@@ -1,0 +1,114 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! RINEX navigation writer: header and records, text of C.
+//!
+//! Port of `outrnxnavh`, `outrnxgnavh`, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`,
+//! `outrnxinavh` (headers, `src/rinex.c:2736-2775`, `2903-2931`, `3095-3223`) and
+//! `outrnxnavb`, `outrnxgnavb` (records, `src/rinex.c:2783-2895`, `2939-2997`) with their
+//! helpers. Text goes into `core::fmt::Write`; no file, no clock (epic D3, D9). Versions
+//! 2.10, 2.11, 2.12, 3.00 to 3.05.
+//!
+//! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, Galileo from 2.12; QZSS,
+//! BeiDou, NavIC files stay empty as in C (`Ok(false)`, nothing written). Version 3 has
+//! the mixed file and one file for each system (C `sep_nav`). C `sep_nav` GPS file of
+//! version 3 (`src/rinex.c:2757`) is [`NavFileKind::Mixed`] with `systems` GPS only: same
+//! text, same ionosphere lines, same records. Routing of records to files belongs to the
+//! converter (C `convnav`, `src/convrnx.c:1100-1192`).
+//!
+//! Return value `Ok(true)`: text written. `Ok(false)`: C returns 0 and writes nothing
+//! (system not in `systems`, version gate of a record or of a header).
+//! [`Error::TextWrite`]: sink failed; text written before failure stays in `out`.
+//!
+//! Number text `outnavf_n` (`src/rinex.c:2596-2602`) uses `log10` and `pow` of C.
+//! Decision D1 exception (coordinator, 2026-12-09): `nav_number` calls std `f64::log10`
+//! and `f64::powf`; scope is this writer module only. Result can differ from C text by
+//! one print step of `%0*.0f` (`src/rinex.c:2600`) on a platform whose C library `log10`
+//! or `pow` differs. A C token of 12 digits read back gives a quotient near an integer,
+//! so a small `log10` or `pow` error cannot change its rounding; at a power of ten the
+//! exponent may differ by one with the same value.
+//!
+//! # Known differences from C
+//!
+//! * KD-NW1: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
+//!   [`Error::UnsupportedVersion`] (epic D8). C writes any number.
+//! * KD-NW2: record whose system does not fit `kind` gives [`Error::NavFileKind`].
+//!   Version 2: [`NavFileKind::Mixed`] takes GPS only, other kinds take their own system.
+//!   Version 3: [`NavFileKind::Mixed`] takes every system, other kinds their own. C
+//!   writes the record into the open file.
+//! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
+//!   the C library); no panic.
+//! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
+//! * K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides toward zero;
+//!   differ before 1970 (calendar) and before 2006 (BeiDou week).
+
+use core::fmt::Write;
+
+use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
+use rtklib2_core::sat::System;
+use rtklib2_core::time::Time;
+
+use super::header_text::{
+    write_comment_lines, write_end_of_header, write_program_line, write_version_line,
+};
+use super::write_obs::rinex_satellite_id;
+use crate::Error;
+
+/// Divisor of the version number. C: `opt->rnxver/100.0`, `src/rinex.c:2746`.
+const VERSION_DIVISOR: f64 = 100.0;
+
+/// Last version of RINEX 2 layout. C: `opt->rnxver<=299`, `src/rinex.c:2745`.
+const VERSION_2_LAST: u16 = 299;
+
+/// First version of RINEX 3 layout. C: `opt->rnxver>=300`, `src/rinex.c:2799`.
+const VERSION_3_FIRST: u16 = 300;
+
+/// Last version with ionosphere lines of GPS without system tag. C: `opt->rnxver<=211`,
+/// `src/rinex.c:2632`.
+const VERSION_2_11: u16 = 211;
+
+/// First version with Galileo records and ionosphere. C: `opt->rnxver>=212`,
+/// `src/rinex.c:2635`, `2799`, `3102`.
+const VERSION_2_12: u16 = 212;
+
+/// First version with QZSS and BeiDou. C: `opt->rnxver>=302`, `src/rinex.c:2638`, `2800`,
+/// `3136`, `3170`.
+const VERSION_3_02: u16 = 302;
+
+/// First version with NavIC. C: `opt->rnxver>=303`, `src/rinex.c:2644`, `2801`, `3204`.
+const VERSION_3_03: u16 = 303;
+
+/// First version with the GLONASS line of flags, `dtaun`, accuracy and extended health.
+/// C: `opt->rnxver>=305`, `src/rinex.c:2989`.
+const VERSION_3_05: u16 = 305;
+
+/// First version that the writer takes. Epic D8.
+const VERSION_FIRST: u16 = 210;
+
+/// Last version that the writer takes. Epic D8.
+const VERSION_LAST: u16 = 305;
+
+/// Last version of RINEX 2 that the writer takes.
+const VERSION_2_LAST_TAKEN: u16 = VERSION_2_12;
+
+/// Text of file type in a version 2 GPS file. C: `src/rinex.c:2747`.
+const TYPE_GPS_V2: &str = "N: GPS NAV DATA";
+
+/// Text of file type in a version 2 GLONASS file. C: `src/rinex.c:2914`.
+const TYPE_GLONASS_V2: &str = "GLONASS NAV DATA";
+
+/// Text of file type of a file with a system text. C: `src/rinex.c:2761`, `2918`, `3107`,
+/// `3141`, `3175`, `3209`.
+const TYPE_GNSS: &str = "N: GNSS NAV DATA";
+
+/// Texts of system on the version line of version 3. C: `src/rinex.c:2750-2758`, `2918`,
+/// `3107`, `3141`, `3175`, `3209`.
+const TEXT_GPS: &str = "G: GPS";
+const TEXT_GLONASS: &str = "R: GLONASS";
+const TEXT_GALILEO: &str = "E: Galileo";
+const TEXT_QZSS: &str = "J: QZSS";
+const TEXT_BEIDOU: &str = "C: BeiDou";
+const TEXT_NAVIC: &str = "I: IRNSS";
+const TEXT_SBAS: &str = "S: SBAS Payload";
+const TEXT_MIXED: &str = "M: Mixed";
+

@@ -13,6 +13,8 @@ mod obs;
 mod header_text;
 pub mod write_obs;
 
+pub mod write_nav;
+
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
 pub use obs::{RinexObs, read_obs, read_obs_file};
