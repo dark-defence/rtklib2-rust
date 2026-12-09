@@ -16,6 +16,7 @@ mod common;
 mod convbin;
 mod local_record;
 
+use convbin::ALL_SYSTEMS;
 use local_record::{
     LOCAL_RECORD, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS,
     ZEDF9P_20261205_RR103, ZEDF9P_20261205_RR103_COUNTS, local_file, quiet_panics,
@@ -29,18 +30,6 @@ use rtklib2_formats::Error;
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask, select_obs_types};
 use rtklib2_formats::rinex::{ObsHeader, write_obs_header};
 use rtklib2_formats::ubx::ids::combined_code;
-
-/// Systems of C `navsys` (`app/consapp/convbin/convbin.c:435`), the order of
-/// `RNX_SYSTEMS`.
-const ALL_SYSTEMS: [System; 7] = [
-    System::Gps,
-    System::Glonass,
-    System::Galileo,
-    System::Qzss,
-    System::Sbas,
-    System::BeiDou,
-    System::Navic,
-];
 
 /// Systems that C keeps for version 2.11: `sys_GRS|SYS_GAL` is GPS, GLONASS, SBAS and
 /// Galileo (`src/convrnx.c:1470`, `1480`). C limits `navsys` by version before the scan

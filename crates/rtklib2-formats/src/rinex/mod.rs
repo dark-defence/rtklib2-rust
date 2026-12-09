@@ -1,6 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! RINEX readers with their byte helpers, and the observation writer (text, KD-O1).
+//! RINEX readers with byte helpers, and observation and navigation writers (text, KD-O1).
 //!
 //! Column positions are the ones of the RINEX 2.11 and RINEX 3 documents and of the C reader
 //! (`src/rinex.c` of RTKLIB-EX). All reader helpers work on bytes, because a RINEX line can
@@ -13,9 +13,15 @@ mod obs;
 pub(crate) mod header_text;
 pub mod write_obs;
 
+pub mod write_nav;
+
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
 pub use obs::{RinexObs, read_obs, read_obs_file};
+pub use write_nav::{
+    NavFileKind, NavHeader, NavIonosphere, write_ephemeris, write_glonass_ephemeris,
+    write_nav_header,
+};
 pub use write_obs::{ObsHeader, ObsTypes, write_obs_epoch, write_obs_header};
 
 use crate::Error;

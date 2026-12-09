@@ -47,7 +47,7 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
 use super::header_text::{
-    VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, unsupported_version, write_comment_lines,
+    VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version, write_comment_lines,
     write_content_line, write_end_of_header, write_label, write_program_line, write_text_field,
     write_version_line,
 };
@@ -87,12 +87,6 @@ const VERSION_PHASE_SHIFT: u16 = 301;
 /// names BeiDou B2 types as B1. C: `opt->rnxver>=302`, `src/rinex.c:2350`; `==302`,
 /// `src/rinex.c:2133`.
 const VERSION_GLONASS_LINES: u16 = 302;
-
-/// Versions that writer takes: 2.10 to 2.12 and 3.00 to 3.05 (epic D8).
-const VERSIONS_2: core::ops::RangeInclusive<u16> = 210..=VERSION_2_12;
-
-/// See [`VERSIONS_2`].
-const VERSIONS_3: core::ops::RangeInclusive<u16> = VERSION_3_FIRST..=305;
 
 /// Types of version 2 list on one line. C: `i%9==8`, `src/rinex.c:2106`.
 const V2_TYPES_PER_LINE: usize = 9;
@@ -424,9 +418,7 @@ pub(crate) fn rinex_satellite_id(satellite: Satellite) -> String {
 /// Checks version, lists of types and their texts. KD-O2, KD-O3.
 fn check_header(header: &ObsHeader) -> Result<(), Error> {
     let version = header.version;
-    if !VERSIONS_2.contains(&version) && !VERSIONS_3.contains(&version) {
-        return Err(unsupported_version(version));
-    }
+    check_version(version)?;
     let is_v2 = version <= VERSION_2_LAST;
     let lists_3_used = header.types.by_system.iter().any(|list| !list.is_empty());
     if is_v2 && lists_3_used {

@@ -15,9 +15,10 @@
 mod common;
 mod convbin;
 
-use std::path::PathBuf;
-
-use common::testdata;
+use convbin::{
+    ALL_SYSTEMS, LABEL_AT, RUN_DATE_START, RUN_DATE_TEXT_WIDTH, assert_same_text, is_program_line,
+    l80, stored, stored_text,
+};
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -26,19 +27,6 @@ use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
     ObsHeader, ObsTypes, read_obs_file, run_date_text, write_obs_epoch, write_obs_header,
 };
-
-/// First column (0-based) of run date in line `PGM / RUN BY / DATE`. C:
-/// `%-20.20s%-20.20s%-20.20s`, `src/rinex.c:2301`.
-const RUN_DATE_START: usize = 40;
-
-/// Width of run date field. C: `%-20.20s`, `src/rinex.c:2301`.
-const RUN_DATE_WIDTH: usize = 20;
-
-/// Width of date text `yyyymmdd hhmmss UTC`. C: `src/rinex.c:184`.
-const RUN_DATE_TEXT_WIDTH: usize = 19;
-
-/// Label of program line.
-const PROGRAM_LABEL: &str = "PGM / RUN BY / DATE";
 
 /// Stored C files of section 19 (obs and nav files).
 const C_FILES: [&str; 8] = [
@@ -52,63 +40,9 @@ const C_FILES: [&str; 8] = [
     "ubx_20080526_u4.nav",
 ];
 
-fn stored(name: &str) -> PathBuf {
-    testdata("reference").join(name)
-}
-
-fn stored_text(name: &str) -> String {
-    std::fs::read_to_string(stored(name)).expect("stored C file")
-}
-
-/// First column (0-based) of label of header line. C: `%-60.60s`, `src/rinex.c:2306`.
-const LABEL_START: usize = 60;
-
-/// Whether line is program line.
-fn is_program_line(line: &str) -> bool {
-    line.get(LABEL_START..)
-        .is_some_and(|label| label.starts_with(PROGRAM_LABEL))
-}
-
-/// Text with the 20 columns of run date removed from program line (section 10 of
-/// `commands.txt`).
-fn without_run_date(text: &str) -> Vec<String> {
-    text.split('\n')
-        .map(|line| {
-            if is_program_line(line) {
-                let mut kept = line.to_string();
-                kept.replace_range(RUN_DATE_START..RUN_DATE_START + RUN_DATE_WIDTH, "");
-                kept
-            } else {
-                line.to_string()
-            }
-        })
-        .collect()
-}
-
-/// Asserts equal lines; first difference of public data is printed.
-fn assert_same_text(name: &str, written: &str, stored: &str) {
-    let left = without_run_date(written);
-    let right = without_run_date(stored);
-    for (index, (a, b)) in left.iter().zip(&right).enumerate() {
-        assert_eq!(a, b, "{name}: line {} differs", index + 1);
-    }
-    assert_eq!(left.len(), right.len(), "{name}: number of lines");
-}
-
 // ---------------------------------------------------------------------------------
 // Round trip on stored C files
 // ---------------------------------------------------------------------------------
-
-/// Systems of C default of `convbin` (C `navsys`), all seven.
-const ALL_SYSTEMS: [System; 7] = [
-    System::Gps,
-    System::Glonass,
-    System::Galileo,
-    System::Qzss,
-    System::BeiDou,
-    System::Navic,
-    System::Sbas,
-];
 
 /// Satellite order of each epoch (as in C text) and types, from parsers of
 /// `tests/convbin/mod.rs`.
@@ -291,11 +225,6 @@ fn run_date_of_c_files() {
 // Header lines. Expected text: by hand from C format strings of `src/rinex.c`.
 // ---------------------------------------------------------------------------------
 
-/// Width of text part of header line and of its label (`%-60.60s%-20s`,
-/// `src/rinex.c:2306`).
-const CONTENT_WIDTH: usize = 60;
-const LABEL_WIDTH: usize = 20;
-
 /// Time of first observation of made-up headers.
 const FIRST: [f64; 6] = [2008.0, 5.0, 26.0, 5.0, 59.0, 24.999];
 
@@ -312,11 +241,6 @@ fn pad(text: &str, width: usize) -> String {
 
 fn right(text: &str, width: usize) -> String {
     format!("{text:>width$}")
-}
-
-/// Header line of C layout: content padded to 60, then label padded to 20.
-fn l80(content: &str, label: &str) -> String {
-    format!("{}{}", pad(content, CONTENT_WIDTH), pad(label, LABEL_WIDTH))
 }
 
 /// Types of version 3 from list of systems and their type texts.
@@ -351,7 +275,7 @@ fn header_text(header: &ObsHeader) -> String {
 fn labelled(text: &str, label: &str) -> Vec<String> {
     text.lines()
         .filter(|line| {
-            line.get(CONTENT_WIDTH..)
+            line.get(LABEL_AT..)
                 .is_some_and(|rest| rest.trim_end() == label)
         })
         .map(str::to_string)

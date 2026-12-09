@@ -507,23 +507,33 @@ pub fn sisa_index(sisa: f64) -> u8 {
     index as u8
 }
 
+/// SISA value (m) of a Galileo SISA index: the value of its range for 0 to 125, `None`
+/// for a larger index (unknown, or no accurate prediction).
+///
+/// C: `sisa_value`, `src/rinex.c:216-224`; C gives -1.0 where this gives `None`. The
+/// index is `u8`, so the C case `sisa<0` (line 218) has no input here. Same ranges:
+/// `var_uraeph`, `src/ephemeris.c:120-125`.
+pub fn sisa_value(index: u8) -> Option<f64> {
+    let step = |first: u8, start: f64, size: f64| start + f64::from(index - first) * size;
+    if index <= SISA_LAST_INDEX_1 {
+        Some(f64::from(index) * SISA_STEP_1)
+    } else if index <= SISA_LAST_INDEX_2 {
+        Some(step(SISA_LAST_INDEX_1 + 1, SISA_START_2, SISA_STEP_2))
+    } else if index <= SISA_LAST_INDEX_3 {
+        Some(step(SISA_LAST_INDEX_2 + 1, SISA_START_3, SISA_STEP_3))
+    } else if index <= SISA_LAST_INDEX_4 {
+        Some(step(SISA_LAST_INDEX_3 + 1, SISA_START_4, SISA_STEP_4))
+    } else {
+        None
+    }
+}
+
 /// Variance (m^2) of the Galileo SISA index: the square of the SISA value of the index
 /// for 0 to 125 and the square of 500 m (no accurate prediction) for a larger index.
 ///
 /// C: `var_uraeph`, `src/ephemeris.c:114`, for a Galileo satellite.
 pub fn sisa_variance(index: u8) -> f64 {
-    let step = |first: u8, start: f64, size: f64| start + f64::from(index - first) * size;
-    let value = if index <= SISA_LAST_INDEX_1 {
-        f64::from(index) * SISA_STEP_1
-    } else if index <= SISA_LAST_INDEX_2 {
-        step(SISA_LAST_INDEX_1 + 1, SISA_START_2, SISA_STEP_2)
-    } else if index <= SISA_LAST_INDEX_3 {
-        step(SISA_LAST_INDEX_2 + 1, SISA_START_3, SISA_STEP_3)
-    } else if index <= SISA_LAST_INDEX_4 {
-        step(SISA_LAST_INDEX_3 + 1, SISA_START_4, SISA_STEP_4)
-    } else {
-        STD_GAL_NAPA
-    };
+    let value = sisa_value(index).unwrap_or(STD_GAL_NAPA);
     value * value
 }
 
@@ -2426,6 +2436,32 @@ mod tests {
             let got = sisa_variance(index);
             assert!((got - variance).abs() < 1e-9, "{index}: {got}");
         }
+    }
+
+    /// Outcome of `sisa_value`: by hand from `src/rinex.c:219-223`: `sisa*0.01`,
+    /// `0.5+(sisa- 50)*0.02`, `1.0+(sisa- 75)*0.04`, `2.0+(sisa-100)*0.16`; above 125 the
+    /// value is `None` (C: -1.0, line 223).
+    #[test]
+    fn sisa_value_follows_the_c_ranges() {
+        let cases = [
+            (0, 0.0),
+            (1, 0.01),
+            (49, 0.49),
+            (50, 0.5),
+            (51, 0.52),
+            (74, 0.98),
+            (75, 1.0),
+            (76, 1.04),
+            (99, 1.96),
+            (100, 2.0),
+            (125, 6.0),
+        ];
+        for (index, value) in cases {
+            let got = sisa_value(index).expect("a value for an index up to 125");
+            assert!((got - value).abs() < 1e-12, "{index}: {got}");
+        }
+        assert_eq!(sisa_value(126), None);
+        assert_eq!(sisa_value(255), None);
     }
 
     fn galileo_record(id: i32, toe: Time, ttr: Time, code: i32) -> Ephemeris {

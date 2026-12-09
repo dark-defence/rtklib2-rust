@@ -6,6 +6,10 @@
 //! is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit 62d4677). A C
 //! line is cited as `<path>.c:<n>`.
 //!
+//! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
+//! navigation header" and "The default systems of convbin and the header line form" hold
+//! the helpers of the RINEX writer tests and of the converter test.
+//!
 //! The ports here are the oracle of the local tests `local_observations`,
 //! `local_navigation`, `local_spp`, `local_glonass_records`, `local_galileo_records`,
 //! `local_beidou_records`, `local_qzss_records` and `local_observations_304`. They
@@ -60,7 +64,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use rtklib2_core::Error;
@@ -77,7 +81,9 @@ use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
 
-use crate::common::{DEVIATION_BOUND, POSITION_BOUND, PosLine, TIME_BOUND, compare_pos_line};
+use crate::common::{
+    DEVIATION_BOUND, POSITION_BOUND, PosLine, TIME_BOUND, compare_pos_line, testdata,
+};
 
 /// Number of frequency slots of a satellite in the C build: `-DNFREQ=4` (section 10 of
 /// `testdata/reference/commands.txt`, "Build of convbin").
@@ -608,7 +614,7 @@ fn written_epochs_where(
 
 /// First column (counted from 0) of the label of a header line: column 61 (`%-60s%-20s`,
 /// for example `src/rinex.c:2354`).
-const LABEL_AT: usize = 60;
+pub const LABEL_AT: usize = 60;
 /// Width of the count of the type list: `%6d` (`src/rinex.c:2099`).
 const TYPES_COUNT_WIDTH: usize = 6;
 /// Width of a type of the list: `%6s` (`src/rinex.c:2104`).
@@ -1085,8 +1091,8 @@ pub const ION_VALUES_PER_LINE: usize = 4;
 /// Blanks between the last ION value and the label: `%*s` of width 10 (`src/rinex.c:2623`).
 const ION_LABEL_GAP: usize = 10;
 /// The label of the alpha line and of the beta line (`src/rinex.c:2610`).
-const ION_ALPHA_LABEL: &str = "ION ALPHA";
-const ION_BETA_LABEL: &str = "ION BETA";
+pub const ION_ALPHA_LABEL: &str = "ION ALPHA";
+pub const ION_BETA_LABEL: &str = "ION BETA";
 /// Column (counted from 0) where the PRN field ends: `%2d` (`src/rinex.c:2808`).
 const NAV_PRN_END: usize = 2;
 /// Columns (counted from 0) of the time of clock on line 1: columns 4 to 22
@@ -2717,7 +2723,7 @@ const VERSION_LABEL: &str = "RINEX VERSION / TYPE";
 /// The label of a type list line (`src/rinex.c:2115`).
 const TYPE_LIST_LABEL: &str = "SYS / # / OBS TYPES";
 /// The label of the end of the header.
-const END_LABEL: &str = "END OF HEADER";
+pub const END_LABEL: &str = "END OF HEADER";
 /// The width of the epoch line of a 3.04 file: 35 columns and `%21s` (`src/rinex.c:2521`).
 const EPOCH_304_WIDTH: usize = 56;
 /// The columns (counted from 0) of the epoch line `"> %04.0f %02.0f %02.0f %02.0f
@@ -3096,6 +3102,140 @@ pub fn read_obs_304(path: &Path) -> Obs304Text {
             _ => rule_panic("3.04 observation file", path, &error),
         },
     }
+}
+
+// ---------------------------------------------------------------------------------
+// The stored C files and the run date
+// ---------------------------------------------------------------------------------
+
+/// First column (0-based) of run date in line `PGM / RUN BY / DATE`. C:
+/// `%-20.20s%-20.20s%-20.20s`, `src/rinex.c:2301`.
+pub const RUN_DATE_START: usize = 40;
+
+/// Width of run date field. C: `%-20.20s`, `src/rinex.c:2301`.
+pub const RUN_DATE_WIDTH: usize = 20;
+
+/// Width of date text `yyyymmdd hhmmss UTC`. C: `src/rinex.c:184`.
+pub const RUN_DATE_TEXT_WIDTH: usize = 19;
+
+/// Label of program line.
+pub const PROGRAM_LABEL: &str = "PGM / RUN BY / DATE";
+
+/// Path of a stored C file under `testdata/reference`.
+pub fn stored(name: &str) -> PathBuf {
+    testdata("reference").join(name)
+}
+
+/// Text of a stored C file.
+pub fn stored_text(name: &str) -> String {
+    std::fs::read_to_string(stored(name)).expect("stored C file")
+}
+
+/// Whether line is program line.
+pub fn is_program_line(line: &str) -> bool {
+    line.get(LABEL_AT..)
+        .is_some_and(|label| label.starts_with(PROGRAM_LABEL))
+}
+
+/// Text with the 20 columns of run date removed from program line (section 10 of
+/// `commands.txt`).
+pub fn without_run_date(text: &str) -> Vec<String> {
+    text.split('\n')
+        .map(|line| {
+            if is_program_line(line) {
+                let mut kept = line.to_string();
+                kept.replace_range(RUN_DATE_START..RUN_DATE_START + RUN_DATE_WIDTH, "");
+                kept
+            } else {
+                line.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Asserts equal lines; first difference of public data is printed.
+pub fn assert_same_text(name: &str, written: &str, stored: &str) {
+    let left = without_run_date(written);
+    let right = without_run_date(stored);
+    for (index, (a, b)) in left.iter().zip(&right).enumerate() {
+        assert_eq!(a, b, "{name}: line {} differs", index + 1);
+    }
+    assert_eq!(left.len(), right.len(), "{name}: number of lines");
+}
+
+// ---------------------------------------------------------------------------------
+// The ionosphere lines of a 3.xx navigation header
+// ---------------------------------------------------------------------------------
+
+/// The label of an ION line of a 3.04 file (template (e); C `label2` of `out_iono_sys`,
+/// `src/rinex.c:2610`).
+pub const ION_LABEL: &str = "IONOSPHERIC CORR";
+
+/// Values on the ION line of Galileo: 3 (`ion_gal`, `out_iono_sys(...,3)`,
+/// `src/rinex.c:2636`).
+const ION_GALILEO_VALUES: usize = 3;
+
+/// The first token of the ION line of Galileo (`src/rinex.c:2636`).
+const ION_GALILEO_TAG: &str = "GAL";
+
+/// One `IONOSPHERIC CORR` line: the first token (`GPSA`, `GPSB`, `GAL`, `QZSA`, `QZSB`,
+/// `BDSA`, `BDSB`) and the values.
+pub struct IonLine {
+    pub system: String,
+    pub values: Vec<NavValue>,
+}
+
+/// The ION lines of a 3.04 file. A line is split at blanks, not at columns, because a value
+/// of 10 to the power n prints one digit more and moves the later columns (template (e)).
+/// The values are 4, or 3 for the first token `GAL` (C `out_iono_sys`,
+/// `src/rinex.c:2616-2619`). `None` when a line has a wrong count of values or a value
+/// that does not parse.
+pub fn ion_lines(text: &str) -> Option<Vec<IonLine>> {
+    let mut lines = Vec::new();
+    for (index, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(ION_LABEL))
+    {
+        let body = &line[..line.find(ION_LABEL)?];
+        let (system, rest) = body.trim_start().split_once(char::is_whitespace)?;
+        let count = if system == ION_GALILEO_TAG {
+            ION_GALILEO_VALUES
+        } else {
+            ION_VALUES_PER_LINE
+        };
+        let reasons = ["the count of values is wrong", "a value does not parse"];
+        let values = parse_nav_tokens(rest, count, "ION", index + 1, reasons).ok()?;
+        lines.push(IonLine {
+            system: system.to_string(),
+            values,
+        });
+    }
+    Some(lines)
+}
+
+// ---------------------------------------------------------------------------------
+// The default systems of convbin and the header line form
+// ---------------------------------------------------------------------------------
+
+/// Systems of C default `navsys` of `convbin` (`app/consapp/convbin/convbin.c:435`), all
+/// seven, in that order. Tests use it as a set.
+pub const ALL_SYSTEMS: [System; 7] = [
+    System::Gps,
+    System::Glonass,
+    System::Galileo,
+    System::Qzss,
+    System::Sbas,
+    System::BeiDou,
+    System::Navic,
+];
+
+/// Width of the label of a header line: `%-20s` of `%-60.60s%-20s` (`src/rinex.c:2306`).
+pub const LABEL_WIDTH: usize = 20;
+
+/// Header line of C layout: content padded to 60, then label padded to 20.
+pub fn l80(content: &str, label: &str) -> String {
+    format!("{content:<LABEL_AT$}{label:<LABEL_WIDTH$}")
 }
 
 // Made-up UBX frames for the tests of this folder.
