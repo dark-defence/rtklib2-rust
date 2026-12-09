@@ -2488,20 +2488,34 @@ const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
 /// minus 300 at which convbin writes the code, or `None` for a code that it never writes
 /// in version 3 (the C character `.`). The rows are `src/convrnx.c:101-107` and the code
 /// of each column is in the comment lines `src/convrnx.c:99-100`. It holds exactly the
-/// codes of `ubx_sig` (`src/rcv/ublox.c:178-229`) and of `src/rcv/ublox.c:482`: another
-/// code gives `None` here.
+/// codes of `ubx_sig` (`src/rcv/ublox.c:178-229`) and of `src/rcv/ublox.c:482`, and the GPS
+/// and GLONASS codes of the RTCM 3 messages 1004 and 1012 (`src/rtcm3.c:438`, `449`, `741`,
+/// `753`; the digits of the columns 1P, 2C, 2D, 2X, 2P and 2W, `src/convrnx.c:101-102`):
+/// another code gives `None` here.
 pub fn version_3_digit(system: System, code: Code) -> Option<u32> {
     let listed = match system {
         // GPS, `src/convrnx.c:101`: digit 0.
         System::Gps => (
             matches!(
                 code,
-                Code::L1C | Code::L2L | Code::L2S | Code::L5I | Code::L5Q
+                Code::L1C
+                    | Code::L1P
+                    | Code::L2L
+                    | Code::L2S
+                    | Code::L2X
+                    | Code::L2P
+                    | Code::L2W
+                    | Code::L2D
+                    | Code::L5I
+                    | Code::L5Q
             ),
             0,
         ),
         // GLONASS, `src/convrnx.c:102`: digit 0.
-        System::Glonass => (matches!(code, Code::L1C | Code::L2C), 0),
+        System::Glonass => (
+            matches!(code, Code::L1C | Code::L1P | Code::L2C | Code::L2P),
+            0,
+        ),
         // Galileo, `src/convrnx.c:103`: digit 0.
         System::Galileo => (
             matches!(
