@@ -1024,11 +1024,33 @@ mod tests {
         read_calls: AtomicUsize,
         read_sizes: Mutex<Vec<usize>>,
         dropped: AtomicBool,
+        /// Reads that gave data, and reads that gave 0 bytes; both change under the
+        /// lock of `to_read`.
+        blocks_read: AtomicUsize,
+        empty_reads: AtomicUsize,
+        /// One letter for each call, in order: `w` at the entry of `write`, `r` at the
+        /// entry of `read`.
+        events: Mutex<String>,
+        /// State that `state()` gives when it is set.
+        state: Mutex<Option<StreamState>>,
     }
 
     impl Probe {
         fn give(&self, bytes: &[u8]) {
             self.to_read.lock().unwrap().push_back(bytes.to_vec());
+        }
+
+        /// Gives all `blocks` under one lock, and gives the count of empty reads at
+        /// that moment. The input has taken them all when `empty_reads` is above it:
+        /// the input thread reads until 0 and gives each block to the queues first.
+        fn give_all(&self, blocks: impl IntoIterator<Item = Vec<u8>>) -> usize {
+            let mut queue = self.to_read.lock().unwrap();
+            queue.extend(blocks);
+            self.empty_reads.load(Ordering::SeqCst)
+        }
+
+        fn events(&self) -> String {
+            self.events.lock().unwrap().clone()
         }
 
         fn written(&self) -> Vec<u8> {
@@ -1054,8 +1076,10 @@ mod tests {
         message: Option<String>,
         take: Take,
         fail_write: bool,
-        /// `write` waits until the gate is open.
-        gate: Option<Arc<Gate>>,
+        /// `write` call number `k` and later wait until the gate is open.
+        gate: Option<(usize, Arc<Gate>)>,
+        /// Each `read` waits until the gate is open.
+        read_gate: Option<Arc<Gate>>,
     }
 
     /// A gate that a test holds closed to make `write` wait.
@@ -1096,11 +1120,17 @@ mod tests {
     impl ByteStream for TestStream {
         fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
             self.probe.read_calls.fetch_add(1, Ordering::SeqCst);
+            self.probe.events.lock().unwrap().push('r');
             self.probe.read_sizes.lock().unwrap().push(buffer.len());
+            if let Some(gate) = &self.read_gate {
+                gate.pass();
+            }
             let mut queue = self.probe.to_read.lock().unwrap();
             let Some(mut block) = queue.pop_front() else {
+                self.probe.empty_reads.fetch_add(1, Ordering::SeqCst);
                 return Ok(0);
             };
+            self.probe.blocks_read.fetch_add(1, Ordering::SeqCst);
             let count = block.len().min(buffer.len());
             buffer[..count].copy_from_slice(&block[..count]);
             if count < block.len() {
@@ -1110,8 +1140,11 @@ mod tests {
         }
 
         fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
-            self.probe.write_calls.fetch_add(1, Ordering::SeqCst);
-            if let Some(gate) = &self.gate {
+            let call = self.probe.write_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            self.probe.events.lock().unwrap().push('w');
+            if let Some((first, gate)) = &self.gate
+                && call >= *first
+            {
                 gate.pass();
             }
             if self.fail_write {
@@ -1127,7 +1160,7 @@ mod tests {
         }
 
         fn state(&self) -> StreamState {
-            self.state
+            (*self.probe.state.lock().unwrap()).unwrap_or(self.state)
         }
 
         fn message(&self) -> Option<String> {
@@ -1145,6 +1178,7 @@ mod tests {
             take: Take::All,
             fail_write: false,
             gate: None,
+            read_gate: None,
         };
         (stream, probe)
     }
@@ -1395,7 +1429,7 @@ mod tests {
         let (input, input_probe) = test_stream();
         let (mut slow, slow_probe) = test_stream();
         let gate = Gate::closed();
-        slow.gate = Some(Arc::clone(&gate));
+        slow.gate = Some((1, Arc::clone(&gate)));
         let (fast, fast_probe) = test_stream();
         let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
         let server = start_plain(config, input, vec![slow, fast]);
@@ -1428,5 +1462,66 @@ mod tests {
         for probe in [input_probe, slow_probe, fast_probe] {
             assert!(probe.dropped.load(Ordering::SeqCst));
         }
+    }
+
+    /// Bytes in a test block.
+    const TEST_BLOCK: usize = 10;
+
+    /// A block of `TEST_BLOCK` bytes, each byte the index, so that the order shows.
+    fn block(index: usize) -> Vec<u8> {
+        vec![index as u8; TEST_BLOCK]
+    }
+
+    /// The blocks `first` to `last` (included) and the bytes of all of them.
+    fn blocks(first: usize, last: usize) -> (Vec<Vec<u8>>, Vec<u8>) {
+        let list: Vec<Vec<u8>> = (first..=last).map(block).collect();
+        let bytes = list.concat();
+        (list, bytes)
+    }
+
+    /// Waits until the input has taken every block given at `mark` (see `give_all`).
+    fn wait_input_took_all(probe: &Probe, mark: usize) {
+        wait_until("the input took all blocks", || {
+            probe.empty_reads.load(Ordering::SeqCst) > mark
+        });
+    }
+
+    #[test]
+    fn write_pass_comes_before_read_back_and_is_bounded() {
+        // C writes every block before the read back (`src/streamsvr.c` lines 507-539).
+        // The first read back call waits on the read gate, the second write waits on
+        // the write gate; so one write pass holds `QUEUE_BLOCKS` blocks.
+        let (input, input_probe) = test_stream();
+        let (mut output, probe) = test_stream();
+        let read_gate = Gate::closed();
+        let write_gate = Gate::closed();
+        output.read_gate = Some(Arc::clone(&read_gate));
+        output.gate = Some((2, Arc::clone(&write_gate)));
+        *probe.state.lock().unwrap() = Some(StreamState::Waiting);
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![output]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || probe.write_calls.load(Ordering::SeqCst) == 1);
+        *probe.state.lock().unwrap() = Some(StreamState::Connected);
+        wait_until("read 1", || probe.read_calls.load(Ordering::SeqCst) == 1);
+        let (list, _) = blocks(2, QUEUE_BLOCKS + 1);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        read_gate.open();
+        wait_until("write 2", || probe.write_calls.load(Ordering::SeqCst) == 2);
+        let mark = input_probe.give_all([block(QUEUE_BLOCKS + 2)]);
+        wait_input_took_all(&input_probe, mark);
+        write_gate.open();
+        let total = (QUEUE_BLOCKS + 2) * TEST_BLOCK;
+        let events_len = QUEUE_BLOCKS + 5;
+        wait_until("all blocks and reads", || {
+            probe.written_len() == total && probe.events().len() >= events_len
+        });
+        let status = server.stop();
+        let expected = format!("wr{}rwr", "w".repeat(QUEUE_BLOCKS));
+        assert_eq!(&probe.events()[..events_len], expected);
+        let (_, bytes) = blocks(1, QUEUE_BLOCKS + 2);
+        assert_eq!(probe.written(), bytes);
+        assert_eq!(status.streams[1].dropped, 0);
     }
 }
