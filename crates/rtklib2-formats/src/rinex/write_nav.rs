@@ -54,7 +54,7 @@ use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
 use super::header_text::{
-    write_comment_lines, write_end_of_header, write_program_line, write_version_line,
+    write_comment_lines, write_end_of_header, write_label, write_program_line, write_version_line,
 };
 use super::write_obs::rinex_satellite_id;
 use crate::Error;
@@ -344,6 +344,7 @@ fn nav_value(out: &mut impl Write, value: f64) -> core::fmt::Result {
 /// Writes ionosphere lines of one system. C: `out_iono_sys`, `src/rinex.c:2608-2625`.
 /// `tag` is empty for GPS up to 2.11. No line when the norm is 0.
 fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fmt::Result {
+    // C: `label1` and `label2`, `src/rinex.c:2610`.
     const LABEL_ALPHA_BETA: [&str; 2] = ["ION ALPHA", "ION BETA"];
     const LABEL_CORRECTION: &str = "IONOSPHERIC CORR";
     // C: `j<4`, `src/rinex.c:2619`.
@@ -355,7 +356,6 @@ fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fm
     const GAP_EMPTY: usize = 10;
     const GAP_BASE: usize = 7;
     const GAP_PER_VALUE: usize = 12;
-    const LABEL_WIDTH: usize = 20;
 
     let norm = values.iter().map(|value| value * value).sum::<f64>().sqrt();
     if norm <= 0.0 {
@@ -388,7 +388,8 @@ fn write_ion_system(out: &mut impl Write, tag: &str, values: &[f64]) -> core::fm
                 LABEL_CORRECTION,
             )
         };
-        writeln!(out, "{:gap$}{label:<LABEL_WIDTH$}", "")?;
+        write!(out, "{:gap$}", "")?;
+        write_label(out, label)?;
     }
     Ok(())
 }
