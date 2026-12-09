@@ -66,6 +66,11 @@ pub enum Error {
     },
     /// The text sink of a writer returned an error.
     TextWrite,
+    /// A navigation record whose system does not fit the kind of the file (KD-NW2).
+    NavFileKind {
+        /// What is wrong.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -86,6 +91,7 @@ impl fmt::Display for Error {
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
             Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
             Error::TextWrite => write!(f, "the text sink of a writer failed"),
+            Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
         }
     }
 }
