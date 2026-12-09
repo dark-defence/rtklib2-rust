@@ -626,7 +626,8 @@ pub fn write_ephemeris(
         || (version >= VERSION_2_12 && system == System::Galileo)
         || (version >= VERSION_3_02 && matches!(system, System::Qzss | System::BeiDou))
         || (version >= VERSION_3_03 && system == System::Navic);
-    if !is_v3_form && !(version <= VERSION_2_LAST && system == System::Gps) {
+    let is_written = is_v3_form || (version <= VERSION_2_LAST && system == System::Gps);
+    if !is_written {
         return Ok(false);
     }
     let is_beidou = system == System::BeiDou;
