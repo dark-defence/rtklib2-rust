@@ -438,8 +438,8 @@ impl Worker {
         self.publish();
     }
 
-    /// The stream panicked in a call: no more calls; state `Error`, message `thread
-    /// panicked` (after the next `publish`).
+    /// The stream panicked in a call: no more calls; state `Error`, message
+    /// `thread panicked` (after the next `publish`).
     fn panicked(&mut self) {
         self.failed = Some(PANIC_TEXT.to_owned());
     }
