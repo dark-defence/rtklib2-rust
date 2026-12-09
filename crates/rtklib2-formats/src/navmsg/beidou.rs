@@ -76,13 +76,13 @@
 //!   to 5.
 //! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`). C
 //!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
-//! - KB5: the scale factors are exact powers of two, not the decimal literals of C (rule X1
-//!   of the epic). `P2_33` (`src/rtklib.h:549`) is 1 ulp below `2^-33`, `P2_43`
-//!   (`src/rtklib.h:554`) 2 ulp below `2^-43`, and `P2_66` (`src/rcvraw.c:62`) 2 ulp above
-//!   `2^-66`; `P2_6`, `P2_19`, `P2_31` and `P2_50` are exact. So `f0`, `e`, `deln`, `omgd`,
-//!   `idot` and `f2` can differ from C by a few ulp. A check against the RINEX text of C
-//!   compares numbers within half a unit of the last printed digit. The group delays are the
-//!   integer times 0.1 times 1E-9 in this order, as C (`src/rcvraw.c:566-567`, `713-714`).
+//! - KB5: the scale factors are exact powers of two, not the decimal literals of C. `P2_33`
+//!   (`src/rtklib.h:549`) is 1 ulp below `2^-33`, `P2_43` (`src/rtklib.h:554`) 2 ulp below
+//!   `2^-43`, and `P2_66` (`src/rcvraw.c:62`) 2 ulp above `2^-66`; `P2_6`, `P2_19`, `P2_31`
+//!   and `P2_50` are exact. So `f0`, `e`, `deln`, `omgd`, `idot` and `f2` can differ from C
+//!   by a few ulp. A check against the RINEX text of C compares numbers within half a unit
+//!   of the last printed digit. The group delays are the integer times 0.1 times 1E-9 in
+//!   this order, as C (`src/rcvraw.c:566-567`, `713-714`).
 //! - KB6: the receiver option `-EPHALL` (`src/rcv/ublox.c:1100`) is not ported. The decoder
 //!   works as C without it: a record with the `toe` of the last record gives `None`, also when
 //!   other values changed.
@@ -1489,9 +1489,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Outcome rule A1: every field of D1 equals the integer times the scale of C, for the
-    /// record A (signs and top bits set) and the record B (the complement), with `assert_eq!`
-    /// (both sides make the exact product, and one product with pi).
+    /// Every field of D1 equals the integer times the scale of C, for the record A (signs and
+    /// top bits set) and the record B (the complement), with `assert_eq!` (both sides make
+    /// the exact product, and one product with pi).
     #[test]
     fn d1_fields_are_integers_times_scale() {
         for variant in [Variant::A, Variant::B] {
@@ -1501,9 +1501,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Outcome rule A2: every field of D2, over the pages 1 and 3 to 10; the joins over two
-    /// pages have other values in each part. `e` has its top bit set in the record A: the
-    /// value is unsigned (KB2; C reads the high part signed, `src/rcvraw.c:736`, `796`).
+    /// Every field of D2, over the pages 1 and 3 to 10; the joins over two pages have other
+    /// values in each part. `e` has its top bit set in the record A: the value is unsigned
+    /// (KB2; C reads the high part signed, `src/rcvraw.c:736`, `796`).
     #[test]
     fn d2_fields_are_integers_times_scale() {
         for variant in [Variant::A, Variant::B] {
@@ -1543,17 +1543,17 @@ pub(crate) mod tests {
         }
     }
 
-    /// Outcome rule A3: the week of `toe` (KB1) and the times, for D1 and D2. The week of the
-    /// message is 40 (BDT). `ttr` is made from the week of the message before the change
+    /// The week of `toe` (KB1) and the times, for D1 and D2. The week of the message is 40
+    /// (BDT). `ttr` is made from the week of the message before the change
     /// (`src/rcvraw.c:614`, `802`), `toe` and `toc` from the new week (`617-618`, `805-806`).
     ///
-    /// - T1: `toes` 4000 s, `sow1` 5000 s: a little before: no change.
-    /// - T2: `toes` 0, `sow1` 604000: `toes - sow1` is -604000, below -302400: the toe is 800 s
-    ///   after the transmission, in the next week: week + 1 for `toe`, `toc` and `week`
-    ///   (C gives week - 1, KB1).
-    /// - T3: `toes` 604000 (raw 75500), `sow1` 100: `toes - sow1` above 302400: week - 1.
-    /// - T4: `toes` 306400 (raw 38300), `sow1` 4000: exactly +302400: no change.
-    /// - T5: `toes` 4000 (raw 500), `sow1` 306400: exactly -302400: no change.
+    /// - `toes` 4000 s, `sow1` 5000 s: a little before: no change.
+    /// - `toes` 0, `sow1` 604000: `toes - sow1` is -604000, below -302400: the toe is 800 s
+    ///   after the transmission, in the next week: week + 1 for `toe`, `toc` and `week` (C
+    ///   gives week - 1, KB1).
+    /// - `toes` 604000 (raw 75500), `sow1` 100: `toes - sow1` above 302400: week - 1.
+    /// - `toes` 306400 (raw 38300), `sow1` 4000: exactly +302400: no change.
+    /// - `toes` 4000 (raw 500), `sow1` 306400: exactly -302400: no change.
     ///
     /// The expected times are `Time::from_gps_week(w + 1356, s + 14)` (the BDT origin is 1356
     /// weeks after the GPS origin and BDT is 14 s behind GPS time).
@@ -1611,10 +1611,10 @@ pub(crate) mod tests {
         buffer
     }
 
-    /// Outcome rule A4, D1 (C 600-612): each wrong subframe number, a time of week that is not
-    /// 6 s after the one before (twice), and `toc` that is not `toe` give `None` from the
-    /// decoder; the good rows give the record. Rows that came through `push` always have the
-    /// number of their subframe, so the decoder is called with a changed row.
+    /// D1 (C 600-612): each wrong subframe number, a time of week that is not 6 s after the
+    /// one before (twice), and `toc` that is not `toe` give `None` from the decoder; the good
+    /// rows give the record. Rows that came through `push` always have the number of their
+    /// subframe, so the decoder is called with a changed row.
     #[test]
     fn d1_checks_give_none() {
         let raw = d1_raw(Variant::A);
@@ -1656,8 +1656,8 @@ pub(crate) mod tests {
         assert_d1(&ephemeris(push(&mut decoder, 8, &good.words(2))), &raw, 8);
     }
 
-    /// Outcome rule A4, D2 (C 776-792): each wrong page number in a row, each break of the
-    /// chain of the times of week (the +6 and each +3) and `toc` that is not `toe` give `None`.
+    /// D2 (C 776-792): each wrong page number in a row, each break of the chain of the times of
+    /// week (the +6 and each +3) and `toc` that is not `toe` give `None`.
     #[test]
     fn d2_checks_give_none() {
         let raw = d2_raw(Variant::A);
@@ -1725,10 +1725,10 @@ pub(crate) mod tests {
         rows.words(1)
     }
 
-    /// Outcome rule A5, D1 (C 1061-1073): subframes 1 to 3 give one event, at subframe 3 only;
-    /// subframe 3 before 1 and 2 gives `None` until the next subframe 3; ids 4 and 5 give `None`
-    /// and change no row; ids 0, 6 and 7 give `None` and change no row (the frames hold the
-    /// content of the record B in the place of subframe 2, so a stored frame would show).
+    /// D1 (C 1061-1073): subframes 1 to 3 give one event, at subframe 3 only; subframe 3 before
+    /// 1 and 2 gives `None` until the next subframe 3; ids 4 and 5 give `None` and change no
+    /// row; ids 0, 6 and 7 give `None` and change no row (the frames hold the content of the
+    /// record B in the place of subframe 2, so a stored frame would show).
     #[test]
     fn d1_buffer_and_trigger() {
         let raw = d1_raw(Variant::A);
@@ -1769,10 +1769,10 @@ pub(crate) mod tests {
         rows.words(2)
     }
 
-    /// Outcome rule A5, D2 (C 1083-1099): pages 1 and 3 to 9 give `None`, page 10 the event;
-    /// page numbers 0 and 11 to 15 give `None` and change no row (the frames hold the page 3
-    /// of the record B); a subframe 5 with the page 102 gives `None`, and the state of the
-    /// next PRN is unchanged (C writes it into the row of the next satellite number,
+    /// D2 (C 1083-1099): pages 1 and 3 to 9 give `None`, page 10 the event; page numbers 0
+    /// and 11 to 15 give `None` and change no row (the frames hold the page 3 of the record
+    /// B); a subframe 5 with the page 102 gives `None`, and the state of the next PRN is
+    /// unchanged (C writes it into the row of the next satellite number,
     /// `src/rcv/ublox.c:1093`: KB3).
     #[test]
     fn d2_buffer_and_trigger() {
@@ -1814,10 +1814,10 @@ pub(crate) mod tests {
         assert!(push(&mut decoder, 3, &utc.words(0)).is_none());
     }
 
-    /// Outcome rule A6 (C 1100-1102): the same frames again give `None`; a new `toe` (and
-    /// `toc`) gives an event; a new `f0` with the same `toe` gives `None` (the rule of GPS
-    /// uses more values and would give an event). Two satellites keep their own buffer and
-    /// last record. A satellite of another system gives `None`.
+    /// C 1100-1102: the same frames again give `None`; a new `toe` (and `toc`) gives an
+    /// event; a new `f0` with the same `toe` gives `None` (the rule of GPS uses more
+    /// values and would give an event). Two satellites keep their own buffer and last
+    /// record. A satellite of another system gives `None`.
     #[test]
     fn a_new_record_needs_a_new_toe() {
         let raw = d1_raw(Variant::A);
@@ -1904,8 +1904,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Outcome rule A7 (C 1068, 495): the PRN 5 with D2 pages gives the event and with D1
-    /// subframes `None`; the PRN 6 with D1 subframes gives the event and with D2 pages `None`.
+    /// C 1068, 495: the PRN 5 with D2 pages gives the event and with D1 subframes `None`; the
+    /// PRN 6 with D1 subframes gives the event and with D2 pages `None`.
     #[test]
     fn the_prn_chooses_d1_or_d2() {
         let d1 = d1_raw(Variant::A);
@@ -1959,11 +1959,11 @@ pub(crate) mod tests {
         rows.words(4)
     }
 
-    /// Outcome rule 1: a D1 subframe 5 with the page 10 gives the eight values of the stored
-    /// subframe 1 (C `src/rcv/ublox.c:1074-1078`, `src/rcvraw.c:625-643`). The expected
-    /// values are the integers times the scales of C (`2^-30`, `2^-27`, `2^-24`, `2^-24`,
-    /// `2^11`, `2^14`, `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a
-    /// GEO satellite give `None`.
+    /// A D1 subframe 5 with the page 10 gives the eight values of the stored subframe 1 (C
+    /// `src/rcv/ublox.c:1074-1078`, `src/rcvraw.c:625-643`). The expected values are the
+    /// integers times the scales of C (`2^-30`, `2^-27`, `2^-24`, `2^-24`, `2^11`, `2^14`,
+    /// `2^16`, `2^16`). Other pages, subframe 4, a missing subframe 1 and a GEO satellite
+    /// give `None`.
     #[test]
     fn d1_subframe5_page_10_gives_the_ionosphere() {
         let rows = d1_rows_with_ion();
@@ -2021,8 +2021,8 @@ pub(crate) mod tests {
     /// rule `prn>=6&&prn<=58` of `src/rcv/ublox.c:1068`).
     #[test]
     fn beidou_geo_rule_by_prn() {
-        // Line 495, with the PRNs of the task: 5 and 59 yes, 6 and 58 no. The decoder
-        // cannot reach PRN 59 (the C range stops at 50), so the rule is tested alone.
+        // Line 495, PRNs 5 and 59 yes, 6 and 58 no. The decoder cannot reach PRN 59
+        // (the C range stops at 50), so the rule is tested alone.
         assert!(is_geo(5));
         assert!(is_geo(59));
         assert!(is_geo(63));

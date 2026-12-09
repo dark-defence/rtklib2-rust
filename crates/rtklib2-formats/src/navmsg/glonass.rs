@@ -26,11 +26,10 @@
 //! The source of every bit position, scale factor and time rule is the C code at the
 //! reference commit. The GLONASS interface control document, edition 5.1 (2008), Table
 //! 4.5 (scale factors), Table 4.6 (the bits of the strings) and Table 4.13 (the Hamming
-//! code), agrees with it for every field: the planner and the reviewer of task RR-30
-//! compared them with the C lines, and the implementer compared the layout of the test
-//! encoder with the pages of the PDF (see the test module). The
-//! u-blox document UBX-22008968 R01 (3.17.9.1) does not describe the layout of the
-//! words or the frame id: C is the only source for them.
+//! code), agrees with it for every field: they were compared with the C lines, and the
+//! layout of the test encoder was compared with the pages of the PDF (see the test
+//! module). The u-blox document UBX-22008968 R01 (3.17.9.1) does not describe the
+//! layout of the words or the frame id: C is the only source for them.
 //!
 //! # Bit positions
 //!
@@ -445,9 +444,9 @@ pub(crate) mod tests {
     // The test strings are made by an encoder with the layout of the GLONASS interface
     // control document, edition 5.1 (2008). The index lists and the bit ranges below were
     // first written down from memory, then compared one by one with the document (the
-    // PDF named in the task record, read as page images, 2026-12-06), and every entry is
-    // equal: Table 4.5 on pages 33 and 34 of the PDF, Table 4.6 on page 35, Table 4.13 on
-    // pages 42 and 43. The encoder does not use the C positions or the C mask table:
+    // PDF, read as page images), and every entry is equal: Table 4.5 on pages 33 and 34
+    // of the PDF, Table 4.6 on page 35, Table 4.13 on pages 42 and 43. The encoder does
+    // not use the C positions or the C mask table:
     //
     // - Table 4.6 gives the bits of each field of the strings 1 to 4 (bit 85 is the
     //   first bit of a string, bit 1 the last one);
@@ -802,7 +801,7 @@ pub(crate) mod tests {
         strings(&Raw { slot, ..raw_b() }).map(|s| words(&s.buffer(FRAME, 0)))
     }
 
-    // ---- A2: fields, case A and case B -------------------------------------------
+    // ---- Fields, case A and case B -----------------------------------------------
 
     #[test]
     fn case_b_fields_with_positive_values() {
@@ -914,7 +913,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ---- A3: sign and size 0 --------------------------------------------------------
+    // ---- Sign and size 0 ------------------------------------------------------------
 
     #[test]
     fn sign_one_with_size_zero_is_minus_zero() {
@@ -952,7 +951,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ---- A4: times -------------------------------------------------------------------
+    // ---- Times -----------------------------------------------------------------------
 
     /// The GPS time of a UTC calendar time of the leap second era: 18 s are added
     /// (`src/rtkcmn.c:172`: {2017,1,1,0,0,0,-18}), worked out by hand.
@@ -973,7 +972,7 @@ pub(crate) mod tests {
         event_of(push_all(&mut nav, sat(5), &strings(&raw), FRAME, time))
     }
 
-    /// T1: receiver 2026-12-05 12:00:00 GPS time (11:59:42 UTC), tk 14:30:00 Moscow time
+    /// Receiver 2026-12-05 12:00:00 GPS time (11:59:42 UTC), tk 14:30:00 Moscow time
     /// is 11:30:00 UTC, tb 59 is 59 * 900 s = 14:45:00 Moscow time is 11:45:00 UTC.
     #[test]
     fn times_on_the_day_of_the_receiver() {
@@ -982,7 +981,7 @@ pub(crate) mod tests {
         assert_eq!(eph.toe, gpst([2026.0, 12.0, 5.0, 11.0, 45.0, 0.0]));
     }
 
-    /// T2: receiver 2026-12-05 23:50:18 GPS time (23:50:00 UTC). tk 03:05:30 Moscow time
+    /// Receiver 2026-12-05 23:50:18 GPS time (23:50:00 UTC). tk 03:05:30 Moscow time
     /// is 00:05:30 UTC of the next day, tb 13 is 03:15:00 Moscow time is 00:15:00 UTC of
     /// the next day: one day is added, and the time is in the next GPS week.
     #[test]
@@ -993,7 +992,7 @@ pub(crate) mod tests {
         assert_eq!(eph.toe, gpst([2026.0, 12.0, 6.0, 0.0, 15.0, 0.0]));
     }
 
-    /// T3: receiver 2026-12-06 00:10:18 GPS time (00:10:00 UTC). tk 23:50:00 Moscow time
+    /// Receiver 2026-12-06 00:10:18 GPS time (00:10:00 UTC). tk 23:50:00 Moscow time
     /// is 20:50:00 UTC of the day before: one day is taken off. tb 2 is 00:30:00 Moscow
     /// time is 21:30:00 UTC of the day before (a negative second of the day, no change).
     #[test]
@@ -1003,7 +1002,7 @@ pub(crate) mod tests {
         assert_eq!(eph.toe, gpst([2026.0, 12.0, 5.0, 21.0, 30.0, 0.0]));
     }
 
-    // ---- A1: Hamming code ------------------------------------------------------------
+    // ---- Hamming code ----------------------------------------------------------------
 
     /// The four strings of case B, with `change` applied to the string `at` (0 to 3).
     fn run_with(at: usize, change: impl Fn(&mut Str)) -> Vec<Option<NavEvent>> {
@@ -1033,8 +1032,8 @@ pub(crate) mod tests {
         assert!(!gives_event(&run_with(1, |s| s.flip(8))));
     }
 
-    /// A wrong data bit 9 to 85 sets three or more sums (checked by the planner with the
-    /// masks of C), so the string is rejected and the record is not made.
+    /// A wrong data bit 9 to 85 sets three or more sums (checked with the masks of C),
+    /// so the string is rejected and the record is not made.
     #[test]
     fn hamming_rejects_each_wrong_data_bit() {
         for bit in 9..=85 {
@@ -1080,7 +1079,7 @@ pub(crate) mod tests {
         assert!(gives_event(&results));
     }
 
-    // ---- A5: records -----------------------------------------------------------------
+    // ---- Records ---------------------------------------------------------------------
 
     #[test]
     fn a_record_is_made_at_string_4_and_only_when_new() {
@@ -1147,7 +1146,7 @@ pub(crate) mod tests {
         )));
     }
 
-    // ---- A6: frame id ----------------------------------------------------------------
+    // ---- Frame id --------------------------------------------------------------------
 
     /// A change of the frame id between the strings 2 and 3 clears the strings 1 and 2
     /// (`src/rcv/ublox.c:1136-1141`): the string 4 finds no string 1 and no string 2.
@@ -1246,7 +1245,7 @@ pub(crate) mod tests {
         assert_eq!(eph.taun, -4.0 * f64::from(1_u32 << 30).recip());
     }
 
-    // ---- A7: string number -------------------------------------------------------------
+    // ---- String number -----------------------------------------------------------------
 
     /// The string number 0 gives `None` and stores nothing (`src/rcv/ublox.c:1132`): a
     /// string that has the content of the string 1 of another record and the number 0 does
@@ -1321,7 +1320,7 @@ pub(crate) mod tests {
         assert!(matches!(last, Some(NavEvent::GlonassEphemeris(_))));
     }
 
-    // ---- A8: slot ----------------------------------------------------------------------
+    // ---- Slot --------------------------------------------------------------------------
 
     #[test]
     fn a_slot_that_is_not_a_satellite_or_not_the_called_one_gives_none() {

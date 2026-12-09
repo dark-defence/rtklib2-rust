@@ -28,8 +28,8 @@
 //! reference commit: `decode_frame_eph` (`src/rcvraw.c:1015-1093`), `decode_frame_ion`
 //! (`src/rcvraw.c:1215-1237`) and the `2^-n` comments of `src/rtklib.h:534-557`. The
 //! interface document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X
-//! for the ionosphere page, as the task record cites them) was not available:
-//! these section numbers are `unknown`, they are only pointers.
+//! for the ionosphere page) was not available: these section numbers are `unknown`,
+//! they are only pointers.
 //!
 //! # Differences from C
 //!
@@ -39,11 +39,11 @@
 //!   of the run. The formula of `adjgpsweek` is the same, with `time` in the place
 //!   of the clock.
 //! - The scale factors are exact powers of two, as the `2^-n` comments of C and the
-//!   standard say (improvement X1 of the epic). C has `P2_33`, `P2_43` and `P2_55`
-//!   (`src/rtklib.h:549`, `554`, `557`) as decimal literals of 16 digits. Their `f64`
-//!   values are below the power of two by 1 ulp (`P2_33`), 2 ulp (`P2_43`) and 1 ulp
-//!   (`P2_55`). So `e`, `f1`, `f2`, `deln`, `omgd` and `idot` can differ from C by a
-//!   few ulp (relative below 1e-15).
+//!   standard say. C has `P2_33`, `P2_43` and `P2_55` (`src/rtklib.h:549`, `554`,
+//!   `557`) as decimal literals of 16 digits. Their `f64` values are below the power
+//!   of two by 1 ulp (`P2_33`), 2 ulp (`P2_43`) and 1 ulp (`P2_55`). So `e`, `f1`,
+//!   `f2`, `deln`, `omgd` and `idot` can differ from C by a few ulp (relative below
+//!   1e-15).
 //! - C writes RINEX navigation values with 12 significant digits (`outnavf`,
 //!   `src/rinex.c:2596-2606`). For some values of these six fields the last printed
 //!   digit then differs by 1 unit from the C text: up to about 2 in 10000 values of
@@ -51,7 +51,7 @@
 //!   raw 1558 prints as `.556451749877D-09` from the C value and as
 //!   `.556451749878D-09` from the exact value. As numbers, both values are within
 //!   half a unit of the last printed digit of the C text, so a check against C
-//!   compares numbers with that bound (epic rule X1), not the text.
+//!   compares numbers with that bound, not the text.
 //! - A subframe id outside 1 to 5 gives `None` here. C returns -1, an error
 //!   (`src/rcv/ublox.c:909-912`). The same holds for a word count below 10, which
 //!   is an error in both (see `SfrbxDecoder`).
@@ -810,11 +810,11 @@ pub(crate) mod tests {
         decoder.push(gps(prn), &p.sf3(), now())
     }
 
-    /// Outcome rule 1: every field equals the chosen integer times the exact power of
-    /// two of the C comments (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`),
-    /// compared with `assert_eq!`. Exact equality holds: both sides make the exact
-    /// product of the integer and the power of two, and then one product with pi.
-    /// Week: the week bits 399 at the time of week 2447 give 2447 (see
+    /// Every field equals the chosen integer times the exact power of two of the C
+    /// comments (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with
+    /// `assert_eq!`. Exact equality holds: both sides make the exact product of the
+    /// integer and the power of two, and then one product with pi. Week: the week bits
+    /// 399 at the time of week 2447 give 2447 (see
     /// `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within half a
     /// week of `tow1` 600000 s, so the week stays.
     #[test]
@@ -829,9 +829,9 @@ pub(crate) mod tests {
     /// of `get_bits` and `get_bitu` on any field changes a value). All signed fields
     /// are negative, each with a value of its own; the unsigned fields have their top
     /// bit set: `tow1` count 100000 > 2^16; week bits 600 >= 2^9; code 3; URA index 15
-    /// (stays 15, comment 19095 of RR-28); health 33 = 0b10_0001; IODC 0x3F1 with the
-    /// IODE 0xF1; `e` 3_000_000_000 > 2^31; `sqrt_a` 3_500_000_000 > 2^31; `toe` and
-    /// `toc` 36000 > 2^15.
+    /// (stays 15); health 33 = 0b10_0001; IODC 0x3F1 with the IODE 0xF1; `e`
+    /// 3_000_000_000 > 2^31; `sqrt_a` 3_500_000_000 > 2^31; `toe` and `toc` 36000 >
+    /// 2^15.
     ///
     /// Week by hand: the time is in week 2447; bits 600 give 600 + (2447 - 600 + 1) /
     /// 1024 * 1024 = 600 + 1024 = 1624. `tow1` is 100000 * 6 = 600000 s; `toes` and
@@ -898,8 +898,8 @@ pub(crate) mod tests {
         assert_eq!(eph.group_delay, GroupDelay::Tgd(-127.0 * two(-31)));
     }
 
-    /// Outcome rule 1: the ionosphere page gives the eight Klobuchar values. Scales:
-    /// alpha 2^-30, 2^-27, 2^-24, 2^-24 and beta 2^11, 2^14, 2^16, 2^16 (C:
+    /// The ionosphere page gives the eight Klobuchar values. Scales: alpha 2^-30,
+    /// 2^-27, 2^-24, 2^-24 and beta 2^11, 2^14, 2^16, 2^16 (C:
     /// `src/rcvraw.c:1225-1232`).
     #[test]
     fn ion_page_gives_klobuchar() {
@@ -1276,11 +1276,10 @@ pub(crate) mod tests {
         decoder.push(qzss(prn), &p.sf3(), now())
     }
 
-    /// Outcome rule A9: the subframes of the GPS tests, pushed for the QZSS satellite 193, give
-    /// every field as for GPS (the same layout, `src/rcvraw.c:1015-1093` for both) except `fit`:
-    /// 4 h with the fit flag 1 and 2 h with the flag 0 (C `getbitu(buff,i,1)?4:2`,
-    /// `src/rcvraw.c:1053-1054`; GPS 6 h and 4 h). `assert_fields` checks all other values
-    /// against the integers.
+    /// The subframes of the GPS tests, pushed for the QZSS satellite 193, give every field as
+    /// for GPS (the same layout, `src/rcvraw.c:1015-1093` for both) except `fit`: 4 h with the
+    /// fit flag 1 and 2 h with the flag 0 (C `getbitu(buff,i,1)?4:2`, `src/rcvraw.c:1053-1054`;
+    /// GPS 6 h and 4 h). `assert_fields` checks all other values against the integers.
     #[test]
     fn qzss_gives_the_fields_of_gps_and_its_own_fit() {
         for (fit_flag, fit) in [(1, 4.0), (0, 2.0)] {
@@ -1305,8 +1304,8 @@ pub(crate) mod tests {
         assert_eq!(ephemeris(push_all(&mut GpsLnav::new(), 5, &p)).fit, 4.0);
     }
 
-    /// Outcome rule A9: a QZSS ionosphere page gives `QzssKlobuchar` with the values and
-    /// its slot is cleared (C `src/rcv/ublox.c:881-883`, `918-921`, as
+    /// A QZSS ionosphere page gives `QzssKlobuchar` with the values and its slot is
+    /// cleared (C `src/rcv/ublox.c:881-883`, `918-921`, as
     /// `the_slot_is_cleared_after_the_try`). The page of GPS gives `Klobuchar`.
     #[test]
     fn a_qzss_ionosphere_page_gives_its_values_and_clears_its_slot() {
