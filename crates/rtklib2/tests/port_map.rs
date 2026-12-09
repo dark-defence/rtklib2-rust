@@ -1,14 +1,12 @@
 //! The port map: the data file `testdata/port-map/port-map.tsv` lists every C function
 //! of the reference (RTKLIB-EX v2.5.1, commit 62d4677) with its status in this port.
-//! This test checks the data file (rules PM-D1 to PM-D7 and PM-D11 of task RR-237 and PM-D12
-//! of task RR-238) and makes the block of `README.md` (a table of the public C API) from it.
-//! It fails when the stored `README.md` differs.
+//! This test checks the data file and makes the block of `README.md` (a table of the public
+//! C API) from it. It fails when the stored `README.md` differs. A failure message starts
+//! with the id of its rule: PM-D1 to PM-D7, PM-D11 and PM-D12 for the data file; PM-R1,
+//! PM-R5 and PM-U4 for `README.md`; PM-T2 for a file that cannot be read or written.
 //!
 //! Make the block again with
 //! `RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map`.
-//!
-//! Sources of the constants: "RR-153, section 2" is the study of the C functions of
-//! epic RR-153; "RR-237" is the task record of this test, "A6" its sixth amendment.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -18,38 +16,35 @@ use std::path::PathBuf;
 // Constants
 // ---------------------------------------------------------------------------------
 
-/// The variable that switches the test to the mode that writes the files (RR-237, D3).
+/// The variable that switches the test to the mode that writes the files.
 const UPDATE_VARIABLE: &str = "RTKLIB2_UPDATE_PORT_MAP";
-/// The command that makes the files again (RR-237, D3).
+/// The command that makes the files again.
 const UPDATE_COMMAND: &str = "RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map";
 
-/// Number of rows of the data file (RR-153, section 2).
+/// Number of rows of the data file: the C function definitions of the reference commit.
 const EXPECTED_ROWS: usize = 1729;
-/// Number of distinct C files of the data file (RR-153, section 2).
+/// Number of distinct C files of the data file.
 const EXPECTED_C_FILES: usize = 69;
 
-/// The column names of the data file, in order (RR-237, D4).
-const HEADER: [&str; 11] = [
-    "c_file", "line", "function", "area", "status", "issue", "question", "rust", "check", "note",
-    "api",
+/// The column names of the data file, in order.
+const HEADER: [&str; 9] = [
+    "c_file", "line", "function", "area", "status", "rust", "check", "note", "api",
 ];
 const COL_C_FILE: usize = 0;
 const COL_LINE: usize = 1;
 const COL_FUNCTION: usize = 2;
 const COL_AREA: usize = 3;
 const COL_STATUS: usize = 4;
-const COL_ISSUE: usize = 5;
-const COL_QUESTION: usize = 6;
-const COL_RUST: usize = 7;
-const COL_CHECK: usize = 8;
-const COL_NOTE: usize = 9;
-const COL_API: usize = 10;
-/// The value of column `api` for a public row (RR-237, A6, PM-D11).
+const COL_RUST: usize = 5;
+const COL_CHECK: usize = 6;
+const COL_NOTE: usize = 7;
+const COL_API: usize = 8;
+/// The value of column `api` for a public row.
 const API_YES: &str = "yes";
-/// Number of public rows: the functions that `src/rtklib.h` declares with `EXPORT` (RR-237, A6,
-/// PM-U1; made by `pub_rows.py` at the reference commit).
+/// Number of public rows: the functions that `src/rtklib.h` declares with `EXPORT` at the
+/// reference commit.
 const PUBLIC_API_ROWS: usize = 334;
-/// Only a row of a C file under this folder can be public (RR-237, A6, PM-D11).
+/// Only a row of a C file under this folder can be public.
 const PUBLIC_SRC_PREFIX: &str = "src/";
 
 const STATUS_DONE: &str = "Done";
@@ -65,12 +60,9 @@ const STATUSES: [&str; 5] = [
     STATUS_OUT,
 ];
 
-/// The words that a `Partly` row without a test must have in its note (RR-237, PM-D5).
+/// The words that a `Partly` row without a test must have in its note.
 const NO_TEST_WORDS: &str = "no test checks it against C";
-/// The start of a value in the column `question` (RR-237, part 2, 2.4).
-const QUESTION_PREFIX: &str = "RR-153 Q";
-/// The three note starts of a left-out row, each with its reason for the README (RR-238, D1,
-/// PM-D12, PM-U5; reasons of `Out` rows: RR-153, section 2; `stub in C:` also RR-237, PM-N1).
+/// The three note starts of a left-out row, each with its reason for the README.
 const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     (
         "replaced by Rust means:",
@@ -79,31 +71,31 @@ const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     ("dead code in C:", "C build does not use it"),
     ("stub in C:", "C has only a stub"),
 ];
-/// Number of left-out public rows (RR-238, PM-D12; planner script `counted.py` of the record).
+/// Number of left-out public rows (PM-D12).
 const LEFT_OUT_ROWS: usize = 37;
-/// The longest area name (RR-237, area length limit of the data file, PM-D4).
+/// Largest allowed length of an area name in characters (PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
-/// The four library crates whose code and tests a row may name (RR-237, PM-D6, PM-D7).
+/// The four library crates whose code and tests a row may name (PM-D6, PM-D7).
 const LIBRARY_CRATES: [&str; 4] = [
     "rtklib2",
     "rtklib2-core",
     "rtklib2-formats",
     "rtklib2-stream",
 ];
-/// Folder of the local-only tests that need receiver logs (RR-237, part 2, 2.5 c).
+/// Folder of the local-only tests that need receiver logs.
 const LOCAL_TEST_PREFIX: &str = "crates/rtklib2-formats/tests/";
 /// Name start of a test that needs receiver logs.
 const LOCAL_TEST_NAME: &str = "local_";
 /// Start of a comment in Rust code.
 const COMMENT_START: &str = "//";
-/// Parts of a library crate that a path may name (RR-237, PM-D6, PM-D7).
+/// Parts of a library crate that a path may name (PM-D6, PM-D7).
 const SRC_PART: &str = "src";
 const TESTS_PART: &str = "tests";
 /// The attribute lines that PM-D7 looks for.
 const TEST_ATTRIBUTE: &str = "#[test]";
 const IGNORE_ATTRIBUTE: &str = "#[ignore";
-/// Words that define a Rust item (RR-237, PM-D6).
+/// Words that define a Rust item (PM-D6).
 const ITEM_KEYWORDS: [&str; 8] = [
     "fn", "struct", "enum", "const", "static", "type", "trait", "mod",
 ];
@@ -117,38 +109,39 @@ const README_STATUS_HEADING: &str = "## Status";
 const README_STATUS_LINE: usize = 7;
 /// The heading that follows the block (PM-R1).
 const README_NEXT_HEADING: &str = "## Checks against the C program";
-/// Summary line of the folded status text (RR-237, A6.4, PM-R2).
+/// Summary line of the folded status text.
 const README_SUMMARY: &str = "<summary>Status meaning</summary>";
-/// Folded block tags (RR-237, A3.2, PM-R2).
+/// Folded block tags.
 const README_DETAILS_OPEN: &str = "<details>";
 const README_DETAILS_CLOSE: &str = "</details>";
-/// Last paragraphs of the folded text (RR-237, A6.4, PM-R2).
-const README_ISSUE_TEXT: &str = "Column `issue`: owner of the row's work in project tracker (not public): a task, or the epic of the port when no task owns it yet. A check covers data and options of its test, not every input of the function.";
+/// Last paragraphs of the folded text.
+const README_CHECK_TEXT: &str =
+    "A check covers data and options of its test, not every input of the function.";
 const README_CRATE_DOC_TEXT: &str =
     "Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does today.";
-/// Wrap width of the README block (RR-237, A6.4, PM-R5).
+/// Wrap width of the README block (PM-R5).
 const README_WRAP: usize = 88;
 
-/// Squares of a bar (RR-237, A6, PM-U3).
+/// Squares of a bar.
 const BAR_CELLS: usize = 10;
-/// The three squares of the table: ported, partly, not yet (RR-237, A6, PM-U4). They are the
-/// only characters outside ASCII in `README.md`.
+/// The three squares of the table: ported, partly, not yet (PM-U4). They are the only
+/// characters outside ASCII in `README.md`.
 const SQUARE_PORTED: char = '\u{1F7E9}';
 const SQUARE_PARTLY: char = '\u{1F7E8}';
 const SQUARE_NOT_YET: char = '\u{2B1C}';
-/// Number of statuses that the table shows (RR-237, A6, PM-U2).
+/// Number of statuses that the table shows.
 const SHOWN_STATUSES: usize = 3;
-/// The table head, the align line and the name of the row of all areas (RR-237, A6.3).
+/// The table head, the align line and the name of the row of all areas.
 const TABLE_HEADER: &str = "| Area | Status | ported | partly | not yet | total |";
 const TABLE_ALIGN: &str = "|:---|:---|---:|---:|---:|---:|";
 const TABLE_ALL_NAME: &str = "**All**";
-/// The first words of the open paragraph of the block (RR-237, A6, PM-R1).
+/// The first words of the open paragraph of the block (PM-R1).
 const README_OPEN_START: &str = "Table counts public C API of RTKLIB-EX v2.5.1 ";
-/// The open paragraph of the block (RR-238, PM-U5); `{counted}`, `{public}`, `{left_out}`,
-/// `{all}` and `{data_file}` are filled in.
+/// The open paragraph of the block; `{counted}`, `{public}`, `{left_out}`, `{all}` and
+/// `{data_file}` are filled in.
 const README_OPEN_TEMPLATE: &str = "Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): {counted} of {public} functions of `src/rtklib.h`. Left out {left_out}: Rust or its standard library replaces them, or they are dead code or stubs in C. All {all} C functions: `{data_file}`.";
-/// The legend line of the block (RR-237, A6.4); `{ported}`, `{partly}`, `{not_yet}` are the
-/// three squares and `{cells}` is the number of squares of a bar.
+/// The legend line of the block; `{ported}`, `{partly}`, `{not_yet}` are the three squares
+/// and `{cells}` is the number of squares of a bar.
 const README_LEGEND_TEMPLATE: &str =
     "{ported} ported, {partly} partly, {not_yet} not yet. Bar: {cells} squares per row.";
 /// The open text of the block (paragraph and legend) has at most this many lines (PM-R5).
@@ -165,8 +158,6 @@ struct Row {
     function: String,
     area: String,
     status: String,
-    issue: String,
-    question: String,
     rust: String,
     check: String,
     note: String,
@@ -182,25 +173,25 @@ impl Row {
         format!("{}:{} {}", self.c_file, self.line, self.function)
     }
 
-    /// Public, `Out`, and the note starts with a start of `LEFT_OUT_CLASSES` (RR-238, D1).
+    /// Public, `Out`, and the note starts with a start of `LEFT_OUT_CLASSES`.
     fn is_left_out(&self) -> bool {
         self.is_public() && self.status == STATUS_OUT && left_out_class(&self.note).is_some()
     }
 
-    /// Public and not left out (RR-238, PM-U5).
+    /// Public and not left out.
     fn is_counted(&self) -> bool {
         self.is_public() && !self.is_left_out()
     }
 }
 
-/// Index in `LEFT_OUT_CLASSES` of the first start that `note` starts with (RR-238, D1).
+/// Index in `LEFT_OUT_CLASSES` of the first start that `note` starts with.
 fn left_out_class(note: &str) -> Option<usize> {
     LEFT_OUT_CLASSES
         .iter()
         .position(|(start, _)| note.starts_with(start))
 }
 
-/// Counts of the three statuses that the README shows (RR-237, A6, PM-U2): `Done` is ported,
+/// Counts of the three statuses that the README shows: `Done` is ported,
 /// `Partly` is partly, `Planned`, `New` and `Out` are not yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Counts {
@@ -291,8 +282,6 @@ fn parse_rows(text: &str) -> Result<Vec<Row>, Vec<String>> {
             function: f[COL_FUNCTION].to_string(),
             area: f[COL_AREA].to_string(),
             status: f[COL_STATUS].to_string(),
-            issue: f[COL_ISSUE].to_string(),
-            question: f[COL_QUESTION].to_string(),
             rust: f[COL_RUST].to_string(),
             check: f[COL_CHECK].to_string(),
             note: f[COL_NOTE].to_string(),
@@ -377,16 +366,6 @@ fn check_api(rows: &[Row]) -> Vec<String> {
     bad
 }
 
-fn is_issue_key(text: &str) -> bool {
-    text.strip_prefix("RR-")
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn is_question(text: &str) -> bool {
-    text.strip_prefix(QUESTION_PREFIX)
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// PM-D4 and PM-D5 for one row; no file is read.
 fn check_row_rules(r: &Row) -> Vec<String> {
     let id = r.id();
@@ -395,21 +374,6 @@ fn check_row_rules(r: &Row) -> Vec<String> {
         bad.push(format!("PM-D4 {id}: unknown status `{}`", r.status));
         return bad;
     }
-    if !r.issue.is_empty() && !is_issue_key(&r.issue) {
-        bad.push(format!(
-            "PM-D4 {id}: `issue` is not empty and not RR-<digits>"
-        ));
-    }
-    if !r.question.is_empty() && !is_question(&r.question) {
-        bad.push(format!(
-            "PM-D4 {id}: `question` is not `{QUESTION_PREFIX}<digits>`"
-        ));
-    }
-    if !r.question.is_empty() && r.status != STATUS_OUT {
-        bad.push(format!(
-            "PM-D4 {id}: `question` is set on a row that is not `Out`"
-        ));
-    }
     if r.area.is_empty() || r.area.len() > AREA_LENGTH_LIMIT {
         bad.push(format!(
             "PM-D4 {id}: `area` is empty or longer than {AREA_LENGTH_LIMIT} characters"
@@ -417,10 +381,8 @@ fn check_row_rules(r: &Row) -> Vec<String> {
     }
     match r.status.as_str() {
         STATUS_DONE => {
-            if r.rust.is_empty() || r.check.is_empty() || !r.issue.is_empty() {
-                bad.push(format!(
-                    "PM-D5 {id}: `Done` needs `rust` and `check` and no `issue`"
-                ));
+            if r.rust.is_empty() || r.check.is_empty() {
+                bad.push(format!("PM-D5 {id}: `Done` needs `rust` and `check`"));
             }
         }
         STATUS_PARTLY => {
@@ -434,18 +396,17 @@ fn check_row_rules(r: &Row) -> Vec<String> {
             }
         }
         STATUS_PLANNED | STATUS_NEW => {
-            if r.issue.is_empty() || !r.rust.is_empty() || !r.check.is_empty() {
+            if !r.rust.is_empty() || !r.check.is_empty() {
                 bad.push(format!(
-                    "PM-D5 {id}: `{}` needs `issue` and an empty `rust` and `check`",
+                    "PM-D5 {id}: `{}` needs an empty `rust` and `check`",
                     r.status
                 ));
             }
         }
         _ => {
-            if r.note.is_empty() || !r.issue.is_empty() || !r.rust.is_empty() || !r.check.is_empty()
-            {
+            if r.note.is_empty() || !r.rust.is_empty() || !r.check.is_empty() {
                 bad.push(format!(
-                    "PM-D5 {id}: `Out` needs a `note` and an empty `issue`, `rust` and `check`"
+                    "PM-D5 {id}: `Out` needs a `note` and an empty `rust` and `check`"
                 ));
             }
         }
@@ -460,7 +421,7 @@ fn words(line: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The code of a line: empty for a line that starts with `//`, else the text before
-/// the first `//` (RR-237, PM-T7).
+/// the first `//`.
 fn code_part(line: &str) -> &str {
     let t = line.trim_start();
     if t.starts_with(COMMENT_START) {
@@ -470,9 +431,9 @@ fn code_part(line: &str) -> &str {
         .map_or(line, |(code, _)| code)
 }
 
-/// The words of a code line after the visibility and qualifier words (RR-237, PM-T7):
-/// `pub`, `pub(crate)`, `pub(super)`, `pub(in <path>)`, `async`, `unsafe`, `extern`, and
-/// `const` when `fn` follows it.
+/// The words of a code line after the visibility and qualifier words: `pub`, `pub(crate)`,
+/// `pub(super)`, `pub(in <path>)`, `async`, `unsafe`, `extern`, and `const` when `fn`
+/// follows it.
 fn definition_words(code: &str) -> Vec<&str> {
     let mut rest = code.trim_start();
     if let Some(after) = rest.strip_prefix("pub(") {
@@ -513,8 +474,7 @@ fn is_fn_definition(line: &str, name: &str) -> bool {
 }
 
 /// Number of definitions of the item in the source: the keyword is the first word of
-/// the code line after the qualifier words, and the next word is the name (RR-237,
-/// PM-T7, PM-D6).
+/// the code line after the qualifier words, and the next word is the name (PM-D6).
 fn count_definitions(source: &str, name: &str) -> usize {
     source
         .lines()
@@ -535,8 +495,7 @@ fn split_entry(entry: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// True when the path has no empty component, no `.` or `..` component and no backslash
-/// (RR-237, PM-T7).
+/// True when the path has no empty component, no `.` or `..` component and no backslash.
 fn path_is_clean(path: &str) -> bool {
     !path.contains('\\')
         && path
@@ -660,7 +619,7 @@ fn check_test_entry(src: &mut Sources, id: &str, entry: &str) -> Option<String> 
     }
 }
 
-/// PM-D12 (RR-238): the left-out rows.
+/// PM-D12: the left-out rows.
 fn check_left_out(rows: &[Row]) -> Vec<String> {
     let mut bad = Vec::new();
     for r in rows {
@@ -673,14 +632,6 @@ fn check_left_out(rows: &[Row]) -> Vec<String> {
                 "PM-D12 {}: note starts `{}` on a row that is not `{STATUS_OUT}`",
                 r.id(),
                 LEFT_OUT_CLASSES[i].0
-            ));
-        }
-        let public_out = r.is_public() && is_out;
-        let no_question = r.question.is_empty();
-        if public_out && class.is_none() && no_question {
-            bad.push(format!(
-                "PM-D12 {}: public `{STATUS_OUT}` row needs a left-out note start or a `question`",
-                r.id()
             ));
         }
     }
@@ -722,7 +673,7 @@ fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
 }
 
 // ---------------------------------------------------------------------------------
-// Counts and table (RR-237, A6, PM-U1 to PM-U3)
+// Counts and table
 // ---------------------------------------------------------------------------------
 
 /// The counts of the rows that `keep` accepts: of all of them and of each area.
@@ -736,7 +687,7 @@ fn count_rows(rows: &[Row], keep: impl Fn(&Row) -> bool) -> (Counts, BTreeMap<St
     (all, by_area)
 }
 
-/// PM-U3: the split of the squares of a bar. Step 1: whole part of `BAR_CELLS * c / t`.
+/// The split of the squares of a bar. Step 1: whole part of `BAR_CELLS * c / t`.
 /// Step 2: the squares that are left go one each to the statuses with the largest
 /// remainder, an earlier status first on a tie. Step 3: a status with a count and no square
 /// takes one from the status with the most squares, a later status first on a tie.
@@ -767,7 +718,7 @@ fn split_cells(c: [u32; SHOWN_STATUSES]) -> [usize; SHOWN_STATUSES] {
     n
 }
 
-/// The bar of a row: ported squares, then partly, then not yet (PM-U3).
+/// The bar of a row: ported squares, then partly, then not yet.
 fn bar(c: &Counts) -> String {
     let n = split_cells(c.as_array());
     let mut s = String::new();
@@ -780,7 +731,7 @@ fn bar(c: &Counts) -> String {
     s
 }
 
-/// One line of the table (PM-U2).
+/// One line of the table.
 fn table_row(name: &str, c: &Counts) -> String {
     format!(
         "| {name} | {} | {} | {} | {} | {} |",
@@ -793,7 +744,7 @@ fn table_row(name: &str, c: &Counts) -> String {
 }
 
 /// The table: head, align line, the row of all, then a row of each area that has a counted
-/// row, in byte order of the names (PM-U2).
+/// row, in byte order of the names.
 fn table_lines(public: &Counts, areas: &BTreeMap<String, Counts>) -> Vec<String> {
     let mut lines = vec![
         TABLE_HEADER.to_string(),
@@ -837,7 +788,7 @@ fn wrap(text: &str, width: usize, first: &str, next: &str) -> String {
     out
 }
 
-/// The text between the two marker lines of the README (RR-237, A6.4, PM-R2).
+/// The text between the two marker lines of the README.
 fn readme_block(rows: &[Row]) -> String {
     let (counted, areas) = count_rows(rows, Row::is_counted);
     let (whole, all_areas) = count_rows(rows, |_| true);
@@ -850,11 +801,10 @@ fn readme_block(rows: &[Row]) -> String {
     let public_rows = rows.iter().filter(|r| r.is_public()).count();
     let left_out: Vec<&Row> = rows.iter().filter(|r| r.is_left_out()).collect();
     let shown_areas = areas.values().filter(|c| c.total() > 0).count();
-    let questions = rows
+    let waiting = rows
         .iter()
-        .filter(|r| r.is_counted() && r.status == STATUS_OUT && !r.question.is_empty())
+        .filter(|r| r.is_counted() && r.status == STATUS_OUT)
         .count();
-    let left_out_questions = left_out.iter().filter(|r| !r.question.is_empty()).count();
     let status_counts: Vec<usize> = STATUSES
         .iter()
         .map(|s| rows.iter().filter(|r| r.status == *s).count())
@@ -935,21 +885,20 @@ fn readme_block(rows: &[Row]) -> String {
             counted.partly
         ),
         format!(
-            "Not ported yet ({}, `Planned`, `New` or `Out`): data file does not count the work as ported. Rust code for a part can exist without check; column `note` says so where known. Its `Out` rows ({}) have no task and wait for an open project question (column `question`).",
-            counted.not_yet, questions
+            "Not ported yet ({}, `Planned`, `New` or `Out`): data file does not count the work as ported. Rust code for a part can exist without check; column `note` says so where known. Its `Out` rows ({}) wait for a decision whether the port needs them.",
+            counted.not_yet, waiting
         ),
         format!(
-            "Left out ({}, `{STATUS_OUT}`): port needs no Rust function of its own. Column `note` starts with the reason: {}. For {} of them column `question` names an open project question.",
+            "Left out ({}, `{STATUS_OUT}`): port needs no Rust function of its own. Column `note` starts with the reason: {}.",
             left_out.len(),
-            class_texts.join(", "),
-            left_out_questions
+            class_texts.join(", ")
         ),
     ];
     for item in items {
         s.push_str(&wrap(&item, README_WRAP, "- ", "  "));
     }
     s.push('\n');
-    s.push_str(&wrap(README_ISSUE_TEXT, README_WRAP, "", ""));
+    s.push_str(&wrap(README_CHECK_TEXT, README_WRAP, "", ""));
     s.push('\n');
     s.push_str(&wrap(README_CRATE_DOC_TEXT, README_WRAP, "", ""));
     s.push('\n');
@@ -1120,7 +1069,7 @@ fn port_map_matches_its_files() {
 }
 
 // ---------------------------------------------------------------------------------
-// Unit tests of the helpers (RR-237, PM-T10)
+// Unit tests of the helpers
 // ---------------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1155,8 +1104,6 @@ mod helpers {
         r.rust = "a".into();
         r.check = "b".into();
         assert!(rules(&r).is_empty());
-        r.issue = "RR-1".into();
-        assert!(!rules(&r).is_empty());
     }
 
     #[test]
@@ -1179,8 +1126,6 @@ mod helpers {
     fn row_rule_planned_new_out() {
         for s in [STATUS_PLANNED, STATUS_NEW] {
             let mut r = row(s);
-            assert!(!rules(&r).is_empty(), "no issue");
-            r.issue = "RR-9".into();
             assert!(rules(&r).is_empty());
             r.rust = "a".into();
             assert!(!rules(&r).is_empty());
@@ -1189,24 +1134,14 @@ mod helpers {
         assert!(!rules(&r).is_empty(), "no note");
         r.note = "n".into();
         assert!(rules(&r).is_empty());
-        r.issue = "RR-9".into();
+        r.rust = "a".into();
         assert!(!rules(&r).is_empty());
-        r.issue.clear();
-        r.question = "RR-153 Q2".into();
-        assert!(rules(&r).is_empty());
-        let mut p = row(STATUS_PLANNED);
-        p.issue = "RR-9".into();
-        p.question = "RR-153 Q2".into();
-        assert!(!rules(&p).is_empty(), "question only on Out");
     }
 
     #[test]
     fn row_rule_field_forms() {
         let mut r = row(STATUS_OUT);
         r.note = "n".into();
-        r.question = "RR-153 Qx".into();
-        assert!(!rules(&r).is_empty());
-        r.question.clear();
         r.area = "x".repeat(AREA_LENGTH_LIMIT + 1);
         assert!(!rules(&r).is_empty());
         r.area = "ok".into();
@@ -1228,7 +1163,7 @@ mod helpers {
 
     #[test]
     fn definition_search_reads_only_code() {
-        // False: a doc comment, a comment, a string and a trailing comment (PM-T7).
+        // False: a doc comment, a comment, a string and a trailing comment.
         for line in [
             "//! The C type obsd_t",
             "// fn x(",
@@ -1319,10 +1254,10 @@ mod helpers {
             parse_rows(&format!("{head}\na\tb\n")).is_err(),
             "field count"
         );
-        let one = format!("{head}\nsrc/a.c\t1\tf\tA\tOut\t\t\t\t\tn\t\n");
+        let one = format!("{head}\nsrc/a.c\t1\tf\tA\tOut\t\t\tn\t\n");
         assert_eq!(parse_rows(&one).unwrap().len(), 1);
         let rows = parse_rows(&format!(
-            "{head}\nsrc/b.c\t1\tf\tA\tOut\t\t\t\t\tn\t\nsrc/a.c\t1\tf\tA\tOut\t\t\t\t\tn\t\n"
+            "{head}\nsrc/b.c\t1\tf\tA\tOut\t\t\tn\t\nsrc/a.c\t1\tf\tA\tOut\t\t\tn\t\n"
         ))
         .unwrap();
         assert!(check_table(&rows).iter().any(|m| m.contains("not sorted")));
@@ -1372,8 +1307,8 @@ mod helpers {
     }
 
     #[test]
-    fn bar_split_follows_pm_u3() {
-        // The seven value sets of rule PM-U3 (RR-237, A6.3; planner model of the rule).
+    fn split_cells_on_seven_value_sets() {
+        // Seven value sets of the split of the squares of a bar.
         let cases: [([u32; 3], [usize; 3]); 7] = [
             ([50, 35, 249], [2, 1, 7]),
             ([1, 0, 53], [1, 0, 9]),
@@ -1493,10 +1428,9 @@ mod helpers {
         assert!(!check_characters(&other).is_empty());
     }
 
-    fn out_row(function: &str, public: bool, note: &str, question: &str) -> Row {
+    fn out_row(function: &str, public: bool, note: &str) -> Row {
         let mut r = api_row("src/x.c", function, if public { API_YES } else { "" });
         r.note = note.into();
-        r.question = question.into();
         r
     }
 
@@ -1504,10 +1438,10 @@ mod helpers {
     /// non-public `Out` row.
     fn left_out_base() -> Vec<Row> {
         let mut rows: Vec<Row> = (0..LEFT_OUT_ROWS)
-            .map(|i| out_row(&format!("f{i}"), true, "stub in C: n", ""))
+            .map(|i| out_row(&format!("f{i}"), true, "stub in C: n"))
             .collect();
-        rows.push(out_row("wait", true, "n", "RR-153 Q2"));
-        rows.push(out_row("hidden", false, "n", ""));
+        rows.push(out_row("wait", true, "n"));
+        rows.push(out_row("hidden", false, "n"));
         rows
     }
 
@@ -1520,49 +1454,44 @@ mod helpers {
         assert!(check_left_out(&left_out_base()).is_empty());
         // (a) a class start on a row that is not `Out`.
         let mut a = left_out_base();
-        let mut new_row = out_row("late", false, "dead code in C: n", "");
+        let mut new_row = out_row("late", false, "dead code in C: n");
         new_row.status = STATUS_NEW.into();
-        new_row.issue = "RR-9".into();
         a.push(new_row);
         assert!(only_d12(&check_left_out(&a)));
-        // (b) a public `Out` row with no class and no question.
+        // (b) one left-out row fewer.
         let mut b = left_out_base();
-        b[LEFT_OUT_ROWS].question.clear();
+        b.remove(0);
         assert!(only_d12(&check_left_out(&b)));
-        // (c) one left-out row fewer.
-        let mut c = left_out_base();
-        c.remove(0);
-        assert!(only_d12(&check_left_out(&c)));
         // One note start in other case is no class.
-        let mut d = left_out_base();
-        d[0].note = "Stub in C: n".into();
-        assert!(only_d12(&check_left_out(&d)));
+        let mut c = left_out_base();
+        c[0].note = "Stub in C: n".into();
+        assert!(only_d12(&check_left_out(&c)));
     }
 
     #[test]
     fn counted_and_left_out_rows() {
-        let mut done = out_row("a", true, "x", "");
+        let mut done = out_row("a", true, "x");
         done.status = STATUS_DONE.into();
         assert!(done.is_counted() && !done.is_left_out());
-        let class_with_question = out_row("b", true, "replaced by Rust means: x", "RR-153 Q2");
-        assert!(class_with_question.is_left_out() && !class_with_question.is_counted());
-        let waiting = out_row("c", true, "x", "RR-153 Q2");
+        let left_out_note = out_row("b", true, "replaced by Rust means: x");
+        assert!(left_out_note.is_left_out() && !left_out_note.is_counted());
+        let waiting = out_row("c", true, "x");
         assert!(waiting.is_counted() && !waiting.is_left_out());
-        let hidden = out_row("d", false, "stub in C: x", "");
+        let hidden = out_row("d", false, "stub in C: x");
         assert!(!hidden.is_counted() && !hidden.is_left_out());
-        let mut new = out_row("e", true, "x", "");
+        let mut new = out_row("e", true, "x");
         new.status = STATUS_NEW.into();
         assert!(new.is_counted());
     }
 
     #[test]
     fn block_of_made_up_rows() {
-        let mut alpha = out_row("a", true, "x", "");
+        let mut alpha = out_row("a", true, "x");
         alpha.status = STATUS_DONE.into();
         alpha.area = "Alpha".into();
-        let mut beta = out_row("b", true, "stub in C: x", "");
+        let mut beta = out_row("b", true, "stub in C: x");
         beta.area = "Beta".into();
-        let mut gamma = out_row("c", false, "x", "");
+        let mut gamma = out_row("c", false, "x");
         gamma.area = "Gamma".into();
         let block = readme_block(&[alpha, beta, gamma]);
         let all = table_row(
