@@ -158,3 +158,115 @@ impl Rtcm3Decoder {
         Ok(!head.sync)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmsg::bits::set_bitu;
+
+    /// Writes the fields of a payload in order, most significant bit first. The bit
+    /// positions are the ones of the standard (the payload starts with the message number).
+    pub(super) struct Payload {
+        bytes: Vec<u8>,
+        pos: usize,
+    }
+
+    impl Payload {
+        pub(super) fn new(size: usize, number: u16) -> Payload {
+            let mut payload = Payload {
+                bytes: vec![0; size],
+                pos: 0,
+            };
+            payload.put(NUMBER_BITS, u32::from(number));
+            payload
+        }
+
+        /// Adds an unsigned field; a negative value is written as two's complement.
+        pub(super) fn put(&mut self, len: usize, value: u32) {
+            set_bitu(&mut self.bytes, self.pos, len, value).unwrap();
+            self.pos += len;
+        }
+
+        pub(super) fn frame(&self) -> Rtcm3Frame {
+            Rtcm3Frame::from_payload(&self.bytes).unwrap()
+        }
+
+        /// The frame of the first `size` payload bytes only.
+        pub(super) fn frame_of(&self, size: usize) -> Rtcm3Frame {
+            Rtcm3Frame::from_payload(&self.bytes[..size]).unwrap()
+        }
+    }
+
+    /// A header of 1001 to 1004: station, time of week in ms, sync flag, satellite count.
+    pub(super) fn gps_header(size: usize, number: u16, tow_ms: u32, sync: u32, n: u32) -> Payload {
+        let mut payload = Payload::new(size, number);
+        payload.put(STATION_ID_BITS, 611);
+        payload.put(30, tow_ms);
+        payload.put(1, sync);
+        payload.put(COUNT_BITS, n);
+        payload
+    }
+
+    /// A header of 1009 to 1012: station, time of day in ms, sync flag, satellite count.
+    pub(super) fn glonass_header(
+        size: usize,
+        number: u16,
+        tod_ms: u32,
+        sync: u32,
+        n: u32,
+    ) -> Payload {
+        let mut payload = Payload::new(size, number);
+        payload.put(STATION_ID_BITS, 611);
+        payload.put(27, tod_ms);
+        payload.put(1, sync);
+        payload.put(COUNT_BITS, n);
+        payload
+    }
+
+    pub(super) fn gps_decoder() -> Rtcm3Decoder {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(1562, 515_220.0).unwrap());
+        decoder
+    }
+
+    /// The header-only messages 1001 and 1003 (C returns `sync?0:1`, `src/rtcm3.c:336-342`):
+    /// 515220000 ms is 515220 s, an epoch of no records with the time of week, or no data
+    /// while more messages follow.
+    #[test]
+    fn gps_header_only_messages_end_the_epoch_by_the_sync_flag() {
+        for number in [TYPE_1001, TYPE_1003] {
+            let mut decoder = gps_decoder();
+            let last = gps_header(8, number, 515_220_000, 0, 0).frame();
+            let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(&last) else {
+                panic!("no epoch");
+            };
+            assert!(epoch.satellites.is_empty());
+            assert_eq!(epoch.time.to_gps_week(), (1562, 515_220.0));
+            assert!(decoder.obs_complete);
+            let more = gps_header(8, number, 515_221_000, 1, 0).frame();
+            assert_eq!(decoder.decode_frame(&more).unwrap(), Rtcm3Output::NoData);
+            // the finished epoch was cleared by this header, and the flag is 0 again
+            assert!(!decoder.obs_complete);
+            assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
+        }
+    }
+
+    /// 1009 and 1011: the time of day 7600000 ms is 7600 s of GLONASS time, so with the
+    /// decoder at GPS 2009-12-18 23:07:00 (GLONASS 02:06:45 on 12-19) the time is
+    /// GLONASS 02:06:40, GPS 23:06:55 (the hand values of the test of `adjday_glot`).
+    #[test]
+    fn glonass_header_only_messages_complete_the_time_of_day() {
+        for number in [TYPE_1009, TYPE_1011] {
+            let mut decoder = Rtcm3Decoder::new();
+            decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+            let frame = glonass_header(8, number, 7_600_000, 0, 0).frame();
+            let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(&frame) else {
+                panic!("no epoch");
+            };
+            assert_eq!(
+                epoch.time.to_calendar(),
+                [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
+            );
+        }
+    }
+}
