@@ -605,9 +605,12 @@ mod tests {
         let (result, writes) = run(vec![error(ErrorKind::Interrupted)]);
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(writes, 2);
-        // The two kinds of a write timeout give one kind.
+        // Both kinds of a write timeout give one kind and the text `write timeout`.
         for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
-            assert_eq!(kind_of(run(vec![error(kind)]).0), ErrorKind::TimedOut);
+            let result = run(vec![error(kind)]).0;
+            let text = format!("{result:?}");
+            assert!(text.contains("write timeout"), "{text}");
+            assert_eq!(kind_of(result), ErrorKind::TimedOut);
         }
         assert_eq!(kind_of(run(vec![Ok(0)]).0), ErrorKind::WriteZero);
         let reset = run(vec![error(ErrorKind::ConnectionReset)]).0;
