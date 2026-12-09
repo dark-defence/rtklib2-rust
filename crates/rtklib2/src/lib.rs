@@ -25,7 +25,7 @@
 //!   [`rinex::write_glonass_ephemeris`]).
 //!
 //! The other modules of `rtklib2-formats` (for example RTCM 3 and u-blox UBX) and the
-//! crate `rtklib2-stream` (serial port, TCP, NTRIP and file streams) are not
+//! crate `rtklib2-stream` (for example serial port, TCP, NTRIP and file streams) are not
 //! re-exported here; add those crates to use them.
 //!
 //! The tests compare the solutions with the stored output of the C program RTKLIB-EX
@@ -46,14 +46,14 @@
 //! build gives the text of the stored C output in every solution line (a test holds
 //! this), and a debug build gave it only in 3 runs. In the debug build the positions
 //! stayed less than 0.0001 m away from the C output, but other values moved, for example
-//! a standard deviation by up to 0.22 m and the time of a solution by up to 0.005 s (on
-//! that target only). See the feature `std` of `rtklib2-core`.
+//! a standard deviation by up to 0.22 m and the time of a solution by up to 0.005 s
+//! (measured on that target only). See the feature `std` of `rtklib2-core`.
 //!
 //! # Errors
 //!
 //! The readers return an error for a line or a field that C skips or reads as 0.0
 //! (known difference K7); use `?` to pass it on. [`CoreError`] is the error of the
-//! engines and [`FormatsError`] is the error of the readers and the writer. An epoch
+//! engines and [`FormatsError`] is the error of the readers and the writers. An epoch
 //! that has no solution gives an `Err` from [`spp::Spp::solve`] or [`rtk::Rtk::solve`];
 //! it is not a failure of the run, the epoch gets no line in the `.pos` file (as in the
 //! C program).
