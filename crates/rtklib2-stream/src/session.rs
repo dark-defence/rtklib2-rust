@@ -17,25 +17,16 @@
 //!
 //! # Routing
 //!
-//! The routing of the frames is that of [`UbxDecoder`] (module `ubx::decoder` of
-//! `rtklib2-formats`); the session solves each epoch event with the store.
+//! Frame routing, counters and the queue of early SFRBX messages are those of
+//! [`UbxDecoder`] (module doc of `ubx::decoder` in `rtklib2-formats`). The session adds:
 //!
-//! * RAWX: a payload that does not decode counts in [`SessionStats::bad_messages`]. A
-//!   message that gives no epoch (week 0, a time that is not valid) counts in
-//!   [`SessionStats::rawx_without_epoch`]. An epoch is solved at once; the result goes
-//!   into [`SessionEvent::Epoch`] unchanged, also an error. Before the solve, the
-//!   satellites of the epoch are sorted by [`Satellite`] (the order of the C satellite
-//!   numbers), as C `update_obs` does (`sortobs`, `src/rtksvr.c:175`; the order is that of
-//!   `cmpobs`, `src/rtkcmn.c:3097-3104`). C `sortobs` also removes a satellite that
-//!   comes twice (`src/rtkcmn.c:3121-3127`); the decoder never gives one. One [`Spp`]
-//!   lives as long as the session, so it starts each epoch at the last converged position.
-//! * SFRBX: a payload that does not decode counts in `bad_messages`. Before the first
-//!   epoch the message waits (at most [`EARLY_SUBFRAME_LIMIT`] messages; when the queue is
-//!   full the oldest message is dropped and [`SessionStats::dropped_subframes`] counts
-//!   it). The waiting messages are decoded, in order, with the time of the first epoch.
-//!   Later messages are decoded with the time of the last epoch. A decoder error counts in
-//!   `bad_messages`.
-//! * Every other frame is ignored.
+//! * An epoch is solved at once; the result goes into [`SessionEvent::Epoch`] unchanged,
+//!   also an error. Before the solve, the satellites of the epoch are sorted by
+//!   [`Satellite`] (the order of the C satellite numbers), as C `update_obs` does
+//!   (`sortobs`, `src/rtksvr.c:175`; the order is that of `cmpobs`,
+//!   `src/rtkcmn.c:3097-3104`). C `sortobs` also removes a satellite that comes twice
+//!   (`src/rtkcmn.c:3121-3127`); the decoder never gives one. One [`Spp`] lives as long as
+//!   the session, so it starts each epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
 //!
 //! The store keeps every record that it receives, except a duplicate of a held record
@@ -64,9 +55,8 @@
 //!
 //! * LD1 The GPS week of a subframe comes from the receiver time. C gets it from the
 //!   computer clock (`adjgpsweek`, `src/rtkcmn.c:2029-2034`).
-//! * LD2 SFRBX messages before the first RAWX epoch wait (at most
-//!   [`EARLY_SUBFRAME_LIMIT`]) and are decoded with the time of the first epoch. C decodes
-//!   them at once, with the clock.
+//! * LD2 Same as KD-UD1 of [`UbxDecoder`]. C decodes early SFRBX messages at once, with
+//!   the clock.
 //! * LD3 The store keeps every record, except a duplicate of a held record. C keeps a
 //!   current and a previous record of each satellite (`src/rtksvr.c:188-199`). So
 //!   `select` can find an older record that C has dropped.

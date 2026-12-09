@@ -57,8 +57,8 @@ const TEST_TOW: f64 = 1.0e3;
 const OTHER_CLASS: u8 = 0x01;
 /// The piece sizes of the epic: 1, 7 and 4096 bytes.
 const PIECE_SIZES: [usize; 3] = [1, 7, 1 << 12];
-/// Bytes of a GPS LNAV subframe without parity, in 24-bit words (3.17.9.1; the six
-/// parity bits stay the low bits of each word).
+/// Words of a GPS LNAV subframe in SFRBX: 10 words; each word has 24 data bits above 6
+/// parity bits (doc of `navmsg::gps_lnav`, `GpsLnav::push`).
 const LNAV_WORDS: usize = 10;
 
 fn rawx_frame(week: u16, tow: f64, measurements: &[[u8; RAWX_MEASUREMENT_LEN]]) -> Frame {
@@ -126,7 +126,7 @@ fn satellite(system: System, prn: u8) -> Satellite {
 /// The frames of the made-up log, in order: two SFRBX before the first epoch (one with
 /// an event, one the decoder rejects), a RAWX with week 0, a RAWX that does not decode,
 /// the first epoch, an SFRBX with an event, a frame to ignore, an epoch with no
-/// measurement and a last epoch.
+/// measurement, an SFRBX with an event and a last epoch (10 frames).
 fn log_frames() -> Vec<Frame> {
     let bad_rawx = Frame::new(Rawx::CLASS, Rawx::ID, vec![0u8; 4]).unwrap();
     vec![

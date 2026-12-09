@@ -38,13 +38,14 @@ mod frame;
 
 pub mod ack;
 pub mod cfg;
-pub mod decoder;
 pub mod ids;
 pub mod mon;
 pub mod nav;
 pub mod nav_sat;
 pub mod rawx;
 pub mod sfrbx;
+
+pub mod decoder;
 
 pub use frame::{FRAME_OVERHEAD, Frame, FrameReader, MAX_PAYLOAD, Message, ReaderStats, checksum};
 
