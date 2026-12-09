@@ -32,11 +32,12 @@
 //!   connection closed (1104-1116, 1524-1532). Else C waits. The caster limit is the
 //!   same in C and port: reject with no answer at 32767 bytes (1962).
 //! - KD-N2: [`caster_decision`] gives [`CasterDecision::NeedMore`] for a request that
-//!   lacks `GET`, the line end after it, `User-Agent:` or the line end after that. C
-//!   drops the client at once with no answer (1968-1973), also when the rest of the
-//!   request is still on its way. With a request that has all four parts in one read,
-//!   both decide the same. A request that never gets them: C drops it at once, the port
-//!   waits until 32767 bytes or the caller closes.
+//!   lacks one of four parts: `GET`, the line end (CR LF) after it, `User-Agent:` after
+//!   that line end, and the line end after `User-Agent:`. C drops the client at once
+//!   with no answer (`src/stream.c:1968-1973`), also when the rest of the request is
+//!   still on its way. With a request that has all four parts in one read, both decide
+//!   the same. A request that never gets them: C drops it at once, the port waits until
+//!   32767 bytes (then `Reject` with no answer, as C 1962) or until the caller closes.
 //! - KD-N3: [`client_answer`] and [`server_answer`] refuse with a text only when the
 //!   line end is there (CR, or a 0 byte); [`server_answer`] also when 32 bytes came
 //!   (`MAXSTATMSG`, 105). C refuses at once with the bytes it has: server text is the
