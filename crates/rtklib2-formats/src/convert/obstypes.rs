@@ -23,6 +23,8 @@
 //!   the codes against table `ver4code` (`src/convrnx.c:415-421`); epic D8 has only
 //!   versions 2.10 to 2.12 and 3.00 to 3.05.
 
+use alloc::collections::BTreeSet;
+
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 
@@ -144,8 +146,9 @@ impl ObsKinds {
 pub struct SignalMask {
     /// State of a signal that is not in `exceptions`.
     default_on: bool,
-    /// Signals that are in the other state than `default_on`, no duplicate.
-    exceptions: Vec<(System, Code)>,
+    /// Signals that are in the other state than `default_on`. A set: masks of the same
+    /// signals are equal whatever the order of the tokens.
+    exceptions: BTreeSet<(System, Code)>,
 }
 
 impl Default for SignalMask {
@@ -159,7 +162,7 @@ impl SignalMask {
     pub fn new() -> SignalMask {
         SignalMask {
             default_on: true,
-            exceptions: Vec::new(),
+            exceptions: BTreeSet::new(),
         }
     }
 
@@ -167,15 +170,9 @@ impl SignalMask {
     /// then the listed ones on). A token that C skips gives [`Error::SignalMask`]
     /// (KD-OT1).
     pub fn only(text: &str) -> Result<SignalMask, Error> {
-        let mut exceptions = Vec::new();
-        for signal in parse_mask_tokens(text)? {
-            if !exceptions.contains(&signal) {
-                exceptions.push(signal);
-            }
-        }
         Ok(SignalMask {
             default_on: false,
-            exceptions,
+            exceptions: parse_mask_tokens(text)?.into_iter().collect(),
         })
     }
 
@@ -185,11 +182,10 @@ impl SignalMask {
     pub fn remove(&mut self, text: &str) -> Result<(), Error> {
         let signals = parse_mask_tokens(text)?;
         for signal in signals {
-            let listed = self.exceptions.contains(&signal);
-            if self.default_on && !listed {
-                self.exceptions.push(signal);
-            } else if !self.default_on && listed {
-                self.exceptions.retain(|have| *have != signal);
+            if self.default_on {
+                self.exceptions.insert(signal);
+            } else {
+                self.exceptions.remove(&signal);
             }
         }
         Ok(())
@@ -603,6 +599,26 @@ mod tests {
         assert_eq!(mask, SignalMask::only("GL1C").unwrap());
         assert!(!mask.allows(System::Gps, Code::L2X));
         assert!(mask.allows(System::Gps, Code::L1C));
+    }
+
+    /// Property (source 5, no C result): the order of the tokens does not change the
+    /// mask. Equal signals give equal masks, for `only` and for `remove`.
+    #[test]
+    fn mask_equality_ignores_token_order() {
+        assert_eq!(
+            SignalMask::only("GL1C,EL1X").unwrap(),
+            SignalMask::only("EL1X,GL1C").unwrap()
+        );
+        let mut first = SignalMask::new();
+        first.remove("GL2X,EL7Q").unwrap();
+        let mut second = SignalMask::new();
+        second.remove("EL7Q,GL2X").unwrap();
+        assert_eq!(first, second);
+        let mut third = SignalMask::new();
+        third.remove("EL7Q").unwrap();
+        third.remove("GL2X").unwrap();
+        assert_eq!(first, third);
+        assert_ne!(first, SignalMask::new());
     }
 
     /// Letters of the systems of C `setmask` (`convbin.c:330-337`): G R E J S C I.
