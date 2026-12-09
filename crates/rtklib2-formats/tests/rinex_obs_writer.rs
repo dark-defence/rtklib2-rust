@@ -95,8 +95,8 @@ fn assert_same_text(name: &str, written: &str, stored: &str) {
     assert_eq!(left.len(), right.len(), "{name}: number of lines");
 }
 
-// --------------------------------------------------------------------------------- Round
-// trip on stored C files
+// ---------------------------------------------------------------------------------
+// Round trip on stored C files
 // ---------------------------------------------------------------------------------
 
 /// Systems of C default of `convbin` (C `navsys`), all seven.
@@ -187,13 +187,15 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
 }
 
 /// Check against C: writer gives the 4 stored observation files of `convbin`, byte for
-/// byte except columns 41 to 60 of `PGM / RUN BY / DATE` (E7). U1 is 3.04 with systems G
-/// and S, u2 is 2.11, u3 has header options of run (`-hc -hm -hn -ht -ho -hr -ha -hp
-/// -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03 without SBAS (`-y S`).
+/// byte except columns 41 to 60 of `PGM / RUN BY / DATE` (E7). u1 is 3.04 with systems G
+/// and S, u2 is 2.11, u3 has header options of run
+/// (`-hc -hm -hn -ht -ho -hr -ha -hp -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03
+/// without SBAS (`-y S`).
 ///
 /// E14: no effect. Values: `%14.3f` of `fmod`, `%14.4f`, `%9.2f`, calendar fields of
-/// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`) is exact
-/// power of ten (E14 item 8); port uses `powi`. No platform math function on path.
+/// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`): C
+/// `pow(10.0,n)` and port `powi` give exact 1e7, so the threshold has the same bits (E14
+/// item 8). No platform math function on path.
 #[test]
 fn round_trip_c_files() {
     let comments = vec![
@@ -202,7 +204,7 @@ fn round_trip_c_files() {
     ];
     let position = [-3869302.1924, 3436557.7997, 3717357.2463];
 
-    // U1
+    // u1
     let name = "ubx_20080526_304.obs";
     let read = read_obs_file(stored(name)).expect("read u1");
     let text = c_text_304(name, "     3.04");
@@ -212,7 +214,7 @@ fn round_trip_c_files() {
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
-    // U2
+    // u2
     let name = "ubx_20080526_211.obs";
     let read = read_obs_file(stored(name)).expect("read u2");
     let (mut header, order) = c_header(211, c_text_211(name), &read.epochs);
@@ -221,7 +223,7 @@ fn round_trip_c_files() {
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
-    // U3
+    // u3
     let name = "ubx_20080526_u3.obs";
     let read = read_obs_file(stored(name)).expect("read u3");
     let (mut header, order) = c_header(304, c_text_304(name, "     3.04"), &read.epochs);
@@ -240,11 +242,11 @@ fn round_trip_c_files() {
     header.approx_position = [1000.0, 2000.0, 3000.0];
     header.antenna_delta = [0.1, 0.2, 0.3];
     header.interval = Some(2.0);
-    header.excluded = vec![Satellite::new(System::Gps, 5).unwrap()];
+    header.excluded = vec![convbin::satellite(System::Gps, 5)];
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
-    // U4
+    // u4
     let name = "ubx_20080526_u4.obs";
     let read = read_obs_file(stored(name)).expect("read u4");
     let (mut header, order) = c_header(303, c_text_304(name, "     3.03"), &read.epochs);
@@ -362,8 +364,8 @@ fn first_line(header: &ObsHeader) -> String {
 }
 
 /// By hand from `src/rinex.c:2290-2300`: `%9.2f`, 11 blanks, `OBSERVATION DATA`, system
-/// text of 20 chars, label. One system gives its own text, any other set gives `M:
-/// Mixed`.
+/// text of 20 chars, label. One system gives its own text, any other set gives
+/// `M: Mixed`.
 #[test]
 fn version_line_names_the_system() {
     let rows: [(&[System], &str); 10] = [
@@ -511,7 +513,7 @@ fn antenna_type_in_igs_form() {
 }
 
 /// By hand from `src/rinex.c:2322-2327`: three `%14.4f` values and 18 blanks; value whose
-/// absolute value is 1E8 or more, or that is not number, is written as 0.
+/// absolute value is 1E8 or more, or NaN, is written as 0.
 #[test]
 fn position_and_delta_lines() {
     let mut h = header(304, ObsTypes::new());
@@ -685,10 +687,11 @@ fn interval_line() {
     }
 }
 
-/// By hand from `src/rinex.c:2339-2345`: `  %04.0f    %02.0f    %02.0f    %02.0f
-/// %02.0f %010.7f     %-12s` with system text `GPS`. `time2epoch` has no carry and no
-/// rounding to next second (unlike `time2epoch_n` of epoch line): second 59.99999996
-/// prints `60.0000000` and keeps minute.
+/// By hand from `src/rinex.c:2339-2345`, format of lines 2340 and 2344:
+/// `  %04.0f    %02.0f    %02.0f    %02.0f    %02.0f   %010.7f     %-12s`
+/// with system text `GPS`. `time2epoch` has no carry and no rounding to next second
+/// (unlike `time2epoch_n` of epoch line): second 59.99999996 prints `60.0000000` and
+/// keeps minute.
 #[test]
 fn time_lines() {
     let text = header_text(&header(304, ObsTypes::new()));
@@ -770,10 +773,10 @@ fn phase_shift_lines() {
     assert!(labelled(&header_text(&h), label).is_empty());
 }
 
-/// By hand from `outrnx_glo_fcn`, `src/rinex.c:2183-2211`: `%3d` of count, then ` R%02d
-/// %2d` for each slot, 8 on line, fill of 7 blanks for each missing slot, one blank and
-/// label; slots in order of slot number; none when system GLONASS is not in header. Lines
-/// exist from version 3.02 (line 2350).
+/// By hand from `outrnx_glo_fcn`, `src/rinex.c:2183-2211`: `%3d` of count, then
+/// ` R%02d %2d` for each slot, 8 on line, fill of 7 blanks for each missing slot, one
+/// blank and label; slots in order of slot number; none when system GLONASS is not in
+/// header. Lines exist from version 3.02 (line 2350).
 #[test]
 fn glonass_slot_lines() {
     let label = "GLONASS SLOT / FRQ #";
@@ -933,9 +936,10 @@ fn obs_types_that_do_not_fit() {
     }
 }
 
-// --------------------------------------------------------------------------------- Epoch
-// records. Expected text: by hand from `outrnxobsb`, `src/rinex.c:2472-2594`, and
+// ---------------------------------------------------------------------------------
+// Epoch records. Expected text: by hand from `outrnxobsb`, `src/rinex.c:2472-2594`, and
 // `outrnxobsf`, `src/rinex.c:2357-2372`.
+// ---------------------------------------------------------------------------------
 // ---------------------------------------------------------------------------------
 
 /// Width of one observation field: `%14.3f`, LLI digit, strength digit.

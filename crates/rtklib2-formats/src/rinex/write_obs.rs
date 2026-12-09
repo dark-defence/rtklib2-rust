@@ -32,10 +32,11 @@
 //!   Same rule as `.pos` writer (`crate::pos`). Infinite observation value is NaN after
 //!   modulo (C `fmod(obs,1e9)`, `src/rinex.c:2363`), so prints `NaN` too. Infinite
 //!   GLONASS bias (`%8.3f`, `src/rinex.c:2219`): `inf` or `-inf` in both. C path has no
-//!   filter: RXM-RAWX takes `prMes`, `cpMes`, `doMes` as sent (`src/rcv/ublox.c:444-446`;
-//!   only `trkStat` sets 0, `:456-457`), `convobs` passes them on
-//!   (`src/convrnx.c:1038-1098`), `outrnxobsb` writes them (`src/rinex.c:2559`, `2565`,
-//!   `2568`).
+//!   NaN test: RXM-RAWX takes `prMes`, `cpMes`, `doMes` as sent
+//!   (`src/rcv/ublox.c:444-446`); sets `prMes` to 0 only by `trkStat`, `cpMes` only by
+//!   `trkStat`, `cpMes` -0.5 and `cpStdev` (`src/rcv/ublox.c:456-457`); `convobs` passes
+//!   them on (`src/convrnx.c:1038-1098`); `outrnxobsb` writes them (`src/rinex.c:2559`,
+//!   `src/rinex.c:2565`, `src/rinex.c:2568`).
 //! * K4: [`Time::to_calendar`] floors, C divides toward zero; differ only before 1970.
 
 use core::fmt::Write;
@@ -68,7 +69,7 @@ const RNX_SYSTEMS: [System; RNX_NUMSYS] = [
 ];
 
 /// Index of GPS in `RNX_SYSTEMS`. C: `RNX_SYS_GPS`, `src/rtklib.h:141`. Version 2 has one
-/// type list, one of GPS (`src/rinex.c:2099`, `2497`).
+/// one type list, GPS list (`src/rinex.c:2099`, `2497`).
 const RNX_SYS_GPS: usize = 0;
 
 /// Most satellites of epoch that writer takes. C: `MAXOBS`, `src/rtklib.h:253`, loop
@@ -688,10 +689,10 @@ fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), 
 
 /// Writes header of RINEX observation file.
 ///
-/// C: `outrnxobsh`, `src/rinex.c:2280-2355`. Lines in C order. Version gates: `MARKER
-/// TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS lines from 3.02. Version
-/// not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`]. Type lists
-/// that do not fit version: [`Error::ObsTypes`]. Both write nothing.
+/// C: `outrnxobsh`, `src/rinex.c:2280-2355`. Lines in C order. Version gates:
+/// `MARKER TYPE` from 3.00, `SYS / PHASE SHIFT` from 3.01, two GLONASS lines from 3.02.
+/// Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00 too): [`Error::UnsupportedVersion`].
+/// Type lists that do not fit version: [`Error::ObsTypes`]. Both write nothing.
 /// [`Error::TextWrite`]: sink failed; text before failure stays in `out`. Known
 /// differences: module doc (KD-O1 to KD-O8).
 ///
@@ -898,7 +899,7 @@ pub fn write_obs_epoch(
     }
     write_epoch_line(out, version, epoch.time, &selected)?;
     for item in &selected {
-        // C: version 2 field mask is one of satellite system, version 3 same
+        // C: field uses mask of satellite system, both versions
         // (`src/rinex.c:2529-2536`).
         let list = header.types.list(version, item.table);
         if !is_v2 {
