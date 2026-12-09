@@ -166,9 +166,9 @@ impl NoWait for TcpStream {
 ///   `Ok(0)`, the client stays and gets nothing of this block (C `send_nb` lines
 ///   1136-1138). `Interrupted`: write again. `Ok(0)` from the socket: `Err` of kind
 ///   `WriteZero`. Another error: `Err`.
-/// - A part taken: the rest goes out with a wait of at most `timeout` ([`write_before`]),
-///   so a client never gets a cut block while it stays. The first `Err` (timeout or
-///   error) is given back; the caller closes that client.
+/// - A part taken: the rest goes out with a wait of at most `timeout`
+///   ([`write_before`]), so a client never gets a cut block while it stays. The first
+///   `Err` (timeout or error) is given back; the caller closes that client.
 pub(crate) fn send_block<S: NoWait>(
     socket: &mut S,
     bytes: &[u8],
@@ -353,8 +353,8 @@ impl TcpServerStream {
     ///
     /// - [`Error::Open`]: the address cannot be bound (C `bind error (<errno>) :
     ///   <port>`, `src/stream.c` line 1192). Holds the address text.
-    /// - [`Error::Io`]: the listener cannot be set to no-wait mode, or the timeout is too
-    ///   large for an `Instant`.
+    /// - [`Error::Io`]: the listener cannot be set to no-wait mode, or the timeout is
+    ///   too large for an `Instant`.
     pub fn bind(address: SocketAddr, options: &StreamOptions) -> Result<Self, Error> {
         let listener = TcpListener::bind(address).map_err(|error| Error::Open {
             path: address.to_string(),
@@ -433,8 +433,8 @@ impl TcpServerStream {
 impl ByteStream for TcpServerStream {
     /// Reads from the first client that has data, in slot order. New clients are
     /// accepted first (C `readtcpsvr` line 1344). A client at its end or with an error
-    /// is closed in this call. With no data the call waits the poll time (10 ms) and gives
-    /// `Ok(0)`.
+    /// is closed in this call. With no data the call waits the poll time (10 ms) and
+    /// gives `Ok(0)`.
     ///
     /// # Errors
     ///
