@@ -2697,6 +2697,79 @@ pub fn written_epochs_304(
     })
 }
 
+/// Rules H2 to H5: the written epochs of `written_epochs_304` against the 3.04 observation
+/// file `obs` of C. H2: the set of the header types of each system equals the set that the
+/// scan `scanned` gives (the order of the types is not compared). H3: the same satellites in
+/// the same order, and the time. H4: the value of each field. H5: the LLI digit and the blank
+/// deviation. The one owner of this compare, for the local test of the UBX decoder and the
+/// test of the RTCM 3 decoder; each assert message starts with its id, so search the id
+/// in this function.
+pub fn compare_observations_304(
+    written: &[WrittenEpoch],
+    obs: &Obs304Text,
+    scanned: &[(System, BTreeSet<String>)],
+) {
+    // H2 types: the set of the header types of each system equals the set that the scan
+    // of the decoder gives.
+    let same_types = SYSCODES
+        .chars()
+        .filter_map(System::from_letter)
+        .all(|system| {
+            let header: BTreeSet<&str> = obs.types_of(system).iter().map(String::as_str).collect();
+            let scan: BTreeSet<&str> = scanned
+                .iter()
+                .filter(|(listed, _)| *listed == system)
+                .flat_map(|(_, set)| set.iter().map(String::as_str))
+                .collect();
+            header == scan
+        });
+    assert!(same_types, "H2A the types of each system");
+
+    for (written_epoch, epoch_text) in written.iter().zip(&obs.epochs) {
+        // H3 the same satellites in the same order, and the time.
+        let same_satellites = written_epoch
+            .satellites
+            .iter()
+            .map(|sat| sat.satellite)
+            .eq(epoch_text.satellites.iter().copied());
+        assert!(same_satellites, "H3A the satellites and their order");
+        let text_time = Time::from_calendar(epoch_text.calendar);
+        assert!(text_time.is_ok(), "H3B the time of the file is a time");
+        let time_difference = written_epoch.time - text_time.unwrap_or(written_epoch.time);
+        assert!(
+            time_difference.abs() <= print_bound(SECOND_DECIMALS),
+            "H3C the epoch time"
+        );
+
+        for (sat, fields) in written_epoch.satellites.iter().zip(&epoch_text.fields) {
+            let codes = slot_codes(&sat.slots);
+            let types = obs.types_of(sat.satellite.system());
+            for (rinex_type, field) in types.iter().zip(fields) {
+                // H4 the value of the field: the kind of the signal in the slot of the type.
+                let kind = rinex_type.chars().next().unwrap_or('?');
+                let slot = rinex3_slot(&codes, rinex_type);
+                let signal = slot.and_then(|index| sat.slots[index].as_ref());
+                let value = signal.and_then(|signal| signal_kind_value(signal, kind));
+                assert!(
+                    value.is_some() == field.value.is_some(),
+                    "H4A the field is blank exactly when there is no value"
+                );
+                if let (Some(value), Some(printed)) = (value, field.value) {
+                    assert!(
+                        printed_value_matches(value, printed),
+                        "H4B the value of the field"
+                    );
+                }
+
+                // H5 the LLI digit of a phase field and the blank deviation.
+                let expected_lli = printed_lli(signal, kind);
+                assert!(field.lli == expected_lli, "H5A the LLI digit");
+                assert!(field.deviation_blank, "H5B the deviation column is blank");
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------
 // The parser of the 3.04 observation file
 // ---------------------------------------------------------------------------------
