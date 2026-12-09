@@ -1,11 +1,12 @@
 //! Local tests that check the UBX decoders against the C output made from the local
-//! receiver log (Q3, task RR-29), and the SPP solutions against the site point (RR-145).
-//! Every test here is ignored and starts with `local_`: it runs only with `--ignored` and
-//! the variable `RTKLIB2_LOCAL_TESTDATA`. These tests stay silent about data. A failing
-//! test writes only the location of the failed check (see `quiet_panics`), so no value of
-//! the local files reaches the output. They compare with `assert!` and a rule id, never
-//! with a macro that shows both values. The one print is the line of band counts of
-//! `check_site`: counts of epochs only, no value, no position and no time.
+//! receiver log, and the SPP solutions against the site point. Every test here is ignored
+//! and starts with `local_`: it runs only with `--ignored` and the variable
+//! `RTKLIB2_LOCAL_TESTDATA`. These tests stay silent about data. A failing test writes
+//! only the location of the failed check (see `quiet_panics`), so no value of the local
+//! files reaches the output. They compare with `assert!` and a rule id, never with a
+//! macro that shows both values. The one print is the line of band counts of
+//! `check_site`: counts of epochs only, no value, no position and no time. Each assert
+//! message starts with the id of its check; search the id in this file to find the check.
 
 mod common;
 mod convbin;
@@ -66,12 +67,12 @@ fn counts_per_system(
 /// Rule R4: the block of the data set passes the rules P1 to P11 with the table, it
 /// lists the 12 files of section 10 of `testdata/reference/commands.txt`, and each file
 /// is in the local folder with the size of its line. The SHA-256 values are checked by
-/// the tester, not by a test.
+/// hand, not by a test.
 ///
 /// The existence of each file is checked by `local_file`, which is `#[track_caller]`, so
 /// the location of a failure names the line of the call.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_record() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -99,12 +100,12 @@ fn local_record() {
     }
 }
 
-/// Rules O0 to O5 (RR-29, comment 19249): the observations that the RAWX decoder gives,
-/// after the rules that convbin applies (`convbin::written_epochs`), against the 2.11
-/// observation file of run 1 and against the record. The counts come from the record
-/// (`count`), never from this test.
+/// Rules O0 to O5: the observations that the RAWX decoder gives, after the rules that
+/// convbin applies (`convbin::written_epochs`), against the 2.11 observation file of
+/// run 1 and against the record. The counts come from the record (`count`), never from
+/// this test.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_observations() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -234,24 +235,24 @@ fn same_ion_value(x: f64, p: &NavValue) {
     );
 }
 
-/// Rules N0 to N3 (RR-29, comment 19249): the GPS ephemerides and the ION values that
-/// the SFRBX decoder gives, against the 2.11 GPS navigation file of run 1 and against the
-/// record. The k-th GPS ephemeris event of the log pairs with the k-th record of the file
-/// (D8): both write a record at each new ephemeris, from a fresh state, in log order, and
-/// version 2.11 has no QZSS (`src/convrnx.c:1480`).
+/// Rules N0 to N3: the GPS ephemerides and the ION values that the SFRBX decoder gives,
+/// against the 2.11 GPS navigation file of run 1 and against the record. The k-th GPS
+/// ephemeris event of the log pairs with the k-th record of the file: both write a record
+/// at each new ephemeris, from a fresh state, in log order, and version 2.11 has no QZSS
+/// (`src/convrnx.c:1480`).
 ///
-/// Premise of the week (note 2 of the review of stage 2, comment 19278): C sets the week
-/// of an ephemeris from the clock of the computer (`adjgpsweek`, `src/rcvraw.c:1084`).
-/// The decoder uses the formula of `adjgpsweek` with the time of the epoch in place of the
-/// clock (`full_week`, `src/navmsg/gps_lnav.rs`). The two weeks are equal when the clock
-/// of the run and the epoch are in the same window of section 10. The run of section 10
-/// had its clock in that window. N0 asserts that the first epoch is in it. If the clock of
-/// the run was outside it, the `week` line of N2 fails.
+/// Premise of the week: C sets the week of an ephemeris from the clock of the computer
+/// (`adjgpsweek`, `src/rcvraw.c:1084`). The decoder uses the formula of `adjgpsweek` with
+/// the time of the epoch in place of the clock (`full_week`, `src/navmsg/gps_lnav.rs`).
+/// The two weeks are equal when the clock of the run and the epoch are in the same window
+/// of section 10. The run of section 10 had its clock in that window. N0 asserts that the
+/// first epoch is in it. If the clock of the run was outside it, the `week` line of N2
+/// fails.
 ///
 /// The pairing by order also needs that C and the decoder start a new record by the same
 /// rule (IODE, IODC, `toe` or `toc` differ); a difference shows as N1 or N2.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_navigation() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -353,9 +354,8 @@ fn local_navigation() {
 const M_TO_KM: f64 = 1E3;
 
 /// Checks one value of a GLONASS record: `|x - p| <= 0.51 * 10^(E-12)` as
-/// `assert_gps_record` does (the fixed rule of 19147 of RR-13 with the printed-zero rule of
-/// RR-29). It has its own text and its own `#[track_caller]` line for each value that the
-/// caller names. The text holds no data.
+/// `assert_gps_record` does. It has its own text and its own `#[track_caller]` line for
+/// each value that the caller names. The text holds no data.
 #[track_caller]
 fn same_gnav_value(x: f64, p: &NavValue) {
     assert!(
@@ -364,11 +364,11 @@ fn same_gnav_value(x: f64, p: &NavValue) {
     );
 }
 
-/// Rules G0 to G2 (RR-30): the GLONASS ephemerides that the SFRBX decoder gives, against
-/// the 2.11 GLONASS navigation file of run 1 and against the record. The k-th GLONASS
-/// event of the log pairs with the k-th record of the file (D8 of RR-29): both make a
-/// record at each new ephemeris, from a fresh state, in log order, and version 2.11
-/// writes the GLONASS records to a file of their own (`src/convrnx.c:1100-1141`).
+/// Rules G0 to G2: the GLONASS ephemerides that the SFRBX decoder gives, against the
+/// 2.11 GLONASS navigation file of run 1 and against the record. The k-th GLONASS event
+/// of the log pairs with the k-th record of the file: both make a record at each new
+/// ephemeris, from a fresh state, in log order, and version 2.11 writes the GLONASS
+/// records to a file of their own (`src/convrnx.c:1100-1141`).
 ///
 /// G0 guards the time: C decodes an SFRBX frame before the first RAWX with `raw->time`
 /// set to `str->tstart` (conversion pass, `src/convrnx.c:1357`, `:1402`, `:322`; time of
@@ -377,7 +377,7 @@ fn same_gnav_value(x: f64, p: &NavValue) {
 /// first. The day of a GLONASS record comes from that time (`src/rcvraw.c:961`). So no
 /// GLONASS event may come from such a frame.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_glonass_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -481,8 +481,8 @@ fn same_galileo_value(x: f64, p: &NavValue) {
     );
 }
 
-/// Rules E0 to E2 (RR-31): the Galileo ephemerides that the SFRBX decoder gives, against the
-/// `E` records of the 3.04 navigation file of run 2 and against the record. The k-th Galileo
+/// Rules E0 to E2: the Galileo ephemerides that the SFRBX decoder gives, against the `E`
+/// records of the 3.04 navigation file of run 2 and against the record. The k-th Galileo
 /// event of the log pairs with the k-th `E` record of the file: both make a record at each
 /// new ephemeris, in log order, and the 3.04 file holds all systems in one file
 /// (`src/convrnx.c:1100-1171`).
@@ -494,7 +494,7 @@ fn same_galileo_value(x: f64, p: &NavValue) {
 /// the decoder. E2 the satellite, the time of clock and the 29 values of template
 /// (h) (`src/rinex.c:2815-2893`).
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_galileo_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -639,9 +639,9 @@ fn same_beidou_value(x: f64, p: &NavValue) {
     );
 }
 
-/// Rules B0 to B2 (RR-32): the BeiDou ephemerides that the SFRBX decoder gives, against the `C`
-/// records of the 3.04 navigation file of run 2 and against the record. The k-th BeiDou event
-/// of the log pairs with the k-th `C` record (`src/convrnx.c:1100-1171`).
+/// Rules B0 to B2: the BeiDou ephemerides that the SFRBX decoder gives, against the `C` records
+/// of the 3.04 navigation file of run 2 and against the record. The k-th BeiDou event of the
+/// log pairs with the k-th `C` record (`src/convrnx.c:1100-1171`).
 ///
 /// B0A the log has an epoch. B0B the log has no TRK-SFRBX frame (C decodes BeiDou from it, the
 /// library does not). B0C the log has no GEO UTC page (subframe 5, page 102: C writes it past
@@ -653,7 +653,7 @@ fn same_beidou_value(x: f64, p: &NavValue) {
 /// equal the parsed `C` records. B2 the PRN, the time of clock and the 29 values of
 /// template (h) (`src/rinex.c:2815-2893`).
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_beidou_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -791,9 +791,9 @@ fn local_beidou_records() {
     }
 }
 
-/// Rules J0 to J2 (RR-32): the QZSS ephemerides that the SFRBX decoder gives, against the `J`
-/// records of the 3.04 navigation file of run 2 and against the record. The k-th QZSS event
-/// pairs with the k-th `J` record.
+/// Rules J0 to J2: the QZSS ephemerides that the SFRBX decoder gives, against the `J` records
+/// of the 3.04 navigation file of run 2 and against the record. The k-th QZSS event pairs
+/// with the k-th `J` record.
 ///
 /// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. J0C the first epoch is in the
 /// clock window (the week of QZSS comes from the receiver time here, C uses the computer clock,
@@ -801,7 +801,7 @@ fn local_beidou_records() {
 /// records; the record may hold none. J2 the PRN, the time of clock and the 29 values of
 /// template (h).
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_qzss_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -922,7 +922,7 @@ fn spp_counts(record: &LocalRecord, run: &SppRunRecord) -> SppCounts {
     }
 }
 
-/// The solution lines of the `.pos` file of a run (D18): the one parser of
+/// The solution lines of the `.pos` file of a run: the one parser of
 /// `tests/common/mod.rs`. A read error and a missing file have a line of their own.
 fn local_pos_lines(folder: &Path, run: &SppRunRecord) -> Vec<PosLine> {
     let file = local_file(folder, &(run.pos_relative)(ZEDF9P_20261205));
@@ -960,16 +960,16 @@ fn run_gps_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
     convbin::run_spp(convbin::gps_options(), epochs, nav)
 }
 
-/// Rules S0 to S3 (RR-29, comment 19323 and 19324, D13 to D15): the GPS single point
-/// positioning of `rtklib2-core` on the epochs and the ephemerides that the decoders give
-/// from the log, after the rounding of the 2.11 files (D10), against the `.pos` file of
-/// run 3 (`rnx2rtkp -p 0 -sys G`) and the counts of the record.
+/// Rules S0 to S3: the GPS single point positioning of `rtklib2-core` on the epochs and
+/// the ephemerides that the decoders give from the log, after the rounding of the 2.11
+/// files, against the `.pos` file of run 3 (`rnx2rtkp -p 0 -sys G`) and the counts of the
+/// record.
 ///
 /// S0 premises: P-S1 (the only GPS signal of index 0 is `L1C`), P-S2 (the epochs are
 /// more than `DTTOL` apart), P-S3 (no two GPS records with the same `toe`), and the
 /// store holds every record. The pairing of the results with the lines is by order.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_spp() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1025,13 +1025,13 @@ fn local_spp() {
     check_spp_rules(&results, &lines, &spp_counts(&record, &RUN_3));
 }
 
-/// Rule S4 (RR-29, D17): the same run, but the inputs are the 2.11 files of run 1 read by
-/// the library (`read_obs_file`, `read_nav_file`), with the same options, the premise
-/// P-S2 and the same comparison. A failure of `local_spp` with a pass of this test points
-/// to the chain from the log to the inputs; a failure of both at the same rule points to
-/// the SPP engine or to the RINEX reader.
+/// Rule S4: the same run, but the inputs are the 2.11 files of run 1 read by the library
+/// (`read_obs_file`, `read_nav_file`), with the same options, the premise P-S2 and the
+/// same comparison. A failure of `local_spp` with a pass of this test points to the chain
+/// from the log to the inputs; a failure of both at the same rule points to the SPP
+/// engine or to the RINEX reader.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_spp_rinex() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1057,17 +1057,17 @@ fn local_spp_rinex() {
     check_spp_rules(&results, &lines, &spp_counts(&record, &RUN_3));
 }
 
-/// Rules H0 to H5 (RR-72): the observations that the RAWX decoder gives for every system,
-/// after the rules that convbin applies (`convbin::written_epochs_304`), against the 3.04
+/// Rules H0 to H5: the observations that the RAWX decoder gives for every system, after
+/// the rules that convbin applies (`convbin::written_epochs_304`), against the 3.04
 /// observation file of run 2 and against the record. The counts come from the record
 /// (`count`), never from this test.
 ///
 /// A pass shows, for each system that has records in the file, that the codes, the type
 /// list, the satellites, the values and the LLI digits of the decoder equal the file.
 /// It shows this for BeiDou, QZSS and NavIC only as far as the log holds their records.
-/// The order of the types of a list is not compared (the limit L1 of the record).
+/// The order of the types of a list is not compared.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_observations_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1190,11 +1190,11 @@ fn local_observations_304() {
     }
 }
 
-/// Rules M0 to M5 (RR-35, RR-77, Link C): the SPP engine with `systems`, on the 3.04 observation
-/// file of run 2 and the navigation file `nav_run` (run 2, 3.04, or run 6, 3.05), against the
-/// `.pos` file and the counts of `run` (4, 5, 7 or 8). The pattern is `local_spp_rinex`. `shown`
-/// lists the systems that M4 needs. M5A and M5 run for the 3.05 file only. The reader sets the code
-/// selection and sorts the satellites, so the engine reads the files as `rnx2rtkp` does.
+/// Rules M0 to M5: the SPP engine with `systems`, on the 3.04 observation file of run 2 and the
+/// navigation file `nav_run` (run 2, 3.04, or run 6, 3.05), against the `.pos` file and the counts
+/// of `run` (4, 5, 7 or 8). The pattern is `local_spp_rinex`. `shown` lists the systems that M4
+/// needs. M5A and M5 run for the 3.05 file only. The reader sets the code selection and sorts the
+/// satellites, so the engine reads the files as `rnx2rtkp` does.
 fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown: &[System]) {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1263,8 +1263,8 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     let counts = spp_counts(&record, run);
     check_spp_rules(&results, &lines, &counts);
 
-    // M5A and M5 (D7 of RR-77), 3.05 file only: the rules S1 to S3 must fail for an engine
-    // that drops the GLONASS `dtaun`, so the data shows the `dtaun` path.
+    // M5A and M5, 3.05 file only: the rules S1 to S3 must fail for an engine that drops
+    // the GLONASS `dtaun`, so the data shows the `dtaun` path.
     if nav_run.glonass_dtaun {
         assert!(
             rebuilt_store(&nav, true) == nav,
@@ -1310,9 +1310,9 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
 
 /// Rules M0 to M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the shown systems
 /// are GLONASS and Galileo. Source of the run: section 10 of
-/// `testdata/reference/commands.txt`; the digit rule is the one of RR-29.
+/// `testdata/reference/commands.txt`; the digit rule is the number rule of `convbin/mod.rs`.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_spp_304_gre() {
     check_spp_304(
         &RUN_4,
@@ -1325,7 +1325,7 @@ fn local_spp_304_gre() {
 /// Rules M0 to M4 for run 5 (`rnx2rtkp -p 0 -sys G,R,E,J,C` on the 3.04 files): the shown
 /// systems are GLONASS, Galileo and BeiDou.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_spp_304_all() {
     check_spp_304(
         &RUN_5,
@@ -1335,13 +1335,13 @@ fn local_spp_304_all() {
     );
 }
 
-/// The bridge premises B0 to B3 (RR-35): what the live path uses (the decoder data of the log)
-/// and what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the
-/// live code choice equals the code selection of the 3.04 reader on every epoch (KC3). B2: the
+/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and
+/// what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live
+/// code choice equals the code selection of the 3.04 reader on every epoch (KC3). B2: the
 /// GLONASS health of the log survives the file (KC2). B3: the log has records of GLONASS,
 /// Galileo and BeiDou.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_live_inputs_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1394,9 +1394,9 @@ fn local_live_inputs_304() {
     );
 }
 
-/// What differs between the navigation files that Link C reads (runs 2 and 6 of section 10
-/// of `testdata/reference/commands.txt`): the file, the id of the count of its records per
-/// system, and whether the GLONASS records of the file have `dtaun`.
+/// What differs between the navigation files that the tests read (runs 2 and 6 of section
+/// 10 of `testdata/reference/commands.txt`): the file, the id of the count of its records
+/// per system, and whether the GLONASS records of the file have `dtaun`.
 struct NavRun {
     /// The navigation file, relative to the local folder.
     relative: fn(&str) -> String,
@@ -1458,7 +1458,7 @@ fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
 /// from run 4 only in the GLONASS `dtaun` and health (section 10 of
 /// `testdata/reference/commands.txt`, "Runs 6 to 8").
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_spp_305nav_gre() {
     check_spp_304(
         &RUN_7,
@@ -1471,7 +1471,7 @@ fn local_spp_305nav_gre() {
 /// Rules M0 to M5 for run 8 (`rnx2rtkp -p 0 -sys G,R,E,J,C` on the 3.04 observation file and
 /// the 3.05 navigation file): the shown systems are GLONASS, Galileo and BeiDou.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_spp_305nav_all() {
     check_spp_304(
         &RUN_8,
@@ -1481,17 +1481,16 @@ fn local_spp_305nav_all() {
     );
 }
 
-/// Rules GF0 to GF4B (RR-77, bridge GF): the GLONASS events of the log against the GLONASS
-/// records of the 3.05 navigation file of run 6, read by `read_nav_file`. Each event pairs
-/// with the record of the same satellite and the same whole seconds of `toe` (GF1A to GF1E:
-/// the file has one record for each event, `src/convrnx.c:1132-1136`; the decoder `toe` is a
-/// multiple of 900 s in UTC, `src/rcvraw.c:967-969`, then `utc2gpst` at `:970`). Then
-/// `dtaun` equals the value that C reads back from its own print (GF2B, exact: derivation
-/// D6 of RR-77), the health is the one that the 3.05 writer keeps (GF3A,
-/// `glonass_file_svh`) and the decoder sets no bit above 3 (GF3B), and `sva` and `flags`
-/// are equal (GF4A, GF4B; `src/rinex.c:2991-2993`, `:1353`, `:1355`).
+/// Rules GF0 to GF4B: the GLONASS events of the log against the GLONASS records of the 3.05
+/// navigation file of run 6, read by `read_nav_file`. Each event pairs with the record of
+/// the same satellite and the same whole seconds of `toe` (GF1A to GF1E: the file has one
+/// record for each event, `src/convrnx.c:1132-1136`; the decoder `toe` is a multiple of 900
+/// s in UTC, `src/rcvraw.c:967-969`, then `utc2gpst` at `:970`). Then `dtaun` equals the
+/// value that C reads back from its own print (GF2B, exact), the health is the one that the
+/// 3.05 writer keeps (GF3A, `glonass_file_svh`) and the decoder sets no bit above 3 (GF3B),
+/// and `sva` and `flags` are equal (GF4A, GF4B; `src/rinex.c:2991-2993`, `:1353`, `:1355`).
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_glonass_305() {
     quiet_panics();
     let folder = common::local_testdata_dir();
@@ -1567,8 +1566,8 @@ fn local_glonass_305() {
     }
 }
 
-// The site point check of RR-145; the module is declared here so that no older line of this
-// file moves.
+// The site point check; the module is declared here so that no older line of this file
+// moves.
 mod site;
 
 /// The options of run 8 (`rnx2rtkp -p 0 -sys G,R,E,J,C`), which are also the options of the
@@ -1578,8 +1577,8 @@ fn run_all_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
 }
 
 /// Reads the site point of the data set from the local folder. Rules ST0 (the file cannot
-/// be read as text) and ST0A to ST0G (one per `SiteFormat`); a missing file is K-FILE of
-/// `local_file`. No text holds a value of the file.
+/// be read as text) and ST0A to ST0G (one per `SiteFormat`); a missing file is reported
+/// by `local_file`. No text holds a value of the file.
 fn read_site_point(folder: &Path) -> site::SitePoint {
     let file = local_file(folder, &site::site_point_relative(ZEDF9P_20261205));
     let Ok(text) = std::fs::read_to_string(file) else {
@@ -1615,14 +1614,13 @@ fn read_site_point(folder: &Path) -> site::SitePoint {
 /// each epoch out.
 type SppFunction = fn(&[ObsEpoch], &Navigation) -> Vec<Result<Solution, Error>>;
 
-/// Rules ST0 to ST6 (RR-145): the SPP solutions of a run, on the files that the existing
-/// tests compare with C, against the site point (D4 of RR-145: the horizontal and the
-/// vertical distance in the local frame of the site point, `site::position_error`). The
-/// one print of this file writes the line of band counts (`site::site_line`) before
-/// the rules, so a failing run also shows the counts. Rule ST2A: the number of solved
-/// epochs is N11 of the run in the record. Rules ST2B to ST6 are `site::check_site_bands`
-/// (the constants `HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`, `SHARE_PERCENT`;
-/// D5 of RR-145).
+/// Rules ST0 to ST6: the SPP solutions of a run, on the files that the existing tests
+/// compare with C, against the site point (the horizontal and the vertical distance in the
+/// local frame of the site point, `site::position_error`). The one print of this file
+/// writes the line of band counts (`site::site_line`) before the rules, so a failing run
+/// also shows the counts. Rule ST2A: the number of solved epochs is N11 of the run in the
+/// record. Rules ST2B to ST6 are `site::check_site_bands` (the constants
+/// `HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`, `SHARE_PERCENT`).
 fn check_site(
     name: &str,
     run: &SppRunRecord,
@@ -1683,12 +1681,11 @@ fn check_site(
 
 /// Rules ST0 to ST6 for the GPS run (run 3: the 2.11 files of run 1, `-sys G`, as
 /// `local_spp_rinex`). It measures the distance of each solved epoch from the site point
-/// (D4 of RR-145: horizontal and vertical, in the local frame of the site point) against a
-/// truth from outside: a map point and a terrain height (T1 and T2 of RR-145). It finds
-/// only gross errors and gives no accuracy figure. The bounds are the constants of
-/// `site/mod.rs` (D5 of RR-145).
+/// (horizontal and vertical, in the local frame of the site point) against a truth from
+/// outside: a map point and a terrain height. It finds only gross errors and gives no
+/// accuracy figure. The bounds are the constants of `site/mod.rs`.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_site_gps() {
     check_site(
         "gps",
@@ -1702,11 +1699,11 @@ fn local_site_gps() {
 /// Rules ST0 to ST6 for the run of five systems (run 8: the 3.04 observation file and the
 /// 3.05 navigation file of run 6, `-sys G,R,E,J,C`, the options of the GUI, as
 /// `local_spp_305nav_all`). It measures the distance of each solved epoch from the site
-/// point (D4 of RR-145) against a truth from outside: a map point and a terrain height (T1
-/// and T2 of RR-145). It finds only gross errors and gives no accuracy figure. The bounds
-/// are the constants of `site/mod.rs` (D5 of RR-145).
+/// point against a truth from outside: a map point and a terrain height. It finds only
+/// gross errors and gives no accuracy figure. The bounds are the constants of
+/// `site/mod.rs`.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_site_all() {
     check_site(
         "all",
