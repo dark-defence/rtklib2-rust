@@ -825,8 +825,8 @@ Runs
   the computer is in GPS week 2446 to 3469 (2026-11-22 to 2046-07-07; computed with the
   formula of adjgpsweek). A run outside this window can give other bytes.
 
-Site point testdata-local/site/zedf9p_20261205.txt holds one point of the antenna of
-  this data
+Site point
+  testdata-local/site/zedf9p_20261205.txt holds one point of the antenna of this data
   set: the latitude and the longitude in WGS84 degrees and the height above the WGS84
   ellipsoid in metres. The format is in the doc of
   crates/rtklib2-formats/tests/site/mod.rs. The file is written by hand: the horizontal
@@ -1600,19 +1600,20 @@ epoch (src/rtkpos.c lines 507 to 511). The run gps_kin stays as it was (with dyn
 the one kinematic run with dynamics; only its epoch 0 is a rule of the engine
 comparison; the rest is information); the runs gps_static and multi_static are static
 (udpos returns at src/rtkpos.c line 505 before the state transition) and stay as they
-were. Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write a
-.pos file with at least one solution line and write a status file. They were made a
-second time into a new folder: the 17 .pos files, the 17 .pos.stat files and the 17
-extracts are byte equal (cmp, 51 files). Every run was also made once more without -y
-and -x: the .pos file is byte equal to the stored one, and the events file (not stored)
-to the events file of the run with -y and -x, for all 17 runs (cmp). The .pos and
-.pos.stat of gps_nodyn are byte equal to the files stored before (cmp) and are not
-changed; only its extract is new (4880 lines "3 sat=", count of the filter B pattern).
-The 16 option files of list L have the line "pos1-dynamics =off" in place of
-"pos1-dynamics =on" (same column); the file rtk_gps_baselen.conf also has "pos2-basesig
-=0.01" in place of "=0.001" (Targets). Section 13 (c) was updated for these runs (the
-five lines in which rtk_multi_kin.conf differs from rtk_gps_kin.conf, and the sizes of
-the option files).
+were.
+Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write a .pos
+file with at least one solution line and write a status file. They were made a second
+time into a new folder: the 17 .pos files, the 17 .pos.stat files and the 17 extracts
+are byte equal (cmp, 51 files). Every run was also made once more without -y and -x: the
+.pos file is byte equal to the stored one, and the events file (not stored) to the
+events file of the run with -y and -x, for all 17 runs (cmp). The .pos and .pos.stat of
+gps_nodyn are byte equal to the files stored before (cmp) and are not changed; only its
+extract is new (4880 lines "3 sat=", count of the filter B pattern). The 16 option files
+of list L have the line "pos1-dynamics      =off" in place of "pos1-dynamics      =on"
+(same column); the file rtk_gps_baselen.conf also has "pos2-basesig       =0.01" in
+place of "=0.001" (Targets). Section 13 (c) was updated for these runs (the five lines
+in which rtk_multi_kin.conf differs from rtk_gps_kin.conf, and the sizes of the option
+files).
 
 Targets. Five runs have a start value that may change (the run gps_baselen was added
 when the runs were made again). This table lists every value that was tried, in order,
@@ -1626,7 +1627,7 @@ the counts that the entry gps_mask gives for the old run with dynamics.
               869 to 876). Target met. Kept; no other value was tried.
   gps_gf      pos2-slipthres=0.01: 28 lines "slip detected GF jump" (message 747).
               Target met. Kept; no other value was tried.
-  gps_mask Made again on 2026-12-06 with pos1-dynamics=off. The old target (an epoch
+  gps_mask    Made again on 2026-12-06 with pos1-dynamics=off. The old target (an epoch
               with Q=4 or a line "not enough double-differenced residual", message 2097)
               is met by no value without dynamics: pos1-elmask 35, 40, 45 and 30 gave
               72, 61, 28 and 92 solution lines, all Q=2, with 48, 59, 92 and 28 lines
@@ -2207,10 +2208,15 @@ runs is the whole C text, so there the values that this paragraph calls informat
 held too.
 
 Size of the data files of sections 13 and 14 as first stored (bytes, without
-  commands.txt): testdata/rinex/30400920.05o 74854 testdata/rinex/30400920_60s.05o 38100
-  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx 1329649 20 option files
-  (rtk_*.conf) 39718 20 solution files (rtk_*.pos) 324218 20 status files
-  (rtk_*.pos.stat) 6351728 20 trace extracts (rtk_*_trace.txt) 6006679 Total 14164946
+commands.txt):
+  testdata/rinex/30400920.05o                  74854
+  testdata/rinex/30400920_60s.05o              38100
+  testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx   1329649
+  20 option files (rtk_*.conf)                 39718
+  20 solution files (rtk_*.pos)               324218
+  20 status files (rtk_*.pos.stat)           6351728
+  20 trace extracts (rtk_*_trace.txt)        6006679
+  Total                                     14164946
 The size limit set for these files is 15 MB.
 
 Size of the data files after the runs were made again (bytes, without commands.txt;
