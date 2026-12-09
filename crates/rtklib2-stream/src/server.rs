@@ -36,8 +36,9 @@
 //!   `src/stream.c` lines 3088-3096).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::Error;
@@ -490,6 +491,138 @@ fn run_input(
 
 /// Least cycle: a zero cycle would make the workers spin.
 const MIN_CYCLE: Duration = Duration::from_millis(1);
+
+/// A running stream server (KD-SV3, KD-SV4).
+///
+/// One thread reads the input; each output and each log has a thread of its own. Drop
+/// or [`stop`](StreamServer::stop) ends them all. `stop` waits until each thread has
+/// ended its current call (KD-SV4).
+pub struct StreamServer {
+    stop: Arc<AtomicBool>,
+    handles: Vec<JoinHandle<()>>,
+    streams: Vec<SharedStatus>,
+    logs: Vec<Option<SharedStatus>>,
+}
+
+impl StreamServer {
+    /// Starts a server on streams that the caller opened. The paths of `config` are
+    /// not opened. `logs` has one entry for each stream, the input first.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ServerConfig::check`]; [`Error::StreamCount`] when `outputs` or
+    /// `logs` has not the number of streams of `config`; [`Error::Io`] when a thread
+    /// cannot start.
+    pub fn start_streams(
+        config: ServerConfig,
+        input: Box<dyn ByteStream>,
+        outputs: Vec<Box<dyn ByteStream>>,
+        logs: Vec<Option<Box<dyn ByteStream>>>,
+    ) -> Result<StreamServer, Error> {
+        config.check()?;
+        let count = config.outputs.len();
+        if outputs.len() != count {
+            return Err(Error::StreamCount {
+                expected: count,
+                given: outputs.len(),
+            });
+        }
+        if logs.len() != count + 1 {
+            return Err(Error::StreamCount {
+                expected: count + 1,
+                given: logs.len(),
+            });
+        }
+        let options = config.options.checked();
+        let cycle = config.cycle.max(MIN_CYCLE);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = |stream, is_input| {
+            Worker::new(stream, options.rate_window, Arc::clone(&stop), is_input)
+        };
+        let mut server = StreamServer {
+            stop: Arc::clone(&stop),
+            handles: Vec::new(),
+            streams: Vec::new(),
+            logs: Vec::new(),
+        };
+        let mut workers = std::iter::once(worker(input, true))
+            .chain(outputs.into_iter().map(|stream| worker(stream, false)));
+        let input_worker = workers.next().expect("input worker");
+        let output_workers: Vec<Worker> = workers.collect();
+        server.streams.push(Arc::clone(&input_worker.status));
+        server
+            .streams
+            .extend(output_workers.iter().map(|w| Arc::clone(&w.status)));
+        let mut log_queues = Vec::new();
+        for log in logs {
+            let Some(stream) = log else {
+                server.logs.push(None);
+                log_queues.push(None);
+                continue;
+            };
+            let log_worker = worker(stream, false);
+            let (sender, receiver) = sync_channel(QUEUE_BLOCKS);
+            server.logs.push(Some(Arc::clone(&log_worker.status)));
+            log_queues.push(Some(Queue {
+                sender,
+                status: Arc::clone(&log_worker.status),
+            }));
+            server.spawn(move || run_sink(log_worker, receiver, cycle, None))?;
+        }
+        let (relay_sender, relay_receiver) = sync_channel(QUEUE_BLOCKS);
+        let mut output_queues = Vec::new();
+        for (index, output_worker) in output_workers.into_iter().enumerate() {
+            let (sender, receiver) = sync_channel(QUEUE_BLOCKS);
+            output_queues.push(Queue {
+                sender,
+                status: Arc::clone(&output_worker.status),
+            });
+            let relay = (config.relay_back == Some(index + 1)).then(|| Queue {
+                sender: relay_sender.clone(),
+                status: Arc::clone(&input_worker.status),
+            });
+            let back = ReadBack {
+                log: log_queues[index + 1].take(),
+                relay,
+            };
+            server.spawn(move || run_sink(output_worker, receiver, cycle, Some(back)))?;
+        }
+        let input_log = log_queues[0].take();
+        let buffer_size = options.buffer_size;
+        server.spawn(move || {
+            run_input(
+                input_worker,
+                relay_receiver,
+                output_queues,
+                input_log,
+                buffer_size,
+                cycle,
+            );
+        })?;
+        Ok(server)
+    }
+
+    /// Starts a thread of the server. A server that fails to start a thread ends the
+    /// threads it has (drop).
+    fn spawn(&mut self, work: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+        let handle = std::thread::Builder::new().spawn(work)?;
+        self.handles.push(handle);
+        Ok(())
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for StreamServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
 
 #[cfg(test)]
 mod tests {
