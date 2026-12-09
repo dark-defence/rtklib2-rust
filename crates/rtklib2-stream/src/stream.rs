@@ -240,7 +240,7 @@ impl StreamOptions {
 /// A file opens read only for [`Direction::Input`] and write only for
 /// [`Direction::Output`] (the folder of an output file is made). [`StreamPath::Stdio`]
 /// is standard input or output. A serial port opens both ways; its read timeout is the
-/// poll time. [`StreamPath::TcpServer`] listens on every address of the host and
+/// poll time. [`StreamPath::TcpServer`] listens on every IPv4 address of the host and
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. The file and serial kinds use no option.

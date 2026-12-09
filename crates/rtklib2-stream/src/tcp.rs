@@ -1,11 +1,13 @@
 //! The TCP server stream and the TCP client stream.
 //!
 //! [`TcpServerStream`] is the port of the C functions `opentcpsvr`, `accsock`,
-//! `waittcpsvr`, `readtcpsvr`, `statetcpsvr` and `updatetcpsvr` (`src/stream.c` lines
-//! 1229, 1289, 1326, 1338, 1392 and 1266). It listens on one address and keeps at most
-//! 32 clients (`MAXCLI`, line 104). `Reconnect` is the one owner of the reconnect and
-//! inactivity rules of the client kinds (C `consock` line 1431, `waittcpcli` line 1492,
-//! `discontcp` line 1219).
+//! `waittcpsvr`, `readtcpsvr`, `writetcpsvr`, `statetcpsvr` and `updatetcpsvr`
+//! (`src/stream.c` lines 1229, 1289, 1326, 1338, 1365, 1392 and 1266). It listens on
+//! one address and keeps at most 32 clients (`MAXCLI`, line 104). [`TcpClientStream`]
+//! is the port of `opentcpcli`, `waittcpcli`, `readtcpcli`, `writetcpcli` and
+//! `statetcpcli` (lines 1462, 1492, 1516, 1540 and 1561). `Reconnect` is the one owner
+//! of the reconnect and inactivity rules of the client kinds (C `consock` line 1431,
+//! `waittcpcli` line 1492, `discontcp` line 1219).
 //!
 //! # Known differences from C
 //!
@@ -28,7 +30,7 @@
 //!   write without wait, so for a socket with a little room C may skip a block that
 //!   the port sends with the wait above (not checked by a run).
 //! - KD-TC5: an error text holds the text of the std error. C prints a number
-//!   (for example `accept error (<n>)`, line 1306).
+//!   (for example `accept error (<n>)`, `accsock` line 1306).
 //! - KD-TC6: `TcpClientStream` tries each address of the host name in order, IPv4 and
 //!   IPv6, until one connects (the same rule as KD-NC5 of the `ntrip` module). C takes
 //!   the first IPv4 address (`gentcp` lines 1170, 1201 and 1211).
@@ -241,9 +243,9 @@ pub(crate) fn tcp_connect(host: &str, port: u16, deadline: Instant) -> Result<Tc
     connect_first(&lookup(host, port)?, deadline)
 }
 
-/// The address that a `tcpsvr` stream listens on: every address of the host, `0.0.0.0`
-/// (C binds `INADDR_ANY` when the stream text has no host, `gentcp` lines 1169-1171;
-/// the parser rejects a host in a `tcpsvr` text).
+/// The address that a `tcpsvr` stream listens on: every IPv4 address of the host,
+/// `0.0.0.0` (C binds `INADDR_ANY` when the stream text has no host, `gentcp` lines
+/// 1169-1171; the parser rejects a host in a `tcpsvr` text).
 pub(crate) fn server_address(port: u16) -> SocketAddr {
     SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
 }
@@ -356,8 +358,9 @@ impl TcpServerStream {
     ///
     /// # Errors
     ///
-    /// - [`Error::Open`]: the address cannot be bound (C `bind error (<errno>) :
-    ///   <port>`, `src/stream.c` line 1192). Holds the address text.
+    /// - [`Error::Open`]: the address cannot be bound (C
+    ///   `bind error (<errno>) : <port>`, `src/stream.c` line 1192). Holds the address
+    ///   text.
     /// - [`Error::Io`]: the listener cannot be set to no-wait mode, or the timeout is
     ///   too large for an `Instant`.
     pub fn bind(address: SocketAddr, options: &StreamOptions) -> Result<Self, Error> {
