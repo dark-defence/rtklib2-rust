@@ -26,6 +26,19 @@
 //!   after new data come.
 //! - KD-S5: the length of the message. C cuts it at 1023 bytes (`MAXSTRMSG` 1024,
 //!   `rtklib.h` line 284; `strstat` line 3012). The port keeps the whole text.
+//! - KD-S6: a long serial port text. C copies the text before the first `:` into
+//!   `port[128]` with no length check (`openserial` lines 387, 390) and on Unix opens
+//!   `/dev/` and at most 122 bytes of it (line 460). The port opens `/dev/` and the
+//!   whole text.
+//! - KD-S7: after a failure of a serial port each later `read` and `write` gives `Err`
+//!   with the same text and does not use the device; the state stays `Error`. C keeps
+//!   the state -1 after a write failure (`writeserial` line 561, `stateserial` line
+//!   570) but uses the device again in each call; after a read failure its state stays
+//!   2 (line 532).
+//! - KD-S8: a failed read of standard input. C gives 0 bytes and the state stays 2
+//!   (`readfile` line 835, `statefile` line 788). The port gives `Err`, the state
+//!   `Error` and the error text in `message()`, and each later `read` gives `Err` again
+//!   (rule E13 of epic RR-82).
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
 //! TCP, NTRIP, UDP and the file options `::T`, `::+`, `::x`, `::S`, `::P`.
@@ -105,7 +118,10 @@ pub enum StreamState {
 ///
 /// A stream opened for output gives `Ok(0)` from `read`, and a stream opened for input
 /// gives `Ok(0)` from `write`, with no change of the state (C `strread` line 2914 and
-/// `strwrite` line 2964). A serial port works both ways.
+/// `strwrite` line 2964). Standard input and output are such streams: C opens them as a
+/// file with an empty path (`src/stream.c` lines 608-610). A serial port works both
+/// ways, whatever the direction: C `strsvrstart` opens every kind but a file for read
+/// and write (`src/streamsvr.c` lines 685-690).
 ///
 /// [`state`]: ByteStream::state
 /// [`message`]: ByteStream::message
@@ -233,7 +249,9 @@ pub fn open_stream(
 ) -> Result<Box<dyn ByteStream>, Error> {
     match path {
         StreamPath::File(file) => {
-            // The parser default of the same path: any other value is an option.
+            // `file.path` holds no `::` (the parser cuts the text at the first `::`, as
+            // C `openfile` line 719), so `parse_file_path` of it gives the defaults. A
+            // field off its default is a file option (RR-90).
             if *file != parse_file_path(&file.path)? {
                 return Err(Error::Unsupported("file options"));
             }
@@ -323,6 +341,9 @@ impl SerialStream {
     /// Opens the serial port named `port` (for example `ttyACM0`, as in the C stream
     /// text; on Unix the device is `/dev/` and the text, on Windows `COM3`). The read
     /// timeout of `settings` is replaced by the poll time of 10 ms.
+    /// C reads without a wait (`O_NONBLOCK`, `src/stream.c` line 466; Windows line 358),
+    /// and its server loop waits its cycle of 10 ms (`src/streamsvr.c` line 658).
+    /// [`SerialPort::open`] keeps the read timeout of `settings`.
     ///
     /// # Errors
     ///

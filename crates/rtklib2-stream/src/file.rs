@@ -165,6 +165,12 @@ mod tests {
             let mut buffer = vec![0u8; chunk];
             assert_eq!(stream.read(&mut buffer).unwrap(), 0);
             assert_eq!(stream.message().as_deref(), Some("end of file"));
+            // Still open at the end (C `statefile` line 788); `Active` right after data
+            // (C `strstat` line 3035).
+            assert!(matches!(
+                stream.state(),
+                StreamState::Connected | StreamState::Active
+            ));
         }
     }
 

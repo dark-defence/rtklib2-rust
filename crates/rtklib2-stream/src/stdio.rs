@@ -42,7 +42,7 @@ enum Item {
 ///
 /// At the end of input `read` gives `Ok(0)`, the state is `Closed` and the message is
 /// `end of input` (KD-S3). A failed read gives `Err`, the state `Error` and the error
-/// text as message.
+/// text as message; each later read gives `Err` again (KD-S8).
 pub struct StdinStream {
     receiver: Receiver<Item>,
     pending: VecDeque<u8>,
@@ -73,8 +73,12 @@ impl StdinStream {
             let mut buffer = vec![0u8; BLOCK_SIZE];
             loop {
                 let item = match map_read_result(buffer.len(), reader.read(&mut buffer), END_TEXT) {
-                    // A timeout or an interruption: read again.
-                    Ok(0) => continue,
+                    // A timeout, would-block or interruption: wait, then read again. A
+                    // reader in non-blocking mode would spin a CPU core without the wait.
+                    Ok(0) => {
+                        thread::sleep(POLL_TIME);
+                        continue;
+                    }
                     Ok(count) => Item::Data(buffer[..count].to_vec()),
                     Err(Error::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
                         Item::End
@@ -338,6 +342,32 @@ mod tests {
             received.extend_from_slice(&buffer[..count]);
         }
         assert_eq!(received, [42]);
+    }
+
+    // A reader that never has data (non-blocking mode) is not read in a tight loop: in
+    // 200 ms a thread that waits 10 ms per call makes about 20 calls; a spinning one
+    // makes thousands (limit 100, wide margin).
+    #[test]
+    fn stdin_reader_waits_between_empty_reads() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        struct Idle(Arc<AtomicUsize>, Arc<AtomicBool>);
+        impl Read for Idle {
+            fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                if self.1.load(Ordering::Relaxed) {
+                    // Ends the thread after the test.
+                    return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                }
+                Err(io::Error::from(io::ErrorKind::WouldBlock))
+            }
+        }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let _stream = StdinStream::from_reader(Idle(calls.clone(), stop.clone()));
+        thread::sleep(Duration::from_millis(200));
+        stop.store(true, Ordering::Relaxed);
+        let count = calls.load(Ordering::Relaxed);
+        assert!((1..100).contains(&count), "{count} reads in 200 ms");
     }
 
     #[test]
