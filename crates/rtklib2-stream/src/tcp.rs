@@ -256,7 +256,6 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 /// - Data that moved in a read or a write count as activity (`readtcpcli` line 1535,
 ///   `writetcpcli` line 1556); `timeout` with no activity is inactivity (`waittcpcli`
 ///   lines 1505-1506, strict "longer than").
-#[allow(dead_code)] // used by the ByteStream impl of the client
 #[derive(Clone, Debug)]
 pub(crate) struct Reconnect {
     /// Wait between a disconnect and the next try (`options.reconnect`).
@@ -269,7 +268,6 @@ pub(crate) struct Reconnect {
     activity: Option<Instant>,
 }
 
-#[allow(dead_code)] // used by the ByteStream impl of the client
 impl Reconnect {
     /// Rules of `options`.
     pub(crate) fn new(options: &StreamOptions) -> Self {
@@ -544,7 +542,6 @@ impl ByteStream for TcpServerStream {
 /// with no data moved for that time is closed and connected again (C `waittcpcli`, line
 /// 1492). Known differences: KD-TC1, KD-TC2, KD-TC5, KD-TC6 and KD-TC8 in the
 /// [module documentation](self).
-#[allow(dead_code)] // used by the ByteStream impl of the client
 #[derive(Debug)]
 pub struct TcpClientStream {
     host: String,
@@ -557,7 +554,6 @@ pub struct TcpClientStream {
     activity: Activity,
 }
 
-#[allow(dead_code)] // used by the ByteStream impl of the client
 impl TcpClientStream {
     /// Makes the stream. It connects at its first `read` or `write`.
     ///
@@ -636,6 +632,98 @@ impl TcpClientStream {
             }
         }
     }
+}
+
+impl ByteStream for TcpClientStream {
+    /// Reads bytes (C `readtcpcli`, line 1516). Connects first when it is due. The end
+    /// of the stream (the peer closed) gives `Ok(0)` and the message `disconnected`; a
+    /// read error gives `Ok(0)` and `recv error (<error text>)` (lines 1527 and 1530).
+    /// Both set the state `Waiting`, and the stream connects again after the reconnect
+    /// interval. Not connected: waits [`POLL_TIME`], gives `Ok(0)`.
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        if !self.ready() {
+            thread::sleep(POLL_TIME);
+            return Ok(0);
+        }
+        let Some(socket) = self.socket.as_mut() else {
+            return Ok(0);
+        };
+        let result = std::io::Read::read(socket, buffer);
+        match map_read_result(buffer.len(), result, DISCONNECTED_TEXT) {
+            Ok(count) => {
+                self.reconnect.moved(count, Instant::now());
+                self.activity.moved(count);
+                Ok(count)
+            }
+            Err(Error::Io(error)) => {
+                let message = if error.kind() == ErrorKind::UnexpectedEof {
+                    DISCONNECTED_TEXT.to_owned()
+                } else {
+                    format!("recv error ({error})")
+                };
+                self.close(message, Instant::now());
+                Ok(0)
+            }
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Writes bytes with one write without wait (C `writetcpcli`, line 1540). Connects
+    /// first when it is due. Gives the bytes that the socket took, maybe a part, maybe
+    /// 0; the rest is not sent again (C line 1140). An error gives `Ok(0)` and
+    /// `send error (<error text>)`, and the stream connects again after the reconnect
+    /// interval (lines 1551 and 1553).
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        if bytes.is_empty() || !self.ready() {
+            return Ok(0);
+        }
+        let Some(socket) = self.socket.as_mut() else {
+            return Ok(0);
+        };
+        let result = send_nowait(socket, bytes);
+        match result {
+            Ok(count) => {
+                self.reconnect.moved(count, Instant::now());
+                self.activity.moved(count);
+                Ok(count)
+            }
+            Err(error) => {
+                self.close(format!("send error ({error})"), Instant::now());
+                Ok(0)
+            }
+        }
+    }
+
+    /// `Waiting` until connected, then `Connected`, or `Active` when data moved in the
+    /// last 200 ms (KD-TC8).
+    fn state(&self) -> StreamState {
+        match self.socket {
+            Some(_) => self.activity.state(StreamState::Connected),
+            None => StreamState::Waiting,
+        }
+    }
+
+    /// The last status text: the host after a connect, `address error (<host>)`,
+    /// `connect error (<error text>)`, `timeout`, `disconnected`, `recv error (...)` or
+    /// `send error (...)`. `None` before the first try.
+    fn message(&self) -> Option<String> {
+        self.message.clone()
+    }
+}
+
+/// One write to a socket without wait. `WouldBlock` gives 0 bytes (C `send_nb` lines
+/// 1136-1138). The socket waits again after the call.
+fn send_nowait<S: NoWait>(socket: &mut S, bytes: &[u8]) -> std::io::Result<usize> {
+    socket.set_no_wait(true)?;
+    let result = loop {
+        match socket.write(bytes) {
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break Ok(0),
+            other => break other,
+        }
+    };
+    socket.set_no_wait(false)?;
+    result
 }
 
 #[cfg(test)]
