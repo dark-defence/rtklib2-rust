@@ -100,7 +100,7 @@ src/convkml.c	100	savekml	Solution reading and export	New
 src/convkml.c	166	convkml	Solution reading and export	New				yes
 src/convkml.c	226	savecsv	Solution reading and export	New				
 src/convkml.c	280	convcsv	Solution reading and export	New				yes
-src/convrnx.c	126	convcode	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/obstypes.rs::version2_type	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: part of the branches	
+src/convrnx.c	126	convcode	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/obstypes.rs::version2_type	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: part of the branches, names of version 2.12	
 src/convrnx.c	165	gen_strfile	RINEX writing, convbin	Planned				
 src/convrnx.c	230	free_strfile	RINEX writing, convbin	Out			replaced by Rust means: Drop frees the memory	
 src/convrnx.c	260	input_strfile	RINEX writing, convbin	Planned				
@@ -803,7 +803,7 @@ src/rcv/ublox.c	1189	decode_rxmsfrbx	Receiver: u-blox	Partly	crates/rtklib2-form
 src/rcv/ublox.c	1248	decode_trksfrbx	Receiver: u-blox	New				
 src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rxm_sfrb.rs::RxmSfrb crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation	missing: SBAS messages (sbsdecodemsg); no C check for: the ionosphere values of subframe 4, a PRN with no satellite	
 src/rcv/ublox.c	1314	decode_timtm2	Receiver: u-blox	New				
-src/rcv/ublox.c	1367	decode_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::Frame crates/rtklib2-formats/src/ubx/frame.rs::Message crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/sfrbx.rs::Sfrbx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	RXM-RAWX and RXM-SFRBX done; missing: RXM-RAW and RXM-SFRB, TRK, NAV and TIM	
+src/rcv/ublox.c	1367	decode_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::Frame crates/rtklib2-formats/src/ubx/frame.rs::Message crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/sfrbx.rs::Sfrbx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	RXM-RAWX, RXM-SFRBX, RXM-RAW and RXM-SFRB done (UbxDecoder in ubx/decoder.rs); missing: TRK, NAV and TIM	
 src/rcv/ublox.c	1397	sync_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::FrameReader		no test checks it against C: the search for the sync bytes between frames	
 src/rcv/ublox.c	1436	input_ubx	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/frame.rs::FrameReader	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	methods FrameReader::push and next_frame cut frames; after a frame with a bad length or checksum the reader searches again, C returns an error; no C check for: part of the branches	yes
 src/rcv/ublox.c	1466	input_ubxf	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_observations crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation	the bytes of a file go to UbxDecoder::push_bytes; no C check for: a frame longer than MAXRAWLEN; more than 4096 bytes before a frame; a frame with a bad checksum	yes
@@ -931,12 +931,12 @@ src/rinex.c	2472	outrnxobsb	RINEX writing, convbin	Partly	crates/rtklib2-formats
 src/rinex.c	2596	outnavf_n	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::nav_number	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: a value below 1E-99 that is not 0; a mantissa that rounds up to 10^n	
 src/rinex.c	2603	outnavf	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::nav_value	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	outnavf is outnavf_n with 12 digits	
 src/rinex.c	2608	out_iono_sys	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: a set with norm 0	
-src/rinex.c	2627	out_iono	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: part of the branches	
+src/rinex.c	2627	out_iono	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: part of the branches, version 2.12, a system outside systems, a header without -oi	
 src/rinex.c	2649	out_time_sys	RINEX writing, convbin	New				
 src/rinex.c	2669	out_time	RINEX writing, convbin	New				
 src/rinex.c	2701	out_leaps	RINEX writing, convbin	New				
 src/rinex.c	2736	outrnxnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	missing: time system correction and leap second lines (out_time, out_leaps); no C check for: the version line of one system	yes
-src/rinex.c	2783	outrnxnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: part of the branches	yes
+src/rinex.c	2783	outrnxnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: part of the branches, version 2.12, a system outside systems, a record that the version gates skip	yes
 src/rinex.c	2903	outrnxgnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	missing: time system correction and leap second lines (out_time, out_leaps); no C check for: the header of version 3	yes
 src/rinex.c	2939	outrnxgnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_glonass_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: a system outside systems	yes
 src/rinex.c	3005	outrnxhnavh	SBAS	New				yes
@@ -999,23 +999,23 @@ src/rtcm3.c	699	decode_type1012	RTCM 3 decoding	Planned
 src/rtcm3.c	759	decode_type1013	RTCM 3 decoding	New				
 src/rtcm3.c	808	decode_type1019	RTCM 3 decoding	Planned				
 src/rtcm3.c	884	decode_type1020	RTCM 3 decoding	Planned				
-src/rtcm3.c	963	decode_type1021	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	970	decode_type1022	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	977	decode_type1023	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	984	decode_type1024	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	991	decode_type1025	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	998	decode_type1026	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1005	decode_type1027	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
+src/rtcm3.c	963	decode_type1021	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	970	decode_type1022	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	977	decode_type1023	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	984	decode_type1024	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	991	decode_type1025	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	998	decode_type1026	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1005	decode_type1027	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1012	decode_type1029	RTCM 3 decoding	New				
-src/rtcm3.c	1044	decode_type1030	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1051	decode_type1031	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1058	decode_type1032	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
+src/rtcm3.c	1044	decode_type1030	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1051	decode_type1031	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1058	decode_type1032	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial, receiver version, receiver serial (empty in public data), the length error, the station id reject, texts longer than 31 characters	
-src/rtcm3.c	1122	decode_type1034	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1129	decode_type1035	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1143	decode_type1038	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
-src/rtcm3.c	1150	decode_type1039	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
+src/rtcm3.c	1122	decode_type1034	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1129	decode_type1035	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1143	decode_type1038	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
+src/rtcm3.c	1150	decode_type1039	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1157	decode_type1041	RTCM 3 decoding	New				
 src/rtcm3.c	1227	decode_type1044	RTCM 3 decoding	Planned				
 src/rtcm3.c	1301	decode_type1045	RTCM 3 decoding	Planned				
@@ -1042,7 +1042,7 @@ src/rtcm3.c	2421	decode_msm5	RTCM 3 decoding	Planned
 src/rtcm3.c	2489	decode_msm6	RTCM 3 decoding	Planned				
 src/rtcm3.c	2543	decode_msm7	RTCM 3 decoding	Planned				
 src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1230		no test checks it against C: all (no public 1230)	
-src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; the dispatch still counts the message	
+src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	2663	decode_type4076	RTCM 3 decoding	Planned				
 src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	missing: the other message families; -RT_INP and nmsg3 (KD-RC6)	
 src/rtcm3e.c	90	setbitg	RTCM 3 encoding	Planned				
@@ -1244,7 +1244,7 @@ src/rtkcmn.c	3053	uniqseph	SBAS	New
 src/rtkcmn.c	3087	uniqnav	Broadcast orbits, almanac, TLE	Partly	crates/rtklib2-formats/src/rinex/nav.rs::read_nav crates/rtklib2-core/src/ephemeris.rs::sort_unique	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_counts_match_the_c_trace	SBAS ephemeris records (uniqseph) are read over and not kept: known difference D10 (rustdoc of read_nav in rinex/nav.rs); uniqeph has known difference D11 (rustdoc of Navigation::new)	yes
 src/rtkcmn.c	3097	cmpobs	Satellites, signals, obs data	Done	crates/rtklib2-formats/src/rinex/obs.rs::finish crates/rtklib2-stream/src/session.rs::sort_satellites	crates/rtklib2-formats/tests/spp_raim_reference.rs::raim_on_agrees_with_the_c_program	known difference K3 (rustdoc of rinex/obs.rs): times less than 0.025 s apart are not equal; the sort of finish (RINEX) and sort_satellites (stream) do the work; no C check for: the sort of the stream (sort_satellites)	
 src/rtkcmn.c	3110	sortobs	Satellites, signals, obs data	Done	crates/rtklib2-formats/src/rinex/obs.rs::finish	crates/rtklib2-formats/tests/spp_raim_reference.rs::raim_on_agrees_with_the_c_program	known difference K3 (rustdoc of rinex/obs.rs): records less than 0.025 s apart are not merged into one epoch; no C check for: the drop of a later record of the same satellite and time	yes
-src/rtkcmn.c	3145	screent	Satellites, signals, obs data	Planned			time screening helper; the RINEX reader uses it too	yes
+src/rtkcmn.c	3145	screent	Satellites, signals, obs data	Planned			time screening helper; in C the RINEX reader (readrnxobs), the converter, post-processing, the solution files and the SBAS reader use it	yes
 src/rtkcmn.c	3157	readnav	Real-time server, rtkrcv	New			navigation data file of rtkrcv	yes
 src/rtkcmn.c	3224	savenav	Real-time server, rtkrcv	New			navigation data file of rtkrcv	yes
 src/rtkcmn.c	3279	freeobs	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
@@ -1462,7 +1462,7 @@ src/stream.c	544	writeserial	Streams, NTRIP, downloads	Partly	crates/rtklib2-str
 src/stream.c	568	stateserial	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::SerialStream		method state; no test checks it against C: the state	
 src/stream.c	573	statexserial	Streams, NTRIP, downloads	New				
 src/stream.c	591	openfile_	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/file.rs::FileStream crates/rtklib2-stream/src/stdio.rs::StdinStream crates/rtklib2-stream/src/stdio.rs::StdoutStream		open of a plain file, its folder, standard input and output; a time keyword in the path is refused; missing: path keywords, time tag file, removal of an old tag file; no test checks it against C: the open	
-src/stream.c	678	closefile_	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/file.rs::FileStream		Drop closes the file; missing: close of tag and swap files, the time reset and the clock rows; no test checks it against C: the close	
+src/stream.c	678	closefile_	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/file.rs::FileStream		Drop closes the file; missing: close of tag and swap files and the time reset (C timereset); no test checks it against C: the close	
 src/stream.c	692	openfile	Streams, NTRIP, downloads	Planned				
 src/stream.c	743	closefile	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes the file	
 src/stream.c	752	swapfile	Streams, NTRIP, downloads	Planned				
