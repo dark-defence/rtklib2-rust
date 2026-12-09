@@ -1,0 +1,356 @@
+//! Task RR-98: the one UBX decoder `UbxDecoder` against the test oracle `decode_ubx_log`
+//! (the input loop of the C program `convbin`, `tests/convbin/mod.rs`).
+//!
+//! The made-up frames use the layouts of UBX-22008968 R01: UBX-RXM-RAWX is 3.17.6 and
+//! UBX-RXM-SFRBX is 3.17.9.1. The rules of the routing are the module documentation of
+//! `rtklib2_formats::ubx::decoder`. A test here proves that the decoder and the oracle
+//! agree; both use the same message decoders, so it says nothing about the message
+//! decoders (the tests of those are in `src/ubx/`). The local test is the last one.
+
+mod common;
+mod convbin;
+mod local_record;
+
+use convbin::{
+    decode_ubx_log, ephemeris_frames, ion_frame, rxm_frame, satellite, sfrbx_frame_with,
+};
+use local_record::{
+    LOCAL_RECORD, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, local_file, quiet_panics,
+    read_local_record, ubx_log_relative,
+};
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::sat::System;
+use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::raw::{RawDecoder, RawEvent};
+use rtklib2_formats::ubx::decoder::{DecoderStats, EARLY_SUBFRAME_LIMIT, UbxDecoder};
+use rtklib2_formats::ubx::rawx::Rawx;
+use rtklib2_formats::ubx::{Frame, FrameReader, Message};
+
+/// Size of the RAWX header (3.17.6): rcvTow (8), week (2), leapS (1), numMeas (1),
+/// recStat (1), version (1), reserved (2).
+const RAWX_HEADER_LEN: usize = 16;
+/// Size of one RAWX measurement block (3.17.6).
+const RAWX_MEASUREMENT_LEN: usize = 32;
+/// Byte offsets in the RAWX header (3.17.6).
+const RAWX_WEEK_AT: usize = 8;
+const RAWX_NUM_MEAS_AT: usize = 11;
+/// Byte offsets in a measurement block (3.17.6).
+const MEAS_PR_AT: usize = 0;
+const MEAS_GNSS_ID_AT: usize = 20;
+const MEAS_SV_ID_AT: usize = 21;
+const MEAS_FREQ_ID_AT: usize = 23;
+const MEAS_CNO_AT: usize = 26;
+const MEAS_TRK_STAT_AT: usize = 30;
+/// `trkStat` bit 0: pseudorange valid (3.17.6).
+const TRK_PR_VALID: u8 = 1;
+/// `gnssId` of GPS and of GLONASS (UBX-22008968 R01, section 1.5.4).
+const GNSS_GPS: u8 = 0;
+const GNSS_GLONASS: u8 = 6;
+/// `freqId` 9 is the GLONASS channel 2: `freqId - 7` (3.17.6).
+const FREQ_ID_CHANNEL_2: u8 = 9;
+/// A week and a time of week of the made-up epochs.
+const TEST_WEEK: u16 = 2447;
+const TEST_TOW: f64 = 1.0e3;
+/// A class that is not RXM.
+const OTHER_CLASS: u8 = 0x01;
+/// The piece sizes of the epic: 1, 7 and 4096 bytes.
+const PIECE_SIZES: [usize; 3] = [1, 7, 1 << 12];
+
+fn rawx_frame(week: u16, tow: f64, measurements: &[[u8; RAWX_MEASUREMENT_LEN]]) -> Vec<u8> {
+    let mut payload = vec![0u8; RAWX_HEADER_LEN];
+    payload[..RAWX_WEEK_AT].copy_from_slice(&tow.to_le_bytes());
+    payload[RAWX_WEEK_AT..RAWX_WEEK_AT + 2].copy_from_slice(&week.to_le_bytes());
+    payload[RAWX_NUM_MEAS_AT] = u8::try_from(measurements.len()).unwrap();
+    for measurement in measurements {
+        payload.extend_from_slice(measurement);
+    }
+    rxm_frame(Rawx::ID, payload)
+}
+
+fn measurement(
+    gnss_id: u8,
+    sv_id: u8,
+    freq_id: u8,
+    pseudorange: f64,
+) -> [u8; RAWX_MEASUREMENT_LEN] {
+    let mut block = [0u8; RAWX_MEASUREMENT_LEN];
+    block[MEAS_PR_AT..MEAS_PR_AT + 8].copy_from_slice(&pseudorange.to_le_bytes());
+    block[MEAS_GNSS_ID_AT] = gnss_id;
+    block[MEAS_SV_ID_AT] = sv_id;
+    block[MEAS_FREQ_ID_AT] = freq_id;
+    block[MEAS_CNO_AT] = 40;
+    block[MEAS_TRK_STAT_AT] = TRK_PR_VALID;
+    block
+}
+
+/// An SFRBX frame with the given number of zero words (9 words: the decoder rejects it).
+fn sfrbx_zero_frame(words: usize) -> Vec<u8> {
+    sfrbx_frame_with(GNSS_GPS, 1, 0, &vec![0u32; words])
+}
+
+fn other_frame() -> Vec<u8> {
+    Frame::new(OTHER_CLASS, 0, vec![0u8; 4]).unwrap().to_bytes()
+}
+
+/// The frames of the made-up log, in order: two SFRBX before the first epoch (one with
+/// an event, one the decoder rejects), a RAWX with week 0, a RAWX that does not decode,
+/// the first epoch, an SFRBX with an event, a frame to ignore, an epoch with no
+/// measurement, an SFRBX with an event and a last epoch (10 frames).
+fn log_frames() -> Vec<Vec<u8>> {
+    let bad_rawx = rxm_frame(Rawx::ID, vec![0u8; 4]);
+    vec![
+        ion_frame(5, 11, 0),
+        sfrbx_zero_frame(9),
+        rawx_frame(0, TEST_TOW, &[]),
+        bad_rawx,
+        rawx_frame(
+            TEST_WEEK,
+            TEST_TOW,
+            &[
+                measurement(GNSS_GPS, 5, 0, 2.2e7),
+                measurement(GNSS_GLONASS, 3, FREQ_ID_CHANNEL_2, 2.1e7),
+            ],
+        ),
+        ion_frame(5, 22, 0),
+        other_frame(),
+        rawx_frame(TEST_WEEK, TEST_TOW + 1.0, &[]),
+        ion_frame(5, 33, 0),
+        rawx_frame(
+            TEST_WEEK,
+            TEST_TOW + 2.0,
+            &[measurement(GNSS_GPS, 7, 0, 2.3e7)],
+        ),
+    ]
+}
+
+/// The bytes of the made-up log, with three bytes that are no frame in front.
+fn log_bytes() -> Vec<u8> {
+    let mut bytes = vec![1u8, 2, 3];
+    for frame in log_frames() {
+        bytes.extend_from_slice(&frame);
+    }
+    bytes
+}
+
+/// The epochs and the navigation events of an event list, each in its order.
+fn split(events: &[RawEvent]) -> (Vec<ObsEpoch>, Vec<NavEvent>) {
+    let mut epochs = Vec::new();
+    let mut nav = Vec::new();
+    for event in events {
+        match event {
+            RawEvent::Epoch(epoch) => epochs.push(epoch.clone()),
+            RawEvent::Navigation(event) => nav.push(event.clone()),
+            _ => panic!("a variant that this test does not know"),
+        }
+    }
+    (epochs, nav)
+}
+
+/// The number of navigation events before the first epoch event (with no epoch event,
+/// every navigation event counts).
+fn early_nav_count(events: &[RawEvent]) -> usize {
+    events
+        .iter()
+        .take_while(|event| !matches!(event, RawEvent::Epoch(_)))
+        .filter(|event| matches!(event, RawEvent::Navigation(_)))
+        .count()
+}
+
+/// Rule 2: the events of `UbxDecoder` are the epochs and the navigation events of the
+/// oracle, in the same order, also with pieces of 1, 7 and 4096 bytes and with frames
+/// that the caller cuts. The premises make the comparison not empty: epochs with and
+/// without satellites, navigation events before and after the first epoch.
+#[test]
+fn events_equal_the_oracle_for_every_piece_size() {
+    let bytes = log_bytes();
+    let oracle = decode_ubx_log(&bytes);
+    assert_eq!(oracle.epochs.len(), 3, "premise: three epochs");
+    assert_eq!(oracle.nav.len(), 3, "premise: three events");
+    assert_eq!(oracle.nav_before_first_epoch, 1, "premise: an early event");
+    assert!(oracle.epochs.iter().any(|e| e.satellites.is_empty()));
+    assert!(oracle.epochs.iter().any(|e| !e.satellites.is_empty()));
+
+    let mut whole = UbxDecoder::new();
+    let mut whole_events = Vec::new();
+    whole.push_bytes(&bytes, &mut whole_events);
+    let (epochs, nav) = split(&whole_events);
+    assert_eq!(epochs, oracle.epochs);
+    assert_eq!(nav, oracle.nav);
+    assert_eq!(
+        early_nav_count(&whole_events),
+        oracle.nav_before_first_epoch
+    );
+
+    for size in PIECE_SIZES {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        for piece in bytes.chunks(size) {
+            decoder.push_bytes(piece, &mut events);
+        }
+        assert_eq!(events, whole_events, "piece size {size}");
+        assert_eq!(decoder.stats(), whole.stats(), "piece size {size}");
+    }
+
+    let mut reader = FrameReader::new();
+    reader.push(&bytes);
+    let mut by_frame = UbxDecoder::new();
+    let mut frame_events = Vec::new();
+    while let Some(frame) = reader.next_frame() {
+        by_frame.push_frame(&frame, &mut frame_events);
+    }
+    assert_eq!(frame_events, whole_events);
+}
+
+/// M1: the time that the SFRBX decoder gets. Early messages (before the first epoch) are
+/// decoded with the time of the first epoch, later ones with the time of the last epoch.
+/// The log: an ephemeris of G05 (IODE 49), an epoch of week 2000, an epoch of week 3100,
+/// an ephemeris of G05 (IODE 50). The week bits of the ephemeris are 976. Expected weeks
+/// come from the formula of C `adjgpsweek`, `week + (w - week + 1) / 1024 * 1024`
+/// (`src/rtkcmn.c:2029-2035`, used at `src/rcvraw.c:1084`), with the epoch time in place
+/// of the computer clock (`full_week` in `src/navmsg/gps_lnav.rs`). By hand, as in the doc
+/// of `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch` (`convbin_rules.rs`):
+/// 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 = 2000; 976 with
+/// w = 3100 gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the early message gives
+/// 2000 (the time of the first epoch, not 3024 of the last) and the later one 3024.
+#[test]
+fn subframes_take_the_time_of_the_first_then_the_last_epoch() {
+    let mut bytes = ephemeris_frames(5, 49, 1);
+    bytes.extend(rawx_frame(2000, 100.0, &[]));
+    bytes.extend(rawx_frame(3100, 200.0, &[]));
+    bytes.extend(ephemeris_frames(5, 50, 0));
+
+    let oracle = decode_ubx_log(&bytes);
+    assert_eq!(oracle.epochs.len(), 2, "premise: two epochs");
+    assert_eq!(oracle.nav.len(), 2, "premise: two events");
+    assert_eq!(oracle.nav_before_first_epoch, 1, "premise: an early event");
+
+    let mut decoder = UbxDecoder::new();
+    let mut events = Vec::new();
+    decoder.push_bytes(&bytes, &mut events);
+    let (epochs, nav) = split(&events);
+    assert_eq!(epochs, oracle.epochs);
+    assert_eq!(nav, oracle.nav);
+    assert_eq!(early_nav_count(&events), oracle.nav_before_first_epoch);
+    let iode_week: Vec<(i32, i32)> = nav
+        .iter()
+        .filter_map(|event| match event {
+            NavEvent::Ephemeris(eph) if eph.satellite.system() == System::Gps => {
+                Some((eph.iode, eph.week))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(iode_week, [(49, 2000), (50, 3024)]);
+}
+
+/// The order of the events of one decoder: the early navigation event comes before the
+/// first epoch, the later ones between the epochs.
+#[test]
+fn early_event_comes_before_the_first_epoch() {
+    let mut decoder = UbxDecoder::new();
+    let mut events = Vec::new();
+    decoder.push_bytes(&log_bytes(), &mut events);
+    let kinds: Vec<bool> = events
+        .iter()
+        .map(|event| matches!(event, RawEvent::Epoch(_)))
+        .collect();
+    assert_eq!(kinds, [false, true, false, true, false, true]);
+}
+
+/// The counters of the made-up log. Hand count of the frames of `log_frames`: one SFRBX
+/// of 9 words (decoder error), one RAWX that does not decode, one RAWX with week 0; the
+/// reader skips the three bytes in front and cuts ten frames.
+#[test]
+fn counters_follow_the_frames() {
+    let mut decoder = UbxDecoder::new();
+    decoder.push_bytes(&log_bytes(), &mut Vec::new());
+    let stats = decoder.stats();
+    assert_eq!(stats.bad_messages, 2);
+    assert_eq!(stats.rawx_without_epoch, 1);
+    assert_eq!(stats.dropped_subframes, 0);
+    assert_eq!(stats.reader.frames, 10);
+    assert_eq!(stats.reader.skipped_bytes, 3);
+}
+
+/// F4 of A1: the queue holds `EARLY_SUBFRAME_LIMIT` messages. The first message is one
+/// that the decoder rejects: it counts as bad when it is kept (when the queue holds
+/// the limit) and as dropped when one message more came.
+#[test]
+fn waiting_queue_has_a_limit() {
+    for (extra, bad, dropped) in [(0, 1, 0), (1, 0, 1)] {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_bytes(&sfrbx_zero_frame(9), &mut events);
+        for n in 0..EARLY_SUBFRAME_LIMIT - 1 + extra {
+            decoder.push_bytes(
+                &ion_frame(5, u32::try_from(n % 200).unwrap(), 0),
+                &mut events,
+            );
+        }
+        assert!(events.is_empty());
+        decoder.push_bytes(&rawx_frame(TEST_WEEK, TEST_TOW, &[]), &mut events);
+        let stats = decoder.stats();
+        assert_eq!(
+            (stats.bad_messages, stats.dropped_subframes),
+            (bad, dropped),
+            "extra {extra}"
+        );
+        assert!(matches!(events.last(), Some(RawEvent::Epoch(_))));
+    }
+}
+
+/// The GLONASS channel is `freqId - 7` of the first measurement of the satellite
+/// (3.17.6), and `None` for a satellite with no measurement and for another system.
+#[test]
+fn glonass_channel_comes_from_rawx() {
+    let mut decoder = UbxDecoder::new();
+    let glonass = satellite(System::Glonass, 3);
+    assert_eq!(decoder.glonass_channel(glonass), None);
+    decoder.push_bytes(&log_bytes(), &mut Vec::new());
+    assert_eq!(decoder.glonass_channel(glonass), Some(2));
+    assert_eq!(decoder.glonass_channel(satellite(System::Glonass, 4)), None);
+    assert_eq!(decoder.glonass_channel(satellite(System::Gps, 5)), None);
+}
+
+/// Rule E12: a caller of another crate builds the decoder with `new` and `default`, and
+/// the counters of a fresh decoder are zero.
+#[test]
+fn decoder_is_built_by_new_and_default() {
+    assert_eq!(UbxDecoder::new().stats(), DecoderStats::default());
+    assert_eq!(UbxDecoder::default().stats(), DecoderStats::default());
+}
+
+/// Rule 3 (E8): for the local log, the epochs and the navigation events of `UbxDecoder`
+/// equal those of `decode_ubx_log`. The log has fewer than `EARLY_SUBFRAME_LIMIT`
+/// messages before its first epoch when this passes (rule F4: if not, stop). The test
+/// prints no value.
+#[test]
+#[ignore = "local data (Q3)"]
+fn local_ubx_decoder_matches_oracle() {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let record_file = local_file(&folder, LOCAL_RECORD);
+    let _record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
+    let log_bytes = std::fs::read(log_file);
+    assert!(log_bytes.is_ok(), "D0 the log can be read");
+    let log_bytes = log_bytes.unwrap_or_default();
+    let oracle = decode_ubx_log(&log_bytes);
+    assert!(!oracle.epochs.is_empty(), "D1 premise: epochs");
+    assert!(!oracle.nav.is_empty(), "D2 premise: navigation events");
+
+    let mut decoder = UbxDecoder::new();
+    let mut events = Vec::new();
+    decoder.push_bytes(&log_bytes, &mut events);
+    let (epochs, nav) = split(&events);
+    assert!(
+        decoder.stats().dropped_subframes == 0,
+        "D3 no dropped message"
+    );
+    assert!(epochs == oracle.epochs, "D4 epochs equal the oracle");
+    assert!(nav == oracle.nav, "D5 navigation events equal the oracle");
+    assert!(
+        early_nav_count(&events) == oracle.nav_before_first_epoch,
+        "D6 navigation events before the first epoch equal the oracle"
+    );
+}
