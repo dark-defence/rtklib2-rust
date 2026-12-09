@@ -181,6 +181,71 @@ mod tests {
         handle.join().expect("test body panicked");
     }
 
+    // Rule R1 to R5 of the plan: instants are made from one `Instant::now()` plus
+    // offsets, so no test depends on the speed of the runner. Expected values are the
+    // comparisons of C `consock` lines 1438-1441 and `waittcpcli` lines 1505-1506
+    // (`>` strict for inactivity, "not under the interval" for the reconnect wait).
+    #[test]
+    fn reconnect_first_try_at_once() {
+        let reconnect = Reconnect::new(&StreamOptions::default());
+        assert!(reconnect.may_connect(Instant::now()));
+    }
+
+    #[test]
+    fn reconnect_waits_interval_after_disconnect_and_name_error() {
+        let ms = Duration::from_millis;
+        let options = StreamOptions {
+            reconnect: ms(200),
+            ..StreamOptions::default()
+        };
+        let t = Instant::now();
+        let mut after_disconnect = Reconnect::new(&options);
+        after_disconnect.disconnected(t);
+        let mut after_name_error = Reconnect::new(&options);
+        after_name_error.name_error(t);
+        for reconnect in [&after_disconnect, &after_name_error] {
+            assert!(!reconnect.may_connect(t));
+            assert!(!reconnect.may_connect(t + ms(199)));
+            assert!(reconnect.may_connect(t + ms(200)));
+            assert!(reconnect.may_connect(t + ms(900)));
+        }
+    }
+
+    #[test]
+    fn reconnect_inactivity_is_strict_and_counts_moved_bytes() {
+        let ms = Duration::from_millis;
+        let options = StreamOptions {
+            timeout: Some(ms(300)),
+            ..StreamOptions::default()
+        };
+        let t = Instant::now();
+        let mut reconnect = Reconnect::new(&options);
+        reconnect.connected(t);
+        assert!(!reconnect.inactive(t + ms(300)));
+        assert!(reconnect.inactive(t + ms(301)));
+        // Bytes that moved at t+200 ms move the limit; 0 bytes change nothing.
+        let mut moved = reconnect.clone();
+        moved.moved(5, t + ms(200));
+        assert!(!moved.inactive(t + ms(450)));
+        assert!(!moved.inactive(t + ms(500)));
+        assert!(moved.inactive(t + ms(501)));
+        let mut none = reconnect.clone();
+        none.moved(0, t + ms(200));
+        assert!(none.inactive(t + ms(301)));
+    }
+
+    #[test]
+    fn reconnect_without_timeout_is_never_inactive() {
+        let options = StreamOptions {
+            timeout: None,
+            ..StreamOptions::default()
+        };
+        let t = Instant::now();
+        let mut reconnect = Reconnect::new(&options);
+        reconnect.connected(t);
+        assert!(!reconnect.inactive(t + Duration::from_secs(100_000)));
+    }
+
     // Source: the plan (A2, section 3 item 6, `0.0.0.0:<port>`); C binds `INADDR_ANY`
     // (`gentcp` lines 1169-1171).
     #[test]
