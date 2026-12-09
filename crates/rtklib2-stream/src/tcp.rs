@@ -894,6 +894,29 @@ mod tests {
         assert!(!reconnect.inactive(t + Duration::from_secs(100_000)));
     }
 
+    // Rule 20: a failed name lookup (KD-TC9). A NUL byte in the host makes std refuse
+    // the name before any system call (read from the std source), so no network is
+    // used; the first assert makes a change of std visible.
+    #[test]
+    fn name_error_waits_the_interval_and_says_why() {
+        const HOST: &str = "bad\0name";
+        assert!(lookup(HOST, 1).is_err());
+        let options = StreamOptions {
+            reconnect: Duration::from_secs(10),
+            timeout: None,
+            ..StreamOptions::default()
+        };
+        let mut client = TcpClientStream::new(HOST, 1, &options).expect("new");
+        let mut buffer = [0u8; 8];
+        assert_eq!(client.read(&mut buffer).expect("read"), 0);
+        assert_eq!(client.state(), StreamState::Waiting);
+        assert_eq!(
+            client.message().as_deref(),
+            Some("address error (bad\0name)")
+        );
+        assert!(!client.reconnect.may_connect(Instant::now()));
+    }
+
     // Rule 21. C: 0 is no inactivity timeout (`toinact>0`, `waittcpcli` line 1505).
     #[test]
     fn zero_timeout_is_no_timeout() {
