@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-// For the modules that use only core and alloc (ubx, navmsg).
+// For the modules that use only core and alloc (ubx, navmsg, ntrip).
 extern crate alloc;
 
 mod error;
@@ -22,5 +22,7 @@ pub mod rinex;
 pub mod ubx;
 
 pub mod navmsg;
+
+pub mod ntrip;
 
 pub use error::Error;

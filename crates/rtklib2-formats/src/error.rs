@@ -41,6 +41,13 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// An NTRIP source table is not valid.
+    Ntrip {
+        /// Line number in the table text.
+        line: usize,
+        /// What is wrong.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -56,6 +63,7 @@ impl fmt::Display for Error {
             Error::Ubx { class, id, reason } => {
                 write!(f, "UBX message {class:#04x} {id:#04x}: {reason}")
             }
+            Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
         }
     }
 }
