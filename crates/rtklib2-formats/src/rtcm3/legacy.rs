@@ -1014,4 +1014,67 @@ mod tests {
         assert!((signal.phase.unwrap() - 110_384_949.702_277_7).abs() < 1e-6);
         assert_eq!(signal.lli, 1);
     }
+
+    /// The bytes of a frame: header, payload and the CRC-24Q.
+    fn frame_bytes(frame: &Rtcm3Frame) -> Vec<u8> {
+        let mut bytes = frame.buff().to_vec();
+        let crc = crate::navmsg::bits::crc24q(&bytes);
+        bytes.extend_from_slice(&crc.to_be_bytes()[1..]);
+        bytes
+    }
+
+    /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits
+    /// that run into the CRC as C does (`src/rtcm3.c:2729`), is 1004. The payload byte is
+    /// 0x3E and the CRC starts with the nibble 0xC, so the 12 bits are 0x3EC = 1004. The 6
+    /// reserved bits are 001101, which C does not read (`src/rtcm.c:291`); with them the CRC
+    /// is 0xC8AF49 (CRC-24Q of `D3 34 01 3E`, computed outside this code).
+    const SHORT_1004: [u8; 7] = [0xD3, 0x34, 0x01, 0x3E, 0xC8, 0xAF, 0x49];
+
+    /// The decoder output of a byte stream.
+    fn outputs(bytes: &[u8]) -> Vec<Rtcm3Output> {
+        let mut reader = crate::rtcm3::Rtcm3Reader::new();
+        let mut decoder = gps_decoder();
+        reader.push(bytes);
+        let mut out = Vec::new();
+        while let Some(frame) = reader.next_frame() {
+            out.push(decoder.decode_frame(&frame).unwrap());
+        }
+        out
+    }
+
+    /// A short frame that C reads as 1004 clears a finished epoch before its length check
+    /// (`src/rtcm3.c:307`). The reader drops the frame, so the decoder keeps the finished
+    /// epoch until the next observation message, whose header clears it the same way: the
+    /// outputs equal those of the stream without the short frame.
+    #[test]
+    fn short_frame_with_a_1004_number_changes_no_output() {
+        let sat7 = L1 { prn: 7, ..SAT5 };
+        let epoch1 = message(
+            &GPS,
+            TYPE_1004,
+            515_220_000,
+            (0, 1),
+            &[(SAT5, Some(SAT5_L2))],
+        );
+        let epoch2 = message(
+            &GPS,
+            TYPE_1004,
+            515_221_000,
+            (0, 1),
+            &[(sat7, Some(SAT5_L2))],
+        );
+        let mut plain = frame_bytes(&epoch1);
+        plain.extend(frame_bytes(&epoch2));
+        let mut with_short = frame_bytes(&epoch1);
+        with_short.extend(SHORT_1004);
+        with_short.extend(frame_bytes(&epoch2));
+        let expected = outputs(&plain);
+        assert_eq!(expected.len(), 2);
+        assert!(matches!(expected[0], Rtcm3Output::Epoch(_)));
+        assert_eq!(outputs(&with_short), expected);
+        let mut reader = crate::rtcm3::Rtcm3Reader::new();
+        reader.push(&SHORT_1004);
+        assert!(reader.next_frame().is_none());
+        assert_eq!(reader.stats().short_frames, 1);
+    }
 }
