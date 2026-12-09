@@ -164,3 +164,95 @@ const GLONASS_EXTENDED_MASK: u32 = 7;
 /// Fit value above which QZSS writes 1. C: `eph->fit>2?1.0:0.0`, `src/rinex.c:2886`.
 const QZSS_FIT_LIMIT: f64 = 2.0;
 
+/// Kind of RINEX navigation file.
+///
+/// C writes one file per system when `sep_nav` is set (RINEX 2 always, RTKCONV for RINEX
+/// 3) and one mixed file otherwise. `Mixed` is the mixed file of version 3 and the GPS
+/// file of version 2; it is also the C `sep_nav` GPS file of version 3 when
+/// [`NavHeader::systems`] holds GPS only.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavFileKind {
+    /// Mixed file (3.xx) or GPS file (2.xx). C: `outrnxnavh`.
+    Mixed,
+    /// GLONASS file. C: `outrnxgnavh`.
+    Glonass,
+    /// Galileo file, from version 2.12. C: `outrnxlnavh`.
+    Galileo,
+    /// QZSS file, from version 3.02. C: `outrnxqnavh`.
+    Qzss,
+    /// BeiDou file, from version 3.02. C: `outrnxcnavh`.
+    BeiDou,
+    /// NavIC file, from version 3.03. C: `outrnxinavh`.
+    NavIc,
+}
+
+/// Ionosphere values of a navigation header. C: `ion_gps`, `ion_gal`, `ion_qzs`,
+/// `ion_cmp`, `ion_irn` of `nav_t`, written by `out_iono` (`src/rinex.c:2627-2647`).
+///
+/// Caller gives `None` where C does not write the lines (no `-oi`). `Some` with all
+/// values 0 writes no line (`norm(ion,n)<=0.0`, `src/rinex.c:2614`).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NavIonosphere {
+    /// GPS Klobuchar values (`ion_gps`).
+    pub gps: Option<Klobuchar>,
+    /// Galileo `ai0`, `ai1`, `ai2` (`ion_gal`).
+    pub galileo: Option<[f64; 3]>,
+    /// QZSS Klobuchar values (`ion_qzs`).
+    pub qzss: Option<Klobuchar>,
+    /// BeiDou Klobuchar values (`ion_cmp`).
+    pub beidou: Option<Klobuchar>,
+    /// NavIC Klobuchar values (`ion_irn`). No decoder of the library gives them.
+    pub navic: Option<Klobuchar>,
+}
+
+/// Values of a RINEX navigation header. C: fields of `rnxopt_t` that `outrnxnavh` and its
+/// siblings read.
+///
+/// Build it with [`NavHeader::new`] and set other fields by assignment. Text is cut to
+/// width of its field (KD-O1).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavHeader {
+    /// Version number: 210, 211, 212 or 300 to 305 (`rnxver`).
+    pub version: u16,
+    /// Kind of file.
+    pub kind: NavFileKind,
+    /// Program name, 20 chars (`prog`).
+    pub program: String,
+    /// Run by, 20 chars (`runby`).
+    pub run_by: String,
+    /// Date text, 20 chars; [`run_date_text`](super::run_date_text) gives C text.
+    pub date: String,
+    /// Comments, 60 chars each; empty one is not written (`comment`).
+    pub comments: Vec<String>,
+    /// Systems of file (`navsys`). Version 3 mixed file with one system gives its name on
+    /// the version line, else `Mixed`. A record of another system is not written.
+    pub systems: Vec<System>,
+    /// Ionosphere values.
+    pub ionosphere: NavIonosphere,
+}
+
+impl NavHeader {
+    /// Header with every text empty, no comments, no systems and no ionosphere. Caller
+    /// sets other fields by assignment.
+    pub fn new(version: u16, kind: NavFileKind) -> NavHeader {
+        NavHeader {
+            version,
+            kind,
+            program: String::new(),
+            run_by: String::new(),
+            date: String::new(),
+            comments: Vec::new(),
+            systems: Vec::new(),
+            ionosphere: NavIonosphere::default(),
+        }
+    }
+
+    /// Whether the system is in `navsys`. C: `sys&opt->navsys`.
+    fn has_system(&self, system: System) -> bool {
+        self.systems.contains(&system)
+    }
+}
+
