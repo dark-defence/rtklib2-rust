@@ -221,12 +221,21 @@ fn local_convert_obstypes() {
 
     let plain = scan(&log.epochs, false);
     let combined = scan(&log.epochs, true);
+    // The scan order is the order of the data. C sorts the codes of each system
+    // (`sort_obstype`), so the reverse scan order must give the C lines too: it makes the
+    // sort do work. Equal keys have no part here: they would give an order of their own.
+    let plain_reversed: Vec<_> = plain.iter().rev().copied().collect();
+    let combined_reversed: Vec<_> = combined.iter().rev().copied().collect();
 
     // Run 1, version 2.11: one list; the count of the record N04.
     let lines_c = type_lines(&text_2, LABEL_TYPES_2);
     let lines_rust = written_type_lines(211, &plain, first);
     assert!(!lines_c.is_empty(), "T3 run 1 has type lines");
     assert!(lines_rust == lines_c, "T4 run 1 type lines equal C");
+    assert!(
+        written_type_lines(211, &plain_reversed, first) == lines_c,
+        "T4b run 1 type lines equal C for the reverse scan order"
+    );
     assert!(
         count_2(&lines_rust) == Some(record.count("N04")[0]),
         "T5 run 1 count of types equals the record"
@@ -238,6 +247,10 @@ fn local_convert_obstypes() {
     assert!(!lines_c.is_empty(), "T6 run 2 has type lines");
     assert!(lines_rust == lines_c, "T7 run 2 type lines equal C");
     assert!(
+        written_type_lines(304, &plain_reversed, first) == lines_c,
+        "T7b run 2 type lines equal C for the reverse scan order"
+    );
+    assert!(
         counts_3(&lines_rust)[..] == record.count("N05")[..],
         "T8 run 2 counts of types equal the record"
     );
@@ -247,6 +260,10 @@ fn local_convert_obstypes() {
     let lines_rust = written_type_lines(304, &combined, first);
     assert!(!lines_c.is_empty(), "T9 run 9 has type lines");
     assert!(lines_rust == lines_c, "T10 run 9 type lines equal C");
+    assert!(
+        written_type_lines(304, &combined_reversed, first) == lines_c,
+        "T10b run 9 type lines equal C for the reverse scan order"
+    );
     assert!(
         counts_3(&lines_rust)[..] == record_9.count("M04")[..],
         "T11 run 9 counts of types equal the record"
