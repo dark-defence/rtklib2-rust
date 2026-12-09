@@ -184,6 +184,91 @@ fn client_reads_count_as_activity() {
     });
 }
 
+/// One case of rule 19. `setup` gives a stream that is connected and has moved no data,
+/// and its test peer. `act` moves data with one call. `state()` right after it is
+/// `Active`; after more than 200 ms with no data it is `Connected` (C `strstat` line
+/// 3035, `TINTACT` line 101; the time is noted at `strread` lines 2934-2936 and
+/// `strwrite` lines 2984-2986). The elapsed time is measured from before `act`, so
+/// when it is under 200 ms `Active` is sure and is asserted; else the run proves
+/// nothing and is made again (3 runs at most, then the panic text lists the times).
+/// The sleep of 250 ms is never shorter, so `Connected` is sure.
+fn active_then_connected<K>(
+    mut setup: impl FnMut() -> (Box<dyn ByteStream>, TcpStream, K),
+    mut act: impl FnMut(&mut dyn ByteStream, &mut TcpStream),
+) {
+    const ACTIVE: Duration = Duration::from_millis(200);
+    const QUIET: Duration = Duration::from_millis(250);
+    let mut slow = Vec::new();
+    for _ in 0..3 {
+        let (mut stream, mut peer, _keep) = setup();
+        assert_eq!(stream.state(), StreamState::Connected);
+        let before = Instant::now();
+        act(&mut *stream, &mut peer);
+        let state = stream.state();
+        let took = before.elapsed();
+        if took >= ACTIVE {
+            slow.push(took);
+            continue;
+        }
+        assert_eq!(state, StreamState::Active, "after {took:?}");
+        std::thread::sleep(QUIET);
+        assert_eq!(stream.state(), StreamState::Connected);
+        return;
+    }
+    panic!("every run took 200 ms or more: {slow:?}");
+}
+
+/// A server with one accepted client that has moved no data.
+fn server_with_client() -> (Box<dyn ByteStream>, TcpStream, ()) {
+    let (mut server, address) = server(None);
+    let peer = TcpStream::connect(address).expect("connect");
+    read_until_message(&mut server, "127.0.0.1");
+    (Box::new(server), peer, ())
+}
+
+/// A client that is connected to a test peer and has moved no data.
+fn client_with_peer() -> (Box<dyn ByteStream>, TcpStream, TcpListener) {
+    let (listener, address) = listener();
+    let mut client = client_to(address, None);
+    read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
+    let peer = accept_before(&listener);
+    (Box::new(client), peer, listener)
+}
+
+/// Rule 19, case 1: the server reads bytes.
+#[test]
+fn server_read_makes_the_state_active() {
+    active_then_connected(server_with_client, |server, peer| {
+        peer.write_all(b"x").expect("peer write");
+        assert_eq!(read_while(server, |_, bytes| !bytes.is_empty()), b"x");
+    });
+}
+
+/// Rule 19, case 2: the server writes bytes.
+#[test]
+fn server_write_makes_the_state_active() {
+    active_then_connected(server_with_client, |server, _| {
+        assert_eq!(server.write(b"x").expect("write"), 1);
+    });
+}
+
+/// Rule 19, case 3: the client reads bytes.
+#[test]
+fn client_read_makes_the_state_active() {
+    active_then_connected(client_with_peer, |client, peer| {
+        peer.write_all(b"x").expect("peer write");
+        assert_eq!(read_while(client, |_, bytes| !bytes.is_empty()), b"x");
+    });
+}
+
+/// Rule 19, case 4: the client writes bytes.
+#[test]
+fn client_write_makes_the_state_active() {
+    active_then_connected(client_with_peer, |client, _| {
+        assert_eq!(client.write(b"x").expect("write"), 1);
+    });
+}
+
 /// Rule 7 and the client half of rule 12: no listener gives `Ok(0)`, state `Waiting`
 /// and a message that starts with `connect error (`. A call takes at least the poll
 /// time (a sleep is never shorter; the measure starts before the call). No time of
