@@ -16,7 +16,8 @@ mod common;
 mod convbin;
 
 use convbin::{
-    RUN_DATE_START, RUN_DATE_TEXT_WIDTH, assert_same_text, is_program_line, stored, stored_text,
+    ALL_SYSTEMS, LABEL_AT, RUN_DATE_START, RUN_DATE_TEXT_WIDTH, assert_same_text, is_program_line,
+    l80, stored, stored_text,
 };
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
@@ -42,17 +43,6 @@ const C_FILES: [&str; 8] = [
 // ---------------------------------------------------------------------------------
 // Round trip on stored C files
 // ---------------------------------------------------------------------------------
-
-/// Systems of C default of `convbin` (C `navsys`), all seven.
-const ALL_SYSTEMS: [System; 7] = [
-    System::Gps,
-    System::Glonass,
-    System::Galileo,
-    System::Qzss,
-    System::BeiDou,
-    System::Navic,
-    System::Sbas,
-];
 
 /// Satellite order of each epoch (as in C text) and types, from parsers of
 /// `tests/convbin/mod.rs`.
@@ -235,11 +225,6 @@ fn run_date_of_c_files() {
 // Header lines. Expected text: by hand from C format strings of `src/rinex.c`.
 // ---------------------------------------------------------------------------------
 
-/// Width of text part of header line and of its label (`%-60.60s%-20s`,
-/// `src/rinex.c:2306`).
-const CONTENT_WIDTH: usize = 60;
-const LABEL_WIDTH: usize = 20;
-
 /// Time of first observation of made-up headers.
 const FIRST: [f64; 6] = [2008.0, 5.0, 26.0, 5.0, 59.0, 24.999];
 
@@ -256,11 +241,6 @@ fn pad(text: &str, width: usize) -> String {
 
 fn right(text: &str, width: usize) -> String {
     format!("{text:>width$}")
-}
-
-/// Header line of C layout: content padded to 60, then label padded to 20.
-fn l80(content: &str, label: &str) -> String {
-    format!("{}{}", pad(content, CONTENT_WIDTH), pad(label, LABEL_WIDTH))
 }
 
 /// Types of version 3 from list of systems and their type texts.
@@ -295,7 +275,7 @@ fn header_text(header: &ObsHeader) -> String {
 fn labelled(text: &str, label: &str) -> Vec<String> {
     text.lines()
         .filter(|line| {
-            line.get(CONTENT_WIDTH..)
+            line.get(LABEL_AT..)
                 .is_some_and(|rest| rest.trim_end() == label)
         })
         .map(str::to_string)

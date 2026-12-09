@@ -25,9 +25,9 @@ mod convbin;
 mod local_record;
 
 use convbin::{
-    END_LABEL, ION_ALPHA_LABEL, ION_BETA_LABEL, ION_DIGITS, IonLine, LABEL_AT, NAV_DIGITS,
-    assert_same_text, ion_lines, nav_value_matches, parse_nav_value, stored, stored_text,
-    without_run_date,
+    ALL_SYSTEMS, END_LABEL, ION_ALPHA_LABEL, ION_BETA_LABEL, ION_DIGITS, IonLine, LABEL_AT,
+    NAV_DIGITS, assert_same_text, ion_lines, l80, nav_value_matches, parse_nav_value, stored,
+    stored_text, without_run_date,
 };
 use local_record::{
     LOCAL_FOLDER_PREFIX, LOCAL_RECORD, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, local_file,
@@ -64,17 +64,6 @@ const FIRST_VERSION_3: f64 = 3.0;
 
 /// First letter of an SBAS record (C `sat2code`, `src/rinex.c:195`).
 const SBAS_LETTER: char = 'S';
-
-/// Systems of C default of `convbin` (C `navsys`), all seven.
-const ALL_SYSTEMS: [System; 7] = [
-    System::Gps,
-    System::Glonass,
-    System::Galileo,
-    System::Qzss,
-    System::BeiDou,
-    System::Navic,
-    System::Sbas,
-];
 
 /// Systems of run u4 (`-y S`: SBAS off).
 const NO_SBAS_SYSTEMS: [System; 6] = [
@@ -567,12 +556,6 @@ fn header_text(header: &NavHeader) -> (bool, String) {
     (written, out)
 }
 
-/// Text padded to 60 chars, then the label padded to 20: the form `%-60.60s%-20s` of
-/// `COMMENT` (`src/rinex.c:2768`) and `%60s%-20s` of `END OF HEADER` (`2774`).
-fn label(text: &str, label: &str) -> String {
-    format!("{text:<60}{label:<20}")
-}
-
 /// The line `RINEX VERSION / TYPE`: `%9.2f`, 11 blanks, two texts of 20 chars, label.
 /// (`src/rinex.c:2746`, `2760`).
 fn version_line(version: &str, file_type: &str, system: &str) -> String {
@@ -599,9 +582,9 @@ fn header_version_2_gps_file() {
             "{:<20}{:<20}{:<20}{:<20}",
             "PROG", "ME", "20261209 110322 UTC", "PGM / RUN BY / DATE"
         ),
-        label("first", "COMMENT"),
-        label("second", "COMMENT"),
-        label("", "END OF HEADER"),
+        l80("first", "COMMENT"),
+        l80("second", "COMMENT"),
+        l80("", "END OF HEADER"),
     ]);
     assert_eq!(text, expected);
 }
@@ -701,7 +684,7 @@ fn header_of_the_files_of_one_system() {
             lines(&[
                 version_line(text, file_type, system),
                 format!("{:<60}{:<20}", "", "PGM / RUN BY / DATE"),
-                label("", "END OF HEADER"),
+                l80("", "END OF HEADER"),
             ]),
             "{version} {kind:?}"
         );

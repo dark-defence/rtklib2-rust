@@ -6,8 +6,9 @@
 //! is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit 62d4677). A C
 //! line is cited as `<path>.c:<n>`.
 //!
-//! The blocks "The stored C files and the run date" and "The ionosphere lines of a 3.xx
-//! navigation header" hold the helpers of the RINEX writer tests.
+//! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
+//! navigation header" and "The default systems of convbin and the header line form" hold
+//! the helpers of the RINEX writer tests and of the converter test.
 //!
 //! The ports here are the oracle of the local tests `local_observations`,
 //! `local_navigation`, `local_spp`, `local_glonass_records`, `local_galileo_records`,
@@ -3211,6 +3212,30 @@ pub fn ion_lines(text: &str) -> Option<Vec<IonLine>> {
         });
     }
     Some(lines)
+}
+
+// ---------------------------------------------------------------------------------
+// The default systems of convbin and the header line form
+// ---------------------------------------------------------------------------------
+
+/// Systems of C default `navsys` of `convbin` (`app/consapp/convbin/convbin.c:435`), all
+/// seven, in that order. Tests use it as a set.
+pub const ALL_SYSTEMS: [System; 7] = [
+    System::Gps,
+    System::Glonass,
+    System::Galileo,
+    System::Qzss,
+    System::Sbas,
+    System::BeiDou,
+    System::Navic,
+];
+
+/// Width of the label of a header line: `%-20s` of `%-60.60s%-20s` (`src/rinex.c:2306`).
+pub const LABEL_WIDTH: usize = 20;
+
+/// Header line of C layout: content padded to 60, then label padded to 20.
+pub fn l80(content: &str, label: &str) -> String {
+    format!("{content:<LABEL_AT$}{label:<LABEL_WIDTH$}")
 }
 
 // Made-up UBX frames for the tests of this folder.
