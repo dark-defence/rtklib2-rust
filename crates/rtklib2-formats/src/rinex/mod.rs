@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn label_has_an_empty_text_does_not_panic() {
-        // Rule of the helper (RR-9 reuses it): the empty text is in every label.
+        // Rule of the helper: the empty text is in every label.
         assert!(label_has(b"", ""));
         assert!(label_has(b"COMMENT", ""));
     }

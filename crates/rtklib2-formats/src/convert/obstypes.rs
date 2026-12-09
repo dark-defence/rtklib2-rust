@@ -4,12 +4,12 @@
 //!
 //! C: `sort_obstype`, `setopt_obstype` and `convcode` (`src/convrnx.c:126-163`,
 //! `378-456`), and the options `-f`, `-mask`, `-nomask`, `-od` and `-os` of
-//! `app/consapp/convbin/convbin.c`. Pass 1 of the converter (RR-105) scans the data and
-//! gives the codes seen; [`select_obs_types`] turns them into [`ObsTypes`] of the header:
-//! a code with no frequency, a code of a frequency not asked for (`-f`), a masked code
-//! and, for version 3, a code that the version lacks are left out; the rest is sorted by
-//! frequency and priority, and each kind (code, phase, Doppler, strength) that was seen
-//! and is asked for becomes one type, except the code type of a codeless code (`C?N`,
+//! `app/consapp/convbin/convbin.c`. Pass 1 of the converter scans the data and gives the
+//! codes seen; [`select_obs_types`] turns them into [`ObsTypes`] of the header: a code
+//! with no frequency, a code of a frequency not asked for (`-f`), a masked code and, for
+//! version 3, a code that the version lacks are left out; the rest is sorted by frequency
+//! and priority, and each kind (code, phase, Doppler, strength) that was seen and is
+//! asked for becomes one type, except the code type of a codeless code (`C?N`,
 //! `src/convrnx.c:436`) and a version 2 name that the list has already (`444-446`).
 //!
 //! Known differences from C (other input gives the C result):
@@ -20,7 +20,7 @@
 //! * KD-OT2: `-f` outside 1 to 7 gives [`Error::ObsTypes`]. C takes 0 as no frequency and
 //!   a value above 7 as 7 (`convbin.c:606-612`).
 //! * KD-OT3: version 400 or above (RINEX 4) gives [`Error::UnsupportedVersion`]. C checks
-//!   the codes against table `ver4code` (`src/convrnx.c:415-421`); epic D8 has only
+//!   the codes against table `ver4code` (`src/convrnx.c:415-421`); this crate has only
 //!   versions 2.10 to 2.12 and 3.00 to 3.05.
 
 use alloc::collections::BTreeSet;
@@ -437,8 +437,8 @@ mod tests {
         types
     }
 
-    /// Rule 1 of RR-104: one row for each branch of `convcode`, versions 2.11 and 2.12.
-    /// By hand from `src/convrnx.c:126-163`: rows are (version, system, type 3, type 2).
+    /// One row for each branch of `convcode`, versions 2.11 and 2.12. By hand from
+    /// `src/convrnx.c:126-163`: rows are (version, system, type 3, type 2).
     #[test]
     fn convcode_branches() {
         use System::{BeiDou as Bds, Galileo as Gal, Glonass as Glo, Gps, Qzss, Sbas};
@@ -516,7 +516,7 @@ mod tests {
         "CPWYMNSLEABXZCDSLXPWYMNIQXIQXABCXZSLIQXIQIQIQXIQABCABCXDDPZEDPZDPABXDP",
     ];
 
-    /// Rule 2 of RR-104: every system, code and version 3.00 to 3.05 follows the rule of
+    /// Every system, code and version 3.00 to 3.05 follows the rule of
     /// `src/convrnx.c:422-428` on the C table: the digit must be `0` or above and not
     /// above `0` plus the minor version. Version 2 takes every code.
     #[test]
@@ -563,8 +563,8 @@ mod tests {
         assert!(!version_has_code(305, 0, Code::L1Z));
     }
 
-    /// Rule 4 of RR-104: `-mask GL1C,EL1X`, by hand from `app/consapp/convbin/convbin.c`
-    /// lines 321-343 and 551-557: only the listed signals stay.
+    /// `-mask GL1C,EL1X`, by hand from `app/consapp/convbin/convbin.c` lines 321-343 and
+    /// 551-557: only the listed signals stay.
     #[test]
     fn mask_only_listed() {
         let mask = SignalMask::only("GL1C,EL1X").unwrap();

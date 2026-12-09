@@ -740,10 +740,10 @@ pub(crate) mod tests {
         sfrbx
     }
 
-    /// Outcome rule A8: `gnssId` 3 with `sigId` 0 and the D1 words gives the event at the
-    /// subframe 3 (C `decode_cnav`, `src/rcv/ublox.c:1241`); a GEO `svId` 3 with the D2 pages
-    /// gives the event at the page 10; the same frames on `sigId` 2 give no second event, and
-    /// the subframes of two signals share one buffer (C has one buffer for each satellite).
+    /// `gnssId` 3 with `sigId` 0 and the D1 words gives the event at the subframe 3 (C
+    /// `decode_cnav`, `src/rcv/ublox.c:1241`); a GEO `svId` 3 with the D2 pages gives the
+    /// event at the page 10; the same frames on `sigId` 2 give no second event, and the
+    /// subframes of two signals share one buffer (C has one buffer for each satellite).
     #[test]
     fn beidou_words_give_an_ephemeris() {
         let [sf1, sf2, sf3] = d1_sample();
@@ -795,9 +795,9 @@ pub(crate) mod tests {
         assert_eq!((eph.satellite.to_string().as_str(), eph.flag), ("C03", 2));
     }
 
-    /// Outcome rule A8: B1C (`sigId` 6) and B2a (`sigId` 8) give `Ok(None)` for 2 words and
-    /// for the 10 words that would give a record on another signal (C
-    /// `src/rcv/ublox.c:1231-1240`, before the length test), and nothing is stored.
+    /// B1C (`sigId` 6) and B2a (`sigId` 8) give `Ok(None)` for 2 words and for the 10 words
+    /// that would give a record on another signal (C `src/rcv/ublox.c:1231-1240`, before
+    /// the length test), and nothing is stored.
     #[test]
     fn beidou_b1c_and_b2a_give_none() {
         let [sf1, sf2, sf3] = d1_sample();
@@ -856,8 +856,8 @@ pub(crate) mod tests {
         message(5, sv_id, words)
     }
 
-    /// Outcome rule A8, QZSS: `gnssId` 5 `svId` 1 with the words of the GPS tests gives a record
-    /// of `Satellite::new(System::Qzss, 193)` (C `decode_nav`, `src/rcv/ublox.c:1218`); 9 words
+    /// QZSS: `gnssId` 5 `svId` 1 with the words of the GPS tests gives a record of
+    /// `Satellite::new(System::Qzss, 193)` (C `decode_nav`, `src/rcv/ublox.c:1218`); 9 words
     /// give `Ok(None)` (L1S, KQ2, `src/rcv/ublox.c:1212-1215`); 0 to 8 words give an error; the
     /// ionosphere page gives `NavEvent::QzssKlobuchar` (KQ1); more words are ignored.
     #[test]

@@ -238,7 +238,7 @@ mod tests {
         }
     }
 
-    /// The task rule: QZSS svId 1 is J193; table 2 `R?` is GLONASS svId 255.
+    /// QZSS svId 1 is J193; table 2 `R?` is GLONASS svId 255.
     #[test]
     fn qzss_and_unknown_glonass() {
         let qzss = satellite(5, 1).unwrap();
@@ -378,9 +378,8 @@ mod tests {
         (1, System::Sbas, 0, Code::L1C, Code::L1C),
     ];
 
-    /// Rule 3 of RR-104: for every row, `signal` gives the `ubx_sig` code of the row and
-    /// `combined_code` of it gives the combined code of the row. By hand from
-    /// `src/rcv/ublox.c:178-282`.
+    /// For every row, `signal` gives the `ubx_sig` code of the row and `combined_code`
+    /// of it gives the combined code of the row. By hand from `src/rcv/ublox.c:178-282`.
     #[test]
     fn combined_code_rows_of_c() {
         for (gnss_id, system, sig_id, plain, combined) in COMBINED_ROWS {

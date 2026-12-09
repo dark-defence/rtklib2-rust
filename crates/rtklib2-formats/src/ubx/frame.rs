@@ -490,7 +490,7 @@ mod tests {
     /// UBX-22008968 R01, 3.4: CK_A = CK_A + byte, CK_B = CK_B + CK_A, both U1.
     /// The UBX-MON-VER poll `0A 04 00 00` (class 0x0a, id 0x04, length 0):
     ///   0A: A=0x0A B=0x0A   04: A=0x0E B=0x18   00: A=0x0E B=0x26   00: A=0x0E B=0x34
-    /// so `0E 34`. The receiver answered this frame on 2026-12-05.
+    /// so `0E 34`. The receiver answered this frame.
     #[test]
     fn checksum_of_the_mon_ver_poll() {
         assert_eq!(checksum(&[0x0a, 0x04, 0x00, 0x00]), [0x0e, 0x34]);

@@ -560,7 +560,7 @@ pub(crate) mod tests {
     const HALF: u8 = 4;
     const SUB: u8 = 8;
 
-    /// One measurement with the values of the rule tests; change a field with the
+    /// One measurement with the values of the tests; change a field with the
     /// struct syntax.
     fn meas(gnss_id: u8, sv_id: u8) -> RawxMeasurement {
         RawxMeasurement {
@@ -824,7 +824,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ---- Rule tests of decode_rxmrawx ----
+    // ---- Tests of decode_rxmrawx ----
 
     #[test]
     fn week_zero_gives_no_epoch_and_no_state() {
