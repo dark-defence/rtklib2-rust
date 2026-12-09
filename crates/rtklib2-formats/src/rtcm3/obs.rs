@@ -12,6 +12,7 @@ use super::decoder::Rtcm3Decoder;
 use crate::Error;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -25,6 +26,13 @@ const MAX_OBS: usize = 96;
 
 /// Size of the table of GLONASS channels (`glo_fcn[32]`, `src/rtklib.h:890`).
 const GLO_FCN_SIZE: usize = 32;
+
+/// Offset of a stored GLONASS channel: the table holds `fcn+8`, 0 = not known
+/// (`src/rtcm3.c:670-672`, `src/rtklib.h:890`).
+const GLO_FCN_OFFSET: i32 = 8;
+
+/// The reason of an error when the time of the decoder is not set.
+const REASON_NO_TIME: &str = "time of the decoder is not set";
 
 /// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:597`), with the
 /// slots as arrays. A value of 0 means "no value".
@@ -60,6 +68,15 @@ pub(super) struct ObsState {
     states: BTreeMap<Satellite, SatState>,
     /// C `rtcm->nav.glo_fcn`: channel + 8 per slot number - 1, 0 = not known.
     glo_fcn: [u8; GLO_FCN_SIZE],
+}
+
+/// The error of a message that needs the time when the decoder has none (the C clock is
+/// not used).
+fn no_time(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_NO_TIME,
+    }
 }
 
 impl Rtcm3Decoder {
@@ -102,5 +119,67 @@ impl Rtcm3Decoder {
     pub(super) fn clear_obs(&mut self) {
         self.obs.records.clear();
         self.obs_complete = false;
+    }
+
+    /// Stores the channel of a GLONASS satellite when none is stored: C
+    /// `nav.glo_fcn[prn-1]=fcn-7+8` (`src/rtcm3.c:670-672`, `725-727`). `fcn_plus_7` is the
+    /// 5-bit field of the message.
+    pub(super) fn store_glonass_channel(&mut self, prn: u8, fcn_plus_7: u32) {
+        let Some(entry) = usize::from(prn)
+            .checked_sub(1)
+            .and_then(|index| self.obs.glo_fcn.get_mut(index))
+        else {
+            return;
+        };
+        if *entry == 0 {
+            // 5 bits give 0 to 31, so the stored value is 1 to 32.
+            *entry = (fcn_plus_7 as i32 - 7 + GLO_FCN_OFFSET) as u8;
+        }
+    }
+
+    /// The channel number of a GLONASS slot (-7 to 24) that a message 1010 or 1012 gave, or
+    /// `None` when none was seen. C keeps it in `nav.glo_fcn` (`src/rtklib.h:890`).
+    pub fn glonass_channel(&self, prn: u8) -> Option<i32> {
+        let index = usize::from(prn).checked_sub(1)?;
+        match self.obs.glo_fcn.get(index) {
+            Some(&stored) if stored != 0 => Some(i32::from(stored) - GLO_FCN_OFFSET),
+            _ => None,
+        }
+    }
+
+    /// The epoch under construction as an [`ObsEpoch`]: C `rtcm->obs`. A value of 0 is
+    /// `None`; a slot with no code is left out. The time is the time of the first record,
+    /// or the time of the decoder for an empty epoch (C has the time of an earlier epoch).
+    pub(super) fn obs_epoch(&self, number: u16) -> Result<ObsEpoch, Error> {
+        let time = match self.obs.records.first() {
+            Some(record) => record.time,
+            None => self.time().ok_or_else(|| no_time(number))?,
+        };
+        let value = |x: f64| (x != 0.0).then_some(x);
+        let satellites = self
+            .obs
+            .records
+            .iter()
+            .map(|record| SatObs {
+                satellite: record.satellite,
+                signals: (0..SLOTS)
+                    .filter_map(|slot| {
+                        Some(SignalObs {
+                            code: record.code[slot]?,
+                            pseudorange: value(record.pseudorange[slot]),
+                            phase: value(record.phase[slot]),
+                            doppler: None,
+                            snr: value(record.snr[slot]),
+                            lli: record.lli[slot],
+                        })
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(ObsEpoch {
+            time,
+            satellites,
+            code_selection: None,
+        })
     }
 }
