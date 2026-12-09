@@ -2,8 +2,9 @@
 //!
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
 //! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] (an epoch), RXM-SFRBX to [`SfrbxDecoder`]
-//! with the time of the last epoch (navigation data). The session of `rtklib2-stream` uses it;
-//! the converter is to use it. It does no input or output and uses only `core` and `alloc`.
+//! with the time of the last epoch (navigation data). The session of `rtklib2-stream`
+//! uses it; the converter is to use it. It does no input or output and uses only `core`
+//! and `alloc`.
 //!
 //! # Routing
 //!
@@ -27,11 +28,16 @@
 //!
 //! * KD-UD1 SFRBX before first RAWX epoch waits (KD-UD2), then is decoded in order with
 //!   time of first epoch; its events come just before that epoch event. C decodes at once
-//!   with `raw->time`: in a `convbin` pass 0 until first message with time (`init_raw`,
-//!   `src/convrnx.c:1369-1377`, `src/rcvraw.c:1312`). C GPS LNAV week reads no `raw->time`
-//!   (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`). Values that C takes from
-//!   `raw->time` can differ: GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week
-//!   (`adj_utcweek`, `src/rcv/ublox.c:880`).
+//!   with `raw->time`. `convbin` pass: set at file open to `str->tstart`
+//!   (`src/convrnx.c:1357`, `:1402`, `:322`), time of first message with time in scan
+//!   pass (`:298-300`); without `-ts` time of first epoch, as here, when no NAV-SOL,
+//!   NAV-TIME or TRK message comes first (`src/rcv/ublox.c:563`, `582`, `722`, `837`);
+//!   with `-ts` can be `ts` - 1 s (`:1325`). `rtksvr`: 0 until first message with time
+//!   (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it,
+//!   `src/rcv/ublox.c:544`). C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer
+//!   clock, `src/rcvraw.c:1084`). Values that C takes from `raw->time` can differ in
+//!   these cases (`rtksvr`; `convbin` with `-ts` or with such a message first): GLONASS
+//!   `tof` (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`, `src/rcv/ublox.c:880`).
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.

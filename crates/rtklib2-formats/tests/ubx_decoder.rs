@@ -55,6 +55,7 @@ const TEST_TOW: f64 = 1.0e3;
 const OTHER_CLASS: u8 = 0x01;
 /// The piece sizes of the epic: 1, 7 and 4096 bytes.
 const PIECE_SIZES: [usize; 3] = [1, 7, 1 << 12];
+
 fn rawx_frame(week: u16, tow: f64, measurements: &[[u8; RAWX_MEASUREMENT_LEN]]) -> Vec<u8> {
     let mut payload = vec![0u8; RAWX_HEADER_LEN];
     payload[..RAWX_WEEK_AT].copy_from_slice(&tow.to_le_bytes());
@@ -145,8 +146,8 @@ fn split(events: &[RawEvent]) -> (Vec<ObsEpoch>, Vec<NavEvent>) {
     (epochs, nav)
 }
 
-/// The number of navigation events before the first epoch event (0 when there is no
-/// epoch event: all navigation events then count).
+/// The number of navigation events before the first epoch event (with no epoch event,
+/// every navigation event counts).
 fn early_nav_count(events: &[RawEvent]) -> usize {
     events
         .iter()

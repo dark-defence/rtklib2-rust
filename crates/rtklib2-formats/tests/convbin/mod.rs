@@ -147,9 +147,11 @@ pub struct UbxLog {
     /// The navigation events of the SFRBX messages, in log order.
     pub nav: Vec<NavEvent>,
     /// The number of the first events of `nav` that come from SFRBX frames before the
-    /// first epoch. C decodes such a frame with `raw->time` 0 (the conversion pass starts
-    /// with a new raw state, `src/convrnx.c:1370-1378`), and `decode_ubx_log` with the time
-    /// of the first epoch; a system whose C path reads `raw->time` (GLONASS,
+    /// first epoch. C decodes such a frame at once with `raw->time`; in the conversion pass
+    /// that is `str->tstart` (`src/convrnx.c:1357`, `:1402`, `:322`), the time of the first
+    /// message with time in the scan pass (`:298-300`): without `-ts` the first epoch when
+    /// no NAV-SOL, NAV-TIME or TRK message comes first. `decode_ubx_log` takes the time of
+    /// the first epoch. A system whose C path reads `raw->time` (GLONASS,
     /// `src/rcvraw.c:961`) needs a check that no event of it is among these.
     pub nav_before_first_epoch: usize,
 }

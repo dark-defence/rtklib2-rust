@@ -55,8 +55,7 @@
 //!
 //! * LD1 The GPS week of a subframe comes from the receiver time. C gets it from the
 //!   computer clock (`adjgpsweek`, `src/rtkcmn.c:2029-2034`).
-//! * LD2 Same as KD-UD1 of [`UbxDecoder`]. C decodes early SFRBX messages at once, with
-//!   the clock.
+//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case).
 //! * LD3 The store keeps every record, except a duplicate of a held record. C keeps a
 //!   current and a previous record of each satellite (`src/rtksvr.c:188-199`). So
 //!   `select` can find an older record that C has dropped.
