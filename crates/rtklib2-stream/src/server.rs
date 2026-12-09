@@ -1112,4 +1112,69 @@ mod tests {
         assert!(message.contains("test failure"), "message: {message}");
         assert_eq!(failing_probe.write_calls.load(Ordering::SeqCst), 1);
     }
+
+    #[test]
+    fn stop_returns_and_drops_every_stream() {
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let (log, log_probe) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let logs = vec![Some(boxed(log)), None];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        let start = Instant::now();
+        let _ = server.stop();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        for probe in [input_probe, output_probe, log_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn read_back_only_when_connected_and_in_blocks_of_1024() {
+        // C reads an output back only when `strstat >= 2` (line 530), into `buff[1024]`
+        // (line 495).
+        let (input, input_probe) = test_stream();
+        let (mut waiting, waiting_probe) = test_stream();
+        waiting.state = StreamState::Waiting;
+        let (connected, connected_probe) = test_stream();
+        let (waiting_log, waiting_log_probe) = test_stream();
+        let (connected_log, connected_log_probe) = test_stream();
+        waiting_probe.give(&[1u8; 500]);
+        connected_probe.give(&[2u8; 3000]);
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let logs = vec![None, Some(boxed(waiting_log)), Some(boxed(connected_log))];
+        let outputs = vec![boxed(waiting), boxed(connected)];
+        let server =
+            StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start");
+        // The second block is written after the first read back check of the worker.
+        input_probe.give(&[3u8; 10]);
+        wait_until("first block", || waiting_probe.written_len() == 10);
+        input_probe.give(&[3u8; 10]);
+        wait_until("second block", || waiting_probe.written_len() == 20);
+        wait_until("read back", || connected_log_probe.written_len() == 3000);
+        let _ = server.stop();
+        assert_eq!(waiting_probe.read_calls.load(Ordering::SeqCst), 0);
+        assert!(waiting_log_probe.written().is_empty());
+        let sizes = connected_probe.read_sizes.lock().unwrap().clone();
+        assert!(!sizes.is_empty() && sizes.iter().all(|size| *size == 1024));
+    }
+
+    #[test]
+    fn input_buffer_is_at_least_4096_bytes() {
+        // C `strsvrstart` line 659 and `strsetopt` line 3120.
+        for (buffer_size, expected) in [(100, 4096), (32_768, 32_768)] {
+            let (input, input_probe) = test_stream();
+            let (output, _) = test_stream();
+            let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+            config.options.buffer_size = buffer_size;
+            let server = start_plain(config, input, vec![output]);
+            wait_until("reads", || {
+                input_probe.read_calls.load(Ordering::SeqCst) >= 2
+            });
+            let _ = server.stop();
+            let sizes = input_probe.read_sizes.lock().unwrap().clone();
+            assert!(sizes.iter().all(|size| *size == expected), "{sizes:?}");
+        }
+    }
 }
