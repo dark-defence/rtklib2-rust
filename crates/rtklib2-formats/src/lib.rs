@@ -23,4 +23,6 @@ pub mod ubx;
 
 pub mod navmsg;
 
+pub mod keywords;
+
 pub use error::Error;

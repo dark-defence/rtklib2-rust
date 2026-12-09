@@ -1,0 +1,516 @@
+//! Keywords in file paths: date, time, rover and base station names.
+//!
+//! Port of C `reppath` (`src/rtkcmn.c:3510`) and `reppaths` (`src/rtkcmn.c:3566`), with
+//! the text helper `repstr` (`src/rtkcmn.c:3466`). The stream server (file swap) and the
+//! converter (output names) use it. Only `core` and `alloc`: no clock, no file access.
+//!
+//! Keywords (C comment of `reppath`, `src/rtkcmn.c:3491-3508`). Time is GPS time.
+//!
+//! | Keyword | Text | Range |
+//! | --- | --- | --- |
+//! | `%Y` | year, 4 digits | 1900-2099 |
+//! | `%y` | year, 2 digits | 00-99 |
+//! | `%m` | month | 01-12 |
+//! | `%d` | day of month | 01-31 |
+//! | `%h` | hour | 00-23 |
+//! | `%M` | minute | 00-59 |
+//! | `%S` | second | 00-59 |
+//! | `%n` | day of year | 001-366 |
+//! | `%W` | GPS week | 0001-9999 |
+//! | `%D` | day of GPS week | 0-6 |
+//! | `%H` | hour code `a` to `x` | a=0, b=1, ... |
+//! | `%ha` | hour in 3 hour steps | 00, 03, ..., 21 |
+//! | `%hb` | hour in 6 hour steps | 00, 06, 12, 18 |
+//! | `%hc` | hour in 12 hour steps | 00, 12 |
+//! | `%t` | minute in 15 minute steps | 00, 15, 30, 45 |
+//! | `%r` | rover name | text of the caller |
+//! | `%b` | base station name | text of the caller |
+//!
+//! Known difference KD-KW1: C builds the result in a buffer of 1024 bytes
+//! (`src/rtkcmn.c:3469`) and overflows it for a long path. The port has no such limit.
+//!
+//! Known difference KD-KW2: C returns a status (1 keyword replaced, 0 none, -1 no time).
+//! The port returns the text, and the error [`Error::PathKeyword`] for -1. No ported
+//! caller reads the status 0 or 1.
+//!
+//! ```
+//! use rtklib2_core::time::Time;
+//! use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
+//!
+//! let mut values = KeywordValues::default();
+//! values.time = Some(Time::from_calendar([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0])?);
+//! values.rover = "ROV".to_string();
+//! let name = replace_keywords("%r_%Y%m%d_%h%M.obs", &values)?;
+//! assert_eq!(name, "ROV_20101231_2359.obs");
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use rtklib2_core::time::Time;
+
+use crate::Error;
+
+/// Values for the keywords of a path.
+///
+/// `Default`: no time, rover and base empty. C reads these as "not replaced"
+/// (`src/rtkcmn.c:3520-3522`): a rover or a base name that is empty keeps `%r` or `%b`.
+/// Build it with `default()` and set the fields.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeywordValues {
+    /// Time (GPS time). `None`: time keywords are an error.
+    pub time: Option<Time>,
+    /// Rover name for `%r`. Empty: `%r` stays.
+    pub rover: String,
+    /// Base station name for `%b`. Empty: `%b` stays.
+    pub base: String,
+}
+
+/// Seconds of one day (C `86400.0`, `src/rtkcmn.c:3525`).
+const SECS_PER_DAY: i64 = 86_400;
+/// Hours of a 3 hour step of `%ha` (`src/rtkcmn.c:3527`).
+const STEP_HA: u32 = 3;
+/// Hours of a 6 hour step of `%hb` (`src/rtkcmn.c:3528`).
+const STEP_HB: u32 = 6;
+/// Hours of a 12 hour step of `%hc` (`src/rtkcmn.c:3529`).
+const STEP_HC: u32 = 12;
+/// Minutes of a step of `%t` (`src/rtkcmn.c:3541`).
+const STEP_T_MIN: u32 = 15;
+/// Years of the two digit year `%y` (`fmod(ep[0],100.0)`, `src/rtkcmn.c:3531`).
+const YEAR_MOD: i64 = 100;
+/// Step (s) of `reppaths` when the path has `%S`, `%M` or `%t` (`src/rtkcmn.c:3577`).
+const STEP_SPAN_FINE: i64 = 900;
+/// Step (s) of `reppaths` when the path has `%h` or `%H` (`src/rtkcmn.c:3578`).
+const STEP_SPAN_HOUR: i64 = 3600;
+/// Default step (s) of `reppaths`, one day (`src/rtkcmn.c:3570`).
+const STEP_SPAN_DAY: i64 = SECS_PER_DAY;
+/// Keywords that need a time, in the order of C (`src/rtkcmn.c:3543-3547`).
+const TIME_KEYWORDS: [&str; 15] = [
+    "%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H", "%t",
+];
+
+/// Error text when a time keyword has no time (C returns -1, `src/rtkcmn.c:3548`).
+const REASON_NO_TIME: &str = "time keyword and no time";
+/// Error text when a time is out of the range of the GPS week.
+const REASON_TIME_RANGE: &str = "time out of range";
+
+/// True when the path has a keyword that needs a time (`%Y`, `%h`, `%ha`, ...).
+///
+/// The test of C `reppath` at `src/rtkcmn.c:3543-3547`.
+///
+/// ```
+/// use rtklib2_formats::keywords::has_time_keyword;
+///
+/// assert!(has_time_keyword("a_%Y.obs"));
+/// assert!(!has_time_keyword("%r_%b.obs"));
+/// ```
+pub fn has_time_keyword(path: &str) -> bool {
+    TIME_KEYWORDS.iter().any(|keyword| path.contains(keyword))
+}
+
+/// Replaces keywords in a file path with date, time, rover and base station name.
+///
+/// C: `reppath` (`src/rtkcmn.c:3510`) with `repstr` (`src/rtkcmn.c:3466`). The C order
+/// is kept, because it matters: `%r` and `%b` come first (`src/rtkcmn.c:3520-3521`), then
+/// `%ha`, `%hb`, `%hc` before `%h` (`src/rtkcmn.c:3527-3534`: `%h` would eat the start
+/// of `%ha`), and the other time keywords. A text that a replacement brings in is
+/// searched by the later replacements, as in C.
+///
+/// A path with no `%` comes back unchanged (`src/rtkcmn.c:3519`). A time keyword with
+/// `values.time` `None` is [`Error::PathKeyword`] (C returns -1, `src/rtkcmn.c:3548`).
+/// A keyword that is not in the table stays in the text.
+///
+/// Known differences: KD-KW1 and KD-KW2 (module doc).
+pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Error> {
+    let mut text = path.to_string();
+    if !text.contains('%') {
+        return Ok(text);
+    }
+    if !values.rover.is_empty() {
+        text = text.replace("%r", &values.rover);
+    }
+    if !values.base.is_empty() {
+        text = text.replace("%b", &values.base);
+    }
+    match values.time {
+        Some(time) => {
+            for (keyword, replacement) in time_replacements(time) {
+                text = text.replace(keyword, &replacement);
+            }
+        }
+        None if has_time_keyword(&text) => {
+            return Err(Error::PathKeyword {
+                reason: REASON_NO_TIME,
+            });
+        }
+        None => {}
+    }
+    Ok(text)
+}
+
+/// Pairs of keyword and text for a time, in the order of C (`src/rtkcmn.c:3527-3541`).
+fn time_replacements(time: Time) -> [(&'static str, String); 15] {
+    let ep = time.to_calendar();
+    // All calendar fields are whole numbers (C prints them with "%.0f"); `ep[5]` has a
+    // fraction and C takes `floor(ep[5])`, so the cast (toward zero, value >= 0) is equal.
+    let year = ep[0] as i64;
+    let hour = ep[3] as u32;
+    let minute = ep[4] as u32;
+    let (week, tow) = time.to_gps_week();
+    // `src/rtkcmn.c:3525`: floor(tow/86400); tow >= 0 so integer division is floor.
+    let dow = tow as i64 / SECS_PER_DAY;
+    // `src/rtkcmn.c:3526`: floor(days since Jan 1 of the year) + 1.
+    let doy = time.day_of_year() as i64;
+    let hour_code = char::from(b'a' + hour as u8);
+    [
+        ("%ha", format!("{:02}", hour / STEP_HA * STEP_HA)),
+        ("%hb", format!("{:02}", hour / STEP_HB * STEP_HB)),
+        ("%hc", format!("{:02}", hour / STEP_HC * STEP_HC)),
+        ("%Y", format!("{year:04}")),
+        ("%y", format!("{:02}", year % YEAR_MOD)),
+        ("%m", format!("{:02}", ep[1] as u32)),
+        ("%d", format!("{:02}", ep[2] as u32)),
+        ("%h", format!("{hour:02}")),
+        ("%M", format!("{minute:02}")),
+        ("%S", format!("{:02}", ep[5] as u32)),
+        ("%n", format!("{doy:03}")),
+        ("%W", format!("{week:04}")),
+        ("%D", format!("{dow}")),
+        ("%H", hour_code.to_string()),
+        ("%t", format!("{:02}", minute / STEP_T_MIN * STEP_T_MIN)),
+    ]
+}
+
+/// Makes the list of paths for a time span.
+///
+/// C: `reppaths` (`src/rtkcmn.c:3566`). The step is 900 s when the path has `%S`, `%M` or
+/// `%t`, else 3600 s when it has `%h` or `%H`, else one day (`src/rtkcmn.c:3577-3578`).
+/// The first time is the start rounded down to the step in the GPS week
+/// (`src/rtkcmn.c:3580-3581`). Each path comes from [`replace_keywords`]; a path equal
+/// to the one before is dropped (`src/rtkcmn.c:3585`). The list has at most `max_paths`
+/// paths (C `nmax`, `src/rtkcmn.c:3583`). `start` after `end` gives an empty list
+/// (`src/rtkcmn.c:3575`).
+///
+/// C also returns 0 when `start` or `end` is time 0 (`src/rtkcmn.c:3575`); the port has
+/// no such "no time" value, so the caller checks its `Option<Time>` first.
+pub fn replace_keywords_span(
+    path: &str,
+    start: Time,
+    end: Time,
+    rover: &str,
+    base: &str,
+    max_paths: usize,
+) -> Result<Vec<String>, Error> {
+    let mut paths: Vec<String> = Vec::new();
+    if start - end > 0.0 {
+        return Ok(paths);
+    }
+    let step = if ["%S", "%M", "%t"].iter().any(|k| path.contains(k)) {
+        STEP_SPAN_FINE
+    } else if ["%h", "%H"].iter().any(|k| path.contains(k)) {
+        STEP_SPAN_HOUR
+    } else {
+        STEP_SPAN_DAY
+    };
+    let (week, tow) = start.to_gps_week();
+    // floor(tow/step)*step; tow >= 0 and step is a whole number of seconds.
+    let first = tow as i64 / step * step;
+    let mut time = Time::from_gps_week(week, first as f64).map_err(|_| Error::PathKeyword {
+        reason: REASON_TIME_RANGE,
+    })?;
+    let mut values = KeywordValues {
+        time: None,
+        rover: rover.to_string(),
+        base: base.to_string(),
+    };
+    while time - end <= 0.0 && paths.len() < max_paths {
+        values.time = Some(time);
+        let text = replace_keywords(path, &values)?;
+        if paths.last() != Some(&text) {
+            paths.push(text);
+        }
+        time = time + step as f64;
+    }
+    Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected strings come from the upstream test `test/utest/t_misc.c` (`utest2`,
+    // `utest3`; line numbers are those of that file at the reference commit) or are worked
+    // out by hand from the C code line named at the test. None comes from this code.
+
+    fn time(ep: [f64; 6]) -> Time {
+        Time::from_calendar(ep).expect("valid calendar time")
+    }
+
+    fn with_time(t: Time) -> KeywordValues {
+        KeywordValues {
+            time: Some(t),
+            ..KeywordValues::default()
+        }
+    }
+
+    /// Path with one keyword at the time of `ep`.
+    fn one(path: &str, ep: [f64; 6]) -> String {
+        replace_keywords(path, &with_time(time(ep))).expect("time given")
+    }
+
+    #[test]
+    fn utest2_reppath() {
+        let t1 = time([1990.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+        let t2 = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.99999]);
+        let path0 = "01234567890123456789";
+        let path1 = "abcde_%Y/%m/%d_%h:%M:%S_%Y%m%d%h%M%S";
+        let path2 = "abcde_%y%n_%W%D%H_%ha%hb%hc";
+        let path3 = "rover %r %r base %b %b";
+        let path4 = "%a %b %c";
+        let mut values = KeywordValues {
+            rover: "RRRRRRRR".to_string(),
+            base: "BBBBBBBB".to_string(),
+            ..KeywordValues::default()
+        };
+        let none = with_time(t1);
+
+        // line 60: time, rover and base empty, no keyword
+        assert_eq!(replace_keywords(path0, &none).unwrap(), path0);
+        // line 64: no time, rover and base given, no keyword
+        assert_eq!(replace_keywords(path0, &values).unwrap(), path0);
+        // line 68: time, rover and base given, no keyword
+        values.time = Some(t1);
+        assert_eq!(replace_keywords(path0, &values).unwrap(), path0);
+        // line 72
+        assert_eq!(
+            replace_keywords(path1, &none).unwrap(),
+            "abcde_1990/01/01_00:00:00_19900101000000"
+        );
+        // line 76
+        values.time = Some(t2);
+        assert_eq!(
+            replace_keywords(path2, &values).unwrap(),
+            "abcde_10365_16165x_211812"
+        );
+        // line 80: no time, rover and base replaced
+        values.time = None;
+        assert_eq!(
+            replace_keywords(path3, &values).unwrap(),
+            "rover RRRRRRRR RRRRRRRR base BBBBBBBB BBBBBBBB"
+        );
+        // line 84: base empty so `%b` stays; `%a` and `%c` are no keywords
+        values.time = Some(t1);
+        values.base.clear();
+        assert_eq!(replace_keywords(path4, &values).unwrap(), "%a %b %c");
+    }
+
+    #[test]
+    fn utest3_reppaths() {
+        let t1 = time([2010.0, 7.0, 31.0, 21.0, 36.0, 50.0]);
+        let t2 = time([2010.0, 8.0, 1.0, 4.0, 0.0, 0.0]);
+        let t3 = time([2010.0, 8.0, 31.0, 0.0, 0.0, 0.0]);
+        let t4 = time([2012.0, 1.0, 31.0, 0.0, 0.0, 0.0]);
+        let path0 = "01234567890123456789";
+        let path1 = "abcde_%Y/%m/%d_%h:%M:%S_%Y%m%d%h%M%S";
+        let path2 = "%r_%b_%r_%b_%y%n_%W%D%H_%ha%hb%hc";
+        let path4 = "YEAR=%Y GPSWEEK=%W";
+        let span = |path, ts, te, max| replace_keywords_span(path, ts, te, "ROV", "BASE", max);
+
+        // Lines 111-114 pass time 0 ("no time") as start or end. The port has no such
+        // value (`Time` is always valid), so these two asserts are not ported.
+        // line 115: nmax 0
+        assert_eq!(span(path1, t1, t2, 0).unwrap().len(), 0);
+        // line 117: start after end
+        assert!(span(path1, t2, t1, 10).unwrap().is_empty());
+        // lines 119-122: no keyword gives one path
+        assert_eq!(span(path0, t1, t2, 10).unwrap(), [path0]);
+        // lines 123-130: step 900 s, from 21:30 to 04:00
+        let paths = span(path1, t1, t2, 100).unwrap();
+        assert_eq!(paths.len(), 27);
+        assert_eq!(paths[0], "abcde_2010/07/31_21:30:00_20100731213000");
+        assert_eq!(paths[26], "abcde_2010/08/01_04:00:00_20100801040000");
+        // lines 131-138: step 3600 s, cut at 100 paths
+        let paths = span(path2, t1, t3, 100).unwrap();
+        assert_eq!(paths.len(), 100);
+        assert_eq!(paths[0], "ROV_BASE_ROV_BASE_10212_15946v_211812");
+        assert_eq!(paths[99], "ROV_BASE_ROV_BASE_10217_15954a_000000");
+        // lines 139-146: step one day, equal paths of one week are dropped (81 weeks)
+        let paths = span(path4, t1, t4, 100).unwrap();
+        assert_eq!(paths.len(), 81);
+        assert_eq!(paths[0], "YEAR=2010 GPSWEEK=1594");
+        assert_eq!(paths[80], "YEAR=2012 GPSWEEK=1673");
+    }
+
+    // One test per keyword. Time A is 2004-03-05 07:48:37.5, hand worked from the C lines.
+    // Day of year: 31 + 29 (2004 is a leap year) + 5 = 65. GPS week: days from the GPS
+    // origin 1980-01-06 to 2004-03-05 are 24*365 + 6 leap days + 59 = 8825; 8825 = 1260*7 + 5.
+    const TIME_A: [f64; 6] = [2004.0, 3.0, 5.0, 7.0, 48.0, 37.5];
+    // Time B is 2004-03-05 11:15:00: it tells the step keywords from the plain ones.
+    const TIME_B: [f64; 6] = [2004.0, 3.0, 5.0, 11.0, 15.0, 0.0];
+
+    #[test]
+    fn keyword_year_4_digits() {
+        // `%04.0f` of the year, line 3530
+        assert_eq!(one("%Y", TIME_A), "2004");
+    }
+
+    #[test]
+    fn keyword_year_2_digits() {
+        // `%02.0f` of fmod(year,100), line 3531: 2004 gives "04", not "4"
+        assert_eq!(one("%y", TIME_A), "04");
+    }
+
+    #[test]
+    fn keyword_month() {
+        // line 3532
+        assert_eq!(one("%m", TIME_A), "03");
+    }
+
+    #[test]
+    fn keyword_day_of_month() {
+        // line 3533
+        assert_eq!(one("%d", TIME_A), "05");
+    }
+
+    #[test]
+    fn keyword_hour() {
+        // line 3534
+        assert_eq!(one("%h", TIME_A), "07");
+    }
+
+    #[test]
+    fn keyword_minute() {
+        // line 3535
+        assert_eq!(one("%M", TIME_A), "48");
+    }
+
+    #[test]
+    fn keyword_second_floor() {
+        // `floor(ep[5])`, line 3536: 37.5 gives "37"
+        assert_eq!(one("%S", TIME_A), "37");
+    }
+
+    #[test]
+    fn keyword_day_of_year() {
+        // `%03d` of doy, lines 3526 and 3537
+        assert_eq!(one("%n", TIME_A), "065");
+    }
+
+    #[test]
+    fn keyword_gps_week() {
+        // `%04d` of the week, line 3538
+        assert_eq!(one("%W", TIME_A), "1260");
+    }
+
+    #[test]
+    fn keyword_day_of_gps_week() {
+        // `%d` of floor(tow/86400), lines 3525 and 3539: 2004-03-05 is day 5
+        assert_eq!(one("%D", TIME_A), "5");
+    }
+
+    #[test]
+    fn keyword_hour_code() {
+        // `'a'+hour`, line 3540: hour 7 gives 'h'
+        assert_eq!(one("%H", TIME_A), "h");
+    }
+
+    #[test]
+    fn keyword_hour_3_steps() {
+        // `(hour/3)*3`, line 3527: 7 gives 06, 11 gives 09
+        assert_eq!(one("%ha", TIME_A), "06");
+        assert_eq!(one("%ha", TIME_B), "09");
+    }
+
+    #[test]
+    fn keyword_hour_6_steps() {
+        // `(hour/6)*6`, line 3528: 7 gives 06, 11 gives 06
+        assert_eq!(one("%hb", TIME_A), "06");
+        assert_eq!(one("%hb", TIME_B), "06");
+    }
+
+    #[test]
+    fn keyword_hour_12_steps() {
+        // `(hour/12)*12`, line 3529: 7 gives 00, 11 gives 00, 13 gives 12
+        assert_eq!(one("%hc", TIME_A), "00");
+        assert_eq!(one("%hc", TIME_B), "00");
+        let late = [2004.0, 3.0, 5.0, 13.0, 0.0, 0.0];
+        assert_eq!(one("%hc", late), "12");
+    }
+
+    #[test]
+    fn keyword_minute_15_steps() {
+        // `(min/15)*15`, line 3541: 48 gives 45, 15 gives 15
+        assert_eq!(one("%t", TIME_A), "45");
+        assert_eq!(one("%t", TIME_B), "15");
+    }
+
+    #[test]
+    fn keyword_rover_and_base() {
+        // lines 3520 and 3521: every `%r` and `%b` is replaced
+        let mut values = KeywordValues {
+            rover: "ROV".to_string(),
+            base: "BS".to_string(),
+            ..KeywordValues::default()
+        };
+        assert_eq!(
+            replace_keywords("%r-%b-%r-%b", &values).unwrap(),
+            "ROV-BS-ROV-BS"
+        );
+        // empty name: the keyword stays (lines 3520-3521)
+        values.rover.clear();
+        assert_eq!(replace_keywords("%r-%b", &values).unwrap(), "%r-BS");
+    }
+
+    #[test]
+    fn hour_keywords_keep_c_order() {
+        // `%ha` is replaced before `%h` (lines 3527 and 3534): "%ha%h" at hour 7 is "06"
+        // then "07". With the other order `%h` would give "07a07".
+        assert_eq!(one("%ha%h", TIME_A), "0607");
+    }
+
+    #[test]
+    fn rover_text_is_searched_by_time_keywords() {
+        // `%r` is replaced before the time keywords (line 3520 before 3533), so a `%d`
+        // that the rover text carries is replaced too.
+        let values = KeywordValues {
+            rover: "r%d".to_string(),
+            ..with_time(time(TIME_A))
+        };
+        assert_eq!(replace_keywords("%r", &values).unwrap(), "r05");
+    }
+
+    #[test]
+    fn time_keyword_without_time_is_error() {
+        // `return -1`, lines 3543-3548
+        let values = KeywordValues::default();
+        for keyword in TIME_KEYWORDS {
+            let result = replace_keywords(keyword, &values);
+            assert!(
+                matches!(result, Err(Error::PathKeyword { .. })),
+                "{keyword}"
+            );
+        }
+        assert!(has_time_keyword("a%Y"));
+        // a rover text with a time keyword also counts: the test runs after line 3520
+        let values = KeywordValues {
+            rover: "%Y".to_string(),
+            ..KeywordValues::default()
+        };
+        assert!(replace_keywords("%r", &values).is_err());
+    }
+
+    #[test]
+    fn path_without_time_keyword_is_unchanged() {
+        // lines 3519 and 3543-3550: no `%`, or only `%r`, `%b` and unknown ones
+        let values = KeywordValues::default();
+        assert_eq!(replace_keywords("plain.obs", &values).unwrap(), "plain.obs");
+        assert_eq!(
+            replace_keywords("%r_%b_%a_%%", &values).unwrap(),
+            "%r_%b_%a_%%"
+        );
+        assert!(!has_time_keyword("%r_%b_%a_%%"));
+    }
+}
