@@ -481,4 +481,152 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(decoder.station().antenna_height, 12_345.0 * 0.0001);
     }
+
+    /// The first 3 payload bytes of a station message: the number (12 bits) and the station
+    /// id (12 bits). Everything after them is byte aligned in 1007, 1008 and 1033.
+    fn head(number: u16, id: u16) -> Vec<u8> {
+        vec![
+            (number >> 4) as u8,
+            ((number & 0xF) << 4) as u8 | (id >> 8) as u8,
+            (id & 0xFF) as u8,
+        ]
+    }
+
+    /// A payload of the text messages: the head, then each part as it is.
+    fn message(number: u16, id: u16, parts: &[&[u8]]) -> Vec<u8> {
+        let mut payload = head(number, id);
+        for part in parts {
+            payload.extend_from_slice(part);
+        }
+        payload
+    }
+
+    /// A text with its count byte: `[len, text...]`.
+    fn counted(text: &[u8]) -> Vec<u8> {
+        let mut out = vec![text.len() as u8];
+        out.extend_from_slice(text);
+        out
+    }
+
+    /// 1007 (`src/rtcm3.c:543-566`): descriptor and setup id; the serial number is cleared.
+    #[test]
+    fn type_1007_sets_descriptor_and_clears_serial() {
+        let mut decoder = Rtcm3Decoder::new();
+        let first = message(1008, 7, &[&counted(b"X"), &[1], &counted(b"SERIAL")]);
+        decoder
+            .decode_frame(&Rtcm3Frame::from_payload(&first).unwrap())
+            .unwrap();
+        assert_eq!(decoder.station().antenna_serial, "SERIAL");
+        let payload = message(1007, 7, &[&counted(b"ABCD"), &[7]]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        assert!(decoder.decode_frame(&frame).is_ok());
+        let station = decoder.station();
+        assert_eq!(station.station_id, Some(7));
+        assert_eq!(station.antenna_descriptor, "ABCD");
+        assert_eq!(station.antenna_setup, 7);
+        assert_eq!(station.antenna_serial, "");
+        // one byte less than the size of the counts (`i+28+8*n<=len*8`, line 545)
+        let short = Rtcm3Frame::from_payload(&payload[..payload.len() - 1]).unwrap();
+        let result = Rtcm3Decoder::new().decode_frame(&short);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1007, .. })));
+    }
+
+    /// A count above 31 (`src/rtcm3.c:547-550`): 31 characters are read and the cursor
+    /// stops there, so the setup id is the 32nd character of the text.
+    #[test]
+    fn type_1007_count_above_31_reads_the_setup_from_the_text() {
+        let text: Vec<u8> = (0..40).map(|k| 0x41 + k).collect();
+        let payload = message(1007, 7, &[&counted(&text), &[9]]);
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        let station = decoder.station();
+        assert_eq!(station.antenna_descriptor.as_bytes(), &text[..31]);
+        // the character with index 31 is 0x41 + 31 = 0x60
+        assert_eq!(station.antenna_setup, 0x60);
+    }
+
+    /// 1008 (`src/rtcm3.c:576-603`): descriptor, setup id and serial number. With a count
+    /// of 40 the serial number is read after `i+=8+8` from the cursor, which lies in the
+    /// descriptor.
+    #[test]
+    fn type_1008_reads_descriptor_and_serial() {
+        let payload = message(1008, 611, &[&counted(b"AN"), &[3], &counted(b"SN12")]);
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        let station = decoder.station();
+        assert_eq!(station.antenna_descriptor, "AN");
+        assert_eq!(station.antenna_setup, 3);
+        assert_eq!(station.antenna_serial, "SN12");
+
+        let text: Vec<u8> = (0..40).map(|k| 0x41 + k).collect();
+        let payload = message(1008, 611, &[&counted(&text), &[9], &counted(b"xyz")]);
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        let station = decoder.station();
+        assert_eq!(station.antenna_setup, 0x60);
+        // the cursor is at the character 31 after the setup id; `i+=8+8` moves it to 33
+        assert_eq!(station.antenna_serial.as_bytes(), &text[33..36]);
+    }
+
+    /// 1033 (`src/rtcm3.c:1065-1120`): the 5 texts and the setup id, and the text rules.
+    #[test]
+    fn type_1033_reads_all_texts() {
+        let payload = message(
+            1033,
+            611,
+            &[
+                &counted(b"ANT"),
+                &[9],
+                &counted(b"S1"),
+                &counted(b"TRIMBLE NETR9"),
+                &counted(b"4.62"),
+                &counted(b"RSN"),
+            ],
+        );
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        let station = decoder.station();
+        assert_eq!(station.station_id, Some(611));
+        assert_eq!(station.antenna_descriptor, "ANT");
+        assert_eq!(station.antenna_setup, 9);
+        assert_eq!(station.antenna_serial, "S1");
+        assert_eq!(station.receiver_type, "TRIMBLE NETR9");
+        assert_eq!(station.receiver_version, "4.62");
+        assert_eq!(station.receiver_serial, "RSN");
+    }
+
+    /// A text ends at a 0 byte (`strncpy`, line 1111); a byte that is not UTF-8 gives
+    /// U+FFFD (KD-RC3); a count of 64 or more gives the text of 31 characters and no panic
+    /// (KD-RC4).
+    #[test]
+    fn texts_end_at_zero_and_replace_bad_bytes() {
+        let empty: &[u8] = &[0];
+        let payload = message(
+            1033,
+            1,
+            &[
+                &counted(b"A"),
+                &[0],
+                &counted(b""),
+                &counted(&[b'A', b'B', 0, b'C', b'D']),
+                &counted(&[b'x', 0xFF]),
+                empty,
+            ],
+        );
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        let station = decoder.station();
+        assert_eq!(station.receiver_type, "AB");
+        assert_eq!(station.receiver_version, "x\u{FFFD}");
+        assert_eq!(station.receiver_serial, "");
+
+        let text = vec![b'T'; 64];
+        let payload = message(1007, 1, &[&counted(&text), &[5]]);
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        assert_eq!(decoder.station().antenna_descriptor, "T".repeat(31));
+        let payload = message(1007, 1, &[&counted(&text[..40]), &[5]]);
+        let (other, _) = decode(&payload);
+        assert_eq!(other.station().antenna_descriptor, "T".repeat(31));
+    }
 }
