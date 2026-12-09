@@ -275,7 +275,8 @@ impl Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame::NUMBER_BITS;
+    use super::super::decoder::REASON_NO_TIME;
+    use super::super::frame::{NUMBER_BITS, REASON_LENGTH};
     use super::*;
     use crate::navmsg::bits::set_bitu;
     use crate::navmsg::bits::test_support::{scaled, semicircles};
@@ -396,5 +397,86 @@ mod tests {
             )
         };
         assert_eq!(eph, expected);
+    }
+
+    /// A record with the IODE of the stored one is not new (`src/rtcm3.c:876`); a new IODE is.
+    #[test]
+    fn unchanged_1019_gives_no_data() {
+        let mut decoder = decoder();
+        let first = frame(1019, &fields_1019(5, 77), BODY_1019_BITS);
+        kepler(decoder.decode_frame(&first));
+        assert!(matches!(
+            decoder.decode_frame(&first),
+            Ok(Rtcm3Output::NoData)
+        ));
+        // another satellite with the same IODE is new
+        kepler(decoder.decode_frame(&frame(1019, &fields_1019(6, 77), BODY_1019_BITS)));
+        let eph = kepler(decoder.decode_frame(&frame(1019, &fields_1019(5, 78), BODY_1019_BITS)));
+        assert_eq!(eph.iode, 78);
+    }
+
+    /// The IODE 0 equals the zeros of the C table, so a first record with IODE 0 is dropped
+    /// (`src/rtcm3.c:876`).
+    #[test]
+    fn first_1019_with_iode_zero_gives_no_data() {
+        let mut decoder = decoder();
+        let output = decoder.decode_frame(&frame(1019, &fields_1019(5, 0), BODY_1019_BITS));
+        assert!(matches!(output, Ok(Rtcm3Output::NoData)));
+    }
+
+    /// A PRN of 40 or more is an SBAS satellite with the PRN plus 80 (`src/rtcm3.c:851-852`); a
+    /// GPS PRN above 32 and below 40 does not exist.
+    #[test]
+    fn prn_of_1019_picks_the_system() {
+        let mut decoder = decoder();
+        let sbas = kepler(decoder.decode_frame(&frame(1019, &fields_1019(40, 1), BODY_1019_BITS)));
+        assert_eq!(sbas.satellite, satellite(System::Sbas, 120, 1019).unwrap());
+        let bad = decoder.decode_frame(&frame(1019, &fields_1019(33, 1), BODY_1019_BITS));
+        assert!(matches!(
+            bad,
+            Err(Error::Rtcm3 {
+                number: 1019,
+                reason: REASON_SATELLITE
+            })
+        ));
+    }
+
+    /// A frame with fewer than 476 bits after the number is a length error; a decoder with no
+    /// time gives an error.
+    #[test]
+    fn short_frame_and_missing_time_are_errors() {
+        let mut decoder = decoder();
+        let full = frame(1019, &fields_1019(5, 77), BODY_1019_BITS);
+        let payload = full.payload();
+        let short = Rtcm3Frame::from_payload(&payload[..payload.len() - 1]).unwrap();
+        assert!(matches!(
+            decoder.decode_frame(&short),
+            Err(Error::Rtcm3 {
+                reason: REASON_LENGTH,
+                ..
+            })
+        ));
+        assert!(matches!(
+            Rtcm3Decoder::new().decode_frame(&full),
+            Err(Error::Rtcm3 {
+                reason: REASON_NO_TIME,
+                ..
+            })
+        ));
+    }
+
+    /// The week moves by one when `toe` is more than half a week from the time
+    /// (`src/rtcm3.c:868-870`): the time of the decoder is just after the week start, `toe`
+    /// is at the end of the week before it.
+    #[test]
+    fn week_of_1019_follows_the_time() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(2000, 1000.0).unwrap());
+        let mut fields = fields_1019(5, 77);
+        // toes raw 37000 * 16 = 592000 s
+        fields[18].1 = 37_000;
+        let eph = kepler(decoder.decode_frame(&frame(1019, &fields, BODY_1019_BITS)));
+        assert_eq!(eph.week, 1999);
+        assert_eq!(eph.toe, Time::from_gps_week(1999, 592_000.0).unwrap());
     }
 }
