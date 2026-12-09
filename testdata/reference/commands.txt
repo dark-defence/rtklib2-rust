@@ -80,9 +80,9 @@ Run spp_gps_0759
   Command:    <bin>/rnx2rtkp -p 0 -sys G -o <out>/spp_gps_0759.pos testdata/rinex/07590920.05o testdata/rinex/07590920.05n
   Stored:     testdata/reference/spp_gps_0759.pos
   Not stored: <out>/spp_gps_0759_events.pos. The program always writes it. For this
-              data it has only header lines.
-              No status file is made (no -y option) and no trace file is made (no -x
-              option). The trace has the run time in it, so two runs differ.
+              data it has only header lines. No status file is made (no -y option) and
+              no trace file is made (no -x option). The trace has the run time in it, so
+              two runs differ.
 
 Run spp_gps_0759_trace
   Purpose:    the same run as spp_gps_0759 with the trace on (-x 4). The stored extract
@@ -326,9 +326,10 @@ broadcast file BRDC00IGS_R_20263000000_01D_MN.rnx.gz is at
 https://ga-gnss-data-rinex-v1.s3.amazonaws.com/public/daily/2026/300/BRDC00IGS_R_20263000000_01D_MN.rnx.gz
 (1313118 bytes, SHA-256 db176dafb1b03df705d39a2ed73396772a1f245542d8073590ca388becdadbf3).
 Unpacked it is 11693686 bytes. With the observation file the data set would be
-13728076 bytes, more than the limit of 10 MB, so the file of the station is used. The merged file is not stored. The hour 00 has the satellites of
-all five systems in every epoch (section 9, run spp_multi_str1_trace), so no later
-hour was needed.
+13728076 bytes, more than the size limit of 10 MB set for this data set, so the file of
+the station is used. The merged file is not stored. The hour 00 has the satellites of
+all five systems in every epoch (section 9, run spp_multi_str1_trace), so no later hour
+was needed.
 
 The observation file of the rover STR1 has 6398 records, and the stored data set
 (both files) is 3935460 bytes. The folder testdata/ is about 5.3 MB (du -sk).
@@ -703,20 +704,21 @@ Run glo2_count
 
 10. Local data set zedf9p_20261205 (local only)
 
-The files of this section are only in testdata-local/ of a local machine. They are not in Git, and no CI test needs them. This section holds
-only tool data: the build and run commands, the tool versions and hashes, the line
-formats and the commands that count. It holds no number that comes from a local file:
-no size, no hash and no count of the log or of its C output. These numbers are only in
-the local record file (see "Local record file"). This section also holds no
-position, no line of a local file, no observation, ephemeris or ION value, no epoch time
-and no satellite id.
+The files of this section are only in testdata-local/ of a local machine. They are not
+in Git, and no CI test needs them. This section holds only tool data: the build and run
+commands, the tool versions and hashes, the line formats and the commands that count. It
+holds no number that comes from a local file: no size, no hash and no count of the log
+or of its C output. These numbers are only in the local record file (see "Local record
+file"). This section also holds no position, no line of a local file, no observation,
+ephemeris or ION value, no epoch time and no satellite id.
 
 <name> is zedf9p_20261205.
 
 Input
-  testdata-local/ubx/<name>.ubx, recorded on 2026-12-05 with the test receiver_record_raw_log of
-  crates/rtklib2-stream/tests/receiver.rs, for 1200 s. Receiver: u-blox ZED-F9P,
-  firmware HPG 1.32, USB. Only UBX-RXM-RAWX and UBX-RXM-SFRBX frames.
+  testdata-local/ubx/<name>.ubx, recorded on 2026-12-05 with the test
+  receiver_record_raw_log of crates/rtklib2-stream/tests/receiver.rs, for 1200 s.
+  Receiver: u-blox ZED-F9P, firmware HPG 1.32, USB. Only UBX-RXM-RAWX and UBX-RXM-SFRBX
+  frames.
 
 Build of convbin
   The working folder is the repository root. <ref> and <bin> are as in section 2.
@@ -766,33 +768,31 @@ Runs
   9  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/<name>_304c.obs -n <out>/<name>_304c.nav testdata-local/ubx/<name>.ubx
   10 <bin>/convbin -r ubx -ro -MULTICODE -v 3.04 -od -os -oi -halfc -sortsats -o <out>/<name>_304h.obs -n <out>/<name>_304h.nav testdata-local/ubx/<name>.ubx
 
-  Runs 6 to 8. Date of the runs: 2026-12-06. Builds, platform, working
-  folder and <out> as for runs 1 to 5, with no options file and no -k file. After
-  run 6 only <name>_305.nav is copied to testdata-local/reference/. Runs 7 and 8
-  read this copy and the 3.04 observation file of run 2 by the relative path; then
-  the 2 .pos files are copied. -v 3.05 gives rnxver 305
-  (app/consapp/convbin/convbin.c line 525). The 3.05 navigation file differs from
-  the 3.04 file of run 2 only in the run time (see "Run time in the RINEX files"),
-  in the version of the header line "RINEX VERSION / TYPE" and in line 5 of each
-  GLONASS record (template (h2)): every other rnxver test of src/rinex.c and
-  src/convrnx.c for a navigation file gives the same result for 304 and 305. So
-  runs 7 and 8 differ from runs 4 and 5 only in the GLONASS dtaun, the group delay
-  of the first record of a satellite (src/pntpos.c lines 82 to 86 and 168 to 171),
+  Runs 6 to 8. Date of the runs: 2026-12-06. Builds, platform, working folder and <out>
+  as for runs 1 to 5, with no options file and no -k file. After run 6 only
+  <name>_305.nav is copied to testdata-local/reference/. Runs 7 and 8 read this copy and
+  the 3.04 observation file of run 2 by the relative path; then the 2 .pos files are
+  copied. -v 3.05 gives rnxver 305 (app/consapp/convbin/convbin.c line 525). The 3.05
+  navigation file differs from the 3.04 file of run 2 only in the run time (see "Run
+  time in the RINEX files"), in the version of the header line "RINEX VERSION / TYPE"
+  and in line 5 of each GLONASS record (template (h2)): every other rnxver test of
+  src/rinex.c and src/convrnx.c for a navigation file gives the same result for 304 and
+  305. So runs 7 and 8 differ from runs 4 and 5 only in the GLONASS dtaun, the group
+  delay of the first record of a satellite (src/pntpos.c lines 82 to 86 and 168 to 171),
   and in the bits 1 to 3 of the GLONASS health (src/rinex.c lines 1352 to 1356,
-  src/rtkcmn.c lines 543 to 547). The 3.05 observation file is not used: the
-  version digit test of src/convrnx.c lines 422 to 428 can give it other types.
-  "GPS week" below holds for run 6 as for runs 1 and 2.
+  src/rtkcmn.c lines 543 to 547). The 3.05 observation file is not used: the version
+  digit test of src/convrnx.c lines 422 to 428 can give it other types. "GPS week" below
+  holds for run 6 as for runs 1 and 2.
 
-  Runs 9 and 10. Date of the runs: 2026-12-09. Builds, platform,
-  working folder (the main checkout root, the only one with testdata-local/), <out>
-  and the input path text as for runs 1 and 2, with no options file and no -k file. The
-  4 files are copied to testdata-local/reference/. Run 9 has no -ro -MULTICODE, so C
-  takes the combined codes of ubx_sig_combined (src/rcv/ublox.c lines 231 to 282). Run
-  10 has -halfc (src/convrnx.c lines 1079 to 1081) and -sortsats (lines 1083 to 1085).
-  "GPS week" below holds for both. Their record block is zedf9p_20261205_rr103 (see
-  "Local record file"). A run in another working folder or with another input path
-  text gives other bytes outside the run time: the header lines "log:" hold the path
-  as given.
+  Runs 9 and 10. Date of the runs: 2026-12-09. Builds, platform, working folder (the
+  main checkout root, the only one with testdata-local/), <out> and the input path text
+  as for runs 1 and 2, with no options file and no -k file. The 4 files are copied to
+  testdata-local/reference/. Run 9 has no -ro -MULTICODE, so C takes the combined codes
+  of ubx_sig_combined (src/rcv/ublox.c lines 231 to 282). Run 10 has -halfc
+  (src/convrnx.c lines 1079 to 1081) and -sortsats (lines 1083 to 1085). "GPS week"
+  below holds for both. Their record block is zedf9p_20261205_rr103 (see "Local record
+  file"). A run in another working folder or with another input path text gives other
+  bytes outside the run time: the header lines "log:" hold the path as given.
 
   Run 1 writes no SBAS and no Galileo navigation file.
   Runs 1 to 8: options not used: -trace and -x (a trace file would land in the working
@@ -825,26 +825,25 @@ Runs
   the computer is in GPS week 2446 to 3469 (2026-11-22 to 2046-07-07; computed with the
   formula of adjgpsweek). A run outside this window can give other bytes.
 
-Site point
-  testdata-local/site/zedf9p_20261205.txt holds one point of the antenna of this data
+Site point testdata-local/site/zedf9p_20261205.txt holds one point of the antenna of
+  this data
   set: the latitude and the longitude in WGS84 degrees and the height above the WGS84
   ellipsoid in metres. The format is in the doc of
-  crates/rtklib2-formats/tests/site/mod.rs. The file is written by hand: the
-  horizontal point from a map, the height from a public terrain model (SRTM 1 arc
-  second, heights above the EGM96 geoid), plus the height of the antenna above the
-  ground, plus the geoid height of the embedded table of src/geoid.c. The error of this
-  point is not verified. The file is ignored by Git and is not in the local record; its
-  size and its hash are written nowhere. The tests local_site_gps and local_site_all of
+  crates/rtklib2-formats/tests/site/mod.rs. The file is written by hand: the horizontal
+  point from a map, the height from a public terrain model (SRTM 1 arc second, heights
+  above the EGM96 geoid), plus the height of the antenna above the ground, plus the
+  geoid height of the embedded table of src/geoid.c. The error of this point is not
+  verified. The file is ignored by Git and is not in the local record; its size and its
+  hash are written nowhere. The tests local_site_gps and local_site_all of
   crates/rtklib2-formats/tests/ubx_reference.rs read it. They find only gross errors and
   give no accuracy figure.
 
 Local record file
   testdata-local/reference/local-record.txt holds the numbers of the local files: the
   size and the SHA-256 of each file and the result of each count. It is ignored by Git
-  (/testdata-local/ in .gitignore) and is only on a local machine. Each script
-  below writes one block of this data set; nobody types it. The file is a list of
-  blocks; a later block (other runs or another data set) is appended (>>) by its own
-  script.
+  (/testdata-local/ in .gitignore) and is only on a local machine. Each script below
+  writes one block of this data set; nobody types it. The file is a list of blocks; a
+  later block (other runs or another data set) is appended (>>) by its own script.
 
   Format: ASCII, LF line ends, one blank between fields, no empty line.
     # <text>                     a comment line
@@ -1381,16 +1380,15 @@ the data archive names the Creative Commons Attribution 3.0 Australia Licence,
 https://creativecommons.org/licenses/by/3.0/au/ ; both allow copying and
 redistribution with attribution, and the attribution is kept for both). The text of
 the two pages of Geoscience Australia in section 8 was read on 2026-12-05 and again on
-2026-12-06: the quoted sentences have the
-same text; the copyright page shows "last updated 21 May 2026" and the data page
-"15 December 2023". The file has no copyright or license statement of its
-own (a search for "copyright" and "licen" finds 0 lines). Citation of the IGS: the data
-comes from the network of the International GNSS Service (IGS); the IGS "Data and
-Product Disclaimer and Terms of Use" of 5 August 2020 (the address is in section 8)
-asks the user to cite and attribute these resources to the providers; data of the
-station STR2: provider Geoscience Australia (GA) for the IGS. The data is provided
-without any guarantee. Changes: the file is unpacked (gzip and Hatanaka) and is not
-changed in any other way.
+2026-12-06: the quoted sentences have the same text; the copyright page shows "last
+updated 21 May 2026" and the data page "15 December 2023". The file has no copyright or
+license statement of its own (a search for "copyright" and "licen" finds 0 lines).
+Citation of the IGS: the data comes from the network of the International GNSS Service
+(IGS); the IGS "Data and Product Disclaimer and Terms of Use" of 5 August 2020 (the
+address is in section 8) asks the user to cite and attribute these resources to the
+providers; data of the station STR2: provider Geoscience Australia (GA) for the IGS. The
+data is provided without any guarantee. Changes: the file is unpacked (gzip and
+Hatanaka) and is not changed in any other way.
 
 Download and unpack. <data> is a new empty folder outside the repository. Date of the
 download: 2026-12-06. Every command ended with exit code 0. The tool CRX2RNX is the
@@ -1401,7 +1399,8 @@ one of section 7.
   <tools>/rnxcmp-4.2.0/CRX2RNX <data>/STR200AUS_R_20263000000_01H_30S_MO.crx
 
 Downloaded files:
-  STR200AUS_R_20263000000_01H_30S_MO.crx.gz   161860 bytes (the size of the bucket listing)
+  STR200AUS_R_20263000000_01H_30S_MO.crx.gz   161860 bytes (the size of the bucket
+      listing)
       SHA-256 68baabcd715c98f256b38d1112f8b7f91bc92ca86efaf76f2a2e0bd35ebfca72
       unpacked by gunzip: .crx, 427798 bytes,
       SHA-256 d97dc01c7f89e902208f65c7d1d74712361d70d0f0c3844d77505afb85bfbdc9
@@ -1494,31 +1493,31 @@ code.
 
 (c) Option files. The 20 option files testdata/reference/rtk_<run>.conf of section 14
 are written by a script (not stored); the files are the record. Each file has the 82
-keys of the common option file in the same order (the key names
-are the names of the table sysopts of src/options.c lines 68 to 200; the keys that the
-list does not name keep the default of -k: -k sets all options to the defaults of the
-library before it loads the file, app/consapp/rnx2rtkp/rnx2rtkp.c lines 118 to 124).
-Each line is "<key>=<value>": the key padded to 18 characters, one blank, "="
-and then the value directly after "=". This is the start of the format of C
-opt2buf (src/options.c line 325: p+=sprintf(p,"%-18s =",opt->name); the value
-comes from opt2str at line 326). C saveopts would also add a comment
-"# (...)" after the value (lines 327 to 330); the stored files have none (checked:
-0 files of the 20 have the character "#"). They were written by a script that is
-not stored, not by saveopts. A blank before the value would be an error: the
-reader of the enum values, str2enum (src/options.c lines 232 to 256), compares the
-text as it is. The C program printed no line "invalid option" for any file. The
-keys pos1-exclsats, ant1-anttype and ant2-anttype have an empty value. A key is
-found by a substring test (searchopt, src/options.c lines 264 to 274), and every key
-of the files is the whole name of its entry. Line ends LF.
+keys of the common option file in the same order (the key names are the names of the
+table sysopts of src/options.c lines 68 to 200; the keys that the list does not name
+keep the default of -k: -k sets all options to the defaults of the library before it
+loads the file, app/consapp/rnx2rtkp/rnx2rtkp.c lines 118 to 124). Each line is
+"<key>=<value>": the key padded to 18 characters, one blank, "=" and then the value
+directly after "=". This is the start of the format of C opt2buf (src/options.c line
+325: p+=sprintf(p,"%-18s =",opt->name); the value comes from opt2str at line 326). C
+saveopts would also add a comment "# (...)" after the value (lines 327 to 330); the
+stored files have none (checked: 0 files of the 20 have the character "#"). They were
+written by a script that is not stored, not by saveopts. A blank before the value would
+be an error: the reader of the enum values, str2enum (src/options.c lines 232 to 256),
+compares the text as it is. The C program printed no line "invalid option" for any file.
+The keys pos1-exclsats, ant1-anttype and ant2-anttype have an empty value. A key is
+found by a substring test (searchopt, src/options.c lines 264 to 274), and every key of
+the files is the whole name of its entry. Line ends LF.
   rtk_gps_kin.conf is the common option file of the GPS runs: kinematic, l1+l2, forward,
   mask 15, dynamics on, ionosphere brdc, troposphere saas, navsys 1, no ambiguity
   resolution (pos2-armode=off, pos2-gloarmode=off, pos2-bdsarmode=off), the position
   of the base ant2-postype=xyz with the XYZ of the header of testdata/rinex/30400920.05o
-  (ant2-pos1, ant2-pos2, ant2-pos3), and the other values.
-  rtk_multi_kin.conf differs from it in five lines: pos1-dynamics=off (see section 14), pos1-navsys=61 (GPS, GLONASS, Galileo, QZSS, BeiDou: 1+4+8+16+32) and
-  ant2-pos1, ant2-pos2, ant2-pos3 with the XYZ of the header of the STR2 file.
-  Every other file differs from rtk_gps_kin.conf (GPS runs) or from rtk_multi_kin.conf
-  (multi runs) only in the lines that section 14 lists for the run.
+  (ant2-pos1, ant2-pos2, ant2-pos3); the other keys have the values of the stored file.
+  rtk_multi_kin.conf differs from it in five lines: pos1-dynamics=off (see section 14),
+  pos1-navsys=61 (GPS, GLONASS, Galileo, QZSS, BeiDou: 1+4+8+16+32) and ant2-pos1,
+  ant2-pos2, ant2-pos3 with the XYZ of the header of the STR2 file. Every other file
+  differs from rtk_gps_kin.conf (GPS runs) or from rtk_multi_kin.conf (multi runs) only
+  in the lines that section 14 lists for the run.
 The 20 files have 1981 to 1996 bytes each (39733 bytes in all).
 
 Size of the new files (bytes): see the end of section 14.
@@ -1581,45 +1580,45 @@ rnx2rtkp.trace in the working folder (delete it after each run).
 Result of the 20 runs: every run ends with exit code 0, writes a .pos file with at
 least one solution line and writes a status file. The run was repeated into a new
 folder: the 20 .pos files, the 20 .pos.stat files and the 20 extracts are byte equal
-(cmp, 60 files). Every run was also made once more without -y and -x:
-the .pos file is byte equal to the stored one, and the events file (not stored) to
-the events file of the run with -y and -x, for all 20 runs (cmp). The command of
-run gps_kin without -y and -x is:
+(cmp, 60 files). Every run was also made once more without -y and -x: the .pos file is
+byte equal to the stored one, and the events file (not stored) to the events file of the
+run with -y and -x, for all 20 runs (cmp). The command of run gps_kin without -y and -x
+is:
 
   <bin>/rnx2rtkp -k testdata/reference/rtk_gps_kin.conf -o <out>/rtk_gps_kin.pos GPS_ROVER GPS_BASE GPS_NAV
 
 Runs made again (2026-12-06). The 16 runs of list L (gps_age, gps_baselen, gps_gf,
 gps_iflc, gps_intp, gps_iono, gps_l1, gps_mask, gps_niter, gps_outage, gps_reject,
 gps_ztd, gps_ztdgrad, multi_kin, multi_dop, multi_l3: all runs except gps_kin,
-gps_static, gps_nodyn and multi_static) were made again with pos1-dynamics=off, and
-the run gps_nodyn was made again with filter B. The program, the command and the
-filters are the ones above. Why dynamics off: with pos1-dynamics=on the initial
-acceleration variance VAR_ACC (src/rtkpos.c line 69) goes through the state
-transition into the position variance, and the covariance after the update is not
-positive (17 of the 20 runs were not sound). Without dynamics rtkpos sets the
-position state again in every epoch (src/rtkpos.c lines 507 to 511). The run gps_kin
-stays as it was (with dynamics: the one kinematic run with dynamics; only its epoch
-0 is a rule of the engine comparison; the rest is information); the
-runs gps_static and multi_static are static (udpos returns at src/rtkpos.c line 505
-before the state transition) and stay as they were.
-Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write a
+gps_static, gps_nodyn and multi_static) were made again with pos1-dynamics=off, and the
+run gps_nodyn was made again with filter B. The program, the command and the filters are
+the ones above. Why dynamics off: with pos1-dynamics=on the initial acceleration
+variance VAR_ACC (src/rtkpos.c line 69) goes through the state transition into the
+position variance, and the covariance after the update is not positive (17 of the 20
+runs were not sound). Without dynamics rtkpos sets the position state again in every
+epoch (src/rtkpos.c lines 507 to 511). The run gps_kin stays as it was (with dynamics:
+the one kinematic run with dynamics; only its epoch 0 is a rule of the engine
+comparison; the rest is information); the runs gps_static and multi_static are static
+(udpos returns at src/rtkpos.c line 505 before the state transition) and stay as they
+were. Result: the 17 runs (the 16 of list L and gps_nodyn) end with exit code 0, write a
 .pos file with at least one solution line and write a status file. They were made a
 second time into a new folder: the 17 .pos files, the 17 .pos.stat files and the 17
-extracts are byte equal (cmp, 51 files). Every run was also made once more without
--y and -x: the .pos file is byte equal to the stored one, and the events file (not
-stored) to the events file of the run with -y and -x, for all 17 runs (cmp). The
-.pos and .pos.stat of gps_nodyn are byte equal to the files stored before
-(cmp) and are not changed; only its extract is new (4880 lines "3 sat=", count of
-the filter B pattern). The 16 option files of list L have the line
-"pos1-dynamics      =off" in place of "pos1-dynamics      =on" (same column); the file
-rtk_gps_baselen.conf also has "pos2-basesig       =0.01" in place of "=0.001"
-(Targets). Section 13 (c) was updated for these runs (the five lines in which
-rtk_multi_kin.conf differs from rtk_gps_kin.conf, and the sizes of the option files).
+extracts are byte equal (cmp, 51 files). Every run was also made once more without -y
+and -x: the .pos file is byte equal to the stored one, and the events file (not stored)
+to the events file of the run with -y and -x, for all 17 runs (cmp). The .pos and
+.pos.stat of gps_nodyn are byte equal to the files stored before (cmp) and are not
+changed; only its extract is new (4880 lines "3 sat=", count of the filter B pattern).
+The 16 option files of list L have the line "pos1-dynamics =off" in place of
+"pos1-dynamics =on" (same column); the file rtk_gps_baselen.conf also has "pos2-basesig
+=0.01" in place of "=0.001" (Targets). Section 13 (c) was updated for these runs (the
+five lines in which rtk_multi_kin.conf differs from rtk_gps_kin.conf, and the sizes of
+the option files).
 
-Targets. Five runs have a start value that may change (the run gps_baselen was added when the runs were made again). This table lists every value that was
-tried, in order, and what the run gave. The runs were made with the commands above;
-the output of the values that were not kept is not stored. Every count below is on the new runs, except the counts that the entry gps_mask gives for the
-old run with dynamics.
+Targets. Five runs have a start value that may change (the run gps_baselen was added
+when the runs were made again). This table lists every value that was tried, in order,
+and what the run gave. The runs were made with the commands above; the output of the
+values that were not kept is not stored. Every count below is on the new runs, except
+the counts that the entry gps_mask gives for the old run with dynamics.
 
   gps_reject  pos2-rejphase=0.02, pos2-rejcode=2: 1751 lines "outlier rejected" (message
               1378) and 764 lines $SAT with rejc 2 or more (the bias state of that
@@ -1627,34 +1626,36 @@ old run with dynamics.
               869 to 876). Target met. Kept; no other value was tried.
   gps_gf      pos2-slipthres=0.01: 28 lines "slip detected GF jump" (message 747).
               Target met. Kept; no other value was tried.
-  gps_mask    Made again on 2026-12-06 with pos1-dynamics=off. The old
-              target (an epoch with Q=4 or a line "not enough double-differenced
-              residual", message 2097) is met by no value without dynamics:
-              pos1-elmask 35, 40, 45 and 30 gave 72, 61, 28 and 92 solution lines,
-              all Q=2, with 48, 59, 92 and 28 lines "point pos error" and no line
-              2097 (the output of 35, 40 and 45 is not stored). Without dynamics
-              rtkpos returns at line 2379 when pntpos fails, so relpos runs only
-              with 4 or more rover satellites, and in each such epoch the base has
-              the same satellites above the mask (4 or 5; measured on the full trace, not stored). The 4 lines 2097 of the old run with
-              dynamics came from the rejection of all 16 residuals (v up to
-              84472 m), not from the mask. New target: fewer solution lines than gps_nodyn (92 against
+  gps_mask Made again on 2026-12-06 with pos1-dynamics=off. The old target (an epoch
+              with Q=4 or a line "not enough double-differenced residual", message 2097)
+              is met by no value without dynamics: pos1-elmask 35, 40, 45 and 30 gave
+              72, 61, 28 and 92 solution lines, all Q=2, with 48, 59, 92 and 28 lines
+              "point pos error" and no line 2097 (the output of 35, 40 and 45 is not
+              stored). Without dynamics rtkpos returns at line 2379 when pntpos fails,
+              so relpos runs only with 4 or more rover satellites, and in each such
+              epoch the base has the same satellites above the mask (4 or 5; measured on
+              the full trace, not stored). The 4 lines 2097 of the old run with dynamics
+              came from the rejection of all 16 residuals (v up to 84472 m), not from
+              the mask. New target: fewer solution lines than gps_nodyn (92 against
               115), each epoch without a line has a line "point pos error" (28, all
-              "gdop error": 23 with 4 and 5 with 5 satellites), and no $SAT line
-              below 30 degrees (0 of 822). Target met. Kept: 30, the value of the earlier runs. Message 2097 is in no stored run; Q=4 is in the run
-              gps_reject (78 lines, each with ns below 4).
+              "gdop error": 23 with 4 and 5 with 5 satellites), and no $SAT line below
+              30 degrees (0 of 822). Target met. Kept: 30, the value of the earlier
+              runs. Message 2097 is in no stored run; Q=4 is in the run gps_reject (78
+              lines, each with ns below 4).
   multi_dop   pos2-dopthres=1.0: 5142 lines "slip detected doppler" (message 798).
               Target met. Kept; no other value was tried.
-  gps_baselen Made again on 2026-12-06 with pos1-dynamics=off. Target: (1) the run is sound by the
-              block "Soundness" below (both counts 0); (2) at least 50 solution lines
-              whose position differs from the line of gps_nodyn of the same time by
-              more than 1e-3 m on one local axis (north = delta latitude in rad *
-              6378137, east = delta longitude in rad * 6378137 * cos(latitude), up =
-              delta height). Values of pos2-basesig tried, in order, with the count (a)
-              and (b) of the block "Soundness" and the count of check (2) on the 115
-              solution lines: 0.001 (the value of the earlier runs): 1, 37 and 115, not sound;
-              0.01: 0, 0 and 115, target met, kept; 0.03: 0, 0 and 114 and 0.1: 0, 0
-              and 109 were also run, after 0.01 had passed (not needed; their output
-              is not stored). The output of 0.001 is not stored. The kept value is 0.01. The constraint is a pseudo-measurement of the baseline length
+  gps_baselen Made again on 2026-12-06 with pos1-dynamics=off. Target: (1) the run is
+              sound by the block "Soundness" below (both counts 0); (2) at least 50
+              solution lines whose position differs from the line of gps_nodyn of the
+              same time by more than 1e-3 m on one local axis (north = delta latitude in
+              rad * 6378137, east = delta longitude in rad * 6378137 * cos(latitude), up
+              = delta height). Values of pos2-basesig tried, in order, with the count
+              (a) and (b) of the block "Soundness" and the count of check (2) on the 115
+              solution lines: 0.001 (the value of the earlier runs): 1, 37 and 115, not
+              sound; 0.01: 0, 0 and 115, target met, kept; 0.03: 0, 0 and 114 and 0.1:
+              0, 0 and 109 were also run, after 0.01 had passed (not needed; their
+              output is not stored). The output of 0.001 is not stored. The kept value
+              is 0.01. The constraint is a pseudo-measurement of the baseline length
               with the variance basesig^2 (src/rtkpos.c lines 1146 to 1151); with 0.001
               m (1e-6 m2) the north deviation falls to the mm level and the covariance
               breaks by rounding (see "Soundness").
@@ -1666,8 +1667,14 @@ extract; the number of each message kind of the extract (the 16 templates of sec
 number of $SAT lines with a reject count (the 17th field) of 2 or more. The size is
 in bytes.
 
+Tests. crates/rtklib2-formats/tests/rtk_reference.rs runs the port on each run and
+compares it with the stored files (the test rtk_<run>_agrees_with_the_c_program; for
+gps_kin the test rtk_gps_kin_agrees_at_the_first_epoch), and
+crates/rtklib2-formats/tests/rtk_reference_data.rs checks the counts below on the stored
+files.
+
 Run rtk_gps_kin
-  Purpose:    kinematic, GPS L1+L2, forward, no ambiguity resolution, dynamics on. The base run of S4.
+  Purpose:    kinematic, GPS L1+L2, forward, no ambiguity resolution, dynamics on. The base run of this section.
   Files:      rover, base, navigation = GPS_ROVER, GPS_BASE, GPS_NAV
   Differences from the common option file (section 13): none
   Filter:     B
