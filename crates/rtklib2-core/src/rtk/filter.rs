@@ -170,9 +170,9 @@ mod tests {
         Measurement { v, h: h.to_vec() }
     }
 
-    /// Rule 5, one state and one measurement. P=4, R=4, H=1, v=2, x=1.
-    /// `Q = R + H'PH = 8`, `K = P*H/Q = 0.5`, `x' = 1 + 0.5*2 = 2`,
-    /// `P' = (1 - 0.5*1)*4 = 2` (C `filter_`, 1466-1474). All values are exact in binary.
+    /// One state and one measurement. P=4, R=4, H=1, v=2, x=1. `Q = R + H'PH = 8`,
+    /// `K = P*H/Q = 0.5`, `x' = 1 + 0.5*2 = 2`, `P' = (1 - 0.5*1)*4 = 2` (C `filter_`,
+    /// 1466-1474). All values are exact in binary.
     #[test]
     fn one_state_and_one_measurement() {
         let mut s = States::new();
@@ -182,11 +182,10 @@ mod tests {
         assert_eq!(s.variance(key(0)), 2.0);
     }
 
-    /// Rule 5, two states and a measurement on the second only. x=(1,2), P=[[4,2],[2,4]],
-    /// H=(0,1), R=4, v=2. `F=P*H=(2,4)`, `Q=4+4=8`, `K=F/8=(0.25,0.5)`,
-    /// `x'=(1+0.5, 2+1)=(1.5,3)`, `I-K*H'=[[1,-0.25],[0,0.5]]`,
-    /// `P'=[[4-0.5, 2-1],[1,2]]=[[3.5,1],[1,2]]`: the first state changes only through the
-    /// covariance.
+    /// Two states and a measurement on the second only. x=(1,2), P=[[4,2],[2,4]], H=(0,1),
+    /// R=4, v=2. `F=P*H=(2,4)`, `Q=4+4=8`, `K=F/8=(0.25,0.5)`, `x'=(1+0.5, 2+1)=(1.5,3)`,
+    /// `I-K*H'=[[1,-0.25],[0,0.5]]`, `P'=[[4-0.5, 2-1],[1,2]]=[[3.5,1],[1,2]]`: the first
+    /// state changes only through the covariance.
     #[test]
     fn two_states_and_a_measurement_on_the_second() {
         let mut s = States::new();
@@ -212,9 +211,9 @@ mod tests {
         assert_eq!(t.variance(key(1)), 2.0);
     }
 
-    /// Rule 5 and C 1486: a state with the value 0.0 keeps its value and variance, and a
-    /// coefficient on it is not used; a state with the variance 0.0 is also left out. The
-    /// held state is updated as in the one-state case.
+    /// C 1486: a state with the value 0.0 keeps its value and variance, and a coefficient
+    /// on it is not used; a state with the variance 0.0 is also left out. The held state
+    /// is updated as in the one-state case.
     #[test]
     fn a_state_with_the_value_zero_is_not_updated() {
         let mut s = States::new();
@@ -237,8 +236,8 @@ mod tests {
         assert_eq!(s.variance(bias), 0.0);
     }
 
-    /// Rule 5: two equal rows with R=0 give `Q=[[1,1],[1,1]]`, which has no inverse; the
-    /// error is `SingularMatrix` and the states do not change.
+    /// Two equal rows with R=0 give `Q=[[1,1],[1,1]]`, which has no inverse; the error
+    /// is `SingularMatrix` and the states do not change.
     #[test]
     fn a_singular_matrix_leaves_the_states_unchanged() {
         let mut s = States::new();
@@ -325,8 +324,8 @@ mod tests {
 
     #[test]
     fn the_buffers_have_the_exact_capacity() {
-        // Rule 9 (b): each buffer of `update` has the capacity of its length, and the
-        // builder writes column by column.
+        // Each buffer of `update` has the capacity of its length, and the builder
+        // writes column by column.
         for (rows, cols) in [(29, 29), (29, 36), (36, 36), (3, 1)] {
             let matrix = Matrix::from_fn(rows, cols, |i, j| (i + j * rows) as f64);
             assert_eq!(matrix.data.len(), rows * cols);

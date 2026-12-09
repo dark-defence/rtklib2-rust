@@ -358,7 +358,7 @@ pub(super) mod tests {
         StateKey::Troposphere(receiver, k)
     }
 
-    /// R2, C 608-612: the first call with `Estimate` starts the zenith wet delay of both
+    /// C 608-612: the first call with `Estimate` starts the zenith wet delay of both
     /// receivers with 0.15 and `SQR(std[2])` (0.3 is the default `std[2]`), and no gradient.
     #[test]
     fn udtrop_starts_the_zenith_wet_delay_of_both_receivers() {
@@ -375,7 +375,7 @@ pub(super) mod tests {
         assert_eq!(states.keys().len(), 2);
     }
 
-    /// R2, C 614-616: only `EstimateGradient` starts the two gradients, with 1E-6 and
+    /// C 614-616: only `EstimateGradient` starts the two gradients, with 1E-6 and
     /// `SQR(0.001)`; `initx` clears the covariance, so it is 0.0.
     #[test]
     fn udtrop_starts_the_gradients_only_with_estimate_gradient() {
@@ -398,8 +398,8 @@ pub(super) mod tests {
         assert_eq!(states.keys().len(), 6);
     }
 
-    /// R2, C 619-625: the second call adds the noise with `fabs(tt)`: `SQR(prn[2])*fabs(tt)`
-    /// to the zenith wet delay and `SQR(prn[2]*0.3)*fabs(tt)` to each gradient (`prn[2]` is
+    /// C 619-625: the second call adds the noise with `fabs(tt)`: `SQR(prn[2])*fabs(tt)` to
+    /// the zenith wet delay and `SQR(prn[2]*0.3)*fabs(tt)` to each gradient (`prn[2]` is
     /// 1e-4 by default); the values stay. With `Estimate` no gradient gets a variance.
     #[test]
     fn udtrop_adds_the_noise_with_the_absolute_time_difference() {
@@ -435,7 +435,7 @@ pub(super) mod tests {
         }
     }
 
-    /// R2, C 621-625: C adds the gradient noise to the diagonal of a gradient that is not
+    /// C 621-625: C adds the gradient noise to the diagonal of a gradient that is not
     /// held; the store keeps that variance.
     #[test]
     fn udtrop_adds_the_gradient_noise_also_when_a_gradient_is_not_held() {
@@ -463,7 +463,7 @@ pub(super) mod tests {
         }
     }
 
-    /// R2, C 611-612: a zenith wet delay with the value 0.0 (here made with `init` and then
+    /// C 611-612: a zenith wet delay with the value 0.0 (here made with `init` and then
     /// `set_zero`, which keeps the variance) is started again.
     #[test]
     fn udtrop_starts_a_zenith_wet_delay_with_the_value_zero_again() {
@@ -517,8 +517,8 @@ pub(super) mod tests {
         states
     }
 
-    /// R3, C 1166 and 1178-1180: without gradients the delay is `m_w*x[i]`, the coefficients
-    /// are `m_w, 0, 0`. A gradient state in the store is not read.
+    /// C 1166 and 1178-1180: without gradients the delay is `m_w*x[i]`, the coefficients are
+    /// `m_w, 0, 0`. A gradient state in the store is not read.
     #[test]
     fn prectrop_without_gradients_has_no_gradient_coefficients() {
         let (_, m_w) = niell_mapping(time(), &geodetic(50.0), 0.75);
@@ -535,7 +535,7 @@ pub(super) mod tests {
         assert_eq!(dtdx, [m_w, 0.0, 0.0]);
     }
 
-    /// R3, C 1166-1180 in C order (the helper `c_prectrop`): `cotz=1.0/tan(el)`,
+    /// C 1166-1180 in C order (the helper `c_prectrop`): `cotz=1.0/tan(el)`,
     /// `grad_n=m_w*cotz*cos(az)`, `grad_e=m_w*cotz*sin(az)`, `m_w+=grad_n*x[i+1]+grad_e*x[i+2]`,
     /// `dtdx[1]=grad_n*x[i]`, `dtdx[2]=grad_e*x[i]`, `dtdx[0]=m_w`, result `m_w*x[i]`.
     #[test]
@@ -561,7 +561,7 @@ pub(super) mod tests {
         assert!(dtdx[1] != 0.0 && dtdx[2] != 0.0);
     }
 
-    /// R3, C 1168 and `nmf` (`src/rtkcmn.c:3836-3839`): at and below the horizon the wet
+    /// C 1168 and `nmf` (`src/rtkcmn.c:3836-3839`): at and below the horizon the wet
     /// mapping is 0.0, and the gradient terms are not made (the elevation is not above 0).
     #[test]
     fn prectrop_is_zero_at_and_below_the_horizon() {
@@ -580,7 +580,7 @@ pub(super) mod tests {
         }
     }
 
-    /// R3, `tropmapf` (`src/rtkcmn.c:3881-3884`): above 20000 m the wet mapping is 0.0.
+    /// `tropmapf` (`src/rtkcmn.c:3881-3884`): above 20000 m the wet mapping is 0.0.
     #[test]
     fn prectrop_is_zero_above_the_height_limit() {
         let states = with_zenith(0.125, Some((0.0625, -0.03125)));
@@ -618,7 +618,7 @@ pub(super) mod tests {
         StateKey::Ionosphere(satellite)
     }
 
-    /// R3, C 585-590: two common satellites without a state start with 1E-6 and
+    /// C 585-590: two common satellites without a state start with 1E-6 and
     /// `SQR(std[1]*bl/1E4)` (`std[1]` is 0.03 by default); a held satellite that is not
     /// in the list keeps its value and variance (no noise).
     #[test]
@@ -644,9 +644,9 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(9))), 0.25);
     }
 
-    /// R3, C 592-596: a held state gets `SQR(prn[1]*bl/1E4*cos(el))*fabs(tt)` (`prn[1]` is
-    /// 1e-3 by default) with `el` of the single point position of the satellite, 0.0 without
-    /// one; the values stay.
+    /// C 592-596: a held state gets `SQR(prn[1]*bl/1E4*cos(el))*fabs(tt)` (`prn[1]` is 1e-3
+    /// by default) with `el` of the single point position of the satellite, 0.0 without one;
+    /// the values stay.
     #[test]
     fn udion_adds_the_noise_with_the_elevation_factor() {
         let mut states = States::new();
@@ -672,7 +672,7 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(2))), 0.25 + (n2 * n2) * 30.0);
     }
 
-    /// R3, C 579-584 and 590: a held state is set to 0.0 (the variance stays) only when both
+    /// C 579-584 and 590: a held state is set to 0.0 (the variance stays) only when both
     /// outage counters are above 120; with the satellite common it starts again in the same
     /// call.
     #[test]

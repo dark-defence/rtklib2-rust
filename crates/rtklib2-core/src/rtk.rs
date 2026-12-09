@@ -1092,7 +1092,7 @@ mod tests {
         assert_eq!(o.acceleration_variance_limit, 0.25); // 218 thresar[1]
     }
 
-    /// Rule 2: the default is accepted.
+    /// The default is accepted.
     #[test]
     fn validate_accepts_the_default() {
         assert_eq!(RtkOptions::default().validate(), Ok(()));
@@ -1112,205 +1112,205 @@ mod tests {
         assert_eq!(o.validate(), Err(Error::InvalidOptions));
     }
 
-    /// Rule 2: zero frequencies.
+    /// Zero frequencies.
     #[test]
     fn validate_rejects_zero_frequencies() {
         rejects(|o| o.frequencies = 0);
     }
 
-    /// Rule 2: five frequencies.
+    /// Five frequencies.
     #[test]
     fn validate_rejects_five_frequencies() {
         rejects(|o| o.frequencies = 5);
     }
 
-    /// Rule 2: zero iterations.
+    /// Zero iterations.
     #[test]
     fn validate_rejects_zero_iterations() {
         rejects(|o| o.iterations = 0);
     }
 
-    /// Rule 2: a nan elevation mask.
+    /// A nan elevation mask.
     #[test]
     fn validate_rejects_a_nan_elevation_mask() {
         rejects(|o| o.elevation_mask = f64::NAN);
     }
 
-    /// Rule 2: an infinite snr max.
+    /// An infinite snr max.
     #[test]
     fn validate_rejects_an_infinite_snr_max() {
         rejects(|o| o.snr_max = f64::INFINITY);
     }
 
-    /// Rule 2: a nan max age.
+    /// A nan max age.
     #[test]
     fn validate_rejects_a_nan_max_age() {
         rejects(|o| o.max_age = f64::NAN);
     }
 
-    /// Rule 2: an infinite bias std.
+    /// An infinite bias std.
     #[test]
     fn validate_rejects_an_infinite_bias_std() {
         rejects(|o| o.bias_std = f64::INFINITY);
     }
 
-    /// Rule 2: a nan error ratio.
+    /// A nan error ratio.
     #[test]
     fn validate_rejects_a_nan_error_ratio() {
         rejects(|o| o.error_ratio[3] = f64::NAN);
     }
 
-    /// Rule 2: a nan gf threshold.
+    /// A nan gf threshold.
     #[test]
     fn validate_rejects_a_nan_gf_threshold() {
         rejects(|o| o.slip_threshold_gf = Some(f64::NAN));
     }
 
-    /// Rule 2: an infinite baseline length.
+    /// An infinite baseline length.
     #[test]
     fn validate_rejects_an_infinite_baseline_length() {
         rejects(|o| o.baseline = Some(BaselineConstraint::new(f64::INFINITY, 1.0)));
     }
 
-    /// Rule 2: a negative bias std.
+    /// A negative bias std.
     #[test]
     fn validate_rejects_a_negative_bias_std() {
         rejects(|o| o.bias_std = -1.0);
     }
 
-    /// Rule 2: a negative ionosphere std.
+    /// A negative ionosphere std.
     #[test]
     fn validate_rejects_a_negative_ionosphere_std() {
         rejects(|o| o.ionosphere_std = -1.0);
     }
 
-    /// Rule 2: a negative troposphere std.
+    /// A negative troposphere std.
     #[test]
     fn validate_rejects_a_negative_troposphere_std() {
         rejects(|o| o.troposphere_std = -1.0);
     }
 
-    /// Rule 2: a negative bias noise.
+    /// A negative bias noise.
     #[test]
     fn validate_rejects_a_negative_bias_noise() {
         rejects(|o| o.bias_noise = -1e-4);
     }
 
-    /// Rule 2: a negative ionosphere noise.
+    /// A negative ionosphere noise.
     #[test]
     fn validate_rejects_a_negative_ionosphere_noise() {
         rejects(|o| o.ionosphere_noise = -1e-4);
     }
 
-    /// Rule 2: a negative troposphere noise.
+    /// A negative troposphere noise.
     #[test]
     fn validate_rejects_a_negative_troposphere_noise() {
         rejects(|o| o.troposphere_noise = -1e-4);
     }
 
-    /// Rule 2: a negative horizontal acceleration noise.
+    /// A negative horizontal acceleration noise.
     #[test]
     fn validate_rejects_a_negative_horizontal_acceleration_noise() {
         rejects(|o| o.acceleration_noise_horizontal = -0.1);
     }
 
-    /// Rule 2: a negative vertical acceleration noise.
+    /// A negative vertical acceleration noise.
     #[test]
     fn validate_rejects_a_negative_vertical_acceleration_noise() {
         rejects(|o| o.acceleration_noise_vertical = -0.1);
     }
 
-    /// Rule 2: a negative error ratio.
+    /// A negative error ratio.
     #[test]
     fn validate_rejects_a_negative_error_ratio() {
         rejects(|o| o.error_ratio[2] = -300.0);
     }
 
-    /// Rule 2: a negative acceleration variance limit.
+    /// A negative acceleration variance limit.
     #[test]
     fn validate_rejects_a_negative_acceleration_variance_limit() {
         rejects(|o| o.acceleration_variance_limit = -0.25);
     }
 
-    /// Rule 2: a negative max age.
+    /// A negative max age.
     #[test]
     fn validate_rejects_a_negative_max_age() {
         rejects(|o| o.max_age = -30.0);
     }
 
-    /// Rule 2: a negative phase innovation limit.
+    /// A negative phase innovation limit.
     #[test]
     fn validate_rejects_a_negative_phase_innovation_limit() {
         rejects(|o| o.max_innovation_phase = -5.0);
     }
 
-    /// Rule 2: a negative code innovation limit.
+    /// A negative code innovation limit.
     #[test]
     fn validate_rejects_a_negative_code_innovation_limit() {
         rejects(|o| o.max_innovation_code = -30.0);
     }
 
-    /// Rule 2: a negative phase error.
+    /// A negative phase error.
     #[test]
     fn validate_rejects_a_negative_phase_error() {
         rejects(|o| o.phase_error = -0.003);
     }
 
-    /// Rule 2: a negative phase error elevation.
+    /// A negative phase error elevation.
     #[test]
     fn validate_rejects_a_negative_phase_error_elevation() {
         rejects(|o| o.phase_error_elevation = -0.003);
     }
 
-    /// Rule 2: a negative phase error baseline.
+    /// A negative phase error baseline.
     #[test]
     fn validate_rejects_a_negative_phase_error_baseline() {
         rejects(|o| o.phase_error_baseline = -1.0);
     }
 
-    /// Rule 2: a negative snr error.
+    /// A negative snr error.
     #[test]
     fn validate_rejects_a_negative_snr_error() {
         rejects(|o| o.snr_error = -1.0);
     }
 
-    /// Rule 2: a negative clock stability.
+    /// A negative clock stability.
     #[test]
     fn validate_rejects_a_negative_clock_stability() {
         rejects(|o| o.clock_stability = -5e-12);
     }
 
-    /// Rule 2: a negative gf threshold.
+    /// A negative gf threshold.
     #[test]
     fn validate_rejects_a_negative_gf_threshold() {
         rejects(|o| o.slip_threshold_gf = Some(-0.05));
     }
 
-    /// Rule 2: a negative doppler threshold.
+    /// A negative doppler threshold.
     #[test]
     fn validate_rejects_a_negative_doppler_threshold() {
         rejects(|o| o.slip_threshold_doppler = Some(-1.0));
     }
 
-    /// Rule 2: a negative baseline length.
+    /// A negative baseline length.
     #[test]
     fn validate_rejects_a_negative_baseline_length() {
         rejects(|o| o.baseline = Some(BaselineConstraint::new(-1.0, 1.0)));
     }
 
-    /// Rule 2: a negative baseline sigma.
+    /// A negative baseline sigma.
     #[test]
     fn validate_rejects_a_negative_baseline_sigma() {
         rejects(|o| o.baseline = Some(BaselineConstraint::new(1.0, -1.0)));
     }
 
-    /// Rule 2: a negative infinity in a field that may be negative.
+    /// A negative infinity in a field that may be negative.
     #[test]
     fn validate_rejects_a_negative_infinite_elevation_mask() {
         rejects(|o| o.elevation_mask = f64::NEG_INFINITY);
     }
 
-    /// Rule 2: a negative error ratio of the first frequency.
+    /// A negative error ratio of the first frequency.
     #[test]
     fn validate_rejects_a_negative_error_ratio_of_the_first_frequency() {
         rejects(|o| o.error_ratio[0] = -300.0);
