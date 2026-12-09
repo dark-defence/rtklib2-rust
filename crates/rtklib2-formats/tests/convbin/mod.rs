@@ -212,6 +212,13 @@ impl UbxLog {
 /// with a negative return (`src/convrnx.c:1405`, `src/convrnx.c:1415`). Other messages
 /// are skipped.
 pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
+    decode_ubx_log_with_state(bytes).0
+}
+
+/// The same as `decode_ubx_log`, and the `SfrbxDecoder` at the end of the log, for the
+/// values that the decoder keeps as C keeps them in `raw->nav` (the Galileo ionosphere,
+/// `src/rcv/ublox.c:982`).
+pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
     let mut reader = FrameReader::new();
     reader.push(bytes);
     let mut rawx_decoder = RawxDecoder::new();
@@ -248,7 +255,7 @@ pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
             }
         }
     }
-    log
+    (log, sfrbx_decoder)
 }
 
 /// The `gnssId` of Galileo: `case 2: return SYS_GAL` of `ubx_sys` (`src/rcv/ublox.c:169`).

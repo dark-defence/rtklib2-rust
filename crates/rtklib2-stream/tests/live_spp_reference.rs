@@ -396,7 +396,12 @@ fn check_live(options: SppOptions, shown: &[System]) {
         .log
         .nav
         .iter()
-        .filter(|event| !matches!(event, NavEvent::Klobuchar(_)))
+        .filter(|event| {
+            matches!(
+                event,
+                NavEvent::Ephemeris(_) | NavEvent::GlonassEphemeris(_)
+            )
+        })
         .count();
     let live_ephemeris = run
         .events
