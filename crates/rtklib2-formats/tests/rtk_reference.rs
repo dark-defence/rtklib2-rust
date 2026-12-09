@@ -745,8 +745,8 @@ fn rtk_gps_niter_agrees_with_the_c_program() {
 /// `RtkIonosphere::Estimate`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage resets; its
 /// trace extract has the `3 sat=` lines (filter B). The rules and the information are those of
 /// [`check_pair_run`]. Source: the stored `rtk_gps_iono.pos` (115 lines), its trace extract (5
-/// "point pos error", 2 "3 udbias" lines) and its option file (`commands.txt`, section 14, lines
-/// 1878-1898). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the
+/// "point pos error", 2 "3 udbias" lines) and its option file (`commands.txt`, section 14, run
+/// `rtk_gps_iono`). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the
 /// largest of the six deviation differences, is 8.460e-5 in the debug build, 4.999e-5 in the
 /// release build, 8.859e-5 in the debug build with the probe (each diagonal value of `R` times
 /// `1 + 2^-52`) and 8.791e-5 in the release build with the probe (macOS ARM64); D is not above half
@@ -760,11 +760,11 @@ fn rtk_gps_iono_agrees_with_the_c_program() {
 /// `RtkTroposphere::Estimate`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage resets, no
 /// `3 sat=` line (filter A). The rules and the information are those of [`check_pair_run`].
 /// Source: the stored `rtk_gps_ztd.pos` (115 lines), its trace extract (5 "point pos error") and
-/// its option file (`commands.txt`, section 14, lines 1900-1920). The six deviations are a rule,
-/// within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six deviation differences, is
-/// 1.346e-4 in the debug build, 4.997e-5 in the release build, 8.762e-5 in the debug build with
-/// the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.079e-4 in the release build
-/// with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of the four
+/// its option file (`commands.txt`, section 14, run `rtk_gps_ztd`). The six deviations are a
+/// rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six deviation differences,
+/// is 1.346e-4 in the debug build, 4.997e-5 in the release build, 8.762e-5 in the debug build
+/// with the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.079e-4 in the release
+/// build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of the four
 /// builds.
 #[test]
 fn rtk_gps_ztd_agrees_with_the_c_program() {
@@ -775,12 +775,12 @@ fn rtk_gps_ztd_agrees_with_the_c_program() {
 /// `est-ztdgrad`: `RtkTroposphere::EstimateGradient`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of
 /// C; 2 outage resets, no `3 sat=` line (filter A). The rules and the information are those of
 /// [`check_pair_run`]. Source: the stored `rtk_gps_ztdgrad.pos` (115 lines), its trace extract (5
-/// "point pos error") and its option file (`commands.txt`, section 14, lines 1922-1942). The six
-/// deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six
-/// deviation differences, is 1.682e-4 in the debug build, 5.000e-5 in the release build, 1.838e-4
-/// in the debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.430e-4
-/// in the release build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in
-/// any of the four builds.
+/// "point pos error") and its option file (`commands.txt`, section 14, run `rtk_gps_ztdgrad`).
+/// The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the
+/// six deviation differences, is 1.682e-4 in the debug build, 5.000e-5 in the release build,
+/// 1.838e-4 in the debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and
+/// 1.430e-4 in the release build with the probe (macOS ARM64); D is not above half the bound
+/// (5.0e-4) in any of the four builds.
 #[test]
 fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
     check_pair_run("gps_ztdgrad", RTK_KINEMATIC_DEVIATION_BOUND);
@@ -791,7 +791,7 @@ fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
 /// trace extract has the `3 sat=` lines (filter B, the `Filter:` line of `rtk_gps_iflc` in
 /// `commands.txt`). The rules and the information are those of [`check_pair_run`]. Source: the
 /// stored `rtk_gps_iflc.pos` (115 lines), its trace extract (5 "point pos error", 1 "3 udbias"
-/// line) and its option file (`commands.txt`, section 14, lines 1944-1964). The six deviations
+/// line) and its option file (`commands.txt`, section 14, run `rtk_gps_iflc`). The six deviations
 /// are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six deviation
 /// differences, is 5.019e-5 in the debug build, 4.995e-5 in the release build, 5.019e-5 in the
 /// debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and 5.005e-5 in the
@@ -878,10 +878,10 @@ fn rtk_multi_static_agrees_with_the_c_program() {
 /// of `rtk_multi_dop` in `commands.txt`): 21 outage resets, 9 loss-of-lock slips and 5142 Doppler
 /// slips (all rcv=1). The rules and the information are those of [`check_pair_run`]. The six
 /// deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`: the run is sound (the counts
-/// (a) and (b) are 0 and 0), and a change of one unit in the last place of an input moved the
-/// deviations by at most 7.1e-4 (sdne, information), below the bound (`commands.txt`, paragraph
-/// "Soundness"). Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract
-/// and its option file (`commands.txt`, section 14).
+/// (a) and (b) of `commands.txt`, paragraph "Soundness", are 0 and 0), and a change of each
+/// diagonal value of `R` by one unit in the last place moved the deviations by at most 7.1e-4
+/// (sdne), less than the bound. Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its
+/// trace extract and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_dop_agrees_with_the_c_program() {
     check_pair_run("multi_dop", RTK_KINEMATIC_DEVIATION_BOUND);
@@ -1190,16 +1190,16 @@ fn check_status_run(
 /// `commands.txt` (t); helper `assert_double_differences`), and the numbers within the `TRACE_*`
 /// bounds. The sums of the rows per pass label are the counts of the stored files: `gps_nodyn` 2440
 /// and 2440, `gps_niter` 2440 for each of `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and
-/// `PostFit` (9760 lines), `gps_iono` 2440 and 2440 (`commands.txt` 1896-1897), `gps_iflc` 1220 and
-/// 1220, `gps_baselen` 2440 and 2440 (4880 `3 sat=` lines), `multi_kin` 11530 and 11530
-/// (`commands.txt`, section 14, block `Run rtk_multi_kin`: 23060 `3 sat=` lines; the other multi
-/// runs have none, filter A). `multi_kin` has no `3 constbl` line (`pos2-baselen` 0), so
-/// `assert_baseline_residuals` compares 0 rows with 0 lines in each epoch. The baseline rows
-/// (`assert_baseline_residuals`) equal the `3 constbl` lines of each epoch of every run (the other
-/// runs have none), and `gps_baselen` has 230 of them, 2 for each of its 115 epochs (the 230
-/// `3 constbl` lines of the stored extract). The field "P" is information for `multi_kin`
-/// (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and "x" are rules for every run.
-/// Information: the largest difference of each field.
+/// `PostFit` (9760 lines), `gps_iono` 2440 and 2440 (`commands.txt`, section 14, run
+/// `rtk_gps_iono`, line `extract:`), `gps_iflc` 1220 and 1220, `gps_baselen` 2440 and 2440 (4880
+/// `3 sat=` lines), `multi_kin` 11530 and 11530 (`commands.txt`, section 14, block
+/// `Run rtk_multi_kin`: 23060 `3 sat=` lines; the other multi runs have none, filter A).
+/// `multi_kin` has no `3 constbl` line (`pos2-baselen` 0), so `assert_baseline_residuals` compares
+/// 0 rows with 0 lines in each epoch. The baseline rows (`assert_baseline_residuals`) equal the
+/// `3 constbl` lines of each epoch of every run (the other runs have none), and `gps_baselen` has
+/// 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The
+/// field "P" is information for `multi_kin` (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and
+/// "x" are rules for every run. Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [
