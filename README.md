@@ -15,7 +15,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 53 | 41 | 203 | 297 |
+| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 53 | 42 | 202 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨⬜⬜⬜⬜⬜⬜ | 12 | 6 | 24 | 42 |
@@ -36,7 +36,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Receiver: NovAtel, Unicore | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 4 | 4 |
 | Receiver: Septentrio | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 17 | 17 |
-| Receiver: u-blox | 🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 2 | 3 |
+| Receiver: u-blox | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 1 | 1 | 1 | 3 |
 | SBAS | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟨🟨⬜⬜ | 9 | 4 | 3 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
@@ -58,7 +58,7 @@ have a counted function. Squares split by largest remainder; status above 0 gets
 square at least. A test makes table and this text from the data file.
 
 Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 120, `Partly`
-121, `Planned` 359, `New` 896, `Out` 233.
+122, `Planned` 358, `New` 896, `Out` 233.
 
 - Ported (53, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -66,9 +66,9 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 120, 
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (41, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (42, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (203, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (202, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) have no task and wait for an open project question (column
   `question`).
