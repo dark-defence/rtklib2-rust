@@ -57,11 +57,11 @@
 //!   is an error in both (see `SfrbxDecoder`).
 //! - The UTC parameters of the ionosphere page are not read: no type of the library
 //!   holds them.
-//! - KQ1: the ionosphere and UTC values of a QZSS satellite are not given. C keeps them in
-//!   `ion_qzs` and `utc_qzs` (`src/rcv/ublox.c:881-884`), and C SPP reads `ion_qzs` only with
-//!   the option `IONOOPT_QZS` (`src/pntpos.c:225-229`), which the library does not have. A
-//!   subframe 4 or 5 of a QZSS satellite gives `None`, and its slot is cleared after the
-//!   try as C does (`src/rcv/ublox.c:918-921`).
+//! - KQ1: the UTC values of a QZSS satellite are not given (see above). The ionosphere
+//!   values are: a subframe 4 or 5 of a QZSS satellite gives [`NavEvent::QzssKlobuchar`]
+//!   (C `ion_qzs`, `src/rcv/ublox.c:881-883`), and its slot is cleared after the try as C
+//!   does (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with the option
+//!   `IONOOPT_QZS` (`src/pntpos.c:225-229`), which the library does not have.
 //! - KQ2: a QZSS message of exactly 9 words (the length 52 of the frame, L1S) is not decoded
 //!   here: `SfrbxDecoder` gives `Ok(None)`. C sends it to the SBAS decoder
 //!   (`src/rcv/ublox.c:1212-1215`, out of scope).
@@ -461,10 +461,9 @@ impl GpsLnav {
     ///   record differs from the last one of the satellite in the IODE, the IODC,
     ///   `toe` or `toc` (`src/rcv/ublox.c:861-866`).
     /// - Subframe 4 or 5 starts the ionosphere decoder: the result is a
-    ///   [`NavEvent::Klobuchar`] when a slot holds the page with SV id 56. The slot of
-    ///   the subframe that came in is cleared after the try, with or without a result
-    ///   (`src/rcv/ublox.c:918-921`). A QZSS satellite gives `None` and its slot is cleared
-    ///   (KQ1).
+    ///   [`NavEvent::Klobuchar`] (GPS) or a [`NavEvent::QzssKlobuchar`] (QZSS) when a slot
+    ///   holds the page with SV id 56. The slot of the subframe that came in is cleared
+    ///   after the try, with or without a result (`src/rcv/ublox.c:918-921`).
     ///
     /// `time` resolves the 10-bit week number, see the module documentation.
     pub fn push(
@@ -513,14 +512,16 @@ impl GpsLnav {
             return Some(NavEvent::Ephemeris(eph));
         }
         if id == SUBFRAME_ID_ION_A || id == SUBFRAME_ID_ION_B {
-            // KQ1: no ionosphere values of QZSS; the slot is cleared as C does.
-            let klobuchar = if satellite.system() == System::Gps {
-                decode_klobuchar(buffer)
-            } else {
-                None
-            };
+            // The slot is cleared after the try as C does.
+            let klobuchar = decode_klobuchar(buffer);
             buffer[slot..slot + SUBFRAME_BYTES].fill(0);
-            return klobuchar.map(NavEvent::Klobuchar);
+            return klobuchar.map(|k| {
+                if satellite.system() == System::Qzss {
+                    NavEvent::QzssKlobuchar(k)
+                } else {
+                    NavEvent::Klobuchar(k)
+                }
+            });
         }
         None
     }
@@ -1303,15 +1304,23 @@ pub(crate) mod tests {
         assert_eq!(ephemeris(push_all(&mut GpsLnav::new(), 5, &p)).fit, 4.0);
     }
 
-    /// Outcome rule A9: a QZSS ionosphere page gives `None` (KQ1) and its slot is cleared (C
-    /// `src/rcv/ublox.c:918-921`, as `the_slot_is_cleared_after_the_try`), also the page that
-    /// GPS would decode (subframe 4, data id 2, SV id 56). The page of GPS gives the values.
+    /// Outcome rule A9: a QZSS ionosphere page gives `QzssKlobuchar` with the values and its
+    /// slot is cleared (C `src/rcv/ublox.c:881-883`, `918-921`, as
+    /// `the_slot_is_cleared_after_the_try`). The page of GPS gives `Klobuchar`.
     #[test]
-    fn a_qzss_ionosphere_page_gives_none_and_clears_its_slot() {
+    fn a_qzss_ionosphere_page_gives_its_values_and_clears_its_slot() {
         let mut d = GpsLnav::new();
         for id in [4, 5] {
             let page = ion_page(id, 2, 56, ALPHA, BETA);
-            assert!(d.push(qzss(193), &page, now()).is_none());
+            let Some(NavEvent::QzssKlobuchar(k)) = d.push(qzss(193), &page, now()) else {
+                panic!("expected QzssKlobuchar");
+            };
+            let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
+            let beta_scale = [two(11), two(14), two(16), two(16)];
+            for n in 0..4 {
+                assert_eq!(k.alpha[n], ALPHA[n] as f64 * alpha_scale[n], "alpha {n}");
+                assert_eq!(k.beta[n], BETA[n] as f64 * beta_scale[n], "beta {n}");
+            }
             let slot = usize::try_from(id - 1).unwrap() * 30;
             assert!(
                 d.subframes[&193][slot..slot + 30]

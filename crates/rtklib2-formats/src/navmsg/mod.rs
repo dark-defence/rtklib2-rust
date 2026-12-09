@@ -8,11 +8,13 @@
 //! - `bits` reads and writes bit fields (the one owner of this access; private to
 //!   the crate);
 //! - [`gps_lnav`] decodes the GPS and QZSS legacy navigation message (LNAV) into an
-//!   [`Ephemeris`] and the [`Klobuchar`] ionosphere parameters;
+//!   [`Ephemeris`] and the [`Klobuchar`] ionosphere parameters (GPS and QZSS);
 //! - [`glonass`] decodes the GLONASS navigation strings into a
 //!   [`GlonassEphemeris`];
-//! - [`galileo_inav`] decodes the Galileo I/NAV pages into an [`Ephemeris`];
-//! - [`beidou`] decodes the BeiDou D1 and D2 subframes into an [`Ephemeris`].
+//! - [`galileo_inav`] decodes the Galileo I/NAV pages into an [`Ephemeris`] and keeps
+//!   the [`GalileoIonosphere`] values;
+//! - [`beidou`] decodes the BeiDou D1 and D2 subframes into an [`Ephemeris`] and the
+//!   D1 ionosphere parameters ([`Klobuchar`] form).
 
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
@@ -37,8 +39,26 @@ pub enum NavEvent {
     /// A new broadcast ephemeris of one satellite, in Kepler elements (GPS, QZSS, Galileo and
     /// BeiDou).
     Ephemeris(Ephemeris),
-    /// The ionosphere parameters of the Klobuchar model.
+    /// The ionosphere parameters of the Klobuchar model, GPS (C `ion_gps`).
     Klobuchar(Klobuchar),
+    /// The ionosphere parameters of the Klobuchar model, QZSS (C `ion_qzs`).
+    QzssKlobuchar(Klobuchar),
+    /// The ionosphere parameters of the Klobuchar model, BeiDou D1 (C `ion_cmp`).
+    BeiDouKlobuchar(Klobuchar),
     /// A new broadcast ephemeris of one GLONASS satellite.
     GlonassEphemeris(GlonassEphemeris),
+}
+
+/// The ionosphere values of the Galileo I/NAV word type 5 (C `ion_gal`, `ion[0-3]`).
+///
+/// The values are the coefficients `ai0`, `ai1`, `ai2` of the NeQuick model and the
+/// region flags. The RINEX header gets `ai` only (C `out_iono_sys`, `src/rinex.c:2636`).
+/// It is no [`NavEvent`]: C stores it before the ephemeris test of the same word, so
+/// the decoder keeps the last value (`GalileoInav::ionosphere`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GalileoIonosphere {
+    /// `ai0` in sfu, `ai1` in sfu/degree and `ai2` in sfu/degree^2 (C `ion[0-2]`).
+    pub ai: [f64; 3],
+    /// The 5 region flags as an integer (C `ion[3]`).
+    pub flags: u8,
 }
