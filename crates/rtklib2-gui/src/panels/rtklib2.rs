@@ -1,5 +1,5 @@
-//! The view "rtklib2": the live SPP solution of rtklib2 next to the receiver solution
-//! (RR-34).
+//! The view "rtklib2": the live SPP solution of rtklib2 next to the receiver
+//! solution.
 //!
 //! [`spp_view`] makes every text of the view from the model, so tests check the texts;
 //! [`show`] only draws them. The view makes no request and no status text. It returns the
@@ -46,7 +46,7 @@ const PLOT_EMPTY_TEXT: &str = "no pair yet";
 /// The id of the grid.
 const GRID_ID: &str = "rtklib2_spp_grid";
 
-/// The name of the row of the systems other than GPS that the solution used (RR-78).
+/// The name of the row of the systems other than GPS that the solution used.
 const OTHER_SYSTEMS_NAME: &str = "other systems";
 
 /// Its value when the solution used no system other than GPS and SBAS.
@@ -55,20 +55,20 @@ const NO_OTHER_SYSTEM_TEXT: &str = "none";
 /// The unit of the plot and of the differences.
 const UNIT: &str = "m";
 
-/// The names of the two lines of the plot and their colours (start values of RR-34,
+/// The names of the two lines of the plot and their colours (start values,
 /// `untested`).
 const HORIZONTAL_NAME: &str = "H";
 const UP_NAME: &str = "U";
 const HORIZONTAL_COLOR: egui::Color32 = egui::Color32::from_rgb(66, 133, 244);
 const UP_COLOR: egui::Color32 = egui::Color32::from_rgb(244, 160, 0);
 
-/// Decimals of the time of week of an epoch in s (start value of RR-34, `untested`).
+/// Decimals of the time of week of an epoch in s (start value, `untested`).
 const TOW_DECIMALS: usize = 3;
 
-/// Decimals of `dt` in ms (start value of RR-34, `untested`).
+/// Decimals of `dt` in ms (start value, `untested`).
 const DT_DECIMALS: usize = 1;
 
-/// Decimals of the gap in the no-pair text in ms: as `dt` (start value of RR-34).
+/// Decimals of the gap in the no-pair text in ms: as `dt` (start value).
 const GAP_DECIMALS: usize = DT_DECIMALS;
 
 /// Decimals of the elevation mask in degrees: the mask is a whole number of degrees.
@@ -445,7 +445,7 @@ mod tests {
         update
     }
 
-    // T8: the state text of every state.
+    // The state text of every state.
     #[test]
     fn the_state_texts_follow_the_record() {
         let now = Instant::now();
@@ -464,8 +464,8 @@ mod tests {
             spp_view(&started(), true, false, now).state,
             "rtklib2 SPP is on. It starts when a port is open."
         );
-        // N1: with an epoch kept and no open port the text says so; the rows stay and
-        // are grey once the epoch is stale.
+        // With an epoch kept and no open port the text says so; the rows stay and are
+        // grey once the epoch is stale.
         let mut kept = started();
         kept.on_update(update(1, vec![solved(1.0, ecef(0.0, 0.0, 0.0))], now));
         let later = now + Duration::from_millis(3001);
@@ -491,7 +491,7 @@ mod tests {
             spp_view(&model, true, true, now).state,
             "Waiting for ephemerides (RXM-SFRBX)"
         );
-        // A NavIC record is not a record of a listed system (RR-78 AS4).
+        // A NavIC record is not a record of a listed system.
         let mut navic = update(1, vec![failed(1.5, error.clone())], now);
         navic.store = StoreSummary {
             systems: vec![(System::Navic, 2)],
@@ -502,8 +502,8 @@ mod tests {
             spp_view(&model, true, true, now).state,
             "Waiting for ephemerides (RXM-SFRBX)"
         );
-        // A Galileo record is a record of a listed system now (five systems, RR-78): the
-        // reason of the library, as `Display` gives it.
+        // A Galileo record is a record of a listed system now (five systems): the reason
+        // of the library, as `Display` gives it.
         let mut galileo = update(1, vec![failed(2.0, error.clone())], now);
         galileo.store = StoreSummary {
             systems: vec![(System::Galileo, 4)],
@@ -560,7 +560,7 @@ mod tests {
         let now = Instant::now();
         let mut model = started();
         let view = spp_view(&model, true, true, now);
-        // The five systems of run 5, in the order of `System` (RR-78 AS2).
+        // The five systems of run 5, in the order of `System`.
         assert_eq!(
             view.options,
             "GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg, RAIM off"
@@ -574,7 +574,7 @@ mod tests {
             Some("ephemerides: GPS 9, Galileo 4")
         );
         assert_eq!(view.klobuchar.as_deref(), Some("Klobuchar: yes"));
-        // AS3: a store with every listed system (made-up counts).
+        // A store with every listed system (made-up counts).
         let mut all = update(1, vec![failed(2.0, Error::NoObservations)], now);
         all.store = StoreSummary {
             systems: vec![
@@ -613,8 +613,8 @@ mod tests {
 
     // The rows of a solution with a pair. The receiver is at latitude 0 and longitude 0
     // at 10 m, the solution 1e-5 deg north of it at 10 m: north 1.1057 m (the values of
-    // T7 in `history.rs`, 1.1057428 m, plus 1.7e-6 m for the height), east 0, up about
-    // -1e-7 m, which shows as 0.000 and not as -0.000.
+    // the north test in `history.rs`, 1.1057428 m, plus 1.7e-6 m for the height), east
+    // 0, up about -1e-7 m, which shows as 0.000 and not as -0.000.
     #[test]
     fn the_rows_of_a_solution_with_a_pair() {
         let now = Instant::now();
@@ -663,7 +663,7 @@ mod tests {
         );
     }
 
-    // AS5: the row "other systems" names the systems of `time_offsets` in the order of
+    // The row "other systems" names the systems of `time_offsets` in the order of
     // `System`, not in the order of the solution (GLONASS, Galileo, BeiDou, QZSS is the
     // order of C); an empty list gives "none".
     #[test]

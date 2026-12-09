@@ -14,19 +14,19 @@ use super::{STALE_COLOR, fixed_plot, value_label};
 use crate::history::{EpochSample, HISTORY_WINDOW, History, Reference, local_points, statistics};
 use crate::message::{STALE_LIMIT, is_stale};
 
-/// Height of a time plot in points (start value of RR-24, `untested`).
+/// Height of a time plot in points (start value, `untested`).
 const PLOT_HEIGHT: f32 = 130.0;
-/// Height of the scatter in points (start value of RR-24, `untested`).
+/// Height of the scatter in points (start value, `untested`).
 const SCATTER_HEIGHT: f32 = 300.0;
-/// The colour of the first line of a plot (start value of RR-24, `untested`).
+/// The colour of the first line of a plot (start value, `untested`).
 const LINE_COLOR: egui::Color32 = egui::Color32::from_rgb(66, 133, 244);
-/// The colour of the second accuracy line (start value of RR-24, `untested`).
+/// The colour of the second accuracy line (start value, `untested`).
 const SECOND_LINE_COLOR: egui::Color32 = egui::Color32::from_rgb(244, 160, 0);
-/// The colour of the scatter points (start value of RR-24, `untested`).
+/// The colour of the scatter points (start value, `untested`).
 const POINT_COLOR: egui::Color32 = egui::Color32::from_rgb(15, 157, 88);
-/// The radius of a scatter point in points (start value of RR-24, `untested`).
+/// The radius of a scatter point in points (start value, `untested`).
 const POINT_RADIUS: f32 = 2.5;
-/// Decimals of the mean C/N0 in dB-Hz (start value of RR-24, `untested`).
+/// Decimals of the mean C/N0 in dB-Hz (start value, `untested`).
 const CNO_DECIMALS: usize = 1;
 /// Decimals of the number of satellites: it is a count.
 const SATELLITE_DECIMALS: usize = 0;
@@ -36,7 +36,7 @@ const SCATTER_DATA_ASPECT: f32 = 1.0;
 const PDOP_DECIMALS: usize = 2;
 /// The label of the time axis.
 const TIME_AXIS_LABEL: &str = "s before now";
-/// The start reference of the scatter (start value of RR-24, `untested`).
+/// The start reference of the scatter (start value, `untested`).
 pub(crate) const START_REFERENCE: Reference = Reference::FirstFix;
 /// Text of the line that says that no fix epoch has come.
 const NO_FIX_TEXT: &str = "No fix yet";
