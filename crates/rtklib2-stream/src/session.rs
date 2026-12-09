@@ -563,6 +563,8 @@ mod tests {
     /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
     /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB message of PRN 120 and 42 bytes passes the
     /// length test and is SBAS (`src/rcv/ublox.c:1286-1291`).
+    /// The SBAS frame is pushed twice, so the counts differ (1, 2) and a swap of the two
+    /// fields fails.
     #[test]
     fn rxm_counters_are_copied() {
         let mut session = UbxSppSession::new(SppOptions::default());
