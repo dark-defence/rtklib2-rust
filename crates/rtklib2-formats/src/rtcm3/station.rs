@@ -31,9 +31,16 @@ const COORD_BITS: usize = 38;
 /// Bits after a coordinate that C skips (`i+=38+2`, `src/rtcm3.c:469`).
 const COORD_GAP_BITS: usize = 2;
 
+/// Width of the antenna height (`src/rtcm3.c:510`).
+const ANT_HEIGHT_BITS: usize = 16;
+
 /// Bits of a 1005 body after the number: the exact size (`i+140==rtcm->len*8`,
 /// `src/rtcm3.c:466`).
 const BODY_1005_BITS: usize = 140;
+
+/// Bits of a 1006 body after the number: the smallest size (`i+156<=rtcm->len*8`,
+/// `src/rtcm3.c:504`).
+const BODY_1006_BITS: usize = 156;
 
 /// Step of a coordinate and of the antenna height in m (`rr[j]*0.0001`,
 /// `src/rtcm3.c:490`, `532`).
@@ -47,6 +54,7 @@ const REASON_STATION: &str = "station id invalid";
 
 /// Message numbers of the station messages.
 pub(super) const TYPE_1005: u16 = 1005;
+pub(super) const TYPE_1006: u16 = 1006;
 
 /// The length error of message `number`.
 fn length_error(number: u16) -> Error {
@@ -121,6 +129,22 @@ impl Rtcm3Decoder {
         self.check_station(id, TYPE_1005)?;
         self.set_reference_point(id, itrf, rr, DeltaType::Enu);
         self.station.antenna_height = 0.0;
+        Ok(())
+    }
+
+    /// Message 1006: stationary RTK reference station ARP with antenna height
+    /// (`decode_type1006`, `src/rtcm3.c:498-535`). The size must be at least the size of
+    /// the message.
+    pub(super) fn decode_1006(&mut self, frame: &Rtcm3Frame) -> Result<(), Error> {
+        let buff = frame.buff();
+        if BODY_POS + BODY_1006_BITS > frame.bit_len() {
+            return Err(length_error(TYPE_1006));
+        }
+        let (id, itrf, rr, i) = reference_point(buff, TYPE_1006)?;
+        let height = field(buff, i, ANT_HEIGHT_BITS, TYPE_1006)?;
+        self.check_station(id, TYPE_1006)?;
+        self.set_reference_point(id, itrf, rr, DeltaType::Xyz);
+        self.station.antenna_height = f64::from(height) * POSITION_STEP;
         Ok(())
     }
 }
