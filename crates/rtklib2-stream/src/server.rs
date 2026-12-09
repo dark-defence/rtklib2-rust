@@ -34,9 +34,11 @@
 //! - KD-SV4: `stop` waits until each thread has ended its current call. The stream
 //!   sets the time limit of a call: a TCP server `write` waits up to the timeout for
 //!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
-//!   32 times the timeout. C waits for its one thread with no limit (`strsvrstop`,
-//!   `src/streamsvr.c` line 751); on Windows it waits at most 10 s and goes on (line
-//!   748).
+//!   32 times the timeout. Blocks that still wait in a queue are not written; their
+//!   length is added to `dropped`. C waits for its one thread with no limit
+//!   (`strsvrstop`, `src/streamsvr.c` line 751); on Windows it waits at most 10 s and
+//!   goes on (line 748). C writes each block that it read to every output before it
+//!   reads the next one (lines 507-519), so no block waits at its stop.
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
@@ -46,6 +48,7 @@
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -130,10 +133,13 @@ pub struct StreamStatus {
     /// Bits per second: of the read bytes for the input, of the written bytes for an
     /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
     pub rate_bps: u64,
-    /// Bytes that this stream did not take: blocks dropped while its queue was full
-    /// (KD-SV3), and the part of a block that its `write` did not take. A TCP server
-    /// takes a block when one client takes it (C `writetcpsvr` gives the largest
-    /// count, `src/stream.c` lines 1385 and 1389).
+    /// Bytes that this stream did not take. For an output or a log: blocks dropped
+    /// while its queue was full (KD-SV3), the part of a block that its `write` did not
+    /// take (the whole block when `write` gave `Err`), each block after an `Err` or a
+    /// panic of its thread, and blocks that waited in its queue at the stop (KD-SV4).
+    /// For the input: the same for the bytes of the relay back. A TCP server takes a
+    /// block when one client takes it (C `writetcpsvr` gives the largest count,
+    /// `src/stream.c` lines 1385 and 1389).
     pub dropped: u64,
     /// Last status text of the stream.
     pub message: Option<String>,
@@ -304,6 +310,9 @@ const QUEUE_BLOCKS: usize = 64;
 /// `src/streamsvr.c` line 495).
 const READ_BACK_SIZE: usize = 1024;
 
+/// The message of a stream whose thread panicked.
+const PANIC_TEXT: &str = "thread panicked";
+
 /// Locks a status. A worker that panicked leaves the numbers as they were.
 fn lock(status: &SharedStatus) -> MutexGuard<'_, StreamStatus> {
     status.lock().unwrap_or_else(PoisonError::into_inner)
@@ -429,6 +438,12 @@ impl Worker {
         self.publish();
     }
 
+    /// The stream panicked in a call: no more calls; state `Error`, message `thread
+    /// panicked` (after the next `publish`).
+    fn panicked(&mut self) {
+        self.failed = Some(PANIC_TEXT.to_owned());
+    }
+
     /// Adds the length of `block`, which is not written, to `dropped`.
     fn drop_block(&self, block: &Block) {
         lock(&self.status).dropped += block.len() as u64;
@@ -465,12 +480,17 @@ struct ReadBack {
     relay: Option<Queue>,
 }
 
-/// The loop of an output or a log. A write pass takes the first block, waiting at most
+/// The loop of an output or a log; the thread keeps `queue` after it. A write pass takes the first block, waiting at most
 /// one cycle, then each block that waits already, at most [`QUEUE_BLOCKS`] in one pass;
 /// a block that is taken after the stop is not written but counted as dropped. For an
 /// output, one read back pass follows each write pass, also after a pass with no block
 /// (C `src/streamsvr.c` lines 507-539: every block is written before the read back).
-fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
+fn sink_loop(
+    worker: &mut Worker,
+    queue: &Receiver<Block>,
+    cycle: Duration,
+    back: Option<ReadBack>,
+) {
     let mut buffer = [0u8; READ_BACK_SIZE];
     while !worker.stopped() {
         match queue.recv_timeout(cycle) {
@@ -509,12 +529,12 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
     }
 }
 
-/// The loop of the input: read blocks and give each to every output and to the log
+/// The loop of the input; the thread keeps `relay` after it. Read blocks and give each to every output and to the log
 /// (C `src/streamsvr.c` lines 507-522), write the read back bytes to the input (lines
 /// 533-535), wait the rest of the cycle (line 553).
-fn run_input(
-    mut worker: Worker,
-    relay: Receiver<Block>,
+fn input_loop(
+    worker: &mut Worker,
+    relay: &Receiver<Block>,
     outputs: Vec<Queue>,
     log: Option<Queue>,
     buffer_size: usize,
@@ -542,6 +562,45 @@ fn run_input(
         }
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
     }
+}
+
+/// The thread of an output or a log: the loop, then every block that is left in the
+/// queue until the input has dropped its senders is counted as dropped (KD-SV4). A
+/// panic of the stream sets the state `Error` and the message `thread panicked`.
+fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        sink_loop(&mut worker, &queue, cycle, back);
+    }));
+    if outcome.is_err() {
+        worker.panicked();
+    }
+    for block in queue.iter() {
+        worker.drop_block(&block);
+    }
+    worker.publish();
+}
+
+/// The thread of the input: the loop, which drops the senders of the outputs and the
+/// log when it ends, then every relay back block that is left until the relay back
+/// output has ended is counted as dropped.
+fn run_input(
+    mut worker: Worker,
+    relay: Receiver<Block>,
+    outputs: Vec<Queue>,
+    log: Option<Queue>,
+    buffer_size: usize,
+    cycle: Duration,
+) {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        input_loop(&mut worker, &relay, outputs, log, buffer_size, cycle);
+    }));
+    if outcome.is_err() {
+        worker.panicked();
+    }
+    for block in relay.iter() {
+        worker.drop_block(&block);
+    }
+    worker.publish();
 }
 
 /// Least cycle of the server threads (KD-SV6).
@@ -607,6 +666,11 @@ impl StreamServer {
     /// `config.input.path` sets what the input thread does when the queue of an
     /// output is full (KD-SV3): for a file or standard input it waits, for another
     /// kind it drops the block for that output.
+    ///
+    /// When a stream panics in a call, its thread makes no more calls: the status of
+    /// that stream or log gets the state [`StreamState::Error`] and the message
+    /// `thread panicked`, and each later block for it is added to `dropped` (the block
+    /// of the call that panicked is in no count).
     ///
     /// # Errors
     ///
@@ -691,6 +755,7 @@ impl StreamServer {
             };
             server.spawn(move || run_sink(output_worker, receiver, cycle, Some(back)))?;
         }
+        drop(relay_sender);
         let input_log = log_queues[0].take();
         let buffer_size = options.buffer_size;
         server.spawn(move || {
@@ -727,7 +792,8 @@ impl StreamServer {
     /// Ends every thread, closes the streams and the logs, and gives the last status.
     ///
     /// Waits until each thread has ended its current call (KD-SV4): a stream that
-    /// waits in `write` delays the return up to its own time limit.
+    /// waits in `write` delays the return up to its own time limit. Blocks that still
+    /// wait in a queue are not written; their length is added to `dropped`.
     #[must_use]
     pub fn stop(mut self) -> ServerStatus {
         self.shutdown();
