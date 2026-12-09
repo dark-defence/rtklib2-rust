@@ -350,13 +350,40 @@ impl Reconnect {
     }
 }
 
-/// One accepted client of the server.
+/// One accepted client of the server. `S` is the socket: a `TcpStream`, or a fake in
+/// the unit tests.
 #[derive(Debug)]
-struct Client {
+struct Client<S = TcpStream> {
     /// The socket, in no-wait mode.
-    socket: TcpStream,
+    socket: S,
     /// The IP address text of the peer, without the port (C `inet_ntoa`, line 1317).
     address: String,
+}
+
+/// Writes `bytes` to each client in slot order with [`send_block`] and closes each
+/// client that gives `Err` (C `writetcpsvr` lines 1373-1388). A client that took
+/// nothing stays (C `send_nb` lines 1136-1138). Gives the largest count that one
+/// client took and whether a client was closed.
+fn write_clients<S: NoWait>(
+    slots: &mut [Option<Client<S>>],
+    bytes: &[u8],
+    timeout: Duration,
+) -> (usize, bool) {
+    let mut largest = 0;
+    let mut closed = false;
+    for slot in slots {
+        let Some(client) = slot.as_mut() else {
+            continue;
+        };
+        match send_block(&mut client.socket, bytes, timeout) {
+            Ok(count) => largest = largest.max(count),
+            Err(_) => {
+                *slot = None;
+                closed = true;
+            }
+        }
+    }
+    (largest, closed)
 }
 
 /// A TCP server stream: listens on one address, keeps at most 32 clients.
@@ -519,21 +546,7 @@ impl ByteStream for TcpServerStream {
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
         self.failure.check()?;
         self.accept_clients()?;
-        let timeout = self.timeout;
-        let mut largest = 0;
-        let mut closed = false;
-        for slot in &mut self.slots {
-            let Some(client) = slot.as_mut() else {
-                continue;
-            };
-            match send_block(&mut client.socket, bytes, timeout) {
-                Ok(count) => largest = largest.max(count),
-                Err(_) => {
-                    *slot = None;
-                    closed = true;
-                }
-            }
-        }
+        let (largest, closed) = write_clients(&mut self.slots, bytes, self.timeout);
         if closed {
             self.update_message();
         }
@@ -1284,6 +1297,34 @@ mod tests {
         assert!(text.contains("write timeout"), "{text}");
         assert_eq!(kind_of(result), ErrorKind::TimedOut);
         assert_eq!(socket.modes, [false, true]);
+    }
+
+    // Rule 22: the slot loop of `TcpServerStream::write`. C `writetcpsvr` lines
+    // 1373-1388 and `send_nb` lines 1136-1138.
+    #[test]
+    fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
+        let client = |script: Vec<std::io::Result<usize>>| {
+            Some(Client {
+                socket: FakeSocket::new(script, Duration::ZERO),
+                address: String::new(),
+            })
+        };
+        let full = || vec![Err(ErrorKind::WouldBlock.into())];
+        let mut slots = vec![
+            client(vec![Ok(10)]),
+            None,
+            client(full()),
+            client(vec![Ok(3), Err(ErrorKind::WouldBlock.into())]),
+            client(vec![Err(ErrorKind::ConnectionReset.into())]),
+        ];
+        let result = write_clients(&mut slots, &BLOCK, TIMEOUT_10_S);
+        assert_eq!(result, (10, true));
+        let kept: Vec<bool> = slots.iter().map(Option::is_some).collect();
+        assert_eq!(kept, [true, false, true, false, false]);
+        // A client with a full socket only: nothing taken, nothing closed.
+        let mut slots = vec![client(full())];
+        assert_eq!(write_clients(&mut slots, &BLOCK, TIMEOUT_10_S), (0, false));
+        assert!(slots[0].is_some());
     }
 
     // Rule 23: one write of `send_nowait`.
