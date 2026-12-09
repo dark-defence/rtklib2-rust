@@ -1,11 +1,13 @@
 //! The RTCM 3 legacy observation messages 1004 and 1012 against the C program `convbin` at
 //! the reference commit, on the public file `testdata/rtcm/testglo.rtcm3`.
 //!
-//! Check: `observations_equal_c_output` (the epochs of the decoder, after the rules of
+//! Checks: `observations_equal_c_output` (the epochs of the decoder, after the rules of
 //! `convbin`, equal the observation records of the stored 3.04 file of run t1: values
-//! within half a print step, LLI equal, same epoch count). The run is in section 20 of
-//! `testdata/reference/commands.txt`. Each assert message starts with the id of its check;
-//! search the id in this file to find the check.
+//! within half a print step, LLI equal, same epoch count) and
+//! `glonass_time_of_day_equals_c_epoch_time` (the 1012 messages alone, so that the time of
+//! day is completed from the time of the decoder, give the epoch times of the C file). The
+//! run is in section 20 of `testdata/reference/commands.txt`. Each assert message starts
+//! with the id of its check; search the id in this file to find the check.
 
 mod common;
 mod convbin;
@@ -85,4 +87,40 @@ fn observations_equal_c_output() {
         "O2D one epoch for each 1012 message (the last message of an epoch)"
     );
     convbin::compare_observations_304(&written, &obs, &scanned);
+}
+
+/// T1: only the 1012 frames go to the decoder, so each epoch time comes from the time of
+/// day of the message, completed with the time of the decoder (`adjday_glot`,
+/// `src/rtcm3.c:219-233`), never from a 1004 message. One epoch for each 1012 frame, and its
+/// time equals the time of the epoch of the stored C file (the GLONASS time of day is the
+/// time of the same epoch) within half a print step of the file.
+#[test]
+fn glonass_time_of_day_equals_c_epoch_time() {
+    let bytes = std::fs::read(common::testdata(RTCM_FILE)).expect("test file");
+    let mut reader = Rtcm3Reader::new();
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_calendar(START_TIME).expect("time"));
+    reader.push(&bytes);
+    let mut times = Vec::new();
+    while let Some(frame) = reader.next_frame() {
+        if frame.number() != GLONASS_DUAL {
+            continue;
+        }
+        let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(&frame) else {
+            panic!("T1A a 1012 frame gave no epoch");
+        };
+        times.push(epoch.time);
+    }
+    let obs = convbin::read_obs_304(&common::testdata(C_OBSERVATIONS));
+    assert!(
+        times.len() == obs.epochs.len(),
+        "T1B one epoch for each C epoch"
+    );
+    for (time, epoch) in times.iter().zip(&obs.epochs) {
+        let c_time = Time::from_calendar(epoch.calendar).expect("C epoch time");
+        assert!(
+            (*time - c_time).abs() <= convbin::print_bound(convbin::SECOND_DECIMALS),
+            "T1C the epoch time equals the C file"
+        );
+    }
 }
