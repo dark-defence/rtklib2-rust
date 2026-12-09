@@ -195,12 +195,90 @@ fn local_name(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
         .map(|n| i + n.len())
 }
 
+/// End of the run of ASCII digits that starts at `i`.
+fn digits_end(line: &[u8], i: usize) -> usize {
+    line[i.min(line.len())..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count()
+        + i
+}
+
+/// Plan id: `WP` and digits, or `P`, digits, `.`, digits (whole token).
+fn plan_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    if !edge_before(line, i) {
+        return None;
+    }
+    let end = if line[i..].starts_with(b"WP") {
+        let e = digits_end(line, i + 2);
+        (e > i + 2).then_some(e)
+    } else if line[i] == b'P' {
+        let a = digits_end(line, i + 1);
+        let b = digits_end(line, a + 1);
+        (a > i + 1 && line.get(a) == Some(&b'.') && b > a + 1).then_some(b)
+    } else {
+        None
+    };
+    end.filter(|&e| edge_after(line, e))
+}
+
+/// A word (with optional plural `s`), one blank, then what `rest` accepts from the next
+/// byte; `rest` returns the end of the id. The id ends at a word edge.
+fn word_then(
+    low: &[u8],
+    i: usize,
+    word: &str,
+    rest: impl Fn(usize) -> Option<usize>,
+) -> Option<usize> {
+    if !edge_before(low, i) || !low[i..].starts_with(word.as_bytes()) {
+        return None;
+    }
+    let mut e = i + word.len();
+    if low.get(e) == Some(&b's') {
+        e += 1;
+    }
+    if low.get(e) != Some(&b' ') {
+        return None;
+    }
+    rest(e + 1).filter(|&end| edge_after(low, end))
+}
+
+/// Comment id: `comment` or `comments`, one blank, four or more digits.
+fn comment_id(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
+    word_then(low, i, "comment", |s| {
+        let e = digits_end(low, s);
+        (e >= s + 4).then_some(e)
+    })
+}
+
+/// Question id: `question` or `questions`, one blank, `Q` and digits.
+fn question_id(line: &[u8], low: &[u8], i: usize) -> Option<usize> {
+    word_then(low, i, "question", |s| {
+        let e = digits_end(line, s + 1);
+        (line.get(s) == Some(&b'Q') && e > s + 1).then_some(e)
+    })
+}
+
+/// Dotted amendment id: `A`, digits, `.`, digits (whole token).
+fn dotted_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    if !edge_before(line, i) || line[i] != b'A' {
+        return None;
+    }
+    let a = digits_end(line, i + 1);
+    let b = digits_end(line, a + 1);
+    (a > i + 1 && line.get(a) == Some(&b'.') && b > a + 1 && edge_after(line, b)).then_some(b)
+}
+
 /// The rules in order: id and matcher.
-const RULES: [(&str, Matcher); 4] = [
+const RULES: [(&str, Matcher); 8] = [
     ("G1", task_key),
     ("G2", role_word),
     ("G3", record_phrase),
     ("G4", local_name),
+    ("G5", plan_id),
+    ("G6", comment_id),
+    ("G7", question_id),
+    ("G8", dotted_id),
 ];
 
 /// Hits of one file text. Lines split at LF; one CR at the end of a line is dropped.
