@@ -167,7 +167,7 @@ fn parse_teph(text: &str) -> Time {
 
 // Source: the lines `4 satposs:` of the stored trace. `pr=` is the first non-zero
 // pseudorange over the slots 0 to 3 (`src/ephemeris.c:797`); the trace prints 3
-// decimals. The satellite of a line comes from its C number (R17).
+// decimals. The satellite of a line comes from its C number (`satellite_of_c_number`).
 // The value is `transmission_pseudorange` with the code selection of the epoch, which is
 // the first non-zero slot value of C `satposs`.
 #[test]
@@ -244,8 +244,8 @@ const STR1_SELECTION: [(System, [Option<Code>; 4]); 6] = [
     (System::Navic, [Some(Code::L5A), None, None, None]),
 ];
 
-// Rule 4: every epoch has the same selection, equal to the table; the index 4 has none.
-// The table is checked here against the lines of the header of the stored file too: the
+// Every epoch has the same selection, equal to the table; the index 4 has none. The
+// table is checked here against the lines of the header of the stored file too: the
 // codes of its `C` types are all listed, so the codes of the table must be among them.
 #[test]
 fn str1_every_epoch_has_the_selection_of_the_c_rule() {
@@ -279,14 +279,15 @@ fn str1_every_epoch_has_the_selection_of_the_c_rule() {
     assert_eq!(first.code(System::Sbas, 0), None);
 }
 
-// Rule 4, counts. A record counts when the selected code of its system and the index has
-// no pseudorange while another code of the same index has one. Expected at index 0:
-// QZSS 360 (J04, J08, J09: 120 each; no C1C in the file) and GLONASS 1 (R02 at 00:03:30,
-// only C1P): `testdata/reference/commands.txt` and a count by hand. The selection gives
-// no value for them, the per-satellite rule gives one. The stored trace has no
-// `4 satposs` line for R02 (C number 34) at 00:03:30: C has no slot value there. The
-// counts of the indexes 1 to 3 are printed, with the counts of the records where
-// `best_pseudorange` gives a code without a priority (0 at index 0).
+// Counts. A record counts when the selected code of its system and the index has no
+// pseudorange while another code of the same index has one. Expected at index 0: QZSS
+// 360 (J04, J08, J09: 120 each; no C1C in the file) and GLONASS 1 (R02 at 00:03:30, only
+// C1P): `testdata/reference/commands.txt` and a count by hand. The selection gives no
+// value for them, the per-satellite rule gives one. The stored trace has no `4 satposs`
+// line for R02 (C number 34) at 00:03:30: C has no slot value there. The counts of the
+// indexes 1 to 3 are printed, with the counts of the records where `best_pseudorange`
+// gives a code without a priority (0 at index 0: C gives no slot to a code without a
+// priority, `src/rinex.c:1028`).
 #[test]
 fn str1_slot_value_counts_per_frequency_index() {
     let obs = stored_obs();
@@ -787,7 +788,8 @@ fn a_field_after_the_end_of_a_short_line_is_blank() {
 // Source: `decode_obsdata`, `src/rinex.c:834` (`lli=str2num(buff,j+14,1)&3`) and `:914`
 // (`val[i]==0.0&&lli[i]==0` is skipped). A field with a blank value and an LLI digit
 // whose low two bits are 0 (4) is empty; digits 1, 3 and 5 are not. The reader stores
-// the whole digit (the S2 rule of `SignalObs::lli`; C keeps only the low two bits).
+// the whole digit (the rule of `SignalObs::lli`: a file reader gives the digit of the
+// file; C keeps only the low two bits).
 #[test]
 fn lli_low_two_bits_decide_whether_a_field_is_empty() {
     let types = [('G', &["L1C", "L2W"][..])];
@@ -936,8 +938,8 @@ fn flags_4_and_5_count_all_their_lines_in_a_rinex_3_file() {
 }
 
 // Source: `sortobs`, `src/rtkcmn.c:3097-3104` (time, receiver, satellite number) and the
-// order of the C satellite numbers (R17: GPS, GLONASS, Galileo, QZSS, BeiDou, NavIC).
-// The epochs and the records stand in the reverse order in the file.
+// order of the C satellite numbers (GPS, GLONASS, Galileo, QZSS, BeiDou, NavIC). The
+// epochs and the records stand in the reverse order in the file.
 #[test]
 fn epochs_and_records_come_out_in_time_and_satellite_order() {
     let types = [
@@ -1018,9 +1020,10 @@ fn a_header_without_interval_and_last_obs_reads() {
     assert_eq!(parse(&plain_text).unwrap().epochs.len(), 1);
 }
 
-// The version range: 3.00 to 3.05 are read; RINEX 4 and the numbers between 2.99 and
-// 3.00 give `UnsupportedVersion` (C reads any version above 2.99 with the version 3
-// rules, `src/rinex.c:771`).
+// Known difference D9 of `rtklib2_formats::rinex::read_obs`, the version range: 3.00
+// to 3.05 are read; RINEX 4 and the numbers between 2.99 and 3.00 give
+// `UnsupportedVersion` (C reads any version above 2.99 with the version 3 rules,
+// `src/rinex.c:771`).
 #[test]
 fn versions_3_00_to_3_05_are_read_and_others_are_not() {
     for version in ["3.00", "3.01", "3.02", "3.03", "3.04", "3.05", "2.99"] {
@@ -1132,10 +1135,10 @@ fn rinex_2_file(version: &str, first_type: &str) -> String {
     .concat()
 }
 
-// Rule 5 (c). Source: `convcode`, `src/rinex.c:278-281` (C1 is 1C up to 2.11),
-// `:270-273` (P1 is 1W for GPS) and `:295-297` (CA is 1C from 2.12); C 850 and 858-910:
-// up to 2.11 the slot is the frequency index and the better of two codes of one index
-// fills it, which is `best_pseudorange` (no selection); from 2.12 the slot of `set_index`.
+// Source: `convcode`, `src/rinex.c:278-281` (C1 is 1C up to 2.11), `:270-273` (P1 is 1W
+// for GPS) and `:295-297` (CA is 1C from 2.12); C 850 and 858-910: up to 2.11 the slot is
+// the frequency index and the better of two codes of one index fills it, which is
+// `best_pseudorange` (no selection); from 2.12 the slot of `set_index`.
 #[test]
 fn the_selection_of_a_rinex_2_file_depends_on_the_version() {
     // 2.11: no selection; G02 has only P1 and gets a pseudorange by the per-satellite rule.
@@ -1180,7 +1183,7 @@ fn the_selection_of_a_rinex_2_file_depends_on_the_version() {
     }
 }
 
-// Rule 5 (c): a version 3 file has a selection, in every epoch.
+// A version 3 file has a selection, in every epoch.
 #[test]
 fn a_rinex_3_file_has_a_selection_in_every_epoch() {
     let types = [('G', &["C1C", "L1C"][..])];
@@ -1200,8 +1203,8 @@ fn a_rinex_3_file_has_a_selection_in_every_epoch() {
     }
 }
 
-// Rule 5 (d). Source: `readrnxobsb`, `src/rinex.c:1077-1098` (`set_index` at each call)
-// and `:1120-1124` (a flag 3 or 4 record is decoded in that call, so it counts from the
+// Source: `readrnxobsb`, `src/rinex.c:1077-1098` (`set_index` at each call) and
+// `:1120-1124` (a flag 3 or 4 record is decoded in that call, so it counts from the
 // next call). The flag 4 record changes the GPS list from C1C to C2W; Galileo stays.
 #[test]
 fn a_flag_4_record_changes_the_selection_of_the_later_epochs_for_one_system() {
@@ -1475,8 +1478,8 @@ fn the_stored_file_is_read_by_a_reader_and_a_path_alike() {
     assert_eq!(&read_obs(crlf.as_bytes()).unwrap(), stored_obs());
 }
 
-// Rule 5: GAL and QZS times are not changed in a RINEX 2 file either (C converts only
-// UTC, `src/rinex.c:1170`); GLO is.
+// GAL and QZS times are not changed in a RINEX 2 file either (C converts only UTC,
+// `src/rinex.c:1170`); GLO is.
 #[test]
 fn galileo_and_qzss_time_are_not_changed_in_a_rinex_2_file() {
     let text = |time_system: &str| {
@@ -1507,9 +1510,9 @@ fn galileo_and_qzss_time_are_not_changed_in_a_rinex_2_file() {
     }
 }
 
-// Rule 5, LLI. A pseudorange field has no LLI in C results (`decode_obsdata`,
-// `src/rinex.c:916-917`: C stores 0.0 for a blank pseudorange with LLI bits, and every
-// C user reads 0.0 as no value, `src/ephemeris.c:797`, `src/pntpos.c:123`). So a blank
+// LLI. A pseudorange field has no LLI in C results (`decode_obsdata`,
+// `src/rinex.c:916-917`: C stores 0.0 for a blank pseudorange with LLI bits, and every C
+// user reads 0.0 as no value, `src/ephemeris.c:797`, `src/pntpos.c:123`). So a blank
 // pseudorange with the digit 1 gives no pseudorange and no signal; a blank phase with the
 // digit 1 gives a signal with the LLI (see `lli_low_two_bits_decide_...`).
 #[test]

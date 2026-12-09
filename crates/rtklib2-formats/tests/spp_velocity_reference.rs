@@ -114,8 +114,8 @@ struct Compared {
     one_step: [usize; 3],
 }
 
-/// Rules 1 and 2: the premise that the 15 fields of the velocity file equal those of the file
-/// of the earlier run, then, for each epoch, the position values of R16, `velocity` is `Some`
+/// The premise that the 15 fields of the velocity file equal those of the file of the earlier
+/// run, then, for each epoch, the position values (`assert_pos_line`), `velocity` is `Some`
 /// and the velocity and its deviations are within the bounds of the velocity columns.
 fn compare_velocity(
     name: &str,
@@ -193,7 +193,7 @@ fn compare_velocity(
     compared
 }
 
-/// Rule 1: the velocity of the clean hour agrees with `spp_vel_str1.pos` in every epoch.
+/// The velocity of the clean hour agrees with `spp_vel_str1.pos` in every epoch.
 #[test]
 fn the_velocity_of_the_clean_hour_agrees_with_c() {
     let epochs = clean_epochs();
@@ -205,7 +205,7 @@ fn the_velocity_of_the_clean_hour_agrees_with_c() {
     compare_velocity("spp_vel_str1.pos", &results, &lines, &earlier);
 }
 
-/// Rule 2: the velocity after RAIM agrees with `spp_raim_vel_fault.pos` in every epoch, and
+/// The velocity after RAIM agrees with `spp_raim_vel_fault.pos` in every epoch, and
 /// `raim_excluded` is the satellite of the line `excluded by raim` of the epoch.
 #[test]
 fn the_velocity_with_raim_agrees_with_c() {
@@ -251,9 +251,10 @@ fn solve_first_epoch(epoch: &ObsEpoch) -> Solution {
 }
 
 /// W1: the Doppler of a record is the one of the code that the code selection of the epoch
-/// gives (`SatObs::doppler`, C `src/rinex.c:1034-1036`; O1 of `obs.rs`), also in the engine:
-/// `Spp::solve` passes the selection of the epoch. A record whose selected code has a
-/// pseudorange and no Doppler, and whose other code of the frequency index 0 has a Doppler
+/// gives (`SatObs::doppler`, C `src/rinex.c:1034-1036`; test
+/// `o1_doppler_with_a_selection_is_the_one_of_the_selected_code` of `obs.rs`), also in the
+/// engine: `Spp::solve` passes the selection of the epoch. A record whose selected code has
+/// a pseudorange and no Doppler, and whose other code of the frequency index 0 has a Doppler
 /// that is far off, gives no row (`D[0]` stays 0 from the reset of the record,
 /// `src/rinex.c:843`, and `resdop` skips the record, `src/pntpos.c:565`). The expected
 /// velocity is the one of the same epoch without any Doppler of that record.

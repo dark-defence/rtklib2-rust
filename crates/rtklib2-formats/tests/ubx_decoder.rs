@@ -156,9 +156,9 @@ fn early_nav_count(events: &[RawEvent]) -> usize {
         .count()
 }
 
-/// Rule 2: the events of `UbxDecoder` are the epochs and the navigation events of the
-/// oracle, in the same order, also with pieces of 1, 7 and 4096 bytes and with frames
-/// that the caller cuts. The premises make the comparison not empty: epochs with and
+/// The events of `UbxDecoder` are the epochs and the navigation events of the oracle,
+/// in the same order, also with pieces of 1, 7 and 4096 bytes and with frames that
+/// the caller cuts. The premises make the comparison not empty: epochs with and
 /// without satellites, navigation events before and after the first epoch.
 #[test]
 fn events_equal_the_oracle_for_every_piece_size() {

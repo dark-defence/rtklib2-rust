@@ -327,9 +327,9 @@ fn three_usable_satellites_are_too_few() {
 }
 
 /// A Galileo satellite in the epoch changes nothing (C: `navsys` removes it before `pntpos`;
-/// the options are the `-sys G` of the S2 run). It stands at the start, in the middle and at
-/// the end, with the PRN of a used GPS satellite (so a test of the PRN alone would see a
-/// duplicate) and with the PRN of the satellite next to it.
+/// the options are the `-sys G` of the stored run `spp_gps_0759`). It stands at the start,
+/// in the middle and at the end, with the PRN of a used GPS satellite (so a test of the PRN
+/// alone would see a duplicate) and with the PRN of the satellite next to it.
 #[test]
 fn a_galileo_satellite_changes_nothing() {
     let epochs = spp_gps_0759_epochs();
