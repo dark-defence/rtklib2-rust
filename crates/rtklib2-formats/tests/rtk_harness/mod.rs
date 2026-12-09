@@ -1,14 +1,13 @@
-//! The one reader of a stored RTK run (slice S4 of milestone 1, task RR-74).
+//! The one reader of a stored RTK run.
 //!
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
 //! 14). [`read_rtk_run`] reads its option file, its three input files, the base position
 //! and the base epoch that C gives to `rtkpos` with each rover epoch ([`pair_base_epochs`]).
-//! The tests that compare the RTK engine with the stored C output use this module and
-//! extend it: RR-68 (the engine), RR-75 (views and rule tests), RR-69 to RR-71 (the other
-//! runs; RR-71 adds `engine_base` and the helper H6, `assert_baseline_residuals`) and RR-146
-//! (the four multi-system runs: the argument `covariance_rule` of `assert_status_views` and
+//! The tests that compare the RTK engine with the stored C output use this module. It also
+//! has `engine_base` and the helper `assert_baseline_residuals`; for the four multi-system
+//! runs it has the argument `covariance_rule` of `assert_status_views` and
 //! `assert_double_differences`, and the rules of the loss-of-lock and Doppler slips in
-//! `assert_events`). A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
 //! shared helpers as `crate::common`.
 
 // Each test crate uses a part of this module.
@@ -117,10 +116,9 @@ pub fn navsys_systems(mask: u32) -> Vec<System> {
 /// the search stops at 290, and 298 takes the first base epoch. The second base epoch could be
 /// closer only when it is less than `2 * DTTOL` after the first. The harness always starts
 /// with a normal closest search. In the 20 stored runs rover and base start at the same time,
-/// and every step between base epochs is within 1 ms of 30 s or of 60 s (counted over the
-/// whole stored files, 2026-12-06), so the harness gives the base epoch of C. Rule 3 of
-/// `rtk_reference.rs` checks the epoch for `gps_kin` (a wrong epoch would give an age of
-/// about 30 s).
+/// and every step between base epochs is within 1 ms of 30 s or of 60 s (counted over the whole
+/// stored files), so the harness gives the base epoch of C. Rule 3 of `rtk_reference.rs` checks
+/// the epoch for `gps_kin` (a wrong epoch would give an age of about 30 s).
 ///
 /// Each list is sorted by time. The command line tool of S6 moves this rule into the
 /// library; the harness then calls it.
@@ -242,8 +240,8 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
     }
 }
 
-/// The largest absolute difference of each named field with its epoch (RR-75), for the print
-/// of the information of a comparison.
+/// The largest absolute difference of each named field with its epoch, for the print of the
+/// information of a comparison.
 #[derive(Default)]
 pub struct FieldLargest {
     fields: BTreeMap<&'static str, (f64, usize)>,
@@ -317,24 +315,21 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
     System::Qzss,
 ];
 
-/// The status views of `rtk` after a call that gave `solution`, against the status epoch `c`
-/// (rule R1 a to f of RR-75, with the changes a to d of rule R3 of RR-69, and bullet g of
-/// rule R7 of RR-70 and bullet h of rule R7 of RR-80). The asserts are exact (`==`) for the
-/// identities of the float solution (C 2194, 2203, 501) and for the values that C prints as
-/// the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for the other
-/// printed numbers. Panics on a difference; `largest` gets every difference.
+/// The status views of `rtk` after a call that gave `solution`, against the status epoch
+/// `c`. The asserts are exact (`==`) for the identities of the float solution (C 2194, 2203,
+/// 501) and for the values that C prints as the constant 0.0 (bullets c, g and h), and
+/// within the `STAT_*` bounds for the other printed numbers. Panics on a difference;
+/// `largest` gets every difference.
 ///
-/// `covariance_rule` (RR-146): with `false` the field "$SAT variance" is information only (it
-/// goes to `largest` and is not asserted), for a run that is not sound (RR-76), whose C
-/// covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule. With
-/// `true` the field is within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host
-/// of the stored C output (macOS on ARM64), one print step of `%.3f` on another target
-/// (RR-146, part 2 of the task record).
+/// `covariance_rule`: with `false` the field "$SAT variance" is information only (it goes to
+/// `largest` and is not asserted), for a run that is not sound, whose C covariance is not a
+/// covariance (`UNSOUND_RUNS`); every other field stays a rule. With `true` the field is
+/// within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host of the stored C
+/// output (macOS on ARM64), one print step of `%.3f` on another target.
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed C line 2203; the `Single` solution after the age
-/// error returns at line 2034, before it, so the identity would not hold for it. No run of rule R3
-/// has dynamics on with a `Single` solution.
+/// error returns at line 2034, before it, so the identity would not hold for it.
 ///
 /// * a. Every view has `options.frequencies` entries (C 228-229 and 310), or 1 entry with the
 ///   ionosphere-free combination (C `NF`, `src/rtkpos.c:79`, used at 225).
@@ -647,19 +642,19 @@ pub fn assert_status_views(
     }
 }
 
-/// The rows of `rows` against the `3 sat=` lines of the trace epoch `c` (rule R2 a, b and d
-/// of RR-75). `iterations` is the count of iteration passes of the run (`pos2-niter`). C has
-/// no pass marker, and the helper takes the rows as `iterations` parts of `Iteration(k)`, k
-/// from 0, then one `PostFit` part, all of equal length. That is the C order only for an
-/// epoch where every pass ran (C 2065-2113 and 2118) and kept the same double differences:
-/// true in every epoch of `gps_nodyn` (rule R2 c). It is not true when the outlier test (C
-/// 1375) rejects other double differences in another pass (`gps_kin`, epoch 00:03:30: 4
-/// lines, then 8), or when the epoch ends inside the iteration loop or at C 2115 after a
-/// pass with rows; the helper panics on such an epoch. An epoch without rows passes when C
-/// has no line. Panics on a difference; `largest` gets every difference.
+/// The rows of `rows` against the `3 sat=` lines of the trace epoch `c`. `iterations` is the
+/// count of iteration passes of the run (`pos2-niter`). C has no pass marker, and the helper
+/// takes the rows as `iterations` parts of `Iteration(k)`, k from 0, then one `PostFit`
+/// part, all of equal length. That is the C order only for an epoch where every pass ran (C
+/// 2065-2113 and 2118) and kept the same double differences: true in every epoch of
+/// `gps_nodyn`. It is not true when the outlier test (C 1375) rejects other double
+/// differences in another pass (`gps_kin`, epoch 00:03:30: 4 lines, then 8), or when the
+/// epoch ends inside the iteration loop or at C 2115 after a pass with rows; the helper
+/// panics on such an epoch. An epoch without rows passes when C has no line. Panics on a
+/// difference; `largest` gets every difference.
 ///
-/// `covariance_rule` (RR-146): with `false` the field "P" (the variance of the bias state) is
-/// information only, for a run that is not sound (RR-76, `UNSOUND_RUNS`); "R reference", "R
+/// `covariance_rule`: with `false` the field "P" (the variance of the bias state) is
+/// information only, for a run that is not sound (`UNSOUND_RUNS`); "R reference", "R
 /// satellite", "v" and "x" stay rules, as they are not a covariance of the filter.
 pub fn assert_double_differences(
     context: &str,
@@ -764,14 +759,14 @@ pub fn assert_double_differences(
     }
 }
 
-/// The baseline length rows of one call against the `3 constbl` lines of the trace epoch `c`
-/// (helper H6, rule of RR-71). C writes one line for each call of `ddres` with a baseline
-/// constraint: first the `iterations` passes of the iteration loop (`src/rtkpos.c:2096`), then
-/// the post-fit pass (2118). The counts of rows and lines are equal; row `k` has the pass
-/// `Iteration(k)` for `k` below `iterations` and `PostFit` for `k` equal to `iterations`; the
-/// residual is within `TRACE_RESIDUAL_BOUND` (field "constbl v") and the variance within
-/// `TRACE_VARIANCE_BOUND` (field "constbl R") of the line (C 1153). An epoch without lines and
-/// without rows passes. Panics on a difference; `largest` gets every difference.
+/// The baseline length rows of one call against the `3 constbl` lines of the trace epoch `c`.
+/// C writes one line for each call of `ddres` with a baseline constraint: first the
+/// `iterations` passes of the iteration loop (`src/rtkpos.c:2096`), then the post-fit pass
+/// (2118). The counts of rows and lines are equal; row `k` has the pass `Iteration(k)` for `k`
+/// below `iterations` and `PostFit` for `k` equal to `iterations`; the residual is within
+/// `TRACE_RESIDUAL_BOUND` (field "constbl v") and the variance within `TRACE_VARIANCE_BOUND`
+/// (field "constbl R") of the line (C 1153). An epoch without lines and without rows passes.
+/// Panics on a difference; `largest` gets every difference.
 pub fn assert_baseline_residuals(
     context: &str,
     index: usize,
@@ -820,12 +815,11 @@ pub fn assert_baseline_residuals(
     }
 }
 
-/// The events of one call against the message, reset and outage lines of the trace epoch `c`
-/// (rule R5 of RR-69). C side: the lines of `c.lines` that are `Message`, `PositionReset` or
-/// `OutageReset`, in file order. Port side: all `events`, in order. The counts are equal and
-/// the pairs have the same kind. The kinds with a field rule (the six that the stored runs
-/// of RR-69 have, and the two of the multi-system runs of RR-146), the printed frequency
-/// being the port frequency plus 1 in each:
+/// The events of one call against the message, reset and outage lines of the trace epoch
+/// `c`. C side: the lines of `c.lines` that are `Message`, `PositionReset` or `OutageReset`,
+/// in file order. Port side: all `events`, in order. The counts are equal and the pairs have
+/// the same kind. The kinds with a field rule (six kinds of the stored runs and two more of
+/// the multi-system runs), the printed frequency being the port frequency plus 1 in each:
 ///
 /// * `PointPositionFailed` with `GdopError`: the gdop with one decimal is the same text
 ///   (C `src/pntpos.c:395`, `src/rtkpos.c:2375`).
@@ -838,16 +832,16 @@ pub fn assert_baseline_residuals(
 ///   is `Code`, `C` is `BaselineLength`), frequency, the residual and sigma within
 ///   `TRACE_RESIDUAL_BOUND` (C 1964-1966).
 /// * `OutageReset`: satellite, frequency and count (C 851-852).
-/// * `SlipLossOfLock` with `SlipForward` (RR-146; C 695-696): satellite, the receiver (the
-///   rover is 1 and the base is 2), frequency, the indicator bits `lli`, and `backward` is
+/// * `SlipLossOfLock` with `SlipForward` (C 695-696): satellite, the receiver (the rover
+///   is 1 and the base is 2), frequency, the indicator bits `lli`, and `backward` is
 ///   `false` (the engine runs forward).
-/// * `SlipDoppler` (RR-146; C 798-799): satellite, receiver and frequency as above, the
+/// * `SlipDoppler` (C 798-799): satellite, receiver and frequency as above, the
 ///   difference and the mean within `TRACE_DOPPLER_BOUND` and the interval within
 ///   `TRACE_INTERVAL_BOUND`.
 ///
-/// Any other kind on either side panics with both items and the text "no field rule in
-/// RR-69". `largest` gets each number difference, and the absolute differences of gdop and
-/// age as information. Panics on a difference.
+/// Any other kind on either side panics with both items and the text "no field rule (or
+/// the kinds differ)". `largest` gets each number difference, and the absolute differences
+/// of gdop and age as information. Panics on a difference.
 pub fn assert_events(
     context: &str,
     index: usize,
@@ -1111,17 +1105,17 @@ pub fn assert_events(
                 let difference = (interval - wanted_interval).abs();
                 assert_within(place, field, difference, TRACE_INTERVAL_BOUND, largest);
             }
-            _ => panic!("{}", what("no field rule in RR-69 (or the kinds differ)")),
+            _ => panic!("{}", what("no field rule (or the kinds differ)")),
         }
     }
 }
 
 /// The `Solution` that a line of a `.pos` file stands for (the inverse of the `PosWriter`
-/// text, up to rounding; RR-75 rule R9). The position is the geodetic position of the line.
-/// The covariance is built from the ENU values: the squares of `sde`, `sdn` and `sdu` on the
-/// diagonal, and `s * |s|` of the signed roots of the other three (C `sqvar`,
-/// `src/solution.c:132-134`, and `outpos`, `src/solution.c:1259-1263`). `ratio` is `None`;
-/// the line must have 0.0. Panics on a Q other than 1, 2, 4 and 5.
+/// text, up to rounding). The position is the geodetic position of the line. The covariance
+/// is built from the ENU values: the squares of `sde`, `sdn` and `sdu` on the diagonal, and
+/// `s * |s|` of the signed roots of the other three (C `sqvar`, `src/solution.c:132-134`,
+/// and `outpos`, `src/solution.c:1259-1263`). `ratio` is `None`; the line must have 0.0.
+/// Panics on a Q other than 1, 2, 4 and 5.
 pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     let signed_square = |s: f64| s * s.abs();
     let (east, north, up) = (0, 1, 2); // the rows of the ENU matrix
@@ -1187,7 +1181,7 @@ pub fn pos_solution_lines(solutions: &[&Solution]) -> Vec<String> {
 }
 
 /// The solution lines of the text of a `.pos` file: the lines that do not start with `%`,
-/// each with its line end. The one owner of this rule (RR-75).
+/// each with its line end. The one owner of this rule.
 pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n')
         .filter(|line| !line.starts_with('%'))
