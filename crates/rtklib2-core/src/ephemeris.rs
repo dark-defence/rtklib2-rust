@@ -507,8 +507,8 @@ pub fn sisa_index(sisa: f64) -> u8 {
     index as u8
 }
 
-/// SISA value (m) of a Galileo SISA index: the value of its range for 0 to 125, `None` for
-/// a larger index (unknown, or no accurate prediction).
+/// SISA value (m) of a Galileo SISA index: the value of its range for 0 to 125, `None`
+/// for a larger index (unknown, or no accurate prediction).
 ///
 /// C: `sisa_value`, `src/rinex.c:216-224`; C gives -1.0 where this gives `None`. The
 /// index is `u8`, so the C case `sisa<0` (line 218) has no input here. Same ranges:
