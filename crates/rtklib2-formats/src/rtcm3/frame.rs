@@ -113,6 +113,18 @@ impl Rtcm3Frame {
         &self.buff[HEADER_LEN..]
     }
 
+    /// The bytes of the frame as sent: the 3 header bytes, the payload and the 3 bytes of
+    /// CRC-24Q over all bytes before it.
+    ///
+    /// C: `gen_rtcm3`, `src/rtcm.c:414-415`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = self.buff.clone();
+        bytes.resize(self.buff.len() + CRC_LEN, 0);
+        // The 3 added bytes hold the 24 bits at the end of the frame.
+        let _ = set_bitu(&mut bytes, self.bit_len(), CRC_BITS, crc24q(&self.buff));
+        bytes
+    }
+
     /// The size of C `rtcm->len*8`: the bits of the header and the payload.
     pub(crate) fn bit_len(&self) -> usize {
         self.buff.len() * BYTE_BITS
@@ -315,15 +327,6 @@ mod tests {
         (frames, reader)
     }
 
-    /// The bytes of a frame with the CRC of `crc24q` (test helper only; this version has no
-    /// frame writer).
-    fn frame_bytes(payload: &[u8]) -> Vec<u8> {
-        let mut bytes = Rtcm3Frame::from_payload(payload).unwrap().buff().to_vec();
-        let crc = crc24q(&bytes);
-        bytes.extend_from_slice(&crc.to_be_bytes()[1..]);
-        bytes
-    }
-
     /// KD-RC2: the keep-alive frame is dropped and counted.
     #[test]
     fn short_frame_is_dropped_and_counted() {
@@ -339,7 +342,7 @@ mod tests {
         );
     }
 
-    /// A literal frame comes out whole and byte by byte; the helper gives the same bytes.
+    /// A literal frame comes out whole and byte by byte; `to_bytes` gives the same bytes.
     #[test]
     fn literal_frame_is_read_in_any_split() {
         for piece in [25, 1, 7] {
@@ -349,7 +352,12 @@ mod tests {
             assert_eq!(frames[0].payload(), &FRAME_1005[3..22]);
             assert_eq!(reader.stats().frames, 1);
         }
-        assert_eq!(frame_bytes(&FRAME_1005[3..22]), FRAME_1005);
+        assert_eq!(
+            Rtcm3Frame::from_payload(&FRAME_1005[3..22])
+                .unwrap()
+                .to_bytes(),
+            FRAME_1005
+        );
     }
 
     /// KD-RC1: a false start `D3 00 05` fails the CRC and the good frame after it is found.
@@ -388,7 +396,9 @@ mod tests {
     /// The longest payload (1023 bytes) is a frame.
     #[test]
     fn longest_payload_is_a_frame() {
-        let bytes = frame_bytes(&payload_of(MAX_PAYLOAD));
+        let bytes = Rtcm3Frame::from_payload(&payload_of(MAX_PAYLOAD))
+            .unwrap()
+            .to_bytes();
         assert_eq!(bytes.len(), HEADER_LEN + MAX_PAYLOAD + CRC_LEN);
         let (frames, _) = read_all(&bytes, 100);
         assert_eq!(frames.len(), 1);
@@ -403,7 +413,11 @@ mod tests {
         bytes.extend_from_slice(&FRAME_1005);
         bytes.extend_from_slice(&KEEP_ALIVE);
         bytes.extend_from_slice(&[0xD3, 0x00, 0x13, 0x01]);
-        bytes.extend_from_slice(&frame_bytes(&payload_of(40)));
+        bytes.extend_from_slice(
+            &Rtcm3Frame::from_payload(&payload_of(40))
+                .unwrap()
+                .to_bytes(),
+        );
         bytes.extend_from_slice(&FRAME_1005[..10]);
         let (whole, reader) = read_all(&bytes, bytes.len());
         for piece in [1, 3, 64] {
@@ -419,5 +433,16 @@ mod tests {
         let held = reader.buf.len() - reader.start;
         assert_eq!(stats.skipped_bytes as usize + returned + held, bytes.len());
         assert_eq!(held, 10);
+    }
+
+    /// `to_bytes` adds the CRC-24Q: the literal frames were made with a separate writer.
+    #[test]
+    fn to_bytes_gives_the_literal_frames() {
+        let frame = Rtcm3Frame::from_payload(&FRAME_1005[3..22]).unwrap();
+        assert_eq!(frame.to_bytes(), FRAME_1005);
+        // A frame without payload cannot come from `from_payload`; its 3 header bytes
+        // are enough to check the CRC of the keep-alive frame.
+        let keep_alive = Rtcm3Frame::from_buff(KEEP_ALIVE[..HEADER_LEN].to_vec());
+        assert_eq!(keep_alive.to_bytes(), KEEP_ALIVE);
     }
 }
