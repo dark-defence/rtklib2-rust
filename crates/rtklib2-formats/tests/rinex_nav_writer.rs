@@ -861,3 +861,79 @@ fn nothing_but_the_version_is_checked_for_the_header_kind() {
     }
 }
 
+#[test]
+fn gps_record_of_version_3() {
+    // By hand from `src/rinex.c:2803-2894`.
+    let h = header(304, NavFileKind::Mixed, &ALL_SYSTEMS);
+    let eph = made_up(System::Gps, 5, GroupDelay::Tgd(-0.5));
+    let (written, text) = record_text(&h, &eph);
+    assert!(written);
+    let expected = lines(&[
+        join(&["G05 2008 05 26 06 00 00", HALF, F1, ZERO]),
+        join(&[SEP4, FIFTY_EIGHT, NEG_HUNDRED, ZERO, TWO]),
+        join(&[SEP4, ZERO, QUARTER, ZERO, FOUR]),
+        join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
+        join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
+        join(&[SEP4, ZERO, ONE, WEEK_GPS, ONE]),
+        join(&[SEP4, FOUR, ZERO, NEG_HALF, FIFTY_EIGHT]),
+        join(&[SEP4, TOES, FOUR]),
+    ]);
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn gps_record_of_version_2() {
+    // By hand from `src/rinex.c:2807-2811`: `%2d %02d %02.0f ... %04.1f`, 3 blanks.
+    let h = header(211, NavFileKind::Mixed, &[System::Gps]);
+    let eph = made_up(System::Gps, 5, GroupDelay::Tgd(-0.5));
+    let (written, text) = record_text(&h, &eph);
+    assert!(written);
+    let expected = lines(&[
+        join(&[" 5 08 05 26 06 00 00.0", HALF, F1, ZERO]),
+        join(&[SEP3, FIFTY_EIGHT, NEG_HUNDRED, ZERO, TWO]),
+        join(&[SEP3, ZERO, QUARTER, ZERO, FOUR]),
+        join(&[SEP3, TOES, ZERO, NEG_ONE, ZERO]),
+        join(&[SEP3, HALF, ZERO, ZERO, ZERO]),
+        join(&[SEP3, ZERO, ONE, WEEK_GPS, ONE]),
+        join(&[SEP3, FOUR, ZERO, NEG_HALF, FIFTY_EIGHT]),
+        join(&[SEP3, TOES, FOUR]),
+    ]);
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn galileo_record() {
+    // By hand from `src/rinex.c:2799`, `2851`, `2855-2857`, `2863-2865`, `2891-2892`:
+    // version 3 form from 2.12; spare 0 in place of the flag; SISA of index 2 is 0.02 m;
+    // two BGD; spare.
+    let eph = made_up(
+        System::Galileo,
+        11,
+        GroupDelay::Galileo {
+            e1_e5a: -0.5,
+            e1_e5b: 0.25,
+        },
+    );
+    let expected = lines(&[
+        join(&["E11 2008 05 26 06 00 00", HALF, F1, ZERO]),
+        join(&[SEP4, FIFTY_EIGHT, NEG_HUNDRED, ZERO, TWO]),
+        join(&[SEP4, ZERO, QUARTER, ZERO, FOUR]),
+        join(&[SEP4, TOES, ZERO, NEG_ONE, ZERO]),
+        join(&[SEP4, HALF, ZERO, ZERO, ZERO]),
+        join(&[SEP4, ZERO, ONE, WEEK_GPS, ZERO]),
+        join(&[SEP4, SISA_002, ZERO, NEG_HALF, QUARTER]),
+        join(&[SEP4, TOES, ZERO]),
+    ]);
+    // The mixed file of 3.04, the Galileo file of 3.04 and the Galileo file of 2.12.
+    for (version, kind) in [
+        (304, NavFileKind::Mixed),
+        (304, NavFileKind::Galileo),
+        (212, NavFileKind::Galileo),
+    ] {
+        let h = header(version, kind, &[System::Galileo]);
+        let (written, text) = record_text(&h, &eph);
+        assert!(written, "{version} {kind:?}");
+        assert_eq!(text, expected, "{version} {kind:?}");
+    }
+}
+
