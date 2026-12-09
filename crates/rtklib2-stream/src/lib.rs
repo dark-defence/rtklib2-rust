@@ -5,6 +5,8 @@
 //! `tcpcli://...`, `ntrip://...`, files and the format after `#`) are parsed into
 //! typed values by [`path::parse_stream`].
 //!
+//! [`ntrip`] has the NTRIP 1.0 client for one connection.
+//!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
 //! the SPP engine for each observation epoch. It does no input or output itself.
@@ -19,5 +21,7 @@ pub mod serial;
 pub mod session;
 
 pub mod path;
+
+pub mod ntrip;
 
 pub use error::Error;

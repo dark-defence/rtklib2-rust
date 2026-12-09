@@ -47,6 +47,11 @@ pub enum Error {
         /// any part.
         text: String,
     },
+    /// The NTRIP caster refused the request. The text of the refusal has no
+    /// password.
+    NtripRefused(rtklib2_formats::ntrip::Refusal),
+    /// An NTRIP source table is not valid, or ends before `ENDSOURCETABLE`.
+    SourceTable(rtklib2_formats::Error),
 }
 
 impl fmt::Display for Error {
@@ -66,6 +71,8 @@ impl fmt::Display for Error {
             Error::InvalidPathPart { part, text } => {
                 write!(f, "bad stream path part {part}: {text}")
             }
+            Error::NtripRefused(refusal) => write!(f, "NTRIP caster refused: {refusal}"),
+            Error::SourceTable(error) => write!(f, "NTRIP source table: {error}"),
         }
     }
 }
@@ -83,6 +90,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(error) => Some(error),
+            Error::SourceTable(error) => Some(error),
             _ => None,
         }
     }
