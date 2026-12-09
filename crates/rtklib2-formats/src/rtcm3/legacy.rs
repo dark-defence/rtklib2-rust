@@ -641,4 +641,97 @@ mod tests {
         ));
         assert_eq!(decoder.station_id, 0);
     }
+
+    /// The L1 fields of a satellite of a test message.
+    #[derive(Clone, Copy)]
+    struct L1 {
+        prn: u32,
+        code: u32,
+        fcn: u32,
+        pr: u32,
+        ppr: i32,
+        lock: u32,
+        amb: u32,
+        cnr: u32,
+    }
+
+    /// The L2 fields of a satellite of a test message.
+    #[derive(Clone, Copy)]
+    struct L2 {
+        code: u32,
+        pr_diff: i32,
+        ppr: i32,
+        lock: u32,
+        cnr: u32,
+    }
+
+    /// A message of `layout` with the given time (ms), sync flag and satellites. The
+    /// satellite count of the header is `count`.
+    fn message(
+        layout: &Layout,
+        number: u16,
+        time_ms: u32,
+        (sync, count): (u32, u32),
+        satellites: &[(L1, Option<L2>)],
+    ) -> Rtcm3Frame {
+        let dual = satellites.first().is_some_and(|(_, l2)| l2.is_some());
+        let bits = 36 + layout.head_bits + satellites.len() * layout.satellite_bits(dual) - 24;
+        let mut p = Payload::new(bits.div_ceil(8), number);
+        p.put(STATION_ID_BITS, 611);
+        p.put(layout.time_bits, time_ms);
+        p.put(1, sync);
+        p.put(COUNT_BITS, count);
+        // the smoothing indicator (1 bit) and interval (3 bits) that C does not read
+        p.put(4, 0);
+        for (l1, l2) in satellites {
+            p.put(PRN_BITS, l1.prn);
+            p.put(CODE_BITS, l1.code);
+            p.put(layout.fcn_bits, l1.fcn);
+            p.put(layout.pr_bits, l1.pr);
+            p.put(PHASE_BITS, l1.ppr as u32);
+            p.put(LOCK_BITS, l1.lock);
+            p.put(layout.amb_bits, l1.amb);
+            p.put(CNR_BITS, l1.cnr);
+            if let Some(l2) = l2 {
+                p.put(CODE2_BITS, l2.code);
+                p.put(PR_DIFF_BITS, l2.pr_diff as u32);
+                p.put(PHASE_BITS, l2.ppr as u32);
+                p.put(LOCK_BITS, l2.lock);
+                p.put(CNR_BITS, l2.cnr);
+            }
+        }
+        p.frame()
+    }
+
+    /// GPS satellite 5 of the tests. Values with hand math: pseudorange 1000000 * 0.02 +
+    /// 70 * 299792.458 = 21005472.06 m; phase -1000 * 0.0005 = -0.5 m, which is
+    /// -0.5 * 1575420000 / 299792458 = -2.6275177 cycles; carrier to noise 180 * 0.25 = 45.
+    const SAT5: L1 = L1 {
+        prn: 5,
+        code: 1,
+        fcn: 0,
+        pr: 1_000_000,
+        ppr: -1000,
+        lock: 40,
+        amb: 70,
+        cnr: 180,
+    };
+
+    /// L2 of GPS satellite 5: code field 3 is L2W; pseudorange 21005472.06 - 500 * 0.02 =
+    /// 21005462.06 m; phase 2000 * 0.0005 = 1 m; carrier to noise 140 * 0.25 = 35.
+    const SAT5_L2: L2 = L2 {
+        code: 3,
+        pr_diff: -500,
+        ppr: 2000,
+        lock: 0,
+        cnr: 140,
+    };
+
+    /// The epoch of a decoded message.
+    fn epoch_of(decoder: &mut Rtcm3Decoder, frame: &Rtcm3Frame) -> rtklib2_core::obs::ObsEpoch {
+        match decoder.decode_frame(frame) {
+            Ok(Rtcm3Output::Epoch(epoch)) => epoch,
+            other => panic!("no epoch: {other:?}"),
+        }
+    }
 }
