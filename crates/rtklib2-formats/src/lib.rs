@@ -35,4 +35,6 @@ pub mod keywords;
 
 pub mod ntrip;
 
+pub mod raw;
+
 pub use error::Error;

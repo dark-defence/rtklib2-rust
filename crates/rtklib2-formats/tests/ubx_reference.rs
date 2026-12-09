@@ -450,9 +450,11 @@ fn same_gnav_value(x: f64, p: &NavValue) {
 /// record at each new ephemeris, from a fresh state, in log order, and version 2.11
 /// writes the GLONASS records to a file of their own (`src/convrnx.c:1100-1141`).
 ///
-/// G0 is the premise of the time: C decodes an SFRBX frame before the first RAWX with
-/// `raw->time` 0 (the conversion pass starts with a new raw state, `src/convrnx.c:1370-1378`),
-/// and the day of a GLONASS record comes from that time (`src/rcvraw.c:961`). So no
+/// G0 guards the time: C decodes an SFRBX frame before the first RAWX with `raw->time`
+/// set to `str->tstart` (conversion pass, `src/convrnx.c:1357`, `:1402`, `:322`; time of
+/// the first message with time in the scan pass, `:298-300`), the oracle with the time of
+/// the first epoch; they differ with `-ts` or with a NAV-SOL, NAV-TIME or TRK message
+/// first. The day of a GLONASS record comes from that time (`src/rcvraw.c:961`). So no
 /// GLONASS event may come from such a frame.
 #[test]
 #[ignore = "local data (Q3)"]
