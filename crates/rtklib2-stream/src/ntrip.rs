@@ -399,3 +399,45 @@ pub fn source_table(
     let text = String::from_utf8_lossy(&rest[body_start(rest)..]);
     parse_source_table(&text).map_err(Error::SourceTable)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Hand-made cases of the table text rule (KD-NC4) and of the proxy split (KD-NC6).
+    #[test]
+    fn ntrip_body_start_cases() {
+        assert_eq!(body_start(b"Server: x\r\n\r\nSTR;a\r\n"), 13);
+        assert_eq!(body_start(b"\r\nSTR;a\r\n"), 2);
+        assert_eq!(body_start(b"\nSTR;a\n"), 1);
+        // No empty line: the whole rest.
+        assert_eq!(body_start(b"STR;a\r\nENDSOURCETABLE\r\n"), 0);
+        assert_eq!(body_start(b""), 0);
+    }
+
+    #[test]
+    fn ntrip_table_end_line_cases() {
+        assert!(has_table_end(b"STR;a\r\nENDSOURCETABLE\r\n"));
+        assert!(has_table_end(b"ENDSOURCETABLE"));
+        assert!(!has_table_end(b"STR;ENDSOURCETABLE\r\n"));
+        assert!(!has_table_end(b"STR;a\r\n"));
+    }
+
+    #[test]
+    fn ntrip_split_proxy_cases() {
+        assert_eq!(
+            split_proxy("proxy.test:8080").unwrap(),
+            ("proxy.test", 8080)
+        );
+        assert_eq!(split_proxy("[::1]:3128").unwrap(), ("::1", 3128));
+        assert!(matches!(
+            split_proxy("proxy.test"),
+            Err(Error::InvalidPathPart { part: "proxy", .. })
+        ));
+        assert!(matches!(
+            split_proxy(":80"),
+            Err(Error::InvalidPathPart { .. })
+        ));
+        assert!(matches!(split_proxy("h:+80"), Err(Error::InvalidPort(text)) if text.is_empty()));
+    }
+}
