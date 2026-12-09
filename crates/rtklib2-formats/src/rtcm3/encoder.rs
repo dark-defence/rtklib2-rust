@@ -4,7 +4,7 @@
 //! `encode_rtcm3`.
 
 use super::frame::Rtcm3Frame;
-use super::station::{StationInfo, TYPE_1005, TYPE_1006};
+use super::station::{StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033};
 use crate::Error;
 use crate::navmsg::bits::BitWriter;
 
@@ -27,6 +27,11 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// writes `rtcm->staid` (`src/rtcm3e.c:535`); the field `station_id` of the station is not
 /// written. The fields `itrf`, `delta_type` and `delta` of the station are not written
 /// either.
+///
+/// Messages 1007, 1008 and 1033 write each text as a count and its bytes, up to the first 0
+/// byte and at most 31 (`src/rtcm3e.c:585`, `593-596`); a longer text is cut. The antenna
+/// setup id has 8 bits. Order in 1008: descriptor, setup id, serial number. Order in 1033:
+/// descriptor, setup id, antenna serial number, receiver type, version, serial number.
 ///
 /// Messages 1005 and 1006 write each coordinate as C does (`src/rtcm3e.c:96-102`, `541-546`):
 /// `p / 0.0001` is floored in 64-unit words, with no rounding, so a coordinate can come out
@@ -117,6 +122,9 @@ impl Rtcm3Encoder {
         match number {
             TYPE_1005 => self.encode_1005(&mut writer)?,
             TYPE_1006 => self.encode_1006(&mut writer)?,
+            TYPE_1007 => self.encode_1007(&mut writer),
+            TYPE_1008 => self.encode_1008(&mut writer),
+            TYPE_1033 => self.encode_1033(&mut writer),
             _ => {
                 return Err(Error::Rtcm3 {
                     number,

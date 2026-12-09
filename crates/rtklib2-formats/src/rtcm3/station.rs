@@ -62,17 +62,17 @@ pub(super) const TYPE_1033: u16 = 1033;
 pub(super) const TYPE_1230: u16 = 1230;
 
 /// Width of a text count (`getbitu(rtcm->buff,i+12,8)`, `src/rtcm3.c:543`).
-const COUNT_BITS: usize = 8;
+pub(super) const COUNT_BITS: usize = 8;
 
 /// Width of an antenna setup id (`src/rtcm3.c:550`).
-const SETUP_BITS: usize = 8;
+pub(super) const SETUP_BITS: usize = 8;
 
 /// Width of a text character (`src/rtcm3.c:548`).
-const CHAR_BITS: usize = 8;
+pub(super) const CHAR_BITS: usize = 8;
 
 /// Most characters that C reads into a text (`j<n&&j<31`, `src/rtcm3.c:547`); the C buffer
 /// `des[32]` holds them and the end mark.
-const MAX_TEXT: usize = 31;
+pub(super) const MAX_TEXT: usize = 31;
 
 /// Number of texts of 1033 and size of the arrays of counts and texts: the antenna
 /// descriptor, the antenna serial number, the receiver type, the receiver version and

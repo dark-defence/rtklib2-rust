@@ -10,7 +10,8 @@
 use super::encoder::{Rtcm3Encoder, floor_i64, round_i64};
 use super::frame::NUMBER_BITS;
 use super::station::{
-    ANT_HEIGHT_BITS, ITRF_BITS, POSITION_STEP, STATION_ID_BITS, TYPE_1005, TYPE_1006,
+    ANT_HEIGHT_BITS, CHAR_BITS, COUNT_BITS, ITRF_BITS, MAX_TEXT, POSITION_STEP, SETUP_BITS,
+    STATION_ID_BITS, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033,
 };
 use crate::Error;
 use crate::navmsg::bits::{BITS_38_HIGH, BITS_38_LOW, BITS_38_SCALE, BitWriter};
@@ -84,6 +85,44 @@ impl Rtcm3Encoder {
         Ok(())
     }
 
+    /// The message number and the station id, the start of every station message
+    /// (`src/rtcm3e.c:534-535`).
+    fn write_header(&self, writer: &mut BitWriter, number: u16) {
+        writer.unsigned(NUMBER_BITS, u32::from(number));
+        writer.unsigned(STATION_ID_BITS, u32::from(self.station_id));
+    }
+
+    /// Message 1007: the antenna descriptor and the setup id (C `encode_type1007`,
+    /// `src/rtcm3e.c:582-600`).
+    pub(super) fn encode_1007(&self, writer: &mut BitWriter) {
+        self.write_descriptor(writer, TYPE_1007);
+    }
+
+    /// The start of 1007, 1008 and 1033: number, station id, antenna descriptor and setup id
+    /// (`src/rtcm3e.c:589-597`, `610-618`, `992-999`).
+    fn write_descriptor(&self, writer: &mut BitWriter, number: u16) {
+        self.write_header(writer, number);
+        write_text(writer, &self.station.antenna_descriptor);
+        writer.unsigned(SETUP_BITS, u32::from(self.station.antenna_setup));
+    }
+
+    /// Message 1008: message 1007 and the antenna serial number (C `encode_type1008`,
+    /// `src/rtcm3e.c:602-627`).
+    pub(super) fn encode_1008(&self, writer: &mut BitWriter) {
+        self.write_descriptor(writer, TYPE_1008);
+        write_text(writer, &self.station.antenna_serial);
+    }
+
+    /// Message 1033: the antenna and receiver texts (C `encode_type1033`,
+    /// `src/rtcm3e.c:981-1019`).
+    pub(super) fn encode_1033(&self, writer: &mut BitWriter) {
+        self.write_descriptor(writer, TYPE_1033);
+        write_text(writer, &self.station.antenna_serial);
+        write_text(writer, &self.station.receiver_type);
+        write_text(writer, &self.station.receiver_version);
+        write_text(writer, &self.station.receiver_serial);
+    }
+
     /// The fields that 1005 and 1006 share: number, station id, indicators and the three
     /// coordinates. Gives [`Error::Rtcm3`] for a coordinate that the field cannot hold.
     fn write_reference_station(&self, writer: &mut BitWriter, number: u16) -> Result<(), Error> {
@@ -92,8 +131,7 @@ impl Rtcm3Encoder {
             reason: REASON_POSITION,
         };
         let [x, y, z] = self.station.position;
-        writer.unsigned(NUMBER_BITS, u32::from(number));
-        writer.unsigned(STATION_ID_BITS, u32::from(self.station_id));
+        self.write_header(writer, number);
         writer.unsigned(ITRF_BITS, ITRF_YEAR);
         for indicator in [
             GPS_INDICATOR,
@@ -109,6 +147,20 @@ impl Rtcm3Encoder {
         set_bits_38(writer, y / POSITION_STEP).ok_or_else(position_error)?;
         writer.unsigned(QUARTER_CYCLE_BITS, QUARTER_CYCLE);
         set_bits_38(writer, z / POSITION_STEP).ok_or_else(position_error)
+    }
+}
+
+/// Writes a text as C does (`src/rtcm3e.c:585`, `593-596`): the count, then the bytes of the
+/// text up to the first 0 byte, at most 31. A longer text is cut, in the middle of a
+/// multi-byte character too.
+fn write_text(writer: &mut BitWriter, text: &str) {
+    let bytes = text.as_bytes();
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let bytes = &bytes[..end.min(MAX_TEXT)];
+    // At most 31, so the count fits in 8 bits.
+    writer.unsigned(COUNT_BITS, bytes.len() as u32);
+    for &byte in bytes {
+        writer.unsigned(CHAR_BITS, u32::from(byte));
     }
 }
 
