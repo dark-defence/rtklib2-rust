@@ -226,7 +226,8 @@ pub fn replace_keywords_span(
     let (week, tow) = start.to_gps_week();
     // floor(tow/step)*step; tow >= 0 and step is a whole number of seconds.
     let first = tow as i64 / step * step;
-    // Cannot fire: `first` is below 604800 and finite, the range of `from_gps_week` is 1E9.
+    // Cannot fire: `first` is at most 604800 (tow can be 604800.0 when the fraction is 1.0)
+    // and finite; the range of `from_gps_week` is 1E9.
     // Kept so that no `unwrap` hides a later change of that range.
     let mut time = Time::from_gps_week(week, first as f64).map_err(|_| Error::PathKeyword {
         reason: REASON_TIME_RANGE,
@@ -531,7 +532,7 @@ mod tests {
     #[test]
     fn span_step_by_keyword() {
         // By hand from `src/rtkcmn.c:3577-3578`: `%M` or `%t` gives step 900 s, `%h` or
-        // `%H` gives 3600 s. Text of `%t` and `%M` from lines 3535 and 3541, of `%h` from
+        // `%H` gives 3600 s. Text of `%M` and `%t` from lines 3535 and 3541, of `%h` from
         // line 3534, of `%H` from line 3540 (`'a'+hour`: 10 is `k`). A step of one day
         // would give one path in each case.
         let span = |path, from: [f64; 6], to: [f64; 6]| {
