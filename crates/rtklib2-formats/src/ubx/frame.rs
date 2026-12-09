@@ -76,8 +76,9 @@ pub trait Message: Sized {
     const CLASS: u8;
     /// Message id (3.2).
     const ID: u8;
-    /// The name of the message in UBX-22008968 R01 without the prefix `UBX-`, for
-    /// example `NAV-PVT`.
+    /// The name of the message in UBX-22008968 R01 without the prefix `UBX-`, for example
+    /// `NAV-PVT`. RXM-RAW and RXM-SFRB: names of C comments, `src/rcv/ublox.c:301`,
+    /// `1276`.
     const NAME: &'static str;
     /// Reads the message from the payload of a frame of this class and id.
     ///
