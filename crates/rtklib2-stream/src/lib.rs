@@ -5,9 +5,9 @@
 //! `tcpcli://...`, `ntrip://...`, files and the format after `#`) are parsed into
 //! typed values by [`path::parse_stream`].
 //!
-//! Every stream kind has one interface, [`stream::ByteStream`]: read bytes, write bytes,
-//! state. [`stream::open_stream`] opens a parsed path as a file, standard input or
-//! output, or a serial port.
+//! Every stream kind has one interface, [`stream::ByteStream`]: read bytes, write
+//! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
+//! or output, or a serial port.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of

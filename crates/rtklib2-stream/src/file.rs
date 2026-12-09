@@ -1,26 +1,30 @@
 //! A plain file as a byte stream.
 //!
 //! Port of the plain-file part of C `openfile_`, `readfile`, `writefile` and
-//! `statefile` (`src/stream.c` lines 591-676, 817-886, 786). The file options (time
-//! tag file, start, speed, swap) come with RR-90. Known differences from C: KD-S4 in
-//! the [module documentation of `stream`](crate::stream).
+//! `statefile` (`src/stream.c` lines 591-676, 817-886, 888-960 and 786). The file
+//! options (time tag file, start, speed, swap) and path keywords come with RR-90: C
+//! also removes an old `<path>.tag` file when it opens a file for output without
+//! `::T` (lines 669-674), and the port does not yet. Known differences from C: KD-S4
+//! and KD-S9 in the [module documentation of `stream`](crate::stream).
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 
 use crate::Error;
 use crate::path::Direction;
 use crate::read_result::map_read_result;
-use crate::stream::{Activity, ByteStream, StreamState};
+use crate::stream::{Activity, ByteStream, Failure, StreamState};
 
 /// Message at the end of a file (C `readfile` line 882 sets `end`; KD-S4).
 const END_TEXT: &str = "end of file";
 
 /// A plain file, open for reading or for writing.
 ///
-/// At its end a read gives `Ok(0)`, the state stays `Connected` and the message is
-/// `end of file` until new bytes come (C `readfile`, `src/stream.c` lines 817-886).
+/// At its end a read gives `Ok(0)`, the state stays `Connected` (`Active` within 200 ms
+/// of data) and the message is `end of file` (C `readfile`, `src/stream.c` lines
+/// 817-886). After the end no byte is read, also when the file grows (KD-S4). A failed
+/// read or write gives `Err`, the state `Error` and the error text as message (KD-S9).
 /// `write` gives the bytes to the operating system at once: no buffer of the program
 /// holds them.
 #[derive(Debug)]
@@ -28,6 +32,7 @@ pub struct FileStream {
     file: File,
     direction: Direction,
     activity: Activity,
+    failure: Failure,
     at_end: bool,
 }
 
@@ -36,27 +41,35 @@ impl FileStream {
     /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),
     /// then makes the file or empties an old one (C `fopen` mode `wb`, line 619).
     ///
+    /// Path keywords are not replaced and an old `.tag` file is not removed yet (C
+    /// lines 613, 669-674; RR-90).
+    ///
     /// # Errors
     ///
-    /// [`Error::Io`] when the file cannot be opened (C `file open error`, lines
-    /// 621-624) or the folder cannot be made.
+    /// [`Error::Open`] with `path` when the folder cannot be made or the file cannot
+    /// be opened (C `file open error: <path>`, lines 621-624).
     pub fn open(path: &str, direction: Direction) -> Result<FileStream, Error> {
+        let open_error = |error| Error::Open {
+            path: path.to_owned(),
+            error,
+        };
         let file = match direction {
-            Direction::Input => File::open(path)?,
+            Direction::Input => File::open(path).map_err(open_error)?,
             Direction::Output => {
                 if let Some(folder) = Path::new(path).parent() {
                     // The parent of a bare file name is empty: nothing to make.
                     if !folder.as_os_str().is_empty() {
-                        std::fs::create_dir_all(folder)?;
+                        std::fs::create_dir_all(folder).map_err(open_error)?;
                     }
                 }
-                File::create(path)?
+                File::create(path).map_err(open_error)?
             }
         };
         Ok(FileStream {
             file,
             direction,
             activity: Activity::default(),
+            failure: Failure::default(),
             at_end: false,
         })
     }
@@ -67,20 +80,22 @@ impl ByteStream for FileStream {
         if self.direction != Direction::Input {
             return Ok(0);
         }
+        self.failure.check()?;
+        if self.at_end {
+            return Ok(0);
+        }
         match map_read_result(buffer.len(), self.file.read(buffer), END_TEXT) {
             Ok(count) => {
-                if count > 0 {
-                    self.at_end = false;
-                }
                 self.activity.moved(count);
                 Ok(count)
             }
-            // The end of a file is no failure: the file may grow.
-            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+            // The end of a file is no failure (C `readfile` gives 0); it is final
+            // (KD-S4).
+            Err(Error::Io(error)) if error.kind() == ErrorKind::UnexpectedEof => {
                 self.at_end = true;
                 Ok(0)
             }
-            Err(error) => Err(error),
+            Err(error) => Err(self.failure.keep(error)),
         }
     }
 
@@ -88,52 +103,38 @@ impl ByteStream for FileStream {
         if self.direction != Direction::Output {
             return Ok(0);
         }
-        self.file.write_all(bytes)?;
-        self.activity.moved(bytes.len());
-        Ok(bytes.len())
+        self.failure.check()?;
+        match self.file.write_all(bytes) {
+            Ok(()) => {
+                self.activity.moved(bytes.len());
+                Ok(bytes.len())
+            }
+            Err(error) => Err(self.failure.keep(Error::Io(error))),
+        }
     }
 
     fn state(&self) -> StreamState {
-        self.activity.state(StreamState::Connected)
+        if self.failure.is_set() {
+            StreamState::Error
+        } else {
+            self.activity.state(StreamState::Connected)
+        }
     }
 
     fn message(&self) -> Option<String> {
-        self.at_end.then(|| END_TEXT.to_owned())
+        match self.failure.text() {
+            Some(text) => Some(text.to_owned()),
+            None => self.at_end.then(|| END_TEXT.to_owned()),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use super::*;
-
-    /// A unique path in the temp folder; removed on drop (file or folder).
-    struct Temp(PathBuf);
-
-    impl Temp {
-        fn new(name: &str) -> Temp {
-            use std::sync::atomic::{AtomicUsize, Ordering};
-            static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-            Temp(std::env::temp_dir().join(format!(
-                "rtklib2-stream-{}-{unique}-{name}",
-                std::process::id()
-            )))
-        }
-
-        fn text(&self) -> &str {
-            self.0.to_str().expect("path text")
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
+    use crate::stream::test_support::Temp;
 
     /// Made-up bytes with no repeat of a short period.
     fn sample(len: usize) -> Vec<u8> {
@@ -190,29 +191,32 @@ mod tests {
         assert_eq!(stream.state(), StreamState::Connected);
     }
 
-    // Rule 7: the message at the end, and `None` after new bytes are read.
+    // KD-S4 (P1): the end of a file is final. Expected values: the C read path (`fread`
+    // at `src/stream.c` line 879, no `clearerr`, no new open) and the C standard rule
+    // that a read with the end-of-file indicator set gives no byte (C11 7.21.7.1,
+    // 7.21.8.1). Not checked by a run of C.
     #[test]
-    fn file_end_message_and_growth() {
+    fn file_end_is_final() {
         let temp = Temp::new("grow.bin");
         std::fs::write(&temp.0, [1u8, 2]).unwrap();
         let mut stream = FileStream::open(temp.text(), Direction::Input).unwrap();
+        // C `stropen` clears the message and `openfile_` sets none.
         assert_eq!(stream.message(), None);
         let mut buffer = [0u8; 8];
         assert_eq!(stream.read(&mut buffer).unwrap(), 2);
         assert_eq!(stream.message(), None);
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
         assert_eq!(stream.message().as_deref(), Some("end of file"));
-        // The file grows.
+        // The file grows: no byte is read, the message stays.
         let mut appender = std::fs::OpenOptions::new()
             .append(true)
             .open(&temp.0)
             .unwrap();
         appender.write_all(&[9, 8, 7]).unwrap();
-        assert_eq!(stream.read(&mut buffer).unwrap(), 3);
-        assert_eq!(&buffer[..3], &[9, 8, 7]);
-        assert_eq!(stream.message(), None);
-        assert_eq!(stream.read(&mut buffer).unwrap(), 0);
-        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        for _ in 0..2 {
+            assert_eq!(stream.read(&mut buffer).unwrap(), 0);
+            assert_eq!(stream.message().as_deref(), Some("end of file"));
+        }
     }
 
     // Rule 2: creates, truncates, and the bytes are on disk after each `write`.
@@ -269,16 +273,70 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3]);
     }
 
-    // Rule 12: a missing input file is an error (C `file open error`).
+    // Rule 12: a missing input file is an error with the path (C `file open error:
+    // <path>`, `src/stream.c` line 622).
     #[test]
-    fn file_missing_input_is_an_error() {
+    fn file_missing_input_is_an_open_error() {
         let folder = Temp::new("missing");
         let path = folder.0.join("none.bin");
-        match FileStream::open(path.to_str().unwrap(), Direction::Input) {
-            Err(Error::Io(error)) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+        let text = path.to_str().unwrap();
+        match FileStream::open(text, Direction::Input) {
+            Err(Error::Open { path, error }) => {
+                assert_eq!(path, text);
+                assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+            }
             other => panic!("unexpected {other:?}"),
         }
         // The input open made no folder.
         assert!(!folder.0.exists());
+    }
+
+    // KD-S9, Unix: a read of a folder fails (EISDIR). `Err`, `Error`, the text, and the
+    // same error again.
+    #[cfg(unix)]
+    #[test]
+    fn file_failed_read_is_kept() {
+        let folder = Temp::new("folder-as-file");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let mut stream = FileStream::open(folder.text(), Direction::Input).unwrap();
+        let mut buffer = [0u8; 8];
+        let first = match stream.read(&mut buffer) {
+            Err(Error::Io(error)) => error,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(stream.state(), StreamState::Error);
+        assert_eq!(stream.message(), Some(first.to_string()));
+        match stream.read(&mut buffer) {
+            Err(Error::Io(error)) => {
+                assert_eq!(error.kind(), first.kind());
+                assert_eq!(error.to_string(), first.to_string());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // The wrong direction is checked first: `Ok(0)`, no change.
+        assert_eq!(stream.write(&[1]).unwrap(), 0);
+    }
+
+    // KD-S9, Linux: `/dev/full` takes no byte (ENOSPC).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn file_failed_write_is_kept() {
+        let mut stream = FileStream::open("/dev/full", Direction::Output).unwrap();
+        let first = match stream.write(&[1, 2, 3]) {
+            Err(Error::Io(error)) => error,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(stream.state(), StreamState::Error);
+        assert_eq!(stream.message(), Some(first.to_string()));
+        match stream.write(&[4]) {
+            Err(Error::Io(error)) => {
+                assert_eq!(error.kind(), first.kind());
+                assert_eq!(error.to_string(), first.to_string());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // The wrong direction is checked first.
+        let mut buffer = [0u8; 4];
+        assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
 }
