@@ -70,6 +70,8 @@ const TIME_UNIT_16: f64 = 16.0;
 pub(super) struct EphemerisTables {
     /// C `nav.eph[sat-1]`.
     kepler: BTreeMap<Satellite, Ephemeris>,
+    /// C `nav.eph[sat-1+MAXSAT]`: the Galileo F/NAV records.
+    fnav: BTreeMap<Satellite, Ephemeris>,
 }
 
 /// Reads the fields of a message at their C bit positions; a field that is not inside the
@@ -186,19 +188,30 @@ impl Rtcm3Decoder {
         })
     }
 
+    /// The table of Kepler records: the Galileo F/NAV records have their own.
+    fn table(&self, fnav: bool) -> &BTreeMap<Satellite, Ephemeris> {
+        if fnav {
+            &self.ephemerides.fnav
+        } else {
+            &self.ephemerides.kepler
+        }
+    }
+
     /// Stores a Kepler record and makes the output: C returns 2.
-    fn store_kepler(&mut self, eph: Ephemeris) -> Rtcm3Output {
-        self.ephemerides.kepler.insert(eph.satellite, eph.clone());
+    fn store_kepler(&mut self, eph: Ephemeris, fnav: bool) -> Rtcm3Output {
+        let table = if fnav {
+            &mut self.ephemerides.fnav
+        } else {
+            &mut self.ephemerides.kepler
+        };
+        table.insert(eph.satellite, eph.clone());
         Rtcm3Output::Navigation(NavEvent::Ephemeris(eph))
     }
 
     /// The `iode` of the stored record of `satellite`, 0 when there is none (the C table
     /// starts as zeros).
-    fn stored_iode(&self, satellite: Satellite) -> i32 {
-        self.ephemerides
-            .kepler
-            .get(&satellite)
-            .map_or(0, |eph| eph.iode)
+    fn stored_iode(&self, satellite: Satellite, fnav: bool) -> i32 {
+        self.table(fnav).get(&satellite).map_or(0, |eph| eph.iode)
     }
 
     /// Decodes a 1019 message: C `decode_type1019` (`src/rtcm3.c:808-882`).
@@ -280,10 +293,10 @@ impl Rtcm3Decoder {
             ..blank(satellite, [toe, toc, time], GroupDelay::Tgd(tgd))
         };
         // unchanged (`src/rtcm3.c:876`)
-        if eph.iode == self.stored_iode(satellite) {
+        if eph.iode == self.stored_iode(satellite, false) {
             return Ok(Rtcm3Output::NoData);
         }
-        Ok(self.store_kepler(eph))
+        Ok(self.store_kepler(eph, false))
     }
 
     /// Decodes a 1044 message: C `decode_type1044` (`src/rtcm3.c:1227-1299`).
@@ -358,15 +371,14 @@ impl Rtcm3Decoder {
         };
         // unchanged (`src/rtcm3.c:1292-1293`)
         let unchanged = self
-            .ephemerides
-            .kepler
+            .table(false)
             .get(&satellite)
             .map_or((0, 0), |stored| (stored.iode, stored.iodc))
             == (eph.iode, eph.iodc);
         if unchanged {
             return Ok(Rtcm3Output::NoData);
         }
-        Ok(self.store_kepler(eph))
+        Ok(self.store_kepler(eph, false))
     }
 }
 
