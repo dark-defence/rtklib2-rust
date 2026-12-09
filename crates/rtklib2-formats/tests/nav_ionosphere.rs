@@ -90,7 +90,10 @@ GAL    .1500D+02  .2500D-01 -.1000D-02                  IONOSPHERIC CORR
     assert_eq!(lines[1].values[3].value, 1.0);
     assert_eq!(lines[1].values[3].exponent, 1);
     // A value that does not parse is an error, not a skipped value.
-    assert!(ion_lines("GPSA   1118D-07 IONOSPHERIC CORR\n").is_none());
+    assert!(
+        ion_lines("GPSA   1118D-07 -.7451D-08 -.5960D-07  .1192D-06       IONOSPHERIC CORR\n")
+            .is_none()
+    );
 }
 
 #[test]

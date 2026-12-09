@@ -6,6 +6,9 @@
 //! is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit 62d4677). A C
 //! line is cited as `<path>.c:<n>`.
 //!
+//! The blocks "The stored C files and the run date" and "The ionosphere lines of a 3.xx
+//! navigation header" hold the helpers of the writer tests (tasks RR-101 and RR-102).
+//!
 //! The ports here are the oracle of the local tests `local_observations`,
 //! `local_navigation`, `local_spp`, `local_glonass_records`, `local_galileo_records`,
 //! `local_beidou_records`, `local_qzss_records` and `local_observations_304`. They
@@ -610,7 +613,7 @@ fn written_epochs_where(
 
 /// First column (counted from 0) of the label of a header line: column 61 (`%-60s%-20s`,
 /// for example `src/rinex.c:2354`).
-const LABEL_AT: usize = 60;
+pub const LABEL_AT: usize = 60;
 /// Width of the count of the type list: `%6d` (`src/rinex.c:2099`).
 const TYPES_COUNT_WIDTH: usize = 6;
 /// Width of a type of the list: `%6s` (`src/rinex.c:2104`).
@@ -1078,8 +1081,8 @@ pub const ION_VALUES_PER_LINE: usize = 4;
 /// Blanks between the last ION value and the label: `%*s` of width 10 (`src/rinex.c:2623`).
 const ION_LABEL_GAP: usize = 10;
 /// The label of the alpha line and of the beta line (`src/rinex.c:2610`).
-const ION_ALPHA_LABEL: &str = "ION ALPHA";
-const ION_BETA_LABEL: &str = "ION BETA";
+pub const ION_ALPHA_LABEL: &str = "ION ALPHA";
+pub const ION_BETA_LABEL: &str = "ION BETA";
 /// Column (counted from 0) where the PRN field ends: `%2d` (`src/rinex.c:2808`).
 const NAV_PRN_END: usize = 2;
 /// Columns (counted from 0) of the time of clock on line 1: columns 4 to 22
@@ -2623,7 +2626,7 @@ const VERSION_LABEL: &str = "RINEX VERSION / TYPE";
 /// The label of a type list line (`src/rinex.c:2115`).
 const TYPE_LIST_LABEL: &str = "SYS / # / OBS TYPES";
 /// The label of the end of the header.
-const END_LABEL: &str = "END OF HEADER";
+pub const END_LABEL: &str = "END OF HEADER";
 /// The width of the epoch line of a 3.04 file: 35 columns and `%21s` (`src/rinex.c:2521`).
 const EPOCH_304_WIDTH: usize = 56;
 /// The columns (counted from 0) of the epoch line `"> %04.0f %02.0f %02.0f %02.0f
