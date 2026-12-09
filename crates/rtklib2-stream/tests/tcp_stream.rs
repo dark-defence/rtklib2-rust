@@ -184,7 +184,7 @@ fn client_reads_count_as_activity() {
     });
 }
 
-/// One case of rule 19. `setup` gives a stream that is connected and has moved no data,
+/// One case of the `Active` state. `setup` gives a stream that is connected and has moved no data,
 /// and its test peer. `act` moves data with one call. `state()` right after it is
 /// `Active`; after more than 200 ms with no data it is `Connected` (C `strstat` line
 /// 3035, `TINTACT` line 101; the time is noted at `strread` lines 2934-2936 and
@@ -235,7 +235,7 @@ fn client_with_peer() -> (Box<dyn ByteStream>, TcpStream, TcpListener) {
     (Box::new(client), peer, listener)
 }
 
-/// Rule 19, case 1: the server reads bytes.
+/// The server reads bytes.
 #[test]
 fn server_read_makes_the_state_active() {
     active_then_connected(server_with_client, |server, peer| {
@@ -244,7 +244,7 @@ fn server_read_makes_the_state_active() {
     });
 }
 
-/// Rule 19, case 2: the server writes bytes.
+/// The server writes bytes.
 #[test]
 fn server_write_makes_the_state_active() {
     active_then_connected(server_with_client, |server, _| {
@@ -252,7 +252,7 @@ fn server_write_makes_the_state_active() {
     });
 }
 
-/// Rule 19, case 3: the client reads bytes.
+/// The client reads bytes.
 #[test]
 fn client_read_makes_the_state_active() {
     active_then_connected(client_with_peer, |client, peer| {
@@ -261,7 +261,7 @@ fn client_read_makes_the_state_active() {
     });
 }
 
-/// Rule 19, case 4: the client writes bytes.
+/// The client writes bytes.
 #[test]
 fn client_write_makes_the_state_active() {
     active_then_connected(client_with_peer, |client, _| {

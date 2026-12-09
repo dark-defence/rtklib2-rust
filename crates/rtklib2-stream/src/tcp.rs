@@ -894,7 +894,7 @@ mod tests {
         assert!(!reconnect.inactive(t + Duration::from_secs(100_000)));
     }
 
-    // Rule 20: a failed name lookup (KD-TC9). A NUL byte in the host makes std refuse
+    // A failed name lookup (KD-TC9). A NUL byte in the host makes std refuse
     // the name before any system call (read from the std source), so no network is
     // used; the first assert makes a change of std visible.
     #[test]
@@ -917,7 +917,7 @@ mod tests {
         assert!(!client.reconnect.may_connect(Instant::now()));
     }
 
-    // Rule 21. C: 0 is no inactivity timeout (`toinact>0`, `waittcpcli` line 1505).
+    // C: 0 is no inactivity timeout (`toinact>0`, `waittcpcli` line 1505).
     #[test]
     fn zero_timeout_is_no_timeout() {
         let options = StreamOptions {
@@ -1322,7 +1322,7 @@ mod tests {
         assert_eq!(socket.modes, [false, true]);
     }
 
-    // Rule 22: the slot loop of `TcpServerStream::write`. C `writetcpsvr` lines
+    // The slot loop of `TcpServerStream::write`. C `writetcpsvr` lines
     // 1373-1388 and `send_nb` lines 1136-1138.
     #[test]
     fn write_clients_keeps_a_full_client_and_closes_a_failed_one() {
@@ -1350,7 +1350,7 @@ mod tests {
         assert!(slots[0].is_some());
     }
 
-    // Rule 23: one write of `send_nowait`.
+    // One write of `send_nowait`.
     #[test]
     fn send_nowait_maps_one_write() {
         let run = |script: Vec<std::io::Result<usize>>| {
