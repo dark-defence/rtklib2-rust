@@ -57,11 +57,12 @@
 //!   is an error in both (see `SfrbxDecoder`).
 //! - The UTC parameters of the ionosphere page are not read: no type of the library
 //!   holds them.
-//! - KQ1: the UTC values of a QZSS satellite are not given (see above). The ionosphere
-//!   values are: a subframe 4 or 5 of a QZSS satellite gives [`NavEvent::QzssKlobuchar`]
-//!   (C `ion_qzs`, `src/rcv/ublox.c:881-883`), and its slot is cleared after the try as C
-//!   does (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with the option
-//!   `IONOOPT_QZS` (`src/pntpos.c:225-229`), which the library does not have.
+//! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above; C `utc_qzs`,
+//!   `src/rcv/ublox.c:883`). Ionosphere values given as for GPS: subframe 4 or 5 of QZSS
+//!   satellite gives [`NavEvent::QzssKlobuchar`] when a slot holds the page with SV id 56
+//!   (C `ion_qzs`, `src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
+//!   after the try, as C (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with
+//!   option `IONOOPT_QZS` (`src/pntpos.c:225-229`); library has no such option.
 //! - KQ2: a QZSS message of exactly 9 words (the length 52 of the frame, L1S) is not decoded
 //!   here: `SfrbxDecoder` gives `Ok(None)`. C sends it to the SBAS decoder
 //!   (`src/rcv/ublox.c:1212-1215`, out of scope).
@@ -1304,8 +1305,8 @@ pub(crate) mod tests {
         assert_eq!(ephemeris(push_all(&mut GpsLnav::new(), 5, &p)).fit, 4.0);
     }
 
-    /// Outcome rule A9: a QZSS ionosphere page gives `QzssKlobuchar` with the values and its
-    /// slot is cleared (C `src/rcv/ublox.c:881-883`, `918-921`, as
+    /// Outcome rule A9: a QZSS ionosphere page gives `QzssKlobuchar` with the values and
+    /// its slot is cleared (C `src/rcv/ublox.c:881-883`, `918-921`, as
     /// `the_slot_is_cleared_after_the_try`). The page of GPS gives `Klobuchar`.
     #[test]
     fn a_qzss_ionosphere_page_gives_its_values_and_clears_its_slot() {
@@ -1327,7 +1328,10 @@ pub(crate) mod tests {
                     .iter()
                     .all(|byte| *byte == 0)
             );
-            assert!(d.push(gps(5), &page, now()).is_some());
+            assert!(matches!(
+                d.push(gps(5), &page, now()),
+                Some(NavEvent::Klobuchar(_))
+            ));
         }
     }
 

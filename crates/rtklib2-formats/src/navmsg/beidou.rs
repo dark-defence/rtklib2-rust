@@ -4,7 +4,8 @@
 //!
 //! [`BeidouNav`] keeps the subframes of every BeiDou satellite. [`BeidouNav::push`] takes the
 //! ten words of one subframe (30 bits each) as a receiver delivers them and gives a
-//! [`NavEvent::Ephemeris`] when the last subframe of a new ephemeris arrives. The satellites
+//! [`NavEvent::Ephemeris`] when the last subframe of a new ephemeris arrives, and a
+//! [`NavEvent::BeiDouKlobuchar`] for a D1 subframe 5 with the page 10 (KB3). The satellites
 //! of the IGSO and MEO orbits send the message D1, the GEO satellites send D2
 //! (`is_geo`). The signals B1I and B2I carry the same data, and the decoder does not ask
 //! which signal a subframe came from.
@@ -58,16 +59,21 @@
 //!   it unsigned (`src/rcvraw.c:578`). The two differ only when the top bit of the 32 bits is
 //!   set, that is for an eccentricity of 0.25 or more (`2^31` times `2^-33`), which no
 //!   satellite has.
-//! - KB3: the UTC parameters are not given (`src/rcvraw.c:645-665`, `813-834`): no
-//!   [`NavEvent`] carries BeiDou UTC values. The D1 ionosphere values are given (see
-//!   `decode_bds_d1_ion`, `src/rcvraw.c:625-643`) as [`NavEvent::BeiDouKlobuchar`], for
-//!   a D1 subframe 5 with the page 10 when a subframe 1 is stored (C `decode_bds_d1` with
-//!   `ion` and `utc` both asked, `src/rcv/ublox.c:1075`, so the page test of
-//!   `decode_bds_d1_utc` also holds, `src/rcvraw.c:651-654`). The D1 subframe 4 and every
-//!   D2 subframe 5 give `None`; the D1 subframes 4 and 5 are not stored. C stores them
-//!   (`src/rcv/ublox.c:1069`), and for the D2 page 102 it writes 38 bytes after the end of
-//!   the row of the satellite (`src/rcv/ublox.c:1093`, the row has 380 bytes,
-//!   `src/rtklib.h:1259`), into the row of the next satellite number. This is not ported.
+//! - KB3: UTC parameters not given (`src/rcvraw.c:645-665`, `src/rcvraw.c:813-834`): no
+//!   [`NavEvent`] carries BeiDou UTC values. D1 ionosphere values are given (see
+//!   `decode_bds_d1_ion`, `src/rcvraw.c:625-643`) as [`NavEvent::BeiDouKlobuchar`], for D1
+//!   subframe 5 with page 10 when subframe 1 is stored (C `decode_bds_d1` with `ion` and
+//!   `utc` both asked, `src/rcv/ublox.c:1075`, so page test of `decode_bds_d1_utc` also
+//!   holds, `src/rcvraw.c:651-654`). D1 subframe 4 and every D2 subframe 5 give `None`; D1
+//!   subframes 4 and 5 are not stored. C stores them (`src/rcv/ublox.c:1069`), and for D2
+//!   page 102 writes 38 bytes past end of row of the satellite (`src/rcv/ublox.c:1093`; row
+//!   has 380 bytes, `src/rtklib.h:1259`), into row 0 of next satellite number. Not ported.
+//!   Effect: page 102 of GEO PRN 5 puts a subframe with id 5 into row 0 (subframe 1) of
+//!   PRN 6 (D1). Until PRN 6 sends next subframe 1, C gives no ephemeris of PRN 6
+//!   (`src/rcvraw.c:600`) and stores no ionosphere from its subframe 5 page 10 (guard
+//!   `src/rcvraw.c:632`, return 0 at `src/rcv/ublox.c:1075`; `ion_cmp` keeps older value);
+//!   this port gives both. Page 102 of GEO PRN 1 to 4 lands in row 0 (D2 page 1) of PRN 2
+//!   to 5.
 //! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`). C
 //!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
 //! - KB5: the scale factors are exact powers of two, not the decimal literals of C (rule X1
@@ -83,7 +89,9 @@
 //!
 //! Not a difference: the subframes of B1I and B2I of one satellite share one buffer (C has one
 //! row set for each satellite); the new-record rule uses the `toe` only (the GPS rule uses more
-//! values); the D1 rows 4 and 5 are not used.
+//! values); the D1 row 4 is not used, and the row 5 is read only for its page number: C
+//! reads it in the page test right after storing it (`src/rcvraw.c:654`), the port reads the
+//! same bits from the words that came in.
 //!
 //! # Time
 //!
@@ -718,8 +726,8 @@ fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
 /// C: `decode_bds_d1_ion`, `src/rcvraw.c:625-643`. The stored subframe 1 must have the
 /// subframe id 1 (`src/rcvraw.c:632`), else `None`. The values are `alpha` (`ion[0..4]`) and
 /// `beta` (`ion[4..8]`).
-pub(crate) fn decode_d1_ionosphere(buff: &Buffer) -> Option<Klobuchar> {
-    if unsigned(buff, frn_part(D1_SF1))? != 1 {
+fn decode_d1_ionosphere(buff: &Buffer) -> Option<Klobuchar> {
+    if unsigned(buff, frn_part(D1_SF1))? != D1_FRN.0 {
         return None;
     }
     let alpha_scale = [P2_30, P2_27, P2_24, P2_24];
@@ -815,8 +823,8 @@ impl BeidouNav {
         }
         let geo = is_geo(satellite.prn());
         if !geo && id == D1_ION_ID {
-            // C `decode_bds_d1` with `ion` and `utc`: the page 10 test of
-            // `decode_bds_d1_utc` (`src/rcvraw.c:654`) reads the subframe that came in.
+            // C `decode_bds_d1` with `ion` and `utc`: the page 10 test of `decode_bds_d1_utc`
+            // (`src/rcvraw.c:654`) reads the subframe that came in.
             if get_bitu(&subframe, D1_ION_PAGE_AT, D1_ION_PAGE_BITS)? != D1_ION_PAGE {
                 return None;
             }
@@ -1926,8 +1934,8 @@ pub(crate) mod tests {
 
     /// The integers of the eight D1 ionosphere values: alpha 0 to 3 and beta 0 to 3, each
     /// with its sign bit set and a distinct value (C `src/rcvraw.c:634-641`).
-    const ION_ALPHA_RAW: [i64; 4] = [-100, 55, -7, 127];
-    const ION_BETA_RAW: [i64; 4] = [-128, 90, -33, 21];
+    const ION_ALPHA_RAW: [i64; 4] = [-100, -55, -7, -127];
+    const ION_BETA_RAW: [i64; 4] = [-128, -90, -33, -21];
 
     /// The subframe 1 row with the ionosphere fields written at the positions of C
     /// `decode_bds_d1_ion` (`src/rcvraw.c:634-641`); `beta 0` and `beta 3` are split.
@@ -1996,8 +2004,13 @@ pub(crate) mod tests {
         four.put_fixed(&[(3, 15, 3)], 4);
         four.put_fixed(&[(3, 43, 7)], 10);
         assert!(push(&mut decoder, 8, &four.words(3)).is_none());
-        // No stored subframe 1: `decode_bds_d1_ion` fails (`src/rcvraw.c:632`).
+        // No stored subframe 1: `decode_bds_d1_ion` fails (`src/rcvraw.c:632`). A decoder
+        // with no state for the satellite, and one with only a subframe 2 stored (row 0 has
+        // the id 0, so the guard of the id decides).
         assert!(push(&mut BeidouNav::new(), 8, &d1_subframe5(10)).is_none());
+        let mut only_two = BeidouNav::new();
+        assert!(push(&mut only_two, 8, &rows.words(1)).is_none());
+        assert!(push(&mut only_two, 8, &d1_subframe5(10)).is_none());
         // A GEO satellite: only page 102 of D2 is read, and it gives no ionosphere.
         let mut geo = BeidouNav::new();
         assert!(push(&mut geo, 3, &rows.words(0)).is_none());

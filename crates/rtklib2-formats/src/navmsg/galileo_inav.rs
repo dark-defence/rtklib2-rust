@@ -5,8 +5,9 @@
 //! [`GalileoInav`] keeps the word types 0 to 6 of every Galileo satellite. [`GalileoInav::push`]
 //! takes the eight data words of one page (the even and the odd part) as a receiver
 //! delivers them and gives a [`NavEvent::Ephemeris`] when the word type 5 completes a new
-//! ephemeris. The pages of E1-B and of E5b-I are the same data, and the decoder does not
-//! ask which signal a page came from.
+//! ephemeris. It also keeps the ionosphere values of the word type 5 for the decoder, not
+//! as an event ([`GalileoInav::ionosphere`], KE3). The pages of E1-B and of E5b-I are the
+//! same data, and the decoder does not ask which signal a page came from.
 //!
 //! It ports these functions of the reference commit (RTKLIB-EX `62d4677`):
 //!
@@ -58,7 +59,12 @@
 //!   too, so no record differs. (A word count below 8 is an error in both: see
 //!   [`SfrbxDecoder`](crate::ubx::sfrbx::SfrbxDecoder).)
 //! - KE2: F/NAV (E5a, `sigId` 3) is not decoded: `SfrbxDecoder` gives `Ok(None)` for it (C
-//!   `decode_fnav`, `src/rcv/ublox.c:996-1045`).
+//!   `decode_fnav`, `src/rcv/ublox.c:996-1045`, called at `src/rcv/ublox.c:1225-1228`).
+//!   Effect on ionosphere: C also stores ai0 to ai2 and flags of F/NAV page type 1
+//!   (`decode_gal_fnav_ion`, `src/rcvraw.c:490-503`) in `raw->nav.ion_gal`
+//!   (`src/rcv/ublox.c:1032`), when page type 4 gives record of the satellite
+//!   (`src/rcv/ublox.c:1019-1027`). So with E5a pages C can hold later values than
+//!   [`GalileoInav::ionosphere`]. RR-194 ports `decode_fnav`.
 //! - KE3: the GST-UTC values (`src/rcvraw.c:356-373`, `adj_utcweek` at
 //!   `src/rcv/ublox.c:981`) are read past: no type of the library holds them. The record
 //!   still needs a word of type 6 that was stored once, as in C. The ionosphere values
@@ -364,6 +370,9 @@ fn decode_ephemeris(words: &Words) -> Option<Ephemeris> {
 /// Bit position of the word type 5 in the buffer (C: `int i=128*5`, `src/rcvraw.c:343`).
 const ION_WORD_AT: usize = 5 * SLOT_BITS;
 
+/// Word type of the ionosphere values (C: `getbitu(buff,i,6)!=5`, `src/rcvraw.c:347`).
+const ION_WORD_TYPE: u32 = 5;
+
 /// Widths of the ionosphere fields (C: `getbitu(buff,i,11)`, `getbits(buff,i,11)`,
 /// `getbits(buff,i,14)`, `getbitu(buff,i, 5)`, `src/rcvraw.c:349-352`).
 const ION_AI0_BITS: usize = 11;
@@ -383,7 +392,7 @@ const P2_15: f64 = p2_neg(15);
 /// (`src/rcvraw.c:347`), else `None`. The scales are exact powers of two (KE5).
 fn decode_ionosphere(words: &Words) -> Option<GalileoIonosphere> {
     let mut c = Cursor::at(words, ION_WORD_AT);
-    if c.unsigned(WORD_TYPE_BITS)? != EPHEMERIS_WORD_TYPE {
+    if c.unsigned(WORD_TYPE_BITS)? != ION_WORD_TYPE {
         return None;
     }
     let ai0 = f64::from(c.unsigned(ION_AI0_BITS)?) * AI0_SCALE;
@@ -436,6 +445,8 @@ impl GalileoInav {
     /// satellite of the message, before the test for a record equal to the last one
     /// (`src/rcv/ublox.c:975-989`). So it changes also when `push` gives `None` for an
     /// old record. The RINEX header takes `ai` only.
+    ///
+    /// I/NAV only (KE2): C also stores F/NAV values here (`src/rcv/ublox.c:1032`).
     pub fn ionosphere(&self) -> Option<GalileoIonosphere> {
         self.ionosphere
     }
@@ -676,7 +687,8 @@ pub(crate) mod tests {
         f0: i64,
         f1: i64,
         f2: i64,
-        ion: [u64; 3],
+        /// `ai0` unsigned, `ai1` and `ai2` signed (ICD Table 72).
+        ion: (u64, i64, i64),
         storm: u64,
         bgd_e5a: i64,
         bgd_e5b: i64,
@@ -720,7 +732,7 @@ pub(crate) mod tests {
             f0: -(1 << 29) - 59,
             f1: -(1 << 19) - 61,
             f2: -(1 << 4) - 3,
-            ion: [1 << 10 | 9, 1 << 10 | 3, 1 << 13 | 5],
+            ion: (1 << 10 | 9, -(1 << 10) + 3, -(1 << 13) + 5),
             storm: 0b1_0101,
             bgd_e5a: -(1 << 8) - 5,
             bgd_e5b: -(1 << 7) - 9,
@@ -769,7 +781,7 @@ pub(crate) mod tests {
             f0: (1 << 28) + 60,
             f1: (1 << 18) + 62,
             f2: (1 << 3) + 2,
-            ion: [4, 5, 6],
+            ion: (4, 5, 6),
             storm: 0b0_1010,
             bgd_e5a: (1 << 7) + 6,
             bgd_e5b: (1 << 6) + 10,
@@ -830,9 +842,9 @@ pub(crate) mod tests {
             }
             5 => {
                 w.unsigned(6, 5)
-                    .unsigned(11, raw.ion[0])
-                    .unsigned(11, raw.ion[1])
-                    .unsigned(14, raw.ion[2])
+                    .unsigned(11, raw.ion.0)
+                    .signed(11, raw.ion.1)
+                    .signed(14, raw.ion.2)
                     .unsigned(5, raw.storm)
                     .signed(10, raw.bgd_e5a)
                     .signed(10, raw.bgd_e5b)
@@ -1461,25 +1473,15 @@ pub(crate) mod tests {
 
     // ----- Ionosphere values (C `decode_gal_inav_ion`, `src/rcvraw.c:341-354`) -----
 
-    /// The two's complement value of the low `width` bits of `raw`.
-    fn twos(raw: u64, width: u32) -> i64 {
-        let raw = i64::try_from(raw).unwrap();
-        if raw >> (width - 1) == 1 {
-            raw - (1_i64 << width)
-        } else {
-            raw
-        }
-    }
-
     /// The values that the C formulas give for the chosen integers: `ai0` unsigned 11 bits
     /// times 0.25, `ai1` signed 11 bits times `2^-8`, `ai2` signed 14 bits times `2^-15`,
     /// the flags unsigned 5 bits (`src/rcvraw.c:349-352`).
     fn expected_ionosphere(raw: &Raw) -> GalileoIonosphere {
         GalileoIonosphere {
             ai: [
-                raw.ion[0] as f64 * 0.25,
-                twos(raw.ion[1], 11) as f64 * two(-8),
-                twos(raw.ion[2], 14) as f64 * two(-15),
+                raw.ion.0 as f64 * 0.25,
+                raw.ion.1 as f64 * two(-8),
+                raw.ion.2 as f64 * two(-15),
             ],
             flags: u8::try_from(raw.storm).unwrap(),
         }
@@ -1521,7 +1523,7 @@ pub(crate) mod tests {
         let mut decoder = GalileoInav::new();
         feed(&mut decoder, sat, &pages_in_order('a', raw.svid));
         let mut other = raw;
-        other.ion = [5, 6, 7];
+        other.ion = (5, 6, 7);
         other.storm = 3;
         let word5 = page(&word(5, &other));
         assert!(decoder.push(sat, &word5).is_none(), "old record");
@@ -1545,5 +1547,18 @@ pub(crate) mod tests {
         let sat = galileo(u8::try_from(raw.svid).unwrap());
         feed(&mut decoder, sat, &[w(1), w(2), w(3), w(4), w(5)]);
         assert!(decoder.ionosphere().is_none());
+    }
+
+    /// C keeps one set of values for the decoder, `raw->nav.ion_gal` (`src/rcv/ublox.c:982`),
+    /// so the later word 5 of another satellite sets the value. The values are from the C
+    /// formulas (`src/rcvraw.c:349-352`) applied to the chosen integers.
+    #[test]
+    fn a_later_word_5_of_another_satellite_sets_the_ionosphere() {
+        let mut decoder = GalileoInav::new();
+        feed(&mut decoder, galileo(5), &pages_in_order('a', 5));
+        assert_eq!(decoder.ionosphere(), Some(expected_ionosphere(&raw_a())));
+        feed(&mut decoder, galileo(7), &pages_in_order('b', 7));
+        assert_eq!(decoder.ionosphere(), Some(expected_ionosphere(&raw_b())));
+        assert_ne!(expected_ionosphere(&raw_a()), expected_ionosphere(&raw_b()));
     }
 }
