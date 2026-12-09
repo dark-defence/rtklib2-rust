@@ -1015,3 +1015,113 @@ fn navic_record() {
     assert_eq!(record_text(&h, &eph).1, expected);
 }
 
+#[test]
+fn record_gates_write_nothing() {
+    // By hand from `src/rinex.c:2791` (system not in `navsys`) and `2799-2814`
+    // (versions).
+    let tgd = GroupDelay::Tgd(0.0);
+    let cases: [(u16, NavFileKind, System, u8); 5] = [
+        (211, NavFileKind::Galileo, System::Galileo, 1),
+        (301, NavFileKind::Qzss, System::Qzss, 193),
+        (301, NavFileKind::BeiDou, System::BeiDou, 1),
+        (302, NavFileKind::NavIc, System::Navic, 1),
+        (302, NavFileKind::Mixed, System::Navic, 1),
+    ];
+    for (version, kind, system, prn) in cases {
+        let h = header(version, kind, &ALL_SYSTEMS);
+        let (written, text) = record_text(&h, &made_up(system, prn, tgd));
+        assert!(!written, "{version} {system:?}");
+        assert!(text.is_empty());
+    }
+    // QZSS record in a 2.12 file: version 2 form only for GPS, version 3 form for
+    // Galileo: 2.12 Galileo is written, QZSS is not.
+    let h = header(212, NavFileKind::Qzss, &ALL_SYSTEMS);
+    assert!(!record_text(&h, &made_up(System::Qzss, 193, tgd)).0);
+    // System not in `systems`.
+    let h = header(304, NavFileKind::Mixed, &[System::Galileo]);
+    let (written, text) = record_text(&h, &made_up(System::Gps, 5, tgd));
+    assert!(!written && text.is_empty());
+}
+
+#[test]
+fn record_of_another_system_than_the_file_is_an_error() {
+    // KD-NW2. Order: version, kind, gates.
+    let tgd = GroupDelay::Tgd(0.0);
+    let kinds: [(u16, NavFileKind, System, u8); 6] = [
+        (211, NavFileKind::Mixed, System::Galileo, 1),
+        (304, NavFileKind::Galileo, System::Gps, 5),
+        (304, NavFileKind::Qzss, System::BeiDou, 5),
+        (304, NavFileKind::Glonass, System::Gps, 5),
+        (304, NavFileKind::Mixed, System::Glonass, 5),
+        (304, NavFileKind::Mixed, System::Sbas, 120),
+    ];
+    for (version, kind, system, prn) in kinds {
+        let mut out = String::new();
+        let h = header(version, kind, &ALL_SYSTEMS);
+        let result = write_ephemeris(&mut out, &h, &made_up(system, prn, tgd));
+        assert!(
+            matches!(result, Err(Error::NavFileKind { .. })),
+            "{version} {kind:?} {system:?}"
+        );
+        assert!(out.is_empty());
+    }
+    // The kind error comes before the gate: a Galileo record in a QZSS file below 3.02.
+    let mut out = String::new();
+    let h = header(301, NavFileKind::Qzss, &ALL_SYSTEMS);
+    let result = write_ephemeris(&mut out, &h, &made_up(System::Galileo, 1, tgd));
+    assert!(matches!(result, Err(Error::NavFileKind { .. })));
+    // The version error comes before the kind error.
+    let h = header(400, NavFileKind::Galileo, &ALL_SYSTEMS);
+    let result = write_ephemeris(&mut out, &h, &made_up(System::Gps, 5, tgd));
+    assert!(matches!(result, Err(Error::UnsupportedVersion { .. })));
+}
+
+/// A made-up GLONASS record: UTC time of ephemeris 06:15:00, GPS time 06:15:14 (14 s leap
+/// seconds in 2008); frame time UTC 06:15:30.
+fn made_up_glonass() -> GlonassEphemeris {
+    GlonassEphemeris {
+        satellite: convbin::satellite(System::Glonass, 5),
+        iode: 0,
+        channel: -4,
+        svh: 0b1011,
+        sva: Some(7),
+        age: 3,
+        flags: Some(2),
+        toe: time([2008.0, 5.0, 26.0, 6.0, 15.0, 14.0]),
+        tof: time([2008.0, 5.0, 26.0, 6.0, 15.0, 44.0]),
+        position: [1.0e7, -2.0e7, 5.0e6],
+        velocity: [1000.0, 0.0, 0.0],
+        acceleration: [0.0, 0.0, 0.0],
+        taun: -0.25,
+        gamn: 0.5,
+        dtaun: Some(0.5),
+    }
+}
+
+fn glonass_text(header: &NavHeader, eph: &GlonassEphemeris) -> (bool, String) {
+    let mut out = String::new();
+    let written = write_glonass_ephemeris(&mut out, header, eph).expect("a record");
+    (written, out)
+}
+
+// Text of the values of the GLONASS tests, from the formula of `outnavf_n`:
+// - 0.25 (-taun): e = 0, digits 2.5e11. 0.5 (gamn): digits 5e11.
+// - 108930 (frame time of the week, version 3): e = 6, digits 1.0893e11.
+// - 22530 (version 2, fmod(108930, 86400)): e = 5, digits 2.253e11.
+// - position 1e7 m / 1E3 = 1e4: e = 5, digits 1e11. -2e7 / 1E3 = -2e4: e = 5, digits
+//   2e11. 5e6 / 1E3 = 5e3: e = 4, digits 5e11.
+// - velocity 1000 / 1E3 = 1: e = 1, digits 1e11.
+// - health `svh & 1` = 1: ONE. Channel -4: e = 1, digits 4e11. Age 3: e = 1, digits 3e11.
+// - 3.05 line: flags 2 (TWO), `dtaun` 0.5 (HALF), accuracy 7 (e = 1, digits 7e11) and
+//   `(svh >> 1) & 7` of 0b1011 = 5 (e = 1, digits 5e11).
+const TAUN: &str = "  .250000000000D+00";
+const TOF_V3: &str = "  .108930000000D+06";
+const TOF_V2: &str = "  .225300000000D+05";
+const POS_X: &str = "  .100000000000D+05";
+const POS_Y: &str = " -.200000000000D+05";
+const POS_Z: &str = "  .500000000000D+04";
+const NEG_FOUR: &str = " -.400000000000D+01";
+const THREE: &str = "  .300000000000D+01";
+const SEVEN: &str = "  .700000000000D+01";
+const FIVE: &str = "  .500000000000D+01";
+
