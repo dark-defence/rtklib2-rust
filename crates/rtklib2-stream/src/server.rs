@@ -996,4 +996,68 @@ mod tests {
 
     const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
     const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
+
+    #[test]
+    fn logs_and_relay_back_follow_the_c_loop() {
+        // C: input bytes go to the input log (line 519); bytes read back from output
+        // 2 go to the log of output 2 (line 537) and, for relay back 2, to the input
+        // (lines 533-534).
+        let input_bytes: Vec<u8> = (0..3000u32).map(|i| i as u8).collect();
+        let back_bytes = vec![7u8; 1500];
+        for relay_back in [Some(2), Some(1)] {
+            let (input, input_probe) = test_stream();
+            let (input_log, input_log_probe) = test_stream();
+            let (out1, _) = test_stream();
+            let (out2, out2_probe) = test_stream();
+            let (out2_log, out2_log_probe) = test_stream();
+            input_probe.give(&input_bytes);
+            out2_probe.give(&back_bytes);
+            let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+            config.relay_back = relay_back;
+            let logs = vec![Some(boxed(input_log)), None, Some(boxed(out2_log))];
+            let server = StreamServer::start_streams(
+                config,
+                boxed(input),
+                vec![boxed(out1), boxed(out2)],
+                logs,
+            )
+            .expect("start");
+            wait_until("input log", || input_log_probe.written() == input_bytes);
+            wait_until("output 2 log", || out2_log_probe.written() == back_bytes);
+            if relay_back == Some(2) {
+                wait_until("relay back", || input_probe.written() == back_bytes);
+            } else {
+                // Two more input cycles: a relay block would have been written.
+                let calls = input_probe.read_calls.load(Ordering::SeqCst);
+                wait_until("input cycles", || {
+                    input_probe.read_calls.load(Ordering::SeqCst) >= calls + 2
+                });
+                assert!(input_probe.written().is_empty());
+            }
+            let _ = server.stop();
+        }
+    }
+
+    #[test]
+    fn stream_counts_must_match_the_configuration() {
+        let (input, _) = test_stream();
+        let (output, _) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let error = match StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None, None],
+        ) {
+            Ok(_) => panic!("start must fail"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            Error::StreamCount {
+                expected: 2,
+                given: 1
+            }
+        ));
+    }
 }
