@@ -49,7 +49,6 @@ pub struct Rtcm3Decoder {
     pub(super) station_id: u16,
     /// C `rtcm->obsflag`: the last observation message of an epoch was complete. Written by
     /// the observation decoders.
-    #[allow(dead_code, reason = "the observation decoders of later tasks write it")]
     pub(super) obs_complete: bool,
     /// C option `-STA=`: only this station id is decoded.
     pub(super) station_filter: Option<u16>,
@@ -114,5 +113,81 @@ impl Rtcm3Decoder {
             return false;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmsg::bits::set_bitu;
+
+    /// A 1005 frame of station `id`: 19 bytes, the number 1005 (0x3ED) and the id in the 12
+    /// bits after it; the other fields are 0.
+    fn frame_1005(id: u32) -> Rtcm3Frame {
+        let mut payload = [0_u8; 19];
+        set_bitu(&mut payload, 0, 12, 1005).unwrap();
+        set_bitu(&mut payload, 12, 12, id).unwrap();
+        Rtcm3Frame::from_payload(&payload).unwrap()
+    }
+
+    /// `test_staid` (`src/rtcm3.c:287-297`): a second id is an error and resets the id; the
+    /// next message is taken as the first one.
+    #[test]
+    fn other_station_id_is_an_error_and_resets_the_id() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+        assert_eq!(decoder.station().station_id, Some(611));
+        let result = decoder.decode_frame(&frame_1005(612));
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1005, .. })));
+        assert_eq!(decoder.station_id, 0);
+        // the failed message did not change the station
+        assert_eq!(decoder.station().station_id, Some(611));
+        assert!(decoder.decode_frame(&frame_1005(612)).is_ok());
+        assert_eq!(decoder.station().station_id, Some(612));
+        assert_eq!(decoder.station_id, 612);
+    }
+
+    /// With `obsflag` set C stores the new id (`src/rtcm3.c:287`).
+    #[test]
+    fn complete_observation_epoch_takes_the_new_id() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+        decoder.obs_complete = true;
+        assert!(decoder.decode_frame(&frame_1005(612)).is_ok());
+        assert_eq!(decoder.station_id, 612);
+    }
+
+    /// Option `-STA=` (`src/rtcm3.c:283-285`): another id is an error and the id state
+    /// stays.
+    #[test]
+    fn station_filter_drops_other_stations() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_station_filter(Some(611));
+        assert!(decoder.decode_frame(&frame_1005(612)).is_err());
+        assert_eq!(decoder.station_id, 0);
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+        decoder.set_station_filter(None);
+        assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
+    }
+
+    /// A number with no decoder gives no data (no `case` in `src/rtcm3.c:2741-2875`), and
+    /// the time can be set and read.
+    #[test]
+    fn unknown_number_gives_no_data() {
+        let mut payload = [0_u8; 4];
+        set_bitu(&mut payload, 0, 12, 1004).unwrap();
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(matches!(
+            decoder.decode_frame(&frame),
+            Ok(Rtcm3Output::NoData)
+        ));
+        assert!(decoder.time().is_none());
+        let time = Time::from_gps_week(1562, 515_220.0).unwrap();
+        decoder.set_time(time);
+        assert_eq!(
+            decoder.time().map(Time::to_gps_week),
+            Some((1562, 515_220.0))
+        );
     }
 }
