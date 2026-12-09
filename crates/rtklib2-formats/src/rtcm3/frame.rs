@@ -283,18 +283,20 @@ mod tests {
         assert!(Rtcm3Frame::from_payload(&payload_of(2)).is_ok());
     }
 
-    /// Keep-alive frame: payload length 0, CRC good (own bit writer).
+    /// Keep-alive frame: payload length 0, CRC good (literal made with a separate bit
+    /// writer).
     const KEEP_ALIVE: [u8; 6] = [0xD3, 0x00, 0x00, 0x47, 0xEA, 0x4B];
 
-    /// Frame of message 1005 with a 19-byte payload (own bit writer; the CRC-24Q of the
-    /// first 22 bytes is 0x78A89E).
+    /// Frame of message 1005 with a 19-byte payload (literal made with a separate bit
+    /// writer; the CRC-24Q of the first 22 bytes is 0x78A89E).
     const FRAME_1005: [u8; 25] = [
         0xD3, 0x00, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
         0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0x78, 0xA8, 0x9E,
     ];
 
     /// The same frame with the 6 reserved bits set to 1 (byte 1 = 0xFC). C does not read
-    /// them (`src/rtcm.c:291`). CRC 0xFA9BF4 (own bit writer).
+    /// them (`src/rtcm.c:291`). CRC 0xFA9BF4 (literal made with a separate bit
+    /// writer).
     const FRAME_1005_RESERVED: [u8; 25] = [
         0xD3, 0xFC, 0x13, 0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B,
         0x2B, 0xC1, 0x08, 0xA7, 0xB9, 0x8D, 0x3D, 0xFA, 0x9B, 0xF4,

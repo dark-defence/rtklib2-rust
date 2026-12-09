@@ -65,9 +65,9 @@ impl Rtcm3Decoder {
         Rtcm3Decoder::default()
     }
 
-    /// Sets the time, as C `src/convrnx.c:315` does (`str->rtcm.time=str->time`). Messages
-    /// that have only a part of the time (the week of an ephemeris, the day of a GLONASS
-    /// message) complete it from this time.
+    /// Sets the time, as C `src/convrnx.c:315` does (`str->rtcm.time=str->time`). A message
+    /// that has only a part of its time completes it from this time, as C completes it from
+    /// `rtcm->time` (`adjweek`, `adjday_glot`, `src/rtcm3.c:198-233`).
     pub fn set_time(&mut self, time: Time) {
         self.time = Some(time);
     }

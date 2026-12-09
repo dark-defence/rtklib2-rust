@@ -4565,7 +4565,7 @@ Input
 Runs
   Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
   ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the worktree for these
+  folder is the repository root (the root of the checkout for these
   runs). The programs are called by absolute path. <bin> and <out> are as in section
   10: <out> is a new empty folder outside the repository. The input path is exactly
   testdata/rtcm/<file>: convbin writes it into the header line "log:" of every file
@@ -4584,7 +4584,7 @@ Runs
 
   Trace runs. The working folder is <out>/f1 (f1) or <out>/f2 (f2), a new empty folder
   outside the repository, because convbin writes the trace file convbin.trace into the
-  working folder. <repo> is the absolute path of the worktree. The RINEX output of
+  working folder. <repo> is the absolute path of the repository root. The RINEX output of
   these runs is not kept, and the trace is not stored (it holds local paths).
 
   f1  <bin>/convbin -r rtcm3 -tr 2009/12/18 23:07:00 -v 3.04 -trace 3 -o <out>/f1/x.obs -n <out>/f1/x.nav <repo>/testdata/rtcm/testglo.rtcm3

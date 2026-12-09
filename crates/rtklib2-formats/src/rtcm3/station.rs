@@ -399,9 +399,9 @@ mod tests {
     use crate::navmsg::bits::set_bitu;
     use crate::rtcm3::Rtcm3Output;
 
-    /// Payload of message 1005 (own bit writer): station 611, ITRF 5, x
-    /// -38692975138, y 34365713345, z 37173693757 (units 0.0001 m). Values checked against
-    /// the bit fields by an own Python reader.
+    /// Payload of message 1005 (literal made with a separate bit writer): station 611,
+    /// ITRF 5, x -38692975138, y 34365713345, z 37173693757 (units 0.0001 m). Values
+    /// checked against the bit fields by an own Python reader.
     const PAYLOAD_1005: [u8; 19] = [
         0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B, 0x2B, 0xC1, 0x08,
         0xA7, 0xB9, 0x8D, 0x3D,

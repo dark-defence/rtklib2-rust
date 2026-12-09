@@ -160,13 +160,18 @@ fn written_fields(number: u16, s: &StationInfo) -> String {
 /// `setopt_sta` takes that copy (`541-548`). Premise: the values are constant in each file
 /// and the antenna serial is empty in both, so the clear by 1007 (`src/rtcm3.c:566`) equals
 /// what 1008 and 1033 write. The final `station()` equals the station lines of the 3.04
-/// observation header of the C run.
+/// observation header of the C run. The station id of each station message and of the
+/// final station equals the `MARKER NAME` of the C header (`sta.name`, `%04d`:
+/// `src/rtcm3.c:487`, `526`, `563`, `600`, `1110`; `src/rinex.c:2308`).
 #[test]
 fn station_equals_c_header() {
     let station_numbers = [1005, 1006, 1007, 1008, 1033];
     for case in &CASES {
         let bytes = read_bytes(case.file);
         let (frames, _) = read_frames(&bytes, 4096);
+        let header = read_text(case.header);
+        let value = |label: &str| header_value(&header, label).expect(label);
+        let marker = value("MARKER NAME").trim();
         let mut decoder = Rtcm3Decoder::new();
         decoder.set_time(Time::from_calendar(case.time).expect("time"));
         let mut outputs: Vec<(u16, StationInfo)> = Vec::new();
@@ -182,6 +187,12 @@ fn station_equals_c_header() {
         }
         for (number, station) in &outputs {
             assert_eq!(
+                station.station_id.map(|id| format!("{id:04}")).as_deref(),
+                Some(marker),
+                "{} message {number}: station id",
+                case.file
+            );
+            assert_eq!(
                 written_fields(*number, station),
                 written_fields(*number, decoder.station()),
                 "{} message {number}",
@@ -189,10 +200,12 @@ fn station_equals_c_header() {
             );
         }
         let station = decoder.station();
-        let header = read_text(case.header);
-        let id = station.station_id.expect("station id");
-        let value = |label: &str| header_value(&header, label).expect(label);
-        assert_eq!(value("MARKER NAME").trim(), format!("{id:04}"));
+        assert_eq!(
+            station.station_id.map(|id| format!("{id:04}")).as_deref(),
+            Some(marker),
+            "{}: final station id",
+            case.file
+        );
         let rec = value("REC # / TYPE / VERS");
         let field = |k: usize| rec[k * HEADER_TEXT_WIDTH..(k + 1) * HEADER_TEXT_WIDTH].trim();
         assert_eq!(field(0), station.receiver_serial);
