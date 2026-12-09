@@ -185,7 +185,7 @@ pub trait ByteStream: Send {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct StreamOptions {
-    /// Inactive timeout. `None`: no timeout (C 0).
+    /// Inactive timeout. `None` or `Some(0)`: no timeout (C 0).
     pub timeout: Option<Duration>,
     /// Interval to reconnect.
     pub reconnect: Duration,
@@ -224,15 +224,20 @@ impl StreamOptions {
     ///   none).
     #[must_use]
     pub fn checked(mut self) -> Self {
-        self.timeout = match self.timeout {
-            Some(timeout) if timeout.is_zero() => None,
-            Some(timeout) => Some(timeout.max(MIN_TIMEOUT)),
-            None => None,
-        };
+        self.timeout = self
+            .nonzero_timeout()
+            .map(|timeout| timeout.max(MIN_TIMEOUT));
         self.reconnect = self.reconnect.max(MIN_RECONNECT);
         self.rate_window = self.rate_window.max(MIN_RATE_WINDOW);
         self.buffer_size = self.buffer_size.max(MIN_BUFFER_SIZE);
         self
+    }
+
+    /// The timeout with the C rule for 0: `Some(0)` gives `None`, no timeout (C
+    /// `toinact>0`, `src/stream.c` lines 1505 and 3117). [`checked`](Self::checked)
+    /// and the TCP kinds read the timeout through it.
+    pub(crate) fn nonzero_timeout(&self) -> Option<Duration> {
+        self.timeout.filter(|timeout| !timeout.is_zero())
     }
 }
 

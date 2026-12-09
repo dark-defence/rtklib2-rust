@@ -279,7 +279,7 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 pub(crate) struct Reconnect {
     /// Wait between a disconnect and the next try (`options.reconnect`).
     interval: Duration,
-    /// Inactivity timeout (`options.timeout`); `None`: no timeout.
+    /// Inactivity timeout (`options.timeout`); `None` or 0: no timeout.
     timeout: Option<Duration>,
     /// When the last disconnect or name error happened (C `tdis`).
     disconnect: Option<Instant>,
@@ -292,7 +292,7 @@ impl Reconnect {
     pub(crate) fn new(options: &StreamOptions) -> Self {
         Reconnect {
             interval: options.reconnect,
-            timeout: options.timeout,
+            timeout: options.nonzero_timeout(),
             disconnect: None,
             activity: None,
         }
@@ -368,7 +368,7 @@ pub struct TcpServerStream {
 
 impl TcpServerStream {
     /// Listens on `address`. The listener is in no-wait mode. The timeout of `options`
-    /// (10 s when `None`) is the longest wait for the rest of a block (KD-TC4).
+    /// (10 s when `None` or 0) is the longest wait for the rest of a block (KD-TC4).
     ///
     /// # Errors
     ///
@@ -383,7 +383,7 @@ impl TcpServerStream {
             error,
         })?;
         listener.set_nonblocking(true)?;
-        let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let timeout = options.nonzero_timeout().unwrap_or(DEFAULT_TIMEOUT);
         deadline_after(timeout)?;
         let mut slots = Vec::with_capacity(MAX_CLIENTS);
         slots.resize_with(MAX_CLIENTS, || None);
@@ -567,7 +567,7 @@ impl ByteStream for TcpServerStream {
 pub struct TcpClientStream {
     host: String,
     port: u16,
-    /// Longest wait of one connect: the timeout of the options, 10 s when `None`.
+    /// Longest wait of one connect: the options timeout, 10 s when `None` or 0.
     connect_timeout: Duration,
     socket: Option<TcpStream>,
     reconnect: Reconnect,
@@ -582,7 +582,7 @@ impl TcpClientStream {
     ///
     /// [`Error::Io`] when the timeout of `options` is too large for an `Instant`.
     pub fn new(host: &str, port: u16, options: &StreamOptions) -> Result<Self, Error> {
-        let connect_timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let connect_timeout = options.nonzero_timeout().unwrap_or(DEFAULT_TIMEOUT);
         deadline_after(connect_timeout)?;
         Ok(TcpClientStream {
             host: host.to_owned(),
@@ -873,6 +873,24 @@ mod tests {
         let mut reconnect = Reconnect::new(&options);
         reconnect.connected(t);
         assert!(!reconnect.inactive(t + Duration::from_secs(100_000)));
+    }
+
+    // Rule 21. C: 0 is no inactivity timeout (`toinact>0`, `waittcpcli` line 1505).
+    #[test]
+    fn zero_timeout_is_no_timeout() {
+        let options = StreamOptions {
+            timeout: Some(Duration::ZERO),
+            ..StreamOptions::default()
+        };
+        let server = TcpServerStream::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), &options)
+            .expect("bind");
+        assert_eq!(server.timeout, DEFAULT_TIMEOUT);
+        let client = TcpClientStream::new("127.0.0.1", 1, &options).expect("new");
+        assert_eq!(client.connect_timeout, DEFAULT_TIMEOUT);
+        let t = Instant::now();
+        let mut reconnect = Reconnect::new(&options);
+        reconnect.connected(t);
+        assert!(!reconnect.inactive(t + Duration::from_secs(3_600)));
     }
 
     // Source: the plan (A2, section 3 item 6, `0.0.0.0:<port>`); C binds `INADDR_ANY`
