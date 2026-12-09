@@ -699,3 +699,80 @@ fn header_of_the_files_of_one_system() {
     }
 }
 
+#[test]
+fn header_gates_write_nothing() {
+    // By hand from `src/rinex.c:3102` (Galileo below 2.12), `3136` and `3170` (below
+    // 3.02), `3204` (below 3.03).
+    let cases: [(u16, NavFileKind); 7] = [
+        (211, NavFileKind::Galileo),
+        (211, NavFileKind::Qzss),
+        (301, NavFileKind::Qzss),
+        (301, NavFileKind::BeiDou),
+        (211, NavFileKind::BeiDou),
+        (302, NavFileKind::NavIc),
+        (211, NavFileKind::NavIc),
+    ];
+    for (version, kind) in cases {
+        let (written, out) = header_text(&header(version, kind, &ALL_SYSTEMS));
+        assert!(!written, "{version} {kind:?}");
+        assert!(out.is_empty(), "{version} {kind:?}");
+    }
+}
+
+/// Klobuchar set for the ionosphere tests: alpha 0.5, 0.25, 0, 0 and beta -1, 0, 0, 0.
+fn klobuchar() -> Klobuchar {
+    Klobuchar {
+        alpha: [0.5, 0.25, 0.0, 0.0],
+        beta: [-1.0, 0.0, 0.0, 0.0],
+    }
+}
+
+// Text of one ION value (`" "` and `outnavf_n(...,4)`, `src/rinex.c:2620-2621`): 0.5 is e
+// = 0 and digits 0.5e4 = 5000; 0.25 is 2500; -1 is e = 1, digits 1e3 = 1000; 0 is 0000.
+const ION_HALF: &str = "   .5000D+00";
+const ION_QUARTER: &str = "   .2500D+00";
+const ION_ZERO: &str = "   .0000D+00";
+const ION_NEG_ONE: &str = "  -.1000D+01";
+
+#[test]
+fn ionosphere_lines_of_version_2_and_3() {
+    // By hand from `src/rinex.c:2608-2625`. Version 2.11: tag empty, `%-1s ` gives 2
+    // chars, gap 10, labels `ION ALPHA` and `ION BETA`. Tagged: `%-4s `, gap `7+12*(4-4)`
+    // = 7, label `IONOSPHERIC CORR`; Galileo has 3 values: gap `7+12*(4-3)` = 19.
+    let mut h = header(211, NavFileKind::Mixed, &[System::Gps]);
+    h.ionosphere.gps = Some(klobuchar());
+    let (_, text) = header_text(&h);
+    let alpha = join(&[
+        "  ",
+        ION_HALF,
+        ION_QUARTER,
+        ION_ZERO,
+        ION_ZERO,
+        &" ".repeat(10),
+    ]);
+    let beta = join(&[
+        "  ",
+        ION_NEG_ONE,
+        ION_ZERO,
+        ION_ZERO,
+        ION_ZERO,
+        &" ".repeat(10),
+    ]);
+    assert!(text.contains(&format!(
+        "{alpha}ION ALPHA           \n{beta}ION BETA            \n"
+    )));
+    // Version 2.12 and later: the tag `GPS`.
+    let mut h = header(304, NavFileKind::Mixed, &[System::Gps, System::Galileo]);
+    h.ionosphere.gps = Some(klobuchar());
+    h.ionosphere.galileo = Some([0.5, 0.25, 0.0]);
+    let (_, text) = header_text(&h);
+    let gap = " ".repeat(7);
+    let alpha = join(&["GPSA ", ION_HALF, ION_QUARTER, ION_ZERO, ION_ZERO, &gap]);
+    let beta = join(&["GPSB ", ION_NEG_ONE, ION_ZERO, ION_ZERO, ION_ZERO, &gap]);
+    let galileo = join(&["GAL  ", ION_HALF, ION_QUARTER, ION_ZERO, &" ".repeat(19)]);
+    let expected = format!(
+        "{alpha}IONOSPHERIC CORR    \n{beta}IONOSPHERIC CORR    \n{galileo}IONOSPHERIC CORR    \n"
+    );
+    assert!(text.contains(&expected));
+}
+
