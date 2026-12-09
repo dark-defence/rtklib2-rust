@@ -536,7 +536,7 @@ impl RawxDecoder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::Frame;
     use super::super::frame::PayloadWriter;
     use super::*;
@@ -583,7 +583,7 @@ mod tests {
         }
     }
 
-    fn rawx(version: u8, measurements: Vec<RawxMeasurement>) -> Rawx {
+    pub(crate) fn rawx(version: u8, measurements: Vec<RawxMeasurement>) -> Rawx {
         Rawx {
             rcv_tow_s: 345_600.0,
             week: 2000,
@@ -596,7 +596,7 @@ mod tests {
     }
 
     /// The payload of 3.17.6 written from a [`Rawx`], byte by byte.
-    fn payload(rawx: &Rawx) -> Vec<u8> {
+    pub(crate) fn payload(rawx: &Rawx) -> Vec<u8> {
         let mut w = PayloadWriter::new();
         w.put_r8(rawx.rcv_tow_s)
             .put_u2(rawx.week)

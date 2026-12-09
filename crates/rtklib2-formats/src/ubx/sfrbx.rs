@@ -314,7 +314,7 @@ impl SfrbxDecoder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::Frame;
     use super::*;
     use crate::navmsg::beidou::tests::{d1_sample, d2_sample};
@@ -327,7 +327,7 @@ mod tests {
     // dispatch are C `decode_rxmsfrbx`, `src/rcv/ublox.c:1200-1217`, and `decode_nav`,
     // `src/rcv/ublox.c:897-900`. The words come from the encoder of `gps_lnav` tests.
 
-    fn payload(gnss_id: u8, sv_id: u8, words: &[u32]) -> Vec<u8> {
+    pub(crate) fn payload(gnss_id: u8, sv_id: u8, words: &[u32]) -> Vec<u8> {
         let mut bytes = vec![
             gnss_id,
             sv_id,
