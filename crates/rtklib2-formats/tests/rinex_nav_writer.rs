@@ -338,3 +338,110 @@ fn round_trip_c_files() {
     round_trip("ubx_20080526_u4.nav", &NO_SBAS_SYSTEMS);
 }
 
+// --------------------------------------------------------------------------------- Local
+// round trip
+// ---------------------------------------------------------------------------------
+
+/// Klobuchar set from two ION lines (alpha line, beta line); `None` when a line is
+/// missing.
+fn klobuchar_of(lines: &[IonLine], tags: [&str; 2]) -> Option<Klobuchar> {
+    let find = |tag: &str| {
+        lines
+            .iter()
+            .find(|line| line.system == tag)
+            .map(|line| line.values.iter().map(|v| v.value).collect::<Vec<_>>())
+    };
+    let alpha = find(tags[0])?;
+    let beta = find(tags[1])?;
+    Some(Klobuchar {
+        alpha: alpha.try_into().ok()?,
+        beta: beta.try_into().ok()?,
+    })
+}
+
+/// Ionosphere values of the ION lines of a version 3 header.
+fn ionosphere_of_lines(lines: &[IonLine]) -> NavIonosphere {
+    let mut ionosphere = NavIonosphere::default();
+    ionosphere.gps = klobuchar_of(lines, ["GPSA", "GPSB"]);
+    ionosphere.qzss = klobuchar_of(lines, ["QZSA", "QZSB"]);
+    ionosphere.beidou = klobuchar_of(lines, ["BDSA", "BDSB"]);
+    ionosphere.navic = klobuchar_of(lines, ["IRNA", "IRNB"]);
+    ionosphere.galileo = lines
+        .iter()
+        .find(|line| line.system == "GAL")
+        .and_then(|line| {
+            line.values
+                .iter()
+                .map(|v| v.value)
+                .collect::<Vec<_>>()
+                .try_into()
+                .ok()
+        });
+    ionosphere
+}
+
+/// One local file: size as in the record, round trip. Gives the count of records, or the
+/// rule id of the first failure.
+fn local_round_trip(
+    folder: &std::path::Path,
+    record: &local_record::LocalRecord,
+    relative: &str,
+    kind: NavFileKind,
+) -> Result<usize, String> {
+    let path = local_file(folder, relative);
+    let size = std::fs::metadata(&path).map_err(|_| "L0 file size")?.len();
+    if size != record.file_size(&format!("{LOCAL_FOLDER_PREFIX}{relative}")) {
+        return Err("L0 the size differs from the record".into());
+    }
+    let c_text = std::fs::read_to_string(&path).map_err(|_| "L0 read")?;
+    let navigation = read_nav_file(&path).map_err(|_| "L1 the library does not read the file")?;
+    let version = version_of(&c_text);
+    let ionosphere = if version >= 300 {
+        ion_lines(&c_text)
+            .map(|lines| ionosphere_of_lines(&lines))
+            .ok_or("L2 ION lines")?
+    } else {
+        let mut ionosphere = NavIonosphere::default();
+        // Only the GPS file has ION lines (`outrnxgnavh` has no `out_iono`).
+        if kind == NavFileKind::Mixed
+            && let text = convbin::read_nav_211(&path)
+            && text.ion_alpha_lines > 0
+        {
+            let values: Vec<f64> = text.ion.iter().map(|v| v.value).collect();
+            ionosphere.gps = values.get(..8).and_then(|v| {
+                Some(Klobuchar {
+                    alpha: v[..4].try_into().ok()?,
+                    beta: v[4..].try_into().ok()?,
+                })
+            });
+        }
+        ionosphere
+    };
+    let header = header_from_text(&c_text, version, kind, &ALL_SYSTEMS, ionosphere);
+    let written = write_all(&header, &navigation);
+    compare_files(&written, &c_text, false)
+}
+
+/// Local C navigation files of runs 1 (2.11 GPS and GLONASS), 2 (3.04) and 6 (3.05): the
+/// written text equals the C text (epic rule E14). Ids and counts only (rule E8).
+#[test]
+#[ignore = "local data (Q3)"]
+fn local_rinex_nav_writer_roundtrip() {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let record_file = local_file(&folder, LOCAL_RECORD);
+    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let set = ZEDF9P_20261205;
+    let cases = [
+        (rinex2_nav_relative(set), NavFileKind::Mixed),
+        (rinex2_gnav_relative(set), NavFileKind::Glonass),
+        (rinex3_nav_relative(set), NavFileKind::Mixed),
+        (rinex305_nav_relative(set), NavFileKind::Mixed),
+    ];
+    for (relative, kind) in cases {
+        let result = local_round_trip(&folder, &record, &relative, kind);
+        assert!(result.is_ok(), "the round trip of a local file fails");
+        assert!(result.unwrap_or(0) > 0, "a local file has no record");
+    }
+}
+
