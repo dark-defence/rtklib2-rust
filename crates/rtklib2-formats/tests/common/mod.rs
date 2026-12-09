@@ -9,9 +9,13 @@
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
 
+use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
+use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::path::PathBuf;
 
 /// The path of a file in the folder `testdata/` of the workspace root.
@@ -336,6 +340,25 @@ pub fn read_pos_lines() -> Vec<PosLine> {
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
     parse_pos_lines(&text)
+}
+
+/// Epochs of the observation file of run `spp_gps_0759` (`testdata/reference/commands.txt`).
+pub fn spp_gps_0759_epochs() -> Vec<ObsEpoch> {
+    read_obs_file(testdata("rinex").join("07590920.05o"))
+        .expect("stored observation file")
+        .epochs
+}
+
+/// Navigation data of the navigation file of run `spp_gps_0759`.
+pub fn spp_gps_0759_nav() -> Navigation {
+    read_nav_file(testdata("rinex").join("07590920.05n")).expect("stored navigation file")
+}
+
+/// Solutions that C writes: an epoch without a solution gives no line, as in C
+/// (`src/postpos.c:467-476`: `rtkpos` fails and the loop continues before `outsol` at line
+/// 480, so `outsols` is not called).
+pub fn written_solutions(results: Vec<Result<Solution, Error>>) -> Vec<Solution> {
+    results.into_iter().filter_map(Result::ok).collect()
 }
 
 /// The differences between a solution and a line of a `.pos` file. A value is an

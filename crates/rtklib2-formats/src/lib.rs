@@ -7,6 +7,7 @@
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (now GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2); all receiver formats share it.
+//! The module [`nmea`] writes the NMEA GGA sentence.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -22,6 +23,8 @@ pub mod rinex;
 pub mod ubx;
 
 pub mod navmsg;
+
+pub mod nmea;
 
 pub mod raw;
 
