@@ -576,4 +576,108 @@ mod tests {
         assert_eq!(eph.week, 1999);
         assert_eq!(eph.toe, Time::from_gps_week(1999, 592_000.0).unwrap());
     }
+
+    /// The fields of a 1044 message; `prn` is the number after the offset 192.
+    fn fields_1044(prn: i64, iode: i64, iodc: i64) -> Vec<(usize, i64)> {
+        vec![
+            (4, prn),
+            (16, 6251),
+            (8, -5),
+            (16, -300),
+            (22, -100_000),
+            (8, iode),
+            (16, -2000),
+            (16, 1500),
+            (32, -123_456_789),
+            (16, 700),
+            (32, 19_088_743),
+            (16, -800),
+            (32, 2_684_354_560),
+            (16, 6250),
+            (16, -900),
+            (32, 987_654_321),
+            (16, 1100),
+            (32, 1_000_000_000),
+            (16, -3000),
+            (32, -2_000_000_000),
+            (24, -4000),
+            (14, -1234),
+            (2, 2),
+            (10, 976),
+            (4, 3),
+            (6, 9),
+            (8, -13),
+            (10, iodc),
+            (1, 1),
+        ]
+    }
+
+    /// 1044: the layout of `src/rtcm3.c:1235-1263`: the same values as the 1019 test, in the
+    /// order of 1044, the flag fixed to 1 and the fit of 4 h for the fit flag 1.
+    #[test]
+    fn decodes_1044_with_the_c_scales() {
+        let mut decoder = decoder();
+        let eph =
+            kepler(decoder.decode_frame(&frame(1044, &fields_1044(1, 77, 333), BODY_1044_BITS)));
+        let toe = Time::from_gps_week(2000, 100_000.0).unwrap();
+        let toc = Time::from_gps_week(2000, 100_016.0).unwrap();
+        let expected = Ephemeris {
+            iode: 77,
+            iodc: 333,
+            sva: 3,
+            svh: 9,
+            week: 2000,
+            code: 2,
+            flag: 1,
+            a: 5120.0 * 5120.0,
+            e: scaled(19_088_743, -33),
+            i0: semicircles(1_000_000_000, -31),
+            omg0: semicircles(987_654_321, -31),
+            omg: semicircles(-2_000_000_000, -31),
+            m0: semicircles(-123_456_789, -31),
+            deln: semicircles(1500, -43),
+            omgd: semicircles(-4000, -43),
+            idot: semicircles(-1234, -43),
+            crc: scaled(-3000, -5),
+            crs: scaled(-2000, -5),
+            cuc: scaled(700, -29),
+            cus: scaled(-800, -29),
+            cic: scaled(-900, -29),
+            cis: scaled(1100, -29),
+            toes: 100_000.0,
+            fit: 4.0,
+            f0: scaled(-100_000, -31),
+            f1: scaled(-300, -43),
+            f2: scaled(-5, -55),
+            ..blank(
+                satellite(System::Qzss, 193, 1044).unwrap(),
+                [toe, toc, decoder_time()],
+                GroupDelay::Tgd(scaled(-13, -31)),
+            )
+        };
+        assert_eq!(eph, expected);
+    }
+
+    /// 1044 is unchanged only when IODE and IODC are both equal (`src/rtcm3.c:1292-1293`);
+    /// the PRN 0 of the message is the number 192, which is no QZSS satellite.
+    #[test]
+    fn unchanged_1044_compares_iode_and_iodc() {
+        let mut decoder = decoder();
+        let first = frame(1044, &fields_1044(1, 77, 333), BODY_1044_BITS);
+        kepler(decoder.decode_frame(&first));
+        assert!(matches!(
+            decoder.decode_frame(&first),
+            Ok(Rtcm3Output::NoData)
+        ));
+        let other_iodc = frame(1044, &fields_1044(1, 77, 334), BODY_1044_BITS);
+        assert_eq!(kepler(decoder.decode_frame(&other_iodc)).iodc, 334);
+        let zero = frame(1044, &fields_1044(0, 77, 333), BODY_1044_BITS);
+        assert!(matches!(
+            decoder.decode_frame(&zero),
+            Err(Error::Rtcm3 {
+                reason: REASON_SATELLITE,
+                ..
+            })
+        ));
+    }
 }
