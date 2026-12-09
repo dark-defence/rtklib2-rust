@@ -124,6 +124,27 @@ pub(crate) fn get_bitg(buff: &[u8], pos: usize, len: usize) -> Option<f64> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
+/// Width of the high part of a 38-bit field (`getbits(buff,pos,32)`, `src/rtcm3.c:457`).
+const BITS_38_HIGH: usize = 32;
+
+/// Width of the low part of a 38-bit field (`getbitu(buff,pos+32,6)`, `src/rtcm3.c:457`).
+const BITS_38_LOW: usize = 6;
+
+/// Weight of the high part of a 38-bit field: `64.0`, the size of the low part
+/// (`src/rtcm3.c:457`).
+const BITS_38_SCALE: f64 = 64.0;
+
+/// Reads a 38-bit two's complement field as a `f64`: the 32 high bits as a signed number
+/// times 64, plus the 6 low bits.
+///
+/// C: `getbits_38`, `src/rtcm3.c:455-458`. The result is an exact integer in `f64`. Gives
+/// `None` when the field is not inside `buff`.
+pub(crate) fn get_bits_38(buff: &[u8], pos: usize) -> Option<f64> {
+    let high = f64::from(get_bits(buff, pos, BITS_38_HIGH)?);
+    let low = get_bitu(buff, pos.checked_add(BITS_38_HIGH)?, BITS_38_LOW)?;
+    Some(high * BITS_38_SCALE + f64::from(low))
+}
+
 /// Power of two, `2^-n`. The C code has a decimal literal of each factor (`P2_5` and so on,
 /// `src/rtklib.h:534-557`; `P2P11` and so on, `src/rcvraw.c:64-68`); the factor here is the
 /// exact power. The decoders name the literals of C that are not exact in their module
@@ -862,5 +883,24 @@ mod tests {
         assert_eq!(week_of_toe(week, 0.0, HALF_WEEK_BY_HAND + 1.0), week - 1);
         assert_eq!(week_of_toe(week, HALF_WEEK_BY_HAND + 1.0, 0.0), week + 1);
         assert_eq!(HALF_WEEK_S, HALF_WEEK_BY_HAND);
+    }
+
+    /// The 38-bit field of C `getbits_38` (`src/rtcm3.c:455-458`), from written-out bits.
+    #[test]
+    fn get_bits_38_joins_the_signed_high_part_and_the_low_part() {
+        // High part 0xFFFFFFF0 = -16 (32 bits), low part 000101 = 5: -16 * 64 + 5 = -1019.
+        let mut buff = [0_u8; 6];
+        set_bitu(&mut buff, 4, 32, 0xFFFF_FFF0).unwrap();
+        set_bitu(&mut buff, 36, 6, 0b00_0101).unwrap();
+        assert_eq!(get_bits_38(&buff, 4), Some(-1019.0));
+        // High part 3, low part 63: 3 * 64 + 63 = 255.
+        set_bitu(&mut buff, 4, 32, 3).unwrap();
+        set_bitu(&mut buff, 36, 6, 63).unwrap();
+        assert_eq!(get_bits_38(&buff, 4), Some(255.0));
+        // The field must be inside the buffer: 6 bytes are 48 bits, so 38 bits fit at 10
+        // and not at 11.
+        assert!(get_bits_38(&buff, 10).is_some());
+        assert_eq!(get_bits_38(&buff, 11), None);
+        assert_eq!(get_bits_38(&buff, usize::MAX), None);
     }
 }
