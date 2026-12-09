@@ -644,8 +644,7 @@ mod tests {
     /// A2: the session solves an epoch with reversed satellites as it solves the sorted
     /// epoch (C sorts before it solves, `src/rtksvr.c:175`). Data: the public files of the
     /// station STR1. Premise A2P: the engine alone gives another result for the reversed
-    /// epochs in at least one epoch, so the data can see a missing sort (`untested` before
-    /// the first run).
+    /// epochs in at least one epoch, so the data can see a missing sort.
     #[test]
     fn reversed_epoch_gives_the_result_of_the_sorted_epoch() {
         let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();
