@@ -143,8 +143,7 @@ jobs:
   # tree under each finding names workspace crates that need it.
   # Tool: built from crates.io, one exact version, own Cargo.lock (--locked).
   # Ignored advisory: one more "--ignore RUSTSEC-YYYY-NNNN" on last command,
-  # comment line above that step: id, crate, reason, date, decision (Jira
-  # key). List empty now.
+  # comment line above that step: id, crate, reason, date. List empty now.
   audit:
     name: audit (Cargo.lock, RustSec)
     runs-on: ubuntu-latest
