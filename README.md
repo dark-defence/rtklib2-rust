@@ -15,10 +15,10 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 50 | 35 | 214 | 299 |
+| **All** | 🟩🟩🟨⬜⬜⬜⬜⬜⬜⬜ | 52 | 35 | 212 | 299 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
-| Common utilities | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 10 | 6 | 26 | 42 |
+| Common utilities | 🟩🟩🟩🟨⬜⬜⬜⬜⬜⬜ | 12 | 6 | 24 | 42 |
 | Earth models, geoid, datums | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 9 | 9 |
@@ -57,10 +57,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 115, `Partly`
-98, `Planned` 391, `New` 896, `Out` 229.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 118, `Partly`
+98, `Planned` 388, `New` 896, `Out` 229.
 
-- Ported (50, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (52, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -68,7 +68,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 115, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (35, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (214, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (212, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) have no task and wait for an open project question (column
   `question`).
