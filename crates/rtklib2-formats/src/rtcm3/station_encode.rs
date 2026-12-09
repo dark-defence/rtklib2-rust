@@ -125,7 +125,8 @@ fn height_units(height: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::navmsg::bits::get_bits_38;
+    use crate::navmsg::bits::{get_bits_38, get_bitu};
+    use crate::rtcm3::StationInfo;
 
     /// The 38-bit field of the coordinate `p` (m), read back as C `getbits_38` reads it.
     fn field_of(p: f64) -> Option<f64> {
@@ -173,6 +174,74 @@ mod tests {
             (f64::INFINITY, 0),
         ] {
             assert_eq!(height_units(height), units, "{height}");
+        }
+    }
+
+    /// An encoder with a station id and a position.
+    fn encoder_at(position: [f64; 3], height: f64) -> Rtcm3Encoder {
+        let station = StationInfo {
+            position,
+            antenna_height: height,
+            ..StationInfo::default()
+        };
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_station(station);
+        encoder.set_station_id(611).unwrap();
+        encoder
+    }
+
+    /// The bit layout of 1005 and 1006 (`src/rtcm3e.c:534-546`, `564-577`): 12 + 12 + 6 + 4
+    /// bits, x at bit 34, the oscillator bit at 72, y at 74, the quarter cycle at 112, z at
+    /// 114, the height at 152.
+    #[test]
+    fn messages_1005_and_1006_have_the_c_layout() {
+        let position = [3404918.7259, -3869297.51385, 0.5];
+        let mut encoder = encoder_at(position, 1.2345);
+        let frame = encoder.encode(1005, false).unwrap();
+        // station messages do not write the multiple message bit
+        assert_eq!(encoder.encode(1005, true).unwrap(), frame);
+        let bits = |pos, len| get_bitu(frame.payload(), pos, len).unwrap();
+        assert_eq!(frame.payload().len(), 19);
+        assert_eq!((bits(0, 12), bits(12, 12), bits(24, 6)), (1005, 611, 0));
+        // GPS 1, GLONASS 1, Galileo 0, reference station 0; oscillator 1, reserved 0
+        assert_eq!((bits(30, 4), bits(72, 2), bits(112, 2)), (0b1100, 0b10, 0));
+        for (pos, p) in [(34, position[0]), (74, position[1]), (114, position[2])] {
+            let read = get_bits_38(frame.payload(), pos);
+            assert_eq!(read, field_of(p));
+        }
+        let frame = encoder.encode(1006, false).unwrap();
+        let bits = |pos, len| get_bitu(frame.payload(), pos, len).unwrap();
+        assert_eq!(frame.payload().len(), 21);
+        assert_eq!(
+            (bits(0, 12), bits(12, 12), bits(152, 16)),
+            (1006, 611, 12345)
+        );
+    }
+
+    /// A coordinate that does not fit gives an error with the message number (KD-RW2).
+    #[test]
+    fn position_outside_the_field_is_an_error() {
+        for position in [
+            [1e9, 0.0, 0.0],
+            [0.0, f64::NAN, 0.0],
+            [0.0, 0.0, f64::INFINITY],
+        ] {
+            let mut encoder = encoder_at(position, 0.0);
+            for number in [1005, 1006] {
+                match encoder.encode(number, false) {
+                    Err(Error::Rtcm3 {
+                        number: found,
+                        reason,
+                    }) => {
+                        assert_eq!(found, number);
+                        assert_eq!(
+                            reason,
+                            "station position is not finite or is outside the 38-bit field"
+                        );
+                    }
+                    other => panic!("{position:?}: {other:?}"),
+                }
+            }
         }
     }
 }
