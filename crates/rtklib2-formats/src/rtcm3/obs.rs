@@ -31,6 +31,16 @@ const GLO_FCN_SIZE: usize = 32;
 /// (`src/rtcm3.c:670-672`, `src/rtklib.h:890`).
 const GLO_FCN_OFFSET: i32 = 8;
 
+/// A phase rollover step in cycles (`1500.0`, `src/rtcm3.c:238-239`): the phase of the
+/// messages 1002, 1004, 1010 and 1012 has 20 bits of 0.0005 cycles.
+const PHASE_ROLLOVER: f64 = 1500.0;
+
+/// Half a phase rollover in cycles (`750.0`, `src/rtcm3.c:238-239`).
+const HALF_PHASE_ROLLOVER: f64 = 750.0;
+
+/// Highest signal to noise ratio that counts, in dB-Hz (`100.0`, `src/rtcm3.c:253`).
+const SNR_LIMIT: f64 = 100.0;
+
 /// A day in s (`86400.0`, `src/rtcm3.c:228`).
 const DAY: f64 = 86_400.0;
 
@@ -135,6 +145,44 @@ impl Rtcm3Decoder {
         let time = (time - GLONASS_TIME_OFFSET).utc_to_gps();
         self.set_time(time);
         Ok(time)
+    }
+
+    /// C `adjcp` (`src/rtcm3.c:235-242`): moves the phase `cp` (cycles) by 1500 cycles when
+    /// it is more than 750 cycles from the last phase of the satellite and slot, and stores
+    /// it. A stored 0 means no earlier phase.
+    pub(super) fn adjcp(&mut self, satellite: Satellite, slot: usize, cp: f64) -> f64 {
+        let state = self.obs.states.entry(satellite).or_default();
+        let last = &mut state.cp[slot];
+        let cp = if *last == 0.0 {
+            cp
+        } else if cp < *last - HALF_PHASE_ROLLOVER {
+            cp + PHASE_ROLLOVER
+        } else if cp > *last + HALF_PHASE_ROLLOVER {
+            cp - PHASE_ROLLOVER
+        } else {
+            cp
+        };
+        *last = cp;
+        cp
+    }
+
+    /// C `lossoflock` (`src/rtcm3.c:244-249`): the loss of lock indicator, 1 when the lock
+    /// time is 0 twice in a row or smaller than the last one; stores the lock time.
+    pub(super) fn lossoflock(&mut self, satellite: Satellite, slot: usize, lock: u16) -> u8 {
+        let state = self.obs.states.entry(satellite).or_default();
+        let last = &mut state.lock[slot];
+        let lli = (lock == 0 && *last == 0) || lock < *last;
+        *last = lock;
+        u8::from(lli)
+    }
+
+    /// C `snratio` (`src/rtcm3.c:251-254`): 0 for a value outside 0 to 100 dB-Hz.
+    pub(super) fn snratio(snr: f64) -> f64 {
+        if snr <= 0.0 || SNR_LIMIT <= snr {
+            0.0
+        } else {
+            snr
+        }
     }
 
     /// C `obsindex` (`src/rtcm3.c:256-275`): the index of the record of `satellite` in the
@@ -380,5 +428,45 @@ mod tests {
             decoder.adjday_glot(tod, 1012).unwrap();
             assert_eq!(decoder.time().unwrap().to_calendar(), expected);
         }
+    }
+
+    /// `adjcp` (`src/rtcm3.c:235-242`): a stored 0 means no earlier phase; a step of more
+    /// than 750 cycles moves by 1500 (strict); the phase is stored per satellite and slot.
+    #[test]
+    fn adjcp_moves_by_the_rollover_and_stores() {
+        let mut decoder = Rtcm3Decoder::new();
+        assert_eq!(decoder.adjcp(gps(5), 0, 700.0), 700.0);
+        assert_eq!(decoder.adjcp(gps(5), 0, -60.0), 1440.0);
+        // the other slot and the other satellite have no earlier phase
+        assert_eq!(decoder.adjcp(gps(5), 1, -60.0), -60.0);
+        assert_eq!(decoder.adjcp(gps(6), 0, -60.0), -60.0);
+        // exactly 750 above the stored 1440 stays; above it, the phase moves down
+        assert_eq!(decoder.adjcp(gps(5), 0, 2190.0), 2190.0);
+        assert_eq!(decoder.adjcp(gps(5), 0, 2940.5), 1440.5);
+    }
+
+    /// `lossoflock` (`src/rtcm3.c:244-249`): 1 for lock 0 after 0 and for a lock time that
+    /// fell (also to 0); 0 for a rise and for an equal time.
+    #[test]
+    fn lossoflock_flags_zero_pairs_and_falls() {
+        let mut decoder = Rtcm3Decoder::new();
+        let lli: Vec<u8> = [0, 0, 5, 5, 9, 3, 0, 0]
+            .into_iter()
+            .map(|lock| decoder.lossoflock(gps(5), 0, lock))
+            .collect();
+        assert_eq!(lli, [1, 1, 0, 0, 0, 1, 1, 1]);
+        // the first value of another slot has no earlier time
+        assert_eq!(decoder.lossoflock(gps(5), 1, 4), 0);
+    }
+
+    /// `snratio` (`src/rtcm3.c:251-254`): 0 for 0 or less and for 100 or more.
+    #[test]
+    fn snratio_drops_values_outside_the_range() {
+        assert_eq!(Rtcm3Decoder::snratio(0.0), 0.0);
+        assert_eq!(Rtcm3Decoder::snratio(-1.0), 0.0);
+        assert_eq!(Rtcm3Decoder::snratio(0.25), 0.25);
+        assert_eq!(Rtcm3Decoder::snratio(99.75), 99.75);
+        assert_eq!(Rtcm3Decoder::snratio(100.0), 0.0);
+        assert_eq!(Rtcm3Decoder::snratio(255.0 * 0.25), 63.75);
     }
 }
