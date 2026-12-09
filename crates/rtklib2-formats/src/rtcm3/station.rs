@@ -396,6 +396,7 @@ pub struct StationInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::navmsg::bits::set_bitu;
     use crate::rtcm3::Rtcm3Output;
 
     /// Payload of message 1005 (own bit writer): station 611, ITRF 5, x
@@ -629,6 +630,60 @@ mod tests {
         let payload = message(1007, 1, &[&counted(&text[..40]), &[5]]);
         let (other, _) = decode(&payload);
         assert_eq!(other.station().antenna_descriptor, "T".repeat(31));
+        // Count 200 (0xC8, top bit set) is read as unsigned: 31 characters, as count 64.
+        let text = vec![b'T'; 200];
+        let payload = message(1007, 1, &[&counted(&text), &[5]]);
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        assert_eq!(decoder.station().antenna_descriptor, "T".repeat(31));
+    }
+
+    /// 1007 with a count whose full length (`64 + 8 * 40` bits, `src/rtcm3.c:545`) is above
+    /// the buffer: an error, though the 31 characters that are read would fit.
+    #[test]
+    fn text_count_is_checked_with_the_full_length() {
+        let text: Vec<u8> = (0..40).map(|k| 0x41 + k).collect();
+        let mut payload = message(1007, 7, &[&counted(&text), &[9]]);
+        payload.truncate(3 + 1 + 32);
+        let (decoder, result) = decode(&payload);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1007, .. })));
+        assert_eq!(decoder.station(), &StationInfo::default());
+    }
+
+    /// 1006 and the text messages with another station id than 1005 (`src/rtcm3.c:524`,
+    /// `561`, `598`, `1108`): an error and the station does not change.
+    #[test]
+    fn other_station_id_changes_nothing() {
+        let mut decoder = Rtcm3Decoder::new();
+        let frame = Rtcm3Frame::from_payload(&PAYLOAD_1005).unwrap();
+        decoder.decode_frame(&frame).unwrap();
+        let before = decoder.station().clone();
+        let mut payload = PAYLOAD_1006;
+        set_bitu(&mut payload, 12, 12, 612).unwrap();
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        let result = decoder.decode_frame(&frame);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1006, .. })));
+        assert_eq!(decoder.station(), &before);
+        let payload = message(1033, 612, &[&counted(b"ANT"), &[1], &counted(b"S")]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        let result = decoder.decode_frame(&frame);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1033, .. })));
+        assert_eq!(decoder.station(), &before);
+    }
+
+    /// Fields of 1006 with the top bit set are unsigned: id 4095, ITRF 63, height 65535.
+    #[test]
+    fn top_bits_are_unsigned() {
+        let mut payload = PAYLOAD_1006;
+        set_bitu(&mut payload, 12, 12, 4095).unwrap();
+        set_bitu(&mut payload, 24, 6, 63).unwrap();
+        set_bitu(&mut payload, 152, 16, 0xFFFF).unwrap();
+        let (decoder, result) = decode(&payload);
+        assert!(result.is_ok());
+        let station = decoder.station();
+        assert_eq!(station.station_id, Some(4095));
+        assert_eq!(station.itrf, 63);
+        assert_eq!(station.antenna_height, 65_535.0 * 0.0001);
     }
 
     /// 1230 (`src/rtcm3.c:2617-2648`): the payload after the head is the flag and the mask
@@ -670,6 +725,18 @@ mod tests {
         assert_eq!(
             decoder.station().glonass_code_phase_bias,
             [100.0 * 0.02, -50.0 * 0.02, 0.0, 0.0]
+        );
+    }
+
+    /// The mask of 1230 is read from the top bit (`src/rtcm3.c:2641`, `1<<(3-j)`): the
+    /// biases go to the slots whose mask bit is set, in the order of the bits.
+    #[test]
+    fn type_1230_skips_the_slots_of_clear_mask_bits() {
+        let (decoder, result) = decode(&glonass_payload(611, false, 0b0101, &[100, 200]));
+        assert!(result.is_ok());
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [0.0, 100.0 * 0.02, 0.0, 200.0 * 0.02]
         );
     }
 
