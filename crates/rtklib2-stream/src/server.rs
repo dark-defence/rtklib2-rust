@@ -1524,4 +1524,81 @@ mod tests {
         assert_eq!(probe.written(), bytes);
         assert_eq!(status.streams[1].dropped, 0);
     }
+
+    #[test]
+    fn file_input_waits_for_a_full_output_queue() {
+        // Output 1 waits in its first write. The input fills its queue and then
+        // waits for room: no block is dropped (C writes each block before the next
+        // read, `src/streamsvr.c` lines 507-519).
+        let count = QUEUE_BLOCKS + 8;
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let (fast, fast_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let config = config("file://in", &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![slow, fast]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, count + 1);
+        input_probe.give_all(list);
+        let read_before_wait = QUEUE_BLOCKS + 2;
+        wait_until("the queue is full", || {
+            input_probe.blocks_read.load(Ordering::SeqCst) >= read_before_wait
+        });
+        assert_eq!(
+            input_probe.blocks_read.load(Ordering::SeqCst),
+            read_before_wait
+        );
+        assert_eq!(
+            input_probe.to_read.lock().unwrap().len(),
+            count - QUEUE_BLOCKS - 1
+        );
+        gate.open();
+        let (_, bytes) = blocks(1, count + 1);
+        wait_until("both outputs", || {
+            slow_probe.written_len() == bytes.len() && fast_probe.written_len() == bytes.len()
+        });
+        let status = server.stop();
+        assert_eq!(slow_probe.written(), bytes);
+        assert_eq!(fast_probe.written(), bytes);
+        assert_eq!(status.streams[1].dropped + status.streams[2].dropped, 0);
+        assert_eq!(status.streams[0].bytes_read, bytes.len() as u64);
+    }
+
+    #[test]
+    fn live_input_drops_for_a_full_output_queue() {
+        // A live input does not wait: the blocks after the full queue are dropped for
+        // that output only, and the count is exact.
+        let count = QUEUE_BLOCKS + 8;
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![slow]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, count + 1);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        let dropped = (count - QUEUE_BLOCKS) * TEST_BLOCK;
+        assert_eq!(server.status().streams[1].dropped, dropped as u64);
+        gate.open();
+        let (_, kept) = blocks(1, QUEUE_BLOCKS + 1);
+        wait_until("the queued blocks", || {
+            slow_probe.written_len() == kept.len()
+        });
+        let status = server.stop();
+        assert_eq!(slow_probe.written(), kept);
+        let all = ((count + 1) * TEST_BLOCK) as u64;
+        assert_eq!(status.streams[0].bytes_read, all);
+        assert_eq!(
+            status.streams[1].bytes_written + status.streams[1].dropped,
+            all
+        );
+    }
 }
