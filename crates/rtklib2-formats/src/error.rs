@@ -66,6 +66,13 @@ pub enum Error {
     },
     /// The text sink of a writer returned an error.
     TextWrite,
+    /// A text for an NTRIP request holds a CR, an LF or a 0 byte (KD-N5 of
+    /// [`crate::ntrip`]). Holds the name of the field, never its text.
+    NtripRequest {
+        /// Name of the field: `mountpoint`, `agent`, `proxy URL`, `password` or
+        /// `STR text`.
+        field: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -86,6 +93,12 @@ impl fmt::Display for Error {
             Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
             Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
             Error::TextWrite => write!(f, "the text sink of a writer failed"),
+            Error::NtripRequest { field } => {
+                write!(
+                    f,
+                    "NTRIP request field {field} holds a CR, an LF or a 0 byte"
+                )
+            }
         }
     }
 }
