@@ -49,7 +49,9 @@ use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::read_result::map_read_result;
-use crate::stream::{Activity, Failure, POLL_TIME, StreamOptions, StreamState};
+use crate::stream::{
+    Activity, ByteStream, DEFAULT_TIMEOUT, Failure, POLL_TIME, StreamOptions, StreamState,
+};
 
 /// Most clients of a TCP server (`MAXCLI`, `src/stream.c` line 104).
 const MAX_CLIENTS: usize = 32;
@@ -145,13 +147,11 @@ pub(crate) fn write_before<W: TimedWrite>(
 
 /// A socket that can switch between no-wait and waiting writes: the socket, or a fake
 /// in the unit tests.
-#[allow(dead_code)] // used by the server write
 pub(crate) trait NoWait: TimedWrite {
     /// Sets or clears the no-wait mode of the socket.
     fn set_no_wait(&mut self, no_wait: bool) -> std::io::Result<()>;
 }
 
-#[allow(dead_code)] // used by the server write
 impl NoWait for TcpStream {
     fn set_no_wait(&mut self, no_wait: bool) -> std::io::Result<()> {
         self.set_nonblocking(no_wait)
@@ -169,7 +169,6 @@ impl NoWait for TcpStream {
 /// - A part taken: the rest goes out with a wait of at most `timeout` ([`write_before`]),
 ///   so a client never gets a cut block while it stays. The first `Err` (timeout or
 ///   error) is given back; the caller closes that client.
-#[allow(dead_code)] // used by the server write
 pub(crate) fn send_block<S: NoWait>(
     socket: &mut S,
     bytes: &[u8],
@@ -343,31 +342,37 @@ pub struct TcpServerStream {
     /// The 32 client slots (C `cli[MAXCLI]`).
     slots: Vec<Option<Client>>,
     message: String,
+    /// Longest wait for the rest of a block (KD-TC4).
+    timeout: Duration,
     activity: Activity,
     failure: Failure,
 }
 
 impl TcpServerStream {
-    /// Listens on `address`. The listener is in no-wait mode. `options` are used by the
-    /// write of the stream.
+    /// Listens on `address`. The listener is in no-wait mode. The timeout of `options`
+    /// (10 s when `None`) is the longest wait for the rest of a block (KD-TC4).
     ///
     /// # Errors
     ///
     /// - [`Error::Open`]: the address cannot be bound (C `bind error (<errno>) :
     ///   <port>`, `src/stream.c` line 1192). Holds the address text.
-    /// - [`Error::Io`]: the listener cannot be set to no-wait mode.
-    pub fn bind(address: SocketAddr, _options: &StreamOptions) -> Result<Self, Error> {
+    /// - [`Error::Io`]: the listener cannot be set to no-wait mode, or the timeout is too
+    ///   large for an `Instant`.
+    pub fn bind(address: SocketAddr, options: &StreamOptions) -> Result<Self, Error> {
         let listener = TcpListener::bind(address).map_err(|error| Error::Open {
             path: address.to_string(),
             error,
         })?;
         listener.set_nonblocking(true)?;
+        let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        deadline_after(timeout)?;
         let mut slots = Vec::with_capacity(MAX_CLIENTS);
         slots.resize_with(MAX_CLIENTS, || None);
         Ok(TcpServerStream {
             listener,
             slots,
             message: WAITING_MESSAGE.to_owned(),
+            timeout,
             activity: Activity::default(),
             failure: Failure::default(),
         })
@@ -428,7 +433,9 @@ impl TcpServerStream {
             Some(_) => format!("{count} clients"),
         };
     }
+}
 
+impl ByteStream for TcpServerStream {
     /// Reads from the first client that has data, in slot order. New clients are
     /// accepted first (C `readtcpsvr` line 1344). A client at its end or with an error
     /// is closed in this call. With no data the call waits [`POLL_TIME`] and gives
@@ -437,8 +444,7 @@ impl TcpServerStream {
     /// # Errors
     ///
     /// [`Error::Io`] after a failed accept (KD-TC7).
-    #[cfg_attr(not(test), allow(dead_code))] // becomes `ByteStream::read` with the write
-    pub(crate) fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         self.failure.check()?;
         self.accept_clients()?;
         let mut closed = false;
@@ -471,10 +477,43 @@ impl TcpServerStream {
         Ok(count)
     }
 
+    /// Writes `bytes` to every client in slot order (C `writetcpsvr`, line 1365) and
+    /// gives the largest count that one client took (lines 1385 and 1389). New clients
+    /// are accepted first. A client that takes none of the block stays; a client that
+    /// takes a part gets the rest with a wait of at most the timeout; a client with an
+    /// error or a timeout is closed and the others go on (KD-TC4). No client: `Ok(0)`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] after a failed accept (KD-TC7). A failed client is no error.
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.failure.check()?;
+        self.accept_clients()?;
+        let timeout = self.timeout;
+        let mut largest = 0;
+        let mut closed = false;
+        for slot in &mut self.slots {
+            let Some(client) = slot.as_mut() else {
+                continue;
+            };
+            match send_block(&mut client.socket, bytes, timeout) {
+                Ok(count) => largest = largest.max(count),
+                Err(_) => {
+                    *slot = None;
+                    closed = true;
+                }
+            }
+        }
+        if closed {
+            self.update_message();
+        }
+        self.activity.moved(largest);
+        Ok(largest)
+    }
+
     /// `Waiting` with no client, else `Connected`, or `Active` when data moved in the
     /// last 200 ms (C `updatetcpsvr` lines 1280-1285). `Error` after a failed accept.
-    #[cfg_attr(not(test), allow(dead_code))] // becomes `ByteStream::state` with the write
-    pub(crate) fn state(&self) -> StreamState {
+    fn state(&self) -> StreamState {
         if self.failure.is_set() {
             StreamState::Error
         } else if self.slots.iter().all(Option::is_none) {
@@ -487,8 +526,7 @@ impl TcpServerStream {
     /// The message: `waiting...` with no client, the address of the client with one,
     /// `<n> clients` with more (C `updatetcpsvr` lines 1282 and 1286); the failure
     /// text after a failed accept.
-    #[cfg_attr(not(test), allow(dead_code))] // becomes `ByteStream::message` with the write
-    pub(crate) fn message(&self) -> Option<String> {
+    fn message(&self) -> Option<String> {
         match self.failure.text() {
             Some(text) => Some(text.to_owned()),
             None => Some(self.message.clone()),

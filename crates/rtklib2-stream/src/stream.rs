@@ -77,7 +77,7 @@ const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
 pub(crate) const POLL_TIME: Duration = Duration::from_millis(10);
 
 /// Default timeout, 10 s (`opts[0]`, `str2str.c` line 295; `streamsvr.c` line 655).
-const DEFAULT_TIMEOUT: Duration = Duration::from_millis(10_000);
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_millis(10_000);
 /// Default reconnect interval, 10 s (`opts[1]`, `str2str.c` line 295).
 const DEFAULT_RECONNECT: Duration = Duration::from_millis(10_000);
 /// Default window of the data rate, 2 s (`opts[2]`, `str2str.c` line 295).
