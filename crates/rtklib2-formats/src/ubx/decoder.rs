@@ -140,7 +140,8 @@ impl UbxDecoder {
 
     /// The last Galileo ionosphere values, see
     /// [`SfrbxDecoder::galileo_ionosphere`] (C `raw->nav.ion_gal`). Pages that wait for
-    /// the first epoch count only after that epoch (KD-UD1).
+    /// the first epoch count only after that epoch (KD-UD1). I/NAV only (KE2 of
+    /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
     pub fn galileo_ionosphere(&self) -> Option<GalileoIonosphere> {
         self.sfrbx.galileo_ionosphere()
     }
@@ -220,11 +221,9 @@ mod tests {
         assert!(decoder.galileo_ionosphere().is_none());
 
         decoder.push_frame(&epoch_frame, &mut events);
-        let Some(RawEvent::Epoch(epoch)) = events.iter().find_map(|event| match event {
-            event @ RawEvent::Epoch(_) => Some(event.clone()),
-            _ => None,
-        }) else {
-            panic!("expected an epoch");
+        // The last event is the epoch; the events of the waiting pages come before it.
+        let Some(RawEvent::Epoch(epoch)) = events.last() else {
+            panic!("the last event must be the epoch");
         };
         let mut reference = SfrbxDecoder::new();
         for frame in &frames {

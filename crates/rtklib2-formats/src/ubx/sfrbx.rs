@@ -5,12 +5,14 @@
 //! The message carries one subframe of broadcast navigation data that the receiver
 //! decoded from one signal. [`Sfrbx`] holds the fields of the payload as they are.
 //! [`SfrbxDecoder`] turns the words of GPS and QZSS LNAV subframes into an [`Ephemeris`] and
-//! the [`Klobuchar`] values (GPS and QZSS), with the decoder of [`navmsg::gps_lnav`], the words of
-//! GLONASS strings into a [`GlonassEphemeris`], with the decoder of [`navmsg::glonass`],
+//! the [`Klobuchar`] values (GPS and QZSS), with the decoder of [`navmsg::gps_lnav`], the
+//! words of GLONASS strings into a [`GlonassEphemeris`], with the decoder of [`navmsg::glonass`],
 //! the words of Galileo I/NAV pages (E1-B, `sigId` 1, and E5b-I, `sigId` 5) into an
-//! [`Ephemeris`], with the decoder of [`navmsg::galileo_inav`], and the words of BeiDou D1 and
-//! D2 subframes into an [`Ephemeris`], with the decoder of [`navmsg::beidou`]. SBAS gives
-//! nothing yet.
+//! [`Ephemeris`], with the decoder of [`navmsg::galileo_inav`] (its ionosphere values come
+//! from [`SfrbxDecoder::galileo_ionosphere`], not from an event), and the words of BeiDou D1
+//! and D2 subframes into an [`Ephemeris`] and, for D1, the ionosphere values of the
+//! subframe 5 (`NavEvent::BeiDouKlobuchar`), with the decoder of [`navmsg::beidou`]. SBAS
+//! gives nothing yet.
 //!
 //! C: `decode_rxmsfrbx`, `src/rcv/ublox.c:1189-1246`. C returns an error for a
 //! system that it does not know (`src/rcv/ublox.c:1200-1203`) and for a satellite
@@ -199,7 +201,8 @@ impl SfrbxDecoder {
 
     /// The last Galileo ionosphere values, see
     /// [`GalileoInav::ionosphere`](crate::navmsg::galileo_inav::GalileoInav::ionosphere)
-    /// (C `raw->nav.ion_gal`).
+    /// (C `raw->nav.ion_gal`). I/NAV only: F/NAV (`sigId` 3) gives none (KE2 of
+    /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
     pub fn galileo_ionosphere(&self) -> Option<GalileoIonosphere> {
         self.galileo.ionosphere()
     }
@@ -223,9 +226,9 @@ impl SfrbxDecoder {
     /// not decoded: KE2 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)), a BeiDou
     /// message of B1C or B2a (`sigId` 6 and 8, before the length is checked,
     /// `src/rcv/ublox.c:1231-1240`), a BeiDou subframe with an id outside 1 to 5 and the other
-    /// cases of KB3 and KB4 of [`navmsg::beidou`](crate::navmsg::beidou), a QZSS message of
-    /// exactly 9 words (KQ2 of [`navmsg::gps_lnav`](crate::navmsg::gps_lnav), checked after the
-    /// satellite, `src/rcv/ublox.c:1205-1215`). Gives
+    /// cases of KB3 and KB4 of [`navmsg::beidou`](crate::navmsg::beidou), and a QZSS message
+    /// of exactly 9 words (KQ2 of [`navmsg::gps_lnav`](crate::navmsg::gps_lnav), checked
+    /// after the satellite, `src/rcv/ublox.c:1205-1215`). Gives
     /// [`Error::Ubx`] for a GPS satellite with fewer than 10 words (C: `raw->len<48+off`,
     /// `src/rcv/ublox.c:897-900`), for a GLONASS satellite with fewer than 4 words (C:
     /// `raw->len<24+off`, `src/rcv/ublox.c:1119-1122`) and for a Galileo satellite with fewer
@@ -636,7 +639,8 @@ pub(crate) mod tests {
             assert_eq!(eph.satellite.to_string(), "E05");
             assert_eq!(eph.code, 513);
             // Record B of the encoder: `ai0` 4 * 0.25 (C `src/rcvraw.c:349`), from the
-            // word 5; nothing before the first word 5.
+            // word 5. A new decoder has none; the rule that no value comes before the
+            // word 5 is tested in `navmsg::galileo_inav`.
             let ion = decoder.galileo_ionosphere().expect("ionosphere values");
             assert_eq!(ion.ai[0], 1.0);
         }
