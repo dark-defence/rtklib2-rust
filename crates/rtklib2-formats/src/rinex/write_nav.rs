@@ -533,3 +533,55 @@ fn sisa_value(sisa: i32) -> f64 {
     }
 }
 
+/// Group delays `tgd[0]` and `tgd[1]` of the record; 0 for a value the record has not.
+fn group_delays(eph: &Ephemeris) -> [f64; 2] {
+    match eph.group_delay {
+        GroupDelay::Tgd(tgd) => [tgd, 0.0],
+        GroupDelay::Galileo { e1_e5a, e1_e5b } => [e1_e5a, e1_e5b],
+        GroupDelay::BeiDou { tgd1, tgd2 } => [tgd1, tgd2],
+        _ => [0.0, 0.0],
+    }
+}
+
+/// Writes line start of a record: satellite and time of clock. C:
+/// `src/rinex.c:2803-2810`, `2957-2965`. Gives the separator of the next lines.
+fn write_record_start(
+    out: &mut impl Write,
+    is_v3_form: bool,
+    satellite: rtklib2_core::sat::Satellite,
+    epoch: [f64; 6],
+) -> Result<&'static str, Error> {
+    // C: `sep="    "` (version 3 form) and `sep="   "` (version 2 form).
+    const SEPARATOR_V3: &str = "    ";
+    const SEPARATOR_V2: &str = "   ";
+    // C: `(int)ep[0]%100`, `src/rinex.c:2809`.
+    const YEAR_MODULUS: i64 = 100;
+    if is_v3_form {
+        write!(
+            out,
+            "{:<3} {:04.0} {:02.0} {:02.0} {:02.0} {:02.0} {:02.0}",
+            rinex_satellite_id(satellite),
+            epoch[0],
+            epoch[1],
+            epoch[2],
+            epoch[3],
+            epoch[4],
+            epoch[5]
+        )?;
+        Ok(SEPARATOR_V3)
+    } else {
+        write!(
+            out,
+            "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.1}",
+            satellite.prn(),
+            (epoch[0] as i64) % YEAR_MODULUS,
+            epoch[1],
+            epoch[2],
+            epoch[3],
+            epoch[4],
+            epoch[5]
+        )?;
+        Ok(SEPARATOR_V2)
+    }
+}
+
