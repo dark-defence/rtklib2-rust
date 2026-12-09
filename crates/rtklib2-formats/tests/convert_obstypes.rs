@@ -64,7 +64,7 @@ const COUNT_WIDTH_2: usize = 6;
 /// `src/rinex.c:2124`).
 const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
-/// The codes of one system seen in the data and the kinds seen for each, in the order of
+/// The codes of each system seen in the data and the kinds seen for each, in the order of
 /// first sight (`scan_file`, `src/convrnx.c:779-804`).
 fn scan(epochs: &[ObsEpoch], combined: bool) -> Vec<(System, Code, ObsKinds)> {
     let mut seen: Vec<(System, Code, ObsKinds)> = Vec::new();
@@ -280,10 +280,11 @@ fn local_convert_obstypes() {
     );
 }
 
-/// The public API reports the two known differences with the C names of the values.
+/// The public API reports the three known differences with the C names of the values.
 #[test]
 fn public_api_errors_of_the_known_differences() {
-    // KD-OT1 and KD-OT2, no C result: C skips the token and takes -f 0 as no frequency.
+    // KD-OT1, KD-OT2 and KD-OT3, no C result: C skips the token, takes -f 0 as no
+    // frequency and checks RINEX 4 codes against `ver4code`.
     let result = SignalMask::only("GL1C,bad");
     assert!(matches!(&result, Err(Error::SignalMask { token }) if token == "bad"));
     let message = result.map(|_| ()).expect_err("must fail").to_string();
@@ -297,4 +298,13 @@ fn public_api_errors_of_the_known_differences() {
         ObsKinds::new(true, true, false, false),
     );
     assert!(matches!(result, Err(Error::ObsTypes { .. })));
+    let result = select_obs_types(
+        400,
+        &[],
+        &ALL_SYSTEMS,
+        6,
+        &SignalMask::new(),
+        ObsKinds::default(),
+    );
+    assert!(matches!(result, Err(Error::UnsupportedVersion { .. })));
 }
