@@ -4608,3 +4608,82 @@ Line templates. Section 10 "Parse templates" holds them; they apply as written:
                          descriptor, src/rinex.c line 2234)
     APPROX POSITION XYZ  3 numbers; 0 when the station has no position (g1)
     ANTENNA: DELTA H/E/N 3 numbers; with delta 0 the height is H, E and N are 0
+
+
+21. Build of str2str and runs for the RTCM 3 station encoder
+
+This section holds the build of the C program str2str, two input files made for these
+runs and the C output of 3 runs, for CI. The output holds the RTCM 3 station messages
+1005, 1006, 1007, 1008, 1033 and 1230 as the C encoder writes them (src/rtcm3e.c,
+encode_type1005 to encode_type1230; frame: gen_rtcm3, src/rtcm.c).
+
+Build of str2str
+  The working folder is the repository root. <ref> and <bin> are as in section 2.
+
+  cc -O2 -ffp-contract=off -w -std=c99 -I<ref>/src -DENAGLO -DENAGAL -DENAQZS -DENACMP -DENAIRN -DTRACE -DNFREQ=4 -DNEXOBS=3 -DSVR_REUSEADDR -o <bin>/str2str <ref>/app/consapp/str2str/str2str.c <ref>/src/stream.c <ref>/src/rtkcmn.c <ref>/src/trace.c <ref>/src/solution.c <ref>/src/sbas.c <ref>/src/geoid.c <ref>/src/rcvraw.c <ref>/src/rcv/novatel.c <ref>/src/rcv/ublox.c <ref>/src/rcv/crescent.c <ref>/src/rcv/skytraq.c <ref>/src/rcv/javad.c <ref>/src/rcv/nvs.c <ref>/src/rcv/binex.c <ref>/src/rcv/rt17.c <ref>/src/rtcm.c <ref>/src/rtcm2.c <ref>/src/rtcm3.c <ref>/src/rtcm3e.c <ref>/src/preceph.c <ref>/src/streamsvr.c <ref>/src/rcv/septentrio.c <ref>/src/rcv/swiftnav.c <ref>/src/rcv/unicore.c <ref>/src/sofa.c -lm -lpthread
+
+  Sources: the objects of app/consapp/str2str/gcc/makefile, lines 14 to 18, in that
+  order. Defines: line 10 of that makefile. Flags: as section 2. No source file of
+  this build uses __FILE__, __DATE__ or __TIME__.
+  <bin>/str2str --version prints "str2str RTKLIB EX 2.5.1".
+  SHA-256 of the build on the platform of section 3, made in the repository root with
+  <ref> written as reference/RTKLIB-EX (any <bin>):
+    str2str  b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+
+Input
+  testdata/rtcm/station_in_b.rtcm3  132 bytes  SHA-256 f25790c39f9426fbd2c75b0356ebd0be744e38a34fbcdb477bc3f4bedbd98c53
+  testdata/rtcm/station_in_c.rtcm3   27 bytes  SHA-256 52cbf9f56ccbf577192d7c1010ddc5d77745fa49a15671a3f8c2c8e5aa40bc30
+  Made-up data of this repository (license: LICENSE of this repository), written from
+  this hex text with xxd -r -p (the line breaks do not count):
+  station_in_b.rtcm3:
+    d300153eefff16c7ed7d5dbb760d4bb9c0c7a18acfc03039bb28cdd30053
+    409fff1f414e54454e4e4120545950452054455854204f46203331204259
+    5445532e2eff0241310a52454345495645522042001f5245434549564552
+    2053455249414c20544558542033312042595445532e2e14b0e5d3000a4c
+    efff8d7fff8000ffcea95862
+  station_in_c.rtcm3:
+    d300153ee0010336fdb80dde88005b2bc108a7b98d3dffffe5a522
+  Content (coordinates and height in units of 0.1 mm):
+    station_in_b: 1006 (station 4095, ITRF 5, indicators 1 0 1 1, x 34049187259,
+      y -42726606400, z 32775000000, height 12345); 1033 (station 4095, antenna
+      descriptor of 31 bytes, setup 255, antenna serial "A1", receiver type
+      "RECEIVER B", version empty, receiver serial of 31 bytes); 1230 (station 4095,
+      alignment 1, mask 1101, raw biases 32767, -32768, -50).
+    station_in_c: 1006 (station 1, ITRF 0, x -38692975138, y 34365713345,
+      z 37173693757, height 65535).
+  Why: for x and y of station_in_b, (raw * 0.0001) / 0.0001 is just below raw, so
+  set38bits writes raw - 1 (src/rtcm3e.c line 98). Height 65535 gives
+  6.5535000000000005 m, above 6.5535 (line 558), so C writes 0.
+
+Runs
+  Date of the runs: 2026-12-09. Platform: as section 3. Program: the build above. <repo>
+  is the absolute path of the repository root; <out> is a new empty folder outside the
+  repository. Paths are absolute, so the working folder does not matter.
+
+  a  <bin>/str2str -in "file://<repo>/testdata/rtcm/station_in_c.rtcm3#rtcm3" -msg "1005(0.0001),1006(0.0001),1007(0.0001),1008(0.0001),1033(0.0001)" -out "file://<out>/str2str_station_a.rtcm3#rtcm3" -sta 1234 -px -3869297.51385 3436571.33456 3717369.3702 -a "ANTENNA DESCRIPTOR WITH 40 BYTES OF TEXT,ANT-SN-0042,7" -i "RECEIVER TYPE TEXT,1.2.3,RX-SN-0007"
+  b  <bin>/str2str -in "file://<repo>/testdata/rtcm/station_in_b.rtcm3#rtcm3" -msg "1005(0.0001),1006(0.0001),1007(0.0001),1008(0.0001),1033(0.0001),1230(0.0001)" -out "file://<out>/str2str_station_b.rtcm3#rtcm3"
+  c  <bin>/str2str -in "file://<repo>/testdata/rtcm/station_in_c.rtcm3#rtcm3" -msg "1005(0.0001),1006(0.0001),1007(0.0001),1008(0.0001),1033(0.0001)" -out "file://<out>/str2str_station_c.rtcm3#rtcm3"
+
+  str2str runs until SIGINT or SIGTERM (app/consapp/str2str/str2str.c lines 412 to
+  451). Start it in the background with stderr to <out>/<run>.log, wait until the
+  output file has the size below, then stop it with kill -INT and wait for it. It
+  prints "stream server stop" and exits with 0. The logs are not stored.
+  Why one copy of each message: -msg must stand before -out (lines 319 to 324). The
+  period 0.0001 s gives (int)(0.0001*1000.0) = 0 ms (src/streamsvr.c line 407), so
+  each call of strconv writes each station message once, and strconv runs once per
+  read block (line 507). Each input file is shorter than the read buffer of 32768
+  bytes (str2str.c line 295, opts[3]), so it is one block.
+  Run a: -sta keeps the station of the options (src/streamsvr.c lines 113, 191, 221);
+  the 40-byte descriptor is cut to 31 bytes (src/rtcm3e.c line 585); no option sets
+  the antenna height, so it stays 0 (src/rtcm.c line 86). Runs b and c: no
+  -sta, so the output takes the station id and the station of the decoded input
+  (src/streamsvr.c lines 191, 221).
+  Message 1230 is only in run b: init_rtcm (src/rtcm.c lines 76 to 86) sets no
+  GLONASS code-phase bias and no alignment flag, and strconvnew takes its memory with
+  malloc (src/streamsvr.c line 82), so before a decoded 1230 the C values are not set.
+
+Stored files (size in bytes, SHA-256)
+  str2str_station_a.rtcm3  238  5d190fff063cdf008bdd693f9ae4f3c9e971171145681c366637a9573ce040bf  frames 1005 1006 1007 1008 1033
+  str2str_station_b.rtcm3  246  b3d27d478712a05ac513f32f82de0a6e539ca39264bb3fa8395cf1bfa89f55b9  frames 1005 1006 1007 1008 1033 1230
+  str2str_station_c.rtcm3   90  bdad36e3396f7a95e467d319279bd47916ff4453acfcace5e118acb577349b60  frames 1005 1006 1007 1008 1033
+  A second run of a, b and c gives equal files (cmp status 0).
