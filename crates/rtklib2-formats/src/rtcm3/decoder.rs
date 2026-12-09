@@ -61,7 +61,8 @@ pub enum Rtcm3Output {
 ///
 /// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
-///   (`src/rtcm3.c:204`, `225`, `941`). No message of this version needs the time.
+///   (`src/rtcm3.c:204`, `225`, `941`). The ephemeris messages (1019, 1020, 1042, 1044,
+///   1045, 1046) need the time.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
 ///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`): only the monitor windows of C read
@@ -95,7 +96,10 @@ impl Rtcm3Decoder {
 
     /// Sets the time, as C `src/convrnx.c:315` does (`str->rtcm.time=str->time`). A message
     /// that has only a part of its time completes it from this time, as C completes it from
-    /// `rtcm->time` (`adjweek`, `adjday_glot`, `src/rtcm3.c:198-233`).
+    /// `rtcm->time` (`adjweek`, `adjday_glot`, `src/rtcm3.c:198-233`). The week of an
+    /// ephemeris (1019, 1042, 1044) is completed from this time too; C takes the clock of the
+    /// computer there (`adjgpsweek`, `src/rtkcmn.c:2029-2035`; `adjbdtweek`,
+    /// `src/rtcm3.c:211-217`).
     pub fn set_time(&mut self, time: Time) {
         self.time = Some(time);
     }

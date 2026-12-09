@@ -3,7 +3,53 @@
 //! The broadcast ephemerides of RTCM 3: the types 1019 (GPS), 1020 (GLONASS), 1042
 //! (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV) and 1046 (Galileo I/NAV).
 //!
-//! The code uses `core` and `alloc` only.
+//! The decoders port `decode_type1019` (`src/rtcm3.c:808-882`), `decode_type1020`
+//! (884-961), `decode_type1042` (1461-1533), `decode_type1044` (1227-1299),
+//! `decode_type1045` (1301-1378) and `decode_type1046` (1380-1459). A decoded record is a
+//! [`NavEvent`] in [`Rtcm3Output::Navigation`], as C returns 2. The decoder keeps the last
+//! record of each satellite, as C keeps `nav.eph` and `nav.geph` (the Galileo F/NAV records
+//! in their own table, `nav.eph[sat-1+MAXSAT]`). A record that equals the stored one in the
+//! fields that C compares gives [`Rtcm3Output::NoData`], as C returns 0 (`src/rtcm3.c:876`,
+//! `954-955`, `1219`, `1292-1293`, `1372`, `1453`, `1525-1527`). The C option `-EPHALL`
+//! (every record is new), `-GALINAV` and `-GALFNAV` (one Galileo message type is dropped) are
+//! not ported.
+//!
+//! The field `ttr` of a record is the time of the decoder at the frame, as C sets
+//! `eph.ttr=rtcm->time` (`src/rtcm3.c:873`, `1288`, `1366`, `1447`, `1522`). These decoders
+//! only read that time. C writes it here only from the clock of the computer, when it has
+//! none (`867`, `941`, `1282`, `1360`, `1441`, `1516`; KD-RC5 of [`Rtcm3Decoder`]).
+//!
+//! Known differences from C:
+//!
+//! - Known difference KD-RE1: the 10-bit GPS week of 1019 is completed from the time of the
+//!   decoder, with the rule of C `adjgpsweek` (`src/rtkcmn.c:2029-2035`), not from the clock
+//!   of the computer (`src/rtkcmn.c:2032`; call at `src/rtcm3.c:866`).
+//! - Known difference KD-RE2: the 13-bit BeiDou week of 1042 is completed from the time of
+//!   the decoder, with the rule of C `adjbdtweek` (`src/rtcm3.c:211-217`), not from the
+//!   clock of the computer (call at `src/rtcm3.c:1514`).
+//! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (C takes the
+//!   clock of the computer, `src/rtcm3.c:1281`).
+//! - Known difference KD-RE4: the scale factors are exact powers of two, not the decimal
+//!   literals of C. `P2_32`, `P2_33`, `P2_40`, `P2_43` and `P2_55` (`src/rtklib.h:548`,
+//!   `549`, `553`, `554`, `557`) and `P2_34`, `P2_46`, `P2_59` and `P2_66`
+//!   (`src/rtcm3.c:61`, `63`, `64`, `65`) differ from the exact powers: 1 ulp below
+//!   (`P2_32`, `P2_33`, `P2_34`, `P2_55`), 2 ulp below (`P2_40`, `P2_43`, `P2_46`), 4 ulp
+//!   below (`P2_66`) and 8 ulp above (`P2_59`). `P2_5`, `P2_6`, `P2_11`, `P2_19`, `P2_20`,
+//!   `P2_29`, `P2_30`, `P2_31` and `P2_50` (`src/rtklib.h:534-556`) are exact. A value can
+//!   differ from C by a few ulp; a check against the RINEX text of C compares numbers
+//!   within half a unit of the last printed digit.
+//! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
+//!   [`Rtcm3Decoder`]).
+//!
+//! The 2 bits `M` of 1020 are read right after the 4 bits `FT` (`src/rtcm3.c:924`), where the
+//! standard has the 11 bits `NT` (day number). The port reads the same bits, so the bits 7
+//! and 8 of the `flags` of a GLONASS record hold the top bits of `NT`, as in C.
+//!
+//! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in C
+//! (`src/rtcm3.c:851-852`).
+//!
+//! The code uses `core` and `alloc` only. The decoders multiply integers by exact powers of
+//! two and by constants, so `libm` has no effect.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output, time_error};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
