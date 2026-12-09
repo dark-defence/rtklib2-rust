@@ -531,8 +531,8 @@ pub fn parse_source_table(text: &str) -> Result<Vec<SourceTableEntry>, Error> {
 /// `CAS`, `NET`, any other text. Empty lines carry no data and are not counted.
 ///
 /// `text` is the body: the text after the empty line that ends the HTTP header. Header
-/// lines in `text` are counted as skipped. [`parse_source_table`] skips the same lines
-/// (epic rule: dropped data is counted).
+/// lines in `text` are counted as skipped. [`parse_source_table`] skips the same
+/// lines.
 pub fn source_table_skipped(text: &str) -> usize {
     table_lines(text)
         .map(|(_, line)| line)

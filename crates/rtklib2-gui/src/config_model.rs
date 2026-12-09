@@ -2,12 +2,11 @@
 //! written and what the receiver kept. It has no `egui` type, no thread and no port, so
 //! tests drive it.
 //!
-//! Safety rule of RR-25: a request that writes BBR or Flash, deletes configuration or
-//! resets the receiver (a [`UserRequest`]) is built only by [`ConfigModel::press_write`]
-//! (a button, RAM and BBR only) and by [`ConfigModel::confirm_ok`] (a confirm dialog).
-//! Reports, edits, presets and dialogs that only open never build one. The follow-up
-//! requests of a report are [`Request::Read`] polls, which change nothing in the
-//! receiver.
+//! Safety rule: a request that writes BBR or Flash, deletes configuration or resets the
+//! receiver (a [`UserRequest`]) is built only by [`ConfigModel::press_write`] (a button,
+//! RAM and BBR only) and by [`ConfigModel::confirm_ok`] (a confirm dialog). Reports,
+//! edits, presets and dialogs that only open never build one. The follow-up requests of
+//! a report are [`Request::Read`] polls, which change nothing in the receiver.
 
 use std::collections::HashMap;
 
@@ -276,7 +275,7 @@ pub(crate) enum Column {
     NotSent(String),
 }
 
-/// The state of one item after a write (D6 of RR-25).
+/// The state of one item after a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ItemState {
     /// The write is queued or sent; no answer yet.
@@ -376,7 +375,7 @@ struct WriteJob {
     layers: Vec<Layer>,
     answer: WriteEnd,
     uncertain: bool,
-    /// A read-back report of this job was not certain (B1): a state that rests on it
+    /// A read-back report of this job was not certain: a state that rests on it
     /// shows the clause.
     readback_uncertain: bool,
     /// By key and the value of the layer (`Layer` has no hash).
@@ -489,7 +488,7 @@ enum ConnectRead {
     Failed,
 }
 
-/// The presets of D11. A preset only sets edited values; the user presses Write.
+/// The presets. A preset only sets edited values; the user presses Write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Preset {
     /// P1: the messages of the panels.
@@ -718,7 +717,7 @@ impl ConfigModel {
 
     // ---- reading -------------------------------------------------------------------
 
-    /// Notes the read at connect (D4): `tag` is its request, `keys` its keys. The
+    /// Notes the read at connect: `tag` is its request, `keys` its keys. The
     /// report of the tag fills the data of preset P4.
     pub(crate) fn expect_connect_read(&mut self, tag: Tag, keys: Vec<KeyId>) {
         self.jobs.insert(tag, Job::ConnectRead(keys));
@@ -1115,8 +1114,8 @@ impl ConfigModel {
 
     // ---- editing -------------------------------------------------------------------
 
-    /// True when the user may edit the item (D5): its RAM column holds a value, it is
-    /// not one of the three never-editable items, and a signal's constellation is on.
+    /// True when the user may edit the item: its RAM column holds a value, it is not
+    /// one of the three never-editable items, and a signal's constellation is on.
     pub(crate) fn is_editable(&self, id: KeyId) -> bool {
         let never = [
             keys::USBINPROT_UBX.id,
@@ -1312,7 +1311,7 @@ impl ConfigModel {
         }
         let mut set = 0;
         for (id, raw) in self.preset_values(preset) {
-            // P5 may set the time mode, which no edit can set (OQ-3).
+            // P5 may set the time mode, which no edit can set.
             let time_mode = id == keys::TMODE_MODE.id
                 && preset == Preset::TimeModeOff
                 && self.ram_value(id).is_some();
@@ -1331,7 +1330,7 @@ impl ConfigModel {
         set
     }
 
-    /// The values of a preset (D11).
+    /// The values of a preset.
     fn preset_values(&self, preset: Preset) -> Vec<(KeyId, RawValue)> {
         let on = |items: &[KeyInfo]| -> Vec<(KeyId, RawValue)> {
             items
@@ -1593,7 +1592,7 @@ pub(crate) mod tests {
     use crate::session::request_frame;
     use rtklib2_formats::ubx::cfg::ValGet;
 
-    /// The clause of an answer that is not certain (RR-25, D9), written by hand.
+    /// The clause of an answer that is not certain (written by hand).
     const CLAUSE: &str = " (not certain: an earlier message of the same kind had no answer)";
 
     /// The bytes of the write of CFG-NAVSPG-DYNMODEL = 2 to RAM and BBR, written by hand
@@ -1775,7 +1774,7 @@ pub(crate) mod tests {
                 info.name
             );
         }
-        // Group sizes of the record (D5): 2, 18, 4, 1, 1, 1, 6, 8.
+        // Group sizes (a screen choice): 2, 18, 4, 1, 1, 1, 6, 8.
         let sizes: Vec<usize> = Group::ALL.iter().map(|g| group_rows(*g).len()).collect();
         assert_eq!(sizes, [2, 18, 4, 1, 1, 1, 6, 8]);
     }
@@ -2007,7 +2006,7 @@ pub(crate) mod tests {
         );
     }
 
-    // N2: typing 200 into the navigation ratio takes 2, 20 and then refuses 200. The
+    // Typing 200 into the navigation ratio takes 2, 20 and then refuses 200. The
     // refusal must not leave the 20 for the next write.
     #[test]
     fn a_refused_text_leaves_no_older_accepted_value_for_the_next_write() {
@@ -2562,7 +2561,7 @@ pub(crate) mod tests {
     /// The text of a write or a delete that has no answer at the disconnect, by hand.
     const INTERRUPTED: &str = "disconnected before the answer: the receiver may hold the change; read all layers after the next connect";
 
-    // B2: a write or a delete may have been written already, so it never says "not
+    // A write or a delete may have been written already, so it never says "not
     // sent" at a disconnect; a read, which changes nothing, does.
     #[test]
     fn a_disconnect_gives_not_sent_to_a_read_and_the_interrupted_text_to_a_write() {
@@ -2584,7 +2583,7 @@ pub(crate) mod tests {
         );
     }
 
-    // M2: a write whose frame was written (Flash, after the OK) has no answer when the
+    // A write whose frame was written (Flash, after the OK) has no answer when the
     // connection ends. Nothing says "not sent".
     #[test]
     fn a_write_that_was_written_and_has_no_answer_at_the_disconnect_says_so() {
@@ -2619,7 +2618,7 @@ pub(crate) mod tests {
         assert!(!model.busy());
     }
 
-    // B1/M1: the write was acknowledged with certainty, the read-back report is not
+    // The write was acknowledged with certainty, the read-back report is not
     // certain: the clause shows on the item and on the RAM column.
     #[test]
     fn an_uncertain_read_back_shows_the_clause_on_the_item_and_on_the_ram_column() {
@@ -2664,7 +2663,7 @@ pub(crate) mod tests {
         assert_eq!(model.column_note(Layer::Ram), None);
     }
 
-    // N3: the choices of BBR and Flash are off after every press of Write.
+    // The choices of BBR and Flash are off after every press of Write.
     #[test]
     fn the_choices_are_off_after_every_press_of_write_also_when_nothing_is_written() {
         let (mut model, mut tags) = loaded();
@@ -2806,8 +2805,8 @@ pub(crate) mod tests {
         assert!(!model.restart_hint());
     }
 
-    // N1/M5: a delete with no answer or with an uncertain rejection is read back; a
-    // delete that was not sent, or a certain rejection, is not.
+    // A delete with no answer or with an uncertain rejection is read back; a delete
+    // that was not sent, or a certain rejection, is not.
     #[test]
     fn the_delete_notes_and_follow_ups_after_every_end() {
         let all: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
@@ -3135,10 +3134,9 @@ pub(crate) mod tests {
         matches!(request, Request::User(_))
     }
 
-    // S4 (RR-25, D7 and rule 1): the model builds a request of a user action only for
-    // the button Write (RAM and BBR) and the OK of a dialog. Every other path gives
-    // polls only: a report of any kind, and the end of the connection, for every kind
-    // of open job.
+    // The model builds a request of a user action only for the button Write (RAM and
+    // BBR) and the OK of a dialog. Every other path gives polls only: a report of any
+    // kind, and the end of the connection, for every kind of open job.
 
     /// The kinds of open jobs that the test opens, in the order of `open_job`.
     const S4_KINDS: [&str; 7] = [

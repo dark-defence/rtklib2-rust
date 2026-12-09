@@ -1,5 +1,4 @@
-//! The one mapping of a std read result to the read contract of this crate
-//! (epic RR-82, rule E13).
+//! The one mapping of a std read result to the read contract of this crate.
 
 use std::io::ErrorKind;
 

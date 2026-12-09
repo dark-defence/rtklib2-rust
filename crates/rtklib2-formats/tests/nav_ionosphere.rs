@@ -1,6 +1,6 @@
-//! The ionosphere values of the navigation messages (task RR-100): GPS, QZSS, Galileo and
-//! BeiDou, against the lines `IONOSPHERIC CORR` of the 3.04 navigation file of the C
-//! program `convbin`.
+//! The ionosphere values of the navigation messages: GPS, QZSS, Galileo and BeiDou,
+//! against the lines `IONOSPHERIC CORR` of the 3.04 navigation file of the C program
+//! `convbin`.
 //!
 //! The unit tests of the decoders (made-up words, scale factors of C) are in the modules
 //! `navmsg::gps_lnav`, `navmsg::beidou` and `navmsg::galileo_inav`. This file holds the
@@ -128,15 +128,15 @@ GAL    .1500D+02  .2500D-01 -.1000D-02                  IONOSPHERIC CORR
     );
 }
 
-/// Rule I1: the ionosphere values of the decoders are those of the ION lines of the
-/// 3.04 navigation file of the C run 2 (`-v 3.04 -oi`). GPS is the last `Klobuchar` event,
-/// QZSS the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`, Galileo the value of
+/// I1: the ionosphere values of the decoders are those of the ION lines of the 3.04
+/// navigation file of the C run 2 (`-v 3.04 -oi`). GPS is the last `Klobuchar` event, QZSS
+/// the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`, Galileo the value of
 /// `SfrbxDecoder::galileo_ionosphere` at the end of the log (`ai` only). C writes the
 /// header at the end of the log from the last stored values (`src/convrnx.c:917-933`). The
 /// lines of a system exist if and only if the decoder gave values and one of the written
 /// values is not 0 (`src/rinex.c:2614`, three Galileo values: `src/rinex.c:2636`).
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_nav_ionosphere_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();

@@ -1,4 +1,4 @@
-//! The live rtklib2 SPP solution of the program (RR-34).
+//! The live rtklib2 SPP solution of the program.
 //!
 //! The I/O thread gives each UBX frame also to a [`SppFeed`], which holds one
 //! `UbxSppSession` of `rtklib2-stream`. The feed collects what the session says and the
@@ -13,10 +13,10 @@
 //! - [`SppSwitch`] and [`SwitchStep`]: the check box of the view and what it causes;
 //! - [`SppModel`]: what the window knows about the live solution.
 //!
-//! Receiver rule (RR-34, hard). The only frame that the SPP switch can cause is the
-//! UBX-CFG-VALSET that turns on RXM-RAWX and RXM-SFRBX on USB, in the RAM layer only. It
-//! is the request [`spp_outputs_request`]; [`crate::session::request_frame`] makes its
-//! frame. `UbxSppSession` has no output. Switching SPP off writes nothing.
+//! Receiver rule. The only frame that the SPP switch can cause is the UBX-CFG-VALSET
+//! that turns on RXM-RAWX and RXM-SFRBX on USB, in the RAM layer only. It is the request
+//! [`spp_outputs_request`]; [`crate::session::request_frame`] makes its frame.
+//! `UbxSppSession` has no output. Switching SPP off writes nothing.
 //!
 //! Privacy rule. The positions that this module handles are live data: nothing here
 //! prints or logs a value, and no value goes into the status text.
@@ -37,16 +37,16 @@ use crate::history::{Difference, GeoPoint, SHORTEST_MEASUREMENT_PERIOD, differen
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
 
-/// The most NAV-PVT fixes that wait for a solution (start value of RR-34, `untested`).
+/// The most NAV-PVT fixes that wait for a solution (start value, `untested`).
 pub(crate) const FIX_BUFFER: usize = 16;
 
-/// The most solutions that wait for a NAV-PVT fix (start value of RR-34, `untested`).
+/// The most solutions that wait for a NAV-PVT fix (start value, `untested`).
 pub(crate) const OPEN_BUFFER: usize = 16;
 
 /// The largest time difference of a solution and a fix that make a pair: half of the
 /// shortest period of the measurements (25 ms, UBX-22008968 R01, 6.9.18), so that a fix
 /// of another epoch is never nearer than the fix of the same epoch. That the real offset
-/// on a receiver is below it is `untested` (U1 of RR-34). Half of 25000 us is 12500 us.
+/// on a receiver is below it is `untested`. Half of 25000 us is 12500 us.
 pub(crate) const PAIR_GAP: Duration =
     Duration::from_micros((SHORTEST_MEASUREMENT_PERIOD.as_micros() / 2) as u64);
 
@@ -75,9 +75,9 @@ const LIVE_SYSTEMS: [System; 5] = [
 ];
 
 /// The options of the live SPP: the defaults of the library with the five systems of run
-/// 5 (RR-78; GPS only before, RR-34). The list is fixed and has no user choice, because
-/// the live path is checked against C only with fixed lists (RR-35, runs 4 and 5). The
-/// elevation mask of 15 degrees and RAIM off stay as the library gives them.
+/// 5. The list is fixed and has no user choice, because the live path is checked against
+/// C only with fixed lists (runs 4 and 5). The elevation mask of 15 degrees and RAIM off
+/// stay as the library gives them.
 ///
 /// A system without records does not block the others. In C the position of a satellite
 /// without a record stays 0 (`src/ephemeris.c:792-794`); `ephclk` finds no record, so
@@ -739,9 +739,9 @@ pub(crate) mod tests {
 
     const MS: f64 = 1e-3;
 
-    // ---- T1: the switch and the receiver rule ---------------------------------------
+    // ---- the switch and the receiver rule -------------------------------------------
 
-    /// The actions of T1: the user sets the switch (to on or off, with or without a
+    /// The actions: the user sets the switch (to on or off, with or without a
     /// session), or a session opens.
     #[derive(Clone, Copy, Debug)]
     enum Action {
@@ -774,8 +774,9 @@ pub(crate) mod tests {
         all
     }
 
-    // Every sequence of up to 4 actions: the steps follow the rules of the record. The
-    // only request of the SPP code is the RAM-only raw message request.
+    // Every sequence of up to 4 actions: the expected steps are written by hand in the
+    // asserts below. The only request of the SPP code is the RAM-only raw message
+    // request.
     #[test]
     fn the_switch_makes_only_the_raw_output_request() {
         assert_eq!(spp_outputs_request(), Request::MessagesOn(MessageSet::Raw));
@@ -843,7 +844,7 @@ pub(crate) mod tests {
         assert_eq!(checked, 5 + 2 * 25 + 3 * 125 + 4 * 625);
     }
 
-    // ---- T6: the pairing ------------------------------------------------------------
+    // ---- the pairing ----------------------------------------------------------------
 
     // (a) The same time: a pair with dt 0, and the difference of the two positions.
     #[test]
@@ -858,7 +859,8 @@ pub(crate) mod tests {
         let pairs = model.on_update(update(1, vec![solved(1.0, north_point())], now));
         assert_eq!(pairs.len(), 1);
         assert!(newest_dt(&model).unwrap().abs() < 1e-9);
-        // The point is 1e-5 deg north of the fix (T7 of history.rs: 1.1057428 m).
+        // The point is 1e-5 deg north of the fix: 1.1057428 m (test
+        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
         assert!(
             (pairs[0].difference.north - 1.1057428).abs() < 1e-5,
             "{pairs:?}"
@@ -955,8 +957,8 @@ pub(crate) mod tests {
         assert!((dt - 0.002).abs() < 1e-9, "{dt}");
     }
 
-    // O1: a tie. Two fixes 10 ms apart; the solution time is the first fix time plus half
-    // of the distance, made with `Time` arithmetic. The first fix time has the fraction 0.0
+    // A tie. Two fixes 10 ms apart; the solution time is the first fix time plus half of
+    // the distance, made with `Time` arithmetic. The first fix time has the fraction 0.0
     // and the distance is a fraction `d`; half of `d` is exact in f64, so the two distances
     // are `d / 2` and `d / 2 - d = -d / 2`, bit equal. The first fix (in order of arrival)
     // wins: dt is positive.
@@ -1070,7 +1072,7 @@ pub(crate) mod tests {
         assert!(model.open.is_empty(), "an error does not wait for a fix");
     }
 
-    // ---- T9: grey -------------------------------------------------------------------
+    // ---- grey -----------------------------------------------------------------------
 
     // 3 s is not grey, 3 s + 1 ms is grey, as `is_stale`; `any_fresh` is the opposite
     // while there is an epoch.
@@ -1088,7 +1090,7 @@ pub(crate) mod tests {
         assert!(!model.any_fresh(at(3001)));
     }
 
-    // ---- T10: the bounds ------------------------------------------------------------
+    // ---- the bounds -----------------------------------------------------------------
 
     // 100 fixes and 100 solutions without a pair leave 16 in each buffer.
     #[test]
@@ -1183,13 +1185,13 @@ pub(crate) mod tests {
         epochs.iter().map(|epoch| spp.solve(epoch, nav)).collect()
     }
 
-    // A system without records does not block the others (RR-78). Public data: the
-    // station STR1 (`testdata/rinex`). The expected result of the run with the five
-    // systems of the GUI and a store of the subset S is the run with only the systems of
-    // S: a satellite without a record has position 0 (`src/ephemeris.c:792-794`) and no
-    // broadcast clock (`:818-821`), `rescode` skips it (`src/pntpos.c:310`, `geodist`
-    // gives -1 at `src/rtkcmn.c:3604`), and an empty clock group only gets a constraint
-    // row (`src/pntpos.c:361-367`). A system that is not listed is not read
+    // A system without records does not block the others. Public data: the station STR1
+    // (`testdata/rinex`). The expected result of the run with the five systems of the
+    // GUI and a store of the subset S is the run with only the systems of S: a satellite
+    // without a record has position 0 (`src/ephemeris.c:792-794`) and no broadcast clock
+    // (`:818-821`), `rescode` skips it (`src/pntpos.c:310`, `geodist` gives -1 at
+    // `src/rtkcmn.c:3604`), and an empty clock group only gets a constraint row
+    // (`src/pntpos.c:361-367`). A system that is not listed is not read
     // (`src/rtkcmn.c:540`). For S2 that run is the one that
     // `four_systems_without_gps_agree_with_the_c_program` checks against the C output
     // `testdata/reference/spp_nogps_str1.pos`.

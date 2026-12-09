@@ -46,10 +46,10 @@
 //! The Galileo OS SIS ICD, issue 2.1 (November 2023,
 //! <https://www.gsc-europa.eu/sites/default/files/sites/all/files/Galileo_OS_SIS_ICD_v2.1.pdf>),
 //! agrees with the C lines above. The test encoder was written from the tables of that
-//! document (see the test module for the tables and pages that the implementer read). The
-//! u-blox document UBX-22008968 R01 (3.17.9) does not describe the layout of the words of a
-//! Galileo page: for the packing of the eight words (even part at bit 0, odd part at bit 128)
-//! C is the only source.
+//! document (see the test module for the tables and pages that were read). The u-blox document
+//! UBX-22008968 R01 (3.17.9) does not describe the layout of the words of a Galileo page: for
+//! the packing of the eight words (even part at bit 0, odd part at bit 128) C is the only
+//! source.
 //!
 //! # Differences from C
 //!
@@ -64,7 +64,7 @@
 //!   (`decode_gal_fnav_ion`, `src/rcvraw.c:490-503`) in `raw->nav.ion_gal`
 //!   (`src/rcv/ublox.c:1032`), when page type 4 gives record of the satellite
 //!   (`src/rcv/ublox.c:1019-1027`). So with E5a pages C can hold later values than
-//!   [`GalileoInav::ionosphere`]. RR-194 ports `decode_fnav`.
+//!   [`GalileoInav::ionosphere`].
 //! - KE3: the GST-UTC values (`src/rcvraw.c:356-373`, `adj_utcweek` at `src/rcv/ublox.c:981`)
 //!   are read past: no type of the library holds them. The record still needs a word of
 //!   type 6 that was stored once, as in C. The ionosphere values ai0 to ai2 and the flags
@@ -73,13 +73,13 @@
 //!   [`GalileoInav::ionosphere`].
 //! - KE4: the receiver options `-EPHALL`, `-GALFNAV` and `-GALINAV` (`src/rcv/ublox.c:928`,
 //!   `985-989`, `998`) are not ported. The decoder works as C without them.
-//! - KE5: the scale factors are exact powers of two, not the decimal literals of C (rule X1
-//!   of the epic). `P2_32`, `P2_33` and `P2_43` (`src/rtklib.h:548`, `549`, `554`) and
-//!   `P2_34`, `P2_46` and `P2_59` (`src/rcvraw.c:57`, `59`, `61`) differ from the exact
-//!   powers: 1 ulp below (`P2_32`, `P2_33`, `P2_34`), 2 ulp below (`P2_43`, `P2_46`) and 8
-//!   ulp above (`P2_59`). `P2_5`, `P2_19`, `P2_29` and `P2_31` (`src/rtklib.h:534`, `539`,
-//!   `545`, `547`) are exact. A check against the RINEX text of C compares numbers within
-//!   half a unit of the last printed digit, not the text.
+//! - KE5: the scale factors are exact powers of two, not the decimal literals of C.
+//!   `P2_32`, `P2_33` and `P2_43` (`src/rtklib.h:548`, `549`, `554`) and `P2_34`, `P2_46`
+//!   and `P2_59` (`src/rcvraw.c:57`, `59`, `61`) differ from the exact powers: 1 ulp below
+//!   (`P2_32`, `P2_33`, `P2_34`), 2 ulp below (`P2_43`, `P2_46`) and 8 ulp above (`P2_59`).
+//!   `P2_5`, `P2_19`, `P2_29` and `P2_31` (`src/rtklib.h:534`, `539`, `545`, `547`) are
+//!   exact. A check against the RINEX text of C compares numbers within half a unit of the
+//!   last printed digit, not the text.
 //! - KE6: `iodc` is 0, as the rustdoc of the core type says and as the RINEX reader gives
 //!   for Galileo. C sets it to IODnav (`src/rcvraw.c:327`).
 //!
@@ -570,9 +570,9 @@ pub(crate) mod tests {
     use crate::navmsg::bits::test_support::{PI_IS, two};
 
     // The test pages are made by an encoder with the layout of the Galileo OS SIS ICD, issue
-    // 2.1 (November 2023). The implementer read these places of the PDF (the text of the
-    // pages, and page 37 also as an image; the copy at the address of the module doc carries
-    // a "Superseded" mark on the pages that were viewed as an image) and compared them with
+    // 2.1 (November 2023). These places of the PDF were read (the text of the pages, and
+    // page 37 also as an image; the copy at the address of the module doc carries a
+    // "Superseded" mark on the pages that were viewed as an image) and were compared with
     // the lists below, and every entry is equal:
     //
     // - section 4.3.2 and Table 36 (pages 37 and 38): a page part has 120 bits; the even part
@@ -965,8 +965,8 @@ pub(crate) mod tests {
         Satellite::new(System::Galileo, prn).unwrap()
     }
 
-    /// The record that the pages of `raw` give, from the chosen integers (A1). `shift` is
-    /// the change of the week of `toe` and `toc` (A3).
+    /// The record that the pages of `raw` give, from the chosen integers. `shift` is the
+    /// change of the week of `toe` and `toc`.
     fn expected(raw: &Raw, shift: i32) -> Ephemeris {
         let week = i32::try_from(raw.wn).unwrap() + 1024;
         let time = |w: i32, s: f64| Time::from_gps_week(w, s).unwrap();
@@ -1036,7 +1036,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ----- Rule A1: the fields -----
+    // ----- The fields -----
 
     /// Every field of the record, from the words of record A (negative signed values, unsigned
     /// values with the top bit set) and of record B (positive values). Source: ICD Tables 40 to
@@ -1058,7 +1058,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ----- Rule A2: the health -----
+    // ----- The health -----
 
     /// `svh` of `src/rcvraw.c:328`, `(e5b_hs<<7)|(e5b_dvs<<6)|(e1b_hs<<1)|e1b_dvs`, one field
     /// at a time (ICD Tables 78, 81 and 82), worked by hand.
@@ -1086,7 +1086,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ----- Rule A3: the times -----
+    // ----- The times -----
 
     /// The week of `toe` and `toc` (C `src/rcvraw.c:329-335`, ICD Table 67 and 5.1.2: the GST
     /// week plus 1024 is the GPS week). The expected times are written by hand as
@@ -1099,15 +1099,15 @@ pub(crate) mod tests {
         let half_week_tow: u64 = 84 * 3600;
         // (toe, tow, toc, change of the week); `toe - tow` in the comments, in s.
         let cases: [(u64, u64, u64, i32); 7] = [
-            // T1: `toe` a little after the time of week: the same week
+            // `toe` a little after the time of week: the same week
             (90, 1 << 12, 80, 0),
-            // T2: below -302400: `toe`, `toc` and `week` are in the next week
+            // below -302400: `toe`, `toc` and `week` are in the next week
             (90, 3 << 17, 80, 1),
-            // T3: above 302400: the week before
+            // above 302400: the week before
             (1 << 13, 1 << 17, 70, -1),
-            // T4: exactly 302400: no change (C uses `>`)
+            // exactly 302400: no change (C uses `>`)
             (half_week_toe, 0, 70, 0),
-            // T5: exactly -302400: no change (C uses `<`)
+            // exactly -302400: no change (C uses `<`)
             (0, half_week_tow, 70, 0),
             // one second beyond the limit, both ways
             (half_week_toe + 1, 0, 70, -1),
@@ -1138,7 +1138,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ----- Rule A4: records and buffer -----
+    // ----- Records and buffer -----
 
     /// A new decoder with the record of `raw_b` already given; returns the decoder, the pages
     /// and the satellite.
@@ -1316,7 +1316,7 @@ pub(crate) mod tests {
         assert!(feed(&mut decoder, gps, &b).iter().all(Option::is_none));
     }
 
-    // ----- Rule A5: the page checks -----
+    // ----- The page checks -----
 
     /// Whether a page is stored. The decoder has the record of A; the page under test is a
     /// word 4 with a new `toc`; the word 5 that follows gives an event only when that page
@@ -1445,7 +1445,7 @@ pub(crate) mod tests {
         }
     }
 
-    // ----- Rule A6: the satellite -----
+    // ----- The satellite -----
 
     /// An SVID that is no Galileo satellite (0, 37 and 63; ICD Table 75: 1 to 36 are
     /// defined) gives nothing (C `src/rcvraw.c:322-325`). An SVID of another satellite gives
@@ -1487,9 +1487,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Outcome rule 1: the words 1 to 6 of a record give the ionosphere values of the word 5.
-    /// Record A has the sign bit set in `ai1` and `ai2`; record B has them clear. No value
-    /// before the word 5.
+    /// The words 1 to 6 of a record give the ionosphere values of the word 5. Record A has
+    /// the sign bit set in `ai1` and `ai2`; record B has them clear. No value before the word
+    /// 5.
     #[test]
     fn the_word_5_gives_the_ionosphere_values() {
         for (raw_kind, raw) in [('a', raw_a()), ('b', raw_b())] {

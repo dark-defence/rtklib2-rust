@@ -1,4 +1,4 @@
-//! The reader of the local record file (Q3, task RR-29).
+//! The reader of the local record file.
 //!
 //! The file `testdata-local/reference/local-record.txt` holds the sizes, the SHA-256
 //! values and the counts of the local files. Its format and the script that writes it
@@ -6,9 +6,9 @@
 //!
 //! This module prints nothing except the location line that the panic hook of
 //! `quiet_panics` writes, and it never puts the text of a line, a size, a hash
-//! or a count into an error text: an error names a rule id (P1 to P11) and a line
-//! number, so a failing local test cannot leak a value of the record. The types of
-//! this module derive no `Debug` for the same reason.
+//! or a count into an error text: an error names a rule id (P1, P2 or P4 to P11)
+//! and a line number, so a failing local test cannot leak a value of the record.
+//! The types of this module derive no `Debug` for the same reason.
 //!
 //! It also owns the order of the systems in the counts of the record
 //! (`RECORD_SYSTEM_ORDER`).
@@ -27,9 +27,9 @@ pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 pub const ZEDF9P_20261205: &str = "zedf9p_20261205";
 
 /// Ids of the counts of the data set `zedf9p_20261205` and the number of values of each
-/// (RR-26 comment 19211, NB2; N11 and N12 with 5 values and N17 to N19: task RR-77; the ids
-/// are the ones of "Counts of this data set" in section 10 of
-/// `testdata/reference/commands.txt`).
+/// (the ids are the ones of "Counts of this data set" in section 10 of
+/// `testdata/reference/commands.txt`; the number of values is the one that the record
+/// script of that section writes for each id).
 pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
     ("N02", 7),
@@ -53,12 +53,12 @@ pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
 ];
 
 /// Name of the local data set of runs 9 and 10 of section 10 of
-/// `testdata/reference/commands.txt` (task RR-103).
+/// `testdata/reference/commands.txt`.
 pub const ZEDF9P_20261205_RR103: &str = "zedf9p_20261205_rr103";
 
 /// Ids of the counts of the data set `zedf9p_20261205_rr103` and the number of values of
-/// each (RR-103; M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of
-/// that set in section 10 of `testdata/reference/commands.txt`).
+/// each (M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of that set
+/// in section 10 of `testdata/reference/commands.txt`).
 pub const ZEDF9P_20261205_RR103_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
@@ -147,7 +147,7 @@ struct Block {
 
 /// Parses the record text and returns the block of the set `set`. `counts` is the
 /// table of the ids with the number of values of each; it applies to the wanted block
-/// only (rule P11). The error text starts with the rule id (P1 to P11).
+/// only (rule P11). The error text starts with the rule id (P1, P2 or P4 to P11).
 pub fn parse_local_record(
     text: &str,
     set: &str,
@@ -160,7 +160,7 @@ pub fn parse_local_record(
 
     for (index, line) in lines.iter().enumerate() {
         let number = index + 1;
-        // P3: a comment line.
+        // A comment line is skipped.
         if line.starts_with('#') {
             continue;
         }
@@ -390,10 +390,7 @@ pub fn data_set_files(set: &str) -> Vec<String> {
 #[track_caller]
 pub fn local_file(folder: &Path, relative: &str) -> PathBuf {
     let path = folder.join(relative);
-    assert!(
-        path.is_file(),
-        "the local test data file does not exist (Q3)"
-    );
+    assert!(path.is_file(), "the local test data file does not exist");
     path
 }
 
@@ -405,9 +402,9 @@ fn rule_panic(path: &Path, set: &str, error: &str) -> ! {
 }
 
 /// Reads and parses the record file. Panics with a text that names the path, the set
-/// and the error text. Each rule id (P1 to P11 except P3, which is no error) panics on
-/// a line of its own below, and a read error and a byte error have lines of their own,
-/// so the location of the panic names the cause.
+/// and the error text. Each rule id (P1, P2 or P4 to P11) panics on a line of its own
+/// below, and a read error and a byte error have lines of their own, so the location
+/// of the panic names the cause.
 pub fn read_local_record(path: &Path, set: &str, counts: &[(&str, usize)]) -> LocalRecord {
     let bytes = std::fs::read(path)
         .unwrap_or_else(|error| panic!("cannot read the record {}: {error}", path.display()));

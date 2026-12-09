@@ -1,10 +1,11 @@
 //! The RTCM 3 frame reader and the station messages against the C program
 //! `convbin` at the reference commit, on the two public files of `testdata/rtcm/`.
 //!
-//! Rule ids: RS1 the frames equal the frame list of the C trace; RS2 the station of the
-//! decoder equals the station lines of the 3.04 observation header of `convbin`; RS3 the
-//! public types build outside the crate. The runs, the files and the line formats are
-//! in section 20 of `testdata/reference/commands.txt`.
+//! Checks: `frames_equal_c_trace` (the frames equal the frame list of the C trace);
+//! `station_equals_c_header` (the station of the decoder equals the station lines of the
+//! 3.04 observation header of `convbin`); `types_build_outside_the_crate` (the public
+//! types build outside the crate). The runs, the files and the line formats are in
+//! section 20 of `testdata/reference/commands.txt`.
 
 mod common;
 mod convbin;
@@ -80,8 +81,8 @@ fn read_frames(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
     (frames, reader)
 }
 
-/// RS1: the list `(number, payload length + 3)` equals the list of the C trace, for
-/// pushes of 1 byte and of 4096 bytes, and the CRC never fails (C trace: 0 `parity error`).
+/// The list `(number, payload length + 3)` equals the list of the C trace, for pushes of 1
+/// byte and of 4096 bytes, and the CRC never fails (C trace: 0 `parity error`).
 #[test]
 fn frames_equal_c_trace() {
     for case in &CASES {
@@ -152,17 +153,17 @@ fn written_fields(number: u16, s: &StationInfo) -> String {
     }
 }
 
-/// RS2: every frame 1005, 1006, 1007, 1008 and 1033 gives `Ok(Station(s))`. After all
-/// frames, the fields that C writes for the number of each `s` (`written_fields`) equal the
-/// same fields of the final `decoder.station()`, the first message of a number included. C
+/// Every frame 1005, 1006, 1007, 1008 and 1033 gives `Ok(Station(s))`. After all frames,
+/// the fields that C writes for the number of each `s` (`written_fields`) equal the same
+/// fields of the final `decoder.station()`, the first message of a number included. C
 /// prints the state after the last station message: `update_stainf` copies `*str->sta` into
 /// the station list at each type 5 (`src/convrnx.c:624-628`, call at `815`) and
 /// `setopt_sta` takes that copy (`541-548`). Premise: the values are constant in each file
 /// and the antenna serial is empty in both, so the clear by 1007 (`src/rtcm3.c:566`) equals
 /// what 1008 and 1033 write. The final `station()` equals the station lines of the 3.04
-/// observation header of the C run. The station id of each station message and of the
-/// final station equals the `MARKER NAME` of the C header (`sta.name`, `%04d`:
-/// `src/rtcm3.c:487`, `526`, `563`, `600`, `1110`; `src/rinex.c:2308`).
+/// observation header of the C run. The station id of each station message and of the final
+/// station equals the `MARKER NAME` of the C header (`sta.name`, `%04d`: `src/rtcm3.c:487`,
+/// `526`, `563`, `600`, `1110`; `src/rinex.c:2308`).
 #[test]
 fn station_equals_c_header() {
     let station_numbers = [1005, 1006, 1007, 1008, 1033];
@@ -234,8 +235,8 @@ fn station_equals_c_header() {
     }
 }
 
-/// RS3: a caller outside the crate builds a `StationInfo` with `default()` and
-/// field assignment, a frame with `from_payload`, and gets the length error of C `466`.
+/// A caller outside the crate builds a `StationInfo` with `default()` and field
+/// assignment, a frame with `from_payload`, and gets the length error of C `466`.
 #[test]
 fn types_build_outside_the_crate() {
     let mut station = StationInfo::default();

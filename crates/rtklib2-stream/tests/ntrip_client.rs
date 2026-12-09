@@ -1,12 +1,11 @@
-//! Loopback tests of the NTRIP 1.0 client (RR-36). The test caster is a thread with a
+//! Loopback tests of the NTRIP 1.0 client. The test caster is a thread with a
 //! `TcpListener` on `127.0.0.1` port 0. No test talks to another host.
 //!
 //! Expected texts: the request texts are written here by hand from C `reqntrip_c`
 //! (`src/stream.c:1611-1631`) for the case with no user. For the case with a user the
-//! expected bytes come from `rtklib2_formats::ntrip::client_request` (RR-91, checked
-//! there), and the one line `Authorization: Basic` is checked by hand: base64 of the
-//! made-up credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding of the ASCII
-//! text).
+//! expected bytes come from `rtklib2_formats::ntrip::client_request` (checked there),
+//! and the one line `Authorization: Basic` is checked by hand: base64 of the made-up
+//! credential `user:pw` is `dXNlcjpwdw==` (RFC 4648 encoding of the ASCII text).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};

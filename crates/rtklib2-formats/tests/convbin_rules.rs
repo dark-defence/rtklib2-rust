@@ -1,9 +1,7 @@
 //! CI tests of the C rules of convbin and of the parsers of the 2.11 observation file, of
 //! the 2.11 GPS navigation file, of the 2.11 GLONASS navigation file and of the Galileo,
-//! BeiDou and QZSS records of the 3.04 navigation file (`tests/convbin/mod.rs`, task RR-29,
-//! stages 2 and 3, task RR-30, task RR-31 and task RR-32).
-//! They use made-up data that each test builds and never read the local test data
-//! folder.
+//! BeiDou and QZSS records of the 3.04 navigation file (`tests/convbin/mod.rs`). They use
+//! made-up data that each test builds and never read the local test data folder.
 //!
 //! The source of each expected value is named at the test: a C line of the reference
 //! commit 62d4677 (`reference/RTKLIB-EX`) worked by hand, the templates (a), (b), (e) and
@@ -677,10 +675,10 @@ fn written_epochs_counts_the_shared_slots() {
 // print_bound
 // ---------------------------------------------------------------------------------
 
-/// Source: D12 of the record of RR-29 (comment 19248): the bound of a printed value is
-/// `0.51 u` with `u` the last printed digit: 0.001 for `%14.3f` (`src/rinex.c:2363`) and
-/// 1e-7 s for `%010.7f` (`src/rinex.c:2513`). The expected values are the literals
-/// written here, with the same bits on every platform.
+/// Source: the number rule for a printed value: the bound is `0.51 u` with `u` the last
+/// printed digit: 0.001 for `%14.3f` (`src/rinex.c:2363`) and 1e-7 s for `%010.7f`
+/// (`src/rinex.c:2513`). The expected values are the literals written here, with the
+/// same bits on every platform.
 #[test]
 fn print_bound_is_a_fixed_multiple_of_the_last_digit() {
     assert_eq!(print_bound(VALUE_DECIMALS), 0.51 * 0.001);
@@ -734,8 +732,6 @@ fn decode_ubx_log_keeps_the_epochs_in_log_order() {
     );
 }
 
-/// Notes 1 and 2 of the review of stage 2 (RR-29, comment 19278).
-///
 /// Note 1: GPS subframes come before the first RAWX. In C, `raw.time` of the conversion
 /// pass starts as `str->tstart` (`src/convrnx.c:322`, `src/convrnx.c:1357`; `tstart` is
 /// the time of the first message that has a time, `src/convrnx.c:298-300`), the time of
@@ -765,7 +761,7 @@ fn decode_ubx_log_keeps_the_epochs_in_log_order() {
 /// in the week of the event (16000 is within half a week of 6000, so the week does not
 /// move, `src/rcvraw.c:1086-1087`).
 ///
-/// M2: the log has two ionosphere pages, one before the first epoch and one at the end,
+/// The log has two ionosphere pages, one before the first epoch and one at the end,
 /// with other values. C prints the last GPS ION (`decode_ionutc` overwrites,
 /// `src/rcv/ublox.c:886`, and the header is written again at the close of the files,
 /// `src/convrnx.c:1426`), so `last_klobuchar` must give the second page, not the first.
@@ -1193,8 +1189,8 @@ fn parse_obs_211_v7_data_lines() {
     assert_rule(&cut, "V7", "the file ends inside the data lines");
 }
 
-/// The error text names the rule and a line number and holds nothing of the line (the
-/// privacy rule D5 of the record).
+/// The error text names the rule and a line number and holds nothing of the line (so
+/// a failing local test cannot leak a value of a local file).
 #[test]
 fn parse_obs_211_error_text_holds_no_text_of_the_line() {
     let error = error_of(&changed("21000123.456", "2100012x.456"));
@@ -1310,7 +1306,7 @@ fn parse_nav_value_rejects_other_forms() {
 // nav_value_matches
 // ---------------------------------------------------------------------------------
 
-/// Source: the rule of 19147 and D9 of 19248: `|x - p| <= 0.51 * 10^(E - n)`.
+/// Source: the number rule for a printed value: `|x - p| <= 0.51 * 10^(E - n)`.
 #[test]
 fn nav_value_matches_uses_the_printed_exponent() {
     // E = 0, n = 12: the unit is 1e-12 and the bound 0.51e-12.
@@ -1336,7 +1332,7 @@ fn nav_value_matches_uses_the_printed_exponent() {
     assert!(!nav_value_matches(-131152.0, &p, ION_DIGITS));
 }
 
-/// M1, source: `src/rinex.c:2598`: C prints zero digits only for a value below 1e-99 in
+/// Source: `src/rinex.c:2598`: C prints zero digits only for a value below 1e-99 in
 /// size, so a printed zero means the C value is 0, and the decoded value must be below
 /// 1e-99 in size. Without this rule the printed zero has the exponent 0 and the bound
 /// 0.51e-12 (n = 12) or 0.51e-4 (n = 4), and a value of one least significant bit of
@@ -1684,8 +1680,8 @@ fn parse_nav_211_record_value_line_errors() {
     let mut indent = made_up_nav_lines();
     indent[FIRST_RECORD_LINE + 1].replace_range(2..3, "x");
     assert_nav_rule(&indent, "F5", "a value line does not start with 3 blanks");
-    // M3: a line shorter than 3 columns (an empty line, and one of 2 blanks) has no room
-    // for the indent; the length check also keeps the slice `line[..3]` from a panic.
+    // A line shorter than 3 columns (an empty line, and one of 2 blanks) has no room for
+    // the indent; the length check also keeps the slice `line[..3]` from a panic.
     let no_indent = "a value line does not start with 3 blanks";
     let mut empty = made_up_nav_lines();
     empty[FIRST_RECORD_LINE + 2] = String::new();
@@ -1708,8 +1704,8 @@ fn parse_nav_211_record_value_line_errors() {
     assert_nav_rule(&bad, "F5", "a value does not parse");
 }
 
-/// The error text names the rule and a line number and holds nothing of the line (the
-/// privacy rule D5 of the record).
+/// The error text names the rule and a line number and holds nothing of the line (so
+/// a failing local test cannot leak a value of a local file).
 #[test]
 fn parse_nav_211_error_text_holds_no_text_of_the_line() {
     let mut lines = made_up_nav_lines();
@@ -1720,7 +1716,7 @@ fn parse_nav_211_error_text_holds_no_text_of_the_line() {
 }
 
 // ---------------------------------------------------------------------------------
-// parse_gnav_211, gnav_tof_value, glonass_ephemerides (task RR-30)
+// parse_gnav_211, gnav_tof_value, glonass_ephemerides
 // ---------------------------------------------------------------------------------
 
 /// The 15 values of a made-up GLONASS record in the order of template (g), all exact in
@@ -1908,8 +1904,8 @@ fn glonass_ephemerides_keeps_the_glonass_events_in_log_order() {
 }
 
 // ---------------------------------------------------------------------------------
-// parse_nav_304, sisa_value, galileo_ephemerides, sfrbx_premises (task RR-31), and the C and J
-// records, ephemerides_of, bdt_ttr_value, qzss_fit_value (task RR-32)
+// parse_nav_304, sisa_value, galileo_ephemerides, sfrbx_premises, and the C and J records,
+// ephemerides_of, bdt_ttr_value, qzss_fit_value
 // ---------------------------------------------------------------------------------
 
 /// The 29 values of a made-up Galileo record in the order of template (h): `0.125 * (k + 1)`
@@ -2170,8 +2166,8 @@ fn parse_nav_304_record_value_line_errors() {
     assert_304_rule(&bad, "F8", "a value does not parse");
 }
 
-/// The error text names the rule and a line number and holds nothing of the line (the
-/// privacy rule D5 of the record of RR-29).
+/// The error text names the rule and a line number and holds nothing of the line (so
+/// a failing local test cannot leak a value of a local file).
 #[test]
 fn parse_nav_304_error_text_holds_no_text_of_the_line() {
     let mut lines = made_up_nav304_lines();
@@ -2497,7 +2493,7 @@ fn qzss_fit_value_is_one_above_two_hours() {
 }
 
 // ---------------------------------------------------------------------------------
-// The inputs of the SPP run (stage 4, rules R11a to R11h)
+// The inputs of the SPP run
 // ---------------------------------------------------------------------------------
 
 /// A made-up time: the week 99 or 100 and a time of week.
@@ -2510,11 +2506,11 @@ fn near(first: Time, second: Time, bound: f64) -> bool {
     (first - second).abs() < bound
 }
 
-/// R11a, the tie rule. Source: `src/rinex.c:2363` prints `%14.3f`. Each case is an exact
-/// half in binary (1/16 and 3/16), so the print is an exact tie. C `printf` rounds a
-/// binary value to decimal correctly, and an exact tie goes to the even digit in the
-/// default mode (IEEE 754-2008 clause 5.12.2 and C11 F.5): 0.0625 gives 0.062 (2 is
-/// even) and 0.1875 gives 0.188 (8 is even).
+/// The tie rule. Source: `src/rinex.c:2363` prints `%14.3f`. Each case is an exact half
+/// in binary (1/16 and 3/16), so the print is an exact tie. C `printf` rounds a binary
+/// value to decimal correctly, and an exact tie goes to the even digit in the default
+/// mode (IEEE 754-2008 clause 5.12.2 and C11 F.5): 0.0625 gives 0.062 (2 is even) and
+/// 0.1875 gives 0.188 (8 is even).
 #[test]
 fn round_obs_value_ties_go_to_the_even_digit() {
     assert_eq!(round_obs_value(0.0625), 0.062);
@@ -2522,7 +2518,7 @@ fn round_obs_value_ties_go_to_the_even_digit() {
     assert_eq!(round_obs_value(-0.0625), -0.062);
 }
 
-/// R11b. Source: `src/rinex.c:2363`: `%14.3f` of `fmod(obs,1e9)`. A value with 5
+/// Source: `src/rinex.c:2363`: `%14.3f` of `fmod(obs,1e9)`. A value with 5
 /// decimals gives 3; a value of 1e9 or more gives its remainder; the sign of the
 /// remainder is the sign of the value (`fmod`).
 #[test]
@@ -2535,9 +2531,9 @@ fn round_obs_value_keeps_three_decimals_of_the_remainder() {
     assert_eq!(round_obs_value(0.0), 0.0);
 }
 
-/// R11c. Source: `time2epoch_n` with 7 decimals (`src/rtkcmn.c:1660-1665`: the time
-/// moves to the next whole second when `1.0-t.sec` is below `0.5/pow(10.0,7)`), the
-/// print `%010.7f` (`src/rinex.c:2513`) and `str2time` (`src/rtkcmn.c:1600-1613`).
+/// Source: `time2epoch_n` with 7 decimals (`src/rtkcmn.c:1660-1665`: the time moves
+/// to the next whole second when `1.0-t.sec` is below `0.5/pow(10.0,7)`), the print
+/// `%010.7f` (`src/rinex.c:2513`) and `str2time` (`src/rtkcmn.c:1600-1613`).
 #[test]
 fn round_epoch_time_follows_time2epoch_n() {
     let at = |seconds: f64| Time::from_calendar([2021.0, 3.0, 4.0, 5.0, 6.0, seconds]);
@@ -2559,7 +2555,7 @@ fn round_epoch_time_follows_time2epoch_n() {
     assert!(near(same, at(7.0).expect("a time"), 1e-12));
 }
 
-/// The made-up ephemeris of R11d. Each of the 18 values k = 1 to 18 of the list of
+/// The made-up ephemeris. Each of the 18 values k = 1 to 18 of the list of
 /// `round_ephemeris` is `k + 0.123456789098765`.
 fn made_up_ephemeris() -> Ephemeris {
     let value = |k: f64| k + 0.123456789098765;
@@ -2599,19 +2595,19 @@ fn made_up_ephemeris() -> Ephemeris {
     }
 }
 
-/// R11d, the values. Source: `src/rinex.c:2598-2601` (`outnavf_n` with n = 12) by hand.
+/// The values. Source: `src/rinex.c:2598-2601` (`outnavf_n` with n = 12) by hand.
 /// `k + 0.123456789098765` for k = 1 to 9 has the exponent 1: the digits are the value
-/// times 1e11, `k12345678909.8765`, which prints as `k12345678910`, so the value read
-/// back is `k.1234567891`. For k = 10 to 18 the exponent is 2: the digits are the value
-/// times 1e10, `kk1234567890.98765`, which prints as `kk1234567891`, so the value read
-/// back is `kk.1234567891`. No case is an exact half. `a` is the square of the 12-digit
-/// `sqrt(a)` (`src/rinex.c:2829`, `src/rinex.c:1220`): `sqrt(7)` is 2.6457513110645..., the
-/// exponent is 1, the digits are the value times 1e11, `264575131106.45...`, which prints
-/// as `264575131106`, so the root read back is 2.64575131106. The TGD 1.23456789098765e-8
-/// has the exponent -7: the digits are the value times 1e19, `123456789098.765`, which
-/// prints as `123456789099`. `toc` has 1 decimal (`src/rinex.c:2808`): the seconds 10.26
-/// print as 10.3. `ttr` 20.5 prints as `.205000000000D+02` and reads back as 20.5. The
-/// whole numbers stay.
+/// times 1e11, `k12345678909.8765`, which prints as `k12345678910`, so the value read back
+/// is `k.1234567891`. For k = 10 to 18 the exponent is 2: the digits are the value times
+/// 1e10, `kk1234567890.98765`, which prints as `kk1234567891`, so the value read back is
+/// `kk.1234567891`. No case is an exact half. `a` is the square of the 12-digit `sqrt(a)`
+/// (`src/rinex.c:2829`, `src/rinex.c:1220`): `sqrt(7)` is 2.6457513110645..., the exponent
+/// is 1, the digits are the value times 1e11, `264575131106.45...`, which prints as
+/// `264575131106`, so the root read back is 2.64575131106. The TGD 1.23456789098765e-8 has
+/// the exponent -7: the digits are the value times 1e19, `123456789098.765`, which prints
+/// as `123456789099`. `toc` has 1 decimal (`src/rinex.c:2808`): the seconds 10.26 print as
+/// 10.3. `ttr` 20.5 prints as `.205000000000D+02` and reads back as 20.5. The whole numbers
+/// stay.
 #[test]
 fn round_ephemeris_rounds_every_value_to_twelve_digits() {
     let eph = made_up_ephemeris();
@@ -2656,10 +2652,10 @@ fn round_ephemeris_rounds_every_value_to_twelve_digits() {
     assert_eq!(rounded.fit, 4.0);
 }
 
-/// R11d, the weeks. Source: `src/rinex.c:1230-1231` (`adjweek` of `gpst2time(week,data)`
-/// with `toc`) and `src/rinex.c:2874-2880` (the printed transmission time is the time of
-/// week of `ttr` plus (week of `ttr` minus `week`) times 604800). The record has the week
-/// 99 and `toc` 80 s before the end of week 99 (`WEEK_SECONDS - 80`). `toes` 20 gives
+/// The weeks. Source: `src/rinex.c:1230-1231` (`adjweek` of `gpst2time(week,data)` with
+/// `toc`) and `src/rinex.c:2874-2880` (the printed transmission time is the time of week
+/// of `ttr` plus (week of `ttr` minus `week`) times 604800). The record has the week 99
+/// and `toc` 80 s before the end of week 99 (`WEEK_SECONDS - 80`). `toes` 20 gives
 /// `gpst2time(99,20)`, `WEEK_SECONDS - 100` s before `toc`: more than half a week, so
 /// `adjweek` adds a week: the week 100 and 20 s. `ttr` is 30 s of week 100: the printed
 /// value is 30 + 604800 (`WEEK_SECONDS`), and `gpst2time(99,604800+30)` is 110 s after
@@ -2678,7 +2674,7 @@ fn round_ephemeris_puts_toe_and_ttr_in_the_week_of_toc() {
     assert_eq!(rounded.week, 99);
 }
 
-/// R11d, `ttr` that `adjweek` moves (`src/rinex.c:1231`). The record has the week 99 and
+/// The `ttr` that `adjweek` moves (`src/rinex.c:1231`). The record has the week 99 and
 /// `toc` 80 s before the end of week 99. `ttr` is 20 s of week 99, which is
 /// `WEEK_SECONDS - 100` s before `toc`: more than half a week. The printed value is 20
 /// (the same week, `src/rinex.c:2874-2880`), `gpst2time(99,20)` is more than half a week
@@ -2693,11 +2689,12 @@ fn round_ephemeris_moves_a_ttr_that_is_half_a_week_before_toc() {
     assert!(!near(rounded.ttr, eph.ttr, 1.0));
 }
 
-/// M2, the two edge cases of `outnavf_n` (`src/rinex.c:2598-2601`), by hand. 0.9999999999996:
-/// `e = floor(log10(v)+1)` is 0 (log10 is about -1.7e-13), the digits are `v * 1e12 =
-/// 999999999999.6`, which prints as `1000000000000` (13 digits) with the exponent 0, so C
-/// reads `.1000000000000E+00`, which is 0.1. 5e-100 is below 1e-99 (`src/rinex.c:2598`):
-/// `e` is 0, the digits are `5e-100 * 1e12`, which prints as 0, so C reads 0.
+/// The two edge cases of `outnavf_n` (`src/rinex.c:2598-2601`), by hand. 0.9999999999996:
+/// `e = floor(log10(v)+1)` is 0 (log10 is about -1.7e-13), the digits are
+/// `v * 1e12 = 999999999999.6`, which prints as `1000000000000` (13 digits) with the exponent
+/// 0, so C reads `.1000000000000E+00`, which is 0.1. 5e-100 is below 1e-99
+/// (`src/rinex.c:2598`): `e` is 0, the digits are `5e-100 * 1e12`, which prints as 0, so C
+/// reads 0.
 #[test]
 fn c_round_nav_edge_cases_of_outnavf_n() {
     assert_eq!(c_round_nav(0.9999999999996, NAV_DIGITS), 0.1);
@@ -2712,7 +2709,7 @@ fn round_ephemeris_needs_a_gps_group_delay() {
     assert!(round_ephemeris(&eph).is_none());
 }
 
-/// R11e. Source: `src/rinex.c:2596-2602` with n = 4 (`src/rinex.c:2621`), by hand: the
+/// Source: `src/rinex.c:2596-2602` with n = 4 (`src/rinex.c:2621`), by hand: the
 /// digits are the value divided by `10^(e-4)` with `e = floor(log10(|v|)+1)`.
 /// 0.12345678: e 0, 1234.5678 prints 1235, so 0.1235. -7.654321e-8: e -7, 7654.321
 /// prints 7654, so -7.654e-8. 5.5555555e-7: e -6, 5555.5555 prints 5556, so 5.556e-7.
@@ -2759,19 +2756,19 @@ fn full_signal(
     }
 }
 
-/// R11f. Source: the rules of the list of `spp_epoch` (D13 of the record): all written
-/// satellites stay, sorted by satellite (`src/postpos.c:782`, `src/rtkcmn.c:3097-3104`:
-/// GPS 3, 7 and 11 before the GLONASS satellite); only the slots that a header type of
-/// their kind takes (`src/rinex.c:2388-2428`; the types `C1`, `L1` and `S1` take the L1C
-/// slot 0 and give the pseudorange, the phase and the strength; no `D1`, so no Doppler;
-/// no type of the band 2, so the signal of slot 1 has no value and is left out); the values
-/// as the file prints them (`%14.3f`, `src/rinex.c:2363`); the LLI as written;
-/// `code_selection` is `None`; the time of 7.12345674 s prints as 7.1234567
-/// (`src/rinex.c:2513`). By hand: 21.12345 prints 21.123; 11.98765 prints 11.988 (the next
-/// digits 65 are above the half); 20.4994 prints 20.499; 19.0004 prints 19.000.
-/// GPS 11 (M1): a phase of -0.0004 prints `-0.000` and a strength of 0.0004 prints
-/// `0.000`; C reads both as 0.0 (`src/rtkcmn.c:1576-1591`, `strtod`), which is no value
-/// (a pseudorange of 0 makes no row, `src/pntpos.c:123`), so both are `None`.
+/// Source: the rules of the list of `spp_epoch`: all written satellites stay, sorted by
+/// satellite (`src/postpos.c:782`, `src/rtkcmn.c:3097-3104`: GPS 3, 7 and 11 before the
+/// GLONASS satellite); only the slots that a header type of their kind takes
+/// (`src/rinex.c:2388-2428`; the types `C1`, `L1` and `S1` take the L1C slot 0 and give the
+/// pseudorange, the phase and the strength; no `D1`, so no Doppler; no type of the band 2,
+/// so the signal of slot 1 has no value and is left out); the values as the file prints
+/// them (`%14.3f`, `src/rinex.c:2363`); the LLI as written; `code_selection` is `None`; the
+/// time of 7.12345674 s prints as 7.1234567 (`src/rinex.c:2513`). By hand: 21.12345 prints
+/// 21.123; 11.98765 prints 11.988 (the next digits 65 are above the half); 20.4994 prints
+/// 20.499; 19.0004 prints 19.000. GPS 11: a phase of -0.0004 prints `-0.000` and a strength
+/// of 0.0004 prints `0.000`; C reads both as 0.0 (`src/rtkcmn.c:1576-1591`, `strtod`),
+/// which is no value (a pseudorange of 0 makes no row, `src/pntpos.c:123`), so both are
+/// `None`.
 #[test]
 fn spp_epoch_keeps_the_values_that_a_type_takes_and_rounds_them() {
     let types: Vec<String> = ["C1", "L1", "S1"].iter().map(|t| t.to_string()).collect();
@@ -2838,7 +2835,7 @@ fn spp_epoch_keeps_the_values_that_a_type_takes_and_rounds_them() {
     assert_eq!(g7[0].doppler, None);
     assert_eq!(g7[0].snr, Some(45.5));
     assert_eq!(g7[0].lli, 3);
-    // GPS 11: a value that prints as 0.000 is no value (M1).
+    // GPS 11: a value that prints as 0.000 is no value.
     let g11 = &epoch.satellites[2].signals;
     assert_eq!(g11.len(), 1);
     assert_eq!(g11[0].pseudorange, Some(20.5));
@@ -2854,8 +2851,8 @@ fn gps_obs(signals: Vec<SignalObs>) -> ObsEpoch {
     epoch(0.0, vec![sat_obs(System::Gps, 4, signals)])
 }
 
-/// R11g, P-S1. Source: the rule of the premise (D14): the only GPS signal of index 0 is
-/// `L1C`, which C reads from the type `C1` as `C1C` (the reader `convcode`,
+/// P-S1. Source: the rule of the premise: the only GPS signal of index 0 is `L1C`,
+/// which C reads from the type `C1` as `C1C` (the reader `convcode`,
 /// `src/rinex.c:278-280`; the writer puts `L1C` into `C1`, `src/rinex.c:2388-2391`).
 #[test]
 fn premise_gps_index0_is_l1c() {
@@ -2895,9 +2892,9 @@ fn at_time(time: Time) -> ObsEpoch {
     }
 }
 
-/// R11g, P-S2. Source: `nextobsf` keeps a record with a difference of at most `DTTOL` in
-/// the epoch (`src/postpos.c:202`, `src/rtklib.h:260`), so the epochs are apart only
-/// when each difference is greater than `DTTOL`. The time of the second epoch is made with
+/// P-S2. Source: `nextobsf` keeps a record with a difference of at most `DTTOL` in the
+/// epoch (`src/postpos.c:202`, `src/rtklib.h:260`), so the epochs are apart only when each
+/// difference is greater than `DTTOL`. The time of the second epoch is made with
 /// `first + DTTOL`, whose difference to the first is exactly `DTTOL`.
 #[test]
 fn premise_epochs_apart() {
@@ -2916,9 +2913,8 @@ fn premise_epochs_apart() {
     assert!(epochs_apart(&[at_time(first)]));
 }
 
-/// R11g, P-S3. Source: the rule of the premise (D14): no two records of one satellite
-/// have the same whole seconds of `toe` (so `uniqeph` removes none and no two sort keys
-/// are equal).
+/// P-S3. Source: the rule of the premise: no two records of one satellite have the same
+/// whole seconds of `toe` (so `uniqeph` removes none and no two sort keys are equal).
 #[test]
 fn premise_unique_gps_toe() {
     let with_toe = |prn: u8, tow: f64| {
@@ -2955,10 +2951,10 @@ fn line_at(week: i32, tow: f64) -> PosLine {
     }
 }
 
-/// R11h. Source: `outsols` prints the next week and the time of week 0.000 when less
-/// than 0.0005 s is left in the week (`src/solution.c:1757-1760`), and the time of week
-/// with 3 decimals (`src/solution.c:1761`). So the test is on the whole GPS time with
-/// the bound of `TIME_BOUND` (0.0005 s and a margin).
+/// Source: `outsols` prints the next week and the time of week 0.000 when less than
+/// 0.0005 s is left in the week (`src/solution.c:1757-1760`), and the time of week with
+/// 3 decimals (`src/solution.c:1761`). So the test is on the whole GPS time with the
+/// bound of `TIME_BOUND` (0.0005 s and a margin).
 #[test]
 fn same_solution_time_compares_the_whole_time() {
     // 0.0003 s before the end of week 99, printed as week 100, time of week 0.0.
@@ -2977,7 +2973,7 @@ fn same_solution_time_compares_the_whole_time() {
 }
 
 // ---------------------------------------------------------------------------------
-// The control of `compare_spp_run` on public data (R11i)
+// The control of `compare_spp_run` on public data
 // ---------------------------------------------------------------------------------
 
 /// The counts that a run has, from the lines and the number of epochs: they are found at
@@ -2998,8 +2994,8 @@ fn counts_of(epochs: usize, lines: &[PosLine]) -> SppCounts {
     }
 }
 
-/// The positive control: the public GPS data of RR-10 and its C output
-/// `spp_gps_0759.pos` (the run `rnx2rtkp -p 0 -sys G`, `testdata/reference/commands.txt`).
+/// The positive control: the public GPS data and its C output `spp_gps_0759.pos` (the run
+/// `rnx2rtkp -p 0 -sys G`, `testdata/reference/commands.txt`).
 struct Control {
     results: Vec<Result<Solution, Error>>,
     lines: Vec<PosLine>,
@@ -3031,7 +3027,8 @@ fn compare_spp_run_accepts_the_public_run() {
 }
 
 /// One change of the control gives its rule. Each case changes one thing, so the rule that
-/// the check returns is the first one that the change breaks (the order of D15).
+/// the check returns is the first one that the change breaks (the order of
+/// `compare_spp_run`).
 #[test]
 fn compare_spp_run_names_the_rule_that_a_change_breaks() {
     let control = control();
@@ -3125,12 +3122,11 @@ fn compare_spp_run_needs_a_solution() {
     ));
 }
 
-/// `Raim`: the public data of RR-55 (`testdata/rinex/str1_raim_fault.rnx` with the
-/// navigation file, the systems of section 11 of `testdata/reference/commands.txt`). With
-/// RAIM on, C excludes a satellite (`excluded by raim` in
-/// `spp_raim_on_fault_trace.txt`), so the solutions of the library carry the excluded
-/// satellite and the rule `Raim` fires. With RAIM off the same data and
-/// `spp_raim_off_fault.pos` pass.
+/// `Raim`: the public data (`testdata/rinex/str1_raim_fault.rnx` with the navigation
+/// file, the systems of section 11 of `testdata/reference/commands.txt`). With RAIM on, C
+/// excludes a satellite (`excluded by raim` in `spp_raim_on_fault_trace.txt`), so the
+/// solutions of the library carry the excluded satellite and the rule `Raim` fires. With
+/// RAIM off the same data and `spp_raim_off_fault.pos` pass.
 #[test]
 fn compare_spp_run_names_raim() {
     let rinex = common::testdata("rinex");
@@ -3164,7 +3160,7 @@ fn compare_spp_run_names_raim() {
 }
 
 // ---------------------------------------------------------------------------------
-// version_3_digit, version_3_takes (task RR-72)
+// version_3_digit, version_3_takes
 // ---------------------------------------------------------------------------------
 
 /// Source: the rows of `ver3code`, `src/convrnx.c:101-107`; the code of each column is
@@ -3225,8 +3221,8 @@ fn version_3_digit_follows_the_rows_of_ver3code() {
         }
     }
     // NavIC L1 C has the character `.` in `src/convrnx.c:107`: convbin never writes it
-    // in version 3. A code that the decoder never gives is not in the table (the limit
-    // L2 of the record): GPS L1 W has the digit 0 in C, and the table gives `None`.
+    // in version 3. A code that the decoder never gives is not in the table: GPS L1 W
+    // has the digit 0 in C, and the table gives `None`.
     assert_eq!(version_3_digit(I, Code::L1C), None);
     assert_eq!(version_3_digit(G, Code::L1W), None);
 }
@@ -3977,8 +3973,8 @@ fn parse_obs_304_w7_fields() {
     assert_rule_304(&changed_304("-1500.500  ", "-1500.500 0"), "W7", bad_field);
 }
 
-/// The error text names the rule and a line number and holds nothing of the line (the
-/// privacy rule D5 of the record of RR-29).
+/// The error text names the rule and a line number and holds nothing of the line (so
+/// a failing local test cannot leak a value of a local file).
 #[test]
 fn parse_obs_304_error_text_holds_no_text_of_the_line() {
     let error = error_304(&changed_304("G01  21000123.456", "G01  2100012x.456"));
@@ -4060,12 +4056,12 @@ fn printed_lli_is_the_masked_digit_of_a_phase_field_only() {
 }
 
 // ---------------------------------------------------------------------------------
-// The options of runs 4 and 5 and the premises of the live inputs (task RR-35)
+// The options of runs 4 and 5 and the premises of the live inputs
 // ---------------------------------------------------------------------------------
 
-/// A4. The expected systems are written by hand from the letters of `-sys`:
-/// `G,R,E` and `G,R,E,J,C` (`app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`). The other options
-/// are the library defaults (`src/rtkcmn.c:204-226`).
+/// The expected systems are written by hand from the letters of `-sys`: `G,R,E` and
+/// `G,R,E,J,C` (`app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`). The other options are the
+/// library defaults (`src/rtkcmn.c:204-226`).
 #[test]
 fn options_of_runs_4_and_5() {
     let defaults = SppOptions::default();
@@ -4092,9 +4088,9 @@ fn options_of_runs_4_and_5() {
     assert_eq!(gps_options().systems, [System::Gps]);
 }
 
-/// A5. The selection is made from the list `[L1B, L1C]` for Galileo, so the list order is
-/// not the priority: Galileo `CABXZ` (`src/rtkcmn.c:273`) puts `C` first, as `set_index`
-/// does (`src/rinex.c:1026-1036`). SPP reads slot 0 only (`src/pntpos.c:118`).
+/// The selection is made from the list `[L1B, L1C]` for Galileo, so the list order is not
+/// the priority: Galileo `CABXZ` (`src/rtkcmn.c:273`) puts `C` first, as `set_index` does
+/// (`src/rinex.c:1026-1036`). SPP reads slot 0 only (`src/pntpos.c:118`).
 #[test]
 fn same_code_choice_rules() {
     let mut selection = CodeSelection::default();
@@ -4120,12 +4116,11 @@ fn same_code_choice_rules() {
     assert!(check(&gps, &all));
 }
 
-/// A6. The source is `satexclude` for GLONASS: out when `(svh & 9) != 0` or
-/// `(svh & 6) == 4` (`src/rtkcmn.c:543-547`), applied to `svh` and to `svh & 1`, the part
-/// that the writer keeps in a file below version 3.05 (`src/rinex.c:2975`). `svh` 0 is
-/// healthy both ways; 1 and 9 are out both ways; 8 is out live and healthy in the file; 4
-/// is out live (`(4 & 6) == 4`) and healthy in the file; 2 is healthy both ways (`(2 & 6)`
-/// is 2).
+/// The source is `satexclude` for GLONASS: out when `(svh & 9) != 0` or `(svh & 6) == 4`
+/// (`src/rtkcmn.c:543-547`), applied to `svh` and to `svh & 1`, the part that the writer
+/// keeps in a file below version 3.05 (`src/rinex.c:2975`). `svh` 0 is healthy both ways;
+/// 1 and 9 are out both ways; 8 is out live and healthy in the file; 4 is out live
+/// (`(4 & 6) == 4`) and healthy in the file; 2 is healthy both ways (`(2 & 6)` is 2).
 #[test]
 fn glonass_health_kept_rules() {
     let with_svh = |svh: u32| GlonassEphemeris {
@@ -4148,7 +4143,7 @@ fn glonass_health_kept_rules() {
     assert!(glonass_health_kept(&[]));
 }
 
-/// A7. The source is the whole seconds of `toe` in `uniqgeph` (`src/rtkcmn.c:3027-3029`).
+/// The source is the whole seconds of `toe` in `uniqgeph` (`src/rtkcmn.c:3027-3029`).
 #[test]
 fn unique_glonass_toe_rules() {
     let with = |prn: u8, tow: f64| GlonassEphemeris {
@@ -4164,7 +4159,7 @@ fn unique_glonass_toe_rules() {
     assert!(unique_glonass_toe(&[]));
 }
 
-/// A8. The source is the writer of the GLONASS record: line 2 keeps `svh & 1`
+/// The source is the writer of the GLONASS record: line 2 keeps `svh & 1`
 /// (`src/rinex.c:2975`, read back at `:1348`); a file of version 3.05 or later also keeps
 /// `(svh >> 1) & 7` in line 5 (`src/rinex.c:2994`), which the reader puts back with `<< 1`
 /// (`src/rinex.c:1356`), so bits 0 to 3 stay and bit 4 and above are lost. The expected

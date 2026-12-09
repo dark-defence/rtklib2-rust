@@ -9,7 +9,7 @@
 //! them. The state of C (`raw->time`, `raw->lockt`) is not kept here, see KD-U6-3.
 //!
 //! The options `-TADJ` (`src/rcv/ublox.c:316-318`, `333-337`) and `-INVCP`
-//! (`src/rcv/ublox.c:351-353`) of C are not ported (RR-197).
+//! (`src/rcv/ublox.c:351-353`) of C are not ported.
 //!
 //! # Layout (C offsets, little-endian)
 //!

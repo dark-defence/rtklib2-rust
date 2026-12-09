@@ -1,14 +1,14 @@
-//! CI tests of the site point check (`tests/site/mod.rs`, task RR-145): the measure, the
-//! bands, the rule, the parser of the site file, the count line, the constants and the
-//! path. They use made-up data that each test writes by hand and never read the local
-//! test data folder.
+//! CI tests of the site point check (`tests/site/mod.rs`): the measure, the bands, the
+//! rule, the parser of the site file, the count line, the constants and the path. They
+//! use made-up data that each test writes by hand and never read the local test data
+//! folder.
 //!
-//! The source of the expected values is source 4 of "Checks without a C result" in
-//! `CLAUDE.md` (made-up data with a known answer), written by hand. For SC1 the truth ECEF
-//! position comes from the definition of WGS84 (`RE_WGS84` and `FE_WGS84`, NIMA technical
-//! report on WGS84, as `rtklib2_core::consts`) and from the axes of the local frame (east,
-//! north, up; at latitude 0 and longitude 0 as utest3 of `test/utest/t_coord.c`). No
-//! expected value comes from the code under test.
+//! The source of the expected values is made-up data with a known answer, written by hand.
+//! For SC1 the truth ECEF position comes from the definition of WGS84 (`RE_WGS84` and
+//! `FE_WGS84`, NIMA technical report on WGS84, as `rtklib2_core::consts`) and from the
+//! axes of the local frame (east, north, up; at latitude 0 and longitude 0 as utest3 of
+//! `test/utest/t_coord.c`). No expected value comes from the code under test. Each assert
+//! message starts with the id of its check; search the id in this file to find the check.
 
 mod site;
 
@@ -303,7 +303,7 @@ fn sc6_constants() {
     let (share, all) = (site::SHARE_PERCENT, site::ALL_PERCENT);
     assert!(
         horizontal == 30.0 && vertical == 60.0 && largest == 300.0 && share == 95 && all == 100,
-        "SC6 the values of D5 of RR-145 (a change needs a dated planner decision)"
+        "SC6 the values of the bounds, the largest error and the share"
     );
 }
 

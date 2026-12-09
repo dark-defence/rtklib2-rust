@@ -73,7 +73,7 @@ pub(crate) fn system_name(system: Option<System>) -> &'static str {
     }
 }
 
-/// The colour of a system (start values of RR-23, `untested`).
+/// The colour of a system (start values, `untested`).
 pub(crate) fn system_color(system: Option<System>) -> egui::Color32 {
     match system {
         Some(System::Gps) => egui::Color32::from_rgb(66, 133, 244),

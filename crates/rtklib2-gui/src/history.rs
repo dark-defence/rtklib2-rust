@@ -9,7 +9,7 @@ use rtklib2_core::coord::{ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 
 use crate::message::LiveData;
 
-/// How long a sample is kept (start value of RR-24, `untested`): 10 minutes.
+/// How long a sample is kept (start value, `untested`): 10 minutes.
 pub(crate) const HISTORY_WINDOW: Duration = Duration::from_secs(600);
 
 /// The shortest period of the measurements that the receiver allows: the minimum of
@@ -112,7 +112,7 @@ pub(crate) struct History {
     epochs: Series<EpochSample>,
     strengths: Series<f64>,
     positions: Series<GeoPoint>,
-    /// The differences of the rtklib2 solution to the receiver (RR-34).
+    /// The differences of the rtklib2 solution to the receiver.
     differences: Series<Difference>,
     /// The `iTOW` of the last sample of each series: a message gives one sample.
     last_epoch_itow: Option<u32>,
@@ -643,7 +643,7 @@ mod tests {
     // WGS84: a = 6378137 m, f = 1/298.257223563, e2 = f (2 - f) = 0.00669437999014.
     // North: the meridian radius at the equator M = a (1 - e2) = 6335439.3272928 m,
     // times 1e-5 deg in radians = 1.1057428 m. East: a times 1e-5 deg in radians =
-    // 1.11319490793 m. (Hand calculation of the planner, RR-24 comment 19188.)
+    // 1.11319490793 m. (Calculation by hand.)
     #[test]
     fn a_point_north_of_the_reference_at_the_equator() {
         let first = geo(0.0, 0.0, 0.0);
@@ -661,11 +661,11 @@ mod tests {
         assert!(local[0][1].abs() < 1e-9, "{local:?}");
     }
 
-    // T7 (RR-34): the values of the two tests above, derived again by the planner of
-    // RR-34 with 40-digit decimal arithmetic. North: N (1 - e2) sin(1e-5 deg) =
-    // 1.105742758215938 m, up -9.649e-8 m. East: a x 1e-5 deg in radians =
-    // 1.11319490793 m, up -9.714e-8 m. The tolerance is 1e-6 m (f64 ECEF values near
-    // 6.4e6 m have a step of 9.3e-10 m).
+    // The values of the two tests above, derived again with 40-digit decimal
+    // arithmetic. North: N (1 - e2) sin(1e-5 deg) = 1.105742758215938 m, up
+    // -9.649e-8 m. East: a x 1e-5 deg in radians = 1.11319490793 m, up -9.714e-8 m.
+    // The tolerance is 1e-6 m (f64 ECEF values near 6.4e6 m have a step of 9.3e-10
+    // m).
     #[test]
     fn difference_of_a_point_north_at_the_equator() {
         let receiver = geo(0.0, 0.0, 0.0);

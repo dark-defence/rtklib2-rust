@@ -1,10 +1,9 @@
 //! The C rules of `convbin` for the observation file and for the GPS navigation file,
 //! the parsers of its RINEX 2.11 observation and navigation files, the parser of its 3.04
-//! navigation file for the Galileo, BeiDou and QZSS records (tasks RR-31 and RR-32), the
-//! parser of its 3.04 observation file for every system (task RR-72, rules W1 to W7), and the
-//! inputs and the comparison of the SPP run of `rnx2rtkp` (task RR-29, stages 2 to 4). The C source
-//! is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit 62d4677). A C
-//! line is cited as `<path>.c:<n>`.
+//! navigation file for the Galileo, BeiDou and QZSS records, the parser of its 3.04 observation
+//! file for every system (rules W1 to W7), and the inputs and the comparison of the SPP run of
+//! `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit
+//! 62d4677). A C line is cited as `<path>.c:<n>`.
 //!
 //! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
 //! navigation header" and "The default systems of convbin and the header line form" hold
@@ -16,7 +15,7 @@
 //! do not call the code under test for a rule:
 //! `c_slot` does not call `sig_idx` of `src/ubx/rawx.rs`, and the file parser does not
 //! use the RINEX readers of the library (the observation reader joins the types into
-//! codes, so it loses which field is blank, and RR-53 is changing it).
+//! codes, so it loses which field is blank).
 //!
 //! This module never prints anything. The types of this module derive no `Debug`, and
 //! an error text names a rule id (V1 to V7 for the observation file, V1 and F2 to F5 for
@@ -127,9 +126,8 @@ const VERSION_2_LAST: u32 = 299;
 const VERSION_2_12: u32 = 212;
 
 /// The factor of the number rule for a printed value: `|x - p| <= 0.51 u`, where `u` is
-/// the size of the last printed digit (D12 of the record of RR-29, comment 19248; the
-/// rule of RR-13 comment 19146 for formats). 0.5 is the rounding of the print; 0.01 is
-/// the margin for the few ulp between the Rust and the C value.
+/// the size of the last printed digit. 0.5 is the rounding of the print; 0.01 is the
+/// margin for the few ulp between the Rust and the C value.
 pub const PRINT_BOUND_FACTOR: f64 = 0.51;
 
 /// The bound of a value that is printed with `decimals` decimals: `0.51 * 10^-decimals`.
@@ -176,7 +174,7 @@ impl UbxLog {
 
     /// The GPS ephemerides of the log, in log order. Version 2.11 has no QZSS
     /// (`src/convrnx.c:1480`), so only GPS events pair with the records of the 2.11
-    /// navigation file (the k-th event with the k-th record, D8 of the record of RR-29).
+    /// navigation file (the k-th event with the k-th record).
     pub fn gps_ephemerides(&self) -> Vec<&Ephemeris> {
         self.ephemerides_of(System::Gps)
     }
@@ -203,7 +201,7 @@ impl UbxLog {
     }
 
     /// The last Klobuchar event of the log: the 2.11 navigation file holds the last GPS
-    /// ION (`decode_ionutc`, `src/rcv/ublox.c:886`; D9 of the record of RR-29).
+    /// ION (`decode_ionutc`, `src/rcv/ublox.c:886`).
     pub fn last_klobuchar(&self) -> Option<&Klobuchar> {
         self.nav.iter().rev().find_map(|event| match event {
             NavEvent::Klobuchar(klobuchar) => Some(klobuchar),
@@ -1050,7 +1048,7 @@ pub fn parse_obs_211(text: &str) -> Result<ObsText, String> {
 }
 
 // ---------------------------------------------------------------------------------
-// The GPS navigation file of version 2.11 (stage 3)
+// The GPS navigation file of version 2.11
 // ---------------------------------------------------------------------------------
 
 /// The letter before the exponent of a navigation value: `NAVEXP` (`src/rinex.c:126`).
@@ -1228,16 +1226,14 @@ pub fn sisa_value(sisa: u8) -> f64 {
 
 /// Whether the decoded value `x` meets the number rule for a printed value `p` with
 /// `digits` significant digits: `|x - p| <= 0.51 * 10^(E-digits)`, where `E` is the
-/// printed exponent (D9 of the record of RR-29 and 19147 of RR-13: the last printed
-/// digit has the size `10^(E-digits)`).
+/// printed exponent (the last printed digit has the size `10^(E-digits)`).
 ///
-/// A printed zero is the exception (decision of the coordinator, 2026-12-06, which adds
-/// a check to D9). C prints zero digits only when the value is below 1e-99 in size
-/// (`src/rinex.c:2598`); for any larger value the first digit is not 0. A printed zero
-/// has the exponent 0, so the bound above would be 0.51e-12 (or 0.51e-4 for an ION
-/// value), wider than the whole range of `af2` or of an ION alpha value, and every small
-/// value would pass. So for a printed zero the decoded value must be below 1e-99 in
-/// size.
+/// A printed zero is the exception. C prints zero digits only when the value is below
+/// 1e-99 in size (`src/rinex.c:2598`); for any larger value the first digit is not 0. A
+/// printed zero has the exponent 0, so the bound above would be 0.51e-12 (or 0.51e-4 for
+/// an ION value), wider than the whole range of `af2` or of an ION alpha value, and
+/// every small value would pass. So for a printed zero the decoded value must be below
+/// 1e-99 in size.
 pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
     if p.value == 0.0 {
         return x.abs() < NAV_ZERO_BELOW;
@@ -1395,9 +1391,9 @@ fn parse_nav_tokens(
 /// what stands before the 10 blanks, split at blanks. The label starts at column 61 only
 /// when no value has more than 4 digits. A GPS value never has 5: the 8-bit raw value
 /// times 2^-30, 2^-27, 2^-24, 2^11, 2^14 or 2^16 (`src/rcvraw.c:1225-1232`) never has 4
-/// leading digits that round up to 10^4 (the reviewer of RR-29 checked every raw value).
-/// If one did, the line would still parse, the value would be 10 times too small (see
-/// the module doc), and the check N3 would fail at that value.
+/// leading digits that round up to 10^4 (checked for every raw value). If one did, the line
+/// would still parse, the value would be 10 times too small (see the module doc), and the
+/// check N3 would fail at that value.
 fn parse_nav_header(lines: &[&str]) -> Result<NavHeader, String> {
     let mut header = NavHeader {
         alpha: Vec::new(),
@@ -1623,7 +1619,7 @@ fn parse_nav_records(
 }
 
 // ---------------------------------------------------------------------------------
-// The GLONASS navigation file of version 2.11 (task RR-30)
+// The GLONASS navigation file of version 2.11
 // ---------------------------------------------------------------------------------
 
 /// Lines of a GLONASS record of version 2.11: line 1 and three lines of values
@@ -1680,7 +1676,7 @@ pub fn parse_gnav_211(text: &str) -> Result<GnavText, String> {
 }
 
 // ---------------------------------------------------------------------------------
-// The 3.04 navigation file (task RR-31)
+// The 3.04 navigation file
 // ---------------------------------------------------------------------------------
 
 /// The first letters of a record of the 3.04 file: `sat2code` writes G, R, E, S, J, C and I
@@ -1961,7 +1957,7 @@ pub fn read_nav_304(path: &Path) -> Nav304Text {
 }
 
 // ---------------------------------------------------------------------------------
-// The inputs of the SPP run (stage 4)
+// The inputs of the SPP run
 // ---------------------------------------------------------------------------------
 
 /// The modulus of the printed value: `fmod(obs,1e9)` (`src/rinex.c:2363`).
@@ -2090,16 +2086,16 @@ pub fn round_klobuchar(klobuchar: &Klobuchar) -> Klobuchar {
     }
 }
 
-/// The observation epoch that `rnx2rtkp` reads from the 2.11 file for a written epoch
-/// (D10 of the record of RR-29): the time through `round_epoch_time`; all written
-/// satellites, sorted by `Satellite` (`sortobs`, `src/postpos.c:782`, `cmpobs`,
-/// `src/rtkcmn.c:3097-3104`); the library filter `systems` is the C `navsys` filter
-/// (`src/postpos.c:457-461`). A value stays only when a header type of its kind takes its
-/// slot (`rinex2_slot`; `C` and `P` give the pseudorange, `L` the phase, `D` the Doppler,
-/// `S` the strength), goes through `round_obs_value`, and is dropped when it is 0.0
-/// before or after the rounding (the file prints a blank for 0.0 and C reads 0.0 for a
-/// blank, which is no value). The LLI stays as written, and `code_selection` is `None`
-/// (version 2.11, as `rawx.rs` gives it). `None` when the time does not convert.
+/// The observation epoch that `rnx2rtkp` reads from the 2.11 file for a written epoch:
+/// the time through `round_epoch_time`; all written satellites, sorted by `Satellite`
+/// (`sortobs`, `src/postpos.c:782`, `cmpobs`, `src/rtkcmn.c:3097-3104`); the library
+/// filter `systems` is the C `navsys` filter (`src/postpos.c:457-461`). A value stays
+/// only when a header type of its kind takes its slot (`rinex2_slot`; `C` and `P` give
+/// the pseudorange, `L` the phase, `D` the Doppler, `S` the strength), goes through
+/// `round_obs_value`, and is dropped when it is 0.0 before or after the rounding (the
+/// file prints a blank for 0.0 and C reads 0.0 for a blank, which is no value). The LLI
+/// stays as written, and `code_selection` is `None` (version 2.11, as `rawx.rs` gives
+/// it). `None` when the time does not convert.
 pub fn spp_epoch(epoch: &WrittenEpoch, types: &[String]) -> Option<ObsEpoch> {
     let mut satellites: Vec<SatObs> = Vec::new();
     for sat in &epoch.satellites {
@@ -2153,7 +2149,7 @@ pub fn spp_epoch(epoch: &WrittenEpoch, types: &[String]) -> Option<ObsEpoch> {
 }
 
 // ---------------------------------------------------------------------------------
-// The premises of the SPP run (stage 4)
+// The premises of the SPP run
 // ---------------------------------------------------------------------------------
 
 /// Premise P-S1: each GPS satellite has at most one signal with the frequency index 0,
@@ -2200,7 +2196,7 @@ pub fn unique_gps_toe(records: &[Ephemeris]) -> bool {
 }
 
 // ---------------------------------------------------------------------------------
-// The comparison of an SPP run with the .pos file (stage 4)
+// The comparison of an SPP run with the .pos file
 // ---------------------------------------------------------------------------------
 
 /// The counts that the run of `rnx2rtkp` has: from the record of the local data set, or,
@@ -2258,7 +2254,7 @@ pub fn same_solution_time(time: Time, line: &PosLine) -> bool {
 }
 
 /// Compares the results of one run with the lines of the `.pos` file of `rnx2rtkp`; the
-/// first rule that fails is the result (D15 of the record of RR-29, stage 4).
+/// first rule that fails is the result.
 ///
 /// S1, the counts: `Epochs`, `Lines`, `Solutions`, `WithoutSolution`, `Empty`. S2, for
 /// the k-th solution and the k-th line, in this order: `Time`, `Position` (each of the 3
@@ -2266,7 +2262,7 @@ pub fn same_solution_time(time: Time, line: &PosLine) -> bool {
 /// `DEVIATION_BOUND`), `AgeRatio`, `Raim` (`raim_excluded` is `None`). S3: `PerQ`.
 ///
 /// Both lists are in time order and S1 gives them the same length, so the order pairs
-/// them. A wrong pair goes unseen only when it passes both `Time` and `Position` (D15).
+/// them. A wrong pair goes unseen only when it passes both `Time` and `Position`.
 pub fn compare_spp_run(
     results: &[Result<Solution, Error>],
     lines: &[PosLine],
@@ -2464,7 +2460,7 @@ pub fn unique_glonass_toe(records: &[GlonassEphemeris]) -> bool {
 }
 
 // ---------------------------------------------------------------------------------
-// The 3.04 observation file: the types that convbin writes (task RR-72)
+// The 3.04 observation file: the types that convbin writes
 // ---------------------------------------------------------------------------------
 
 /// The RINEX version of run 2 (`-v 3.04`): C `rnxver` is `(int)(atof("3.04")*100.0)`
@@ -2493,7 +2489,7 @@ const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
 /// in version 3 (the C character `.`). The rows are `src/convrnx.c:101-107` and the code
 /// of each column is in the comment lines `src/convrnx.c:99-100`. It holds exactly the
 /// codes of `ubx_sig` (`src/rcv/ublox.c:178-229`) and of `src/rcv/ublox.c:482`: another
-/// code gives `None` here (the limit L2 of the record of RR-72).
+/// code gives `None` here.
 pub fn version_3_digit(system: System, code: Code) -> Option<u32> {
     let listed = match system {
         // GPS, `src/convrnx.c:101`: digit 0.

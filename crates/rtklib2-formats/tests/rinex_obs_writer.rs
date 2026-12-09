@@ -1,4 +1,4 @@
-//! Tests of RINEX observation writer (`rtklib2_formats::rinex::write_obs`, task RR-101).
+//! Tests of RINEX observation writer (`rtklib2_formats::rinex::write_obs`).
 //!
 //! Sources of expected values:
 //! - the 8 stored C files of `convbin` (`testdata/reference/ubx_20080526_*.{obs,nav}`,
@@ -121,15 +121,15 @@ fn write_all(header: &ObsHeader, epochs: &[ObsEpoch]) -> String {
 }
 
 /// Check against C: writer gives the 4 stored observation files of `convbin`, byte for
-/// byte except columns 41 to 60 of `PGM / RUN BY / DATE` (E7). u1 is 3.04 with systems G
-/// and S, u2 is 2.11, u3 has header options of run
+/// byte except columns 41 to 60 of `PGM / RUN BY / DATE` (the date when the file was
+/// made). u1 is 3.04 with systems G and S, u2 is 2.11, u3 has header options of run
 /// (`-hc -hm -hn -ht -ho -hr -ha -hp -hd`, `-ti 2`, `-x G05`, `-sortsats`), u4 is 3.03
 /// without SBAS (`-y S`).
 ///
-/// E14: no effect. Values: `%14.3f` of `fmod`, `%14.4f`, `%9.2f`, calendar fields of
-/// `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)` (`src/rtkcmn.c:1663`): C
-/// `pow(10.0,n)` and port `powi` give exact 1e7, so threshold has same bits (E14
-/// item 8). No platform math function on path.
+/// No platform effect. Values: `%14.3f` of `fmod`, `%14.4f`, `%9.2f`, calendar
+/// fields of `floor`. `time2epoch_n` threshold `0.5/pow(10.0,n)`
+/// (`src/rtkcmn.c:1663`): C `pow(10.0,n)` and port `powi` give exact 1e7, so
+/// threshold has same bits. No platform math function on path.
 #[test]
 fn round_trip_c_files() {
     let comments = vec![
@@ -745,7 +745,7 @@ fn glonass_bias_line() {
 }
 
 /// By hand from `src/rinex.c:2288-2354`: whole made-up header with no value set, version
-/// 3.04, lines in C order. Also E12 test: header built with `ObsHeader::new` and
+/// 3.04, lines in C order. Also a header built with `ObsHeader::new` and
 /// `ObsTypes::new`, fields set by assignment.
 #[test]
 fn whole_header_in_c_order() {
@@ -790,8 +790,8 @@ fn whole_header_in_c_order() {
     assert_eq!(header_text(&h), expected);
 }
 
-/// Version rules (epic D8): 2.10 to 2.12 and 3.00 to 3.05 are written; version 4.00 and
-/// others give `UnsupportedVersion` and nothing is written.
+/// Version rules: 2.10 to 2.12 and 3.00 to 3.05 are written; version 4.00 and others
+/// give `UnsupportedVersion` and nothing is written.
 #[test]
 fn unsupported_versions() {
     for version in [210, 211, 212, 300, 301, 302, 303, 304, 305] {

@@ -1,7 +1,9 @@
-//! Checks on a real u-blox receiver (Q4 of the GUI epic).
+//! Checks on a real u-blox receiver.
 //!
-//! Only the coordinator runs these tests, with the receiver connected. They are
-//! ignored by default; no one else runs them with `--ignored`.
+//! The tests `receiver_mon_ver_poll` and `receiver_record_raw_log` run only by
+//! hand, with the receiver on the port that `RTKLIB2_RECEIVER_PORT` names. They
+//! are ignored by default; run them with `--ignored`. The other tests need no
+//! receiver.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -12,7 +14,7 @@ use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
 
-// The helpers of the local test data folder (rule "Local data (Q3)" of the GUI epic).
+// The helpers of the local test data folder (receiver logs stay local).
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
 
@@ -34,7 +36,7 @@ const HW_VERSION_LEN: usize = 10;
 /// Size of one `extension` entry in UBX-MON-VER (UBX-22008968 R01, section 3.14.15.1).
 const EXTENSION_LEN: usize = 30;
 
-/// Hardware version of the ZED-F9P of the operator (epic fact of 2026-12-05).
+/// Hardware version of the ZED-F9P test receiver.
 const EXPECTED_HW_VERSION: &str = "00190000";
 
 /// How long the test reads for the answer.
@@ -47,7 +49,7 @@ fn text(field: &[u8]) -> String {
 }
 
 #[test]
-#[ignore = "coordinator check on the receiver (Q4)"]
+#[ignore = "needs a receiver on a serial port"]
 fn receiver_mon_ver_poll() {
     let path = std::env::var(PORT_VARIABLE)
         .unwrap_or_else(|_| panic!("set the variable {PORT_VARIABLE} to the receiver port"));
@@ -86,9 +88,9 @@ fn receiver_mon_ver_poll() {
 }
 
 // ---------------------------------------------------------------------------------
-// The raw log recorder (P2.0). Only the coordinator runs it on the receiver (Q4).
+// The raw log recorder. It runs only by hand on a receiver.
 //
-// Safety rules of the operator, kept in one place, the module `recorder`:
+// Safety rules, kept in one place, the module `recorder`:
 //
 // - A frame that the recorder writes to the receiver is a UBX-CFG-VALGET poll of the
 //   RAM layer or a UBX-CFG-VALSET to the RAM layer only. Every other frame is refused
@@ -109,7 +111,7 @@ const RECORD_SECONDS_VARIABLE: &str = "RTKLIB2_RECORD_SECONDS";
 /// min (IS-GPS-200: 25 pages of 30 s). A start value, `untested`.
 const DEFAULT_RECORD_SECONDS: u64 = 1200;
 
-/// Sub-folder of the local test data folder for the files of the receiver (Q3).
+/// Sub-folder of the local test data folder for the files of the receiver.
 const LOG_FOLDER: &str = "ubx";
 
 /// Extension of the log file.
@@ -660,9 +662,9 @@ fn valid_record_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// The decision on the exit code of `git check-ignore -q <log file>` (Q3: a receiver log
-/// never goes to Git). 0 (ignored) allows the file. 128 is a fatal error of Git for
-/// many reasons (for example "dubious ownership"), so it allows the file only when
+/// The decision on the exit code of `git check-ignore -q <log file>` (a receiver log
+/// never goes to Git). 0 (ignored) allows the file. 128 is a fatal error of Git for many
+/// reasons (for example "dubious ownership"), so it allows the file only when
 /// `outside_repository` is true: the folder is known not to be in a Git work tree. 1
 /// (Git would track it), 128 with `outside_repository` false, any other code and no code
 /// (killed by a signal) refuse the file.
@@ -671,7 +673,7 @@ fn log_path_decision(exit_code: Option<i32>, outside_repository: bool) -> Result
         Some(GIT_IGNORED) => Ok(()),
         Some(GIT_FATAL) if outside_repository => Ok(()),
         Some(GIT_NOT_IGNORED) => Err(
-            "Git would track this log file; receiver logs stay local and outside Git (Q3). \
+            "Git would track this log file; receiver logs stay local and outside Git. \
              Put the folder under an ignored path such as testdata-local/"
                 .into(),
         ),
@@ -721,7 +723,7 @@ fn check_log_path_ignored(folder: &Path, file: &Path) -> Result<(), String> {
         .args(["check-ignore", "-q"])
         .arg(name)
         .status()
-        .map_err(|error| format!("cannot start git to check the log path (Q3): {error}"))?;
+        .map_err(|error| format!("cannot start git to check the log path: {error}"))?;
     let outside = status.code() == Some(GIT_FATAL) && folder_is_outside_repository(folder);
     log_path_decision(status.code(), outside)
 }
@@ -733,7 +735,7 @@ const RXM_RAWX: (u8, u8) = (0x02, 0x15);
 const RXM_SFRBX: (u8, u8) = (0x02, 0x13);
 
 #[test]
-#[ignore = "coordinator check on the receiver (Q4)"]
+#[ignore = "needs a receiver on a serial port"]
 fn receiver_record_raw_log() {
     let path = std::env::var(PORT_VARIABLE)
         .unwrap_or_else(|_| panic!("set the variable {PORT_VARIABLE} to the receiver port"));
@@ -754,7 +756,7 @@ fn receiver_record_raw_log() {
     let folder = common::local_testdata_dir().join(LOG_FOLDER);
     std::fs::create_dir_all(&folder).expect("create the log folder");
     let file_path = folder.join(format!("{name}.{LOG_EXTENSION}"));
-    // Q3: refuse a path that Git would track, before any file or port is opened.
+    // Refuse a path that Git would track, before any file or port is opened.
     check_log_path_ignored(&folder, &file_path).unwrap_or_else(|error| panic!("{error}"));
     // `create_new` refuses to overwrite a log that exists.
     let file = std::fs::OpenOptions::new()
@@ -1371,7 +1373,7 @@ fn recorder_gives_the_values_back_at_once_when_the_enable_has_no_answer() {
     let mut out = Vec::new();
     let error = record(&mut receiver, &mut out, &test_config()).unwrap_err();
     assert!(error.contains("no ACK for the VALSET"), "{error}");
-    // The ACK of the restore cannot be told from a late ACK of the enable (R2-1).
+    // The ACK of the restore cannot be told from a late ACK of the enable.
     assert!(
         error.contains("restore sent; its ACK cannot be told"),
         "{error}"
@@ -1385,9 +1387,9 @@ fn recorder_gives_the_values_back_at_once_when_the_enable_has_no_answer() {
     assert_eq!(receiver.ram, [4, 9]);
 }
 
-// R2-1 of RR-44: after an enable with no answer, the ACK of the restore cannot be told
-// from the late ACK of the enable (3.9). The fake receiver sends the ACK of the enable
-// after the timeout and gives the restore no ACK of its own.
+// After an enable with no answer, the ACK of the restore cannot be told from the late
+// ACK of the enable (3.9). The fake receiver sends the ACK of the enable after the
+// timeout and gives the restore no ACK of its own.
 #[test]
 fn recorder_does_not_call_a_late_enable_ack_the_restore_ack() {
     let mut receiver = FakeReceiver::new([4, 9]);
@@ -1402,8 +1404,8 @@ fn recorder_does_not_call_a_late_enable_ack_the_restore_ack() {
     assert!(error.contains(RAM_NOTE), "{error}");
 }
 
-// M1 of the review of RR-59: a late ACK-NAK of the enable is not the NAK of the restore
-// either (same class and id, 3.9).
+// A late ACK-NAK of the enable is not the NAK of the restore either (same class and id,
+// 3.9).
 #[test]
 fn recorder_does_not_call_a_late_enable_nak_the_restore_nak() {
     let mut receiver = FakeReceiver::new([4, 9]);
@@ -1417,8 +1419,8 @@ fn recorder_does_not_call_a_late_enable_nak_the_restore_nak() {
     assert!(error.contains(RAM_NOTE), "{error}");
 }
 
-// M2 of the review of RR-59 (R2-3): a write error of the poll. Nothing reaches the
-// link, and the text names the unknown outcome and says that no setting was written.
+// A write error of the poll. Nothing reaches the link, and the text names the
+// unknown outcome and says that no setting was written.
 #[test]
 fn recorder_poll_write_error_says_no_setting_was_written() {
     let mut receiver = FakeReceiver::new([0, 0]);
@@ -1433,8 +1435,7 @@ fn recorder_poll_write_error_says_no_setting_was_written() {
     assert!(receiver.written.is_empty());
 }
 
-// N5 of the review of RR-59: the port is gone after the ACK of the poll; the text keeps
-// the outcome that was seen.
+// The port is gone after the ACK of the poll; the text keeps the outcome that was seen.
 #[test]
 fn recorder_read_error_after_the_poll_ack_names_the_outcome() {
     let mut receiver = FakeReceiver::new([0, 0]);
@@ -1446,8 +1447,8 @@ fn recorder_read_error_after_the_poll_ack_names_the_outcome() {
     assert_eq!(receiver.written, [expected_poll()]);
 }
 
-// R2-2 of RR-44: the text of the log-file error names the RAM state unless the restore
-// has its ACK-ACK.
+// The text of the log-file error names the RAM state unless the restore has its
+// ACK-ACK.
 #[test]
 fn recorder_log_file_error_names_the_ram_state_unless_the_restore_is_acked() {
     let mut receiver = FakeReceiver::new([2, 5]);
@@ -1468,7 +1469,7 @@ fn recorder_log_file_error_names_the_ram_state_unless_the_restore_is_acked() {
     assert!(error.contains(RAM_NOTE), "{error}");
 }
 
-// R2-2 of RR-44: the end-of-span check of the restore names the RAM state.
+// The end-of-span check of the restore names the RAM state.
 #[test]
 fn restore_check_names_the_ram_state_unless_acked() {
     assert_eq!(check_restore_acked(AckOutcome::Acked), Ok(()));
@@ -1557,11 +1558,11 @@ fn record_name_stays_in_its_folder() {
 #[test]
 fn log_path_decision_follows_the_exit_code_of_git() {
     // `git check-ignore -q`: 0 ignored, 1 not ignored, 128 fatal. A fatal error allows
-    // the file only for a folder outside every work tree (R2-4 of RR-44).
+    // the file only for a folder outside every work tree.
     for outside in [false, true] {
         assert_eq!(log_path_decision(Some(0), outside), Ok(()));
         let tracked = log_path_decision(Some(1), outside).unwrap_err();
-        assert!(tracked.contains("Q3"), "{tracked}");
+        assert!(tracked.contains("stay local"), "{tracked}");
         for other in [Some(2), Some(127), Some(255), None] {
             assert!(log_path_decision(other, outside).is_err(), "{other:?}");
         }
@@ -1581,11 +1582,11 @@ fn log_path_check_refuses_a_path_that_git_would_track() {
         Ok(())
     );
     let error = check_log_path_ignored(&root, &root.join("log.ubx")).unwrap_err();
-    assert!(error.contains("Q3"), "{error}");
+    assert!(error.contains("stay local"), "{error}");
 }
 
-// R2-4 of RR-44: a relative folder must not make Git read the file path twice. The test
-// runs in the folder of the crate, so `../..` is the workspace root.
+// A relative folder must not make Git read the file path twice. The test runs in the
+// folder of the crate, so `../..` is the workspace root.
 #[test]
 fn log_path_check_works_with_a_relative_folder() {
     let folder = Path::new("../..");
@@ -1594,11 +1595,11 @@ fn log_path_check_works_with_a_relative_folder() {
         Ok(())
     );
     let error = check_log_path_ignored(folder, &folder.join("log.ubx")).unwrap_err();
-    assert!(error.contains("Q3"), "{error}");
+    assert!(error.contains("stay local"), "{error}");
 }
 
-// R2-4 of RR-44: a folder in no repository allows the file (exit code 128, and
-// `rev-parse` says "not a git repository"); a path with no file name is refused.
+// A folder in no repository allows the file (exit code 128, and `rev-parse` says
+// "not a git repository"); a path with no file name is refused.
 #[test]
 fn log_path_check_allows_a_folder_outside_every_repository() {
     // The folder of temporary files is outside a repository on the CI machines.
@@ -1612,8 +1613,8 @@ fn log_path_check_allows_a_folder_outside_every_repository() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert!(!folder_is_outside_repository(&root));
     assert!(check_log_path_ignored(&root, Path::new("..")).is_err());
-    // N4 of the review of RR-59: a file in another folder is refused, also when the
-    // name alone would be ignored (`notes.md` in the root).
+    // A file in another folder is refused, also when the name alone would be
+    // ignored (`notes.md` in the root).
     let other = root.join("crates").join("notes.md");
     let error = check_log_path_ignored(&root, &other).unwrap_err();
     assert!(error.contains("is not in the folder"), "{error}");

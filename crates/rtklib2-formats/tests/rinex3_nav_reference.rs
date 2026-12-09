@@ -1,9 +1,9 @@
-//! Tests of the RINEX 3 and RINEX 2 GLONASS navigation reader (task RR-53).
+//! Tests of the RINEX 3 and RINEX 2 GLONASS navigation reader.
 //!
 //! Expected values come from these sources, named at each test:
 //! - the stored trace of the C program `rnx2rtkp` built from the reference commit
-//!   (`testdata/reference/spp_multi_str1_trace.txt` and `glo2_brdc0910_trace.txt`,
-//!   task RR-48);
+//!   (`testdata/reference/spp_multi_str1_trace.txt` and
+//!   `glo2_brdc0910_trace.txt`);
 //! - the lines of the stored input files
 //!   `testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx` and `brdc0910.09g`, counted by the
 //!   tests as text, not by the reader;
@@ -179,9 +179,9 @@ fn kepler_of(nav: &Navigation, satellite: Satellite, toc: [f64; 6]) -> &Ephemeri
 
 // Source of the counts: the lines of the stored file counted here as text (commands.txt
 // section 8: G 185, R 450, E 2230, C 458, J 132, I 12) and section 9: `4 uniqeph: n=3010`
-// and `4 uniqgeph: ng=450` of the stored trace. D11 (task RR-50): the core keeps 8 records
-// fewer than C, the later twins of the 15 pairs of the next test, so 3002 = 3010 - 8.
-// Rule 1.
+// and `4 uniqgeph: ng=450` of the stored trace. Known difference D11 of
+// `rtklib2_formats::rinex::read_nav`: the core keeps 8 records fewer than C, the later
+// twins of the 15 pairs of the next test, so 3002 = 3010 - 8.
 #[test]
 fn str1_counts_match_the_c_trace() {
     let mut first_letters: BTreeMap<char, usize> = BTreeMap::new();
@@ -214,7 +214,8 @@ fn str1_counts_match_the_c_trace() {
 
     let nav = stored_nav();
     let trace = stored_trace();
-    // D11 removes the later twins of the 8 pairs that C keeps (the test of the pairs below).
+    // Known difference D11: the core removes the later twins of the 8 pairs that C keeps
+    // (the test of the pairs below).
     let twins_removed_beyond_c = 8;
     assert_eq!(trace.extract.uniqeph, 3010);
     assert_eq!(
@@ -271,7 +272,7 @@ const TWIN_PAIRS: [(u8, &str, usize, usize); 15] = [
 // satellite, toc, toe and IODnav and a `ttr` 1 s apart; the lines are the first lines of the
 // records of the stored file (checked here against the text of the lines). The pairs differ
 // in `ttr` and the two group delays only. `Navigation` holds the record with the earlier
-// `ttr`: D11 removes the later twin (C keeps both of 8 pairs). Rule 1.
+// `ttr`: by known difference D11 the core removes the later twin (C keeps both of 8 pairs).
 #[test]
 fn str1_twin_pairs_differ_in_ttr_and_group_delay_and_the_earlier_stays() {
     let one = |first: usize| {
@@ -339,10 +340,10 @@ struct Largest {
 // `STR100AUS_R_20263000000_01H_30S_MO.rnx`, the navigation from `read_nav_file`. The
 // pseudorange `pr=` of the trace is the first non-zero slot value (`src/ephemeris.c:797`);
 // the observation reader gives it as `transmission_pseudorange` with the code selection of
-// the epoch, and the state uses the value of the trace line. The bounds are the ones of the
-// S2 test. Lines per system (commands.txt section 9, run spp_multi_str1_trace): G 1287,
-// R 1126, E 818, J 720, C 2020. The 818 Galileo lines show the C choice between I/NAV and
-// F/NAV for the whole hour. Rule 2.
+// the epoch, and the state uses the value of the trace line. The bounds are the `SATPOSS_*`
+// bounds of `common`. Lines per system (commands.txt section 9, run spp_multi_str1_trace):
+// G 1287, R 1126, E 818, J 720, C 2020. The 818 Galileo lines show the C choice between
+// I/NAV and F/NAV for the whole hour.
 #[test]
 fn str1_satellite_states_match_the_c_trace() {
     let obs = stored_obs();
@@ -441,7 +442,6 @@ fn str1_satellite_states_match_the_c_trace() {
 // (`:825`). Of the 187, those with a pseudorange by the C rule
 // (`transmission_pseudorange` with the code selection of the epoch) must have no satellite
 // state; a record without such a value is not in this rule (C writes no line for it).
-// Rule 3.
 #[test]
 fn str1_records_without_a_satposs_line_have_no_state() {
     let obs = stored_obs();
@@ -516,7 +516,7 @@ fn glonass_of(nav: &Navigation, prn: u8, toe: Time) -> &GlonassEphemeris {
 //   = -3 (1349 and 1359); age = data[14] = 0 (1350); a 2.01 file has no flags, dtaun, sva
 //   (1352).
 // The file has 9 records with a channel above 128 (253, 254 and 249): the reader gives
-// channel - 256 for each. Rule 4.
+// channel - 256 for each.
 #[test]
 fn glonass_rinex2_file_gives_912_records_and_the_channel_rule() {
     let path = testdata("rinex").join("brdc0910.09g");
@@ -586,7 +586,7 @@ fn glonass_rinex2_file_gives_912_records_and_the_channel_rule() {
 // parameters and `ionmodel` takes its default (`src/rtkcmn.c:3686`). The reader gives
 // `None` and the container never holds the default. For the RINEX 3 lines `GPSA` and `GPSB`
 // of `decode_navh` (`src/rinex.c:548-553`, value columns from 5, width 12) a text with
-// values of the form of RINEX 3.04 (table A5) gives them. Rule 5.
+// values of the form of RINEX 3.04 (table A5) gives them.
 #[test]
 fn klobuchar_none_for_str1_and_values_of_gpsa_and_gpsb() {
     let header = stored_header();
@@ -695,7 +695,7 @@ fn health_in_text() -> BTreeMap<String, BTreeMap<i64, usize>> {
 // in 68, 130 in 75; J 1 in 72, 16 in 48, 55 in 12; C 0 in 458; I 0 in 12; R 0 in 431, 2 in
 // 8, 4 in 11. The 11 records with `svh` 4 are of R27, the 8 with 2 are of R22. Here the
 // counts are taken from the text of the file (before the reader), and the reader must give
-// the values E14 16 and 130, J09 55, J02 1, R27 4 and R22 2. Rule 6.
+// the values E14 16 and 130, J09 55, J02 1, R27 4 and R22 2.
 #[test]
 fn health_values_come_from_the_file() {
     let text_health = health_in_text();
@@ -756,13 +756,13 @@ fn health_values_come_from_the_file() {
     println!("E14 {e14:?}, J09 55, J02 1, R27 4, R22 [0, 2]");
 }
 
-// Rule 7: the 5 line record of RINEX 3.05 and the 4 line record of 3.04. Source: C
-// `readrnxnavb`: `nglo = ver >= 3.05 ? 19 : 15` (`src/rinex.c:1414`) and `decode_geph`
+// The 5 line record of RINEX 3.05 and the 4 line record of 3.04. Source: C `readrnxnavb`:
+// `nglo = ver >= 3.05 ? 19 : 15` (`src/rinex.c:1414`) and `decode_geph`
 // (`src/rinex.c:1352-1357`): `flags = (int)data[15]`, `dtaun = data[16]`, `sva = data[17]`
 // and `svh |= ((int)data[18]) << 1`. The versions 3.04 and 3.05 are the two sides of the
-// test. Health 4 and the extension 1 give 4 | (1 << 1) = 6. Every integer
-// value of the record differs (health 4, channel 5, age 2, flags 3, accuracy 7, extension
-// 1), so a swap of two of them changes an assert. The other columns (positions, velocities,
+// test. Health 4 and the extension 1 give 4 | (1 << 1) = 6. Every integer value of the
+// record differs (health 4, channel 5, age 2, flags 3, accuracy 7, extension 1), so a swap
+// of two of them changes an assert. The other columns (positions, velocities,
 // accelerations, `taun`, `gamn`) are pinned by `glonass_columns_have_their_own_value`.
 #[test]
 fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
@@ -810,16 +810,16 @@ fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
     assert!(matches!(parse(&wrong), Err(Error::Record { line: 7, .. })));
 }
 
-// Rule 7, the rounding of the time of clock (C `decode_geph`, `src/rinex.c:1325-1327`):
+// The rounding of the time of clock (C `decode_geph`, `src/rinex.c:1325-1327`):
 // `toc=gpst2time(week,floor((tow+450.0)/900.0)*900);`, taken as UTC, and
 // `geph->toe=utc2gpst(toc);`, with 18 leap seconds in 2026. 00:07:29 gives tow +449+450 = 899 -> 0,
-// so 00:00:00 UTC and 00:00:18 GPST; 00:07:30 gives 900 -> 00:15:00 UTC and 00:15:18 GPST.
-// The time of the frame, a time of the week in RINEX 3: `fmod(data[2],86400.0)` (`:1331`):
-// 173250 gives 450 s of the day of `toc` (the day is Tuesday, `dow` 2), so 00:07:30 UTC,
-// 00:07:48 GPST (`tof`, 1332-1336). `iode` is `(int)(fmod(tow+10800.0,86400.0)/900.0+0.5)`
-// (`:1339`) and uses the tow of the file time before the rounding: 173249 s (00:07:29) gives
-// (10800 + 173249) mod 86400 = 11249 s, 11249/900 = 12.4989, +0.5 = 12.9989, cast 12; 00:07:30
-// gives 11250/900 = 12.5, +0.5 = 13.
+// so 00:00:00 UTC and 00:00:18 GPST; 00:07:30 gives 900 -> 00:15:00 UTC and 00:15:18 GPST. The
+// time of the frame, a time of the week in RINEX 3: `fmod(data[2],86400.0)` (`:1331`): 173250
+// gives 450 s of the day of `toc` (the day is Tuesday, `dow` 2), so 00:07:30 UTC, 00:07:48 GPST
+// (`tof`, 1332-1336). `iode` is `(int)(fmod(tow+10800.0,86400.0)/900.0+0.5)` (`:1339`) and uses
+// the tow of the file time before the rounding: 173249 s (00:07:29) gives (10800 + 173249) mod
+// 86400 = 11249 s, 11249/900 = 12.4989, +0.5 = 12.9989, cast 12; 00:07:30 gives 11250/900 = 12.5,
+// +0.5 = 13.
 #[test]
 fn glonass_time_of_clock_is_rounded_to_15_minutes() {
     let values = glonass_values(173250.0, 0.0, 1.0);
@@ -884,11 +884,11 @@ fn g13_record(id: &str) -> String {
     stored_record(5, 8).replacen("G13", id, 1)
 }
 
-// Rule 7: unknown satellites. C `readrnxnavb` gives the id `C57` and `R28` the number 0 and
-// takes the length of the letter (`src/rinex.c:1425-1430`): `R` the GLONASS length, `C` the
-// Kepler length. The record is read over and the next one is read (and not the next
-// line). The BeiDou numbers of C are 1 to 50 and the GLONASS ones 1 to 27. A record of an
-// SBAS satellite (the letter `S`, 15 values) and of a LEO letter is read over the same way.
+// Unknown satellites. C `readrnxnavb` gives the id `C57` and `R28` the number 0 and takes
+// the length of the letter (`src/rinex.c:1425-1430`): `R` the GLONASS length, `C` the
+// Kepler length. The record is read over and the next one is read (and not the next line).
+// The BeiDou numbers of C are 1 to 50 and the GLONASS ones 1 to 27. A record of an SBAS
+// satellite (the letter `S`, 15 values) and of a LEO letter is read over the same way.
 #[test]
 fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
     let glonass = glonass_values(172800.0, 0.0, 1.0);
@@ -918,10 +918,11 @@ fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
     assert!(matches!(parse(&cut), Err(Error::Record { line: 3, .. })));
 }
 
-// Rule 7, SBAS. C reads an SBAS record of RINEX 3 (the letter `S`, 15 values, 3 lines after
-// the first) into `seph` (`src/rinex.c:1467-1471`); D10: this reader reads it over. The
-// file type `H` of RINEX 2 (`readrnxfp`, `src/rinex.c:1669`) has the same records with the
-// PRN of 2 digits. Both are followed by a good record.
+// SBAS. C reads an SBAS record of RINEX 3 (the letter `S`, 15 values, 3 lines after the
+// first) into `seph` (`src/rinex.c:1467-1471`); this reader reads it over (known difference
+// D10 of `rtklib2_formats::rinex::read_nav`). The file type `H` of RINEX 2 (`readrnxfp`,
+// `src/rinex.c:1669`) has the same records with the PRN of 2 digits. Both are followed by a
+// good record.
 #[test]
 fn sbas_records_are_read_over() {
     let sbas = glonass_values(0.0, 0.0, 0.0);
@@ -946,7 +947,7 @@ fn sbas_records_are_read_over() {
     assert!(nav.ephemerides().is_empty() && nav.glonass_ephemerides().is_empty());
 }
 
-// Rule 7: RINEX 2 `N` PRN 95 is the QZSS satellite with the PRN 195 (`93<=prn&&prn<=97`,
+// RINEX 2 `N` PRN 95 is the QZSS satellite with the PRN 195 (`93<=prn&&prn<=97`,
 // `satno(SYS_QZS,prn+100)`, `src/rinex.c:1441-1442`); `decode_eph` handles QZSS as GPS. The
 // PRNs 92 and 98 are not in the extension: `satno(SYS_GPS,prn)` is 0 and the record is read
 // over.
@@ -990,8 +991,8 @@ fn rinex2_prn_95_is_qzss_195() {
     }
 }
 
-// Rule 7: Galileo `code`, `svh` and the SISA index, by hand from the lines 737 to 744 of the
-// stored file (E14, toc 2026 10 27 00 30 00) with `decode_eph` for Galileo
+// Galileo `code`, `svh` and the SISA index, by hand from the lines 737 to 744 of the stored
+// file (E14, toc 2026 10 27 00 30 00) with `decode_eph` for Galileo
 // (`src/rinex.c:1246-1270`): line 4: toes 174600; line 6: code 517 (data[20], I/NAV), week
 // 2442; line 7: SISA 3.12 (data[23]), health 130 (data[24]), BGD E5a/E1 -2.793967723846e-9
 // (data[25]) and BGD E5b/E1 -3.958120942116e-9 (data[26]: this is a group delay, not an
@@ -1036,12 +1037,12 @@ fn galileo_record_has_code_health_sisa_and_group_delays() {
     assert!(codes.contains(&517) && codes.contains(&258), "{codes:?}");
 }
 
-// Rule 7: BeiDou, by hand from the lines 161 to 168 of the stored file (C31, toc 2026 10 27
-// 00 00 00 BDT) with `decode_eph` for BeiDou (`src/rinex.c:1271-1287`): data[3] = 1 (AODE),
-// toes 172800, week 1086 (BDT week), data[23] URA 2.0 -> index 0, data[24] health 0, TGD1 and
-// TGD2 -1.4e-9 (data[25], data[26]), ttr 172818, data[28] AODC 1. `toc`, `toe` and `ttr` are
-// 14 s later in GPS time: toc 00:00:14, toe (week 1086, 172800 s of BDT = 2026-10-27 00:00:00
-// BDT) 00:00:14 and ttr 172818 s -> 00:00:32 (`bdt2gpst` adds 14 s, 1272, 1277, 1278).
+// BeiDou, by hand from the lines 161 to 168 of the stored file (C31, toc 2026 10 27 00 00 00
+// BDT) with `decode_eph` for BeiDou (`src/rinex.c:1271-1287`): data[3] = 1 (AODE), toes
+// 172800, week 1086 (BDT week), data[23] URA 2.0 -> index 0, data[24] health 0, TGD1 and TGD2
+// -1.4e-9 (data[25], data[26]), ttr 172818, data[28] AODC 1. `toc`, `toe` and `ttr` are 14 s
+// later in GPS time: toc 00:00:14, toe (week 1086, 172800 s of BDT = 2026-10-27 00:00:00 BDT)
+// 00:00:14 and ttr 172818 s -> 00:00:32 (`bdt2gpst` adds 14 s, 1272, 1277, 1278).
 #[test]
 fn beidou_times_are_14_s_later_in_gps_time() {
     let nav = stored_nav();
@@ -1087,11 +1088,11 @@ fn beidou_times_are_14_s_later_in_gps_time() {
     );
 }
 
-// Rule 7: QZSS and NavIC, by hand from the stored file. J02 (lines 77 to 84, toc 01:00:00):
-// data[3] = 193 (IODE), data[20] = 2 (code), week 2442, data[22] = 1 (flag), URA 2.8 ->
-// index 1, health data[24] = 1, TGD data[25] = 1.396983861923e-9, IODC data[26] = 961, ttr
-// 172818, fit data[28] = 0 -> 2 h (`src/rinex.c:1243`). I10 (lines 125 to 132): IODEC
-// data[3] = 0, week 2442, data[20] and data[22] blank -> 0, URA 2.0 -> 0, health 0, TGD
+// QZSS and NavIC, by hand from the stored file. J02 (lines 77 to 84, toc 01:00:00): data[3]
+// = 193 (IODE), data[20] = 2 (code), week 2442, data[22] = 1 (flag), URA 2.8 -> index 1,
+// health data[24] = 1, TGD data[25] = 1.396983861923e-9, IODC data[26] = 961, ttr 172818,
+// fit data[28] = 0 -> 2 h (`src/rinex.c:1243`). I10 (lines 125 to 132): IODEC data[3] = 0,
+// week 2442, data[20] and data[22] blank -> 0, URA 2.0 -> 0, health 0, TGD
 // -3.259629011154e-9, ttr 172824; NavIC has no IODC, code, flag or fit (`src/rinex.c:1288`).
 #[test]
 fn qzss_and_navic_records_map_their_values() {
@@ -1131,8 +1132,8 @@ fn qzss_and_navic_records_map_their_values() {
     assert_eq!(g13.group_delay, GroupDelay::Tgd(-8.381903171539e-9));
 }
 
-// Rule 7: every column of a Kepler record that a system maps has its own value, so that a swap of
-// two columns cannot pass. Text records, one per system, expected values by hand from `decode_eph`
+// Every column of a Kepler record that a system maps has its own value, so that a swap of two
+// columns cannot pass. Text records, one per system, expected values by hand from `decode_eph`
 // (`src/rinex.c:1222-1297`, printed before). The stored records have equal values in some pairs
 // (J02: flag, URA index and health are 1; C31 and C09: URA index and health are 0; G13: flag, URA
 // index and health are 0), so this test checks the pairs that they leave open. The URA index is
@@ -1294,13 +1295,13 @@ fn kepler_columns_have_their_own_value_in_every_system() {
     assert_eq!(navic.group_delay, GroupDelay::Tgd(2.5e-9));
 }
 
-// Rule 7: every column of a GLONASS record has its own value (the stored record R22 has
-// equal values in the acceleration y and z, in health and in age). C `decode_geph`
+// Every column of a GLONASS record has its own value (the stored record R22 has equal
+// values in the acceleration y and z, in health and in age). C `decode_geph`
 // (`src/rinex.c:1341-1350`): taun = -data[0], gamn = data[1], x, y, z = data[3], [7], [11],
 // velocity data[4], [8], [12], acceleration data[5], [9], [13], each times 1e3, svh =
-// data[6], channel = data[10], age = data[14]. Input: -1.5e-4, 3.0e-12, frame time,
-// x 1.1e4, 1.2, 1.3e-9, health 3, y 2.2e4, 2.3, 2.4e-9, channel 7, z 3.3e4, 3.4, 3.5e-9,
-// age 9.
+// data[6], channel = data[10], age = data[14]. Input: -1.5e-4, 3.0e-12, frame time, x
+// 1.1e4, 1.2, 1.3e-9, health 3, y 2.2e4, 2.3, 2.4e-9, channel 7, z 3.3e4, 3.4, 3.5e-9, age
+// 9.
 #[test]
 fn glonass_columns_have_their_own_value() {
     let values = [
@@ -1325,8 +1326,8 @@ fn glonass_columns_have_their_own_value() {
     assert_eq!((geph.svh, geph.channel, geph.age), (3, 7, 9));
 }
 
-// Rule 7: two files (a RINEX 2 `N` file with GPS and a RINEX 2 `G` file with GLONASS) give
-// the records of both after `Navigation::merge`, in the order of the files as C reads them.
+// Two files (a RINEX 2 `N` file with GPS and a RINEX 2 `G` file with GLONASS) give the
+// records of both after `Navigation::merge`, in the order of the files as C reads them.
 #[test]
 fn two_files_are_merged() {
     let gps = std::fs::read_to_string(testdata("rinex").join("07590920.05n")).unwrap();
@@ -1397,7 +1398,8 @@ fn versions_on_each_side_of_the_c_tests() {
     }
 }
 
-/// The RINEX 2 record G03 of the S2 test (lines 21 to 28 of `07590920.05n`).
+/// The RINEX 2 record G03 of `rinex_nav_reference.rs` (lines 21 to 28 of
+/// `07590920.05n`).
 fn stored_record_of_gps2() -> String {
     let text = std::fs::read_to_string(testdata("rinex").join("07590920.05n")).unwrap();
     text.lines()
@@ -1423,7 +1425,7 @@ fn file_types_and_the_system_letter() {
     };
     let gps = stored_record_of_gps2();
     // The files of type J and L have the id of 3 characters at column 0 and the time of clock
-    // from column 4 (`sp=4`, `src/rinex.c:1421-1424`): the record of the S2 test with the id.
+    // from column 4 (`sp=4`, `src/rinex.c:1421-1424`): the record G03 above with the id.
     let with_id = |kind: &str, id: &str| {
         // The values start one column later than in a record with the PRN.
         let body: String = gps
@@ -1465,11 +1467,12 @@ fn file_types_and_the_system_letter() {
     // A RINEX 2 `N` file with the system letter S (SBAS) has the PRN and records of 15
     // values. The PRN is 20: C `satno(SYS_SBS,prn+100)` (`src/rinex.c:1436`) gives SBAS 120,
     // which is valid (`MINPRNSBS` is 120, `src/rtklib.h:244`), so C keeps the record in
-    // `seph` (`src/rinex.c:1467-1471`) and this reader keeps none (D10). With the PRN 1 C
-    // would drop it too (`satno` gives 0 and `decode_seph` returns 0, `src/rinex.c:1375`),
-    // and the case would not show D10. The same holds for `S20` and the PRNs 20 and 21 of
-    // the `H` file in `sbas_records_are_read_over`: all three are valid SBAS satellites
-    // in C, so those cases show D10. No error follows.
+    // `seph` (`src/rinex.c:1467-1471`) and this reader keeps none (known difference D10).
+    // With the PRN 1 C would drop it too (`satno` gives 0 and `decode_seph` returns 0,
+    // `src/rinex.c:1375`), and the case would not show the difference. The same holds for
+    // `S20` and the PRNs 20 and 21 of the `H` file in `sbas_records_are_read_over`: all
+    // three are valid SBAS satellites in C, so those cases show the difference. No error
+    // follows.
     let sbas = record_text(
         "20 05  4  2  0  0  0.0",
         3,
@@ -1519,8 +1522,8 @@ fn blank_before_the_system_letter_is_read_here_and_dropped_in_c() {
     );
 }
 
-// Bad input never panics (R6): short lines, values that do not parse, a record cut off at
-// the end of the file, an unknown satellite, huge values in the fields that must fit an
+// Bad input never panics: short lines, values that do not parse, a record cut off at the
+// end of the file, an unknown satellite, huge values in the fields that must fit an
 // integer, a GLONASS channel outside the range. K7: an error with the line number.
 #[test]
 fn bad_input_gives_errors_and_never_panics() {

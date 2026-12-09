@@ -68,7 +68,7 @@ pub(crate) struct Model {
     pub(crate) live: LiveData,
     /// The samples that the dashboard plots; one history for each connection.
     pub(crate) history: History,
-    /// The live rtklib2 SPP solution and its pairs with NAV-PVT (RR-34).
+    /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
     /// When the connection ended; `None` while it lives or before the first one.
     ended_at: Option<Instant>,
@@ -170,8 +170,9 @@ impl Model {
         self.tags = tags;
         for (tag, request) in startup {
             match request {
-                // The read at connect (D4): its report fills the data of preset P4. This
-                // is the only place that gives a read this identity.
+                // The read at connect: its report fills the data of the preset
+                // `MessagesBeforeConnect`. This is the only place that gives a read this
+                // identity.
                 Request::Read(read) => {
                     self.purposes.insert(*tag, PURPOSE_CONNECT_READ);
                     self.config.expect_connect_read(*tag, read.keys.clone());
@@ -239,8 +240,8 @@ impl Model {
                 }
             }
             Event::Report(report) => self.on_report(&report),
-            // The SPP path makes no status text (RR-34, D12): no position and no
-            // difference ever goes into `status`.
+            // The SPP path makes no status text: no position and no difference
+            // ever goes into `status`.
             Event::Spp(update) => {
                 let pairs = self.spp.on_update(update);
                 self.push_pairs(pairs);
@@ -305,7 +306,7 @@ pub(crate) fn report_status(what: &str, report: &RequestReport) -> String {
     }
 }
 
-/// The two switches of the left panel (decision 3 of RR-23). Both start on.
+/// The two switches of the left panel. Both start on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DeviceOptions {
     /// Turn on the messages of the panels, in RAM, when the port is open.
@@ -323,9 +324,9 @@ impl Default for DeviceOptions {
     }
 }
 
-/// The keys of the read at connect: the eight message outputs that the program turns
-/// on (RR-25, D4). The read keeps their RAM values from before the program changed them,
-/// for preset P4.
+/// The keys of the read at connect: the eight message outputs that the program turns on.
+/// The read keeps their RAM values from before the program changed them, for the preset
+/// `MessagesBeforeConnect`.
 fn connect_read_keys() -> Vec<KeyId> {
     GUI_MESSAGE_ITEMS
         .iter()
@@ -334,10 +335,10 @@ fn connect_read_keys() -> Vec<KeyId> {
         .collect()
 }
 
-/// The requests that the program makes when the port opens (RR-25, D4). With the GUI
-/// messages on: the read of the message outputs of RAM (a poll, it writes nothing), the
-/// VALSET of the GUI messages (RAM only) and the version poll. With them off: the
-/// version poll. None of them is a request of a user action.
+/// The requests that the program makes when the port opens. With the GUI messages on:
+/// the read of the message outputs of RAM (a poll, it writes nothing), the VALSET of
+/// the GUI messages (RAM only) and the version poll. With them off: the version poll.
+/// None of them is a request of a user action.
 pub(crate) fn startup_requests(options: DeviceOptions) -> Vec<Request> {
     if options.gui_messages {
         vec![
@@ -394,7 +395,7 @@ enum View {
     Configuration,
     /// The message table.
     Messages,
-    /// The live rtklib2 SPP solution next to the receiver solution (RR-34).
+    /// The live rtklib2 SPP solution next to the receiver solution.
     Rtklib2,
 }
 
@@ -417,7 +418,7 @@ pub(crate) struct App {
     options: DeviceOptions,
     view: View,
     reference: Reference,
-    /// The switch "rtklib2 SPP". It stays across connections (RR-34).
+    /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
     model: Model,
@@ -884,7 +885,7 @@ mod tests {
     }
 
     // An uncertain answer says so; "no answer" has no clause. The clause names a message,
-    // not a write (a VALGET is a read), RR-25 D9.
+    // not a write (a VALGET is a read).
     #[test]
     fn an_uncertain_answer_has_the_clause() {
         let mut model = connected_model(vec![
@@ -916,9 +917,10 @@ mod tests {
         ]
     }
 
-    // S2 (RR-25, D7), part 1: for the four values of the switches the startup requests
-    // are exactly the list of D4. The eight keys are the Key IDs of 6.9.11, written by
-    // hand: the six of the GUI, then RXM-RAWX and RXM-SFRBX.
+    // S2, part 1: for the four values of the switches the startup requests are exactly
+    // the list in the doc of `startup_requests`, written here by hand. The eight keys
+    // are the Key IDs of 6.9.11, also by hand: the six of the GUI, then RXM-RAWX and
+    // RXM-SFRBX.
     #[test]
     fn s2_the_startup_requests_are_the_list_of_the_record() {
         let msgout_keys: Vec<KeyId> = [
@@ -1038,7 +1040,7 @@ mod tests {
         }
     }
 
-    // MT1: the raw VALSET follows a started recording only when its switch is on; no
+    // The raw VALSET follows a started recording only when its switch is on; no
     // other event makes it, in particular not a failed recording.
     #[test]
     fn the_raw_valset_follows_a_started_recording_only_when_its_switch_is_on() {
@@ -1113,7 +1115,8 @@ mod tests {
                 .config
                 .preset_active(crate::config_model::Preset::MessagesBeforeConnect)
         );
-        // Now the connect read: it fills P4 and has its own status text.
+        // Now the connect read: it fills `MessagesBeforeConnect` and has
+        // its own status text.
         model.apply(report(connect_tag, answer(Layer::Ram, pairs)));
         assert_eq!(
             model.status,
@@ -1125,7 +1128,7 @@ mod tests {
                 .preset_active(crate::config_model::Preset::MessagesBeforeConnect)
         );
         // A later read that the program makes is not the connect read: no owner takes
-        // it, and the data of P4 do not change.
+        // it, and the data of `MessagesBeforeConnect` do not change.
         let later = model.issue_tag();
         model.note_request(
             later,
@@ -1217,7 +1220,7 @@ mod tests {
         );
     }
 
-    // B3: with no session, a repaint is asked for while a value is younger than 3 s.
+    // With no session, a repaint is asked for while a value is younger than 3 s.
     #[test]
     fn idle_repaint_follows_the_session_and_the_fresh_values() {
         let base = Instant::now();
@@ -1295,9 +1298,9 @@ mod tests {
         assert_eq!(model.history.epochs(now).count(), 2);
     }
 
-    // T11 (RR-34): an SPP update of the current run and a NAV-PVT of the same epoch give one
-    // difference sample in the history, in both orders of arrival; an update of another
-    // run gives none; the status text does not change and no request follows the event.
+    // An SPP update of the current run and a NAV-PVT of the same epoch give one difference
+    // sample in the history, in both orders of arrival; an update of another run gives none;
+    // the status text does not change and no request follows the event.
     #[test]
     fn spp_events_reach_the_model_and_pairs_reach_the_history() {
         use crate::live_spp::SppRun;
@@ -1317,7 +1320,8 @@ mod tests {
         assert!(!model.apply(event));
         let samples: Vec<_> = model.history.differences(now).collect();
         assert_eq!(samples.len(), 1);
-        // The point is 1e-5 deg north of the fix: 1.1057 m (T7 of `history.rs`).
+        // The point is 1e-5 deg north of the fix: 1.1057 m (test
+        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
         assert!((samples[0].1.north - 1.1057).abs() < 1e-3, "{samples:?}");
         assert_eq!(model.status, status);
         // The solution first.

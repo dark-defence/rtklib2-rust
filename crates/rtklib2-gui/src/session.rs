@@ -13,16 +13,15 @@
 //! write is not sent again.
 //!
 //! Every UBX frame that the session writes is made by [`request_frame`] from one typed
-//! [`Request`] and goes through the queue of [`SessionCore`] (RR-23, planner comment
-//! 19116): the next frame goes out only when the waiter is ready and no VALGET poll is
-//! open, so a CFG frame blocks the frames behind it until its UBX-ACK-ACK, its
-//! UBX-ACK-NAK or the timeout. Each request gets exactly one [`RequestReport`] with its
-//! [`Tag`]. On disconnect the queue and the waiter are dropped with the session; a new
-//! connection starts with an empty queue.
+//! [`Request`] and goes through the queue of [`SessionCore`]: the next frame goes out
+//! only when the waiter is ready and no VALGET poll is open, so a CFG frame blocks the
+//! frames behind it until its UBX-ACK-ACK, its UBX-ACK-NAK or the timeout. Each request
+//! gets exactly one [`RequestReport`] with its [`Tag`]. On disconnect the queue and the
+//! waiter are dropped with the session; a new connection starts with an empty queue.
 //!
-//! Safety rule (RR-25): a frame that writes the BBR or Flash layer, deletes
-//! configuration or resets the receiver can be made only from [`UserRequest`], which
-//! the screen model builds only from a button or a confirm dialog.
+//! Safety rule: a frame that writes the BBR or Flash layer, deletes configuration or
+//! resets the receiver can be made only from [`UserRequest`], which the screen model
+//! builds only from a button or a confirm dialog.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -43,12 +42,12 @@ use crate::live_spp::{SppFeed, SppRun, SppUpdate};
 use crate::message::Decoded;
 use crate::recorder::Recorder;
 
-/// Slots of the channel from the I/O thread to the user interface (start value of
-/// RR-22, `untested`). When the channel is full, an event is dropped and counted.
+/// Slots of the channel from the I/O thread to the user interface (start value,
+/// `untested`). When the channel is full, an event is dropped and counted.
 pub(crate) const EVENT_CHANNEL_SIZE: usize = 1024;
 
-/// After this many fast empty reads in a row the port is taken as gone (start value of
-/// the planner change of RR-22, `untested`).
+/// After this many fast empty reads in a row the port is taken as gone (start value,
+/// `untested`).
 pub(crate) const MAX_FAST_EMPTY_READS: u32 = 100;
 
 /// Size of the buffer of one read of the port.
@@ -67,9 +66,8 @@ const THREAD_NAME: &str = "rtklib2-io";
 pub(crate) const MSGOUT_ON: f64 = 1.0;
 
 /// The `CFG-MSGOUT-*_USB` items that the panels need: NAV-PVT, NAV-HPPOSLLH, NAV-DOP,
-/// NAV-SAT and NAV-SIG (decision 3 of RR-23), and MON-RF for the device panel (decision
-/// D1 of RR-24; 3.14.9: MON-RF is periodic or polled, 6.9.11: the value 1 gives one
-/// message for each navigation solution).
+/// NAV-SAT and NAV-SIG, and MON-RF for the device panel (3.14.9: MON-RF is periodic or
+/// polled, 6.9.11: the value 1 gives one message for each navigation solution).
 pub(crate) const GUI_MESSAGE_ITEMS: [KeyInfo; 6] = [
     keys::MSGOUT_UBX_NAV_PVT_USB,
     keys::MSGOUT_UBX_NAV_HPPOSLLH_USB,
@@ -79,8 +77,8 @@ pub(crate) const GUI_MESSAGE_ITEMS: [KeyInfo; 6] = [
     keys::MSGOUT_UBX_MON_RF_USB,
 ];
 
-/// The `CFG-MSGOUT-*_USB` items of the raw measurements: RXM-RAWX and RXM-SFRBX
-/// (decision 3 of RR-23).
+/// The `CFG-MSGOUT-*_USB` items of the raw measurements: RXM-RAWX and
+/// RXM-SFRBX.
 pub(crate) const RAW_MESSAGE_ITEMS: [KeyInfo; 2] = [
     keys::MSGOUT_UBX_RXM_RAWX_USB,
     keys::MSGOUT_UBX_RXM_SFRBX_USB,
@@ -320,7 +318,7 @@ pub(crate) struct StreamStats {
 }
 
 /// Added to the status text of an answer that may belong to an earlier message of the
-/// same kind (RR-23, rule B2; a VALGET is a read, so the text says "message").
+/// same kind (a VALGET is a read, so the text says "message").
 pub(crate) const UNCERTAIN_CLAUSE: &str =
     " (not certain: an earlier message of the same kind had no answer)";
 
@@ -340,17 +338,17 @@ pub(crate) enum RequestOutcome {
     NotSent(String),
 }
 
-/// The one report of a request (RR-25, D3).
+/// The one report of a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequestReport {
     /// The tag of the request.
     pub(crate) tag: Tag,
     /// Class and id of the frame; `None` only for [`RequestOutcome::NotSent`] of a
     /// request whose frame could not be made. The library does not export the ids of
-    /// VALSET, VALDEL and CFG-RST and the program may not spell them (rule X3 of
-    /// RR-13), so there is nothing to name. Nothing is lost: such a request writes no
-    /// frame, so it can have no answer and never enters the uncertainty rule, which
-    /// the core keeps by the class and id of the frame that it made and sent.
+    /// VALSET, VALDEL and CFG-RST and the program may not spell them, so there is
+    /// nothing to name. Nothing is lost: such a request writes no frame, so it can
+    /// have no answer and never enters the uncertainty rule, which the core keeps by
+    /// the class and id of the frame that it made and sent.
     pub(crate) class_id: Option<(u8, u8)>,
     /// How the request ended.
     pub(crate) outcome: RequestOutcome,
@@ -385,9 +383,9 @@ pub(crate) enum Event {
     },
     /// The recording failed and stopped; the connection goes on.
     RecordingFailed(String),
-    /// The live rtklib2 SPP session gave events or changed its counters (RR-34). At most
-    /// one for each read, sent after the reports and before the counters of the stream.
-    /// It is no message: it does not count in the message counts.
+    /// The live rtklib2 SPP session gave events or changed its counters. At most one for
+    /// each read, sent after the reports and before the counters of the stream. It is no
+    /// message: it does not count in the message counts.
     Spp(SppUpdate),
     /// The connection ended. The text says why. This is the last event.
     Disconnected(String),
@@ -404,9 +402,9 @@ pub(crate) enum Command {
     /// Stop the recording and flush the file.
     StopRecording,
     /// Start the live SPP session of this run. It only reads the frames; it writes
-    /// nothing. A running session is dropped first (RR-34).
+    /// nothing. A running session is dropped first.
     StartSpp(SppRun),
-    /// Drop the live SPP session (RR-34).
+    /// Drop the live SPP session.
     StopSpp,
     /// End the connection.
     Disconnect,
@@ -483,7 +481,7 @@ pub(crate) struct SessionCore {
     queue: VecDeque<Queued>,
     /// The frame that the waiter waits for.
     waiting: Option<Waiting>,
-    /// The open VALGET poll. While it is open no frame goes out (RR-59, A4 rule 4).
+    /// The open VALGET poll. While it is open no frame goes out.
     open_poll: Option<OpenPoll>,
     /// Class and id of every frame of this session whose wait ended with `NoAnswer`, or
     /// whose VALGET poll ended without its answer.
@@ -493,8 +491,8 @@ pub(crate) struct SessionCore {
     /// the joined entry marks more later VALGET reports as not certain, never fewer, so
     /// a late answer or a late ACK of an earlier poll can never be taken as certain.
     unanswered: Vec<(u8, u8)>,
-    /// The live SPP session; `None` while the switch of the view is off (RR-34). It gets
-    /// every frame and writes nothing.
+    /// The live SPP session; `None` while the switch of the view is off. It gets every
+    /// frame and writes nothing.
     spp: Option<SppFeed>,
 }
 
@@ -600,7 +598,7 @@ impl SessionCore {
             AckOutcome::Acked | AckOutcome::Rejected => self.unanswered.contains(&VALGET_KIND),
         };
         // A poll that ends without its answer may still get it later: every later
-        // VALGET report of the session is then not certain (rule B2 of RR-23).
+        // VALGET report of the session is then not certain.
         let lost_answer = match result.outcome {
             AckOutcome::NoAnswer => true,
             AckOutcome::Acked => result.answer.is_none(),
@@ -619,7 +617,7 @@ impl SessionCore {
 
     /// Takes bytes from the port that arrived at `now` (time since the connect) and
     /// returns the frames that are complete now. Each frame goes to the open poll and
-    /// to the waiter first and then to the decoder (planner comment 19116, step (a)).
+    /// to the waiter first and then to the decoder (step (a)).
     pub(crate) fn push_bytes(&mut self, bytes: &[u8], now: Duration) -> Received {
         self.bytes_read += bytes.len() as u64;
         self.reader.push(bytes);
@@ -998,7 +996,7 @@ impl<L: ByteLink> Session<L> {
         }
         // At most one update for each read. It is lossy: a full channel drops it and
         // counts it, and the read loop and the recorder never wait for the window. The
-        // next update carries the store and the counters again (RR-34, D4).
+        // next update carries the store and the counters again.
         if let Some(update) = self.core.take_spp_update(arrived) {
             self.sink.send_lossy(Event::Spp(update));
         }
@@ -1245,8 +1243,7 @@ mod tests {
         assert_eq!(reader.skipped_bytes, (nmea_a.len() + nmea_b.len()) as u64);
     }
 
-    // Source: UBX-22008968 R01 3.14.15 and the epic RR-13: the poll that the receiver
-    // answered on 2026-12-05.
+    // Source: UBX-22008968 R01 3.14.15 and a poll that a u-blox receiver answered.
     #[test]
     fn connect_bytes_are_the_mon_ver_poll() {
         assert_eq!(
@@ -1277,9 +1274,8 @@ mod tests {
         assert!(matches!(session.start(), Flow::Stop(_)));
     }
 
-    // Planner change of RR-22 (comment 19086): Ok(n), Ok(0) and Err; only the first
-    // Err ends the session. Each Ok(0) below is a fast empty read; there are far fewer
-    // than MAX_FAST_EMPTY_READS of them.
+    // Ok(n), Ok(0) and Err; only the first Err ends the session. Each Ok(0) below is a
+    // fast empty read; there are far fewer than MAX_FAST_EMPTY_READS of them.
     #[test]
     fn disconnect_on_the_first_error_only() {
         let (bytes, _) = frame_bytes();
@@ -1300,7 +1296,7 @@ mod tests {
         }
     }
 
-    // Planner change of RR-22 (comment 19115): the 100th fast empty read ends it.
+    // The 100th fast empty read ends it.
     #[test]
     fn hundred_fast_empty_reads_end_the_session() {
         let (link, _) = FakeLink::new(vec![]);
@@ -1673,12 +1669,12 @@ mod tests {
         assert_eq!(gui_frame().to_bytes(), GUI_VALSET_BYTES);
     }
 
-    // S1 (RR-25, D7). The hand-written bytes of every kind of request. Sources: the
-    // frame layout of 3.4; the payloads of 3.10.19 (CFG-RST: navBbrMask U2, resetMode
-    // U1, reserved U1), 3.10.24.1 (VALDEL: version 0, layers bit 1 BBR and bit 2 Flash,
-    // two reserved bytes, keys U4), 3.10.25.1 (VALGET: version 0, layer, position U2,
-    // keys U4), 3.10.26.1 (VALSET: version 0, layers bit 0 RAM, bit 1 BBR, bit 2 Flash,
-    // two reserved bytes, key U4 and value); the Key IDs of 6.9.11 (MSGOUT), 6.9.14
+    // S1, part 1: the hand-written bytes of every kind of request. Sources: the frame
+    // layout of 3.4; the payloads of 3.10.19 (CFG-RST: navBbrMask U2, resetMode U1,
+    // reserved U1), 3.10.24.1 (VALDEL: version 0, layers bit 1 BBR and bit 2 Flash, two
+    // reserved bytes, keys U4), 3.10.25.1 (VALGET: version 0, layer, position U2, keys
+    // U4), 3.10.26.1 (VALSET: version 0, layers bit 0 RAM, bit 1 BBR, bit 2 Flash, two
+    // reserved bytes, key U4 and value); the Key IDs of 6.9.11 (MSGOUT), 6.9.14
     // (CFG-NAVSPG-DYNMODEL 0x20110021) and 6.9.28 (CFG-TMODE-MODE 0x20030001). Every
     // checksum was worked out with a separate script and is checked below by a loop.
     const MON_VER_BYTES: [u8; 8] = [0xb5, 0x62, 0x0a, 0x04, 0x00, 0x00, 0x0e, 0x34];
@@ -1711,7 +1707,7 @@ mod tests {
     ];
     /// The polls of CFG-NAVSPG-DYNMODEL for Flash (layer 2) and Default (layer 7), as
     /// 3.10.25 of UBX-22008968 R01 numbers the layers. The sums come from a separate
-    /// script and agree with the reviewer's own hand sums.
+    /// script and agree with sums made by hand.
     const READ_FLASH_DYNMODEL_BYTES: [u8; 16] = [
         0xb5, 0x62, 0x06, 0x8b, 0x08, 0x00, // header
         0x00, 0x02, 0x00, 0x00, // version 0, layer Flash (2), position 0
@@ -1926,7 +1922,7 @@ mod tests {
         }
     }
 
-    /// Every test case of S1: one value of each kind, with the values of the record.
+    /// Every test case for the hand-written bytes above: one value of each kind.
     fn s1_cases() -> Vec<Request> {
         let dynmodel = keys::NAVSPG_DYNMODEL.id;
         let two = cfg::RawValue::new(cfg::ValueSize::One, 2).unwrap();
@@ -2130,9 +2126,9 @@ mod tests {
         assert!(got_rf);
     }
 
-    // Planner comment 19116, test 1 and 2: the VALSET goes out first; the poll that was
-    // queued after it goes out only after the ACK-ACK, in the turn of the ACK; the
-    // report has the class and id of the VALSET and the tag of the request.
+    // The VALSET goes out first; the poll that was queued after it goes out only after
+    // the ACK-ACK, in the turn of the ACK; the report has the class and id of the
+    // VALSET and the tag of the request.
     #[test]
     fn the_valset_goes_out_first_and_the_poll_after_the_ack() {
         let (mut session, events, _commands, written, now) = started_session(
@@ -2210,7 +2206,7 @@ mod tests {
     }
 
     // An ACK that is read in the turn of the deadline still counts: step (a) runs
-    // before step (b) (planner comment 19116, item 5).
+    // before step (b).
     #[test]
     fn an_ack_in_the_turn_of_the_deadline_is_an_answer() {
         let (mut session, events, _commands, _written, now) = started_session(
@@ -2227,7 +2223,7 @@ mod tests {
     }
 
     // The version poll goes out in order with other requests and does not hold the
-    // queue (rule (d)); CFG-RST does not wait either (3.10.19). Each is reported `Sent`.
+    // queue; CFG-RST does not wait either (3.10.19). Each is reported `Sent`.
     #[test]
     fn requests_that_do_not_wait_are_sent_in_order_and_reported_sent() {
         for kind in [
@@ -2283,8 +2279,8 @@ mod tests {
         }
     }
 
-    // Rule (a): the answer then the ACK-ACK, and the ACK-ACK then the answer, each give
-    // one Read report with the answer.
+    // The answer then the ACK-ACK, and the ACK-ACK then the answer, each give one Read
+    // report with the answer.
     #[test]
     fn a_read_gets_one_report_with_the_answer_in_either_order() {
         for answer_first in [true, false] {
@@ -2306,7 +2302,7 @@ mod tests {
         }
     }
 
-    // Rule (b): no frame is written while a poll is open, also after its ACK-ACK.
+    // No frame is written while a poll is open, also after its ACK-ACK.
     #[test]
     fn no_frame_goes_out_while_a_poll_is_open_also_after_its_ack() {
         let (mut session, events, _commands, written, now) = started_session(
@@ -2332,7 +2328,7 @@ mod tests {
         );
     }
 
-    // Rule (c): ACK-ACK and no answer give Read { answer: None, Acked } at 2 s
+    // ACK-ACK and no answer give Read { answer: None, Acked } at 2 s
     // (DEFAULT_ACK_TIMEOUT, counted from the write), and not 1 ms before.
     #[test]
     fn an_acked_poll_without_an_answer_ends_at_the_timeout() {
@@ -2373,8 +2369,8 @@ mod tests {
         );
     }
 
-    // Rule (e): after the ACK-ACK of a VALSET with a CFG-SIGNAL key the next frame waits
-    // 500 ms (SIGNAL_SETTLE, 6.9.23).
+    // After the ACK-ACK of a VALSET with a CFG-SIGNAL key the next frame waits 500 ms
+    // (SIGNAL_SETTLE, 6.9.23).
     #[test]
     fn the_next_frame_waits_half_a_second_after_a_signal_write() {
         let gps = keys::SIGNAL_GPS_ENA;
@@ -2399,9 +2395,9 @@ mod tests {
         );
     }
 
-    // Rule (f): after a VALGET whose poll ended without its answer, the next Read report
-    // is not certain, whichever way the first poll ended; a VALSET stays certain
-    // (another kind).
+    // After a VALGET whose poll ended without its answer, the next Read report is not
+    // certain, whichever way the first poll ended; a VALSET stays certain (another
+    // kind).
     #[test]
     fn a_read_after_a_poll_without_its_answer_is_not_certain() {
         // The first poll gets no ACK at all.
@@ -2506,8 +2502,8 @@ mod tests {
         assert_eq!(reports[1], ack_report(8, AckOutcome::Acked, false));
     }
 
-    // The connect request that cannot be made is reported after `Opened` (the new order
-    // of RR-25): the user sees "Connected" first and then the reason.
+    // The connect request that cannot be made is reported after `Opened`: the user sees
+    // "Connected" first and then the reason.
     #[test]
     fn opened_comes_before_the_report_of_a_startup_request_that_cannot_be_made() {
         let items: Vec<_> = (0..=MAX_ITEMS as u32)
@@ -2537,8 +2533,8 @@ mod tests {
         assert!(written.lock().unwrap().is_empty());
     }
 
-    // Rule (g): a request that cannot make a frame gets one NotSent report and nothing
-    // is written; every other request gets exactly one report with its own tag.
+    // A request that cannot make a frame gets one NotSent report and nothing is
+    // written; every other request gets exactly one report with its own tag.
     #[test]
     fn a_write_with_65_items_gets_not_sent_and_nothing_is_written() {
         let (mut session, events, commands, written, now) = started_session(vec![], vec![]);
@@ -2566,10 +2562,10 @@ mod tests {
         assert_eq!(session.core.queued(), 0);
     }
 
-    // S3 (RR-25, D7): with the startup requests of the program (GUI messages on) the
-    // session writes exactly the VALGET bytes of the record, then (after the ACK-ACK
-    // and the answer) the 42 bytes of the GUI VALSET, then (after its ACK-ACK) the 8
-    // bytes of the MON-VER poll, and nothing else.
+    // S3: with the startup requests of the program (GUI messages on) the session
+    // writes exactly the VALGET bytes `READ_RAM_MSGOUT_BYTES`, then (after the
+    // ACK-ACK and the answer) the 42 bytes of the GUI VALSET, then (after its
+    // ACK-ACK) the 8 bytes of the MON-VER poll, and nothing else.
     #[test]
     fn s3_the_connect_writes_exactly_the_read_the_gui_valset_and_the_version_poll() {
         let options = crate::app::DeviceOptions {
@@ -2706,9 +2702,8 @@ mod tests {
         assert!(reports_of(drain(&events)).contains(&ack_report(0, AckOutcome::Acked, false)));
     }
 
-    // Rule (h): a failed write of a queued frame inside `step` (not in `start`) ends the
-    // session with the write error, and the queue keeps its order (the poll before the
-    // VALSET).
+    // A failed write of a queued frame inside `step` (not in `start`) ends the session
+    // with the write error, and the queue keeps its order (the poll before the VALSET).
     #[test]
     fn a_failed_write_of_a_queued_frame_in_step_ends_the_session() {
         let (mut session, _events, commands, _written, now) = started_session(vec![], vec![]);
@@ -2780,7 +2775,7 @@ mod tests {
         assert!(done.recv_timeout(wait).is_ok(), "dropping the handle hangs");
     }
 
-    // ---- the live SPP session (RR-34) ------------------------------------------------
+    // ---- the live SPP session --------------------------------------------------------
 
     /// Size of the RAWX header: rcvTow (8), week (2), leapS (1), numMeas (1), recStat (1),
     /// version (1), reserved (2) (UBX-22008968 R01, 3.17.6).
@@ -2813,9 +2808,10 @@ mod tests {
         Frame::new(Sfrbx::CLASS, Sfrbx::ID, payload).unwrap()
     }
 
-    /// The made-up stream of T4: three bytes that are no frame, an SFRBX message before the
-    /// first epoch, a RAWX message with week 0 (no epoch), two epochs with no measurement,
-    /// a RAWX message with a broken payload, an SFRBX message and a frame of another kind.
+    /// The made-up stream of the SPP tests: three bytes that are no frame, an SFRBX message
+    /// before the first epoch, a RAWX message with week 0 (no epoch), two epochs with no
+    /// measurement, a RAWX message with a broken payload, an SFRBX message and a frame of
+    /// another kind.
     fn spp_stream() -> Vec<u8> {
         let broken = Frame::new(Rawx::CLASS, Rawx::ID, vec![0u8; 4]).unwrap();
         let other = Frame::new(0x01, 0x00, vec![0u8; 4]).unwrap();
@@ -2835,7 +2831,7 @@ mod tests {
         bytes
     }
 
-    /// T2: the only frame that the SPP switch can cause is the RAM-only VALSET of the two
+    /// The only frame that the SPP switch can cause is the RAM-only VALSET of the two
     /// message outputs. The expected bytes are the hand-written frame `RAW_VALSET_BYTES`
     /// (the layers byte 0x01 is RAM only; the keys 0x209102a7 and 0x20910234 are
     /// CFG-MSGOUT-UBX_RXM_RAWX_USB and CFG-MSGOUT-UBX_RXM_SFRBX_USB, 6.9.11).
@@ -2877,8 +2873,8 @@ mod tests {
             .collect()
     }
 
-    /// T3: with SPP on and a made-up stream, the session writes nothing, sends one update
-    /// of the run after the messages and before the stats, and after `StopSpp` no more.
+    /// With SPP on and a made-up stream, the session writes nothing, sends one update of
+    /// the run after the messages and before the stats, and after `StopSpp` no more.
     #[test]
     fn spp_on_writes_nothing_to_the_port() {
         let stream = spp_stream();
@@ -2920,7 +2916,7 @@ mod tests {
         assert!(written.lock().unwrap().is_empty(), "SPP wrote to the port");
     }
 
-    /// T4 (R2): the events of all updates of a run, joined, are the events of
+    /// The events of all updates of a run, joined, are the events of
     /// `UbxSppSession::push_bytes` on the whole stream, for every split of the stream into
     /// two pieces; the counters of the last update are those of that session except
     /// `reader`. With SPP off the received data is the same and there is no update.
@@ -2967,9 +2963,9 @@ mod tests {
         assert!(on.take_spp_update(arrived).is_none());
     }
 
-    /// T5 (R3): a full channel drops the update and counts it; the recording gets every
-    /// byte. A channel with room for 2 events holds the first two messages of the first
-    /// read; everything else is dropped, also each update.
+    /// A full channel drops the update and counts it; the recording gets every byte. A
+    /// channel with room for 2 events holds the first two messages of the first read;
+    /// everything else is dropped, also each update.
     #[test]
     fn a_full_channel_drops_an_spp_update_and_the_recording_gets_every_byte() {
         let stream = spp_stream();

@@ -1,5 +1,5 @@
 //! Comparison of the RAIM fault detection and exclusion of `rtklib2-core` with the stored
-//! output of the C program `rnx2rtkp` built from the reference commit (task RR-55).
+//! output of the C program `rnx2rtkp` built from the reference commit.
 //!
 //! Source of the expected values: `testdata/reference/spp_raim_off_fault.pos` and
 //! `spp_raim_on_fault.pos` (the solution lines), `spp_raim_off_fault_trace.txt` and
@@ -127,10 +127,10 @@ fn records(epoch: &ObsEpoch) -> Vec<Satellite> {
         .collect()
 }
 
-/// Rule 1 (b) and (c), and rule 2: every C solution line has one Rust solution at its epoch and
-/// none is extra; Q, ns and the bounds of R16 hold; every Rust error has a line `point pos
-/// error` in its epoch block, of the mapped kind, with the time and the GDOP within the
-/// bounds, and every such line has a Rust error. Returns the number of errors.
+/// Every C solution line has one Rust solution at its epoch and none is extra; Q, ns and the
+/// bounds of `assert_pos_line` hold; every Rust error has a line `point pos error` in its epoch
+/// block, of the mapped kind, with the time and the GDOP within the bounds, and every such line
+/// has a Rust error. Returns the number of errors.
 fn compare_with_c(
     name: &str,
     epochs: &[ObsEpoch],
@@ -220,8 +220,8 @@ fn compare_error(name: &str, index: usize, error: &Error, message: &PointErrorMe
     }
 }
 
-/// Rule 1 (a) and (d) to (f) for the run with RAIM on: the lines `excluded by raim`, the
-/// field `raim_excluded`, the lines of the trials and the print of the rms values.
+/// For the run with RAIM on: the lines `excluded by raim`, the field `raim_excluded`,
+/// the lines of the trials and the print of the rms values.
 fn compare_raim_lines(
     epochs: &[ObsEpoch],
     results: &[Result<Solution, Error>],
@@ -304,8 +304,8 @@ fn compare_raim_lines(
     }
 }
 
-/// Rule 1: the fault file with `raim = true`. The solution lines, the errors, the lines of
-/// RAIM and `raim_excluded` agree with `spp_raim_on_fault.pos` and its trace extract.
+/// The fault file with `raim = true`. The solution lines, the errors, the lines of RAIM
+/// and `raim_excluded` agree with `spp_raim_on_fault.pos` and its trace extract.
 #[test]
 fn raim_on_agrees_with_the_c_program() {
     let epochs = fault_epochs();
@@ -325,8 +325,8 @@ fn raim_on_agrees_with_the_c_program() {
     compare_raim_lines(epochs, &results, &blocks);
 }
 
-/// Rule 2: the same file with `raim = false`: the epochs 6 to 15 have no solution in C and
-/// an error in Rust; no line (r1) to (r5); `raim_excluded` is `None` everywhere.
+/// The same file with `raim = false`: the epochs 6 to 15 have no solution in C and an
+/// error in Rust; no line (r1) to (r5); `raim_excluded` is `None` everywhere.
 #[test]
 fn raim_off_agrees_with_the_c_program() {
     let epochs = fault_epochs();
@@ -354,8 +354,8 @@ fn raim_off_agrees_with_the_c_program() {
     }
 }
 
-/// Rule 3: the clean hour with `raim = true`: all 120 epochs agree with `spp_multi_str1.pos`
-/// and nothing is excluded (C never calls `raim_fde` here, `commands.txt`, section 11).
+/// The clean hour with `raim = true`: all 120 epochs agree with `spp_multi_str1.pos` and
+/// nothing is excluded (C never calls `raim_fde` here, `commands.txt`, section 11).
 #[test]
 fn raim_changes_nothing_on_the_clean_hour() {
     let epochs = clean_epochs();
@@ -398,8 +398,8 @@ fn field_lines(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Rule 4: the stored C files differ only by the option file before the first fault: the
-/// first 132 characters of the solution lines of the epochs 1 to 5 are byte equal.
+/// The stored C files differ only by the option file before the first fault: the first
+/// 132 characters of the solution lines of the epochs 1 to 5 are byte equal.
 #[test]
 fn stored_runs_agree_before_the_fault() {
     let off = field_lines("spp_raim_off_fault.pos");

@@ -9,15 +9,15 @@ use rtklib2_formats::ubx::nav::{NavDop, NavHpPosLlh, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Frame, Message};
 
-/// Width of the window of the rate counter (start value of RR-22, `untested`).
+/// Width of the window of the rate counter (start value, `untested`).
 pub(crate) const RATE_WINDOW: Duration = Duration::from_secs(5);
 
-/// A value of the live data that is older than this is shown grey (start value of
-/// RR-23, `untested`).
+/// A value of the live data that is older than this is shown grey (start value,
+/// `untested`).
 pub(crate) const STALE_LIMIT: Duration = Duration::from_secs(3);
 
 /// A frame that the program has looked at. One arm for each message that the program
-/// shows; later tasks add arms.
+/// shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Decoded {
     /// UBX-ACK-ACK.

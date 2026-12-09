@@ -1,11 +1,13 @@
-//! Task RR-98: the one UBX decoder `UbxDecoder` against the test oracle `decode_ubx_log`
-//! (the input loop of the C program `convbin`, `tests/convbin/mod.rs`).
+//! The one UBX decoder `UbxDecoder` against the test oracle `decode_ubx_log` (the input
+//! loop of the C program `convbin`, `tests/convbin/mod.rs`).
 //!
 //! The made-up frames use the layouts of UBX-22008968 R01: UBX-RXM-RAWX is 3.17.6 and
 //! UBX-RXM-SFRBX is 3.17.9.1. The rules of the routing are the module documentation of
 //! `rtklib2_formats::ubx::decoder`. A test here proves that the decoder and the oracle
 //! agree; both use the same message decoders, so it says nothing about the message
-//! decoders (the tests of those are in `src/ubx/`). The local test is the last one.
+//! decoders (the tests of those are in `src/ubx/`). The local test is the last one. Each
+//! assert message of the log checks starts with the id of its check (`D0` to `D6`); search
+//! the id in this file to find the check.
 
 mod common;
 mod convbin;
@@ -53,7 +55,7 @@ const TEST_WEEK: u16 = 2447;
 const TEST_TOW: f64 = 1.0e3;
 /// A class that is not RXM.
 const OTHER_CLASS: u8 = 0x01;
-/// The piece sizes of the epic: 1, 7 and 4096 bytes.
+/// The piece sizes: 1, 7 and 4096 bytes.
 const PIECE_SIZES: [usize; 3] = [1, 7, 1 << 12];
 
 fn rawx_frame(week: u16, tow: f64, measurements: &[[u8; RAWX_MEASUREMENT_LEN]]) -> Vec<u8> {
@@ -156,9 +158,9 @@ fn early_nav_count(events: &[RawEvent]) -> usize {
         .count()
 }
 
-/// Rule 2: the events of `UbxDecoder` are the epochs and the navigation events of the
-/// oracle, in the same order, also with pieces of 1, 7 and 4096 bytes and with frames
-/// that the caller cuts. The premises make the comparison not empty: epochs with and
+/// The events of `UbxDecoder` are the epochs and the navigation events of the oracle,
+/// in the same order, also with pieces of 1, 7 and 4096 bytes and with frames that
+/// the caller cuts. The premises make the comparison not empty: epochs with and
 /// without satellites, navigation events before and after the first epoch.
 #[test]
 fn events_equal_the_oracle_for_every_piece_size() {
@@ -201,7 +203,7 @@ fn events_equal_the_oracle_for_every_piece_size() {
     assert_eq!(frame_events, whole_events);
 }
 
-/// M1: the time that the SFRBX decoder gets. Early messages (before the first epoch) are
+/// The time that the SFRBX decoder gets. Early messages (before the first epoch) are
 /// decoded with the time of the first epoch, later ones with the time of the last epoch.
 /// The log: an ephemeris of G05 (IODE 49), an epoch of week 2000, an epoch of week 3100,
 /// an ephemeris of G05 (IODE 50). The week bits of the ephemeris are 976. Expected weeks
@@ -209,9 +211,9 @@ fn events_equal_the_oracle_for_every_piece_size() {
 /// (`src/rtkcmn.c:2029-2035`, used at `src/rcvraw.c:1084`), with the epoch time in place
 /// of the computer clock (`full_week` in `src/navmsg/gps_lnav.rs`). By hand, as in the doc
 /// of `decode_ubx_log_decodes_gps_subframes_before_the_first_epoch` (`convbin_rules.rs`):
-/// 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 = 2000; 976 with
-/// w = 3100 gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the early message gives
-/// 2000 (the time of the first epoch, not 3024 of the last) and the later one 3024.
+/// 976 with w = 2000 gives 976 + (2000 - 976 + 1) / 1024 * 1024 = 2000; 976 with w = 3100
+/// gives 976 + (3100 - 976 + 1) / 1024 * 1024 = 3024. So the early message gives 2000 (the
+/// time of the first epoch, not 3024 of the last) and the later one 3024.
 #[test]
 fn subframes_take_the_time_of_the_first_then_the_last_epoch() {
     let mut bytes = ephemeris_frames(5, 49, 1);
@@ -272,9 +274,9 @@ fn counters_follow_the_frames() {
     assert_eq!(stats.reader.skipped_bytes, 3);
 }
 
-/// F4 of A1: the queue holds `EARLY_SUBFRAME_LIMIT` messages. The first message is one
-/// that the decoder rejects: it counts as bad when it is kept (when the queue holds
-/// the limit) and as dropped when one message more came.
+/// The queue holds `EARLY_SUBFRAME_LIMIT` messages. The first message is one that the
+/// decoder rejects: it counts as bad when it is kept (when the queue holds the limit)
+/// and as dropped when one message more came.
 #[test]
 fn waiting_queue_has_a_limit() {
     for (extra, bad, dropped) in [(0, 1, 0), (1, 0, 1)] {
@@ -312,20 +314,19 @@ fn glonass_channel_comes_from_rawx() {
     assert_eq!(decoder.glonass_channel(satellite(System::Gps, 5)), None);
 }
 
-/// Rule E12: a caller of another crate builds the decoder with `new` and `default`, and
-/// the counters of a fresh decoder are zero.
+/// A caller of another crate builds the decoder with `new` and `default`, and the
+/// counters of a fresh decoder are zero.
 #[test]
 fn decoder_is_built_by_new_and_default() {
     assert_eq!(UbxDecoder::new().stats(), DecoderStats::default());
     assert_eq!(UbxDecoder::default().stats(), DecoderStats::default());
 }
 
-/// Rule 3 (E8): for the local log, the epochs and the navigation events of `UbxDecoder`
-/// equal those of `decode_ubx_log`. The log has fewer than `EARLY_SUBFRAME_LIMIT`
-/// messages before its first epoch when this passes (rule F4: if not, stop). The test
-/// prints no value.
+/// For the local log, the epochs and the navigation events of `UbxDecoder` equal those
+/// of `decode_ubx_log`. The log has fewer than `EARLY_SUBFRAME_LIMIT` messages before
+/// its first epoch when this passes. The test prints no value.
 #[test]
-#[ignore = "local data (Q3)"]
+#[ignore = "local data"]
 fn local_ubx_decoder_matches_oracle() {
     quiet_panics();
     let folder = common::local_testdata_dir();

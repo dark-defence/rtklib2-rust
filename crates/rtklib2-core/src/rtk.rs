@@ -3,15 +3,15 @@
 //! Relative positioning (RTK) with a rover and a base station: the options, the public
 //! types, and the building blocks of the float engine.
 //!
-//! Slice S4 ports the float path of the C functions `rtkpos` and `relpos`
+//! This module ports the float path of the C functions `rtkpos` and `relpos`
 //! (`src/rtkpos.c:2346` and `1977`), without ambiguity resolution: the rover and base
-//! observations give zero-difference residuals (`zdres`), double differences (`ddres`),
-//! a time update of the states (`udstate`, with the cycle slip detection `detslp_*`) and
-//! a Kalman filter measurement update (`filter`, `src/rtkcmn.c:1479`). The C chain of one
-//! epoch is `rtkpos`, then `pntpos` for the rover (not when the variance of the first
-//! position state is negative or NaN, `src/rtkpos.c:2373`), then `relpos` with `udstate`, the
-//! iterations of `zdres`, `ddres` and `filter`, the post-fit `ddres` and `valpos`. A solution
-//! is a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! observations give zero-difference residuals (`zdres`), double differences (`ddres`), a time
+//! update of the states (`udstate`, with the cycle slip detection `detslp_*`) and a Kalman
+//! filter measurement update (`filter`, `src/rtkcmn.c:1479`). The C chain of one epoch is
+//! `rtkpos`, then `pntpos` for the rover (not when the variance of the first position state is
+//! negative or NaN, `src/rtkpos.c:2373`), then `relpos` with `udstate`, the iterations of
+//! `zdres`, `ddres` and `filter`, the post-fit `ddres` and `valpos`. A solution is a float
+//! solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
 //! [`RtkOptions::output_single`] it can be a single point solution when `relpos` ends early or
 //! its iteration fails (`src/rtkpos.c:2096-2099`, `2231`).
 //!
@@ -781,7 +781,7 @@ impl RtkOptions {
     /// valid), `snr_max` (dB-Hz, only its difference to the SNR is used, `src/rtkpos.c:437`)
     /// and `min_lock` (the lock count of a new bias is `-min_lock`, `src/rtkpos.c:856`).
     /// A value of 0 passes for the ratios and standard deviations; what a ratio of 0 does
-    /// is the rule of C `varerr` (`src/rtkpos.c:401-447`), ported by RR-66.
+    /// is the rule of C `varerr` (`src/rtkpos.c:401-447`).
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1041,8 +1041,8 @@ mod tests {
     use super::*;
     use core::f64::consts::PI;
 
-    /// Rule 1: every default is the C value, with the C line of `prcopt_default`
-    /// printed at the reference commit on 2026-12-06.
+    /// Every default is the C value, with the C line of `prcopt_default` at the
+    /// reference commit.
     #[test]
     fn default_options_equal_the_c_defaults() {
         let o = RtkOptions::default();
@@ -1092,7 +1092,7 @@ mod tests {
         assert_eq!(o.acceleration_variance_limit, 0.25); // 218 thresar[1]
     }
 
-    /// Rule 2: the default is accepted.
+    /// The default is accepted.
     #[test]
     fn validate_accepts_the_default() {
         assert_eq!(RtkOptions::default().validate(), Ok(()));
@@ -1112,213 +1112,213 @@ mod tests {
         assert_eq!(o.validate(), Err(Error::InvalidOptions));
     }
 
-    /// Rule 2: zero frequencies.
+    /// Zero frequencies.
     #[test]
     fn validate_rejects_zero_frequencies() {
         rejects(|o| o.frequencies = 0);
     }
 
-    /// Rule 2: five frequencies.
+    /// Five frequencies.
     #[test]
     fn validate_rejects_five_frequencies() {
         rejects(|o| o.frequencies = 5);
     }
 
-    /// Rule 2: zero iterations.
+    /// Zero iterations.
     #[test]
     fn validate_rejects_zero_iterations() {
         rejects(|o| o.iterations = 0);
     }
 
-    /// Rule 2: a nan elevation mask.
+    /// A nan elevation mask.
     #[test]
     fn validate_rejects_a_nan_elevation_mask() {
         rejects(|o| o.elevation_mask = f64::NAN);
     }
 
-    /// Rule 2: an infinite snr max.
+    /// An infinite snr max.
     #[test]
     fn validate_rejects_an_infinite_snr_max() {
         rejects(|o| o.snr_max = f64::INFINITY);
     }
 
-    /// Rule 2: a nan max age.
+    /// A nan max age.
     #[test]
     fn validate_rejects_a_nan_max_age() {
         rejects(|o| o.max_age = f64::NAN);
     }
 
-    /// Rule 2: an infinite bias std.
+    /// An infinite bias std.
     #[test]
     fn validate_rejects_an_infinite_bias_std() {
         rejects(|o| o.bias_std = f64::INFINITY);
     }
 
-    /// Rule 2: a nan error ratio.
+    /// A nan error ratio.
     #[test]
     fn validate_rejects_a_nan_error_ratio() {
         rejects(|o| o.error_ratio[3] = f64::NAN);
     }
 
-    /// Rule 2: a nan gf threshold.
+    /// A nan gf threshold.
     #[test]
     fn validate_rejects_a_nan_gf_threshold() {
         rejects(|o| o.slip_threshold_gf = Some(f64::NAN));
     }
 
-    /// Rule 2: an infinite baseline length.
+    /// An infinite baseline length.
     #[test]
     fn validate_rejects_an_infinite_baseline_length() {
         rejects(|o| o.baseline = Some(BaselineConstraint::new(f64::INFINITY, 1.0)));
     }
 
-    /// Rule 2: a negative bias std.
+    /// A negative bias std.
     #[test]
     fn validate_rejects_a_negative_bias_std() {
         rejects(|o| o.bias_std = -1.0);
     }
 
-    /// Rule 2: a negative ionosphere std.
+    /// A negative ionosphere std.
     #[test]
     fn validate_rejects_a_negative_ionosphere_std() {
         rejects(|o| o.ionosphere_std = -1.0);
     }
 
-    /// Rule 2: a negative troposphere std.
+    /// A negative troposphere std.
     #[test]
     fn validate_rejects_a_negative_troposphere_std() {
         rejects(|o| o.troposphere_std = -1.0);
     }
 
-    /// Rule 2: a negative bias noise.
+    /// A negative bias noise.
     #[test]
     fn validate_rejects_a_negative_bias_noise() {
         rejects(|o| o.bias_noise = -1e-4);
     }
 
-    /// Rule 2: a negative ionosphere noise.
+    /// A negative ionosphere noise.
     #[test]
     fn validate_rejects_a_negative_ionosphere_noise() {
         rejects(|o| o.ionosphere_noise = -1e-4);
     }
 
-    /// Rule 2: a negative troposphere noise.
+    /// A negative troposphere noise.
     #[test]
     fn validate_rejects_a_negative_troposphere_noise() {
         rejects(|o| o.troposphere_noise = -1e-4);
     }
 
-    /// Rule 2: a negative horizontal acceleration noise.
+    /// A negative horizontal acceleration noise.
     #[test]
     fn validate_rejects_a_negative_horizontal_acceleration_noise() {
         rejects(|o| o.acceleration_noise_horizontal = -0.1);
     }
 
-    /// Rule 2: a negative vertical acceleration noise.
+    /// A negative vertical acceleration noise.
     #[test]
     fn validate_rejects_a_negative_vertical_acceleration_noise() {
         rejects(|o| o.acceleration_noise_vertical = -0.1);
     }
 
-    /// Rule 2: a negative error ratio.
+    /// A negative error ratio.
     #[test]
     fn validate_rejects_a_negative_error_ratio() {
         rejects(|o| o.error_ratio[2] = -300.0);
     }
 
-    /// Rule 2: a negative acceleration variance limit.
+    /// A negative acceleration variance limit.
     #[test]
     fn validate_rejects_a_negative_acceleration_variance_limit() {
         rejects(|o| o.acceleration_variance_limit = -0.25);
     }
 
-    /// Rule 2: a negative max age.
+    /// A negative max age.
     #[test]
     fn validate_rejects_a_negative_max_age() {
         rejects(|o| o.max_age = -30.0);
     }
 
-    /// Rule 2: a negative phase innovation limit.
+    /// A negative phase innovation limit.
     #[test]
     fn validate_rejects_a_negative_phase_innovation_limit() {
         rejects(|o| o.max_innovation_phase = -5.0);
     }
 
-    /// Rule 2: a negative code innovation limit.
+    /// A negative code innovation limit.
     #[test]
     fn validate_rejects_a_negative_code_innovation_limit() {
         rejects(|o| o.max_innovation_code = -30.0);
     }
 
-    /// Rule 2: a negative phase error.
+    /// A negative phase error.
     #[test]
     fn validate_rejects_a_negative_phase_error() {
         rejects(|o| o.phase_error = -0.003);
     }
 
-    /// Rule 2: a negative phase error elevation.
+    /// A negative phase error elevation.
     #[test]
     fn validate_rejects_a_negative_phase_error_elevation() {
         rejects(|o| o.phase_error_elevation = -0.003);
     }
 
-    /// Rule 2: a negative phase error baseline.
+    /// A negative phase error baseline.
     #[test]
     fn validate_rejects_a_negative_phase_error_baseline() {
         rejects(|o| o.phase_error_baseline = -1.0);
     }
 
-    /// Rule 2: a negative snr error.
+    /// A negative snr error.
     #[test]
     fn validate_rejects_a_negative_snr_error() {
         rejects(|o| o.snr_error = -1.0);
     }
 
-    /// Rule 2: a negative clock stability.
+    /// A negative clock stability.
     #[test]
     fn validate_rejects_a_negative_clock_stability() {
         rejects(|o| o.clock_stability = -5e-12);
     }
 
-    /// Rule 2: a negative gf threshold.
+    /// A negative gf threshold.
     #[test]
     fn validate_rejects_a_negative_gf_threshold() {
         rejects(|o| o.slip_threshold_gf = Some(-0.05));
     }
 
-    /// Rule 2: a negative doppler threshold.
+    /// A negative doppler threshold.
     #[test]
     fn validate_rejects_a_negative_doppler_threshold() {
         rejects(|o| o.slip_threshold_doppler = Some(-1.0));
     }
 
-    /// Rule 2: a negative baseline length.
+    /// A negative baseline length.
     #[test]
     fn validate_rejects_a_negative_baseline_length() {
         rejects(|o| o.baseline = Some(BaselineConstraint::new(-1.0, 1.0)));
     }
 
-    /// Rule 2: a negative baseline sigma.
+    /// A negative baseline sigma.
     #[test]
     fn validate_rejects_a_negative_baseline_sigma() {
         rejects(|o| o.baseline = Some(BaselineConstraint::new(1.0, -1.0)));
     }
 
-    /// Rule 2: a negative infinity in a field that may be negative.
+    /// A negative infinity in a field that may be negative.
     #[test]
     fn validate_rejects_a_negative_infinite_elevation_mask() {
         rejects(|o| o.elevation_mask = f64::NEG_INFINITY);
     }
 
-    /// Rule 2: a negative error ratio of the first frequency.
+    /// A negative error ratio of the first frequency.
     #[test]
     fn validate_rejects_a_negative_error_ratio_of_the_first_frequency() {
         rejects(|o| o.error_ratio[0] = -300.0);
     }
 
-    /// D28: `Rtk::new` takes the default options and, each one alone, the baseline constraint
-    /// and the base interpolation (RR-71: before, both gave `InvalidOptions`); the new view of
-    /// a fresh engine is empty. It still rejects an invalid option (`validate` runs first).
+    /// `Rtk::new` takes the default options and, each one alone, the baseline constraint and
+    /// the base interpolation; the new view of a fresh engine is empty. It still rejects an
+    /// invalid option (`validate` runs first).
     #[test]
     fn new_accepts_the_baseline_constraint_and_the_base_interpolation() {
         assert!(Rtk::new(RtkOptions::default()).is_ok());
@@ -1342,8 +1342,8 @@ mod tests {
         assert_eq!(Rtk::new(invalid).unwrap_err(), Error::InvalidOptions);
     }
 
-    /// RR-81, rule R1: `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3
-    /// frequencies (C `rtkinit` takes every `ionoopt`).
+    /// `Rtk::new` takes the ionosphere-free combination with 1, 2 and 3 frequencies (C
+    /// `rtkinit` takes every `ionoopt`).
     #[test]
     fn new_accepts_the_ionosphere_free_combination() {
         for frequencies in 1..=3 {
@@ -1356,7 +1356,7 @@ mod tests {
         }
     }
 
-    /// RR-70, rule R1: `Rtk::new` takes both estimated troposphere options. C `rtkinit`
+    /// `Rtk::new` takes both estimated troposphere options. C `rtkinit`
     /// (`src/rtkpos.c:2241-2273`) takes every `tropopt`.
     #[test]
     fn new_accepts_the_estimated_troposphere() {
@@ -1369,7 +1369,7 @@ mod tests {
         }
     }
 
-    /// RR-80, rule R1: `Rtk::new` takes the estimated ionosphere. C `rtkinit`
+    /// `Rtk::new` takes the estimated ionosphere. C `rtkinit`
     /// (`src/rtkpos.c:2241-2273`) takes every `ionoopt`.
     #[test]
     fn new_accepts_the_estimated_ionosphere() {
@@ -1396,8 +1396,8 @@ mod tests {
         Satellite::new(System::Gps, prn).unwrap()
     }
 
-    /// RR-80, rule R6, C 282: `satellites()` gives the state `Ionosphere` of a satellite as
-    /// `Some`; a state set to 0.0 with `set_zero` and a track without the state give `None`.
+    /// C 282: `satellites()` gives the state `Ionosphere` of a satellite as `Some`; a state
+    /// set to 0.0 with `set_zero` and a track without the state give `None`.
     #[test]
     fn satellites_gives_the_ionosphere_state() {
         let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
@@ -1414,11 +1414,11 @@ mod tests {
         assert_eq!(values, [Some(0.00390625), None, None]);
     }
 
-    /// RR-75, `satellites()`: each field is the one that C `$SAT` prints (`src/rtkpos.c:306-317`
-    /// and the field rules of the task): the order of the satellites, the angles as `Some`
-    /// only when known, the slip bits `slip & (LLI_SLIP|LLI_HALFC)` (315), `None` for a zero
-    /// SNR, a zero bias and a zero bias variance, and a bias of 0 (`set_zero`) that keeps its
-    /// variance (`bias` `None`, `bias_variance` `Some`).
+    /// `satellites()`: each field is the one that C `$SAT` prints (`src/rtkpos.c:306-317`): the
+    /// order of the satellites, the angles as `Some` only when known, the slip bits
+    /// `slip & (LLI_SLIP|LLI_HALFC)` (315), `None` for a zero SNR, a zero bias and a zero bias
+    /// variance, and a bias of 0 (`set_zero`) that keeps its variance (`bias` `None`,
+    /// `bias_variance` `Some`).
     #[test]
     fn satellites_maps_each_track_as_c_prints_it() {
         let mut rtk = Rtk::new(RtkOptions {
@@ -1476,7 +1476,7 @@ mod tests {
         );
     }
 
-    /// RR-81, rule R7, C 225-229: with the ionosphere-free combination each satellite has one
+    /// C 225-229: with the ionosphere-free combination each satellite has one
     /// `FrequencyStatus`, the one of slot 0 with the bias state of slot 0 (in m); without it
     /// each satellite has one for every used frequency.
     #[test]
@@ -1500,8 +1500,8 @@ mod tests {
         }
     }
 
-    /// RR-75: a new engine has empty views; the position block is `Some` after `init` of the
-    /// three position states and the other blocks stay `None`.
+    /// A new engine has empty views; the position block is `Some` after `init` of the three
+    /// position states and the other blocks stay `None`.
     #[test]
     fn a_new_engine_has_empty_views() {
         let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
@@ -1525,9 +1525,9 @@ mod tests {
         );
     }
 
-    /// RR-70, rule R6: the troposphere of a receiver is `Some([x0, x1, x2])` when its zenith
-    /// wet delay state is held (C `$TROP`, `src/rtkpos.c:286-293`, the keys of `udtrop`
-    /// 611-616), and `None` otherwise; a gradient that is not held is 0.0.
+    /// The troposphere of a receiver is `Some([x0, x1, x2])` when its zenith wet delay state
+    /// is held (C `$TROP`, `src/rtkpos.c:286-293`, the keys of `udtrop` 611-616), and `None`
+    /// otherwise; a gradient that is not held is 0.0.
     #[test]
     fn states_view_gives_the_troposphere_states() {
         let mut rtk = Rtk::new(RtkOptions::default()).unwrap();

@@ -12,7 +12,7 @@
 //! STR1: `testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx` and
 //! `testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx`.
 //!
-//! The rule tests at the end change copies of the navigation data and of the epochs and
+//! The tests at the end change copies of the navigation data and of the epochs and
 //! compare the engine with the stored C solutions or with itself; each says which C line
 //! defines the rule.
 
@@ -92,9 +92,9 @@ fn run(systems: &[System], epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<
     epochs.iter().map(|epoch| spp.solve(epoch, nav)).collect()
 }
 
-/// Rule 1 and the common part of rule 2: every C line has one solution at its epoch and
-/// none is extra; Q and ns are equal; time, position and the six standard deviations are
-/// within the bounds of the S2 tests (R16). Returns the solutions.
+/// Every C line has one solution at its epoch and none is extra; Q and ns are equal;
+/// time, position and the six standard deviations are within the bounds of
+/// `assert_pos_line`, as in `spp_reference.rs`. Returns the solutions.
 fn compare_run(name: &str, systems: &[System]) -> Vec<Solution> {
     let epochs = epochs();
     assert_eq!(epochs.len(), EPOCHS);
@@ -122,7 +122,7 @@ fn compare_run(name: &str, systems: &[System]) -> Vec<Solution> {
     solutions
 }
 
-/// Rule 1: `spp_multi_str1.pos`, the systems of `-sys G,R,E,J,C`.
+/// `spp_multi_str1.pos`, the systems of `-sys G,R,E,J,C`.
 #[test]
 fn five_systems_agree_with_the_c_program() {
     let solutions = compare_run("spp_multi_str1.pos", &SYSTEMS_WITH_GPS);
@@ -144,10 +144,10 @@ fn five_systems_agree_with_the_c_program() {
     }
 }
 
-/// Rule 2: `spp_nogps_str1.pos`, the systems of `-sys R,E,J,C`: no GPS satellite, so the
-/// clock of GPS is not estimated: `clock_bias` is 0.0 (C ties `x[3]` by the constraint row
-/// of column 3, `src/pntpos.c:362-367`, so its update is 0 up to rounding and nothing of it
-/// is printed; the engine does not estimate it) and the time of the solution is the
+/// `spp_nogps_str1.pos`, the systems of `-sys R,E,J,C`: no GPS satellite, so the clock of
+/// GPS is not estimated: `clock_bias` is 0.0 (C ties `x[3]` by the constraint row of column
+/// 3, `src/pntpos.c:362-367`, so its update is 0 up to rounding and nothing of it is
+/// printed; the engine does not estimate it) and the time of the solution is the
 /// observation time (`src/pntpos.c:441`).
 #[test]
 fn four_systems_without_gps_agree_with_the_c_program() {
@@ -189,8 +189,8 @@ fn qzss(number: u8) -> Satellite {
         .expect("a valid QZSS satellite id")
 }
 
-/// The C satellite number of a satellite, found in the table of `satellite_of_c_number`
-/// (R17), so that the test has no number of its own.
+/// The C satellite number of a satellite, found in the table of
+/// `satellite_of_c_number`, so that the test has no number of its own.
 fn c_number_of(satellite: Satellite) -> u8 {
     (1..=u8::MAX)
         .find(|number| satellite_of_c_number(*number) == Some(satellite))
@@ -204,13 +204,13 @@ fn distance_to_line(solution: &Solution, line: &PosLine) -> f64 {
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
-/// Rule 3: C takes the group delay of the first record of a satellite (`gettgd`,
+/// C takes the group delay of the first record of a satellite (`gettgd`,
 /// `src/pntpos.c:89-92`, which does not call `seleph`). In a copy of the navigation data
 /// every Galileo record gets the group delay of the record that `select` gives for the
 /// first epoch (the rule of the selected record). Then the first-epoch position differs
 /// from the C line by more than `10 * POSITION_BOUND`, and the first-record rule of the
-/// engine (rule 1) is the one that matches C. Satellites without a selected record keep
-/// their records.
+/// engine is the one that matches C. Satellites without a selected record keep their
+/// records.
 #[test]
 fn the_group_delay_of_the_selected_record_does_not_match_c() {
     let time = epochs()[0].time;
@@ -262,9 +262,9 @@ fn epochs_with_trace_line(number: u8) -> Vec<bool> {
         .collect()
 }
 
-/// Rule 4 (a): J02, J03 and J07 have `svh` 1 in the file. `satexclude` masks the bit 0 of
-/// QZSS (`svh&=0xFE`, `src/rtkcmn.c:542`), so C uses them; with `svh` 0 the solutions are
-/// the same to the last bit. A rule `svh != 0` for QZSS would drop three satellites in the
+/// J02, J03 and J07 have `svh` 1 in the file. `satexclude` masks the bit 0 of QZSS
+/// (`svh&=0xFE`, `src/rtkcmn.c:542`), so C uses them; with `svh` 0 the solutions are the
+/// same to the last bit. A rule `svh != 0` for QZSS would drop three satellites in the
 /// original data and give another `ns`.
 #[test]
 fn qzss_health_bit_zero_changes_nothing() {
@@ -289,7 +289,7 @@ fn qzss_health_bit_zero_changes_nothing() {
     }
 }
 
-/// Rule 4 (b): E14 (C number 73) has `svh` 16 in the file, so C excludes it (`svh!=0`,
+/// E14 (C number 73) has `svh` 16 in the file, so C excludes it (`svh!=0`,
 /// `src/rtkcmn.c:548-551`). With `svh` 0 in all its records it is used in the epochs where
 /// the trace has a `4 satposs` line of it, so `ns` is larger by 1 there, and the same in
 /// the other epochs. The test prints the count of the epochs.
@@ -336,12 +336,12 @@ fn without_selection() -> Vec<ObsEpoch> {
         .collect()
 }
 
-/// Rule 4 (c): J04, J08 and J09 have no `C1C` (the selected code of index 0 for QZSS) but
-/// another code of index 0 has a value. With the selection of the reader C does not use
-/// them (`P[0]` is 0, `prange`, `src/pntpos.c:123`), so `svh` 0 changes nothing, to the
-/// last bit. Without a selection the best code is the pseudorange: then J08 (16.9 degrees)
-/// and J09 (36.5 degrees) are above the mask and a copy with `svh` 0 has a larger `ns` than
-/// the unchanged data (where C excludes them as unhealthy) in at least one epoch.
+/// J04, J08 and J09 have no `C1C` (the selected code of index 0 for QZSS) but another code
+/// of index 0 has a value. With the selection of the reader C does not use them (`P[0]` is
+/// 0, `prange`, `src/pntpos.c:123`), so `svh` 0 changes nothing, to the last bit. Without a
+/// selection the best code is the pseudorange: then J08 (16.9 degrees) and J09 (36.5
+/// degrees) are above the mask and a copy with `svh` 0 has a larger `ns` than the unchanged
+/// data (where C excludes them as unhealthy) in at least one epoch.
 #[test]
 fn a_blank_selected_code_is_not_used_but_the_best_code_is() {
     let numbers = [4, 8, 9];
@@ -397,10 +397,10 @@ fn a_blank_selected_code_is_not_used_but_the_best_code_is() {
     assert!(larger >= 1);
 }
 
-/// A rule test of the option `systems`: a satellite of a system that is not in the list is
-/// not used, placed where its row changes the solution (the satellites of the system are
-/// used in the C runs of rule 1), and the order and repeats of the list have no meaning. The
-/// C line is `postpos`, `src/postpos.c:457-461`.
+/// A test of the option `systems`: a satellite of a system that is not in the list is not
+/// used, placed where its row changes the solution (the satellites of the system are used in
+/// the C run of `five_systems_agree_with_the_c_program`), and the order and repeats of the
+/// list have no meaning. The C line is `postpos`, `src/postpos.c:457-461`.
 #[test]
 fn a_system_that_is_not_in_the_list_is_not_used() {
     let epoch = &epochs()[0];

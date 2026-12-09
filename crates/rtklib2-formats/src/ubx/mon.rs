@@ -357,9 +357,9 @@ mod tests {
     // check mark in column M): `00190000`, `EXT CORE 1.00 (61b2dd)`, `ROM BASE
     // 0x118B2060`, `FWVER=HPG 1.12`, `PROTVER=34.00`, `MOD=ZED-F9P`,
     // `GPS;GLO;GAL;BDS`, `SBAS;QZSS`. Section 1.2, page 17, pairs `HPG 1.32` with
-    // `EXT CORE 1.00 (0fa0ae)` and protocol 27.31. Facts of the epic RR-13 (the
-    // reply of the receiver of the operator, 220 bytes, polled on 2026-12-05):
-    // `FWVER=HPG 1.32`, `PROTVER=27.31`, `MOD=ZED-F9P`, hardware `00190000`.
+    // `EXT CORE 1.00 (0fa0ae)` and protocol 27.31. Values of the reply of a test
+    // receiver (220 bytes): `FWVER=HPG 1.32`, `PROTVER=27.31`, `MOD=ZED-F9P`,
+    // hardware `00190000`.
 
     fn ver_payload(software: &str, extensions: &[&str]) -> Vec<u8> {
         let mut p = field(software, 30);
@@ -397,7 +397,7 @@ mod tests {
     fn mon_ver_receiver_of_the_operator() {
         // Page 17 of the document: `EXT CORE 1.00 (0fa0ae)` and `PROTVER` 27.31 go
         // with `HPG 1.32`. The other strings are the ones of the document list
-        // above and the facts of the epic RR-13.
+        // above and the values of the receiver reply.
         let payload = ver_payload(
             "EXT CORE 1.00 (0fa0ae)",
             &[

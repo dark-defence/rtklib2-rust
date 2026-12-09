@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(s.code(System::Gps, 0), None);
         let sat = gps5(vec![signal(Code::L1Z, Some(2.0e7))]);
         assert_eq!(sat.pseudorange(0, Some(&s)), None);
-        // The per-satellite rule still returns the lone code (S2 behavior).
+        // The per-satellite rule still returns the lone code.
         assert_eq!(sat.pseudorange(0, None), Some((Code::L1Z, 2.0e7)));
         // A code with a priority beats it in the list.
         let s = selection(System::Gps, &[Code::L1Z, Code::L1X]);
@@ -733,9 +733,9 @@ mod tests {
         }
     }
 
-    // Rule O1 source: `set_index` puts only the types of the selected code into the slot of
-    // the index (`src/rinex.c:1034-1036`, printed 2026-12-06), so `D[0]` of a record is the
-    // Doppler of the selected code only (the pseudorange rule is the same). Values are inputs.
+    // Source: `set_index` puts only the types of the selected code into the slot of the index
+    // (`src/rinex.c:1034-1036`), so `D[0]` of a record is the Doppler of the selected code
+    // only (the pseudorange rule is the same). Values are inputs.
     #[test]
     fn o1_doppler_with_a_selection_is_the_one_of_the_selected_code() {
         let s = selection(System::Gps, &[Code::L1C, Code::L1W]);
@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(both.doppler(1, Some(&s)), None);
     }
 
-    // Rule O2 source: for RINEX 2.11 and earlier every type of the index goes to the slot
+    // Source: for RINEX 2.11 and earlier every type of the index goes to the slot
     // (`src/rinex.c:850`, `913-926`); `D1` is converted to code 1C (`convcode`,
     // `src/rinex.c:318-324`) and `P1` to 1W (`src/rinex.c:270-273`). A record with `C1` blank,
     // `P1` and `D1` has the code of `P1` and the Doppler of `D1`.

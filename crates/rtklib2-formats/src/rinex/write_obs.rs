@@ -4,7 +4,7 @@
 //!
 //! Port of `outrnxobsh` (header, `src/rinex.c:2280-2355`) and `outrnxobsb` (epoch,
 //! `src/rinex.c:2472-2594`) with their helpers. Text goes into `core::fmt::Write`; no
-//! file, no clock (epic D3, D9). Versions 2.10, 2.11, 2.12, 3.00 to 3.05.
+//! file, no clock. Versions 2.10, 2.11, 2.12, 3.00 to 3.05.
 //!
 //! Version 2 mask rule (`src/rinex.c:2497-2501`, `2529-2531`): satellite filter uses GPS
 //! mask and GPS type list for every system; field write uses mask of satellite system.
@@ -16,7 +16,7 @@
 //! * KD-O1: text field cut and padded by chars; C counts bytes (`%-20.20s`). Same for
 //!   ASCII.
 //! * KD-O2: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
-//!   [`Error::UnsupportedVersion`]. C writes any number (epic D8).
+//!   [`Error::UnsupportedVersion`]. C writes any number.
 //! * KD-O3: type list that does not fit version, or type text that is not 2 or 3 ASCII
 //!   chars, gives [`Error::ObsTypes`]. C has one list for version 2, takes text as is.
 //! * KD-O4: phase shift of every type is 0 (header has no field for it). C takes
@@ -25,7 +25,7 @@
 //! * KD-O5: strength digit always blank. C writes it from `Pstd` and `Lstd`
 //!   (`src/rinex.c:2557-2565`); [`SignalObs`] has no deviation field.
 //! * KD-O6: epoch flag 5 (event record, `outrinexevent`, `src/rinex.c:2508-2510`,
-//!   `2588-2589`) not written. RR-111 adds it. [`write_obs_epoch`] writes flag 0.
+//!   `2588-2589`) not written. [`write_obs_epoch`] writes flag 0.
 //! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`), none of 64 chars
 //!   per comment before cut to 60.
 //! * KD-O8: NaN value prints `NaN`; C `printf` prints `nan` (or `-nan` on some systems).

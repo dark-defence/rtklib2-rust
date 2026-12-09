@@ -9,15 +9,15 @@
 //! `deg2dms` (`src/rtkcmn.c:2088`). The positions come from the single point positioning that
 //! `spp_reference.rs` checks.
 //!
-//! Rule E14 of epic RR-82: the latitude, the longitude and the altitude pass through `sin`,
-//! `cos`, `atan2` (engine, `ecef_to_geodetic`) and `pow` (C `deg2dms`), so they are compared by
-//! a bound on every target and build, never as text. Bounds, all print rounding: an angle field
-//! has the position bound of the single point check (`common::POSITION_BOUND`) plus half a
-//! print step of `%010.7f`. The altitude has 0.001 m plus half a print step: C prints the
-//! altitude and the separation with `%.3f` (at most 0.5 mm each, 0.001 m together) and the
-//! writer prints its altitude with `%.3f` (at most 0.5 mm more). That the height of the engine
-//! agrees with C is checked in `spp_reference.rs` with `POSITION_BOUND`. Time, letters, quality,
-//! satellites, HDOP, age, station and line end come from exact values and are compared as text.
+//! The latitude, the longitude and the altitude pass through `sin`, `cos`, `atan2` (engine,
+//! `ecef_to_geodetic`) and `pow` (C `deg2dms`), so they are compared by a bound on every target
+//! and build, never as text. Bounds, all print rounding: an angle field has the position bound
+//! of the single point check (`common::POSITION_BOUND`) plus half a print step of `%010.7f`. The
+//! altitude has 0.001 m plus half a print step: C prints the altitude and the separation with
+//! `%.3f` (at most 0.5 mm each, 0.001 m together) and the writer prints its altitude with `%.3f`
+//! (at most 0.5 mm more). That the height of the engine agrees with C is checked in
+//! `spp_reference.rs` with `POSITION_BOUND`. Time, letters, quality, satellites, HDOP, age,
+//! station and line end come from exact values and are compared as text.
 
 mod common;
 mod convbin;
@@ -89,9 +89,9 @@ fn c_gga_lines() -> Vec<String> {
         .collect()
 }
 
-/// The GGA fix of a solution as a caller builds it: UTC from `Time::gps_to_utc`, the
-/// geodetic position of `ecef_to_geodetic`, no geoid separation. The fix comes from `new` and
-/// the age is set by assignment (rule E12).
+/// The GGA fix of a solution as a caller builds it: UTC from `Time::gps_to_utc`, the geodetic
+/// position of `ecef_to_geodetic`, no geoid separation. The fix comes from `new` and the age
+/// is set by assignment.
 fn fix_of(solution: &Solution) -> GgaFix {
     let utc = solution.time.gps_to_utc().to_calendar();
     let geodetic = ecef_to_geodetic(&solution.position);
@@ -107,7 +107,7 @@ fn fix_of(solution: &Solution) -> GgaFix {
     fix
 }
 
-/// Source: the 115 GGA lines of the stored C file. Outcome rule 2 of RR-37 (amendment A1).
+/// Source: the 115 GGA lines of the stored C file.
 #[test]
 fn gga_lines_agree_with_the_c_program() {
     let epochs = spp_gps_0759_epochs();

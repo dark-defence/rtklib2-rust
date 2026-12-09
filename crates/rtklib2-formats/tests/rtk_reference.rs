@@ -1,25 +1,23 @@
-//! The RTK reference tests of slice S4 (epic RR-62): what the engine gets as input, and
-//! later what it gives, against the stored output of the C program `rnx2rtkp` built from the
-//! reference commit.
+//! The RTK reference tests: what the engine gets as input and what it gives, against the
+//! stored output of the C program `rnx2rtkp` built from the reference commit.
 //!
-//! Source of every expected value: the stored C output of tasks RR-63 and RR-76 under
-//! `testdata/reference/` (`.pos` files, status files and trace extracts), described in
-//! `testdata/reference/commands.txt`, sections 13 to 15, and the counts of those files named in the
-//! records of tasks RR-74, RR-75, RR-69, RR-70, RR-80, RR-81, RR-71 and RR-146. A test here is a
-//! rule (an assert) or information (a print); the comment of each test says which. The end-to-end
-//! tests of the engine (RR-68) compare the `.pos` files of the runs `rtk_gps_nodyn` and
-//! `rtk_gps_static` (all epochs) and `rtk_gps_kin` (epoch 0).
+//! Source of every expected value: the stored C output under `testdata/reference/` (`.pos` files,
+//! status files and trace extracts), described in `testdata/reference/commands.txt`, sections 13 to
+//! 15, and the counts of those files, counted by hand. A test here is a rule (an assert) or
+//! information (a print); the comment of each test says which. The end-to-end tests of the engine
+//! compare the `.pos` files of the runs `rtk_gps_nodyn` and `rtk_gps_static` (all epochs) and
+//! `rtk_gps_kin` (epoch 0). The message of the assert in the test of the status views starts with
+//! the id `T1`; search the id in this file to find the check.
 //!
-//! Rule RT (task RR-149): on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the
-//! stored C output) in a build without debug assertions (`cargo test --release`), every
-//! solution line that the engine gives for the 20 runs must be the whole text of the line of
-//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of the
-//! `.pos` columns that a doc below calls information (for example the six deviations of
-//! `gps_baselen`, `multi_kin` and `multi_l3`) are held too, through the text. Rule RT does not
-//! hold, for example, the event counts, the fields of the status files and of the trace extracts
-//! that a doc below calls information, or the number of lines where the `f64` age text differs.
-//! In a debug build and on another target the number of lines with the whole C text is only
-//! printed.
+//! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
+//! a build without debug assertions (`cargo test --release`), every solution line that the engine
+//! gives for the 20 runs must be the whole text of the line of the stored `.pos` file
+//! (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of the `.pos` columns that a
+//! doc below calls information (for example the six deviations of `gps_baselen`, `multi_kin` and
+//! `multi_l3`) are held too, through the text. Rule RT does not hold, for example, the event
+//! counts, the fields of the status files and of the trace extracts that a doc below calls
+//! information, or the number of lines where the `f64` age text differs. In a debug build and on
+//! another target the number of lines with the whole C text is only printed.
 
 mod common;
 
@@ -52,11 +50,11 @@ use rtklib2_core::time::Time;
 
 /// A deviation bound that no finite difference is above: the six deviations of a run are
 /// information (S-R21), printed by `print_largest`. The doc of each test that uses it names the
-/// reason: outcome G2 or G5 of the one-unit gate (rule G of RR-70, part 5 of the task record of
-/// RR-71) or a run that is not sound (RR-76).
+/// reason: a change in the last bit of an input moves the deviations by more than the bound, or
+/// the run is not sound.
 const DEVIATIONS_AS_INFORMATION: f64 = f64::INFINITY;
 
-/// Number of epochs of every run and of every trace extract (RR-63, `commands.txt`,
+/// Number of epochs of every run and of every trace extract (`commands.txt`,
 /// section 14).
 const EPOCHS: usize = 120;
 
@@ -98,11 +96,11 @@ fn rover_epochs_and_records_equal_the_trace_extract_of_every_run() {
     }
 }
 
-/// Rule. Source: planner count (RR-74, F7) on the stored files: in `gps_intp` the last
-/// rover epoch has no base epoch left (C `src/postpos.c:276-283`, then no base record,
-/// 298-299; without dynamics (RR-76) the extract has only the message `point pos error`
-/// in that epoch, because `rtkpos` returns at `src/rtkpos.c:2379` before the test of the
-/// base records at line 2412); in the other 19 runs every rover epoch has a base epoch.
+/// Rule. Source: a count by hand on the stored files: in `gps_intp` the last rover epoch
+/// has no base epoch left (C `src/postpos.c:276-283`, then no base record, 298-299;
+/// without dynamics the extract has only the message `point pos error` in that epoch,
+/// because `rtkpos` returns at `src/rtkpos.c:2379` before the test of the base records
+/// at line 2412); in the other 19 runs every rover epoch has a base epoch.
 #[test]
 fn only_the_last_epoch_of_gps_intp_has_no_base_epoch() {
     for run_name in RTK_RUNS {
@@ -136,8 +134,8 @@ fn age_text(run: &RtkRun, index: usize) -> (String, String) {
 /// the `f32` difference. Information (printed, not asserted): the number of lines where the
 /// text of the `f64` difference differs. 7 epochs have a rover minus base time of 0.005 s.
 /// With the time difference of the port (`Time - Time`) the `f64` value is above 0.005 on 4
-/// of them and below on 3, so the `f64` text differs on 4 lines (measured by this test,
-/// 2026-12-06). The `f32` value gives the text of the C file on all 120 lines.
+/// of them and below on 3, so the `f64` text differs on 4 lines (measured by this test).
+/// The `f32` value gives the text of the C file on all 120 lines.
 #[test]
 fn age_of_gps_kin_is_the_float_difference() {
     let run = read_rtk_run("gps_kin");
@@ -234,8 +232,8 @@ fn interpolation_gives_no_pair_when_no_base_epoch_is_left() {
 }
 
 /// Rule. Source: C `src/rtklib.h:130-136`: the bits of `pos1-navsys` in the order of the
-/// bits; the stored option files have 1 (GPS) and 61 (GPS, GLONASS, Galileo, QZSS, BeiDou;
-/// RR-74, F4).
+/// bits; the stored option files have 1 (GPS) and 61 (GPS, GLONASS, Galileo, QZSS,
+/// BeiDou).
 #[test]
 fn navsys_bits_give_the_systems_in_the_order_of_the_bits() {
     assert_eq!(navsys_systems(1), vec![System::Gps]);
@@ -376,10 +374,10 @@ fn pair_options(run: &RtkRun) -> RtkOptions {
     options
 }
 
-/// The number of events of the kinds that the stored trace extract counts (RR-68 F7, RR-69):
-/// point position errors, rejected outliers, large residuals, position resets, outage resets,
-/// ages of differential, geometry-free slips, loss-of-lock slips and Doppler slips, in this
-/// order of the 9 slots.
+/// The number of events of the kinds that the stored trace extract counts: point position
+/// errors, rejected outliers, large residuals, position resets, outage resets, ages of
+/// differential, geometry-free slips, loss-of-lock slips and Doppler slips, in this order of
+/// the 9 slots.
 fn event_counts(events: &[RtkEvent], counts: &mut [usize; 9]) {
     for event in events {
         let index = match event {
@@ -529,16 +527,15 @@ fn print_information(
     );
 }
 
-/// Rule RT (task RR-149): whether `check_whole_c_text` asserts the whole C text. True only on
-/// the host of the stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build
-/// without debug assertions. The equal text comes from the optimization: from opt-level 1 LLVM
-/// joins `sin` and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of
-/// the C program does (K15). A test cannot read the opt-level, so it reads `debug_assertions`:
-/// Cargo turns them off with `--release` and on without it, and no `Cargo.toml` of this
-/// workspace changes a profile. Measured on 2026-12-07 (macOS 27.0.1, stable 1.100.1, release
-/// build): every solution line of the 20 runs, 2307 lines. K10 (the port keeps the covariance
-/// as `f64`, C as `float`) could change a last digit of a deviation; on these runs it changes
-/// none.
+/// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of
+/// the stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without debug
+/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin`
+/// and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C
+/// program does. A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns
+/// them off with `--release` and on without it, and no `Cargo.toml` of this workspace changes
+/// a profile. Measured with macOS 27.0.1, stable 1.100.1, release build: every solution line
+/// of the 20 runs, 2307 lines. K10 (the port keeps the covariance as `f64`, C as `float`)
+/// could change a last digit of a deviation; on these runs it changes none.
 const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// Information (S-R21) on every build and target: prints the number of stored solution lines
@@ -546,9 +543,8 @@ const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assert
 /// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
 /// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names the run
 /// and both numbers) and every line is equal (the panic names the run, the first line that
-/// differs, both texts and the printed number). A debug build does not give the C text (K15;
-/// on 2026-12-07 every line in only 3 of the 20 runs, macOS ARM64), so there the number is not
-/// a rule.
+/// differs, both texts and the printed number). A debug build does not give the C text (every line
+/// in only 3 of the 20 runs, macOS ARM64), so there the number is not a rule.
 fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);
@@ -586,8 +582,8 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     }
 }
 
-/// The rules of a pair of rover and base epochs of a stored run (tests A and B).
-/// Source: the stored `.pos` file, its trace extract and its option file of the run.
+/// The rules of a pair of rover and base epochs of a stored run. Source: the stored
+/// `.pos` file, its trace extract and its option file of the run.
 ///
 /// 1. Without dynamics (C `src/rtkpos.c:2377`) an epoch with a `point pos error` message of
 ///    the trace gives `Err(BadGeometry)` with the GDOP of the message at one decimal, and
@@ -656,7 +652,7 @@ fn check_pair_run(name: &str, deviation_bound: f64) {
     check_whole_c_text(name, &oks);
 }
 
-/// Test A, rule (see [`check_pair_run`]) and information: the run `gps_nodyn` (kinematic, no
+/// Rule (see [`check_pair_run`]) and information: the run `gps_nodyn` (kinematic, no
 /// dynamics): 115 `Ok` epochs and 5 `Err` epochs of C. The bound of the deviations is
 /// `RTK_KINEMATIC_DEVIATION_BOUND`.
 #[test]
@@ -664,268 +660,257 @@ fn rtk_gps_nodyn_agrees_with_the_c_program() {
     check_pair_run("gps_nodyn", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Test B, rule (see [`check_pair_run`]) and information: the run `gps_static` (static, with
-/// dynamics on): 120 `Ok` epochs, the 5 epochs of the message have the event. The bound of the
+/// Rule (see [`check_pair_run`]) and information: the run `gps_static` (static, with dynamics
+/// on): 120 `Ok` epochs, the 5 epochs of the message have the event. The bound of the
 /// deviations is `DEVIATION_BOUND`.
 #[test]
 fn rtk_gps_static_agrees_with_the_c_program() {
     check_pair_run("gps_static", DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_l1` (kinematic, no dynamics, frequency `l1`
-/// (one frequency)): 115 `Ok` epochs (all Q2) and 5 `Err` epochs of C; 1 outage reset. The rules
-/// and the information are those of [`check_pair_run`]; the bound of the deviations is
-/// `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the stored `rtk_gps_l1.pos` (115 lines, all Q2), its
-/// trace extract (5 "point pos error", 1 outage line) and its option file (`commands.txt`, section
-/// 14).
+/// The run `gps_l1` (kinematic, no dynamics, frequency `l1` (one frequency)): 115 `Ok` epochs (all
+/// Q2) and 5 `Err` epochs of C; 1 outage reset. The rules and the information are those of
+/// [`check_pair_run`]; the bound of the deviations is `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the
+/// stored `rtk_gps_l1.pos` (115 lines, all Q2), its trace extract (5 "point pos error", 1 outage
+/// line) and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_l1_agrees_with_the_c_program() {
     check_pair_run("gps_l1", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_age` (kinematic, no dynamics, `pos2-maxage`
-/// 0.005, `out-outsingle` on): 115 `Ok` epochs (73 Q2 and 42 Q5, the single point solution of C
-/// 2402-2404 after the age error of C 2030-2034) and 5 `Err` epochs of C. The rules and the
-/// information are those of [`check_pair_run`]; the bound of the deviations is
-/// `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the stored `rtk_gps_age.pos` (115 lines), its trace
-/// extract (42 messages "age of differential error", 5 "point pos error") and its option file
-/// (`commands.txt`, section 14).
+/// The run `gps_age` (kinematic, no dynamics, `pos2-maxage` 0.005, `out-outsingle` on): 115 `Ok`
+/// epochs (73 Q2 and 42 Q5, the single point solution of C 2402-2404 after the age error of C
+/// 2030-2034) and 5 `Err` epochs of C. The rules and the information are those of
+/// [`check_pair_run`]; the bound of the deviations is `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the
+/// stored `rtk_gps_age.pos` (115 lines), its trace extract (42 messages "age of differential
+/// error", 5 "point pos error") and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_age_agrees_with_the_c_program() {
     check_pair_run("gps_age", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_outage` (kinematic, no dynamics,
-/// `pos2-aroutcnt` 2): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage resets. The rules and
-/// the information are those of [`check_pair_run`]; the bound of the deviations is
-/// `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the stored `rtk_gps_outage.pos` (115 lines), its trace
-/// extract (5 "point pos error", 2 outage lines) and its option file (`commands.txt`, section 14).
+/// The run `gps_outage` (kinematic, no dynamics, `pos2-aroutcnt` 2): 115 `Ok` epochs (Q2) and 5
+/// `Err` epochs of C; 2 outage resets. The rules and the information are those of
+/// [`check_pair_run`]; the bound of the deviations is `RTK_KINEMATIC_DEVIATION_BOUND`. Source:
+/// the stored `rtk_gps_outage.pos` (115 lines), its trace extract (5 "point pos error", 2 outage
+/// lines) and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_outage_agrees_with_the_c_program() {
     check_pair_run("gps_outage", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_reject` (kinematic, no dynamics,
-/// `pos2-rejphase` 0.02, `pos2-rejcode` 2): 115 `Ok` epochs (37 Q2 and 78 Q4, C 2128-2135) and 5
-/// `Err` epochs of C. The rules and the information are those of [`check_pair_run`]; the bound of
-/// the deviations is `DEVIATION_BOUND`. Source: the stored `rtk_gps_reject.pos` (115 lines), its
-/// trace extract (1751 "outlier rejected" and 160 "large residual" messages) and its option file
-/// (`commands.txt`, section 14).
+/// The run `gps_reject` (kinematic, no dynamics, `pos2-rejphase` 0.02, `pos2-rejcode` 2): 115
+/// `Ok` epochs (37 Q2 and 78 Q4, C 2128-2135) and 5 `Err` epochs of C. The rules and the
+/// information are those of [`check_pair_run`]; the bound of the deviations is `DEVIATION_BOUND`.
+/// Source: the stored `rtk_gps_reject.pos` (115 lines), its trace extract (1751 "outlier
+/// rejected" and 160 "large residual" messages) and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_reject_agrees_with_the_c_program() {
     check_pair_run("gps_reject", DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_gf` (kinematic, no dynamics,
-/// `pos2-slipthres` 0.01): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 28 geometry-free slips.
-/// The rules and the information are those of [`check_pair_run`]; the bound of the deviations is
-/// `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the stored `rtk_gps_gf.pos` (115 lines), its trace
-/// extract (28 "GF jump" messages, 5 "point pos error") and its option file (`commands.txt`,
-/// section 14).
+/// The run `gps_gf` (kinematic, no dynamics, `pos2-slipthres` 0.01): 115 `Ok` epochs (Q2) and 5
+/// `Err` epochs of C; 28 geometry-free slips. The rules and the information are those of
+/// [`check_pair_run`]; the bound of the deviations is `RTK_KINEMATIC_DEVIATION_BOUND`. Source:
+/// the stored `rtk_gps_gf.pos` (115 lines), its trace extract (28 "GF jump" messages, 5 "point
+/// pos error") and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_gf_agrees_with_the_c_program() {
     check_pair_run("gps_gf", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_mask` (kinematic, no dynamics,
-/// `pos1-elmask` 30): 92 `Ok` epochs (Q2) and 28 `Err` epochs of C (all "gdop error"). The rules
-/// and the information are those of [`check_pair_run`]; the bound of the deviations is
-/// `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the stored `rtk_gps_mask.pos` (92 lines), its trace
-/// extract (28 "point pos error", all "gdop error") and its option file (`commands.txt`, section
-/// 14).
+/// The run `gps_mask` (kinematic, no dynamics, `pos1-elmask` 30): 92 `Ok` epochs (Q2) and 28
+/// `Err` epochs of C (all "gdop error"). The rules and the information are those of
+/// [`check_pair_run`]; the bound of the deviations is `RTK_KINEMATIC_DEVIATION_BOUND`. Source:
+/// the stored `rtk_gps_mask.pos` (92 lines), its trace extract (28 "point pos error", all "gdop
+/// error") and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_mask_agrees_with_the_c_program() {
     check_pair_run("gps_mask", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R2 (RR-69), the form of test A for the run `gps_niter` (kinematic, no dynamics,
-/// `pos2-niter` 3): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C. The rules and the information are
-/// those of [`check_pair_run`]; the bound of the deviations is `RTK_KINEMATIC_DEVIATION_BOUND`.
-/// Source: the stored `rtk_gps_niter.pos` (115 lines), its trace extract (5 "point pos error") and
-/// its option file (`commands.txt`, section 14).
+/// The run `gps_niter` (kinematic, no dynamics, `pos2-niter` 3): 115 `Ok` epochs (Q2) and 5 `Err`
+/// epochs of C. The rules and the information are those of [`check_pair_run`]; the bound of the
+/// deviations is `RTK_KINEMATIC_DEVIATION_BOUND`. Source: the stored `rtk_gps_niter.pos` (115
+/// lines), its trace extract (5 "point pos error") and its option file (`commands.txt`, section
+/// 14).
 #[test]
 fn rtk_gps_niter_agrees_with_the_c_program() {
     check_pair_run("gps_niter", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R9 (RR-80), the form of test A for the run `gps_iono` (kinematic, no dynamics,
-/// `pos1-ionoopt` `est-stec`: `RtkIonosphere::Estimate`): 115 `Ok` epochs (Q2) and 5 `Err` epochs
-/// of C; 2 outage resets; its trace extract has the `3 sat=` lines (filter B). The rules and the
-/// information are those of [`check_pair_run`]. Source: the stored `rtk_gps_iono.pos` (115 lines),
-/// its trace extract (5 "point pos error", 2 "3 udbias" lines) and its option file (`commands.txt`,
-/// section 14, lines 1878-1898). The six deviations are a rule, within
-/// `RTK_KINEMATIC_DEVIATION_BOUND`: outcome G1 of the one-unit gate (rule G of RR-70, applied by
-/// RR-80). D, the largest of the six deviation differences, is 8.460e-5 in the debug build,
-/// 4.999e-5 in the release build, 8.859e-5 in the debug build with the probe (each diagonal value
-/// of `R` times `1 + 2^-52`) and 8.791e-5 in the release build with the probe (macOS ARM64); D is
-/// not above half the bound (5.0e-4) in any of the four builds.
+/// The run `gps_iono` (kinematic, no dynamics, `pos1-ionoopt` `est-stec`:
+/// `RtkIonosphere::Estimate`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage resets; its
+/// trace extract has the `3 sat=` lines (filter B). The rules and the information are those of
+/// [`check_pair_run`]. Source: the stored `rtk_gps_iono.pos` (115 lines), its trace extract (5
+/// "point pos error", 2 "3 udbias" lines) and its option file (`commands.txt`, section 14, run
+/// `rtk_gps_iono`). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the
+/// largest of the six deviation differences, is 8.460e-5 in the debug build, 4.999e-5 in the
+/// release build, 8.859e-5 in the debug build with the probe (each diagonal value of `R` times
+/// `1 + 2^-52`) and 8.791e-5 in the release build with the probe (macOS ARM64); D is not above half
+/// the bound (5.0e-4) in any of the four builds.
 #[test]
 fn rtk_gps_iono_agrees_with_the_c_program() {
     check_pair_run("gps_iono", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R9 (RR-70), the form of test A for the run `gps_ztd` (kinematic, no dynamics,
-/// `pos1-tropopt` `est-ztd`: `RtkTroposphere::Estimate`): 115 `Ok` epochs (Q2) and 5 `Err` epochs
-/// of C; 2 outage resets, no `3 sat=` line (filter A). The rules and the information are those of
-/// [`check_pair_run`]. Source: the stored `rtk_gps_ztd.pos` (115 lines), its trace extract
-/// (5 "point pos error") and its option file (`commands.txt`, section 14, lines 1900-1920).
-/// The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`: outcome G1 of the
-/// one-unit gate (rule G of RR-70). D, the largest of the six deviation differences, is 1.346e-4
-/// in the debug build, 4.997e-5 in the release build, 8.762e-5 in the debug build with the probe
-/// (each diagonal value of `R` times `1 + 2^-52`) and 1.079e-4 in the release build with the
-/// probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of the four builds.
+/// The run `gps_ztd` (kinematic, no dynamics, `pos1-tropopt` `est-ztd`:
+/// `RtkTroposphere::Estimate`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage resets, no
+/// `3 sat=` line (filter A). The rules and the information are those of [`check_pair_run`].
+/// Source: the stored `rtk_gps_ztd.pos` (115 lines), its trace extract (5 "point pos error") and
+/// its option file (`commands.txt`, section 14, run `rtk_gps_ztd`). The six deviations are a
+/// rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six deviation differences,
+/// is 1.346e-4 in the debug build, 4.997e-5 in the release build, 8.762e-5 in the debug build
+/// with the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.079e-4 in the release
+/// build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of the four
+/// builds.
 #[test]
 fn rtk_gps_ztd_agrees_with_the_c_program() {
     check_pair_run("gps_ztd", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R9 (RR-70), the form of test A for the run `gps_ztdgrad` (kinematic, no dynamics,
-/// `pos1-tropopt` `est-ztdgrad`: `RtkTroposphere::EstimateGradient`): 115 `Ok` epochs (Q2) and 5
-/// `Err` epochs of C; 2 outage resets, no `3 sat=` line (filter A). The rules and the information
-/// are those of [`check_pair_run`]. Source: the stored `rtk_gps_ztdgrad.pos` (115 lines), its
-/// trace extract (5 "point pos error") and its option file (`commands.txt`, section 14, lines
-/// 1922-1942). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`: outcome G1
-/// of the one-unit gate (rule G of RR-70). D, the largest of the six deviation differences, is
-/// 1.682e-4 in the debug build, 5.000e-5 in the release build, 1.838e-4 in the debug build with
-/// the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.430e-4 in the release build
-/// with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of the four
-/// builds.
+/// The run `gps_ztdgrad` (kinematic, no dynamics, `pos1-tropopt` `est-ztdgrad`:
+/// `RtkTroposphere::EstimateGradient`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage
+/// resets, no `3 sat=` line (filter A). The rules and the information are those of
+/// [`check_pair_run`]. Source: the stored `rtk_gps_ztdgrad.pos` (115 lines), its trace extract (5
+/// "point pos error") and its option file (`commands.txt`, section 14, run `rtk_gps_ztdgrad`).
+/// The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the
+/// six deviation differences, is 1.682e-4 in the debug build, 5.000e-5 in the release build,
+/// 1.838e-4 in the debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and
+/// 1.430e-4 in the release build with the probe (macOS ARM64); D is not above half the bound
+/// (5.0e-4) in any of the four builds.
 #[test]
 fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
     check_pair_run("gps_ztdgrad", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule R10 (RR-81), the form of test A for the run `gps_iflc` (kinematic, no dynamics,
-/// `pos1-ionoopt` `dual-freq`: `RtkIonosphere::IonoFree`): 115 `Ok` epochs (Q2) and 5 `Err`
-/// epochs of C; 1 outage reset; its trace extract has the `3 sat=` lines (filter B, the
-/// `Filter:` line of `rtk_gps_iflc` in `commands.txt`). The rules and the information are those
-/// of [`check_pair_run`]. Source: the stored `rtk_gps_iflc.pos` (115 lines), its trace extract
-/// (5 "point pos error", 1 "3 udbias" line) and its option file (`commands.txt`, section 14,
-/// lines 1944-1964). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`:
-/// outcome G1 of the one-unit gate (rule G of RR-70, applied by RR-81). D, the largest of the six
-/// deviation differences, is 5.019e-5 in the debug build, 4.995e-5 in the release build, 5.019e-5
-/// in the debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and 5.005e-5
-/// in the release build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in
-/// any of the four builds.
+/// The run `gps_iflc` (kinematic, no dynamics, `pos1-ionoopt` `dual-freq`:
+/// `RtkIonosphere::IonoFree`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 1 outage reset; its
+/// trace extract has the `3 sat=` lines (filter B, the `Filter:` line of `rtk_gps_iflc` in
+/// `commands.txt`). The rules and the information are those of [`check_pair_run`]. Source: the
+/// stored `rtk_gps_iflc.pos` (115 lines), its trace extract (5 "point pos error", 1 "3 udbias"
+/// line) and its option file (`commands.txt`, section 14, run `rtk_gps_iflc`). The six deviations
+/// are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six deviation
+/// differences, is 5.019e-5 in the debug build, 4.995e-5 in the release build, 5.019e-5 in the
+/// debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and 5.005e-5 in the
+/// release build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of
+/// the four builds.
 #[test]
 fn rtk_gps_iflc_agrees_with_the_c_program() {
     check_pair_run("gps_iflc", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule (RR-71), the form of test A for the run `gps_intp` (kinematic, no dynamics,
-/// `misc-timeinterp` on, `pos2-maxage` 60, base file of 60 s): the base residuals are
-/// interpolated to the rover time (C `intpres`, `src/rtkpos.c:1450-1503`). 115 `Ok` epochs (Q2)
-/// and 5 `Err` epochs of C, and the last epoch has no base epoch (it ends at the message "point
-/// pos error"); 2 outage resets; its trace extract has no `3 sat=` lines (filter A, the `Filter:`
-/// line of `rtk_gps_intp` in `commands.txt`). The rules and the information are those of
-/// [`check_pair_run`], with the age text (C 2030, 1502). The six deviations are a rule, within
-/// `RTK_KINEMATIC_DEVIATION_BOUND`: outcome G1 of the one-unit gate (rule G of RR-70, applied
-/// by RR-71). D, the largest of the six deviation differences, is 1.201e-4 in the debug build,
-/// 4.985e-5 in the release build, 1.293e-4 in the debug build with the probe (each diagonal
-/// value of `R` times `1 + 2^-52`) and 1.051e-4 in the release build with the probe (macOS
-/// ARM64); D is not above half the bound (5.0e-4) in any of the four builds. Source: the
-/// stored `rtk_gps_intp.pos` (115 lines), its trace extract (5 "point pos error", 2 "3 udbias"
-/// lines) and its option file (`commands.txt`, section 14).
+/// The run `gps_intp` (kinematic, no dynamics, `misc-timeinterp` on, `pos2-maxage` 60, base file
+/// of 60 s): the base residuals are interpolated to the rover time (C `intpres`,
+/// `src/rtkpos.c:1450-1503`). 115 `Ok` epochs (Q2) and 5 `Err` epochs of C, and the last epoch
+/// has no base epoch (it ends at the message "point pos error"); 2 outage resets; its trace
+/// extract has no `3 sat=` lines (filter A, the `Filter:` line of `rtk_gps_intp` in
+/// `commands.txt`). The rules and the information are those of [`check_pair_run`], with the age
+/// text (C 2030, 1502). The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D,
+/// the largest of the six deviation differences, is 1.201e-4 in the debug build, 4.985e-5 in the
+/// release build, 1.293e-4 in the debug build with the probe (each diagonal value of `R` times
+/// `1 + 2^-52`) and 1.051e-4 in the release build with the probe (macOS ARM64); D is not above
+/// half the bound (5.0e-4) in any of the four builds. Source: the stored `rtk_gps_intp.pos` (115
+/// lines), its trace extract (5 "point pos error", 2 "3 udbias" lines) and its option file
+/// (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_intp_agrees_with_the_c_program() {
     check_pair_run("gps_intp", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule (RR-71), the form of test A for the run `gps_baselen` (kinematic, no dynamics,
-/// `pos2-baselen` 3335.4252 m, `pos2-basesig` 0.01 m): the baseline length constraint (C
-/// `constbl`, `src/rtkpos.c:1118-1156`) is a row of each pass. 115 `Ok` epochs (Q2) and 5 `Err`
-/// epochs of C; 2 outage resets; its trace extract has the `3 sat=` and `3 constbl` lines
-/// (filter C, the `Filter:` line of `rtk_gps_baselen` in `commands.txt`). The rules and the
-/// information are those of [`check_pair_run`], but the six deviations are information
-/// (`DEVIATIONS_AS_INFORMATION`): outcome G5 of the one-unit gate (rule G of RR-70, part 5 of
-/// the task record of RR-71). D, the largest of the six deviation differences, is 1.617e-3 in
-/// the debug build (sdne, epoch 114), 4.994e-5 in the release build, 9.824e-4 in the debug build
-/// with the probe (each diagonal value of `R` times `1 + 2^-52`) and 1.069e-3 in the release
-/// build with the probe (macOS ARM64). The release build, whose sine and cosine have the bits of
-/// the C program (K15), gives the whole C text in 115 of 115 lines. The planner's reading of the
-/// size (not measured): every epoch starts the position with the variance 900 m2 (C `VAR_POS`,
-/// lines 66 and 509), and one update with the row (variance 1e-4 m2) brings the horizontal
-/// variances to about 5e-5 m2, about two orders below `gps_nodyn`; the update subtracts numbers
-/// that agree in about seven digits, so a change in the last bit of an input moves the
-/// deviations by up to about 1.6e-3 m. Source: the stored `rtk_gps_baselen.pos` (115 lines),
-/// its trace extract and its option file (`commands.txt`, section 14).
+/// The run `gps_baselen` (kinematic, no dynamics, `pos2-baselen` 3335.4252 m, `pos2-basesig`
+/// 0.01 m): the baseline length constraint (C `constbl`, `src/rtkpos.c:1118-1156`) is a row of
+/// each pass. 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 2 outage resets; its trace extract
+/// has the `3 sat=` and `3 constbl` lines (filter C, the `Filter:` line of `rtk_gps_baselen` in
+/// `commands.txt`). The rules and the information are those of [`check_pair_run`], but the six
+/// deviations are information (`DEVIATIONS_AS_INFORMATION`). D, the largest of the six deviation
+/// differences, is 1.617e-3 in the debug build (sdne, epoch 114), 4.994e-5 in the release build,
+/// 9.824e-4 in the debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and
+/// 1.069e-3 in the release build with the probe (macOS ARM64); D is above the bound (1.0e-3) in
+/// two of the four builds. The release build, whose sine and cosine have the bits of the C
+/// program, gives the whole C text in 115 of 115 lines. A reading of the size (not measured):
+/// every epoch starts the position with the variance 900 m2 (C `VAR_POS`, lines 66 and 509), and
+/// one update with the row (variance 1e-4 m2) brings the horizontal variances to about 5e-5 m2,
+/// about two orders below `gps_nodyn`; the update subtracts numbers that agree in about seven
+/// digits, so a change in the last bit of an input moves the deviations by up to about 1.6e-3 m.
+/// Source: the stored `rtk_gps_baselen.pos` (115 lines), its trace extract and its option file
+/// (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_baselen_agrees_with_the_c_program() {
     check_pair_run("gps_baselen", DEVIATIONS_AS_INFORMATION);
 }
 
-/// Rule (RR-146), the form of test A for the run `multi_kin` (kinematic, no dynamics, the five
-/// systems GPS, GLONASS, Galileo, QZSS and BeiDou with `pos1-navsys` 61, station STR1 as rover and
-/// STR2 as base, frequency `l1+l2`): 120 `Ok` epochs (Q2), no `Err` epoch; its trace extract has
-/// the `3 sat=` lines (filter B, the `Filter:` line of `rtk_multi_kin` in `commands.txt`): 3
-/// large residuals, 21 outage resets, 4 geometry-free slips and 9 loss-of-lock slips. The rules
-/// and the information are those of [`check_pair_run`], but the six deviations are information
-/// (`DEVIATIONS_AS_INFORMATION`): the run is not sound (RR-76; the counts (a) and (b) of
-/// `commands.txt`, paragraph "Soundness (task RR-76)", are 1 and 5), so the covariance that C
-/// prints is not a covariance. Source: the stored `rtk_multi_kin.pos` (120 lines, all Q2), its
-/// trace extract and its option file (`commands.txt`, section 14).
+/// The run `multi_kin` (kinematic, no dynamics, the five systems GPS, GLONASS, Galileo, QZSS and
+/// BeiDou with `pos1-navsys` 61, station STR1 as rover and STR2 as base, frequency `l1+l2`): 120
+/// `Ok` epochs (Q2), no `Err` epoch; its trace extract has the `3 sat=` lines (filter B, the
+/// `Filter:` line of `rtk_multi_kin` in `commands.txt`): 3 large residuals, 21 outage resets, 4
+/// geometry-free slips and 9 loss-of-lock slips. The rules and the information are those of
+/// [`check_pair_run`], but the six deviations are information (`DEVIATIONS_AS_INFORMATION`): the
+/// run is not sound (the counts (a) and (b) of `commands.txt`, paragraph "Soundness", are 1 and
+/// 5), so the covariance that C prints is not a covariance. Source: the stored
+/// `rtk_multi_kin.pos` (120 lines, all Q2), its trace extract and its option file
+/// (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_kin_agrees_with_the_c_program() {
     check_pair_run("multi_kin", DEVIATIONS_AS_INFORMATION);
 }
 
-/// Rule (RR-146), the form of test A for the run `multi_static` (static mode with dynamics on,
-/// the five systems, STR1 as rover and STR2 as base): 120 `Ok` epochs (Q2); its trace extract
-/// has no `3 sat=` line (filter A, the `Filter:` line of `rtk_multi_static` in `commands.txt`): 3
-/// large residuals, 21 outage resets, 4 geometry-free slips and 9 loss-of-lock slips. The rules
-/// and the information are those of [`check_pair_run`]. The six deviations are a rule, within
-/// `DEVIATION_BOUND`, as for `gps_static`: the run is sound (the counts (a) and (b) are 0 and 0,
-/// RR-76) and static, so no kinematic gate applies; the one-unit change of RR-76 moved the
-/// deviations by at most 5.0e-5 (information). Source: the stored `rtk_multi_static.pos` (120
-/// lines, all Q2), its trace extract and its option file (`commands.txt`, section 14).
+/// The run `multi_static` (static mode with dynamics on, the five systems, STR1 as rover and STR2
+/// as base): 120 `Ok` epochs (Q2); its trace extract has no `3 sat=` line (filter A, the
+/// `Filter:` line of `rtk_multi_static` in `commands.txt`): 3 large residuals, 21 outage resets,
+/// 4 geometry-free slips and 9 loss-of-lock slips. The rules and the information are those of
+/// [`check_pair_run`]. The six deviations are a rule, within `DEVIATION_BOUND`, as for
+/// `gps_static`: the run is sound (the counts (a) and (b) are 0 and 0) and static; a change of
+/// one unit in the last place of an input moved the deviations by at most 5.0e-5 (information).
+/// Source: the stored `rtk_multi_static.pos` (120 lines, all Q2), its trace extract and its
+/// option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_static_agrees_with_the_c_program() {
     check_pair_run("multi_static", DEVIATION_BOUND);
 }
 
-/// Rule (RR-146), the form of test A for the run `multi_dop` (kinematic, no dynamics, the five
-/// systems, `pos2-dopthres` 1.0: `slip_threshold_doppler` is `Some(1.0)`): 120 `Ok` epochs (Q2)
-/// and no "point pos error" line; its trace extract has no `3 sat=` line (filter A, the
-/// `Filter:` line of `rtk_multi_dop` in `commands.txt`): 21 outage resets, 9 loss-of-lock slips
-/// and 5142 Doppler slips (all rcv=1). The rules and the information are those of
-/// [`check_pair_run`]. The six deviations are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`: the
-/// run is sound (the counts (a) and (b) are 0 and 0, RR-76) and its kinematic gate is closed
-/// (RR-76, comment 19554, `commands.txt`, paragraph "Soundness (task RR-76)"); the one-unit
-/// change moved the deviations by at most 7.1e-4 (sdne, information). Source: the stored
-/// `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its option file
-/// (`commands.txt`, section 14).
+/// The run `multi_dop` (kinematic, no dynamics, the five systems, `pos2-dopthres` 1.0:
+/// `slip_threshold_doppler` is `Some(1.0)`): 120 `Ok` epochs (Q2) and no "point pos error" line;
+/// its trace extract has no `3 sat=` line (filter A, the `Filter:` line of `rtk_multi_dop` in
+/// `commands.txt`): 21 outage resets, 9 loss-of-lock slips and 5142 Doppler slips (all rcv=1).
+/// The rules and the information are those of [`check_pair_run`]. The six deviations are a rule,
+/// within `RTK_KINEMATIC_DEVIATION_BOUND`: the run is sound (the counts (a) and (b) of
+/// `commands.txt`, paragraph "Soundness", are 0 and 0), and a change of each diagonal value of
+/// `R` by one unit in the last place moved the deviations by at most 7.1e-4 (sdne), less than the
+/// bound. Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its
+/// option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_dop_agrees_with_the_c_program() {
     check_pair_run("multi_dop", RTK_KINEMATIC_DEVIATION_BOUND);
 }
 
-/// Rule (RR-146), the form of test A for the run `multi_l3` (kinematic, no dynamics, the five
-/// systems, `pos1-frequency` `l1+l2+l5`: `frequencies` 3): 120 `Ok` epochs (Q2); its trace
-/// extract has no `3 sat=` line (filter A, the `Filter:` line of `rtk_multi_l3` in
-/// `commands.txt`): 3 large residuals, 27 outage resets, 8 geometry-free slips and 11
-/// loss-of-lock slips. The rules and the information are those of [`check_pair_run`], but the
-/// six deviations are information (`DEVIATIONS_AS_INFORMATION`): the run is not sound (RR-76;
-/// the counts (a) and (b) are 9 and 16). Source: the stored `rtk_multi_l3.pos` (120 lines, all
-/// Q2), its trace extract and its option file (`commands.txt`, section 14).
+/// The run `multi_l3` (kinematic, no dynamics, the five systems, `pos1-frequency` `l1+l2+l5`:
+/// `frequencies` 3): 120 `Ok` epochs (Q2); its trace extract has no `3 sat=` line (filter A,
+/// the `Filter:` line of `rtk_multi_l3` in `commands.txt`): 3 large residuals, 27 outage
+/// resets, 8 geometry-free slips and 11 loss-of-lock slips. The rules and the information are
+/// those of [`check_pair_run`], but the six deviations are information
+/// (`DEVIATIONS_AS_INFORMATION`): the run is not sound (the counts (a) and (b) are 9 and 16).
+/// Source: the stored `rtk_multi_l3.pos` (120 lines, all Q2), its trace extract and its option
+/// file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_l3_agrees_with_the_c_program() {
     check_pair_run("multi_l3", DEVIATIONS_AS_INFORMATION);
 }
 
-/// Test C. Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the
-/// first epoch of `rtk_gps_kin.pos.stat` and of `rtk_gps_kin_trace.txt`. Rules: epoch 0 is `Ok` and
-/// its line passes the checks of `check_pair_run` with `DEVIATION_BOUND`; at epoch 0 (rule R6 of
-/// RR-69) the solution pairs with the first status epoch (`assert_status_pairing`: week, time of
-/// week within `TIME_BOUND`, status) and the views agree with it (`assert_status_views`), the 48
-/// double differences (24 of `Iteration(0)`, 24 of `PostFit`) agree with the `3 sat=` lines of
-/// epoch 0 (`assert_double_differences`), and the engine has no event, as the trace has no message
-/// line (`assert_events`). Why only epoch 0: with dynamics on and 30 s between the epochs the C
-/// filter of this run is ill-conditioned (condition number 2e13 at epoch 2), 69 of its 120 lines
-/// print a deviation 0.0000 (a negative variance), and a last bit of the input changes the later
-/// epochs. Information (printed, not asserted): the number of `Ok` and `Err` epochs with the kinds
-/// of error, the first epoch with a value outside the bounds, the largest difference of each column
-/// over the `Ok` epochs 1 to 119 with its epoch, and the event counts.
-/// Rule RT (module doc) holds the whole text of all 120 lines in a release build on macOS on ARM64.
+/// Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the first
+/// epoch of `rtk_gps_kin.pos.stat` and of `rtk_gps_kin_trace.txt`. Rules: epoch 0 is `Ok` and its
+/// line passes the checks of `check_pair_run` with `DEVIATION_BOUND`; at epoch 0 the solution pairs
+/// with the first status epoch (`assert_status_pairing`: week, time of week within `TIME_BOUND`,
+/// status) and the views agree with it (`assert_status_views`), the 48 double differences (24 of
+/// `Iteration(0)`, 24 of `PostFit`) agree with the `3 sat=` lines of epoch 0
+/// (`assert_double_differences`), and the engine has no event, as the trace has no message line
+/// (`assert_events`). Why only epoch 0: with dynamics on and 30 s between the epochs the C filter
+/// of this run is ill-conditioned (condition number 2e13 at epoch 2), 69 of its 120 lines print a
+/// deviation 0.0000 (a negative variance), and a last bit of the input changes the later epochs.
+/// Information (printed, not asserted): the number of `Ok` and `Err` epochs with the kinds of
+/// error, the first epoch with a value outside the bounds, the largest difference of each column
+/// over the `Ok` epochs 1 to 119 with its epoch, and the event counts. Rule RT (module doc) holds
+/// the whole text of all 120 lines in a release build on macOS on ARM64.
 #[test]
 fn rtk_gps_kin_agrees_at_the_first_epoch() {
     let run = read_rtk_run("gps_kin");
@@ -989,7 +974,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
     print_largest(&largest);
     let oks: Vec<&Solution> = outcome.results.iter().flatten().collect();
     check_whole_c_text("gps_kin", &oks);
-    // rule R6 (RR-69): the views, the double differences and the events of epoch 0
+    // the views, the double differences and the events of epoch 0
     let stat = parse_stat(&read_rtk_run_file("gps_kin", ".pos.stat"));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let base = run.base_epoch(0).expect("a base epoch");
@@ -1028,7 +1013,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
     largest.print("gps_kin epoch 0");
 }
 
-/// The options of the run `gps_kin` (kinematic, dynamics on), for the rule tests below.
+/// The options of the run `gps_kin` (kinematic, dynamics on), for the tests below.
 fn kinematic_options() -> (RtkRun, RtkOptions) {
     let run = read_rtk_run("gps_kin");
     let options = pair_options(&run);
@@ -1067,11 +1052,13 @@ fn assert_status_pairing(
     assert_eq!(c.stat, solution.status.q(), "{name}: epoch {index}: stat"); // C 240
 }
 
-/// The runs of tests T1 and T2 whose covariance is not sound by the counts (a) and (b) of
-/// `commands.txt`, paragraph "Soundness (task RR-76)": `multi_kin` (1 and 5) and `multi_l3` (9 and
-/// 16). The covariance that C prints for them is not a covariance, so the covariance fields of
-/// helpers H1 and H2 (the field "$SAT variance" and the field "P") are information for them;
-/// tests T1 and T2 pass `covariance_rule` as `!UNSOUND_RUNS.contains(&name)`.
+/// The runs of test T1 and of `rtk_double_differences_agree_with_the_c_trace` whose covariance is
+/// not sound by the counts (a) and (b) of `commands.txt`, paragraph "Soundness": `multi_kin` (1
+/// and 5) and `multi_l3` (9 and 16). The covariance that C prints for them is not a covariance,
+/// so the covariance fields of `assert_status_views` and `assert_double_differences` (the field
+/// "$SAT variance" and the field "P") are information for them; test T1 and
+/// `rtk_double_differences_agree_with_the_c_trace` pass `covariance_rule` as
+/// `!UNSOUND_RUNS.contains(&name)`.
 const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 
 /// The runs of test T1 with their count of status epochs (`$POS` lines of `rtk_<run>.pos.stat`,
@@ -1100,28 +1087,26 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
     ("multi_l3", 120, 0, 0, 0),
 ];
 
-/// Test T1, rule R1 (RR-75), rule R3 (RR-69), rule R9 (RR-70), rules R7 and R9 (RR-80), rule R10
-/// (RR-81) and rule OA3 (RR-71, `gps_intp` and `gps_baselen`: 115 status epochs each) and rule OB4
-/// (RR-146, `multi_kin`, `multi_static`, `multi_dop` and `multi_l3`: 120 status epochs each, no
-/// `Single` or `Dgps` solution and no reject count of 2 or more; the three runs without dynamics,
-/// `multi_kin`, `multi_dop` and `multi_l3`, have the velocity of the single point position in
-/// `$VELACC`, so the branch `Some(velocity)` of helper H1 without dynamics is checked): the views
-/// of the engine against the status file of the nineteen runs of [`STATUS_RUNS`] (`gps_static` and
-/// `gps_nodyn` as in RR-75; for every run the status epochs are the `Ok` epochs, in order). Source
-/// of the expected values: the stored `rtk_<run>.pos.stat` (C `rtkoutstat`,
-/// `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds of
+/// Test T1 (`gps_intp` and `gps_baselen`: 115 status epochs each; `multi_kin`, `multi_static`,
+/// `multi_dop` and `multi_l3`: 120 status epochs each, no `Single` or `Dgps` solution and no reject
+/// count of 2 or more; the three runs without dynamics, `multi_kin`, `multi_dop` and `multi_l3`,
+/// have the velocity of the single point position in `$VELACC`, so the branch `Some(velocity)` of
+/// `assert_status_views` without dynamics is checked): the views of the engine against the status
+/// file of the nineteen runs of [`STATUS_RUNS`] (for every run the status epochs are the `Ok`
+/// epochs, in order). Source of the expected values: the stored `rtk_<run>.pos.stat` (C
+/// `rtkoutstat`, `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds of
 /// `tests/common/mod.rs` (one print step of each C format). The fields are those of
 /// `assert_status_pairing` and `assert_status_views`. The test also asserts the counts of
 /// [`STATUS_RUNS`], so that the comparison is not empty for the target cases: `gps_age` has 42
 /// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject
 /// count of 2 or more. The field "$SAT variance" is a rule for the seventeen sound runs, within
 /// `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the host of the stored C
-/// output, and of `%.3f` on another target; RR-146, part 2 of the task record), and information
-/// for `multi_kin` and `multi_l3` (`UNSOUND_RUNS`, RR-76: their C covariance is not a
-/// covariance); every other field is a rule for all nineteen runs. The test checks every run
-/// (helper `check_status_run`), prints the largest difference of each field with its epoch
-/// (information; for a run that fails, only up to its first failure), and then fails once with
-/// the list of the runs that failed; the message of each failure is printed before that list.
+/// output, and of `%.3f` on another target), and information for `multi_kin` and `multi_l3`
+/// (`UNSOUND_RUNS`: their C covariance is not a covariance); every other field is a rule for all
+/// nineteen runs. The test checks every run (helper `check_status_run`), prints the largest
+/// difference of each field with its epoch (information; for a run that fails, only up to its first
+/// failure), and then fails once with the list of the runs that failed; the message of each failure
+/// is printed before that list.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
@@ -1196,25 +1181,23 @@ fn check_status_run(
     );
 }
 
-/// Test T2, rule R2 (RR-75), rule R4 (RR-69), rule R9 (RR-80), rule R10 (RR-81), rule OA4 (RR-71)
-/// and rule OB5 (RR-146): the double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3),
-/// of `gps_iono`, of `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five
-/// systems) against the `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the
-/// count, the keys, the lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of
-/// `PostFit`: the C order, `commands.txt` (t); helper `assert_double_differences`), and
-/// the numbers within the `TRACE_*` bounds. The sums of the rows per pass label are the counts of
-/// the stored files: `gps_nodyn` 2440 and 2440 (record of RR-75, F9), `gps_niter` 2440 for each of
-/// `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and `PostFit` (9760 lines, record of RR-69, F1
-/// and F6), `gps_iono` 2440 and 2440 (`commands.txt` 1896-1897; record of RR-80, D4), `gps_iflc`
-/// 1220 and 1220 (record of RR-81, D2 and D3), `gps_baselen` 2440 and 2440 (record of RR-71, 1.7:
-/// 4880 `3 sat=` lines), `multi_kin` 11530 and 11530 (`commands.txt`, section 14, block `Run
-/// rtk_multi_kin`: 23060 `3 sat=` lines; the other multi runs have none, filter A). `multi_kin` has
-/// no `3 constbl` line (`pos2-baselen` 0), so helper H6 compares 0 rows with 0 lines in each epoch.
-/// The baseline rows (helper H6, `assert_baseline_residuals`) equal the `3 constbl` lines of each
-/// epoch of every run (the other runs have none), and `gps_baselen` has 230 of them, 2 for each of
-/// its 115 epochs (the 230 `3 constbl` lines of the stored extract). The field "P" is information
-/// for `multi_kin` (`UNSOUND_RUNS`, RR-76); "v", "R reference", "R satellite" and "x" are rules for
-/// every run. Information: the largest difference of each field.
+/// The double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono`, of
+/// `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five systems) against the
+/// `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the count, the keys, the
+/// lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of `PostFit`: the C order,
+/// `commands.txt` (t); helper `assert_double_differences`), and the numbers within the `TRACE_*`
+/// bounds. The sums of the rows per pass label are the counts of the stored files: `gps_nodyn` 2440
+/// and 2440, `gps_niter` 2440 for each of `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and
+/// `PostFit` (9760 lines), `gps_iono` 2440 and 2440 (`commands.txt`, section 14, run
+/// `rtk_gps_iono`, line `extract:`), `gps_iflc` 1220 and 1220, `gps_baselen` 2440 and 2440 (4880
+/// `3 sat=` lines), `multi_kin` 11530 and 11530 (`commands.txt`, section 14, block
+/// `Run rtk_multi_kin`: 23060 `3 sat=` lines; the other multi runs have none, filter A).
+/// `multi_kin` has no `3 constbl` line (`pos2-baselen` 0), so `assert_baseline_residuals` compares
+/// 0 rows with 0 lines in each epoch. The baseline rows (`assert_baseline_residuals`) equal the
+/// `3 constbl` lines of each epoch of every run (the other runs have none), and `gps_baselen` has
+/// 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The
+/// field "P" is information for `multi_kin` (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and
+/// "x" are rules for every run. Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [
@@ -1273,17 +1256,17 @@ fn rtk_double_differences_agree_with_the_c_trace() {
     }
 }
 
-/// The event totals of the nineteen runs of test T10 in the order of the 9 slots of
-/// [`event_counts`]: point position error, outlier rejected, large residual, position reset, outage
-/// reset, age of differential, geometry-free slip, loss-of-lock slip, Doppler slip. Source: the
-/// counts of the stored trace extracts in `commands.txt`, section 14 (point pos error, outlier
-/// rejected, large residual, "2 reset" (0 in all nineteen runs), udbias, age of differential error
-/// and GF jump lines of each run), counted again on the stored files with `grep -c '<message text>'
-/// testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for example `outlier rejected`;
-/// for the position reset `reset rtk position`; for the last two slots `slip detected forward` and
-/// `slip detected doppler`, 0 in the fifteen GPS runs, record of RR-71, 1.7; for the four multi
-/// runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of `multi_dop`
-/// and the 11 and 0 of `multi_l3`).
+/// The event totals of the nineteen runs of `rtk_events_agree_with_the_c_trace_messages` in the
+/// order of the 9 slots of [`event_counts`]: point position error, outlier rejected, large
+/// residual, position reset, outage reset, age of differential, geometry-free slip, loss-of-lock
+/// slip, Doppler slip. Source: the counts of the stored trace extracts in `commands.txt`, section
+/// 14 (point pos error, outlier rejected, large residual, "2 reset" (0 in all nineteen runs),
+/// udbias, age of differential error and GF jump lines of each run), counted again on the stored
+/// files with `grep -c '<message text>' testdata/reference/rtk_<run>_trace.txt` (the text of each
+/// kind, for example `outlier rejected`; for the position reset `reset rtk position`; for the last
+/// two slots `slip detected forward` and `slip detected doppler`, 0 in the fifteen GPS runs; for
+/// the four multi runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of
+/// `multi_dop` and the 11 and 0 of `multi_l3`).
 const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("gps_static", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
     ("gps_nodyn", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
@@ -1306,18 +1289,16 @@ const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("multi_l3", [0, 0, 3, 0, 27, 0, 8, 11, 0]),
 ];
 
-/// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80), rule R10 (RR-81) and rule OA5
-/// (RR-71, `gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets, the
-/// record of RR-71, 1.7) and rule OB6 (RR-146, the four multi runs `multi_kin`, `multi_static`,
-/// `multi_dop` and `multi_l3` with the loss-of-lock and Doppler slips): the events of every call
-/// (`Ok` or `Err`) of the nineteen runs (helper `run_engine`; `multi_kin` and `multi_l3` are not
-/// sound, RR-76, but the events are a rule for all nineteen runs) against the message, reset and
-/// udbias lines of the same epoch of the stored trace extract (helper `assert_events`: kind, order,
-/// satellites, receiver, frequency, `lli`, numbers), and the totals of each run equal
-/// [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that each kind except
-/// the position reset (0 in the nineteen runs) is in the compared data. Source: the stored
-/// `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest difference of
-/// each field.
+/// The events of every call (`Ok` or `Err`) of the nineteen runs (helper `run_engine`; `multi_kin`
+/// and `multi_l3` are not sound, but the events are a rule for all nineteen runs) against the
+/// message, reset and udbias lines of the same epoch of the stored trace extract (helper
+/// `assert_events`: kind, order, satellites, receiver, frequency, `lli`, numbers), and the totals
+/// of each run equal [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that
+/// each kind except the position reset (0 in the nineteen runs) is in the compared data. Source:
+/// the stored `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest
+/// difference of each field. The runs include `gps_intp` and `gps_baselen`, each with 5 point
+/// position errors and 2 outage resets, and the four multi runs with the loss-of-lock and Doppler
+/// slips.
 #[test]
 fn rtk_events_agree_with_the_c_trace_messages() {
     for (name, expected) in EVENT_TOTALS {
@@ -1335,10 +1316,10 @@ fn rtk_events_agree_with_the_c_trace_messages() {
     }
 }
 
-/// Test T3, rule R3 (RR-75; C 2374-2382, 2402-2404, 2412-2416): `output_single` on, a base
-/// epoch without records: the solution is the single point solution of the engine's `Spp`
-/// (`==`), with the age 0 (C `src/pntpos.c:456`), the event `NoBaseObservations`, no double
-/// difference, and no state. The tracks are the 8 GPS satellites of the rover epoch (7 used).
+/// Case (C 2374-2382, 2402-2404, 2412-2416): `output_single` on, a base epoch without
+/// records: the solution is the single point solution of the engine's `Spp` (`==`), with the
+/// age 0 (C `src/pntpos.c:456`), the event `NoBaseObservations`, no double difference, and no
+/// state. The tracks are the 8 GPS satellites of the rover epoch (7 used).
 #[test]
 fn rtk_without_base_records_gives_the_single_point_position() {
     let (run, mut options) = kinematic_options();
@@ -1381,9 +1362,9 @@ fn rtk_without_base_records_gives_the_single_point_position() {
     );
 }
 
-/// Test T4, rule R4 (RR-75; C 1036, 2014-2019): the base position `[0, 0, 0]` gives
-/// `BasePositionUnknown` and the event `BasePositionError`; no double difference; the time
-/// update did not run, so no state.
+/// Case (C 1036, 2014-2019): the base position `[0, 0, 0]` gives `BasePositionUnknown`
+/// and the event `BasePositionError`; no double difference; the time update did not run,
+/// so no state.
 #[test]
 fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     let (run, options) = kinematic_options();
@@ -1400,11 +1381,10 @@ fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     );
 }
 
-/// Test T5, rule R5 (RR-75; C 2374-2381, 496-503, 1036, 2079-2082): a rover epoch without
-/// pseudoranges. The single point position fails (the error of the engine's `Spp` on the same
-/// epoch), the dynamics let the call go on, the states come from the zero solution of
-/// `rtkinit` (C `initx` from `sol.rr`), and `RoverPositionUnknown` comes before the first
-/// `ddres`.
+/// Case (C 2374-2381, 496-503, 1036, 2079-2082): a rover epoch without pseudoranges. The
+/// single point position fails (the error of the engine's `Spp` on the same epoch), the
+/// dynamics let the call go on, the states come from the zero solution of `rtkinit` (C
+/// `initx` from `sol.rr`), and `RoverPositionUnknown` comes before the first `ddres`.
 #[test]
 fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     let (run, options) = kinematic_options();
@@ -1426,9 +1406,9 @@ fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     assert!(rtk.double_differences().is_empty());
 }
 
-/// Test T6, rule R6 (RR-75; C 2096-2099; rule 10 of comment 19564): a base epoch with only
-/// the record of G11 leaves no common double difference: `TooFewDoubleDifferences` with count
-/// 0 and its event. The pass `Iteration(0)` made no row.
+/// Case (C 2096-2099): a base epoch with only the record of G11 leaves no common double
+/// difference: `TooFewDoubleDifferences` with count 0 and its event. The pass `Iteration(0)`
+/// made no row.
 #[test]
 fn rtk_with_one_common_satellite_gives_too_few_double_differences() {
     let (run, options) = kinematic_options();
@@ -1466,25 +1446,25 @@ fn first_pass_keys() -> Vec<(u8, u8, bool, u8)> {
 /// in each of the two passes of `ddres` (C 2096 and 2118), counted in the stored file.
 const FIRST_EPOCH_TRACE_LINES: usize = 48;
 
-/// Test T7, rule R7 (RR-75; C 1985, 496-511, 1036, 2065-2113, 2115, 2121, 2124-2125, 2192-2199,
-/// 2231), for the options of `gps_kin` with huge innovation limits (A) and the same without
-/// dynamics (B). The pseudoranges of the base epoch are moved by `-(u . p)`: `p` is the float
-/// position of a helper engine on the same epochs, `u` the unit vector to the satellite from
-/// the angles of its `satellites()`. The double differences then move the updated position
-/// close to the center of the earth (probe: its norm is about 97 km, not above
-/// `RE_WGS84/2`), so the zero differences of the rover after the update fail (C 2115 with the
-/// test of 1036, `norm(rr) <= RE_WGS84/2`): `valpos` (2121) and the copy (2124-2125) are not
-/// reached, and the states stay as the time update left them. Expected: `Float` (C 1985,
-/// written at 2231) and no event (with these limits the outlier test of 1375 rejects nothing,
-/// and the path of 2115 writes no message: `valpos` with its message of 1965 is not
-/// reached); the rows of the first C pass of epoch 0 (keys from the stored trace of
-/// `gps_kin`: half of its 48 lines) and no `PostFit` row (2118 not reached); the position of
-/// the engine's `Spp` (C 498 and 509 set it from `sol.rr`, which `pntpos` wrote); the
-/// covariance `VAR_POS` (C 66, 498) on the diagonal and 0 elsewhere (`initx` clears the row
-/// and the column, 459-462; with dynamics `tt` is 0 at the first epoch, so `F` is I, 533-535;
-/// without dynamics 509 sets the position again); the satellite count of that `Spp` (2128-2133
-/// not reached); and the position state equal to the solution position (C 2194; with the
-/// position of the `Spp` above, this shows that 2124-2125 did not copy `xp`).
+/// Case (C 1985, 496-511, 1036, 2065-2113, 2115, 2121, 2124-2125, 2192-2199, 2231), for the
+/// options of `gps_kin` with huge innovation limits (A) and the same without dynamics (B). The
+/// pseudoranges of the base epoch are moved by `-(u . p)`: `p` is the float position of a
+/// helper engine on the same epochs, `u` the unit vector to the satellite from the angles of
+/// its `satellites()`. The double differences then move the updated position close to the
+/// center of the earth (probe: its norm is about 97 km, not above `RE_WGS84/2`), so the zero
+/// differences of the rover after the update fail (C 2115 with the test of 1036,
+/// `norm(rr) <= RE_WGS84/2`): `valpos` (2121) and the copy (2124-2125) are not reached, and the
+/// states stay as the time update left them. Expected: `Float` (C 1985, written at 2231) and no
+/// event (with these limits the outlier test of 1375 rejects nothing, and the path of 2115
+/// writes no message: `valpos` with its message of 1965 is not reached); the rows of the first
+/// C pass of epoch 0 (keys from the stored trace of `gps_kin`: half of its 48 lines) and no
+/// `PostFit` row (2118 not reached); the position of the engine's `Spp` (C 498 and 509 set it
+/// from `sol.rr`, which `pntpos` wrote); the covariance `VAR_POS` (C 66, 498) on the diagonal
+/// and 0 elsewhere (`initx` clears the row and the column, 459-462; with dynamics `tt` is 0 at
+/// the first epoch, so `F` is I, 533-535; without dynamics 509 sets the position again); the
+/// satellite count of that `Spp` (2128-2133 not reached); and the position state equal to the
+/// solution position (C 2194; with the position of the `Spp` above, this shows that 2124-2125
+/// did not copy `xp`).
 #[test]
 fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
     let (run, mut options) = kinematic_options();
@@ -1578,9 +1558,9 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
     }
 }
 
-/// Test T8, rule R8 (RR-75; `src/postpos.c:461`, D15): a rover epoch without records after a
-/// good epoch gives `NoObservations`, clears the double differences and keeps the satellites
-/// and the states.
+/// Case (`src/postpos.c:461`, known difference D15 of `rtklib2_core::rtk`): a rover epoch
+/// without records after a good epoch gives `NoObservations`, clears the double differences
+/// and keeps the satellites and the states.
 #[test]
 fn rtk_without_rover_records_keeps_the_views() {
     let (run, options) = kinematic_options();
@@ -1600,13 +1580,13 @@ fn rtk_without_rover_records_keeps_the_views() {
     assert_eq!(rtk.states(), states);
 }
 
-/// Test T9, rule R9 (RR-75; `src/solution.c:132-134`, `outpos` 1259-1263): for each of the
-/// 20 runs, `PosWriter` writes the solution lines of the stored `.pos` file byte for byte
-/// when its input is built from the line itself (helpers `solution_from_pos_line` and
-/// `pos_solution_lines`). The header is not compared: the RTK header has the line `% ref pos`
-/// that `PosWriter` does not write (S6). The round trip changes each value by about 1e-15 of
-/// its size, far below half a print step, so the text does not depend on the last bits of the
-/// math library; this is not a byte rule on the output of the engine (K15). 2307 lines.
+/// Case (`src/solution.c:132-134`, `outpos` 1259-1263): for each of the 20 runs, `PosWriter`
+/// writes the solution lines of the stored `.pos` file byte for byte when its input is built
+/// from the line itself (helpers `solution_from_pos_line` and `pos_solution_lines`). The
+/// header is not compared: the RTK header has the line `% ref pos` that `PosWriter` does not
+/// write. The round trip changes each value by about 1e-15 of its size, far below half a
+/// print step, so the text does not depend on the last bits of the math library; this is not
+/// a byte rule on the output of the engine. 2307 lines.
 #[test]
 fn pos_writer_writes_every_c_line_of_the_rtk_runs() {
     let mut total = 0;
