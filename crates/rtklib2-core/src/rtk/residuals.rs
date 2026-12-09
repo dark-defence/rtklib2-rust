@@ -1160,7 +1160,7 @@ mod tests {
     }
 
     /// C 980-988 (`IONOOPT_IFLC`):
-    /// `y[0]=C1*L[0]*CLIGHT/freq1+C2*L[f2]*CLIGHT/freq2-r- dant_if` and
+    /// `y[0]=C1*L[0]*CLIGHT/freq1+C2*L[f2]*CLIGHT/freq2-r-dant_if` and
     /// `y[nf]=C1*P[0]+C2*P[f2]-r-dant_if` with `dant_if` 0.0; `freq[0]` is 1.0; the other
     /// slots stay empty. The values come from `c_iono_free`, the C formulas.
     #[test]
@@ -2013,11 +2013,13 @@ mod tests {
         case.tracks.track_mut(satellite, 2, 20, 0)
     }
 
-    /// C 1254-1255 and 1313-1325: with two frequencies the rows of a group are phase slot 0, phase slot 1, code slot 0, code
-    /// slot 1 (not L1, P1, L2, P2). The slot-1 phase row has the keys `Bias(1,i)` and `Bias(1,j)` with `CLIGHT/freq` of slot
-    /// 1 (2 and -2), and `v = 0.5 - (2*1 - 2*0.5) = -0.5` with the biases 1 and 0.5 of slot 1 (G03 has 0: `-0.5 - 2 = -2.5`)
-    /// (the biases of slot 0 are 0, so slot 0 does not change). `Ri` follows the slot: 0.5, 0.125, 45000,
-    /// 11250. The lock and the bias state of the trace row are those of slot 1.
+    /// C 1254-1255 and 1313-1325: with two frequencies the rows of a group are phase slot 0,
+    /// phase slot 1, code slot 0, code slot 1 (not L1, P1, L2, P2). The slot-1 phase row has
+    /// the keys `Bias(1,i)` and `Bias(1,j)` with `CLIGHT/freq` of slot 1 (2 and -2), and
+    /// `v = 0.5 - (2*1 - 2*0.5) = -0.5` with the biases 1 and 0.5 of slot 1 (G03 has 0:
+    /// `-0.5 - 2 = -2.5`) (the biases of slot 0 are 0, so slot 0 does not change). `Ri`
+    /// follows the slot: 0.5, 0.125, 45000, 11250. The lock and the bias state of the trace
+    /// row are those of slot 1.
     #[test]
     fn two_frequencies_make_rows_in_the_c_order_with_the_slot_data() {
         let mut case = two_frequencies(&[(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)]);
