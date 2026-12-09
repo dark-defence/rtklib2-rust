@@ -416,7 +416,8 @@ fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Resu
 /// C: `outrnxnavh` (`src/rinex.c:2736-2775`) for [`NavFileKind::Mixed`], `outrnxgnavh`
 /// (`2903-2931`) for GLONASS, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh`
 /// (`3095-3223`) for the others. Lines in C order: version, program, comments, ionosphere
-/// (not for GLONASS), end. `TIME SYSTEM CORR` and `LEAP SECONDS` (C `out_time`,
+/// (not for GLONASS), end. Time system correction lines (`TIME SYSTEM CORR`, or
+/// `DELTA-UTC: A0,A1,T,W` for GPS up to version 2.11) and `LEAP SECONDS` (C `out_time`,
 /// `out_leaps`) are not written; the header has no values for them.
 ///
 /// Gates, `Ok(false)` and nothing written: Galileo kind below 2.12, QZSS and BeiDou kinds
