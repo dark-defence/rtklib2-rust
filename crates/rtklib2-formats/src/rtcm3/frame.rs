@@ -16,11 +16,11 @@ pub(crate) const PREAMBLE: u8 = 0xD3;
 /// length (C reads the length when `nbyte==3`, `src/rtcm.c:290-291`).
 pub(crate) const HEADER_LEN: usize = 3;
 
-/// Bits in a byte (`len*8`, `src/rtcm.c:300`).
-const BYTE_BITS: usize = 8;
-
 /// Bytes of the CRC-24Q after the payload (`getbitu(buff,len*8,24)`, `src/rtcm.c:300`).
 const CRC_LEN: usize = 3;
+
+/// Bits in a byte (`len*8`, `src/rtcm.c:300`).
+const BYTE_BITS: usize = 8;
 
 /// Width of the CRC-24Q in bits (`src/rtcm.c:300`).
 const CRC_BITS: usize = 24;
