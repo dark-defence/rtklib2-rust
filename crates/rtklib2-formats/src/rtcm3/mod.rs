@@ -37,6 +37,9 @@ mod decoder;
 mod frame;
 mod station;
 
+mod legacy;
+mod obs;
+
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
 pub use station::{DeltaType, StationInfo};
