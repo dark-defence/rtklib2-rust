@@ -806,7 +806,8 @@ mod tests {
         }
     }
 
-    // Source: 3.3.5 (little-endian field types U1, I1, U2, I2, U4, I4, X); the `Fields` doc (offset checks).
+    // Source: 3.3.5 (little-endian field types U1, I1, U2, I2, U4, I4, X); the `Fields` doc
+    // (offset checks).
     #[test]
     fn fields_read_little_endian_with_offset_checks() {
         let data = [

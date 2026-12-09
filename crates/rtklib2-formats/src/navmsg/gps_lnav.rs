@@ -1276,10 +1276,11 @@ pub(crate) mod tests {
         decoder.push(qzss(prn), &p.sf3(), now())
     }
 
-    /// The subframes of the GPS tests, pushed for the QZSS satellite 193, give every field as
-    /// for GPS (the same layout, `src/rcvraw.c:1015-1093` for both) except `fit`: 4 h with the
-    /// fit flag 1 and 2 h with the flag 0 (C `getbitu(buff,i,1)?4:2`, `src/rcvraw.c:1053-1054`;
-    /// GPS 6 h and 4 h). `assert_fields` checks all other values against the integers.
+    /// The subframes of the GPS tests, pushed for the QZSS satellite 193, give every field
+    /// as for GPS (the same layout, `src/rcvraw.c:1015-1093` for both) except `fit`: 4 h
+    /// with the fit flag 1 and 2 h with the flag 0 (C `getbitu(buff,i,1)?4:2`,
+    /// `src/rcvraw.c:1053-1054`; GPS 6 h and 4 h). `assert_fields` checks all other values
+    /// against the integers.
     #[test]
     fn qzss_gives_the_fields_of_gps_and_its_own_fit() {
         for (fit_flag, fit) in [(1, 4.0), (0, 2.0)] {
