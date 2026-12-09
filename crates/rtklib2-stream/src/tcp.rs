@@ -435,7 +435,7 @@ impl TcpServerStream {
 impl ByteStream for TcpServerStream {
     /// Reads from the first client that has data, in slot order. New clients are
     /// accepted first (C `readtcpsvr` line 1344). A client at its end or with an error
-    /// is closed in this call. With no data the call waits [`POLL_TIME`] and gives
+    /// is closed in this call. With no data the call waits the poll time (10 ms) and gives
     /// `Ok(0)`.
     ///
     /// # Errors
@@ -638,7 +638,7 @@ impl ByteStream for TcpClientStream {
     /// of the stream (the peer closed) gives `Ok(0)` and the message `disconnected`; a
     /// read error gives `Ok(0)` and `recv error (<error text>)` (lines 1527 and 1530).
     /// Both set the state `Waiting`, and the stream connects again after the reconnect
-    /// interval. Not connected: waits [`POLL_TIME`], gives `Ok(0)`.
+    /// interval. Not connected: waits the poll time (10 ms), gives `Ok(0)`.
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if !self.ready() {
             thread::sleep(POLL_TIME);
