@@ -18,8 +18,7 @@
 mod common;
 mod convbin;
 
-use convbin::NavValue;
-use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, ura_index};
+use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
@@ -179,17 +178,6 @@ fn ubx6_observations() {
     );
 }
 
-/// Checks one value of a navigation record: `|x - p| <= 0.51 * 10^(E-12)`, and for a
-/// printed zero `|x| < 1e-99` (`convbin::nav_value_matches`). `#[track_caller]` gives the
-/// line of the call, so a failure names the field.
-#[track_caller]
-fn same_nav_value(x: f64, p: &NavValue) {
-    assert!(
-        convbin::nav_value_matches(x, p, convbin::NAV_DIGITS),
-        "XS3 a value of the record"
-    );
-}
-
 /// Rules XS1 to XS3: the GPS ephemerides of the decoder against the 2.11 navigation file
 /// of run u2, in order (the k-th event with the k-th record).
 ///
@@ -220,73 +208,7 @@ fn ubx6_navigation() {
             (eph.toc - toc).abs() <= convbin::print_bound(convbin::TOC_DECIMALS),
             "XS2 the toc"
         );
-        let [
-            f0,
-            f1,
-            f2,
-            iode,
-            crs,
-            deln,
-            m0,
-            cuc,
-            e,
-            cus,
-            sqrt_a,
-            toes,
-            cic,
-            omg0,
-            cis,
-            i0,
-            crc,
-            omg,
-            omgd,
-            idot,
-            code,
-            week,
-            flag,
-            ura,
-            svh,
-            tgd,
-            iodc,
-            ttr,
-            fit,
-        ] = rec.values.as_slice()
-        else {
-            panic!("XS3 the record has 29 values");
-        };
-        let GroupDelay::Tgd(tgd_value) = eph.group_delay else {
-            panic!("XS3 the group delay is a GPS TGD");
-        };
-        same_nav_value(eph.f0, f0);
-        same_nav_value(eph.f1, f1);
-        same_nav_value(eph.f2, f2);
-        same_nav_value(f64::from(eph.iode), iode);
-        same_nav_value(eph.crs, crs);
-        same_nav_value(eph.deln, deln);
-        same_nav_value(eph.m0, m0);
-        same_nav_value(eph.cuc, cuc);
-        same_nav_value(eph.e, e);
-        same_nav_value(eph.cus, cus);
-        same_nav_value(eph.a.sqrt(), sqrt_a);
-        same_nav_value(eph.toes, toes);
-        same_nav_value(eph.cic, cic);
-        same_nav_value(eph.omg0, omg0);
-        same_nav_value(eph.cis, cis);
-        same_nav_value(eph.i0, i0);
-        same_nav_value(eph.crc, crc);
-        same_nav_value(eph.omg, omg);
-        same_nav_value(eph.omgd, omgd);
-        same_nav_value(eph.idot, idot);
-        same_nav_value(f64::from(eph.code), code);
-        same_nav_value(f64::from(eph.week), week);
-        same_nav_value(f64::from(eph.flag), flag);
-        // The URA is printed as a value in m (`uravalue`); C reads it back as an index.
-        assert_eq!(ura_index(ura.value), eph.sva, "XS3 the URA index");
-        same_nav_value(f64::from(eph.svh), svh);
-        same_nav_value(tgd_value, tgd);
-        same_nav_value(f64::from(eph.iodc), iodc);
-        same_nav_value(convbin::ttr_value(eph.ttr, eph.week), ttr);
-        same_nav_value(eph.fit, fit);
+        convbin::assert_gps_record(eph, &rec.values, eph.fit, "XS3");
     }
     println!(
         "ubx6_navigation: {} ephemerides, {} sbas subframes skipped",
