@@ -41,6 +41,23 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A time-tag file header or record cannot be read or built.
+    TimeTag {
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// A file path keyword cannot be replaced.
+    PathKeyword {
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// An NTRIP source table is not valid.
+    Ntrip {
+        /// Line number in the table text.
+        line: usize,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// The observation types of a RINEX observation header do not fit its version, or a
     /// type text is not valid.
     ObsTypes {
@@ -64,6 +81,9 @@ impl fmt::Display for Error {
             Error::Ubx { class, id, reason } => {
                 write!(f, "UBX message {class:#04x} {id:#04x}: {reason}")
             }
+            Error::TimeTag { reason } => write!(f, "time-tag file: {reason}"),
+            Error::PathKeyword { reason } => write!(f, "path keyword: {reason}"),
+            Error::Ntrip { line, reason } => write!(f, "NTRIP source table line {line}: {reason}"),
             Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
             Error::TextWrite => write!(f, "the text sink of a writer failed"),
         }

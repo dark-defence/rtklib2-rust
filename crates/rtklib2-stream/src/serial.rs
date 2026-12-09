@@ -1,43 +1,131 @@
 //! A serial port with typed settings.
 //!
-//! The frame is fixed to the UART frame of u-blox receivers: 8 data bits, no parity,
-//! 1 stop bit, no flow control. Only the baud rate and the read timeout are settings.
+//! Settings are the baud rate, the frame (data bits, parity, stop bits), the flow
+//! control and the read timeout. The default frame is the UART frame of u-blox
+//! receivers: 8 data bits, no parity, 1 stop bit, no flow control. The port text of
+//! C `openserial` (`port:brate:bsize:parity:stopb:fctr`) is parsed by
+//! [`crate::path::parse_stream`].
 
 use std::time::Duration;
 
-use serial2::{CharSize, FlowControl, Parity, StopBits};
+use serial2::{CharSize, StopBits};
 
 use crate::Error;
+use crate::read_result::map_read_result;
+
+/// The `serial2` size of a number of data bits.
+///
+/// # Errors
+///
+/// [`Error::InvalidSerialSetting`] for a value outside 5 to 8 (C on Windows takes them
+/// from `BuildCommDCB`, `src/stream.c` lines 424-425).
+pub(crate) fn char_size(data_bits: u8) -> Result<CharSize, Error> {
+    match data_bits {
+        5 => Ok(CharSize::Bits5),
+        6 => Ok(CharSize::Bits6),
+        7 => Ok(CharSize::Bits7),
+        8 => Ok(CharSize::Bits8),
+        other => Err(Error::InvalidSerialSetting {
+            setting: "data bits",
+            value: other.to_string(),
+        }),
+    }
+}
+
+/// The `serial2` value of a number of stop bits.
+///
+/// # Errors
+///
+/// [`Error::InvalidSerialSetting`] for a value other than 1 or 2 (`src/stream.c`
+/// line 482).
+pub(crate) fn stop_bits(stop_bits: u8) -> Result<StopBits, Error> {
+    match stop_bits {
+        1 => Ok(StopBits::One),
+        2 => Ok(StopBits::Two),
+        other => Err(Error::InvalidSerialSetting {
+            setting: "stop bits",
+            value: other.to_string(),
+        }),
+    }
+}
 
 /// Default baud rate: the factory value of UART1 of a u-blox F9 receiver
 /// (UBX-22008968 R01, section 6.9.31, CFG-UART1-BAUDRATE and Table 107).
 const DEFAULT_BAUD_RATE: u32 = 38_400;
 
+/// Text of the end-of-file error of [`SerialPort::read`].
+const EOF_TEXT: &str = "end of file on the serial port";
+
+/// Default data bits per character (`bsize=8`, `src/stream.c` line 349).
+const DEFAULT_DATA_BITS: u8 = 8;
+
+/// Default number of stop bits (`stopb=1`, `src/stream.c` line 349).
+const DEFAULT_STOP_BITS: u8 = 1;
+
 /// Default read timeout. This is a start value that is not tested on a receiver.
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_millis(50);
 
+/// Parity of a serial frame.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Parity {
+    /// No parity bit.
+    #[default]
+    None,
+    /// Odd parity.
+    Odd,
+    /// Even parity.
+    Even,
+}
+
+/// Flow control of a serial port.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlowControl {
+    /// No flow control.
+    #[default]
+    None,
+    /// Hardware flow control with RTS and CTS (`rts` in the C port text).
+    RtsCts,
+}
+
 /// Settings of a serial port.
 ///
-/// The frame is fixed: 8 data bits, no parity, 1 stop bit, no flow control.
-///
 /// The default is 38400 baud (the factory value of UART1 of a u-blox F9 receiver,
-/// UBX-22008968 R01, section 6.9.31 and Table 107) and a read timeout of 50 ms (a
-/// start value that is not tested on a receiver).
+/// UBX-22008968 R01, section 6.9.31 and Table 107), the frame 8 data bits, no parity,
+/// 1 stop bit, no flow control, and a read timeout of 50 ms (a start value that is
+/// not tested on a receiver). Set the fields after `default()`.
+///
+/// [`SerialPort::open`] returns an error for `data_bits` outside 5 to 8 and for
+/// `stop_bits` other than 1 or 2.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SerialSettings {
     /// Baud rate in bits per second.
     pub baud_rate: u32,
+    /// Data bits per character, 5 to 8.
+    pub data_bits: u8,
+    /// Parity.
+    pub parity: Parity,
+    /// Stop bits, 1 or 2.
+    pub stop_bits: u8,
+    /// Flow control.
+    pub flow_control: FlowControl,
     /// How long [`SerialPort::read`] waits for data before it returns `Ok(0)`.
     pub read_timeout: Duration,
 }
 
 impl Default for SerialSettings {
-    /// 38400 baud (UBX-22008968 R01, section 6.9.31 and Table 107) and a read
-    /// timeout of 50 ms (a start value that is not tested on a receiver).
+    /// 38400 baud (UBX-22008968 R01, section 6.9.31 and Table 107), 8 data bits, no
+    /// parity, 1 stop bit, no flow control and a read timeout of 50 ms (a start value
+    /// that is not tested on a receiver).
     fn default() -> Self {
         SerialSettings {
             baud_rate: DEFAULT_BAUD_RATE,
+            data_bits: DEFAULT_DATA_BITS,
+            parity: Parity::None,
+            stop_bits: DEFAULT_STOP_BITS,
+            flow_control: FlowControl::None,
             read_timeout: DEFAULT_READ_TIMEOUT,
         }
     }
@@ -79,8 +167,9 @@ impl SerialPort {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Io`] when the port does not exist, cannot be opened or
-    /// refuses the settings.
+    /// Returns [`Error::InvalidSerialSetting`] when `data_bits` is not 5 to 8 or
+    /// `stop_bits` is not 1 or 2 (checked before the port opens), and [`Error::Io`]
+    /// when the port does not exist, cannot be opened or refuses the settings.
     ///
     /// # Example
     ///
@@ -101,13 +190,24 @@ impl SerialPort {
     /// ```
     pub fn open(path: &str, settings: &SerialSettings) -> Result<SerialPort, Error> {
         let baud_rate = settings.baud_rate;
+        let char_size = char_size(settings.data_bits)?;
+        let stop_bits = stop_bits(settings.stop_bits)?;
+        let parity = match settings.parity {
+            Parity::Odd => serial2::Parity::Odd,
+            Parity::Even => serial2::Parity::Even,
+            Parity::None => serial2::Parity::None,
+        };
+        let flow_control = match settings.flow_control {
+            FlowControl::RtsCts => serial2::FlowControl::RtsCts,
+            FlowControl::None => serial2::FlowControl::None,
+        };
         let mut inner = serial2::SerialPort::open(path, move |mut port: serial2::Settings| {
             port.set_raw();
             port.set_baud_rate(baud_rate)?;
-            port.set_char_size(CharSize::Bits8);
-            port.set_parity(Parity::None);
-            port.set_stop_bits(StopBits::One);
-            port.set_flow_control(FlowControl::None);
+            port.set_char_size(char_size);
+            port.set_parity(parity);
+            port.set_stop_bits(stop_bits);
+            port.set_flow_control(flow_control);
             Ok(port)
         })?;
         inner.set_read_timeout(settings.read_timeout)?;
@@ -121,7 +221,8 @@ impl SerialPort {
     ///
     /// - `Ok(n)` with `n > 0`: data.
     /// - `Ok(0)`: the read timeout ended with no data, or `buffer` is empty, or the
-    ///   wait was interrupted (`ErrorKind::Interrupted`). The caller reads again.
+    ///   wait was interrupted (`ErrorKind::Interrupted`) or would block
+    ///   (`ErrorKind::WouldBlock`). The caller reads again.
     /// - End of file (device removed, other end closed; on Windows a broken pipe)
     ///   is an error of kind `ErrorKind::UnexpectedEof`, never `Ok(0)`.
     ///
@@ -130,9 +231,9 @@ impl SerialPort {
     /// # Errors
     ///
     /// Returns [`Error::Io`] for end of file and for every other failure of the read
-    /// except the timeout and the interruption.
+    /// except the timeout, the interruption and the would-block case.
     pub fn read(&self, buffer: &mut [u8]) -> Result<usize, Error> {
-        map_read_result(buffer.len(), self.inner.read(buffer))
+        map_read_result(buffer.len(), self.inner.read(buffer), EOF_TEXT)
     }
 
     /// Writes all of `bytes`. Writing 0 bytes is `Ok`.
@@ -154,26 +255,6 @@ impl SerialPort {
     }
 }
 
-/// Maps the result of the read of serial2 to the contract of [`SerialPort::read`].
-///
-/// Source (serial2 0.2.39): on unix `read` returns the result of `read(2)` after
-/// `poll`, and a timeout is `ErrorKind::TimedOut` (`src/sys/unix/mod.rs` lines
-/// 246-263), so `Ok(0)` for a non-empty buffer is end of file; on Windows a
-/// `BrokenPipe` of a read is mapped to `Ok(0)` (`src/sys/windows/mod.rs` lines
-/// 235-236 and 385-391). `poll` does not retry EINTR, so `Interrupted` may come.
-fn map_read_result(buffer_len: usize, result: std::io::Result<usize>) -> Result<usize, Error> {
-    use std::io::ErrorKind;
-    match result {
-        Ok(0) if buffer_len > 0 => Err(Error::Io(std::io::Error::new(
-            ErrorKind::UnexpectedEof,
-            "end of file on the serial port",
-        ))),
-        Ok(count) => Ok(count),
-        Err(error) if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted) => Ok(0),
-        Err(error) => Err(Error::Io(error)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +266,38 @@ mod tests {
         let settings = SerialSettings::default();
         assert_eq!(settings.baud_rate, 38_400);
         assert_eq!(settings.read_timeout, Duration::from_millis(50));
+        assert_eq!(settings.data_bits, 8);
+        assert_eq!(settings.parity, Parity::None);
+        assert_eq!(settings.stop_bits, 1);
+        assert_eq!(settings.flow_control, FlowControl::None);
+    }
+
+    // Own check of the guard in `open`: it runs before the port is opened, so the
+    // path does not matter. Values: 5 to 8 data bits (`src/stream.c` lines 424-425),
+    // 1 or 2 stop bits (line 482).
+    #[test]
+    fn open_rejects_bad_frame_values() {
+        for (data_bits, stop_bits) in [(4, 1), (9, 1), (8, 0), (8, 3)] {
+            let settings = SerialSettings {
+                data_bits,
+                stop_bits,
+                ..SerialSettings::default()
+            };
+            let (name, value) = if data_bits == 8 {
+                ("stop bits", stop_bits)
+            } else {
+                ("data bits", data_bits)
+            };
+            match SerialPort::open("/nonexistent/rtklib2-stream-test-port", &settings) {
+                Err(Error::InvalidSerialSetting {
+                    setting,
+                    value: found,
+                }) => {
+                    assert_eq!((setting, found), (name, value.to_string()));
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
     }
 
     // The rustdoc of `SerialPort` claims `Send + Sync` (serial2 0.2.39 `SerialPort`).
@@ -192,33 +305,6 @@ mod tests {
     fn serial_port_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<SerialPort>();
-    }
-
-    // Hand-made results; source of the cases: serial2 0.2.39
-    // `src/sys/unix/mod.rs` 246-263 and `src/sys/windows/mod.rs` 235-236.
-    #[test]
-    fn map_read_result_cases() {
-        use std::io::{Error as IoError, ErrorKind};
-        // Data.
-        assert!(matches!(map_read_result(8, Ok(5)), Ok(5)));
-        // End of file with a non-empty buffer.
-        match map_read_result(8, Ok(0)) {
-            Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::UnexpectedEof),
-            other => panic!("unexpected {other:?}"),
-        }
-        // Empty buffer.
-        assert!(matches!(map_read_result(0, Ok(0)), Ok(0)));
-        // Timeout and interruption.
-        let timed_out = Err(IoError::from(ErrorKind::TimedOut));
-        assert!(matches!(map_read_result(8, timed_out), Ok(0)));
-        let interrupted = Err(IoError::from(ErrorKind::Interrupted));
-        assert!(matches!(map_read_result(8, interrupted), Ok(0)));
-        // Any other error.
-        let other = Err(IoError::from(ErrorKind::BrokenPipe));
-        match map_read_result(8, other) {
-            Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::BrokenPipe),
-            other => panic!("unexpected {other:?}"),
-        }
     }
 
     #[test]
@@ -327,6 +413,7 @@ mod tests {
                         assert!(start.elapsed() < DEADLINE, "no error after the hang-up");
                         assert_eq!(count, 0, "no data was sent");
                     }
+                    Err(other) => panic!("unexpected {other:?}"),
                 }
             }
         }

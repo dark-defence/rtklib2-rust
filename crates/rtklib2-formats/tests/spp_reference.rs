@@ -10,10 +10,11 @@
 //! `rnx2rtkp -p 0 -sys G`, see `testdata/reference/commands.txt`.
 
 mod common;
+mod convbin;
 
 use common::{
     GDOP_BOUND, Largest, POSITION_BOUND, TRACE_TIME_BOUND, assert_pos_line, print_largest,
-    read_pos_lines, read_trace_extract, testdata, trace_seconds,
+    read_pos_lines, read_trace_extract, spp_gps_0759_epochs, spp_gps_0759_nav, trace_seconds,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{ecef_to_geodetic, geodetic_to_ecef};
@@ -23,7 +24,6 @@ use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
 /// Number of epochs of the observation file (trace: 120 `satposs` blocks).
 const EPOCHS: usize = 120;
@@ -35,34 +35,18 @@ fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).expect("valid satellite")
 }
 
-fn stored_epochs() -> Vec<ObsEpoch> {
-    read_obs_file(testdata("rinex").join("07590920.05o"))
-        .expect("stored observation file")
-        .epochs
-}
-
-fn stored_nav() -> Navigation {
-    read_nav_file(testdata("rinex").join("07590920.05n")).expect("stored navigation file")
-}
-
-/// The result of one run of one `Spp` with the default options over all epochs.
-fn run(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Error>> {
-    let mut spp = Spp::new(SppOptions::default());
-    epochs.iter().map(|epoch| spp.solve(epoch, nav)).collect()
-}
-
 /// Source: the 115 solution lines of the stored `.pos` file and the 5 `gdop error`
 /// lines of the stored trace. Outcome rule 2 of RR-10.
 #[test]
 fn reference_run_agrees_with_the_c_program() {
-    let epochs = stored_epochs();
+    let epochs = spp_gps_0759_epochs();
     assert_eq!(epochs.len(), EPOCHS);
     let lines = read_pos_lines();
     assert_eq!(lines.len(), SOLUTIONS);
     let trace = read_trace_extract();
     assert_eq!(trace.epochs.len(), EPOCHS);
 
-    let results = run(&epochs, &stored_nav());
+    let results = convbin::run_spp(SppOptions::default(), &epochs, &spp_gps_0759_nav());
 
     let mut line_index = 0;
     let mut largest = Largest::default();
@@ -190,8 +174,8 @@ fn gps_delay_of(group_delay: GroupDelay) -> f64 {
 /// the TGD that C would take.
 #[test]
 fn group_delay_comes_from_the_first_record() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     let g11 = gps(11);
     let reference = solve_first(epoch, &nav).expect("first epoch");
@@ -285,11 +269,11 @@ fn group_delay_comes_from_the_first_record() {
 /// `src/pntpos.c:659`).
 #[test]
 fn empty_epoch_gives_no_observations() {
-    let epochs = stored_epochs();
+    let epochs = spp_gps_0759_epochs();
     let mut empty = epochs[0].clone();
     empty.satellites.clear();
     assert_eq!(
-        solve_first(&empty, &stored_nav()),
+        solve_first(&empty, &spp_gps_0759_nav()),
         Err(Error::NoObservations)
     );
 }
@@ -302,8 +286,8 @@ fn empty_epoch_gives_no_observations() {
 /// pseudorange is 0 (`src/pntpos.c:123`).
 #[test]
 fn three_usable_satellites_are_too_few() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     let too_few = Err(Error::TooFewSatellites { used: 3 });
 
@@ -350,8 +334,8 @@ fn three_usable_satellites_are_too_few() {
 /// next to it.
 #[test]
 fn a_galileo_satellite_changes_nothing() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     let solve_gps_only = |epoch: &ObsEpoch| {
         let mut options = SppOptions::default();
@@ -390,8 +374,8 @@ fn a_galileo_satellite_changes_nothing() {
 /// It stands before, between and after the used satellites.
 #[test]
 fn a_record_without_pseudorange_changes_nothing() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     let reference = solve_first(epoch, &nav).expect("first epoch");
     for signals in [vec![], vec![signal(None)]] {
@@ -414,8 +398,8 @@ fn a_record_without_pseudorange_changes_nothing() {
 /// side by side are both used.
 #[test]
 fn duplicate_records_follow_rescode() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     let index = epoch
         .satellites
@@ -447,8 +431,8 @@ fn duplicate_records_follow_rescode() {
 /// solution), also with the same epoch time twice.
 #[test]
 fn not_finite_pseudorange_gives_an_error() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for prn in [3, 11] {
@@ -482,8 +466,8 @@ fn not_finite_pseudorange_gives_an_error() {
 /// stays within the position bound of it.
 #[test]
 fn the_position_of_a_bad_geometry_epoch_is_the_next_start() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let bad = &epochs[EPOCHS - 1];
     let mut carried = Spp::new(SppOptions::default());
     assert!(matches!(

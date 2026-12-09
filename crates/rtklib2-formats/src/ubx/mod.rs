@@ -45,6 +45,8 @@ pub mod nav_sat;
 pub mod rawx;
 pub mod sfrbx;
 
+pub mod decoder;
+
 pub use frame::{FRAME_OVERHEAD, Frame, FrameReader, MAX_PAYLOAD, Message, ReaderStats, checksum};
 
 /// The name of a UBX message that this library decodes, for example `NAV-PVT`.

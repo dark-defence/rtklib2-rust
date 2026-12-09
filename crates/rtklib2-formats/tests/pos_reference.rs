@@ -13,12 +13,14 @@
 //! the last digit; every other field is equal as text.
 
 mod common;
+mod convbin;
 
-use common::{POS_COLUMN_NAMES, POS_DEVIATION_COLUMNS, pos_field_differences, testdata};
-use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::spp::{Solution, Spp, SppOptions};
+use common::{
+    POS_COLUMN_NAMES, POS_DEVIATION_COLUMNS, pos_field_differences, spp_gps_0759_epochs,
+    spp_gps_0759_nav, testdata, written_solutions,
+};
+use rtklib2_core::spp::{Solution, SppOptions};
 use rtklib2_formats::pos::{PosHeader, PosWriter};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
 /// The program name of the test. The stored C file has `rnx2rtkp ver.EX 2.5.1`, so
 /// line 1 differs by design.
@@ -46,23 +48,15 @@ const HEADER_LINES: usize = 8;
 const SOLUTIONS: usize = 115;
 
 fn solutions() -> (PosHeader, Vec<Solution>) {
-    let obs =
-        read_obs_file(testdata("rinex").join("07590920.05o")).expect("stored observation file");
-    let nav: Navigation =
-        read_nav_file(testdata("rinex").join("07590920.05n")).expect("stored navigation file");
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let header = PosHeader {
         program: PROGRAM.to_string(),
         inputs: vec![OBS_INPUT.to_string(), NAV_INPUT.to_string()],
-        first_epoch: obs.epochs.first().expect("epochs").time,
-        last_epoch: obs.epochs.last().expect("epochs").time,
+        first_epoch: epochs.first().expect("epochs").time,
+        last_epoch: epochs.last().expect("epochs").time,
     };
-    // An epoch without a solution gives no line, as in C (`outsols` is not called).
-    let mut spp = Spp::new(SppOptions::default());
-    let solutions = obs
-        .epochs
-        .iter()
-        .filter_map(|epoch| spp.solve(epoch, &nav).ok())
-        .collect();
+    let solutions = written_solutions(convbin::run_spp(SppOptions::default(), &epochs, &nav));
     (header, solutions)
 }
 

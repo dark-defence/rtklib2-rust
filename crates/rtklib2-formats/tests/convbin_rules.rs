@@ -33,6 +33,7 @@ use convbin::{
     signal_kind_value, version_3_digit, version_3_takes, written_epochs_304,
 };
 use convbin::{RUN_4_SYSTEMS, RUN_5_SYSTEMS, glonass_file_svh, gps_options};
+use convbin::{ephemeris_frames, ion_frame, rxm_frame, satellite, sfrbx_frame_with};
 use rtklib2_core::Error;
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation};
@@ -44,10 +45,6 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::panic::catch_unwind;
-
-fn satellite(system: System, prn: u8) -> Satellite {
-    Satellite::new(system, prn).expect("a valid made-up satellite")
-}
 
 fn signal(code: Code, pseudorange: Option<f64>, phase: Option<f64>, lli: u8) -> SignalObs {
     SignalObs {
@@ -701,13 +698,6 @@ fn print_bound_is_a_fixed_multiple_of_the_last_digit() {
 // decode_ubx_log
 // ---------------------------------------------------------------------------------
 
-/// A UBX frame of class 0x02 (RXM) with the given id and payload.
-fn rxm_frame(id: u8, payload: Vec<u8>) -> Vec<u8> {
-    rtklib2_formats::ubx::Frame::new(0x02, id, payload)
-        .expect("a valid made-up frame")
-        .to_bytes()
-}
-
 /// A RAWX payload with no measurement: time of week, week, leap seconds 18, no
 /// measurement, no status, version 1, 2 reserved bytes (3.17.6 of UBX-22008968).
 fn rawx_payload(tow: f64, week: u16) -> Vec<u8> {
@@ -749,86 +739,6 @@ fn decode_ubx_log_keeps_the_epochs_in_log_order() {
             .iter()
             .all(|epoch| epoch.satellites.is_empty())
     );
-}
-
-/// The 240 data bits of one GPS LNAV subframe, as the layout of IS-GPS-200 (and of C
-/// `decode_frame_eph`, `src/rcvraw.c:1023-1067`) numbers them: a field is given by the
-/// word (1 to 10) and the first bit (1 to 24) inside the word.
-struct SubframeBits([bool; 240]);
-
-impl SubframeBits {
-    /// A subframe with its handover word: the 17-bit truncated time of week count in
-    /// bits 1 to 17 of word 2 and the subframe id in bits 20 to 22 (`src/rcvraw.c:1024-1025`).
-    fn new(tow_count: u32, id: u32) -> SubframeBits {
-        let mut bits = SubframeBits([false; 240]);
-        bits.put(2, 1, 17, tow_count);
-        bits.put(2, 20, 3, id);
-        bits
-    }
-
-    fn put(&mut self, word: usize, first: usize, width: usize, value: u32) {
-        let start = (word - 1) * 24 + first - 1;
-        for k in 0..width {
-            self.0[start + k] = (value >> (width - 1 - k)) & 1 == 1;
-        }
-    }
-
-    /// The 10 words of an SFRBX message: the 24 data bits in bits 6 to 29 and 6 parity
-    /// bits of 0 (the decoder does not check them, `src/rcv/ublox.c:892-924`).
-    fn words(&self) -> [u32; 10] {
-        let mut words = [0; 10];
-        for (n, word) in words.iter_mut().enumerate() {
-            let data = self.0[n * 24..(n + 1) * 24]
-                .iter()
-                .fold(0_u32, |acc, bit| (acc << 1) | u32::from(*bit));
-            *word = data << 6;
-        }
-        words
-    }
-}
-
-/// The SFRBX frame of a GPS satellite (3.17.9.1 of UBX-22008968): `gnssId` 0, the
-/// `svId`, `sigId` 0, `freqId` 0, 10 words, `chn` 7, version 2, one reserved byte, then
-/// the words (little-endian).
-fn sfrbx_gps_frame(sv_id: u8, words: [u32; 10]) -> Vec<u8> {
-    let mut payload = vec![0, sv_id, 0, 0, 10, 7, 2, 0];
-    for word in words {
-        payload.extend(word.to_le_bytes());
-    }
-    rxm_frame(0x13, payload)
-}
-
-/// The three subframes of an ephemeris with the made-up integers that the test below
-/// lists: the time of week count 1000 (6000 s), the week bits 976, the IODC of
-/// `iodc_high` in its two top bits and `iode` in its low byte, `toc` and `toe` raw 1000
-/// (16000 s). All other fields are 0.
-fn ephemeris_frames(sv_id: u8, iode: u32, iodc_high: u32) -> Vec<u8> {
-    let mut sf1 = SubframeBits::new(1000, 1);
-    sf1.put(3, 1, 10, 976);
-    sf1.put(3, 23, 2, iodc_high);
-    sf1.put(8, 1, 8, iode);
-    sf1.put(8, 9, 16, 1000);
-    let mut sf2 = SubframeBits::new(1001, 2);
-    sf2.put(3, 1, 8, iode);
-    sf2.put(10, 1, 16, 1000);
-    let mut sf3 = SubframeBits::new(1002, 3);
-    sf3.put(10, 1, 8, iode);
-    let mut bytes = sfrbx_gps_frame(sv_id, sf1.words());
-    bytes.extend(sfrbx_gps_frame(sv_id, sf2.words()));
-    bytes.extend(sfrbx_gps_frame(sv_id, sf3.words()));
-    bytes
-}
-
-/// The ionosphere page (subframe 4, page SV id 56, data id 2): alpha 0 is the raw
-/// `alpha0` in bits 9 to 16 of word 3 and beta 0 is the raw `beta0` in bits 17 to 24 of
-/// word 4 (`src/rcvraw.c:1224-1232`).
-fn ion_frame(sv_id: u8, alpha0: u32, beta0: u32) -> Vec<u8> {
-    let mut page = SubframeBits::new(1003, 4);
-    page.put(3, 1, 2, 2);
-    page.put(3, 3, 6, 56);
-    page.put(3, 9, 8, alpha0);
-    page.put(4, 17, 8, beta0);
-    sfrbx_gps_frame(sv_id, page.words())
 }
 
 /// Notes 1 and 2 of the review of stage 2 (RR-29, comment 19278).
@@ -2366,18 +2276,6 @@ fn sfrbx_premises_counts_fnav_pages_and_trk_sfrbx_frames() {
     assert_eq!((none.fnav_pages, none.trk_sfrbx_frames), (0, 0));
 }
 
-/// The bytes of a UBX-RXM-SFRBX frame with the words: `gnss_id`, `sv_id`, `sig_id`, and the
-/// words as the 4 bytes each, little-endian (3.17.9.1).
-fn sfrbx_frame_with(gnss_id: u8, sv_id: u8, sig_id: u8, words: &[u32]) -> Vec<u8> {
-    let mut payload = vec![gnss_id, sv_id, sig_id, 0, words.len() as u8, 0, 2, 0];
-    for word in words {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    rtklib2_formats::ubx::Frame::new(0x02, 0x13, payload)
-        .expect("a frame")
-        .to_bytes()
-}
-
 /// The first two words of a BeiDou subframe that has the subframe id `id` and the page number
 /// `page`, by hand from `decode_cnav` (`src/rcv/ublox.c:1058-1061`, `1091`): the 30 bits of a
 /// word are the low bits of the `u32`, the id is the bits 15 to 17 of the subframe (bits 14, 13
@@ -3116,11 +3014,8 @@ struct Control {
 }
 
 fn control() -> Control {
-    let rinex = common::testdata("rinex");
-    let epochs = read_obs_file(rinex.join("07590920.05o"))
-        .expect("stored observation file")
-        .epochs;
-    let nav = read_nav_file(rinex.join("07590920.05n")).expect("stored navigation file");
+    let epochs = common::spp_gps_0759_epochs();
+    let nav = common::spp_gps_0759_nav();
     let results = run_spp(SppOptions::default(), &epochs, &nav);
     let lines = common::read_pos_lines();
     let counts = counts_of(epochs.len(), &lines);

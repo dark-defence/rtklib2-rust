@@ -7,11 +7,15 @@
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (now GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2); all receiver formats share it.
+//! The module [`nmea`] writes the NMEA GGA sentence.
+//! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
+//! The module [`keywords`] replaces date, time and station keywords in file paths.
+//! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-// For the modules that use only core and alloc (ubx, navmsg).
+// For the modules that use only core and alloc.
 extern crate alloc;
 
 mod error;
@@ -22,5 +26,15 @@ pub mod rinex;
 pub mod ubx;
 
 pub mod navmsg;
+
+pub mod nmea;
+
+pub mod timetag;
+
+pub mod keywords;
+
+pub mod ntrip;
+
+pub mod raw;
 
 pub use error::Error;
