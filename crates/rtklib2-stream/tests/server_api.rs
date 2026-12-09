@@ -94,19 +94,22 @@ fn config_built_with_new_relays_a_file() {
 }
 
 /// 1 MiB to two files: equal bytes and equal counts (C `strread` and `strwrite` count
-/// the bytes taken, `src/stream.c` lines 2934 and 2984).
+/// the bytes taken, `src/stream.c` lines 2934 and 2984). The buffer is 4096 bytes, so
+/// the input is 256 blocks, four times the queue of an output: a file input waits for
+/// room, so no block is dropped.
 #[test]
 fn one_mib_goes_to_two_files() {
     let dir = TempDir::new("two");
     let data = made_up_bytes(MIB);
     std::fs::write(dir.path("in.bin"), &data).expect("write the input");
-    let config = ServerConfig::new(
+    let mut config = ServerConfig::new(
         spec(&dir.path("in.bin"), Direction::Input),
         vec![
             spec(&dir.path("a.bin"), Direction::Output),
             spec(&dir.path("b.bin"), Direction::Output),
         ],
     );
+    config.options.buffer_size = 4096;
     let status = relay_file(config, MIB);
     assert_eq!(status.streams[0].bytes_read, MIB as u64);
     for stream in &status.streams[1..] {
