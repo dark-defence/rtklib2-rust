@@ -9,6 +9,8 @@
 //! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
 //! or output, or a serial port.
 //!
+//! The module [`tcp`] has the TCP server and client streams.
+//!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
 //! the SPP engine for each observation epoch. It does no input or output itself.
@@ -27,5 +29,7 @@ pub mod path;
 pub mod file;
 pub mod stdio;
 pub mod stream;
+
+pub mod tcp;
 
 pub use error::Error;
