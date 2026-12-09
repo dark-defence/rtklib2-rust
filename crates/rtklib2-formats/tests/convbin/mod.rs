@@ -3001,6 +3001,14 @@ pub fn satellite(system: System, prn: u8) -> Satellite {
     Satellite::new(system, prn).expect("a valid made-up satellite")
 }
 
+/// Satellite with its signals.
+pub fn sat_obs(system: System, prn: u8, signals: Vec<SignalObs>) -> SatObs {
+    SatObs {
+        satellite: satellite(system, prn),
+        signals,
+    }
+}
+
 /// A UBX frame of class 0x02 (RXM) with the given id and payload.
 pub fn rxm_frame(id: u8, payload: Vec<u8>) -> Vec<u8> {
     rtklib2_formats::ubx::Frame::new(0x02, id, payload)

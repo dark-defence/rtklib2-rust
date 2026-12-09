@@ -22,9 +22,9 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
-    /// The RINEX version is not supported by the reader.
+    /// The RINEX version is not supported by the reader or the writer.
     UnsupportedVersion {
-        /// The version of the file.
+        /// The version of the file or of the header.
         version: f64,
     },
     /// The RINEX file type is not the type that the reader reads.
@@ -58,8 +58,8 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
-    /// The observation types of a RINEX observation header do not fit its version, or a
-    /// type text is not valid.
+    /// Observation types of a RINEX observation header do not fit its
+    /// version, or a type text is not valid.
     ObsTypes {
         /// What is wrong.
         reason: &'static str,
