@@ -17,7 +17,7 @@ pub(crate) const RATE_WINDOW: Duration = Duration::from_secs(5);
 pub(crate) const STALE_LIMIT: Duration = Duration::from_secs(3);
 
 /// A frame that the program has looked at. One arm for each message that the program
-/// shows; later tasks add arms.
+/// shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Decoded {
     /// UBX-ACK-ACK.

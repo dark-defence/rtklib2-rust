@@ -1669,11 +1669,11 @@ mod tests {
         assert_eq!(gui_frame().to_bytes(), GUI_VALSET_BYTES);
     }
 
-    // The hand-written bytes of every kind of request. Sources: the frame layout of
-    // 3.4; the payloads of 3.10.19 (CFG-RST: navBbrMask U2, resetMode U1, reserved U1),
-    // 3.10.24.1 (VALDEL: version 0, layers bit 1 BBR and bit 2 Flash, two reserved
-    // bytes, keys U4), 3.10.25.1 (VALGET: version 0, layer, position U2, keys U4),
-    // 3.10.26.1 (VALSET: version 0, layers bit 0 RAM, bit 1 BBR, bit 2 Flash, two
+    // S1, part 1: the hand-written bytes of every kind of request. Sources: the frame
+    // layout of 3.4; the payloads of 3.10.19 (CFG-RST: navBbrMask U2, resetMode U1,
+    // reserved U1), 3.10.24.1 (VALDEL: version 0, layers bit 1 BBR and bit 2 Flash, two
+    // reserved bytes, keys U4), 3.10.25.1 (VALGET: version 0, layer, position U2, keys
+    // U4), 3.10.26.1 (VALSET: version 0, layers bit 0 RAM, bit 1 BBR, bit 2 Flash, two
     // reserved bytes, key U4 and value); the Key IDs of 6.9.11 (MSGOUT), 6.9.14
     // (CFG-NAVSPG-DYNMODEL 0x20110021) and 6.9.28 (CFG-TMODE-MODE 0x20030001). Every
     // checksum was worked out with a separate script and is checked below by a loop.
@@ -2223,7 +2223,7 @@ mod tests {
     }
 
     // The version poll goes out in order with other requests and does not hold the
-    // queue (rule (d)); CFG-RST does not wait either (3.10.19). Each is reported `Sent`.
+    // queue; CFG-RST does not wait either (3.10.19). Each is reported `Sent`.
     #[test]
     fn requests_that_do_not_wait_are_sent_in_order_and_reported_sent() {
         for kind in [
@@ -2279,8 +2279,8 @@ mod tests {
         }
     }
 
-    // Rule (a): the answer then the ACK-ACK, and the ACK-ACK then the answer, each give
-    // one Read report with the answer.
+    // The answer then the ACK-ACK, and the ACK-ACK then the answer, each give one Read
+    // report with the answer.
     #[test]
     fn a_read_gets_one_report_with_the_answer_in_either_order() {
         for answer_first in [true, false] {
@@ -2302,7 +2302,7 @@ mod tests {
         }
     }
 
-    // Rule (b): no frame is written while a poll is open, also after its ACK-ACK.
+    // No frame is written while a poll is open, also after its ACK-ACK.
     #[test]
     fn no_frame_goes_out_while_a_poll_is_open_also_after_its_ack() {
         let (mut session, events, _commands, written, now) = started_session(
@@ -2328,7 +2328,7 @@ mod tests {
         );
     }
 
-    // Rule (c): ACK-ACK and no answer give Read { answer: None, Acked } at 2 s
+    // ACK-ACK and no answer give Read { answer: None, Acked } at 2 s
     // (DEFAULT_ACK_TIMEOUT, counted from the write), and not 1 ms before.
     #[test]
     fn an_acked_poll_without_an_answer_ends_at_the_timeout() {
@@ -2369,8 +2369,8 @@ mod tests {
         );
     }
 
-    // Rule (e): after the ACK-ACK of a VALSET with a CFG-SIGNAL key the next frame waits
-    // 500 ms (SIGNAL_SETTLE, 6.9.23).
+    // After the ACK-ACK of a VALSET with a CFG-SIGNAL key the next frame waits 500 ms
+    // (SIGNAL_SETTLE, 6.9.23).
     #[test]
     fn the_next_frame_waits_half_a_second_after_a_signal_write() {
         let gps = keys::SIGNAL_GPS_ENA;
@@ -2395,9 +2395,9 @@ mod tests {
         );
     }
 
-    // Rule (f): after a VALGET whose poll ended without its answer, the next Read report
-    // is not certain, whichever way the first poll ended; a VALSET stays certain
-    // (another kind).
+    // After a VALGET whose poll ended without its answer, the next Read report is not
+    // certain, whichever way the first poll ended; a VALSET stays certain (another
+    // kind).
     #[test]
     fn a_read_after_a_poll_without_its_answer_is_not_certain() {
         // The first poll gets no ACK at all.
@@ -2533,8 +2533,8 @@ mod tests {
         assert!(written.lock().unwrap().is_empty());
     }
 
-    // Rule (g): a request that cannot make a frame gets one NotSent report and nothing
-    // is written; every other request gets exactly one report with its own tag.
+    // A request that cannot make a frame gets one NotSent report and nothing is
+    // written; every other request gets exactly one report with its own tag.
     #[test]
     fn a_write_with_65_items_gets_not_sent_and_nothing_is_written() {
         let (mut session, events, commands, written, now) = started_session(vec![], vec![]);
@@ -2562,10 +2562,10 @@ mod tests {
         assert_eq!(session.core.queued(), 0);
     }
 
-    // With the startup requests of the program (GUI messages on) the session writes
-    // exactly the VALGET bytes of the read, then (after the ACK-ACK and the answer)
-    // the 42 bytes of the GUI VALSET, then (after its ACK-ACK) the 8 bytes of the
-    // MON-VER poll, and nothing else.
+    // S3: with the startup requests of the program (GUI messages on) the session
+    // writes exactly the VALGET bytes of the read, then (after the ACK-ACK and the
+    // answer) the 42 bytes of the GUI VALSET, then (after its ACK-ACK) the 8 bytes
+    // of the MON-VER poll, and nothing else.
     #[test]
     fn s3_the_connect_writes_exactly_the_read_the_gui_valset_and_the_version_poll() {
         let options = crate::app::DeviceOptions {
@@ -2702,9 +2702,8 @@ mod tests {
         assert!(reports_of(drain(&events)).contains(&ack_report(0, AckOutcome::Acked, false)));
     }
 
-    // Rule (h): a failed write of a queued frame inside `step` (not in `start`) ends the
-    // session with the write error, and the queue keeps its order (the poll before the
-    // VALSET).
+    // A failed write of a queued frame inside `step` (not in `start`) ends the session
+    // with the write error, and the queue keeps its order (the poll before the VALSET).
     #[test]
     fn a_failed_write_of_a_queued_frame_in_step_ends_the_session() {
         let (mut session, _events, commands, _written, now) = started_session(vec![], vec![]);

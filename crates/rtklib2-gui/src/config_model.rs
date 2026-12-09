@@ -375,7 +375,7 @@ struct WriteJob {
     layers: Vec<Layer>,
     answer: WriteEnd,
     uncertain: bool,
-    /// A read-back report of this job was not certain (B1): a state that rests on it
+    /// A read-back report of this job was not certain: a state that rests on it
     /// shows the clause.
     readback_uncertain: bool,
     /// By key and the value of the layer (`Layer` has no hash).
@@ -717,7 +717,7 @@ impl ConfigModel {
 
     // ---- reading -------------------------------------------------------------------
 
-    /// Notes the read at connect (D4): `tag` is its request, `keys` its keys. The
+    /// Notes the read at connect: `tag` is its request, `keys` its keys. The
     /// report of the tag fills the data of preset P4.
     pub(crate) fn expect_connect_read(&mut self, tag: Tag, keys: Vec<KeyId>) {
         self.jobs.insert(tag, Job::ConnectRead(keys));
@@ -1114,8 +1114,8 @@ impl ConfigModel {
 
     // ---- editing -------------------------------------------------------------------
 
-    /// True when the user may edit the item (D5): its RAM column holds a value, it is
-    /// not one of the three never-editable items, and a signal's constellation is on.
+    /// True when the user may edit the item: its RAM column holds a value, it is not
+    /// one of the three never-editable items, and a signal's constellation is on.
     pub(crate) fn is_editable(&self, id: KeyId) -> bool {
         let never = [
             keys::USBINPROT_UBX.id,
@@ -1774,7 +1774,7 @@ pub(crate) mod tests {
                 info.name
             );
         }
-        // Group sizes: 2, 18, 4, 1, 1, 1, 6, 8.
+        // Group sizes (a screen choice): 2, 18, 4, 1, 1, 1, 6, 8.
         let sizes: Vec<usize> = Group::ALL.iter().map(|g| group_rows(*g).len()).collect();
         assert_eq!(sizes, [2, 18, 4, 1, 1, 1, 6, 8]);
     }
@@ -2561,7 +2561,7 @@ pub(crate) mod tests {
     /// The text of a write or a delete that has no answer at the disconnect, by hand.
     const INTERRUPTED: &str = "disconnected before the answer: the receiver may hold the change; read all layers after the next connect";
 
-    // B2: a write or a delete may have been written already, so it never says "not
+    // A write or a delete may have been written already, so it never says "not
     // sent" at a disconnect; a read, which changes nothing, does.
     #[test]
     fn a_disconnect_gives_not_sent_to_a_read_and_the_interrupted_text_to_a_write() {

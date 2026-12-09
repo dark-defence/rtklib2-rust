@@ -227,7 +227,7 @@ fn the_configuration_screen_draws_after_a_ram_read() {
 #[test]
 fn the_configuration_screen_draws_edits_refusals_and_a_waiting_write() {
     let ctx = egui::Context::default();
-    // C4: accepted edits.
+    // Accepted edits.
     let mut model = ram_model();
     assert_eq!(model.set_number_text(keys::RATE_MEAS.id, "0.2"), Ok(()));
     assert_eq!(model.set_named(keys::NAVSPG_DYNMODEL.id, 2), Ok(()));
@@ -238,7 +238,7 @@ fn the_configuration_screen_draws_edits_refusals_and_a_waiting_write() {
     assert!(drawn.has(EDITED_RATE_TEXT), "the edited rate is drawn");
     assert!(!drawn.has(READ_RATE_TEXT), "the read rate is still drawn");
 
-    // C5: refused edits.
+    // Refused edits.
     let mut refused = ram_model();
     assert!(refused.set_number_text(keys::RATE_MEAS.id, "0.01").is_err());
     assert!(refused.set_number_text(keys::RATE_NAV.id, "x").is_err());
@@ -251,7 +251,7 @@ fn the_configuration_screen_draws_edits_refusals_and_a_waiting_write() {
     assert!(drawn.has(&reason), "the refusal shows in the state column");
     assert!(refused.changes().is_empty());
 
-    // C6: a write waits.
+    // A write waits.
     let mut tags = TagIssuer::default();
     let requests = model.press_write(&mut tags);
     assert!(!requests.is_empty(), "the write is queued");
@@ -259,7 +259,7 @@ fn the_configuration_screen_draws_edits_refusals_and_a_waiting_write() {
     let drawn = draw_config(&ctx, &mut model, true);
     assert!(drawn.has("Waiting for the receiver"));
 
-    // C7: the interrupted write after a disconnect.
+    // The interrupted write after a disconnect.
     model.on_disconnect(&mut tags);
     let drawn = draw_config(&ctx, &mut model, false);
     assert!(
@@ -274,7 +274,7 @@ fn every_dialog_draws_and_stays_open_without_input() {
     let ctx = egui::Context::default();
     let mut tags = TagIssuer::default();
     for connected in [true, false] {
-        // C8: Write to Flash, then with BBR too.
+        // Write to Flash, then with BBR too.
         for also_bbr in [false, true] {
             let mut model = ram_model();
             assert_eq!(model.set_number_text(keys::RATE_MEAS.id, "0.2"), Ok(()));
@@ -286,7 +286,7 @@ fn every_dialog_draws_and_stays_open_without_input() {
             assert_dialog_drawn(&drawn, &model);
             assert!(drawn.has("Write to Flash"));
         }
-        // C9: Back to defaults with each choice of layers.
+        // Back to defaults with each choice of layers.
         for (bbr, flash) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut model = ram_model();
             model.ask_defaults();
@@ -299,7 +299,7 @@ fn every_dialog_draws_and_stays_open_without_input() {
                 "the dialog keeps its layers"
             );
         }
-        // C10: each reset.
+        // Each reset.
         for kind in [
             ResetKind::Hot,
             ResetKind::Warm,
@@ -699,7 +699,6 @@ fn draw_spp(app: &mut App) -> Drawn {
     last
 }
 
-// D1.
 #[test]
 fn the_rtklib2_view_draws_with_the_switch_off() {
     let mut app = spp_app(false, false);
@@ -708,7 +707,6 @@ fn the_rtklib2_view_draws_with_the_switch_off() {
     assert!(!drawn.has("rtklib2 minus receiver"), "no plot while off");
 }
 
-// D2.
 #[test]
 fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     let mut app = spp_app(true, false);
@@ -725,7 +723,6 @@ fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     assert!(drawn.has("1 with a solution, 0 without, 0 paired"));
 }
 
-// D3.
 #[test]
 fn the_rtklib2_view_draws_while_it_waits_for_rawx() {
     let mut app = spp_app(true, true);
@@ -735,7 +732,6 @@ fn the_rtklib2_view_draws_while_it_waits_for_rawx() {
     assert!(drawn.has("rtklib2 minus receiver"), "the plot is drawn");
 }
 
-// D4.
 #[test]
 fn the_rtklib2_view_draws_while_it_waits_for_ephemerides() {
     let mut app = spp_app(true, true);
@@ -750,7 +746,6 @@ fn the_rtklib2_view_draws_while_it_waits_for_ephemerides() {
     assert!(drawn.has("0 with a solution, 1 without, 0 paired"));
 }
 
-// D5.
 #[test]
 fn the_rtklib2_view_draws_the_reason_of_an_error() {
     let mut app = spp_app(true, true);
@@ -769,7 +764,6 @@ fn the_rtklib2_view_draws_the_reason_of_an_error() {
     assert!(drawn.has("ephemerides: GPS 9"));
 }
 
-// D6.
 #[test]
 fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     let mut app = spp_app(true, true);
@@ -785,7 +779,6 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     assert_eq!(app.model.history.differences(at).count(), 1);
 }
 
-// D7.
 #[test]
 fn the_rtklib2_view_draws_a_solution_without_a_pair() {
     let mut app = spp_app(true, true);
@@ -799,8 +792,8 @@ fn the_rtklib2_view_draws_a_solution_without_a_pair() {
     );
 }
 
-// D8: the values of D6 that arrived 4 s ago are stale: the view says grey, and the
-// texts are still drawn.
+// The values of a solution with a pair that arrived 4 s ago are stale: the view
+// says grey, and the texts are still drawn.
 #[test]
 fn the_rtklib2_view_draws_stale_values() {
     let mut app = spp_app(true, true);
@@ -820,7 +813,7 @@ fn the_rtklib2_view_draws_stale_values() {
     assert!(drawn.has("rtklib2 minus receiver"));
 }
 
-// D9: the longest texts of the view: the option text of five systems, the store of five
+// The longest texts of the view: the option text of five systems, the store of five
 // systems and an error text.
 #[test]
 fn the_rtklib2_view_draws_the_longest_texts() {

@@ -774,8 +774,9 @@ pub(crate) mod tests {
         all
     }
 
-    // Every sequence of up to 4 actions. The only request of the SPP code is the
-    // RAM-only raw message request.
+    // Every sequence of up to 4 actions: the expected steps are written by hand in the
+    // asserts below. The only request of the SPP code is the RAM-only raw message
+    // request.
     #[test]
     fn the_switch_makes_only_the_raw_output_request() {
         assert_eq!(spp_outputs_request(), Request::MessagesOn(MessageSet::Raw));

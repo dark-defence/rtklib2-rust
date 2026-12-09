@@ -170,8 +170,8 @@ impl Model {
         self.tags = tags;
         for (tag, request) in startup {
             match request {
-                // The read at connect (D4): its report fills the data of preset P4. This
-                // is the only place that gives a read this identity.
+                // The read at connect: its report fills the data of preset P4. This is
+                // the only place that gives a read this identity.
                 Request::Read(read) => {
                     self.purposes.insert(*tag, PURPOSE_CONNECT_READ);
                     self.config.expect_connect_read(*tag, read.keys.clone());
@@ -915,9 +915,10 @@ mod tests {
         ]
     }
 
-    // For the four values of the switches the startup requests are exactly the list of
-    // `startup_requests`. The eight keys are the Key IDs of 6.9.11, written by hand:
-    // the six of the GUI, then RXM-RAWX and RXM-SFRBX.
+    // S2, part 1: for the four values of the switches the startup requests are exactly
+    // the list in the doc of `startup_requests`, written here by hand. The eight keys
+    // are the Key IDs of 6.9.11, also by hand: the six of the GUI, then RXM-RAWX and
+    // RXM-SFRBX.
     #[test]
     fn s2_the_startup_requests_are_the_list_of_the_record() {
         let msgout_keys: Vec<KeyId> = [
@@ -1216,7 +1217,7 @@ mod tests {
         );
     }
 
-    // B3: with no session, a repaint is asked for while a value is younger than 3 s.
+    // With no session, a repaint is asked for while a value is younger than 3 s.
     #[test]
     fn idle_repaint_follows_the_session_and_the_fresh_values() {
         let base = Instant::now();
