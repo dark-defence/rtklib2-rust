@@ -4315,3 +4315,48 @@ round exactly (Microsoft C++ team blog, 2019); that MSVC makes no fused multiply
 under `/fp:precise` without `/fp:contract` (Microsoft documentation of `/fp`); the
 reading of the two fused instructions of part (d) as data. No file of the C output goes
 into Git.
+
+
+18. Run of rnx2rtkp with NMEA output (task RR-37)
+
+(a) The run
+
+Run spp_gps_0759_nmea
+  Purpose:    NMEA sentences of the single point positioning of run spp_gps_0759 (same
+              input and options, plus -n). The test of the GGA writer reads the GGA lines.
+  Command:    <bin>/rnx2rtkp -p 0 -sys G -n -o <out>/spp_gps_0759.nmea testdata/rinex/07590920.05o testdata/rinex/07590920.05n
+              <bin> is the build of section 2. Run it from the repository root of the
+              main checkout. Option -n: rnx2rtkp.c line 167, solopt.posf=SOLF_NMEA.
+  Stored:     testdata/reference/spp_gps_0759.nmea, 345 lines (115 solutions, 3 lines
+              each), 27373 bytes. Every line ends with CR LF.
+  Not stored: <out>/spp_gps_0759_events.pos. It is empty for this run.
+  Rebuild:    run the command, then cmp <out>/spp_gps_0759.nmea with the stored file.
+
+(b) Line kinds of the file
+
+Per solution, in this order (outsols, src/solution.c lines 1767-1769 for SOLF_NMEA): one
+RMC line (outnmea_rmc, line 1302), one GGA line (outnmea_gga, line 1347), one GST line
+(outnmea_gst, line 1381). The file has no header line. The time of every line is UTC (the
+GPS time of the solution, gpst2utc, lines 1318, 1364 and 1386); a time field with a fraction
+of 0.995 s or more goes to the next second (lines 1319, 1365, 1387). Each line ends with
+"*" and two hex digits (XOR of the bytes between "$" and "*") and CR LF. Tests read only the
+GGA lines. The RMC and GST lines are kept as C wrote them.
+
+  (a) $GPGGA,<hhmmss.ss>,<ddmm.mmmmmmm>,<N|S>,<dddmm.mmmmmmm>,<E|W>,<q>,<ns>,<hdop>,<alt>,M,<sep>,M,<age>,<id>*<cs>
+              hhmmss.ss: UTC time of day, %02.0f%02.0f%05.2f.
+              ddmm.mmmmmmm, dddmm.mmmmmmm: latitude and longitude, absolute value, in
+              degrees and minutes with 7 decimals of the minutes (deg2dms with 7
+              decimals), %02.0f%010.7f and %03.0f%010.7f. The letters come from the sign.
+              q: quality, %d, from table nmea_solq (lines 98-110): 1 for a single
+              solution. ns: satellites, %02d. hdop: always 1.0 here (line 1350), %.1f.
+              alt: height above the geoid in m, %.3f (ellipsoidal height minus sep).
+              sep: geoid height of the C geoid model in m, %.3f (geoidh). age: age of
+              the differential correction in s, %.1f, 0.0 for a single solution. id:
+              reference station id, %04d, 0000 here.
+              Source: outnmea_gga, src/solution.c lines 1371-1377.
+  (b) $GPRMC,<hhmmss.ss>,A,<lat>,<N|S>,<lon>,<E|W>,<speed>,<course>,<ddmmyy>,0.0,E,<mode>,V*<cs>
+              Source: outnmea_rmc, lines 1337-1343. Speed in knots, %4.2f; course in
+              degrees, %4.2f; date of UTC.
+  (c) $GPGST,<hhmmss.ss>,<rms>,<smajor>,<sminor>,<angle>,<lat std>,<lon std>,<height std>*<cs>
+              Source: outnmea_gst, lines 1436-1442. All values in m, except the angle
+              in degrees.
