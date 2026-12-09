@@ -24,11 +24,10 @@
 //!   `src/solution.c:1350`) and prints 0 for the age of a single solution. Here `hdop: None`
 //!   prints 1.0 and `age: None` prints 0.0; a value in the field prints that value.
 //! - KD-R37-5, carry of the second. C tests the fraction of its time type against 0.995
-//!   (`time.sec>=0.995`, `src/solution.c:1365`). The
-//!   calendar second of [`GgaFix::utc`] has lost low bits of that fraction, so the port tests
-//!   the fraction of the calendar second against 0.995 minus 2^-47 s (about 7.1e-15 s). It
-//!   carries a fraction in the 7.1e-15 s below 0.995 that C does not. Every carry of C is
-//!   also a carry here.
+//!   (`time.sec>=0.995`, `src/solution.c:1365`). The calendar second of [`GgaFix::utc`] has
+//!   lost low bits of that fraction, so the port tests the fraction of the calendar second
+//!   against 0.995 minus 2^-47 s (about 7.1e-15 s). It carries a fraction in the 7.1e-15 s
+//!   below 0.995 that C does not. Every carry of C is also a carry here.
 
 use alloc::format;
 use alloc::string::String;
@@ -54,7 +53,7 @@ const SECOND_CARRY: f64 = 0.995;
 /// Margin of the carry test (s): 2^-47. C tests the fraction of `gtime_t`
 /// (`src/solution.c:1365`); the port gets a calendar second. `Time::to_calendar` adds the
 /// fraction to the whole seconds (`crates/rtklib2-core/src/time.rs:325`), and that sum is
-/// rounded to the nearest `f64`: for a second below 64 the step of `f64` is 2^-47, so the
+/// rounded to the nearest `f64`: for a second below 64 the step of `f64` is at most 2^-47, so the
 /// fraction changes by at most 2^-48. A fraction of C that is 0.995 or more thus comes back as
 /// 0.995 minus 2^-48 or more, and the margin of 2^-47 holds twice that. Known difference
 /// KD-R37-5.
@@ -228,7 +227,8 @@ pub fn gga(fix: &GgaFix) -> String {
     let north = if fix.latitude >= 0.0 { "N" } else { "S" };
     let east = if fix.longitude >= 0.0 { "E" } else { "W" };
     let body = format!(
-        "{TALKER}GGA,{hour:02}{minute:02}{second:05.2},{lat_degrees:02.0}{lat_minutes:010.7},{north},\
+        "{TALKER}GGA,{hour:02}{minute:02}{second:05.2},\
+         {lat_degrees:02.0}{lat_minutes:010.7},{north},\
          {lon_degrees:03.0}{lon_minutes:010.7},{east},{quality},{satellites:02},{hdop:.1},\
          {altitude:.3},M,{separation:.3},M,{age:.1},{station:04}",
         quality = fix.quality,
@@ -286,6 +286,11 @@ mod tests {
         // Far below the margin of KD-R37-5: no carry.
         let just_below = gga(&fix(59.994_999_99));
         assert_eq!(time_field(&just_below), "125959.99");
+        // By hand: the fraction is about 1e-10 below 0.995. A margin of 1e-9 would give the
+        // threshold 0.995 - 1e-9, which this fraction passes, so it would print 130000.00.
+        // The margin 2^-47 (7.1e-15) gives a threshold that it stays below: no carry.
+        let tiny_below = gga(&fix(59.994_999_999_9));
+        assert_eq!(time_field(&tiny_below), "125959.99");
         let edge = gga(&fix(59.995));
         assert_eq!(time_field(&edge), "130000.00");
         // A carry goes through the day end: the hour is 0.
@@ -307,7 +312,10 @@ mod tests {
         south_west.longitude = -139.25;
         let text = gga(&south_west);
         assert!(
-            text.starts_with("$GPGGA,125900.00,3530.0000000,S,13915.0000000,W,1,07,1.0,10.000,M,0.000,M,0.0,0000*"),
+            text.starts_with(concat!(
+                "$GPGGA,125900.00,3530.0000000,S,13915.0000000,W,",
+                "1,07,1.0,10.000,M,0.000,M,0.0,0000*"
+            )),
             "{text}"
         );
         let star = text.find('*').expect("star");
@@ -340,7 +348,8 @@ mod tests {
     }
 
     /// Altitude is height minus separation; the separation field is the separation;
-    /// `hdop`, `age` and `station` print as set. By hand from the format of `src/solution.c:1371-1375`.
+    /// `hdop`, `age` and `station` print as set. By hand from the format of
+    /// `src/solution.c:1371-1375`.
     #[test]
     fn optional_fields_print() {
         let mut full = fix(0.0);
