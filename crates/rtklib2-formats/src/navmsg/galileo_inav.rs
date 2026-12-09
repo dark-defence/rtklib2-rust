@@ -65,12 +65,12 @@
 //!   (`src/rcv/ublox.c:1032`), when page type 4 gives record of the satellite
 //!   (`src/rcv/ublox.c:1019-1027`). So with E5a pages C can hold later values than
 //!   [`GalileoInav::ionosphere`]. RR-194 ports `decode_fnav`.
-//! - KE3: the GST-UTC values (`src/rcvraw.c:356-373`, `adj_utcweek` at
-//!   `src/rcv/ublox.c:981`) are read past: no type of the library holds them. The record
-//!   still needs a word of type 6 that was stored once, as in C. The ionosphere values
-//!   ai0 to ai2 and the flags (`src/rcvraw.c:341-354`) are kept as C keeps them, in one
-//!   value for the decoder (C `raw->nav.ion_gal`, `src/rcv/ublox.c:982`), not as an event:
-//!   see [`GalileoInav::ionosphere`].
+//! - KE3: the GST-UTC values (`src/rcvraw.c:356-373`, `adj_utcweek` at `src/rcv/ublox.c:981`)
+//!   are read past: no type of the library holds them. The record still needs a word of
+//!   type 6 that was stored once, as in C. The ionosphere values ai0 to ai2 and the flags
+//!   (`src/rcvraw.c:341-354`) are kept as C keeps them, in one value for the decoder (C
+//!   `raw->nav.ion_gal`, `src/rcv/ublox.c:982`), not as an event: see
+//!   [`GalileoInav::ionosphere`].
 //! - KE4: the receiver options `-EPHALL`, `-GALFNAV` and `-GALINAV` (`src/rcv/ublox.c:928`,
 //!   `985-989`, `998`) are not ported. The decoder works as C without them.
 //! - KE5: the scale factors are exact powers of two, not the decimal literals of C (rule X1

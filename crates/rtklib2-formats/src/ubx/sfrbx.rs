@@ -228,8 +228,8 @@ impl SfrbxDecoder {
     /// `src/rcv/ublox.c:1231-1240`), a BeiDou subframe with an id outside 1 to 5 and the other
     /// cases of KB3 and KB4 of [`navmsg::beidou`](crate::navmsg::beidou), and a QZSS message
     /// of exactly 9 words (KQ2 of [`navmsg::gps_lnav`](crate::navmsg::gps_lnav), checked
-    /// after the satellite, `src/rcv/ublox.c:1205-1215`). Gives
-    /// [`Error::Ubx`] for a GPS satellite with fewer than 10 words (C: `raw->len<48+off`,
+    /// after the satellite, `src/rcv/ublox.c:1205-1215`). Gives [`Error::Ubx`]
+    /// for a GPS satellite with fewer than 10 words (C: `raw->len<48+off`,
     /// `src/rcv/ublox.c:897-900`), for a GLONASS satellite with fewer than 4 words (C:
     /// `raw->len<24+off`, `src/rcv/ublox.c:1119-1122`) and for a Galileo satellite with fewer
     /// than 8 words (C: `raw->len<40+off`, `src/rcv/ublox.c:934-937`; for E5a
