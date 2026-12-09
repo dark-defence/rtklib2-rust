@@ -1125,3 +1125,131 @@ const THREE: &str = "  .300000000000D+01";
 const SEVEN: &str = "  .700000000000D+01";
 const FIVE: &str = "  .500000000000D+01";
 
+#[test]
+fn glonass_record_of_version_3() {
+    // By hand from `src/rinex.c:2950-2995`: time of ephemeris in UTC (06:15:14 GPS is
+    // 06:15:00), time of week of the frame in UTC (06:15:44 GPS is 06:15:30: 108930 s).
+    let eph = made_up_glonass();
+    let expected_304 = lines(&[
+        join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
+        join(&[SEP4, POS_X, ONE, ZERO, ONE]),
+        join(&[SEP4, POS_Y, ZERO, ZERO, NEG_FOUR]),
+        join(&[SEP4, POS_Z, ZERO, ZERO, THREE]),
+    ]);
+    for kind in [NavFileKind::Mixed, NavFileKind::Glonass] {
+        let h = header(304, kind, &ALL_SYSTEMS);
+        let (written, text) = glonass_text(&h, &eph);
+        assert!(written);
+        assert_eq!(text, expected_304, "{kind:?}");
+    }
+    let expected_305 = lines(&[
+        join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
+        join(&[SEP4, POS_X, ONE, ZERO, ONE]),
+        join(&[SEP4, POS_Y, ZERO, ZERO, NEG_FOUR]),
+        join(&[SEP4, POS_Z, ZERO, ZERO, THREE]),
+        join(&[SEP4, TWO, HALF, SEVEN, FIVE]),
+    ]);
+    let h = header(305, NavFileKind::Glonass, &[System::Glonass]);
+    assert_eq!(glonass_text(&h, &eph).1, expected_305);
+    // Values that the record has not (a file before 3.05) are 0 in the fifth line.
+    let mut bare = made_up_glonass();
+    bare.flags = None;
+    bare.sva = None;
+    bare.dtaun = None;
+    bare.svh = 1;
+    let expected = lines(&[
+        join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
+        join(&[SEP4, POS_X, ONE, ZERO, ONE]),
+        join(&[SEP4, POS_Y, ZERO, ZERO, NEG_FOUR]),
+        join(&[SEP4, POS_Z, ZERO, ZERO, THREE]),
+        join(&[SEP4, ZERO, ZERO, ZERO, ZERO]),
+    ]);
+    assert_eq!(glonass_text(&h, &bare).1, expected);
+}
+
+#[test]
+fn glonass_record_of_version_2() {
+    // By hand from `src/rinex.c:2951`, `2956-2959`: time of the day (fmod of 108930 and
+    // 86400 is 22530), `%2d %02d` form, 3 blanks. No fifth line below 3.05.
+    let h = header(211, NavFileKind::Glonass, &[System::Glonass]);
+    let (written, text) = glonass_text(&h, &made_up_glonass());
+    assert!(written);
+    let expected = lines(&[
+        join(&[" 5 08 05 26 06 15 00.0", TAUN, HALF, TOF_V2]),
+        join(&[SEP3, POS_X, ONE, ZERO, ONE]),
+        join(&[SEP3, POS_Y, ZERO, ZERO, NEG_FOUR]),
+        join(&[SEP3, POS_Z, ZERO, ZERO, THREE]),
+    ]);
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn glonass_record_gates_and_kinds() {
+    let eph = made_up_glonass();
+    // `(satsys&navsys)!=SYS_GLO` (`src/rinex.c:2948`): GLONASS not in the systems.
+    let h = header(304, NavFileKind::Mixed, &[System::Gps]);
+    let (written, text) = glonass_text(&h, &eph);
+    assert!(!written && text.is_empty());
+    // KD-NW2: version 2 takes the GLONASS kind only; version 3 the mixed and GLONASS
+    // kinds.
+    for (version, kind) in [
+        (211, NavFileKind::Mixed),
+        (304, NavFileKind::Galileo),
+        (304, NavFileKind::Qzss),
+    ] {
+        let mut out = String::new();
+        let h = header(version, kind, &ALL_SYSTEMS);
+        let result = write_glonass_ephemeris(&mut out, &h, &eph);
+        assert!(
+            matches!(result, Err(Error::NavFileKind { .. })),
+            "{version} {kind:?}"
+        );
+        assert!(out.is_empty());
+    }
+    // A record of another system is an error too.
+    let mut gps = made_up_glonass();
+    gps.satellite = convbin::satellite(System::Gps, 5);
+    let mut out = String::new();
+    let h = header(304, NavFileKind::Glonass, &ALL_SYSTEMS);
+    assert!(matches!(
+        write_glonass_ephemeris(&mut out, &h, &gps),
+        Err(Error::NavFileKind { .. })
+    ));
+    // The version check comes first.
+    let h = header(400, NavFileKind::Mixed, &ALL_SYSTEMS);
+    assert!(matches!(
+        write_glonass_ephemeris(&mut out, &h, &eph),
+        Err(Error::UnsupportedVersion { .. })
+    ));
+}
+
+#[test]
+fn values_that_are_not_finite_do_not_panic() {
+    // KD-NW3: no expected text, `Ok` and no panic.
+    let h = header(304, NavFileKind::Mixed, &ALL_SYSTEMS);
+    let mut eph = made_up(System::Gps, 5, GroupDelay::Tgd(f64::NAN));
+    eph.f0 = f64::INFINITY;
+    eph.f1 = f64::NEG_INFINITY;
+    eph.a = f64::NAN;
+    eph.fit = f64::NAN;
+    let mut out = String::new();
+    assert!(write_ephemeris(&mut out, &h, &eph).is_ok());
+    let mut glonass = made_up_glonass();
+    glonass.position = [f64::NAN; 3];
+    glonass.taun = f64::INFINITY;
+    assert!(write_glonass_ephemeris(&mut out, &h, &glonass).is_ok());
+}
+
+#[test]
+fn header_is_built_with_new_and_set_by_assignment() {
+    // E12: `NavHeader` is `#[non_exhaustive]`; a crate of its own builds it with `new`.
+    let h = NavHeader::new(304, NavFileKind::Mixed);
+    assert_eq!(h.version, 304);
+    assert_eq!(h.kind, NavFileKind::Mixed);
+    assert!(h.program.is_empty() && h.run_by.is_empty() && h.date.is_empty());
+    assert!(h.comments.is_empty() && h.systems.is_empty());
+    assert_eq!(h.ionosphere, NavIonosphere::default());
+    let (written, text) = header_text(&h);
+    assert!(written);
+    assert_eq!(text.lines().count(), 3);
+}
