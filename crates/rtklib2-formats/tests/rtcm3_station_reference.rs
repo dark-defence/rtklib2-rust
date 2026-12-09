@@ -7,13 +7,28 @@
 //! in section 20 of `testdata/reference/commands.txt`.
 
 mod common;
+mod convbin;
 
-use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
+use convbin::{header_value, print_bound};
+use rtklib2_core::time::Time;
+use rtklib2_formats::Error;
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo};
 use std::collections::BTreeMap;
 
 /// Length of the C frame length column: payload bytes + 3 header bytes (`rtcm->len`,
 /// `src/rtcm3.c:2731`).
 const C_LEN_EXTRA: usize = 3;
+
+/// Width of the numbers of the header lines `APPROX POSITION XYZ` and
+/// `ANTENNA: DELTA H/E/N`: `%14.4f` (`src/rinex.c:2324-2327`).
+const HEADER_NUMBER_WIDTH: usize = 14;
+
+/// Decimals of those numbers.
+const HEADER_DECIMALS: usize = 4;
+
+/// Width of a field of the header line `REC # / TYPE / VERS` (`%-20.20s`,
+/// `src/rinex.c:2316-2317`).
+const HEADER_TEXT_WIDTH: usize = 20;
 
 /// One public file with its C output.
 struct Case {
@@ -21,16 +36,24 @@ struct Case {
     file: &'static str,
     /// Stored frame list of the C trace (run f1 or f2).
     frames: &'static str,
+    /// Stored 3.04 observation file of the C run (t1 or g1).
+    header: &'static str,
+    /// The time of the option `-tr` of the run: year, month, day, hour, minute, second.
+    time: [f64; 6],
 }
 
 const CASES: [Case; 2] = [
     Case {
         file: "rtcm/testglo.rtcm3",
         frames: "reference/testglo_rtcm3_frames.txt",
+        header: "reference/testglo_304.obs",
+        time: [2009.0, 12.0, 18.0, 23.0, 7.0, 0.0],
     },
     Case {
         file: "rtcm/GMSD7_20121014.rtcm3",
         frames: "reference/GMSD7_20121014_rtcm3_frames.txt",
+        header: "reference/GMSD7_20121014_304.obs",
+        time: [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0],
     },
 ];
 
@@ -95,4 +118,93 @@ fn frames_equal_c_trace() {
             }
         }
     }
+}
+
+/// The numbers of the three decimal fields of a header line value, as the `%14.4f` fields.
+fn header_numbers(value: &str) -> [f64; 3] {
+    let mut numbers = [0.0; 3];
+    for (k, number) in numbers.iter_mut().enumerate() {
+        let field = &value[k * HEADER_NUMBER_WIDTH..(k + 1) * HEADER_NUMBER_WIDTH];
+        *number = field.trim().parse().expect("header number");
+    }
+    numbers
+}
+
+/// RS2: the station of the decoder after all frames equals the station lines of the C
+/// header; each station message of a type gives the same station as the first of its type.
+#[test]
+fn station_equals_c_header() {
+    let station_numbers = [1005, 1007, 1008, 1033];
+    for case in &CASES {
+        let bytes = read_bytes(case.file);
+        let (frames, _) = read_frames(&bytes, 4096);
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar(case.time).expect("time"));
+        // The station after a message holds the fields of the earlier messages, so the
+        // first message of a type differs from the later ones. Premise: the values are
+        // constant, so every message of a type after its second equals its second.
+        let mut seen: BTreeMap<u16, Vec<StationInfo>> = BTreeMap::new();
+        for frame in &frames {
+            let result = decoder.decode_frame(frame);
+            if !station_numbers.contains(&frame.number()) {
+                continue;
+            }
+            let Ok(Rtcm3Output::Station(station)) = result else {
+                panic!("{}: message {} gave {result:?}", case.file, frame.number());
+            };
+            let list = seen.entry(frame.number()).or_default();
+            if let Some(second) = list.get(1) {
+                assert_eq!(*second, station, "{} message {}", case.file, frame.number());
+            } else {
+                list.push(station);
+            }
+        }
+        let station = decoder.station();
+        let header = read_text(case.header);
+        let id = station.station_id.expect("station id");
+        let value = |label: &str| header_value(&header, label).expect(label);
+        assert_eq!(value("MARKER NAME").trim(), format!("{id:04}"));
+        let rec = value("REC # / TYPE / VERS");
+        let field = |k: usize| rec[k * HEADER_TEXT_WIDTH..(k + 1) * HEADER_TEXT_WIDTH].trim();
+        assert_eq!(field(0), station.receiver_serial);
+        assert_eq!(field(1), station.receiver_type);
+        assert_eq!(field(2), station.receiver_version);
+        // The antenna texts are empty in both files; the form of the C descriptor
+        // (`igsanttype`) is the task of the converter.
+        let ant = value("ANT # / TYPE");
+        assert_eq!(station.antenna_descriptor, "");
+        assert_eq!(station.antenna_serial, "");
+        assert_eq!(ant[..HEADER_TEXT_WIDTH].trim(), station.antenna_serial);
+        assert_eq!(
+            ant[HEADER_TEXT_WIDTH..2 * HEADER_TEXT_WIDTH].trim(),
+            station.antenna_descriptor
+        );
+        let bound = print_bound(HEADER_DECIMALS);
+        let position = header_numbers(value("APPROX POSITION XYZ"));
+        for (printed, decoded) in position.iter().zip(&station.position) {
+            assert!((printed - decoded).abs() <= bound, "{}", case.file);
+        }
+        // Delta type 0: C writes H = hgt, E = N = 0 (`src/convrnx.c:601-604`).
+        let delta = header_numbers(value("ANTENNA: DELTA H/E/N"));
+        assert!((delta[0] - station.antenna_height).abs() <= bound);
+        assert_eq!(delta[1..], [0.0, 0.0]);
+        println!("{}: station {station:?}", case.file);
+    }
+}
+
+/// RS3 (E12): a caller outside the crate builds a `StationInfo` with `default()` and
+/// field assignment, a frame with `from_payload`, and gets the length error of C `466`.
+#[test]
+fn types_build_outside_the_crate() {
+    let mut station = StationInfo::default();
+    station.station_id = Some(611);
+    station.antenna_height = 1.5;
+    assert_eq!(station.station_id, Some(611));
+    assert_eq!(station.antenna_height, 1.5);
+    assert_eq!(station.position, [0.0; 3]);
+
+    let frame = Rtcm3Frame::from_payload(&[0x3E, 0xD0]).expect("frame");
+    assert_eq!(frame.number(), 1005);
+    let result = Rtcm3Decoder::new().decode_frame(&frame);
+    assert!(matches!(result, Err(Error::Rtcm3 { number: 1005, .. })));
 }
