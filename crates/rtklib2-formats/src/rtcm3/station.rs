@@ -209,3 +209,94 @@ pub struct StationInfo {
     /// GLONASS code-phase biases in m for {L1 C/A, L1 P, L2 C/A, L2 P}, C `glo_cp_bias`.
     pub glonass_code_phase_bias: [f64; 4],
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rtcm3::Rtcm3Output;
+
+    /// Payload of message 1005 (planner literal, own bit writer): station 611, ITRF 5, x
+    /// -38692975138, y 34365713345, z 37173693757 (units 0.0001 m). Values checked against
+    /// the bit fields by an own Python reader.
+    const PAYLOAD_1005: [u8; 19] = [
+        0x3E, 0xD2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B, 0x2B, 0xC1, 0x08,
+        0xA7, 0xB9, 0x8D, 0x3D,
+    ];
+
+    /// Payload of message 1006: the same with the number 1006 (0x3EE) and the antenna
+    /// height 0x3039 = 12345 (0.0001 m).
+    const PAYLOAD_1006: [u8; 21] = [
+        0x3E, 0xE2, 0x63, 0x14, 0x36, 0xFD, 0xB8, 0x0D, 0xDE, 0x08, 0x00, 0x5B, 0x2B, 0xC1, 0x08,
+        0xA7, 0xB9, 0x8D, 0x3D, 0x30, 0x39,
+    ];
+
+    /// Decodes one payload with a new decoder.
+    fn decode(payload: &[u8]) -> (Rtcm3Decoder, Result<Rtcm3Output, Error>) {
+        let frame = Rtcm3Frame::from_payload(payload).unwrap();
+        let mut decoder = Rtcm3Decoder::new();
+        let result = decoder.decode_frame(&frame);
+        (decoder, result)
+    }
+
+    /// The position of the literal payloads: the integers times 0.0001, as C
+    /// `rr[j]*0.0001`.
+    fn literal_position() -> [f64; 3] {
+        [
+            -38_692_975_138_f64 * 0.0001,
+            34_365_713_345_f64 * 0.0001,
+            37_173_693_757_f64 * 0.0001,
+        ]
+    }
+
+    /// 1005: every field of the literal (`src/rtcm3.c:467-471`, `487-494`).
+    #[test]
+    fn type_1005_reads_the_literal() {
+        let (decoder, result) = decode(&PAYLOAD_1005);
+        assert!(matches!(result, Ok(Rtcm3Output::Station(_))));
+        let station = decoder.station();
+        assert_eq!(station.station_id, Some(611));
+        assert_eq!(station.itrf, 5);
+        assert_eq!(station.position, literal_position());
+        assert_eq!(station.delta, [0.0; 3]);
+        assert_eq!(station.antenna_height, 0.0);
+        assert_eq!(station.delta_type, DeltaType::Enu);
+    }
+
+    /// 1005 needs exactly 19 payload bytes (`i+140==rtcm->len*8`, `src/rtcm3.c:466`).
+    #[test]
+    fn type_1005_needs_the_exact_size() {
+        for size in [18, 20] {
+            let mut payload = PAYLOAD_1005.to_vec();
+            payload.resize(size, 0);
+            let (decoder, result) = decode(&payload);
+            assert!(matches!(result, Err(Error::Rtcm3 { number: 1005, .. })));
+            assert_eq!(decoder.station(), &StationInfo::default());
+        }
+    }
+
+    /// 1006: the position as 1005, the height and the delta type (`src/rtcm3.c:509-510`,
+    /// `527`, `532`).
+    #[test]
+    fn type_1006_reads_the_literal() {
+        let (decoder, result) = decode(&PAYLOAD_1006);
+        assert!(matches!(result, Ok(Rtcm3Output::Station(_))));
+        let station = decoder.station();
+        assert_eq!(station.station_id, Some(611));
+        assert_eq!(station.position, literal_position());
+        assert_eq!(station.antenna_height, 12_345.0 * 0.0001);
+        assert_eq!(station.delta_type, DeltaType::Xyz);
+    }
+
+    /// 1006 needs at least 21 payload bytes (`i+156<=rtcm->len*8`, `src/rtcm3.c:504`); a
+    /// longer message is read as well.
+    #[test]
+    fn type_1006_needs_the_minimum_size() {
+        let (_, result) = decode(&PAYLOAD_1006[..20]);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1006, .. })));
+        let mut longer = PAYLOAD_1006.to_vec();
+        longer.push(0xFF);
+        let (decoder, result) = decode(&longer);
+        assert!(result.is_ok());
+        assert_eq!(decoder.station().antenna_height, 12_345.0 * 0.0001);
+    }
+}
