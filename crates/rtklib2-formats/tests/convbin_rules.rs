@@ -1306,8 +1306,7 @@ fn parse_nav_value_rejects_other_forms() {
 // nav_value_matches
 // ---------------------------------------------------------------------------------
 
-/// Source: the number rule for a printed value:
-/// `|x - p| <= 0.51 * 10^(E - n)`.
+/// Source: the number rule for a printed value: `|x - p| <= 0.51 * 10^(E - n)`.
 #[test]
 fn nav_value_matches_uses_the_printed_exponent() {
     // E = 0, n = 12: the unit is 1e-12 and the bound 0.51e-12.

@@ -420,24 +420,23 @@ pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
 // the extra line `4 uniqgeph: ng=`; see `testdata/reference/commands.txt`, section 9.
 
 /// First C satellite number of each system, minus one: the number of the satellite with
-/// the PRN `MINPRN` of the system is this value plus one (`satno`,
-/// `src/rtkcmn.c:398-430`).
+/// the PRN `MINPRN` of the system is this value plus one (`satno`, `src/rtkcmn.c:398-430`).
 const C_NUMBER_GLONASS_BASE: u8 = 32;
 const C_NUMBER_GALILEO_BASE: u8 = 59;
 const C_NUMBER_QZSS_BASE: u8 = 95;
 const C_NUMBER_BEIDOU_BASE: u8 = 105;
 const C_NUMBER_NAVIC_BASE: u8 = 155;
-/// The number of an SBAS satellite is its PRN plus this value (R17).
+/// The number of an SBAS satellite is its PRN plus this value.
 const C_NUMBER_SBAS_OFFSET: u8 = 50;
-/// The C number of the last NavIC satellite (`NSATGPS` ... `NSATIRN` summed, R17).
+/// The C number of the last NavIC satellite (`NSATGPS` ... `NSATIRN` summed).
 const C_NUMBER_LAST_NAVIC: u8 = 169;
 /// The PRN that the library gives to the first QZSS satellite (`MINPRNQZS`, 193).
 const QZSS_PRN_BASE: u8 = 192;
 
 /// The satellite of a C satellite number (the number in the lines `4 satposs`), or
-/// `None` for a number without a satellite. The numbers follow R17: GPS PRN; GLONASS 32
-/// plus slot; Galileo 59 plus PRN; QZSS 95 plus the number of `Jnn` (J01 is 96); BeiDou
-/// 105 plus PRN; NavIC 155 plus PRN; SBAS PRN minus 50.
+/// `None` for a number without a satellite. The numbers follow `satno`: GPS PRN; GLONASS
+/// 32 plus slot; Galileo 59 plus PRN; QZSS 95 plus the number of `Jnn` (J01 is 96);
+/// BeiDou 105 plus PRN; NavIC 155 plus PRN; SBAS 50 plus PRN.
 pub fn satellite_of_c_number(number: u8) -> Option<rtklib2_core::sat::Satellite> {
     use rtklib2_core::sat::{Satellite, System};
     let (system, prn) = match number {
@@ -636,7 +635,7 @@ impl Largest {
 }
 
 /// The asserts of the values of one solution and its line of the `.pos` file: the same week,
-/// time, position, Q, ns and deviations, within the bounds above (R16). `context` is written
+/// time, position, Q, ns and deviations, within the bounds above. `context` is written
 /// before `epoch` in each message; the difference is added to `largest`. It does not look at
 /// `age` and `ratio`.
 pub fn assert_pos_values(
@@ -785,7 +784,7 @@ pub enum RaimTrialOutcome {
 }
 
 /// One line (r2), (r3) or (r4): the trial that left out the record of the satellite
-/// `exsat` (the C number, R17).
+/// `exsat` (the C number).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RaimTrial {
     pub exsat: u8,
@@ -1087,9 +1086,7 @@ pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize
 }
 
 // Helpers and bounds of the checks of the RTK float engine. The files, the runs and the
-// formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15. The
-// bounds are start values; the final values are recorded by the checks that compare the
-// engine with the C output.
+// formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15.
 
 /// Largest difference of the age of differential (s): one print step of `%6.2f`, 0.01 s, plus
 /// a margin. C stores the age as `float` (K10 extended).

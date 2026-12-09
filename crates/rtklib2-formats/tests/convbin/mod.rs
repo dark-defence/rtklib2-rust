@@ -1391,9 +1391,9 @@ fn parse_nav_tokens(
 /// what stands before the 10 blanks, split at blanks. The label starts at column 61 only
 /// when no value has more than 4 digits. A GPS value never has 5: the 8-bit raw value
 /// times 2^-30, 2^-27, 2^-24, 2^11, 2^14 or 2^16 (`src/rcvraw.c:1225-1232`) never has 4
-/// leading digits that round up to 10^4. If one did, the line would still parse, the value
-/// would be 10 times too small (see the module doc), and the check N3 would fail at that
-/// value.
+/// leading digits that round up to 10^4 (checked for every raw value). If one did, the line
+/// would still parse, the value would be 10 times too small (see the module doc), and the
+/// check N3 would fail at that value.
 fn parse_nav_header(lines: &[&str]) -> Result<NavHeader, String> {
     let mut header = NavHeader {
         alpha: Vec::new(),
