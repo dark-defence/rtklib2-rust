@@ -12,6 +12,9 @@ on:
   # in UTC); only job "audit" runs on this event.
   schedule:
     - cron: '17 4 * * 1'
+  # Why: run on a branch with no pull request: gh workflow run CI --ref <branch>
+  # (for example code that only Linux or Windows compiles).
+  workflow_dispatch:
 
 # Why: newer push to a pull request cancels its older run. Every other run
 # (push to main, weekly, by hand) gets its own group (run id): never waits,
