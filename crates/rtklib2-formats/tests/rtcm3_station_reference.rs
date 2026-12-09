@@ -211,8 +211,8 @@ fn station_equals_c_header() {
         assert_eq!(field(0), station.receiver_serial);
         assert_eq!(field(1), station.receiver_type);
         assert_eq!(field(2), station.receiver_version);
-        // The antenna texts are empty in both files; the form of the C descriptor
-        // (`igsanttype`) is read by the converter, not by this decoder.
+        // The antenna texts are empty in both files. The C header writer changes the
+        // descriptor with `igsanttype` (`src/rinex.c:2319`); this decoder does not.
         let ant = value("ANT # / TYPE");
         assert_eq!(station.antenna_descriptor, "");
         assert_eq!(station.antenna_serial, "");

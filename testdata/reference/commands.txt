@@ -4565,8 +4565,8 @@ Input
 Runs
   Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
   ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the checkout for these
-  runs). The programs are called by absolute path. <bin> and <out> are as in section
+  folder is the repository root (the root of the checkout for these runs). The
+  programs are called by absolute path. <bin> and <out> are as in section
   10: <out> is a new empty folder outside the repository. The input path is exactly
   testdata/rtcm/<file>: convbin writes it into the header line "log:" of every file
   (src/convrnx.c lines 358 to 364), so another folder or another path text gives other
