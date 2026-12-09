@@ -362,6 +362,35 @@ mod tests {
         (server, local)
     }
 
+    /// Reads until `count` bytes came, or the limit. Gives the bytes.
+    fn read_bytes(server: &mut TcpServerStream, count: usize) -> Vec<u8> {
+        let end = Instant::now() + WAIT_LIMIT;
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 64];
+        while bytes.len() < count && Instant::now() < end {
+            let read = server.read(&mut buffer).expect("read");
+            bytes.extend_from_slice(&buffer[..read]);
+        }
+        bytes
+    }
+
+    /// Reads until the message is `text`, or the limit. Gives true when it is.
+    fn read_until_message(server: &mut TcpServerStream, text: &str) -> bool {
+        let end = Instant::now() + WAIT_LIMIT;
+        let mut buffer = [0u8; 64];
+        while Instant::now() < end {
+            assert_eq!(
+                server.read(&mut buffer).expect("read"),
+                0,
+                "no data expected"
+            );
+            if server.message().as_deref() == Some(text) {
+                return true;
+            }
+        }
+        false
+    }
+
     // Rule R1 to R5 of the plan: instants are made from one `Instant::now()` plus
     // offsets, so no test depends on the speed of the runner. Expected values are the
     // comparisons of C `consock` lines 1438-1441 and `waittcpcli` lines 1505-1506
@@ -442,6 +471,48 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         drop(server);
+    }
+
+    // Rule 12: a read with no client takes at least the poll time (a sleep is never
+    // shorter, so a slow runner cannot fail it). Also: state and message with no client.
+    #[test]
+    fn read_without_client_waits_poll_time() {
+        with_limit(|| {
+            let (mut server, _) = new_server();
+            let mut buffer = [0u8; 8];
+            let start = Instant::now();
+            assert_eq!(server.read(&mut buffer).expect("read"), 0);
+            assert!(start.elapsed() >= POLL_TIME);
+            assert_eq!(server.state(), StreamState::Waiting);
+            assert_eq!(server.message().as_deref(), Some("waiting..."));
+        });
+    }
+
+    // Rule 9 (messages) and rule 1 (bytes of a client are read, in order).
+    #[test]
+    fn clients_messages_and_bytes_in_order() {
+        with_limit(|| {
+            let (mut server, address) = new_server();
+            let mut a = TcpStream::connect(address).expect("connect a");
+            a.write_all(b"abc").expect("write");
+            a.write_all(b"def").expect("write");
+            assert_eq!(read_bytes(&mut server, 6), b"abcdef");
+            assert_eq!(server.message().as_deref(), Some("127.0.0.1"));
+            assert!(matches!(
+                server.state(),
+                StreamState::Connected | StreamState::Active
+            ));
+            let b = TcpStream::connect(address).expect("connect b");
+            assert!(read_until_message(&mut server, "2 clients"));
+            // B closes: the read that sees it frees the slot, A stays.
+            drop(b);
+            assert!(read_until_message(&mut server, "127.0.0.1"));
+            a.write_all(b"xyz").expect("write");
+            assert_eq!(read_bytes(&mut server, 3), b"xyz");
+            drop(a);
+            assert!(read_until_message(&mut server, "waiting..."));
+            assert_eq!(server.state(), StreamState::Waiting);
+        });
     }
 
     #[test]
