@@ -884,6 +884,37 @@ mod tests {
         assert!(decoder.obs_complete);
     }
 
+    /// The code fields of 1012: the L1 bit gives `code1?CODE_L1P:CODE_L1C` (`src/rtcm3.c:741`)
+    /// and every non-zero value of the 2-bit L2 field gives `code2?CODE_L2P:CODE_L2C`
+    /// (`src/rtcm3.c:753`), so 2 and 3 are L2P like 1.
+    #[test]
+    fn type_1012_code_fields_follow_the_c_conditions() {
+        for (field1, code1) in [(0, Code::L1C), (1, Code::L1P)] {
+            for (field2, code2) in [
+                (0, Code::L2C),
+                (1, Code::L2P),
+                (2, Code::L2P),
+                (3, Code::L2P),
+            ] {
+                let l1 = L1 {
+                    code: field1,
+                    ..GLO3
+                };
+                let l2 = L2 {
+                    code: field2,
+                    ..GLO3_L2
+                };
+                let frame = message(&GLONASS, TYPE_1012, 7_600_000, (0, 1), &[(l1, Some(l2))]);
+                let mut decoder = Rtcm3Decoder::new();
+                decoder
+                    .set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+                let epoch = epoch_of(&mut decoder, &frame);
+                let signals = &epoch.satellites[0].signals;
+                assert_eq!((signals[0].code, signals[1].code), (code1, code2));
+            }
+        }
+    }
+
     /// Message 1010 (`src/rtcm3.c:650-689`): the L1 fields only, no flag. The first channel
     /// stays in the table (`src/rtcm3.c:670-672`); a channel above 6 has no frequency in C
     /// (`code2freq_GLO`, `src/rtkcmn.c:629`), so the phase is 0 and the value is `None`,
