@@ -776,3 +776,88 @@ fn ionosphere_lines_of_version_2_and_3() {
     assert!(text.contains(&expected));
 }
 
+#[test]
+fn ionosphere_of_each_system_and_its_gates() {
+    // By hand from `src/rinex.c:2631-2646` (versions, systems) and `2614` (norm).
+    let tags = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(str::trim_end)
+            .filter(|line| {
+                ["IONOSPHERIC CORR", "ION ALPHA", "ION BETA"]
+                    .iter()
+                    .any(|label| line.ends_with(label))
+            })
+            .map(|line| line[..4].to_string())
+            .collect()
+    };
+    let mut ionosphere = NavIonosphere::default();
+    ionosphere.gps = Some(klobuchar());
+    ionosphere.galileo = Some([0.5, 0.0, 0.0]);
+    ionosphere.qzss = Some(klobuchar());
+    ionosphere.beidou = Some(klobuchar());
+    ionosphere.navic = Some(klobuchar());
+    let with = |version: u16, kind: NavFileKind, systems: &[System]| {
+        let mut h = header(version, kind, systems);
+        h.ionosphere = ionosphere.clone();
+        tags(&header_text(&h).1)
+    };
+    let all = [
+        "GPSA", "GPSB", "GAL ", "QZSA", "QZSB", "BDSA", "BDSB", "IRNA", "IRNB",
+    ];
+    assert_eq!(with(305, NavFileKind::Mixed, &ALL_SYSTEMS), all);
+    // 3.03: no NavIC below, no QZSS and BeiDou below 3.02, no Galileo below 2.12.
+    assert_eq!(with(302, NavFileKind::Mixed, &ALL_SYSTEMS)[..7], all[..7]);
+    assert_eq!(with(302, NavFileKind::Mixed, &ALL_SYSTEMS).len(), 7);
+    assert_eq!(
+        with(301, NavFileKind::Mixed, &ALL_SYSTEMS),
+        ["GPSA", "GPSB", "GAL "]
+    );
+    assert_eq!(
+        with(212, NavFileKind::Mixed, &ALL_SYSTEMS),
+        ["GPSA", "GPSB", "GAL "]
+    );
+    // Version 2.11: GPS without tag (blank first 4 chars), no Galileo.
+    assert_eq!(
+        with(211, NavFileKind::Mixed, &ALL_SYSTEMS),
+        ["    ", "    "]
+    );
+    // A system that is not in `systems` has no line (`sys&opt->navsys`).
+    assert_eq!(with(305, NavFileKind::Mixed, &[System::Galileo]), ["GAL "]);
+    // The files of one system have the lines of that system only
+    // (`src/rinex.c:3116-3218`).
+    assert_eq!(with(305, NavFileKind::Galileo, &ALL_SYSTEMS), ["GAL "]);
+    assert_eq!(with(305, NavFileKind::Qzss, &ALL_SYSTEMS), ["QZSA", "QZSB"]);
+    assert_eq!(
+        with(305, NavFileKind::BeiDou, &ALL_SYSTEMS),
+        ["BDSA", "BDSB"]
+    );
+    assert_eq!(
+        with(305, NavFileKind::NavIc, &ALL_SYSTEMS),
+        ["IRNA", "IRNB"]
+    );
+    assert!(with(305, NavFileKind::Glonass, &ALL_SYSTEMS).is_empty());
+    // All values 0: norm 0, no line. `None`: no line.
+    let mut h = header(305, NavFileKind::Mixed, &ALL_SYSTEMS);
+    h.ionosphere.gps = Some(Klobuchar {
+        alpha: [0.0; 4],
+        beta: [0.0; 4],
+    });
+    h.ionosphere.galileo = Some([0.0; 3]);
+    assert!(tags(&header_text(&h).1).is_empty());
+    assert!(tags(&header_text(&header(305, NavFileKind::Mixed, &ALL_SYSTEMS)).1).is_empty());
+}
+
+#[test]
+fn nothing_but_the_version_is_checked_for_the_header_kind() {
+    // KD-NW1: 2.09, 2.13, 2.99 and 3.06 give the error; 4.00 too (epic D8).
+    for version in [0, 209, 213, 299, 306, 400] {
+        let mut out = String::new();
+        let result = write_nav_header(&mut out, &header(version, NavFileKind::Mixed, &[]));
+        assert!(
+            matches!(result, Err(Error::UnsupportedVersion { .. })),
+            "{version}"
+        );
+        assert!(out.is_empty());
+    }
+}
+
