@@ -101,3 +101,102 @@ const NO_SBAS_SYSTEMS: [System; 6] = [
 /// must equal the C text byte for byte (epic rule E14).
 const EXACT: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
+/// A file split into header lines and records.
+struct Parts {
+    version: f64,
+    header: Vec<String>,
+    /// Records: lines of each, sorted by key; SBAS records are dropped.
+    records: Vec<Vec<String>>,
+}
+
+/// Splits a file. The run date is blanked first (`without_run_date`).
+fn split_file(text: &str) -> Result<Parts, String> {
+    let mut lines = without_run_date(text);
+    if lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    let end = lines
+        .iter()
+        .position(|line| {
+            line.get(LABEL_AT..)
+                .is_some_and(|l| l.starts_with(END_LABEL))
+        })
+        .ok_or("no END OF HEADER")?;
+    let version = lines
+        .first()
+        .and_then(|line| line.get(..9))
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .ok_or("no version")?;
+    let mut records: Vec<Vec<String>> = Vec::new();
+    for line in &lines[end + 1..] {
+        if line.starts_with(CONTINUATION) {
+            records
+                .last_mut()
+                .ok_or("continuation line first")?
+                .push(line.clone());
+        } else {
+            records.push(vec![line.clone()]);
+        }
+    }
+    records.retain(|record| !record[0].starts_with(SBAS_LETTER));
+    let width = if version < FIRST_VERSION_3 {
+        KEY_WIDTH_V2
+    } else {
+        KEY_WIDTH_V3
+    };
+    records.sort_by(|a, b| key(a, width).cmp(key(b, width)));
+    Ok(Parts {
+        version,
+        header: lines[..=end].to_vec(),
+        records,
+    })
+}
+
+/// Key of a record: the first `width` chars of its first line.
+fn key(record: &[String], width: usize) -> &str {
+    record[0].get(..width).unwrap_or(&record[0])
+}
+
+/// Text of a line with each navigation value replaced by `N`, and the values. Split at
+/// single blanks, so the layout stays.
+fn skeleton(line: &str) -> (String, Vec<convbin::NavValue>) {
+    let mut values = Vec::new();
+    let tokens: Vec<&str> = line
+        .split(' ')
+        .map(|token| match parse_nav_value(token) {
+            Some(value) => {
+                values.push(value);
+                "N"
+            }
+            None => token,
+        })
+        .collect();
+    (tokens.join(" "), values)
+}
+
+/// Whether the written line matches the C line: equal text in `EXACT` mode, else equal
+/// layout and values within one print step of `digits` significant digits.
+fn line_matches(written: &str, c_line: &str, digits: i32) -> bool {
+    if EXACT {
+        return written == c_line;
+    }
+    let (written_skeleton, written_values) = skeleton(written);
+    let (c_skeleton, c_values) = skeleton(c_line);
+    written_skeleton == c_skeleton
+        && written_values.len() == c_values.len()
+        && written_values
+            .iter()
+            .zip(&c_values)
+            .all(|(w, p)| nav_value_matches(w.value, p, digits))
+}
+
+/// Digits of the numbers of a header line: ION lines have 4.
+fn header_digits(line: &str) -> i32 {
+    if line.contains(convbin::ION_LABEL) || line.contains("ION ALPHA") || line.contains("ION BETA")
+    {
+        ION_DIGITS
+    } else {
+        NAV_DIGITS
+    }
+}
+
