@@ -823,4 +823,94 @@ mod tests {
             assert_eq!(epoch.satellites[0].signals[1].code, code);
         }
     }
+
+    /// GLONASS satellite 3 of the tests: channel field 10 is channel 3; pseudorange
+    /// 1500000 * 0.02 + 33 * 599584.916 = 19816302.228 m; phase 4000 * 0.0005 = 2 m.
+    const GLO3: L1 = L1 {
+        prn: 3,
+        code: 0,
+        fcn: 10,
+        pr: 1_500_000,
+        ppr: 4000,
+        lock: 90,
+        amb: 33,
+        cnr: 200,
+    };
+
+    /// L2 of GLONASS satellite 3: code field 1 is L2P; pseudorange 19816302.228 - 300 *
+    /// 0.02 = 19816296.228 m; phase -3000 * 0.0005 = -1.5 m.
+    const GLO3_L2: L2 = L2 {
+        code: 1,
+        pr_diff: -300,
+        ppr: -3000,
+        lock: 20,
+        cnr: 120,
+    };
+
+    /// Message 1012 (`src/rtcm3.c:699-757`). The decoder is at GPS 2009-12-18 23:07:00, and
+    /// the time of day 7600 s gives GPS 23:06:55. Values by hand (decimal arithmetic
+    /// outside this code): channel 3 gives L1 1602000000 + 562500 * 3 = 1603687500 Hz and L2
+    /// 1246000000 + 437500 * 3 = 1247312500 Hz; L1 phase = 19816302.228 * 1603687500 /
+    /// 299792458 + 2 * 1603687500 / 299792458 = 106003865.4696268 cycles; L2 phase =
+    /// 19816302.228 * 1247312500 / 299792458 - 1.5 * 1247312500 / 299792458 =
+    /// 82447436.3587676 cycles. The channel table holds channel 3.
+    #[test]
+    fn type_1012_gives_both_bands_and_the_channel() {
+        let frame = message(
+            &GLONASS,
+            TYPE_1012,
+            7_600_000,
+            (0, 1),
+            &[(GLO3, Some(GLO3_L2))],
+        );
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+        let epoch = epoch_of(&mut decoder, &frame);
+        assert_eq!(
+            epoch.time.to_calendar(),
+            [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
+        );
+        let glo = &epoch.satellites[0];
+        assert_eq!(glo.satellite, Satellite::new(System::Glonass, 3).unwrap());
+        let (l1, l2) = (&glo.signals[0], &glo.signals[1]);
+        assert_eq!((l1.code, l2.code), (Code::L1C, Code::L2P));
+        assert!((l1.pseudorange.unwrap() - 19_816_302.228).abs() < 1e-6);
+        assert!((l2.pseudorange.unwrap() - 19_816_296.228).abs() < 1e-6);
+        assert!((l1.phase.unwrap() - 106_003_865.469_626_8).abs() < 1e-6);
+        assert!((l2.phase.unwrap() - 82_447_436.358_767_6).abs() < 1e-6);
+        assert_eq!((l1.snr, l2.snr), (Some(50.0), Some(30.0)));
+        assert_eq!((l1.lli, l2.lli), (0, 0));
+        assert_eq!(decoder.glonass_channel(3), Some(3));
+        assert!(decoder.obs_complete);
+    }
+
+    /// Message 1010 (`src/rtcm3.c:650-689`): the L1 fields only, no flag. The first channel
+    /// stays in the table (`src/rtcm3.c:670-672`); a channel above 6 has no frequency in C
+    /// (`code2freq_GLO`, `src/rtkcmn.c:629`), so the phase is 0 and the value is `None`,
+    /// while the pseudorange stays. The slot number 28 is not a GLONASS satellite.
+    #[test]
+    fn type_1010_keeps_the_first_channel_and_drops_a_phase_without_frequency() {
+        let high = L1 { fcn: 20, ..GLO3 };
+        let frame = message(&GLONASS, TYPE_1010, 7_600_000, (0, 2), &[(high, None)]);
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+        let epoch = epoch_of(&mut decoder, &frame);
+        let signal = &epoch.satellites[0].signals[0];
+        assert_eq!(epoch.satellites[0].signals.len(), 1);
+        assert!(signal.pseudorange.is_some());
+        assert_eq!(signal.phase, None);
+        assert_eq!(decoder.glonass_channel(3), Some(13));
+        assert!(!decoder.obs_complete);
+        let later = message(&GLONASS, TYPE_1010, 7_601_000, (0, 1), &[(GLO3, None)]);
+        decoder.decode_frame(&later).unwrap();
+        assert_eq!(decoder.glonass_channel(3), Some(13));
+        let none = L1 { prn: 28, ..GLO3 };
+        let frame = message(&GLONASS, TYPE_1010, 7_602_000, (0, 1), &[(none, None)]);
+        // the satellite is skipped before the new time is seen, so the epoch keeps the
+        // record of the message before (`src/rtcm3.c:666-669` and `673-674`)
+        let epoch = epoch_of(&mut decoder, &frame);
+        assert_eq!(epoch.satellites.len(), 1);
+        assert_eq!(epoch.time.to_calendar()[5], 56.0);
+        assert_eq!(decoder.glonass_channel(28), None);
+    }
 }
