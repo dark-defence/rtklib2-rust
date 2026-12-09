@@ -386,6 +386,7 @@ mod tests {
                         assert!(start.elapsed() < DEADLINE, "no error after the hang-up");
                         assert_eq!(count, 0, "no data was sent");
                     }
+                    Err(other) => panic!("unexpected {other:?}"),
                 }
             }
         }
