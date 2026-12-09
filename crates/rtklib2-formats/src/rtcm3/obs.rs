@@ -34,6 +34,9 @@ const GLO_FCN_OFFSET: i32 = 8;
 /// The reason of an error when the time of the decoder is not set.
 const REASON_NO_TIME: &str = "time of the decoder is not set";
 
+/// The reason of an error when a time is out of range.
+const REASON_TIME: &str = "time out of range";
+
 /// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:597`), with the
 /// slots as arrays. A value of 0 means "no value".
 #[derive(Clone, Debug)]
@@ -79,7 +82,29 @@ fn no_time(number: u16) -> Error {
     }
 }
 
+/// The error of a time that cannot be made.
+fn bad_time(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_TIME,
+    }
+}
+
 impl Rtcm3Decoder {
+    /// C `adjweek` (`src/rtcm3.c:198-209`): completes the time of week `tow` with the week of
+    /// the time of the decoder, moves it by one week when it is more than half a week away,
+    /// and sets the time of the decoder. The rule of `Time::adjust_week` is the same
+    /// (`src/rinex.c:161-167`: a time difference, strict, 302400 s). Without a time C takes
+    /// the clock of the computer (`src/rtcm3.c:204`); here it is an error.
+    pub(super) fn adjweek(&mut self, tow: f64, number: u16) -> Result<Time, Error> {
+        let reference = self.time().ok_or_else(|| no_time(number))?;
+        let (week, _) = reference.to_gps_week();
+        let time = Time::from_gps_week(week, tow).map_err(|_| bad_time(number))?;
+        let time = time.adjust_week(reference);
+        self.set_time(time);
+        Ok(time)
+    }
+
     /// C `obsindex` (`src/rtcm3.c:256-275`): the index of the record of `satellite` in the
     /// epoch under construction. A new record is added with all values 0; `None` when the
     /// epoch holds `MAXOBS` records already.
@@ -253,5 +278,34 @@ mod tests {
         assert_eq!(decoder.glonass_channel(4), Some(24));
         assert_eq!(decoder.glonass_channel(0), None);
         assert_eq!(decoder.glonass_channel(33), None);
+    }
+
+    /// A decoder with the time of a GPS week and time of week.
+    fn decoder_at(week: i32, tow: f64) -> Rtcm3Decoder {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(week, tow).unwrap());
+        decoder
+    }
+
+    /// `adjweek` (`src/rtcm3.c:206-207`): the time of week moves by a week when it is more
+    /// than 302400 s from the time of the decoder (strict). Values by hand: the time of
+    /// week 515220 of week 1562 with 1000 s is 514220 s away, so it is next week
+    /// (1563, 1000); 200000 s is 315220 s away, so (1563, 200000); 212820 s is exactly
+    /// 302400 s away and stays. From (1563, 10000) the value 600000 is 590000 s away, so
+    /// it is the week before.
+    #[test]
+    fn adjweek_moves_by_one_week_when_far() {
+        let cases = [
+            (1562, 515_220.0, 1000.0, (1563, 1000.0)),
+            (1562, 515_220.0, 200_000.0, (1563, 200_000.0)),
+            (1562, 515_220.0, 212_820.0, (1562, 212_820.0)),
+            (1562, 515_220.0, 300_000.0, (1562, 300_000.0)),
+            (1563, 10_000.0, 600_000.0, (1562, 600_000.0)),
+        ];
+        for (week, tow, message_tow, expected) in cases {
+            let mut decoder = decoder_at(week, tow);
+            decoder.adjweek(message_tow, 1004).unwrap();
+            assert_eq!(decoder.time().unwrap().to_gps_week(), expected);
+        }
     }
 }
