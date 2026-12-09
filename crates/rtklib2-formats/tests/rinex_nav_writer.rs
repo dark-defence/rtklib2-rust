@@ -445,3 +445,131 @@ fn local_rinex_nav_writer_roundtrip() {
     }
 }
 
+// --------------------------------------------------------------------------------- Rule
+// tests, worked out by hand from the C format strings
+// ---------------------------------------------------------------------------------
+
+// Text of one value (`" %s.%0*.0f%s%+03.0f"`, `src/rinex.c:2600`, 12 digits), each worked
+// out from the value and the formula of `outnavf_n` (`src/rinex.c:2598`): `e` is
+// `floor(log10(|v|)+1)` and the digits are `|v| / 10^(e-12)`.
+//
+// - 0 gives e = 0 and digits 0 (`src/rinex.c:2598`).
+// - 0.5: e = floor(-0.301+1) = 0, digits 0.5e12 = 500000000000.
+// - -1.5e-5: e = floor(-4.82+1) = -4, digits 1.5e-5 * 1e16 = 150000000000.
+// - 58: e = floor(1.76+1) = 2, digits 58e10 = 580000000000.
+// - -100: e = floor(2+1) = 3, digits 100e9 = 100000000000.
+// - 2 and -1: e = 1, digits 2e11 and 1e11.
+// - 0.25: e = floor(-0.602+1) = 0, digits 2.5e11.
+// - 4: e = 1, digits 4e11. 108000: e = floor(5.03+1) = 6, digits 1.08e11.
+// - 1481: e = 4, digits 1.481e11. 125: e = 3, digits 1.25e11. 107986: e = 6.
+// - 0.02: e = floor(-1.70+1) = -1, digits 0.02e13 = 2e11.
+const ZERO: &str = "  .000000000000D+00";
+const HALF: &str = "  .500000000000D+00";
+const NEG_HALF: &str = " -.500000000000D+00";
+const QUARTER: &str = "  .250000000000D+00";
+const F1: &str = " -.150000000000D-04";
+const FIFTY_EIGHT: &str = "  .580000000000D+02";
+const NEG_HUNDRED: &str = " -.100000000000D+03";
+const TWO: &str = "  .200000000000D+01";
+const ONE: &str = "  .100000000000D+01";
+const NEG_ONE: &str = " -.100000000000D+01";
+const FOUR: &str = "  .400000000000D+01";
+const TOES: &str = "  .108000000000D+06";
+const WEEK_GPS: &str = "  .148100000000D+04";
+const WEEK_BDT: &str = "  .125000000000D+03";
+const TTR_BDT: &str = "  .107986000000D+06";
+const SISA_002: &str = "  .200000000000D-01";
+
+const SEP3: &str = "   ";
+const SEP4: &str = "    ";
+
+fn join(parts: &[&str]) -> String {
+    parts.concat()
+}
+
+fn lines(lines: &[String]) -> String {
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text
+}
+
+fn time(calendar: [f64; 6]) -> Time {
+    Time::from_calendar(calendar).expect("a valid calendar time")
+}
+
+/// GPS time 2008-05-26 06:00:00: week 1481, time of week 108000 s (1 day and 6 hours).
+fn toc() -> Time {
+    time([2008.0, 5.0, 26.0, 6.0, 0.0, 0.0])
+}
+
+/// A made-up record; zero except the values of the table above.
+fn made_up(system: System, prn: u8, group_delay: GroupDelay) -> Ephemeris {
+    Ephemeris {
+        satellite: convbin::satellite(system, prn),
+        iode: 58,
+        iodc: 58,
+        sva: 2,
+        svh: 0,
+        week: 1481,
+        code: 1,
+        flag: 1,
+        toe: toc(),
+        toc: toc(),
+        ttr: toc(),
+        a: 16.0,
+        e: 0.25,
+        i0: 0.5,
+        omg0: -1.0,
+        omg: 0.0,
+        m0: 2.0,
+        deln: 0.0,
+        omgd: 0.0,
+        idot: 0.0,
+        crc: 0.0,
+        crs: -100.0,
+        cuc: 0.0,
+        cus: 0.0,
+        cic: 0.0,
+        cis: 0.0,
+        toes: 108_000.0,
+        fit: 4.0,
+        f0: 0.5,
+        f1: -1.5e-5,
+        f2: 0.0,
+        group_delay,
+    }
+}
+
+fn header(version: u16, kind: NavFileKind, systems: &[System]) -> NavHeader {
+    let mut header = NavHeader::new(version, kind);
+    header.systems = systems.to_vec();
+    header
+}
+
+fn record_text(header: &NavHeader, eph: &Ephemeris) -> (bool, String) {
+    let mut out = String::new();
+    let written = write_ephemeris(&mut out, header, eph).expect("a record");
+    (written, out)
+}
+
+fn header_text(header: &NavHeader) -> (bool, String) {
+    let mut out = String::new();
+    let written = write_nav_header(&mut out, header).expect("a header");
+    (written, out)
+}
+
+/// 20 chars of text and the label, the form `%-20s` of the version line and of
+/// `END OF HEADER`.
+fn label(text: &str, label: &str) -> String {
+    format!("{text:<60}{label:<20}")
+}
+
+/// The line `RINEX VERSION / TYPE`: `%9.2f`, 11 blanks, two texts of 20 chars, label.
+/// (`src/rinex.c:2746`, `2760`).
+fn version_line(version: &str, file_type: &str, system: &str) -> String {
+    format!(
+        "{version:>9}{:11}{file_type:<20}{system:<20}RINEX VERSION / TYPE",
+        ""
+    )
+}
+
