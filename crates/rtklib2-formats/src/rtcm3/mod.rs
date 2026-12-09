@@ -35,7 +35,7 @@
 
 mod decoder;
 mod frame;
-pub mod station;
+mod station;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
