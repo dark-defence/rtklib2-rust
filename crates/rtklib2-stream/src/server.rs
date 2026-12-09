@@ -454,6 +454,43 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
     }
 }
 
+/// The loop of the input: read blocks and give each to every output and to the log
+/// (C `src/streamsvr.c` lines 507-522), write the read back bytes to the input (lines
+/// 533-535), wait the rest of the cycle (line 553).
+fn run_input(
+    mut worker: Worker,
+    relay: Receiver<Block>,
+    outputs: Vec<Queue>,
+    log: Option<Queue>,
+    buffer_size: usize,
+    cycle: Duration,
+) {
+    let mut buffer = vec![0u8; buffer_size];
+    while !worker.stopped() {
+        let tick = Instant::now();
+        loop {
+            let count = worker.read(&mut buffer);
+            if count == 0 || worker.stopped() {
+                break;
+            }
+            let block: Block = Arc::from(&buffer[..count]);
+            for output in &outputs {
+                output.push(&block);
+            }
+            if let Some(log) = &log {
+                log.push(&block);
+            }
+        }
+        while let Ok(block) = relay.try_recv() {
+            worker.write(&block);
+        }
+        std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
+    }
+}
+
+/// Least cycle: a zero cycle would make the workers spin.
+const MIN_CYCLE: Duration = Duration::from_millis(1);
+
 #[cfg(test)]
 mod tests {
     use super::*;
