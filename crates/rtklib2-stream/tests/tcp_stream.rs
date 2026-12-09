@@ -122,15 +122,15 @@ fn client_connects_again_after_inactivity() {
     let _second = accept_before(&listener);
 }
 
-/// Rule 6: a write counts as activity (C `writetcpcli` line 1556). A client with a
-/// timeout of 600 ms that writes every 5 ms and gets nothing stays on one connection
-/// for 1.5 s, longer than the timeout and the reconnect interval together. The write
+/// Runs `step` every 5 ms for 1.5 s on a client with a timeout of 600 ms, and checks
+/// that the client stays on one connection: the span is longer than the timeout and
+/// the reconnect interval together, so only data that the step moves keep it open. The
 /// period is far under the timeout, so a sleep that wakes 100 to 200 ms late cannot
 /// make the client time out. A run with a gap of half the timeout (a stalled runner)
 /// proves nothing, so it is made again; when every run stalls the panic text lists the
-/// gaps that were measured.
-#[test]
-fn client_writes_count_as_activity() {
+/// gaps that were measured. A gap is the time from the end of one step (or from the
+/// start of the connect) to the call of the next one: the sleep and nothing else.
+fn stays_on_one_connection(mut step: impl FnMut(&mut TcpClientStream, &mut TcpStream)) {
     const INACTIVE: Duration = Duration::from_millis(600);
     const PERIOD: Duration = Duration::from_millis(5);
     const SPAN: Duration = Duration::from_millis(1500);
@@ -139,16 +139,15 @@ fn client_writes_count_as_activity() {
     for _ in 0..RUNS {
         let (listener, address) = listener();
         let mut client = client_to(address, Some(INACTIVE));
-        read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
-        let _peer = accept_before(&listener);
-        let end = Instant::now() + SPAN;
-        // Time from one write to the next call of `write`: the sleep and nothing else.
         let mut last = Instant::now();
+        read_while(&mut client, |c, _| c.state() != StreamState::Waiting);
+        let mut peer = accept_before(&listener);
+        let end = Instant::now() + SPAN;
         let mut longest_gap = Duration::ZERO;
         while Instant::now() < end {
             std::thread::sleep(PERIOD);
             longest_gap = longest_gap.max(last.elapsed());
-            client.write(b"x").expect("write");
+            step(&mut client, &mut peer);
             last = Instant::now();
         }
         if longest_gap >= INACTIVE / 2 {
@@ -163,6 +162,26 @@ fn client_writes_count_as_activity() {
         return;
     }
     panic!("every run had a gap of half the timeout or more: {stalls:?}");
+}
+
+/// Rule 6: a write counts as activity (C `writetcpcli` line 1556). The client writes
+/// and gets nothing.
+#[test]
+fn client_writes_count_as_activity() {
+    stays_on_one_connection(|client, _| {
+        client.write(b"x").expect("write");
+    });
+}
+
+/// A read of data counts as activity (C `readtcpcli` line 1535). The peer sends one
+/// byte each step and the client reads it; the client writes nothing.
+#[test]
+fn client_reads_count_as_activity() {
+    stays_on_one_connection(|client, peer| {
+        peer.write_all(b"y").expect("peer write");
+        let bytes = read_while(client, |_, bytes| !bytes.is_empty());
+        assert_eq!(bytes, b"y");
+    });
 }
 
 /// Rule 7 and the client half of rule 12: no listener gives `Ok(0)`, state `Waiting`
