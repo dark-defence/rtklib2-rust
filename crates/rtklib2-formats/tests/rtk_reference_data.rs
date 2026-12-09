@@ -1,11 +1,10 @@
-//! Checks of the stored inputs and the stored C output of the RTK float runs (slice S4, task
-//! RR-63).
+//! Checks of the stored inputs and the stored C output of the RTK float runs.
 //!
 //! Source of every expected number: the C program `rnx2rtkp` built from the reference commit,
 //! run as `testdata/reference/commands.txt` says (section 13: inputs, section 14: runs and
 //! counts, section 15: line formats). The test reads each stored file with the parsers of
 //! `tests/common/mod.rs` and asserts the counts of section 14. It does not run the engine; the
-//! tasks that port it compare against these files.
+//! tests in `rtk_reference.rs` compare the engine with these files.
 
 mod common;
 
