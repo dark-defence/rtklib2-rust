@@ -1087,28 +1087,26 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
     ("multi_l3", 120, 0, 0, 0),
 ];
 
-/// Test T1, rule R1 (RR-75), rule R3 (RR-69), rule R9 (RR-70), rules R7 and R9 (RR-80), rule R10
-/// (RR-81) and rule OA3 (RR-71, `gps_intp` and `gps_baselen`: 115 status epochs each) and rule OB4
-/// (RR-146, `multi_kin`, `multi_static`, `multi_dop` and `multi_l3`: 120 status epochs each, no
-/// `Single` or `Dgps` solution and no reject count of 2 or more; the three runs without dynamics,
-/// `multi_kin`, `multi_dop` and `multi_l3`, have the velocity of the single point position in
-/// `$VELACC`, so the branch `Some(velocity)` of helper H1 without dynamics is checked): the views
-/// of the engine against the status file of the nineteen runs of [`STATUS_RUNS`] (`gps_static` and
-/// `gps_nodyn` as in RR-75; for every run the status epochs are the `Ok` epochs, in order). Source
-/// of the expected values: the stored `rtk_<run>.pos.stat` (C `rtkoutstat`,
-/// `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds of
+/// Test T1 (`gps_intp` and `gps_baselen`: 115 status epochs each; `multi_kin`, `multi_static`,
+/// `multi_dop` and `multi_l3`: 120 status epochs each, no `Single` or `Dgps` solution and no reject
+/// count of 2 or more; the three runs without dynamics, `multi_kin`, `multi_dop` and `multi_l3`,
+/// have the velocity of the single point position in `$VELACC`, so the branch `Some(velocity)` of
+/// `assert_status_views` without dynamics is checked): the views of the engine against the status
+/// file of the nineteen runs of [`STATUS_RUNS`] (for every run the status epochs are the `Ok`
+/// epochs, in order). Source of the expected values: the stored `rtk_<run>.pos.stat` (C
+/// `rtkoutstat`, `src/rtkpos.c:217-323`), the identities of C 501, 2194 and 2203, and the bounds of
 /// `tests/common/mod.rs` (one print step of each C format). The fields are those of
 /// `assert_status_pairing` and `assert_status_views`. The test also asserts the counts of
 /// [`STATUS_RUNS`], so that the comparison is not empty for the target cases: `gps_age` has 42
 /// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject
 /// count of 2 or more. The field "$SAT variance" is a rule for the seventeen sound runs, within
 /// `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the host of the stored C
-/// output, and of `%.3f` on another target; RR-146, part 2 of the task record), and information
-/// for `multi_kin` and `multi_l3` (`UNSOUND_RUNS`, RR-76: their C covariance is not a
-/// covariance); every other field is a rule for all nineteen runs. The test checks every run
-/// (helper `check_status_run`), prints the largest difference of each field with its epoch
-/// (information; for a run that fails, only up to its first failure), and then fails once with
-/// the list of the runs that failed; the message of each failure is printed before that list.
+/// output, and of `%.3f` on another target), and information for `multi_kin` and `multi_l3`
+/// (`UNSOUND_RUNS`: their C covariance is not a covariance); every other field is a rule for all
+/// nineteen runs. The test checks every run (helper `check_status_run`), prints the largest
+/// difference of each field with its epoch (information; for a run that fails, only up to its first
+/// failure), and then fails once with the list of the runs that failed; the message of each failure
+/// is printed before that list.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
@@ -1183,25 +1181,23 @@ fn check_status_run(
     );
 }
 
-/// Test T2, rule R2 (RR-75), rule R4 (RR-69), rule R9 (RR-80), rule R10 (RR-81), rule OA4 (RR-71)
-/// and rule OB5 (RR-146): the double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3),
-/// of `gps_iono`, of `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five
-/// systems) against the `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the
-/// count, the keys, the lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of
-/// `PostFit`: the C order, `commands.txt` (t); helper `assert_double_differences`), and
-/// the numbers within the `TRACE_*` bounds. The sums of the rows per pass label are the counts of
-/// the stored files: `gps_nodyn` 2440 and 2440 (record of RR-75, F9), `gps_niter` 2440 for each of
-/// `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and `PostFit` (9760 lines, record of RR-69, F1
-/// and F6), `gps_iono` 2440 and 2440 (`commands.txt` 1896-1897; record of RR-80, D4), `gps_iflc`
-/// 1220 and 1220 (record of RR-81, D2 and D3), `gps_baselen` 2440 and 2440 (record of RR-71, 1.7:
-/// 4880 `3 sat=` lines), `multi_kin` 11530 and 11530 (`commands.txt`, section 14, block `Run
-/// rtk_multi_kin`: 23060 `3 sat=` lines; the other multi runs have none, filter A). `multi_kin` has
-/// no `3 constbl` line (`pos2-baselen` 0), so helper H6 compares 0 rows with 0 lines in each epoch.
-/// The baseline rows (helper H6, `assert_baseline_residuals`) equal the `3 constbl` lines of each
-/// epoch of every run (the other runs have none), and `gps_baselen` has 230 of them, 2 for each of
-/// its 115 epochs (the 230 `3 constbl` lines of the stored extract). The field "P" is information
-/// for `multi_kin` (`UNSOUND_RUNS`, RR-76); "v", "R reference", "R satellite" and "x" are rules for
-/// every run. Information: the largest difference of each field.
+/// Test T2: the double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono`,
+/// of `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five systems) against
+/// the `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the count, the keys,
+/// the lock, the pass split (`n` rows of each `Iteration(k)`, then `n` of `PostFit`: the C order,
+/// `commands.txt` (t); helper `assert_double_differences`), and the numbers within the `TRACE_*`
+/// bounds. The sums of the rows per pass label are the counts of the stored files: `gps_nodyn` 2440
+/// and 2440, `gps_niter` 2440 for each of `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and
+/// `PostFit` (9760 lines), `gps_iono` 2440 and 2440 (`commands.txt` 1896-1897), `gps_iflc` 1220 and
+/// 1220, `gps_baselen` 2440 and 2440 (4880 `3 sat=` lines), `multi_kin` 11530 and 11530
+/// (`commands.txt`, section 14, block `Run rtk_multi_kin`: 23060 `3 sat=` lines; the other multi
+/// runs have none, filter A). `multi_kin` has no `3 constbl` line (`pos2-baselen` 0), so
+/// `assert_baseline_residuals` compares 0 rows with 0 lines in each epoch. The baseline rows
+/// (`assert_baseline_residuals`) equal the `3 constbl` lines of each epoch of every run (the other
+/// runs have none), and `gps_baselen` has 230 of them, 2 for each of its 115 epochs (the 230
+/// `3 constbl` lines of the stored extract). The field "P" is information for `multi_kin`
+/// (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and "x" are rules for every run.
+/// Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [
@@ -1265,12 +1261,12 @@ fn rtk_double_differences_agree_with_the_c_trace() {
 /// reset, age of differential, geometry-free slip, loss-of-lock slip, Doppler slip. Source: the
 /// counts of the stored trace extracts in `commands.txt`, section 14 (point pos error, outlier
 /// rejected, large residual, "2 reset" (0 in all nineteen runs), udbias, age of differential error
-/// and GF jump lines of each run), counted again on the stored files with `grep -c '<message text>'
-/// testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for example `outlier rejected`;
-/// for the position reset `reset rtk position`; for the last two slots `slip detected forward` and
-/// `slip detected doppler`, 0 in the fifteen GPS runs, record of RR-71, 1.7; for the four multi
-/// runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of `multi_dop`
-/// and the 11 and 0 of `multi_l3`).
+/// and GF jump lines of each run), counted again on the stored files with
+/// `grep -c '<message text>' testdata/reference/rtk_<run>_trace.txt` (the text of each kind, for
+/// example `outlier rejected`; for the position reset `reset rtk position`; for the last two slots
+/// `slip detected forward` and `slip detected doppler`, 0 in the fifteen GPS runs; for the four
+/// multi runs, which have the 9 and 0 of `multi_kin` and `multi_static`, the 9 and 5142 of
+/// `multi_dop` and the 11 and 0 of `multi_l3`).
 const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("gps_static", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
     ("gps_nodyn", [5, 0, 0, 0, 2, 0, 0, 0, 0]),
@@ -1293,18 +1289,16 @@ const EVENT_TOTALS: [(&str, [usize; 9]); 19] = [
     ("multi_l3", [0, 0, 3, 0, 27, 0, 8, 11, 0]),
 ];
 
-/// Test T10, rule R5 (RR-69), rule R9 (RR-70), rule R9 (RR-80), rule R10 (RR-81) and rule OA5
-/// (RR-71, `gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets, the
-/// record of RR-71, 1.7) and rule OB6 (RR-146, the four multi runs `multi_kin`, `multi_static`,
-/// `multi_dop` and `multi_l3` with the loss-of-lock and Doppler slips): the events of every call
-/// (`Ok` or `Err`) of the nineteen runs (helper `run_engine`; `multi_kin` and `multi_l3` are not
-/// sound, RR-76, but the events are a rule for all nineteen runs) against the message, reset and
-/// udbias lines of the same epoch of the stored trace extract (helper `assert_events`: kind, order,
-/// satellites, receiver, frequency, `lli`, numbers), and the totals of each run equal
-/// [`EVENT_TOTALS`]. The totals follow from the per-epoch pairs; they show that each kind except
-/// the position reset (0 in the nineteen runs) is in the compared data. Source: the stored
-/// `rtk_<run>_trace.txt` and `commands.txt`, section 14. Information: the largest difference of
-/// each field.
+/// Test T10 (`gps_intp` and `gps_baselen`, each with 5 point position errors and 2 outage resets;
+/// the four multi runs `multi_kin`, `multi_static`, `multi_dop` and `multi_l3` with the
+/// loss-of-lock and Doppler slips): the events of every call (`Ok` or `Err`) of the nineteen runs
+/// (helper `run_engine`; `multi_kin` and `multi_l3` are not sound, but the events are a rule for
+/// all nineteen runs) against the message, reset and udbias lines of the same epoch of the stored
+/// trace extract (helper `assert_events`: kind, order, satellites, receiver, frequency, `lli`,
+/// numbers), and the totals of each run equal [`EVENT_TOTALS`]. The totals follow from the
+/// per-epoch pairs; they show that each kind except the position reset (0 in the nineteen runs) is
+/// in the compared data. Source: the stored `rtk_<run>_trace.txt` and `commands.txt`, section 14.
+/// Information: the largest difference of each field.
 #[test]
 fn rtk_events_agree_with_the_c_trace_messages() {
     for (name, expected) in EVENT_TOTALS {
@@ -1322,10 +1316,10 @@ fn rtk_events_agree_with_the_c_trace_messages() {
     }
 }
 
-/// Test T3, rule R3 (RR-75; C 2374-2382, 2402-2404, 2412-2416): `output_single` on, a base
-/// epoch without records: the solution is the single point solution of the engine's `Spp`
-/// (`==`), with the age 0 (C `src/pntpos.c:456`), the event `NoBaseObservations`, no double
-/// difference, and no state. The tracks are the 8 GPS satellites of the rover epoch (7 used).
+/// Test T3 (C 2374-2382, 2402-2404, 2412-2416): `output_single` on, a base epoch without
+/// records: the solution is the single point solution of the engine's `Spp` (`==`), with the
+/// age 0 (C `src/pntpos.c:456`), the event `NoBaseObservations`, no double difference, and no
+/// state. The tracks are the 8 GPS satellites of the rover epoch (7 used).
 #[test]
 fn rtk_without_base_records_gives_the_single_point_position() {
     let (run, mut options) = kinematic_options();
@@ -1368,9 +1362,9 @@ fn rtk_without_base_records_gives_the_single_point_position() {
     );
 }
 
-/// Test T4, rule R4 (RR-75; C 1036, 2014-2019): the base position `[0, 0, 0]` gives
-/// `BasePositionUnknown` and the event `BasePositionError`; no double difference; the time
-/// update did not run, so no state.
+/// Test T4 (C 1036, 2014-2019): the base position `[0, 0, 0]` gives `BasePositionUnknown`
+/// and the event `BasePositionError`; no double difference; the time update did not run,
+/// so no state.
 #[test]
 fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     let (run, options) = kinematic_options();
@@ -1387,11 +1381,10 @@ fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     );
 }
 
-/// Test T5, rule R5 (RR-75; C 2374-2381, 496-503, 1036, 2079-2082): a rover epoch without
-/// pseudoranges. The single point position fails (the error of the engine's `Spp` on the same
-/// epoch), the dynamics let the call go on, the states come from the zero solution of
-/// `rtkinit` (C `initx` from `sol.rr`), and `RoverPositionUnknown` comes before the first
-/// `ddres`.
+/// Test T5 (C 2374-2381, 496-503, 1036, 2079-2082): a rover epoch without pseudoranges. The
+/// single point position fails (the error of the engine's `Spp` on the same epoch), the
+/// dynamics let the call go on, the states come from the zero solution of `rtkinit` (C
+/// `initx` from `sol.rr`), and `RoverPositionUnknown` comes before the first `ddres`.
 #[test]
 fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     let (run, options) = kinematic_options();
@@ -1413,9 +1406,9 @@ fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     assert!(rtk.double_differences().is_empty());
 }
 
-/// Test T6, rule R6 (RR-75; C 2096-2099; rule 10 of comment 19564): a base epoch with only
-/// the record of G11 leaves no common double difference: `TooFewDoubleDifferences` with count
-/// 0 and its event. The pass `Iteration(0)` made no row.
+/// Test T6 (C 2096-2099): a base epoch with only the record of G11 leaves no common double
+/// difference: `TooFewDoubleDifferences` with count 0 and its event. The pass `Iteration(0)`
+/// made no row.
 #[test]
 fn rtk_with_one_common_satellite_gives_too_few_double_differences() {
     let (run, options) = kinematic_options();
@@ -1453,25 +1446,25 @@ fn first_pass_keys() -> Vec<(u8, u8, bool, u8)> {
 /// in each of the two passes of `ddres` (C 2096 and 2118), counted in the stored file.
 const FIRST_EPOCH_TRACE_LINES: usize = 48;
 
-/// Test T7, rule R7 (RR-75; C 1985, 496-511, 1036, 2065-2113, 2115, 2121, 2124-2125, 2192-2199,
-/// 2231), for the options of `gps_kin` with huge innovation limits (A) and the same without
-/// dynamics (B). The pseudoranges of the base epoch are moved by `-(u . p)`: `p` is the float
-/// position of a helper engine on the same epochs, `u` the unit vector to the satellite from
-/// the angles of its `satellites()`. The double differences then move the updated position
-/// close to the center of the earth (probe: its norm is about 97 km, not above
-/// `RE_WGS84/2`), so the zero differences of the rover after the update fail (C 2115 with the
-/// test of 1036, `norm(rr) <= RE_WGS84/2`): `valpos` (2121) and the copy (2124-2125) are not
-/// reached, and the states stay as the time update left them. Expected: `Float` (C 1985,
-/// written at 2231) and no event (with these limits the outlier test of 1375 rejects nothing,
-/// and the path of 2115 writes no message: `valpos` with its message of 1965 is not
-/// reached); the rows of the first C pass of epoch 0 (keys from the stored trace of
-/// `gps_kin`: half of its 48 lines) and no `PostFit` row (2118 not reached); the position of
-/// the engine's `Spp` (C 498 and 509 set it from `sol.rr`, which `pntpos` wrote); the
-/// covariance `VAR_POS` (C 66, 498) on the diagonal and 0 elsewhere (`initx` clears the row
-/// and the column, 459-462; with dynamics `tt` is 0 at the first epoch, so `F` is I, 533-535;
-/// without dynamics 509 sets the position again); the satellite count of that `Spp` (2128-2133
-/// not reached); and the position state equal to the solution position (C 2194; with the
-/// position of the `Spp` above, this shows that 2124-2125 did not copy `xp`).
+/// Test T7 (C 1985, 496-511, 1036, 2065-2113, 2115, 2121, 2124-2125, 2192-2199, 2231), for the
+/// options of `gps_kin` with huge innovation limits (A) and the same without dynamics (B). The
+/// pseudoranges of the base epoch are moved by `-(u . p)`: `p` is the float position of a
+/// helper engine on the same epochs, `u` the unit vector to the satellite from the angles of
+/// its `satellites()`. The double differences then move the updated position close to the
+/// center of the earth (probe: its norm is about 97 km, not above `RE_WGS84/2`), so the zero
+/// differences of the rover after the update fail (C 2115 with the test of 1036,
+/// `norm(rr) <= RE_WGS84/2`): `valpos` (2121) and the copy (2124-2125) are not reached, and the
+/// states stay as the time update left them. Expected: `Float` (C 1985, written at 2231) and no
+/// event (with these limits the outlier test of 1375 rejects nothing, and the path of 2115
+/// writes no message: `valpos` with its message of 1965 is not reached); the rows of the first
+/// C pass of epoch 0 (keys from the stored trace of `gps_kin`: half of its 48 lines) and no
+/// `PostFit` row (2118 not reached); the position of the engine's `Spp` (C 498 and 509 set it
+/// from `sol.rr`, which `pntpos` wrote); the covariance `VAR_POS` (C 66, 498) on the diagonal
+/// and 0 elsewhere (`initx` clears the row and the column, 459-462; with dynamics `tt` is 0 at
+/// the first epoch, so `F` is I, 533-535; without dynamics 509 sets the position again); the
+/// satellite count of that `Spp` (2128-2133 not reached); and the position state equal to the
+/// solution position (C 2194; with the position of the `Spp` above, this shows that 2124-2125
+/// did not copy `xp`).
 #[test]
 fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
     let (run, mut options) = kinematic_options();
@@ -1565,9 +1558,8 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
     }
 }
 
-/// Test T8, rule R8 (RR-75; `src/postpos.c:461`, D15): a rover epoch without records after a
-/// good epoch gives `NoObservations`, clears the double differences and keeps the satellites
-/// and the states.
+/// Test T8 (`src/postpos.c:461`): a rover epoch without records after a good epoch gives
+/// `NoObservations`, clears the double differences and keeps the satellites and the states.
 #[test]
 fn rtk_without_rover_records_keeps_the_views() {
     let (run, options) = kinematic_options();
@@ -1587,13 +1579,13 @@ fn rtk_without_rover_records_keeps_the_views() {
     assert_eq!(rtk.states(), states);
 }
 
-/// Test T9, rule R9 (RR-75; `src/solution.c:132-134`, `outpos` 1259-1263): for each of the
-/// 20 runs, `PosWriter` writes the solution lines of the stored `.pos` file byte for byte
-/// when its input is built from the line itself (helpers `solution_from_pos_line` and
+/// Test T9 (`src/solution.c:132-134`, `outpos` 1259-1263): for each of the 20 runs,
+/// `PosWriter` writes the solution lines of the stored `.pos` file byte for byte when its
+/// input is built from the line itself (helpers `solution_from_pos_line` and
 /// `pos_solution_lines`). The header is not compared: the RTK header has the line `% ref pos`
-/// that `PosWriter` does not write (S6). The round trip changes each value by about 1e-15 of
-/// its size, far below half a print step, so the text does not depend on the last bits of the
-/// math library; this is not a byte rule on the output of the engine (K15). 2307 lines.
+/// that `PosWriter` does not write. The round trip changes each value by about 1e-15 of its
+/// size, far below half a print step, so the text does not depend on the last bits of the
+/// math library; this is not a byte rule on the output of the engine. 2307 lines.
 #[test]
 fn pos_writer_writes_every_c_line_of_the_rtk_runs() {
     let mut total = 0;
