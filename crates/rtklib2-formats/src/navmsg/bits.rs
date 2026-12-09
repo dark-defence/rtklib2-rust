@@ -863,8 +863,9 @@ mod tests {
     /// Half a week in s, by hand: 3.5 days of 24 hours of 3600 s.
     const HALF_WEEK_BY_HAND: f64 = 84.0 * 3600.0;
 
-    /// The five cases, on plain numbers. C uses `<` and `>` (`src/rcvraw.c:1086-1087`,
-    /// `src/rcvraw.c:330-332`), so the limits themselves do not change the week.
+    /// The five cases below, on plain numbers. C uses `<` and `>`
+    /// (`src/rcvraw.c:1086-1087`, `src/rcvraw.c:330-332`), so the limits themselves do
+    /// not change the week.
     #[test]
     fn week_of_toe_changes_the_week_beyond_half_a_week() {
         let week = 7;
@@ -875,7 +876,7 @@ mod tests {
         assert_eq!(week_of_toe(week, 393_216.0, 6000.0), week + 1);
         // `toes - tow` above 302400: `toe` is in the week before
         assert_eq!(week_of_toe(week, 131_072.0, 540_000.0), week - 1);
-        // Exactly the limit gives no change
+        // exactly the limit gives no change
         assert_eq!(week_of_toe(week, 0.0, HALF_WEEK_BY_HAND), week);
         assert_eq!(week_of_toe(week, HALF_WEEK_BY_HAND, 0.0), week);
         // one second beyond the limit changes the week

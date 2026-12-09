@@ -4,13 +4,14 @@
 //!
 //! C: `sort_obstype`, `setopt_obstype` and `convcode` (`src/convrnx.c:126-163`,
 //! `378-456`), and the options `-f`, `-mask`, `-nomask`, `-od` and `-os` of
-//! `app/consapp/convbin/convbin.c`. Pass 1 of the converter scans the data and gives the
-//! codes seen; [`select_obs_types`] turns them into [`ObsTypes`] of the header: a code
-//! with no frequency, a code of a frequency not asked for (`-f`), a masked code and, for
-//! version 3, a code that the version lacks are left out; the rest is sorted by frequency
-//! and priority, and each kind (code, phase, Doppler, strength) that was seen and is
-//! asked for becomes one type, except the code type of a codeless code (`C?N`,
-//! `src/convrnx.c:436`) and a version 2 name that the list has already (`444-446`).
+//! `app/consapp/convbin/convbin.c`. Pass 1 of the converter (C `scan_file`, not ported
+//! yet) scans the data and gives the codes seen; [`select_obs_types`] turns them into
+//! [`ObsTypes`] of the header: a code with no frequency, a code of a frequency not asked
+//! for (`-f`), a masked code and, for version 3, a code that the version lacks are left
+//! out; the rest is sorted by frequency and priority, and each kind (code, phase,
+//! Doppler, strength) that was seen and is asked for becomes one type, except the code
+//! type of a codeless code (`C?N`, `src/convrnx.c:436`) and a version 2 name that the
+//! list has already (`444-446`).
 //!
 //! Known differences from C (other input gives the C result):
 //!
@@ -20,8 +21,8 @@
 //! * KD-OT2: `-f` outside 1 to 7 gives [`Error::ObsTypes`]. C takes 0 as no frequency and
 //!   a value above 7 as 7 (`convbin.c:606-612`).
 //! * KD-OT3: version 400 or above (RINEX 4) gives [`Error::UnsupportedVersion`]. C checks
-//!   the codes against table `ver4code` (`src/convrnx.c:415-421`); this crate has only
-//!   versions 2.10 to 2.12 and 3.00 to 3.05.
+//!   the codes against table `ver4code` (`src/convrnx.c:415-421`); the RINEX writers of
+//!   this crate take only versions 2.10 to 2.12 and 3.00 to 3.05.
 
 use alloc::collections::BTreeSet;
 
@@ -680,8 +681,8 @@ mod tests {
         assert!(!SignalMask::only("").unwrap().allows(System::Gps, Code::L1C));
     }
 
-    /// Rule 4: `-f 1` to `-f 7`. By hand from `app/consapp/convbin/convbin.c:606-612`:
-    /// bit `idx` is set when `idx < nf`; 7 sets the same 6 bits as 6. Frequency indices
+    /// `-f 1` to `-f 7`. By hand from `app/consapp/convbin/convbin.c:606-612`: bit
+    /// `idx` is set when `idx < nf`; 7 sets the same 6 bits as 6. Frequency indices
     /// from the table of `Code::frequency_index` (`src/rtkcmn.c:611-706`): GPS 1C 0, 2W
     /// 1, 5Q 2; Galileo 6C 3; BeiDou 1P 4 (B1C), 8X 5 (B2ab).
     #[test]

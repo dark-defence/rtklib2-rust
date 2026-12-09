@@ -965,8 +965,8 @@ pub(crate) mod tests {
         Satellite::new(System::Galileo, prn).unwrap()
     }
 
-    /// The record that the pages of `raw` give, from the chosen integers. `shift` is
-    /// the change of the week of `toe` and `toc`.
+    /// The record that the pages of `raw` give, from the chosen integers. `shift` is the
+    /// change of the week of `toe` and `toc`.
     fn expected(raw: &Raw, shift: i32) -> Ephemeris {
         let week = i32::try_from(raw.wn).unwrap() + 1024;
         let time = |w: i32, s: f64| Time::from_gps_week(w, s).unwrap();
@@ -1101,13 +1101,13 @@ pub(crate) mod tests {
         let cases: [(u64, u64, u64, i32); 7] = [
             // `toe` a little after the time of week: the same week
             (90, 1 << 12, 80, 0),
-            // Below -302400: `toe`, `toc` and `week` are in the next week
+            // below -302400: `toe`, `toc` and `week` are in the next week
             (90, 3 << 17, 80, 1),
-            // Above 302400: the week before
+            // above 302400: the week before
             (1 << 13, 1 << 17, 70, -1),
-            // Exactly 302400: no change (C uses `>`)
+            // exactly 302400: no change (C uses `>`)
             (half_week_toe, 0, 70, 0),
-            // Exactly -302400: no change (C uses `<`)
+            // exactly -302400: no change (C uses `<`)
             (0, half_week_tow, 70, 0),
             // one second beyond the limit, both ways
             (half_week_toe + 1, 0, 70, -1),

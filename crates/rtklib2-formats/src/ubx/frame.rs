@@ -570,7 +570,7 @@ mod tests {
         }
     }
 
-    // Source: ticket decision 2 (`decode` gives `None` when class or id differ).
+    // Source: the rustdoc of `Frame::decode` (`None` when class or id differ).
     #[test]
     fn decode_checks_class_and_id() {
         let frame = Frame::new(1, 2, vec![7]).unwrap();
@@ -605,7 +605,7 @@ mod tests {
         (a, b, bytes)
     }
 
-    // Source: ticket decision 4 and acceptance 3 (the result does not depend on the split).
+    // Source: the rustdoc of `FrameReader` (the result does not depend on the split).
     #[test]
     fn two_frames_one_byte_at_a_time() {
         let (a, b, bytes) = two_frames();
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(reader.buf.len() - reader.start, 0);
     }
 
-    // Source: ticket decision 4 and acceptance 3 (every split gives the same frames).
+    // Source: the rustdoc of `FrameReader` (every split gives the same frames).
     #[test]
     fn two_frames_in_every_split() {
         let (a, b, bytes) = two_frames();
@@ -653,7 +653,8 @@ mod tests {
         0xd3, 0x00, 0x09, 0xb5, 0x3e, 0xd7, 0xb5, 0x62, 0x01, 0x02, 0xff, 0xff, 0x11, 0x22, 0x33,
     ];
 
-    // Source: ticket decision 4 (bytes outside frames count as `skipped_bytes`).
+    // Source: the rustdoc of `FrameReader` (bytes outside frames count as
+    // `skipped_bytes`).
     #[test]
     fn other_data_between_frames_is_skipped_and_counted() {
         let (a, b, _) = two_frames();
@@ -718,7 +719,8 @@ mod tests {
         );
     }
 
-    // Source: ticket decision 4 (`too_long`, search again after the 0xb5); C `ublox.c:1448`.
+    // Source: the rustdoc of `FrameReader` (`too_long`, search again after the 0xb5); C
+    // `ublox.c:1448`.
     #[test]
     fn false_start_with_a_length_above_the_limit() {
         let good = Frame::new(0x01, 0x07, vec![9]).unwrap();
@@ -733,7 +735,8 @@ mod tests {
         assert_eq!(stats.bad_checksums, 0);
     }
 
-    // Source: 3.2 and 3.5.2 (a poll has an empty payload); ticket acceptance 3.
+    // Source: 3.2 and 3.5.2 (a poll has an empty payload); the rustdoc of
+    // `FrameReader`.
     #[test]
     fn empty_push_and_zero_length_payload() {
         let mut reader = FrameReader::new();
@@ -803,7 +806,7 @@ mod tests {
         }
     }
 
-    // Source: 3.3.5 (little-endian field types U1, I1, U2, I2, U4, I4, X); ticket decision 2 (offset checks).
+    // Source: 3.3.5 (little-endian field types U1, I1, U2, I2, U4, I4, X); the `Fields` doc (offset checks).
     #[test]
     fn fields_read_little_endian_with_offset_checks() {
         let data = [
@@ -829,7 +832,7 @@ mod tests {
         assert!(f.expect_min_len(15).is_err());
     }
 
-    // Source: 3.3.5 (little-endian field types, IEEE 754 R4 and R8); ticket decision 2.
+    // Source: 3.3.5 (little-endian field types, IEEE 754 R4 and R8).
     #[test]
     fn writer_and_reader_agree() {
         let mut w = PayloadWriter::new();

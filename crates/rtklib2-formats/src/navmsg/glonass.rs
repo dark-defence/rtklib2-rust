@@ -972,8 +972,8 @@ pub(crate) mod tests {
         event_of(push_all(&mut nav, sat(5), &strings(&raw), FRAME, time))
     }
 
-    /// Receiver 2026-12-05 12:00:00 GPS time (11:59:42 UTC), tk 14:30:00 Moscow time
-    /// is 11:30:00 UTC, tb 59 is 59 * 900 s = 14:45:00 Moscow time is 11:45:00 UTC.
+    /// Receiver 2026-12-05 12:00:00 GPS time (11:59:42 UTC), tk 14:30:00 Moscow time is
+    /// 11:30:00 UTC, tb 59 is 59 * 900 s = 14:45:00 Moscow time is 11:45:00 UTC.
     #[test]
     fn times_on_the_day_of_the_receiver() {
         let eph = time_case([2026.0, 12.0, 5.0, 12.0, 0.0, 0.0], (14, 30, 0), 59);
@@ -981,8 +981,8 @@ pub(crate) mod tests {
         assert_eq!(eph.toe, gpst([2026.0, 12.0, 5.0, 11.0, 45.0, 0.0]));
     }
 
-    /// Receiver 2026-12-05 23:50:18 GPS time (23:50:00 UTC). tk 03:05:30 Moscow time
-    /// is 00:05:30 UTC of the next day, tb 13 is 03:15:00 Moscow time is 00:15:00 UTC of
+    /// Receiver 2026-12-05 23:50:18 GPS time (23:50:00 UTC). tk 03:05:30 Moscow time is
+    /// 00:05:30 UTC of the next day, tb 13 is 03:15:00 Moscow time is 00:15:00 UTC of
     /// the next day: one day is added, and the time is in the next GPS week.
     #[test]
     fn times_one_day_after_the_receiver_day() {
@@ -992,8 +992,8 @@ pub(crate) mod tests {
         assert_eq!(eph.toe, gpst([2026.0, 12.0, 6.0, 0.0, 15.0, 0.0]));
     }
 
-    /// Receiver 2026-12-06 00:10:18 GPS time (00:10:00 UTC). tk 23:50:00 Moscow time
-    /// is 20:50:00 UTC of the day before: one day is taken off. tb 2 is 00:30:00 Moscow
+    /// Receiver 2026-12-06 00:10:18 GPS time (00:10:00 UTC). tk 23:50:00 Moscow time is
+    /// 20:50:00 UTC of the day before: one day is taken off. tb 2 is 00:30:00 Moscow
     /// time is 21:30:00 UTC of the day before (a negative second of the day, no change).
     #[test]
     fn times_one_day_before_the_receiver_day() {

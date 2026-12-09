@@ -1449,7 +1449,7 @@ pub(crate) mod tests {
 
     #[test]
     fn doppler_and_snr_of_zero_are_not_there() {
-        // Lines 538-539 write 0.0 for them, and decision 3 maps 0.0 to None.
+        // Lines 538-539 write 0.0 for them; this decoder maps 0.0 to None.
         let mut m = meas(GPS, 1);
         m.do_hz = 0.0;
         m.cno_dbhz = 0;
