@@ -717,7 +717,8 @@ mod tests {
 
     #[test]
     fn read_rate_updates_at_the_window_and_cuts() {
-        // C line 2939 uses `>=`: 1000 bytes at 2000 ms are 8000 bit / 2 s.
+        // C `strread` uses `>=` (`src/stream.c` line 2939): 1000 bytes at 2000 ms are
+        // 8000 bit / 2 s.
         let start = Instant::now();
         let mut counter = StreamCounter::new(start, WINDOW);
         counter.read(1000, ms(start, 1_999));
@@ -725,15 +726,15 @@ mod tests {
         counter.read(0, ms(start, 2_000));
         assert_eq!(counter.read_rate, 4_000);
         assert_eq!(counter.read_bytes, 1000);
-        // 1 byte in the next 3000 ms: 8 / 3 = 2.67, cut to 2 (C line 2941).
+        // 1 byte in the next 3000 ms: 8 / 3 = 2.67, cut to 2 (`src/stream.c` line 2941).
         counter.read(1, ms(start, 5_000));
         assert_eq!(counter.read_rate, 2);
     }
 
     #[test]
     fn write_rate_updates_above_the_window() {
-        // C line 2989 uses `>`: no update at 2000 ms, one at 2001 ms:
-        // 8000 / 2.001 = 3998.0.
+        // C `strwrite` uses `>` (`src/stream.c` line 2989): no update at 2000 ms, one at
+        // 2001 ms: 8000 / 2.001 = 3998.0.
         let start = Instant::now();
         let mut counter = StreamCounter::new(start, WINDOW);
         counter.write(1000, ms(start, 2_000));
@@ -799,27 +800,11 @@ mod tests {
         assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
     }
 
-    /// A folder under the temp folder that is removed on drop.
-    struct TempDir(std::path::PathBuf);
+    use crate::stream::test_support::Temp;
 
-    impl TempDir {
-        fn new(name: &str) -> TempDir {
-            let dir =
-                std::env::temp_dir().join(format!("rtklib2-server-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("make the test folder");
-            TempDir(dir)
-        }
-
-        fn text(&self, name: &str) -> String {
-            self.0.join(name).to_str().expect("path text").to_owned()
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    /// The text of `name` in the folder of `dir`.
+    fn text(dir: &Temp, name: &str) -> String {
+        dir.0.join(name).to_str().expect("path text").to_owned()
     }
 
     fn start_error(config: ServerConfig) -> Error {
@@ -831,9 +816,10 @@ mod tests {
 
     #[test]
     fn check_makes_no_file() {
-        let dir = TempDir::new("check");
+        let dir = Temp::new("check");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
         let mut config = config("tcpcli://127.0.0.1:2101", &["tcpcli://127.0.0.1:2102"]);
-        config.outputs[0].log = Some(path(&dir.text("log")));
+        config.outputs[0].log = Some(path(&text(&dir, "log")));
         config.check().expect("a valid configuration");
         config.input.log = Some(path("tcpsvr://:2101"));
         assert!(matches!(config.check(), Err(Error::LogPath(0))));
@@ -842,8 +828,9 @@ mod tests {
 
     #[test]
     fn output_that_is_the_input_is_an_error_before_its_open() {
-        let dir = TempDir::new("same");
-        let input = dir.text("a");
+        let dir = Temp::new("same");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let input = text(&dir, "a");
         std::fs::write(&input, b"x").expect("make the input");
         let same = format!("{input}::S=1");
         assert!(matches!(
@@ -854,8 +841,9 @@ mod tests {
 
     #[test]
     fn missing_input_is_an_open_error_before_the_path_check() {
-        let dir = TempDir::new("missing");
-        let input = dir.text("missing");
+        let dir = Temp::new("missing");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let input = text(&dir, "missing");
         let same = format!("{input}::S=1");
         assert!(matches!(
             start_error(config(&input, &[&same])),
@@ -865,12 +853,13 @@ mod tests {
 
     #[test]
     fn log_that_cannot_open_is_an_open_error() {
-        let dir = TempDir::new("log");
-        let folder = dir.text("folder");
+        let dir = Temp::new("log");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let folder = text(&dir, "folder");
         std::fs::create_dir(&folder).expect("make the folder");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
         let port = listener.local_addr().expect("address").port();
-        let mut config = config(&format!("tcpcli://127.0.0.1:{port}"), &[&dir.text("out")]);
+        let mut config = config(&format!("tcpcli://127.0.0.1:{port}"), &[&text(&dir, "out")]);
         config.input.log = Some(path(&folder));
         assert!(matches!(start_error(config), Error::Open { .. }));
     }
@@ -1033,9 +1022,9 @@ mod tests {
 
     #[test]
     fn logs_and_relay_back_follow_the_c_loop() {
-        // C: input bytes go to the input log (line 519); bytes read back from output
-        // 2 go to the log of output 2 (line 537) and, for relay back 2, to the input
-        // (lines 533-534).
+        // C (`src/streamsvr.c`): input bytes go to the input log (line 519); bytes read
+        // back from output 2 go to the log of output 2 (line 537) and, for relay back 2,
+        // to the input (lines 533-534).
         let input_bytes: Vec<u8> = (0..3000u32).map(|i| i as u8).collect();
         let back_bytes = vec![7u8; 1500];
         for relay_back in [Some(2), Some(1)] {
@@ -1070,6 +1059,27 @@ mod tests {
             }
             let _ = server.stop();
         }
+    }
+
+    #[test]
+    fn log_count_must_match_the_configuration() {
+        let (input, _) = test_stream();
+        let (out1, _) = test_stream();
+        let (out2, _) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let outputs = vec![boxed(out1), boxed(out2)];
+        let error =
+            match StreamServer::start_streams(config, boxed(input), outputs, vec![None, None]) {
+                Ok(_) => panic!("start must fail"),
+                Err(error) => error,
+            };
+        assert!(matches!(
+            error,
+            Error::StreamCount {
+                expected: 3,
+                given: 2
+            }
+        ));
     }
 
     #[test]
@@ -1166,8 +1176,8 @@ mod tests {
 
     #[test]
     fn read_back_only_when_connected_and_in_blocks_of_1024() {
-        // C reads an output back only when `strstat >= 2` (line 530), into `buff[1024]`
-        // (line 495).
+        // C reads an output back only when `strstat >= 2` (`src/streamsvr.c` line 530),
+        // into `buff[1024]` (line 495).
         let (input, input_probe) = test_stream();
         let (mut waiting, waiting_probe) = test_stream();
         waiting.state = StreamState::Waiting;
@@ -1196,12 +1206,15 @@ mod tests {
 
     #[test]
     fn input_buffer_is_at_least_4096_bytes() {
-        // C `strsvrstart` line 659 and `strsetopt` line 3120.
-        for (buffer_size, expected) in [(100, 4096), (32_768, 32_768)] {
+        // C `strsvrstart` (`src/streamsvr.c` line 659) and `strsetopt` (`src/stream.c`
+        // line 3120).
+        for (buffer_size, expected) in [(Some(100), 4096), (None, 32_768)] {
             let (input, input_probe) = test_stream();
             let (output, _) = test_stream();
             let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
-            config.options.buffer_size = buffer_size;
+            if let Some(size) = buffer_size {
+                config.options.buffer_size = size;
+            }
             let server = start_plain(config, input, vec![output]);
             wait_until("reads", || {
                 input_probe.read_calls.load(Ordering::SeqCst) >= 2
