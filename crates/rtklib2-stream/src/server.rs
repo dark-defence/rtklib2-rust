@@ -34,6 +34,11 @@
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
+//! - KD-SV6: a cycle under 1 ms is raised to 1 ms, so that no thread turns without a
+//!   wait. C takes any cycle (`strsvrstart`, `src/streamsvr.c` line 658) and waits the
+//!   rest of it with `sleepms` (line 553): on Windows 1 ms when the rest is under 5 ms
+//!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
+//!   less (line 2075).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -84,7 +89,9 @@ pub struct ServerConfig {
     /// The output (counted from 1, as option `-b` of `str2str`) whose read back bytes
     /// are written to the input.
     pub relay_back: Option<usize>,
-    /// The server cycle: the wait of the input worker when there is no data.
+    /// The server cycle: the wait of the input thread when there is no data, and the
+    /// longest wait of an output or a log thread for a block. A value under 1 ms is
+    /// raised to 1 ms (KD-SV6).
     pub cycle: Duration,
 }
 
@@ -271,8 +278,9 @@ impl StreamCounter {
     }
 }
 
-/// Bits per second of `bytes` in `elapsed_ms`, cut to an integer (C lines 2940-2941 and
-/// 2990-2991: `(uint32_t)((double)(n*8)/(tt*0.001))`).
+/// Bits per second of `bytes` in `elapsed_ms`, cut to an integer (`src/stream.c` lines
+/// 2940-2941 and 2990-2991: the byte count times 8 as `double`, over `tt*0.001`, cast
+/// to `uint32_t`).
 fn rate(bytes: u64, elapsed_ms: u128) -> u64 {
     ((bytes * 8) as f64 / (elapsed_ms as f64 * 0.001)) as u64
 }
@@ -488,14 +496,20 @@ fn run_input(
     }
 }
 
-/// Least cycle: a zero cycle would make the workers spin.
+/// Least cycle of the server threads (KD-SV6).
 const MIN_CYCLE: Duration = Duration::from_millis(1);
+
+/// The cycle that the threads use for `cycle` of the configuration (KD-SV6).
+fn thread_cycle(cycle: Duration) -> Duration {
+    cycle.max(MIN_CYCLE)
+}
 
 /// A running stream server (KD-SV3, KD-SV4).
 ///
 /// One thread reads the input; each output and each log has a thread of its own. Drop
-/// or [`stop`](StreamServer::stop) ends them all. `stop` waits until each thread has
+/// and [`stop`](StreamServer::stop) end them all, and both wait until each thread has
 /// ended its current call (KD-SV4).
+#[must_use = "the server stops when it is dropped"]
 pub struct StreamServer {
     stop: Arc<AtomicBool>,
     handles: Vec<JoinHandle<()>>,
@@ -568,7 +582,7 @@ impl StreamServer {
             });
         }
         let options = config.options.checked();
-        let cycle = config.cycle.max(MIN_CYCLE);
+        let cycle = thread_cycle(config.cycle);
         let stop = Arc::new(AtomicBool::new(false));
         let worker = |stream, is_input| {
             Worker::new(stream, options.rate_window, Arc::clone(&stop), is_input)
@@ -1059,6 +1073,17 @@ mod tests {
             }
             let _ = server.stop();
         }
+    }
+
+    #[test]
+    fn cycle_floor_is_one_millisecond() {
+        let one = Duration::from_millis(1);
+        assert_eq!(thread_cycle(Duration::ZERO), one);
+        assert_eq!(thread_cycle(Duration::from_micros(999)), one);
+        assert_eq!(
+            thread_cycle(Duration::from_millis(10)),
+            Duration::from_millis(10)
+        );
     }
 
     #[test]
