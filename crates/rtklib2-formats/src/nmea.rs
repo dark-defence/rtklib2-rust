@@ -23,7 +23,8 @@
 //! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 (`dop=1.0`,
 //!   `src/solution.c:1350`) and prints 0 for the age of a single solution. Here `hdop: None`
 //!   prints 1.0 and `age: None` prints 0.0; a value in the field prints that value.
-//! - KD-R37-5, carry of the second. C tests the fraction of its time type against 0.995. The
+//! - KD-R37-5, carry of the second. C tests the fraction of its time type against 0.995
+//!   (`time.sec>=0.995`, `src/solution.c:1365`). The
 //!   calendar second of [`GgaFix::utc`] has lost low bits of that fraction, so the port tests
 //!   the fraction of the calendar second against 0.995 minus 2^-47 s (about 7.1e-15 s). It
 //!   carries a fraction in the 7.1e-15 s below 0.995 that C does not. Every carry of C is

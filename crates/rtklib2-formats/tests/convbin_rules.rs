@@ -3116,11 +3116,8 @@ struct Control {
 }
 
 fn control() -> Control {
-    let rinex = common::testdata("rinex");
-    let epochs = read_obs_file(rinex.join("07590920.05o"))
-        .expect("stored observation file")
-        .epochs;
-    let nav = read_nav_file(rinex.join("07590920.05n")).expect("stored navigation file");
+    let epochs = common::spp_gps_0759_epochs();
+    let nav = common::spp_gps_0759_nav();
     let results = run_spp(SppOptions::default(), &epochs, &nav);
     let lines = common::read_pos_lines();
     let counts = counts_of(epochs.len(), &lines);

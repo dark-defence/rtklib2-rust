@@ -20,15 +20,13 @@
 //! satellites, HDOP, age, station and line end come from exact values and are compared as text.
 
 mod common;
+mod convbin;
 
-use common::{POSITION_BOUND, testdata};
+use common::{POSITION_BOUND, spp_gps_0759_epochs, spp_gps_0759_nav, testdata, written_solutions};
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::ecef_to_geodetic;
-use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::spp::{Solution, Spp, SppOptions};
+use rtklib2_core::spp::{Solution, SppOptions};
 use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
 /// Number of solutions of the run: one GGA line each (the `.pos` file of the same run has 115
 /// lines, `spp_reference.rs`).
@@ -80,16 +78,6 @@ fn angle_difference(ours: &str, c: &str, degree_digits: usize, scale: f64) -> f6
     minutes.abs() * metres_per_minute() * scale
 }
 
-fn stored_epochs() -> Vec<ObsEpoch> {
-    read_obs_file(testdata("rinex").join("07590920.05o"))
-        .expect("stored observation file")
-        .epochs
-}
-
-fn stored_nav() -> Navigation {
-    read_nav_file(testdata("rinex").join("07590920.05n")).expect("stored navigation file")
-}
-
 /// The GGA lines of the stored C output, each with its CR LF.
 fn c_gga_lines() -> Vec<String> {
     let path = testdata("reference").join("spp_gps_0759.nmea");
@@ -122,16 +110,12 @@ fn fix_of(solution: &Solution) -> GgaFix {
 /// Source: the 115 GGA lines of the stored C file. Outcome rule 2 of RR-37 (amendment A1).
 #[test]
 fn gga_lines_agree_with_the_c_program() {
-    let epochs = stored_epochs();
-    let nav = stored_nav();
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
     let c_lines = c_gga_lines();
     assert_eq!(c_lines.len(), SOLUTIONS);
 
-    let mut spp = Spp::new(SppOptions::default());
-    let solutions: Vec<Solution> = epochs
-        .iter()
-        .filter_map(|epoch| spp.solve(epoch, &nav).ok())
-        .collect();
+    let solutions = written_solutions(convbin::run_spp(SppOptions::default(), &epochs, &nav));
     assert_eq!(solutions.len(), SOLUTIONS);
 
     let mut largest_latitude: f64 = 0.0;
