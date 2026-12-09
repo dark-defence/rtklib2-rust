@@ -7,5 +7,7 @@
 //! `alloc` only.
 
 mod frame;
+pub mod station;
 
 pub use frame::Rtcm3Frame;
+pub use station::{DeltaType, StationInfo};
