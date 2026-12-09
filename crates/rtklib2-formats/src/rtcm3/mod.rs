@@ -1,0 +1,11 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! RTCM 3: the frame reader and the station messages.
+//!
+//! The frame type `Rtcm3Frame` keeps the 3 header bytes and the payload, as the C buffer
+//! `rtcm->buff` does, so a decoder reads with the C bit positions. The code uses `core` and
+//! `alloc` only.
+
+mod frame;
+
+pub use frame::Rtcm3Frame;
