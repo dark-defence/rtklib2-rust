@@ -41,6 +41,14 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// The observation types of a RINEX observation header do not fit its version, or a
+    /// type text is not valid.
+    ObsTypes {
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// The text sink of a writer returned an error.
+    TextWrite,
 }
 
 impl fmt::Display for Error {
@@ -56,6 +64,8 @@ impl fmt::Display for Error {
             Error::Ubx { class, id, reason } => {
                 write!(f, "UBX message {class:#04x} {id:#04x}: {reason}")
             }
+            Error::ObsTypes { reason } => write!(f, "observation types: {reason}"),
+            Error::TextWrite => write!(f, "the text sink of a writer failed"),
         }
     }
 }
@@ -72,5 +82,11 @@ impl std::error::Error for Error {
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Error {
         Error::Io(error)
+    }
+}
+
+impl From<fmt::Error> for Error {
+    fn from(_: fmt::Error) -> Error {
+        Error::TextWrite
     }
 }
