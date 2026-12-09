@@ -115,3 +115,29 @@ jobs:
       # crates/rtklib2-formats/tests/rtk_reference.rs). The draw tests of
       # rtklib2-gui need debug assertions, so they do not run in this step.
       - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
+      - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
+
+  # Why: checks every package of Cargo.lock against RustSec advisory database
+  # (https://rustsec.org). Vulnerability: job fails (exit 1). Warning
+  # (unmaintained, unsound, notice, yanked): printed, job passes. Tool error,
+  # for example database fetch fails: job fails (exit 2). One run covers whole
+  # Cargo.lock; tree under each finding names workspace crate that needs it.
+  # Tool: built from crates.io, one exact version, own Cargo.lock (--locked).
+  # Ignored advisory: one more "--ignore RUSTSEC-YYYY-NNNN" on last command,
+  # comment line above that step: id, crate, reason, date, decision (Jira
+  # key). List empty now.
+  audit:
+    name: audit (Cargo.lock, RustSec)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Why: no token stays in .git/config; build scripts of the tool run in
+      # this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: rustc -vV
+      - run: cargo install cargo-audit --locked --version 0.23.0
+      - run: cargo audit --file Cargo.lock
