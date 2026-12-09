@@ -7,13 +7,50 @@
 //! (981-1019) and `encode_type1230` (2619-2644). They write the station of the encoder as
 //! C writes `rtcm->sta`.
 
-use super::encoder::{floor_i64, round_i64};
-use super::station::POSITION_STEP;
+use super::encoder::{Rtcm3Encoder, floor_i64, round_i64};
+use super::frame::NUMBER_BITS;
+use super::station::{
+    ANT_HEIGHT_BITS, ITRF_BITS, POSITION_STEP, STATION_ID_BITS, TYPE_1005, TYPE_1006,
+};
+use crate::Error;
 use crate::navmsg::bits::{BITS_38_HIGH, BITS_38_LOW, BITS_38_SCALE, BitWriter};
 
 /// Largest antenna height in m that is written (`rtcm->sta.hgt<=6.5535`,
 /// `src/rtcm3e.c:558`).
 const HEIGHT_MAX: f64 = 6.5535;
+
+/// The ITRF realization year: always 0 (`src/rtcm3e.c:536`).
+const ITRF_YEAR: u32 = 0;
+
+/// Width of an indicator bit (`src/rtcm3e.c:537-540`, `542-543`).
+const INDICATOR_BITS: usize = 1;
+
+/// GPS indicator: always 1 (`src/rtcm3e.c:537`).
+const GPS_INDICATOR: u32 = 1;
+
+/// GLONASS indicator: always 1 (`src/rtcm3e.c:538`).
+const GLONASS_INDICATOR: u32 = 1;
+
+/// Galileo indicator: always 0 (`src/rtcm3e.c:539`).
+const GALILEO_INDICATOR: u32 = 0;
+
+/// Reference station indicator: always 0 (`src/rtcm3e.c:540`).
+const REFERENCE_STATION_INDICATOR: u32 = 0;
+
+/// Oscillator indicator: always 1 (`src/rtcm3e.c:542`).
+const OSCILLATOR_INDICATOR: u32 = 1;
+
+/// Reserved bit: always 0 (`src/rtcm3e.c:543`).
+const RESERVED_BIT: u32 = 0;
+
+/// Width of the quarter cycle indicator (`src/rtcm3e.c:545`).
+const QUARTER_CYCLE_BITS: usize = 2;
+
+/// Quarter cycle indicator: always 0 (`src/rtcm3e.c:545`).
+const QUARTER_CYCLE: u32 = 0;
+
+/// The reason of the error for a position that the 38-bit field cannot hold (KD-RW2).
+const REASON_POSITION: &str = "station position is not finite or is outside the 38-bit field";
 
 /// Writes the 38-bit field of C `set38bits` (`src/rtcm3e.c:96-102`): the value divided by
 /// 64 and floored as a 32-bit signed number, then the rest in 6 bits. The caller gives
@@ -24,7 +61,6 @@ const HEIGHT_MAX: f64 = 6.5535;
 ///
 /// Gives `None` and writes nothing when the value is NaN or the high part does not fit 32
 /// bits (the value is below -2^37 or 2^37 and above), where the C cast is undefined.
-#[allow(dead_code)]
 fn set_bits_38(writer: &mut BitWriter, value: f64) -> Option<()> {
     let high = i32::try_from(floor_i64(value / BITS_38_SCALE)?).ok()?;
     // C casts the rest, a value in 0 to 64, to `uint32_t`: the cast cuts toward 0.
@@ -34,9 +70,50 @@ fn set_bits_38(writer: &mut BitWriter, value: f64) -> Option<()> {
     Some(())
 }
 
+impl Rtcm3Encoder {
+    /// Message 1005 (C `encode_type1005`, `src/rtcm3e.c:527-549`).
+    pub(super) fn encode_1005(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        self.write_reference_station(writer, TYPE_1005)
+    }
+
+    /// Message 1006: message 1005 and the antenna height (C `encode_type1006`,
+    /// `src/rtcm3e.c:551-580`).
+    pub(super) fn encode_1006(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        self.write_reference_station(writer, TYPE_1006)?;
+        writer.unsigned(ANT_HEIGHT_BITS, height_units(self.station.antenna_height));
+        Ok(())
+    }
+
+    /// The fields that 1005 and 1006 share: number, station id, indicators and the three
+    /// coordinates. Gives [`Error::Rtcm3`] for a coordinate that the field cannot hold.
+    fn write_reference_station(&self, writer: &mut BitWriter, number: u16) -> Result<(), Error> {
+        let position_error = || Error::Rtcm3 {
+            number,
+            reason: REASON_POSITION,
+        };
+        let [x, y, z] = self.station.position;
+        writer.unsigned(NUMBER_BITS, u32::from(number));
+        writer.unsigned(STATION_ID_BITS, u32::from(self.station_id));
+        writer.unsigned(ITRF_BITS, ITRF_YEAR);
+        for indicator in [
+            GPS_INDICATOR,
+            GLONASS_INDICATOR,
+            GALILEO_INDICATOR,
+            REFERENCE_STATION_INDICATOR,
+        ] {
+            writer.unsigned(INDICATOR_BITS, indicator);
+        }
+        set_bits_38(writer, x / POSITION_STEP).ok_or_else(position_error)?;
+        writer.unsigned(INDICATOR_BITS, OSCILLATOR_INDICATOR);
+        writer.unsigned(INDICATOR_BITS, RESERVED_BIT);
+        set_bits_38(writer, y / POSITION_STEP).ok_or_else(position_error)?;
+        writer.unsigned(QUARTER_CYCLE_BITS, QUARTER_CYCLE);
+        set_bits_38(writer, z / POSITION_STEP).ok_or_else(position_error)
+    }
+}
+
 /// The antenna height of message 1006 in units of 0.0001 m (`src/rtcm3e.c:558-563`): the
 /// rounded height when it is in 0 to 6.5535 m, else 0 (also for NaN).
-#[allow(dead_code)]
 fn height_units(height: f64) -> u32 {
     if (0.0..=HEIGHT_MAX).contains(&height) {
         round_i64(height / POSITION_STEP).map_or(0, |units| units as u32)

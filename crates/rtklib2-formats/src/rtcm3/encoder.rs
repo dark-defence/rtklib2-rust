@@ -4,8 +4,9 @@
 //! `encode_rtcm3`.
 
 use super::frame::Rtcm3Frame;
-use super::station::StationInfo;
+use super::station::{StationInfo, TYPE_1005, TYPE_1006};
 use crate::Error;
+use crate::navmsg::bits::BitWriter;
 
 /// Largest station id: the id has 12 bits (`setbitu(...,12,rtcm->staid)`,
 /// `src/rtcm3e.c:535`).
@@ -27,10 +28,32 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// written. The fields `itrf`, `delta_type` and `delta` of the station are not written
 /// either.
 ///
+/// Messages 1005 and 1006 write each coordinate as C does (`src/rtcm3e.c:96-102`, `541-546`):
+/// `p / 0.0001` is floored in 64-unit words, with no rounding, so a coordinate can come out
+/// one unit (0.0001 m) below the decimal value. The ITRF year is 0 and the indicators are
+/// GPS 1, GLONASS 1, Galileo 0, reference station 0 (`536-540`). Message 1006 adds the
+/// antenna height in units of 0.0001 m, rounded, when it is 0 to 6.5535 m, else 0
+/// (`558-563`).
+///
+/// ```
+/// use rtklib2_formats::rtcm3::{Rtcm3Encoder, StationInfo};
+///
+/// let mut station = StationInfo::default();
+/// station.position = [-3869297.5138, 3436571.3345, 3717369.3703];
+/// let mut encoder = Rtcm3Encoder::new();
+/// encoder.set_station(station);
+/// encoder.set_station_id(611).unwrap();
+/// let frame = encoder.encode(1005, false).unwrap();
+/// assert_eq!(frame.to_bytes().len(), 25);
+/// ```
+///
 /// Known differences from C:
 ///
 /// - KD-RW1: [`set_station_id`](Rtcm3Encoder::set_station_id) gives [`Error::Rtcm3`] for an
 ///   id above 4095. C writes the low 12 bits of `rtcm->staid` (`src/rtcm3e.c:535`).
+/// - KD-RW2: messages 1005 and 1006 give [`Error::Rtcm3`] when a coordinate is not finite or
+///   `coordinate / 0.0001` is outside the 38-bit field (below -2^37, or 2^37 and above). C
+///   converts `floor(value/64.0)` to `int` there, which is undefined (`src/rtcm3e.c:98`).
 /// - KD-RW4: a new encoder has the GLONASS alignment flag off and the four biases 0
 ///   ([`StationInfo::default`]). C `init_rtcm` sets neither (`src/rtcm.c:76-86`), so a 1230
 ///   of C before any station data writes what the memory holds.
@@ -90,10 +113,18 @@ impl Rtcm3Encoder {
     pub fn encode(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
         // C uses `sync` in the station encoders only for the trace (`src/rtcm3e.c:532`).
         let _ = sync;
-        Err(Error::Rtcm3 {
-            number,
-            reason: REASON_NUMBER,
-        })
+        let mut writer = BitWriter::new();
+        match number {
+            TYPE_1005 => self.encode_1005(&mut writer)?,
+            TYPE_1006 => self.encode_1006(&mut writer)?,
+            _ => {
+                return Err(Error::Rtcm3 {
+                    number,
+                    reason: REASON_NUMBER,
+                });
+            }
+        }
+        Rtcm3Frame::from_payload(&writer.into_bytes())
     }
 }
 
@@ -106,7 +137,6 @@ const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 ///
 /// Gives `None` for NaN and for a value outside the `i64` range, where the C cast is
 /// undefined.
-#[allow(dead_code)]
 pub(super) fn floor_i64(x: f64) -> Option<i64> {
     if !(-I64_LIMIT..I64_LIMIT).contains(&x) {
         return None;
@@ -116,7 +146,6 @@ pub(super) fn floor_i64(x: f64) -> Option<i64> {
 }
 
 /// C `ROUND(x)` before the cast to `int`: `floor(x+0.5)` (`src/rtcm3e.c:62`).
-#[allow(dead_code)]
 pub(super) fn round_i64(x: f64) -> Option<i64> {
     floor_i64(x + 0.5)
 }

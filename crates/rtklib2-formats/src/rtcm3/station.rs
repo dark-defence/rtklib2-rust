@@ -17,10 +17,10 @@ use crate::ubx::mon::text;
 const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
 
 /// Width of the station id (`src/rtcm3.c:467`).
-const STATION_ID_BITS: usize = 12;
+pub(super) const STATION_ID_BITS: usize = 12;
 
 /// Width of the ITRF year (`src/rtcm3.c:468`).
-const ITRF_BITS: usize = 6;
+pub(super) const ITRF_BITS: usize = 6;
 
 /// Bits after the ITRF year that C skips: the system indicators and the station indicator
 /// (`i+= 6+4`, `src/rtcm3.c:468`).
@@ -33,7 +33,7 @@ const COORD_BITS: usize = 38;
 const COORD_GAP_BITS: usize = 2;
 
 /// Width of the antenna height (`src/rtcm3.c:510`).
-const ANT_HEIGHT_BITS: usize = 16;
+pub(super) const ANT_HEIGHT_BITS: usize = 16;
 
 /// Bits of a 1005 body after the number: the exact size (`i+140==rtcm->len*8`,
 /// `src/rtcm3.c:466`).

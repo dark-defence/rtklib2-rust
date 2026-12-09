@@ -324,7 +324,6 @@ pub(crate) fn set_bitu(buff: &mut [u8], pos: usize, len: usize, data: u32) -> Op
 /// value and cleared for the others, then the low `len` bits are written as by
 /// [`set_bitu`]. A field of 0 bits writes nothing and gives `Some(())`; a field wider than
 /// 32 bits or outside `buff` gives `None`.
-#[allow(dead_code)]
 pub(crate) fn set_bits(buff: &mut [u8], pos: usize, len: usize, data: i32) -> Option<()> {
     if len == 0 {
         return set_bitu(buff, pos, len, 0);
@@ -339,14 +338,12 @@ pub(crate) fn set_bits(buff: &mut [u8], pos: usize, len: usize, data: i32) -> Op
 
 /// A payload that grows while fields are written one after the other (the index `i` of the
 /// C encoders, `i+=len`). Bit 0 is the most significant bit of byte 0.
-#[allow(dead_code)]
 #[derive(Debug, Default)]
 pub(crate) struct BitWriter {
     buff: Vec<u8>,
     pos: usize,
 }
 
-#[allow(dead_code)]
 impl BitWriter {
     /// A writer with no bits.
     pub(crate) fn new() -> BitWriter {
@@ -376,6 +373,7 @@ impl BitWriter {
     }
 
     /// The number of bits written so far.
+    #[allow(dead_code, reason = "part of the writer API; the unit tests use it")]
     pub(crate) fn pos(&self) -> usize {
         self.pos
     }
