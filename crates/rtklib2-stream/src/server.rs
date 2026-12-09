@@ -35,11 +35,14 @@
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::path::StreamPath;
-use crate::stream::{StreamOptions, StreamState};
+use crate::stream::{ByteStream, StreamOptions, StreamState};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
 const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
@@ -272,6 +275,149 @@ impl StreamCounter {
 /// 2990-2991: `(uint32_t)((double)(n*8)/(tt*0.001))`).
 fn rate(bytes: u64, elapsed_ms: u128) -> u64 {
     ((bytes * 8) as f64 / (elapsed_ms as f64 * 0.001)) as u64
+}
+
+/// A block of bytes that goes to more than one queue.
+type Block = Arc<[u8]>;
+
+/// The status of a stream, shared between its worker and the server.
+type SharedStatus = Arc<Mutex<StreamStatus>>;
+
+/// Blocks in the queue of an output or a log (KD-SV3). Start value, not tested.
+const QUEUE_BLOCKS: usize = 64;
+
+/// Size of the buffer for the bytes read back from an output (C `buff[1024]`,
+/// `src/streamsvr.c` line 495).
+const READ_BACK_SIZE: usize = 1024;
+
+/// Locks a status. A worker that panicked leaves the numbers as they were.
+fn lock(status: &SharedStatus) -> MutexGuard<'_, StreamStatus> {
+    status.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The queue to the worker of one stream or log.
+struct Queue {
+    sender: SyncSender<Block>,
+    status: SharedStatus,
+}
+
+impl Queue {
+    /// Gives `block` to the worker. A full queue drops the block for this stream only
+    /// and adds its length to `dropped` (KD-SV3).
+    fn push(&self, block: &Block) {
+        if self.sender.try_send(Arc::clone(block)).is_err() {
+            lock(&self.status).dropped += block.len() as u64;
+        }
+    }
+}
+
+/// A stream with its counts and its shared status. One worker thread owns it.
+struct Worker {
+    stream: Box<dyn ByteStream>,
+    status: SharedStatus,
+    counter: StreamCounter,
+    /// The text of the first `Err` of the stream; the worker makes no more calls.
+    failed: Option<String>,
+    stop: Arc<AtomicBool>,
+    /// The input gives its read rate, an output and a log their write rate.
+    is_input: bool,
+}
+
+impl Worker {
+    fn new(
+        stream: Box<dyn ByteStream>,
+        window: Duration,
+        stop: Arc<AtomicBool>,
+        is_input: bool,
+    ) -> Worker {
+        let status = StreamStatus {
+            state: stream.state(),
+            bytes_read: 0,
+            bytes_written: 0,
+            rate_bps: 0,
+            dropped: 0,
+            message: stream.message(),
+        };
+        Worker {
+            stream,
+            status: Arc::new(Mutex::new(status)),
+            counter: StreamCounter::new(Instant::now(), window),
+            failed: None,
+            stop,
+            is_input,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// True when the stream is open and not failed: state `Connected` or `Active` (C
+    /// `strstat(...)>=2`, `src/streamsvr.c` line 530).
+    fn connected(&self) -> bool {
+        self.failed.is_none()
+            && matches!(
+                self.stream.state(),
+                StreamState::Connected | StreamState::Active
+            )
+    }
+
+    /// Reads into `buffer` and gives the count; 0 after a failure.
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        if self.failed.is_some() {
+            return 0;
+        }
+        let now = Instant::now();
+        let count = match self.stream.read(buffer) {
+            Ok(count) => count.min(buffer.len()),
+            Err(error) => {
+                self.failed = Some(error.to_string());
+                0
+            }
+        };
+        self.counter.read(count, now);
+        self.publish();
+        count
+    }
+
+    /// Writes `bytes`. The part that the stream does not take, or all of it after a
+    /// failure, is added to `dropped`.
+    fn write(&mut self, bytes: &[u8]) {
+        let mut taken = 0;
+        if self.failed.is_none() {
+            let now = Instant::now();
+            match self.stream.write(bytes) {
+                Ok(count) => taken = count.min(bytes.len()),
+                Err(error) => self.failed = Some(error.to_string()),
+            }
+            self.counter.write(taken, now);
+        }
+        lock(&self.status).dropped += (bytes.len() - taken) as u64;
+        self.publish();
+    }
+
+    /// Copies the state, the message and the counts to the shared status. A failed
+    /// stream keeps the state `Error` and the error text.
+    fn publish(&self) {
+        let mut status = lock(&self.status);
+        match &self.failed {
+            Some(text) => {
+                status.state = StreamState::Error;
+                status.message = Some(text.clone());
+            }
+            None => {
+                status.state = self.stream.state();
+                status.message = self.stream.message();
+            }
+        }
+        status.bytes_read = self.counter.read_bytes;
+        status.bytes_written = self.counter.write_bytes;
+        status.rate_bps = if self.is_input {
+            self.counter.read_rate
+        } else {
+            self.counter.write_rate
+        };
+    }
 }
 
 #[cfg(test)]
