@@ -46,11 +46,12 @@
 //!   line in one read, both give the same text.
 //! - KD-N4: a typed [`Refusal`] stands for the C status text in `msg`. `Display` gives
 //!   the peer text for `Unauthorized`, `BadPassword`, `BadMountpoint` (constants
-//!   119-121 without CR LF), `Http` and `Error` (the line, as C 1659-1660,
-//!   1716-1717). Own texts: `NoMountpoint` gives `source table answer to a mountpoint
-//!   request` (C `no mountp. reconnect...`, 1704, names a reconnect that this module
+//!   `src/stream.c:119-121` without CR LF), `Http` and `Error` (the line, as C
+//!   `src/stream.c:1659-1660`, 1716-1717; control characters as `\u{..}`, KD-N6). Own
+//!   texts: `NoMountpoint` gives `source table answer to a mountpoint request` (C
+//!   `no mountp. reconnect...`, `src/stream.c:1704`, names a reconnect that this module
 //!   does not do); `TooLong` gives `answer of 32767 bytes with no status` (C text
-//!   `response overflow`, 1668, 1725, is never reached: KD-N1).
+//!   `response overflow`, `src/stream.c:1668`, 1725, is never reached: KD-N1).
 //! - KD-N5: [`client_request`] and [`server_request`] give [`Error::NtripRequest`] when
 //!   a text that goes into the request as it is (mountpoint, agent, proxy URL, server
 //!   password, `STR` text) holds a CR, an LF or a 0 byte. C writes these texts with
@@ -259,8 +260,8 @@ pub enum Refusal {
     TooLong,
 }
 
-/// Texts of KD-N4 (`src/stream.c:119-121`, 1659-1660, 1704, 1716-1717). A connection
-/// error type shows a refusal with it.
+/// Texts of KD-N4 and KD-N6 (`src/stream.c:119-121`, 1659-1660, 1704, 1716-1717). A
+/// connection error type shows a refusal with it.
 impl core::fmt::Display for Refusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {

@@ -411,7 +411,8 @@ fn ntrip_settings_defaults() {
     assert_eq!(settings.read_timeout, Duration::from_millis(50));
 }
 
-/// Largest bytes that a test caster may send: more than `MAX_SOURCE_TABLE`.
+/// A block of table lines for a test caster. Send it again and again to reach
+/// `MAX_SOURCE_TABLE` bytes.
 fn table_filler_lines() -> Vec<u8> {
     // 64 KiB of lines that are no `ENDSOURCETABLE` line and no `STR` line.
     let mut block = Vec::new();
@@ -484,6 +485,29 @@ fn ntrip_source_table_longer_than_the_limit_is_invalid_data() {
 }
 
 #[test]
+fn ntrip_source_table_of_exactly_the_limit_is_invalid_data() {
+    // Rule of the limit (own value, no C value): `MAX_SOURCE_TABLE` bytes since the
+    // request, the answer line counted, no end line: `InvalidData`, not a parse error.
+    let caster = caster(Box::new(|stream, _| {
+        let status: &[u8] = b"SOURCETABLE 200 OK\r\n\r\n";
+        stream.write_all(status).unwrap();
+        let block = table_filler_lines();
+        let mut left = MAX_SOURCE_TABLE - status.len();
+        while left > 0 {
+            let part = left.min(block.len());
+            if stream.write_all(&block[..part]).is_err() {
+                break;
+            }
+            left -= part;
+        }
+        // The handler returns: the caster closes the connection.
+    }));
+    let error = source_table(&settings(caster.port, ""), TIMEOUT).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::InvalidData, "{error:?}");
+    caster.finish();
+}
+
+#[test]
 fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
     let caster = caster(Box::new(|stream, wait| {
         stream.write_all(b"SOURCETABLE 200 OK\r\n\r\n").unwrap();
@@ -536,6 +560,48 @@ fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
     caster.finish();
 }
 
+// KD-NC7: one deadline for the whole call. The caster reads slowly, so each socket
+// write moves bytes; a timeout per write would not end the call before the caster
+// stops reading at `TIMEOUT`.
+#[test]
+fn ntrip_write_all_has_one_deadline_for_the_whole_call() {
+    const SLOW_STEP: Duration = Duration::from_millis(50);
+    let caster = caster(Box::new(|stream, wait| {
+        stream.write_all(b"ICY 200 OK\r\n").unwrap();
+        stream.set_read_timeout(Some(SLOW_STEP)).unwrap();
+        let start = Instant::now();
+        let mut sink = [0u8; 4096];
+        while start.elapsed() < TIMEOUT {
+            // Take at most 4 KiB, drop the bytes, then rest. `Ok(0)`: client gone.
+            match stream.read(&mut sink) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+            match wait.recv_timeout(SLOW_STEP) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                _ => return,
+            }
+        }
+        // Read nothing more, keep the socket open until the test is done.
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let mut client = NtripClient::connect(&settings(caster.port, "MOUNT"), SHORT_TIMEOUT).unwrap();
+    // Zero pages: not touched until a socket takes them.
+    let bytes = vec![0u8; 64 * 1024 * 1024];
+    let start = Instant::now();
+    let error = client.write_all(&bytes).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
+    assert!(
+        start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    caster.finish();
+}
+
 #[test]
 fn ntrip_request_field_with_a_line_end_opens_no_connection() {
     // A port that nobody listens on: a connect would give an io error, not this one.
@@ -548,8 +614,6 @@ fn ntrip_request_field_with_a_line_end_opens_no_connection() {
     assert!(matches!(result, Err(Error::NtripRequest(_))), "{result:?}");
     let error = result.unwrap_err();
     assert!(!error.to_string().contains("X: 1"), "{error}");
-    let result = source_table(&settings(port, ""), TIMEOUT);
-    assert!(result.is_err());
     let mut with_agent = settings(port, "M");
     with_agent.agent = "a\n".to_owned();
     let result = source_table(&with_agent, TIMEOUT);

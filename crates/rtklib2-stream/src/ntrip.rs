@@ -32,7 +32,8 @@
 //!   when the caster then closes, C connects again and this client gives `Err` of kind
 //!   `UnexpectedEof`.
 //! - KD-NC2: agent text is `rtklib2/<crate version>` (request line `User-Agent: NTRIP
-//!   rtklib2/<version>`). C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`, `src/stream.c:108`).
+//!   rtklib2/<version>`). C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`,
+//!   `src/stream.c:108`).
 //! - KD-NC3: [`source_table`] has no C function. The C table readers (program
 //!   `srctblbrows` and the NTRIP button of the TCP option dialog,
 //!   `app/qtapp/srctblbrows_qt/browsmain.cpp:46-83`,
@@ -41,8 +42,12 @@
 //!   512000 bytes (`MAXSRCTBL`) or after 10 s (`NTRIP_TIMEOUT`), and use the part they
 //!   have. [`source_table`] asks with an empty mountpoint also when
 //!   `settings.mountpoint` is not empty, stops at the line `ENDSOURCETABLE`, and gives
-//!   an error for a close before that line, for no end in `timeout` and for more than
-//!   [`MAX_SOURCE_TABLE`] bytes (no silent short table).
+//!   an error for a close before that line, for no end in `timeout`, and when
+//!   [`MAX_SOURCE_TABLE`] bytes came (answer line counted) with no such line; it then
+//!   reads no more (no silent short table). The scan for that line starts after the
+//!   answer line, so a header line `ENDSOURCETABLE` also ends the read, as the text
+//!   anywhere ends it in C; for such a broken caster the result is an error or the
+//!   entries that came.
 //! - KD-NC4: the proxy is a field of each [`NtripSettings`]; C has one proxy for all
 //!   streams (`proxyaddr`, `src/stream.c:277`, set by `strsetproxy`, 3167). The text is
 //!   read as C `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of
@@ -56,9 +61,9 @@
 //!   1201, 1211). In both, the name lookup has no time limit.
 //! - KD-NC6: no inactivity timeout. C closes a connection that read and sent no byte for
 //!   `toinact` ms (default 10000, `src/stream.c:272`; `waittcpcli`, 1504-1511) and
-//!   connects again.
-//!   Here [`NtripClient::read`] gives `Ok(0)` as long as the connection is open; the
-//!   caller decides (the stream that connects again does it, RR-144).
+//!   connects again. Here [`NtripClient::read`] gives `Ok(0)` as long as the
+//!   connection is open; the caller decides (the stream that connects again does it,
+//!   RR-144).
 //! - KD-NC7: [`NtripClient::write_all`] waits until the caster takes all bytes, at most
 //!   the `timeout` of [`NtripClient::connect`] for the whole call, else `Err` of kind
 //!   `TimedOut`. C `send_nb` does not wait (`select` with zero time,
@@ -340,10 +345,9 @@ impl NtripClient {
     /// [`NtripClient::write_all`] (KD-NC7). After `ICY 200 OK` the client is ready;
     /// bytes of the same packet after the answer line are the first bytes of
     /// [`NtripClient::read`] (C `src/stream.c:1686-1690`). With an empty
-    /// `settings.mountpoint` the
-    /// caster sends the source table, and [`NtripClient::read`] hands out the answer
-    /// bytes from the first byte, as C (it keeps the status line in its buffer,
-    /// `src/stream.c:1697-1702`, 1822-1835).
+    /// `settings.mountpoint` the caster sends the source table, and
+    /// [`NtripClient::read`] hands out the answer bytes from the first byte, as C (it
+    /// keeps the status line in its buffer, `src/stream.c:1697-1702`, 1822-1835).
     ///
     /// # Errors
     ///
@@ -408,11 +412,12 @@ impl NtripClient {
 ///
 /// - [`Error::NtripRefused`]: the caster refused.
 /// - [`Error::Io`]: kind `TimedOut` (no answer or no end of table in `timeout`; also a
-///   zero `timeout`), `UnexpectedEof` (close before the answer), `InvalidData` (more
-///   than [`MAX_SOURCE_TABLE`] bytes with no line `ENDSOURCETABLE`), `InvalidInput` (no
-///   address for the host name, or a `timeout` too large for the clock, for example
-///   `Duration::MAX`); other kinds: the operating system refused the lookup, the
-///   connect, the write or the read.
+///   zero `timeout`), `UnexpectedEof` (close before the answer), `InvalidData`
+///   ([`MAX_SOURCE_TABLE`] bytes came, the answer line counted, and no line
+///   `ENDSOURCETABLE`; no more is read), `InvalidInput` (no address for the host name,
+///   or a `timeout` too large for the clock, for example `Duration::MAX`); other
+///   kinds: the operating system refused the lookup, the connect, the write or the
+///   read.
 /// - [`Error::InvalidPathPart`] and [`Error::InvalidPort`]: a bad proxy text (KD-NC4).
 /// - [`Error::NtripRequest`]: a text of the request holds a CR, an LF or a 0 byte
 ///   (KD-N5 of [`rtklib2_formats::ntrip`]); no connection is opened.
