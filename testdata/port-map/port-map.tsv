@@ -85,8 +85,8 @@ app/consapp/rtkrcv/vt.c	400	vt_openlog	Real-time server, rtkrcv	New	RR-236
 app/consapp/rtkrcv/vt.c	410	vt_closelog	Real-time server, rtkrcv	New	RR-236					
 app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Planned	RR-87				main: also RR-97 and RR-116 (options)	
 app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Planned	RR-97					
-app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Planned	RR-83					
-app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Planned	RR-83					
+app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the format names	
+app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the stream kinds	
 app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Planned	RR-95					
 app/consapp/str2str/str2str.c	249	daemonise	Stream server (str2str)	Out		RR-153 Q5			platform code (POSIX fork); RR-87 excludes --daemon (question Q5 of RR-153)	
 app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Planned	RR-87				main: also RR-97 and RR-116 (options)	
@@ -1455,7 +1455,7 @@ src/solution.c	1866	outsolex	Solution output	New	RR-183					yes
 src/stream.c	283	readseribuff	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
 src/stream.c	298	writeseribuff	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
 src/stream.c	322	serialthread	Streams, NTRIP, downloads	Out					platform code (Windows only): write buffer thread of the serial port; the Rust serial stream writes directly (RR-84)	
-src/stream.c	346	openserial	Streams, NTRIP, downloads	Planned	RR-83				serial path text RR-83; port RR-84	
+src/stream.c	346	openserial	Streams, NTRIP, downloads	Partly	RR-84		crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/serial.rs::SerialPort		path text and port settings done (method SerialPort::open); missing: the open of a serial stream from the path (RR-84); no test checks it against C: the path text and the settings	
 src/stream.c	499	closeserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text	
 src/stream.c	518	readserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text; Rust code exists (crates/rtklib2-stream/src/serial.rs, read and write_all); this file does not check it	
 src/stream.c	544	writeserial	Streams, NTRIP, downloads	Planned	RR-84				close, state and init helpers are not named in the RR-84 text; Rust code exists (crates/rtklib2-stream/src/serial.rs, read and write_all); this file does not check it	
@@ -1472,7 +1472,7 @@ src/stream.c	791	statexfile	Streams, NTRIP, downloads	New	RR-228
 src/stream.c	817	readfile	Streams, NTRIP, downloads	Planned	RR-84				also RR-89 and RR-90	
 src/stream.c	888	writefile	Streams, NTRIP, downloads	Planned	RR-90				also RR-83 and RR-89	
 src/stream.c	962	syncfile	Real-time server, rtkrcv	New	RR-226				time sync of two replayed files in the real-time server	
-src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Planned	RR-83					
+src/stream.c	970	decodetcppath	Streams, NTRIP, downloads	Partly			crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: user, password, address, port, mountpoint and string parts	
 src/stream.c	1009	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1011	errsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
 src/stream.c	1015	setsock	Streams, NTRIP, downloads	Planned	RR-85				socket helpers are not named in the RR-85 text	
