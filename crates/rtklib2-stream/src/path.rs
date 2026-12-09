@@ -271,7 +271,7 @@ impl fmt::Display for Direction {
 /// - [`Error::InvalidSerialSetting`]: a serial rate, size, parity, stop bits or flow
 ///   control value is outside the C values.
 /// - [`Error::UnknownFormat`]: the text after the last `#` is not a format name.
-/// - [`Error::SerialTcpPort`]: a serial text ends in `#port`.
+/// - [`Error::SerialTcpPort`]: a serial text has `#port`.
 /// - [`Error::DirectionNotAllowed`]: the kind cannot have `direction`.
 /// - [`Error::InvalidPathPart`]: another part is missing, empty or not valid.
 ///
