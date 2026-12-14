@@ -446,13 +446,18 @@ mod tests {
         }
     }
 
-    // A reader that never has data is not read in a tight loop. After the first call,
-    // 200 ms with a wait of 10 ms per call make about 20 calls; a spinning thread makes
-    // thousands (limit 100). The lower limit is not tested: a slow runner may be late.
+    // A reader that never has data is not read in a tight loop: the thread waits 10 ms
+    // (`POLL_TIME`) after each empty read; a spinning thread makes thousands of reads
+    // in 200 ms. Limit: fewer reads than one per 2 ms of the measured time, so a sleep
+    // that wakes late makes the limit larger, not the test fail. The lower limit is not
+    // tested: a slow runner may be late.
     #[test]
     fn stdin_reader_waits_between_empty_reads() {
+        /// Shortest mean time between two reads that the test takes.
+        const SHORTEST_GAP: Duration = Duration::from_millis(2);
         let (stream, calls, dropped) = idle_stream();
         wait_for("no first read", || calls.load(Ordering::Relaxed) > 0);
+        let start = Instant::now();
         let first = calls.load(Ordering::Relaxed);
         thread::sleep(Duration::from_millis(200));
         let delta = calls.load(Ordering::Relaxed) - first;
@@ -504,12 +509,12 @@ mod tests {
         let recorder = Recorder::default();
         let mut stream = StdoutStream::from_writer(recorder.clone());
         assert_eq!(stream.state(), StreamState::Connected);
+        let before = Instant::now();
         assert_eq!(stream.write(&[1, 2, 3]).unwrap(), 3);
         assert_eq!(*recorder.flushed.lock().unwrap(), [1, 2, 3]);
         assert_eq!(stream.write(&[4]).unwrap(), 1);
         assert_eq!(*recorder.flushed.lock().unwrap(), [1, 2, 3, 4]);
         assert_active_since(stream.state(), before);
-        let before = Instant::now();
         let mut buffer = [0u8; 4];
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
