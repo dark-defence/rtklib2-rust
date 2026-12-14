@@ -207,6 +207,8 @@ pub enum GroupDelay {
 }
 
 /// A broadcast ephemeris record with a Kepler orbit: GPS, Galileo, BeiDou, QZSS or NavIC.
+/// A record decoded from an RTCM 3 message 1019 with a PRN of 40 or more is of an SBAS
+/// satellite, as in C (`src/rtcm3.c:851-852`); its fields have the meaning of GPS.
 ///
 /// This is the C type `eph_t` (`src/rtklib.h`), limited to the fields of these
 /// systems. `a` is the semi-major axis (m, the square of the broadcast square root of
@@ -228,8 +230,9 @@ pub struct Ephemeris {
     /// (1045, 1046) and the same `(toc / 720) mod 240` for BeiDou (1042; C
     /// `src/rtcm3.c:1515`). NavIC: IODEC.
     pub iode: i32,
-    /// Issue of data of the clock. GPS and QZSS: IODC. BeiDou: AODC. Galileo and NavIC:
-    /// not used (0).
+    /// Issue of data of the clock. GPS and QZSS: IODC. BeiDou: AODC. Galileo: not used (0),
+    /// except in a record decoded from RTCM 3 (1045, 1046), which has the IODnav, as C sets
+    /// `eph.iodc=eph.iode` (`src/rtcm3.c:1370`, `1451`). NavIC: not used (0).
     pub iodc: i32,
     /// Accuracy index. GPS, QZSS, BeiDou and NavIC: the URA index, 0 to 14 (15:
     /// unknown), see [`ura_index`]. Galileo: the SISA index, 0 to 125 (255: unknown or

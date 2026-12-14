@@ -10,9 +10,9 @@
 //! record of each satellite, as C keeps `nav.eph` and `nav.geph` (the Galileo F/NAV records
 //! in their own table, `nav.eph[sat-1+MAXSAT]`). A record that equals the stored one in the
 //! fields that C compares gives [`Rtcm3Output::NoData`], as C returns 0 (`src/rtcm3.c:876`,
-//! `954-955`, `1219`, `1292-1293`, `1372`, `1453`, `1525-1527`). The C option `-EPHALL`
-//! (every record is new), `-GALINAV` and `-GALFNAV` (one Galileo message type is dropped) are
-//! not ported.
+//! `954-955`, `1292-1293`, `1372`, `1453`, `1525-1527`). The C option `-EPHALL` (every
+//! record is new), `-GALINAV` and `-GALFNAV` (one Galileo message type is dropped) are not
+//! ported.
 //!
 //! The field `ttr` of a record is the time of the decoder at the frame, as C sets
 //! `eph.ttr=rtcm->time` (`src/rtcm3.c:873`, `1288`, `1366`, `1447`, `1522`). These decoders
@@ -38,6 +38,11 @@
 //!   `P2_29`, `P2_30`, `P2_31` and `P2_50` (`src/rtklib.h:534-556`) are exact. A value can
 //!   differ from C by a few ulp; a check against the RINEX text of C compares numbers
 //!   within half a unit of the last printed digit.
+//! - Known difference KD-RE5: the GLONASS table starts empty, so the first 1020 record of a
+//!   slot is always new. C starts each slot with `toe` 0 (1970-01-01 00:00:00) and the
+//!   health 0 (`geph0={0,-1}`, `src/rtcm.c:128-129`), so it drops a first record with the
+//!   health 0 whose `toe` is less than 1 s from that time. Only a time of the decoder near
+//!   1970-01-01 gives such a `toe`.
 //! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
 //!   [`Rtcm3Decoder`]).
 //!
@@ -769,7 +774,7 @@ impl Rtcm3Decoder {
     /// The stored GLONASS record of the slot `slot`, C `nav.geph[slot-1]`.
     #[allow(
         dead_code,
-        reason = "read by the decoders of other message families through the same table"
+        reason = "C reads this table in the MSM decoders (src/rtcm3.c:2241-2242); here only the tests read it"
     )]
     pub(super) fn glonass_ephemeris(&self, slot: u8) -> Option<&GlonassEphemeris> {
         self.ephemerides.glonass.get(&slot)
@@ -1350,7 +1355,7 @@ mod tests {
     }
 
     /// A 1045 and a 1046 record of one satellite do not replace each other: C keeps them in
-    /// two tables (`src/rtcm3.c:1372`, `1375`, `1453`, `1456`).
+    /// two tables (`src/rtcm3.c:1372`, `1374`, `1453`, `1455`).
     #[test]
     fn fnav_and_inav_records_are_kept_apart() {
         let mut decoder = decoder();
@@ -1775,12 +1780,12 @@ mod tests {
         assert!(decoder.decode_frame(&slot_28).is_err());
     }
 
-    /// UTC and GPS time lie on different days (`gpst2utc`, `src/rtcm3.c:938`): GPS time of
+    /// UTC and GPS time lie on different days (`gpst2utc`, `src/rtcm3.c:942`): GPS time of
     /// week 36009 s is UTC 35991 s. `tb` 100 is 90000 s, 79200 s of the UTC day. That is
     /// 79200 - 35991 = 43209 s after the decoder, more than half a day, so it moves back one
     /// day to -7200 s UTC, GPS time of week -7182 s (week 1999, 597618 s). With GPS time in
     /// place of UTC the time would be 79200 s, which is 43191 s after, no move. The IODE is
-    /// `tb & 0x7F`, so 100 (`src/rtcm3.c:935`).
+    /// `tb & 0x7F`, so 100 (`src/rtcm3.c:940`).
     #[test]
     fn time_of_ephemeris_of_1020_uses_utc_of_the_decoder() {
         let mut decoder = Rtcm3Decoder::new();

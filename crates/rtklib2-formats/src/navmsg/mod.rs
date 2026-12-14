@@ -36,8 +36,9 @@ pub mod gps_lnav;
 )]
 #[non_exhaustive]
 pub enum NavEvent {
-    /// A new broadcast ephemeris of one satellite, in Kepler elements (GPS, QZSS, Galileo and
-    /// BeiDou).
+    /// A new broadcast ephemeris of one satellite, in Kepler elements (GPS, QZSS, Galileo
+    /// and BeiDou; SBAS for an RTCM 3 message 1019 with a PRN of 40 or more, as in C,
+    /// `src/rtcm3.c:851-852`).
     Ephemeris(Ephemeris),
     /// The ionosphere parameters of the Klobuchar model, GPS (C `ion_gps`).
     Klobuchar(Klobuchar),

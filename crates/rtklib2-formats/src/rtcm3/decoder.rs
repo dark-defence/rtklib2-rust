@@ -58,7 +58,7 @@ pub enum Rtcm3Output {
     /// A new ephemeris was decoded (C returns 2): the record of one GPS, GLONASS, BeiDou,
     /// QZSS or Galileo satellite, or of an SBAS satellite for a 1019 with a PRN of 40 or
     /// more (`src/rtcm3.c:851-852`). A record equal to the last one of the satellite gives
-    /// [`Rtcm3Output::NoData`], as C returns 0. The field `ttr` (time of reception) of an
+    /// [`Rtcm3Output::NoData`], as C returns 0. The field `ttr` (transmission time) of an
     /// `Ephemeris` is the time of the decoder at the frame ([`Rtcm3Decoder::time`]), as in
     /// C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an ephemeris message does not change
     /// that time.
