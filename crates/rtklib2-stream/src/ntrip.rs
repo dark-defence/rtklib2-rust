@@ -510,4 +510,68 @@ impl NtripClientStream {
             activity: Activity::default(),
         })
     }
+
+    /// Sends the request and reads the answer as far as the TCP connection allows (C
+    /// `waitntrip`, line 1736). Gives true when the answer is good.
+    fn wait(&mut self) -> bool {
+        // A lost TCP connection starts again with the request (line 1745).
+        if !self.tcp.is_connected() {
+            self.phase = Phase::Request;
+        }
+        if self.phase == Phase::Request {
+            let sent = self.tcp.write(&self.request);
+            if !matches!(sent, Ok(count) if count == self.request.len()) {
+                return false;
+            }
+            self.phase = Phase::Answer;
+        }
+        if self.phase == Phase::Answer {
+            let room = ANSWER_LIMIT.saturating_sub(self.buffer.len());
+            let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
+            let count = match self.tcp.read(&mut chunk[..room.min(HANDSHAKE_READ_SIZE)]) {
+                Ok(count) if count > 0 => count,
+                _ => return false,
+            };
+            self.buffer.extend_from_slice(&chunk[..count]);
+            return self.judge_answer();
+        }
+        true
+    }
+
+    /// Tests the answer bytes (C `rspntrip_c`, line 1679). Gives true when the answer
+    /// is good.
+    fn judge_answer(&mut self) -> bool {
+        let answer = client_answer(&self.buffer, !self.mountpoint.is_empty());
+        let message = match answer {
+            Answer::NeedMore => return false,
+            Answer::Stream { header_len } => {
+                // The answer goes; the bytes after it are stream data (lines 1686-1694).
+                self.buffer.drain(..header_len);
+                self.phase = Phase::Ready;
+                self.tcp
+                    .set_message(format!("{}/{}", self.tcp_host, self.mountpoint));
+                self.tcp.reconnect_mut().reset_interval();
+                return true;
+            }
+            Answer::SourceTable { .. } => {
+                // The whole answer stays in the buffer (lines 1697-1702).
+                self.phase = Phase::Ready;
+                self.tcp.set_message(SOURCE_TABLE_TEXT.to_owned());
+                return true;
+            }
+            Answer::Refused(Refusal::NoMountpoint) => {
+                self.tcp.reconnect_mut().grow();
+                NO_MOUNTPOINT_TEXT.to_owned()
+            }
+            Answer::Refused(Refusal::TooLong) => OVERFLOW_TEXT.to_owned(),
+            // The HTTP text of the caster (lines 1714-1722).
+            Answer::Refused(refusal) => refusal.to_string(),
+            // An answer kind that C does not have: wait for more bytes.
+            _ => return false,
+        };
+        self.buffer.clear();
+        self.phase = Phase::Request;
+        self.tcp.disconnect(message);
+        false
+    }
 }
