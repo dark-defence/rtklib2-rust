@@ -188,7 +188,8 @@ pub struct NtripPath {
     pub port: Option<u16>,
     /// Port text as typed (for example `02101`), empty when left out. C writes this
     /// text into the caster URL of a request through a proxy (`src/stream.c` lines 1792
-    /// and 1796), so a client request keeps it.
+    /// and 1796), so a client request keeps it. It is not checked against `port`: a
+    /// caller that changes `port` changes this text too.
     pub port_text: String,
     /// Mountpoint, empty when left out.
     pub mountpoint: String,
