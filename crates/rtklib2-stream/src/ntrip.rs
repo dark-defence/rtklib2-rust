@@ -1,9 +1,9 @@
-//! NTRIP 1.0 client for one connection: source table and stream.
+//! NTRIP 1.0 client: source table, one connection, and a stream that connects again.
 //!
 //! The message code (request texts, answers, source table, base64) is
-//! [`rtklib2_formats::ntrip`]; this module only runs it over one TCP connection.
-//! [`NtripClient`] is the blocking client. [`NtripClientStream`] is the same client as a
-//! [`ByteStream`]: it connects and asks again after a close, as C `str2str` does.
+//! [`rtklib2_formats::ntrip`]; this module only runs it over TCP. [`NtripClient`] is
+//! the blocking client for one connection. [`NtripClientStream`] is the same client as
+//! a [`ByteStream`]: it connects and asks again after a close, as C `str2str` does.
 //!
 //! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
 //! caster address, the default port and the proxy; it opens no connection
@@ -49,13 +49,16 @@
 //!   answer line, so a header line `ENDSOURCETABLE` also ends the read, as the text
 //!   anywhere ends it in C; for such a broken caster the result is an error or the
 //!   entries that came.
-//! - KD-NC4: the proxy is a field of each [`NtripSettings`]; C has one proxy for all
-//!   streams (`proxyaddr`, `src/stream.c:277`, set by `strsetproxy`, 3167). The text is
-//!   read as C `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of
-//!   a `tcpcli` text of [`crate::path`]: `addr:port`, the first `:` splits, a port is
+//! - KD-NC4: the proxy is a field of each [`NtripSettings`] and of each
+//!   [`StreamOptions`] value; C has one proxy for all streams (`proxyaddr`,
+//!   `src/stream.c:277`, set by `strsetproxy`, 3167). The text is read as C
+//!   `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of a
+//!   `tcpcli` text of [`crate::path`]: `addr:port`, the first `:` splits, a port is
 //!   needed (C `port error`, 1472-1476). A user, a password or a mountpoint in the text
 //!   gives an error (C ignores them; KD-P8 there); a port is ASCII digits, 1 to 65535
-//!   (KD-P11 there). The request URL is `http://<caster>:<port>` (1789-1796).
+//!   (KD-P11 there). The request URL is `http://<caster>:<port>` (1789-1796);
+//!   [`NtripClientStream`] writes the port text of its path as typed (`02101` stays
+//!   `02101`), as C does (1792).
 //! - KD-NC5: the client tries each address of the host name in order, IPv4 and IPv6,
 //!   until one connects; `timeout` is for all of them together. C makes an IPv4 socket
 //!   and takes the first address of `gethostbyname` (`src/stream.c` lines 1159, 1170,
@@ -73,6 +76,24 @@
 //!   part, and the rest is lost. C sets the socket buffers to `buffsize`, 32768 bytes
 //!   by default (`src/stream.c:275`, 1032-1033; `strsetopt` changes it, 3120); the
 //!   port keeps the sizes of the system.
+//! - KD-NC8: after a good answer, the state of [`NtripClientStream`] is
+//!   [`StreamState::Waiting`] as soon as its TCP connection is lost. C `statentrip`
+//!   gives the NTRIP state 2 (connect) until the next `readntrip` or `writentrip` call,
+//!   where `waitntrip` sets it to 0 (`src/stream.c:1745`, 1851). Only the state
+//!   differs, until that call.
+//! - KD-NC9: an answer of 32767 bytes with no status ([`Refusal::TooLong`], KD-N1 of
+//!   [`rtklib2_formats::ntrip`]) gives [`NtripClientStream`] the C text
+//!   `response overflow`; the stream drops the answer bytes and connects again after
+//!   the reconnect interval. C never reaches that text (`src/stream.c:1724-1730`,
+//!   1755): its buffer stays full, as nothing clears it (1745), so it asks for 0 bytes,
+//!   ends this connection and each later one as `disconnected` when the socket has a
+//!   byte or a close (1104-1116, 1524-1532), or as `timeout` (1505-1510), and judges no
+//!   answer again until the stream is opened again (1779; read from the code, not
+//!   checked by a run). No byte of correct data differs.
+//! - KD-NC10: the reconnect interval that grows after a source table answer to a
+//!   mountpoint request (`tirecon*5/4`, `src/stream.c:1710`) is exact integer
+//!   milliseconds here, up to `u64::MAX`. C computes it in `int`, which overflows above
+//!   429496729 ms (undefined behaviour in C). No byte differs.
 
 use std::io::Read;
 use std::net::TcpStream;
@@ -112,7 +133,8 @@ const HANDSHAKE_READ_SIZE: usize = 4096;
 /// Status text when the caster sent the source table to a request with a mountpoint
 /// (`src/stream.c` line 1704).
 const NO_MOUNTPOINT_TEXT: &str = "no mountp. reconnect...";
-/// Status text when the answer is too long (`src/stream.c` line 1725).
+/// Status text when the answer is too long (`src/stream.c` line 1725; C never gets
+/// there, KD-NC9).
 const OVERFLOW_TEXT: &str = "response overflow";
 /// Status text of a source table answer to an empty mountpoint (`src/stream.c` line
 /// 1700).
@@ -458,10 +480,12 @@ enum Phase {
 /// the interval grows as in C (`Reconnect::grow`).
 ///
 /// With a proxy in the options the TCP connection goes to the proxy and the request
-/// holds the full caster URL. The client makes no lookup and no connect of its own.
-/// Known differences: KD-NC2 (agent text), KD-NC4 (proxy text) and the ones of
-/// [`TcpClientStream`] in [`crate::tcp`]. The state is `Waiting` as soon as the
-/// connection is lost; C keeps 2 until its next call (`statentrip`, line 1851).
+/// holds the full caster URL. The client makes no lookup and no connect of its own. The
+/// `Debug` text has no request: its `Authorization` line holds the password, only
+/// base64 coded. Known differences: KD-NC2 (agent text), KD-NC4 (proxy text), KD-NC8
+/// (state after a lost connection), KD-NC9 (answer of 32767 bytes), KD-NC10 (long
+/// reconnect interval), KD-N3 and KD-N6 of [`rtklib2_formats::ntrip`] (answer text),
+/// and the ones of [`TcpClientStream`] in [`crate::tcp`].
 pub struct NtripClientStream {
     tcp: TcpClientStream,
     /// The request, made once at open.
@@ -520,6 +544,11 @@ impl NtripClientStream {
 
     /// Sends the request and reads the answer as far as the TCP connection allows (C
     /// `waitntrip`, line 1736). Gives true when the answer is good.
+    ///
+    /// As C, a write that takes only a part of the request, or none, keeps the phase,
+    /// so the next call sends the whole request again (`reqntrip_c`, line 1632); answer
+    /// bytes of a lost connection stay in the buffer before the next answer (line 1745
+    /// does not clear `nb`).
     fn wait(&mut self) -> bool {
         // A lost TCP connection starts again with the request (line 1745).
         if !self.tcp.is_connected() {
@@ -638,8 +667,8 @@ impl ByteStream for NtripClientStream {
     }
 
     /// The TCP state until the request is sent; `Waiting` while the answer is open
-    /// and when the TCP connection is lost; then `Connected`, or `Active` when data
-    /// moved in the last 200 ms (C `statentrip`, line 1849).
+    /// and when the TCP connection is lost (KD-NC8); then `Connected`, or `Active` when
+    /// data moved in the last 200 ms (C `statentrip`, line 1849).
     fn state(&self) -> StreamState {
         match self.phase {
             Phase::Request => self.tcp.state(),
