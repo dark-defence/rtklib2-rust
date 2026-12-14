@@ -56,6 +56,8 @@ mod station_encode;
 mod legacy;
 mod obs;
 
+mod msm;
+
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use encoder::Rtcm3Encoder;
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
