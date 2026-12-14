@@ -131,40 +131,56 @@ fn exists(path: &Path) -> Option<bool> {
     }
 }
 
+/// Most symbolic links that [`file_id`] follows in one path. It is above the most
+/// links that Linux (40, `MAXSYMLINKS` of `include/linux/namei.h`) and macOS (32,
+/// `MAXSYMLINKS` of `sys/param.h`) follow in one path: the open of a path with more
+/// links fails.
+const MAX_LINKS: usize = 64;
+
 /// The file that `path` names, with no change on disk. `None` for a path that names no
 /// regular file (a folder, a device, a pipe), for a path below a regular file, and for
 /// a path that the system cannot look up (an error other than not found): the open
-/// gives its own error then.
+/// gives its own error then. A symbolic link whose target does not exist yet is
+/// followed by its text, as the open follows it.
 pub(crate) fn file_id(path: &str) -> Option<FileId> {
-    let absolute = std::path::absolute(path).ok()?;
+    let mut path = std::path::absolute(path).ok()?;
+    let mut links = 0;
     // `head` is the longest leading part that exists, `names` the rest from the first
     // part that is not found, with `.` dropped and `..` taken off the last name. With
     // no name left, `..` goes onto `head`: the system then resolves it from the real
     // folder, as the open does.
-    let mut head = PathBuf::new();
-    let mut names: Vec<OsString> = Vec::new();
-    for component in absolute.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => head.push(component),
-            Component::CurDir => {}
-            Component::ParentDir if names.pop().is_some() => {}
-            _ if !names.is_empty() => names.push(component.as_os_str().to_owned()),
-            _ => {
-                if exists(&head.join(component))? {
-                    head.push(component);
-                } else {
-                    names.push(component.as_os_str().to_owned());
+    let (head, names) = 'path: loop {
+        let mut head = PathBuf::new();
+        let mut names: Vec<OsString> = Vec::new();
+        for (index, component) in path.components().enumerate() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => head.push(component),
+                Component::CurDir => {}
+                Component::ParentDir if names.pop().is_some() => {}
+                _ if !names.is_empty() => names.push(component.as_os_str().to_owned()),
+                _ => {
+                    let next = head.join(component);
+                    if exists(&next)? {
+                        head = next;
+                    } else if let Ok(target) = std::fs::read_link(&next) {
+                        // A link whose target does not exist yet: an earlier open can
+                        // make a folder on the way to its target, so its target text
+                        // takes its place, with the rest of the path.
+                        links += 1;
+                        if links > MAX_LINKS {
+                            return None;
+                        }
+                        let rest: PathBuf = path.components().skip(index + 1).collect();
+                        path = head.join(target).join(rest);
+                        continue 'path;
+                    } else {
+                        names.push(component.as_os_str().to_owned());
+                    }
                 }
             }
         }
-    }
-    // After `..` a name can name a file or folder that exists.
-    while let Some(first) = names.first() {
-        if !exists(&head.join(first))? {
-            break;
-        }
-        head.push(names.remove(0));
-    }
+        break (head, names);
+    };
     let metadata = std::fs::metadata(&head).ok()?;
     if names.is_empty() {
         if metadata.is_file() {
@@ -516,5 +532,34 @@ mod tests {
         assert_eq!(id_of(&dir.0.join("a/x")), None);
         #[cfg(unix)]
         assert_eq!(file_id("/dev/null"), None);
+    }
+
+    // Unix only: links need no rights there. A link whose target does not exist yet
+    // names what its target text names: the open follows it after an earlier open
+    // has made a folder on the way.
+    #[cfg(unix)]
+    #[test]
+    fn file_id_follows_a_link_whose_target_is_missing() {
+        use std::os::unix::fs::symlink;
+        let dir = Temp::new("id-dangling");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        symlink("m/../a", dir.0.join("up")).unwrap();
+        symlink("new", dir.0.join("l1")).unwrap();
+        symlink("l1", dir.0.join("l2")).unwrap();
+        symlink(dir.0.join("m/new"), dir.0.join("deep")).unwrap();
+        symlink("m/../p", dir.0.join("q")).unwrap();
+        symlink("m/../q", dir.0.join("p")).unwrap();
+        let a = id_of(&dir.0.join("a"));
+        assert!(is_existing(&a));
+        assert_eq!(id_of(&dir.0.join("up")), a);
+        let new = id_of(&dir.0.join("new"));
+        assert!(matches!(new, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("l1")), new);
+        assert_eq!(id_of(&dir.0.join("l2")), new);
+        assert_eq!(id_of(&dir.0.join("deep")), id_of(&dir.0.join("m/new")));
+        assert_eq!(id_of(&dir.0.join("p")), None, "a loop of links ends");
+        let entries = std::fs::read_dir(&dir.0).unwrap().count();
+        assert_eq!(entries, 7, "nothing is made");
     }
 }
