@@ -64,9 +64,8 @@
 //! `m x m`, and the pivot and scale lists of `m` values), and the overhead of the allocator.
 //! Each call also keeps a copy of the engine from the input test to its end, to give back the
 //! state of a refused call (D20): one more store, the tracks, the solution and the saved base
-//! epoch.
-//! GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first number
-//! is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
+//! epoch. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
+//! number is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
 //! 144): the first is again the largest, 75114 values, 600912 bytes.
 //!
 //! # Known differences from C
@@ -327,8 +326,7 @@ impl Rtk {
     /// since the last epoch gives [`Error::NotFinite`] in place of its result. In both cases the
     /// engine keeps the state of before the call, the events are [`RtkEvent::NotFinite`] alone,
     /// and there is no double difference and no baseline row (known difference D20).
-    /// [`Rtk::events`] lists what happened in
-    /// the call, also after an `Err`.
+    /// [`Rtk::events`] lists what happened in the call, also after an `Err`.
     ///
     /// The static start of C (`src/rtkpos.c:2386-2394`) is not ported.
     ///
@@ -833,8 +831,8 @@ impl RtkOptions {
 
 /// A message of the RTK engine: one variant for each C message of `errmsg` (and the two
 /// `trace` lines that the status comparison needs, and [`RtkEvent::NotFinite`], which C does
-/// not have). Frequency indexes start at 0, C prints
-/// them from 1 in most messages. The events of a call are in the order of the C code.
+/// not have). Frequency indexes start at 0, C prints them from 1 in most messages. The events
+/// of a call are in the order of the C code.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
