@@ -25,7 +25,7 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Spp, SppOptions};
 use rtklib2_core::time::Time;
 
-use super::input::InputStream;
+use super::input::{InputStream, slot};
 use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
 use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
@@ -34,7 +34,6 @@ use crate::navmsg::NavEvent;
 use crate::raw::{RawDecoder, RawEvent};
 use crate::rinex::write_obs::RNX_SYSTEMS;
 use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
-use crate::ubx::rawx::sig_idx;
 
 /// Systems of C `sys_GRS` that every RINEX version of the converter has: GPS, GLONASS and
 /// SBAS (`src/convrnx.c:1470`).
@@ -247,6 +246,7 @@ fn collect(
                 continue;
             }
             if stop {
+                stream.stop();
                 break;
             }
             collected.with_data[index] = true;
@@ -451,7 +451,7 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
                 let system = satellite.satellite.system();
                 satellite
                     .signals
-                    .retain(|signal| sig_idx(system, signal.code) == Some(0));
+                    .retain(|signal| slot(format, system, signal.code) == Some(0));
             }
         }
     }
@@ -493,6 +493,7 @@ fn approx_position(
         stream.open(*input)?;
         while let Some(events) = stream.next()? {
             if reached_end(stream.time(), options.end, options.tolerance) {
+                stream.stop();
                 break;
             }
             for event in events {
