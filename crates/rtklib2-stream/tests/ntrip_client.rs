@@ -66,10 +66,10 @@ impl Caster {
             .expect("the test caster got no whole request")
     }
 
-    /// [`Caster::finish`] for a test whose client gives up with a timeout. On a stalled
-    /// runner the client may give up before it connects or before its request is
-    /// whole, so the caster may have no request. A connection of its own wakes a caster
-    /// that still waits in accept. Gives the request, or `None`.
+    /// [`Caster::finish`] for a test whose client gives up with a timeout. On a
+    /// stalled runner the client may give up before it connects or before its
+    /// request is whole, so the caster may have no request. A connection of its own
+    /// wakes a caster that still waits in accept. Gives the request, or `None`.
     fn finish_after_timeout(self) -> Option<Vec<u8>> {
         // Made and closed at once; refused when the caster has ended already.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
