@@ -294,6 +294,8 @@ const RULES: [(&str, Matcher); 8] = [
 fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     for (index, raw) in text.split('\n').enumerate() {
+        // One CR of a CR LF line end is not part of the line, so a rule may match up to
+        // the end of the line.
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         if path == ".gitignore" && line.as_bytes().first() != Some(&COMMENT_START) {
             continue;
@@ -423,6 +425,9 @@ fn near_misses_give_no_hit() {
         "RR-",
         "rr-0",
         "replanner",
+        "slice shape",
+        "design section of",
+        "design, section of",
         "ticketsx",
         "xWP0",
         "WP0x",
@@ -498,15 +503,17 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
     assert!(files.windows(2).all(|w| w[0] < w[1]));
     assert!(!files.iter().any(|f| f == GUARD_FILE));
     assert!(files.iter().all(|f| !f.contains('\\')));
-    for fixed in FIXED_FILES {
-        assert!(files.iter().any(|f| f == fixed), "{fixed}");
-    }
-    for walked in [
+    for wanted in [
+        "README.md",
+        "Cargo.toml",
+        ".gitignore",
+        "testdata/reference/commands.txt",
+        "testdata/port-map/port-map.tsv",
         ".github/workflows/ci.yml",
         "crates/rtklib2/Cargo.toml",
         "crates/rtklib2/tests/pipeline.rs",
     ] {
-        assert!(files.iter().any(|f| f == walked), "{walked}");
+        assert!(files.iter().any(|f| f == wanted), "{wanted}");
     }
 }
 
