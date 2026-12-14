@@ -1283,4 +1283,46 @@ mod tests {
         cnr: 720,
         rate: 5000,
     };
+
+    /// The epoch of a frame: the decoder output must be an epoch.
+    fn epoch_of(decoder: &mut Rtcm3Decoder, payload: &Payload) -> ObsEpoch {
+        match decoder.decode_frame(&payload.frame()) {
+            Ok(Rtcm3Output::Epoch(epoch)) => epoch,
+            other => panic!("no epoch: {other:?}"),
+        }
+    }
+
+    /// MSM7 of GPS (1077), one satellite, one signal (id 2, L1 C). The values, by hand in
+    /// double arithmetic (outside this code): pseudorange 21135368.289 + 146.3830361 =
+    /// 21135514.672036 m; phase (21135368.289 + 585.5321445) * 1575.42e6 / 299792458 =
+    /// 111070186.992187 cycles; Doppler -(100 + 0.5) * 1575.42e6 / 299792458 = -528.1310646 Hz,
+    /// rounded to a float (C `D` is a float): -528.1310424804688. LLI: lock 100 is not below
+    /// the stored 0, no slip, plus 2 for the half-cycle flag.
+    #[test]
+    fn msm7_gives_the_values_of_the_cell() {
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[CELL7],
+        );
+        let epoch = epoch_of(&mut gps_decoder(), &payload);
+        assert_eq!(epoch.time.to_gps_week(), (1562, 515_221.0));
+        assert_eq!(epoch.satellites.len(), 1);
+        let sat = &epoch.satellites[0];
+        assert_eq!(sat.satellite, Satellite::new(System::Gps, 5).unwrap());
+        assert_eq!(sat.signals.len(), 1);
+        let signal = &sat.signals[0];
+        assert_eq!(signal.code, Code::L1C);
+        assert!((signal.pseudorange.unwrap() - 21_135_514.672_036).abs() < 1e-5);
+        assert!((signal.phase.unwrap() - 111_070_186.992_187).abs() < 1e-5);
+        assert_eq!(signal.doppler, Some(-528.131_042_480_468_8));
+        assert_eq!(signal.snr, Some(45.0));
+        assert_eq!(signal.lli, 2);
+    }
 }
