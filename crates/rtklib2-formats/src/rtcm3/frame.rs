@@ -39,6 +39,21 @@ pub(crate) const NUMBER_POS: usize = 24;
 /// Width of the message number in bits (`src/rtcm3.c:2729`).
 pub(crate) const NUMBER_BITS: usize = 12;
 
+/// Bit position of the first field after the message number (`i=24+12`, for example
+/// `src/rtcm3.c:464`, `813`).
+pub(crate) const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
+
+/// The reason of an error for a message that is too short or has a wrong size.
+pub(super) const REASON_LENGTH: &str = "length error";
+
+/// The length error of message `number`.
+pub(super) fn length_error(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_LENGTH,
+    }
+}
+
 /// Longest payload: the largest value of the 10-bit length (`src/rtcm.c:291`).
 pub(crate) const MAX_PAYLOAD: usize = 1023;
 
@@ -163,7 +178,10 @@ pub struct ReaderStats {
 /// - KD-RC2: a frame with a good CRC and a payload under 2 bytes (for example the
 ///   keep-alive `D3 00 00 47 EA 4B`) is dropped, counted in `short_frames`, and its bytes
 ///   are counted in `skipped_bytes`. C takes the message number from bits that run into
-///   the CRC (`src/rtcm3.c:2729`) and decodes no data.
+///   the CRC (`src/rtcm3.c:2729`) and decodes no data. When those bits are the number of an
+///   observation message 1001 to 1004 or 1009 to 1012, C also clears a finished epoch
+///   (`src/rtcm3.c:307`, `613`); the decoder keeps it until the next observation message,
+///   whose header clears it the same way.
 ///
 /// The reader drops the bytes that it has used.
 #[derive(Clone, Debug, Default)]
@@ -241,7 +259,7 @@ impl Rtcm3Reader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A made-up payload of `n` bytes that starts with the message number 1005 (0x3ED:
@@ -317,7 +335,7 @@ mod tests {
 
     /// The bytes of a frame with the CRC of `crc24q` (test helper only; this version has no
     /// frame writer).
-    fn frame_bytes(payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn frame_bytes(payload: &[u8]) -> Vec<u8> {
         let mut bytes = Rtcm3Frame::from_payload(payload).unwrap().buff().to_vec();
         let crc = crc24q(&bytes);
         bytes.extend_from_slice(&crc.to_be_bytes()[1..]);
