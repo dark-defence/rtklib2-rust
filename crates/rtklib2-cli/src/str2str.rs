@@ -369,4 +369,119 @@ mod tests {
         assert_eq!(options.config.outputs[0].path, StreamPath::Stdio);
         assert_eq!(options.config.outputs[0].log, Some(file("a")));
     }
+
+    #[test]
+    fn numbers_set_the_options() {
+        let (options, _) = run_options(&["-s", "500", "-r", "2000", "-d", "1000"]);
+        assert_eq!(
+            options.config.options.timeout,
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(
+            options.config.options.reconnect,
+            Duration::from_millis(2000)
+        );
+        assert_eq!(options.interval, Duration::from_millis(1000));
+    }
+
+    #[test]
+    fn defaults_are_those_of_c() {
+        let (options, _) = run_options(&[]);
+        assert_eq!(
+            options.config.options.timeout,
+            Some(Duration::from_millis(10000))
+        );
+        assert_eq!(
+            options.config.options.reconnect,
+            Duration::from_millis(10000)
+        );
+        assert_eq!(options.interval, Duration::from_millis(5000));
+        assert_eq!(options.config.relay_back, None);
+    }
+
+    #[test]
+    fn timeout_zero_is_kept_for_the_server() {
+        let (options, _) = run_options(&["-s", "0"]);
+        assert_eq!(options.config.options.timeout, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn relay_back_zero_is_none() {
+        assert_eq!(run_options(&["-b", "0"]).0.config.relay_back, None);
+        assert_eq!(run_options(&["-b", "2"]).0.config.relay_back, Some(2));
+    }
+
+    #[test]
+    fn five_outputs_are_taken() {
+        let args = ["-out", "tcpsvr://:1"].repeat(5);
+        let (options, _) = run_options(&args);
+        assert_eq!(options.config.outputs.len(), 5);
+    }
+
+    #[test]
+    fn help_and_version() {
+        let mut warnings = Vec::new();
+        let help = parse(&strings(&["-h"]), &mut warnings);
+        assert!(matches!(help, Ok(Command::Help)));
+        let version = parse(&strings(&["--version"]), &mut warnings);
+        assert!(matches!(version, Ok(Command::Version)));
+    }
+
+    fn error_of(args: &[&str]) -> String {
+        match parse(&strings(args), &mut Vec::new()) {
+            Err(error) => error.to_string(),
+            Ok(command) => panic!("no error: {command:?}"),
+        }
+    }
+
+    #[test]
+    fn option_errors_name_the_option() {
+        assert_eq!(error_of(&["-zz"]), "unknown option: -zz");
+        assert_eq!(error_of(&["-s"]), "option needs a value: -s");
+        assert_eq!(
+            error_of(&["-s", "abc"]),
+            "value of -s is not a whole number: abc"
+        );
+        assert_eq!(
+            error_of(&["-s", "-1"]),
+            "value of -s is not a whole number: -1"
+        );
+        assert_eq!(error_of(&["-b", ""]), "value of -b is not a whole number: ");
+    }
+
+    #[test]
+    fn options_not_supported_yet() {
+        for name in UNSUPPORTED {
+            assert_eq!(
+                error_of(&[name, "1004"]),
+                format!("option not supported yet: {name}")
+            );
+        }
+        assert_eq!(UNSUPPORTED.len(), 21);
+    }
+
+    #[test]
+    fn path_and_format_errors() {
+        assert_eq!(
+            error_of(&["-out", "tcpsvr://:2101#rtcm3"]),
+            "format conversion not supported yet: output 1"
+        );
+        assert_eq!(
+            error_of(&["-out", "tcpsvr://:1", "-out", "tcpsvr://:2#ubx"]),
+            "format conversion not supported yet: output 2"
+        );
+        assert_eq!(
+            error_of(&["-in", "xx://y"]),
+            "-in: unknown stream scheme: xx"
+        );
+    }
+
+    #[test]
+    fn format_on_the_input_has_no_effect() {
+        let (options, _) = run_options(&["-in", "tcpsvr://:2101#rtcm3"]);
+        assert_eq!(
+            options.config.input.path,
+            StreamPath::TcpServer { port: 2101 }
+        );
+    }
 }
