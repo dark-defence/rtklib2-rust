@@ -768,4 +768,27 @@ mod tests {
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         assert!(decoder.decode_frame(&frame).is_err());
     }
+
+    /// A later 1230 first clears all four biases (`src/rtcm3.c:2637-2639`): a slot that its
+    /// mask leaves out or that it marks -32768 is 0, not the value of the earlier 1230.
+    #[test]
+    fn type_1230_clears_the_biases_of_an_earlier_1230() {
+        let mut decoder = Rtcm3Decoder::new();
+        let payload = glonass_payload(611, true, 0b1111, &[100, 200, 300, 400]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        decoder.decode_frame(&frame).unwrap();
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [100.0 * 0.02, 200.0 * 0.02, 300.0 * 0.02, 400.0 * 0.02]
+        );
+        // mask 1010: slot 0 holds -32768 (invalid), slots 1 and 3 have no mask bit.
+        let payload = glonass_payload(611, false, 0b1010, &[-32768, 50]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        decoder.decode_frame(&frame).unwrap();
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [0.0, 0.0, 50.0 * 0.02, 0.0]
+        );
+        assert!(!decoder.station().glonass_code_phase_align);
+    }
 }
