@@ -3165,17 +3165,29 @@ fn compare_spp_run_names_raim() {
 
 /// Source: the rows of `ver3code`, `src/convrnx.c:101-107`; the code of each column is
 /// in the comment lines `src/convrnx.c:99-100`. Each list is the set of codes that the
-/// decoder can give for the system (`ubx_sig`, `src/rcv/ublox.c:178-229`, and
-/// `src/rcv/ublox.c:482`), written by hand, with the digit of its row.
+/// decoders can give for the system (`ubx_sig`, `src/rcv/ublox.c:178-229`, and
+/// `src/rcv/ublox.c:482`; the RTCM 3 messages 1002, 1004, 1010 and 1012, `src/rtcm3.c:381`,
+/// `438`, `449`, `686`, `741`, `753`), written by hand, with the digit of its row.
 #[test]
 fn version_3_digit_follows_the_rows_of_ver3code() {
     let rows: [(System, &[Code], u32); 8] = [
         (
             G,
-            &[Code::L1C, Code::L2L, Code::L2S, Code::L5I, Code::L5Q],
+            &[
+                Code::L1C,
+                Code::L1P,
+                Code::L2L,
+                Code::L2S,
+                Code::L2X,
+                Code::L2P,
+                Code::L2W,
+                Code::L2D,
+                Code::L5I,
+                Code::L5Q,
+            ],
             0,
         ),
-        (R, &[Code::L1C, Code::L2C], 0),
+        (R, &[Code::L1C, Code::L1P, Code::L2C, Code::L2P], 0),
         (
             E,
             &[
@@ -3221,7 +3233,7 @@ fn version_3_digit_follows_the_rows_of_ver3code() {
         }
     }
     // NavIC L1 C has the character `.` in `src/convrnx.c:107`: convbin never writes it
-    // in version 3. A code that the decoder never gives is not in the table: GPS L1 W
+    // in version 3. A code that the decoders never give is not in the table: GPS L1 W
     // has the digit 0 in C, and the table gives `None`.
     assert_eq!(version_3_digit(I, Code::L1C), None);
     assert_eq!(version_3_digit(G, Code::L1W), None);

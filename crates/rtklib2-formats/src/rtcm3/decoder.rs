@@ -7,11 +7,14 @@ use super::eph::{
     TYPE_1046,
 };
 use super::frame::Rtcm3Frame;
+use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
+use super::obs::ObsState;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
 use crate::navmsg::NavEvent;
+use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 
 /// The reason of an error for a message that needs the time when the decoder has none.
@@ -38,13 +41,19 @@ pub(super) fn time_error(number: u16) -> Error {
 )]
 #[non_exhaustive]
 pub enum Rtcm3Output {
-    /// The frame gave no data: this version has no decoder for the message number. C
-    /// also returns 0 for a number with no `case` in `src/rtcm3.c:2741-2875`, and decodes
-    /// the other numbers (for example 1004, `src/rtcm3.c:2745`).
+    /// The frame gave no data: the message has no decoder in this version, or an epoch
+    /// of observation messages goes on (C returns 0). C also returns 0 for a number with
+    /// no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example
+    /// 1013, `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
     Station(StationInfo),
+    /// An observation epoch is complete (C returns 1): the last message of the epoch had
+    /// no "more messages follow" flag. Holds the records of the epoch. 1001, 1003, 1009 and
+    /// 1011 add no records, and after 1002 or 1010 the next message of the same time adds
+    /// to the same records, as in C.
+    Epoch(ObsEpoch),
     /// A new ephemeris was decoded (C returns 2): the record of one GPS, GLONASS, BeiDou,
     /// QZSS or Galileo satellite, or of an SBAS satellite for a 1019 with a PRN of 40 or
     /// more (`src/rtcm3.c:851-852`). A record equal to the last one of the satellite gives
@@ -62,8 +71,8 @@ pub enum Rtcm3Output {
 ///
 /// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
-///   (`src/rtcm3.c:204`, `225`, `941`). The ephemeris messages (1019, 1020, 1042, 1044,
-///   1045, 1046) need the time.
+///   (`src/rtcm3.c:204`, `225`, `941`). The observation messages 1001 to 1004 and 1009 to
+///   1012 and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 need it.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
 ///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`): only the monitor windows of C read
@@ -85,6 +94,9 @@ pub struct Rtcm3Decoder {
     pub(super) station_filter: Option<u16>,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
+    /// The epoch under construction, the phase and lock time state of each satellite and
+    /// the GLONASS channels (C `rtcm->obs`, `cp`, `lock`, `nav.glo_fcn`).
+    pub(super) obs: ObsState,
     /// C `rtcm->nav.eph` and `rtcm->nav.geph`: the last ephemeris of each satellite.
     pub(super) ephemerides: EphemerisTables,
 }
@@ -130,9 +142,10 @@ impl Rtcm3Decoder {
     }
 
     /// Decodes one frame: C `decode_rtcm3` (`src/rtcm3.c:2726-2882`). C returns -1 for a
-    /// bad message, 0 for no data and 5 for a station message; these are `Err`,
-    /// [`Rtcm3Output::NoData`] and [`Rtcm3Output::Station`]. A number that has no decoder
-    /// in this version gives `NoData`.
+    /// bad message, 0 for no data, 1 for a complete observation epoch and 5 for a station
+    /// message; these are `Err`, [`Rtcm3Output::NoData`], [`Rtcm3Output::Epoch`] and
+    /// [`Rtcm3Output::Station`]. A number that has no decoder in this version gives
+    /// `NoData`.
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let station = match frame.number() {
             TYPE_1005 => self.decode_1005(frame),
@@ -141,6 +154,7 @@ impl Rtcm3Decoder {
             TYPE_1008 => self.decode_1008(frame),
             TYPE_1033 => self.decode_1033(frame),
             TYPE_1230 => self.decode_1230(frame),
+            TYPE_1001..=TYPE_1004 | TYPE_1009..=TYPE_1012 => return self.decode_legacy(frame),
             TYPE_1019 => return self.decode_1019(frame),
             TYPE_1020 => return self.decode_1020(frame),
             TYPE_1042 | TYPE_1042_DRAFT => return self.decode_1042(frame),
@@ -229,7 +243,7 @@ mod tests {
     #[test]
     fn unknown_number_gives_no_data() {
         let mut payload = [0_u8; 4];
-        set_bitu(&mut payload, 0, 12, 1004).unwrap();
+        set_bitu(&mut payload, 0, 12, 1013).unwrap();
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         let mut decoder = Rtcm3Decoder::new();
         assert!(matches!(

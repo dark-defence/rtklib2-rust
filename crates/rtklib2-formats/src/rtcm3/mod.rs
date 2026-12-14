@@ -1,13 +1,17 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! RTCM 3: the frame reader and the station messages.
+//! RTCM 3: the frame reader and the message decoder.
 //!
 //! [`Rtcm3Reader`] cuts RTCM 3 frames out of a byte stream and checks the CRC-24Q. A
 //! [`Rtcm3Frame`] keeps the 3 header bytes and the payload, as the C buffer `rtcm->buff`
 //! does, so a decoder reads with the C bit positions. [`Rtcm3Decoder`] holds the state of
-//! the C `rtcm_t` and decodes a frame; this version decodes the station messages 1005,
-//! 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`]. The code uses `core` and `alloc`
-//! only: byte slices, no file, no clock.
+//! the C `rtcm_t` and decodes a frame into an [`Rtcm3Output`]:
+//!
+//! - the station messages 1005, 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`];
+//! - the observation messages 1001 to 1004 and 1009 to 1012 into an
+//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch).
+//!
+//! The code uses `core` and `alloc` only: byte slices, no file, no clock.
 //!
 //! Known differences from C (each has its text in the rustdoc of the item):
 //!
@@ -37,6 +41,9 @@ mod decoder;
 mod eph;
 mod frame;
 mod station;
+
+mod legacy;
+mod obs;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
