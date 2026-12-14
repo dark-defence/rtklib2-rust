@@ -41,10 +41,11 @@ pub(super) fn time_error(number: u16) -> Error {
 )]
 #[non_exhaustive]
 pub enum Rtcm3Output {
-    /// The frame gave no data: the message has no decoder in this version, or an epoch
-    /// of observation messages goes on (C returns 0). C also returns 0 for a number with
-    /// no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example
-    /// 1013, `src/rtcm3.c:2754`).
+    /// The frame gave no data (C returns 0): the message has no decoder in this version, an
+    /// epoch of observation messages goes on, or an ephemeris equals the stored record of
+    /// its satellite. C also returns 0 for a number with no `case` in
+    /// `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example 1013,
+    /// `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
@@ -83,7 +84,8 @@ pub enum Rtcm3Output {
 /// `libm` has no effect.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Decoder {
-    /// C `rtcm->time`: set by the caller, and by the observation and ephemeris decoders.
+    /// C `rtcm->time`: set by the caller and by the observation decoders. The ephemeris
+    /// decoders only read it.
     time: Option<Time>,
     /// C `rtcm->staid`, 0 = none (`src/rtcm3.c:287-297`).
     pub(super) station_id: u16,
@@ -142,10 +144,10 @@ impl Rtcm3Decoder {
     }
 
     /// Decodes one frame: C `decode_rtcm3` (`src/rtcm3.c:2726-2882`). C returns -1 for a
-    /// bad message, 0 for no data, 1 for a complete observation epoch and 5 for a station
-    /// message; these are `Err`, [`Rtcm3Output::NoData`], [`Rtcm3Output::Epoch`] and
-    /// [`Rtcm3Output::Station`]. A number that has no decoder in this version gives
-    /// `NoData`.
+    /// bad message, 0 for no data, 1 for a complete observation epoch, 2 for a new
+    /// ephemeris and 5 for a station message; these are `Err`, [`Rtcm3Output::NoData`],
+    /// [`Rtcm3Output::Epoch`], [`Rtcm3Output::Navigation`] and [`Rtcm3Output::Station`]. A
+    /// number that has no decoder in this version gives `NoData`.
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let station = match frame.number() {
             TYPE_1005 => self.decode_1005(frame),
