@@ -196,6 +196,11 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin.
     pub swap_margin: Duration,
+    /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
+    /// proxy. One value for every stream, as C `proxyaddr` (`strsetproxy`,
+    /// `src/stream.c` lines 3163-3168; the test of `*proxyaddr` is line 1795). The text
+    /// is read as a TCP client text of [`path`](crate::path): no user, no password.
+    pub proxy: Option<String>,
 }
 
 impl Default for StreamOptions {
@@ -208,6 +213,7 @@ impl Default for StreamOptions {
             rate_window: DEFAULT_RATE_WINDOW,
             buffer_size: DEFAULT_BUFFER_SIZE,
             swap_margin: DEFAULT_SWAP_MARGIN,
+            proxy: None,
         }
     }
 }
