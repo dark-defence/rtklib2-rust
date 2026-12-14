@@ -264,6 +264,14 @@ impl StreamOptions {
     pub(crate) fn nonzero_timeout(&self) -> Option<Duration> {
         self.timeout.filter(|timeout| !timeout.is_zero())
     }
+
+    /// The longest wait that the timeout sets: the timeout, or 10 s when it is `None`
+    /// or 0. The TCP kinds wait this long at most for a connect and for the rest of a
+    /// block (KD-TC2 and KD-TC4 of [`tcp`](crate::tcp)), and the stream server writes
+    /// its queues this long at most at the stop (KD-SV4 of [`server`](crate::server)).
+    pub(crate) fn wait_limit(&self) -> Duration {
+        self.nonzero_timeout().unwrap_or(DEFAULT_TIMEOUT)
+    }
 }
 
 /// Opens the stream of `path`.
