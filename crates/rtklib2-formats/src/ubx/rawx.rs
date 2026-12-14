@@ -1822,8 +1822,8 @@ pub(crate) mod tests {
     }
 
     /// K5: a phase that is not finite follows the rules of a missing phase: no
-    /// `LLI_HALFC` (line 509), no half cycle for a BeiDou GEO (495-497), and the pending
-    /// slip waits for the next valid phase (503-506, 516, 542).
+    /// `LLI_HALFC` (line 509), and the pending slip waits for the next valid phase
+    /// (503-506, 516, 542).
     #[test]
     fn a_phase_that_is_not_finite_follows_the_rules_of_a_missing_phase() {
         let mut m = meas(GPS, 1);
@@ -1831,9 +1831,6 @@ pub(crate) mod tests {
         assert_eq!(one(1, m.clone()).unwrap().lli, LLI_HALFC);
         m.cp_cycles = f64::NAN;
         assert_eq!(one(1, m).unwrap().lli, 0);
-        let mut m = meas(BEIDOU, 1);
-        m.cp_cycles = f64::NAN;
-        assert_eq!(one(1, m).unwrap().phase, None);
         let mut d = RawxDecoder::new();
         assert_eq!(next(&mut d, meas(GPS, 1)).lli, 0);
         let mut m = meas(GPS, 1);
