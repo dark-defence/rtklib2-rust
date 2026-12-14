@@ -562,6 +562,7 @@ mod tests {
         assert_eq!(options.rate_window, Duration::from_millis(2_000));
         assert_eq!(options.buffer_size, 32_768);
         assert_eq!(options.swap_margin, Duration::from_secs(30));
+        assert_eq!(options.proxy, None);
         // The defaults are over every limit: `checked` changes nothing.
         assert_eq!(options.clone().checked(), options);
     }
