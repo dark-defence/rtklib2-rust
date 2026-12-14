@@ -99,7 +99,9 @@ fn type_lines(text: &str, label: &str) -> Vec<String> {
         .collect()
 }
 
-/// The type lines that the library writes for the selected types.
+/// The type lines that the library writes for the selected types. The panic texts are
+/// fixed: they show no value of the data.
+#[track_caller]
 fn written_type_lines(version: u16, seen: &[(System, Code, ObsKinds)], first: Time) -> Vec<String> {
     let kinds = ObsKinds::new(true, true, true, true); // `-od -os`, code and phase on
     let systems: &[System] = if version == VERSION_2_11 {
@@ -107,19 +109,22 @@ fn written_type_lines(version: u16, seen: &[(System, Code, ObsKinds)], first: Ti
     } else {
         &ALL_SYSTEMS
     };
-    let types = select_obs_types(
+    let Ok(types) = select_obs_types(
         version,
         seen,
         systems,
         DEFAULT_FREQUENCIES,
         &SignalMask::new(),
         kinds,
-    )
-    .expect("the options are valid");
+    ) else {
+        panic!("the options are valid");
+    };
     let mut header = ObsHeader::new(version, types, first, first);
     header.systems = systems.to_vec();
     let mut text = String::new();
-    write_obs_header(&mut text, &header).expect("the header is valid");
+    if write_obs_header(&mut text, &header).is_err() {
+        panic!("the header is valid");
+    }
     let label = if version < 300 {
         LABEL_TYPES_2
     } else {
