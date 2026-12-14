@@ -21,9 +21,15 @@
 //! (`src/rtcm3e.c:968-969`), and the bit `ln` from the bit 2 of the health, the bit that
 //! `Cn_a` also reads (`929-930`), as C does.
 
-use super::encoder::round_i64;
+use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, round_i64};
+use super::eph::{
+    P2_5, P2_6, P2_19, P2_29, P2_31, P2_33, P2_34, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66,
+};
 use crate::Error;
-use crate::navmsg::bits::BitWriter;
+use crate::navmsg::bits::{BitWriter, SC2RAD};
+use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
+use rtklib2_core::sat::System;
+use rtklib2_core::time::Time;
 
 /// The reason of the error for a value that the rounded field cannot hold.
 const REASON_FIELD: &str = "ephemeris value is outside the field of the message";
@@ -67,6 +73,116 @@ impl Rounder {
         round_i64(x)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or_else(|| self.error())
+    }
+}
+
+/// The scales of the fields that differ between the systems.
+struct Scales {
+    /// Of `crs` and `crc`.
+    radius: f64,
+    /// Of `cus`, `cuc`, `cis` and `cic`.
+    harmonic: f64,
+    /// Of the clock terms `f0`, `f1` and `f2`.
+    clock: [f64; 3],
+}
+
+/// GPS and QZSS (`src/rtcm3e.c:841-849`).
+const GPS_SCALES: Scales = Scales {
+    radius: P2_5,
+    harmonic: P2_29,
+    clock: [P2_31, P2_43, P2_55],
+};
+
+/// Galileo (`src/rtcm3e.c:1180-1188`).
+const GALILEO_SCALES: Scales = Scales {
+    radius: P2_5,
+    harmonic: P2_29,
+    clock: [P2_34, P2_46, P2_59],
+};
+
+/// BeiDou (`src/rtcm3e.c:1324-1332`).
+const BEIDOU_SCALES: Scales = Scales {
+    radius: P2_6,
+    harmonic: P2_31,
+    clock: [P2_33, P2_50, P2_66],
+};
+
+/// The rounded fields that every Kepler message holds (`src/rtcm3e.c:832-849`).
+struct Kepler {
+    sqrt_a: u32,
+    e: u32,
+    i0: i32,
+    omg0: i32,
+    omg: i32,
+    m0: i32,
+    deln: i32,
+    idot: i32,
+    omgd: i32,
+    crs: i32,
+    crc: i32,
+    cus: i32,
+    cuc: i32,
+    cis: i32,
+    cic: i32,
+    /// `f0`, `f1` and `f2`.
+    clock: [i32; 3],
+}
+
+impl Kepler {
+    fn new(r: &Rounder, eph: &Ephemeris, scales: &Scales) -> Result<Kepler, Error> {
+        let [f0, f1, f2] = scales.clock;
+        Ok(Kepler {
+            sqrt_a: r.round_u(sqrt(eph.a) / P2_19)?,
+            e: r.round_u(eph.e / P2_33)?,
+            i0: r.round(eph.i0 / P2_31 / SC2RAD)?,
+            omg0: r.round(eph.omg0 / P2_31 / SC2RAD)?,
+            omg: r.round(eph.omg / P2_31 / SC2RAD)?,
+            m0: r.round(eph.m0 / P2_31 / SC2RAD)?,
+            deln: r.round(eph.deln / P2_43 / SC2RAD)?,
+            idot: r.round(eph.idot / P2_43 / SC2RAD)?,
+            omgd: r.round(eph.omgd / P2_43 / SC2RAD)?,
+            crs: r.round(eph.crs / scales.radius)?,
+            crc: r.round(eph.crc / scales.radius)?,
+            cus: r.round(eph.cus / scales.harmonic)?,
+            cuc: r.round(eph.cuc / scales.harmonic)?,
+            cis: r.round(eph.cis / scales.harmonic)?,
+            cic: r.round(eph.cic / scales.harmonic)?,
+            clock: [
+                r.round(eph.f0 / f0)?,
+                r.round(eph.f1 / f1)?,
+                r.round(eph.f2 / f2)?,
+            ],
+        })
+    }
+}
+
+impl Rtcm3Encoder {
+    /// The record of the last satellite, which must be of `system`: C `satsys(ephsat)`, the
+    /// table slot and the check `eph->sat!=rtcm->ephsat` (`src/rtcm3e.c:826-828`).
+    fn stored_kepler(&self, number: u16, system: System, fnav: bool) -> Result<&Ephemeris, Error> {
+        self.ephemeris_satellite
+            .filter(|satellite| satellite.system() == system)
+            .and_then(|satellite| self.ephemerides.kepler_of(satellite, fnav))
+            .ok_or(Error::Rtcm3 {
+                number,
+                reason: REASON_EPHEMERIS,
+            })
+    }
+}
+
+/// The time of week of a GPS time `time` in s (C `time2gpst`, `src/rtkcmn.c:1687`).
+fn gps_tow(time: Time) -> f64 {
+    time.to_gps_week().1
+}
+
+/// The first group delay of a record (C `tgd[0]`).
+fn tgd_first(eph: &Ephemeris) -> f64 {
+    match eph.group_delay {
+        GroupDelay::Tgd(tgd) => tgd,
+        GroupDelay::Galileo { e1_e5a, .. } => e1_e5a,
+        GroupDelay::BeiDou { tgd1, .. } => tgd1,
+        // The other kinds have no `tgd[0]` of the Kepler record: C holds 0 there.
+        _ => 0.0,
     }
 }
 
