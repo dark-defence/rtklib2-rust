@@ -15,7 +15,22 @@
 //! the last epoch as the time of the input. It skips the messages before the start time and
 //! stops at the end time, with the time tolerance of the options.
 
-use rtklib2_core::sat::System;
+use std::collections::BTreeSet;
+
+use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::signal::Code;
+use rtklib2_core::time::Time;
+
+use super::input::InputStream;
+use super::obstypes::ObsKinds;
+use super::options::{ConvertInput, ConvertOptions, InputFormat};
+use super::screen::{before_start, reached_end};
+use crate::Error;
+use crate::navmsg::NavEvent;
+use crate::raw::{RawDecoder, RawEvent};
+use crate::rinex::write_obs::RNX_SYSTEMS;
 
 /// Systems of C `sys_GRS` that every RINEX version of the converter has: GPS, GLONASS and
 /// SBAS (`src/convrnx.c:1470`).
@@ -62,5 +77,107 @@ fn frequencies_for_version(version: u16, frequencies: u8) -> u8 {
         frequencies.min(FREQUENCIES_TWO)
     } else {
         frequencies
+    }
+}
+
+/// Most codes of one system that the scan keeps (`n[l]<32`, `src/convrnx.c:795`).
+const MAX_CODES_PER_SYSTEM: usize = 32;
+
+/// Number of GLONASS slots (`MAXPRNGLO`, `src/rtklib.h:174`).
+const GLONASS_SLOTS: usize = 27;
+
+/// Offset of a GLONASS channel in the table of C, where 0 means no channel
+/// (`glo_fcn[prn-1]=geph.frq+8`, `src/convrnx.c:860`).
+const GLONASS_CHANNEL_OFFSET: i32 = 8;
+
+/// The Klobuchar values of the systems that have them, as the last navigation messages
+/// gave them.
+#[derive(Default)]
+struct Klobuchars {
+    gps: Option<Klobuchar>,
+    qzss: Option<Klobuchar>,
+    beidou: Option<Klobuchar>,
+}
+
+/// What pass 1 collects from the inputs.
+struct Collected {
+    /// The codes seen for each system with the kinds seen, in the order of first sight
+    /// (`codes` and `types` of `scan_file`).
+    seen: Vec<(System, Code, ObsKinds)>,
+    /// Every code seen in the systems of the options, also one that the limit of 32 left
+    /// out of `seen`.
+    codes: BTreeSet<(System, Code)>,
+    /// For each input: whether a message passed the time tests (`mask`,
+    /// `src/convrnx.c:777`).
+    with_data: Vec<bool>,
+    /// The input and the time of each epoch that has satellites and comes before the stop
+    /// of the pass. Pass 2 sees these epochs.
+    epochs: Vec<(usize, Time)>,
+    /// The GLONASS channels plus 8, 0 for none (C `glo_fcn`).
+    glonass_table: [i32; GLONASS_SLOTS],
+    /// The channel of the last GLONASS ephemeris of each slot.
+    ephemeris_channels: [Option<i32>; GLONASS_SLOTS],
+    klobuchars: Klobuchars,
+    /// The Galileo ionosphere values `ai0`, `ai1`, `ai2`.
+    galileo: Option<[f64; 3]>,
+    /// The first time of the stream (C `str->tstart`), where pass 2 starts.
+    first_time: Option<Time>,
+}
+
+impl Collected {
+    /// Takes the effect of a navigation message: the channel of a GLONASS ephemeris and the
+    /// Klobuchar values. C: the decoder fills `raw->nav`, which `scan_file` reads at its
+    /// end (`src/convrnx.c:858-860`) and the header writer reads later.
+    fn take_navigation(&mut self, event: &NavEvent) {
+        match event {
+            NavEvent::GlonassEphemeris(ephemeris) => {
+                let slot = usize::from(ephemeris.satellite.prn()).checked_sub(1);
+                if let Some(place) = slot.and_then(|slot| self.ephemeris_channels.get_mut(slot)) {
+                    *place = Some(ephemeris.channel);
+                }
+            }
+            NavEvent::Klobuchar(klobuchar) => self.klobuchars.gps = Some(*klobuchar),
+            NavEvent::QzssKlobuchar(klobuchar) => self.klobuchars.qzss = Some(*klobuchar),
+            NavEvent::BeiDouKlobuchar(klobuchar) => self.klobuchars.beidou = Some(*klobuchar),
+            _ => {}
+        }
+    }
+
+    /// Takes the codes and the kinds of one epoch. C: the loops of `scan_file`
+    /// (`src/convrnx.c:779-802`): a satellite of a system that is not in the options is
+    /// skipped; a code is new when the system has fewer than 32 codes; a kind is set by a
+    /// value that is not 0.
+    fn take_epoch(&mut self, epoch: &ObsEpoch, systems: &[System]) {
+        for satellite in &epoch.satellites {
+            let system = satellite.satellite.system();
+            if !systems.contains(&system) || !RNX_SYSTEMS.contains(&system) {
+                continue;
+            }
+            for signal in &satellite.signals {
+                self.codes.insert((system, signal.code));
+                let known = self
+                    .seen
+                    .iter()
+                    .position(|(seen, code, _)| *seen == system && *code == signal.code);
+                let count = self
+                    .seen
+                    .iter()
+                    .filter(|(seen, ..)| *seen == system)
+                    .count();
+                let place = match known {
+                    Some(place) => place,
+                    None if count < MAX_CODES_PER_SYSTEM => {
+                        self.seen.push((system, signal.code, ObsKinds::default()));
+                        self.seen.len() - 1
+                    }
+                    None => continue,
+                };
+                let kinds = &mut self.seen[place].2;
+                kinds.code |= signal.pseudorange.is_some();
+                kinds.phase |= signal.phase.is_some();
+                kinds.doppler |= signal.doppler.is_some();
+                kinds.strength |= signal.snr.is_some();
+            }
+        }
     }
 }
