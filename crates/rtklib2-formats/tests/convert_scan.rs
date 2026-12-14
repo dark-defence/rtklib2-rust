@@ -4,12 +4,12 @@
 //! Source of expected values: the 8 files that the C program `convbin` wrote for the
 //! public UBX log, runs u1 to u4 (`testdata/reference/ubx_20080526_*`; the commands and
 //! the status lines with the counts are in section 19 of
-//! `testdata/reference/commands.txt`). The tests give the library the options of each run.
-//! Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes whole
-//! files, and they are compared with the stored ones, except for the SBAS navigation
-//! records, which the library does not write. The unit tests of the single rules are in
-//! `src/convert/screen.rs`, `src/convert/options.rs`, `src/convert/write.rs` and
-//! `src/ubx/rawx.rs`; they are no check against C output.
+//! `testdata/reference/commands.txt`). The tests give the library the options of each
+//! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
+//! whole files, and they are compared with the stored ones, except for the SBAS
+//! navigation records, which the library does not write. The unit tests of the single
+//! rules are in `src/convert/screen.rs`, `src/convert/options.rs`,
+//! `src/convert/write.rs` and `src/ubx/rawx.rs`; they are no check against C output.
 //!
 //! The local test reads files of the local data set and prints nothing. Its asserts have
 //! fixed texts; it compares headers with `header_difference`, which gives a line number
@@ -460,11 +460,8 @@ fn local_run_files_equal_c(
 /// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
 /// 2, 6 and 9 (see `local_runs`): the observation file line by line, the navigation files
 /// by `nav_file_difference` after `without_sbas_records` has taken the SBAS records out
-/// of the C text (the library writes none; the 3.xx files of the local set hold 16 of them
-/// each, the 2.11 files none). The test prints nothing: each run and file has an assert
-/// with a fixed text, and no assert or helper shows a value. It holds for the premises
-/// that the local Galileo records are all I/NAV and that no signal pair of the data shares
-/// a slot (`ubx_reference.rs`).
+/// of the C text (the library writes none). The test prints nothing: each run and file
+/// has an assert with a fixed text, and no assert or helper shows a value.
 #[test]
 #[ignore = "local data"]
 fn local_convert_write() {

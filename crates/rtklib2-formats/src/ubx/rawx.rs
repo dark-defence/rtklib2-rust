@@ -1816,8 +1816,8 @@ pub(crate) mod tests {
     fn the_slot_rule_keeps_one_lock_state_for_each_slot() {
         // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2 (`src/rcv/ublox.c:299`). C
         // reads and writes one `lockt` for the slot (`503-516`); the kept signal is the
-        // later one (`534-541`). Epoch 1: 1000 ms, then 500 ms: 500 < 1000 is a slip. Epoch 2:
-        // 2000 ms, then 1500 ms: 1500 < 2000 is a slip again.
+        // later one (`534-541`). Epoch 1: 1000 ms, then 500 ms: 500 < 1000 is a slip.
+        // Epoch 2: 2000 ms, then 1500 ms: 1500 < 2000 is a slip again.
         let at = |sig_id, locktime_ms| RawxMeasurement {
             sig_id,
             locktime_ms,

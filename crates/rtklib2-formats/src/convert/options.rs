@@ -10,11 +10,11 @@
 //!
 //! Fields of `rnxopt_t` that are not here: `outtime` and `outleaps` (`-ot`, `-ol`; set by
 //! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by no function of the
-//! library, so they change no output), `halfcyc` (`-halfc`, the half-cycle correction), `staid` (`-c`,
-//! the names of the output files), `trtcm` (`-tr`, the time of an RTCM input), the fields
-//! that `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`),
-//! and the values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`: see
-//! [`crate::convert::scan`]).
+//! library, so they change no output), `halfcyc` (`-halfc`, the half-cycle correction),
+//! `staid` (`-c`, the names of the output files), `trtcm` (`-tr`, the time of an RTCM
+//! input), the fields that `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`,
+//! `glo_cp_bias`), and the values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`:
+//! see [`crate::convert::scan`]).
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
