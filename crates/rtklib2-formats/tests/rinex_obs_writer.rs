@@ -839,6 +839,8 @@ fn obs_types_that_do_not_fit() {
     let mut cases = vec![
         header(211, types3(&[(System::Gps, &["C1C"])])),
         header(304, types2(&["C1"])),
+        header(211, types2(&["CA"])),
+        header(210, types2(&["LD"])),
     ];
     // List of version 3 for system that header does not write is also checked.
     cases.push(header(211, types3(&[(System::Glonass, &["C1C"])])));
@@ -1225,9 +1227,8 @@ fn version_2_type_matching() {
         (211, "S1", Gps, Code::L1W, true),
         (211, "D2", Gps, Code::L2P, true),
         (211, "L2", Gps, Code::L1C, false),
-        // RINEX 2.12 letters (lines 2407-2420), not in 2.11
+        // RINEX 2.12 letters (lines 2407-2420); a header before 2.12 refuses them
         (212, "LA", Gps, Code::L1C, true),
-        (211, "LA", Gps, Code::L1C, false),
         (212, "LB", Gps, Code::L1L, true),
         (212, "LB", Gps, Code::L1C, false),
         (212, "LC", Gps, Code::L2L, true),

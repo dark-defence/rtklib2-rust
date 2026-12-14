@@ -18,11 +18,13 @@
 //! * KD-O2: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
 //!   [`Error::UnsupportedVersion`]. C writes any number.
 //! * KD-O3: type lists that do not fit the version give [`Error::ObsTypes`]: a version 3
-//!   list in a header of version 2, or a version 2 list in a header of version 3. C writes
-//!   one list for version 2 (`src/rinex.c:2099-2104`) and any text. A type is an
-//!   [`ObservationType`] or [`ObservationTypeV2`] value; a text that is no such type
-//!   gives [`Error::ObservationType`] when it is parsed. C writes any text, and for a
-//!   kind letter other than `C`, `P`, `L`, `D`, `S` it writes no field
+//!   list in a header of version 2, a version 2 list in a header of version 3, or a
+//!   version 2 name with second char `A` to `D` in a header before 2.12. C writes one list
+//!   for version 2 (`src/rinex.c:2099-2104`) and any text; a name `A` to `D` fits no
+//!   signal before 2.12 (`rnxver>=212`, `src/rinex.c:2407-2420`), so C writes its column
+//!   blank. A type is an [`ObservationType`] or [`ObservationTypeV2`] value; a text that
+//!   is no such type gives [`Error::ObservationType`] when it is parsed. C writes any
+//!   text, and for a kind letter other than `C`, `P`, `L`, `D`, `S` it writes no field
 //!   (`src/rinex.c:2553-2570`), so the later fields of the line move.
 //! * KD-O4: phase shift of every type is 0 (header has no field for it). C takes
 //!   `opt->shift`; `convbin` never sets `phshift`, so `setopt_phshift` does not run
@@ -446,7 +448,8 @@ pub(crate) fn rinex_satellite_id(satellite: Satellite) -> String {
     }
 }
 
-/// Checks version and lists of types. KD-O2, KD-O3.
+/// Checks version and lists of types. KD-O2, KD-O3. A name of RINEX 2.12 in an older
+/// header fits no signal, so its column would always be blank.
 fn check_header(header: &ObsHeader) -> Result<(), Error> {
     let version = header.version;
     check_version(version)?;
@@ -460,6 +463,11 @@ fn check_header(header: &ObsHeader) -> Result<(), Error> {
     if !is_v2 && !header.types.version2.is_empty() {
         return Err(Error::ObsTypes {
             reason: "version 2 list in a header of version 3",
+        });
+    }
+    if version < VERSION_2_12 && header.types.version2.iter().any(|tobs| tobs.is_2_12_name()) {
+        return Err(Error::ObsTypes {
+            reason: "a RINEX 2.12 type name (A to D) in a header before version 2.12",
         });
     }
     Ok(())

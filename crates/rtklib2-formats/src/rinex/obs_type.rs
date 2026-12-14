@@ -167,6 +167,11 @@ impl ObservationTypeV2 {
         self.kind
     }
 
+    /// Whether the second char is a letter `A` to `D`: a name of RINEX 2.12.
+    pub(crate) fn is_2_12_name(self) -> bool {
+        matches!(self.text[1], b'A'..=b'D')
+    }
+
     /// The text of the name, for example `L1`.
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.text).unwrap_or_default()
