@@ -35,15 +35,6 @@
 //!   clock of the computer (call at `src/rtcm3.c:1514`).
 //! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (C takes the
 //!   clock of the computer, `src/rtcm3.c:1281`).
-//! - Known difference KD-RE4: the scale factors are exact powers of two, not the decimal
-//!   literals of C. `P2_32`, `P2_33`, `P2_40`, `P2_43` and `P2_55` (`src/rtklib.h:548`,
-//!   `549`, `553`, `554`, `557`) and `P2_34`, `P2_46`, `P2_59` and `P2_66`
-//!   (`src/rtcm3.c:61`, `63`, `64`, `65`) differ from the exact powers: 1 ulp below
-//!   (`P2_32`, `P2_33`, `P2_34`, `P2_55`), 2 ulp below (`P2_40`, `P2_43`, `P2_46`), 4 ulp
-//!   below (`P2_66`) and 8 ulp above (`P2_59`). `P2_5`, `P2_6`, `P2_11`, `P2_19`, `P2_20`,
-//!   `P2_29`, `P2_30`, `P2_31` and `P2_50` (`src/rtklib.h:534-556`) are exact. A value can
-//!   differ from C by a few ulp; a check against the RINEX text of C compares numbers
-//!   within half a unit of the last printed digit.
 //! - Known difference KD-RE5: the GLONASS table starts empty, so the first 1020 record of a
 //!   slot is always new. C starts each slot with `toe` 0 (1970-01-01 00:00:00) and the
 //!   health 0 (`geph0={0,-1}`, `src/rtcm.c:128-129`), so it drops a first record with the
@@ -55,15 +46,18 @@
 //! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in C
 //! (`src/rtcm3.c:851-852`).
 //!
-//! The code uses `core` and `alloc` only. The decoders multiply integers by exact powers of
-//! two and by constants, so `libm` has no effect.
+//! The code uses `core` and `alloc` only. The decoders multiply integers by constants, so
+//! `libm` has no effect.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output, time_error};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::NavEvent;
-use crate::navmsg::bits::{Cursor, SC2RAD, p2_neg};
-use crate::navmsg::galileo_inav::inav_health;
+use crate::navmsg::bits::{
+    Cursor, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_32, P2_33, P2_34, P2_40,
+    P2_43, P2_46, P2_50, P2_55, P2_59, P2_66_RTCM3, SC2RAD,
+};
+use crate::navmsg::galileo_inav::{GST_WEEK_OFFSET, inav_health};
 use crate::navmsg::gps_lnav::full_week;
 use alloc::collections::BTreeMap;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
@@ -97,25 +91,6 @@ const REASON_SATELLITE: &str = "satellite number error";
 /// (`src/rtcm.c:70`, `120`). No message has the IODE or IODC -1, so a first record is new.
 const NO_IOD: i32 = -1;
 
-pub(super) const P2_5: f64 = p2_neg(5);
-pub(super) const P2_6: f64 = p2_neg(6);
-pub(super) const P2_11: f64 = p2_neg(11);
-pub(super) const P2_19: f64 = p2_neg(19);
-pub(super) const P2_20: f64 = p2_neg(20);
-pub(super) const P2_29: f64 = p2_neg(29);
-pub(super) const P2_30: f64 = p2_neg(30);
-pub(super) const P2_31: f64 = p2_neg(31);
-const P2_33: f64 = p2_neg(33);
-const P2_32: f64 = p2_neg(32);
-const P2_34: f64 = p2_neg(34);
-const P2_40: f64 = p2_neg(40);
-const P2_43: f64 = p2_neg(43);
-const P2_46: f64 = p2_neg(46);
-pub(super) const P2_50: f64 = p2_neg(50);
-const P2_55: f64 = p2_neg(55);
-const P2_59: f64 = p2_neg(59);
-const P2_66: f64 = p2_neg(66);
-
 /// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
 /// `src/rtcm3.c:815`).
 pub(super) const BODY_1019_BITS: usize = 476;
@@ -139,10 +114,6 @@ pub(super) const BODY_1046_BITS: usize = 492;
 
 /// Unit of `toc` and `toes` of the Galileo messages in s (`*60.0`, `src/rtcm3.c:1316`).
 pub(super) const TIME_UNIT_60: f64 = 60.0;
-
-/// Weeks that C adds to the Galileo week of the message to get the GPS week: "gal-week =
-/// gst-week + 1024" (`src/rtcm3.c:1359`, `1440`).
-pub(super) const GALILEO_WEEK_OFFSET: i32 = 1024;
 
 /// The data sources of a 1045 record: F/NAV and the clock for E5a/E1 (`(1<<1)+(1<<8)`,
 /// `src/rtcm3.c:1369`).
@@ -651,7 +622,7 @@ impl Rtcm3Decoder {
         };
         let satellite = satellite(System::Galileo, prn, number)?;
         let time = self.time_for(number)?;
-        let week = self.week_near_time(week as i32 + GALILEO_WEEK_OFFSET, toes, number)?;
+        let week = self.week_near_time(week as i32 + GST_WEEK_OFFSET, toes, number)?;
         let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
         let toc = Time::from_gps_week(week, toc).map_err(|_| time_error(number))?;
         let eph = Ephemeris {
@@ -719,7 +690,7 @@ impl Rtcm3Decoder {
         let idot = f.signed(14)? * P2_43 * SC2RAD;
         f.skip(AODE_BITS);
         let toc = f.real(17)? * TIME_UNIT_8;
-        let f2 = f.signed(11)? * P2_66;
+        let f2 = f.signed(11)? * P2_66_RTCM3;
         let f1 = f.signed(22)? * P2_50;
         let f0 = f.signed(24)? * P2_33;
         let iodc = f.unsigned(5)?;
@@ -901,7 +872,7 @@ mod tests {
     use super::super::frame::{NUMBER_BITS, REASON_LENGTH};
     use super::*;
     use crate::navmsg::bits::set_bitu;
-    use crate::navmsg::bits::test_support::{scaled, semicircles};
+    use crate::navmsg::bits::test_support::{C_P2_66_RTCM3, scaled, scaled_by, semicircles};
 
     /// The time of the decoder of the tests: GPS week 2000, time of week 100000 s.
     fn decoder_time() -> Time {
@@ -977,7 +948,7 @@ mod tests {
 
     /// 1019: every field at its C bit position, scale and rule. The week 976 of the message
     /// is week 2000 with the time of the decoder; the expected values are the raw integers
-    /// times the exact power of two of the C lines (`src/rtcm3.c:816-845`).
+    /// times the C scale literals of the C lines (`src/rtcm3.c:816-845`).
     #[test]
     fn decodes_1019_with_the_c_scales() {
         let mut decoder = decoder();
@@ -1302,7 +1273,7 @@ mod tests {
     }
 
     /// The record that the Galileo fields of the tests give, without the data source, the
-    /// health and the group delay: the integers times the exact powers of two of
+    /// health and the group delay: the integers times the C scale literals of
     /// `src/rtcm3.c:1311-1338`. `toes` is 1666 times 60 s and `toc` 1667 times 60 s.
     fn galileo_expected(group_delay: GroupDelay) -> Ephemeris {
         let toe = Time::from_gps_week(2000, 99_960.0).unwrap();
@@ -1536,7 +1507,7 @@ mod tests {
             toes: 100_000.0,
             f0: scaled(-100_000, -33),
             f1: scaled(-300, -50),
-            f2: scaled(-5, -66),
+            f2: scaled_by(-5, C_P2_66_RTCM3),
             ..blank(
                 satellite(System::BeiDou, 3, 1042).unwrap(),
                 [toe, toc, decoder_time()],

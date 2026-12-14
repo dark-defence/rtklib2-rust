@@ -33,6 +33,11 @@ pub fn read_bytes(relative: &str) -> Vec<u8> {
     std::fs::read(testdata(relative)).expect("test file")
 }
 
+/// The bit `index` of a byte slice, bit 0 first (the most significant bit of byte 0).
+pub fn bit_of(bytes: &[u8], index: usize) -> u8 {
+    bytes[index / 8] >> (7 - index % 8) & 1
+}
+
 /// All RTCM 3 frames of a byte stream, pushed in pieces of `piece` bytes, and the reader.
 pub fn read_rtcm3_frames(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
     let mut reader = Rtcm3Reader::new();

@@ -42,12 +42,6 @@
 //!
 //! # Differences from C
 //!
-//! - KG1: `gamn` uses the exact power of two 2^-40. C has the literal `P2_40`
-//!   (`src/rtklib.h:553`), which is 2 ulp below 2^-40. So `gamn` can differ from C by 2
-//!   ulp, and in rare cases the twelfth digit of the RINEX text of C differs by 1 unit.
-//!   A check against C compares numbers with the bound of the printed digits, not the
-//!   text. All other scale factors are the same numbers as in C (`P2_11`, `P2_20` and
-//!   `P2_30` are exact, `src/rtklib.h:536`, `540` and `546`).
 //! - KG2: a string with a wrong Hamming code or a string number outside 1 to 15 gives
 //!   `None` here. C returns -1, an error (`src/rcv/ublox.c:1127-1135`). The other
 //!   reasons that give no record (the string numbers 1 to 4 are not all there, the slot
@@ -85,7 +79,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::NavEvent;
-use super::bits::{Cursor, get_bitu, p2_neg};
+use super::bits::{Cursor, P2_11, P2_20, P2_30, P2_40, get_bitu};
 
 /// Number of words of a string (C: `raw->len<24+off`, 4 words of 4 bytes,
 /// `src/rcv/ublox.c:1119` and the loop `i<4`, `src/rcv/ublox.c:1123`).
@@ -175,13 +169,13 @@ const MASK_HAMMING: [[u8; HAMMING_BYTES]; HAMMING_SUMS] = [
 ];
 
 /// Scale of a position (C: `P2_11`, `src/rtklib.h:536`).
-const SCALE_POS: f64 = p2_neg(11);
+const SCALE_POS: f64 = P2_11;
 /// Scale of a velocity (C: `P2_20`, `src/rtklib.h:540`).
-const SCALE_VEL: f64 = p2_neg(20);
+const SCALE_VEL: f64 = P2_20;
 /// Scale of an acceleration, of `taun` and of `dtaun` (C: `P2_30`, `src/rtklib.h:546`).
-const SCALE_ACC: f64 = p2_neg(30);
-/// Scale of `gamn` (C: `P2_40`, `src/rtklib.h:553`; see KG1).
-const SCALE_GAMN: f64 = p2_neg(40);
+const SCALE_ACC: f64 = P2_30;
+/// Scale of `gamn` (C: `P2_40`, `src/rtklib.h:553`).
+const SCALE_GAMN: f64 = P2_40;
 
 /// Factor from km to m of a position, velocity or acceleration (C: `1E3`,
 /// `src/rcvraw.c:915-917`).
@@ -438,6 +432,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::navmsg::bits::test_support::c_scale;
     // The receiver time of most tests: 2026-12-05 12:00:00 GPS time.
     use crate::navmsg::gps_lnav::tests::now;
 
@@ -451,8 +446,9 @@ pub(crate) mod tests {
     // - Table 4.6 gives the bits of each field of the strings 1 to 4 (bit 85 is the
     //   first bit of a string, bit 1 the last one);
     // - Table 4.5 gives the sign-magnitude fields and their scale factors (the
-    //   expected value is the raw integer times the exact power of two, and times 1E3
-    //   for km; the C code does the same with one rounding after each product);
+    //   expected value is the raw integer times the scale, and times 1E3 for km; for
+    //   `gamn` the scale is the C literal `P2_40`, `src/rtklib.h:553`, 2 ulp below
+    //   2^-40; the C code does the same with one rounding after each product);
     // - Table 4.13 gives the Hamming code: the data bits of the sums C1 to C7 and the
     //   check bits beta1 to beta8 (bit k of the string is the bit number k).
     //
@@ -763,9 +759,10 @@ pub(crate) mod tests {
         signed * f64::from(1_u32 << n).recip()
     }
 
-    /// The scale `2^-40` is the product of two exact powers of two.
+    /// The scale of `gamn`: the value of the C literal `P2_40` (`src/rtklib.h:553`), from
+    /// its C text.
     fn sm40(value: Sm) -> f64 {
-        sm(value, 20) * f64::from(1_u32 << 20).recip()
+        sm(value, 0) * c_scale(-40)
     }
 
     fn assert_fields(eph: &GlonassEphemeris, raw: &Raw, channel: i32) {

@@ -8,12 +8,13 @@
 //! (`src/rtkcmn.c:855`), `setbitu` (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg`
 //! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
 //! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
-//! `get_bits_parts`, of the reference commit. It also owns the exact power of two `p2_neg`,
-//! the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
-//! CRC-24Q `crc24q` (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule
-//! `week_of_toe`, which more than one decoder needs. For the RTCM 3 encoder it ports
-//! `setbits` (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter`
-//! for the index `i` of the C encoders.
+//! `get_bits_parts`, of the reference commit. It also owns the scale constants of C (the
+//! values of the C literals `P2_5` to `P2P16`), the moving reader `Cursor` that the
+//! decoders use for the index `i` of the C code, the CRC-24Q `crc24q`
+//! (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule `week_of_toe`, which
+//! more than one decoder needs. For the RTCM 3 encoder it ports `setbits`
+//! (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter` for the
+//! index `i` of the C encoders.
 //!
 //! Known difference from C: the C functions read and write outside the buffer when
 //! the position is too large and take `int` arguments; these functions give `None`
@@ -147,23 +148,6 @@ pub(crate) fn get_bits_38(buff: &[u8], pos: usize) -> Option<f64> {
     Some(high * BITS_38_SCALE + f64::from(low))
 }
 
-/// Power of two, `2^-n`. The C code has a decimal literal of each factor (`P2_5` and so on,
-/// `src/rtklib.h:534-557`; `P2P11` and so on, `src/rcvraw.c:64-68`); the factor here is the
-/// exact power. The decoders name the literals of C that are not exact in their module
-/// documentation (differences from C).
-///
-/// Each halving is exact, so the result is exact for every `n` up to 1022 (a normal `f64`);
-/// BeiDou needs `2^-66` (`P2_66`, `src/rcvraw.c:62`), which does not fit a `u64` shift.
-pub(crate) const fn p2_neg(n: u32) -> f64 {
-    let mut value = 1.0;
-    let mut halvings = 0;
-    while halvings < n {
-        value /= 2.0;
-        halvings += 1;
-    }
-    value
-}
-
 /// A reader of bit fields that moves forward, as the index `i` of the C decoders. A field
 /// that is not inside the buffer gives `None`, as the functions above.
 pub(crate) struct Cursor<'a> {
@@ -213,6 +197,69 @@ impl<'a> Cursor<'a> {
               (src/rtklib.h:90), not core::f64::consts::PI"
 )]
 pub(crate) const SC2RAD: f64 = 3.1415926535898;
+
+// The scale factors of C. Each constant is the value of the decimal literal of its C macro
+// (`P2_n` is 2^-n, `P2Pn` is 2^n), so a product or quotient with it has the bits of C. Most
+// literals are the exact power of two; `P2_32`, `P2_33`, `P2_34`, `P2_40`, `P2_43`, `P2_46`,
+// `P2_55`, `P2_59` and both literals of 2^-66 are a few ulp from it. C has two literals of
+// 2^-66: the RTCM 3 decoder and encoder use `P2_66_RTCM3`, the BeiDou navigation message
+// decoder uses `P2_66_RCVRAW`. Each doc line gives the C text and its file and line; the
+// Rust text is the shortest text of the same `f64`.
+
+/// `0.03125` (`src/rtklib.h:534`), exact.
+pub(crate) const P2_5: f64 = 0.03125;
+/// `0.015625` (`src/rtklib.h:535`), exact.
+pub(crate) const P2_6: f64 = 0.015625;
+/// `0.00390625` (`src/rcvraw.c:54`), exact.
+pub(crate) const P2_8: f64 = 0.00390625;
+/// `0.0009765625` (`src/rtcm3.c:59`, `src/rtcm3e.c:54`), exact.
+pub(crate) const P2_10: f64 = 0.0009765625;
+/// `4.882812500000000E-04` (`src/rtklib.h:536`), exact.
+pub(crate) const P2_11: f64 = 0.00048828125;
+/// `3.051757812500000E-05` (`src/rtklib.h:537`, `src/rcvraw.c:55`), exact.
+pub(crate) const P2_15: f64 = 3.0517578125E-5;
+/// `1.907348632812500E-06` (`src/rtklib.h:539`), exact.
+pub(crate) const P2_19: f64 = 1.9073486328125E-6;
+/// `9.536743164062500E-07` (`src/rtklib.h:540`), exact.
+pub(crate) const P2_20: f64 = 9.5367431640625E-7;
+/// `5.960464477539063E-08` (`src/rtklib.h:543`), exact.
+pub(crate) const P2_24: f64 = 5.960464477539063E-8;
+/// `7.450580596923828E-09` (`src/rtklib.h:544`), exact.
+pub(crate) const P2_27: f64 = 7.450580596923828E-9;
+/// `1.862645149230957E-09` (`src/rtklib.h:545`), exact.
+pub(crate) const P2_29: f64 = 1.862645149230957E-9;
+/// `9.313225746154785E-10` (`src/rtklib.h:546`), exact.
+pub(crate) const P2_30: f64 = 9.313225746154785E-10;
+/// `4.656612873077393E-10` (`src/rtklib.h:547`), exact.
+pub(crate) const P2_31: f64 = 4.656612873077393E-10;
+/// `2.328306436538696E-10` (`src/rtklib.h:548`), 1 ulp below 2^-32.
+pub(crate) const P2_32: f64 = 2.328306436538696E-10;
+/// `1.164153218269348E-10` (`src/rtklib.h:549`), 1 ulp below 2^-33.
+pub(crate) const P2_33: f64 = 1.164153218269348E-10;
+/// `5.820766091346740E-11` (`src/rtcm3.c:61`, `rtcm3e.c:56`, `rcvraw.c:57`), 1 ulp below 2^-34.
+pub(crate) const P2_34: f64 = 5.82076609134674E-11;
+/// `9.094947017729280E-13` (`src/rtklib.h:553`), 2 ulp below 2^-40.
+pub(crate) const P2_40: f64 = 9.09494701772928E-13;
+/// `1.136868377216160E-13` (`src/rtklib.h:554`), 2 ulp below 2^-43.
+pub(crate) const P2_43: f64 = 1.13686837721616E-13;
+/// `1.421085471520200E-14` (`src/rtcm3.c:63`, `rtcm3e.c:58`, `rcvraw.c:59`), 2 ulp below 2^-46.
+pub(crate) const P2_46: f64 = 1.4210854715202E-14;
+/// `8.881784197001252E-16` (`src/rtklib.h:556`), exact.
+pub(crate) const P2_50: f64 = 8.881784197001252E-16;
+/// `2.775557561562891E-17` (`src/rtklib.h:557`), 1 ulp below 2^-55.
+pub(crate) const P2_55: f64 = 2.775557561562891E-17;
+/// `1.734723475976810E-18` (`src/rtcm3.c:64`, `rtcm3e.c:59`, `rcvraw.c:61`), 8 ulp above 2^-59.
+pub(crate) const P2_59: f64 = 1.73472347597681E-18;
+/// `1.355252715606880E-20` (`src/rtcm3.c:65`, `src/rtcm3e.c:60`), 4 ulp below 2^-66.
+pub(crate) const P2_66_RTCM3: f64 = 1.35525271560688E-20;
+/// `1.355252715606881E-20` (`src/rcvraw.c:62`), 2 ulp above 2^-66.
+pub(crate) const P2_66_RCVRAW: f64 = 1.355252715606881E-20;
+/// `2048.0` (`src/rcvraw.c:64`), exact.
+pub(crate) const P2P11: f64 = 2048.0;
+/// `16384.0` (`src/rcvraw.c:66`), exact.
+pub(crate) const P2P14: f64 = 16384.0;
+/// `65536.0` (`src/rcvraw.c:68`), exact.
+pub(crate) const P2P16: f64 = 65536.0;
 
 /// Half a week (s). C: `302400.0`, `src/rcvraw.c:1086-1087` (GPS), `src/rcvraw.c:331-332`
 /// (Galileo) and `src/rcvraw.c:615-616`, `803-804` (BeiDou).
@@ -387,8 +434,9 @@ impl BitWriter {
 }
 
 /// Helpers of the unit tests of the decoders that make a record from chosen integers. They are
-/// not code of the decoders: the expected values of a test are an integer times an exact power
-/// of two, with the value of pi of the interface documents.
+/// not code of the decoders: the expected values of a test are an integer times the value of
+/// the C literal of its scale (from the C text), with the value of pi of the interface
+/// documents.
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::navmsg::NavEvent;
@@ -403,19 +451,68 @@ pub(crate) mod test_support {
     )]
     pub(crate) const PI_IS: f64 = 3.1415926535898;
 
+    /// The C texts of the scale macros, `(n, text)` for 2^n: `P2_<-n>` and `P2P<n>`
+    /// (`src/rtklib.h:534-557`, `src/rcvraw.c:54-68`, `src/rtcm3.c:59-65`). 2^-66 has two
+    /// texts: `C_P2_66_RTCM3` and `C_P2_66_RCVRAW`.
+    pub(crate) const C_P2_TEXTS: [(i32, &str); 25] = [
+        (-5, "0.03125"),
+        (-6, "0.015625"),
+        (-8, "0.00390625"),
+        (-10, "0.0009765625"),
+        (-11, "4.882812500000000E-04"),
+        (-15, "3.051757812500000E-05"),
+        (-19, "1.907348632812500E-06"),
+        (-20, "9.536743164062500E-07"),
+        (-24, "5.960464477539063E-08"),
+        (-27, "7.450580596923828E-09"),
+        (-29, "1.862645149230957E-09"),
+        (-30, "9.313225746154785E-10"),
+        (-31, "4.656612873077393E-10"),
+        (-32, "2.328306436538696E-10"),
+        (-33, "1.164153218269348E-10"),
+        (-34, "5.820766091346740E-11"),
+        (-40, "9.094947017729280E-13"),
+        (-43, "1.136868377216160E-13"),
+        (-46, "1.421085471520200E-14"),
+        (-50, "8.881784197001252E-16"),
+        (-55, "2.775557561562891E-17"),
+        (-59, "1.734723475976810E-18"),
+        (11, "2048.0"),
+        (14, "16384.0"),
+        (16, "65536.0"),
+    ];
+    /// The C text of 2^-66 of the RTCM 3 decoder and encoder (`src/rtcm3.c:65`, `rtcm3e.c:60`).
+    pub(crate) const C_P2_66_RTCM3: &str = "1.355252715606880E-20";
+    /// The C text of 2^-66 of the BeiDou navigation message decoder (`src/rcvraw.c:62`).
+    pub(crate) const C_P2_66_RCVRAW: &str = "1.355252715606881E-20";
+
+    /// The value of the C literal of the scale 2^n, from its C text. Panics when the table has
+    /// no text for `n` (2^-66 has two texts).
+    pub(crate) fn c_scale(n: i32) -> f64 {
+        let (_, text) = C_P2_TEXTS
+            .iter()
+            .find(|(power, _)| *power == n)
+            .unwrap_or_else(|| panic!("no C text for 2^{n}"));
+        text.parse().unwrap()
+    }
+
     /// The exact power of two `2^n`.
     pub(crate) fn two(n: i32) -> f64 {
         2.0_f64.powi(n)
     }
 
-    /// The integer `raw` times the exact power of two `2^n` (both are exact in `f64`, so the
-    /// product is exact).
-    pub(crate) fn scaled(raw: i64, n: i32) -> f64 {
-        raw as f64 * two(n)
+    /// The integer `raw` times the value of the C text `text` (one rounding, as C).
+    pub(crate) fn scaled_by(raw: i64, text: &str) -> f64 {
+        raw as f64 * text.parse::<f64>().unwrap()
     }
 
-    /// A semi-circle field: the scaled integer times pi (one rounding, as in C
-    /// `getbits(...)*P2_n*SC2RAD`, `src/rcvraw.c:1044-1067`).
+    /// The integer `raw` times the C literal of 2^n (one rounding, as C `raw*P2_n`).
+    pub(crate) fn scaled(raw: i64, n: i32) -> f64 {
+        raw as f64 * c_scale(n)
+    }
+
+    /// A semi-circle field: the scaled integer times pi, one rounding after each product, as
+    /// in C `getbits(...)*P2_n*SC2RAD` (`src/rcvraw.c:1044-1067`).
     pub(crate) fn semicircles(raw: i64, n: i32) -> f64 {
         scaled(raw, n) * PI_IS
     }
@@ -714,20 +811,55 @@ mod tests {
         assert_eq!(Cursor::at(&BUFF, 0).sign_magnitude(0), None);
     }
 
+    /// Each scale constant has the bits of its C text (`test_support::C_P2_TEXTS`) and lies
+    /// `ulp` steps of `f64` from 2^n. The steps are worked out from the C texts (IEEE 754
+    /// parse of the text against 2^n): a test with the power of two in place of the literal
+    /// fails for 2^-32, 2^-33, 2^-34, 2^-40, 2^-43, 2^-46, 2^-55, 2^-59 and 2^-66.
     #[test]
-    fn exact_powers_of_two() {
-        assert_eq!(p2_neg(0), 1.0);
-        assert_eq!(p2_neg(1), 0.5);
-        assert_eq!(p2_neg(10), 1.0 / 1024.0);
-        assert_eq!(
-            p2_neg(40) * f64::from(1_u32 << 20) * f64::from(1_u32 << 20),
-            1.0
-        );
-        // 2^-66 times 2^30, 2^30 and 2^6 is 1 (the shift of a `u64` cannot make 2^66)
-        assert_eq!(
-            p2_neg(66) * f64::from(1_u32 << 30) * f64::from(1_u32 << 30) * 64.0,
-            1.0
-        );
+    fn scale_constants_are_the_c_text() {
+        use super::test_support::{C_P2_66_RCVRAW, C_P2_66_RTCM3, c_scale, two};
+        let steps = |value: f64, n: i32| value.to_bits() as i64 - two(n).to_bits() as i64;
+        for (value, n, ulp) in [
+            (P2_5, -5, 0),
+            (P2_6, -6, 0),
+            (P2_8, -8, 0),
+            (P2_10, -10, 0),
+            (P2_11, -11, 0),
+            (P2_15, -15, 0),
+            (P2_19, -19, 0),
+            (P2_20, -20, 0),
+            (P2_24, -24, 0),
+            (P2_27, -27, 0),
+            (P2_29, -29, 0),
+            (P2_30, -30, 0),
+            (P2_31, -31, 0),
+            (P2_32, -32, -1),
+            (P2_33, -33, -1),
+            (P2_34, -34, -1),
+            (P2_40, -40, -2),
+            (P2_43, -43, -2),
+            (P2_46, -46, -2),
+            (P2_50, -50, 0),
+            (P2_55, -55, -1),
+            (P2_59, -59, 8),
+            (P2P11, 11, 0),
+            (P2P14, 14, 0),
+            (P2P16, 16, 0),
+        ] {
+            assert_eq!(value.to_bits(), c_scale(n).to_bits(), "2^{n}");
+            assert_eq!(steps(value, n), ulp, "2^{n}");
+        }
+        for (value, text, ulp) in [
+            (P2_66_RTCM3, C_P2_66_RTCM3, -4),
+            (P2_66_RCVRAW, C_P2_66_RCVRAW, 2),
+        ] {
+            assert_eq!(
+                value.to_bits(),
+                text.parse::<f64>().unwrap().to_bits(),
+                "{text}"
+            );
+            assert_eq!(steps(value, -66), ulp, "{text}");
+        }
     }
 
     #[test]

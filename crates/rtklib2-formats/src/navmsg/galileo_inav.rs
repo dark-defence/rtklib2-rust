@@ -73,13 +73,6 @@
 //!   [`GalileoInav::ionosphere`].
 //! - KE4: the receiver options `-EPHALL`, `-GALFNAV` and `-GALINAV` (`src/rcv/ublox.c:928`,
 //!   `985-989`, `998`) are not ported. The decoder works as C without them.
-//! - KE5: the scale factors are exact powers of two, not the decimal literals of C.
-//!   `P2_32`, `P2_33` and `P2_43` (`src/rtklib.h:548`, `549`, `554`) and `P2_34`, `P2_46`
-//!   and `P2_59` (`src/rcvraw.c:57`, `59`, `61`) differ from the exact powers: 1 ulp below
-//!   (`P2_32`, `P2_33`, `P2_34`), 2 ulp below (`P2_43`, `P2_46`) and 8 ulp above (`P2_59`).
-//!   `P2_5`, `P2_19`, `P2_29` and `P2_31` (`src/rtklib.h:534`, `539`, `545`, `547`) are
-//!   exact. A check against the RINEX text of C compares numbers within half a unit of the
-//!   last printed digit, not the text.
 //! - KE6: `iodc` is 0, as the rustdoc of the core type says and as the RINEX reader gives
 //!   for Galileo. C sets it to IODnav (`src/rcvraw.c:327`).
 //!
@@ -115,7 +108,10 @@ use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
-use super::bits::{Cursor, SC2RAD, crc24q, get_bitu, p2_neg, set_bitu, week_of_toe};
+use super::bits::{
+    Cursor, P2_5, P2_8, P2_15, P2_19, P2_29, P2_31, P2_32, P2_33, P2_34, P2_43, P2_46, P2_59,
+    SC2RAD, crc24q, get_bitu, set_bitu, week_of_toe,
+};
 use super::{GalileoIonosphere, NavEvent};
 
 /// Number of words of a page (C: the loop `i<8`, `src/rcv/ublox.c:940`; the length test
@@ -209,9 +205,10 @@ const ODD_DATA_BYTES: usize = SLOT_BYTES - EVEN_DATA_BYTES;
 /// Number of bits of a byte.
 const BYTE_BITS: usize = 8;
 
-/// The GPS week is the GST week plus 1024 (C: `week+1024`, `src/rcvraw.c:335`; the start of
-/// GST is the start of the GPS week 1024, `gst0`, `src/rtkcmn.c:168`).
-const GST_WEEK_OFFSET: i64 = 1024;
+/// The GPS week is the GST week plus 1024 (C: `week+1024`, `src/rcvraw.c:335`; "gal-week =
+/// gst-week + 1024", `src/rtcm3.c:1359`, `1440`; back, `src/rtcm3e.c:1168`, `1238`; the
+/// start of GST is the start of the GPS week 1024, `gst0`, `src/rtkcmn.c:168`).
+pub(crate) const GST_WEEK_OFFSET: i32 = 1024;
 
 /// Unit of `toe` and `toc` (s): ICD issue 2.1, Tables 65 and 68 (C: `*60.0`,
 /// `src/rcvraw.c:264`, `294`).
@@ -231,17 +228,6 @@ const IODC_NOT_USED: i32 = 0;
 pub(crate) fn inav_health(e5b_hs: u32, e5b_dvs: u32, e1b_hs: u32, e1b_dvs: u32) -> u32 {
     (e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs
 }
-
-const P2_5: f64 = p2_neg(5);
-const P2_19: f64 = p2_neg(19);
-const P2_29: f64 = p2_neg(29);
-const P2_31: f64 = p2_neg(31);
-const P2_32: f64 = p2_neg(32);
-const P2_33: f64 = p2_neg(33);
-const P2_34: f64 = p2_neg(34);
-const P2_43: f64 = p2_neg(43);
-const P2_46: f64 = p2_neg(46);
-const P2_59: f64 = p2_neg(59);
 
 /// The words of a satellite as C keeps them: 7 slots of 16 bytes (`raw->subfrm[sat-1]`).
 type Words = [u8; BUFFER_BYTES];
@@ -327,7 +313,7 @@ fn decode_ephemeris(words: &Words) -> Option<Ephemeris> {
 
     // Times (`src/rcvraw.c:329-335`): C takes `tt` of two times of the same GST week, so the
     // rule is the one of `week_of_toe`.
-    let gps_week = i64::from(gst_week) + GST_WEEK_OFFSET;
+    let gps_week = i64::from(gst_week) + i64::from(GST_WEEK_OFFSET);
     let ttr = Time::from_gps_week(i32::try_from(gps_week).ok()?, tow).ok()?;
     let week = i32::try_from(week_of_toe(gps_week, tow, toes)).ok()?;
     let toe = Time::from_gps_week(week, toes).ok()?;
@@ -388,13 +374,10 @@ const ION_FLAG_BITS: usize = 5;
 /// Scale of `ai0`: 0.25, that is `2^-2` (C: `*0.25`, `src/rcvraw.c:349`).
 const AI0_SCALE: f64 = 0.25;
 
-const P2_8: f64 = p2_neg(8);
-const P2_15: f64 = p2_neg(15);
-
 /// Reads the ionosphere values of the word type 5 of the buffer.
 ///
 /// C: `decode_gal_inav_ion`, `src/rcvraw.c:341-354`. The type field of the slot must be 5
-/// (`src/rcvraw.c:347`), else `None`. The scales are exact powers of two (KE5).
+/// (`src/rcvraw.c:347`), else `None`.
 fn decode_ionosphere(words: &Words) -> Option<GalileoIonosphere> {
     let mut c = Cursor::at(words, ION_WORD_AT);
     if c.unsigned(WORD_TYPE_BITS)? != ION_WORD_TYPE {
@@ -572,7 +555,7 @@ impl GalileoInav {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::navmsg::bits::test_support::{PI_IS, two};
+    use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 
     // The test pages are made by an encoder with the layout of the Galileo OS SIS ICD, issue
     // 2.1 (November 2023). These places of the PDF were read (the text of the pages, and
@@ -602,8 +585,10 @@ pub(crate) mod tests {
     // 0 and the odd part at the bit 128, most significant bit first, 8 pad bits after each
     // part) comes from C (`src/rcv/ublox.c:940-946`), because UBX-22008968 R01 (3.17.9) does
     // not describe the Galileo words. The expected values of a record are the chosen integers
-    // times the exact power of two of the tables and, for a semi-circle, times the pi of
-    // Table 66, in the order of C; no constant of the decoder is used.
+    // times the scale of the tables as its C literal gives it (`src/rtklib.h:534-557`,
+    // `src/rcvraw.c:57-61`; a few ulp from the power for 2^-32, 2^-33, 2^-34, 2^-43,
+    // 2^-46 and 2^-59) and, for a semi-circle, times the pi of Table 66, in the order of
+    // C; no constant of the decoder is used.
 
     // ----- The layout of the encoder (ICD Tables 35, 36 and 40 to 45) -----
 
@@ -975,7 +960,7 @@ pub(crate) mod tests {
     fn expected(raw: &Raw, shift: i32) -> Ephemeris {
         let week = i32::try_from(raw.wn).unwrap() + 1024;
         let time = |w: i32, s: f64| Time::from_gps_week(w, s).unwrap();
-        let sqrt_a = raw.sqrt_a as f64 * two(-19);
+        let sqrt_a = raw.sqrt_a as f64 * c_scale(-19);
         Ephemeris {
             satellite: galileo(u8::try_from(raw.svid).unwrap()),
             iode: i32::try_from(raw.iod).unwrap(),
@@ -990,28 +975,28 @@ pub(crate) mod tests {
             toc: time(week + shift, raw.toc as f64 * 60.0),
             ttr: time(week, raw.tow as f64),
             a: sqrt_a * sqrt_a,
-            e: raw.e as f64 * two(-33),
-            i0: raw.i0 as f64 * two(-31) * PI_IS,
-            omg0: raw.omg0 as f64 * two(-31) * PI_IS,
-            omg: raw.omg as f64 * two(-31) * PI_IS,
-            m0: raw.m0 as f64 * two(-31) * PI_IS,
-            deln: raw.deln as f64 * two(-43) * PI_IS,
-            omgd: raw.omgd as f64 * two(-43) * PI_IS,
-            idot: raw.idot as f64 * two(-43) * PI_IS,
-            crc: raw.crc as f64 * two(-5),
-            crs: raw.crs as f64 * two(-5),
-            cuc: raw.cuc as f64 * two(-29),
-            cus: raw.cus as f64 * two(-29),
-            cic: raw.cic as f64 * two(-29),
-            cis: raw.cis as f64 * two(-29),
+            e: raw.e as f64 * c_scale(-33),
+            i0: raw.i0 as f64 * c_scale(-31) * PI_IS,
+            omg0: raw.omg0 as f64 * c_scale(-31) * PI_IS,
+            omg: raw.omg as f64 * c_scale(-31) * PI_IS,
+            m0: raw.m0 as f64 * c_scale(-31) * PI_IS,
+            deln: raw.deln as f64 * c_scale(-43) * PI_IS,
+            omgd: raw.omgd as f64 * c_scale(-43) * PI_IS,
+            idot: raw.idot as f64 * c_scale(-43) * PI_IS,
+            crc: raw.crc as f64 * c_scale(-5),
+            crs: raw.crs as f64 * c_scale(-5),
+            cuc: raw.cuc as f64 * c_scale(-29),
+            cus: raw.cus as f64 * c_scale(-29),
+            cic: raw.cic as f64 * c_scale(-29),
+            cis: raw.cis as f64 * c_scale(-29),
             toes: raw.toe as f64 * 60.0,
             fit: 0.0,
-            f0: raw.f0 as f64 * two(-34),
-            f1: raw.f1 as f64 * two(-46),
-            f2: raw.f2 as f64 * two(-59),
+            f0: raw.f0 as f64 * c_scale(-34),
+            f1: raw.f1 as f64 * c_scale(-46),
+            f2: raw.f2 as f64 * c_scale(-59),
             group_delay: GroupDelay::Galileo {
-                e1_e5a: raw.bgd_e5a as f64 * two(-32),
-                e1_e5b: raw.bgd_e5b as f64 * two(-32),
+                e1_e5a: raw.bgd_e5a as f64 * c_scale(-32),
+                e1_e5b: raw.bgd_e5b as f64 * c_scale(-32),
             },
         }
     }
@@ -1046,9 +1031,9 @@ pub(crate) mod tests {
     /// Every field of the record, from the words of record A (negative signed values, unsigned
     /// values with the top bit set) and of record B (positive values). Source: ICD Tables 40 to
     /// 45, 65, 68, 70 (the bits and the scale factors) and C `src/rcvraw.c:261-336`; the
-    /// comparison is exact (`assert_eq!`), as the scale factors are exact powers of two (KE5).
-    /// The ionosphere fields and the fields of the word 6 are not zero and must not reach a
-    /// field.
+    /// comparison is exact (`assert_eq!`), as both sides multiply by the C literals in the
+    /// order of C. The ionosphere fields and the fields of the word 6 are not zero and must
+    /// not reach a field.
     #[test]
     fn every_field_is_decoded() {
         for (raw_kind, raw) in [('a', raw_a()), ('b', raw_b())] {

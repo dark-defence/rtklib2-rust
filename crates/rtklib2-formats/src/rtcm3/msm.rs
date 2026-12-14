@@ -37,7 +37,7 @@ use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use super::obs::SLOTS;
 use super::station::STATION_ID_BITS;
 use crate::Error;
-use crate::navmsg::bits::{Cursor, p2_neg};
+use crate::navmsg::bits::{Cursor, P2_10, P2_24, P2_29, P2_31};
 use alloc::vec::Vec;
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::obs::CodeSelection;
@@ -550,19 +550,13 @@ const FINE_RATE_BITS: usize = 15;
 const HALF_BITS: usize = 1;
 
 /// Unit of the fine range: 2^-10 of `RANGE_MS` (`P2_10`, `src/rtcm3.c:59`).
-const RANGE_FINE_STEP: f64 = p2_neg(10);
+const RANGE_FINE_STEP: f64 = P2_10;
 
 /// Unit of the rate of a satellite, m/s (`rate*1.0`, `src/rtcm3.c:2458`, `2581`).
 const RATE_STEP: f64 = 1.0;
 
 /// Unit of the fine rate of a cell, m/s (`rrv*0.0001`, `src/rtcm3.c:2480`, `2606`).
 const FINE_RATE_STEP: f64 = 0.0001;
-
-/// 2^-24, 2^-29 and 2^-31 (`P2_24`, `P2_29`, `P2_31`, `src/rtklib.h:543`, `545`, `547`;
-/// the decimal literals of C are the exact powers).
-const P2_24: f64 = p2_neg(24);
-const P2_29: f64 = p2_neg(29);
-const P2_31: f64 = p2_neg(31);
 
 /// The field widths and units of one of the messages MSM4 to MSM7 (the four C decoders differ
 /// only in these).
