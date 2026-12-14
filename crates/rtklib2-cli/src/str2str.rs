@@ -1,0 +1,755 @@
+//! The command `str2str`: relays the bytes of one input stream to up to four output
+//! streams, as the C program `str2str` (`app/consapp/str2str/str2str.c`).
+//!
+//! # Known differences from C
+//!
+//! - KD-CL1: an option error stops the program with exit code 2 and a message: an
+//!   argument that is not UTF-8 text, an unknown option (also an argument that does
+//!   not start with `-`), an option with no value, a number that is not a whole
+//!   number, a bad stream path, a C option that this program does not have yet, a
+//!   format on an output, and the errors of the configuration check (a fifth
+//!   `-out`, a `-b` that names no output, a `-log` for a file stream or for standard
+//!   input or output). C takes the bytes of an argument as they are, prints the help
+//!   and exits 0 on an unknown option, an option with no value and a fifth `-out`
+//!   (`app/consapp/str2str/str2str.c` lines 140, 319 and 373), ignores an argument
+//!   that does not start with `-` (line 373), exits 1 on a stream path with an
+//!   unknown scheme (lines 200-202, 313 and 320) and leaves the other parts of a path
+//!   to the open of the stream, converts to RTCM 3 or exits 1 on a format on an
+//!   output (lines 382-395) but relays `#rtcm2` with no conversion (its format
+//!   number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads a number with
+//!   `atoi`, and ignores a bad `-b` and a log for a file stream (`src/streamsvr.c`
+//!   lines 533 and 699).
+//! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
+//!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
+//!   text names only the options of this program, also `-d`, which the C help does
+//!   not name (lines 48-133).
+//! - KD-CL3: the program stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
+//!   (`app/consapp/str2str/str2str.c` lines 411-413). It looks for the stop every
+//!   100 ms while it waits between two status lines. C looks for it once per status
+//!   line, after a sleep of `-d` ms (lines 437 and 450): on Linux and macOS a signal
+//!   can end that sleep (`nanosleep`, `src/rtkcmn.c` line 2078), so C can stop at
+//!   once; on Windows the sleep goes on (line 2072), so C can stop up to `-d` ms
+//!   later. On Windows the C library sets `SIGINT` back to its default action when
+//!   it calls the handler, so a second Ctrl-C can end C at once; here each Ctrl-C
+//!   asks for the stop. At the stop, blocks that still wait in a queue are not
+//!   written (KD-SV4 of `rtklib2_stream::server`). A failure to set the signal
+//!   handlers stops the program with exit code 1 before the line
+//!   `stream server start`; C does not check `signal`.
+//! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
+//!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
+//!   line has no length limit; C writes it into a buffer of 1024 bytes with no bound
+//!   check (`app/consapp/str2str/str2str.c` line 293, `src/streamsvr.c` line 780).
+//!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`.
+
+use std::fmt;
+use std::io::Write;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use rtklib2_core::time::Time;
+use rtklib2_stream::Error;
+use rtklib2_stream::clock::system_time;
+use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
+use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::stream::StreamState;
+
+/// Help text of the command (C `help`, `app/consapp/str2str/str2str.c` lines 48-121,
+/// for the options of this program).
+pub(crate) const HELP_TEXT: &str = "
+ usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]
+
+ Input data from a stream and divide and output them to multiple streams.
+ The input stream can be serial, tcp client, tcp server or a file. The output
+ stream can be serial, tcp client, tcp server or a file. rtklib2 str2str is a
+ resident type application. To stop it, type Ctrl-C in the console if run in
+ the foreground or send the signal SIGINT or SIGTERM to a background process.
+ To specify the log file use the -log option before a respective -in or -out
+ option, and the streams should have separate log files. If the options -in
+ or -out are omitted then stdin for input or stdout for output are used.
+ Command options are as follows.
+
+ -in  stream       input  stream path
+ -out stream       output stream path
+
+  stream path
+    serial       : serial://port[:brate[:bsize[:parity[:stopb[:fctr]]]]]
+    tcp server   : tcpsvr://:port
+    tcp client   : tcpcli://addr[:port]
+    file         : [file://]path
+
+ -log file         input log file or output return log file
+ -s  msec          timeout time (ms) [10000]
+ -r  msec          reconnect interval (ms) [10000]
+ -d  msec          status interval (ms) [5000]
+ -b  str_no        relay back messages from output str to input str [no]
+ --version         print version
+ -h                print help
+";
+
+/// Default status interval in ms (`dispint`, `app/consapp/str2str/str2str.c` line
+/// 295).
+const DEFAULT_INTERVAL_MS: u64 = 5000;
+
+/// What the arguments ask for.
+#[derive(Debug)]
+pub(crate) enum Command {
+    /// Print the help text.
+    Help,
+    /// Print the version.
+    Version,
+    /// Run the stream server.
+    Run(Box<RunOptions>),
+}
+
+/// The options of a run.
+#[derive(Debug)]
+pub(crate) struct RunOptions {
+    /// The configuration of the stream server.
+    pub(crate) config: ServerConfig,
+    /// The wait between two status lines.
+    pub(crate) interval: Duration,
+}
+
+/// An error of the options. Holds the message.
+#[derive(Debug, PartialEq)]
+pub(crate) struct OptionError(String);
+
+impl fmt::Display for OptionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The error of a stream path text of the option `name`.
+fn path_error(name: &str, error: Error) -> OptionError {
+    OptionError(format!("{name}: {error}"))
+}
+
+/// The value of the option at `args[*index]`; moves `index` to the value.
+fn value<'a>(args: &'a [String], index: &mut usize) -> Result<&'a str, OptionError> {
+    match args.get(*index + 1) {
+        Some(text) => {
+            *index += 1;
+            Ok(text)
+        }
+        None => Err(OptionError(format!(
+            "option needs a value: {}",
+            args[*index]
+        ))),
+    }
+}
+
+/// The log of the next stream from the pending log text: none for an empty text,
+/// else a file path (C passes the text to a file stream, `src/streamsvr.c` lines
+/// 699-700). The `#` and `file://` of a text stay in the file name.
+fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
+    let text = std::mem::take(pending);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let file = parse_file_path(&text).map_err(|error| path_error("-log", error))?;
+    Ok(Some(StreamPath::File(file)))
+}
+
+/// The C options that this program does not have (`str2str.c` lines 311-368).
+const UNSUPPORTED: [&str; 21] = [
+    "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i",
+    "-o", "-l", "-x", "-t", "-fl", "--daemon", "--deamon",
+];
+
+/// A whole number of ASCII digits (C reads the options with `atoi`, KD-CL1).
+fn number<T: std::str::FromStr>(name: &str, text: &str) -> Result<T, OptionError> {
+    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    match text.parse::<T>() {
+        Ok(number) if digits => Ok(number),
+        _ => Err(OptionError(format!(
+            "value of {name} is not a whole number: {text}"
+        ))),
+    }
+}
+
+/// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
+fn ignored_log(text: &str) -> String {
+    format!("Warning log '{text}' ignored.")
+}
+
+/// Reads the arguments after the command name, in order, as C `main` does
+/// (`app/consapp/str2str/str2str.c` lines 311-380). Warnings go to `warnings`.
+pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Command, OptionError> {
+    let mut input = StreamSpec::new(StreamPath::Stdio);
+    let mut outputs: Vec<StreamSpec> = Vec::new();
+    let mut log = String::new();
+    let mut timeout: Option<u64> = None;
+    let mut reconnect: Option<u64> = None;
+    let mut interval = DEFAULT_INTERVAL_MS;
+    let mut relay_back = None;
+    let mut index = 0;
+    while index < args.len() {
+        let name = args[index].as_str();
+        match name {
+            "-in" => {
+                let text = value(args, &mut index)?;
+                let (path, _format) =
+                    parse_stream(text, Direction::Input).map_err(|e| path_error(name, e))?;
+                input = StreamSpec::new(path);
+                input.log = take_log(&mut log)?;
+            }
+            "-out" => {
+                let text = value(args, &mut index)?;
+                let (path, format) =
+                    parse_stream(text, Direction::Output).map_err(|e| path_error(name, e))?;
+                if format.is_some() {
+                    return Err(OptionError(format!(
+                        "format conversion not supported yet: output {}",
+                        outputs.len() + 1
+                    )));
+                }
+                let mut spec = StreamSpec::new(path);
+                spec.log = take_log(&mut log)?;
+                outputs.push(spec);
+            }
+            "-log" => {
+                let text = value(args, &mut index)?;
+                if !log.is_empty() {
+                    warnings.push(ignored_log(&log));
+                }
+                log = text.to_owned();
+            }
+            "-s" => timeout = Some(number(name, value(args, &mut index)?)?),
+            "-r" => reconnect = Some(number(name, value(args, &mut index)?)?),
+            "-d" => interval = number(name, value(args, &mut index)?)?,
+            "-b" => {
+                let output: usize = number(name, value(args, &mut index)?)?;
+                relay_back = (output != 0).then_some(output);
+            }
+            "-h" => return Ok(Command::Help),
+            "--version" => return Ok(Command::Version),
+            _ if UNSUPPORTED.contains(&name) => {
+                return Err(OptionError(format!("option not supported yet: {name}")));
+            }
+            _ => return Err(OptionError(format!("unknown option: {name}"))),
+        }
+        index += 1;
+    }
+    if outputs.is_empty() {
+        let mut spec = StreamSpec::new(StreamPath::Stdio);
+        spec.log = take_log(&mut log)?;
+        outputs.push(spec);
+    } else if !log.is_empty() {
+        warnings.push(ignored_log(&log));
+    }
+    let mut config = ServerConfig::new(input, outputs);
+    if let Some(ms) = timeout {
+        config.options.timeout = Some(Duration::from_millis(ms));
+    }
+    if let Some(ms) = reconnect {
+        config.options.reconnect = Duration::from_millis(ms);
+    }
+    config.relay_back = relay_back;
+    Ok(Command::Run(Box::new(RunOptions {
+        config,
+        interval: Duration::from_millis(interval),
+    })))
+}
+
+/// Slots of the status line: the input and four outputs (C `MAXSTR`,
+/// `app/consapp/str2str/str2str.c` line 39 and the loop of line 443).
+const STATUS_SLOTS: usize = 5;
+
+/// The letter of a stream state in the status line (C `ss[stat+1]` with
+/// `ss={'E','-','W','C','C'}`, line 286).
+fn state_letter(state: StreamState) -> char {
+    match state {
+        StreamState::Error => 'E',
+        StreamState::Closed => '-',
+        StreamState::Waiting => 'W',
+        StreamState::Connected | StreamState::Active => 'C',
+        // A state that a later version of the library adds shows as closed.
+        _ => '-',
+    }
+}
+
+/// A byte count or a rate as C prints it: a `uint32_t` count given as `int`
+/// (`src/rtklib.h` line 1283, `str2str.c` lines 297 and 447-448).
+fn as_c_int(count: u64) -> i32 {
+    count as u32 as i32
+}
+
+/// One status line as C prints it (`str2str.c` lines 447-448):
+/// `"%s [%s] %10d B %7d bps %s"`. `time` is in GPS time. `states` are the states of
+/// the input and the outputs; a slot with no stream shows `-`. `bytes` and `rate_bps`
+/// are those of the input.
+pub(crate) fn status_line(
+    time: Time,
+    states: &[StreamState],
+    bytes: u64,
+    rate_bps: u64,
+    message: &str,
+) -> String {
+    let letters: String = (0..STATUS_SLOTS)
+        .map(|slot| states.get(slot).map_or('-', |state| state_letter(*state)))
+        .collect();
+    format!(
+        "{} [{letters}] {:>10} B {:>7} bps {message}",
+        time.format(0),
+        as_c_int(bytes),
+        as_c_int(rate_bps),
+    )
+}
+
+/// The message of the next status line: the new text, or the last text when the new
+/// one is empty (C writes nothing into its buffer then, `str2str.c` lines 293 and
+/// 440, `src/streamsvr.c` line 780).
+pub(crate) fn next_message(last: &str, new: &str) -> String {
+    if new.is_empty() { last } else { new }.to_owned()
+}
+
+/// Pause between two looks at the stop flag while the program waits for the next
+/// status line. Start value, not tested.
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+/// Waits up to `interval` for the stop flag. Gives `true` when the flag is set.
+fn wait_for_stop(stop: &AtomicBool, interval: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return true;
+        }
+        let elapsed = start.elapsed();
+        if elapsed >= interval {
+            return false;
+        }
+        std::thread::sleep(STOP_POLL.min(interval - elapsed));
+    }
+}
+
+/// Sets `stop` on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
+/// (`app/consapp/str2str/str2str.c` lines 411-413). The Rust runtime ignores `SIGPIPE`
+/// already (line 414). On Windows, Ctrl-C gives `SIGINT`; `SIGHUP` does not exist
+/// there.
+fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    use signal_hook::flag::register;
+    register(SIGINT, Arc::clone(stop))?;
+    register(SIGTERM, Arc::clone(stop))?;
+    // A flag that nothing reads, so `SIGHUP` stops nothing.
+    #[cfg(unix)]
+    register(
+        signal_hook::consts::SIGHUP,
+        Arc::new(AtomicBool::new(false)),
+    )?;
+    Ok(())
+}
+
+/// The time of a status line: the UTC `clock` in GPS time (C
+/// `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c` line 446).
+fn status_time(clock: Time) -> Time {
+    clock.utc_to_gps()
+}
+
+/// Runs the command with the arguments after its name. Gives the exit code: 0 after a
+/// stop, 1 when the server cannot start, 2 for an option error.
+pub(crate) fn run(args: &[String]) -> ExitCode {
+    let mut warnings = Vec::new();
+    let result = parse(args, &mut warnings);
+    for warning in &warnings {
+        crate::say(warning);
+    }
+    let options = match result {
+        Err(error) => return usage_error(&error.to_string()),
+        Ok(Command::Help) => {
+            let _ = write!(std::io::stderr(), "{HELP_TEXT}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Version) => {
+            crate::say(&crate::version_text());
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Run(options)) => *options,
+    };
+    if let Err(error) = options.config.check() {
+        return usage_error(&error.to_string());
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Err(error) = handle_signals(&stop) {
+        crate::say(&format!("signal handler error: {error}"));
+        return ExitCode::FAILURE;
+    }
+    crate::say("stream server start");
+    let server = match StreamServer::start(options.config) {
+        Ok(server) => server,
+        Err(error) => {
+            crate::say("stream server start error");
+            crate::say(&error.to_string());
+            return ExitCode::FAILURE;
+        }
+    };
+    // C clears its flag when the loop starts (line 437), so a signal during the start
+    // stops nothing.
+    stop.store(false, Ordering::SeqCst);
+    let mut message = String::new();
+    loop {
+        let status = server.status();
+        message = next_message(&message, &status.message_text());
+        let states: Vec<StreamState> = status.streams.iter().map(|s| s.state).collect();
+        let (bytes, rate_bps) = status
+            .streams
+            .first()
+            .map_or((0, 0), |input| (input.bytes_read, input.rate_bps));
+        let time = status_time(system_time());
+        crate::say(&status_line(time, &states, bytes, rate_bps, &message));
+        if wait_for_stop(&stop, options.interval) {
+            break;
+        }
+    }
+    let _status = server.stop();
+    crate::say("stream server stop");
+    ExitCode::SUCCESS
+}
+
+/// Prints an option error and gives the exit code of a bad option.
+fn usage_error(text: &str) -> ExitCode {
+    crate::say(text);
+    ExitCode::from(crate::EXIT_USAGE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// Parses `args` to run options and the warnings.
+    fn run_options(args: &[&str]) -> (RunOptions, Vec<String>) {
+        let mut warnings = Vec::new();
+        match parse(&strings(args), &mut warnings) {
+            Ok(Command::Run(options)) => (*options, warnings),
+            other => panic!("not a run: {other:?}"),
+        }
+    }
+
+    fn file(text: &str) -> StreamPath {
+        StreamPath::File(parse_file_path(text).unwrap())
+    }
+
+    #[test]
+    fn paths_get_their_direction() {
+        let (options, warnings) = run_options(&[
+            "-in",
+            "tcpcli://base.example:5000#ubx",
+            "-out",
+            "tcpsvr://:2101",
+            "-out",
+            "file://a.bin",
+        ]);
+        let input = StreamPath::TcpClient {
+            host: "base.example".to_owned(),
+            port: 5000,
+        };
+        assert_eq!(options.config.input.path, input);
+        assert_eq!(options.config.outputs.len(), 2);
+        assert_eq!(
+            options.config.outputs[0].path,
+            StreamPath::TcpServer { port: 2101 }
+        );
+        assert_eq!(options.config.outputs[1].path, file("a.bin"));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn no_in_and_no_out_are_standard_streams() {
+        let (options, _) = run_options(&[]);
+        assert_eq!(options.config.input.path, StreamPath::Stdio);
+        assert_eq!(options.config.outputs.len(), 1);
+        assert_eq!(options.config.outputs[0].path, StreamPath::Stdio);
+    }
+
+    #[test]
+    fn log_goes_to_the_next_stream() {
+        let (options, warnings) = run_options(&[
+            "-log",
+            "a",
+            "-in",
+            "tcpsvr://:1",
+            "-log",
+            "b",
+            "-out",
+            "tcpsvr://:2",
+            "-out",
+            "tcpsvr://:3",
+            "-log",
+            "c",
+            "-out",
+            "tcpsvr://:4",
+        ]);
+        assert!(warnings.is_empty());
+        assert_eq!(options.config.input.log, Some(file("a")));
+        let logs: Vec<_> = options
+            .config
+            .outputs
+            .iter()
+            .map(|o| o.log.clone())
+            .collect();
+        assert_eq!(logs, [Some(file("b")), None, Some(file("c"))]);
+    }
+
+    #[test]
+    fn empty_log_is_no_log_and_no_warning() {
+        let (options, warnings) = run_options(&["-log", "", "-log", "", "-out", "tcpsvr://:2"]);
+        assert_eq!(options.config.outputs[0].log, None);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn log_text_keeps_hash_and_scheme_in_the_file_name() {
+        let (options, _) = run_options(&[
+            "-log",
+            "x#y",
+            "-out",
+            "tcpsvr://:2",
+            "-log",
+            "file://z",
+            "-out",
+            "tcpsvr://:3",
+        ]);
+        assert_eq!(options.config.outputs[0].log, Some(file("x#y")));
+        assert_eq!(options.config.outputs[1].log, Some(file("file://z")));
+    }
+
+    #[test]
+    fn second_log_before_its_stream_warns() {
+        let (options, warnings) = run_options(&["-log", "a", "-log", "b", "-out", "tcpsvr://:2"]);
+        assert_eq!(warnings, ["Warning log 'a' ignored."]);
+        assert_eq!(options.config.outputs[0].log, Some(file("b")));
+    }
+
+    #[test]
+    fn left_over_log_with_an_out_warns() {
+        let (options, warnings) = run_options(&["-out", "tcpsvr://:2", "-log", "a"]);
+        assert_eq!(warnings, ["Warning log 'a' ignored."]);
+        assert_eq!(options.config.outputs[0].log, None);
+    }
+
+    #[test]
+    fn left_over_log_with_no_out_is_the_log_of_standard_output() {
+        let (options, warnings) = run_options(&["-log", "a"]);
+        assert!(warnings.is_empty());
+        assert_eq!(options.config.outputs[0].path, StreamPath::Stdio);
+        assert_eq!(options.config.outputs[0].log, Some(file("a")));
+    }
+
+    #[test]
+    fn numbers_set_the_options() {
+        let (options, _) = run_options(&["-s", "500", "-r", "2000", "-d", "1000"]);
+        assert_eq!(
+            options.config.options.timeout,
+            Some(Duration::from_millis(500))
+        );
+        assert_eq!(
+            options.config.options.reconnect,
+            Duration::from_millis(2000)
+        );
+        assert_eq!(options.interval, Duration::from_millis(1000));
+    }
+
+    #[test]
+    fn defaults_are_those_of_c() {
+        let (options, _) = run_options(&[]);
+        assert_eq!(
+            options.config.options.timeout,
+            Some(Duration::from_millis(10000))
+        );
+        assert_eq!(
+            options.config.options.reconnect,
+            Duration::from_millis(10000)
+        );
+        assert_eq!(options.interval, Duration::from_millis(5000));
+        assert_eq!(options.config.relay_back, None);
+    }
+
+    #[test]
+    fn timeout_zero_is_kept_for_the_server() {
+        let (options, _) = run_options(&["-s", "0"]);
+        assert_eq!(options.config.options.timeout, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn relay_back_zero_is_none() {
+        assert_eq!(run_options(&["-b", "0"]).0.config.relay_back, None);
+        assert_eq!(run_options(&["-b", "2"]).0.config.relay_back, Some(2));
+    }
+
+    #[test]
+    fn five_outputs_are_taken() {
+        let args = ["-out", "tcpsvr://:1"].repeat(5);
+        let (options, _) = run_options(&args);
+        assert_eq!(options.config.outputs.len(), 5);
+    }
+
+    #[test]
+    fn help_and_version() {
+        let mut warnings = Vec::new();
+        let help = parse(&strings(&["-h"]), &mut warnings);
+        assert!(matches!(help, Ok(Command::Help)));
+        let version = parse(&strings(&["--version"]), &mut warnings);
+        assert!(matches!(version, Ok(Command::Version)));
+    }
+
+    fn error_of(args: &[&str]) -> String {
+        match parse(&strings(args), &mut Vec::new()) {
+            Err(error) => error.to_string(),
+            Ok(command) => panic!("no error: {command:?}"),
+        }
+    }
+
+    #[test]
+    fn option_errors_name_the_option() {
+        assert_eq!(error_of(&["-zz"]), "unknown option: -zz");
+        assert_eq!(error_of(&["-s"]), "option needs a value: -s");
+        assert_eq!(
+            error_of(&["-s", "abc"]),
+            "value of -s is not a whole number: abc"
+        );
+        assert_eq!(
+            error_of(&["-s", "-1"]),
+            "value of -s is not a whole number: -1"
+        );
+        assert_eq!(error_of(&["-b", ""]), "value of -b is not a whole number: ");
+    }
+
+    #[test]
+    fn options_not_supported_yet() {
+        // C options of `main` that this program does not have
+        // (`app/consapp/str2str/str2str.c` lines 318-368).
+        let names = [
+            "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px",
+            "-a", "-i", "-o", "-l", "-x", "-t", "-fl", "--daemon", "--deamon",
+        ];
+        for name in names {
+            assert_eq!(
+                error_of(&[name, "1004"]),
+                format!("option not supported yet: {name}")
+            );
+        }
+    }
+
+    #[test]
+    fn in_and_out_check_their_direction() {
+        // `udpcli` is output only and `udpsvr` input only (help of
+        // `app/consapp/str2str/str2str.c` lines 76-77).
+        assert_eq!(
+            error_of(&["-in", "udpcli://192.0.2.7:1"]),
+            "-in: stream udpcli cannot be used as input"
+        );
+        assert_eq!(
+            error_of(&["-out", "udpsvr://:1"]),
+            "-out: stream udpsvr cannot be used as output"
+        );
+        let (options, _) = run_options(&["-in", "udpsvr://:1"]);
+        assert_eq!(options.config.input.path, StreamPath::UdpServer { port: 1 });
+    }
+
+    #[test]
+    fn path_and_format_errors() {
+        assert_eq!(
+            error_of(&["-out", "tcpsvr://:2101#rtcm3"]),
+            "format conversion not supported yet: output 1"
+        );
+        assert_eq!(
+            error_of(&["-out", "tcpsvr://:1", "-out", "tcpsvr://:2#ubx"]),
+            "format conversion not supported yet: output 2"
+        );
+        assert_eq!(
+            error_of(&["-in", "xx://y"]),
+            "-in: unknown stream scheme: xx"
+        );
+    }
+
+    #[test]
+    fn format_on_the_input_has_no_effect() {
+        let (options, _) = run_options(&["-in", "tcpsvr://:2101#rtcm3"]);
+        assert_eq!(
+            options.config.input.path,
+            StreamPath::TcpServer { port: 2101 }
+        );
+    }
+
+    fn gps_time(unix_secs: i64) -> Time {
+        Time::from_parts(unix_secs, 0.0).unwrap().utc_to_gps()
+    }
+
+    #[test]
+    fn status_line_has_the_c_format() {
+        // 1700000000 is 2023-11-14 22:13:20 UTC; GPS time is 18 s later.
+        let line = status_line(
+            gps_time(1_700_000_000),
+            &[StreamState::Active, StreamState::Waiting],
+            1234,
+            5678,
+            "(1) waiting... ",
+        );
+        assert_eq!(
+            line,
+            "2023/11/14 22:13:38 [CW---]       1234 B    5678 bps (1) waiting... "
+        );
+    }
+
+    #[test]
+    fn status_line_letters() {
+        let states = [
+            StreamState::Error,
+            StreamState::Closed,
+            StreamState::Connected,
+        ];
+        let line = status_line(gps_time(1_700_000_000), &states, 0, 0, "");
+        assert!(line.contains(" [E-C--] "), "{line}");
+    }
+
+    #[test]
+    fn status_line_counts_wrap_as_c_int() {
+        let time = gps_time(1_700_000_000);
+        let wrapped = status_line(time, &[], 4_294_967_301, 0, "");
+        assert!(wrapped.contains("]          5 B "), "{wrapped}");
+        let negative = status_line(time, &[], 2_147_483_648, 0, "");
+        assert!(negative.contains("] -2147483648 B "), "{negative}");
+    }
+
+    #[test]
+    fn empty_message_keeps_the_last_one() {
+        assert_eq!(next_message("(0) a ", ""), "(0) a ");
+        assert_eq!(next_message("(0) a ", "(1) b "), "(1) b ");
+    }
+
+    #[test]
+    fn set_stop_flag_ends_the_wait() {
+        let start = Instant::now();
+        assert!(wait_for_stop(
+            &AtomicBool::new(true),
+            Duration::from_secs(10)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn wait_without_stop_lasts_the_interval() {
+        let start = Instant::now();
+        assert!(!wait_for_stop(
+            &AtomicBool::new(false),
+            Duration::from_millis(50)
+        ));
+        assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn status_line_time_is_gps_time() {
+        // UTC 2023-11-14 22:13:20 is 1700000000 s after 1970. The last leap second
+        // of the table (2017-01-01) makes GPS time 18 s ahead, so 22:13:38.
+        let clock = Time::from_parts(1_700_000_000, 0.0).unwrap();
+        let line = status_line(status_time(clock), &[], 0, 0, "");
+        assert!(line.starts_with("2023/11/14 22:13:38 ["), "{line}");
+    }
+}
