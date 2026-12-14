@@ -1,0 +1,4 @@
+GET /MOUNT HTTP/1.0
+User-Agent: NTRIP RTKLIB/EX_2.5.1
+Authorization: Basic dXNlcjpwdw==
+
