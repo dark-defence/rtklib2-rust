@@ -4394,9 +4394,9 @@ Input
     # script end
 
 Runs
-  Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
-  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the checkout for these runs). The
+  Date of the runs: 2026-12-09; d1: 2026-12-14. Platform: as section 3. Program: build
+  of section 10 ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The
+  working folder is the repository root (the root of the checkout for these runs). The
   programs are called by absolute path. <bin> and <out> are as in section
   10: <out> is a new empty folder outside the repository. The input path is exactly
   testdata/rtcm/<file>: convbin writes it into the header line "log:" of every file
@@ -4452,9 +4452,9 @@ the time of the first run)
   logs of the runs are not stored.
 
 Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
-header line "PGM / RUN BY / DATE" of every file. A second run of t1, t2, g1, g2 gives
-files equal to the stored ones after the sed command of that item (cmp status 0 for
-each of the 6 files), and a second run of f1 and f2 gives frame lists equal to the
+header line "PGM / RUN BY / DATE" of every file. A second run of t1, t2, g1, g2 and d1
+gives files equal to the stored ones after the sed command of that item (cmp status 0
+for each of the 7 files), and a second run of f1 and f2 gives frame lists equal to the
 stored ones (cmp status 0). The files have only LF line ends.
 
 GPS week. As "GPS week" in section 10, with the weeks of these files. adjgpsweek
