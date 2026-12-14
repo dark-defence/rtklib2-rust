@@ -235,6 +235,17 @@ pub(super) fn satellite_states(
         .collect()
 }
 
+/// Whether the pseudorange of the transmission time ([`satellite_states`]) of each satellite
+/// of `epoch` is finite or missing. Without a code selection it can be one of a frequency
+/// index of 4 or more, which no record slot holds ([`SatObs::first_pseudorange`]).
+fn transmission_pseudoranges_are_finite(epoch: &ObsEpoch) -> bool {
+    let selection = epoch.code_selection.as_ref();
+    epoch.satellites.iter().all(|sat| {
+        sat.transmission_pseudorange(selection)
+            .is_none_or(f64::is_finite)
+    })
+}
+
 /// One epoch. C: `rtkpos`, `src/rtkpos.c:2346-2457`. See [`Rtk::solve`] for the rules of the
 /// result.
 pub(super) fn solve(
@@ -257,8 +268,16 @@ pub(super) fn solve(
     let mut obs = records(&rover, Receiver::Rover);
     let rover_count = obs.len();
     obs.extend(records(&base, Receiver::Base));
-    // known difference D20 of `rtklib2_core::rtk`: a value that is not finite is refused first
-    if !obs.iter().all(ObsRecord::is_finite) || !base_position.iter().all(|v| v.is_finite()) {
+    // known difference D20 of `rtklib2_core::rtk`: a value that is not finite is refused
+    // first. This check reads each value that a step reads from the two epochs: the slots of
+    // the records and the pseudoranges of the transmission times. The saved base epoch of the
+    // interpolation is a copy of `base`, so a later call reads from it only values that this
+    // check has read.
+    if !obs.iter().all(ObsRecord::is_finite)
+        || !transmission_pseudoranges_are_finite(&rover)
+        || !transmission_pseudoranges_are_finite(&base)
+        || !base_position.iter().all(|v| v.is_finite())
+    {
         rtk.events.push(RtkEvent::NotFinite);
         return Err(Error::NotFinite);
     }

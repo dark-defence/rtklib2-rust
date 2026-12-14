@@ -92,17 +92,23 @@
 //! offset cancels in the double difference (1327): the float position is the same except in the
 //! last bits, but the bias values and the events (C 747, 851) can differ.
 //!
-//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase, Doppler
-//! or SNR of a record of the systems, a record time or a base position that is not finite gives
-//! [`Error::NotFinite`] before any step. A call that ends with a value that is not finite in
-//! the states, their covariance, the satellite tracks, the solution or the time since the last
-//! epoch gives [`Error::NotFinite`] in place of its result, and the engine goes back to the
-//! state of before the call. C tests no value: a NaN phase gives a NaN bias in `udbias`, the
-//! offset of lines 906-916 (`src/rtkpos.c`) adds it to every phase bias of the frequency,
-//! `filter` (`src/rtkcmn.c:1479-1503`) and the copy of lines 2124-2125 store NaN states, C
-//! prints a solution line with NaN values, and `pntpos` of the next epoch starts from that
-//! position (`src/pntpos.c:413`) and fails. The results differ only where C holds a value that
-//! is not finite.
+//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase,
+//! Doppler or SNR of a record of the systems, the pseudorange that gives the transmission
+//! time of a satellite of the systems, a record time or a base position that is not finite
+//! gives [`Error::NotFinite`] before any step. A call that ends with a value that is not
+//! finite in the states, their covariance, the satellite tracks, the solution or the time
+//! since the last epoch gives [`Error::NotFinite`] in place of its result, and the engine
+//! goes back to the state of before the call. C tests no value: a NaN phase gives a NaN bias
+//! in `udbias`, the offset of `src/rtkpos.c:906-916` adds it to every phase bias of the
+//! frequency, `filter` (`src/rtkcmn.c:1479-1503`) and the copy of `src/rtkpos.c:2124-2125`
+//! store NaN states, C prints a solution line with NaN values, and `pntpos` of the next epoch
+//! starts from that position (`src/pntpos.c:413`) and fails. On data where every value is
+//! finite the results are those of C. A refused value can also be one that C does not keep,
+//! for example a Doppler: C `estvel` then gives no velocity (`src/pntpos.c:608-630`) and the
+//! slip test by Doppler skips it (`src/rtkpos.c:780`, `796`), so C writes its usual solution
+//! line. Another is a pseudorange of a frequency index of 4 or more: in data without a code
+//! selection the port takes it for the transmission time of a satellite with no pseudorange
+//! of a lower index, and C does not read it (`src/ephemeris.c:797`).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -320,7 +326,8 @@ impl Rtk {
     /// [`Error::NoObservations`] and changes no state of the engine: the satellites and the
     /// states stay, and the events, the double differences and the baseline rows of the call
     /// are empty (known difference D15 of this engine). A value that is not finite (NaN or
-    /// infinity) in a record of the systems (pseudorange, phase, Doppler, SNR, time) or in
+    /// infinity) in a record of the systems (pseudorange, phase, Doppler, SNR, time), in the
+    /// pseudorange that gives the transmission time of a satellite of the systems, or in
     /// `base_position` gives [`Error::NotFinite`] before any step. A call that would end with a
     /// value that is not finite in the states, the satellite tracks, the solution or the time
     /// since the last epoch gives [`Error::NotFinite`] in place of its result. In both cases the
