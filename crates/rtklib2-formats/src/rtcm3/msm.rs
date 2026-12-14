@@ -111,3 +111,52 @@ pub(crate) fn signal_code(system: System, id: u8) -> Option<Code> {
     let index = usize::from(id).checked_sub(1)?;
     Code::from_rinex(signal_table(system).get(index)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Source of the expected values: the tables `msm_sig_*` of
+    // `reference/RTKLIB-EX/src/rtcm3.c:83-126`; the id is the position in the table plus 1.
+
+    /// The GPS ids: 2 is L1 C, 3 is L1 P, 10 is L2 W, 23 is L5 Q, 32 is L1 X; ids 1, 5 and 25
+    /// have an empty text and no code.
+    #[test]
+    fn gps_ids_give_the_c_codes() {
+        let g = |id| signal_code(System::Gps, id);
+        assert_eq!(g(2), Some(Code::L1C));
+        assert_eq!(g(3), Some(Code::L1P));
+        assert_eq!(g(10), Some(Code::L2W));
+        assert_eq!(g(23), Some(Code::L5Q));
+        assert_eq!(g(32), Some(Code::L1X));
+        assert_eq!(g(1), None);
+        assert_eq!(g(5), None);
+        assert_eq!(g(25), None);
+    }
+
+    /// An id of 0 or above 32 has no code.
+    #[test]
+    fn ids_out_of_range_have_no_code() {
+        for system in [System::Gps, System::BeiDou, System::Navic] {
+            assert_eq!(signal_code(system, 0), None);
+            assert_eq!(signal_code(system, 33), None);
+        }
+    }
+
+    /// The other systems at some listed ids (C tables, lines 89-126).
+    #[test]
+    fn other_systems_give_the_c_codes() {
+        assert_eq!(signal_code(System::Glonass, 8), Some(Code::L2C));
+        assert_eq!(signal_code(System::Glonass, 24), Some(Code::L6X));
+        assert_eq!(signal_code(System::Galileo, 3), Some(Code::L1A));
+        assert_eq!(signal_code(System::Galileo, 24), Some(Code::L5X));
+        assert_eq!(signal_code(System::Qzss, 5), Some(Code::L1E));
+        assert_eq!(signal_code(System::Qzss, 32), Some(Code::L1X));
+        assert_eq!(signal_code(System::Sbas, 2), Some(Code::L1C));
+        assert_eq!(signal_code(System::Sbas, 24), Some(Code::L5X));
+        assert_eq!(signal_code(System::BeiDou, 2), Some(Code::L2I));
+        assert_eq!(signal_code(System::BeiDou, 26), Some(Code::L7P));
+        assert_eq!(signal_code(System::Navic, 8), Some(Code::L9A));
+        assert_eq!(signal_code(System::Navic, 25), Some(Code::L5X));
+    }
+}
