@@ -60,8 +60,7 @@ pub enum Error {
         reason: &'static str,
     },
     /// Observation types of a RINEX observation header do not fit its
-    /// version, a type text is not valid, or the value of `-f` for the type
-    /// selection is outside 1 to 7.
+    /// version, or the value of `-f` for the type selection is outside 1 to 7.
     ObsTypes {
         /// What is wrong.
         reason: &'static str,
@@ -93,6 +92,14 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A text is not an observation type that the RINEX observation writer can
+    /// write: RINEX 3 needs `C`, `L`, `D` or `S` and a RINEX 3.04 code (`C1C`);
+    /// RINEX 2 needs `C`, `P`, `L`, `D` or `S` and a band digit `1` to `9` or a
+    /// letter `A` to `D` (`C1`, `LA`).
+    ObservationType {
+        /// The text as given.
+        text: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -122,6 +129,9 @@ impl fmt::Display for Error {
             Error::SignalMask { token } => write!(f, "signal mask token '{token}' is not valid"),
             Error::Rtcm3 { number, reason } => write!(f, "RTCM 3 message {number}: {reason}"),
             Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
+            Error::ObservationType { text } => {
+                write!(f, "observation type '{text}' is not valid")
+            }
         }
     }
 }
