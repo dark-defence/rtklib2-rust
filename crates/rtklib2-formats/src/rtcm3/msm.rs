@@ -406,4 +406,120 @@ mod tests {
         let slots = signal_index(System::Gps, &codes(System::Gps, &[1, 2]));
         assert_eq!(slots, [None, Some(0)]);
     }
+
+    /// Writes the fields of a payload in order, most significant bit first (the payload
+    /// starts with the message number).
+    struct Payload {
+        bytes: Vec<u8>,
+        pos: usize,
+    }
+
+    impl Payload {
+        fn new(size: usize, number: u16) -> Payload {
+            let mut payload = Payload {
+                bytes: alloc::vec![0; size],
+                pos: 0,
+            };
+            payload.put(12, u32::from(number));
+            payload
+        }
+
+        fn put(&mut self, len: usize, value: u32) {
+            set_bitu(&mut self.bytes, self.pos, len, value).unwrap();
+            self.pos += len;
+        }
+
+        fn frame(&self) -> Rtcm3Frame {
+            Rtcm3Frame::from_payload(&self.bytes).unwrap()
+        }
+    }
+
+    /// The header of an MSM message for `time_field` (30 bits; GLONASS: day 0 and 27 bits),
+    /// satellite ids `sats`, signal ids `sigs` and the cell mask `cells` (one 0/1 per cell).
+    fn header(size: usize, number: u16, glonass: bool, time_field: u32, sync: u32) -> Payload {
+        let mut payload = Payload::new(size, number);
+        payload.put(12, 611);
+        if glonass {
+            payload.put(3, 0);
+            payload.put(27, time_field);
+        } else {
+            payload.put(30, time_field);
+        }
+        payload.put(1, sync);
+        payload.put(18, 0);
+        payload
+    }
+
+    /// Writes the masks and the cell mask after `header`.
+    fn masks(payload: &mut Payload, sats: &[u8], sigs: &[u8], cells: &[u32]) {
+        for id in 1..=64 {
+            payload.put(1, u32::from(sats.contains(&id)));
+        }
+        for id in 1..=32 {
+            payload.put(1, u32::from(sigs.contains(&id)));
+        }
+        for &cell in cells {
+            payload.put(1, cell);
+        }
+    }
+
+    fn gps_decoder() -> Rtcm3Decoder {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(1562, 515_220.0).unwrap());
+        decoder
+    }
+
+    /// 36 + 157 bits of header and a 6-cell mask: 3 satellites, 2 signals: 193 + 6 = 199 bits,
+    /// 25 bytes with the 3 header bytes, so 22 payload bytes.
+    const HEAD_SIZE: usize = 22;
+
+    /// The fields of the header: the ids of the masks, the cell mask with its count (the
+    /// cell mask `1 0 1 1 1 0` has 4 cells), the flag, and the end of the header (36 + 157 +
+    /// 6 = 199).
+    #[test]
+    fn head_gives_the_masks_and_the_cells() {
+        let mut payload = header(HEAD_SIZE, 1077, false, 515_221_000, 1);
+        masks(&mut payload, &[3, 7, 64], &[2, 32], &[1, 0, 1, 1, 1, 0]);
+        let mut decoder = gps_decoder();
+        let head = decoder
+            .decode_msm_head(&payload.frame(), System::Gps)
+            .unwrap();
+        assert!(head.sync);
+        assert_eq!(head.satellites, [3, 7, 64]);
+        assert_eq!(head.signals, [2, 32]);
+        assert_eq!(head.cells, [true, false, true, true, true, false]);
+        assert_eq!(head.cell_count, 4);
+        assert_eq!(head.end, 199);
+        assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
+    }
+
+    /// BeiDou adds 14 s to the time of week before the week is completed (`src/rtcm3.c:2300`):
+    /// 515220000 ms is 515220 s, so the time is 515234 s.
+    #[test]
+    fn beidou_time_is_14_seconds_later() {
+        let mut payload = header(HEAD_SIZE, 1127, false, 515_220_000, 0);
+        masks(&mut payload, &[1, 2, 3], &[2, 3], &[1, 1, 1, 1, 1, 1]);
+        let mut decoder = gps_decoder();
+        decoder
+            .decode_msm_head(&payload.frame(), System::BeiDou)
+            .unwrap();
+        assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_234.0));
+    }
+
+    /// The GLONASS time of day 7600000 ms is 7600 s of GLONASS time: with the decoder at GPS
+    /// 2009-12-18 23:07:00 the time is GPS 23:06:55 (the hand values of `adjday_glot`).
+    #[test]
+    fn glonass_time_of_day_is_completed_from_the_decoder() {
+        let mut payload = header(HEAD_SIZE, 1087, true, 7_600_000, 0);
+        masks(&mut payload, &[1, 2, 3], &[2, 3], &[1, 1, 1, 1, 1, 1]);
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+        decoder
+            .decode_msm_head(&payload.frame(), System::Glonass)
+            .unwrap();
+        assert_eq!(
+            decoder.time().unwrap().to_calendar(),
+            [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
+        );
+    }
 }
