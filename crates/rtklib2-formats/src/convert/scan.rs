@@ -181,3 +181,104 @@ impl Collected {
         }
     }
 }
+
+/// Pass 1: reads the inputs in order and collects what the headers need. C: `scan_file`,
+/// `src/convrnx.c:756-869`, with the start of `convrnx_s` before it
+/// (`src/convrnx.c:1322-1331`).
+///
+/// A message is skipped while the time of the input is before the start time, and the
+/// scan of an input stops when the time reaches the end time (`src/convrnx.c:775-776`);
+/// the messages of the stop and of the skip are still decoded, so their navigation data
+/// count. C goes on with the next input after a stop.
+///
+/// The code of the GLONASS channels follows the order of C: the channels of the options
+/// first, then the channel of the receiver messages for a slot with none, then the
+/// channel of the last GLONASS ephemeris of the slot (`src/convrnx.c:1328-1330`,
+/// `src/rcv/ublox.c:472-474`, `src/convrnx.c:858-860`).
+fn collect(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+) -> Result<Collected, Error> {
+    let mut stream = InputStream::new(format, options);
+    if let Some(start) = options.start {
+        stream.set_time(Some(start - 1.0)); // src/convrnx.c:1325
+    }
+    let mut collected = Collected {
+        seen: Vec::new(),
+        codes: BTreeSet::new(),
+        with_data: vec![false; inputs.len()],
+        epochs: Vec::new(),
+        glonass_table: [0; GLONASS_SLOTS],
+        ephemeris_channels: [None; GLONASS_SLOTS],
+        klobuchars: Klobuchars::default(),
+        galileo: None,
+        first_time: None,
+    };
+    for &(slot_number, channel) in &options.glonass_channels {
+        let slot = usize::from(slot_number).checked_sub(1);
+        if let Some(place) = slot.and_then(|slot| collected.glonass_table.get_mut(slot)) {
+            *place = channel.saturating_add(GLONASS_CHANNEL_OFFSET);
+        }
+    }
+    for (index, input) in inputs.iter().enumerate() {
+        stream.open(*input)?;
+        while let Some(events) = stream.next()? {
+            let time = stream.time();
+            for event in &events {
+                if let RawEvent::Navigation(navigation) = event {
+                    collected.take_navigation(navigation);
+                }
+            }
+            let stop = reached_end(time, options.end, options.tolerance);
+            for event in &events {
+                if let RawEvent::Epoch(epoch) = event {
+                    if !stop && !epoch.satellites.is_empty() {
+                        collected.epochs.push((index, epoch.time));
+                    }
+                }
+            }
+            if before_start(time, options.start, options.tolerance) {
+                continue;
+            }
+            if stop {
+                break;
+            }
+            collected.with_data[index] = true;
+            for event in &events {
+                if let RawEvent::Epoch(epoch) = event {
+                    collected.take_epoch(epoch, &options.systems);
+                }
+            }
+        }
+        stream.close();
+    }
+    collected.finish_glonass(&stream);
+    collected.galileo = stream
+        .decoder()
+        .galileo_ionosphere()
+        .map(|values| values.ai);
+    collected.first_time = stream.first_time();
+    Ok(collected)
+}
+
+impl Collected {
+    /// Fills the GLONASS table at the end of the scan: the channel of the receiver
+    /// messages where the table has none, then the channel of the last ephemeris of each
+    /// slot, which wins over both.
+    fn finish_glonass(&mut self, stream: &InputStream<'_>) {
+        for (index, place) in self.glonass_table.iter_mut().enumerate() {
+            let satellite = u8::try_from(index + 1)
+                .ok()
+                .and_then(|prn| Satellite::new(System::Glonass, prn).ok());
+            let channel =
+                satellite.and_then(|satellite| stream.decoder().glonass_channel(satellite));
+            if let (0, Some(channel)) = (*place, channel) {
+                *place = channel + GLONASS_CHANNEL_OFFSET;
+            }
+            if let Some(channel) = self.ephemeris_channels[index] {
+                *place = channel.saturating_add(GLONASS_CHANNEL_OFFSET);
+            }
+        }
+    }
+}
