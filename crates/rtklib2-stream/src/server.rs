@@ -25,12 +25,14 @@
 //!   with the default rate, one with the rate written) clash here and not in C. Limits
 //!   of the file compare: a path that names no regular file (a folder, a device such
 //!   as `/dev/null`, a pipe), or that the system cannot look up, is left out, and its
-//!   open gives its error. An existing file is known on Unix by its device and inode
-//!   number, so every link is found; on other systems by its canonical path
-//!   (`std::fs::canonicalize`), so symbolic links and letter case are found and hard
-//!   links are not. A file that does not exist yet is known by the nearest folder
-//!   above it that exists and the names below that folder, with `.` and `..` applied,
-//!   and a symbolic link whose target does not exist yet by its target text: the open
+//!   open decides. An existing file is known on Unix by its device and inode number,
+//!   so every link is found; on other systems by its canonical path
+//!   (`std::fs::canonicalize`), so symbolic links and letter case are found, and hard
+//!   links and a file whose canonical path the system cannot give are not. One file
+//!   that two file systems show (for example a network share of a local folder) is not
+//!   found. A file that does not exist yet is known by the nearest folder above it
+//!   that exists and the names below that folder, with `.` and `..` applied, and a
+//!   symbolic link whose target does not exist yet by its target text: the open
 //!   follows that link once an earlier open has made a folder on the way. Two names
 //!   of one new file that differ only in letter case or Unicode form on a file system
 //!   that ignores these are not found, and both streams write the one new file. A

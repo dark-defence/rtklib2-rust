@@ -131,17 +131,18 @@ fn exists(path: &Path) -> Option<bool> {
     }
 }
 
-/// Most symbolic links that [`file_id`] follows in one path. It is above the most
-/// links that Linux (40, `MAXSYMLINKS` of `include/linux/namei.h`) and macOS (32,
-/// `MAXSYMLINKS` of `sys/param.h`) follow in one path: the open of a path with more
-/// links fails.
+/// Most symbolic links with a missing target that [`file_id`] follows by their text in
+/// one path; the system follows the other links. It is above the most links that Linux
+/// (40, `MAXSYMLINKS` of `include/linux/namei.h`) and macOS (32, `MAXSYMLINKS` of
+/// `sys/param.h`) follow in one path: the open of a path with more links fails.
 const MAX_LINKS: usize = 64;
 
 /// The file that `path` names, with no change on disk. `None` for a path that names no
 /// regular file (a folder, a device, a pipe), for a path below a regular file, and for
 /// a path that the system cannot look up (an error other than not found): the open
-/// gives its own error then. A symbolic link whose target does not exist yet is
-/// followed by its text, as the open follows it.
+/// decides then. On systems other than Unix also `None` when the system cannot give
+/// the canonical path of the file or of its folder. A symbolic link whose target does
+/// not exist yet is followed by its text, as the open follows it.
 pub(crate) fn file_id(path: &str) -> Option<FileId> {
     let mut path = std::path::absolute(path).ok()?;
     let mut links = 0;
