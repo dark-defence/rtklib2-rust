@@ -2,126 +2,155 @@
 //!
 //! The stored file `testdata/reference/rnx2rtcm_eph.rtcm3` holds the frames that C wrote for
 //! the messages 1019, 1020, 1042, 1044, 1045 and 1046 from the public RINEX files of station
-//! STR1. The check `eph_frames_equal_c_rnx2rtcm` decodes each frame, hands the record to the
-//! encoder and compares the encoded bytes with the C frame. A frame that the decoder drops as
-//! unchanged is counted and not encoded: C writes the frame of a record that came from a
-//! RINEX file, and the decoder keeps only the first of equal records, as C does without the
-//! option `-EPHALL`. The build of `rnx2rtcm` and the run are in the section "Build of
+//! STR1. The check `eph_frames_equal_c_rnx2rtcm` gives the encoder the records of the same
+//! RINEX navigation file, one at a time, and compares its frames with the C frames. The
+//! build of `rnx2rtcm`, the run and the rules of the check are in the section "Build of
 //! rnx2rtcm and run for the RTCM 3 ephemeris encoders" of `testdata/reference/commands.txt`.
 
 mod common;
 
-use rtklib2_core::time::Time;
-use rtklib2_formats::navmsg::NavEvent;
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Output};
+use rtklib2_formats::Error;
+use rtklib2_formats::rinex::read_nav;
+use rtklib2_formats::rtcm3::Rtcm3Encoder;
+use std::collections::BTreeMap;
 
-/// The message numbers that the C run wrote.
-const NUMBERS: [u16; 6] = [1019, 1020, 1042, 1044, 1045, 1046];
+/// The navigation file of the C run.
+const NAV_FILE: &str = "rinex/STR100AUS_R_20263000000_01D_MN.rnx";
 
-/// The time of the decoder: noon of the day of the RINEX data, 2026-10-27 (day 300). The
-/// decoder puts the time of day of a GLONASS record on the day nearest to its time
-/// (`src/rtcm3.c:943-950`), so noon gives every record of the day its own day, which `NT`
-/// of the frame holds.
-const DATA_TIME: [f64; 6] = [2026.0, 10.0, 27.0, 12.0, 0.0, 0.0];
+/// The label that ends the header of a RINEX file.
+const END_OF_HEADER: &str = "END OF HEADER";
 
-/// Bits of the frame header before the payload.
-const HEADER_BITS: usize = 24;
+/// First column (0-based) of the label of a header line.
+const LABEL_COLUMN: usize = 60;
 
-/// Start (in payload bits) and width of the 2 bits `M` of message 1020. The message number
-/// takes 12 bits and the fields before `M` take 267 more (`src/rtcm3e.c:938-968`: 36 for the
-/// first fields, 3 times 56 for the axes, then 1, 11, 2, 1, 22, 5, 5, 1, 4 and 11).
-const M_1020: (usize, usize) = (12 + 267, 2);
+/// Records of the file: GPS 185, GLONASS 450, Galileo 2230, BeiDou 458, QZSS 132, NavIC 12.
+const RECORDS: usize = 3467;
 
-/// Place of `M` in the status flags of a GLONASS record: bits 7 and 8 (`src/rtcm3e.c:931`).
-const M_FLAGS_SHIFT: u32 = 7;
+/// The messages that C asks for a Kepler record: the list of `-typ` without 1020 (C
+/// `is_nav`, `util/rnx2rtcm/rnx2rtcm.c:33-36`, loop at `145-149`).
+const KEPLER_NUMBERS: [u16; 5] = [1019, 1042, 1044, 1045, 1046];
 
-/// Start (in payload bits) and width of the field `iode` of message 1042: the number 12,
-/// the PRN 6, the week 13, `sva` 4 and `idot` 14 come first (`src/rtcm3e.c:1336-1341`).
-const IODE_1042: (usize, usize) = (12 + 6 + 13 + 4 + 14, 5);
+/// The message that C asks for a GLONASS record (`is_gnav`, `38`, loop at `162-166`).
+const GLONASS_NUMBER: u16 = 1020;
 
-/// The unsigned field `(start, width)` of a frame, from its bytes.
-fn field_of_frame(bytes: &[u8], (start, width): (usize, usize)) -> u32 {
-    (HEADER_BITS + start..HEADER_BITS + start + width).fold(0, |value, bit| {
-        (value << 1) | u32::from((bytes[bit / 8] >> (7 - bit % 8)) & 1)
-    })
-}
+/// The frames that C wrote, per message number: the count that C prints (`281-288`).
+const C_FRAMES: [(u16, usize); 6] = [
+    (1019, 185),
+    (1020, 450),
+    (1042, 458),
+    (1044, 132),
+    (1045, 1059),
+    (1046, 1164),
+];
 
-/// The record that C had, when the decoder cannot give it back. C reads 2 bits at the place of
-/// the top bits of `NT` instead of `M` (`src/rtcm3.c:924`) and skips the 5 bits `iode` of
-/// message 1042 (`src/rtcm3.c:1473`), so these two values do not survive the decoder. The
-/// check takes them from the C frame and sets them in the record before it encodes.
-fn restore_c_fields(number: u16, bytes: &[u8], event: &mut NavEvent) {
-    match event {
-        NavEvent::GlonassEphemeris(eph) => {
-            let m = field_of_frame(bytes, M_1020) as i32;
-            let flags = eph.flags.expect("flags") & !(3 << M_FLAGS_SHIFT);
-            eph.flags = Some(flags | (m << M_FLAGS_SHIFT));
+/// Frames of the test that C does not write: before it writes, C drops 7 of the 3017 records
+/// of the other systems as duplicates (`uniqnav`, `util/rnx2rtcm/rnx2rtcm.c:362`). They are
+/// Galileo I/NAV records, so the 7 frames are of message 1046.
+const LEFT_OVER: usize = 7;
+
+/// The message of the left-over frames.
+const LEFT_OVER_NUMBER: u16 = 1046;
+
+/// The header text and the text of each record of the navigation file.
+fn split_nav(text: &str) -> (String, Vec<String>) {
+    let mut header = String::new();
+    let mut records: Vec<String> = Vec::new();
+    let mut in_header = true;
+    for line in text.split_inclusive('\n') {
+        if in_header {
+            header.push_str(line);
+            in_header = !line
+                .get(LABEL_COLUMN..)
+                .is_some_and(|label| label.starts_with(END_OF_HEADER));
+        } else if line.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
+            records.push(line.to_string());
+        } else {
+            records.last_mut().expect("record").push_str(line);
         }
-        NavEvent::Ephemeris(eph) if number == 1042 => {
-            eph.iode = field_of_frame(bytes, IODE_1042) as i32;
-        }
-        _ => {}
     }
+    (header, records)
 }
 
-/// Every frame of the C output, decoded and encoded again, gives the C bytes.
+/// The frames of the messages `numbers` that a new encoder writes for the record `text`, as
+/// `(number, bytes)`. An error that says "no frame" for its own message is no frame.
+fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>)> {
+    let nav = read_nav(format!("{header}{text}").as_bytes()).expect("record");
+    assert_eq!(
+        nav.ephemerides().len() + nav.glonass_ephemerides().len(),
+        1,
+        "record {index}: one record"
+    );
+    let mut encoder = Rtcm3Encoder::new();
+    let numbers: &[u16] = if let Some(eph) = nav.ephemerides().first() {
+        encoder.set_ephemeris(eph.clone());
+        &KEPLER_NUMBERS
+    } else {
+        let glonass = &nav.glonass_ephemerides()[0];
+        // RINEX 3.04 has no status flags, accuracy or `dtaun`: C reads them only from 3.05 on
+        // (`src/rinex.c:1352-1356`) and holds 0.
+        assert!(
+            glonass.flags.is_none() && glonass.sva.is_none() && glonass.dtaun.is_none(),
+            "record {index}: RINEX 3.04 GLONASS record"
+        );
+        encoder.set_glonass_ephemeris(glonass.clone());
+        &[GLONASS_NUMBER]
+    };
+    let mut frames = Vec::new();
+    for &number in numbers {
+        match encoder.encode(number, false) {
+            Ok(frame) => frames.push((number, frame.to_bytes())),
+            Err(Error::Rtcm3 { number: found, .. }) if found == number => {}
+            other => panic!("record {index}, message {number}: {other:?}"),
+        }
+    }
+    frames
+}
+
+/// Each frame that C wrote equals one frame of the encoder, and the encoder has 7 more, all
+/// of message 1046.
 #[test]
 fn eph_frames_equal_c_rnx2rtcm() {
+    let text = std::fs::read_to_string(common::testdata(NAV_FILE)).expect("navigation file");
+    let (header, records) = split_nav(&text);
+    assert_eq!(records.len(), RECORDS);
     let bytes = common::read_bytes("reference/rnx2rtcm_eph.rtcm3");
-    let (frames, reader) = common::read_rtcm3_frames(&bytes, bytes.len());
+    let (c_frames, reader) = common::read_rtcm3_frames(&bytes, bytes.len());
     assert_eq!(reader.stats().bad_crc, 0, "the C output has no bad frame");
-    let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(DATA_TIME).expect("time"));
-    let mut encoder = Rtcm3Encoder::new();
-    let mut encoded = [0_usize; NUMBERS.len()];
-    let mut unchanged = [0_usize; NUMBERS.len()];
-    for (index, frame) in frames.iter().enumerate() {
-        let number = frame.number();
-        let slot = NUMBERS
+    for (number, count) in C_FRAMES {
+        let found = c_frames
             .iter()
-            .position(|&known| known == number)
-            .unwrap_or_else(|| panic!("frame {index}: number {number} was not asked from C"));
-        match decoder.decode_frame(frame) {
-            Ok(Rtcm3Output::Navigation(mut event)) => {
-                restore_c_fields(number, &frame.to_bytes(), &mut event);
-                match event {
-                    NavEvent::Ephemeris(eph) => encoder.set_ephemeris(eph),
-                    NavEvent::GlonassEphemeris(eph) => encoder.set_glonass_ephemeris(eph),
-                    other => panic!("frame {index}, message {number}: {other:?}"),
-                }
-            }
-            Ok(Rtcm3Output::NoData) => {
-                unchanged[slot] += 1;
-                continue;
-            }
-            other => panic!("frame {index}, message {number}: {other:?}"),
+            .filter(|frame| frame.number() == number)
+            .count();
+        assert_eq!(found, count, "C frames of message {number}");
+    }
+    let mut test_frames: BTreeMap<(u16, Vec<u8>), usize> = BTreeMap::new();
+    let mut test_count = BTreeMap::new();
+    for (index, record) in records.iter().enumerate() {
+        for (number, frame) in frames_of_record(index, &header, record) {
+            *test_count.entry(number).or_insert(0_usize) += 1;
+            *test_frames.entry((number, frame)).or_insert(0) += 1;
         }
-        let written = encoder
-            .encode(number, false)
-            .unwrap_or_else(|error| panic!("frame {index}, message {number}: {error:?}"));
-        assert_eq!(
-            written.to_bytes(),
-            frame.to_bytes(),
-            "frame {index}, message {number}: bytes differ from C"
-        );
-        encoded[slot] += 1;
     }
-    for (slot, number) in NUMBERS.iter().enumerate() {
+    for (index, frame) in c_frames.iter().enumerate() {
+        let key = (frame.number(), frame.to_bytes());
+        match test_frames.get_mut(&key) {
+            Some(left) if *left > 0 => *left -= 1,
+            _ => panic!(
+                "frame {index}, message {}: no record gives the C bytes",
+                frame.number()
+            ),
+        }
+    }
+    for (number, count) in C_FRAMES {
         println!(
-            "message {number}: {} frames, {} encoded, {} unchanged",
-            encoded[slot] + unchanged[slot],
-            encoded[slot],
-            unchanged[slot]
+            "message {number}: C {count} frames, test {} frames",
+            test_count.get(&number).copied().unwrap_or(0)
         );
-        assert!(encoded[slot] > 0, "message {number} has no encoded frame");
     }
-    let (total_encoded, total_unchanged) = (
-        encoded.iter().sum::<usize>(),
-        unchanged.iter().sum::<usize>(),
-    );
-    println!(
-        "frames {}, encoded {total_encoded}, unchanged {total_unchanged}",
-        frames.len()
-    );
-    assert_eq!(total_encoded + total_unchanged, frames.len());
+    let left: Vec<u16> = test_frames
+        .iter()
+        .flat_map(|((number, _), count)| std::iter::repeat_n(*number, *count))
+        .collect();
+    println!("left over: {}", left.len());
+    assert_eq!(left, vec![LEFT_OVER_NUMBER; LEFT_OVER], "left-over frames");
 }
