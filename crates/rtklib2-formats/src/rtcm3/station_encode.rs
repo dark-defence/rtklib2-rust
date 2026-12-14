@@ -61,7 +61,8 @@ const SIGNAL_MASK: u32 = 15;
 /// `src/rtcm3e.c:2629`).
 const BIAS_MAX: i64 = 32767;
 
-/// The reason of the error for a position that the 38-bit field cannot hold (KD-RW2).
+/// The reason of the error for a position that the 38-bit field cannot hold (KD-RW2 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`).
 const REASON_POSITION: &str = "station position is not finite or is outside the 38-bit field";
 
 /// Writes the 38-bit field of C `set38bits` (`src/rtcm3e.c:96-102`): the value divided by
@@ -187,8 +188,9 @@ fn write_text(writer: &mut BitWriter, text: &str) {
     }
 }
 
-/// A GLONASS code-phase bias of message 1230 in units of 0.02 m (`src/rtcm3e.c:2628-2631`):
-/// the rounded bias, or -32768 (invalid) when it is outside the 16-bit field or NaN (KD-RW3).
+/// A GLONASS code-phase bias of message 1230 in units of 0.02 m (`src/rtcm3e.c:2628-2631`): the
+/// rounded bias, or -32768 (invalid) when it is outside the 16-bit field or NaN (KD-RW3 of
+/// `rtklib2_formats::rtcm3::Rtcm3Encoder`).
 fn bias_units(bias: f64) -> i32 {
     match round_i64(bias / BIAS_STEP) {
         Some(units) if units > i64::from(BIAS_INVALID) && units <= BIAS_MAX => units as i32,

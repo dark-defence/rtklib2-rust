@@ -2,7 +2,7 @@
 //!
 //! This crate reads and writes GNSS data files. It has the RINEX 2 and RINEX 3 observation
 //! reader ([`rinex::read_obs`]), the RINEX 2 and RINEX 3 navigation reader
-//! ([`rinex::read_nav`]; SBAS records are not kept, D10) and the writer of the `.pos`
+//! ([`rinex::read_nav`]; SBAS records are not kept) and the writer of the `.pos`
 //! solution file ([`pos::PosWriter`]).
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS

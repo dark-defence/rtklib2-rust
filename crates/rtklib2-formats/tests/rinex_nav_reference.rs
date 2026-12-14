@@ -298,10 +298,10 @@ fn satellite_states_match_the_c_trace() {
     assert_eq!(checked, 948);
 }
 
-// Source: the version range of the navigation reader: 2.00 to 2.99 and 3.00 to 3.05 are
-// read (tests/rinex3_nav_reference.rs); 3.06 is the first version above it (D9: C has no
-// such check and no reader of RINEX 4 navigation records). C reads the version from
-// column 0, width 9 (`src/rinex.c:673`).
+// Source: the version range of the navigation reader: 2.00 to 2.99 and 3.00 to 3.05 are read
+// (tests/rinex3_nav_reference.rs); 3.06 is the first version above it (D9 of
+// `rtklib2_formats::rinex::read_nav`: C has no such check and no reader of RINEX 4
+// navigation records). C reads the version from column 0, width 9 (`src/rinex.c:673`).
 #[test]
 fn version_3_gives_unsupported_version() {
     let text = standard_header().replacen("     2.10", "     3.06", 1);

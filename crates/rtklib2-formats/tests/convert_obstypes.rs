@@ -281,8 +281,9 @@ fn local_convert_obstypes() {
 /// The public API reports the three known differences with the C names of the values.
 #[test]
 fn public_api_errors_of_the_known_differences() {
-    // KD-OT1, KD-OT2 and KD-OT3, no C result: C skips the token, takes -f 0 as no
-    // frequency and checks RINEX 4 codes against `ver4code`.
+    // KD-OT1, KD-OT2 and KD-OT3 of `rtklib2_formats::convert::obstypes`, no C result: C
+    // skips the token, takes -f 0 as no frequency and checks RINEX 4 codes against
+    // `ver4code`.
     let result = SignalMask::only("GL1C,bad");
     assert!(matches!(&result, Err(Error::SignalMask { token }) if token == "bad"));
     let message = result.map(|_| ()).expect_err("must fail").to_string();

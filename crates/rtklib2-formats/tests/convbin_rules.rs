@@ -641,8 +641,8 @@ fn written_epochs_step_4_stops_at_maxobs() {
 }
 
 /// Source: `sig_idx`, `src/rcv/ublox.c:299`: GPS L5 I and L5 Q share slot 2. The count K1
-/// is the number of satellites with a shared slot, over all given epochs, also those that
-/// are dropped.
+/// (known difference K1 of `rtklib2_formats::ubx::rawx`) is the number of satellites with a
+/// shared slot, over all given epochs, also those that are dropped.
 #[test]
 fn written_epochs_counts_the_shared_slots() {
     let shared = || {

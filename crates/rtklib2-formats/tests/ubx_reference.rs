@@ -109,9 +109,10 @@ fn local_observations() {
     let obs = convbin::read_obs_211(&obs_file);
     let (written, shared) = convbin::written_epochs(&log.epochs, &obs.types);
 
-    // O0 premises. K2: C reads measurements only while `n<MAXOBS` (`src/rcv/ublox.c:443`)
-    // and `n` grows at `src/rcv/ublox.c:532`, so an epoch with exactly MAXOBS satellites
-    // already loses the later signals. The premise is fewer than MAXOBS satellites.
+    // O0 premises. K2 of `rtklib2_formats::ubx::rawx`: C reads measurements only while
+    // `n<MAXOBS` (`src/rcv/ublox.c:443`) and `n` grows at `src/rcv/ublox.c:532`, so an epoch
+    // with exactly MAXOBS satellites already loses the later signals. The premise is fewer than
+    // MAXOBS satellites.
     assert!(
         log.epochs
             .iter()
@@ -611,7 +612,7 @@ fn local_galileo_records() {
 
 /// The half of a week in seconds: the BDT time of week of the transmission time `ttr` is
 /// checked against `toes` within this distance (premise B0D; C `src/rcvraw.c:615-616`,
-/// `803-804`, KB1).
+/// `803-804`, KB1 of `rtklib2_formats::navmsg::beidou`).
 const HALF_WEEK_S: f64 = 302_400.0;
 
 /// Checks one value of a BeiDou record, as `same_galileo_value` does, with its own text.
@@ -629,13 +630,12 @@ fn same_beidou_value(x: f64, p: &NavValue) {
 ///
 /// B0A the log has an epoch. B0B the log has no TRK-SFRBX frame (C decodes BeiDou from it, the
 /// library does not). B0C the log has no GEO UTC page (subframe 5, page 102: C writes it past
-/// its row, KB3). B0D every event has its transmission time of week within half a week of
-/// the toe: then the week rule of the library (KB1) and the one of C give the same week (true
-/// for a time of week below 604800 s: the field has 20 bits and `to_gps_week` wraps a larger
-/// value).
-/// B1A the file has a `C` record. B1B the parsed `C` records equal the record. B1C the events
-/// equal the parsed `C` records. B2 the PRN, the time of clock and the 29 values of
-/// template (h) (`src/rinex.c:2815-2893`).
+/// its row, KB3 of `rtklib2_formats::navmsg::beidou`). B0D every event has its transmission time
+/// of week within half a week of the toe: then the week rule of the library (KB1) and the one of
+/// C give the same week (true for a time of week below 604800 s: the field has 20 bits and
+/// `to_gps_week` wraps a larger value). B1A the file has a `C` record. B1B the parsed `C`
+/// records equal the record. B1C the events equal the parsed `C` records. B2 the PRN, the time
+/// of clock and the 29 values of template (h) (`src/rinex.c:2815-2893`).
 #[test]
 #[ignore = "local data"]
 fn local_beidou_records() {
@@ -1061,9 +1061,9 @@ fn local_observations_304() {
     let (written, shared) = convbin::written_epochs_304(&log.epochs, &obs.types);
     let scanned = convbin::scanned_types_304(&log.epochs);
 
-    // H0 premises. A: K2 (`src/rcv/ublox.c:443`, `src/rcv/ublox.c:532`): an epoch with
-    // `MAXOBS` satellites already loses later signals. B: K1, no slot has two signals.
-    // C: every body line that is not an epoch line is a record line of a system.
+    // H0 premises. A: K2 (`src/rcv/ublox.c:443`, `src/rcv/ublox.c:532`): an epoch with `MAXOBS`
+    // satellites already loses later signals. B: K1 of `rtklib2_formats::ubx::rawx`, no slot has
+    // two signals. C: every body line that is not an epoch line is a record line of a system.
     assert!(
         log.epochs
             .iter()
@@ -1259,11 +1259,11 @@ fn local_spp_304_all() {
     );
 }
 
-/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and
-/// what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live
-/// code choice equals the code selection of the 3.04 reader on every epoch (KC3). B2: the
-/// GLONASS health of the log survives the file (KC2). B3: the log has records of GLONASS,
-/// Galileo and BeiDou.
+/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and what
+/// the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live code
+/// choice equals the code selection of the 3.04 reader on every epoch (KC3 of
+/// `tests/convbin/mod.rs`). B2: the GLONASS health of the log survives the file (KC2 of
+/// `tests/convbin/mod.rs`). B3: the log has records of GLONASS, Galileo and BeiDou.
 #[test]
 #[ignore = "local data"]
 fn local_live_inputs_304() {

@@ -54,8 +54,9 @@
 //!   decoder keeps both codes. No source
 //!   says whether a receiver sends two such signals in one epoch.
 //! - K2. C stops when `obs.data` holds `MAXOBS` satellite records (`n<MAXOBS`,
-//!   `src/rtklib.h:253`, `src/rcv/ublox.c:443`; `n` grows at `src/rcv/ublox.c:532`).
-//!   There is no limit here (the same as known difference K8 of the RINEX reader).
+//!   `src/rtklib.h:253`, `src/rcv/ublox.c:443`; `n` grows at `src/rcv/ublox.c:532`). There
+//!   is no limit here (the same as known difference K8 of
+//!   `rtklib2_formats::rinex::read_obs`).
 //! - K3. A time of week that is not finite or is outside +-1E9 s gives no epoch, and no
 //!   state is changed, because [`Time::from_gps_week`] rejects it. C uses tow 0 for a
 //!   value outside +-1E9, which covers +-infinity (`src/rtkcmn.c:1676`), still runs the
