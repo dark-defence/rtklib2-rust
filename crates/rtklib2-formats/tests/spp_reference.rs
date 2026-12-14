@@ -147,6 +147,16 @@ fn signal(pseudorange: Option<f64>) -> SignalObs {
     }
 }
 
+/// A copy of `epoch` where each satellite of PRN `prn` has one signal: an L1C
+/// pseudorange of `value` (see `signal`).
+fn with_pseudorange(epoch: &ObsEpoch, prn: u8, value: f64) -> ObsEpoch {
+    let mut e = epoch.clone();
+    for obs in e.satellites.iter_mut().filter(|s| s.satellite.prn() == prn) {
+        obs.signals = vec![signal(Some(value))];
+    }
+    e
+}
+
 /// Distance between two solutions (m).
 fn distance(a: &Solution, b: &Solution) -> f64 {
     a.position
@@ -434,14 +444,7 @@ fn not_finite_pseudorange_gives_an_error() {
     let epoch = &epochs[0];
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for prn in [3, 11] {
-            let mut changed = epoch.clone();
-            for obs in changed
-                .satellites
-                .iter_mut()
-                .filter(|s| s.satellite.prn() == prn)
-            {
-                obs.signals = vec![signal(Some(bad))];
-            }
+            let changed = with_pseudorange(epoch, prn, bad);
             assert!(solve_first(&changed, &nav).is_err(), "{bad} on G{prn:02}");
         }
         let mut all = epoch.clone();
@@ -532,14 +535,7 @@ fn a_pseudorange_that_is_not_finite_does_not_move_the_start() {
     let nav = spp_gps_0759_nav();
     let epoch = &epochs[0];
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let mut changed = epoch.clone();
-        for obs in changed
-            .satellites
-            .iter_mut()
-            .filter(|s| s.satellite.prn() == 11)
-        {
-            obs.signals = vec![signal(Some(bad))];
-        }
+        let changed = with_pseudorange(epoch, 11, bad);
         let mut spp = Spp::new(SppOptions::default());
         assert!(spp.solve(&changed, &nav).is_err(), "{bad}");
         assert_eq!(spp.solve(epoch, &nav), solve_first(epoch, &nav), "{bad}");
@@ -559,14 +555,7 @@ fn raim_drops_a_pseudorange_that_is_not_finite() {
         .unwrap();
     expected.raim_excluded = Some(gps(11));
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let mut changed = epoch.clone();
-        for obs in changed
-            .satellites
-            .iter_mut()
-            .filter(|s| s.satellite.prn() == 11)
-        {
-            obs.signals = vec![signal(Some(bad))];
-        }
+        let changed = with_pseudorange(epoch, 11, bad);
         let mut options = SppOptions::default();
         options.raim = true;
         let result = Spp::new(options).solve(&changed, &nav);
