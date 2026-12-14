@@ -1251,6 +1251,30 @@ mod tests {
         obs
     }
 
+    /// An engine after earlier calls: a position state, a time since the last epoch, a
+    /// solution time and an event of the last call.
+    fn used_engine(options: RtkOptions) -> Rtk {
+        let mut rtk = Rtk::new(options).unwrap();
+        rtk.states.init(StateKey::Position(0), 1.0, 900.0);
+        rtk.tt = 30.0;
+        rtk.solution.time = Some(start());
+        rtk.events.push(RtkEvent::FilterError);
+        rtk
+    }
+
+    /// Known difference D20: the call gave `NotFinite`, the events are `[NotFinite]`, there
+    /// are no rows, and the engine is `before` with these events.
+    #[track_caller]
+    fn assert_refused(rtk: &Rtk, before: &Rtk, result: Result<Solution, Error>) {
+        let mut expected = before.clone();
+        expected.events = Vec::from([RtkEvent::NotFinite]);
+        assert_eq!(result, Err(Error::NotFinite));
+        assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
+        assert!(rtk.double_differences().is_empty());
+        assert!(rtk.baseline_residuals().is_empty());
+        assert_eq!(alloc::format!("{rtk:?}"), alloc::format!("{expected:?}"));
+    }
+
     /// Known difference D20: a value that is not finite in a record of the systems, or in the
     /// base position, is refused before any step, and the engine stays as it was.
     #[test]
@@ -1269,23 +1293,14 @@ mod tests {
             |_, b, _| b.time = b.time + f64::INFINITY,
         ];
         for change in changes {
-            let mut rtk = Rtk::new(gps_only()).unwrap();
-            rtk.states.init(StateKey::Position(0), 1.0, 900.0);
-            rtk.tt = 30.0;
-            rtk.solution.time = Some(start());
-            rtk.events.push(RtkEvent::FilterError);
-            let mut expected = rtk.clone();
-            expected.events = alloc::vec![RtkEvent::NotFinite];
+            let mut rtk = used_engine(gps_only());
+            let before = rtk.clone();
             let mut rover = epoch(start(), alloc::vec![full_record(sat(System::Gps, 3))]);
             let mut base = rover.clone();
             let mut position = BASE;
             change(&mut rover, &mut base, &mut position);
             let result = rtk.solve(&rover, &base, &position, &empty_nav());
-            assert_eq!(result, Err(Error::NotFinite));
-            assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
-            assert!(rtk.double_differences().is_empty());
-            assert!(rtk.baseline_residuals().is_empty());
-            assert_eq!(alloc::format!("{rtk:?}"), alloc::format!("{expected:?}"));
+            assert_refused(&rtk, &before, result);
         }
     }
 
@@ -1305,6 +1320,72 @@ mod tests {
         assert!(!rtk.events().contains(&RtkEvent::NotFinite));
     }
 
+    /// Options for GPS and Galileo.
+    fn gps_and_galileo() -> RtkOptions {
+        RtkOptions {
+            systems: Vec::from([System::Gps, System::Galileo]),
+            ..RtkOptions::default()
+        }
+    }
+
+    /// E05 with the values of `full_record`, the L1C pseudorange `l1c` in place of its own,
+    /// and an L8Q signal with only the pseudorange `l8q`. 8Q is Galileo band 8, frequency
+    /// index 4, which no record slot holds (C `NFREQ` is 4).
+    fn e05_with_band_8(l1c: Option<f64>, l8q: f64) -> SatObs {
+        let mut obs = full_record(sat(System::Galileo, 5));
+        obs.signals[0].pseudorange = l1c;
+        obs.signals.push(SignalObs {
+            code: Code::L8Q,
+            pseudorange: Some(l8q),
+            phase: None,
+            doppler: None,
+            snr: None,
+            lli: 0,
+        });
+        obs
+    }
+
+    /// Known difference D20: the pseudorange that gives the transmission time is checked also
+    /// where no record slot holds it. Without a code selection it is the one of the lowest
+    /// frequency index (`SatObs::first_pseudorange`): for E05 with no other pseudorange, the
+    /// 8Q one. Only in the base: with the interpolation of the base, the saved base epoch
+    /// would keep it for the next calls. In the rover: the single point position reads it.
+    #[test]
+    fn a_transmission_pseudorange_that_is_not_finite_is_refused() {
+        let options = RtkOptions {
+            interpolate_base: true,
+            ..gps_and_galileo()
+        };
+        let g03 = epoch(start(), Vec::from([full_record(sat(System::Gps, 3))]));
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut with_e05 = g03.clone();
+            with_e05.satellites.push(e05_with_band_8(None, bad));
+            for (rover, base) in [(&g03, &with_e05), (&with_e05, &g03)] {
+                let mut rtk = used_engine(options.clone());
+                let before = rtk.clone();
+                let result = rtk.solve(rover, base, &BASE, &empty_nav());
+                assert_refused(&rtk, &before, result);
+            }
+        }
+    }
+
+    /// A pseudorange that no step reads is not checked: E05 has an L1C pseudorange, so its
+    /// transmission time takes that one, and its 8Q pseudorange of NaN is not read.
+    #[test]
+    fn a_pseudorange_that_no_step_reads_is_not_refused() {
+        let mut rtk = Rtk::new(gps_and_galileo()).unwrap();
+        let rover = epoch(
+            start(),
+            Vec::from([
+                full_record(sat(System::Gps, 3)),
+                e05_with_band_8(Some(2.0e7), f64::NAN),
+            ]),
+        );
+        let result = rtk.solve(&rover, &rover, &BASE, &empty_nav());
+        assert_ne!(result, Err(Error::NotFinite));
+        assert!(!rtk.events().contains(&RtkEvent::NotFinite));
+    }
+
     /// Known difference D20, end check: a state that is NaN at the end of the call gives
     /// `NotFinite`, and the engine is as before the call (without the refusal, line 2382
     /// would set the solution time).
@@ -1312,15 +1393,12 @@ mod tests {
     fn a_call_that_ends_with_a_value_that_is_not_finite_is_refused() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
         rtk.states.init(StateKey::Position(0), 1.0, f64::NAN);
-        let mut expected = rtk.clone();
-        expected.events = alloc::vec![RtkEvent::NotFinite];
+        let before = rtk.clone();
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
         let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
-        assert_eq!(result, Err(Error::NotFinite));
-        assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
+        assert_refused(&rtk, &before, result);
         assert_eq!(rtk.solution.time, None);
-        assert_eq!(alloc::format!("{rtk:?}"), alloc::format!("{expected:?}"));
     }
 
     /// Known difference D20: the check of the solution copy reads every value.
