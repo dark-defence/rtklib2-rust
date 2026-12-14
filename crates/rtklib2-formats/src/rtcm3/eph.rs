@@ -1099,6 +1099,16 @@ mod tests {
         assert_eq!(moved_week(2000, 302_400.0), 1999);
     }
 
+    /// The L2 P data flag and the fit flag of 1019 are two fields (`src/rtcm3.c:844-845`):
+    /// the flag 1 with the fit flag 0 gives the flag 1 and the fit 4 h.
+    #[test]
+    fn flag_and_fit_of_1019_are_two_fields() {
+        let mut fields = fields_1019(5, 77);
+        fields[29].1 = 0;
+        let eph = kepler(decoder().decode_frame(&frame(1019, &fields, BODY_1019_BITS)));
+        assert_eq!((eph.flag, eph.fit), (1, 4.0));
+    }
+
     /// The fields of a 1044 message; `prn` is the number after the offset 192.
     fn fields_1044(prn: i64, iode: i64, iodc: i64) -> Vec<(usize, i64)> {
         vec![
@@ -1219,6 +1229,15 @@ mod tests {
         assert_eq!(eph.week, 1999);
         assert_eq!(eph.toe, Time::from_gps_week(1999, 592_000.0).unwrap());
         assert_eq!(eph.toc, Time::from_gps_week(1999, 592_016.0).unwrap());
+    }
+
+    /// The fit flag 0 of 1044 gives 2 h (`getbitu(...)?4:2`, `src/rtcm3.c:1263`).
+    #[test]
+    fn fit_flag_0_of_1044_gives_2_hours() {
+        let mut fields = fields_1044(1, 77, 333);
+        fields[28].1 = 0;
+        let eph = kepler(decoder().decode_frame(&frame(1044, &fields, BODY_1044_BITS)));
+        assert_eq!(eph.fit, 2.0);
     }
 
     /// The fields of 1045 and 1046 up to the group delay E5a/E1.
@@ -1393,6 +1412,28 @@ mod tests {
         assert_eq!(eph.week, 1999);
         assert_eq!(eph.toe, Time::from_gps_week(1999, 540_000.0).unwrap());
         assert_eq!(eph.toc, Time::from_gps_week(1999, 540_060.0).unwrap());
+    }
+
+    /// 1045 with the health 2 and the data validity 0 (`src/rtcm3.c:1336-1337`) has the
+    /// health `(2<<4)+(0<<3)` = 32 (`src/rtcm3.c:1368`); the two fields the other way round
+    /// give 16.
+    #[test]
+    fn health_of_1045_takes_its_c_bits() {
+        let mut fields = fields_galileo(7, 513);
+        fields.extend([(2, 2), (1, 0), (7, 0)]);
+        let eph = kepler(decoder().decode_frame(&frame(1045, &fields, BODY_1045_BITS)));
+        assert_eq!(eph.svh, 32);
+    }
+
+    /// 1046 with the E5b health 1, the E5b data validity 0, the E1 health 2 and the E1 data
+    /// validity 1 (`src/rtcm3.c:1416-1419`) has the health `(1<<7)+(0<<6)+(2<<1)+1` = 133
+    /// (`src/rtcm3.c:1449`).
+    #[test]
+    fn health_of_1046_takes_its_c_bits() {
+        let mut fields = fields_galileo(7, 513);
+        fields.extend([(10, 0), (2, 1), (1, 0), (2, 2), (1, 1)]);
+        let eph = kepler(decoder().decode_frame(&frame(1046, &fields, BODY_1046_BITS)));
+        assert_eq!(eph.svh, 133);
     }
 
     /// The fields of a 1042 message.
@@ -1588,6 +1629,15 @@ mod tests {
         assert_eq!(eph.toc, Time::from_gps_week(1999, 560_030.0).unwrap());
     }
 
+    /// The health of 1042 is its last bit (`src/rtcm3.c:1496`): 0 gives 0.
+    #[test]
+    fn health_0_of_1042_gives_0() {
+        let mut fields = fields_1042(3, 9, 17);
+        fields[27].1 = 0;
+        let eph = kepler(decoder().decode_frame(&frame(1042, &fields, BODY_1042_BITS)));
+        assert_eq!(eph.svh, 0);
+    }
+
     /// C decodes the draft number 63 as a 1042 (`src/rtcm3.c:2778`): the payload of a 1042
     /// gives the same record.
     #[test]
@@ -1738,5 +1788,48 @@ mod tests {
             glonass(decoder.decode_frame(&frame(1020, &fields_1020(8, 100, 1), BODY_1020_BITS)));
         assert_eq!(eph.toe, Time::from_gps_week(1999, 597_618.0).unwrap());
         assert_eq!(eph.iode, 100);
+    }
+
+    /// The health and the status flags of 1020 take the bits of `src/rtcm3.c:938-939`, and
+    /// `tk` hours of 16 or more have no sign (`getbitu`, `src/rtcm3.c:900`). Frame B:
+    /// `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give the health 6; `M` 1, `P4` 0, `P3` 1,
+    /// `P2` 0, `P1` 1 and `P` 0 give the flags 164; `tk` 16:46:00 of Moscow time is 49560 s
+    /// of the UTC day (`src/rtcm3.c:944`), GPS time of week 86400 + 49560 + 18 = 135978 s.
+    /// Frame C: `Bn` 1 alone gives the health 1; `M` 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and
+    /// `P` 1 give the flags 77; `tk` 6:46:00 gives 99978 s.
+    #[test]
+    fn health_and_flags_of_1020_take_their_c_bits() {
+        let mut b = fields_1020(8, 27, 0);
+        for (index, value) in [
+            (3, 1),
+            (4, 1),
+            (5, 16),
+            (7, 0),
+            (9, 0),
+            (22, 0),
+            (23, 0),
+            (27, 0),
+            (29, 1),
+        ] {
+            b[index].1 = value;
+        }
+        let mut c = fields_1020(8, 27, 1);
+        for (index, value) in [
+            (2, 0),
+            (4, 3),
+            (7, 0),
+            (9, 0),
+            (20, 0),
+            (22, 1),
+            (23, 0),
+            (29, 0),
+        ] {
+            c[index].1 = value;
+        }
+        let tof = |tow: f64| Time::from_gps_week(2000, tow).unwrap();
+        for (fields, svh, flags, tow) in [(b, 6, 164, 135_978.0), (c, 1, 77, 99_978.0)] {
+            let eph = glonass(decoder().decode_frame(&frame(1020, &fields, BODY_1020_BITS)));
+            assert_eq!((eph.svh, eph.flags, eph.tof), (svh, Some(flags), tof(tow)));
+        }
     }
 }
