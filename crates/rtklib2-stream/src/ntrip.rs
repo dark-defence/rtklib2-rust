@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn proxy_gives_the_full_url_with_the_default_port() {
-        // C `openntrip`: `http://` and the caster address, port 2101 when none (1789-1796).
+        // C `openntrip`: `http://` and the caster address, port 2101 if none (1789-1796).
         let options = with_proxy("127.0.0.1:3128");
         let stream = NtripClientStream::new(&path("caster.example", "MNT"), &options).unwrap();
         let text = String::from_utf8(stream.request).unwrap();
