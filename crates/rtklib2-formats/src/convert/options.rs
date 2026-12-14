@@ -235,3 +235,107 @@ fn prefix(text: &str, bytes: usize) -> &str {
     }
     &text[..end]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text of `length` bytes: the digit of each position modulo 10.
+    fn digits(length: usize) -> String {
+        (0..length)
+            .map(|i| char::from(b'0' + (i % 10) as u8))
+            .collect()
+    }
+
+    // Expected values below are worked by hand from `rnxcomment` (`src/rinex.c:1713-1746`).
+
+    #[test]
+    fn an_empty_text_adds_nothing_and_succeeds() {
+        let mut comments = vec!["a".to_string()];
+        assert!(add_comment(&mut comments, ""));
+        assert_eq!(comments, ["a"]);
+        // Also when the list is full (`req==0` returns before the search, line 1727).
+        let mut full = vec!["x".to_string(); MAX_COMMENTS];
+        assert!(add_comment(&mut full, ""));
+        assert_eq!(full.len(), MAX_COMMENTS);
+    }
+
+    #[test]
+    fn a_text_of_60_bytes_is_one_comment_and_61_bytes_are_two() {
+        let mut comments = Vec::new();
+        assert!(add_comment(&mut comments, &digits(60)));
+        assert_eq!(comments, [digits(60)]);
+        // 61 bytes: 60 in the first, then 2 blanks and the 61st byte (position 60: "0").
+        let mut comments = Vec::new();
+        assert!(add_comment(&mut comments, &digits(61)));
+        assert_eq!(comments, [digits(60), "  0".to_string()]);
+    }
+
+    #[test]
+    fn next_lines_start_with_two_blanks_and_hold_58_bytes() {
+        // 150 bytes = 60 + 58 + 32. Line 2 holds the bytes 60 to 117, line 3 the bytes 118
+        // to 149.
+        let text = digits(150);
+        let mut comments = Vec::new();
+        assert!(add_comment(&mut comments, &text));
+        assert_eq!(comments.len(), 3);
+        assert_eq!(comments[0], &text[..60]);
+        assert_eq!(comments[1], format!("  {}", &text[60..118]));
+        assert_eq!(comments[2], format!("  {}", &text[118..]));
+    }
+
+    #[test]
+    fn a_text_is_cut_to_255_bytes() {
+        // 255 = 60 + 58 + 58 + 58 + 21: five comments, the last with 2 blanks and 21 bytes.
+        let text = digits(300);
+        let mut comments = Vec::new();
+        assert!(add_comment(&mut comments, &text));
+        assert_eq!(comments.len(), 5);
+        assert_eq!(comments[4], format!("  {}", &text[234..255]));
+    }
+
+    #[test]
+    fn the_text_goes_to_the_first_empty_comment_and_overwrites_the_next_ones() {
+        let mut comments = vec!["a".to_string(), String::new(), "c".to_string()];
+        assert!(add_comment(&mut comments, "b"));
+        assert_eq!(comments, ["a", "b", "c"]);
+        // The first empty comment is taken again; a second line overwrites "c".
+        let mut comments = vec!["a".to_string(), String::new(), "c".to_string()];
+        let text = digits(70);
+        assert!(add_comment(&mut comments, &text));
+        assert_eq!(comments[0], "a");
+        assert_eq!(comments[1], &text[..60]);
+        assert_eq!(comments[2], format!("  {}", &text[60..]));
+        assert_eq!(comments.len(), 3);
+    }
+
+    #[test]
+    fn no_place_beyond_100_comments() {
+        // 99 comments: the first line takes the last place (index 99), the second line has
+        // none (`i>=MAXCOMMENT` returns 0, line 1736).
+        let mut comments = vec!["x".to_string(); MAX_COMMENTS - 1];
+        assert!(!add_comment(&mut comments, &digits(70)));
+        assert_eq!(comments.len(), MAX_COMMENTS);
+        assert_eq!(comments[MAX_COMMENTS - 1], digits(60));
+        // 100 comments: no place for the first line.
+        let mut full = vec!["x".to_string(); MAX_COMMENTS];
+        assert!(!add_comment(&mut full, "y"));
+        assert!(full.iter().all(|comment| comment == "x"));
+        // A text that fits the last place gives true.
+        let mut comments = vec!["x".to_string(); MAX_COMMENTS - 1];
+        assert!(add_comment(&mut comments, &digits(60)));
+    }
+
+    #[test]
+    fn a_cut_inside_a_character_moves_back() {
+        // "a" and 30 two-byte characters are 61 bytes. The 30th character holds the bytes
+        // 59 and 60, so the cut at 60 bytes would split it: the first comment keeps 29.
+        let text = format!("a{}", "\u{e9}".repeat(30));
+        let mut comments = Vec::new();
+        assert!(add_comment(&mut comments, &text));
+        assert_eq!(
+            comments,
+            [format!("a{}", "\u{e9}".repeat(29)), "  \u{e9}".to_string()]
+        );
+    }
+}
