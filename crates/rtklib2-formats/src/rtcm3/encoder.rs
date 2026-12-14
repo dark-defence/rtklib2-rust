@@ -96,6 +96,11 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   for each bad sequence of 1 to 3 bytes. Each mark is written as the 3 bytes EF BF BD, so the
 ///   bytes differ from C and the count can grow; a text that grows above 31 bytes loses its end.
 ///   C writes the bytes as they were decoded (`src/rtcm3e.c:594-596`; 1008 and 1033 alike).
+/// - KD-RW7: an ephemeris value that is NaN or infinite, or whose rounded value does not fit
+///   the 32-bit integer of C (`int`, and `uint32_t` for `e` and the square root of `a`), gives
+///   [`Error::Rtcm3`] and no frame. C casts such a value (`ROUND` and `ROUND_U`,
+///   `src/rtcm3e.c:62-63`); the result of that cast is undefined in C. A value that fits the
+///   integer but not its field keeps the low bits of the field, as in C.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
@@ -149,6 +154,9 @@ impl Rtcm3Encoder {
     /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table of
     /// message 1045, any other to the table of message 1046 (C `set`,
     /// `util/rnx2rtcm/rnx2rtcm.c:136`).
+    /// The record of the other Galileo message of that satellite stays, as the stream server
+    /// of C keeps it (`src/streamsvr.c:215`); C `rnx2rtcm` clears it
+    /// (`util/rnx2rtcm/rnx2rtcm.c:140-141`).
     pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
         let satellite = ephemeris.satellite;
         let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
@@ -159,8 +167,8 @@ impl Rtcm3Encoder {
     /// Stores a GLONASS ephemeris and makes its satellite the one that the ephemeris messages
     /// write (C `rtcm->nav.geph[prn-1]` and `rtcm->ephsat`, as `src/streamsvr.c:209-211`).
     ///
-    /// A record of a satellite of another system is ignored, as C ignores it
-    /// (`util/rnx2rtcm/rnx2rtcm.c:156`).
+    /// A record of a satellite of another system is ignored and the encoder does not change,
+    /// as C skips it (`util/rnx2rtcm/rnx2rtcm.c:156`).
     pub fn set_glonass_ephemeris(&mut self, ephemeris: GlonassEphemeris) {
         if ephemeris.satellite.system() != System::Glonass {
             return;

@@ -13,13 +13,13 @@
 //! satellite give an error, where C gives no frame (`src/rtcm3e.c:826-828`, `897-899`,
 //! `1096-1098`, `1165-1167`, `1235-1237`, `1309-1311`).
 //!
-//! A field value that is not finite, or so large that the rounded value is outside the
-//! integer of the field, gives an error. C casts such a value to an integer, which is
-//! undefined there.
+//! A field value that is NaN or infinite, or whose rounded value does not fit the 32-bit
+//! integer of C, gives an error (KD-RW7 of [`Rtcm3Encoder`]).
 //!
 //! The 1020 encoder writes the leap-year day number `NT` (11 bits) before the 2 bits `M`
 //! (`src/rtcm3e.c:968-969`), and the bit `ln` from the bit 2 of the health, the bit that
-//! `Cn_a` also reads (`929-930`), as C does.
+//! `Cn_a` also reads (`929-930`), as C does. The decoder puts `ln` at the bit 3
+//! (`src/rtcm3.c:938`), so the `ln` of a decoded frame is not written back, as in C.
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
@@ -46,8 +46,9 @@ const GALILEO_WEEK_MODULO: i32 = 4096;
 /// (`floor(ep[0]/4.0)*4.0`, `src/rtcm3e.c:910`).
 const LEAP_CYCLE_YEARS: f64 = 4.0;
 
-/// The reason of the error for a value that the rounded field cannot hold.
-const REASON_FIELD: &str = "ephemeris value is outside the field of the message";
+/// The reason of the error for a value that is not finite or whose rounded value does not fit
+/// a 32-bit integer (KD-RW7).
+const REASON_FIELD: &str = "ephemeris value is not finite or does not fit a 32-bit integer";
 
 /// C `setbitg` (`src/rtcm3e.c:90-94`): a sign bit, 1 for a negative value, then the
 /// magnitude in `len - 1` bits.
@@ -673,19 +674,26 @@ mod tests {
         assert_eq!(written(&mut encoder), vec![TYPE_1019]);
     }
 
-    /// A value that is not finite is an error with the reason of the field, and no frame.
+    /// KD-RW7: a value that is NaN or does not fit the 32-bit integer is an error with the
+    /// reason of the value, and no frame. C has no value there (the cast is undefined). With
+    /// `e = 1.0` the field is 1.0 / 2^-33 = 2^33, above `u32::MAX`.
     #[test]
-    fn value_outside_the_field_is_an_error() {
-        let mut encoder = Rtcm3Encoder::new();
-        let mut gps = record(System::Gps, 5);
-        gps.e = f64::NAN;
-        encoder.set_ephemeris(gps);
-        match encoder.encode(TYPE_1019, false) {
-            Err(Error::Rtcm3 { number, reason }) => {
-                assert_eq!(number, TYPE_1019);
-                assert_eq!(reason, REASON_FIELD);
+    fn value_not_finite_or_above_32_bits_is_an_error() {
+        for e in [f64::NAN, 1.0] {
+            let mut encoder = Rtcm3Encoder::new();
+            let mut gps = record(System::Gps, 5);
+            gps.e = e;
+            encoder.set_ephemeris(gps);
+            match encoder.encode(TYPE_1019, false) {
+                Err(Error::Rtcm3 { number, reason }) => {
+                    assert_eq!(number, TYPE_1019, "e {e}");
+                    assert_eq!(
+                        reason,
+                        "ephemeris value is not finite or does not fit a 32-bit integer"
+                    );
+                }
+                other => panic!("e {e}: {other:?}"),
             }
-            other => panic!("{other:?}"),
         }
     }
 }
