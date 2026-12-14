@@ -1418,10 +1418,16 @@ mod tests {
         assert_eq!(kind_of(result), ErrorKind::PermissionDenied);
     }
 
-    /// Longest timer tick of a Linux kernel: 10 ms at `HZ` 100, the slowest of the
-    /// choices 100, 250, 300 and 1000 (`kernel/Kconfig.hz`). Linux keeps a socket
-    /// timeout in whole ticks, rounded up (`sock_set_timeout`, `net/core/sock.c`), so
-    /// 10 ms reads back as 12 ms at `HZ` 250 and as 13.333 ms at `HZ` 300.
+    /// Longest timer tick of the `HZ` choices of `kernel/Kconfig.hz` (100, 250, 300 and
+    /// 1000, lines 20-56 of Linux 6.12): 10 ms at `HZ` 100. x86 and arm64 kernels take
+    /// `HZ` from that file, so the bound holds on the Linux systems that run these
+    /// tests. Linux keeps a socket timeout in whole ticks, rounded up
+    /// (`sock_set_timeout`, `net/core/sock.c` lines 453-454), and reads it back as that
+    /// number of ticks (`sock_get_timeout`, lines 370-371): 10 ms reads back as 12 ms at
+    /// `HZ` 250 and as 13.333 ms at `HZ` 300. Every kernel with at least 50 ticks per
+    /// second reads back at most 20 ms. A slower tick fails this test, for example `HZ`
+    /// 24 or 48 (`arch/mips/Kconfig`) or 32 (`arch/alpha/Kconfig`). macOS and Windows
+    /// give back the asked 10 ms (seen in CI).
     const LONGEST_KERNEL_TICK: Duration = Duration::from_millis(10);
 
     // The client socket has TCP_NODELAY (C `setsock` line 1037) and the poll time as
