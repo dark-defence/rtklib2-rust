@@ -145,3 +145,82 @@ fn request_equals_c_str2str() {
         );
     }
 }
+
+#[test]
+fn ok_answer_gives_bytes_after_answer_and_message() {
+    let listener = listener();
+    let mut client = local_client(&listener, "/MOUNT");
+    assert_eq!(client.state(), StreamState::Waiting);
+    let (mut caster, _) = serve(&mut client, &listener);
+    // The answer and the first data bytes come in one write (C lines 1686-1695).
+    caster.write_all(b"ICY 200 OK\r\nabcdef").expect("write");
+    let data = read_while(&mut client, |_, bytes| bytes.len() >= 6);
+    assert_eq!(data, b"abcdef");
+    assert_eq!(client.message().as_deref(), Some("127.0.0.1/MOUNT"));
+    assert_eq!(client.state(), StreamState::Active);
+    // Later data and a write to the caster.
+    caster.write_all(b"xyz").expect("write");
+    assert_eq!(read_while(&mut client, |_, bytes| bytes.len() >= 3), b"xyz");
+    assert_eq!(client.write(b"$GPGGA").expect("write"), 6);
+    let mut got = [0u8; 6];
+    caster.read_exact(&mut got).expect("caster read");
+    assert_eq!(&got, b"$GPGGA");
+}
+
+#[test]
+fn answer_in_two_parts_waits_and_nothing_is_written_before_it() {
+    let listener = listener();
+    let mut client = local_client(&listener, "/MOUNT");
+    let (mut caster, _) = serve(&mut client, &listener);
+    caster.write_all(b"ICY 20").expect("write");
+    // Part of the answer: no data, no state change, and a write gives 0 bytes.
+    let mut buffer = [0u8; 16];
+    assert_eq!(client.read(&mut buffer).expect("read"), 0);
+    assert_eq!(client.state(), StreamState::Waiting);
+    assert_eq!(client.write(b"abc").expect("write"), 0);
+    caster.write_all(b"0 OK\r\nq").expect("write");
+    assert_eq!(read_while(&mut client, |_, bytes| !bytes.is_empty()), b"q");
+}
+
+#[test]
+fn source_table_request_gives_whole_answer() {
+    let listener = listener();
+    let mut client = local_client(&listener, "");
+    let (mut caster, _) = serve(&mut client, &listener);
+    let answer = b"SOURCETABLE 200 OK\r\nServer: test\r\n\r\nSTR;MOUNT\r\nENDSOURCETABLE\r\n";
+    caster.write_all(answer).expect("write");
+    // C keeps the whole answer in its buffer (lines 1697-1702, 1822-1835).
+    let data = read_while(&mut client, |_, bytes| bytes.len() >= answer.len());
+    assert_eq!(data, answer);
+    assert_eq!(client.message().as_deref(), Some("source table received"));
+}
+
+#[test]
+fn http_answer_gives_status_line() {
+    for line in ["HTTP/1.1 401 Unauthorized", "HTTP/1.0 404 Not Found"] {
+        let listener = listener();
+        let mut client = local_client(&listener, "/MOUNT");
+        let (mut caster, _) = serve(&mut client, &listener);
+        // C message: the text from `HTTP` to the first CR (lines 1714-1722).
+        caster
+            .write_all(format!("{line}\r\nServer: x\r\n\r\n").as_bytes())
+            .expect("write");
+        read_while(&mut client, |client, _| {
+            client.message().as_deref() == Some(line)
+        });
+        assert_eq!(client.state(), StreamState::Waiting, "{line}");
+    }
+}
+
+#[test]
+fn answer_overflow_disconnects() {
+    let listener = listener();
+    let mut client = local_client(&listener, "/MOUNT");
+    let (mut caster, _) = serve(&mut client, &listener);
+    // 32767 bytes of no known answer: C `NTRIP_MAXRSP-1` (lines 1724-1730, 1755).
+    caster.write_all(&[b'x'; 32_767]).expect("write");
+    read_while(&mut client, |client, _| {
+        client.message().as_deref() == Some("response overflow")
+    });
+    assert_eq!(client.state(), StreamState::Waiting);
+}
