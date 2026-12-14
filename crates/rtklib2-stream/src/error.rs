@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::path::Direction;
+use crate::server::FileRole;
 
 /// Error of the crate `rtklib2-stream`.
 #[non_exhaustive]
@@ -74,10 +75,22 @@ pub enum Error {
     OutputCount(usize),
     /// The relay back names no output. Holds the number (outputs count from 1).
     RelayBack(usize),
-    /// An output path is the input path (C `output path error`, `src/streamsvr.c`
-    /// line 679; KD-SV1 of [`crate::server`]). Holds the number of the output, from
-    /// 1.
+    /// An output path is the input path, or names the input file (C `output path
+    /// error`, `src/streamsvr.c` line 679; KD-SV1 of [`crate::server`]). Holds the
+    /// number of the output, from 1.
     OutputPath(usize),
+    /// Two streams or logs of the server name one file (KD-SV1 of
+    /// [`crate::server`]); an output that names the input file is
+    /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs,
+    /// input log, output logs, and the path text of the second.
+    SameFile {
+        /// The first of the two.
+        first: FileRole,
+        /// The second of the two.
+        second: FileRole,
+        /// The path text of the second.
+        path: String,
+    },
     /// A log is given for a file stream or for standard input or output (KD-SV2 of
     /// [`crate::server`]). Holds the number of the stream: 0 is the input, 1 to 4
     /// the outputs.
@@ -122,6 +135,11 @@ impl fmt::Display for Error {
             Error::OutputPath(number) => {
                 write!(f, "output path error: output {number} is the input path")
             }
+            Error::SameFile {
+                first,
+                second,
+                path,
+            } => write!(f, "same file for {first} and {second}: {path}"),
             Error::LogNotAllowed(stream) => {
                 write!(f, "no log for a file or standard stream: stream {stream}")
             }
