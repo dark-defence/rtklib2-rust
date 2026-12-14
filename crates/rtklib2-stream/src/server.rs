@@ -483,6 +483,12 @@ impl StopSignal {
     fn is_set(&self) -> bool {
         self.end.get().is_some()
     }
+
+    /// True when the write-out time has ended at `now`: from its end on, no block is
+    /// written.
+    fn expired(&self, now: Instant) -> bool {
+        matches!(self.end.get(), Some(Some(end)) if now >= *end)
+    }
 }
 
 /// A stream with its counts and its shared status. One worker thread owns it.
@@ -576,6 +582,16 @@ impl Worker {
         self.failed = Some(PANIC_TEXT.to_owned());
     }
 
+    /// Writes `block`, or adds its length to `dropped` when the write-out time of the
+    /// stop has ended (KD-SV4).
+    fn deliver(&mut self, block: &Block) {
+        if self.stop.expired(Instant::now()) {
+            self.drop_block(block);
+        } else {
+            self.write(block);
+        }
+    }
+
     /// Adds the length of `block`, which is not written, to `dropped`.
     fn drop_block(&self, block: &Block) {
         lock(&self.status).dropped += block.len() as u64;
@@ -601,6 +617,14 @@ impl Worker {
         } else {
             self.counter.write_rate
         };
+    }
+}
+
+/// Writes each block of `queue` until it has no sender left; after the end of the
+/// write-out time each block is added to `dropped` (KD-SV4).
+fn write_out(worker: &mut Worker, queue: &Receiver<Block>) {
+    for block in queue.iter() {
+        worker.deliver(&block);
     }
 }
 
@@ -631,11 +655,7 @@ fn sink_loop(
                 let mut next = Some(first);
                 let mut taken = 0;
                 while let Some(block) = next.take() {
-                    if worker.stopped() {
-                        worker.drop_block(&block);
-                    } else {
-                        worker.write(&block);
-                    }
+                    worker.deliver(&block);
                     taken += 1;
                     if taken < QUEUE_BLOCKS {
                         next = queue.try_recv().ok();
@@ -689,7 +709,7 @@ fn input_loop(
         }
         while !worker.stopped() {
             let Ok(block) = relay.try_recv() else { break };
-            worker.write(&block);
+            worker.deliver(&block);
         }
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
     }
@@ -702,6 +722,7 @@ fn input_loop(
 fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         sink_loop(&mut worker, &queue, cycle, back);
+        write_out(&mut worker, &queue);
     }));
     if outcome.is_err() {
         worker.panicked();
@@ -726,6 +747,7 @@ fn run_input(
 ) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         input_loop(&mut worker, &relay, outputs, log, buffer_size, cycle);
+        write_out(&mut worker, &relay);
     }));
     if outcome.is_err() {
         worker.panicked();
@@ -1187,6 +1209,15 @@ mod tests {
     /// Longest time a test waits for a state (start value, untested).
     const TIMEOUT: Duration = Duration::from_secs(10);
 
+    /// Longest wait of a call at a closed gate: above every wait of a test before it
+    /// opens the gate, also on a loaded runner that stops a test for seconds.
+    const GATE_LIMIT: Duration = Duration::from_secs(30);
+
+    /// Write-out time of a test that wants every queued block written: far above the
+    /// time the test streams need, also on a loaded runner that stops a test for
+    /// seconds.
+    const WRITE_OUT_ROOM: Duration = Duration::from_secs(60);
+
     /// Waits until `condition` holds; fails after `TIMEOUT`.
     fn wait_until(what: &str, condition: impl Fn() -> bool) {
         let start = Instant::now();
@@ -1290,12 +1321,12 @@ mod tests {
             self.changed.notify_all();
         }
 
-        /// Waits until the gate is open, at most `TIMEOUT`.
+        /// Waits until the gate is open, at most `GATE_LIMIT`.
         fn pass(&self) {
             let mut open = self.open.lock().unwrap();
             let start = Instant::now();
-            while !*open && start.elapsed() < TIMEOUT {
-                open = self.changed.wait_timeout(open, TIMEOUT).unwrap().0;
+            while !*open && start.elapsed() < GATE_LIMIT {
+                open = self.changed.wait_timeout(open, GATE_LIMIT).unwrap().0;
             }
         }
     }
@@ -1459,6 +1490,28 @@ mod tests {
         );
     }
 
+    // The rule of the write-out time of `stop`; C has no such time. The instants are
+    // handed in, so no clock is read.
+    #[test]
+    fn stop_signal_ends_the_write_out_at_its_time() {
+        let now = Instant::now();
+        let limit = Duration::from_secs(10);
+        let signal = StopSignal::default();
+        assert!(!signal.is_set());
+        assert!(!signal.expired(now + limit));
+        signal.set(now, limit);
+        assert!(signal.is_set());
+        assert!(!signal.expired(now));
+        assert!(!signal.expired(now + limit - Duration::from_nanos(1)));
+        assert!(signal.expired(now + limit));
+        signal.set(now, Duration::ZERO);
+        assert!(!signal.expired(now));
+        let endless = StopSignal::default();
+        endless.set(now, Duration::MAX);
+        assert!(endless.is_set());
+        assert!(!endless.expired(now + Duration::from_secs(1_000_000_000)));
+    }
+
     // The write-out time of the stop is the timeout of the checked options: 10 s for
     // `None` and 0, at least 1 s otherwise (C `strsetopt`, `src/stream.c` line 3117).
     #[test]
@@ -1578,18 +1631,21 @@ mod tests {
         assert_sums(&status, None);
     }
 
+    // With empty queues `stop` does not wait for the write-out time. The bound is a
+    // third of that time: wide for a loaded runner, and a stop that waits fails it.
     #[test]
     fn stop_returns_and_drops_every_stream() {
         let (input, input_probe) = test_stream();
         let (output, output_probe) = test_stream();
         let (log, log_probe) = test_stream();
-        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.timeout = Some(WRITE_OUT_ROOM);
         let logs = vec![Some(boxed(log)), None];
         let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
             .expect("start");
         let start = Instant::now();
         let _ = server.stop();
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < WRITE_OUT_ROOM / 3);
         for probe in [input_probe, output_probe, log_probe] {
             assert!(probe.dropped.load(Ordering::SeqCst));
         }
@@ -1650,7 +1706,8 @@ mod tests {
     #[test]
     fn slow_output_stops_no_other_stream_but_delays_stop() {
         // Output 1 waits in `write` on a gate. Output 2 still gets every byte of 200
-        // blocks, and output 1 drops blocks. `stop` waits for the call of output 1.
+        // blocks, and output 1 drops the blocks that find its queue full. `stop` waits
+        // for the call of output 1 and then writes the blocks of its queue.
         const BLOCKS: usize = 200;
         const BLOCK: usize = 100;
         const BATCH: usize = 32;
@@ -1659,7 +1716,8 @@ mod tests {
         let gate = Gate::closed();
         slow.gate = Some((1, Arc::clone(&gate)));
         let (fast, fast_probe) = test_stream();
-        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        config.options.timeout = Some(WRITE_OUT_ROOM);
         let server = start_plain(config, input, vec![slow, fast]);
         // Batches that fit in a queue, so that output 2 never drops a block.
         for sent in (0..BLOCKS).step_by(BATCH) {
@@ -1669,6 +1727,10 @@ mod tests {
             }
             wait_until("output 2", || {
                 fast_probe.written_len() == (sent + batch) * BLOCK
+            });
+            // Output 1 holds the first block in its write, so its queue takes 64 more.
+            wait_until("write 1 of output 1", || {
+                slow_probe.write_calls.load(Ordering::SeqCst) == 1
             });
         }
         wait_until("drops of output 1", || {
@@ -1682,7 +1744,7 @@ mod tests {
             flag.store(true, Ordering::SeqCst);
             status
         });
-        // No block is written after the stop flag is set: wait for it, then open.
+        // `stop` waits for the write of output 1: wait for the flag, then open.
         wait_until("stop flag", || stop_flag.is_set());
         std::thread::sleep(Duration::from_millis(100));
         assert!(
@@ -1694,11 +1756,14 @@ mod tests {
         for probe in [&input_probe, &slow_probe, &fast_probe] {
             assert!(probe.dropped.load(Ordering::SeqCst));
         }
-        // Output 1 took the block of its first write only; every other block of it
-        // is counted as dropped, so the counts of each output add up to the input.
+        // Output 1 wrote the block of its first write and the blocks that its queue
+        // held; every other block of it is counted as dropped, so the counts of each
+        // output add up to the input.
         let read = status.streams[0].bytes_read;
         assert_eq!(read, (BLOCKS * BLOCK) as u64);
-        assert_eq!(status.streams[1].bytes_written, BLOCK as u64);
+        let kept = (QUEUE_BLOCKS + 1) * BLOCK;
+        assert_eq!(status.streams[1].bytes_written, kept as u64);
+        assert_eq!(slow_probe.written(), vec![9u8; kept]);
         assert_sums(&status, None);
         assert_eq!(status.streams[2].dropped, 0);
     }
@@ -1864,9 +1929,11 @@ mod tests {
     }
 
     #[test]
-    fn relay_back_blocks_left_at_stop_are_not_written() {
+    fn relay_back_blocks_left_at_stop_are_written() {
         // The input waits in its first relay write. The stop flag is set, then the
-        // gate opens: the two other relay blocks are not written but counted.
+        // gate opens: the two other relay blocks are written in the write-out of the
+        // stop (C writes read back bytes to the input at once, `src/streamsvr.c` lines
+        // 533-534).
         let (mut input, input_probe) = test_stream();
         let gate = Gate::closed();
         input.gate = Some((1, Arc::clone(&gate)));
@@ -1875,6 +1942,7 @@ mod tests {
         give_big(&output2_probe, 1, 3);
         let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
         config.relay_back = Some(2);
+        config.options.timeout = Some(WRITE_OUT_ROOM);
         let server = start_plain(config, input, vec![output1, output2]);
         wait_until("read back", || {
             output2_probe.empty_reads.load(Ordering::SeqCst) >= 1
@@ -1887,9 +1955,11 @@ mod tests {
         wait_until("stop flag", || stop_flag.is_set());
         gate.open();
         let status = stopper.join().expect("stop thread");
-        assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(status.streams[0].bytes_written, 1000);
-        assert_eq!(status.streams[0].dropped, 2000);
+        assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 3);
+        let relayed: Vec<u8> = (1..=3u8).flat_map(|index| vec![index; 1000]).collect();
+        assert_eq!(input_probe.written(), relayed);
+        assert_eq!(status.streams[0].bytes_written, 3000);
+        assert_eq!(status.streams[0].dropped, 0);
         assert_eq!(status.streams[2].bytes_read, 3000);
         assert_sums(&status, Some(2));
     }
@@ -2001,8 +2071,9 @@ mod tests {
     fn blocks_read_at_the_stop_are_counted() {
         // The input and the read back of output 1 wait in `read` on one gate, each with
         // two blocks to give. The stop flag is set, then the gate opens: each read gives
-        // a block after the stop, and no thread reads again. No block is written after
-        // the stop (KD-SV4), and each is in the counts of every stream that it goes to.
+        // a block after the stop, and no thread reads again. A block that a thread reads
+        // after the stop is not written (KD-SV4), and it is in the counts of every
+        // stream that it goes to.
         // C does not write an input block that it reads after the stop either
         // (`src/streamsvr.c` line 507).
         let gate = Gate::closed();
@@ -2046,16 +2117,19 @@ mod tests {
     }
 
     #[test]
-    fn file_input_waiting_at_the_stop_counts_every_block() {
+    fn file_input_waiting_at_the_stop_writes_every_block() {
         // A file input waits for room in the full queue of output 1, whose first write
         // waits on the gate. The stop flag is set, then the gate opens: the input gives
-        // the block that it holds and reads no more. Output 1 writes no block after the
-        // stop and counts each one as dropped.
+        // the block that it holds and reads no more. Output 1 writes every block that
+        // the input read, as C, which writes each block before it reads the next
+        // (`src/streamsvr.c` lines 507-519).
         let (input, input_probe) = test_stream();
         let (mut slow, slow_probe) = test_stream();
         let gate = Gate::closed();
         slow.gate = Some((1, Arc::clone(&gate)));
-        let server = start_plain(config("file://in", &[OUTPUT_TEXT]), input, vec![slow]);
+        let mut config = config("file://in", &[OUTPUT_TEXT]);
+        config.options.timeout = Some(WRITE_OUT_ROOM);
+        let server = start_plain(config, input, vec![slow]);
         input_probe.give(&block(1));
         wait_until("write 1", || {
             slow_probe.write_calls.load(Ordering::SeqCst) == 1
@@ -2083,10 +2157,14 @@ mod tests {
             read_before_wait
         );
         assert_eq!(input_probe.to_read.lock().unwrap().len(), 1);
-        assert_eq!(slow_probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            slow_probe.write_calls.load(Ordering::SeqCst),
+            read_before_wait
+        );
+        assert_eq!(slow_probe.written(), blocks(1, read_before_wait).1);
         let read = (read_before_wait * TEST_BLOCK) as u64;
         assert_eq!(status.streams[0].bytes_read, read);
-        assert_eq!(status.streams[1].bytes_written, TEST_BLOCK as u64);
+        assert_eq!(status.streams[1].bytes_written, read);
         assert_sums(&status, None);
     }
 
