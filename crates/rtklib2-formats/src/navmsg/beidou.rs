@@ -76,13 +76,6 @@
 //!   to 5.
 //! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`). C
 //!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
-//! - KB5: the scale factors are exact powers of two, not the decimal literals of C. `P2_33`
-//!   (`src/rtklib.h:549`) is 1 ulp below `2^-33`, `P2_43` (`src/rtklib.h:554`) 2 ulp below
-//!   `2^-43`, and `P2_66` (`src/rcvraw.c:62`) 2 ulp above `2^-66`; `P2_6`, `P2_19`, `P2_31`
-//!   and `P2_50` are exact. So `f0`, `e`, `deln`, `omgd`, `idot` and `f2` can differ from C
-//!   by a few ulp. A check against the RINEX text of C compares numbers within half a unit
-//!   of the last printed digit. The group delays are the integer times 0.1 times 1E-9 in
-//!   this order, as C (`src/rcvraw.c:566-567`, `713-714`).
 //! - KB6: the receiver option `-EPHALL` (`src/rcv/ublox.c:1100`) is not ported. The decoder
 //!   works as C without it: a record with the `toe` of the last record gives `None`, also when
 //!   other values changed.
@@ -128,7 +121,8 @@ use rtklib2_core::time::Time;
 
 use super::NavEvent;
 use super::bits::{
-    SC2RAD, get_bits_parts, get_bitu, get_bitu_parts, p2_neg, set_bitu, week_of_toe,
+    P2_6, P2_19, P2_24, P2_27, P2_30, P2_31, P2_33, P2_43, P2_50, P2_66_RCVRAW, P2P11, P2P14,
+    P2P16, SC2RAD, get_bits_parts, get_bitu, get_bitu_parts, set_bitu, week_of_toe,
 };
 
 /// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:1058`; the length test
@@ -427,21 +421,6 @@ const CODE_UNKNOWN: i32 = 0;
 /// The `fit` of a record: 0 (C: `eph_bds={0}`, `src/rcvraw.c:553`, `696`).
 const FIT_NOT_USED: f64 = 0.0;
 
-const P2_6: f64 = p2_neg(6);
-const P2_24: f64 = p2_neg(24);
-const P2_27: f64 = p2_neg(27);
-const P2_30: f64 = p2_neg(30);
-/// `2^11`, `2^14`, `2^16` (C: `P2P11`, `P2P14`, `P2P16`, `src/rcvraw.c:64-68`).
-const P2P11: f64 = (1_u64 << 11) as f64;
-const P2P14: f64 = (1_u64 << 14) as f64;
-const P2P16: f64 = (1_u64 << 16) as f64;
-const P2_19: f64 = p2_neg(19);
-const P2_31: f64 = p2_neg(31);
-const P2_33: f64 = p2_neg(33);
-const P2_43: f64 = p2_neg(43);
-const P2_50: f64 = p2_neg(50);
-const P2_66: f64 = p2_neg(66);
-
 /// The raw group delay (an integer of 0.1 ns) in s, in the C order `raw*0.1*1E-9`.
 fn group_delay_s(raw: i32) -> f64 {
     f64::from(raw) * TGD_UNIT_NS * NS_TO_S
@@ -561,7 +540,7 @@ fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     let toc_raw = unsigned(buff, D1_TOC)?;
     let tgd1 = group_delay_s(signed(buff, D1_TGD1)?);
     let tgd2 = group_delay_s(signed(buff, D1_TGD2)?);
-    let f2 = f64::from(signed(buff, D1_F2)?) * P2_66;
+    let f2 = f64::from(signed(buff, D1_F2)?) * P2_66_RCVRAW;
     let f0 = f64::from(signed(buff, D1_F0)?) * P2_33;
     let f1 = f64::from(signed(buff, D1_F1)?) * P2_50;
 
@@ -669,7 +648,7 @@ fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     // Pages 3 to 10 (`src/rcvraw.c:716-773`), with the joins of `src/rcvraw.c:794-800`.
     let f0 = f64::from(signed(buff, D2_F0)?) * P2_33;
     let f1 = f64::from(signed(buff, D2_F1)?) * P2_50;
-    let f2 = f64::from(signed(buff, D2_F2)?) * P2_66;
+    let f2 = f64::from(signed(buff, D2_F2)?) * P2_66_RCVRAW;
     let deln = f64::from(signed(buff, D2_DELN)?) * P2_43 * SC2RAD;
     let cuc = f64::from(signed(buff, D2_CUC)?) * P2_31;
     let m0 = f64::from(signed(buff, D2_M0)?) * P2_31 * SC2RAD;
@@ -875,7 +854,9 @@ impl BeidouNav {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::navmsg::bits::test_support::{ephemeris, scaled, semicircles, two};
+    use crate::navmsg::bits::test_support::{
+        C_P2_66_RCVRAW, c_scale, ephemeris, scaled, scaled_by, semicircles,
+    };
 
     // The test frames are made by an encoder that is written from the layout of the C code
     // (`src/rcvraw.c:551-623` for D1 and `694-811` for D2), as a row, a bit position and a width
@@ -884,8 +865,8 @@ pub(crate) mod tests {
     // constant of the decoder. Layout from C only: the BeiDou interface control document was
     // not read (see the module documentation).
     //
-    // The expected values of a record are the chosen integers times the exact power of two of
-    // the C code (`src/rtklib.h:534-557`, `src/rcvraw.c:57-62`), times the pi of `SC2RAD`
+    // The expected values of a record are the chosen integers times the C literal of the
+    // scale (`src/rtklib.h:534-557`, `src/rcvraw.c:57-62`), times the pi of `SC2RAD`
     // (`src/rtklib.h:90`) for a semi-circle, in the order of C; the group delays are the
     // integer times 0.1 times 1E-9 (`src/rcvraw.c:566-567`). The times are worked out by hand
     // below.
@@ -1352,7 +1333,7 @@ pub(crate) mod tests {
         );
         assert_times(eph, raw.week, raw.sow1, raw.toe, 0);
         assert_eq!(eph.iode, iode(raw.toc));
-        assert_eq!(eph.f2, scaled(raw.f2, -66));
+        assert_eq!(eph.f2, scaled_by(raw.f2, C_P2_66_RCVRAW));
         assert_eq!(eph.f0, scaled(raw.f0, -33));
         assert_eq!(eph.f1, scaled(raw.f1, -50));
         assert_eq!(eph.deln, semicircles(raw.deln, -43));
@@ -1386,7 +1367,7 @@ pub(crate) mod tests {
         assert_eq!(eph.iode, iode(raw.toc));
         assert_eq!(eph.f0, scaled(raw.f0, -33));
         assert_eq!(eph.f1, scaled(raw.f1, -50));
-        assert_eq!(eph.f2, scaled(raw.f2, -66));
+        assert_eq!(eph.f2, scaled_by(raw.f2, C_P2_66_RCVRAW));
         assert_eq!(eph.deln, semicircles(raw.deln, -43));
         assert_eq!(eph.cuc, scaled(raw.cuc, -31));
         assert_eq!(eph.m0, semicircles(raw.m0, -31));
@@ -1490,8 +1471,8 @@ pub(crate) mod tests {
     }
 
     /// Every field of D1 equals the integer times the scale of C, for the record A (signs and
-    /// top bits set) and the record B (the complement), with `assert_eq!` (both sides make
-    /// the exact product, and one product with pi).
+    /// top bits set) and the record B (the complement), with `assert_eq!` (both sides multiply
+    /// the integer by the same C value and then by pi, in the order of C).
     #[test]
     fn d1_fields_are_integers_times_scale() {
         for variant in [Variant::A, Variant::B] {
@@ -1973,8 +1954,8 @@ pub(crate) mod tests {
         let Some(NavEvent::BeiDouKlobuchar(k)) = event else {
             panic!("expected BeiDouKlobuchar, got {event:?}");
         };
-        let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
-        let beta_scale = [two(11), two(14), two(16), two(16)];
+        let alpha_scale = [c_scale(-30), c_scale(-27), c_scale(-24), c_scale(-24)];
+        let beta_scale = [c_scale(11), c_scale(14), c_scale(16), c_scale(16)];
         for n in 0..4 {
             assert_eq!(
                 k.alpha[n],

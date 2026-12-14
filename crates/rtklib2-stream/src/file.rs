@@ -7,9 +7,10 @@
 //! `::T` (lines 669-674), and the port does not yet. Known differences from C: KD-S4
 //! and KD-S9 in the [module documentation of `stream`](crate::stream).
 
-use std::fs::File;
+use std::ffi::OsString;
+use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::Error;
 use crate::path::Direction;
@@ -73,6 +74,123 @@ impl FileStream {
             at_end: false,
         })
     }
+}
+
+/// Which file a path names, for the file check of the stream server (KD-SV1 of
+/// [`crate::server`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FileId {
+    /// A regular file that exists.
+    Existing(FileKey),
+    /// A file that does not exist yet: the nearest folder above it that exists, and
+    /// the names below that folder, with `.` and `..` applied.
+    New {
+        folder: FileKey,
+        names: Vec<OsString>,
+    },
+}
+
+/// A file or folder that exists: device and inode number.
+#[cfg(unix)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileKey {
+    device: u64,
+    inode: u64,
+}
+
+/// A file or folder that exists: its canonical path (`std::fs::canonicalize`).
+#[cfg(not(unix))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileKey {
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+fn file_key(_path: &Path, metadata: &Metadata) -> Option<FileKey> {
+    use std::os::unix::fs::MetadataExt;
+    Some(FileKey {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    })
+}
+
+#[cfg(not(unix))]
+fn file_key(path: &Path, _metadata: &Metadata) -> Option<FileKey> {
+    std::fs::canonicalize(path)
+        .ok()
+        .map(|path| FileKey { path })
+}
+
+/// `Some(true)`: the path exists (a link is followed); `Some(false)`: not found;
+/// `None`: another error.
+fn exists(path: &Path) -> Option<bool> {
+    match std::fs::metadata(path) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// Most symbolic links with a missing target that [`file_id`] follows by their text in
+/// one path; the system follows the other links. It is above the most links that Linux
+/// (40, `MAXSYMLINKS` of `include/linux/namei.h`) and macOS (32, `MAXSYMLINKS` of
+/// `sys/param.h`) follow in one path: the open of a path with more links fails.
+const MAX_LINKS: usize = 64;
+
+/// The file that `path` names, with no change on disk. `None` for a path that names no
+/// regular file (a folder, a device, a pipe), for a path below a regular file, and for
+/// a path that the system cannot look up (an error other than not found): the open
+/// decides then. On systems other than Unix also `None` when the system cannot give
+/// the canonical path of the file or of its folder. A symbolic link whose target does
+/// not exist yet is followed by its text, as the open follows it.
+pub(crate) fn file_id(path: &str) -> Option<FileId> {
+    let mut path = std::path::absolute(path).ok()?;
+    let mut links = 0;
+    // `head` is the longest leading part that exists, `names` the rest from the first
+    // part that is not found, with `.` dropped and `..` taken off the last name. With
+    // no name left, `..` goes onto `head`: the system then resolves it from the real
+    // folder, as the open does.
+    let (head, names) = 'path: loop {
+        let mut head = PathBuf::new();
+        let mut names: Vec<OsString> = Vec::new();
+        for (index, component) in path.components().enumerate() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => head.push(component),
+                Component::CurDir => {}
+                Component::ParentDir if names.pop().is_some() => {}
+                _ if !names.is_empty() => names.push(component.as_os_str().to_owned()),
+                _ => {
+                    let next = head.join(component);
+                    if exists(&next)? {
+                        head = next;
+                    } else if let Ok(target) = std::fs::read_link(&next) {
+                        // A link whose target does not exist yet: an earlier open can
+                        // make a folder on the way to its target, so its target text
+                        // takes its place, with the rest of the path.
+                        links += 1;
+                        if links > MAX_LINKS {
+                            return None;
+                        }
+                        let rest: PathBuf = path.components().skip(index + 1).collect();
+                        path = head.join(target).join(rest);
+                        continue 'path;
+                    } else {
+                        names.push(component.as_os_str().to_owned());
+                    }
+                }
+            }
+        }
+        break (head, names);
+    };
+    let metadata = std::fs::metadata(&head).ok()?;
+    if names.is_empty() {
+        if metadata.is_file() {
+            return file_key(&head, &metadata).map(FileId::Existing);
+        }
+    } else if metadata.is_dir() {
+        return file_key(&head, &metadata).map(|folder| FileId::New { folder, names });
+    }
+    None
 }
 
 impl ByteStream for FileStream {
@@ -338,5 +456,117 @@ mod tests {
         // The wrong direction is checked first.
         let mut buffer = [0u8; 4];
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
+    }
+
+    // Expected values: made-up folders, files and links, so which names open one file
+    // is known by construction (no C result: the file check is a known difference).
+    fn id_of(path: &Path) -> Option<FileId> {
+        file_id(path.to_str().expect("path text"))
+    }
+
+    fn is_existing(id: &Option<FileId>) -> bool {
+        matches!(id, Some(FileId::Existing(_)))
+    }
+
+    #[test]
+    fn file_id_finds_one_existing_file_by_each_name() {
+        let dir = Temp::new("id-existing");
+        std::fs::create_dir_all(dir.0.join("sub")).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        std::fs::write(dir.0.join("b"), b"b").unwrap();
+        let a = id_of(&dir.0.join("a"));
+        assert!(is_existing(&a));
+        for name in ["./a", "sub/../a", "missing/../a"] {
+            assert_eq!(id_of(&dir.0.join(name)), a, "{name}");
+        }
+        let b = id_of(&dir.0.join("b"));
+        assert!(is_existing(&b));
+        assert_ne!(a, b);
+        assert!(!dir.0.join("missing").exists());
+    }
+
+    #[test]
+    fn file_id_of_a_new_file_is_its_folder_and_names() {
+        let dir = Temp::new("id-new");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        let new = id_of(&dir.0.join("new"));
+        assert!(matches!(new, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("./new")), new);
+        assert_eq!(id_of(&dir.0.join("gone/../new")), new);
+        let deep = id_of(&dir.0.join("n1/new"));
+        assert!(matches!(deep, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("n1/./new")), deep);
+        assert_ne!(deep, new);
+        assert_ne!(deep, id_of(&dir.0.join("n2/new")));
+        let entries = std::fs::read_dir(&dir.0).unwrap().count();
+        assert_eq!(entries, 1, "nothing is made");
+    }
+
+    // Unix only: links need no rights there.
+    #[cfg(unix)]
+    #[test]
+    fn file_id_follows_links() {
+        use std::os::unix::fs::symlink;
+        let dir = Temp::new("id-links");
+        std::fs::create_dir_all(dir.0.join("sub")).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        symlink(dir.0.join("a"), dir.0.join("l")).unwrap();
+        std::fs::hard_link(dir.0.join("a"), dir.0.join("h")).unwrap();
+        symlink(dir.0.join("sub"), dir.0.join("lf")).unwrap();
+        let a = id_of(&dir.0.join("a"));
+        assert!(is_existing(&a));
+        assert_eq!(id_of(&dir.0.join("l")), a);
+        assert_eq!(id_of(&dir.0.join("h")), a);
+        let new = id_of(&dir.0.join("sub/new"));
+        assert!(matches!(new, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("lf/new")), new);
+    }
+
+    #[test]
+    fn file_id_leaves_out_what_is_no_regular_file() {
+        let dir = Temp::new("id-none");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        assert_eq!(id_of(&dir.0), None);
+        assert_eq!(file_id(""), None);
+        assert_eq!(id_of(&dir.0.join("a/x")), None);
+        #[cfg(unix)]
+        assert_eq!(file_id("/dev/null"), None);
+    }
+
+    // Unix only: links need no rights there. A link whose target does not exist yet
+    // names what its target text names: the open follows it after an earlier open
+    // has made a folder on the way.
+    #[cfg(unix)]
+    #[test]
+    fn file_id_follows_a_link_whose_target_is_missing() {
+        use std::os::unix::fs::symlink;
+        let dir = Temp::new("id-dangling");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        symlink("m/../a", dir.0.join("up")).unwrap();
+        symlink("m/..", dir.0.join("uf")).unwrap();
+        symlink("new", dir.0.join("l1")).unwrap();
+        symlink("l1", dir.0.join("l2")).unwrap();
+        symlink(dir.0.join("m/new"), dir.0.join("deep")).unwrap();
+        symlink("m/../p", dir.0.join("q")).unwrap();
+        symlink("m/../q", dir.0.join("p")).unwrap();
+        let a = id_of(&dir.0.join("a"));
+        assert!(is_existing(&a));
+        assert_eq!(id_of(&dir.0.join("up")), a);
+        assert_eq!(
+            id_of(&dir.0.join("uf/a")),
+            a,
+            "the rest of the path after a link"
+        );
+        let new = id_of(&dir.0.join("new"));
+        assert!(matches!(new, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("l1")), new);
+        assert_eq!(id_of(&dir.0.join("l2")), new);
+        assert_eq!(id_of(&dir.0.join("deep")), id_of(&dir.0.join("m/new")));
+        assert_eq!(id_of(&dir.0.join("p")), None, "a loop of links ends");
+        let entries = std::fs::read_dir(&dir.0).unwrap().count();
+        assert_eq!(entries, 8, "nothing is made");
     }
 }

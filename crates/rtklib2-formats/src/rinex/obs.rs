@@ -6,6 +6,7 @@
 //! `readrnxobsb`, `readrnxobs` and `convcode` of `src/rinex.c` at the reference
 //! commit. Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
+use super::obs_type::{ObservationKind, ObservationType};
 use super::{
     EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, Line, Lines, field, header_label, label_has,
     parse_number, parse_satellite, parse_time, parse_version_line_up_to, system_letter,
@@ -202,6 +203,17 @@ pub struct RinexObs {
     /// `decode_obsdata` rejects the record (`src/rinex.c:809-812`). Only records of epochs
     /// with the flag 0, 1 or 6 are counted.
     pub skipped_records: usize,
+    /// The number of observation values that were not read because the reader does not
+    /// know the type of their column for the system of the satellite: a type letter
+    /// other than `C`, `P`, `L`, `D` or `S` (known difference K8, point 1), a code that is
+    /// not a RINEX 3.04 code (C `obs2code` gives none and `decode_obsdata` skips the
+    /// value, `src/rinex.c:914`), or a RINEX 2 name that C `convcode` does not convert for
+    /// the system (`src/rinex.c:266-349`; no RINEX 2 name of NavIC, `src/rinex.c:468`).
+    /// A value counts when its field holds a number that is not 0 (0 is no value,
+    /// `src/rinex.c:914`). Only records of a known satellite in epochs with the flag 0, 1
+    /// or 6 count. A record of a system with no type list in a RINEX 3 header has no
+    /// column and does not count.
+    pub unread_values: usize,
 }
 
 /// Reads a RINEX 2 or RINEX 3 observation file.
@@ -248,6 +260,9 @@ pub struct RinexObs {
 /// of the data, as `-sys` of `rnx2rtkp` does it after the reader (`src/postpos.c:457`).
 /// A file that ends inside an epoch gives the epochs before it; the last, incomplete
 /// epoch is dropped, as in C.
+///
+/// A type that the reader does not know gives no error and moves no column: its values
+/// are not read and are counted in [`RinexObs::unread_values`].
 ///
 /// Each satellite has one [`SignalObs`] per observation code, in the order in which
 /// the codes first have a non-empty field in the record. The reader keeps every code.
@@ -313,6 +328,7 @@ pub struct RinexObs {
 ///   1. A type name whose first letter is not `C`, `P`, `L`, `D` or `S` gives no data.
 ///      C reads such a type as a pseudorange: `strchr(obscodes,tobs[i][0])` is `NULL`
 ///      and the type becomes 0 (`src/rinex.c:1001`, `obscodes` at `src/rinex.c:139`).
+///      Its values count in [`RinexObs::unread_values`].
 ///   2. The count of an epoch record with flag 2, 3, 4 or 5 is the number of special
 ///      records that follow. Flags 2, 3 and 4 read them as header lines. C reads the
 ///      records of flag 2 as observation data (`*flag<=2`, `src/rinex.c:1113`).
@@ -401,37 +417,6 @@ pub fn read_obs<R: BufRead>(reader: R) -> Result<RinexObs, Error> {
 pub fn read_obs_file<P: AsRef<Path>>(path: P) -> Result<RinexObs, Error> {
     let file = std::fs::File::open(path)?;
     read_obs(std::io::BufReader::new(file))
-}
-
-/// What an observation type measures. C: the type letter is looked up in `obscodes`
-/// (`src/rinex.c:139`) by `set_index` (`src/rinex.c:1001`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Pseudorange,
-    Phase,
-    Doppler,
-    Strength,
-}
-
-impl Kind {
-    /// The kind of a type letter. `C` and `P` are pseudoranges. Any other letter
-    /// gives `None` (a difference from C, see [`read_obs`]).
-    fn from_letter(letter: u8) -> Option<Kind> {
-        match letter {
-            b'C' | b'P' => Some(Kind::Pseudorange),
-            b'L' => Some(Kind::Phase),
-            b'D' => Some(Kind::Doppler),
-            b'S' => Some(Kind::Strength),
-            _ => None,
-        }
-    }
-}
-
-/// An observation type of the header, converted for one satellite system.
-#[derive(Clone, Copy, Debug)]
-struct Column {
-    kind: Kind,
-    code: Code,
 }
 
 /// Why a read stops.
@@ -578,14 +563,14 @@ fn build_columns(
     version: f64,
     system: System,
     names: &[[u8; TYPE_NAME_WIDTH]],
-) -> Vec<Option<Column>> {
+) -> Vec<Option<ObservationType>> {
     names
         .iter()
         .map(|name| {
             let (letter, code) = convert_type(version, system, *name)?;
-            let kind = Kind::from_letter(letter)?;
+            let kind = ObservationKind::from_letter(letter)?;
             let code = Code::from_rinex(std::str::from_utf8(&code).ok()?)?;
-            Some(Column { kind, code })
+            Some(ObservationType::new(kind, code))
         })
         .collect()
 }
@@ -624,23 +609,32 @@ fn empty_signal(code: Code) -> SignalObs {
 }
 
 /// Reads the fields of one data line into `signals`. `columns` are the types of the
-/// line, `first_column` is the column of the first field. C: the loops of
-/// `decode_obsdata`, `src/rinex.c:826-838` and `:913-926`.
+/// line, `first_column` is the column of the first field. A value that is not 0 in a
+/// column with no type adds 1 to `unread`. C: the loops of `decode_obsdata`,
+/// `src/rinex.c:826-838` and `:913-926`.
 fn decode_line(
     current: &Line,
-    columns: &[Option<Column>],
+    columns: &[Option<ObservationType>],
     first_column: usize,
     first_pseudorange_wins: bool,
     signals: &mut Vec<SignalObs>,
+    unread: &mut usize,
 ) -> Result<(), Fail> {
     for (slot, column) in columns.iter().enumerate() {
-        let Some(column) = column else { continue };
         let begin = first_column.saturating_add(slot.saturating_mul(FIELD_WIDTH));
+        let Some(column) = column else {
+            // A text that is no number is not counted and gives no error.
+            let value = parse_number(field(&current.bytes, begin, VALUE_WIDTH));
+            if matches!(value, Ok(Some(value)) if value != 0.0) {
+                *unread = unread.saturating_add(1);
+            }
+            continue;
+        };
         // C: a value of 0.0 is missing (`src/rinex.c:914`).
         let value = parse_number(field(&current.bytes, begin, VALUE_WIDTH))
             .map_err(|_| record_error(current.number, "observation value does not parse"))?
             .filter(|value| *value != 0.0);
-        let lli = if column.kind == Kind::Phase {
+        let lli = if column.kind() == ObservationKind::Phase {
             parse_digit(field(&current.bytes, begin.saturating_add(LLI_OFFSET), 1)).map_err(
                 |()| record_error(current.number, "loss of lock indicator does not parse"),
             )?
@@ -650,10 +644,10 @@ fn decode_line(
         if value.is_none() && lli & LLI_C_MASK == 0 {
             continue;
         }
-        let index = match signals.iter().position(|s| s.code == column.code) {
+        let index = match signals.iter().position(|s| s.code == column.code()) {
             Some(index) => index,
             None => {
-                signals.push(empty_signal(column.code));
+                signals.push(empty_signal(column.code()));
                 signals.len() - 1
             }
         };
@@ -663,15 +657,16 @@ fn decode_line(
         // Two types of one kind and one code: the last non-empty value wins, as in
         // the C save loop (`src/rinex.c:912-926`). Up to version 2.11 the first
         // pseudorange wins (`src/rinex.c:858`).
-        match column.kind {
-            Kind::Pseudorange if first_pseudorange_wins && target.pseudorange.is_some() => {}
-            Kind::Pseudorange => target.pseudorange = value,
-            Kind::Phase => {
+        match column.kind() {
+            ObservationKind::Pseudorange
+                if first_pseudorange_wins && target.pseudorange.is_some() => {}
+            ObservationKind::Pseudorange => target.pseudorange = value,
+            ObservationKind::Phase => {
                 target.phase = value;
                 target.lli = lli;
             }
-            Kind::Doppler => target.doppler = value,
-            Kind::Strength => target.snr = value,
+            ObservationKind::Doppler => target.doppler = value,
+            ObservationKind::Strength => target.snr = value,
         }
     }
     Ok(())
@@ -686,10 +681,11 @@ fn decode_line(
 fn read_record<R: BufRead>(
     lines: &mut Lines<R>,
     type_count: usize,
-    columns: &[Option<Column>],
+    columns: &[Option<ObservationType>],
     first: Line,
     decode: bool,
     first_pseudorange_wins: bool,
+    unread: &mut usize,
 ) -> Result<Vec<SignalObs>, Fail> {
     let line_count = type_count.div_ceil(FIELDS_PER_LINE).max(1);
     let mut signals: Vec<SignalObs> = Vec::new();
@@ -708,6 +704,7 @@ fn read_record<R: BufRead>(
             0,
             first_pseudorange_wins,
             &mut signals,
+            unread,
         )?;
     }
     Ok(signals)
@@ -740,13 +737,13 @@ fn system_of_letter(letter: u8) -> Option<System> {
 /// code. C: `set_index`, `src/rinex.c:1000-1001`. A type with an unknown kind letter or
 /// code gives no data (known difference K8, point 1: C reads a pseudorange for an
 /// unknown letter, and drops a type with an unknown code, `src/rinex.c:914`).
-fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<Column>> {
+fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<ObservationType>> {
     names
         .iter()
         .map(|name| {
-            let kind = Kind::from_letter(name[0])?;
+            let kind = ObservationKind::from_letter(name[0])?;
             let code = Code::from_rinex(std::str::from_utf8(name.get(1..)?).ok()?)?;
-            Some(Column { kind, code })
+            Some(ObservationType::new(kind, code))
         })
         .collect()
 }
@@ -759,11 +756,13 @@ struct Decoder<R> {
     /// The type names of the header (`# / TYPES OF OBSERV`, RINEX 2), 2 bytes each.
     names: Vec<[u8; TYPE_NAME_WIDTH]>,
     /// The columns of the data lines, for each system.
-    columns: Vec<(System, Vec<Option<Column>>)>,
+    columns: Vec<(System, Vec<Option<ObservationType>>)>,
     /// The time system of the epochs.
     time_system: TimeSystem,
     /// The number of records with an id that has no satellite.
     skipped: usize,
+    /// The number of values in a column of an unknown type.
+    unread: usize,
     /// The codes of all types of each system, in list order.
     listed: Vec<(System, Vec<Code>)>,
     /// The code selection of the epochs now: `None` up to version 2.11.
@@ -781,6 +780,7 @@ impl<R: BufRead> Decoder<R> {
             columns: Vec::new(),
             time_system: TimeSystem::Gps,
             skipped: 0,
+            unread: 0,
             listed: Vec::new(),
             selection: None,
             epochs: Vec::new(),
@@ -1039,6 +1039,10 @@ impl<R: BufRead> Decoder<R> {
             .iter()
             .map(|system| (*system, build_columns(self.version, *system, &self.names)))
             .collect();
+        // C converts no RINEX 2 name of NavIC (`src/rinex.c:462-468`): its columns are
+        // all unknown, so its values count as unread.
+        self.columns
+            .push((System::Navic, vec![None; self.names.len()]));
         Ok(extra_lines)
     }
 
@@ -1154,6 +1158,7 @@ impl<R: BufRead> Decoder<R> {
                 first,
                 decode,
                 self.version <= OLD_RULE_UP_TO,
+                &mut self.unread,
             )?;
             if let (true, Some(satellite)) = (decode, satellite) {
                 records.push(SatObs { satellite, signals });
@@ -1187,6 +1192,7 @@ impl<R: BufRead> Decoder<R> {
                 RECORD_3_FIRST_FIELD_COLUMN,
                 false,
                 &mut signals,
+                &mut self.unread,
             )?;
             records.push(SatObs { satellite, signals });
         }
@@ -1231,6 +1237,7 @@ impl<R: BufRead> Decoder<R> {
             version: self.version,
             epochs,
             skipped_records: self.skipped,
+            unread_values: self.unread,
         }
     }
 }

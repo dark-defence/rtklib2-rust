@@ -26,7 +26,7 @@
 //!
 //! The checked source of every bit position and scale factor is the C code at the
 //! reference commit: `decode_frame_eph` (`src/rcvraw.c:1015-1093`), `decode_frame_ion`
-//! (`src/rcvraw.c:1215-1237`) and the `2^-n` comments of `src/rtklib.h:534-557`. The
+//! (`src/rcvraw.c:1215-1237`) and the scale literals of `src/rtklib.h:534-557`. The
 //! interface document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X
 //! for the ionosphere page) was not available: these section numbers are `unknown`,
 //! they are only pointers.
@@ -38,20 +38,6 @@
 //!   (`src/rtkcmn.c:2029`) does: a result of the library must not depend on the day
 //!   of the run. The formula of `adjgpsweek` is the same, with `time` in the place
 //!   of the clock.
-//! - The scale factors are exact powers of two, as the `2^-n` comments of C and the
-//!   standard say. C has `P2_33`, `P2_43` and `P2_55` (`src/rtklib.h:549`, `554`,
-//!   `557`) as decimal literals of 16 digits. Their `f64` values are below the power
-//!   of two by 1 ulp (`P2_33`), 2 ulp (`P2_43`) and 1 ulp (`P2_55`). So `e`, `f1`,
-//!   `f2`, `deln`, `omgd` and `idot` can differ from C by a few ulp (relative below
-//!   1e-15).
-//! - C writes RINEX navigation values with 12 significant digits (`outnavf`,
-//!   `src/rinex.c:2596-2606`). For some values of these six fields the last printed
-//!   digit then differs by 1 unit from the C text: up to about 2 in 10000 values of
-//!   `deln` and `idot`, fewer for `e`, `f1` and `omgd`, none for `f2`. Example: `idot`
-//!   raw 1558 prints as `.556451749877D-09` from the C value and as
-//!   `.556451749878D-09` from the exact value. As numbers, both values are within
-//!   half a unit of the last printed digit of the C text, so a check against C
-//!   compares numbers with that bound, not the text.
 //! - A subframe id outside 1 to 5 gives `None` here. C returns -1, an error
 //!   (`src/rcv/ublox.c:909-912`). The same holds for a word count below 10, which
 //!   is an error in both (see `SfrbxDecoder`).
@@ -97,7 +83,10 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::NavEvent;
-use super::bits::{Cursor, SC2RAD, get_bitu, p2_neg, set_bitu, week_of_toe};
+use super::bits::{
+    Cursor, P2_5, P2_19, P2_24, P2_27, P2_29, P2_30, P2_31, P2_33, P2_43, P2_55, P2P11, P2P14,
+    P2P16, SC2RAD, get_bitu, set_bitu, week_of_toe,
+};
 
 /// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:905`).
 pub const WORDS_PER_SUBFRAME: usize = 10;
@@ -233,21 +222,6 @@ const ION_VALUES_AT: usize = 56;
 /// Width of each of the eight ionosphere values (C: `getbits(buff,i,8)`,
 /// `src/rcvraw.c:1225-1232`).
 const ION_VALUE_BITS: usize = 8;
-
-const P2_5: f64 = p2_neg(5);
-const P2_19: f64 = p2_neg(19);
-const P2_24: f64 = p2_neg(24);
-const P2_27: f64 = p2_neg(27);
-const P2_29: f64 = p2_neg(29);
-const P2_30: f64 = p2_neg(30);
-const P2_31: f64 = p2_neg(31);
-const P2_33: f64 = p2_neg(33);
-const P2_43: f64 = p2_neg(43);
-const P2_55: f64 = p2_neg(55);
-/// `2^11`, `2^14`, `2^16` (C: `P2P11`, `P2P14`, `P2P16`, `src/rcvraw.c:64-68`).
-const P2P11: f64 = (1_u64 << 11) as f64;
-const P2P14: f64 = (1_u64 << 14) as f64;
-const P2P16: f64 = (1_u64 << 16) as f64;
 
 /// The group delay `TGD` (s) from the raw 8-bit value. `-128` means "not
 /// available" and gives 0. C: `src/rcvraw.c:1071`.
@@ -532,14 +506,14 @@ impl GpsLnav {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::navmsg::bits::test_support::{ephemeris, scaled, semicircles, two};
+    use crate::navmsg::bits::test_support::{c_scale, ephemeris, scaled, semicircles};
 
     // The test vectors are made by an encoder that is written here from the bit
     // positions of C `decode_frame_eph` and `decode_frame_ion` (`src/rcvraw.c:1015-1093`,
     // `1215-1237`), as word number and bit number inside the word, both counted from 1
     // (the six parity bits of each word are not part of the 24 bits). It does not use
     // the constants of the decoder. The expected values are the chosen integers times
-    // the exact power of two 2^-n (the `2^-n` comments of `src/rtklib.h:534-557`);
+    // the C literal of the scale 2^-n (`src/rtklib.h:534-557`, from the C text);
     // semi-circle fields are also times pi = 3.1415926535898 (`SC2RAD`,
     // `src/rtklib.h:90`).
 
@@ -811,13 +785,12 @@ pub(crate) mod tests {
         decoder.push(gps(prn), &p.sf3(), now())
     }
 
-    /// Every field equals the chosen integer times the exact power of two of the C
-    /// comments (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with
-    /// `assert_eq!`. Exact equality holds: both sides make the exact product of the
-    /// integer and the power of two, and then one product with pi. Week: the week bits
-    /// 399 at the time of week 2447 give 2447 (see
-    /// `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within half a
-    /// week of `tow1` 600000 s, so the week stays.
+    /// Every field equals the chosen integer times the C literal of its scale
+    /// (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with `assert_eq!`.
+    /// Exact equality holds: both sides multiply the integer by the same C value and
+    /// then by pi, in the order of C. Week: the week bits 399 at the time of week 2447 give
+    /// 2447 (see `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within
+    /// half a week of `tow1` 600000 s, so the week stays.
     #[test]
     fn ephemeris_fields_are_integers_times_scale() {
         let p = params();
@@ -896,7 +869,7 @@ pub(crate) mod tests {
             ..params()
         };
         let eph = ephemeris(push_all(&mut GpsLnav::new(), 5, &p));
-        assert_eq!(eph.group_delay, GroupDelay::Tgd(-127.0 * two(-31)));
+        assert_eq!(eph.group_delay, GroupDelay::Tgd(-127.0 * c_scale(-31)));
     }
 
     /// The ionosphere page gives the eight Klobuchar values. Scales: alpha 2^-30,
@@ -909,8 +882,8 @@ pub(crate) mod tests {
         let Some(NavEvent::Klobuchar(k)) = event else {
             panic!("expected Klobuchar, got {event:?}");
         };
-        let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
-        let beta_scale = [two(11), two(14), two(16), two(16)];
+        let alpha_scale = [c_scale(-30), c_scale(-27), c_scale(-24), c_scale(-24)];
+        let beta_scale = [c_scale(11), c_scale(14), c_scale(16), c_scale(16)];
         for n in 0..4 {
             assert_eq!(k.alpha[n], ALPHA[n] as f64 * alpha_scale[n], "alpha {n}");
             assert_eq!(k.beta[n], BETA[n] as f64 * beta_scale[n], "beta {n}");
@@ -1317,8 +1290,8 @@ pub(crate) mod tests {
             let Some(NavEvent::QzssKlobuchar(k)) = d.push(qzss(193), &page, now()) else {
                 panic!("expected QzssKlobuchar");
             };
-            let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
-            let beta_scale = [two(11), two(14), two(16), two(16)];
+            let alpha_scale = [c_scale(-30), c_scale(-27), c_scale(-24), c_scale(-24)];
+            let beta_scale = [c_scale(11), c_scale(14), c_scale(16), c_scale(16)];
             for n in 0..4 {
                 assert_eq!(k.alpha[n], ALPHA[n] as f64 * alpha_scale[n], "alpha {n}");
                 assert_eq!(k.beta[n], BETA[n] as f64 * beta_scale[n], "beta {n}");

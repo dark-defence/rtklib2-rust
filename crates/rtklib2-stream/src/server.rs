@@ -10,11 +10,34 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-SV1: the output path check compares typed paths. C compares the path texts
-//!   without the scheme, cut at the first `::` (`strsvrstart`, `src/streamsvr.c` lines
-//!   676-678). So `serial://x` and `file://x` clash in C and not here, and two serial
-//!   texts that give the same port and settings (one with the default rate, one with
-//!   the rate written) clash here and not in C.
+//! - KD-SV1: the start checks the paths before it opens any stream, and two file paths
+//!   clash when they name one file, whatever their text. C checks and opens stream by
+//!   stream (`strsvrstart`, `src/streamsvr.c` lines 675-696): it refuses only an
+//!   output whose path text, without the scheme and cut at the first `::`, is the
+//!   input text (lines 676-678), and it opens the logs with no check (lines 697-700).
+//!   So C empties the input file when an output or the log of an output names it by
+//!   another text (`./a`, a relative path, a link), lets two outputs or logs write one
+//!   file, and has emptied the earlier outputs when a later output fails its check.
+//!   The port refuses each of these before any open: [`Error::OutputPath`] for an
+//!   output that names the input, [`Error::SameFile`] for two other streams or logs.
+//!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
+//!   C and not here, and two serial texts that give the same port and settings (one
+//!   with the default rate, one with the rate written) clash here and not in C. Limits
+//!   of the file compare: a path that names no regular file (a folder, a device such
+//!   as `/dev/null`, a pipe), or that the system cannot look up, is left out, and its
+//!   open decides. An existing file is known on Unix by its device and inode number,
+//!   so every link is found; on other systems by its canonical path
+//!   (`std::fs::canonicalize`), so symbolic links and letter case are found, and hard
+//!   links and a file whose canonical path the system cannot give are not. One file
+//!   that two file systems show (for example a network share of a local folder) is not
+//!   found. A file that does not exist yet is known by the nearest folder above it
+//!   that exists and the names below that folder, with `.` and `..` applied, and a
+//!   symbolic link whose target does not exist yet by its target text: the open
+//!   follows that link once an earlier open has made a folder on the way. Two names
+//!   of one new file that differ only in letter case or Unicode form on a file system
+//!   that ignores these are not found, and both streams write the one new file. A
+//!   file that another program makes, moves or links between the check and the open
+//!   is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
 //!   that is not a file, and a log that cannot open are start errors. C opens no log
 //!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
@@ -50,6 +73,7 @@
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
 
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -58,6 +82,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::Error;
+use crate::file::{FileId, file_id};
 use crate::path::{Direction, StreamPath};
 use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
@@ -174,6 +199,27 @@ impl ServerStatus {
     }
 }
 
+/// A stream or a log of the server, in [`Error::SameFile`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileRole {
+    /// A stream: 0 is the input, 1 to 4 the outputs.
+    Stream(usize),
+    /// The log of a stream: 0 is the input, 1 to 4 the outputs.
+    Log(usize),
+}
+
+impl fmt::Display for FileRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            FileRole::Stream(0) => write!(f, "input"),
+            FileRole::Stream(number) => write!(f, "output {number}"),
+            FileRole::Log(0) => write!(f, "input log"),
+            FileRole::Log(number) => write!(f, "output {number} log"),
+        }
+    }
+}
+
 /// Most outputs of the server (C `MAXSTR` 5 streams with the input,
 /// `app/consapp/str2str/str2str.c` lines 39 and 319).
 const MAX_OUTPUTS: usize = 4;
@@ -181,8 +227,8 @@ const MAX_OUTPUTS: usize = 4;
 impl ServerConfig {
     /// Checks the configuration without opening a stream: the number of outputs, the
     /// relay back and the logs (KD-SV2 of [`crate::server`]). [`StreamServer::start`]
-    /// and [`StreamServer::start_streams`] run it first. The output path check comes
-    /// later, with the opens, as in C.
+    /// and [`StreamServer::start_streams`] run it first. The file check of
+    /// [`StreamServer::start`] comes after it, before any open (KD-SV1).
     ///
     /// # Errors
     ///
@@ -230,6 +276,46 @@ fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
         (StreamPath::File(input), StreamPath::File(output)) => input.path == output.path,
         _ => input == output,
     }
+}
+
+/// The file check of the start (KD-SV1): an output that is the input path by the typed
+/// compare of C, then every pair of file paths that name one file. The entries go in
+/// the order input, outputs, input log, output logs; the first entry that names a file
+/// of an earlier entry gives the error. Nothing is opened, made or changed.
+fn check_files(config: &ServerConfig) -> Result<(), Error> {
+    for (index, spec) in config.outputs.iter().enumerate() {
+        if output_is_input(&config.input.path, &spec.path) {
+            return Err(Error::OutputPath(index + 1));
+        }
+    }
+    let specs = || std::iter::once(&config.input).chain(&config.outputs);
+    let streams = specs()
+        .enumerate()
+        .map(|(index, spec)| (FileRole::Stream(index), &spec.path));
+    let logs = specs()
+        .enumerate()
+        .filter_map(|(index, spec)| Some((FileRole::Log(index), spec.log.as_ref()?)));
+    let mut seen: Vec<(FileRole, FileId)> = Vec::new();
+    for (role, path) in streams.chain(logs) {
+        let StreamPath::File(file) = path else {
+            continue;
+        };
+        let Some(id) = file_id(&file.path) else {
+            continue;
+        };
+        if let Some((first, _)) = seen.iter().find(|(_, earlier)| *earlier == id) {
+            return Err(match (*first, role) {
+                (FileRole::Stream(0), FileRole::Stream(number)) => Error::OutputPath(number),
+                (first, second) => Error::SameFile {
+                    first,
+                    second,
+                    path: file.path.clone(),
+                },
+            });
+        }
+        seen.push((role, id));
+    }
+    Ok(())
 }
 
 /// Byte counts and rates of one stream (C `stream_t` fields `inb`, `inr`, `outb`, `outr`
@@ -648,29 +734,34 @@ pub struct StreamServer {
 }
 
 impl StreamServer {
-    /// Opens the paths of `config` and starts the server.
+    /// Checks `config`, compares the files of its paths, then opens the paths and
+    /// starts the server.
     ///
-    /// The input opens first, then each output in order: the path check (KD-SV1) and
-    /// the open, as C does stream by stream (`src/streamsvr.c` lines 675-696); then
-    /// the logs (KD-SV2). The input opens for [`Direction::Input`], an output and a log
-    /// for [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
-    /// connects at its first read or write. A stream or a log that cannot open is an
-    /// error, and the streams opened before it are closed.
+    /// 1. [`ServerConfig::check`].
+    /// 2. The file check (KD-SV1): an output whose path is the input path or names the
+    ///    input file, and any two streams or logs that name one file, are refused.
+    ///    Nothing is opened, made or emptied before this check passes.
+    /// 3. The opens: the input, then each output in order, then the logs (KD-SV2). The
+    ///    input opens for [`Direction::Input`], an output and a log for
+    ///    [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
+    ///    connects at its first read or write. A stream or a log that cannot open is an
+    ///    error, and the streams opened before it are closed; a file of an output or log
+    ///    opened before it is made or emptied already, as in C (`src/streamsvr.c` lines
+    ///    691-695).
     ///
     /// # Errors
     ///
     /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
-    /// is the input path; the errors of [`open_stream`], also for a log; [`Error::Io`]
-    /// when a thread cannot start.
+    /// is the input path or names the input file; [`Error::SameFile`] for two other
+    /// streams or logs that name one file; the errors of [`open_stream`], also for a
+    /// log; [`Error::Io`] when a thread cannot start.
     pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
         config.check()?;
+        check_files(&config)?;
         let options = config.options.clone().checked();
         let input = open_stream(&config.input.path, Direction::Input, &options)?;
         let mut outputs = Vec::new();
-        for (index, spec) in config.outputs.iter().enumerate() {
-            if output_is_input(&config.input.path, &spec.path) {
-                return Err(Error::OutputPath(index + 1));
-            }
+        for spec in &config.outputs {
             outputs.push(open_stream(&spec.path, Direction::Output, &options)?);
         }
         let mut logs = Vec::new();
@@ -1008,16 +1099,35 @@ mod tests {
         ));
     }
 
+    // C compares the text of each output with the input text (`src/streamsvr.c` lines
+    // 676-678), also for paths that the file compare leaves out.
     #[test]
-    fn missing_input_is_an_open_error_before_the_path_check() {
+    fn output_with_the_input_text_is_refused_for_any_kind() {
+        let tcp = "tcpcli://127.0.0.1:2101";
+        assert!(matches!(
+            start_error(config(tcp, &[tcp])),
+            Error::OutputPath(1)
+        ));
+        #[cfg(unix)]
+        assert!(matches!(
+            start_error(config("/dev/null", &["/dev/null"])),
+            Error::OutputPath(1)
+        ));
+    }
+
+    // The input opens first (C `strsvrstart`, `src/streamsvr.c` lines 675 and 691-695),
+    // so a missing input is an open error and no output is made.
+    #[test]
+    fn missing_input_is_an_open_error_before_any_output_open() {
         let dir = Temp::new("missing");
         std::fs::create_dir_all(&dir.0).expect("make the test folder");
         let input = text(&dir, "missing");
-        let same = format!("{input}::S=1");
+        let output = text(&dir, "out");
         assert!(matches!(
-            start_error(config(&input, &[&same])),
+            start_error(config(&input, &[&output])),
             Error::Open { .. }
         ));
+        assert!(!dir.0.join("out").exists());
     }
 
     #[test]
