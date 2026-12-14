@@ -346,11 +346,11 @@ impl Queue {
     }
 }
 
-/// True when the input thread waits for room in the queue of an output. C opens a
-/// file and standard input as a file stream, and a file is read at disk speed, so C
-/// writes each block to every output before it reads the next (`src/streamsvr.c`
-/// lines 507-519). Every other kind is live: data that is not read is lost, so its
-/// thread never waits for an output.
+/// True when the input thread waits for room in the queue of an output: for a file or
+/// standard input (C opens both as a file, `src/stream.c` lines 608-610). Such an input
+/// loses nothing while it waits, and C writes each block to every output before it
+/// reads the next (`src/streamsvr.c` lines 507-519). Another kind is live: data that
+/// comes while its thread waits can be lost, so it never waits for an output.
 fn waits_for_outputs(path: &StreamPath) -> bool {
     matches!(path, StreamPath::File(_) | StreamPath::Stdio)
 }
@@ -575,8 +575,9 @@ fn input_loop(
 }
 
 /// The thread of an output or a log: the loop, then every block that is left in the
-/// queue until the input has dropped its senders is counted as dropped (KD-SV4). A
-/// panic of the stream sets the state `Error` and the message `thread panicked`.
+/// queue until it has no sender left (the input thread, or for the log of an output
+/// that output thread) is counted as dropped (KD-SV4). A panic of the stream sets the
+/// state `Error` and the message `thread panicked`.
 fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         sink_loop(&mut worker, &queue, cycle, back);
@@ -681,8 +682,11 @@ impl StreamServer {
     ///
     /// When a stream panics in a call, its thread makes no more calls: the status of
     /// that stream or log gets the state [`StreamState::Error`] and the message
-    /// `thread panicked`, and each later block for it is added to `dropped` (the block
-    /// of the call that panicked is in no count).
+    /// `thread panicked`, and each later block for it is added to `dropped`. The block
+    /// that the thread holds at the panic can be missing from `bytes_written` and
+    /// `dropped` of the streams that it goes to. A panic of the input also ends the
+    /// threads of the outputs and the logs once their queues are empty, so no output is
+    /// read back after it; their status keeps its last values.
     ///
     /// # Errors
     ///
@@ -806,6 +810,12 @@ impl StreamServer {
     /// Waits until each thread has ended its current call (KD-SV4): a stream that
     /// waits in `write` delays the return up to its own time limit. Blocks that still
     /// wait in a queue are not written; their length is added to `dropped`.
+    ///
+    /// In the status that it gives, `bytes_written + dropped` is `bytes_read` of the
+    /// input for each output and for the log of the input, `bytes_read` of the output
+    /// for the log of an output, and `bytes_read` of the relay back output for the
+    /// input (0 with no relay back). Only a panic of a stream can break these sums
+    /// ([`StreamServer::start_streams`]).
     #[must_use]
     pub fn stop(mut self) -> ServerStatus {
         self.shutdown();
