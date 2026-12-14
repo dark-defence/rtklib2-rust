@@ -6,6 +6,7 @@
 //! `readrnxobsb`, `readrnxobs` and `convcode` of `src/rinex.c` at the reference
 //! commit. Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
+use super::obs_type::{ObservationKind, ObservationType};
 use super::{
     EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, Line, Lines, field, header_label, label_has,
     parse_number, parse_satellite, parse_time, parse_version_line_up_to, system_letter,
@@ -403,37 +404,6 @@ pub fn read_obs_file<P: AsRef<Path>>(path: P) -> Result<RinexObs, Error> {
     read_obs(std::io::BufReader::new(file))
 }
 
-/// What an observation type measures. C: the type letter is looked up in `obscodes`
-/// (`src/rinex.c:139`) by `set_index` (`src/rinex.c:1001`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Pseudorange,
-    Phase,
-    Doppler,
-    Strength,
-}
-
-impl Kind {
-    /// The kind of a type letter. `C` and `P` are pseudoranges. Any other letter
-    /// gives `None` (a difference from C, see [`read_obs`]).
-    fn from_letter(letter: u8) -> Option<Kind> {
-        match letter {
-            b'C' | b'P' => Some(Kind::Pseudorange),
-            b'L' => Some(Kind::Phase),
-            b'D' => Some(Kind::Doppler),
-            b'S' => Some(Kind::Strength),
-            _ => None,
-        }
-    }
-}
-
-/// An observation type of the header, converted for one satellite system.
-#[derive(Clone, Copy, Debug)]
-struct Column {
-    kind: Kind,
-    code: Code,
-}
-
 /// Why a read stops.
 enum Fail {
     /// The file ends. In the header this is an error; in the body the incomplete
@@ -578,14 +548,14 @@ fn build_columns(
     version: f64,
     system: System,
     names: &[[u8; TYPE_NAME_WIDTH]],
-) -> Vec<Option<Column>> {
+) -> Vec<Option<ObservationType>> {
     names
         .iter()
         .map(|name| {
             let (letter, code) = convert_type(version, system, *name)?;
-            let kind = Kind::from_letter(letter)?;
+            let kind = ObservationKind::from_letter(letter)?;
             let code = Code::from_rinex(std::str::from_utf8(&code).ok()?)?;
-            Some(Column { kind, code })
+            Some(ObservationType::new(kind, code))
         })
         .collect()
 }
@@ -628,7 +598,7 @@ fn empty_signal(code: Code) -> SignalObs {
 /// `decode_obsdata`, `src/rinex.c:826-838` and `:913-926`.
 fn decode_line(
     current: &Line,
-    columns: &[Option<Column>],
+    columns: &[Option<ObservationType>],
     first_column: usize,
     first_pseudorange_wins: bool,
     signals: &mut Vec<SignalObs>,
@@ -640,7 +610,7 @@ fn decode_line(
         let value = parse_number(field(&current.bytes, begin, VALUE_WIDTH))
             .map_err(|_| record_error(current.number, "observation value does not parse"))?
             .filter(|value| *value != 0.0);
-        let lli = if column.kind == Kind::Phase {
+        let lli = if column.kind() == ObservationKind::Phase {
             parse_digit(field(&current.bytes, begin.saturating_add(LLI_OFFSET), 1)).map_err(
                 |()| record_error(current.number, "loss of lock indicator does not parse"),
             )?
@@ -650,10 +620,10 @@ fn decode_line(
         if value.is_none() && lli & LLI_C_MASK == 0 {
             continue;
         }
-        let index = match signals.iter().position(|s| s.code == column.code) {
+        let index = match signals.iter().position(|s| s.code == column.code()) {
             Some(index) => index,
             None => {
-                signals.push(empty_signal(column.code));
+                signals.push(empty_signal(column.code()));
                 signals.len() - 1
             }
         };
@@ -663,15 +633,16 @@ fn decode_line(
         // Two types of one kind and one code: the last non-empty value wins, as in
         // the C save loop (`src/rinex.c:912-926`). Up to version 2.11 the first
         // pseudorange wins (`src/rinex.c:858`).
-        match column.kind {
-            Kind::Pseudorange if first_pseudorange_wins && target.pseudorange.is_some() => {}
-            Kind::Pseudorange => target.pseudorange = value,
-            Kind::Phase => {
+        match column.kind() {
+            ObservationKind::Pseudorange
+                if first_pseudorange_wins && target.pseudorange.is_some() => {}
+            ObservationKind::Pseudorange => target.pseudorange = value,
+            ObservationKind::Phase => {
                 target.phase = value;
                 target.lli = lli;
             }
-            Kind::Doppler => target.doppler = value,
-            Kind::Strength => target.snr = value,
+            ObservationKind::Doppler => target.doppler = value,
+            ObservationKind::Strength => target.snr = value,
         }
     }
     Ok(())
@@ -686,7 +657,7 @@ fn decode_line(
 fn read_record<R: BufRead>(
     lines: &mut Lines<R>,
     type_count: usize,
-    columns: &[Option<Column>],
+    columns: &[Option<ObservationType>],
     first: Line,
     decode: bool,
     first_pseudorange_wins: bool,
@@ -740,13 +711,13 @@ fn system_of_letter(letter: u8) -> Option<System> {
 /// code. C: `set_index`, `src/rinex.c:1000-1001`. A type with an unknown kind letter or
 /// code gives no data (known difference K8, point 1: C reads a pseudorange for an
 /// unknown letter, and drops a type with an unknown code, `src/rinex.c:914`).
-fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<Column>> {
+fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<ObservationType>> {
     names
         .iter()
         .map(|name| {
-            let kind = Kind::from_letter(name[0])?;
+            let kind = ObservationKind::from_letter(name[0])?;
             let code = Code::from_rinex(std::str::from_utf8(name.get(1..)?).ok()?)?;
-            Some(Column { kind, code })
+            Some(ObservationType::new(kind, code))
         })
         .collect()
 }
@@ -759,7 +730,7 @@ struct Decoder<R> {
     /// The type names of the header (`# / TYPES OF OBSERV`, RINEX 2), 2 bytes each.
     names: Vec<[u8; TYPE_NAME_WIDTH]>,
     /// The columns of the data lines, for each system.
-    columns: Vec<(System, Vec<Option<Column>>)>,
+    columns: Vec<(System, Vec<Option<ObservationType>>)>,
     /// The time system of the epochs.
     time_system: TimeSystem,
     /// The number of records with an id that has no satellite.

@@ -55,7 +55,8 @@ impl ObservationKind {
     }
 
     /// The kind of a type letter. `C` and `P` are pseudoranges (`src/rinex.c:2554-2555`).
-    /// Any other letter gives `None`.
+    /// Any other letter gives `None` (the reader gives no value for it, a difference
+    /// from C, see [`read_obs`](super::read_obs)).
     pub(crate) fn from_letter(letter: u8) -> Option<ObservationKind> {
         match letter {
             b'C' | b'P' => Some(ObservationKind::Pseudorange),
