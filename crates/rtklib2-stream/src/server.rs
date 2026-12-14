@@ -18,9 +18,8 @@
 //!   So C empties the input file when an output or the log of an output names it by
 //!   another text (`./a`, a relative path, a link), lets two outputs or logs write one
 //!   file, and has emptied the earlier outputs when a later output fails its check.
-//!   The port refuses each of these before any open:
-//!   [`Error::OutputPath`](crate::Error::OutputPath) for an output that names the
-//!   input, [`Error::SameFile`](crate::Error::SameFile) for two other streams or logs.
+//!   The port refuses each of these before any open: [`Error::OutputPath`] for an
+//!   output that names the input, [`Error::SameFile`] for two other streams or logs.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits

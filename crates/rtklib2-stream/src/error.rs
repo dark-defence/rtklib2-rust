@@ -81,8 +81,8 @@ pub enum Error {
     OutputPath(usize),
     /// Two streams or logs of the server name one file (KD-SV1 of
     /// [`crate::server`]); an output that names the input file is
-    /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs, input
-    /// log, output logs, and the path text of the second.
+    /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs,
+    /// input log, output logs, and the path text of the second.
     SameFile {
         /// The first of the two.
         first: FileRole,
