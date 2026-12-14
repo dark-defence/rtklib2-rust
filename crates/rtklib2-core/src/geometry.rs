@@ -225,9 +225,9 @@ fn lu_back_substitute(a: &[f64], n: usize, indx: &[usize], b: &mut [f64]) {
 
 /// [`invert`], and `None` also when a value of the inverse is not finite.
 ///
-/// This is the rule of known difference K11 for every caller: C `matinv`
-/// (`src/rtkcmn.c:1386`) does not test the values, and a NaN or infinity would spread
-/// through the later sums. Callers: the least squares of the single point position
+/// This is the rule of known difference K11 of `rtklib2_core::rtk` for every caller: C
+/// `matinv` (`src/rtkcmn.c:1386`) does not test the values, and a NaN or infinity would
+/// spread through the later sums. Callers: the least squares of the single point position
 /// (`spp`) and the measurement update of the RTK filter (`rtk::filter`).
 pub(crate) fn invert_finite(n: usize, m: &[f64]) -> Option<Vec<f64>> {
     invert(n, m).filter(|inverse| inverse.iter().all(|value| value.is_finite()))

@@ -17,8 +17,8 @@ use std::path::Path;
 use common::PosLine;
 use convbin::{NavValue, Q_VALUES, RINEX_VERSION, SppCounts, SppRule, glonass_file_svh};
 use local_record::{
-    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LocalRecord, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS,
-    ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, data_set_files, local_file, quiet_panics,
+    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_COUNTS, LocalRecord,
+    RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, data_set_files, local_file, quiet_panics,
     read_local_record, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
     rinex3_nav_relative, rinex3_obs_relative, spp_all_pos_relative, spp_gps_pos_relative,
     spp_gre_pos_relative, ubx_log_relative,
@@ -31,15 +31,6 @@ use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
-
-/// The first and the last GPS week of the clock window of section 10 of
-/// `testdata/reference/commands.txt` ("GPS week"): `adjgpsweek` (`src/rtkcmn.c:2029-2035`)
-/// gives the week 2447 of the data for a computer clock in the weeks 2446 to 3469. The
-/// run of `convbin` of section 10 had its clock in this window. The run time is in
-/// columns 41 to 60 of the line `PGM / RUN BY / DATE` of the navigation file (section 10,
-/// "Run time in the RINEX files"); the test does not read it.
-const CLOCK_WEEK_FIRST: i32 = 2446;
-const CLOCK_WEEK_LAST: i32 = 3469;
 
 /// A count of the log as the `u64` of the record.
 fn as_record_count(number: usize) -> u64 {
@@ -63,10 +54,10 @@ fn counts_per_system(
     counts
 }
 
-/// Rule R4: the block of the data set passes the rules P1, P2 and P4 to P11 with the
-/// table, it lists the 12 files of section 10 of `testdata/reference/commands.txt`, and
-/// each file is in the local folder with the size of its line. The SHA-256 values are
-/// checked by hand, not by a test.
+/// Rule R4: the block of the data set passes the rules P1, P2 and P4 to P11 with the table, it
+/// lists the 12 files of the record script in `testdata-local/reference/data-sets.txt`, and each
+/// file is in the local folder with the size of its line. The SHA-256 values are checked by
+/// hand, not by a test.
 ///
 /// The existence of each file is checked by `local_file`, which is `#[track_caller]`, so
 /// the location of a failure names the line of the call.
@@ -76,11 +67,11 @@ fn local_record() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
     let listed: Vec<String> = record.files().map(|(path, _)| path.to_string()).collect();
     assert!(
-        listed == data_set_files(ZEDF9P_20261205),
-        "R4 the block lists the files of section 10"
+        listed == data_set_files(LOCAL_SET_1),
+        "R4 the block lists the files of the data set"
     );
     for (path, size) in record.files() {
         let relative = path.strip_prefix(LOCAL_FOLDER_PREFIX);
@@ -109,18 +100,19 @@ fn local_observations() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "O0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
     let obs = convbin::read_obs_211(&obs_file);
     let (written, shared) = convbin::written_epochs(&log.epochs, &obs.types);
 
-    // O0 premises. K2: C reads measurements only while `n<MAXOBS` (`src/rcv/ublox.c:443`)
-    // and `n` grows at `src/rcv/ublox.c:532`, so an epoch with exactly MAXOBS satellites
-    // already loses the later signals. The premise is fewer than MAXOBS satellites.
+    // O0 premises. K2 of `rtklib2_formats::ubx::rawx`: C reads measurements only while
+    // `n<MAXOBS` (`src/rcv/ublox.c:443`) and `n` grows at `src/rcv/ublox.c:532`, so an epoch
+    // with exactly MAXOBS satellites already loses the later signals. The premise is fewer than
+    // MAXOBS satellites.
     assert!(
         log.epochs
             .iter()
@@ -243,10 +235,9 @@ fn same_ion_value(x: f64, p: &NavValue) {
 /// Premise of the week: C sets the week of an ephemeris from the clock of the computer
 /// (`adjgpsweek`, `src/rcvraw.c:1084`). The decoder uses the formula of `adjgpsweek` with
 /// the time of the epoch in place of the clock (`full_week`, `src/navmsg/gps_lnav.rs`).
-/// The two weeks are equal when the clock of the run and the epoch are in the same window
-/// of section 10. The run of section 10 had its clock in that window. N0 asserts that the
-/// first epoch is in it. If the clock of the run was outside it, the `week` line of N2
-/// fails.
+/// The two weeks are equal when the clock of the C run is in the window of `adjgpsweek` for
+/// the week of the data (section 10 of `testdata/reference/commands.txt`, "GPS week"). If
+/// the clock of the run was outside it, the `week` line of N2 fails.
 ///
 /// The pairing by order also needs that C and the decoder start a new record by the same
 /// rule (IODE, IODC, `toe` or `toc` differ); a difference shows as N1 or N2.
@@ -256,23 +247,17 @@ fn local_navigation() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex2_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex2_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "N0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
     let nav = convbin::read_nav_211(&nav_file);
     let events = log.gps_ephemerides();
 
-    // N0 premise: the first epoch is in the clock window of section 10.
-    let first_week = log.epochs.first().map(|epoch| epoch.time.to_gps_week().0);
-    assert!(first_week.is_some(), "N0 the log has an epoch");
-    let first_week = first_week.unwrap_or_default();
-    assert!(
-        (CLOCK_WEEK_FIRST..=CLOCK_WEEK_LAST).contains(&first_week),
-        "N0 the first epoch is outside the window of the clock"
-    );
+    // N0 premise: the log has an epoch.
+    assert!(!log.epochs.is_empty(), "N0 the log has an epoch");
 
     // N1 the number of records and of lines left, against the record and the log. The
     // set must have records, so the loop below cannot pass on an empty set.
@@ -381,9 +366,9 @@ fn local_glonass_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let gnav_file = local_file(&folder, &rinex2_gnav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let gnav_file = local_file(&folder, &rinex2_gnav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "G0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -403,7 +388,7 @@ fn local_glonass_records() {
     // set must have records, so the loop below cannot pass on an empty set. The number
     // of records and the lines left check the parser and the file against the record
     // script, which takes both counts from the same body lines
-    // (`testdata/reference/commands.txt`, N07: lines divided by 4 and lines modulo 4);
+    // (`testdata-local/reference/data-sets.txt`, N07: lines divided by 4 and lines modulo 4);
     // the number of ephemeris events is the check of the decoder.
     assert!(record.count("N07")[0] > 0, "G1 the file has no records");
     assert!(
@@ -499,9 +484,9 @@ fn local_galileo_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "E0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -627,7 +612,7 @@ fn local_galileo_records() {
 
 /// The half of a week in seconds: the BDT time of week of the transmission time `ttr` is
 /// checked against `toes` within this distance (premise B0D; C `src/rcvraw.c:615-616`,
-/// `803-804`, KB1).
+/// `803-804`, KB1 of `rtklib2_formats::navmsg::beidou`).
 const HALF_WEEK_S: f64 = 302_400.0;
 
 /// Checks one value of a BeiDou record, as `same_galileo_value` does, with its own text.
@@ -645,22 +630,21 @@ fn same_beidou_value(x: f64, p: &NavValue) {
 ///
 /// B0A the log has an epoch. B0B the log has no TRK-SFRBX frame (C decodes BeiDou from it, the
 /// library does not). B0C the log has no GEO UTC page (subframe 5, page 102: C writes it past
-/// its row, KB3). B0D every event has its transmission time of week within half a week of
-/// the toe: then the week rule of the library (KB1) and the one of C give the same week (true
-/// for a time of week below 604800 s: the field has 20 bits and `to_gps_week` wraps a larger
-/// value).
-/// B1A the file has a `C` record. B1B the parsed `C` records equal the record. B1C the events
-/// equal the parsed `C` records. B2 the PRN, the time of clock and the 29 values of
-/// template (h) (`src/rinex.c:2815-2893`).
+/// its row, KB3 of `rtklib2_formats::navmsg::beidou`). B0D every event has its transmission time
+/// of week within half a week of the toe: then the week rule of the library (KB1) and the one of
+/// C give the same week (true for a time of week below 604800 s: the field has 20 bits and
+/// `to_gps_week` wraps a larger value). B1A the file has a `C` record. B1B the parsed `C`
+/// records equal the record. B1C the events equal the parsed `C` records. B2 the PRN, the time
+/// of clock and the 29 values of template (h) (`src/rinex.c:2815-2893`).
 #[test]
 #[ignore = "local data"]
 fn local_beidou_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "B0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -795,20 +779,20 @@ fn local_beidou_records() {
 /// of the 3.04 navigation file of run 2 and against the record. The k-th QZSS event pairs
 /// with the k-th `J` record.
 ///
-/// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. J0C the first epoch is in the
-/// clock window (the week of QZSS comes from the receiver time here, C uses the computer clock,
-/// KQ3). J1B the parsed `J` records equal the record. J1C the events equal the parsed `J`
-/// records; the record may hold none. J2 the PRN, the time of clock and the 29 values of
-/// template (h).
+/// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. The week of QZSS comes from the
+/// receiver time here, C uses the computer clock (KQ3 of `rtklib2_formats::navmsg::gps_lnav`;
+/// the premise of the week of `local_navigation`). J1B the parsed `J` records equal the record.
+/// J1C the events equal the parsed `J` records; the record may hold none. J2 the PRN, the time
+/// of clock and the 29 values of template (h).
 #[test]
 #[ignore = "local data"]
 fn local_qzss_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "J0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -818,15 +802,10 @@ fn local_qzss_records() {
     let events = log.ephemerides_of(System::Qzss);
 
     // J0 premises.
-    let first_week = log.epochs.first().map(|epoch| epoch.time.to_gps_week().0);
-    assert!(first_week.is_some(), "J0A the log has no epoch");
+    assert!(!log.epochs.is_empty(), "J0A the log has no epoch");
     assert!(
         premises.trk_sfrbx_frames == 0,
         "J0B the log has a TRK-SFRBX frame"
-    );
-    assert!(
-        (CLOCK_WEEK_FIRST..=CLOCK_WEEK_LAST).contains(&first_week.unwrap_or_default()),
-        "J0C the first epoch is outside the window of the clock"
     );
 
     // J1: the file against the record, and the events against the file.
@@ -863,11 +842,11 @@ fn local_qzss_records() {
     }
 }
 
-/// What differs between the runs 3, 4, 5, 7 and 8 of section 10 of
-/// `testdata/reference/commands.txt` in the record and in the files: the place of the run in
-/// the counts N01 (the 2.11 file is the first value, the 3.04 file the second), N11 and N12
-/// (one value for each run, in the order of the runs), the id of the count of the solutions
-/// of each Q (N13 to N15, N17, N18), and the name of the solution file.
+/// What differs between the runs 3, 4, 5, 7 and 8 of the local data set in the record and in the
+/// files: the place of the run in the counts N01 (the 2.11 file is the first value, the 3.04
+/// file the second), N11 and N12 (one value for each run, in the order of the runs), the id of
+/// the count of the solutions of each Q (N13 to N15, N17, N18), and the name of the solution
+/// file.
 struct SppRunRecord {
     /// The place in N01 of the observation file that the run reads.
     epochs_at: usize,
@@ -905,7 +884,7 @@ const RUN_5: SppRunRecord = SppRunRecord {
 
 /// The counts of a run from the record: N01 (epochs of the file), N11 (solutions), N12
 /// (epochs without a solution) and the count of the solutions of each Q (N13 to N15, N17 or N18);
-/// each id has the length of its entry in `ZEDF9P_20261205_COUNTS`.
+/// each id has the length of its entry in `LOCAL_SET_1_COUNTS`.
 fn spp_counts(record: &LocalRecord, run: &SppRunRecord) -> SppCounts {
     let per_q = record.count(run.per_q_id);
     assert!(
@@ -925,7 +904,7 @@ fn spp_counts(record: &LocalRecord, run: &SppRunRecord) -> SppCounts {
 /// The solution lines of the `.pos` file of a run: the one parser of `tests/common/mod.rs`.
 /// A read error and a missing file have a line of their own.
 fn local_pos_lines(folder: &Path, run: &SppRunRecord) -> Vec<PosLine> {
-    let file = local_file(folder, &(run.pos_relative)(ZEDF9P_20261205));
+    let file = local_file(folder, &(run.pos_relative)(LOCAL_SET_1));
     let text = std::fs::read_to_string(file);
     assert!(text.is_ok(), "S1 the solution file cannot be read");
     common::parse_pos_lines(&text.unwrap_or_default())
@@ -952,10 +931,9 @@ fn check_spp_rules(results: &[Result<Solution, Error>], lines: &[PosLine], count
     }
 }
 
-/// Runs one `Spp` over the epochs in order, with the options of run 3 of section 10 of
-/// `testdata/reference/commands.txt` (`rnx2rtkp -p 0 -sys G`, no `-k` file), which are
-/// `convbin::gps_options`. A changed default fails the rule on the counts or the rule
-/// `Raim`.
+/// Runs one `Spp` over the epochs in order, with the options of run 3 of the local data set
+/// (`rnx2rtkp -p 0 -sys G`, no `-k` file), which are `convbin::gps_options`. A changed default
+/// fails the rule on the counts or the rule `Raim`.
 fn run_gps_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Error>> {
     convbin::run_spp(convbin::gps_options(), epochs, nav)
 }
@@ -974,9 +952,9 @@ fn local_spp() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "S0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1036,9 +1014,9 @@ fn local_spp_rinex() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let obs_file = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex2_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex2_nav_relative(LOCAL_SET_1));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("S4 the observation file cannot be read");
@@ -1073,9 +1051,9 @@ fn local_observations_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "H0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1083,9 +1061,9 @@ fn local_observations_304() {
     let (written, shared) = convbin::written_epochs_304(&log.epochs, &obs.types);
     let scanned = convbin::scanned_types_304(&log.epochs);
 
-    // H0 premises. A: K2 (`src/rcv/ublox.c:443`, `src/rcv/ublox.c:532`): an epoch with
-    // `MAXOBS` satellites already loses later signals. B: K1, no slot has two signals.
-    // C: every body line that is not an epoch line is a record line of a system.
+    // H0 premises. A: K2 (`src/rcv/ublox.c:443`, `src/rcv/ublox.c:532`): an epoch with `MAXOBS`
+    // satellites already loses later signals. B: K1 of `rtklib2_formats::ubx::rawx`, no slot has
+    // two signals. C: every body line that is not an epoch line is a record line of a system.
     assert!(
         log.epochs
             .iter()
@@ -1145,9 +1123,9 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let obs_file = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &(nav_run.relative)(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let obs_file = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &(nav_run.relative)(LOCAL_SET_1));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("M0 the observation file cannot be read");
@@ -1254,9 +1232,9 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     );
 }
 
-/// Rules M0, S1 to S3 and M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the
-/// shown systems are GLONASS and Galileo. Source of the run: section 10 of
-/// `testdata/reference/commands.txt`; the digit rule is the number rule of `convbin/mod.rs`.
+/// Rules M0, S1 to S3 and M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the shown
+/// systems are GLONASS and Galileo. Source of the run: `testdata-local/reference/data-sets.txt`;
+/// the digit rule is the number rule of `convbin/mod.rs`.
 #[test]
 #[ignore = "local data"]
 fn local_spp_304_gre() {
@@ -1281,18 +1259,18 @@ fn local_spp_304_all() {
     );
 }
 
-/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and
-/// what the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live
-/// code choice equals the code selection of the 3.04 reader on every epoch (KC3). B2: the
-/// GLONASS health of the log survives the file (KC2). B3: the log has records of GLONASS,
-/// Galileo and BeiDou.
+/// The bridge premises B0 to B3: what the live path uses (the decoder data of the log) and what
+/// the 3.04 files hold agree where the session and `rnx2rtkp` could differ. B1: the live code
+/// choice equals the code selection of the 3.04 reader on every epoch (KC3 of
+/// `tests/convbin/mod.rs`). B2: the GLONASS health of the log survives the file (KC2 of
+/// `tests/convbin/mod.rs`). B3: the log has records of GLONASS, Galileo and BeiDou.
 #[test]
 #[ignore = "local data"]
 fn local_live_inputs_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "B0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1340,9 +1318,9 @@ fn local_live_inputs_304() {
     );
 }
 
-/// What differs between the navigation files that the tests read (runs 2 and 6 of section
-/// 10 of `testdata/reference/commands.txt`): the file, the id of the count of its records
-/// per system, and whether the GLONASS records of the file have `dtaun`.
+/// What differs between the navigation files that the tests read (runs 2 and 6 of the local
+/// data set): the file, the id of the count of its records per system, and whether the
+/// GLONASS records of the file have `dtaun`.
 struct NavRun {
     /// The navigation file, relative to the local folder.
     relative: fn(&str) -> String,
@@ -1399,10 +1377,10 @@ fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
     rebuilt
 }
 
-/// Rules M0, S1 to S3, M4 and M5 for run 7 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04
-/// observation file and the 3.05 navigation file of run 6): the shown systems are GLONASS and
-/// Galileo. The run differs from run 4 only in the GLONASS `dtaun` and health (section 10 of
-/// `testdata/reference/commands.txt`, "Runs 6 to 8").
+/// Rules M0, S1 to S3, M4 and M5 for run 7 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 observation
+/// file and the 3.05 navigation file of run 6): the shown systems are GLONASS and Galileo. The
+/// run differs from run 4 only in the GLONASS `dtaun` and health
+/// (`testdata-local/reference/data-sets.txt`, "Runs 6 to 8").
 #[test]
 #[ignore = "local data"]
 fn local_spp_305nav_gre() {
@@ -1442,12 +1420,9 @@ fn local_glonass_305() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(
-        &folder,
-        &local_record::rinex305_nav_relative(ZEDF9P_20261205),
-    );
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &local_record::rinex305_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "GF0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1527,7 +1502,7 @@ fn run_all_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
 /// be read as text) and ST0A to ST0G (one per `SiteFormat`); a missing file is reported
 /// by `local_file`. No text holds a value of the file.
 fn read_site_point(folder: &Path) -> site::SitePoint {
-    let file = local_file(folder, &site::site_point_relative(ZEDF9P_20261205));
+    let file = local_file(folder, &site::site_point_relative(LOCAL_SET_1));
     let Ok(text) = std::fs::read_to_string(file) else {
         panic!("ST0 the site file cannot be read as text");
     };
@@ -1578,10 +1553,10 @@ fn check_site(
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
     let point = read_site_point(&folder);
-    let obs_file = local_file(&folder, &obs_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &nav_relative(ZEDF9P_20261205));
+    let obs_file = local_file(&folder, &obs_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &nav_relative(LOCAL_SET_1));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("ST1A the observation file cannot be read");

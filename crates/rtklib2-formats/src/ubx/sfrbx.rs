@@ -857,9 +857,10 @@ pub(crate) mod tests {
     }
 
     /// QZSS: `gnssId` 5 `svId` 1 with the words of the GPS tests gives a record of
-    /// `Satellite::new(System::Qzss, 193)` (C `decode_nav`, `src/rcv/ublox.c:1218`); 9 words
-    /// give `Ok(None)` (L1S, KQ2, `src/rcv/ublox.c:1212-1215`); 0 to 8 words give an error; the
-    /// ionosphere page gives `NavEvent::QzssKlobuchar` (KQ1); more words are ignored.
+    /// `Satellite::new(System::Qzss, 193)` (C `decode_nav`, `src/rcv/ublox.c:1218`); 9 words give
+    /// `Ok(None)` (L1S, KQ2, `src/rcv/ublox.c:1212-1215`); 0 to 8 words give an error; the
+    /// ionosphere page gives `NavEvent::QzssKlobuchar` (KQ1 of
+    /// `rtklib2_formats::navmsg::gps_lnav`); more words are ignored.
     #[test]
     fn qzss_words_give_an_ephemeris() {
         let (sf1, sf2, sf3, ion) = sample_words();

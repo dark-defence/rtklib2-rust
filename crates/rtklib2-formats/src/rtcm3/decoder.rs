@@ -2,6 +2,10 @@
 
 //! The RTCM 3 decoder: the state of C `rtcm_t` and the dispatch of `decode_rtcm3`.
 
+use super::eph::{
+    EphemerisTables, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1042_DRAFT, TYPE_1044, TYPE_1045,
+    TYPE_1046,
+};
 use super::frame::Rtcm3Frame;
 use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
 use super::obs::ObsState;
@@ -9,6 +13,7 @@ use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
+use crate::navmsg::NavEvent;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 
@@ -36,10 +41,11 @@ pub(super) fn time_error(number: u16) -> Error {
 )]
 #[non_exhaustive]
 pub enum Rtcm3Output {
-    /// The frame gave no data: the message has no decoder in this version, or an epoch
-    /// of observation messages goes on (C returns 0). C also returns 0 for a number with
-    /// no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example
-    /// 1013, `src/rtcm3.c:2754`).
+    /// The frame gave no data (C returns 0): the message has no decoder in this version, an
+    /// epoch of observation messages goes on, or an ephemeris equals the stored record of
+    /// its satellite. C also returns 0 for a number with no `case` in
+    /// `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example 1013,
+    /// `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
@@ -49,6 +55,14 @@ pub enum Rtcm3Output {
     /// 1011 add no records, and after 1002 or 1010 the next message of the same time adds
     /// to the same records, as in C.
     Epoch(ObsEpoch),
+    /// A new ephemeris was decoded (C returns 2): the record of one GPS, GLONASS, BeiDou,
+    /// QZSS or Galileo satellite, or of an SBAS satellite for a 1019 with a PRN of 40 or
+    /// more (`src/rtcm3.c:851-852`). A record equal to the last one of the satellite gives
+    /// [`Rtcm3Output::NoData`], as C returns 0. The field `ttr` (transmission time) of an
+    /// `Ephemeris` is the time of the decoder at the frame ([`Rtcm3Decoder::time`]), as in
+    /// C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an ephemeris message does not change
+    /// that time.
+    Navigation(NavEvent),
 }
 
 /// Decodes RTCM 3 frames. It has the state that C keeps in one `rtcm_t` for all message
@@ -59,7 +73,7 @@ pub enum Rtcm3Output {
 /// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
 ///   (`src/rtcm3.c:204`, `225`, `941`). The observation messages 1001 to 1004 and 1009 to
-///   1012 need it.
+///   1012 and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 need it.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
 ///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
@@ -70,7 +84,8 @@ pub enum Rtcm3Output {
 /// `libm` has no effect.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Decoder {
-    /// C `rtcm->time`: set by the caller, and by the observation and ephemeris decoders.
+    /// C `rtcm->time`: set by the caller and by the observation decoders. The ephemeris
+    /// decoders only read it.
     time: Option<Time>,
     /// C `rtcm->staid`, 0 = none (`src/rtcm3.c:287-297`).
     pub(super) station_id: u16,
@@ -84,6 +99,8 @@ pub struct Rtcm3Decoder {
     /// The epoch under construction, the phase and lock time state of each satellite and
     /// the GLONASS channels (C `rtcm->obs`, `cp`, `lock`, `nav.glo_fcn`).
     pub(super) obs: ObsState,
+    /// C `rtcm->nav.eph` and `rtcm->nav.geph`: the last ephemeris of each satellite.
+    pub(super) ephemerides: EphemerisTables,
 }
 
 impl Rtcm3Decoder {
@@ -94,7 +111,10 @@ impl Rtcm3Decoder {
 
     /// Sets the time, as C `src/convrnx.c:315` does (`str->rtcm.time=str->time`). A message
     /// that has only a part of its time completes it from this time, as C completes it from
-    /// `rtcm->time` (`adjweek`, `adjday_glot`, `src/rtcm3.c:198-233`).
+    /// `rtcm->time` (`adjweek`, `adjday_glot`, `src/rtcm3.c:198-233`). The week of an
+    /// ephemeris (1019, 1042, 1044) is completed from this time too; C takes the clock of the
+    /// computer there (`adjgpsweek`, `src/rtkcmn.c:2029-2035`; `adjbdtweek`,
+    /// `src/rtcm3.c:211-217`).
     pub fn set_time(&mut self, time: Time) {
         self.time = Some(time);
     }
@@ -124,10 +144,10 @@ impl Rtcm3Decoder {
     }
 
     /// Decodes one frame: C `decode_rtcm3` (`src/rtcm3.c:2726-2882`). C returns -1 for a
-    /// bad message, 0 for no data, 1 for a complete observation epoch and 5 for a station
-    /// message; these are `Err`, [`Rtcm3Output::NoData`], [`Rtcm3Output::Epoch`] and
-    /// [`Rtcm3Output::Station`]. A number that has no decoder in this version gives
-    /// `NoData`.
+    /// bad message, 0 for no data, 1 for a complete observation epoch, 2 for a new
+    /// ephemeris and 5 for a station message; these are `Err`, [`Rtcm3Output::NoData`],
+    /// [`Rtcm3Output::Epoch`], [`Rtcm3Output::Navigation`] and [`Rtcm3Output::Station`]. A
+    /// number that has no decoder in this version gives `NoData`.
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let station = match frame.number() {
             TYPE_1005 => self.decode_1005(frame),
@@ -137,6 +157,12 @@ impl Rtcm3Decoder {
             TYPE_1033 => self.decode_1033(frame),
             TYPE_1230 => self.decode_1230(frame),
             TYPE_1001..=TYPE_1004 | TYPE_1009..=TYPE_1012 => return self.decode_legacy(frame),
+            TYPE_1019 => return self.decode_1019(frame),
+            TYPE_1020 => return self.decode_1020(frame),
+            TYPE_1042 | TYPE_1042_DRAFT => return self.decode_1042(frame),
+            TYPE_1044 => return self.decode_1044(frame),
+            TYPE_1045 => return self.decode_1045(frame),
+            TYPE_1046 => return self.decode_1046(frame),
             _ => return Ok(Rtcm3Output::NoData),
         };
         station.map(|()| Rtcm3Output::Station(self.station.clone()))

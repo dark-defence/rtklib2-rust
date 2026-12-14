@@ -2,8 +2,8 @@
 //! (`rtklib2_formats::convert::obstypes`).
 //!
 //! Source of expected values: the type lines (`# / TYPES OF OBSERV`,
-//! `SYS / # / OBS TYPES`) of the local C output of `convbin` (section 10 of
-//! `testdata/reference/commands.txt`, never in Git): run 1 (2.11,
+//! `SYS / # / OBS TYPES`) of the local C output of `convbin`
+//! (`testdata-local/reference/data-sets.txt`, never in Git): run 1 (2.11,
 //! `-ro -MULTICODE -od -os`), run 2 (3.04, the same options) and run 9 (3.04, `-od -os`
 //! with the combined codes of C). The tests of single rules, by hand from the C lines,
 //! are unit tests in `src/convert/obstypes.rs` and `src/ubx/ids.rs`; they are no check
@@ -18,10 +18,9 @@ mod local_record;
 
 use convbin::ALL_SYSTEMS;
 use local_record::{
-    LOCAL_RECORD, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS,
-    ZEDF9P_20261205_RR103, ZEDF9P_20261205_RR103_COUNTS, local_file, quiet_panics,
-    read_local_record, rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
-    ubx_log_relative,
+    LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_B, LOCAL_SET_1_B_COUNTS, LOCAL_SET_1_COUNTS,
+    RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, local_file, quiet_panics, read_local_record,
+    rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative, ubx_log_relative,
 };
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
@@ -194,16 +193,12 @@ fn local_convert_obstypes() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let record_9 = read_local_record(
-        &record_file,
-        ZEDF9P_20261205_RR103,
-        &ZEDF9P_20261205_RR103_COUNTS,
-    );
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_2 = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
-    let obs_3 = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
-    let obs_9 = local_file(&folder, &rinex3_obs_combined_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let record_9 = read_local_record(&record_file, LOCAL_SET_1_B, &LOCAL_SET_1_B_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_2 = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
+    let obs_3 = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
+    let obs_9 = local_file(&folder, &rinex3_obs_combined_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "T0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -286,8 +281,9 @@ fn local_convert_obstypes() {
 /// The public API reports the three known differences with the C names of the values.
 #[test]
 fn public_api_errors_of_the_known_differences() {
-    // KD-OT1, KD-OT2 and KD-OT3, no C result: C skips the token, takes -f 0 as no
-    // frequency and checks RINEX 4 codes against `ver4code`.
+    // KD-OT1, KD-OT2 and KD-OT3 of `rtklib2_formats::convert::obstypes`, no C result: C
+    // skips the token, takes -f 0 as no frequency and checks RINEX 4 codes against
+    // `ver4code`.
     let result = SignalMask::only("GL1C,bad");
     assert!(matches!(&result, Err(Error::SignalMask { token }) if token == "bad"));
     let message = result.map(|_| ()).expect_err("must fail").to_string();

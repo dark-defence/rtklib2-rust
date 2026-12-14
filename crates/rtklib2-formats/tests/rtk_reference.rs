@@ -527,14 +527,14 @@ fn print_information(
     );
 }
 
-/// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of
-/// the stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without debug
-/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin`
-/// and `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C
-/// program does. A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns
-/// them off with `--release` and on without it, and no `Cargo.toml` of this workspace changes
-/// a profile. Measured with macOS 27.0.1, stable 1.100.1, release build: every solution line
-/// of the 20 runs, 2307 lines. K10 (the port keeps the covariance as `f64`, C as `float`)
+/// Rule RT: whether `check_whole_c_text` asserts the whole C text. True only on the host of the
+/// stored C output (`common::STORED_OUTPUT_HOST`, macOS on ARM64) in a build without debug
+/// assertions. The equal text comes from the optimization: from opt-level 1 LLVM joins `sin` and
+/// `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C program does.
+/// A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns them off with
+/// `--release` and on without it, and no `Cargo.toml` of this workspace changes a profile. Measured
+/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 20 runs, 2307
+/// lines. K10 of `rtklib2_formats::pos` (the port keeps the covariance as `f64`, C as `float`)
 /// could change a last digit of a deviation; on these runs it changes none.
 const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 

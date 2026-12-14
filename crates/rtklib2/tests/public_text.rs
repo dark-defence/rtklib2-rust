@@ -277,8 +277,21 @@ fn dotted_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     dotted_end(line, i, b'A').filter(|&e| edge_after(line, e))
 }
 
+/// The two forms of a task key with no dash.
+const JOINED_KEY: [&[u8]; 2] = [b"RR", b"rr"];
+
+/// Task key with no dash: `RR` or `rr` and a digit, after a byte that is no ASCII letter
+/// or digit, so `_rr0` and `RR0` hit and `err0` does not.
+fn joined_key(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
+    let edge = i == 0 || !line[i - 1].is_ascii_alphanumeric();
+    let pair = JOINED_KEY.iter().find(|p| line[i..].starts_with(p))?;
+    let start = i + pair.len();
+    let digit = line.get(start).is_some_and(u8::is_ascii_digit);
+    (edge && digit).then(|| digits_end(line, start))
+}
+
 /// The rules in order: id and matcher.
-const RULES: [(&str, Matcher); 8] = [
+const RULES: [(&str, Matcher); 9] = [
     ("G1", task_key),
     ("G2", role_word),
     ("G3", record_phrase),
@@ -287,6 +300,7 @@ const RULES: [(&str, Matcher); 8] = [
     ("G6", comment_id),
     ("G7", question_id),
     ("G8", dotted_id),
+    ("G9", joined_key),
 ];
 
 /// Hits of one file text. Lines split at LF; one CR at the end of a line is dropped.
@@ -294,8 +308,7 @@ const RULES: [(&str, Matcher); 8] = [
 fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     for (index, raw) in text.split('\n').enumerate() {
-        // One CR of a CR LF line end is not part of the line, so a rule may match up to
-        // the end of the line.
+        // Same line text for LF and CR LF files. No hit changes: a CR is no word byte.
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         if path == ".gitignore" && line.as_bytes().first() != Some(&COMMENT_START) {
             continue;
@@ -413,6 +426,8 @@ fn each_rule_hits_its_made_up_line() {
         ("comment 0000", "G6"),
         ("question Q0", "G7"),
         ("A0.0", "G8"),
+        ("RR0", "G9"),
+        ("set_rr0", "G9"),
     ];
     for (line, rule) in cases {
         assert_eq!(rules_of(line), vec![rule], "line {line:?}");
@@ -455,6 +470,10 @@ fn near_misses_give_no_hit() {
         "comment 12",
         "A1",
         "version 2.5.1",
+        "err0",
+        "xRR0",
+        "0rr0",
+        "Rr0",
     ];
     for line in lines {
         assert!(rules_of(line).is_empty(), "line {line:?}");

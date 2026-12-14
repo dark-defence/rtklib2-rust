@@ -173,7 +173,8 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
             .unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    // The mountpoint of the settings is not used for the table (KD-NC3).
+    // The mountpoint of the settings is not used for the table (KD-NC3 of
+    // `rtklib2_stream::ntrip`).
     let entries = source_table(&settings(caster.port, "IGNORED"), TIMEOUT).unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].mountpoint, "MNT1");
@@ -221,7 +222,7 @@ fn ntrip_connect_refusals_are_typed() {
         "{result:?}"
     );
     c.finish();
-    // Answer of 32767 bytes with no status (KD-N1 of the message module).
+    // Answer of 32767 bytes with no status (KD-N1 of `rtklib2_formats::ntrip`).
     let c = caster(Box::new(|stream, wait| {
         let _ = stream.write_all(&vec![b'x'; 40_000]);
         let _ = wait.recv_timeout(TIMEOUT);
@@ -323,7 +324,8 @@ fn ntrip_proxy_without_valid_port_is_typed_error() {
         matches!(&result, Err(Error::InvalidPort(text)) if text.is_empty()),
         "{result:?}"
     );
-    // A user and a password are no part of a proxy text (KD-NC4, KD-P8).
+    // A user and a password are no part of a proxy text (KD-NC4 of
+    // `rtklib2_stream::ntrip`, KD-P8 of `rtklib2_stream::path`).
     settings.proxy = Some("user:pw@127.0.0.1:80".to_owned());
     let result = NtripClient::connect(&settings, TIMEOUT);
     assert!(

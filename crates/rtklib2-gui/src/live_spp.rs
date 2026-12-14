@@ -63,9 +63,9 @@ impl SppRun {
     }
 }
 
-/// The systems of the live SPP, in the order of `System`: the five systems of run 5 of
-/// section 10 of `testdata/reference/commands.txt` (`rnx2rtkp -p 0 -sys G,R,E,J,C`; the
-/// letters are `case 'G'` to `case 'C'` at `app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
+/// The systems of the live SPP, in the order of `System`: the five systems of the option
+/// `-sys G,R,E,J,C` of `rnx2rtkp -p 0` (the letters are `case 'G'` to `case 'C'` at
+/// `app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
 const LIVE_SYSTEMS: [System; 5] = [
     System::Gps,
     System::Glonass,
@@ -74,10 +74,10 @@ const LIVE_SYSTEMS: [System; 5] = [
     System::BeiDou,
 ];
 
-/// The options of the live SPP: the defaults of the library with the five systems of run
-/// 5. The list is fixed and has no user choice, because the live path is checked against
-/// C only with fixed lists (runs 4 and 5). The elevation mask of 15 degrees and RAIM off
-/// stay as the library gives them.
+/// The options of the live SPP: the defaults of the library with the five systems of
+/// `LIVE_SYSTEMS`. The list is fixed and has no user choice, because the live path is
+/// checked against C only with fixed lists (`-sys G,R,E` and `-sys G,R,E,J,C`). The
+/// elevation mask of 15 degrees and RAIM off stay as the library gives them.
 ///
 /// A system without records does not block the others. In C the position of a satellite
 /// without a record stays 0 (`src/ephemeris.c:792-794`); `ephclk` finds no record, so
@@ -1121,11 +1121,10 @@ pub(crate) mod tests {
         assert_eq!(PAIR_GAP, Duration::from_micros(12_500));
     }
 
-    // The options of the live SPP: the five systems of run 5 (`-sys G,R,E,J,C`, section 10
-    // of `testdata/reference/commands.txt`; letters at `rnx2rtkp.c:145-149`), 15 deg, RAIM
-    // off.
+    // The options of the live SPP: the five systems of `-sys G,R,E,J,C` (letters at
+    // `rnx2rtkp.c:145-149`), 15 deg, RAIM off.
     #[test]
-    fn the_options_are_the_systems_of_run_5_with_the_library_defaults() {
+    fn the_options_are_the_five_systems_with_the_library_defaults() {
         let options = spp_options();
         let defaults = SppOptions::default();
         assert_eq!(

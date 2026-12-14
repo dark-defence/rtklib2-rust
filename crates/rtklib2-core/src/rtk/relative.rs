@@ -81,7 +81,7 @@ pub(super) enum VelocityWriter {
 /// The fields of the C solution `rtk->sol` (`sol_t`, `src/rtklib.h:921-940`) that the float
 /// engine writes or reads. `None` for `time` is the C time 0 of `rtkinit`
 /// (`src/rtkpos.c:2241-2273`), and `None` for `status` is `SOLQ_NONE`. The covariances are
-/// `f64` (known difference K10); C stores `float`. The age is `f32` as in C
+/// `f64` (known difference K10 of `rtklib2_core::spp`); C stores `float`. The age is `f32` as in C
 /// (`src/rtklib.h:934`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SolutionCopy {

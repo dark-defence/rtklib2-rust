@@ -1,8 +1,9 @@
 //! The reader of the local record file.
 //!
 //! The file `testdata-local/reference/local-record.txt` holds the sizes, the SHA-256
-//! values and the counts of the local files. Its format and the script that writes it
-//! are in section 10 of `testdata/reference/commands.txt` ("Local record file").
+//! values and the counts of the local files. Its format is in section 10 of
+//! `testdata/reference/commands.txt` ("Local record file"); the scripts that write it are
+//! in `testdata-local/reference/data-sets.txt`.
 //!
 //! This module prints nothing except the location line that the panic hook of
 //! `quiet_panics` writes, and it never puts the text of a line, a size, a hash
@@ -24,13 +25,12 @@ use rtklib2_core::sat::System;
 pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 
 /// Name of the local data set of the first recording.
-pub const ZEDF9P_20261205: &str = "zedf9p_20261205";
+pub const LOCAL_SET_1: &str = "local_set_1";
 
-/// Ids of the counts of the data set `zedf9p_20261205` and the number of values of each
-/// (the ids are the ones of "Counts of this data set" in section 10 of
-/// `testdata/reference/commands.txt`; the number of values is the one that the record
-/// script of that section writes for each id).
-pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
+/// Ids of the counts of the data set `local_set_1` and the number of values of each
+/// (the ids and the record script are in `testdata-local/reference/data-sets.txt`; the
+/// number of values is the one that the script writes for each id).
+pub const LOCAL_SET_1_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
     ("N02", 7),
     ("N03", 7),
@@ -52,21 +52,20 @@ pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
     ("N19", 7),
 ];
 
-/// Name of the local data set of runs 9 and 10 of section 10 of
-/// `testdata/reference/commands.txt`.
-pub const ZEDF9P_20261205_RR103: &str = "zedf9p_20261205_rr103";
+/// Name of the block of runs 9 and 10 of the local data set.
+pub const LOCAL_SET_1_B: &str = "local_set_1_b";
 
-/// Ids of the counts of the data set `zedf9p_20261205_rr103` and the number of values of
+/// Ids of the counts of the data set `local_set_1_b` and the number of values of
 /// each (M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of that set
-/// in section 10 of `testdata/reference/commands.txt`).
-pub const ZEDF9P_20261205_RR103_COUNTS: [(&str, usize); 5] =
+/// in `testdata-local/reference/data-sets.txt`).
+pub const LOCAL_SET_1_B_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
 /// The number of systems in a count of the record that is given per system.
 pub const RECORD_SYSTEMS: usize = 7;
 
 /// The order of the systems in the counts of the record file: G R E S J C I (section 10
-/// of `testdata/reference/commands.txt`, "Counts of this data set").
+/// of `testdata/reference/commands.txt`, "Local record file").
 pub const RECORD_SYSTEM_ORDER: [System; RECORD_SYSTEMS] = [
     System::Gps,
     System::Glonass,
@@ -284,13 +283,14 @@ pub fn parse_local_record(
 
 /// Builds a path in the folder `reference/` of the local folder, from the set name and
 /// the ending of the file name (the variables `F`, `P3`, `P4`, `P5`, `P7` and `P8` of the
-/// record script of section 10 of `testdata/reference/commands.txt`).
+/// record script in `testdata-local/reference/data-sets.txt`).
 fn reference_relative(set: &str, ending: &str) -> String {
     format!("reference/{set}{ending}")
 }
 
 /// The UBX log of the set, relative to the local folder (`testdata-local/ubx/<name>.ubx`,
-/// the input of the runs of section 10). The one place where this name is written.
+/// the input of the runs of the local data set). The one place where this name is
+/// written.
 pub fn ubx_log_relative(set: &str) -> String {
     format!("ubx/{set}.ubx")
 }
@@ -360,10 +360,10 @@ pub fn spp_gps_pos_relative(set: &str) -> String {
     reference_relative(set, "_spp_gps.pos")
 }
 
-/// The files of a local data set, as the record script of section 10 of
-/// `testdata/reference/commands.txt` writes them: 12 paths from the repository root, in
-/// byte order (the order the record keeps, rule P8). The names come from the helpers
-/// above, which are the one owner of the names.
+/// The files of a local data set, as the record script in
+/// `testdata-local/reference/data-sets.txt` writes them: 12 paths from the repository
+/// root, in byte order (the order the record keeps, rule P8). The names come from the
+/// helpers above, which are the one owner of the names.
 pub fn data_set_files(set: &str) -> Vec<String> {
     [
         rinex2_gnav_relative(set),

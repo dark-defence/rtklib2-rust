@@ -87,7 +87,8 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
-    /// Navigation record whose system does not fit the file kind (KD-NW2).
+    /// Navigation record whose system does not fit the file kind (KD-NW2 of
+    /// `rtklib2_formats::rinex::write_nav`).
     NavFileKind {
         /// What is wrong.
         reason: &'static str,
