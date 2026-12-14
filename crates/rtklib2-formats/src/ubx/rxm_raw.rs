@@ -29,7 +29,8 @@
 //!   `src/rcv/ublox.c:354`). A PRN with no satellite skips the record
 //!   (`src/rcv/ublox.c:354-357`).
 //! - A value of 0.0 is `None`, the same rule as [`RawxDecoder`](super::rawx::RawxDecoder)
-//!   (C writes 0.0 as blank, `src/rinex.c:2359-2360`).
+//!   (C writes 0.0 as blank, `src/rinex.c:2359-2360`). A pseudorange, phase or Doppler that
+//!   is not finite is `None` too (KD-U6-6).
 //! - Two records of one PRN in one message give one satellite: the later record replaces
 //!   the earlier one, as for one code in RXM-RAWX (KD-U6-5).
 //!
@@ -52,6 +53,10 @@
 //!   `src/rinex.c:2483-2504`); `rtksvr` keeps one through `sortobs` (`src/rtksvr.c:175`,
 //!   `src/rtkcmn.c:3118-3128`), and `qsort` decides which one. It differs only for a
 //!   message that repeats a PRN.
+//! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is `None`.
+//!   C keeps the value (`src/rcv/ublox.c:342-344`), and `convbin` writes `nan` in the RINEX
+//!   field (`outrnxobsf`, `src/rinex.c:2363`). It differs only for a message with such a
+//!   value.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;
@@ -74,6 +79,7 @@ use rtklib2_core::time::Time;
 
 use super::Message;
 use super::frame::Fields;
+use super::rawx::measured;
 use crate::Error;
 
 /// Class of UBX-RXM (3.17).
@@ -207,10 +213,10 @@ impl RxmRaw {
             };
             let signal = SignalObs {
                 code: Code::L1C, // src/rcv/ublox.c:348
-                pseudorange: Some(record.pseudorange_m).filter(|v| *v != 0.0),
-                phase: Some(record.phase_cycles).filter(|v| *v != 0.0),
-                doppler: Some(record.doppler_hz).filter(|v| *v != 0.0),
-                snr: Some(f64::from(record.snr_dbhz)).filter(|v| *v != 0.0),
+                pseudorange: measured(record.pseudorange_m),
+                phase: measured(record.phase_cycles),
+                doppler: measured(record.doppler_hz),
+                snr: measured(f64::from(record.snr_dbhz)),
                 lli: record.lli,
             };
             let signals = alloc::vec![signal];
@@ -422,6 +428,49 @@ pub(crate) mod tests {
         assert_eq!(epoch.satellites.len(), 2);
         assert_eq!(epoch.satellites[0].satellite.prn(), 7);
         assert_eq!(epoch.satellites[0].signals[0].pseudorange, Some(1.0));
+    }
+
+    /// KD-U6-6: a phase, pseudorange or Doppler that is not finite is `None`; the other
+    /// values are those of the record.
+    #[test]
+    fn values_that_are_not_finite_are_none() {
+        let good = message(&[rec(7)]).epoch().unwrap().satellites[0].signals[0].clone();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut phase = rec(7);
+            phase.phase_cycles = bad;
+            let mut pseudorange = rec(7);
+            pseudorange.pseudorange_m = bad;
+            let mut doppler = rec(7);
+            doppler.doppler_hz = bad;
+            for (record, expected) in [
+                (
+                    phase,
+                    SignalObs {
+                        phase: None,
+                        ..good.clone()
+                    },
+                ),
+                (
+                    pseudorange,
+                    SignalObs {
+                        pseudorange: None,
+                        ..good.clone()
+                    },
+                ),
+                (
+                    doppler,
+                    SignalObs {
+                        doppler: None,
+                        ..good.clone()
+                    },
+                ),
+            ] {
+                let epoch = message(&[record]).epoch().unwrap();
+                assert_eq!(epoch.satellites[0].signals[0], expected);
+            }
+        }
+        assert_eq!(good.phase, Some(107_061_767.5));
+        assert_eq!(good.doppler, Some(-242.5));
     }
 
     /// KD-U6-4: no cap at 96 records (C `i<MAXOBS`, `src/rcv/ublox.c:340`). 97 records:

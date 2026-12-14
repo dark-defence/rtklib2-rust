@@ -147,6 +147,16 @@ fn signal(pseudorange: Option<f64>) -> SignalObs {
     }
 }
 
+/// A copy of `epoch` where each satellite of PRN `prn` has one signal: an L1C
+/// pseudorange of `value` (see `signal`).
+fn with_pseudorange(epoch: &ObsEpoch, prn: u8, value: f64) -> ObsEpoch {
+    let mut e = epoch.clone();
+    for obs in e.satellites.iter_mut().filter(|s| s.satellite.prn() == prn) {
+        obs.signals = vec![signal(Some(value))];
+    }
+    e
+}
+
 /// Distance between two solutions (m).
 fn distance(a: &Solution, b: &Solution) -> f64 {
     a.position
@@ -434,14 +444,7 @@ fn not_finite_pseudorange_gives_an_error() {
     let epoch = &epochs[0];
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for prn in [3, 11] {
-            let mut changed = epoch.clone();
-            for obs in changed
-                .satellites
-                .iter_mut()
-                .filter(|s| s.satellite.prn() == prn)
-            {
-                obs.signals = vec![signal(Some(bad))];
-            }
+            let changed = with_pseudorange(epoch, prn, bad);
             assert!(solve_first(&changed, &nav).is_err(), "{bad} on G{prn:02}");
         }
         let mut all = epoch.clone();
@@ -521,4 +524,41 @@ fn g03_is_below_the_mask_in_the_c_data() {
         }
     }
     assert_eq!(below, vec![MASKED_PRN]);
+}
+
+/// A pseudorange of NaN or infinity does not move the start of the next epoch: C sets the
+/// start only at convergence (`src/pntpos.c:450`), and an epoch with such a value does not
+/// converge. After the error the same epoch gives the result of a new solver, bit for bit.
+#[test]
+fn a_pseudorange_that_is_not_finite_does_not_move_the_start() {
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
+    let epoch = &epochs[0];
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let changed = with_pseudorange(epoch, 11, bad);
+        let mut spp = Spp::new(SppOptions::default());
+        assert!(spp.solve(&changed, &nav).is_err(), "{bad}");
+        assert_eq!(spp.solve(epoch, &nav), solve_first(epoch, &nav), "{bad}");
+    }
+}
+
+/// With RAIM the epoch with a pseudorange that is not finite gives the solution of the
+/// trial without that record (C `raim_fde`, `src/pntpos.c:471-547`): the trials that keep
+/// the record fail, the trial without it starts at (0, 0, 0) like a new solver.
+#[test]
+fn raim_drops_a_pseudorange_that_is_not_finite() {
+    let epochs = spp_gps_0759_epochs();
+    let nav = spp_gps_0759_nav();
+    let epoch = &epochs[0];
+    let mut expected = Spp::new(SppOptions::default())
+        .solve(&without(epoch, &[11]), &nav)
+        .unwrap();
+    expected.raim_excluded = Some(gps(11));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let changed = with_pseudorange(epoch, 11, bad);
+        let mut options = SppOptions::default();
+        options.raim = true;
+        let result = Spp::new(options).solve(&changed, &nav);
+        assert_eq!(result, Ok(expected.clone()), "{bad}");
+    }
 }

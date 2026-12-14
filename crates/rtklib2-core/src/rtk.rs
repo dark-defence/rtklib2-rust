@@ -62,8 +62,10 @@
 //! each pass of the last call), the caller's rows and `R`, the list of the keys, the work
 //! memory of the inversion inside `geometry::invert` (the copy of `Q` and the inverse, each
 //! `m x m`, and the pivot and scale lists of `m` values), and the overhead of the allocator.
-//! GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first number
-//! is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
+//! Each call also keeps a copy of the engine from the input test to its end, to give back the
+//! state of a refused call (D20): one more store, the tracks, the solution and the saved base
+//! epoch. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
+//! number is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
 //! 144): the first is again the largest, 75114 values, 600912 bytes.
 //!
 //! # Known differences from C
@@ -89,6 +91,24 @@
 //! position and the events (C 747, 851) can differ. With it the biases are in m and a common
 //! offset cancels in the double difference (1327): the float position is the same except in the
 //! last bits, but the bias values and the events (C 747, 851) can differ.
+//!
+//! D20: a value that is not finite (NaN or infinity) is refused. A pseudorange, phase,
+//! Doppler or SNR of a record of the systems, the pseudorange that gives the transmission
+//! time of a satellite of the systems, a record time or a base position that is not finite
+//! gives [`Error::NotFinite`] before any step. A call that ends with a value that is not
+//! finite in the states, their covariance, the satellite tracks, the solution or the time
+//! since the last epoch gives [`Error::NotFinite`] in place of its result, and the engine
+//! goes back to the state of before the call. C tests no value: a NaN phase gives a NaN bias
+//! in `udbias`, the offset of `src/rtkpos.c:906-916` adds it to every phase bias of the
+//! frequency, `filter` (`src/rtkcmn.c:1479-1503`) and the copy of `src/rtkpos.c:2124-2125`
+//! store NaN states, C prints a solution line with NaN values, and `pntpos` of the next epoch
+//! starts from that position (`src/pntpos.c:413`) and fails. On data where every value is
+//! finite the results are those of C. A refused value can also be one that C does not keep,
+//! for example a Doppler: C `estvel` then gives no velocity (`src/pntpos.c:608-630`) and the
+//! slip test by Doppler skips it (`src/rtkpos.c:780`, `796`), so C writes its usual solution
+//! line. Another is a pseudorange of a frequency index of 4 or more: in data without a code
+//! selection the port takes it for the transmission time of a satellite with no pseudorange
+//! of a lower index, and C does not read it (`src/ephemeris.c:797`).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -257,14 +277,14 @@ impl Rtk {
     /// systems that are not in [`RtkOptions::systems`] are dropped first, as C `rnx2rtkp`
     /// does (`src/postpos.c:457-461`).
     ///
-    /// The call gives `Ok` exactly when C writes a solution line: the status is not "none".
-    /// The status is [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`] when fewer than 4
-    /// satellites have a valid phase. With [`RtkOptions::output_single`] it can also be
-    /// [`SolutionStatus::Single`]: C then keeps the status of the single point position when
-    /// the relative step ends early or its iteration fails (`src/rtkpos.c:2096-2099`, 2231,
-    /// 2402-2404); on these paths, when the single point position was skipped, the status is
-    /// the one that an earlier call left. The values of the solution depend on how far the
-    /// call came:
+    /// The call gives `Ok` exactly when C writes a solution line: the status is not "none"
+    /// (except for D20). The status is [`SolutionStatus::Float`], or [`SolutionStatus::Dgps`]
+    /// when fewer than 4 satellites have a valid phase. With [`RtkOptions::output_single`] it
+    /// can also be [`SolutionStatus::Single`]: C then keeps the status of the single point
+    /// position when the relative step ends early or its iteration fails
+    /// (`src/rtkpos.c:2096-2099`, 2231, 2402-2404); on these paths, when the single point
+    /// position was skipped, the status is the one that an earlier call left. The values of
+    /// the solution depend on how far the call came:
     ///
     /// * The relative step reached the float solution (`src/rtkpos.c:2192-2209`, also after
     ///   a failed iteration, 2079-2109): `position` and `covariance` are those of the states
@@ -305,8 +325,15 @@ impl Rtk {
     /// update failed). A rover epoch without a record of the systems gives
     /// [`Error::NoObservations`] and changes no state of the engine: the satellites and the
     /// states stay, and the events, the double differences and the baseline rows of the call
-    /// are empty (known difference D15 of this engine). [`Rtk::events`] lists what happened in
-    /// the call, also after an `Err`.
+    /// are empty (known difference D15 of this engine). A value that is not finite (NaN or
+    /// infinity) in a record of the systems (pseudorange, phase, Doppler, SNR, time), in the
+    /// pseudorange that gives the transmission time of a satellite of the systems, or in
+    /// `base_position` gives [`Error::NotFinite`] before any step. A call that would end with a
+    /// value that is not finite in the states, the satellite tracks, the solution or the time
+    /// since the last epoch gives [`Error::NotFinite`] in place of its result. In both cases the
+    /// engine keeps the state of before the call, the events are [`RtkEvent::NotFinite`] alone,
+    /// and there is no double difference and no baseline row (known difference D20).
+    /// [`Rtk::events`] lists what happened in the call, also after an `Err`.
     ///
     /// The static start of C (`src/rtkpos.c:2386-2394`) is not ported.
     ///
@@ -810,8 +837,9 @@ impl RtkOptions {
 }
 
 /// A message of the RTK engine: one variant for each C message of `errmsg` (and the two
-/// `trace` lines that the status comparison needs). Frequency indexes start at 0, C prints
-/// them from 1 in most messages. The events of a call are in the order of the C code.
+/// `trace` lines that the status comparison needs, and [`RtkEvent::NotFinite`], which C does
+/// not have). Frequency indexes start at 0, C prints them from 1 in most messages. The events
+/// of a call are in the order of the C code.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RtkEvent {
@@ -953,6 +981,10 @@ pub enum RtkEvent {
         /// The outage counter (C `outc[k]`, 852), which C sets to 0 afterwards.
         count: u32,
     },
+    /// A value of the input or of the result of the call is not finite (NaN or infinity): the
+    /// call gives [`Error::NotFinite`] and the engine keeps the state of before the call (D20).
+    /// C has no such message.
+    NotFinite,
 }
 
 /// The state of one frequency of a satellite. C: the fields of `ssat_t`
