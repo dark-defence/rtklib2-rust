@@ -2,10 +2,10 @@
 //! binary with pipes for standard input and standard error. Every wait polls with a
 //! deadline.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Longest wait of a test for a file or an exit.
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -230,4 +230,72 @@ fn missing_input_file_is_a_start_error() {
     let error = position(&|line| line == "stream server start error").expect(&stderr);
     let detail = position(&|line| line.contains("open error")).expect(&stderr);
     assert!(start < error && error < detail, "{stderr}");
+}
+
+/// GPS time minus UTC in seconds since 2017-01-01: the last entry of the C table
+/// `leaps` (`src/rtkcmn.c`, -18 for UTC minus GPS time).
+const GPS_MINUS_UTC: i64 = 18;
+
+/// Whole seconds of the system clock since 1970-01-01 00:00:00 UTC.
+fn unix_seconds_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// Seconds since 1970-01-01 of a text `yyyy/mm/dd hh:mm:ss`, with no leap seconds
+/// (the days come from the civil calendar rule of the proleptic Gregorian calendar).
+fn seconds_of_text(text: &str) -> i64 {
+    let number = |range: std::ops::Range<usize>| text[range].parse::<i64>().unwrap();
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let (hour, minute, second) = (number(11..13), number(14..16), number(17..19));
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month_index = (month + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    days * 86_400 + hour * 3600 + minute * 60 + second
+}
+
+#[test]
+fn first_status_line_shows_gps_time() {
+    let dir = TempDir::new("gps_time");
+    std::fs::write(dir.file("in.bin"), made_up_bytes(1000)).unwrap();
+    let before = unix_seconds_now();
+    let mut child = spawn_str2str(&[
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &file_text(&dir.file("o.bin")),
+    ]);
+    let stderr = child.stderr.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    // The status line is the first line that starts with a date.
+    let line = loop {
+        let line = receiver
+            .recv_timeout(DEADLINE)
+            .expect("deadline: status line");
+        if line.starts_with("20") {
+            break line;
+        }
+    };
+    let after = unix_seconds_now();
+    kill(&mut child);
+    let shown = seconds_of_text(&line);
+    // One second of slack on each side for the cut of the fraction.
+    let (low, high) = (before + GPS_MINUS_UTC - 1, after + GPS_MINUS_UTC + 1);
+    assert!(
+        (low..=high).contains(&shown),
+        "{line}: {shown} not in {low}..={high}"
+    );
 }
