@@ -131,10 +131,10 @@ impl ByteStream for FileStream {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::stream::test_support::Temp;
+    use crate::stream::test_support::{Temp, assert_active_since};
 
     /// Made-up bytes with no repeat of a short period.
     fn sample(len: usize) -> Vec<u8> {
@@ -176,7 +176,8 @@ mod tests {
     }
 
     // Active right after data, Connected after a pause over 200 ms (C
-    // `TINTACT`, `src/stream.c` line 101).
+    // `TINTACT`, `src/stream.c` line 101). The sleep of 300 ms is never shorter, so
+    // `Connected` is sure.
     #[test]
     fn file_state_active_then_connected() {
         let temp = Temp::new("state.bin");
@@ -184,8 +185,9 @@ mod tests {
         let mut stream = FileStream::open(temp.text(), Direction::Input).unwrap();
         assert_eq!(stream.state(), StreamState::Connected);
         let mut buffer = [0u8; 8];
+        let before = Instant::now();
         assert_eq!(stream.read(&mut buffer).unwrap(), 3);
-        assert_eq!(stream.state(), StreamState::Active);
+        assert_active_since(stream.state(), before);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
         assert_eq!(stream.state(), StreamState::Connected);
@@ -229,13 +231,14 @@ mod tests {
         assert_eq!(std::fs::read(&temp.0).unwrap().len(), 0);
         let data = sample(1000);
         let mut written = Vec::new();
+        let before = Instant::now();
         for block in data.chunks(333) {
             assert_eq!(stream.write(block).unwrap(), block.len());
             written.extend_from_slice(block);
             // The stream is still open: no buffer of the program holds bytes.
             assert_eq!(std::fs::read(&temp.0).unwrap(), written);
         }
-        assert_eq!(stream.state(), StreamState::Active);
+        assert_active_since(stream.state(), before);
         assert_eq!(stream.write(&[]).unwrap(), 0);
         // A new file is made when none exists.
         let fresh = Temp::new("fresh.bin");

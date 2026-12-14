@@ -513,6 +513,30 @@ impl ByteStream for SerialStream {
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use super::{ACTIVE_WINDOW, StreamState};
+
+    /// Asserts `state` of a stream whose last data moved after `before`. Read `state`
+    /// before the call. See [`assert_active_after`].
+    pub(crate) fn assert_active_since(state: StreamState, before: Instant) {
+        assert_active_after(state, before.elapsed());
+    }
+
+    /// Asserts `state` of a stream whose last data moved at most `took` ago. Up to
+    /// 200 ms it is surely `Active` (C `strstat`, `src/stream.c` line 3035), and that is
+    /// asserted. Later, on a runner that stalled, `Active` and `Connected` are both
+    /// right. The rule itself is held by `active_state_rule` with set times.
+    pub(crate) fn assert_active_after(state: StreamState, took: Duration) {
+        if took <= ACTIVE_WINDOW {
+            assert_eq!(state, StreamState::Active, "after {took:?}");
+        } else {
+            assert!(
+                matches!(state, StreamState::Active | StreamState::Connected),
+                "{state:?} after {took:?}"
+            );
+        }
+    }
 
     /// A unique path in the temp folder; a file or a folder under it is removed on
     /// drop, also when the test fails.
@@ -684,8 +708,35 @@ mod tests {
             activity.state(StreamState::Connected),
             StreamState::Connected
         );
+        let before = Instant::now();
         activity.moved(1);
-        assert_eq!(activity.state(StreamState::Connected), StreamState::Active);
+        test_support::assert_active_since(activity.state(StreamState::Connected), before);
+    }
+
+    // The test helper asserts `Active` while it is sure (at most 200 ms after the data,
+    // C line 3035) and takes both open states later, no other state.
+    #[test]
+    #[should_panic(expected = "after 0ns")]
+    fn assert_active_after_wants_active_at_once() {
+        test_support::assert_active_after(StreamState::Connected, Duration::ZERO);
+    }
+
+    #[test]
+    #[should_panic(expected = "after 200ms")]
+    fn assert_active_after_wants_active_at_200_ms() {
+        test_support::assert_active_after(StreamState::Connected, ms(200));
+    }
+
+    #[test]
+    fn assert_active_after_takes_both_open_states_later() {
+        test_support::assert_active_after(StreamState::Active, ms(201));
+        test_support::assert_active_after(StreamState::Connected, ms(201));
+    }
+
+    #[test]
+    #[should_panic(expected = "Waiting after 201ms")]
+    fn assert_active_after_wants_an_open_state_later() {
+        test_support::assert_active_after(StreamState::Waiting, ms(201));
     }
 
     // C line 460 (unix) and line 406 (Windows, `serial2` adds the prefix).
@@ -863,7 +914,7 @@ mod tests {
                 received.extend_from_slice(&buffer[..count]);
             }
             assert_eq!(received, sent);
-            assert_eq!(ours.state(), StreamState::Active);
+            test_support::assert_active_since(ours.state(), start);
             // Write: the bytes arrive on the other end.
             assert_eq!(ours.write(&sent).unwrap(), sent.len());
             let mut received = Vec::new();

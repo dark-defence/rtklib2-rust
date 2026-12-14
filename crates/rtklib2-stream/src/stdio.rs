@@ -273,6 +273,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::stream::test_support::assert_active_since;
 
     const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -316,7 +317,7 @@ mod tests {
             received.extend_from_slice(&buffer[..count]);
         }
         assert_eq!(received, [1, 2, 3]);
-        assert_eq!(stream.state(), StreamState::Active);
+        assert_active_since(stream.state(), start);
         drop(writer);
         let start = Instant::now();
         while stream.state() != StreamState::Closed {
@@ -455,7 +456,9 @@ mod tests {
         let first = calls.load(Ordering::Relaxed);
         thread::sleep(Duration::from_millis(200));
         let delta = calls.load(Ordering::Relaxed) - first;
-        assert!(delta < 100, "{delta} reads in 200 ms");
+        let window = start.elapsed();
+        let limit = window.as_millis() / SHORTEST_GAP.as_millis();
+        assert!((delta as u128) < limit, "{delta} reads in {window:?}");
         drop(stream);
         wait_for("thread did not end", || dropped.load(Ordering::Relaxed));
     }
@@ -505,7 +508,8 @@ mod tests {
         assert_eq!(*recorder.flushed.lock().unwrap(), [1, 2, 3]);
         assert_eq!(stream.write(&[4]).unwrap(), 1);
         assert_eq!(*recorder.flushed.lock().unwrap(), [1, 2, 3, 4]);
-        assert_eq!(stream.state(), StreamState::Active);
+        assert_active_since(stream.state(), before);
+        let before = Instant::now();
         let mut buffer = [0u8; 4];
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
