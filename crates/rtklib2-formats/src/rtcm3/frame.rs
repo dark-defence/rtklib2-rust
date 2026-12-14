@@ -193,9 +193,9 @@ pub struct ReaderStats {
 ///   keep-alive `D3 00 00 47 EA 4B`) is dropped, counted in `short_frames`, and its bytes
 ///   are counted in `skipped_bytes`. C takes the message number from bits that run into
 ///   the CRC (`src/rtcm3.c:2729`) and decodes no data. When those bits are the number of an
-///   observation message 1001 to 1004 or 1009 to 1012, C also clears a finished epoch
-///   (`src/rtcm3.c:307`, `613`); the decoder keeps it until the next observation message,
-///   whose header clears it the same way.
+///   observation message 1001 to 1004 or 1009 to 1012, or an MSM number (1071 to 1137), C
+///   also clears a finished epoch (`src/rtcm3.c:307`, `613`, `2285`); the decoder keeps it
+///   until the next observation message, whose header clears it the same way.
 ///
 /// The reader drops the bytes that it has used.
 #[derive(Clone, Debug, Default)]

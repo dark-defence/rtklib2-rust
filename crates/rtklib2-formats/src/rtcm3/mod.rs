@@ -10,6 +10,10 @@
 //! - the station messages 1005, 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`];
 //! - the observation messages 1001 to 1004 and 1009 to 1012 into an
 //!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch);
+//! - the MSM observation messages 1074 to 1077, 1084 to 1087, 1094 to 1097, 1104 to 1107,
+//!   1114 to 1117, 1124 to 1127 and 1134 to 1137 into an
+//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch); 1071 to 1073 and the same in the other
+//!   systems read the header only;
 //! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
 //!   [`NavEvent`](crate::navmsg::NavEvent).
 //!
@@ -24,6 +28,7 @@
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
+//! - KD-RM1: the MSM messages, in the module doc of the source file `rtcm3/msm.rs`.
 //! - KD-RE1 to KD-RE5: the ephemeris messages, in the module doc of the source file
 //!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
 //! - KD-RW1 to KD-RW6: [`Rtcm3Encoder`].
@@ -55,6 +60,8 @@ mod station_encode;
 
 mod legacy;
 mod obs;
+
+mod msm;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use encoder::Rtcm3Encoder;

@@ -1033,14 +1033,14 @@ src/rtcm3.c	1909	decode_ssr6	RTCM 3 decoding	Planned
 src/rtcm3.c	1950	decode_ssr7_head	RTCM 3 decoding	Planned				
 src/rtcm3.c	1989	decode_ssr7	RTCM 3 decoding	Planned				
 src/rtcm3.c	2061	decode_ssr8	RTCM 3 decoding	Planned				
-src/rtcm3.c	2126	sigindex	RTCM 3 decoding	Planned				
-src/rtcm3.c	2164	save_msm_obs	RTCM 3 decoding	Planned				
-src/rtcm3.c	2277	decode_msm_head	RTCM 3 decoding	Planned				
-src/rtcm3.c	2358	decode_msm0	RTCM 3 decoding	Planned				
-src/rtcm3.c	2367	decode_msm4	RTCM 3 decoding	Planned				
-src/rtcm3.c	2421	decode_msm5	RTCM 3 decoding	Planned				
-src/rtcm3.c	2489	decode_msm6	RTCM 3 decoding	Planned				
-src/rtcm3.c	2543	decode_msm7	RTCM 3 decoding	Planned				
+src/rtcm3.c	2126	sigindex	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::signal_index	crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::bdt_file_equals_c_convbin crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::original_file_equals_c_convbin	missing: the code priority options of the decoder (getcodepri with rtcm->opt, src/rtcm3.c:2140); no C check for: Galileo, SBAS and NavIC signals, the choice of a slot by code priority, the NEXOBS limit	
+src/rtcm3.c	2164	save_msm_obs	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::save_msm_obs	crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::bdt_file_equals_c_convbin crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::original_file_equals_c_convbin	missing: the signal texts msmtype (src/rtcm3.c:2178-2210; KD-RC6, rustdoc of rtcm3/decoder.rs); no C check for: Galileo, SBAS and NavIC signals, the GLONASS channel from the ephemeris or none (extended information above 13), a satellite with no number, the limit of 96 records, invalid range, pseudorange, phase and rate values, the half-cycle flag	
+src/rtcm3.c	2277	decode_msm_head	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/msm.rs::decode_msm_head	crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::bdt_file_equals_c_convbin crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::original_file_equals_c_convbin	no C check for: Galileo, SBAS and NavIC headers, the station id test, the error nsat*nsig>64, the length errors (src/rtcm3.c:2290, 2335)	
+src/rtcm3.c	2358	decode_msm0	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::decode_msm0		no test checks it against C: all (no public data)	
+src/rtcm3.c	2367	decode_msm4	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::decode_msm4		no test checks it against C: all (no public data)	
+src/rtcm3.c	2421	decode_msm5	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::decode_msm5		no test checks it against C: all (no public data)	
+src/rtcm3.c	2489	decode_msm6	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::decode_msm6		no test checks it against C: all (no public data)	
+src/rtcm3.c	2543	decode_msm7	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/msm.rs::decode_msm7	crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::bdt_file_equals_c_convbin crates/rtklib2-formats/tests/rtcm3_msm_reference.rs::original_file_equals_c_convbin	missing: option -INVPRR (src/rtcm3.c:2582, 2607); no C check for: Galileo, SBAS and NavIC signals	
 src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1230	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str	no C check for: the length error, a message longer or shorter than its masked biases, the station id reject, a bias that an earlier 1230 set and this one leaves out or marks invalid, the alignment flag 0	
 src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	2663	decode_type4076	RTCM 3 decoding	Planned				

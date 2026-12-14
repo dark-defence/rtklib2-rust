@@ -772,10 +772,6 @@ impl Rtcm3Decoder {
     }
 
     /// The stored GLONASS record of the slot `slot`, C `nav.geph[slot-1]`.
-    #[allow(
-        dead_code,
-        reason = "C reads this table in the MSM decoders (src/rtcm3.c:2241-2242); here only the tests read it"
-    )]
     pub(super) fn glonass_ephemeris(&self, slot: u8) -> Option<&GlonassEphemeris> {
         self.ephemerides.glonass.get(&slot)
     }
