@@ -34,6 +34,9 @@ struct Caster {
     /// Dropping or sending lets the handler end (it waits on the receiver).
     release: mpsc::Sender<()>,
     thread: JoinHandle<Option<Vec<u8>>>,
+    /// A second handle of the listener: the port stays bound until the caster is
+    /// dropped, also after its thread has ended.
+    _bound: TcpListener,
 }
 
 /// What the handler gets: the stream and the receiver that tells "test is done".
@@ -42,6 +45,7 @@ type Handler = Box<dyn FnOnce(&mut TcpStream, &mpsc::Receiver<()>) + Send>;
 fn caster(handler: Handler) -> Caster {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let bound = listener.try_clone().unwrap();
     let (release, wait) = mpsc::channel();
     let thread = std::thread::spawn(move || {
         let mut stream = try_accept_before(&listener)?;
@@ -53,6 +57,7 @@ fn caster(handler: Handler) -> Caster {
         port,
         release,
         thread,
+        _bound: bound,
     }
 }
 
@@ -72,7 +77,8 @@ impl Caster {
     /// request is whole, so the caster may have no request. A connection of its own
     /// wakes a caster that still waits in accept. Gives the request, or `None`.
     fn finish_after_timeout(self) -> Option<Vec<u8>> {
-        // Made and closed at once; refused when the caster has ended already.
+        // Made and closed at once. After the thread has ended it waits in the
+        // queue of `_bound`: the port stays bound, so no other test can have it.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
         let _ = self.release.send(());
         self.thread.join().unwrap()
@@ -299,6 +305,23 @@ fn ntrip_connect_zero_timeout_times_out_before_a_connection() {
     }));
     let error = NtripClient::connect(&settings(c.port, "MOUNT"), Duration::ZERO).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
+    assert_eq!(c.finish_after_timeout(), None);
+}
+
+// The port of a caster stays bound after its thread has ended, so the wake
+// connection of `finish_after_timeout` never reaches a listener of another test that
+// got the same port: a connection to the port still works. A freed port refuses it.
+#[test]
+fn ntrip_test_caster_keeps_its_port_after_its_thread_ended() {
+    let c = caster(Box::new(|_, _| {}));
+    // A client that closes before its request is whole ends the caster thread.
+    drop(TcpStream::connect(("127.0.0.1", c.port)).unwrap());
+    let start = Instant::now();
+    while !c.thread.is_finished() {
+        assert!(start.elapsed() < TIMEOUT, "the caster thread did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    TcpStream::connect(("127.0.0.1", c.port)).expect("the port of the caster is free");
     assert_eq!(c.finish_after_timeout(), None);
 }
 
