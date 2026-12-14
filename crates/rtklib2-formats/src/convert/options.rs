@@ -165,3 +165,73 @@ const DEFAULT_TOLERANCE_S: f64 = 0.005;
 /// Number of frequencies of `convbin` without `-f` (`nf=6`,
 /// `app/consapp/convbin/convbin.c:430`).
 const DEFAULT_FREQUENCIES: u8 = 6;
+
+/// Most comments of a header (`MAXCOMMENT`, `src/rtklib.h:282`).
+const MAX_COMMENTS: usize = 100;
+
+/// Most bytes of the text of one call: the buffer holds 256 bytes with the end byte
+/// (`buff[256]`, `src/rinex.c:1714`).
+const MAX_COMMENT_BYTES: usize = 255;
+
+/// Bytes of the first line of a comment (`60-indent`, `src/rinex.c:1738`).
+const COMMENT_LINE_BYTES: usize = 60;
+
+/// Blanks at the start of each line after the first (`indent`, `src/rinex.c:1737`).
+const CONTINUATION_INDENT: usize = 2;
+
+/// Adds a comment text to the list of comments. C: `rnxcomment`, `src/rinex.c:1713-1746`.
+///
+/// * The text is cut to 255 bytes; the rest is lost (C still returns 1).
+/// * An empty text adds nothing (`src/rinex.c:1727-1728`).
+/// * The first line goes to the first empty comment, or to the end of the list. It holds
+///   at most 60 bytes. The rest goes to the next comments, each with 2 blanks and at most
+///   58 bytes of text (C `strcpy` of 4 blanks, then `memcpy` at offset 2,
+///   `src/rinex.c:1739-1741`). As in C, a next comment is overwritten even when it is not
+///   empty.
+/// * The list holds at most 100 comments. When the text needs a place beyond that, the
+///   function returns `false` and the rest of the text is lost.
+///
+/// A cut that would split a character moves back to the start of that character, so the
+/// line is shorter than C writes it (C cuts the bytes, which a `String` cannot hold).
+/// For ASCII text the lines are those of C.
+///
+/// ```
+/// use rtklib2_formats::convert::options::add_comment;
+///
+/// let mut comments = Vec::new();
+/// assert!(add_comment(&mut comments, "format: u-blox UBX"));
+/// assert_eq!(comments, ["format: u-blox UBX"]);
+/// ```
+pub fn add_comment(comments: &mut Vec<String>, text: &str) -> bool {
+    let mut rest = prefix(text, MAX_COMMENT_BYTES);
+    let mut slot = comments
+        .iter()
+        .position(String::is_empty)
+        .unwrap_or(comments.len());
+    let mut indent = 0;
+    while !rest.is_empty() {
+        if slot >= MAX_COMMENTS {
+            return false;
+        }
+        let line = prefix(rest, COMMENT_LINE_BYTES - indent);
+        let comment = format!("{}{line}", " ".repeat(indent));
+        match comments.get_mut(slot) {
+            Some(place) => *place = comment,
+            None => comments.push(comment),
+        }
+        rest = &rest[line.len()..];
+        slot += 1;
+        indent = CONTINUATION_INDENT;
+    }
+    true
+}
+
+/// The longest start of `text` that has at most `bytes` bytes and ends at the end of a
+/// character.
+fn prefix(text: &str, bytes: usize) -> &str {
+    let mut end = bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
