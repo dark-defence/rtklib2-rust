@@ -40,6 +40,9 @@ pub(super) const TYPE_1012: u16 = 1012;
 /// Width of the station id (`src/rtcm3.c:312`).
 const STATION_ID_BITS: usize = 12;
 
+/// Width of the flag "more messages of this epoch follow" (`src/rtcm3.c:314`, `620`).
+const SYNC_BITS: usize = 1;
+
 /// Width of the satellite count (`src/rtcm3.c:315`).
 const COUNT_BITS: usize = 5;
 
@@ -110,6 +113,14 @@ const PRUNIT_GLO: f64 = 599_584.916;
 /// PRN 120 to 143 (`prn<40`, `prn+=80`, `src/rtcm3.c:359-364`).
 const SBAS_FIRST_FIELD: u8 = 40;
 
+/// The PRN of an SBAS satellite minus its PRN field in 1002 and 1004 (`prn+=80`,
+/// `src/rtcm3.c:363`, `420`).
+const SBAS_PRN_OFFSET: u8 = 80;
+
+/// The GPS L2 code of each value of the 2-bit code field of 1004 (`L2codes`,
+/// `src/rtcm3.c:396`, `449`).
+const GPS_L2_CODES: [Code; 4] = [Code::L2X, Code::L2P, Code::L2D, Code::L2W];
+
 /// What differs between the GPS and the GLONASS messages.
 struct Layout {
     /// Bits of the header after the number (`i+52`, `src/rtcm3.c:311`; `i+49`, `617`).
@@ -150,7 +161,7 @@ impl Layout {
         } else if prn < SBAS_FIRST_FIELD {
             Satellite::new(System::Gps, prn)
         } else {
-            Satellite::new(System::Sbas, prn + 80)
+            Satellite::new(System::Sbas, prn + SBAS_PRN_OFFSET)
         };
         satellite.ok()
     }
@@ -161,7 +172,7 @@ impl Layout {
         if self.glonass {
             if field == 0 { Code::L2C } else { Code::L2P }
         } else {
-            [Code::L2X, Code::L2P, Code::L2D, Code::L2W][field as usize & 3]
+            GPS_L2_CODES[field as usize % GPS_L2_CODES.len()]
         }
     }
 
@@ -317,7 +328,7 @@ impl Rtcm3Decoder {
         let fields = (
             cursor.unsigned(STATION_ID_BITS),
             cursor.unsigned(layout.time_bits),
-            cursor.unsigned(1),
+            cursor.unsigned(SYNC_BITS),
             cursor.unsigned(COUNT_BITS),
         );
         let (Some(id), Some(raw_time), Some(sync), Some(count)) = fields else {
@@ -388,8 +399,9 @@ impl Rtcm3Decoder {
         let Some(satellite) = layout.satellite(band1.prn) else {
             return;
         };
+        let channel = band1.fcn as i32 - FCN_OFFSET;
         if layout.glonass {
-            self.store_glonass_channel(band1.prn, band1.fcn);
+            self.store_glonass_channel(band1.prn, channel);
         }
         // A new time starts a new epoch (`tt=timediff(rtcm->obs.data[0].time,rtcm->time)`).
         if self
@@ -401,7 +413,6 @@ impl Rtcm3Decoder {
         let Some(index) = self.obsindex(time, satellite) else {
             return;
         };
-        let channel = band1.fcn as i32 - FCN_OFFSET;
         let pr1 =
             f64::from(band1.pseudorange) * PR_STEP + f64::from(band1.ambiguity) * layout.pr_unit;
         let phase1 = self.phase_of(layout, satellite, 0, channel, pr1, band1.phase);

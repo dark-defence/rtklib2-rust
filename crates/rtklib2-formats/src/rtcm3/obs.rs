@@ -204,18 +204,21 @@ impl Rtcm3Decoder {
     }
 
     /// Stores the channel of a GLONASS satellite when none is stored: C
-    /// `nav.glo_fcn[prn-1]=fcn-7+8` (`src/rtcm3.c:670-672`, `725-727`). `fcn_plus_7` is the
-    /// 5-bit field of the message.
-    pub(super) fn store_glonass_channel(&mut self, prn: u8, fcn_plus_7: u32) {
+    /// `nav.glo_fcn[prn-1]=fcn-7+8` (`src/rtcm3.c:670-672`, `725-727`). `channel` is the
+    /// channel number (`fcn-7`).
+    pub(super) fn store_glonass_channel(&mut self, prn: u8, channel: i32) {
         let Some(entry) = usize::from(prn)
             .checked_sub(1)
             .and_then(|index| self.obs.glo_fcn.get_mut(index))
         else {
             return;
         };
+        // A 5-bit field gives the channels -7 to 24, so the stored value is 1 to 32.
+        let Ok(stored) = u8::try_from(channel + GLO_FCN_OFFSET) else {
+            return;
+        };
         if *entry == 0 {
-            // 5 bits give 0 to 31, so the stored value is 1 to 32.
-            *entry = (fcn_plus_7 as i32 - 7 + GLO_FCN_OFFSET) as u8;
+            *entry = stored;
         }
     }
 
@@ -328,11 +331,13 @@ mod tests {
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();
         assert_eq!(decoder.glonass_channel(3), None);
-        decoder.store_glonass_channel(3, 0);
-        decoder.store_glonass_channel(3, 10);
+        decoder.store_glonass_channel(3, -7);
+        decoder.store_glonass_channel(3, 3);
         assert_eq!(decoder.glonass_channel(3), Some(-7));
-        decoder.store_glonass_channel(4, 31);
+        decoder.store_glonass_channel(4, 24);
         assert_eq!(decoder.glonass_channel(4), Some(24));
+        decoder.store_glonass_channel(0, 1);
+        decoder.store_glonass_channel(33, 1);
         assert_eq!(decoder.glonass_channel(0), None);
         assert_eq!(decoder.glonass_channel(33), None);
     }
