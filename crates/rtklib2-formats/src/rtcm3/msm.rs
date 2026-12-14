@@ -1712,4 +1712,104 @@ mod tests {
         let satellite = Satellite::new(System::Glonass, 5).unwrap();
         assert_eq!(decoder.glonass_channel(satellite), Some(3));
     }
+
+    /// MSM1 to MSM3 (1071 to 1073) read the header only (`decode_msm0`, `src/rtcm3.c:2358`):
+    /// no record is added, and the flag ends the epoch that the earlier messages built.
+    #[test]
+    fn msm1_to_msm3_end_the_epoch_without_records() {
+        let mut decoder = gps_decoder();
+        decoder
+            .decode_frame(&gps_msm7(5, 515_221_000, 1).frame())
+            .unwrap();
+        let mut payload = header(HEAD_SIZE, 1073, false, 515_221_000, 1);
+        masks(&mut payload, &[5], &[2], &[1]);
+        assert_eq!(
+            decoder.decode_frame(&payload.frame()).unwrap(),
+            Rtcm3Output::NoData
+        );
+        let mut payload = header(HEAD_SIZE, 1071, false, 515_221_000, 0);
+        masks(&mut payload, &[7], &[2], &[1]);
+        let epoch = epoch_of(&mut decoder, &payload);
+        assert_eq!(prns(&epoch), [5]);
+    }
+
+    /// A message that holds the header but not the data of its cells is no error: it adds no
+    /// record and returns the flag (`src/rtcm3.c:2378-2384`). The payload of the MSM7 message
+    /// of one cell has 12 + 157 + 1 = 170 bits up to the data and 36 + 80 = 116 bits of data
+    /// (8 + 4 + 10 + 14 for the satellite, 20 + 24 + 10 + 1 + 10 + 15 for the cell): 286
+    /// bits. 35 bytes hold 280 bits and 36 bytes hold 288 bits.
+    #[test]
+    fn a_message_with_missing_data_adds_nothing() {
+        let full = gps_msm7(5, 515_221_000, 0);
+        assert_eq!(full.bytes.len(), 36);
+        let short = Rtcm3Frame::from_payload(&full.bytes[..35]).unwrap();
+        let mut decoder = gps_decoder();
+        let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(&short) else {
+            panic!("no epoch");
+        };
+        assert!(epoch.satellites.is_empty());
+        let more = gps_msm7(5, 515_221_000, 1);
+        let short = Rtcm3Frame::from_payload(&more.bytes[..35]).unwrap();
+        assert_eq!(decoder.decode_frame(&short).unwrap(), Rtcm3Output::NoData);
+        assert!(!decoder.obs_complete);
+    }
+
+    /// The numbers: 1078 to 1080 and the other gaps of the groups have no decoder; 1137 is
+    /// NavIC MSM7 (satellite 3, signal 2 is 1D, `src/rtcm3.c:2840`), 1117 QZSS (id 1 is PRN 193)
+    /// and 1107 SBAS (id 1 is PRN 120, signal 2 is 1C).
+    #[test]
+    fn the_numbers_of_the_systems() {
+        let mut decoder = gps_decoder();
+        for number in [1078, 1080, 1088, 1138] {
+            let payload = header(HEAD_SIZE, number, false, 515_221_000, 0);
+            assert_eq!(
+                decoder.decode_frame(&payload.frame()).unwrap(),
+                Rtcm3Output::NoData
+            );
+        }
+        for (number, id, system, prn) in [
+            (1137, 3, System::Navic, 3),
+            (1117, 1, System::Qzss, 193),
+            (1107, 1, System::Sbas, 120),
+        ] {
+            let sats = [(id, SAT5)];
+            let payload = message(
+                number,
+                7,
+                false,
+                515_221_000,
+                0,
+                &sats,
+                &[2],
+                &[1],
+                &[CELL7],
+            );
+            let epoch = epoch_of(&mut decoder, &payload);
+            assert_eq!(epoch.satellites.len(), 1);
+            assert_eq!(epoch.satellites[0].satellite.system(), system);
+            assert_eq!(epoch.satellites[0].satellite.prn(), prn);
+            assert!(epoch.satellites[0].signals[0].pseudorange.is_some());
+        }
+    }
+
+    /// The Doppler of an earlier epoch does not stay: a satellite that comes back in the next
+    /// epoch with a message that has no rates (MSM4) has no Doppler.
+    #[test]
+    fn a_doppler_does_not_stay_in_the_next_epoch() {
+        let mut decoder = gps_decoder();
+        let signal = first_signal(&mut decoder, &gps_msm7(5, 515_221_000, 0));
+        assert!(signal.doppler.is_some());
+        let next = message(
+            1074,
+            4,
+            false,
+            515_222_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[same_cell(4)],
+        );
+        assert_eq!(first_signal(&mut decoder, &next).doppler, None);
+    }
 }
