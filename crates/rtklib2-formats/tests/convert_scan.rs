@@ -14,7 +14,12 @@ mod common;
 mod convbin;
 mod local_record;
 
-use convbin::{ALL_SYSTEMS, FileInput, assert_c_header, stored_text};
+use convbin::{ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, stored_text};
+use local_record::{
+    LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
+    rinex2_obs_relative, rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
+    rinex305_nav_relative, ubx_log_relative,
+};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -163,4 +168,121 @@ fn default_options_are_the_defaults_of_convbin() {
     assert_eq!(options.header.approx_position, None);
     assert_eq!(options.header.antenna_delta, [0.0; 3]);
     assert!(options.header.comments.is_empty());
+}
+
+/// One local run: the RINEX version, the receiver options, and the C files with the kind
+/// of navigation file that each one is.
+struct LocalRun {
+    version: u16,
+    receiver_options: &'static str,
+    obs_file: Option<String>,
+    nav_files: Vec<(NavFileKind, String)>,
+}
+
+/// The local runs of `convbin` on the local UBX log, all with `-od -os -oi`: run 1 (2.11,
+/// `-ro -MULTICODE`, a GPS and a GLONASS navigation file), run 2 (3.04, `-ro -MULTICODE`),
+/// run 6 (3.05, `-ro -MULTICODE`, navigation file only) and run 9 (3.04, no receiver
+/// option, so the combined codes of C).
+fn local_runs() -> Vec<LocalRun> {
+    let set = LOCAL_SET_1;
+    vec![
+        LocalRun {
+            version: 211,
+            receiver_options: "-MULTICODE",
+            obs_file: Some(rinex2_obs_relative(set)),
+            nav_files: vec![
+                (NavFileKind::Mixed, rinex2_nav_relative(set)),
+                (NavFileKind::Glonass, rinex2_gnav_relative(set)),
+            ],
+        },
+        LocalRun {
+            version: 304,
+            receiver_options: "-MULTICODE",
+            obs_file: Some(rinex3_obs_relative(set)),
+            nav_files: vec![(NavFileKind::Mixed, rinex3_nav_relative(set))],
+        },
+        LocalRun {
+            version: 305,
+            receiver_options: "-MULTICODE",
+            obs_file: None,
+            nav_files: vec![(NavFileKind::Mixed, rinex305_nav_relative(set))],
+        },
+        LocalRun {
+            version: 304,
+            receiver_options: "",
+            obs_file: Some(rinex3_obs_combined_relative(set)),
+            nav_files: vec![(
+                NavFileKind::Mixed,
+                rinex3_obs_combined_relative(set).replace(".obs", ".nav"),
+            )],
+        },
+    ]
+}
+
+/// The text after `log: ` of the first comment line of a C header that has it.
+fn log_name(text: &str) -> Option<String> {
+    text.lines()
+        .take_while(|line| !line.contains("END OF HEADER"))
+        .filter(|line| {
+            line.get(LABEL_AT..)
+                .is_some_and(|label| label.starts_with("COMMENT"))
+        })
+        .find_map(|line| {
+            line[..LABEL_AT]
+                .trim_end()
+                .strip_prefix("log: ")
+                .map(str::to_string)
+        })
+}
+
+/// The text of a local C file.
+fn local_text(folder: &std::path::Path, relative: &str) -> String {
+    let bytes = std::fs::read(local_file(folder, relative));
+    assert!(bytes.is_ok(), "the C file can be read");
+    String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
+}
+
+/// The headers that pass 1 gives for the local UBX log equal the headers of the local C
+/// files of runs 1, 2, 6 and 9 (see `local_runs`), up to `END OF HEADER` and without the
+/// run date. This holds the comment lines (`format:`, `options:`, `log:`), the types, the
+/// first and last time, the GLONASS slots, the ionosphere lines and the approximate
+/// position (exact on the host of the stored output in a release build, else within the
+/// bound of `assert_c_header`). The test prints nothing: its panic text is silenced and
+/// no assert shows a value.
+#[test]
+#[ignore = "local data"]
+fn local_convert_scan() {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let log_path = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    for run in local_runs() {
+        // The C files hold the text of the path that the C run was given for the log, in
+        // the comment `log: ...`; the input gets that text as its name.
+        let first_file = run
+            .obs_file
+            .as_ref()
+            .or(run.nav_files.first().map(|(_, file)| file));
+        let name = first_file.and_then(|file| log_name(&local_text(&folder, file)));
+        assert!(name.is_some(), "the C file names its log");
+        let log = FileInput {
+            name: name.unwrap_or_default(),
+            path: log_path.clone(),
+        };
+        let inputs: [&dyn ConvertInput; 1] = [&log];
+        let mut options = run_options(run.version);
+        options.receiver_options = run.receiver_options.to_string();
+        let result = scan(&inputs, InputFormat::Ubx, &options);
+        assert!(result.is_ok(), "the scan of the log succeeds");
+        let Ok(result) = result else { return };
+        if let Some(file) = &run.obs_file {
+            let mut text = String::new();
+            assert!(write_obs_header(&mut text, &result.obs_header).is_ok());
+            assert_c_header("obs", &text, &local_text(&folder, file));
+        }
+        for (kind, file) in &run.nav_files {
+            let mut text = String::new();
+            assert!(write_nav_header(&mut text, &result.nav_header(*kind)).is_ok());
+            assert_c_header("nav", &text, &local_text(&folder, file));
+        }
+    }
 }
