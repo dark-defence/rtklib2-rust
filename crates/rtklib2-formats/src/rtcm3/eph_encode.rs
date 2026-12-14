@@ -851,6 +851,38 @@ mod tests {
         );
     }
 
+    /// Values that the C run never varies, for message 1020. The positions are the C indices
+    /// of `src/rtcm3e.c:938-976`. The `flags` 505 are 0b111111001: `M` (505 >> 7) & 3 = 3,
+    /// `P4` 1, `P3` 1, `P2` 1, `P1` (505 >> 2) & 3 = 2, `P` 505 & 3 = 1. The `svh` 1 has `Bn`
+    /// 1. The `dtaun` -3 * 2^-30 is sign 1 and magnitude 3: 10011 = 19 in 5 bits.
+    #[test]
+    fn fields_that_the_c_run_never_varies_glonass() {
+        let mut glonass = glonass_record();
+        glonass.svh = 1;
+        glonass.age = 31;
+        glonass.flags = Some(505);
+        glonass.sva = Some(9);
+        glonass.dtaun = Some(-2.7939677238464355E-9);
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_ephemeris(glonass);
+        let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
+        assert_fields(
+            &bytes,
+            &[
+                ("P1", 49, 2, 2),
+                ("Bn", 63, 1, 1),
+                ("P2", 64, 1, 1),
+                ("P3", 240, 1, 1),
+                ("P", 252, 2, 1),
+                ("dtaun", 277, 5, 19),
+                ("age", 282, 5, 31),
+                ("P4", 287, 1, 1),
+                ("sva", 288, 4, 9),
+                ("M", 303, 2, 3),
+            ],
+        );
+    }
+
     /// The messages that give a frame for the last stored record, among the six.
     fn written(encoder: &mut Rtcm3Encoder) -> Vec<u16> {
         [

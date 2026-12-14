@@ -86,11 +86,16 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
         &KEPLER_NUMBERS
     } else {
         let glonass = &nav.glonass_ephemerides()[0];
-        // RINEX 3.04 has no status flags, accuracy or `dtaun`: C reads them only from 3.05 on
-        // (`src/rinex.c:1352-1356`) and holds 0.
+        // RINEX 3.04 has no status flags, accuracy or `dtaun`: C reads them only from 3.05
+        // on (`src/rinex.c:1352-1356`) and holds 0. The health bit 0 (`Bn`) and `age` are 0
+        // in every record of the file.
         assert!(
             glonass.flags.is_none() && glonass.sva.is_none() && glonass.dtaun.is_none(),
             "record {index}: RINEX 3.04 GLONASS record"
+        );
+        assert!(
+            glonass.svh & 1 == 0 && glonass.age == 0,
+            "record {index}: health bit 0 and age 0"
         );
         encoder.set_glonass_ephemeris(glonass.clone());
         &[GLONASS_NUMBER]
