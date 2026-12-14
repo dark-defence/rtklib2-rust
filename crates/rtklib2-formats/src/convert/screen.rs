@@ -71,7 +71,6 @@ pub(crate) fn screen_time(
 /// `src/rtkcmn.c:3145-3150`: the same test as [`screen_time`] with the default
 /// tolerance of 0.025 s (`DTTOL`, `src/rtklib.h:260`); no option tolerance applies.
 /// `convnav` uses it for navigation records (`src/convrnx.c:1124`).
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn screent(
     time: Time,
     start: Option<Time>,

@@ -29,23 +29,26 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
-use super::input::slot;
-use super::options::{ConvertOptions, InputFormat};
-use super::screen::screent;
+use super::input::{InputStream, slot};
+use super::options::{ConvertInput, ConvertOptions, InputFormat};
+use super::scan::ScanResult;
+use super::screen::{is_handover_duplicate, reached_end, screen_time, screent};
 use crate::Error;
 use crate::navmsg::NavEvent;
-use crate::rinex::{NavFileKind, NavHeader, write_ephemeris, write_glonass_ephemeris};
+use crate::raw::RawEvent;
+use crate::rinex::{
+    NavFileKind, NavHeader, ObsHeader, write_ephemeris, write_glonass_ephemeris, write_nav_header,
+    write_obs_epoch, write_obs_header,
+};
 use crate::ubx::rawx::LLI_SLIP;
 
 /// The slips that wait for the next written epoch: the satellite and the slot of the
 /// signal. C: `str->slips[sat-1][j]`.
 #[derive(Default)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) struct Slips(BTreeSet<(Satellite, usize)>);
 
 /// Keeps the slip bit of every signal of the epoch. C: `save_slips`,
 /// `src/convrnx.c:1001-1008`: a signal with `LLI_SLIP` sets the flag of its slot.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn save_slips(slips: &mut Slips, format: InputFormat, epoch: &ObsEpoch) {
     for satellite in &epoch.satellites {
         let system = satellite.satellite.system();
@@ -63,7 +66,6 @@ pub(crate) fn save_slips(slips: &mut Slips, format: InputFormat, epoch: &ObsEpoc
 /// Sets the slip bit on the signals that have a waiting flag and a phase, and removes the
 /// flag. C: `rest_slips`, `src/convrnx.c:1010-1020`: `L!=0.0` (here a phase that is
 /// there; the decoders give `None` for 0.0).
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut ObsEpoch) {
     for satellite in &mut epoch.satellites {
         let system = satellite.satellite.system();
@@ -91,12 +93,225 @@ pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
         .sort_by_key(|satellite| satellite.satellite);
 }
 
+/// The outputs of pass 2. Build it with [`RinexOutputs::new`] and set the fields.
+///
+/// C: `ofp[0]` (observation) and `ofp[1]` to `ofp[7]` (navigation) of `convrnx_s`. The
+/// program opens the files (and names them; that is not the work of this module); an
+/// output that is not given is not written, as C does for a file name that is empty.
+#[non_exhaustive]
+#[derive(Default)]
+pub struct RinexOutputs<'a> {
+    /// The observation file; `None`: none.
+    pub observation: Option<&'a mut dyn io::Write>,
+    /// The navigation files with their kind. A kind occurs at most once.
+    pub navigation: Vec<(NavFileKind, &'a mut dyn io::Write)>,
+}
+
+impl<'a> RinexOutputs<'a> {
+    /// No output.
+    pub fn new() -> RinexOutputs<'a> {
+        RinexOutputs::default()
+    }
+}
+
+/// The counts of the records that pass 2 wrote. C: `n[0]` to `n[7]` of `convrnx_s`.
+///
+/// A count of 0 is a file that C removes (`src/convrnx.c:1429-1431`); the removal is the
+/// work of the program.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WriteCounts {
+    /// C `n[0]`: the epochs that passed the guard and the screen, also one for which
+    /// the writer wrote no satellite.
+    pub observation: usize,
+    /// C `n[1]` to `n[7]`, in the order of [`RinexOutputs::navigation`]: the records that
+    /// went to the writer, also one that the writer left out.
+    pub navigation: Vec<usize>,
+}
+
+/// The state of the observation output: the slips that wait, the time of the last epoch
+/// for the guard of a hand-over (`tend`) and the count.
+#[derive(Default)]
+struct ObsState {
+    slips: Slips,
+    guard: Option<Time>,
+    count: usize,
+}
+
+/// Writes one epoch to the observation file. C: `convobs`, `src/convrnx.c:1038-1098`:
+/// an epoch with no satellite is skipped (`1046`), a hand-over duplicate is skipped before
+/// it moves the guard time (`1051-1052`), the guard time is set before the screen
+/// (`1053`), the slips are saved before the screen and restored after it
+/// (`1055-1060`), the satellites are sorted with the option (`1083-1085`) and the count
+/// grows for every epoch that is written (`1097`).
+fn convert_epoch(
+    options: &ConvertOptions,
+    format: InputFormat,
+    header: &ObsHeader,
+    state: &mut ObsState,
+    sink: &mut dyn io::Write,
+    mut epoch: ObsEpoch,
+) -> Result<(), Error> {
+    if epoch.satellites.is_empty() {
+        return Ok(());
+    }
+    if is_handover_duplicate(epoch.time, state.guard, options.tolerance) {
+        return Ok(());
+    }
+    state.guard = Some(epoch.time);
+    save_slips(&mut state.slips, format, &epoch);
+    if !screen_time(
+        epoch.time,
+        options.start,
+        options.end,
+        options.interval,
+        options.tolerance,
+    ) {
+        return Ok(());
+    }
+    restore_slips(&mut state.slips, format, &mut epoch);
+    if options.sort_satellites {
+        sort_satellites(&mut epoch);
+    }
+    let mut text = String::new();
+    write_obs_epoch(&mut text, header, &epoch)?;
+    sink.write_all(text.as_bytes())?;
+    state.count += 1;
+    Ok(())
+}
+
+/// Writes the headers of the outputs. C: `write_header`, `src/convrnx.c:871-884`. The
+/// headers have their final values from pass 1, so no header is written again at the
+/// end (C `closefile`, `src/convrnx.c:917-933`, rewinds the file for that). A navigation
+/// header that the writer leaves out (`Ok(false)`) writes nothing.
+fn write_headers(
+    scan: &ScanResult,
+    observation: Option<&mut (dyn io::Write + '_)>,
+    targets: &mut [NavTarget<'_>],
+) -> Result<(), Error> {
+    if let Some(sink) = observation {
+        let mut text = String::new();
+        write_obs_header(&mut text, &scan.obs_header)?;
+        sink.write_all(text.as_bytes())?;
+    }
+    for target in targets {
+        let mut text = String::new();
+        write_nav_header(&mut text, &target.header)?;
+        target.sink.write_all(text.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Pass 2: writes the headers, then the observation and navigation records of the inputs
+/// to the outputs. C: the second part of `convrnx_s`, `src/convrnx.c:1340-1432`.
+///
+/// `inputs` and `scan` are those of pass 1 ([`scan`](super::scan::scan)); the options and
+/// the format are the ones of that call. The inputs that had no data in pass 1 are not
+/// read (`src/convrnx.c:1399`). The decoder starts with the time of the first epoch of
+/// pass 1 (`src/convrnx.c:1357`) and goes through each input to its end or to the end
+/// time (`src/convrnx.c:1408`); the next input goes on with the state of the decoder.
+/// After a write error the outputs hold the text written so far; at the end they are
+/// flushed. The counts say which files C removes (see [`WriteCounts`]).
+///
+/// # Errors
+///
+/// [`Error::NavFileKind`] before anything is written when two navigation outputs have
+/// the same kind. KD-CS1 of [`scan`](super::scan::scan) and KD-CW2 (module doc): [`Error::Io`]
+/// when an input cannot be opened or read or an output cannot be written. The errors of
+/// the writers of the RINEX text.
+pub fn write_rinex(
+    inputs: &[&dyn ConvertInput],
+    scan: &ScanResult,
+    outputs: &mut RinexOutputs<'_>,
+) -> Result<WriteCounts, Error> {
+    for (position, (kind, _)) in outputs.navigation.iter().enumerate() {
+        if outputs.navigation[..position]
+            .iter()
+            .any(|(other, _)| other == kind)
+        {
+            return Err(Error::NavFileKind {
+                reason: "two navigation outputs of one kind",
+            });
+        }
+    }
+    let options = &scan.options;
+    let format = scan.format;
+    let mut targets: Vec<NavTarget<'_>> = outputs
+        .navigation
+        .iter_mut()
+        .map(|(kind, sink)| NavTarget {
+            kind: *kind,
+            header: scan.nav_header(*kind),
+            sink: &mut **sink,
+            count: 0,
+        })
+        .collect();
+    let mut observation: Option<&mut dyn io::Write> = outputs
+        .observation
+        .as_mut()
+        .map(|sink| &mut **sink as &mut dyn io::Write);
+    write_headers(scan, observation.as_deref_mut(), &mut targets)?;
+
+    let mut state = ObsState::default();
+    let mut stream = InputStream::new(format, options);
+    stream.set_time(scan.first_time()); // src/convrnx.c:1357
+    for (index, input) in inputs.iter().enumerate() {
+        if !scan.with_data.get(index).copied().unwrap_or(false) {
+            continue; // src/convrnx.c:1399
+        }
+        stream.open(*input)?;
+        'frames: loop {
+            // a message that is not an epoch has the time of the last epoch
+            let mut current = stream.time();
+            let Some(events) = stream.next()? else {
+                break;
+            };
+            for event in events {
+                if let RawEvent::Epoch(epoch) = &event {
+                    current = Some(epoch.time);
+                }
+                if reached_end(current, options.end, options.tolerance) {
+                    stream.stop(); // src/convrnx.c:1408
+                    break 'frames;
+                }
+                match event {
+                    RawEvent::Epoch(epoch) => {
+                        if let Some(sink) = observation.as_deref_mut() {
+                            convert_epoch(
+                                options,
+                                format,
+                                &scan.obs_header,
+                                &mut state,
+                                sink,
+                                epoch,
+                            )?;
+                        }
+                    }
+                    RawEvent::Navigation(event) => {
+                        convert_navigation(options, &mut targets, current, &event)?;
+                    }
+                }
+            }
+        }
+        stream.close();
+    }
+    if let Some(sink) = observation {
+        sink.flush()?;
+    }
+    for target in &mut targets {
+        target.sink.flush()?;
+    }
+    Ok(WriteCounts {
+        observation: state.count,
+        navigation: targets.iter().map(|target| target.count).collect(),
+    })
+}
+
 /// The kind of navigation file that takes the records of a system, for a RINEX version.
 /// C: the branches of `convnav`, `src/convrnx.c:1126-1191`, with `sep_nav` true for
 /// version 2 (`src/convrnx.c:1104`) and false for version 3 (`convbin` never sets
 /// `-rt`/`sep_nav`): one file for every system, or one file for each system. No SBAS
 /// file: KD-CW1.
-#[cfg_attr(not(test), expect(dead_code))]
 fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
     const LAST_VERSION_2: u16 = 299;
     if system == System::Sbas {
@@ -117,7 +332,6 @@ fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
 }
 
 /// An open navigation output of pass 2: its kind, its header and the count of records.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) struct NavTarget<'a> {
     pub(crate) kind: NavFileKind,
     pub(crate) header: NavHeader,
@@ -137,7 +351,6 @@ pub(crate) struct NavTarget<'a> {
 /// and has no interval. A record that the writer leaves out still counts
 /// (`src/convrnx.c:1128-1129` and the same lines of each branch); an output of the kind
 /// that is not open writes and counts nothing.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn convert_navigation(
     options: &ConvertOptions,
     targets: &mut [NavTarget<'_>],
