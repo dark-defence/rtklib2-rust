@@ -129,6 +129,10 @@ const MAXDTOE_IRN: f64 = 7200.0;
 /// `MAXDTOE_GLO`, `src/rtklib.h:266`. `selgeph` adds no margin (`src/ephemeris.c:475`).
 const MAXDTOE_GLO: f64 = 1800.0;
 
+/// Largest time difference between `toe` and the time for an SBAS ephemeris (s). C:
+/// `MAXDTOE_SBS`, `src/rtklib.h:268`.
+const MAXDTOE_SBS: f64 = 360.0;
+
 /// Largest `|taun|` of a GLONASS record that gives a clock; a record with a larger value
 /// gives no state. C: `fabs(geph->taun) > 1`, `src/ephemeris.c:536`.
 const MAX_GLONASS_TAUN: f64 = 1.0;
@@ -466,6 +470,22 @@ impl Ephemeris {
             clock_bias,
             variance,
         })
+    }
+}
+
+/// Largest time difference between `toe` and the time for a record of `system` (s),
+/// without the margin that `select` adds. C: the `MAXDTOE*` constants of
+/// `src/rtklib.h:262-268`; the converter picks them in `convnav`,
+/// `src/convrnx.c:1113-1121`.
+pub fn max_toe_difference(system: System) -> f64 {
+    match system {
+        System::Gps => MAXDTOE,
+        System::Glonass => MAXDTOE_GLO,
+        System::Galileo => MAXDTOE_GAL,
+        System::Qzss => MAXDTOE_QZS,
+        System::BeiDou => MAXDTOE_CMP,
+        System::Navic => MAXDTOE_IRN,
+        System::Sbas => MAXDTOE_SBS,
     }
 }
 
@@ -3722,5 +3742,22 @@ mod tests {
         assert!(state.is_none() || state.unwrap().position.iter().all(|x| x.is_nan()));
         assert!(nav.satellite_state(gps(5), toe, 2.0e7).is_none());
         assert!(nav.select(glo(5), toe).is_none());
+    }
+
+    #[test]
+    fn max_toe_difference_is_the_c_table() {
+        // C `src/rtklib.h:262-268`; `convnav` picks them at `src/convrnx.c:1113-1121`
+        let table = [
+            (System::Gps, 7200.0),
+            (System::Glonass, 1800.0),
+            (System::Galileo, 14400.0),
+            (System::Qzss, 7200.0),
+            (System::BeiDou, 21600.0),
+            (System::Navic, 7200.0),
+            (System::Sbas, 360.0),
+        ];
+        for (system, value) in table {
+            assert_eq!(max_toe_difference(system), value);
+        }
     }
 }
