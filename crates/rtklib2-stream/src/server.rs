@@ -1394,7 +1394,7 @@ mod tests {
                 gate.pass();
             }
             assert!(
-                !self.panic_from.is_some_and(|first| call >= first),
+                self.panic_from.is_none_or(|first| call < first),
                 "test panic in write"
             );
             if self.fail_write {
