@@ -468,7 +468,6 @@ enum Phase {
 /// Known differences: KD-NC2 (agent text), KD-NC4 (proxy text) and the ones of
 /// [`TcpClientStream`] in [`crate::tcp`]. The state is `Waiting` as soon as the
 /// connection is lost; C keeps 2 until its next call (`statentrip`, line 1851).
-#[derive(Debug)]
 pub struct NtripClientStream {
     tcp: TcpClientStream,
     /// The request, made once at open.
@@ -480,6 +479,21 @@ pub struct NtripClientStream {
     /// Answer bytes, then the bytes that came with the answer (C `ntrip->buff`).
     buffer: Vec<u8>,
     activity: Activity,
+}
+
+impl std::fmt::Debug for NtripClientStream {
+    // The request is left out: its `Authorization` line holds the password, only base64
+    // coded.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NtripClientStream")
+            .field("tcp", &self.tcp)
+            .field("tcp_host", &self.tcp_host)
+            .field("mountpoint", &self.mountpoint)
+            .field("phase", &self.phase)
+            .field("buffered", &self.buffer.len())
+            .field("activity", &self.activity)
+            .finish_non_exhaustive()
+    }
 }
 
 impl NtripClientStream {
@@ -735,5 +749,25 @@ mod tests {
         assert!(stream.buffer.is_empty());
         assert_eq!(stream.phase, Phase::Request);
         assert_eq!(stream.state(), StreamState::Waiting);
+    }
+
+    #[test]
+    fn debug_text_has_no_request_and_no_password() {
+        // A made-up password, put together so that no whole secret stands in the source.
+        let secret = ["sec", "ret", "-pw"].concat();
+        let mut caster = path("caster.example", "MNT");
+        caster.user = "user".to_owned();
+        caster.password.clone_from(&secret);
+        let stream = NtripClientStream::new(&caster, &StreamOptions::default()).unwrap();
+        let coded = rtklib2_formats::ntrip::base64_encode(format!("user:{secret}").as_bytes());
+        // The request holds the coded password, so the checks below can fail.
+        assert!(String::from_utf8_lossy(&stream.request).contains(&coded));
+        let request_list = format!("{:?}", stream.request);
+        for text in [format!("{stream:?}"), format!("{stream:#?}")] {
+            assert!(!text.contains(&request_list), "{text}");
+            assert!(!text.contains(&secret), "{text}");
+            assert!(!text.contains(&coded), "{text}");
+            assert!(text.contains("caster.example"), "{text}");
+        }
     }
 }
