@@ -609,8 +609,9 @@ fn empty_signal(code: Code) -> SignalObs {
 }
 
 /// Reads the fields of one data line into `signals`. `columns` are the types of the
-/// line, `first_column` is the column of the first field. C: the loops of
-/// `decode_obsdata`, `src/rinex.c:826-838` and `:913-926`.
+/// line, `first_column` is the column of the first field. A value that is not 0 in a
+/// column with no type adds 1 to `unread`. C: the loops of `decode_obsdata`,
+/// `src/rinex.c:826-838` and `:913-926`.
 fn decode_line(
     current: &Line,
     columns: &[Option<ObservationType>],

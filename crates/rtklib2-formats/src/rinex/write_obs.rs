@@ -323,7 +323,7 @@ impl HeaderType {
         }
     }
 
-    /// Whether signal fills the type. C: `obsindex`, `src/rinex.c:2386-2432`. Version 3:
+    /// Whether signal fills the type. C: `obsindex`, `src/rinex.c:2387-2432`. Version 3:
     /// code text equal (`2430-2432`).
     fn matches(self, version: u16, system: System, code: Code) -> bool {
         match self {

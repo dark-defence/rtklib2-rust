@@ -1428,7 +1428,8 @@ fn record_ids_of_sbas_and_qzss() {
 // Write then read. Source: made-up data with a known answer and the property that the
 // reader gives back what the writer got. The type of each field is mapped by hand from
 // `obsindex`, `src/rinex.c:2387-2432`, and the reader `convcode`, `src/rinex.c:266-349`.
-// The stored C files hold only the types `C1 L1 D1 S1` and `?1C`.
+// The C files that `round_trip_c_files` writes again hold only the types `C1 L1 D1 S1`
+// and `?1C`.
 // ---------------------------------------------------------------------------------
 
 /// Writes header and epoch, then reads the text.
@@ -1578,8 +1579,9 @@ fn write_then_read_version_3_gives_every_kind() {
 
 /// Version 2.11 and 2.12 (names `CA`, `LB`, `D` of GLONASS, `P1`): the reader gives back
 /// every kind of every signal. 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names
-/// take the first signal of their band. 2.12: `A` is 1C, `B` is 1S, 1L or 1X, `C` is 2S,
-/// 2L or 2X and `D` is 2C of GLONASS (`src/rinex.c:2387-2432`, `270-311`, `325-327`).
+/// take the first signal of their band. 2.12: `A` is 1C, `B` is 1X, `C` is 2X and `D` is
+/// 2C of GLONASS; the writer also fills `B` with 1S or 1L and `C` with 2S or 2L
+/// (`src/rinex.c:2387-2432`, `270-311`, `318-327`).
 #[test]
 fn write_then_read_version_2_gives_every_kind() {
     let h = header(
