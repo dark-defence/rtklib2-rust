@@ -952,7 +952,7 @@ src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3
 src/rtcm.c	315	input_rtcm2f	RTCM 2	New				yes
 src/rtcm.c	334	input_rtcm3f	RTCM 3 decoding	Planned			file input of RTCM 3 for the converter	yes
 src/rtcm.c	359	gen_rtcm2	RTCM 2	Out			stub in C: "not yet implemented", returns 0 (src/rtcm.c)	yes
-src/rtcm.c	383	gen_rtcm3	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/encoder.rs::encode crates/rtklib2-formats/src/rtcm3/frame.rs::from_payload crates/rtklib2-formats/src/rtcm3/frame.rs::to_bytes crates/rtklib2-formats/src/navmsg/bits.rs::into_bytes	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a message that the encoder does not write, the length error, the pad bits (each station message fits and ends on a whole byte)	yes
+src/rtcm.c	383	gen_rtcm3	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/encoder.rs::encode crates/rtklib2-formats/src/rtcm3/frame.rs::from_payload crates/rtklib2-formats/src/rtcm3/frame.rs::to_bytes crates/rtklib2-formats/src/navmsg/bits.rs::into_bytes	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a message that the encoder does not write, the length error	yes
 src/rtcm2.c	16	adjhour	RTCM 2	New				
 src/rtcm2.c	31	obsindex	RTCM 2	New				
 src/rtcm2.c	52	decode_type1	RTCM 2	New				
@@ -974,7 +974,7 @@ src/rtcm2.c	384	decode_type59	RTCM 2	New
 src/rtcm2.c	390	decode_rtcm2	RTCM 2	New				
 src/rtcm3.c	192	getbitg	RTCM 3 decoding	Done	crates/rtklib2-formats/src/navmsg/bits.rs::get_bitg	crates/rtklib2-formats/tests/rtcm3_eph_reference.rs::glonass_records_equal_c_navigation_file		
 src/rtcm3.c	198	adjweek	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::adjweek	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the move by one week (the public data stay in one week)	
-src/rtcm3.c	211	adjbdtweek	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::full_beidou_week		no test checks it against C: all (no public data)	
+src/rtcm3.c	211	adjbdtweek	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::full_beidou_week		no test checks it against C: all	
 src/rtcm3.c	219	adjday_glot	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::adjday_glot	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::glonass_time_of_day_equals_c_epoch_time	no C check for: the move by one day (the public data stay in one GLONASS day)	
 src/rtcm3.c	235	adjcp	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/obs.rs::adjcp		no test checks it against C: the move by 1500 cycles (no phase step of more than 750 cycles in the public data)	
 src/rtcm3.c	244	lossoflock	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::lossoflock	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output		
@@ -1017,10 +1017,10 @@ src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out			stub in C: only a trace l
 src/rtcm3.c	1143	decode_type1038	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1150	decode_type1039	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1157	decode_type1041	RTCM 3 decoding	New				
-src/rtcm3.c	1227	decode_type1044	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1044		no test checks it against C: all (no public data)	
-src/rtcm3.c	1301	decode_type1045	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1045 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all (no public data)	
-src/rtcm3.c	1380	decode_type1046	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1046 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all (no public data)	
-src/rtcm3.c	1461	decode_type1042	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1042		no test checks it against C: all (no public data)	
+src/rtcm3.c	1227	decode_type1044	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1044		no test checks it against C: all	
+src/rtcm3.c	1301	decode_type1045	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1045 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all	
+src/rtcm3.c	1380	decode_type1046	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1046 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all	
+src/rtcm3.c	1461	decode_type1042	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1042		no test checks it against C: all	
 src/rtcm3.c	1535	decode_ssr_epoch	RTCM 3 decoding	Planned				
 src/rtcm3.c	1559	decode_ssr1_head	RTCM 3 decoding	Planned				
 src/rtcm3.c	1601	decode_ssr2_head	RTCM 3 decoding	Planned				
@@ -1045,7 +1045,7 @@ src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Done	crates/rtklib2-formats/src
 src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	2663	decode_type4076	RTCM 3 decoding	Planned				
 src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	missing: the other message families; -RT_INP and nmsg3 (KD-RC6)	
-src/rtcm3e.c	90	setbitg	RTCM 3 encoding	Planned				
+src/rtcm3e.c	90	setbitg	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::set_bitg	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm		
 src/rtcm3e.c	96	set38bits	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::set_bits_38	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a value that is NaN or outside the 38-bit field, a low part of 64 (a value just below 0)	
 src/rtcm3e.c	104	locktime	RTCM 3 encoding	Planned				
 src/rtcm3e.c	110	locktime_d	RTCM 3 encoding	Planned				
@@ -1074,14 +1074,14 @@ src/rtcm3e.c	665	encode_type1010	RTCM 3 encoding	Planned
 src/rtcm3e.c	705	encode_type1011	RTCM 3 encoding	Planned				
 src/rtcm3e.c	747	encode_type1012	RTCM 3 encoding	Planned				
 src/rtcm3e.c	792	encode_type1013	RTCM 3 encoding	New				
-src/rtcm3e.c	817	encode_type1019	RTCM 3 encoding	Planned				
-src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Planned				
+src/rtcm3e.c	817	encode_type1019	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1019	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: af2, the code, the L2 P data flag, the fit flag and the week (one value in every record), toc apart from toe (equal in every record), deln below 0, e, toe and toc with the top bit of the field set, an accuracy index of 8 or more, a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1020	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: the health bit 0, the status flags, the accuracy index, dtaun and age (0 in every record), a frame time in 1970, 1971 or from 2100 on, a satellite of another system (no frame), a value that is not finite or does not fit a 32-bit integer	
 src/rtcm3e.c	981	encode_type1033	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1033	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a text with a 0 byte, a text byte above 127	
 src/rtcm3e.c	1021	encode_type1041	RTCM 3 encoding	New				
-src/rtcm3e.c	1087	encode_type1044	RTCM 3 encoding	Planned				
-src/rtcm3e.c	1156	encode_type1045	RTCM 3 encoding	Planned				
-src/rtcm3e.c	1226	encode_type1046	RTCM 3 encoding	Planned				
-src/rtcm3e.c	1300	encode_type1042	RTCM 3 encoding	Planned				
+src/rtcm3e.c	1087	encode_type1044	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1044	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: af2, the accuracy index, the fit flag and the week (one value in every record), toc apart from toe (equal in every record), e, toe and toc with the top bit of the field set, a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	1156	encode_type1045	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1045	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: the E5a data validity, the accuracy index and the week (one value in every record), toc apart from toe (equal in every record), deln below 0, e, toe, toc, IODnav and the E5a health with the top bit of the field set, a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	1226	encode_type1046	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1046	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: the E5b and E1 data validity, the accuracy index and the week (one value in every record), the E5b health apart from the E1 health and toc apart from toe (equal in every record), deln below 0, e, toe, toc, IODnav and both health fields with the top bit of the field set, a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	1300	encode_type1042	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1042	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: af2, the accuracy index, the health and the week (one value in every record), toc apart from toe (equal in every record), e, toe, toc, AODE and AODC with the top bit of the field set, a value that is not finite or does not fit a 32-bit integer	
 src/rtcm3e.c	1369	encode_type63	RTCM 3 encoding	New				
 src/rtcm3e.c	1438	encode_ssr_head	RTCM 3 encoding	New				
 src/rtcm3e.c	1558	encode_ssr1	RTCM 3 encoding	New				
@@ -1121,7 +1121,7 @@ src/rtcm3e.c	2588	encode_msm7	RTCM 3 encoding	Planned
 src/rtcm3e.c	2619	encode_type1230	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1230	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str	no C check for: a bias that is written as invalid (outside -32767 to 32767 units, NaN or infinite), the alignment flag 0, a station with no decoded message 1230	
 src/rtcm3e.c	2646	encode_type4073	RTCM 3 encoding	Out			stub in C: only a trace line, returns 0	
 src/rtcm3e.c	2654	encode_type4076	RTCM 3 encoding	New				
-src/rtcm3e.c	2704	encode_rtcm3	RTCM 3 encoding	Partly	crates/rtklib2-formats/src/rtcm3/encoder.rs::encode	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	missing: the encoders of the observation, ephemeris, SSR and other messages; the count per message (nmsg3); no C check for: a number with no encoder	
+src/rtcm3e.c	2704	encode_rtcm3	RTCM 3 encoding	Partly	crates/rtklib2-formats/src/rtcm3/encoder.rs::encode	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	missing: the encoders of the observation, SSR and other messages; the count per message (nmsg3); no C check for: a number with no encoder	
 src/rtkcmn.c	373	fatalerr	Common utilities	Out			replaced by Rust means: an allocation failure stops the program (Rust alloc); no callback	
 src/rtkcmn.c	388	add_fatal	Common utilities	Out			replaced by Rust means: an allocation failure stops the program (Rust alloc); no callback	yes
 src/rtkcmn.c	398	satno	Satellites, signals, obs data	Done	crates/rtklib2-core/src/sat.rs::Satellite	crates/rtklib2-formats/tests/rinex3_obs_reference.rs::str1_counts_match_the_file_and_the_trace crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace crates/rtklib2-formats/tests/rinex_nav_reference.rs::satellite_states_match_the_c_trace	no C check for: the PRN range of a system	yes
@@ -1192,7 +1192,7 @@ src/rtkcmn.c	1687	time2gpst	Time and coordinates	Done	crates/rtklib2-core/src/ti
 src/rtkcmn.c	1702	gst2time	Time and coordinates	Done	crates/rtklib2-formats/src/navmsg/galileo_inav.rs::GST_WEEK_OFFSET crates/rtklib2-core/src/time.rs::from_gps_week	crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records	the port has no GST origin: GST week + 1024 is the GPS week (ICD), the time is made with from_gps_week	yes
 src/rtkcmn.c	1717	time2gst	Time and coordinates	New				yes
 src/rtkcmn.c	1732	bdt2time	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::from_bdt_week	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace		yes
-src/rtkcmn.c	1747	time2bdt	Time and coordinates	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::bdt_week	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		yes
+src/rtkcmn.c	1747	time2bdt	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::to_bdt_week	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		yes
 src/rtkcmn.c	1762	timeadd	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::add	crates/rtklib2-core/src/time.rs::utest5_add		yes
 src/rtkcmn.c	1774	timediff	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::Time	crates/rtklib2-core/src/time.rs::utest6_diff	the difference is Time - Time (impl Sub<Time> for Time)	yes
 src/rtkcmn.c	1785	timeget	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/clock.rs::system_time		system clock in UTC; missing: time offset of timeset; no test checks it against C: the clock	yes
