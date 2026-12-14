@@ -17,10 +17,13 @@ use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::{MAX_SOURCE_TABLE, NtripClient, NtripSettings, source_table};
 
+// This file uses only the tolerant accept.
+#[allow(dead_code)]
 mod loopback;
 
-use loopback::{TIMEOUT, accept_before};
+use loopback::{TIMEOUT, try_accept_before};
 
+/// Timeout of a call that must end early. A stalled runner may not even connect in it.
 const SHORT_TIMEOUT: Duration = Duration::from_millis(400);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -29,7 +32,7 @@ struct Caster {
     port: u16,
     /// Dropping or sending lets the handler end (it waits on the receiver).
     release: mpsc::Sender<()>,
-    thread: JoinHandle<Vec<u8>>,
+    thread: JoinHandle<Option<Vec<u8>>>,
 }
 
 /// What the handler gets: the stream and the receiver that tells "test is done".
@@ -40,10 +43,10 @@ fn caster(handler: Handler) -> Caster {
     let port = listener.local_addr().unwrap().port();
     let (release, wait) = mpsc::channel();
     let thread = std::thread::spawn(move || {
-        let mut stream = accept_before(&listener);
-        let request = read_request(&mut stream);
+        let mut stream = try_accept_before(&listener)?;
+        let request = read_request(&mut stream)?;
         handler(&mut stream, &wait);
-        request
+        Some(request)
     });
     Caster {
         port,
@@ -53,23 +56,39 @@ fn caster(handler: Handler) -> Caster {
 }
 
 impl Caster {
-    /// Lets the handler end and returns the request bytes.
+    /// Lets the handler end and returns the request bytes. Fails the test when no whole
+    /// request came.
     fn finish(self) -> Vec<u8> {
+        let _ = self.release.send(());
+        self.thread
+            .join()
+            .unwrap()
+            .expect("the test caster got no whole request")
+    }
+
+    /// [`Caster::finish`] for a test whose client gives up with a timeout. On a stalled
+    /// runner the client may give up before it connects or before its request is
+    /// whole, so the caster may have no request. A connection of its own wakes a caster
+    /// that still waits in accept. Gives the request, or `None`.
+    fn finish_after_timeout(self) -> Option<Vec<u8>> {
+        // Made and closed at once; refused when the caster has ended already.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
         let _ = self.release.send(());
         self.thread.join().unwrap()
     }
 }
 
-/// Reads up to and including the empty line that ends a request.
-fn read_request(stream: &mut TcpStream) -> Vec<u8> {
+/// Reads up to and including the empty line that ends a request. `None` when the
+/// connection ends, fails or is silent for `TIMEOUT` first.
+fn read_request(stream: &mut TcpStream) -> Option<Vec<u8>> {
     stream.set_read_timeout(Some(TIMEOUT)).unwrap();
     let mut request = Vec::new();
     let mut byte = [0u8; 1];
     while !request.ends_with(b"\r\n\r\n") {
-        stream.read_exact(&mut byte).unwrap();
+        stream.read_exact(&mut byte).ok()?;
         request.push(byte[0]);
     }
-    request
+    Some(request)
 }
 
 fn settings(port: u16, mountpoint: &str) -> NtripSettings {
@@ -255,7 +274,7 @@ fn ntrip_connect_silent_caster_times_out() {
     let error = NtripClient::connect(&settings(c.port, "MOUNT"), SHORT_TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
     assert!(start.elapsed() < TIMEOUT);
-    c.finish();
+    c.finish_after_timeout();
     // A read timeout longer than `timeout` does not make the wait longer.
     let c = caster(Box::new(|_, wait| {
         let _ = wait.recv_timeout(TIMEOUT);
@@ -266,7 +285,20 @@ fn ntrip_connect_silent_caster_times_out() {
     let error = NtripClient::connect(&long_read, SHORT_TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
     assert!(start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(1));
-    c.finish();
+    c.finish_after_timeout();
+}
+
+// A zero `timeout` gives `TimedOut` before any connect (the time left is checked
+// first, `connect_first`). The caster gets no request, and its tolerant end gives
+// `None` and does not fail the test.
+#[test]
+fn ntrip_connect_zero_timeout_times_out_before_a_connection() {
+    let c = caster(Box::new(|_, wait| {
+        let _ = wait.recv_timeout(TIMEOUT);
+    }));
+    let error = NtripClient::connect(&settings(c.port, "MOUNT"), Duration::ZERO).unwrap_err();
+    assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
+    assert_eq!(c.finish_after_timeout(), None);
 }
 
 #[test]
@@ -494,7 +526,8 @@ fn ntrip_source_table_of_exactly_the_limit_is_invalid_data() {
 #[test]
 fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
     let caster = caster(Box::new(|stream, wait| {
-        stream.write_all(b"SOURCETABLE 200 OK\r\n\r\n").unwrap();
+        // The client may have given up already.
+        let _ = stream.write_all(b"SOURCETABLE 200 OK\r\n\r\n");
         let _ = wait.recv_timeout(TIMEOUT);
     }));
     let mut long_read = settings(caster.port, "");
@@ -503,7 +536,7 @@ fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
     let error = source_table(&long_read, SHORT_TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
     assert!(start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(1));
-    caster.finish();
+    caster.finish_after_timeout();
 }
 
 #[test]
@@ -526,31 +559,48 @@ fn ntrip_client_can_move_to_a_thread() {
 // KD-NC7: the call ends in time. On Unix the socket buffers fill and the call gives
 // `TimedOut`. Windows may take the whole block for sending at once (seen in CI: `Ok`
 // for 64 MiB with no wait), so there `Ok` is right too. The rule "one deadline for
-// the whole call" is held by the unit tests of `write_before`.
+// the whole call" is held by the unit tests of `write_before`. A connect that times
+// out (the whole handshake in 400 ms, which a stalled runner may miss) proves nothing
+// about the write, so that run is made again, 3 runs at most.
 #[test]
 fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
-    let caster = caster(Box::new(|stream, wait| {
-        stream.write_all(b"ICY 200 OK\r\n").unwrap();
-        // Read nothing until the test is done.
-        let _ = wait.recv_timeout(TIMEOUT);
-    }));
-    let mut client = NtripClient::connect(&settings(caster.port, "MOUNT"), SHORT_TIMEOUT).unwrap();
-    // The zero bytes are not touched until a socket takes them.
-    let bytes = vec![0u8; 64 * 1024 * 1024];
-    let start = Instant::now();
-    let result = client.write_all(&bytes);
-    let elapsed = start.elapsed();
-    match &result {
-        Err(error) => assert_eq!(io_kind(error), ErrorKind::TimedOut, "{error:?}"),
-        // Windows may take the whole block for sending at once (seen in CI).
-        Ok(()) if cfg!(not(unix)) => {}
-        Ok(()) => panic!("Ok on Unix: the socket took 64 MiB"),
+    let mut stalls = Vec::new();
+    for _ in 0..3 {
+        let caster = caster(Box::new(|stream, wait| {
+            // The client may have given up already.
+            let _ = stream.write_all(b"ICY 200 OK\r\n");
+            // Read nothing until the test is done.
+            let _ = wait.recv_timeout(TIMEOUT);
+        }));
+        let settings = settings(caster.port, "MOUNT");
+        let mut client = match NtripClient::connect(&settings, SHORT_TIMEOUT) {
+            Ok(client) => client,
+            Err(Error::Io(error)) if error.kind() == ErrorKind::TimedOut => {
+                stalls.push(error.to_string());
+                caster.finish_after_timeout();
+                continue;
+            }
+            Err(error) => panic!("connect: {error:?}"),
+        };
+        // The zero bytes are not touched until a socket takes them.
+        let bytes = vec![0u8; 64 * 1024 * 1024];
+        let start = Instant::now();
+        let result = client.write_all(&bytes);
+        let elapsed = start.elapsed();
+        match &result {
+            Err(error) => assert_eq!(io_kind(error), ErrorKind::TimedOut, "{error:?}"),
+            // Windows may take the whole block for sending at once (seen in CI).
+            Ok(()) if cfg!(not(unix)) => {}
+            Ok(()) => panic!("Ok on Unix: the socket took 64 MiB"),
+        }
+        assert!(
+            elapsed < SHORT_TIMEOUT + Duration::from_secs(2),
+            "{elapsed:?}"
+        );
+        caster.finish();
+        return;
     }
-    assert!(
-        elapsed < SHORT_TIMEOUT + Duration::from_secs(2),
-        "{elapsed:?}"
-    );
-    caster.finish();
+    panic!("every connect timed out: {stalls:?}");
 }
 
 #[test]
