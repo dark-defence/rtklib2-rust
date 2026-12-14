@@ -240,15 +240,23 @@ fn days_since_base(year: i32, mon: i32, day: i32) -> Option<i64> {
 
 /// A point in GPS time: whole seconds since 1970-01-01 00:00:00 and a fraction.
 ///
-/// This is the C type `gtime_t` (`src/rtklib.h`). The fraction is in `0.0..=1.0`;
-/// as in C, rounding can give exactly `1.0`. The valid calendar range is the years
-/// 1970 to 2099.
+/// This is the C type `gtime_t` (`src/rtklib.h`). The fraction is in `0.0..=1.0`, or
+/// NaN after adding a value that is not finite; as in C, rounding can give exactly
+/// `1.0`. The valid calendar range is the years 1970 to 2099.
 ///
-/// Comparison (`==`, `<`, ...) follows C `timediff`: the sign of the difference of
-/// the two times, so it is not a total order. A NaN fraction compares as
-/// unordered, and a fraction of `1.0` against a tiny fraction of the next second
-/// can compare as equal or in the wrong order, because of the rounding of the sum.
-/// For this reason `Time` has no `Eq`, `Ord` or `Hash` on purpose.
+/// Comparison (`==`, `<`, ...) is exact: it compares the whole seconds, then the
+/// fraction. A fraction of exactly `1.0` counts as the next whole second with
+/// fraction 0. So `a == b` gives the same answer as `b == a`, `a < b` the same as
+/// `b > a`, and the order is transitive. A comparison does not change the stored
+/// fields. A time with a NaN fraction (after adding a value that is not finite) is
+/// unordered: it is not equal to any time, also not to itself. For this reason
+/// `Time` has no `Eq`, `Ord` or `Hash`.
+///
+/// The difference `a - b` is C `timediff` with its rounding (`src/rtkcmn.c:1776`).
+/// Next to a whole second its sign can differ from the comparison: a time at second
+/// `s` with fraction `1.0` is less than a time at second `s + 1` with fraction
+/// `1e-17`, but the second time minus the first is `0.0`. Code that follows a C test
+/// of `timediff` against 0 or a tolerance uses the difference, not the comparison.
 ///
 /// There is no "no time" value: use `Option<Time>`.
 ///
@@ -421,7 +429,8 @@ impl Time {
         self.secs
     }
 
-    /// Fraction of a second (`gtime_t.sec`), in `0.0..=1.0`.
+    /// Fraction of a second (`gtime_t.sec`), in `0.0..=1.0`, or NaN after adding a value
+    /// that is not finite.
     pub fn frac(self) -> f64 {
         self.frac
     }
@@ -434,7 +443,8 @@ impl Time {
     ///
     /// C has no such function and no check; it sets the struct fields by hand
     /// (`src/stream.c:645-646`). This function returns [`Error::InvalidTime`] when
-    /// `frac` is not finite or not in `0.0..=1.0`.
+    /// `frac` is not finite or not in `0.0..=1.0`. A fraction of `1.0` compares equal
+    /// to the next whole second with fraction 0.
     pub fn from_parts(secs: i64, frac: f64) -> Result<Time, Error> {
         if !(0.0..=1.0).contains(&frac) {
             return Err(Error::InvalidTime);
@@ -640,6 +650,20 @@ impl Time {
             ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]
         )
     }
+
+    /// The key of the comparison: the whole seconds and a fraction in `[0, 1)`. A
+    /// fraction of `1.0`, the largest one that a time can hold, counts as the next whole
+    /// second with fraction 0; `i128` keeps that second also above `i64::MAX`. `None`
+    /// for a NaN fraction.
+    fn compare_key(self) -> Option<(i128, f64)> {
+        if self.frac.is_nan() {
+            None
+        } else if self.frac >= 1.0 {
+            Some((i128::from(self.secs) + 1, 0.0))
+        } else {
+            Some((i128::from(self.secs), self.frac))
+        }
+    }
 }
 
 impl Add<f64> for Time {
@@ -678,14 +702,18 @@ impl Sub<Time> for Time {
 }
 
 impl PartialEq for Time {
+    /// Equal when the whole seconds and the fraction are equal, after a fraction of
+    /// `1.0` moved into the seconds. Not equal when a fraction is NaN.
     fn eq(&self, other: &Time) -> bool {
-        (*self - *other) == 0.0
+        self.partial_cmp(other) == Some(Ordering::Equal)
     }
 }
 
 impl PartialOrd for Time {
+    /// Order of the whole seconds, then of the fraction, after a fraction of `1.0`
+    /// moved into the seconds. `None` when a fraction is NaN.
     fn partial_cmp(&self, other: &Time) -> Option<Ordering> {
-        (*self - *other).partial_cmp(&0.0)
+        self.compare_key()?.partial_cmp(&other.compare_key()?)
     }
 }
 
@@ -942,10 +970,10 @@ mod tests {
         assert_eq!(t.frac(), 0.75);
     }
 
-    /// Comparison is the sign of the difference: `timediff`, rtkcmn.c:1776, as C code
-    /// compares times. Expected values: the rule of that line.
+    /// Two times in the same second: the fraction decides. Expected values: made-up
+    /// times, 0.5 s is before 0.75 s.
     #[test]
-    fn ordering_uses_difference() {
+    fn ordering_within_one_second() {
         let a = cal([2000.0, 1.0, 1.0, 0.0, 0.0, 0.5]);
         let b = cal([2000.0, 1.0, 1.0, 0.0, 0.0, 0.75]);
         assert!(a < b);
@@ -954,6 +982,138 @@ mod tests {
         assert!(a != b);
         assert!(a <= a);
         assert!(b >= a);
+    }
+
+    /// A fraction of `1.0` against a tiny fraction of the next second: the sign of the
+    /// difference is not symmetric here (`a - b` is `-1e-17`, `b - a` is `0.0`), the
+    /// comparison is. Expected values: the true value `secs + frac` for the compares;
+    /// for the differences the rule of C `timediff`, rtkcmn.c:1776:
+    /// `(-1.0 + 1.0) - 1e-17` and `(1.0 + 1e-17) - 1.0` in `f64`.
+    #[test]
+    fn compare_is_symmetric_next_to_a_whole_second() {
+        let a = Time::from_parts(1_700_000_000, 1.0).unwrap();
+        let b = Time::from_parts(1_700_000_001, 1e-17).unwrap();
+        assert!(a != b);
+        assert!(b != a);
+        assert!(a < b);
+        assert!(b > a);
+        assert_eq!(a.partial_cmp(&b), Some(Ordering::Less));
+        assert_eq!(b.partial_cmp(&a), Some(Ordering::Greater));
+        // The difference keeps the C result, also where its sign differs.
+        assert_eq!(a - b, -1e-17);
+        assert_eq!(b - a, 0.0);
+    }
+
+    /// A fraction of `1.0` compares equal to the next whole second with fraction 0, and
+    /// the comparison keeps the stored fields. `timeadd` (rtkcmn.c:1766) gives such a
+    /// fraction: `0.0 + -1e-17` has the floor -1, and `-1e-17 + 1.0` rounds to `1.0`.
+    /// Expected values: the true value `secs + frac` and the rule of that C line.
+    #[test]
+    fn compare_carries_a_fraction_of_one() {
+        let one = Time::from_parts(7, 1.0).unwrap();
+        let next = Time::from_parts(8, 0.0).unwrap();
+        assert_eq!(
+            [one == next, next == one, one <= next, one >= next],
+            [true; 4]
+        );
+        assert_eq!(one.partial_cmp(&next), Some(Ordering::Equal));
+        assert_eq!((one.secs(), one.frac().to_bits()), (7, 1.0_f64.to_bits()));
+        let added = Time::from_parts(8, 0.0).unwrap() + -1e-17;
+        assert_eq!((added.secs(), added.frac()), (7, 1.0));
+        assert!(added == next);
+        // The carry goes beyond the largest whole second.
+        let top = Time::from_parts(i64::MAX, 1.0).unwrap();
+        let below = Time::from_parts(i64::MAX, 0.5).unwrap();
+        assert_eq!([top > below, below < top], [true; 2]);
+    }
+
+    /// A NaN fraction (`timeadd` of a value that is not finite, rtkcmn.c:1766) is
+    /// unordered against every time, also against itself, as the NaN difference was.
+    #[test]
+    fn compare_nan_fraction_is_unordered() {
+        let t = Time::from_parts(7, 0.5).unwrap();
+        let nan = t + f64::NAN;
+        assert!(nan.frac().is_nan());
+        for other in [t, nan, Time::from_parts(8, 0.0).unwrap()] {
+            assert_eq!(nan.partial_cmp(&other), None);
+            assert_eq!(other.partial_cmp(&nan), None);
+            assert_eq!(
+                [
+                    nan == other,
+                    other == nan,
+                    nan < other,
+                    nan > other,
+                    nan <= other,
+                    nan >= other
+                ],
+                [false; 6]
+            );
+        }
+    }
+
+    /// Made-up times (whole seconds, fraction) with their place in the true order: a
+    /// time with fraction `1.0` has the place of the next second with fraction 0, and
+    /// `-0.0` the place of `0.0`. Expected values: the true value `secs + frac` of each
+    /// pair, worked out by hand.
+    const ORDERED: [(i64, f64, u32); 20] = [
+        (i64::MIN, 0.0, 0),
+        (i64::MIN, 1e-17, 1),
+        (0, 0.0, 2),
+        (0, -0.0, 2),
+        (0, 5e-324, 3),
+        (0, 1e-17, 4),
+        (0, 0.5, 5),
+        (0, 1.0 - f64::EPSILON / 2.0, 6),
+        (0, 1.0, 7),
+        (1, 0.0, 7),
+        (1, 1e-17, 8),
+        (1, 1.0, 9),
+        (2, 0.0, 9),
+        (1_700_000_000, 1.0, 10),
+        (1_700_000_001, 0.0, 10),
+        (1_700_000_001, 1e-17, 11),
+        (1_700_000_001, 0.5, 12),
+        (i64::MAX, 0.0, 13),
+        (i64::MAX, 0.5, 14),
+        (i64::MAX, 1.0, 15),
+    ];
+
+    /// The laws of `PartialEq` and `PartialOrd` (symmetric, dual, transitive, `==`
+    /// and `<` agree with `partial_cmp`) and the true order of `ORDERED`, over every
+    /// pair and every triple. Where both fractions are below `1.0`, the sign of the
+    /// difference (`timediff`, rtkcmn.c:1776) gives the same order.
+    #[test]
+    fn compare_laws_on_made_up_times() {
+        let times =
+            ORDERED.map(|(secs, frac, place)| (Time::from_parts(secs, frac).unwrap(), place));
+        for &(a, pa) in &times {
+            for &(b, pb) in &times {
+                let ord = a.partial_cmp(&b);
+                assert_eq!(ord, Some(pa.cmp(&pb)), "{a:?} {b:?}");
+                assert_eq!(ord, b.partial_cmp(&a).map(Ordering::reverse), "{a:?} {b:?}");
+                assert_eq!(a == b, b == a, "{a:?} {b:?}");
+                assert_eq!(a == b, ord == Some(Ordering::Equal), "{a:?} {b:?}");
+                assert_ne!(a != b, a == b, "{a:?} {b:?}");
+                assert_eq!(a < b, ord == Some(Ordering::Less), "{a:?} {b:?}");
+                assert_eq!(a > b, ord == Some(Ordering::Greater), "{a:?} {b:?}");
+                assert_eq!(a <= b, ord != Some(Ordering::Greater), "{a:?} {b:?}");
+                assert_eq!(a >= b, ord != Some(Ordering::Less), "{a:?} {b:?}");
+                if a.frac() < 1.0 && b.frac() < 1.0 {
+                    assert_eq!((a - b).partial_cmp(&0.0), ord, "{a:?} {b:?}");
+                }
+                for &(c, _) in &times {
+                    if a < b && b < c {
+                        assert!(a < c, "{a:?} {b:?} {c:?}");
+                    }
+                    if a == b && b == c {
+                        assert!(a == c, "{a:?} {b:?} {c:?}");
+                    }
+                    if a <= b && b <= c {
+                        assert!(a <= c, "{a:?} {b:?} {c:?}");
+                    }
+                }
+            }
+        }
     }
 
     /// `adjweek`, rinex.c:161.

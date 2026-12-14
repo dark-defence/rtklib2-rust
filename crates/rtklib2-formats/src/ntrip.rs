@@ -75,7 +75,7 @@ pub const DEFAULT_SERVER_PORT: u16 = 80;
 
 /// Answer size limit in bytes. `NTRIP_MAXRSP` is 32768 (`src/stream.c:111`); C reads at
 /// most `NTRIP_MAXRSP-1` bytes (`src/stream.c:1755`, caster 2032, test 1962).
-const MAX_ANSWER: usize = 32767;
+pub const MAX_ANSWER: usize = 32767;
 /// Length of a status text (`MAXSTATMSG`, `src/stream.c:105`).
 const MAX_STATUS_MSG: usize = 32;
 /// Size of a `%255s` token of `sscanf` (`src/stream.c:1975`).

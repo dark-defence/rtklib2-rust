@@ -1,8 +1,9 @@
-//! NTRIP 1.0 client for one connection: source table and stream.
+//! NTRIP 1.0 client: source table, one connection, and a stream that connects again.
 //!
 //! The message code (request texts, answers, source table, base64) is
-//! [`rtklib2_formats::ntrip`]; this module only runs it over one TCP connection. It
-//! has no reconnect: a stream that connects again is not ported yet.
+//! [`rtklib2_formats::ntrip`]; this module only runs it over TCP. [`NtripClient`] is
+//! the blocking client for one connection. [`NtripClientStream`] is the same client as
+//! a [`ByteStream`]: it connects and asks again after a close, as C `str2str` does.
 //!
 //! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
 //! caster address, the default port and the proxy; it opens no connection
@@ -48,13 +49,16 @@
 //!   answer line, so a header line `ENDSOURCETABLE` also ends the read, as the text
 //!   anywhere ends it in C; for such a broken caster the result is an error or the
 //!   entries that came.
-//! - KD-NC4: the proxy is a field of each [`NtripSettings`]; C has one proxy for all
-//!   streams (`proxyaddr`, `src/stream.c:277`, set by `strsetproxy`, 3167). The text is
-//!   read as C `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of
-//!   a `tcpcli` text of [`crate::path`]: `addr:port`, the first `:` splits, a port is
+//! - KD-NC4: the proxy is a field of each [`NtripSettings`] and of each
+//!   [`StreamOptions`] value; C has one proxy for all streams (`proxyaddr`,
+//!   `src/stream.c:277`, set by `strsetproxy`, 3167). The text is read as C
+//!   `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of a
+//!   `tcpcli` text of [`crate::path`]: `addr:port`, the first `:` splits, a port is
 //!   needed (C `port error`, 1472-1476). A user, a password or a mountpoint in the text
 //!   gives an error (C ignores them; KD-P8 there); a port is ASCII digits, 1 to 65535
-//!   (KD-P11 there). The request URL is `http://<caster>:<port>` (1789-1796).
+//!   (KD-P11 there). The request URL is `http://<caster>:<port>` (1789-1796);
+//!   [`NtripClientStream`] writes the port text of its path as typed (`02101` stays
+//!   `02101`), as C does (1792).
 //! - KD-NC5: the client tries each address of the host name in order, IPv4 and IPv6,
 //!   until one connects; `timeout` is for all of them together. C makes an IPv4 socket
 //!   and takes the first address of `gethostbyname` (`src/stream.c` lines 1159, 1170,
@@ -72,22 +76,43 @@
 //!   part, and the rest is lost. C sets the socket buffers to `buffsize`, 32768 bytes
 //!   by default (`src/stream.c:275`, 1032-1033; `strsetopt` changes it, 3120); the
 //!   port keeps the sizes of the system.
+//! - KD-NC8: after a good answer, the state of [`NtripClientStream`] is
+//!   [`StreamState::Waiting`] as soon as its TCP connection is lost. C `statentrip`
+//!   gives the NTRIP state 2 (connect) until the next `readntrip` or `writentrip` call,
+//!   where `waitntrip` sets it to 0 (`src/stream.c:1745`, 1851). Only the state
+//!   differs, until that call.
+//! - KD-NC9: an answer of 32767 bytes with no status ([`Refusal::TooLong`], KD-N1 of
+//!   [`rtklib2_formats::ntrip`]) gives [`NtripClientStream`] the C text
+//!   `response overflow`; the stream drops the answer bytes and connects again after
+//!   the reconnect interval. C never reaches that text (`src/stream.c:1724-1730`,
+//!   1755): its buffer stays full, as nothing clears it (1745), so it asks for 0 bytes,
+//!   ends this connection and each later one as `disconnected` when the socket has a
+//!   byte or a close (1104-1116, 1524-1532), or as `timeout` (1505-1510), and judges no
+//!   answer again until the stream is opened again (1779; read from the code, not
+//!   checked by a run). No byte of correct data differs.
+//! - KD-NC10: the reconnect interval that grows after a source table answer to a
+//!   mountpoint request (`tirecon*5/4`, `src/stream.c:1710`) is exact integer
+//!   milliseconds here, up to `u64::MAX`. C computes it in `int`, which overflows above
+//!   429496729 ms (undefined behaviour in C). No byte differs.
 
 use std::io::Read;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{
-    Answer, DEFAULT_CLIENT_PORT, client_answer, client_request, parse_source_table, proxy_url,
-    source_table_body, source_table_complete,
+    Answer, DEFAULT_CLIENT_PORT, MAX_ANSWER, client_answer, client_request, parse_source_table,
+    proxy_url, source_table_body, source_table_complete,
 };
 
 pub use rtklib2_formats::ntrip::{Refusal, SourceTableEntry};
 
 use crate::Error;
-use crate::path::plain_tcp;
+use crate::path::{NtripPath, plain_tcp, without_user_part};
 use crate::read_result::map_read_result;
-use crate::tcp::{MIN_READ_TIMEOUT, deadline_after, io_error, tcp_connect, write_before};
+use crate::stream::{Activity, ByteStream, POLL_TIME, StreamOptions, StreamState};
+use crate::tcp::{
+    MIN_READ_TIMEOUT, TcpClientStream, deadline_after, io_error, tcp_connect, write_before,
+};
 
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_millis(50);
@@ -101,8 +126,19 @@ const DISCONNECTED: &str = "disconnected";
 /// `app/qtapp/srctblbrows_qt/browsmain.cpp:31`) and use the part they have (KD-NC3).
 pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
-/// Size of one read of the answer and of the source table.
+/// Size of one read of the answer and of the source table in [`NtripClient::connect`]
+/// and [`source_table`].
 const HANDSHAKE_READ_SIZE: usize = 4096;
+
+/// Status text when the caster sent the source table to a request with a mountpoint
+/// (`src/stream.c` line 1704).
+const NO_MOUNTPOINT_TEXT: &str = "no mountp. reconnect...";
+/// Status text when the answer is too long (`src/stream.c` line 1725; C never gets
+/// there, KD-NC9).
+const OVERFLOW_TEXT: &str = "response overflow";
+/// Status text of a source table answer to an empty mountpoint (`src/stream.c` line
+/// 1700).
+const SOURCE_TABLE_TEXT: &str = "source table received";
 
 /// Settings of one NTRIP 1.0 client connection.
 ///
@@ -158,14 +194,8 @@ impl std::fmt::Debug for NtripSettings {
             .field("port", &self.port)
             .field("mountpoint", &self.mountpoint)
             .field("user", &self.user)
-            // Only the part after the last `@`: it may hold a user and a password.
-            .field(
-                "proxy",
-                &self
-                    .proxy
-                    .as_deref()
-                    .and_then(|text| text.rsplit('@').next()),
-            )
+            // A user and a password stand before the last `@` of the text.
+            .field("proxy", &self.proxy.as_deref().map(without_user_part))
             .field("agent", &self.agent)
             .field("read_timeout", &self.read_timeout)
             .finish_non_exhaustive()
@@ -199,24 +229,25 @@ fn read_before(
     map_read_result(buffer.len(), stream.read(buffer), DISCONNECTED)
 }
 
-/// Connect, send the request, read until the answer is decided (C `openntrip` and
-/// `waitntrip`). One function for every new connection.
-fn handshake(
+/// TCP target and request of a client (C `openntrip`, `src/stream.c` lines 1788-1798,
+/// and `reqntrip_c`, line 1611). With a proxy the TCP target is the proxy and the
+/// request holds the caster URL with `port_text` as given (C keeps the port text, lines
+/// 1792 and 1796); an empty `port_text` gives port 2101 (lines 1789-1791). One function
+/// for [`NtripClient`], [`source_table`] and [`NtripClientStream`].
+fn target_and_request(
     settings: &NtripSettings,
+    port_text: &str,
     mountpoint: &str,
-    timeout: Duration,
-) -> Result<Handshake, Error> {
-    let deadline = deadline_after(timeout)?;
-    // Proxy text, URL and request come first: a bad field opens no connection.
-    let (proxy_address, url) = match &settings.proxy {
-        Some(proxy) => {
+    proxy: Option<&str>,
+) -> Result<((String, u16), Vec<u8>), Error> {
+    let (target, url) = match proxy {
+        Some(text) => {
             // C reads the proxy text as a `tcpcli` text (KD-NC4).
-            let address = plain_tcp(proxy, true)?;
-            let port_text = settings.port.to_string();
-            let url = proxy_url(&settings.host, Some(&port_text), DEFAULT_CLIENT_PORT);
-            (Some(address), Some(url))
+            let target = plain_tcp(text, true)?;
+            let url = proxy_url(&settings.host, Some(port_text), DEFAULT_CLIENT_PORT);
+            (target, Some(url))
         }
-        None => (None, None),
+        None => ((settings.host.clone(), settings.port), None),
     };
     let request = client_request(
         mountpoint,
@@ -226,10 +257,25 @@ fn handshake(
         url.as_deref(),
     )
     .map_err(Error::NtripRequest)?;
-    let mut stream = match proxy_address {
-        Some((host, port)) => tcp_connect(&host, port, deadline)?,
-        None => tcp_connect(&settings.host, settings.port, deadline)?,
-    };
+    Ok((target, request))
+}
+
+/// Connect, send the request, read until the answer is decided (C `openntrip` and
+/// `waitntrip`). One function for every new connection.
+fn handshake(
+    settings: &NtripSettings,
+    mountpoint: &str,
+    timeout: Duration,
+) -> Result<Handshake, Error> {
+    let deadline = deadline_after(timeout)?;
+    // Target and request come first: a bad field opens no connection.
+    let ((host, port), request) = target_and_request(
+        settings,
+        &settings.port.to_string(),
+        mountpoint,
+        settings.proxy.as_deref(),
+    )?;
+    let mut stream = tcp_connect(&host, port, deadline)?;
     write_before(&mut stream, deadline, &request)?;
     let has_mountpoint = !mountpoint.is_empty();
     let mut received = Vec::new();
@@ -407,4 +453,341 @@ pub fn source_table(
     // The table text is the body (KD-NC3).
     let text = String::from_utf8_lossy(source_table_body(&received[header_len..]));
     parse_source_table(&text).map_err(Error::SourceTable)
+}
+
+/// Where the client is in the request and answer (C `ntrip->state`, 0 to 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// The request is not sent (C 0).
+    Request,
+    /// The request is sent, the answer is not decided (C 1).
+    Answer,
+    /// The answer is good: bytes are stream data (C 2).
+    Ready,
+}
+
+/// An NTRIP 1.0 client as a [`ByteStream`] (C `ntrip_t` of type client, `openntrip`,
+/// `waitntrip`, `readntrip`, `writentrip` and `statentrip`, `src/stream.c` lines 1767,
+/// 1736, 1816, 1840 and 1849).
+///
+/// It is made on a [`TcpClientStream`]: that stream connects, waits the reconnect
+/// interval and gives the status text. At each `read` and `write` the client sends the
+/// request when the TCP connection is new, and reads the answer; after the answer it
+/// hands out the bytes that came with it and then the stream data. A close by the
+/// caster, a refusal and a source table answer to a request with a mountpoint end the
+/// connection; the next calls connect again after the reconnect interval and send the
+/// request again. After an answer `SOURCETABLE 200 OK` to a request with a mountpoint
+/// the interval grows as in C (`Reconnect::grow`).
+///
+/// With a proxy in the options the TCP connection goes to the proxy and the request
+/// holds the full caster URL. The client makes no lookup and no connect of its own. The
+/// `Debug` text has no request: its `Authorization` line holds the password, only
+/// base64 coded. Known differences: KD-NC2 (agent text), KD-NC4 (proxy text), KD-NC8
+/// (state after a lost connection), KD-NC9 (answer of 32767 bytes), KD-NC10 (long
+/// reconnect interval), KD-N3 and KD-N6 of [`rtklib2_formats::ntrip`] (answer text),
+/// and the ones of [`TcpClientStream`] in [`crate::tcp`].
+pub struct NtripClientStream {
+    tcp: TcpClientStream,
+    /// The request, made once at open.
+    request: Vec<u8>,
+    /// Host of the TCP connection, for the status text (C `svr.saddr`).
+    tcp_host: String,
+    mountpoint: String,
+    phase: Phase,
+    /// Answer bytes, then the bytes that came with the answer (C `ntrip->buff`).
+    buffer: Vec<u8>,
+    activity: Activity,
+}
+
+impl std::fmt::Debug for NtripClientStream {
+    // The request is left out: its `Authorization` line holds the password, only base64
+    // coded.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NtripClientStream")
+            .field("tcp", &self.tcp)
+            .field("tcp_host", &self.tcp_host)
+            .field("mountpoint", &self.mountpoint)
+            .field("phase", &self.phase)
+            .field("buffered", &self.buffer.len())
+            .field("activity", &self.activity)
+            .finish_non_exhaustive()
+    }
+}
+
+impl NtripClientStream {
+    /// Makes the stream. It connects at its first `read` or `write`. The default port
+    /// is 2101; `options.proxy` makes the connection go to the proxy.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPathPart`] and [`Error::InvalidPort`] for a bad proxy text,
+    /// [`Error::NtripRequest`] when a text of the request holds a CR, an LF or a 0 byte,
+    /// [`Error::Io`] when the timeout of `options` is too large.
+    pub fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
+        let mut settings = NtripSettings::new(&path.host, &path.mountpoint);
+        settings.port = path.port.unwrap_or(DEFAULT_CLIENT_PORT);
+        settings.user.clone_from(&path.user);
+        settings.password.clone_from(&path.password);
+        let proxy = options.proxy.as_deref().filter(|text| !text.is_empty());
+        let ((tcp_host, tcp_port), request) =
+            target_and_request(&settings, &path.port_text, &settings.mountpoint, proxy)?;
+        Ok(NtripClientStream {
+            tcp: TcpClientStream::new(&tcp_host, tcp_port, options)?,
+            request,
+            tcp_host,
+            mountpoint: settings.mountpoint,
+            phase: Phase::Request,
+            buffer: Vec::new(),
+            activity: Activity::default(),
+        })
+    }
+
+    /// Sends the request and reads the answer as far as the TCP connection allows (C
+    /// `waitntrip`, line 1736). Gives true when the answer is good.
+    ///
+    /// As C, a write that takes only a part of the request, or none, keeps the phase,
+    /// so the next call sends the whole request again (`reqntrip_c`, line 1632); answer
+    /// bytes of a lost connection stay in the buffer before the next answer (line 1745
+    /// does not clear `nb`).
+    fn wait(&mut self) -> bool {
+        // A lost TCP connection starts again with the request (line 1745).
+        if !self.tcp.is_connected() {
+            self.phase = Phase::Request;
+        }
+        if self.phase == Phase::Request {
+            let sent = self.tcp.write(&self.request);
+            if !matches!(sent, Ok(count) if count == self.request.len()) {
+                return false;
+            }
+            self.phase = Phase::Answer;
+        }
+        if self.phase == Phase::Answer {
+            // C reads at most `NTRIP_MAXRSP-nb-1` bytes into its buffer (line 1755).
+            let start = self.buffer.len();
+            let room = MAX_ANSWER.saturating_sub(start);
+            if room == 0 {
+                // A full buffer ends the answer (KD-NC9): a read into no room gives 0
+                // at once and would not wait.
+                return self.end_answer(OVERFLOW_TEXT.to_owned());
+            }
+            self.buffer.resize(start + room, 0);
+            let count = self.tcp.read(&mut self.buffer[start..]).unwrap_or(0);
+            self.buffer.truncate(start + count);
+            if count == 0 {
+                return false;
+            }
+            return self.judge_answer();
+        }
+        true
+    }
+
+    /// Tests the answer bytes (C `rspntrip_c`, line 1679). Gives true when the answer
+    /// is good.
+    fn judge_answer(&mut self) -> bool {
+        let answer = client_answer(&self.buffer, !self.mountpoint.is_empty());
+        let message = match answer {
+            Answer::NeedMore => return false,
+            Answer::Stream { header_len } => {
+                // The answer goes; the bytes after it are stream data (lines 1686-1694).
+                self.buffer.drain(..header_len);
+                self.phase = Phase::Ready;
+                self.tcp
+                    .set_message(format!("{}/{}", self.tcp_host, self.mountpoint));
+                self.tcp.reconnect_mut().reset_interval();
+                return true;
+            }
+            Answer::SourceTable { .. } => {
+                // The whole answer stays in the buffer (lines 1697-1702).
+                self.phase = Phase::Ready;
+                self.tcp.set_message(SOURCE_TABLE_TEXT.to_owned());
+                return true;
+            }
+            Answer::Refused(Refusal::NoMountpoint) => {
+                self.tcp.reconnect_mut().grow();
+                NO_MOUNTPOINT_TEXT.to_owned()
+            }
+            Answer::Refused(Refusal::TooLong) => OVERFLOW_TEXT.to_owned(),
+            // The HTTP text of the caster (lines 1714-1722).
+            Answer::Refused(refusal) => refusal.to_string(),
+            // An answer kind that C does not have: wait for more bytes, as C does for
+            // no known text (line 1733); a full buffer ends the answer in `wait`.
+            _ => return false,
+        };
+        self.end_answer(message)
+    }
+
+    /// Ends the answer: drops its bytes, keeps `message`, closes the TCP connection and
+    /// starts the reconnect wait (C lines 1706-1712, 1719-1722 and 1727-1730). Gives
+    /// false: the answer is not good.
+    fn end_answer(&mut self, message: String) -> bool {
+        self.buffer.clear();
+        self.phase = Phase::Request;
+        self.tcp.disconnect(message);
+        false
+    }
+}
+
+impl ByteStream for NtripClientStream {
+    /// Reads bytes (C `readntrip`, line 1816). Sends the request and reads the answer
+    /// first. Gives `Ok(0)` until the answer is good. Then the bytes that came with
+    /// the answer come first, and then the TCP stream data. A close by the caster
+    /// gives `Ok(0)`, the message `disconnected` and the state `Waiting`; the next
+    /// calls connect again and send the request again.
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        if !self.wait() {
+            if self.phase == Phase::Request {
+                // No wait happened: keep the poll time of the read contract.
+                std::thread::sleep(POLL_TIME);
+            }
+            return Ok(0);
+        }
+        let count = if self.buffer.is_empty() {
+            self.tcp.read(buffer)?
+        } else {
+            // The bytes of the answer buffer come first (lines 1822-1835).
+            let count = buffer.len().min(self.buffer.len());
+            buffer[..count].copy_from_slice(&self.buffer[..count]);
+            self.buffer.drain(..count);
+            count
+        };
+        self.activity.moved(count);
+        Ok(count)
+    }
+
+    /// Writes bytes (C `writentrip`, line 1840): sends the request and reads the
+    /// answer first, gives `Ok(0)` until the answer is good, then writes to the TCP
+    /// stream with no wait.
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        if !self.wait() {
+            return Ok(0);
+        }
+        let count = self.tcp.write(bytes)?;
+        self.activity.moved(count);
+        Ok(count)
+    }
+
+    /// The TCP state until the request is sent; `Waiting` while the answer is open
+    /// and when the TCP connection is lost (KD-NC8); then `Connected`, or `Active` when
+    /// data moved in the last 200 ms (C `statentrip`, line 1849).
+    fn state(&self) -> StreamState {
+        match self.phase {
+            Phase::Request => self.tcp.state(),
+            Phase::Answer => StreamState::Waiting,
+            Phase::Ready if !self.tcp.is_connected() => StreamState::Waiting,
+            Phase::Ready => self.activity.state(StreamState::Connected),
+        }
+    }
+
+    /// The last status text of the TCP and the NTRIP layer (one text, as in C): the
+    /// caster and the mountpoint as `host/mountpoint` after a good answer,
+    /// `source table received`, an answer text of the caster,
+    /// `no mountp. reconnect...`, `response overflow`, or a text of the TCP stream.
+    fn message(&self) -> Option<String> {
+        self.tcp.message()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(host: &str, mountpoint: &str) -> NtripPath {
+        NtripPath {
+            user: String::new(),
+            password: String::new(),
+            host: host.to_owned(),
+            port: None,
+            port_text: String::new(),
+            mountpoint: mountpoint.to_owned(),
+            extra: String::new(),
+        }
+    }
+
+    fn with_proxy(proxy: &str) -> StreamOptions {
+        StreamOptions {
+            proxy: Some(proxy.to_owned()),
+            ..StreamOptions::default()
+        }
+    }
+
+    #[test]
+    fn bad_proxy_text_is_an_error_at_open() {
+        // `addr:port` is needed (KD-NC4); a user part is no part of the text.
+        for text in ["proxy.example", "proxy.example:0", "u:p@proxy.example:3128"] {
+            let result = NtripClientStream::new(&path("caster.example", "MNT"), &with_proxy(text));
+            assert!(result.is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn request_text_with_a_line_end_is_an_error_at_open() {
+        let result = NtripClientStream::new(&path("caster.example", "A\r\nB"), &with_proxy(""));
+        assert!(matches!(result, Err(Error::NtripRequest(_))));
+    }
+
+    #[test]
+    fn proxy_gives_the_full_url_with_the_default_port() {
+        // C `openntrip`: `http://`, the caster address, port 2101 if none (1789-1796).
+        let options = with_proxy("127.0.0.1:3128");
+        let stream = NtripClientStream::new(&path("caster.example", "MNT"), &options).unwrap();
+        let text = String::from_utf8(stream.request).unwrap();
+        assert!(text.starts_with("GET http://caster.example:2101/MNT HTTP/1.0\r\n"));
+        assert_eq!(stream.tcp_host, "127.0.0.1");
+    }
+
+    #[test]
+    fn empty_proxy_text_is_no_proxy() {
+        let stream =
+            NtripClientStream::new(&path("caster.example", "MNT"), &with_proxy("")).unwrap();
+        let text = String::from_utf8(stream.request).unwrap();
+        assert!(text.starts_with("GET /MNT HTTP/1.0\r\n"));
+        assert_eq!(stream.tcp_host, "caster.example");
+    }
+
+    #[test]
+    fn full_answer_buffer_ends_the_answer() {
+        // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9). The
+        // buffer is set full by hand: the answer judge ends a full answer first.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut caster = path("127.0.0.1", "MNT");
+        caster.port = Some(listener.local_addr().unwrap().port());
+        let mut stream = NtripClientStream::new(&caster, &StreamOptions::default()).unwrap();
+        let mut bytes = [0u8; 8];
+        assert_eq!(stream.read(&mut bytes).unwrap(), 0);
+        let accepted = (0..1000).find_map(|_| {
+            listener.accept().ok().or_else(|| {
+                std::thread::sleep(Duration::from_millis(10));
+                None
+            })
+        });
+        assert!(accepted.is_some(), "no connection");
+        assert_eq!(stream.phase, Phase::Answer);
+        stream.buffer = vec![b'x'; MAX_ANSWER];
+        assert_eq!(stream.read(&mut bytes).unwrap(), 0);
+        assert_eq!(stream.message().as_deref(), Some("response overflow"));
+        assert!(stream.buffer.is_empty());
+        assert_eq!(stream.phase, Phase::Request);
+        assert_eq!(stream.state(), StreamState::Waiting);
+    }
+
+    #[test]
+    fn debug_text_has_no_request_and_no_password() {
+        // A made-up password, put together so no whole secret stands in the source.
+        let secret = ["sec", "ret", "-pw"].concat();
+        let mut caster = path("caster.example", "MNT");
+        caster.user = "user".to_owned();
+        caster.password.clone_from(&secret);
+        let stream = NtripClientStream::new(&caster, &StreamOptions::default()).unwrap();
+        let coded = rtklib2_formats::ntrip::base64_encode(format!("user:{secret}").as_bytes());
+        // The request holds the coded password, so the checks below can fail.
+        assert!(String::from_utf8_lossy(&stream.request).contains(&coded));
+        let request_list = format!("{:?}", stream.request);
+        for text in [format!("{stream:?}"), format!("{stream:#?}")] {
+            assert!(!text.contains(&request_list), "{text}");
+            assert!(!text.contains(&secret), "{text}");
+            assert!(!text.contains(&coded), "{text}");
+            assert!(text.contains("caster.example"), "{text}");
+        }
+    }
 }

@@ -83,13 +83,13 @@ app/consapp/rtkrcv/vt.c	374	vt_printf	Real-time server, rtkrcv	New
 app/consapp/rtkrcv/vt.c	388	vt_chkbrk	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	400	vt_openlog	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	410	vt_closelog	Real-time server, rtkrcv	New				
-app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -b -h --version; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -x -t -fl --daemon, stream kinds ntrip ntrips ntripc udpsvr udpcli, file options, formats; no test checks it against C: help text	
+app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -x -b -h --version; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, stream kinds ntrips ntripc udpsvr udpcli, file options, formats; no test checks it against C: help text	
 app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::handle_signals		stop on SIGINT and SIGTERM, SIGHUP ignored; no test checks it against C: the signals	
 app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the format names	
 app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the stream kinds	
 app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Planned				
 app/consapp/str2str/str2str.c	249	daemonise	Stream server (str2str)	Out			platform code (POSIX fork); the port has no option --daemon	
-app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -b -h --version, status line, stop by SIGINT and SIGTERM; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -x -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
+app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -x -b -h --version, status line, stop by SIGINT and SIGTERM; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
 src/convgpx.c	24	outpoint	Solution reading and export	New				
 src/convgpx.c	54	outtrack	Solution reading and export	New				
 src/convgpx.c	87	savegpx	Solution reading and export	New				
@@ -1502,15 +1502,15 @@ src/stream.c	1561	statetcpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-st
 src/stream.c	1566	statextcpcli	Streams, NTRIP, downloads	New				
 src/stream.c	1572	encbase64	Streams, NTRIP, downloads	Done	crates/rtklib2-formats/src/ntrip.rs::base64_encode	crates/rtklib2-formats/src/ntrip.rs::base64_matches_rfc4648_section_10		
 src/stream.c	1592	reqntrip_s	Streams, NTRIP, downloads	Partly	crates/rtklib2-formats/src/ntrip.rs::server_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
-src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Partly	crates/rtklib2-formats/src/ntrip.rs::client_request		no test checks it against C: the request text; the unit tests take their bytes from the C lines	
+src/stream.c	1611	reqntrip_c	Streams, NTRIP, downloads	Done	crates/rtklib2-formats/src/ntrip.rs::client_request crates/rtklib2-stream/src/ntrip.rs::NtripClientStream	crates/rtklib2-stream/tests/ntrip_stream.rs::request_equals_c_str2str	no C check for: a write that takes only a part of the request or none	
 src/stream.c	1640	rspntrip_s	Streams, NTRIP, downloads	Partly	crates/rtklib2-formats/src/ntrip.rs::server_answer		no test checks it against C: the answer texts, the ERROR answer and the 32767 byte limit	
-src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Partly	crates/rtklib2-formats/src/ntrip.rs::client_answer		no test checks it against C: the answer texts, the HTTP/ answer and the 32767 byte limit	
-src/stream.c	1736	waitntrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::handshake		TCP connect, client request and answer of one connection; missing: server request, state of a stream that connects again; no test checks it against C: connect, request and answer	
-src/stream.c	1767	openntrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::NtripClient crates/rtklib2-formats/src/ntrip.rs::proxy_url		method connect: default port and proxy URL; missing: server type, stream path and global proxy; no test checks it against C: the open	
-src/stream.c	1808	closentrip	Streams, NTRIP, downloads	Planned				
-src/stream.c	1816	readntrip	Streams, NTRIP, downloads	Planned				
-src/stream.c	1840	writentrip	Streams, NTRIP, downloads	Planned				
-src/stream.c	1849	statentrip	Streams, NTRIP, downloads	Planned				
+src/stream.c	1679	rspntrip_c	Streams, NTRIP, downloads	Partly	crates/rtklib2-formats/src/ntrip.rs::client_answer crates/rtklib2-stream/src/ntrip.rs::NtripClientStream		no test checks it against C: the answer texts, the HTTP/ answer, the 32767 byte limit, the messages and the reconnect interval	
+src/stream.c	1736	waitntrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::handshake crates/rtklib2-stream/src/ntrip.rs::NtripClientStream	crates/rtklib2-stream/tests/ntrip_stream.rs::request_equals_c_str2str	missing: server request; no test checks it against C: the answer and the state of a stream that connects again	
+src/stream.c	1767	openntrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::NtripClient crates/rtklib2-stream/src/ntrip.rs::NtripClientStream crates/rtklib2-formats/src/ntrip.rs::proxy_url	crates/rtklib2-stream/tests/ntrip_stream.rs::request_equals_c_str2str	missing: server type	
+src/stream.c	1808	closentrip	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes the connection	
+src/stream.c	1816	readntrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::NtripClientStream		no test checks it against C: the bytes after the answer and the read	
+src/stream.c	1840	writentrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::NtripClientStream		no test checks it against C: the write	
+src/stream.c	1849	statentrip	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/ntrip.rs::NtripClientStream		no test checks it against C: the state	
 src/stream.c	1854	statexntrip	Streams, NTRIP, downloads	New				
 src/stream.c	1875	openntripc	Streams, NTRIP, downloads	Planned				
 src/stream.c	1916	closentripc	Streams, NTRIP, downloads	Planned				
@@ -1549,7 +1549,7 @@ src/stream.c	2642	statemembuf	Streams, NTRIP, downloads	New
 src/stream.c	2647	statexmembuf	Streams, NTRIP, downloads	New				
 src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out			replaced by Rust means: std::net does the Windows socket start (WSAStartup)	yes
 src/stream.c	2681	strinit	Streams, NTRIP, downloads	Out			replaced by Rust means: a stream exists only after open_stream	yes
-src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::open_stream		missing: file options, ntrip client stream, ntrips, ntripc, udpsvr and udpcli, membuf, ftp and http; no test checks it against C: open of file, standard input and output, serial, and TCP server and client	yes
+src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::open_stream		missing: file options, ntrips, ntripc, udpsvr and udpcli, membuf, ftp and http; no test checks it against C: open of file, standard input and output, serial, and TCP server and client	yes
 src/stream.c	2840	strclose	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes the stream	yes
 src/stream.c	2882	strsync	Real-time server, rtkrcv	New			time sync of two replayed files in the real-time server	yes
 src/stream.c	2895	strlock	Streams, NTRIP, downloads	Out			replaced by Rust means: std::sync::Mutex	yes
@@ -1562,7 +1562,7 @@ src/stream.c	3088	strsum	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/
 src/stream.c	3112	strsetopt	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::StreamOptions		method checked; no test checks it against C: the limits	yes
 src/stream.c	3130	strsettimeout	Streams, NTRIP, downloads	New				yes
 src/stream.c	3152	strsetdir	Streams, NTRIP, downloads	New			uses an outside program	yes
-src/stream.c	3163	strsetproxy	Streams, NTRIP, downloads	Planned				yes
+src/stream.c	3163	strsetproxy	Streams, NTRIP, downloads	Done	crates/rtklib2-stream/src/stream.rs::StreamOptions	crates/rtklib2-stream/tests/ntrip_stream.rs::request_equals_c_str2str		yes
 src/stream.c	3174	strgettime	Real-time server, rtkrcv	New			time sync of two replayed files in the real-time server	yes
 src/stream.c	3189	strsendnmea	Streams, NTRIP, downloads	Planned				yes
 src/stream.c	3200	gen_hex	Streams, NTRIP, downloads	Planned			the !UBX, !STQ and !NVS lines are not ported	
