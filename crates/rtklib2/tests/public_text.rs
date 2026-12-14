@@ -42,11 +42,11 @@ fn root() -> PathBuf {
         .join("..")
 }
 
-/// Adds the files below `rel` (a path with `/`) that `keep` accepts. Entries are sorted by
-/// name; a folder that cannot be read fails the test.
+/// Adds the files below `rel` (a path with `/`) that `keep` accepts. A folder that cannot
+/// be read fails the test. The order of `out` is not fixed; `file_set` sorts it.
 fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
     let dir = root.join(rel);
-    let mut names: Vec<(String, bool)> = fs::read_dir(&dir)
+    let names: Vec<(String, bool)> = fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("cannot read folder {}: {e}", dir.display()))
         .map(|entry| {
             let entry = entry.expect("folder entry");
@@ -55,7 +55,6 @@ fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
             (name, kind.is_dir())
         })
         .collect();
-    names.sort();
     for (name, is_dir) in names {
         let child = format!("{rel}/{name}");
         if is_dir {
@@ -177,7 +176,7 @@ fn role_word(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
     WORDS.iter().find_map(|w| word_end(low, i, w))
 }
 
-/// Phrase of a task record.
+/// Phrase from the list `PHRASES`.
 fn record_phrase(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
     PHRASES.iter().find_map(|(phrase, digit)| {
         let end = i + phrase.len();
@@ -259,7 +258,7 @@ fn question_id(line: &[u8], low: &[u8], i: usize) -> Option<usize> {
     })
 }
 
-/// Dotted amendment id: `A`, digits, `.`, digits (whole token).
+/// Dotted id: `A`, digits, `.`, digits (whole token).
 fn dotted_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     if !edge_before(line, i) || line[i] != b'A' {
         return None;
@@ -394,6 +393,8 @@ fn each_rule_hits_its_made_up_line() {
 fn near_misses_give_no_hit() {
     let lines = [
         "RR-",
+        "rr-0",
+        "Rr-0",
         "Receiver Operator",
         "operator",
         "epicycle",
@@ -458,4 +459,25 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
             .iter()
             .any(|f| f == "crates/rtklib2/tests/pipeline.rs")
     );
+}
+
+#[test]
+fn walk_skips_build_output_folders() {
+    let base = std::env::temp_dir().join(format!("public_text_walk_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    for dir in ["part/target/deep", "part/src"] {
+        fs::create_dir_all(base.join(dir)).expect("make folder");
+    }
+    for file in [
+        "part/target/deep/a.rs",
+        "part/target/b.rs",
+        "part/src/c.rs",
+        "part/d.txt",
+    ] {
+        fs::write(base.join(file), "x").expect("make file");
+    }
+    let mut out = Vec::new();
+    walk(&base, "part", keep_sources, &mut out);
+    fs::remove_dir_all(&base).expect("remove folder");
+    assert_eq!(out, vec!["part/src/c.rs".to_string()]);
 }
