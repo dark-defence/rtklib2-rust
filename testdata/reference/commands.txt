@@ -4595,3 +4595,58 @@ Stored files (size in bytes, SHA-256)
   str2str_ntrip_request_c.txt   85  6cfcc4e7ea4e866d3ad0d31e801a7dab2147ed904a409c0298fcaf0fbfc677f0  n3
   str2str_ntrip_request_d.txt  120  b2403f4f80456d67fdffb539ab1e1f7535193a9ce29a5e5b0be3a3c7d52d9e32  n4
   A second run of a, b and c gives equal files (cmp status 0).
+
+22. Build of rnx2rtcm and run for the RTCM 3 ephemeris encoders
+
+This section holds the build of the C program rnx2rtcm and one run on the public RINEX
+files of section 8 (station STR1, Geoscience Australia, CC BY 4.0; attribution and source
+there). The output holds the RTCM 3 ephemeris messages 1019, 1020, 1042, 1044, 1045 and
+1046 as the C encoder writes them (src/rtcm3e.c, encode_type1019 to encode_type1046; frame:
+gen_rtcm3, src/rtcm.c), for CI.
+
+Build of rnx2rtcm
+  The working folder is the repository root. <ref> and <bin> are as in section 2.
+
+  cc -O2 -ffp-contract=off -w -std=c99 -I<ref>/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o <bin>/rnx2rtcm <ref>/util/rnx2rtcm/rnx2rtcm.c <ref>/src/trace.c <ref>/src/rtkcmn.c <ref>/src/rinex.c <ref>/src/rtcm.c <ref>/src/rtcm2.c <ref>/src/rtcm3.c <ref>/src/rtcm3e.c -lm
+
+  Sources: the objects of util/rnx2rtcm/makefile, in that order. Defines: the line OPTIONS
+  of that makefile. Flags: as section 2, not the flags of the makefile (one rule for all
+  C programs of this file). The link needs no other source file than these.
+  SHA-256 of the build on the platform of section 3, made in the repository root with
+  <ref> written as reference/RTKLIB-EX and <bin> as reference/bin:
+    rnx2rtcm  4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f
+
+Run
+  The working folder is the repository root. <out> is a new empty folder outside the
+  repository.
+
+  e1  <bin>/rnx2rtcm -typ 1019,1020,1042,1044,1045,1046 -out <out>/rnx2rtcm_eph.rtcm3 testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+  The observation file gives the epoch loop (util/rnx2rtcm/rnx2rtcm.c lines 256 to 274):
+  after each epoch, C writes the navigation records whose transmission time is before
+  that epoch. The call with time 0 after the loop writes every record that is left (lines
+  275 to 277). A record of a NavIC satellite gives no frame, because 1041 is not asked.
+  A Galileo record goes to the table of 1045 when its code has the bit 1 or bit 8, else to
+  the table of 1046, and the other table of that satellite is cleared (lines 136 to 143),
+  so each Galileo record gives one frame, of 1045 or of 1046.
+  C prints the count of the frames of each message number to stderr (lines 281 to 288):
+    1019 185, 1020 450, 1042 458, 1044 132, 1045 1059, 1046 1164
+  That is 3448 frames.
+
+Stored file (size in bytes, SHA-256)
+  rnx2rtcm_eph.rtcm3  228577  2e65f05be7b0a4f5856fdd28a8a01f83a09e6f3aed40a820b24e40587dcf1892
+  A second run of e1 gives an equal file (cmp status 0). The run does not use the clock of
+  the computer.
+
+Check
+  The test rtcm3_encode_eph reads the RINEX navigation file of e1 one record at a time
+  (the header and one record), so no record is dropped as a duplicate. It hands each
+  record to a new encoder and asks the messages that C asks for it: 1019, 1042, 1044,
+  1045 and 1046 for a record of GPS, Galileo, QZSS, BeiDou or NavIC
+  (util/rnx2rtcm/rnx2rtcm.c lines 145 to 149), 1020 for a GLONASS record (lines 162 to
+  166). A new encoder holds what C holds for that record: the C encoders read only the
+  table slot of its satellite, and C clears the other Galileo table (lines 140 and 141).
+  Each frame of the stored file must equal one frame of the test, byte for byte. 7 frames
+  of the test are left over: before it writes, C drops 7 of the 3017 records of the other
+  systems as duplicates (uniqnav, line 362; section 9: uniqeph: n=3010). These 7 are
+  Galileo I/NAV records (section 9 (b)), so the 7 frames are of 1046.

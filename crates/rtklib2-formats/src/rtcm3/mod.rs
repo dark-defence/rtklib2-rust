@@ -17,11 +17,13 @@
 //! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
 //!   [`NavEvent`](crate::navmsg::NavEvent).
 //!
-//! The code uses `core` and `alloc` only: byte slices, no file, no clock.
+//! The code takes byte slices and uses no file and no clock. It uses `core` and `alloc`
+//! only, except `f64::sqrt` of `std` in the ephemeris encoders.
 //!
 //! [`Rtcm3Encoder`] holds the state of the C `rtcm_t` for encoding and writes the station
-//! messages 1005, 1006, 1007, 1008, 1033 and 1230 as a frame; [`Rtcm3Frame::to_bytes`]
-//! gives its bytes with the CRC-24Q.
+//! messages 1005, 1006, 1007, 1008, 1033 and 1230 and the ephemeris messages 1019, 1020,
+//! 1042, 1044, 1045 and 1046 as a frame; [`Rtcm3Frame::to_bytes`] gives its bytes with the
+//! CRC-24Q.
 //!
 //! Known differences from C (each has its text in the rustdoc of the item):
 //!
@@ -31,7 +33,7 @@
 //! - KD-RM1: the MSM messages, in the module doc of the source file `rtcm3/msm.rs`.
 //! - KD-RE1 to KD-RE5: the ephemeris messages, in the module doc of the source file
 //!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
-//! - KD-RW1 to KD-RW6: [`Rtcm3Encoder`].
+//! - KD-RW1 to KD-RW7: [`Rtcm3Encoder`].
 //!
 //! ```
 //! use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
@@ -54,6 +56,7 @@
 mod decoder;
 mod encoder;
 mod eph;
+mod eph_encode;
 mod frame;
 mod station;
 mod station_encode;

@@ -42,16 +42,15 @@
 //! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
 //!   the C library); no panic.
 //! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
-//! * K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides toward zero;
+//! * K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides toward zero;
 //!   differ before 1970 (calendar), before 1980-01-06 (GPS week of `ttr`, frame time of
 //!   GLONASS) and before 2006 (BeiDou week).
 
 use core::fmt::Write;
 
 use rtklib2_core::atmos::Klobuchar;
-use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, sisa_value};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, sisa_value};
 use rtklib2_core::sat::System;
-use rtklib2_core::time::Time;
 
 use super::header_text::{
     VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version, write_comment_lines,
@@ -115,11 +114,6 @@ const WEEK_SECONDS: f64 = 604_800.0;
 
 /// Seconds of a day. C: literal `86400.0`, `src/rinex.c:2951`.
 const DAY_SECONDS: f64 = 86_400.0;
-
-/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01).
-/// Both origins are a Sunday 00:00, so the time of week is the same. C: `gpst0` and
-/// `bdt0`, `src/rtkcmn.c:167`, `169`; 9492 days.
-const BDT_WEEK_OFFSET: i32 = 1356;
 
 /// URA nominal values. C: `ura_nominal`, `src/rinex.c:145-148`.
 const URA_NOMINAL: [f64; 16] = [
@@ -472,16 +466,6 @@ fn check_record_kind(header: &NavHeader, system: System) -> Result<(), Error> {
     }
 }
 
-/// Time of the week of BeiDou time and its week number counted from the BeiDou origin. C:
-/// `time2bdt`, `src/rtkcmn.c:1747-1755`. `time` is in BDT (C `gpst2bdt` goes first).
-///
-/// Known difference K4: [`Time::to_gps_week`] floors, C divides toward zero (`(int)`,
-/// line 1751); they differ only before 2006.
-fn bdt_week(time: Time) -> (i32, f64) {
-    let (week, tow) = time.to_gps_week();
-    (week.saturating_sub(BDT_WEEK_OFFSET), tow)
-}
-
 /// URA index to nominal value (m). C: `uravalue`, `src/rinex.c:204-207`.
 fn ura_value(sva: i32) -> f64 {
     usize::try_from(sva)
@@ -489,16 +473,6 @@ fn ura_value(sva: i32) -> f64 {
         .filter(|_| sva <= URA_LAST_INDEX)
         .and_then(|index| URA_NOMINAL.get(index).copied())
         .unwrap_or(URA_UNKNOWN)
-}
-
-/// Group delays `tgd[0]` and `tgd[1]` of the record; 0 for a value the record has not.
-fn group_delays(eph: &Ephemeris) -> [f64; 2] {
-    match eph.group_delay {
-        GroupDelay::Tgd(tgd) => [tgd, 0.0],
-        GroupDelay::Galileo { e1_e5a, e1_e5b } => [e1_e5a, e1_e5b],
-        GroupDelay::BeiDou { tgd1, tgd2 } => [tgd1, tgd2],
-        _ => [0.0, 0.0],
-    }
 }
 
 /// Writes line start of a record: satellite and time of clock. C:
@@ -564,7 +538,7 @@ fn write_lines(out: &mut impl Write, sep: &str, lines: &[&[f64]]) -> Result<(), 
 /// and BeiDou from 3.02, NavIC from 3.03, GPS in version 2 form up to 2.99 and in version
 /// 3 form from 3.00.
 ///
-/// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
+/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
 /// toward zero; they differ only before 1970 (calendar), before 1980-01-06 (GPS week of
 /// `ttr`) and before 2006 (BeiDou week).
 pub fn write_ephemeris(
@@ -597,7 +571,7 @@ pub fn write_ephemeris(
         eph.toc
     };
     let sep = write_record_start(out, is_v3_form, satellite, toc.to_calendar())?;
-    let [tgd0, tgd1] = group_delays(eph);
+    let [tgd0, tgd1] = eph.group_delay.to_tgd();
     let has_flag = matches!(system, System::Gps | System::Qzss);
     // C: spare values are 0.0 (`src/rinex.c:2851`, `2870`, `2892`).
     let flag = if has_flag { f64::from(eph.flag) } else { 0.0 };
@@ -613,7 +587,7 @@ pub fn write_ephemeris(
     };
     // C: `ttr` in GPS time, or in BDT for BeiDou (`src/rinex.c:2874-2880`).
     let (week, tow) = if is_beidou {
-        bdt_week(eph.ttr.gps_to_bdt())
+        eph.ttr.gps_to_bdt().to_bdt_week()
     } else {
         eph.ttr.to_gps_week()
     };
@@ -652,7 +626,7 @@ pub fn write_ephemeris(
 /// flags, `dtaun`, accuracy and extended health (`2989-2995`); a value that the record
 /// has not is 0.
 ///
-/// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
+/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
 /// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (week of
 /// the frame time).
 pub fn write_glonass_ephemeris(
@@ -762,25 +736,5 @@ mod tests {
         assert_eq!(ura_value(15), 8192.0);
         assert_eq!(ura_value(-1), 8192.0);
         assert_eq!(ura_value(255), 8192.0);
-    }
-
-    // `bdt0` is 2006-01-01, `src/rtkcmn.c:169`; the week of BDT starts there.
-    #[test]
-    fn bdt_week_counts_from_2006() {
-        let time = |calendar| Time::from_calendar(calendar).unwrap();
-        // 2008-05-26 05:59:46 as BDT: GPS week 1481, BDT week 1481 - 1356 = 125, time of
-        // week 1 day and 6 hours minus 14 s = 107986 s.
-        assert_eq!(
-            bdt_week(time([2008.0, 5.0, 26.0, 5.0, 59.0, 46.0])),
-            (125, 107_986.0)
-        );
-        // The origin: week 0, time 0.
-        assert_eq!(bdt_week(time([2006.0, 1.0, 1.0, 0.0, 0.0, 0.0])), (0, 0.0));
-        // K4: before the origin the week floors (-1, time of week 604790); C truncates to
-        // week 0 and gives -10.
-        assert_eq!(
-            bdt_week(time([2005.0, 12.0, 31.0, 23.0, 59.0, 50.0])),
-            (-1, 604_790.0)
-        );
     }
 }
