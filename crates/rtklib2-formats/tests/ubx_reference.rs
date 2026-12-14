@@ -32,15 +32,6 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
-/// The first and the last GPS week of the clock window of section 10 of
-/// `testdata/reference/commands.txt` ("GPS week"): `adjgpsweek` (`src/rtkcmn.c:2029-2035`)
-/// gives the week 2447 of the data for a computer clock in the weeks 2446 to 3469. The
-/// run of `convbin` of section 10 had its clock in this window. The run time is in
-/// columns 41 to 60 of the line `PGM / RUN BY / DATE` of the navigation file (section 10,
-/// "Run time in the RINEX files"); the test does not read it.
-const CLOCK_WEEK_FIRST: i32 = 2446;
-const CLOCK_WEEK_LAST: i32 = 3469;
-
 /// A count of the log as the `u64` of the record.
 fn as_record_count(number: usize) -> u64 {
     u64::try_from(number).unwrap_or(u64::MAX)
@@ -243,10 +234,9 @@ fn same_ion_value(x: f64, p: &NavValue) {
 /// Premise of the week: C sets the week of an ephemeris from the clock of the computer
 /// (`adjgpsweek`, `src/rcvraw.c:1084`). The decoder uses the formula of `adjgpsweek` with
 /// the time of the epoch in place of the clock (`full_week`, `src/navmsg/gps_lnav.rs`).
-/// The two weeks are equal when the clock of the run and the epoch are in the same window
-/// of section 10. The run of section 10 had its clock in that window. N0 asserts that the
-/// first epoch is in it. If the clock of the run was outside it, the `week` line of N2
-/// fails.
+/// The two weeks are equal when the clock of the C run is in the window of `adjgpsweek` for
+/// the week of the data (section 10 of `testdata/reference/commands.txt`, "GPS week"). If
+/// the clock of the run was outside it, the `week` line of N2 fails.
 ///
 /// The pairing by order also needs that C and the decoder start a new record by the same
 /// rule (IODE, IODC, `toe` or `toc` differ); a difference shows as N1 or N2.
@@ -265,14 +255,8 @@ fn local_navigation() {
     let nav = convbin::read_nav_211(&nav_file);
     let events = log.gps_ephemerides();
 
-    // N0 premise: the first epoch is in the clock window of section 10.
-    let first_week = log.epochs.first().map(|epoch| epoch.time.to_gps_week().0);
-    assert!(first_week.is_some(), "N0 the log has an epoch");
-    let first_week = first_week.unwrap_or_default();
-    assert!(
-        (CLOCK_WEEK_FIRST..=CLOCK_WEEK_LAST).contains(&first_week),
-        "N0 the first epoch is outside the window of the clock"
-    );
+    // N0 premise: the log has an epoch.
+    assert!(!log.epochs.is_empty(), "N0 the log has an epoch");
 
     // N1 the number of records and of lines left, against the record and the log. The
     // set must have records, so the loop below cannot pass on an empty set.
@@ -795,9 +779,9 @@ fn local_beidou_records() {
 /// of the 3.04 navigation file of run 2 and against the record. The k-th QZSS event pairs
 /// with the k-th `J` record.
 ///
-/// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. J0C the first epoch is in the
-/// clock window (the week of QZSS comes from the receiver time here, C uses the computer clock,
-/// KQ3). J1B the parsed `J` records equal the record. J1C the events equal the parsed `J`
+/// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. The week of QZSS comes from
+/// the receiver time here, C uses the computer clock (KQ3 of
+/// `rtklib2_formats::navmsg::gps_lnav`; the premise of the week of `local_navigation`). J1B the parsed `J` records equal the record. J1C the events equal the parsed `J`
 /// records; the record may hold none. J2 the PRN, the time of clock and the 29 values of
 /// template (h).
 #[test]
@@ -818,15 +802,10 @@ fn local_qzss_records() {
     let events = log.ephemerides_of(System::Qzss);
 
     // J0 premises.
-    let first_week = log.epochs.first().map(|epoch| epoch.time.to_gps_week().0);
-    assert!(first_week.is_some(), "J0A the log has no epoch");
+    assert!(!log.epochs.is_empty(), "J0A the log has no epoch");
     assert!(
         premises.trk_sfrbx_frames == 0,
         "J0B the log has a TRK-SFRBX frame"
-    );
-    assert!(
-        (CLOCK_WEEK_FIRST..=CLOCK_WEEK_LAST).contains(&first_week.unwrap_or_default()),
-        "J0C the first epoch is outside the window of the clock"
     );
 
     // J1: the file against the record, and the events against the file.
