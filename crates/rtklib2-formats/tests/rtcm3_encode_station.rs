@@ -139,19 +139,16 @@ fn public_station_frames_encode_again() {
             .unwrap();
         let again = encoder.encode(1005, false).unwrap();
         let differing: Vec<usize> = (0..frame.payload().len() * 8)
-            .filter(|&bit| bit_of(frame.payload(), bit) != bit_of(again.payload(), bit))
+            .filter(|&bit| {
+                common::bit_of(frame.payload(), bit) != common::bit_of(again.payload(), bit)
+            })
             .collect();
         assert_eq!(differing, [31, 72]);
-        assert_eq!(bit_of(frame.payload(), 31), 0);
-        assert_eq!(bit_of(again.payload(), 31), 1);
+        assert_eq!(common::bit_of(frame.payload(), 31), 0);
+        assert_eq!(common::bit_of(again.payload(), 31), 1);
         checked += 1;
     }
     assert_eq!(checked, 19);
-}
-
-/// The bit `index` of a payload, bit 0 first.
-fn bit_of(payload: &[u8], index: usize) -> u8 {
-    payload[index / 8] >> (7 - index % 8) & 1
 }
 
 /// The encoder and the station can be made and read outside the crate.
