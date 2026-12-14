@@ -14,6 +14,12 @@
 //! record is new), `-GALINAV` and `-GALFNAV` (one Galileo message type is dropped) are not
 //! ported.
 //!
+//! Two fields of a frame do not reach the record, as in C. In 1020 the 2 bits after the
+//! accuracy index `FT` are the top bits of the day number `NT`; C reads them as `M`
+//! (`src/rtcm3.c:924`), so the bits 7 and 8 of `flags` hold them and the `M` of the frame
+//! is not read. In 1042 the field AODE is read over (`src/rtcm3.c:1473`), and `iode` is
+//! made from the time of clock (`src/rtcm3.c:1515`).
+//!
 //! The field `ttr` of a record is the time of the decoder at the frame, as C sets
 //! `eph.ttr=rtcm->time` (`src/rtcm3.c:873`, `1288`, `1366`, `1447`, `1522`). These decoders
 //! only read that time. C writes it here only from the clock of the computer, when it has
