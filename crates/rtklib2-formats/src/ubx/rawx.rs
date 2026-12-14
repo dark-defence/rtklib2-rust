@@ -609,7 +609,7 @@ pub(crate) mod tests {
 
     /// One measurement with the values of the tests; change a field with the
     /// struct syntax.
-    fn meas(gnss_id: u8, sv_id: u8) -> RawxMeasurement {
+    pub(crate) fn meas(gnss_id: u8, sv_id: u8) -> RawxMeasurement {
         RawxMeasurement {
             pr_m: 21_000_000.5,
             cp_cycles: 110_000_000.25,
@@ -1565,6 +1565,124 @@ pub(crate) mod tests {
                 "{system:?} {}",
                 code.rinex()
             );
+        }
+    }
+
+    // ---- The choice of the code (C: `-MULTICODE`, src/rcv/ublox.c:433, 475-483) ----
+
+    /// The signal of one measurement that a decoder with the choice gives.
+    fn one_with(choice: CodeChoice, version: u8, m: RawxMeasurement) -> Option<SignalObs> {
+        let mut decoder = RawxDecoder::with_code_choice(choice);
+        let epoch = decoder.decode(&rawx(version, vec![m])).unwrap();
+        epoch
+            .satellites
+            .into_iter()
+            .next()?
+            .signals
+            .into_iter()
+            .next()
+    }
+
+    #[test]
+    fn the_choice_follows_the_text_of_the_receiver_options() {
+        // `strstr(raw->opt,"-MULTICODE")` (line 433): the text anywhere, in this case.
+        assert_eq!(CodeChoice::from_options(""), CodeChoice::Combined);
+        assert_eq!(CodeChoice::from_options("-TADJ=1"), CodeChoice::Combined);
+        assert_eq!(
+            CodeChoice::from_options("-MULTICODE"),
+            CodeChoice::Multicode
+        );
+        assert_eq!(
+            CodeChoice::from_options("-TADJ=1 -MULTICODE -RCVSTDS"),
+            CodeChoice::Multicode
+        );
+        assert_eq!(CodeChoice::from_options("-multicode"), CodeChoice::Combined);
+        assert_eq!(CodeChoice::default(), CodeChoice::Multicode);
+    }
+
+    #[test]
+    fn combined_choice_gives_the_combined_code_of_a_version_1_signal() {
+        // Rows of `ubx_sig_combined` (src/rcv/ublox.c:231-282) as (gnssId, sigId, combined
+        // code, code of `ubx_sig` at the same row: src/rcv/ublox.c:178-229).
+        let rows = [
+            (GPS, 0, "1C", "1C"),
+            (GPS, 3, "2X", "2L"),
+            (GPS, 4, "2X", "2S"),
+            (GPS, 6, "5X", "5I"),
+            (GPS, 7, "5X", "5Q"),
+            (GLONASS, 2, "2C", "2C"),
+            (GALILEO, 1, "1X", "1B"),
+            (GALILEO, 3, "5X", "5I"),
+            (GALILEO, 5, "7X", "7I"),
+            (GALILEO, 8, "6X", "6B"),
+            (QZSS, 1, "1C", "1Z"),
+            (QZSS, 4, "2X", "2S"),
+            (BEIDOU, 0, "2I", "2I"),
+            (BEIDOU, 2, "7I", "7I"),
+            (BEIDOU, 4, "6I", "6I"),
+            (NAVIC, 0, "5A", "5A"),
+            (SBAS, 0, "1C", "1C"),
+        ];
+        for (gnss, sig_id, combined, multicode) in rows {
+            let mut m = meas(gnss, valid_sv(gnss));
+            m.sig_id = sig_id;
+            let found = |choice| {
+                one_with(choice, 1, m.clone()).map(|signal| signal.code.rinex().to_string())
+            };
+            assert_eq!(
+                found(CodeChoice::Combined).as_deref(),
+                Some(combined),
+                "{gnss} sig {sig_id} combined"
+            );
+            assert_eq!(
+                found(CodeChoice::Multicode).as_deref(),
+                Some(multicode),
+                "{gnss} sig {sig_id} multicode"
+            );
+        }
+    }
+
+    #[test]
+    fn combined_choice_runs_sig_idx_on_the_combined_code() {
+        // `sig_idx` gets the code that was chosen (line 485), and the state is kept for
+        // that code: two signals of one satellite that have one combined code (GPS 2L and
+        // 2S) end as one signal.
+        let mut l2l = meas(GPS, 1);
+        l2l.sig_id = 3;
+        let mut l2s = meas(GPS, 1);
+        l2s.sig_id = 4;
+        l2s.pr_m = 22_000_000.5;
+        let mut combined = RawxDecoder::with_code_choice(CodeChoice::Combined);
+        let epoch = combined
+            .decode(&rawx(1, vec![l2l.clone(), l2s.clone()]))
+            .unwrap();
+        let codes: Vec<Code> = epoch.satellites[0].signals.iter().map(|s| s.code).collect();
+        assert_eq!(codes, [Code::L2X]);
+        // The later measurement of the same code replaces the earlier one (line 534-541).
+        assert_eq!(
+            epoch.satellites[0].signals[0].pseudorange,
+            Some(22_000_000.5)
+        );
+        let mut multicode = RawxDecoder::with_code_choice(CodeChoice::Multicode);
+        let epoch = multicode.decode(&rawx(1, vec![l2l, l2s])).unwrap();
+        let codes: Vec<Code> = epoch.satellites[0].signals.iter().map(|s| s.code).collect();
+        assert_eq!(codes, [Code::L2L, Code::L2S]);
+    }
+
+    #[test]
+    fn version_0_has_one_fixed_code_with_both_choices() {
+        // Line 482 sits outside the `if (multicode)`: the fixed code is not combined.
+        // Galileo `1X` has no `ubx_sig_combined` row, so a combined map would drop it.
+        for choice in [CodeChoice::Multicode, CodeChoice::Combined] {
+            for (gnss, sv, code) in [
+                (GPS, 1u8, Code::L1C),
+                (GALILEO, 1, Code::L1X),
+                (BEIDOU, 7, Code::L2I),
+            ] {
+                let mut m = meas(gnss, sv);
+                m.sig_id = 3;
+                assert_eq!(one_with(choice, 0, m).unwrap().code, code, "{gnss}");
+            }
         }
     }
 }

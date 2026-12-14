@@ -241,7 +241,7 @@ impl RawDecoder for UbxDecoder {
 #[cfg(test)]
 mod tests {
     use super::super::Message;
-    use super::super::rawx::tests::{payload as rawx_payload, rawx};
+    use super::super::rawx::tests::{meas, payload as rawx_payload, rawx};
     use super::super::rxm_raw::tests::{payload as raw_payload, rec};
     use super::super::rxm_sfrb::tests::payload as sfrb_payload;
     use super::super::sfrbx::tests::payload as sfrbx_payload;
@@ -249,6 +249,7 @@ mod tests {
     use crate::navmsg::NavEvent;
     use crate::navmsg::galileo_inav::tests::pages_in_order;
     use crate::navmsg::gps_lnav::tests::sample_words;
+    use rtklib2_core::signal::Code;
 
     /// iTOW of the made-up RXM-RAW messages: 345600500 ms.
     const RAW_ITOW_MS: u32 = 345_600_500;
@@ -273,6 +274,29 @@ mod tests {
     fn sfrb_frame(prn: u8, words: &[u32; 10]) -> Frame {
         let words = words.map(|word| (word >> 6) | WORD_JUNK);
         Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(7, prn, words)).unwrap()
+    }
+
+    /// The choice of the code goes to the RXM-RAWX decoder: GPS `sigId` 3 is `2L` with
+    /// `Multicode` (the default) and `2X` with `Combined` (`src/rcv/ublox.c:475-479`).
+    #[test]
+    fn code_choice_reaches_the_rawx_decoder() {
+        let mut gps_l2l = meas(0, 5);
+        gps_l2l.sig_id = 3;
+        let frame =
+            Frame::new(Rawx::CLASS, Rawx::ID, rawx_payload(&rawx(1, vec![gps_l2l]))).unwrap();
+        let code_of = |mut decoder: UbxDecoder| {
+            let mut events = Vec::new();
+            decoder.push_frame(&frame, &mut events);
+            let [RawEvent::Epoch(epoch)] = events.as_slice() else {
+                panic!("expected one epoch, got {events:?}");
+            };
+            epoch.satellites[0].signals[0].code
+        };
+        assert_eq!(code_of(UbxDecoder::new()), Code::L2L);
+        assert_eq!(
+            code_of(UbxDecoder::with_code_choice(CodeChoice::Combined)),
+            Code::L2X
+        );
     }
 
     /// RXM-RAW gives an epoch event (C `raw->obs`, `src/rcv/ublox.c:373-375`). Week 0 gives
