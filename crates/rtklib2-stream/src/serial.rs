@@ -6,6 +6,7 @@
 //! C `openserial` (`port:brate:bsize:parity:stopb:fctr`) is parsed by
 //! [`crate::path::parse_stream`].
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serial2::{CharSize, StopBits};
@@ -134,14 +135,30 @@ impl Default for SerialSettings {
 /// Lists the serial ports of the computer, sorted by name.
 ///
 /// The text of an entry is the path (or the name) that [`SerialPort::open`] takes.
-/// The list may be empty.
+/// The list may be empty. A system with no folder of serial devices has no ports: the
+/// list is empty, not an error (for example a Linux container without
+/// `/sys/class/tty`). Linux and Android list that folder, macOS and iOS list `/dev`;
+/// on Windows the list is empty when the registry key of the ports is missing.
 ///
 /// # Errors
 ///
 /// Returns [`Error::Io`] when the platform does not support the listing or the
-/// listing fails.
+/// folder cannot be read (for example no permission).
 pub fn available_ports() -> Result<Vec<String>, Error> {
-    let mut ports: Vec<String> = serial2::SerialPort::available_ports()?
+    port_list(serial2::SerialPort::available_ports())
+}
+
+/// The texts of a `serial2` listing, sorted. Kind `NotFound` is a missing device
+/// folder (serial2 0.2.39 reads it with `read_dir`: `src/sys/unix/linux/mod.rs` line
+/// 47, `src/sys/unix/apple.rs` line 38; on Windows it gives an empty list itself,
+/// `src/sys/windows/mod.rs` lines 676-683): an empty list. Every other error stays.
+fn port_list(listing: std::io::Result<Vec<PathBuf>>) -> Result<Vec<String>, Error> {
+    let paths = match listing {
+        Ok(paths) => paths,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let mut ports: Vec<String> = paths
         .into_iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
@@ -337,14 +354,46 @@ mod tests {
         assert!(matches!(result, Err(Error::Io(_))));
     }
 
-    // The listing must work on every CI system; the list may be empty
-    // (serial2 0.2.39: Windows returns an empty list when the registry key is missing).
+    // The listing must work on every CI system; the list may be empty (no ports, or no
+    // device folder).
     #[test]
     fn listing_ports_works() {
         let ports = available_ports().unwrap();
         let mut sorted = ports.clone();
         sorted.sort();
         assert_eq!(ports, sorted);
+    }
+
+    // No device folder means no ports, not an error. serial2 0.2.39 reads the folder
+    // with `read_dir` (`src/sys/unix/linux/mod.rs` line 47), and a missing folder is
+    // `ENOENT`, kind `NotFound` (Rust std). Other kinds stay errors.
+    #[test]
+    fn missing_device_folder_is_an_empty_list() {
+        let missing = Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert_eq!(port_list(missing).unwrap(), Vec::<String>::new());
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::NotADirectory,
+            std::io::ErrorKind::Other,
+        ] {
+            match port_list(Err(kind.into())) {
+                Err(Error::Io(error)) => assert_eq!(error.kind(), kind),
+                other => panic!("{kind:?}: {other:?}"),
+            }
+        }
+    }
+
+    // The rustdoc of `available_ports`: sorted by name.
+    #[test]
+    fn port_list_is_sorted_text() {
+        let listing = Ok(vec![
+            PathBuf::from("/dev/ttyUSB1"),
+            PathBuf::from("/dev/ttyACM0"),
+        ]);
+        assert_eq!(
+            port_list(listing).unwrap(),
+            ["/dev/ttyACM0", "/dev/ttyUSB1"]
+        );
     }
 
     // Pseudo terminal tests, Linux only: on macOS and iOS serial2 0.2.39 sets the speed
