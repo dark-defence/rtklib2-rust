@@ -1255,7 +1255,8 @@ mod tests {
                 });
                 assert!(input_probe.written().is_empty());
             }
-            let _ = server.stop();
+            let status = server.stop();
+            assert_sums(&status, relay_back);
         }
     }
 
@@ -1358,6 +1359,7 @@ mod tests {
             assert_eq!(status.streams[1].bytes_written, 3000 - dropped);
             assert_eq!(status.streams[2].dropped, 0);
             assert_eq!(status.streams[2].bytes_written, 3000);
+            assert_sums(&status, None);
         }
     }
 
@@ -1377,6 +1379,7 @@ mod tests {
         let message = status.streams[1].message.clone().unwrap_or_default();
         assert!(message.contains("test failure"), "message: {message}");
         assert_eq!(failing_probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_sums(&status, None);
     }
 
     #[test]
@@ -1499,9 +1502,7 @@ mod tests {
         let read = status.streams[0].bytes_read;
         assert_eq!(read, (BLOCKS * BLOCK) as u64);
         assert_eq!(status.streams[1].bytes_written, BLOCK as u64);
-        for output in &status.streams[1..] {
-            assert_eq!(output.bytes_written + output.dropped, read);
-        }
+        assert_sums(&status, None);
         assert_eq!(status.streams[2].dropped, 0);
     }
 
@@ -1625,6 +1626,7 @@ mod tests {
         assert_eq!(fast_probe.written(), bytes);
         assert_eq!(status.streams[1].dropped + status.streams[2].dropped, 0);
         assert_eq!(status.streams[0].bytes_read, bytes.len() as u64);
+        assert_sums(&status, None);
     }
 
     #[test]
@@ -1655,10 +1657,7 @@ mod tests {
         assert_eq!(slow_probe.written(), kept);
         let all = ((count + 1) * TEST_BLOCK) as u64;
         assert_eq!(status.streams[0].bytes_read, all);
-        assert_eq!(
-            status.streams[1].bytes_written + status.streams[1].dropped,
-            all
-        );
+        assert_sums(&status, None);
     }
 
     /// Gives `blocks` of 1000 bytes, each filled with its index, to the probe.
@@ -1694,6 +1693,7 @@ mod tests {
         assert_eq!(status.streams[0].bytes_written, 1000);
         assert_eq!(status.streams[0].dropped, 2000);
         assert_eq!(status.streams[2].bytes_read, 3000);
+        assert_sums(&status, Some(2));
     }
 
     #[test]
@@ -1732,10 +1732,20 @@ mod tests {
         wait_until("later blocks", || {
             server.status().streams[1].dropped == 2000 && fine_probe.written_len() == 3000
         });
-        let _ = server.stop();
+        let status = server.stop();
         for probe in [&input_probe, &panicking_probe, &fine_probe] {
             assert!(probe.dropped.load(Ordering::SeqCst));
         }
+        // The block of the write that panicked is in no count.
+        assert_eq!(status.streams[0].bytes_read, 3000);
+        assert_eq!(
+            status.streams[1].bytes_written + status.streams[1].dropped,
+            2000
+        );
+        assert_eq!(
+            status.streams[2].bytes_written + status.streams[2].dropped,
+            3000
+        );
     }
 
     #[test]
