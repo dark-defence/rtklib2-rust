@@ -147,3 +147,96 @@ fn code_option(word: &str) -> Option<(System, &str)> {
     let text = chars.as_str().strip_prefix('L')?;
     Some((system, text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected values: the option text rules of reference/RTKLIB-EX/src/rtcm3.c (283-285,
+    // 875, 1308, 1387, 2582) and src/rtkcmn.c:814-840, and the refusals of the known
+    // difference in the doc of `Rtcm3Options::from_options`.
+
+    fn chosen(list: &[(System, Code)]) -> CodeOptions {
+        let mut codes = CodeOptions::default();
+        for (system, code) in list {
+            assert!(codes.choose(*system, *code));
+        }
+        codes
+    }
+
+    #[test]
+    fn flags_and_station_are_read() {
+        for text in ["-EPHALL", "-EPHALL -EPHALL", " \t-EPHALL\n"] {
+            let options = Rtcm3Options::from_options(text).unwrap();
+            assert!(options.all_ephemerides, "{text:?}");
+            assert!(!options.invert_phase_range_rate, "{text:?}");
+        }
+        let both = Rtcm3Options::from_options("-GALINAV -GALFNAV").unwrap();
+        assert!(both.galileo_inav_only && both.galileo_fnav_only);
+        assert!(!both.all_ephemerides);
+        let invert = Rtcm3Options::from_options("-INVPRR").unwrap();
+        assert!(invert.invert_phase_range_rate);
+        for (text, id) in [
+            ("-STA=611", 611),
+            ("-STA=+611", 611),
+            ("-STA=0", 0),
+            ("-STA=4095", 4095),
+        ] {
+            let options = Rtcm3Options::from_options(text).unwrap();
+            assert_eq!(options.station, Some(id), "{text}");
+        }
+    }
+
+    #[test]
+    fn code_options_are_read() {
+        let options =
+            Rtcm3Options::from_options("-GL2X -RL1P -EL1C -JL1Z -SL1C -CL7I -IL5A").unwrap();
+        let expected = chosen(&[
+            (System::Gps, Code::L2X),
+            (System::Glonass, Code::L1P),
+            (System::Galileo, Code::L1C),
+            (System::Qzss, Code::L1Z),
+            (System::Sbas, Code::L1C),
+            (System::BeiDou, Code::L7I),
+            (System::Navic, Code::L5A),
+        ]);
+        assert_eq!(options.codes, expected);
+    }
+
+    #[test]
+    fn refused_words_are_named() {
+        let cases = [
+            ("-MULTICODE", "-MULTICODE"),
+            ("-EPHALL-INVPRR", "-EPHALL-INVPRR"),
+            ("-ephall", "-ephall"),
+            ("-STA=", "-STA="),
+            ("-STA=12x", "-STA=12x"),
+            ("-STA=4096", "-STA=4096"),
+            ("-STA=-1", "-STA=-1"),
+            ("-STA=1 -STA=2", "-STA=2"),
+            ("-GL 1C", "-GL"),
+            ("-GL1", "-GL1"),
+            ("-GL7I", "-GL7I"),
+            ("-GLZZ", "-GLZZ"),
+            ("-GL1C -GL1W", "-GL1W"),
+            ("-XL1C", "-XL1C"),
+            ("-RT_INP", "-RT_INP"),
+        ];
+        for (text, word) in cases {
+            match Rtcm3Options::from_options(text) {
+                Err(Error::ReceiverOption { word: found, .. }) => assert_eq!(found, word, "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn empty_text_gives_the_default() {
+        for text in ["", "   ", "\t\n "] {
+            assert_eq!(
+                Rtcm3Options::from_options(text).unwrap(),
+                Rtcm3Options::default()
+            );
+        }
+    }
+}
