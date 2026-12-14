@@ -725,10 +725,11 @@ impl StreamServer {
             streams: Vec::new(),
             logs: Vec::new(),
         };
-        let mut workers = std::iter::once(worker(input, true))
-            .chain(outputs.into_iter().map(|stream| worker(stream, false)));
-        let input_worker = workers.next().expect("input worker");
-        let output_workers: Vec<Worker> = workers.collect();
+        let input_worker = worker(input, true);
+        let output_workers: Vec<Worker> = outputs
+            .into_iter()
+            .map(|stream| worker(stream, false))
+            .collect();
         server.streams.push(Arc::clone(&input_worker.status));
         server
             .streams
