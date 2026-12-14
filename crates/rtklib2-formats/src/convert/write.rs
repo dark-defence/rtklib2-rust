@@ -22,12 +22,19 @@
 //! [`crate::convert::scan`]); C skips it (`src/convrnx.c:1402`).
 
 use std::collections::BTreeSet;
+use std::io;
 
+use rtklib2_core::ephemeris::max_toe_difference;
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::time::Time;
 
 use super::input::slot;
-use super::options::InputFormat;
+use super::options::{ConvertOptions, InputFormat};
+use super::screen::screent;
+use crate::Error;
+use crate::navmsg::NavEvent;
+use crate::rinex::{NavFileKind, NavHeader, write_ephemeris, write_glonass_ephemeris};
 use crate::ubx::rawx::LLI_SLIP;
 
 /// The slips that wait for the next written epoch: the satellite and the slot of the
@@ -84,14 +91,109 @@ pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
         .sort_by_key(|satellite| satellite.satellite);
 }
 
+/// The kind of navigation file that takes the records of a system, for a RINEX version.
+/// C: the branches of `convnav`, `src/convrnx.c:1126-1191`, with `sep_nav` true for
+/// version 2 (`src/convrnx.c:1104`) and false for version 3 (`convbin` never sets
+/// `-rt`/`sep_nav`): one file for every system, or one file for each system. No SBAS
+/// file: KD-CW1.
+#[cfg_attr(not(test), expect(dead_code))]
+fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
+    const LAST_VERSION_2: u16 = 299;
+    if system == System::Sbas {
+        return None;
+    }
+    if version > LAST_VERSION_2 {
+        return Some(NavFileKind::Mixed);
+    }
+    Some(match system {
+        System::Gps => NavFileKind::Mixed,
+        System::Glonass => NavFileKind::Glonass,
+        System::Galileo => NavFileKind::Galileo,
+        System::Qzss => NavFileKind::Qzss,
+        System::BeiDou => NavFileKind::BeiDou,
+        System::Navic => NavFileKind::NavIc,
+        _ => return None,
+    })
+}
+
+/// An open navigation output of pass 2: its kind, its header and the count of records.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) struct NavTarget<'a> {
+    pub(crate) kind: NavFileKind,
+    pub(crate) header: NavHeader,
+    pub(crate) sink: &'a mut dyn io::Write,
+    /// C `n[i]`: records that went to the writer, also one that it left out.
+    pub(crate) count: usize,
+}
+
+/// Writes the record of a navigation event to the output of its kind. C: `convnav`,
+/// `src/convrnx.c:1100-1192`.
+///
+/// `time` is the time of the input (C `str->time`, `None` is time 0). Other events than
+/// an ephemeris write nothing (C `convnav` has no branch for the ionosphere). A system
+/// that is not in the options, an excluded satellite and a record that the time window
+/// refuses write nothing (`src/convrnx.c:1111-1124`). The window starts at the start
+/// time minus the largest `toe` difference of the system (`src/convrnx.c:1113-1124`)
+/// and has no interval. A record that the writer leaves out still counts
+/// (`src/convrnx.c:1128-1129` and the same lines of each branch); an output of the kind
+/// that is not open writes and counts nothing.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn convert_navigation(
+    options: &ConvertOptions,
+    targets: &mut [NavTarget<'_>],
+    time: Option<Time>,
+    event: &NavEvent,
+) -> Result<(), Error> {
+    let satellite = match event {
+        NavEvent::Ephemeris(record) => record.satellite,
+        NavEvent::GlonassEphemeris(record) => record.satellite,
+        _ => return Ok(()),
+    };
+    let system = satellite.system();
+    if !options.systems.contains(&system) || options.excluded.contains(&satellite) {
+        return Ok(());
+    }
+    let window_start = options
+        .start
+        .map(|start| start - max_toe_difference(system));
+    let in_window = match time {
+        Some(time) => screent(time, window_start, options.end, None),
+        None => window_start.is_none(), // C time 0 is before any start
+    };
+    if !in_window {
+        return Ok(());
+    }
+    let Some(kind) = navigation_kind(options.version, system) else {
+        return Ok(());
+    };
+    let Some(target) = targets.iter_mut().find(|target| target.kind == kind) else {
+        return Ok(());
+    };
+    let mut text = String::new();
+    match event {
+        NavEvent::Ephemeris(record) => write_ephemeris(&mut text, &target.header, record)?,
+        NavEvent::GlonassEphemeris(record) => {
+            write_glonass_ephemeris(&mut text, &target.header, record)?
+        }
+        _ => return Ok(()),
+    };
+    target.sink.write_all(text.as_bytes())?;
+    target.count += 1;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
     use rtklib2_core::obs::{SatObs, SignalObs};
     use rtklib2_core::sat::System;
     use rtklib2_core::signal::Code;
     use rtklib2_core::time::Time;
 
     use super::*;
+    use crate::navmsg::glonass::GlonassNav;
+    use crate::navmsg::gps_lnav::GpsLnav;
+    use crate::navmsg::gps_lnav::tests::{now, sample_words};
 
     fn sat(system: System, prn: u8) -> Satellite {
         Satellite::new(system, prn).unwrap()
@@ -199,5 +301,116 @@ mod tests {
                 (System::Sbas, 129),
             ]
         );
+    }
+
+    /// The GPS record of the sample words for a satellite of another system too: the
+    /// writer takes the system from the satellite.
+    fn kepler_record(system: System, prn: u8) -> Ephemeris {
+        let gps = sat(System::Gps, prn);
+        let (sf1, sf2, sf3, _) = sample_words();
+        let mut decoder = GpsLnav::new();
+        decoder.push(gps, &sf1, now());
+        decoder.push(gps, &sf2, now());
+        match decoder.push(gps, &sf3, now()) {
+            Some(NavEvent::Ephemeris(record)) => Ephemeris {
+                satellite: sat(system, prn),
+                ..record
+            },
+            other => panic!("expected an ephemeris, got {other:?}"),
+        }
+    }
+
+    fn glonass_record() -> GlonassEphemeris {
+        let satellite = sat(System::Glonass, 5);
+        let mut decoder = GlonassNav::new();
+        let mut found = None;
+        for words in crate::navmsg::glonass::tests::sample_words(5) {
+            found = decoder.push(satellite, &words, 0, now());
+        }
+        match found {
+            Some(NavEvent::GlonassEphemeris(record)) => record,
+            other => panic!("expected a GLONASS ephemeris, got {other:?}"),
+        }
+    }
+
+    fn options(version: u16) -> ConvertOptions {
+        ConvertOptions {
+            version,
+            ..ConvertOptions::default()
+        }
+    }
+
+    /// Texts and counts that `convert_navigation` gives for one event, with one output
+    /// for each kind.
+    fn run(
+        options: &ConvertOptions,
+        kinds: &[NavFileKind],
+        time: Option<Time>,
+        event: &NavEvent,
+    ) -> Vec<(NavFileKind, usize, usize)> {
+        let mut buffers: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
+        let mut targets: Vec<NavTarget<'_>> = kinds
+            .iter()
+            .zip(buffers.iter_mut())
+            .map(|(&kind, buffer)| {
+                let mut header = NavHeader::new(options.version, kind);
+                header.systems = options.systems.clone();
+                NavTarget {
+                    kind,
+                    header,
+                    sink: buffer,
+                    count: 0,
+                }
+            })
+            .collect();
+        convert_navigation(options, &mut targets, time, event).unwrap();
+        let counts: Vec<usize> = targets.iter().map(|target| target.count).collect();
+        drop(targets);
+        kinds
+            .iter()
+            .zip(buffers)
+            .zip(counts)
+            .map(|((&kind, buffer), count)| (kind, buffer.len(), count))
+            .collect()
+    }
+
+    #[test]
+    fn the_window_of_a_record_depends_on_the_system() {
+        // `ts` minus `dtoe` of the system, `screent` with `DTTOL` 0.025
+        // (`src/convrnx.c:1113-1124`, `src/rtkcmn.c:3147-3149`); one pair at 0.024 and
+        // 0.026 s for each system.
+        let start = now() + 36_000.0;
+        let mut options = options(304);
+        options.start = Some(start);
+        let kinds = [NavFileKind::Mixed];
+        let cases = [
+            (NavEvent::Ephemeris(kepler_record(System::Gps, 5)), 7200.0),
+            (NavEvent::GlonassEphemeris(glonass_record()), 1800.0),
+            (
+                NavEvent::Ephemeris(kepler_record(System::Galileo, 11)),
+                14_400.0,
+            ),
+            (
+                NavEvent::Ephemeris(kepler_record(System::BeiDou, 7)),
+                21_600.0,
+            ),
+        ];
+        for (event, difference) in cases {
+            let at = |offset: f64| Some(start - difference - offset);
+            let inside = run(&options, &kinds, at(0.024), &event);
+            assert!(inside[0].1 > 0 && inside[0].2 == 1, "{difference} inside");
+            let outside = run(&options, &kinds, at(0.026), &event);
+            assert_eq!((outside[0].1, outside[0].2), (0, 0), "{difference} outside");
+        }
+        // no start time: every time is in the window; time 0 of C passes only without
+        // a start time
+        let event = NavEvent::Ephemeris(kepler_record(System::Gps, 5));
+        let free = ConvertOptions {
+            version: 304,
+            ..ConvertOptions::default()
+        };
+        assert_eq!(run(&free, &kinds, Some(now()), &event)[0].2, 1);
+        assert_eq!(run(&free, &kinds, None, &event)[0].2, 1);
+        assert_eq!(run(&options, &kinds, None, &event)[0].2, 0);
     }
 }
