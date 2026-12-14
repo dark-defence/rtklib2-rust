@@ -41,6 +41,9 @@
 //!   or SBAS gives the error in every kind; C returns 0 (`src/rinex.c:2812-2814`).
 //! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
 //!   the C library); no panic.
+//! * Time text: a record time whose second prints as 60 (`%02.0f` in version 3 form,
+//!   `%04.1f` in version 2 form) goes to the next minute; C prints `60` or `60.0`
+//!   (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 //! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
 //! * K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides toward zero;
 //!   differ before 1970 (calendar), before 1980-01-06 (GPS week of `ttr`, frame time of
@@ -51,6 +54,7 @@ use core::fmt::Write;
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, sisa_value};
 use rtklib2_core::sat::System;
+use rtklib2_core::time::Time;
 
 use super::header_text::{
     VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version, write_comment_lines,
@@ -476,22 +480,29 @@ fn ura_value(sva: i32) -> f64 {
 }
 
 /// Writes line start of a record: satellite and time of clock. C:
-/// `src/rinex.c:2803-2810`, `2957-2965`. Gives the separator of the next lines.
+/// `src/rinex.c:2803-2810`, `2957-2965`. Gives the separator of the next lines. C prints
+/// the second of `time2epoch` with no carry (`2794-2797`, `2954`), so `60` or `60.0` can
+/// occur. Here it goes to the next minute (KD-TX1 of [`Time::to_calendar_for_text`]).
 fn write_record_start(
     out: &mut impl Write,
     is_v3_form: bool,
     satellite: rtklib2_core::sat::Satellite,
-    epoch: [f64; 6],
+    time: Time,
 ) -> Result<&'static str, Error> {
     // C: `sep="    "` (version 3 form) and `sep="   "` (version 2 form).
     const SEPARATOR_V3: &str = "    ";
     const SEPARATOR_V2: &str = "   ";
     // C: `(int)ep[0]%100`, `src/rinex.c:2809`.
     const YEAR_MODULUS: i64 = 100;
+    // C: decimals of the second, `%02.0f` (version 3 form, `src/rinex.c:2803`, `2963`) and
+    // `%04.1f` (version 2 form, `2808`, `2957`).
+    const SECOND_DECIMALS_V3: usize = 0;
+    const SECOND_DECIMALS_V2: usize = 1;
     if is_v3_form {
+        let epoch = time.to_calendar_for_text(SECOND_DECIMALS_V3);
         write!(
             out,
-            "{:<3} {:04.0} {:02.0} {:02.0} {:02.0} {:02.0} {:02.0}",
+            "{:<3} {:04.0} {:02.0} {:02.0} {:02.0} {:02.0} {:02.SECOND_DECIMALS_V3$}",
             rinex_satellite_id(satellite),
             epoch[0],
             epoch[1],
@@ -502,9 +513,10 @@ fn write_record_start(
         )?;
         Ok(SEPARATOR_V3)
     } else {
+        let epoch = time.to_calendar_for_text(SECOND_DECIMALS_V2);
         write!(
             out,
-            "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.1}",
+            "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.SECOND_DECIMALS_V2$}",
             satellite.prn(),
             (epoch[0] as i64) % YEAR_MODULUS,
             epoch[1],
@@ -570,7 +582,7 @@ pub fn write_ephemeris(
     } else {
         eph.toc
     };
-    let sep = write_record_start(out, is_v3_form, satellite, toc.to_calendar())?;
+    let sep = write_record_start(out, is_v3_form, satellite, toc)?;
     let [tgd0, tgd1] = eph.group_delay.to_tgd();
     let has_flag = matches!(system, System::Gps | System::Qzss);
     // C: spare values are 0.0 (`src/rinex.c:2851`, `2870`, `2892`).
@@ -658,7 +670,7 @@ pub fn write_glonass_ephemeris(
         utc_tow
     };
     let toe = eph.toe.gps_to_utc();
-    let sep = write_record_start(out, !is_v2, eph.satellite, toe.to_calendar())?;
+    let sep = write_record_start(out, !is_v2, eph.satellite, toe)?;
     let [px, py, pz] = eph.position.map(|value| value / KILO);
     let [vx, vy, vz] = eph.velocity.map(|value| value / KILO);
     let [ax, ay, az] = eph.acceleration.map(|value| value / KILO);

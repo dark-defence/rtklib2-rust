@@ -1181,6 +1181,57 @@ fn glonass_record_of_version_2() {
     assert_eq!(text, expected);
 }
 
+/// A record time whose second prints as 60 goes to the next minute (KD-TX1 of
+/// `rtklib2_core::time`). C takes `time2epoch` with no carry and prints the second with
+/// `%02.0f` (version 3 form) or `%04.1f` (version 2 form), `src/rinex.c:2794-2810` and
+/// `2954-2964`, so it prints `60` or `60.0` here. Expected values: by hand, a second is
+/// below 60; no C result. A second below the edge keeps the text of C. GLONASS: time of
+/// ephemeris in UTC; GPS time 06:16:13 is UTC 06:15:59 in 2008 (14 s).
+#[test]
+fn record_time_that_prints_as_60_goes_to_the_next_minute() {
+    let gps_base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+    let gps = |version: u16, kind: NavFileKind, systems: &[System], fraction: f64| {
+        let mut eph = made_up(System::Gps, 5, GroupDelay::Tgd(-0.5));
+        eph.toc = gps_base + fraction;
+        record_text(&header(version, kind, systems), &eph).1
+    };
+    for (fraction, text) in [
+        (0.5, "G05 2011 01 01 00 00 00"),
+        (0.4, "G05 2010 12 31 23 59 59"),
+    ] {
+        let out = gps(304, NavFileKind::Mixed, &ALL_SYSTEMS, fraction);
+        assert!(out.starts_with(text), "{out}");
+    }
+    for (fraction, text) in [
+        (0.95, " 5 11 01 01 00 00 00.0"),
+        (0.9, " 5 10 12 31 23 59 59.9"),
+    ] {
+        let out = gps(211, NavFileKind::Mixed, &[System::Gps], fraction);
+        assert!(out.starts_with(text), "{out}");
+    }
+    let glonass_base = time([2008.0, 5.0, 26.0, 6.0, 16.0, 13.0]);
+    let glonass = |version: u16, fraction: f64| {
+        let mut eph = made_up_glonass();
+        eph.toe = glonass_base + fraction;
+        let h = header(version, NavFileKind::Glonass, &[System::Glonass]);
+        glonass_text(&h, &eph).1
+    };
+    for (fraction, text) in [
+        (0.5, "R05 2008 05 26 06 16 00"),
+        (0.4, "R05 2008 05 26 06 15 59"),
+    ] {
+        let out = glonass(304, fraction);
+        assert!(out.starts_with(text), "{out}");
+    }
+    for (fraction, text) in [
+        (0.95, " 5 08 05 26 06 16 00.0"),
+        (0.9, " 5 08 05 26 06 15 59.9"),
+    ] {
+        let out = glonass(211, fraction);
+        assert!(out.starts_with(text), "{out}");
+    }
+}
+
 #[test]
 fn glonass_record_gates_and_kinds() {
     let eph = made_up_glonass();
