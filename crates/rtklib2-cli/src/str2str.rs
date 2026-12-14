@@ -580,13 +580,34 @@ mod tests {
 
     #[test]
     fn options_not_supported_yet() {
-        for name in UNSUPPORTED {
+        // C options of `main` that this program does not have
+        // (`app/consapp/str2str/str2str.c` lines 318-368).
+        let names = [
+            "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px",
+            "-a", "-i", "-o", "-l", "-x", "-t", "-fl", "--daemon", "--deamon",
+        ];
+        for name in names {
             assert_eq!(
                 error_of(&[name, "1004"]),
                 format!("option not supported yet: {name}")
             );
         }
-        assert_eq!(UNSUPPORTED.len(), 21);
+    }
+
+    #[test]
+    fn in_and_out_check_their_direction() {
+        // `udpcli` is output only and `udpsvr` input only (help of
+        // `app/consapp/str2str/str2str.c` lines 76-77).
+        assert_eq!(
+            error_of(&["-in", "udpcli://192.0.2.7:1"]),
+            "-in: stream udpcli cannot be used as input"
+        );
+        assert_eq!(
+            error_of(&["-out", "udpsvr://:1"]),
+            "-out: stream udpsvr cannot be used as output"
+        );
+        let (options, _) = run_options(&["-in", "udpsvr://:1"]);
+        assert_eq!(options.config.input.path, StreamPath::UdpServer { port: 1 });
     }
 
     #[test]
