@@ -563,3 +563,72 @@ pub fn scan(
         seen: collected.seen,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The seven systems of `convbin` without `-y`.
+    const ALL: [System; 7] = [
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::Sbas,
+        System::BeiDou,
+        System::Navic,
+    ];
+
+    // Expected values are worked by hand from the `if` chain of `convrnx`
+    // (`src/convrnx.c:1479-1487`).
+
+    #[test]
+    fn the_version_limits_the_systems() {
+        use System::{BeiDou, Galileo, Glonass, Gps, Navic, Qzss, Sbas};
+        let rows: [(u16, &[System]); 8] = [
+            (200, &[Gps, Glonass, Sbas]),
+            (210, &[Gps, Glonass, Sbas]),
+            (211, &[Gps, Glonass, Galileo, Sbas]),
+            (212, &[Gps, Glonass, Galileo, Sbas, BeiDou]),
+            (300, &[Gps, Glonass, Galileo, Sbas]),
+            (301, &[Gps, Glonass, Galileo, Sbas, BeiDou]),
+            (302, &[Gps, Glonass, Galileo, Qzss, Sbas, BeiDou]),
+            (303, &[Gps, Glonass, Galileo, Qzss, Sbas, BeiDou, Navic]),
+        ];
+        for (version, expected) in rows {
+            assert_eq!(systems_for_version(version, &ALL), expected, "{version}");
+        }
+        // Only the given systems stay, in the given order.
+        assert_eq!(
+            systems_for_version(211, &[System::Galileo, System::Qzss, System::Gps]),
+            [System::Galileo, System::Gps]
+        );
+        assert!(systems_for_version(304, &[]).is_empty());
+    }
+
+    #[test]
+    fn up_to_version_2_10_two_frequencies_stay() {
+        assert_eq!(frequencies_for_version(210, 6), 2);
+        assert_eq!(frequencies_for_version(210, 7), 2);
+        assert_eq!(frequencies_for_version(210, 1), 1);
+        assert_eq!(frequencies_for_version(211, 6), 6);
+        assert_eq!(frequencies_for_version(304, 3), 3);
+    }
+
+    #[test]
+    fn glonass_slots_are_the_slots_with_a_channel_in_order() {
+        // The table holds channel + 8; 0 is no channel. Slot 3 has channel -7, slot 10 has
+        // channel 0 (stored as 8), slot 27 has channel 6.
+        let mut table = [0; GLONASS_SLOTS];
+        table[2] = 1;
+        table[9] = 8;
+        table[26] = 14;
+        assert_eq!(
+            glonass_slots(&table, &[System::Gps, System::Glonass]),
+            [(3, -7), (10, 0), (27, 6)]
+        );
+        // Without GLONASS in the systems there is no slot (`opt->navsys&SYS_GLO`).
+        assert!(glonass_slots(&table, &[System::Gps]).is_empty());
+        assert!(glonass_slots(&[0; GLONASS_SLOTS], &ALL).is_empty());
+    }
+}
