@@ -49,6 +49,7 @@
 mod decoder;
 mod encoder;
 mod eph;
+mod eph_encode;
 mod frame;
 mod station;
 mod station_encode;
