@@ -10,6 +10,7 @@ use super::frame::Rtcm3Frame;
 use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
 use super::msm::{TYPE_MSM_FIRST, TYPE_MSM_LAST};
 use super::obs::ObsState;
+use super::options::Rtcm3Options;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
@@ -96,8 +97,8 @@ pub struct Rtcm3Decoder {
     /// C `rtcm->obsflag`: the last observation message of an epoch was complete. Written by
     /// the observation decoders.
     pub(super) obs_complete: bool,
-    /// C option `-STA=`: only this station id is decoded.
-    pub(super) station_filter: Option<u16>,
+    /// C `rtcm->opt`: the receiver options, read by every message decoder.
+    pub(super) options: Rtcm3Options,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
     /// The epoch under construction, the phase and lock time state of each satellite and
@@ -136,10 +137,17 @@ impl Rtcm3Decoder {
         })
     }
 
-    /// Sets the station filter, C option `-STA=<id>` (`src/rtcm3.c:283-285`): a station
-    /// message of another id is an error. `None` takes every station.
-    pub fn set_station_filter(&mut self, id: Option<u16>) {
-        self.station_filter = id;
+    /// Sets the receiver options, C `rtcm->opt` (`src/rtcm.c:216-230`). They hold for
+    /// every later frame; C may change the text at any time too. Default options give the
+    /// decoder of C with an empty option text. Use [`Rtcm3Options::from_options`] to read
+    /// the C text.
+    pub fn set_options(&mut self, options: Rtcm3Options) {
+        self.options = options;
+    }
+
+    /// The receiver options of the decoder.
+    pub fn options(&self) -> &Rtcm3Options {
+        &self.options
     }
 
     /// The station data decoded so far, C `rtcm->sta`.
@@ -176,7 +184,7 @@ impl Rtcm3Decoder {
     /// C `test_staid` (`src/rtcm3.c:277-299`): `false` when the message must be dropped.
     pub(super) fn test_station_id(&mut self, id: u16) -> bool {
         // option -STA= (283-285)
-        if self.station_filter.is_some_and(|wanted| wanted != id) {
+        if self.options.station.is_some_and(|wanted| wanted != id) {
             return false;
         }
         // save the station id (287-289)
@@ -237,11 +245,15 @@ mod tests {
     #[test]
     fn station_filter_drops_other_stations() {
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_station_filter(Some(611));
+        decoder.set_options(Rtcm3Options {
+            station: Some(611),
+            ..Rtcm3Options::default()
+        });
+        assert_eq!(decoder.options().station, Some(611));
         assert!(decoder.decode_frame(&frame_1005(612)).is_err());
         assert_eq!(decoder.station_id, 0);
         assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
-        decoder.set_station_filter(None);
+        decoder.set_options(Rtcm3Options::default());
         assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
     }
 
