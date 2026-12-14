@@ -377,6 +377,21 @@ fn each_rule_hits_its_made_up_line() {
         ("Task Record", "G3"),
         ("slice S0", "G3"),
         ("design, section 0", "G3"),
+        ("design section 0", "G3"),
+        ("coordinator", "G2"),
+        ("Implementers", "G2"),
+        ("reviewer", "G2"),
+        ("tester", "G2"),
+        ("amendment", "G2"),
+        ("Epic", "G2"),
+        ("milestones", "G2"),
+        ("docs/engineering", "G4"),
+        ("docs/superpowers", "G4"),
+        ("RTKLIB_REPORT", "G4"),
+        ("AGENTS.md", "G4"),
+        (".agents/", "G4"),
+        ("comments 0000", "G6"),
+        ("questions Q0", "G7"),
         ("see CLAUDE.md", "G4"),
         ("(WP0)", "G5"),
         ("(P0.0)", "G5"),
@@ -394,6 +409,19 @@ fn near_misses_give_no_hit() {
     let lines = [
         "RR-",
         "rr-0",
+        "replanner",
+        "xWP0",
+        "WP0x",
+        "xP0.0",
+        "P0.0x",
+        "comment 000",
+        "xcomment 0000",
+        "comment 0000x",
+        "question q0",
+        "xquestion Q0",
+        "question Q0x",
+        "xA0.0",
+        "A0.0x",
         "Rr-0",
         "Receiver Operator",
         "operator",
@@ -454,24 +482,27 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
     for fixed in FIXED_FILES {
         assert!(files.iter().any(|f| f == fixed), "{fixed}");
     }
-    assert!(
-        files
-            .iter()
-            .any(|f| f == "crates/rtklib2/tests/pipeline.rs")
-    );
+    for walked in [
+        ".github/workflows/ci.yml",
+        "crates/rtklib2/Cargo.toml",
+        "crates/rtklib2/tests/pipeline.rs",
+    ] {
+        assert!(files.iter().any(|f| f == walked), "{walked}");
+    }
 }
 
 #[test]
 fn walk_skips_build_output_folders() {
     let base = std::env::temp_dir().join(format!("public_text_walk_{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    for dir in ["part/target/deep", "part/src"] {
+    for dir in ["part/target/deep", "part/targets", "part/src"] {
         fs::create_dir_all(base.join(dir)).expect("make folder");
     }
     for file in [
         "part/target/deep/a.rs",
         "part/target/b.rs",
         "part/src/c.rs",
+        "part/targets/e.rs",
         "part/d.txt",
     ] {
         fs::write(base.join(file), "x").expect("make file");
@@ -479,5 +510,6 @@ fn walk_skips_build_output_folders() {
     let mut out = Vec::new();
     walk(&base, "part", keep_sources, &mut out);
     fs::remove_dir_all(&base).expect("remove folder");
-    assert_eq!(out, vec!["part/src/c.rs".to_string()]);
+    out.sort();
+    assert_eq!(out, ["part/src/c.rs", "part/targets/e.rs"]);
 }
