@@ -41,7 +41,8 @@ impl<'a> InputStream<'a> {
     /// A stream with no input open and no time. The decoder takes the code choice of the
     /// receiver options (`-MULTICODE`) and the slot rule of C: one signal for each slot of
     /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), so pass 1 and the
-    /// replay see the epochs of C.
+    /// replay see the codes and values of the epochs of C (the LLI of two codes of one slot
+    /// can differ: K1 of `crate::ubx::rawx`).
     pub(crate) fn new(format: InputFormat, options: &ConvertOptions) -> InputStream<'a> {
         let choice = CodeChoice::from_options(&options.receiver_options);
         let decoder = match format {
