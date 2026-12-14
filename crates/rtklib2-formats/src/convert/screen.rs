@@ -67,6 +67,20 @@ pub(crate) fn screen_time(
         && end.is_none_or(|end| time - end < tolerance)
 }
 
+/// Whether a time passes the screen of the library function `screent`. C: `screent`,
+/// `src/rtkcmn.c:3145-3150`: the same test as [`screen_time`] with the default
+/// tolerance of 0.025 s (`DTTOL`, `src/rtklib.h:260`); no option tolerance applies.
+/// `convnav` uses it for navigation records (`src/convrnx.c:1124`).
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn screent(
+    time: Time,
+    start: Option<Time>,
+    end: Option<Time>,
+    interval: Option<f64>,
+) -> bool {
+    screen_time(time, start, end, interval, 0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +180,20 @@ mod tests {
         assert!(screen_time(at(99.98), start, None, None, -1.0));
         // The tolerance of 0.005 keeps neither.
         assert!(!screen_time(at(99.98), start, None, None, 0.005));
+    }
+
+    #[test]
+    fn screent_keeps_the_c_bounds() {
+        // `src/rtkcmn.c:3147-3149`, `DTTOL` 0.025; no value sits on an exact bound
+        let start = Some(at(100.0));
+        let end = Some(at(200.0));
+        assert!(screent(at(99.976), start, None, None));
+        assert!(!screent(at(99.974), start, None, None));
+        assert!(screent(at(200.024), None, end, None));
+        assert!(!screent(at(200.026), None, end, None));
+        // interval 30: (30.02 + 0.025) % 30 = 0.045 <= 0.05, (30.03 + 0.025) % 30 = 0.055
+        assert!(screent(at(30.02), None, None, Some(30.0)));
+        assert!(!screent(at(30.03), None, None, Some(30.0)));
+        assert!(screent(at(1.0), None, None, None));
     }
 }
