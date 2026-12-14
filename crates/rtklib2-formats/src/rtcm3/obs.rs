@@ -332,8 +332,9 @@ mod tests {
         assert_eq!(signals[0].lli, 1);
     }
 
-    /// The channel table keeps the first channel (`src/rtcm3.c:670-672`): the field is
-    /// `fcn+7` and the table `fcn+8`, so a field of 0 is channel -7.
+    /// The channel table keeps the first channel (`src/rtcm3.c:670-672`); it holds the
+    /// channel + 8, so channel -7 is 1 and 0 is "none". Slots 0 and 33 (outside the table),
+    /// a channel below -7 and a satellite that is not GLONASS give no value.
     #[test]
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();
@@ -345,6 +346,8 @@ mod tests {
         assert_eq!(decoder.glonass_channel(glonass(4)), Some(24));
         decoder.store_glonass_channel(0, 1);
         decoder.store_glonass_channel(33, 1);
+        decoder.store_glonass_channel(5, -9);
+        assert_eq!(decoder.glonass_channel(glonass(1)), None);
         assert_eq!(decoder.glonass_channel(glonass(5)), None);
         assert_eq!(decoder.glonass_channel(gps(4)), None);
     }
