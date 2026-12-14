@@ -3,12 +3,15 @@
 //! The RTCM 3 encoder: the state of C `rtcm_t` for encoding and the dispatch of
 //! `encode_rtcm3`.
 
+use super::eph::{EphemerisTables, FNAV_CODE};
 use super::frame::Rtcm3Frame;
 use super::station::{
     STATION_ID_BITS, StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
 use crate::navmsg::bits::BitWriter;
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
+use rtklib2_core::sat::{Satellite, System};
 
 /// Largest station id: the id has 12 bits (`setbitu(...,12,rtcm->staid)`,
 /// `src/rtcm3e.c:535`).
@@ -20,6 +23,11 @@ const REASON_STATION_ID: &str = "station id is above 4095";
 /// The reason of the error for a message number with no encoder: C `encode_rtcm3` gives 0
 /// (`src/rtcm3e.c:2704-2827`).
 const REASON_NUMBER: &str = "no encoder for this message number";
+
+/// The reason of the error of an ephemeris message with no record to write: C gives no frame
+/// when the last satellite is of another system or its table slot holds another satellite
+/// (`src/rtcm3e.c:826-828`, `897-899`).
+pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite for this message";
 
 /// Encodes RTCM 3 messages. It holds the state that C keeps in one `rtcm_t` for encoding,
 /// the station id and the station data, and writes a message as a [`Rtcm3Frame`].
@@ -85,6 +93,10 @@ pub struct Rtcm3Encoder {
     pub(super) station_id: u16,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
+    /// C `rtcm->nav.eph` and `rtcm->nav.geph`.
+    pub(super) ephemerides: EphemerisTables,
+    /// C `rtcm->ephsat`: the satellite of the last stored ephemeris.
+    pub(super) ephemeris_satellite: Option<Satellite>,
 }
 
 impl Rtcm3Encoder {
@@ -120,6 +132,32 @@ impl Rtcm3Encoder {
     /// The station data.
     pub fn station(&self) -> &StationInfo {
         &self.station
+    }
+
+    /// Stores a Kepler ephemeris and makes its satellite the one that the ephemeris messages
+    /// write (C `rtcm->nav.eph[sat-1]` and `rtcm->ephsat`, as `src/streamsvr.c:213-217`).
+    ///
+    /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table of
+    /// message 1045, any other to the table of message 1046 (C `set`,
+    /// `util/rnx2rtcm/rnx2rtcm.c:136`).
+    pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
+        let satellite = ephemeris.satellite;
+        let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
+        self.ephemerides.put_kepler(ephemeris, fnav);
+        self.ephemeris_satellite = Some(satellite);
+    }
+
+    /// Stores a GLONASS ephemeris and makes its satellite the one that the ephemeris messages
+    /// write (C `rtcm->nav.geph[prn-1]` and `rtcm->ephsat`, as `src/streamsvr.c:209-211`).
+    ///
+    /// A record of a satellite of another system is ignored, as C ignores it
+    /// (`util/rnx2rtcm/rnx2rtcm.c:156`).
+    pub fn set_glonass_ephemeris(&mut self, ephemeris: GlonassEphemeris) {
+        if ephemeris.satellite.system() != System::Glonass {
+            return;
+        }
+        self.ephemeris_satellite = Some(ephemeris.satellite);
+        self.ephemerides.put_glonass(ephemeris);
     }
 
     /// Encodes the message `number` from the state of the encoder and makes its frame
