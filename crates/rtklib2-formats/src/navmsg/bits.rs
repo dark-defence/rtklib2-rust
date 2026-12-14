@@ -11,7 +11,9 @@
 //! `get_bits_parts`, of the reference commit. It also owns the exact power of two `p2_neg`,
 //! the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
 //! CRC-24Q `crc24q` (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule
-//! `week_of_toe`, which more than one decoder needs.
+//! `week_of_toe`, which more than one decoder needs. For the RTCM 3 encoder it ports
+//! `setbits` (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter`
+//! for the index `i` of the C encoders.
 //!
 //! Known difference from C: the C functions read and write outside the buffer when
 //! the position is too large and take `int` arguments; these functions give `None`

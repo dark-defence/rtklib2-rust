@@ -1,6 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The RTCM 3 frame: split a byte stream into frames and check the CRC-24Q.
+//! The RTCM 3 frame: split a byte stream into frames and check the CRC-24Q, or give the
+//! bytes of a frame with its CRC-24Q (`gen_rtcm3`, `src/rtcm.c:383-421`).
 //!
 //! The frame layout is the one of C `input_rtcm3` (`src/rtcm.c:278-307`): the byte 0xD3, 6
 //! reserved bits, a 10-bit payload length, the payload and 3 bytes of CRC-24Q over all
