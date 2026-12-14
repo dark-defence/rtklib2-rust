@@ -50,6 +50,7 @@
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
 
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -171,6 +172,27 @@ impl ServerStatus {
             }
         }
         text
+    }
+}
+
+/// A stream or a log of the server, in [`Error::SameFile`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileRole {
+    /// A stream: 0 is the input, 1 to 4 the outputs.
+    Stream(usize),
+    /// The log of a stream: 0 is the input, 1 to 4 the outputs.
+    Log(usize),
+}
+
+impl fmt::Display for FileRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            FileRole::Stream(0) => write!(f, "input"),
+            FileRole::Stream(number) => write!(f, "output {number}"),
+            FileRole::Log(0) => write!(f, "input log"),
+            FileRole::Log(number) => write!(f, "output {number} log"),
+        }
     }
 }
 
