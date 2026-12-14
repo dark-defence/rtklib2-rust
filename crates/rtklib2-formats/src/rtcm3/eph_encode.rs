@@ -23,13 +23,18 @@
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, round_i64};
 use super::eph::{
-    P2_5, P2_6, P2_19, P2_29, P2_31, P2_33, P2_34, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66,
+    FIT_1019_H, FIT_1044_H, P2_5, P2_6, P2_19, P2_29, P2_31, P2_33, P2_34, P2_43, P2_46, P2_50,
+    P2_55, P2_59, P2_66, QZSS_PRN_OFFSET, TIME_UNIT_16, TYPE_1019, TYPE_1044,
 };
+use super::frame::NUMBER_BITS;
 use crate::Error;
 use crate::navmsg::bits::{BitWriter, SC2RAD};
 use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
+
+/// The GPS week field has 10 bits (`eph->week%1024`, `src/rtcm3e.c:829`, `1099`).
+const GPS_WEEK_MODULO: i32 = 1024;
 
 /// The reason of the error for a value that the rounded field cannot hold.
 const REASON_FIELD: &str = "ephemeris value is outside the field of the message";
@@ -184,6 +189,87 @@ fn tgd_first(eph: &Ephemeris) -> f64 {
         // The other kinds have no `tgd[0]` of the Kepler record: C holds 0 there.
         _ => 0.0,
     }
+}
+
+impl Rtcm3Encoder {
+    /// Message 1019: the GPS ephemeris (C `encode_type1019`, `src/rtcm3e.c:817-885`).
+    pub(super) fn encode_1019(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        let eph = self.stored_kepler(TYPE_1019, System::Gps, false)?;
+        let r = Rounder { number: TYPE_1019 };
+        let k = Kepler::new(&r, eph, &GPS_SCALES)?;
+        let toe = r.round(eph.toes / TIME_UNIT_16)?;
+        let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_16)?;
+        let tgd = r.round(tgd_first(eph) / P2_31)?;
+        writer.unsigned(NUMBER_BITS, u32::from(TYPE_1019));
+        writer.unsigned(6, u32::from(eph.satellite.prn()));
+        writer.unsigned(10, (eph.week % GPS_WEEK_MODULO) as u32);
+        writer.unsigned(4, u32::from(eph.sva));
+        writer.unsigned(2, eph.code as u32);
+        writer.signed(14, k.idot);
+        writer.unsigned(8, eph.iode as u32);
+        writer.unsigned(16, toc as u32);
+        writer.signed(8, k.clock[2]);
+        writer.signed(16, k.clock[1]);
+        writer.signed(22, k.clock[0]);
+        writer.unsigned(10, eph.iodc as u32);
+        writer.signed(16, k.crs);
+        write_orbit(writer, &k, toe, 16);
+        writer.signed(8, tgd);
+        writer.unsigned(6, eph.svh);
+        writer.unsigned(1, eph.flag as u32);
+        writer.unsigned(1, u32::from(eph.fit > FIT_1019_H[0]));
+        Ok(())
+    }
+}
+
+impl Rtcm3Encoder {
+    /// Message 1044: the QZSS ephemeris (C `encode_type1044`, `src/rtcm3e.c:1087-1154`).
+    pub(super) fn encode_1044(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        let eph = self.stored_kepler(TYPE_1044, System::Qzss, false)?;
+        let r = Rounder { number: TYPE_1044 };
+        let k = Kepler::new(&r, eph, &GPS_SCALES)?;
+        let toe = r.round(eph.toes / TIME_UNIT_16)?;
+        let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_16)?;
+        let tgd = r.round(tgd_first(eph) / P2_31)?;
+        writer.unsigned(NUMBER_BITS, u32::from(TYPE_1044));
+        writer.unsigned(4, u32::from(eph.satellite.prn()) - QZSS_PRN_OFFSET);
+        writer.unsigned(16, toc as u32);
+        writer.signed(8, k.clock[2]);
+        writer.signed(16, k.clock[1]);
+        writer.signed(22, k.clock[0]);
+        writer.unsigned(8, eph.iode as u32);
+        writer.signed(16, k.crs);
+        write_orbit(writer, &k, toe, 16);
+        writer.signed(14, k.idot);
+        writer.unsigned(2, eph.code as u32);
+        writer.unsigned(10, (eph.week % GPS_WEEK_MODULO) as u32);
+        writer.unsigned(4, u32::from(eph.sva));
+        writer.unsigned(6, eph.svh);
+        writer.signed(8, tgd);
+        writer.unsigned(10, eph.iodc as u32);
+        writer.unsigned(1, u32::from(eph.fit > FIT_1044_H[0]));
+        Ok(())
+    }
+}
+
+/// Writes the fields that follow `crs` in 1019, 1044, 1045 and 1046, from `deln` to the
+/// rate of the ascending node `omgd` (`src/rtcm3e.c:865-878`, `1130-1143`, `1204-1217`,
+/// `1275-1288`). The time of ephemeris `toe` has `toe_bits` bits.
+fn write_orbit(writer: &mut BitWriter, k: &Kepler, toe: i32, toe_bits: usize) {
+    writer.signed(16, k.deln);
+    writer.signed(32, k.m0);
+    writer.signed(16, k.cuc);
+    writer.unsigned(32, k.e);
+    writer.signed(16, k.cus);
+    writer.unsigned(32, k.sqrt_a);
+    writer.unsigned(toe_bits, toe as u32);
+    writer.signed(16, k.cic);
+    writer.signed(32, k.omg0);
+    writer.signed(16, k.cis);
+    writer.signed(32, k.i0);
+    writer.signed(16, k.crc);
+    writer.signed(32, k.omg);
+    writer.signed(24, k.omgd);
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! The RTCM 3 encoder: the state of C `rtcm_t` for encoding and the dispatch of
 //! `encode_rtcm3`.
 
-use super::eph::{EphemerisTables, FNAV_CODE};
+use super::eph::{EphemerisTables, FNAV_CODE, TYPE_1019, TYPE_1044};
 use super::frame::Rtcm3Frame;
 use super::station::{
     STATION_ID_BITS, StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
@@ -179,6 +179,8 @@ impl Rtcm3Encoder {
             TYPE_1008 => self.encode_1008(&mut writer),
             TYPE_1033 => self.encode_1033(&mut writer),
             TYPE_1230 => self.encode_1230(&mut writer),
+            TYPE_1019 => self.encode_1019(&mut writer)?,
+            TYPE_1044 => self.encode_1044(&mut writer)?,
             _ => {
                 return Err(Error::Rtcm3 {
                     number,
