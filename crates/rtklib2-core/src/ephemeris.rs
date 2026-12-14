@@ -206,6 +206,21 @@ pub enum GroupDelay {
     },
 }
 
+impl GroupDelay {
+    /// The values of the C array `tgd` of `eph_t` that a Kepler record fills:
+    /// `[tgd[0], tgd[1]]`. A value that the kind has not is 0, as in C, where a record
+    /// starts with zeros (`eph0`, `src/rtcm.c:70`). The GLONASS kind gives `[0.0, 0.0]`:
+    /// its `dtaun` is a field of `geph_t` in C, not `tgd`.
+    pub fn to_tgd(self) -> [f64; 2] {
+        match self {
+            GroupDelay::Tgd(tgd) => [tgd, 0.0],
+            GroupDelay::Galileo { e1_e5a, e1_e5b } => [e1_e5a, e1_e5b],
+            GroupDelay::BeiDou { tgd1, tgd2 } => [tgd1, tgd2],
+            GroupDelay::Glonass { .. } => [0.0, 0.0],
+        }
+    }
+}
+
 /// A broadcast ephemeris record with a Kepler orbit: GPS, Galileo, BeiDou, QZSS or NavIC.
 /// A record decoded from an RTCM 3 message 1019 with a PRN of 40 or more is of an SBAS
 /// satellite, as in C (`src/rtcm3.c:851-852`); its fields have the meaning of GPS.
