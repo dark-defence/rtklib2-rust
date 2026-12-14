@@ -1782,11 +1782,12 @@ mod tests {
 
     #[test]
     fn blocks_read_at_the_stop_are_counted() {
-        // The input and the read back of output 1 wait in `read` on one gate. The stop
-        // flag is set, then the gate opens: each read gives a block after the stop. No
-        // block is written after the stop (KD-SV4), and each is in the counts of every
-        // stream that it goes to. C does not write an input block that it reads after
-        // the stop either (`src/streamsvr.c` line 507).
+        // The input and the read back of output 1 wait in `read` on one gate, each with
+        // two blocks to give. The stop flag is set, then the gate opens: each read gives
+        // a block after the stop, and no thread reads again. No block is written after
+        // the stop (KD-SV4), and each is in the counts of every stream that it goes to.
+        // C does not write an input block that it reads after the stop either
+        // (`src/streamsvr.c` line 507).
         let gate = Gate::closed();
         let (mut input, input_probe) = test_stream();
         input.read_gate = Some(Arc::clone(&gate));
@@ -1795,7 +1796,9 @@ mod tests {
         let (input_log, input_log_probe) = test_stream();
         let (output_log, output_log_probe) = test_stream();
         input_probe.give(&block(1));
+        input_probe.give(&block(3));
         output_probe.give(&block(2));
+        output_probe.give(&block(4));
         let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
         config.relay_back = Some(1);
         let logs = vec![Some(boxed(input_log)), Some(boxed(output_log))];
@@ -1812,6 +1815,8 @@ mod tests {
         let status = stopper.join().expect("stop thread");
         assert_eq!(status.streams[0].bytes_read, TEST_BLOCK as u64);
         assert_eq!(status.streams[1].bytes_read, TEST_BLOCK as u64);
+        assert_eq!(input_probe.to_read.lock().unwrap().len(), 1);
+        assert_eq!(output_probe.to_read.lock().unwrap().len(), 1);
         for probe in [
             &input_probe,
             &output_probe,
