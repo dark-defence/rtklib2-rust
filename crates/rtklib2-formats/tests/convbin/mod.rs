@@ -26,8 +26,7 @@
 //!
 //! # What the writer does that is not ported, and why it has no effect on run 1
 //!
-//! Run 1 of the local data set uses none of these, so the
-//! file has no such record or change:
+//! Run 1 of the local data set uses none of these, so the file has no such record or change:
 //!
 //! * the phase shift `dL` (`src/rinex.c:2550`): convbin never sets `phshift`
 //!   (`src/convrnx.c:851-852`), so every shift is 0;

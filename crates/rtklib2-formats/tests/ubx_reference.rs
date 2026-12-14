@@ -388,7 +388,7 @@ fn local_glonass_records() {
     // set must have records, so the loop below cannot pass on an empty set. The number
     // of records and the lines left check the parser and the file against the record
     // script, which takes both counts from the same body lines
-    // (`testdata/reference/commands.txt`, N07: lines divided by 4 and lines modulo 4);
+    // (`testdata-local/reference/data-sets.txt`, N07: lines divided by 4 and lines modulo 4);
     // the number of ephemeris events is the check of the decoder.
     assert!(record.count("N07")[0] > 0, "G1 the file has no records");
     assert!(
@@ -1318,9 +1318,9 @@ fn local_live_inputs_304() {
     );
 }
 
-/// What differs between the navigation files that the tests read (runs 2 and 6 of section
-/// 10 of `testdata/reference/commands.txt`): the file, the id of the count of its records
-/// per system, and whether the GLONASS records of the file have `dtaun`.
+/// What differs between the navigation files that the tests read (runs 2 and 6 of the local
+/// data set): the file, the id of the count of its records per system, and whether the
+/// GLONASS records of the file have `dtaun`.
 struct NavRun {
     /// The navigation file, relative to the local folder.
     relative: fn(&str) -> String,

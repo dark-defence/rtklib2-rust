@@ -284,8 +284,9 @@ pub const POS_COLUMN_NAMES: [&str; POS_COLUMNS] = [
 /// The columns of the six standard deviations (`sdn` to `sdun`) in a solution line.
 pub const POS_DEVIATION_COLUMNS: std::ops::Range<usize> = 7..13;
 
-/// Bound of a standard deviation (m): the `.pos` file prints 4 decimals (one print step is 0.0001
-/// m); the margin covers the `float` storage of C (K10 of `rtklib2_formats::pos`). `untested`.
+/// Bound of a standard deviation (m): the `.pos` file prints 4 decimals (one print step is
+/// 0.0001 m); the margin covers the `float` storage of C (K10 of `rtklib2_formats::pos`).
+/// `untested`.
 pub const DEVIATION_BOUND: f64 = 0.0001 + 1e-9;
 
 /// The 15 whitespace separated fields of a solution line, as text.

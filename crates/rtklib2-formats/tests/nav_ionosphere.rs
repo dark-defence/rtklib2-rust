@@ -127,12 +127,13 @@ GAL    .1500D+02  .2500D-01 -.1000D-02                  IONOSPHERIC CORR
 }
 
 /// I1: the ionosphere values of the decoders are those of the ION lines of the 3.04
-/// navigation file of the C run 2 (`-v 3.04 -oi`). GPS is the last `Klobuchar` event, QZSS
-/// the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`, Galileo the value of
-/// `SfrbxDecoder::galileo_ionosphere` at the end of the log (`ai` only). C writes the
-/// header at the end of the log from the last stored values (`src/convrnx.c:917-933`). The
-/// lines of a system exist if and only if the decoder gave values and one of the written
-/// values is not 0 (`src/rinex.c:2614`, three Galileo values: `src/rinex.c:2636`).
+/// navigation file of run 2 of the local data set (`-v 3.04 -oi`). GPS is the last
+/// `Klobuchar` event, QZSS the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`,
+/// Galileo the value of `SfrbxDecoder::galileo_ionosphere` at the end of the log (`ai`
+/// only). C writes the header at the end of the log from the last stored values
+/// (`src/convrnx.c:917-933`). The lines of a system exist if and only if the decoder gave
+/// values and one of the written values is not 0 (`src/rinex.c:2614`, three Galileo
+/// values: `src/rinex.c:2636`).
 #[test]
 #[ignore = "local data"]
 fn local_nav_ionosphere_304() {

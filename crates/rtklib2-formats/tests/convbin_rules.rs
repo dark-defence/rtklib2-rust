@@ -748,7 +748,7 @@ fn decode_ubx_log_keeps_the_epochs_in_log_order() {
 /// the time of the epoch. The same formula, `week + (w - week + 1) / 1024 * 1024` with C
 /// integer division, gives the full week; the two agree only when the clock and the
 /// epoch are in the same window of 1024 weeks (section 10 of
-/// `testdata/reference/commands.txt` gives the window of the real run). Without a clock
+/// `testdata/reference/commands.txt`, "GPS week", gives the window). Without a clock
 /// the test asserts what the formula gives for the time of the epoch: the week bits 976
 /// with `w` = 2000 give 976 + (2000 - 976 + 1) / 1024 * 1024 = 976 + 1024 = 2000, and with
 /// `w` = 3100 they give 976 + (3100 - 976 + 1) / 1024 * 1024 = 976 + 2048 = 3024. So the
