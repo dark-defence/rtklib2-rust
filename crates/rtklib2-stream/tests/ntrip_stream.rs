@@ -1,9 +1,10 @@
-//! Loopback tests of the NTRIP client stream (`NtripClientStream`). The test caster is a
-//! `TcpListener` on `127.0.0.1` port 0 that the test thread serves between the calls of
-//! the client. No test talks to another host.
+//! Loopback tests of the NTRIP client stream (`NtripClientStream`), opened by
+//! `open_stream` as `str2str` opens an input. The test caster is a `TcpListener` on
+//! `127.0.0.1` port 0 that the test thread serves between the calls of the client. No
+//! test talks to another host.
 //!
 //! The request texts come from the C `str2str` runs stored under `testdata/reference/`
-//! (`str2str_ntrip_request_a.txt` to `_c.txt`, made as the section of `commands.txt`
+//! (`str2str_ntrip_request_a.txt` to `_d.txt`, made as section 21 of `commands.txt`
 //! says). The answer rules (`rspntrip_c`, `src/stream.c` lines 1679-1734) are read from
 //! the C lines; no C run checks them.
 
@@ -12,9 +13,8 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rtklib2_stream::ntrip::NtripClientStream;
 use rtklib2_stream::path::{Direction, StreamPath, parse_stream};
-use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState};
+use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
 // This file serves the listener between client calls, so it needs no `accept_before`.
 #[allow(dead_code)]
@@ -34,16 +34,18 @@ fn options(proxy: Option<String>) -> StreamOptions {
     options
 }
 
-fn client(text: &str, proxy: Option<String>) -> NtripClientStream {
+/// The client of a stream text, opened as `str2str` opens an input stream.
+fn client(text: &str, proxy: Option<String>) -> Box<dyn ByteStream> {
     let (path, _) = parse_stream(text, Direction::Input).expect("path");
-    let StreamPath::NtripClient(path) = path else {
-        panic!("not an NTRIP client path: {text}");
-    };
-    NtripClientStream::new(&path, &options(proxy)).expect("client")
+    assert!(
+        matches!(path, StreamPath::NtripClient(_)),
+        "not an NTRIP client path: {text}"
+    );
+    open_stream(&path, Direction::Input, &options(proxy)).expect("client")
 }
 
 /// A client for `ntrip://127.0.0.1:<port>/<mountpoint>`.
-fn local_client(listener: &TcpListener, mountpoint: &str) -> NtripClientStream {
+fn local_client(listener: &TcpListener, mountpoint: &str) -> Box<dyn ByteStream> {
     let port = listener.local_addr().expect("address").port();
     client(&format!("ntrip://127.0.0.1:{port}{mountpoint}"), None)
 }
@@ -54,22 +56,25 @@ fn listener() -> TcpListener {
     listener
 }
 
-/// Reads up to and including the empty line that ends a request.
+/// Reads the request: up to and including the empty line that ends it, or the bytes
+/// that came before a close or a silence of `TIMEOUT`. The caller compares them.
 fn read_request(stream: &mut TcpStream) -> Vec<u8> {
     stream.set_read_timeout(Some(TIMEOUT)).expect("timeout");
     let mut request = Vec::new();
     let mut byte = [0u8; 1];
     while !request.ends_with(b"\r\n\r\n") {
-        stream.read_exact(&mut byte).expect("request byte");
-        request.push(byte[0]);
+        match stream.read(&mut byte) {
+            Ok(1) => request.push(byte[0]),
+            _ => break,
+        }
     }
     request
 }
 
 /// Calls `read` of the client until a connection comes to `listener`, as the client
-/// connects inside its calls. Gives the connection and its request. Fails after
-/// `TIMEOUT`.
-fn serve(client: &mut NtripClientStream, listener: &TcpListener) -> (TcpStream, Vec<u8>) {
+/// connects inside its calls. Gives the connection and its request, or `None` when no
+/// connection came in `TIMEOUT`.
+fn try_serve(client: &mut dyn ByteStream, listener: &TcpListener) -> Option<(TcpStream, Vec<u8>)> {
     let start = Instant::now();
     let mut buffer = [0u8; 64];
     loop {
@@ -78,14 +83,21 @@ fn serve(client: &mut NtripClientStream, listener: &TcpListener) -> (TcpStream, 
             Ok((mut stream, _)) => {
                 stream.set_nonblocking(false).expect("blocking");
                 let request = read_request(&mut stream);
-                return (stream, request);
+                return Some((stream, request));
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                assert!(start.elapsed() < TIMEOUT, "no connection");
+                if start.elapsed() >= TIMEOUT {
+                    return None;
+                }
             }
             Err(error) => panic!("accept failed: {error}"),
         }
     }
+}
+
+/// [`try_serve`] for a connection that must come.
+fn serve(client: &mut dyn ByteStream, listener: &TcpListener) -> (TcpStream, Vec<u8>) {
+    try_serve(client, listener).expect("no connection")
 }
 
 /// Reads until `done` says so after a call; gives the bytes read. Fails after
@@ -130,13 +142,19 @@ fn request_equals_c_str2str() {
         ("ntrip://user:pw@caster.invalid/MOUNT", true, "b"),
         // Run with no user and no mountpoint: the source table request.
         ("ntrip://127.0.0.1:{port}", false, "c"),
+        // Through a proxy with the port text 02101, kept as typed in the URL.
+        ("ntrip://user:pw@caster.invalid:02101/MOUNT", true, "d"),
     ];
     for (text, use_proxy, run) in cases {
         let listener = listener();
         let port = listener.local_addr().expect("address").port();
         let proxy = use_proxy.then(|| format!("127.0.0.1:{port}"));
         let mut client = client(&text.replace("{port}", &port.to_string()), proxy);
-        let (_stream, request) = serve(&mut client, &listener);
+        // No connection or a cut request gives the bytes that came; the assert shows
+        // them against the C text.
+        let request = try_serve(client.as_mut(), &listener)
+            .map(|(_, request)| request)
+            .unwrap_or_default();
         let expected = with_port_agent(&stored(&format!("str2str_ntrip_request_{run}.txt")));
         assert_eq!(
             String::from_utf8_lossy(&request),
@@ -151,16 +169,19 @@ fn ok_answer_gives_bytes_after_answer_and_message() {
     let listener = listener();
     let mut client = local_client(&listener, "/MOUNT");
     assert_eq!(client.state(), StreamState::Waiting);
-    let (mut caster, _) = serve(&mut client, &listener);
+    let (mut caster, _) = serve(client.as_mut(), &listener);
     // The answer and the first data bytes come in one write (C lines 1686-1695).
     caster.write_all(b"ICY 200 OK\r\nabcdef").expect("write");
-    let data = read_while(&mut client, |_, bytes| bytes.len() >= 6);
+    let data = read_while(client.as_mut(), |_, bytes| bytes.len() >= 6);
     assert_eq!(data, b"abcdef");
     assert_eq!(client.message().as_deref(), Some("127.0.0.1/MOUNT"));
     assert_eq!(client.state(), StreamState::Active);
     // Later data and a write to the caster.
     caster.write_all(b"xyz").expect("write");
-    assert_eq!(read_while(&mut client, |_, bytes| bytes.len() >= 3), b"xyz");
+    assert_eq!(
+        read_while(client.as_mut(), |_, bytes| bytes.len() >= 3),
+        b"xyz"
+    );
     assert_eq!(client.write(b"$GPGGA").expect("write"), 6);
     let mut got = [0u8; 6];
     caster.read_exact(&mut got).expect("caster read");
@@ -171,7 +192,7 @@ fn ok_answer_gives_bytes_after_answer_and_message() {
 fn answer_in_two_parts_waits_and_nothing_is_written_before_it() {
     let listener = listener();
     let mut client = local_client(&listener, "/MOUNT");
-    let (mut caster, _) = serve(&mut client, &listener);
+    let (mut caster, _) = serve(client.as_mut(), &listener);
     caster.write_all(b"ICY 20").expect("write");
     // Part of the answer: no data, no state change, and a write gives 0 bytes.
     let mut buffer = [0u8; 16];
@@ -179,18 +200,21 @@ fn answer_in_two_parts_waits_and_nothing_is_written_before_it() {
     assert_eq!(client.state(), StreamState::Waiting);
     assert_eq!(client.write(b"abc").expect("write"), 0);
     caster.write_all(b"0 OK\r\nq").expect("write");
-    assert_eq!(read_while(&mut client, |_, bytes| !bytes.is_empty()), b"q");
+    assert_eq!(
+        read_while(client.as_mut(), |_, bytes| !bytes.is_empty()),
+        b"q"
+    );
 }
 
 #[test]
 fn source_table_request_gives_whole_answer() {
     let listener = listener();
     let mut client = local_client(&listener, "");
-    let (mut caster, _) = serve(&mut client, &listener);
+    let (mut caster, _) = serve(client.as_mut(), &listener);
     let answer = b"SOURCETABLE 200 OK\r\nServer: test\r\n\r\nSTR;MOUNT\r\nENDSOURCETABLE\r\n";
     caster.write_all(answer).expect("write");
     // C keeps the whole answer in its buffer (lines 1697-1702, 1822-1835).
-    let data = read_while(&mut client, |_, bytes| bytes.len() >= answer.len());
+    let data = read_while(client.as_mut(), |_, bytes| bytes.len() >= answer.len());
     assert_eq!(data, answer);
     assert_eq!(client.message().as_deref(), Some("source table received"));
 }
@@ -200,12 +224,12 @@ fn http_answer_gives_status_line() {
     for line in ["HTTP/1.1 401 Unauthorized", "HTTP/1.0 404 Not Found"] {
         let listener = listener();
         let mut client = local_client(&listener, "/MOUNT");
-        let (mut caster, _) = serve(&mut client, &listener);
+        let (mut caster, _) = serve(client.as_mut(), &listener);
         // C message: the text from `HTTP` to the first CR (lines 1714-1722).
         caster
             .write_all(format!("{line}\r\nServer: x\r\n\r\n").as_bytes())
             .expect("write");
-        read_while(&mut client, |client, _| {
+        read_while(client.as_mut(), |client, _| {
             client.message().as_deref() == Some(line)
         });
         assert_eq!(client.state(), StreamState::Waiting, "{line}");
@@ -216,10 +240,11 @@ fn http_answer_gives_status_line() {
 fn answer_overflow_disconnects() {
     let listener = listener();
     let mut client = local_client(&listener, "/MOUNT");
-    let (mut caster, _) = serve(&mut client, &listener);
-    // 32767 bytes of no known answer: C `NTRIP_MAXRSP-1` (lines 1724-1730, 1755).
+    let (mut caster, _) = serve(client.as_mut(), &listener);
+    // 32767 bytes of no known answer give the C text of lines 1724-1730 (C itself never
+    // gets there, KD-NC9 of `rtklib2_stream::ntrip`; `NTRIP_MAXRSP-1`, line 1755).
     caster.write_all(&[b'x'; 32_767]).expect("write");
-    read_while(&mut client, |client, _| {
+    read_while(client.as_mut(), |client, _| {
         client.message().as_deref() == Some("response overflow")
     });
     assert_eq!(client.state(), StreamState::Waiting);
@@ -229,17 +254,17 @@ fn answer_overflow_disconnects() {
 fn source_table_with_mountpoint_reconnects() {
     let listener = listener();
     let mut client = local_client(&listener, "/MOUNT");
-    let (mut first, request) = serve(&mut client, &listener);
+    let (mut first, request) = serve(client.as_mut(), &listener);
     // A source table for a request with a mountpoint (C lines 1704-1712).
     first
         .write_all(b"SOURCETABLE 200 OK\r\n\r\nENDSOURCETABLE\r\n")
         .expect("write");
-    read_while(&mut client, |client, _| {
+    read_while(client.as_mut(), |client, _| {
         client.message().as_deref() == Some("no mountp. reconnect...")
     });
     assert_eq!(client.state(), StreamState::Waiting);
     // The client connects again and sends the request again (line 1745).
-    let (_second, again) = serve(&mut client, &listener);
+    let (_second, again) = serve(client.as_mut(), &listener);
     assert_eq!(again, request);
 }
 
@@ -247,18 +272,21 @@ fn source_table_with_mountpoint_reconnects() {
 fn closed_connection_sends_request_again() {
     let listener = listener();
     let mut client = local_client(&listener, "/MOUNT");
-    let (mut first, request) = serve(&mut client, &listener);
+    let (mut first, request) = serve(client.as_mut(), &listener);
     first.write_all(b"ICY 200 OK\r\nab").expect("write");
-    read_while(&mut client, |_, bytes| bytes.len() >= 2);
+    read_while(client.as_mut(), |_, bytes| bytes.len() >= 2);
     drop(first);
     // The close shows as the message and the state, never as an error (C lines 1527-1530).
-    read_while(&mut client, |client, _| {
+    read_while(client.as_mut(), |client, _| {
         client.message().as_deref() == Some("disconnected")
     });
     assert_eq!(client.state(), StreamState::Waiting);
-    let (mut second, again) = serve(&mut client, &listener);
+    let (mut second, again) = serve(client.as_mut(), &listener);
     assert_eq!(again, request);
     second.write_all(b"ICY 200 OK\r\ncd").expect("write");
-    assert_eq!(read_while(&mut client, |_, bytes| bytes.len() >= 2), b"cd");
+    assert_eq!(
+        read_while(client.as_mut(), |_, bytes| bytes.len() >= 2),
+        b"cd"
+    );
     assert_eq!(client.message().as_deref(), Some("127.0.0.1/MOUNT"));
 }
