@@ -1519,4 +1519,110 @@ mod tests {
         assert_eq!(epoch.satellites[0].satellite.system(), System::BeiDou);
         assert_eq!(epoch.time.to_gps_week(), (1562, 515_235.0));
     }
+
+    /// The cell mask has holes: the cells run satellite by satellite over the signals that the
+    /// mask keeps (`src/rtcm3.c:2248-2272`). Satellites 5 and 7 and signals 2 and 3 with the
+    /// mask `1 0 0 1`: cell 0 is satellite 5 with 1C, cell 1 is satellite 7 with 1P (its
+    /// pseudorange 2^17 * 2^-29 ms = 73.19151807 m, so 21135368.289 + 73.191518 =
+    /// 21135441.480518 m). Satellite 40 has no GPS number and its cell is skipped.
+    #[test]
+    fn the_cells_follow_the_mask() {
+        let second = CellFields {
+            pseudorange: 131_072,
+            ..CELL7
+        };
+        let sats = [(5, SAT5), (7, SAT5), (40, SAT5)];
+        let mask = [1, 0, 0, 1, 1, 0];
+        let cells = [CELL7, second, CELL7];
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &sats,
+            &[2, 3],
+            &mask,
+            &cells,
+        );
+        let epoch = epoch_of(&mut gps_decoder(), &payload);
+        assert_eq!(prns(&epoch), [5, 7]);
+        let first = &epoch.satellites[0].signals;
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].code, Code::L1C);
+        assert!((first[0].pseudorange.unwrap() - 21_135_514.672_036).abs() < 1e-5);
+        let signal = &epoch.satellites[1].signals[0];
+        assert_eq!(signal.code, Code::L1P);
+        assert!((signal.pseudorange.unwrap() - 21_135_441.480_518).abs() < 1e-5);
+    }
+
+    /// Two signals of GPS L1 (1C and 1P): C takes slot 0 and P the first extended slot, so the
+    /// signals come in the order of the slots (C, then P), each with its own cell.
+    #[test]
+    fn signals_take_their_slots() {
+        let second = CellFields {
+            pseudorange: 131_072,
+            ..CELL7
+        };
+        let cells = [CELL7, second];
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[2, 3],
+            &[1, 1],
+            &cells,
+        );
+        let epoch = epoch_of(&mut gps_decoder(), &payload);
+        let signals = &epoch.satellites[0].signals;
+        let codes: Vec<Code> = signals.iter().map(|s| s.code).collect();
+        assert_eq!(codes, [Code::L1C, Code::L1P]);
+        assert!((signals[0].pseudorange.unwrap() - 21_135_514.672_036).abs() < 1e-5);
+        assert!((signals[1].pseudorange.unwrap() - 21_135_441.480_518).abs() < 1e-5);
+    }
+
+    /// A lock time that is smaller than the last one is a slip (`lossoflock`,
+    /// `src/rtcm3.c:244-249`): 10 then 5 gives LLI 0 then 1; no half-cycle flag here.
+    #[test]
+    fn a_smaller_lock_time_is_a_slip() {
+        let mut decoder = gps_decoder();
+        let cell = |lock| CellFields {
+            lock,
+            half: 0,
+            ..CELL7
+        };
+        let first = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[cell(10)],
+        );
+        assert_eq!(
+            epoch_of(&mut decoder, &first).satellites[0].signals[0].lli,
+            0
+        );
+        let second = message(
+            1077,
+            7,
+            false,
+            515_222_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[cell(5)],
+        );
+        assert_eq!(
+            epoch_of(&mut decoder, &second).satellites[0].signals[0].lli,
+            1
+        );
+    }
 }
