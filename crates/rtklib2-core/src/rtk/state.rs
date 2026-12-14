@@ -59,6 +59,16 @@ impl States {
         &self.keys
     }
 
+    /// Whether every value, covariance element and kept variance is finite (known difference
+    /// D20 of `rtklib2_core::rtk`).
+    pub(crate) fn is_finite(&self) -> bool {
+        self.values
+            .iter()
+            .chain(&self.covariance)
+            .chain(self.kept.values())
+            .all(|v| v.is_finite())
+    }
+
     /// Whether the key is held (see [`States::init`]).
     pub(crate) fn contains(&self, key: StateKey) -> bool {
         self.keys.binary_search(&key).is_ok()
@@ -265,6 +275,26 @@ pub(crate) struct SatTrack {
 }
 
 impl SatTrack {
+    /// Whether every float of the track is finite.
+    fn is_finite(&self) -> bool {
+        let floats = self
+            .azel
+            .iter()
+            .flatten()
+            .chain(self.code_residual.iter().flatten())
+            .chain(self.phase_residual.iter().flatten())
+            .chain(&self.gf)
+            .chain(self.phase.iter().flatten());
+        let mut times = self.phase_time.iter().flatten().flatten();
+        floats.copied().all(f64::is_finite)
+            && self
+                .snr_rover
+                .iter()
+                .chain(&self.snr_base)
+                .all(|v| v.is_finite())
+            && times.all(|t| t.frac().is_finite())
+    }
+
     /// A track as C has it after `rtkinit` (`src/rtkpos.c:2241-2273`): zero everywhere.
     fn new(system: System) -> SatTrack {
         SatTrack {
@@ -316,6 +346,11 @@ impl Tracks {
     /// Counts one call of `udbias` (at its end).
     pub(crate) fn add_call(&mut self) {
         self.calls = self.calls.wrapping_add(1);
+    }
+
+    /// Whether every float of every track is finite.
+    pub(crate) fn is_finite(&self) -> bool {
+        self.tracks.values().all(SatTrack::is_finite)
     }
 
     /// The track of a satellite, if it has one.
@@ -371,6 +406,25 @@ pub(crate) struct ObsRecord {
     pub(crate) doppler: [Option<f32>; MAX_FREQUENCIES],     // C `D` (Hz), a C `float`
     pub(crate) snr: [Option<f32>; MAX_FREQUENCIES],         // C `SNR` (dB-Hz), a C `float`
     pub(crate) lli: [u8; MAX_FREQUENCIES],                  // C `LLI`, bits 0-1
+}
+
+impl ObsRecord {
+    /// Whether the time, the phases, the pseudoranges, the Dopplers and the SNRs are finite.
+    pub(crate) fn is_finite(&self) -> bool {
+        self.time.frac().is_finite()
+            && self
+                .phase
+                .iter()
+                .chain(&self.pseudorange)
+                .flatten()
+                .all(|v| v.is_finite())
+            && self
+                .doppler
+                .iter()
+                .chain(&self.snr)
+                .flatten()
+                .all(|v| v.is_finite())
+    }
 }
 
 #[cfg(test)]

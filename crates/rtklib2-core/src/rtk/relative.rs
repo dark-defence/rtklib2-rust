@@ -112,6 +112,33 @@ pub(super) struct SolutionCopy {
 }
 
 impl SolutionCopy {
+    /// Whether every float of the copy is finite (known difference D20 of
+    /// `rtklib2_core::rtk`).
+    fn is_finite(&self) -> bool {
+        let velocity = match &self.writer {
+            VelocityWriter::SinglePoint(v) => {
+                v.ecef
+                    .iter()
+                    .chain(v.covariance.iter().flatten())
+                    .all(|x| x.is_finite())
+                    && v.clock_drift.is_none_or(f64::is_finite)
+            }
+            _ => true,
+        };
+        self.time.is_none_or(|t| t.frac().is_finite())
+            && self.rr.iter().all(|v| v.is_finite())
+            && self
+                .covariance
+                .iter()
+                .chain(&self.velocity_covariance)
+                .flatten()
+                .all(|v| v.is_finite())
+            && velocity
+            && self.clock_bias.is_finite()
+            && self.time_offsets.iter().all(|o| o.offset.is_finite())
+            && self.age.is_finite()
+    }
+
     /// The solution that C prints: `Some` exactly when the status is not `SOLQ_NONE` (C
     /// `outsols` writes nothing for it, `src/solution.c:1745`, `src/postpos.c:467-480`).
     fn to_solution(&self) -> Option<Solution> {
@@ -230,13 +257,45 @@ pub(super) fn solve(
     let mut obs = records(&rover, Receiver::Rover);
     let rover_count = obs.len();
     obs.extend(records(&base, Receiver::Base));
+    // known difference D20 of `rtklib2_core::rtk`: a value that is not finite is refused first
+    if !obs.iter().all(ObsRecord::is_finite) || !base_position.iter().all(|v| v.is_finite()) {
+        rtk.events.push(RtkEvent::NotFinite);
+        return Err(Error::NotFinite);
+    }
+    let start = rtk.clone();
+    let result = solve_epoch(rtk, (&rover, &base), &obs, rover_count, base_position, nav);
+    if !engine_is_finite(rtk) {
+        *rtk = start;
+        rtk.events.push(RtkEvent::NotFinite);
+        return Err(Error::NotFinite);
+    }
+    result
+}
 
+/// Whether every value that the engine keeps for the next call is finite (known difference D20
+/// of `rtklib2_core::rtk`).
+fn engine_is_finite(rtk: &Rtk) -> bool {
+    rtk.states.is_finite()
+        && rtk.tracks.is_finite()
+        && rtk.solution.is_finite()
+        && rtk.tt.is_finite()
+}
+
+/// The steps of one epoch after the input test of [`solve`] (C `rtkpos` from line 2369).
+fn solve_epoch(
+    rtk: &mut Rtk,
+    (rover, base): (&ObsEpoch, &ObsEpoch),
+    obs: &[ObsRecord],
+    rover_count: usize,
+    base_position: &[f64; 3],
+    nav: &Navigation,
+) -> Result<Solution, Error> {
     let previous = rtk.solution.time; // 2369
     // 2373: the position is skipped when the variance of the first position state is neither
     // 0.0 nor above the threshold (negative or NaN); the time is the observation time (2382).
     let variance = rtk.states.variance(StateKey::Position(0));
     let mut failure = if variance == 0.0 || variance > STD_PREC_VAR_THRESH {
-        single_point(rtk, &rover, &base, &obs[..rover_count], nav)
+        single_point(rtk, rover, base, &obs[..rover_count], nav)
     } else {
         rtk.solution.time = Some(rover.time);
         rtk.solution.raim_excluded = None;
@@ -262,7 +321,7 @@ pub(super) fn solve(
         rtk.events.push(RtkEvent::NoBaseObservations); // 2413
         failure = Some(Error::NoBaseObservations);
     } else {
-        let result = relative_position(rtk, (&rover, &base), &obs, rover_count, base_position, nav);
+        let result = relative_position(rtk, (rover, base), obs, rover_count, base_position, nav);
         // 2453: after every call of `relpos`; the early returns above (2379, 2416) come before
         rtk.relative_calls = rtk.relative_calls.saturating_add(1);
         if let Err(error) = result {
@@ -889,21 +948,20 @@ mod tests {
     }
 
     /// 2373 and 2382: the single point position is skipped when the variance of position
-    /// state 0 is negative or NaN; then there is no `PointPositionFailed` event and the solution
+    /// state 0 is negative; then there is no `PointPositionFailed` event and the solution
     /// time is the rover time. The input is that of the test of the empty base epoch (with
-    /// "always" the event would be there).
+    /// "always" the event would be there). The NaN case of line 2373 cannot be held after a
+    /// call (known difference D20): see the test of the end check.
     #[test]
-    fn a_negative_or_nan_position_variance_skips_the_single_point_position() {
-        for variance in [-1.0, f64::NAN] {
-            let mut rtk = Rtk::new(gps_only()).unwrap();
-            rtk.states.init(StateKey::Position(0), 1.0, variance);
-            let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
-            let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
-            let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
-            assert_eq!(result, Err(Error::NoBaseObservations));
-            assert_eq!(rtk.events(), [RtkEvent::NoBaseObservations]);
-            assert_eq!(rtk.solution.time, Some(rover.time));
-        }
+    fn a_negative_position_variance_skips_the_single_point_position() {
+        let mut rtk = Rtk::new(gps_only()).unwrap();
+        rtk.states.init(StateKey::Position(0), 1.0, -1.0);
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
+        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        assert_eq!(result, Err(Error::NoBaseObservations));
+        assert_eq!(rtk.events(), [RtkEvent::NoBaseObservations]);
+        assert_eq!(rtk.solution.time, Some(rover.time));
     }
 
     /// 2377-2380: without dynamics a failed single point position ends the call with its
