@@ -1799,4 +1799,49 @@ mod tests {
         }
         assert_sums(&status, Some(1));
     }
+
+    #[test]
+    fn file_input_waiting_at_the_stop_counts_every_block() {
+        // A file input waits for room in the full queue of output 1, whose first write
+        // waits on the gate. The stop flag is set, then the gate opens: the input gives
+        // the block that it holds and reads no more. Output 1 writes no block after the
+        // stop and counts each one as dropped.
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let server = start_plain(config("file://in", &[OUTPUT_TEXT]), input, vec![slow]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, QUEUE_BLOCKS + 3);
+        input_probe.give_all(list);
+        let read_before_wait = QUEUE_BLOCKS + 2;
+        wait_until("the queue is full", || {
+            input_probe.blocks_read.load(Ordering::SeqCst) >= read_before_wait
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || {
+            let status = server.stop();
+            flag.store(true, Ordering::SeqCst);
+            status
+        });
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        gate.open();
+        wait_until("stop returned", || done.load(Ordering::SeqCst));
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(
+            input_probe.blocks_read.load(Ordering::SeqCst),
+            read_before_wait
+        );
+        assert_eq!(input_probe.to_read.lock().unwrap().len(), 1);
+        assert_eq!(slow_probe.write_calls.load(Ordering::SeqCst), 1);
+        let read = (read_before_wait * TEST_BLOCK) as u64;
+        assert_eq!(status.streams[0].bytes_read, read);
+        assert_eq!(status.streams[1].bytes_written, TEST_BLOCK as u64);
+        assert_sums(&status, None);
+    }
 }
