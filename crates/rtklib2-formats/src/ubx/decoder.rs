@@ -120,9 +120,20 @@ impl UbxDecoder {
     /// A decoder with no state and the given choice of the code of the RXM-RAWX signals
     /// (C: the receiver option `-MULTICODE`, see [`CodeChoice`]).
     pub fn with_code_choice(code_choice: CodeChoice) -> UbxDecoder {
+        UbxDecoder::with_rawx(RawxDecoder::with_code_choice(code_choice))
+    }
+
+    /// A decoder as [`UbxDecoder::with_code_choice`] whose RXM-RAWX epochs follow the slot
+    /// rule of C (see `RawxDecoder::with_slot_rule`). For the converter.
+    pub(crate) fn with_slot_rule(code_choice: CodeChoice) -> UbxDecoder {
+        UbxDecoder::with_rawx(RawxDecoder::with_slot_rule(code_choice))
+    }
+
+    /// A decoder with no state around the given RXM-RAWX decoder.
+    fn with_rawx(rawx: RawxDecoder) -> UbxDecoder {
         UbxDecoder {
             reader: FrameReader::new(),
-            rawx: RawxDecoder::with_code_choice(code_choice),
+            rawx,
             sfrbx: SfrbxDecoder::new(),
             last_time: None,
             waiting: VecDeque::new(),
