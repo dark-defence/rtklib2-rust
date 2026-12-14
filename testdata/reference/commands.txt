@@ -4650,3 +4650,10 @@ Check
   of the test are left over: before it writes, C drops 7 of the 3017 records of the other
   systems as duplicates (uniqnav, line 362; section 9: uniqeph: n=3010). These 7 are
   Galileo I/NAV records (section 9 (b)), so the 7 frames are of 1046.
+  The test rtcm3_eph_reference (check E7) decodes each frame of the stored file with a
+  new decoder whose time is 2026-10-27 00:00:00 and checks the scaled fields of the six
+  decoders (src/rtcm3.c lines 820 to 841, 916, 1237 to 1256, 1315 to 1335, 1394 to 1415
+  and 1472 to 1493): each field is the integer of the frame times the value of the C
+  literal of its scale (src/rtklib.h lines 548 to 557, src/rtcm3.c lines 61 to 65), and
+  for a semi-circle times SC2RAD (src/rtklib.h line 90), in the order of C, bit for bit.
+  These values are worked out from the C source; no C program prints them with all bits.
