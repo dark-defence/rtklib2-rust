@@ -1095,6 +1095,22 @@ mod tests {
         ));
     }
 
+    // C compares the text of each output with the input text (`src/streamsvr.c` lines
+    // 676-678), also for paths that the file compare leaves out.
+    #[test]
+    fn output_with_the_input_text_is_refused_for_any_kind() {
+        let tcp = "tcpcli://127.0.0.1:2101";
+        assert!(matches!(
+            start_error(config(tcp, &[tcp])),
+            Error::OutputPath(1)
+        ));
+        #[cfg(unix)]
+        assert!(matches!(
+            start_error(config("/dev/null", &["/dev/null"])),
+            Error::OutputPath(1)
+        ));
+    }
+
     // The input opens first (C `strsvrstart`, `src/streamsvr.c` lines 675 and 691-695),
     // so a missing input is an open error and no output is made.
     #[test]
