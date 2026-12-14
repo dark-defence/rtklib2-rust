@@ -14,10 +14,10 @@ use crate::navmsg::bits::{get_bits, get_bits_38, get_bitu};
 use crate::ubx::mon::text;
 
 /// Width of the station id (`src/rtcm3.c:467`).
-const STATION_ID_BITS: usize = 12;
+pub(super) const STATION_ID_BITS: usize = 12;
 
 /// Width of the ITRF year (`src/rtcm3.c:468`).
-const ITRF_BITS: usize = 6;
+pub(super) const ITRF_BITS: usize = 6;
 
 /// Bits after the ITRF year that C skips: the system indicators and the station indicator
 /// (`i+= 6+4`, `src/rtcm3.c:468`).
@@ -30,7 +30,7 @@ const COORD_BITS: usize = 38;
 const COORD_GAP_BITS: usize = 2;
 
 /// Width of the antenna height (`src/rtcm3.c:510`).
-const ANT_HEIGHT_BITS: usize = 16;
+pub(super) const ANT_HEIGHT_BITS: usize = 16;
 
 /// Bits of a 1005 body after the number: the exact size (`i+140==rtcm->len*8`,
 /// `src/rtcm3.c:466`).
@@ -42,7 +42,7 @@ const BODY_1006_BITS: usize = 156;
 
 /// Step of a coordinate and of the antenna height in m (`rr[j]*0.0001`,
 /// `src/rtcm3.c:490`, `532`).
-const POSITION_STEP: f64 = 0.0001;
+pub(super) const POSITION_STEP: f64 = 0.0001;
 
 /// The reason of an error for a message of another station (`test_staid` returns 0).
 const REASON_STATION: &str = "station id invalid";
@@ -56,17 +56,17 @@ pub(super) const TYPE_1033: u16 = 1033;
 pub(super) const TYPE_1230: u16 = 1230;
 
 /// Width of a text count (`getbitu(rtcm->buff,i+12,8)`, `src/rtcm3.c:543`).
-const COUNT_BITS: usize = 8;
+pub(super) const COUNT_BITS: usize = 8;
 
 /// Width of an antenna setup id (`src/rtcm3.c:550`).
-const SETUP_BITS: usize = 8;
+pub(super) const SETUP_BITS: usize = 8;
 
 /// Width of a text character (`src/rtcm3.c:548`).
-const CHAR_BITS: usize = 8;
+pub(super) const CHAR_BITS: usize = 8;
 
 /// Most characters that C reads into a text (`j<n&&j<31`, `src/rtcm3.c:547`); the C buffer
 /// `des[32]` holds them and the end mark.
-const MAX_TEXT: usize = 31;
+pub(super) const MAX_TEXT: usize = 31;
 
 /// Number of texts of 1033 and size of the arrays of counts and texts: the antenna
 /// descriptor, the antenna serial number, the receiver type, the receiver version and
@@ -74,25 +74,25 @@ const MAX_TEXT: usize = 31;
 const TEXT_COUNT: usize = 5;
 
 /// Width of the GLONASS code-phase alignment flag (`src/rtcm3.c:2626`).
-const ALIGN_BITS: usize = 1;
+pub(super) const ALIGN_BITS: usize = 1;
 
 /// Bits after the alignment flag that C skips (`i+= 1+3`, `src/rtcm3.c:2626`).
-const ALIGN_GAP_BITS: usize = 3;
+pub(super) const ALIGN_GAP_BITS: usize = 3;
 
 /// Width of the bias mask of 1230 (`src/rtcm3.c:2627`).
-const MASK_BITS: usize = 4;
+pub(super) const MASK_BITS: usize = 4;
 
 /// Width of a GLONASS code-phase bias (`src/rtcm3.c:2642`).
-const BIAS_BITS: usize = 16;
+pub(super) const BIAS_BITS: usize = 16;
 
 /// Number of GLONASS code-phase biases (`j<4`, `src/rtcm3.c:2640`).
-const BIAS_COUNT: usize = 4;
+pub(super) const BIAS_COUNT: usize = 4;
 
 /// Value of a bias that means "invalid" (`bias!=-32768`, `src/rtcm3.c:2643`).
-const BIAS_INVALID: i32 = -32768;
+pub(super) const BIAS_INVALID: i32 = -32768;
 
 /// Step of a GLONASS code-phase bias in m (`bias*0.02`, `src/rtcm3.c:2644`).
-const BIAS_STEP: f64 = 0.02;
+pub(super) const BIAS_STEP: f64 = 0.02;
 
 /// Bits of 1230 up to the mask: the message is too short when `i+20>=rtcm->len*8`
 /// (`src/rtcm3.c:2621`).
@@ -343,7 +343,8 @@ pub enum DeltaType {
 ///
 /// Known differences from C:
 ///
-/// - KD-RC3: a text byte that is not UTF-8 becomes U+FFFD. C keeps the byte.
+/// - KD-RC3: a bad UTF-8 sequence of 1 to 3 text bytes becomes one U+FFFD. C keeps the
+///   bytes.
 /// - KD-RC4: a text count of 64 or more gives the same text as a count from 31 to 63. C
 ///   writes the end mark past the 64 bytes of the field (`antdes[n]`, `src/rtklib.h:291`,
 ///   `906-910`).
@@ -766,5 +767,28 @@ mod tests {
         let payload = glonass_payload(612, true, 0b1000, &[-3]);
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         assert!(decoder.decode_frame(&frame).is_err());
+    }
+
+    /// A later 1230 first clears all four biases (`src/rtcm3.c:2637-2639`): a slot that its
+    /// mask leaves out or that it marks -32768 is 0, not the value of the earlier 1230.
+    #[test]
+    fn type_1230_clears_the_biases_of_an_earlier_1230() {
+        let mut decoder = Rtcm3Decoder::new();
+        let payload = glonass_payload(611, true, 0b1111, &[100, 200, 300, 400]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        decoder.decode_frame(&frame).unwrap();
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [100.0 * 0.02, 200.0 * 0.02, 300.0 * 0.02, 400.0 * 0.02]
+        );
+        // mask 1010: slot 0 holds -32768 (invalid), slots 1 and 3 have no mask bit.
+        let payload = glonass_payload(611, false, 0b1010, &[-32768, 50]);
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        decoder.decode_frame(&frame).unwrap();
+        assert_eq!(
+            decoder.station().glonass_code_phase_bias,
+            [0.0, 0.0, 50.0 * 0.02, 0.0]
+        );
+        assert!(!decoder.station().glonass_code_phase_align);
     }
 }
