@@ -74,11 +74,14 @@ pub enum Rtcm3Output {
 /// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
 ///   (`src/rtcm3.c:204`, `225`, `941`). The observation messages 1001 to 1004 and 1009 to
-///   1012 and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 need it.
+///   1012, the MSM messages and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and
+///   1046 need it.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
 ///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
 ///   (`app/consapp/rtkrcv/rtkrcv.c:773-783`) and the monitor window of `rtknavi` print it.
+///   No signal text per system (`msmtype`, `src/rtcm3.c:2178-2210`); of the C programs only
+///   the monitor window of `rtknavi` shows it.
 ///
 /// The code uses `core` and `alloc` only. The station math is integer bit reads and one
 /// multiply by a decimal step (`* 0.0001`, `* 0.02`), correctly rounded by IEEE 754, so

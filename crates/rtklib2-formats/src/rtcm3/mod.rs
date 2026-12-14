@@ -28,6 +28,7 @@
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
+//! - KD-RM1: the MSM messages, in the module doc of the source file `rtcm3/msm.rs`.
 //! - KD-RE1 to KD-RE5: the ephemeris messages, in the module doc of the source file
 //!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
 //! - KD-RW1 to KD-RW6: [`Rtcm3Encoder`].

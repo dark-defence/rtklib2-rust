@@ -9,7 +9,9 @@
 //! `decode_msm7` (2543-2615), `save_msm_obs` (2164-2275) and `sigindex` (2126-2162), and
 //! the dispatch of `decode_rtcm3` (2792-2840). A message adds its records to the epoch of
 //! the decoder, the same epoch that the legacy messages 1001 to 1012 use; the last message
-//! of an epoch (flag "more messages follow" 0) gives [`Rtcm3Output::Epoch`].
+//! of an epoch (flag "more messages follow" 0) gives [`Rtcm3Output::Epoch`]. The Doppler
+//! of a signal is in its record, as C `D` (`src/rtcm3.c:2263-2266`), so a legacy message
+//! that ends the epoch gives it too.
 //!
 //! The messages MSM1 to MSM3 (1071 to 1073 and the same in the other systems) have a
 //! decoder that reads the header only, as C does ("not supported", `src/rtcm3.c:2792-2840`):
@@ -23,9 +25,12 @@
 //! of the epoch starts a new epoch (`src/rtcm3.c:2223-2226`), so messages of two systems
 //! that carry different times, for example GPS time and BDT time, do not make one epoch.
 //!
-//! A GLONASS satellite id above 32 with extended information reads and writes outside the
-//! channel table in C (`glo_fcn[prn-1]`, `src/rtcm3.c:2237-2238`); the port ignores such an
-//! id.
+//! Known differences from C:
+//!
+//! - KD-RM1: a GLONASS satellite id above 32 (the mask allows 1 to 64) reads, and with
+//!   extended information of 13 or less writes, outside the channel table in C
+//!   (`glo_fcn[prn-1]`, `src/rtcm3.c:2237-2238`, `2244-2245`); the port ignores such an id.
+//!   C uses no value of such a satellite (`satno` gives 0, `2222`), so no output changes.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
