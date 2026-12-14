@@ -183,3 +183,88 @@ impl fmt::Display for ObservationTypeV2 {
         f.pad(self.as_str())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected values come from the C source: `type_str` (`src/convrnx.c:397`),
+    // `obscodes` (`src/rinex.c:139`, `src/rtkcmn.c:259-268`) and the writer `switch`
+    // (`src/rinex.c:2553-2570`). C has no function that parses a type text.
+
+    /// `src/rtkcmn.c:259-268`: the 70 codes, entries 1 to 70 of `obscodes`.
+    const OBSCODES: [&str; 70] = [
+        "1C", "1P", "1W", "1Y", "1M", "1N", "1S", "1L", "1E", "1A", "1B", "1X", "1Z", "2C", "2D",
+        "2S", "2L", "2X", "2P", "2W", "2Y", "2M", "2N", "5I", "5Q", "5X", "7I", "7Q", "7X", "6A",
+        "6B", "6C", "6X", "6Z", "6S", "6L", "8I", "8Q", "8X", "2I", "2Q", "6I", "6Q", "3I", "3Q",
+        "3X", "1I", "1Q", "5A", "5B", "5C", "9A", "9B", "9C", "9X", "1D", "5D", "5P", "5Z", "6E",
+        "7D", "7P", "7Z", "8D", "8P", "4A", "4B", "4X", "6D", "6P",
+    ];
+
+    const KINDS: [ObservationKind; 4] = [
+        ObservationKind::Pseudorange,
+        ObservationKind::Phase,
+        ObservationKind::Doppler,
+        ObservationKind::Strength,
+    ];
+
+    #[test]
+    fn kind_letters_follow_c() {
+        let letters: String = KINDS.iter().map(|kind| kind.letter()).collect();
+        assert_eq!(letters, "CLDS");
+        assert_eq!(
+            ObservationKind::from_letter(b'C'),
+            Some(ObservationKind::Pseudorange)
+        );
+        assert_eq!(
+            ObservationKind::from_letter(b'P'),
+            Some(ObservationKind::Pseudorange)
+        );
+        assert_eq!(
+            ObservationKind::from_letter(b'L'),
+            Some(ObservationKind::Phase)
+        );
+        assert_eq!(
+            ObservationKind::from_letter(b'D'),
+            Some(ObservationKind::Doppler)
+        );
+        assert_eq!(
+            ObservationKind::from_letter(b'S'),
+            Some(ObservationKind::Strength)
+        );
+        for letter in [b'X', b'I', b'Z', b'c', b' ', b'0'] {
+            assert_eq!(ObservationKind::from_letter(letter), None);
+        }
+    }
+
+    #[test]
+    fn observation_type_text_round_trip() {
+        for kind in KINDS {
+            for text in OBSCODES {
+                let code = Code::from_rinex(text).expect("code of the C table");
+                let value = ObservationType::new(kind, code);
+                let expected = format!("{}{text}", kind.letter());
+                assert_eq!(value.to_string(), expected);
+                assert_eq!(expected.parse::<ObservationType>().unwrap(), value);
+                assert_eq!(value.kind(), kind);
+                assert_eq!(value.code(), code);
+            }
+        }
+    }
+
+    #[test]
+    fn observation_type_texts_that_are_refused() {
+        let texts = [
+            "Z1C", "X1C", "I1C", "P1W", "c1c", "C1c", "C9Z", "C1", "C1CX", "", " C1C", "C1C ",
+            "C\u{e9}", "\u{e9}1C",
+        ];
+        for text in texts {
+            match text.parse::<ObservationType>() {
+                Err(Error::ObservationType { text: found }) => assert_eq!(found, text),
+                other => panic!("text {text:?} gave {other:?}"),
+            }
+        }
+        let error = "Z1C".parse::<ObservationType>().unwrap_err();
+        assert_eq!(error.to_string(), "observation type 'Z1C' is not valid");
+    }
+}
