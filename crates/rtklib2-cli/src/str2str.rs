@@ -58,9 +58,16 @@ pub(crate) const HELP_TEXT: &str = "
  -h                print help
 ";
 
-/// Default status interval, 5000 ms (`dispint`, `app/consapp/str2str/str2str.c`
-/// line 295).
-const DEFAULT_INTERVAL: Duration = Duration::from_millis(5000);
+/// Default status interval in ms (`dispint`, `app/consapp/str2str/str2str.c` line
+/// 295).
+const DEFAULT_INTERVAL_MS: u64 = 5000;
+
+/// Default timeout in ms (`opts[0]`, `app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_TIMEOUT_MS: u64 = 10000;
+
+/// Default reconnect interval in ms (`opts[1]`, `app/consapp/str2str/str2str.c` line
+/// 295).
+const DEFAULT_RECONNECT_MS: u64 = 10000;
 
 /// What the arguments ask for.
 #[derive(Debug)]
@@ -123,6 +130,23 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
     Ok(Some(StreamPath::File(file)))
 }
 
+/// The C options that this program does not have (`str2str.c` lines 311-368).
+const UNSUPPORTED: [&str; 21] = [
+    "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i",
+    "-o", "-l", "-x", "-t", "-fl", "--daemon", "--deamon",
+];
+
+/// A whole number of ASCII digits (C reads the options with `atoi`, KD-CL1).
+fn number<T: std::str::FromStr>(name: &str, text: &str) -> Result<T, OptionError> {
+    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    match text.parse::<T>() {
+        Ok(number) if digits => Ok(number),
+        _ => Err(OptionError(format!(
+            "value of {name} is not a whole number: {text}"
+        ))),
+    }
+}
+
 /// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
 fn ignored_log(text: &str) -> String {
     format!("Warning log '{text}' ignored.")
@@ -134,6 +158,10 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut input = StreamSpec::new(StreamPath::Stdio);
     let mut outputs: Vec<StreamSpec> = Vec::new();
     let mut log = String::new();
+    let mut timeout = DEFAULT_TIMEOUT_MS;
+    let mut reconnect = DEFAULT_RECONNECT_MS;
+    let mut interval = DEFAULT_INTERVAL_MS;
+    let mut relay_back = None;
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -166,6 +194,18 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 }
                 log = text.to_owned();
             }
+            "-s" => timeout = number(name, value(args, &mut index)?)?,
+            "-r" => reconnect = number(name, value(args, &mut index)?)?,
+            "-d" => interval = number(name, value(args, &mut index)?)?,
+            "-b" => {
+                let output: usize = number(name, value(args, &mut index)?)?;
+                relay_back = (output != 0).then_some(output);
+            }
+            "-h" => return Ok(Command::Help),
+            "--version" => return Ok(Command::Version),
+            _ if UNSUPPORTED.contains(&name) => {
+                return Err(OptionError(format!("option not supported yet: {name}")));
+            }
             _ => return Err(OptionError(format!("unknown option: {name}"))),
         }
         index += 1;
@@ -177,9 +217,13 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     } else if !log.is_empty() {
         warnings.push(ignored_log(&log));
     }
+    let mut config = ServerConfig::new(input, outputs);
+    config.options.timeout = Some(Duration::from_millis(timeout));
+    config.options.reconnect = Duration::from_millis(reconnect);
+    config.relay_back = relay_back;
     Ok(Command::Run(Box::new(RunOptions {
-        config: ServerConfig::new(input, outputs),
-        interval: DEFAULT_INTERVAL,
+        config,
+        interval: Duration::from_millis(interval),
     })))
 }
 
