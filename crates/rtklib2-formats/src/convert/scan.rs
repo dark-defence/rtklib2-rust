@@ -29,6 +29,7 @@ use super::input::{InputStream, slot};
 use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
 use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
+use super::write::sort_satellites;
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::raw::{RawDecoder, RawEvent};
@@ -484,6 +485,7 @@ fn approx_position(
     };
     let mut navigation = store.navigation();
     let mut changed = false;
+    let mut guard = None;
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
     for (index, input) in inputs.iter().enumerate() {
@@ -500,6 +502,21 @@ fn approx_position(
                 match event {
                     RawEvent::Navigation(event) => changed |= store.take(event),
                     RawEvent::Epoch(mut epoch) => {
+                        if options.sort_satellites
+                            && !epoch.satellites.is_empty()
+                            && !is_handover_duplicate(epoch.time, guard, options.tolerance)
+                        {
+                            guard = Some(epoch.time);
+                            if screen_time(
+                                epoch.time,
+                                options.start,
+                                options.end,
+                                options.interval,
+                                options.tolerance,
+                            ) {
+                                sort_satellites(&mut epoch); // src/convrnx.c:1083-1085
+                            }
+                        }
                         slot_0_only(format, &mut epoch);
                         if changed {
                             navigation = store.navigation();
@@ -533,6 +550,14 @@ pub struct ScanResult {
     navigation: NavHeader,
     /// The codes seen and their kinds, see [`ScanResult::seen_codes`].
     seen: Vec<(System, Code, ObsKinds)>,
+    /// The options of the scan, limited by the version: pass 2 uses the same.
+    pub(super) options: ConvertOptions,
+    /// The format of the inputs.
+    pub(super) format: InputFormat,
+    /// The first time of the stream (C `str->tstart`), where pass 2 starts.
+    first_time: Option<Time>,
+    /// For each input: whether pass 1 found data in it (C `mask`).
+    pub(super) with_data: Vec<bool>,
 }
 
 impl ScanResult {
@@ -545,6 +570,13 @@ impl ScanResult {
     /// [`select_obs_types`].
     pub fn seen_codes(&self) -> &[(System, Code, ObsKinds)] {
         &self.seen
+    }
+
+    /// The first time of the stream (C `str->tstart`). C takes it for the keywords of the
+    /// output paths when the options have no start time (`src/convrnx.c:1343`). `None`
+    /// when no input gave a time.
+    pub fn first_time(&self) -> Option<Time> {
+        self.first_time
     }
 
     /// The header of a navigation file of the given kind: the values are those of the
@@ -644,6 +676,10 @@ pub fn scan(
         obs_header: header,
         navigation: navigation_header(&collected, &limited, &comments),
         seen: collected.seen,
+        options: limited,
+        format,
+        first_time: collected.first_time,
+        with_data: collected.with_data,
     })
 }
 

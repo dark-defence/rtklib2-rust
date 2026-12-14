@@ -67,6 +67,7 @@ fn u3_options() -> ConvertOptions {
     options.start = Some(at(5.0, 59.0, 30.0));
     options.end = Some(at(6.0, 3.0, 20.0));
     options.interval = Some(2.0);
+    options.sort_satellites = true;
     add_comment(&mut options.header.comments, "RTKLIB2_TEST");
     let fields = &mut options.header;
     fields.marker_name = "MARKER".to_string();
@@ -160,6 +161,7 @@ fn default_options_are_the_defaults_of_convbin() {
     assert_eq!(options.frequencies, 6);
     assert_eq!(options.mask, SignalMask::new());
     assert!(options.excluded.is_empty());
+    assert!(!options.sort_satellites);
     assert_eq!(
         (options.start, options.end, options.interval),
         (None, None, None)

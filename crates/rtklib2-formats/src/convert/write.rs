@@ -78,7 +78,6 @@ pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut 
 /// `src/convrnx.c:1032-1036`, in `qsort` of `convobs` (`src/convrnx.c:1083-1085`); the
 /// order of [`Satellite`] is the order of `satno` (`src/rtkcmn.c:398-430`). A satellite
 /// occurs once in an epoch, so the order is complete.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
     epoch
         .satellites
