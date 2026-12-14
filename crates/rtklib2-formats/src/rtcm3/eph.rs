@@ -81,6 +81,10 @@ const HALF_WEEK: f64 = 302_400.0;
 /// (`satno` gives 0, `src/rtcm3.c:862`, `927`, `1277`, `1352`, `1433`, `1510`).
 const REASON_SATELLITE: &str = "satellite number error";
 
+/// The IODE and IODC of a slot of the C table that holds no record yet: `eph0={0,-1,-1}`
+/// (`src/rtcm.c:70`, `120`). No message has the IODE or IODC -1, so a first record is new.
+const NO_IOD: i32 = -1;
+
 const P2_5: f64 = p2_neg(5);
 const P2_6: f64 = p2_neg(6);
 const P2_11: f64 = p2_neg(11);
@@ -367,10 +371,11 @@ impl Rtcm3Decoder {
         Rtcm3Output::Navigation(NavEvent::Ephemeris(eph))
     }
 
-    /// The `iode` of the stored record of `satellite`, 0 when there is none (the C table
-    /// starts as zeros).
+    /// The `iode` of the stored record of `satellite`, `NO_IOD` when there is none.
     fn stored_iode(&self, satellite: Satellite, fnav: bool) -> i32 {
-        self.table(fnav).get(&satellite).map_or(0, |eph| eph.iode)
+        self.table(fnav)
+            .get(&satellite)
+            .map_or(NO_IOD, |eph| eph.iode)
     }
 
     /// Decodes a 1019 message: C `decode_type1019` (`src/rtcm3.c:808-882`).
@@ -532,7 +537,7 @@ impl Rtcm3Decoder {
         let unchanged = self
             .table(false)
             .get(&satellite)
-            .map_or((0, 0), |stored| (stored.iode, stored.iodc))
+            .map_or((NO_IOD, NO_IOD), |stored| (stored.iode, stored.iodc))
             == (eph.iode, eph.iodc);
         if unchanged {
             return Ok(Rtcm3Output::NoData);
@@ -993,13 +998,29 @@ mod tests {
         assert_eq!(eph.iode, 78);
     }
 
-    /// The IODE 0 equals the zeros of the C table, so a first record with IODE 0 is dropped
-    /// (`src/rtcm3.c:876`).
+    /// The C table starts with the IODE and IODC -1 (`eph0={0,-1,-1}`, `src/rtcm.c:70`,
+    /// `120`), so a first record with the IODE 0 is new (`src/rtcm3.c:876`, `1292-1293`,
+    /// `1372`, `1453`); the same frame again gives no data.
     #[test]
-    fn first_1019_with_iode_zero_gives_no_data() {
+    fn first_record_with_iode_zero_is_new() {
         let mut decoder = decoder();
-        let output = decoder.decode_frame(&frame(1019, &fields_1019(5, 0), BODY_1019_BITS));
-        assert!(matches!(output, Ok(Rtcm3Output::NoData)));
+        let mut fnav = fields_galileo(7, 0);
+        fnav.extend([(2, 0), (1, 0), (7, 0)]);
+        let mut inav = fields_galileo(7, 0);
+        inav.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let frames = [
+            frame(1019, &fields_1019(5, 0), BODY_1019_BITS),
+            frame(1044, &fields_1044(1, 0, 0), BODY_1044_BITS),
+            frame(1045, &fnav, BODY_1045_BITS),
+            frame(1046, &inav, BODY_1046_BITS),
+        ];
+        for first in &frames {
+            assert_eq!(kepler(decoder.decode_frame(first)).iode, 0);
+            assert!(matches!(
+                decoder.decode_frame(first),
+                Ok(Rtcm3Output::NoData)
+            ));
+        }
     }
 
     /// A PRN of 40 or more is an SBAS satellite with the PRN plus 80 (`src/rtcm3.c:851-852`); a
