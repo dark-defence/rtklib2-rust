@@ -38,6 +38,12 @@
 //! The port returns the text, and the error [`Error::PathKeyword`] for -1. No ported
 //! caller reads the status 0 or 1.
 //!
+//! Known difference KD-KW3: C prints `floor(ep[5])` for `%S` (`src/rtkcmn.c:3536`), so a
+//! time whose calendar second is 60.0 (a fraction of 1.0 at second 59, or one so near 1.0
+//! that the sum rounds to 60.0) gives `%S` 60. The port takes the next whole second for
+//! all keywords of such a time: `%S` is 00 of the next minute, and the other keywords are
+//! those of that second.
+//!
 //! ```
 //! use rtklib2_core::time::Time;
 //! use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
@@ -92,6 +98,8 @@ const STEP_SPAN_FINE: i64 = 900;
 const STEP_SPAN_HOUR: i64 = 3600;
 /// Default step (s) of `reppaths`, one day (`src/rtkcmn.c:3570`).
 const STEP_SPAN_DAY: i64 = SECS_PER_DAY;
+/// Calendar second at which C `floor(ep[5])` gives 60 (`src/rtkcmn.c:3536`).
+const SECOND_SIXTY: f64 = 60.0;
 /// Keywords that need a time, in the order of C (`src/rtkcmn.c:3543-3547`).
 const TIME_KEYWORDS: [&str; 15] = [
     "%ha", "%hb", "%hc", "%Y", "%y", "%m", "%d", "%h", "%M", "%S", "%n", "%W", "%D", "%H", "%t",
@@ -159,6 +167,13 @@ pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Er
 
 /// Pairs of keyword and text for a time, in the order of C (`src/rtkcmn.c:3527-3541`).
 fn time_replacements(time: Time) -> [(&'static str, String); 15] {
+    // A second that floors to 60 takes the next whole second (KD-KW3, module doc).
+    let time = if time.to_calendar()[5] >= SECOND_SIXTY {
+        // `from_parts` fails only for a fraction outside 0 to 1.
+        Time::from_parts(time.secs().saturating_add(1), 0.0).unwrap_or(time)
+    } else {
+        time
+    };
     let ep = time.to_calendar();
     // All calendar fields are whole numbers (C prints them with "%.0f"); `ep[5]` has a
     // fraction and C takes `floor(ep[5])`, so the cast (toward zero, value >= 0) is equal.
@@ -402,6 +417,23 @@ mod tests {
     fn keyword_second_floor() {
         // `floor(ep[5])`, line 3536: 37.5 gives "37"
         assert_eq!(one("%S", TIME_A), "37");
+    }
+
+    #[test]
+    fn keyword_second_60_takes_the_next_second() {
+        // KD-KW3: fraction 1.0 at 23:59:59 is calendar second 60.0; C floor(ep[5]), line
+        // 3536, gives "60". Expected: by hand; no C result. Fraction 0.5 keeps 59, as C.
+        let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+        let t = Time::from_parts(base.secs(), 1.0).unwrap();
+        assert_eq!(t.to_calendar()[5], 60.0);
+        assert_eq!(
+            replace_keywords("%Y%m%d%h%M%S_%n_%W%D", &with_time(t)).unwrap(),
+            "20110101000000_001_16166"
+        );
+        assert_eq!(
+            one("%Y%m%d%h%M%S", [2010.0, 12.0, 31.0, 23.0, 59.0, 59.5]),
+            "20101231235959"
+        );
     }
 
     #[test]
