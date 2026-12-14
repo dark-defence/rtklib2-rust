@@ -506,7 +506,7 @@ impl GpsLnav {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::navmsg::bits::test_support::{ephemeris, scaled, semicircles, two};
+    use crate::navmsg::bits::test_support::{c_scale, ephemeris, scaled, semicircles};
 
     // The test vectors are made by an encoder that is written here from the bit
     // positions of C `decode_frame_eph` and `decode_frame_ion` (`src/rcvraw.c:1015-1093`,
@@ -869,7 +869,7 @@ pub(crate) mod tests {
             ..params()
         };
         let eph = ephemeris(push_all(&mut GpsLnav::new(), 5, &p));
-        assert_eq!(eph.group_delay, GroupDelay::Tgd(-127.0 * two(-31)));
+        assert_eq!(eph.group_delay, GroupDelay::Tgd(-127.0 * c_scale(-31)));
     }
 
     /// The ionosphere page gives the eight Klobuchar values. Scales: alpha 2^-30,
@@ -882,8 +882,8 @@ pub(crate) mod tests {
         let Some(NavEvent::Klobuchar(k)) = event else {
             panic!("expected Klobuchar, got {event:?}");
         };
-        let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
-        let beta_scale = [two(11), two(14), two(16), two(16)];
+        let alpha_scale = [c_scale(-30), c_scale(-27), c_scale(-24), c_scale(-24)];
+        let beta_scale = [c_scale(11), c_scale(14), c_scale(16), c_scale(16)];
         for n in 0..4 {
             assert_eq!(k.alpha[n], ALPHA[n] as f64 * alpha_scale[n], "alpha {n}");
             assert_eq!(k.beta[n], BETA[n] as f64 * beta_scale[n], "beta {n}");
@@ -1290,8 +1290,8 @@ pub(crate) mod tests {
             let Some(NavEvent::QzssKlobuchar(k)) = d.push(qzss(193), &page, now()) else {
                 panic!("expected QzssKlobuchar");
             };
-            let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
-            let beta_scale = [two(11), two(14), two(16), two(16)];
+            let alpha_scale = [c_scale(-30), c_scale(-27), c_scale(-24), c_scale(-24)];
+            let beta_scale = [c_scale(11), c_scale(14), c_scale(16), c_scale(16)];
             for n in 0..4 {
                 assert_eq!(k.alpha[n], ALPHA[n] as f64 * alpha_scale[n], "alpha {n}");
                 assert_eq!(k.beta[n], BETA[n] as f64 * beta_scale[n], "beta {n}");

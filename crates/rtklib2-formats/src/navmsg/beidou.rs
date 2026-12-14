@@ -855,7 +855,7 @@ impl BeidouNav {
 pub(crate) mod tests {
     use super::*;
     use crate::navmsg::bits::test_support::{
-        C_P2_66_RCVRAW, ephemeris, scaled, scaled_by, semicircles, two,
+        C_P2_66_RCVRAW, c_scale, ephemeris, scaled, scaled_by, semicircles,
     };
 
     // The test frames are made by an encoder that is written from the layout of the C code
@@ -1954,8 +1954,8 @@ pub(crate) mod tests {
         let Some(NavEvent::BeiDouKlobuchar(k)) = event else {
             panic!("expected BeiDouKlobuchar, got {event:?}");
         };
-        let alpha_scale = [two(-30), two(-27), two(-24), two(-24)];
-        let beta_scale = [two(11), two(14), two(16), two(16)];
+        let alpha_scale = [c_scale(-30), c_scale(-27), c_scale(-24), c_scale(-24)];
+        let beta_scale = [c_scale(11), c_scale(14), c_scale(16), c_scale(16)];
         for n in 0..4 {
             assert_eq!(
                 k.alpha[n],
