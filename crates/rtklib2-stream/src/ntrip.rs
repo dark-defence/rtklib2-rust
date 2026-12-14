@@ -575,3 +575,63 @@ impl NtripClientStream {
         false
     }
 }
+
+impl ByteStream for NtripClientStream {
+    /// Reads bytes (C `readntrip`, line 1816). Sends the request and reads the answer
+    /// first. Gives `Ok(0)` until the answer is good. Then the bytes that came with
+    /// the answer come first, and then the TCP stream data. A close by the caster
+    /// gives `Ok(0)`, the message `disconnected` and the state `Waiting`; the next
+    /// calls connect again and send the request again.
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        if !self.wait() {
+            if self.phase == Phase::Request {
+                // No wait happened: keep the poll time of the read contract.
+                std::thread::sleep(POLL_TIME);
+            }
+            return Ok(0);
+        }
+        let count = if self.buffer.is_empty() {
+            self.tcp.read(buffer)?
+        } else {
+            // The bytes of the answer buffer come first (lines 1822-1835).
+            let count = buffer.len().min(self.buffer.len());
+            buffer[..count].copy_from_slice(&self.buffer[..count]);
+            self.buffer.drain(..count);
+            count
+        };
+        self.activity.moved(count);
+        Ok(count)
+    }
+
+    /// Writes bytes (C `writentrip`, line 1840): sends the request and reads the
+    /// answer first, gives `Ok(0)` until the answer is good, then writes to the TCP
+    /// stream with no wait.
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        if !self.wait() {
+            return Ok(0);
+        }
+        let count = self.tcp.write(bytes)?;
+        self.activity.moved(count);
+        Ok(count)
+    }
+
+    /// The TCP state until the request is sent; `Waiting` while the answer is open
+    /// and when the TCP connection is lost; then `Connected`, or `Active` when data
+    /// moved in the last 200 ms (C `statentrip`, line 1849).
+    fn state(&self) -> StreamState {
+        match self.phase {
+            Phase::Request => self.tcp.state(),
+            Phase::Answer => StreamState::Waiting,
+            Phase::Ready if !self.tcp.is_connected() => StreamState::Waiting,
+            Phase::Ready => self.activity.state(StreamState::Connected),
+        }
+    }
+
+    /// The last status text of the TCP and the NTRIP layer (one text, as in C): the
+    /// caster and the mountpoint as `host/mountpoint` after a good answer,
+    /// `source table received`, an answer text of the caster,
+    /// `no mountp. reconnect...`, `response overflow`, or a text of the TCP stream.
+    fn message(&self) -> Option<String> {
+        self.tcp.message()
+    }
+}
