@@ -1,0 +1,18 @@
+[package]
+name = "rtklib2-cli"
+description = "The program rtklib2 of a Rust rewrite of RTKLIB: the command str2str relays a stream to up to four streams."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rtklib2"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+rtklib2-core = { path = "../rtklib2-core", version = "0.1.0" }
+rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.0" }
+signal-hook = { version = "0.4.6", default-features = false }
