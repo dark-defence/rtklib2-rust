@@ -860,6 +860,7 @@ impl Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::options::Rtcm3Options;
     use super::*;
     use crate::navmsg::bits::set_bitu;
     use rtklib2_core::obs::{ObsEpoch, SignalObs};
@@ -1928,5 +1929,114 @@ mod tests {
         reader.push(&SHORT_1077);
         assert!(reader.next_frame().is_none());
         assert_eq!(reader.stats().short_frames, 1);
+    }
+
+    /// Slots of the codes of `ids` in `system` with the given code options.
+    fn slots_with(system: System, ids: &[u8], chosen: &[(System, Code)]) -> Vec<Option<usize>> {
+        let mut options = CodeOptions::default();
+        for &(system, code) in chosen {
+            assert!(options.choose(system, code));
+        }
+        signal_index(system, &codes(system, ids), &options)
+    }
+
+    /// Code options change the choice of `sigindex` (`src/rtcm3.c:2140`, `getcodepri`
+    /// `src/rtkcmn.c:836`). GPS 2W (id 10) and 2X (id 17): by the table 2W wins (priority
+    /// 11 against 5); with `L2X` chosen 2X has 15 and 2W has 0, so 2W is extended (slot
+    /// `NFREQ`) and 2X takes slot 1. GPS 1C (id 2) and 1W (id 4): 1C wins by the table; with
+    /// `L1W` chosen, 1W takes slot 0. GLONASS 1C (id 2) and 1P (id 3): with `L1P` chosen, 1P
+    /// takes slot 0.
+    #[test]
+    fn code_options_choose_the_slot() {
+        assert_eq!(
+            slots_with(System::Gps, &[10, 17], &[]),
+            [Some(1), Some(NFREQ)]
+        );
+        assert_eq!(
+            slots_with(System::Gps, &[10, 17], &[(System::Gps, Code::L2X)]),
+            [Some(NFREQ), Some(1)]
+        );
+        assert_eq!(
+            slots_with(System::Gps, &[2, 4], &[(System::Gps, Code::L1W)]),
+            [Some(NFREQ), Some(0)]
+        );
+        assert_eq!(
+            slots_with(System::Glonass, &[2, 3], &[(System::Glonass, Code::L1P)]),
+            [Some(NFREQ), Some(0)]
+        );
+        // an option of another system changes nothing
+        assert_eq!(
+            slots_with(System::Gps, &[10, 17], &[(System::Qzss, Code::L2X)]),
+            [Some(1), Some(NFREQ)]
+        );
+    }
+
+    /// The decoder with `-INVPRR`.
+    fn inverting_decoder() -> Rtcm3Decoder {
+        let mut decoder = gps_decoder();
+        decoder.set_options(Rtcm3Options {
+            invert_phase_range_rate: true,
+            ..Rtcm3Options::default()
+        });
+        decoder
+    }
+
+    /// A message with the satellite rate and the fine rate of the cell given.
+    fn rate_message(kind: u8, rate: i32, fine: i32) -> Payload {
+        let number = 1070 + u16::from(kind);
+        let sat = SatFields { rate, ..SAT5 };
+        let cell = CellFields {
+            rate: fine,
+            ..same_cell(kind)
+        };
+        message(
+            number,
+            kind,
+            false,
+            515_221_000,
+            0,
+            &[(5, sat)],
+            &[2],
+            &[1],
+            &[cell],
+        )
+    }
+
+    /// `-INVPRR` negates the rate and the fine rate of MSM7 (`src/rtcm3.c:2582`, `2607`), so
+    /// the Doppler of `msm7_gives_the_values_of_the_cell` (-(100 + 0.5) * f / c) has the
+    /// other sign: 528.1310424804688 (the negation is exact).
+    #[test]
+    fn invprr_negates_the_msm7_doppler() {
+        let signal = first_signal(&mut inverting_decoder(), &rate_message(7, 100, 5000));
+        assert_eq!(signal.doppler, Some(528.131_042_480_468_8));
+    }
+
+    /// MSM5 has no such test (`src/rtcm3.c:2456-2481`): the Doppler stays.
+    #[test]
+    fn invprr_does_not_change_msm5() {
+        let signal = first_signal(&mut inverting_decoder(), &rate_message(5, 100, 5000));
+        assert_eq!(signal.doppler, Some(-528.131_042_480_468_8));
+    }
+
+    /// An invalid fine rate (-16384) gives no Doppler, with the option or without
+    /// (`src/rtcm3.c:2263`). An invalid satellite rate (-8192) stays 0 and is not negated
+    /// (`2580-2583`), so only the fine rate counts: without the option -(0 + 0.5) * f / c =
+    /// -2.6275177001953125 (a float), with it the other sign.
+    #[test]
+    fn invprr_keeps_the_invalid_values_of_msm7() {
+        let invalid_fine = rate_message(7, 100, -16_384);
+        assert_eq!(
+            first_signal(&mut inverting_decoder(), &invalid_fine).doppler,
+            None
+        );
+        assert_eq!(
+            first_signal(&mut gps_decoder(), &invalid_fine).doppler,
+            None
+        );
+        let invalid_rate = rate_message(7, -8192, 5000);
+        let plain = first_signal(&mut gps_decoder(), &invalid_rate);
+        assert_eq!(plain.doppler, Some(-2.627_517_700_195_312_5));
+        let inverted = first_signal(&mut inverting_decoder(), &invalid_rate);
+        assert_eq!(inverted.doppler, Some(2.627_517_700_195_312_5));
     }
 }
