@@ -69,3 +69,35 @@ impl Rounder {
             .ok_or_else(|| self.error())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C `setbitg` (`src/rtcm3e.c:92-93`): the sign bit, then the magnitude. Worked out by
+    /// hand: -5 in 8 bits is 1 then 0000101 (0x85); 5 is 0x05; 100 in 11 bits is 0 then
+    /// 0001100100, padded to 0x0C 0x80.
+    #[test]
+    fn set_bitg_writes_sign_and_magnitude() {
+        for (len, value, bytes) in [
+            (8, -5, vec![0x85]),
+            (8, 5, vec![0x05]),
+            (8, 0, vec![0x00]),
+            (8, -127, vec![0xFF]),
+            (11, 100, vec![0x0C, 0x80]),
+            (11, -100, vec![0x8C, 0x80]),
+        ] {
+            let mut writer = BitWriter::new();
+            set_bitg(&mut writer, len, value);
+            assert_eq!(writer.into_bytes(), bytes, "{len} bits, {value}");
+        }
+    }
+
+    /// The magnitude is cut to its width, as `setbitu` does: 129 in 8 bits keeps 7 bits.
+    #[test]
+    fn set_bitg_cuts_the_magnitude() {
+        let mut writer = BitWriter::new();
+        set_bitg(&mut writer, 8, 129);
+        assert_eq!(writer.into_bytes(), vec![0x01]);
+    }
+}
