@@ -67,6 +67,14 @@ use crate::stream::{
     Activity, ByteStream, DEFAULT_TIMEOUT, Failure, POLL_TIME, StreamOptions, StreamState,
 };
 
+/// An interval above this grows after a source table answer (C `src/stream.c` line
+/// 1710: `tirecon>300000`).
+const GROW_ABOVE: Duration = Duration::from_millis(300_000);
+/// The growth is `interval * 5 / 4` (C `src/stream.c` line 1710).
+const GROW_NUMERATOR: u128 = 5;
+/// See [`GROW_NUMERATOR`].
+const GROW_DENOMINATOR: u128 = 4;
+
 /// Most clients of a TCP server (`MAXCLI`, `src/stream.c` line 104).
 const MAX_CLIENTS: usize = 32;
 
@@ -288,8 +296,11 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 ///   lines 1505-1506, strict "longer than").
 #[derive(Clone, Debug)]
 pub(crate) struct Reconnect {
-    /// Wait between a disconnect and the next try (`options.reconnect`).
+    /// Wait between a disconnect and the next try. Starts as `base`; the NTRIP client
+    /// changes it (C `tirecon`).
     interval: Duration,
+    /// The `options.reconnect` value (C `ticonnect`).
+    base: Duration,
     /// Inactivity timeout (`options.timeout`); `None` or 0: no timeout.
     timeout: Option<Duration>,
     /// When the last disconnect or name error happened (C `tdis`).
@@ -303,10 +314,25 @@ impl Reconnect {
     pub(crate) fn new(options: &StreamOptions) -> Self {
         Reconnect {
             interval: options.reconnect,
+            base: options.reconnect,
             timeout: options.nonzero_timeout(),
             disconnect: None,
             activity: None,
         }
+    }
+
+    /// Makes the interval 5/4 as long when it is above 300000 ms (C `src/stream.c`
+    /// line 1710, integer ms). It never grows from a smaller value.
+    pub(crate) fn grow(&mut self) {
+        if self.interval > GROW_ABOVE {
+            let millis = self.interval.as_millis() * GROW_NUMERATOR / GROW_DENOMINATOR;
+            self.interval = Duration::from_millis(u64::try_from(millis).unwrap_or(u64::MAX));
+        }
+    }
+
+    /// Sets the interval back to the value of the options (C line 1694).
+    pub(crate) fn reset_interval(&mut self) {
+        self.interval = self.base;
     }
 
     /// True when a connect try is allowed at `now`.
@@ -619,6 +645,28 @@ impl TcpClientStream {
         })
     }
 
+    /// True when the connection is made (C `svr.state` at least 2).
+    pub(crate) fn is_connected(&self) -> bool {
+        self.socket.is_some()
+    }
+
+    /// Closes the connection, keeps `message` and starts the reconnect wait (C
+    /// `discontcp`, line 1219). For the NTRIP layer.
+    pub(crate) fn disconnect(&mut self, message: String) {
+        self.close(message, Instant::now());
+    }
+
+    /// Replaces the status text. C has one text buffer for the TCP and the NTRIP layer
+    /// (`msg` of `readntrip` and `readtcpcli`).
+    pub(crate) fn set_message(&mut self, message: String) {
+        self.message = Some(message);
+    }
+
+    /// The reconnect rules, for the NTRIP layer (C `tirecon`).
+    pub(crate) fn reconnect_mut(&mut self) -> &mut Reconnect {
+        &mut self.reconnect
+    }
+
     /// Closes the connection and keeps `message` (C `discontcp`, line 1219).
     fn close(&mut self, message: String, now: Instant) {
         self.socket = None;
@@ -837,6 +885,27 @@ mod tests {
     fn reconnect_first_try_at_once() {
         let reconnect = Reconnect::new(&StreamOptions::default());
         assert!(reconnect.may_connect(Instant::now()));
+    }
+
+    #[test]
+    fn interval_grows_only_above_300000_ms_and_resets() {
+        // C `src/stream.c` line 1710: `if (tirecon>300000) tirecon=tirecon*5/4` in int ms.
+        let mut options = StreamOptions::default();
+        options.reconnect = Duration::from_millis(300_000);
+        let mut rule = Reconnect::new(&options);
+        rule.grow();
+        assert_eq!(rule.interval, Duration::from_millis(300_000));
+        rule.interval = Duration::from_millis(400_000);
+        rule.grow();
+        assert_eq!(rule.interval, Duration::from_millis(500_000));
+        rule.grow();
+        assert_eq!(rule.interval, Duration::from_millis(625_000));
+        // 5/4 of an odd value cuts the ms (int math): 300001 * 5 / 4 = 375001.
+        rule.interval = Duration::from_millis(300_001);
+        rule.grow();
+        assert_eq!(rule.interval, Duration::from_millis(375_001));
+        rule.reset_interval();
+        assert_eq!(rule.interval, Duration::from_millis(300_000));
     }
 
     #[test]
