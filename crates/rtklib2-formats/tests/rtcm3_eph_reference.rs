@@ -11,12 +11,12 @@
 //!
 //! The 2.11 files do not print every value. No C check for: the GPS `sva` beyond its URA
 //! index (the file has the URA in m, which maps back to the index), `toe` as a time (the
-//! file has `toes` and the week), and the GPS `ttr` (the time of C at a frame depends on the
-//! other messages of the file; check E6 holds `ttr`); for GLONASS the accuracy index, the
-//! status flags, `dtaun`, `iode`, the satellite health bits 1 to 3 (the 2.11 file has
-//! `svh & 1`), the position, velocity and acceleration beyond the 12 printed digits, and
-//! `toe` beyond the tenth of a second of the first line. The files have no message 1042,
-//! 1044, 1045 or 1046: those decoders have no check against C here.
+//! file has `toes` and the week), and the GPS `ttr` of the GMSD7 file (see
+//! `Case::ttr_check`); for GLONASS the accuracy index, the status flags, `dtaun`, `iode`,
+//! the satellite health bits 1 to 3 (the 2.11 file has `svh & 1`), the position, velocity
+//! and acceleration beyond the 12 printed digits, and `toe` beyond the tenth of a second of
+//! the first line. The files have no message 1042, 1044, 1045 or 1046: those decoders have
+//! no check against C here.
 
 mod common;
 mod convbin;
@@ -44,6 +44,10 @@ struct Case {
     gnav: &'static str,
     /// The time of the option `-tr` of the run: year, month, day, hour, minute, second.
     time: [f64; 6],
+    /// `true`: check E3 compares `ttr` with the C file. `false` for the GMSD7 file: C moves
+    /// its time with the MSM messages of the file (`src/rtcm3.c:2293-2305`), which the
+    /// decoder does not decode, so there only check E6 holds `ttr`.
+    ttr_check: bool,
 }
 
 const CASES: [Case; 2] = [
@@ -52,12 +56,14 @@ const CASES: [Case; 2] = [
         nav: "reference/testglo_211.nav",
         gnav: "reference/testglo_211.gnav",
         time: [2009.0, 12.0, 18.0, 23.0, 7.0, 0.0],
+        ttr_check: true,
     },
     Case {
         file: "rtcm/GMSD7_20121014.rtcm3",
         nav: "reference/GMSD7_20121014_211.nav",
         gnav: "reference/GMSD7_20121014_211.gnav",
         time: [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0],
+        ttr_check: false,
     },
 ];
 
@@ -139,12 +145,14 @@ fn gps_records_equal_c_navigation_file() {
         for (eph, record) in decoded.gps.iter().zip(&nav.records) {
             assert!(eph.satellite.prn() == record.prn, "E3 the satellite");
             assert!(same_time(eph.toc, record.toc), "E3 the time of clock");
-            // The C file has the time of C at the frame, which moves with the observation
-            // epochs of the file. E3 takes the `ttr` of the C file so that the other 28
-            // values are checked; E6 checks the `ttr` of the decoder.
-            let printed = record.values[TTR_INDEX].value;
             let mut checked = eph.clone();
-            checked.ttr = Time::from_gps_week(eph.week, printed).expect("ttr");
+            if !case.ttr_check {
+                // The C file has the time of C at the frame, which moves with the MSM
+                // messages of the file. E3 takes that `ttr` so that the other 28 values are
+                // checked; E6 checks the `ttr` of the decoder.
+                let printed = record.values[TTR_INDEX].value;
+                checked.ttr = Time::from_gps_week(eph.week, printed).expect("ttr");
+            }
             assert_gps_record(&checked, &record.values, eph.fit, "E3");
         }
     }
