@@ -16,6 +16,7 @@ use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
 use std::path::PathBuf;
 
 /// The path of a file in the folder `testdata/` of the workspace root.
@@ -25,6 +26,24 @@ pub fn testdata(relative: &str) -> PathBuf {
         .join("..")
         .join("testdata")
         .join(relative)
+}
+
+/// The bytes of a file in the folder `testdata/` of the workspace root.
+pub fn read_bytes(relative: &str) -> Vec<u8> {
+    std::fs::read(testdata(relative)).expect("test file")
+}
+
+/// All RTCM 3 frames of a byte stream, pushed in pieces of `piece` bytes, and the reader.
+pub fn read_rtcm3_frames(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
+    let mut reader = Rtcm3Reader::new();
+    let mut frames = Vec::new();
+    for chunk in bytes.chunks(piece) {
+        reader.push(chunk);
+        while let Some(frame) = reader.next_frame() {
+            frames.push(frame);
+        }
+    }
+    (frames, reader)
 }
 
 /// One line `4 satposs: ...`: the pseudorange and the satellite data of one satellite.

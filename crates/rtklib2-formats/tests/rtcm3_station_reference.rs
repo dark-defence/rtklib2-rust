@@ -13,7 +13,7 @@ mod convbin;
 use convbin::{header_value, print_bound};
 use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, StationInfo};
 use std::collections::BTreeMap;
 
 /// Bytes that the C frame length `rtcm->len` has on top of the payload: the 3 header
@@ -58,27 +58,9 @@ const CASES: [Case; 2] = [
     },
 ];
 
-/// The bytes of a test file.
-fn read_bytes(relative: &str) -> Vec<u8> {
-    std::fs::read(common::testdata(relative)).expect("test file")
-}
-
 /// The text of a test file.
 fn read_text(relative: &str) -> String {
     std::fs::read_to_string(common::testdata(relative)).expect("test file")
-}
-
-/// All frames of a byte stream, pushed in pieces of `piece` bytes, and the reader.
-fn read_frames(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
-    let mut reader = Rtcm3Reader::new();
-    let mut frames = Vec::new();
-    for chunk in bytes.chunks(piece) {
-        reader.push(chunk);
-        while let Some(frame) = reader.next_frame() {
-            frames.push(frame);
-        }
-    }
-    (frames, reader)
 }
 
 /// The list `(number, payload length + 3)` equals the list of the C trace, for pushes of 1
@@ -86,7 +68,7 @@ fn read_frames(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
 #[test]
 fn frames_equal_c_trace() {
     for case in &CASES {
-        let bytes = read_bytes(case.file);
+        let bytes = common::read_bytes(case.file);
         let expected: Vec<(u16, usize)> = read_text(case.frames)
             .lines()
             .map(|line| {
@@ -98,7 +80,7 @@ fn frames_equal_c_trace() {
             })
             .collect();
         for piece in [1, 4096] {
-            let (frames, reader) = read_frames(&bytes, piece);
+            let (frames, reader) = common::read_rtcm3_frames(&bytes, piece);
             let list: Vec<(u16, usize)> = frames
                 .iter()
                 .map(|f| (f.number(), f.payload().len() + C_LEN_EXTRA))
@@ -168,8 +150,8 @@ fn written_fields(number: u16, s: &StationInfo) -> String {
 fn station_equals_c_header() {
     let station_numbers = [1005, 1006, 1007, 1008, 1033];
     for case in &CASES {
-        let bytes = read_bytes(case.file);
-        let (frames, _) = read_frames(&bytes, 4096);
+        let bytes = common::read_bytes(case.file);
+        let (frames, _) = common::read_rtcm3_frames(&bytes, 4096);
         let header = read_text(case.header);
         let value = |label: &str| header_value(&header, label).expect(label);
         let marker = value("MARKER NAME").trim();
