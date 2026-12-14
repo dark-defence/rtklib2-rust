@@ -105,7 +105,8 @@ const DISCONNECTED: &str = "disconnected";
 /// `app/qtapp/srctblbrows_qt/browsmain.cpp:31`) and use the part they have (KD-NC3).
 pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
-/// Size of one read of the answer and of the source table.
+/// Size of one read of the answer and of the source table in [`NtripClient::connect`]
+/// and [`source_table`].
 const HANDSHAKE_READ_SIZE: usize = 4096;
 
 /// Status text when the caster sent the source table to a request with a mountpoint
@@ -528,13 +529,20 @@ impl NtripClientStream {
             self.phase = Phase::Answer;
         }
         if self.phase == Phase::Answer {
-            let room = MAX_ANSWER.saturating_sub(self.buffer.len());
-            let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
-            let count = match self.tcp.read(&mut chunk[..room.min(HANDSHAKE_READ_SIZE)]) {
-                Ok(count) if count > 0 => count,
-                _ => return false,
-            };
-            self.buffer.extend_from_slice(&chunk[..count]);
+            // C reads at most `NTRIP_MAXRSP-nb-1` bytes into its buffer (line 1755).
+            let start = self.buffer.len();
+            let room = MAX_ANSWER.saturating_sub(start);
+            if room == 0 {
+                // A full buffer ends the answer (KD-NC9): a read into no room gives 0
+                // at once and would not wait.
+                return self.end_answer(OVERFLOW_TEXT.to_owned());
+            }
+            self.buffer.resize(start + room, 0);
+            let count = self.tcp.read(&mut self.buffer[start..]).unwrap_or(0);
+            self.buffer.truncate(start + count);
+            if count == 0 {
+                return false;
+            }
             return self.judge_answer();
         }
         true
@@ -568,9 +576,17 @@ impl NtripClientStream {
             Answer::Refused(Refusal::TooLong) => OVERFLOW_TEXT.to_owned(),
             // The HTTP text of the caster (lines 1714-1722).
             Answer::Refused(refusal) => refusal.to_string(),
-            // An answer kind that C does not have: wait for more bytes.
+            // An answer kind that C does not have: wait for more bytes, as C does for
+            // no known text (line 1733); a full buffer ends the answer in `wait`.
             _ => return false,
         };
+        self.end_answer(message)
+    }
+
+    /// Ends the answer: drops its bytes, keeps `message`, closes the TCP connection and
+    /// starts the reconnect wait (C lines 1706-1712, 1719-1722 and 1727-1730). Gives
+    /// false: the answer is not good.
+    fn end_answer(&mut self, message: String) -> bool {
         self.buffer.clear();
         self.phase = Phase::Request;
         self.tcp.disconnect(message);
@@ -692,5 +708,32 @@ mod tests {
         let text = String::from_utf8(stream.request).unwrap();
         assert!(text.starts_with("GET /MNT HTTP/1.0\r\n"));
         assert_eq!(stream.tcp_host, "caster.example");
+    }
+
+    #[test]
+    fn full_answer_buffer_ends_the_answer() {
+        // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9). The buffer
+        // is set full by hand: the answer judge ends a full answer first.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut caster = path("127.0.0.1", "MNT");
+        caster.port = Some(listener.local_addr().unwrap().port());
+        let mut stream = NtripClientStream::new(&caster, &StreamOptions::default()).unwrap();
+        let mut bytes = [0u8; 8];
+        assert_eq!(stream.read(&mut bytes).unwrap(), 0);
+        let accepted = (0..1000).find_map(|_| {
+            listener.accept().ok().or_else(|| {
+                std::thread::sleep(Duration::from_millis(10));
+                None
+            })
+        });
+        assert!(accepted.is_some(), "no connection");
+        assert_eq!(stream.phase, Phase::Answer);
+        stream.buffer = vec![b'x'; MAX_ANSWER];
+        assert_eq!(stream.read(&mut bytes).unwrap(), 0);
+        assert_eq!(stream.message().as_deref(), Some("response overflow"));
+        assert!(stream.buffer.is_empty());
+        assert_eq!(stream.phase, Phase::Request);
+        assert_eq!(stream.state(), StreamState::Waiting);
     }
 }
