@@ -1773,6 +1773,76 @@ mod tests {
         assert_eq!(first_signal(&mut decoder, &next).doppler, None);
     }
 
+    /// A message 1004 of the time of week `ms` with the flag `sync` and the GPS satellites
+    /// `prns`: the header of C `decode_head1001` (`src/rtcm3.c:301-316`: station 611,
+    /// smoothing 0, interval 0) and per satellite the fields of `decode_type1004`
+    /// (`404-415`), all 0. Such a satellite has a record with codes and no value.
+    fn gps_1004(ms: u32, sync: u32, prns: &[u8]) -> Payload {
+        let mut payload = Payload::new(0, 1004);
+        payload.put(12, 611);
+        payload.put(30, ms);
+        payload.put(1, sync);
+        payload.put(5, prns.len() as u32);
+        payload.put(1, 0);
+        payload.put(3, 0);
+        for &prn in prns {
+            payload.put(6, u32::from(prn));
+            for width in [1, 24, 20, 7, 8, 8, 2, 14, 20, 7, 8] {
+                payload.put(width, 0);
+            }
+        }
+        payload
+    }
+
+    /// A legacy message that ends the epoch gives the Doppler of the MSM records: C keeps
+    /// `D` in the record (`src/rtcm3.c:2263-2266`); 1004 does not clear the unfinished
+    /// epoch (`307`) and does not write `D` (`394-453`). Value as in
+    /// `msm7_gives_the_values_of_the_cell`.
+    #[test]
+    fn a_legacy_message_that_ends_the_epoch_keeps_the_msm_doppler() {
+        let mut decoder = gps_decoder();
+        let first = decoder.decode_frame(&gps_msm7(5, 515_221_000, 1).frame());
+        assert_eq!(first.unwrap(), Rtcm3Output::NoData);
+        let epoch = epoch_of(&mut decoder, &gps_1004(515_221_000, 0, &[]));
+        assert_eq!(prns(&epoch), [5]);
+        let doppler = epoch.satellites[0].signals[0].doppler;
+        assert_eq!(doppler, Some(-528.131_042_480_468_8));
+    }
+
+    /// A record made after a legacy header cleared the epoch has no old Doppler: 1077 with
+    /// flag 0 ends the epoch; 1004 of the same time with flag 1 clears it (`307`) and adds
+    /// G07; 1077 of the same time with the fine rate marked invalid (-16384) adds G05 as a
+    /// new record, `D` 0 (`270`), and writes no `D` (`2263`).
+    #[test]
+    fn a_new_record_after_a_legacy_clear_has_no_old_doppler() {
+        let mut decoder = gps_decoder();
+        let signal = first_signal(&mut decoder, &gps_msm7(5, 515_221_000, 0));
+        assert!(signal.doppler.is_some());
+        let header = decoder.decode_frame(&gps_1004(515_221_000, 1, &[7]).frame());
+        assert_eq!(header.unwrap(), Rtcm3Output::NoData);
+        let marked = CellFields {
+            rate: -16_384,
+            ..CELL7
+        };
+        let again = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[marked],
+        );
+        let epoch = epoch_of(&mut decoder, &again);
+        assert_eq!(prns(&epoch), [7, 5]);
+        let signal = &epoch.satellites[1].signals[0];
+        assert_eq!(signal.code, Code::L1C);
+        assert!(signal.pseudorange.is_some());
+        assert_eq!(signal.doppler, None);
+    }
+
     /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits that
     /// run into the CRC as C does (`src/rtcm3.c:2729`), is 1077: the payload byte is 0x43 and
     /// the CRC starts with the nibble 0x5, so the 12 bits are 0x435. The 6 reserved bits are
