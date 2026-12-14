@@ -1534,7 +1534,7 @@ fn parse_nav_211_reads_ion_lines_and_records() {
     }
 }
 
-/// Source: the record script of section 10 (N06): `lines_left` is the number of body
+/// Source: the record script of the local data set (N06): `lines_left` is the number of body
 /// lines modulo 8. 9 body lines are 1 record and 1 line left; the extra line is not read.
 /// A header with no ION line (C writes none when all 8 values are 0, `src/rinex.c:2614`)
 /// and no record gives no value and no record.

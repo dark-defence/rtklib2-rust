@@ -4,7 +4,7 @@
 //! - the 4 stored C navigation files of `convbin`
 //!   (`testdata/reference/ubx_20080526_*.nav`, section 19 of
 //!   `testdata/reference/commands.txt`): test `round_trip_c_files`;
-//! - the local C navigation files of runs 1, 2 and 6 (section 10): ignored test
+//! - the local C navigation files of runs 1, 2 and 6 of the local data set: ignored test
 //!   `local_rinex_nav_writer_roundtrip`; it prints no value and no text, only ids;
 //! - C format strings of `src/rinex.c` at reference commit 62d4677, worked out by hand:
 //!   each such value says "By hand from <C lines>". These tests check branches that the

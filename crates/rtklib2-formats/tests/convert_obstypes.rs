@@ -2,8 +2,8 @@
 //! (`rtklib2_formats::convert::obstypes`).
 //!
 //! Source of expected values: the type lines (`# / TYPES OF OBSERV`,
-//! `SYS / # / OBS TYPES`) of the local C output of `convbin` (section 10 of
-//! `testdata/reference/commands.txt`, never in Git): run 1 (2.11,
+//! `SYS / # / OBS TYPES`) of the local C output of `convbin`
+//! (`testdata-local/reference/data-sets.txt`, never in Git): run 1 (2.11,
 //! `-ro -MULTICODE -od -os`), run 2 (3.04, the same options) and run 9 (3.04, `-od -os`
 //! with the combined codes of C). The tests of single rules, by hand from the C lines,
 //! are unit tests in `src/convert/obstypes.rs` and `src/ubx/ids.rs`; they are no check

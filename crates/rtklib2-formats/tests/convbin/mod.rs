@@ -26,7 +26,7 @@
 //!
 //! # What the writer does that is not ported, and why it has no effect on run 1
 //!
-//! Run 1 of section 10 of `testdata/reference/commands.txt` uses none of these, so the
+//! Run 1 of the local data set uses none of these, so the
 //! file has no such record or change:
 //!
 //! * the phase shift `dL` (`src/rinex.c:2550`): convbin never sets `phshift`
@@ -39,8 +39,8 @@
 //!   for receiver data). C writes no event and sets no slip there only because of
 //!   `*staid>=0` (`src/convrnx.c:1064`). Later the number stays 0, so it never changes;
 //! * the time mark records (`src/rinex.c:2509-2511` and `src/rinex.c:2588-2590`): they
-//!   need an event flag of 5, which only a UBX-TIM-TM2 frame gives, and the log has none
-//!   (section 10, "Not stored").
+//!   need an event flag of 5, which only a UBX-TIM-TM2 frame gives; the local log must
+//!   have none.
 //!
 //! A time mark record in the file would fail the rules V4 or V5 of the parser, so it
 //! cannot pass unseen.
@@ -179,9 +179,9 @@ impl UbxLog {
         self.ephemerides_of(System::Gps)
     }
 
-    /// The GLONASS ephemerides of the log, in log order. Run 1 of section 10 writes them
-    /// to a file of their own, in the order of the events (`src/convrnx.c:1100-1141`),
-    /// and the k-th event pairs with the k-th record of that file.
+    /// The GLONASS ephemerides of the log, in log order. Run 1 of the local data set writes
+    /// them to a file of their own, in the order of the events (`src/convrnx.c:1100-1141`), and
+    /// the k-th event pairs with the k-th record of that file.
     pub fn glonass_ephemerides(&self) -> Vec<&GlonassEphemeris> {
         self.nav
             .iter()
@@ -192,8 +192,8 @@ impl UbxLog {
             .collect()
     }
 
-    /// The Galileo ephemerides of the log, in log order. Run 2 of section 10 writes every new
-    /// Galileo record to the one 3.04 navigation file, in the order of the events
+    /// The Galileo ephemerides of the log, in log order. Run 2 of the local data set writes
+    /// every new Galileo record to the one 3.04 navigation file, in the order of the events
     /// (`src/convrnx.c:1100-1171`), and the k-th event pairs with the k-th `E` record of that
     /// file.
     pub fn galileo_ephemerides(&self) -> Vec<&Ephemeris> {
@@ -2353,12 +2353,11 @@ pub fn run_spp(
     epochs.iter().map(|epoch| spp.solve(epoch, nav)).collect()
 }
 
-/// The systems of run 4 of section 10 of `testdata/reference/commands.txt`: `-sys G,R,E`
-/// (the letters of `app/consapp/rnx2rtkp/rnx2rtkp.c:141-154`: G is GPS, R is GLONASS, E is
-/// Galileo).
+/// The systems of run 4 of the local data set: `-sys G,R,E` (the letters of
+/// `app/consapp/rnx2rtkp/rnx2rtkp.c:141-154`: G is GPS, R is GLONASS, E is Galileo).
 pub const RUN_4_SYSTEMS: [System; 3] = [System::Gps, System::Glonass, System::Galileo];
 
-/// The systems of run 5 of section 10: `-sys G,R,E,J,C` (J is QZSS, C is BeiDou;
+/// The systems of run 5 of the local data set: `-sys G,R,E,J,C` (J is QZSS, C is BeiDou;
 /// `app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
 pub const RUN_5_SYSTEMS: [System; 5] = [
     System::Gps,

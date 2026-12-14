@@ -63,9 +63,9 @@ impl SppRun {
     }
 }
 
-/// The systems of the live SPP, in the order of `System`: the five systems of run 5 of
-/// section 10 of `testdata/reference/commands.txt` (`rnx2rtkp -p 0 -sys G,R,E,J,C`; the
-/// letters are `case 'G'` to `case 'C'` at `app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
+/// The systems of the live SPP, in the order of `System`: the five systems of the option
+/// `-sys G,R,E,J,C` of `rnx2rtkp -p 0` (the letters are `case 'G'` to `case 'C'` at
+/// `app/consapp/rnx2rtkp/rnx2rtkp.c:145-149`).
 const LIVE_SYSTEMS: [System; 5] = [
     System::Gps,
     System::Glonass,
@@ -1121,9 +1121,8 @@ pub(crate) mod tests {
         assert_eq!(PAIR_GAP, Duration::from_micros(12_500));
     }
 
-    // The options of the live SPP: the five systems of run 5 (`-sys G,R,E,J,C`, section 10
-    // of `testdata/reference/commands.txt`; letters at `rnx2rtkp.c:145-149`), 15 deg, RAIM
-    // off.
+    // The options of the live SPP: the five systems of `-sys G,R,E,J,C` (letters at
+    // `rnx2rtkp.c:145-149`), 15 deg, RAIM off.
     #[test]
     fn the_options_are_the_systems_of_run_5_with_the_library_defaults() {
         let options = spp_options();

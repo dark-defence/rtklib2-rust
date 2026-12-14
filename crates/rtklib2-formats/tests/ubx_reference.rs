@@ -54,10 +54,10 @@ fn counts_per_system(
     counts
 }
 
-/// Rule R4: the block of the data set passes the rules P1, P2 and P4 to P11 with the
-/// table, it lists the 12 files of section 10 of `testdata/reference/commands.txt`, and
-/// each file is in the local folder with the size of its line. The SHA-256 values are
-/// checked by hand, not by a test.
+/// Rule R4: the block of the data set passes the rules P1, P2 and P4 to P11 with the table, it
+/// lists the 12 files of the record script in `testdata-local/reference/data-sets.txt`, and each
+/// file is in the local folder with the size of its line. The SHA-256 values are checked by
+/// hand, not by a test.
 ///
 /// The existence of each file is checked by `local_file`, which is `#[track_caller]`, so
 /// the location of a failure names the line of the call.
@@ -71,7 +71,7 @@ fn local_record() {
     let listed: Vec<String> = record.files().map(|(path, _)| path.to_string()).collect();
     assert!(
         listed == data_set_files(LOCAL_SET_1),
-        "R4 the block lists the files of section 10"
+        "R4 the block lists the files of the data set"
     );
     for (path, size) in record.files() {
         let relative = path.strip_prefix(LOCAL_FOLDER_PREFIX);
@@ -779,11 +779,11 @@ fn local_beidou_records() {
 /// of the 3.04 navigation file of run 2 and against the record. The k-th QZSS event pairs
 /// with the k-th `J` record.
 ///
-/// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. The week of QZSS comes from
-/// the receiver time here, C uses the computer clock (KQ3 of
-/// `rtklib2_formats::navmsg::gps_lnav`; the premise of the week of `local_navigation`). J1B the parsed `J` records equal the record. J1C the events equal the parsed `J`
-/// records; the record may hold none. J2 the PRN, the time of clock and the 29 values of
-/// template (h).
+/// J0A the log has an epoch. J0B the log has no TRK-SFRBX frame. The week of QZSS comes from the
+/// receiver time here, C uses the computer clock (KQ3 of `rtklib2_formats::navmsg::gps_lnav`;
+/// the premise of the week of `local_navigation`). J1B the parsed `J` records equal the record.
+/// J1C the events equal the parsed `J` records; the record may hold none. J2 the PRN, the time
+/// of clock and the 29 values of template (h).
 #[test]
 #[ignore = "local data"]
 fn local_qzss_records() {
@@ -842,11 +842,11 @@ fn local_qzss_records() {
     }
 }
 
-/// What differs between the runs 3, 4, 5, 7 and 8 of section 10 of
-/// `testdata/reference/commands.txt` in the record and in the files: the place of the run in
-/// the counts N01 (the 2.11 file is the first value, the 3.04 file the second), N11 and N12
-/// (one value for each run, in the order of the runs), the id of the count of the solutions
-/// of each Q (N13 to N15, N17, N18), and the name of the solution file.
+/// What differs between the runs 3, 4, 5, 7 and 8 of the local data set in the record and in the
+/// files: the place of the run in the counts N01 (the 2.11 file is the first value, the 3.04
+/// file the second), N11 and N12 (one value for each run, in the order of the runs), the id of
+/// the count of the solutions of each Q (N13 to N15, N17, N18), and the name of the solution
+/// file.
 struct SppRunRecord {
     /// The place in N01 of the observation file that the run reads.
     epochs_at: usize,
@@ -931,10 +931,9 @@ fn check_spp_rules(results: &[Result<Solution, Error>], lines: &[PosLine], count
     }
 }
 
-/// Runs one `Spp` over the epochs in order, with the options of run 3 of section 10 of
-/// `testdata/reference/commands.txt` (`rnx2rtkp -p 0 -sys G`, no `-k` file), which are
-/// `convbin::gps_options`. A changed default fails the rule on the counts or the rule
-/// `Raim`.
+/// Runs one `Spp` over the epochs in order, with the options of run 3 of the local data set
+/// (`rnx2rtkp -p 0 -sys G`, no `-k` file), which are `convbin::gps_options`. A changed default
+/// fails the rule on the counts or the rule `Raim`.
 fn run_gps_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Error>> {
     convbin::run_spp(convbin::gps_options(), epochs, nav)
 }
@@ -1233,9 +1232,9 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     );
 }
 
-/// Rules M0, S1 to S3 and M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the
-/// shown systems are GLONASS and Galileo. Source of the run: section 10 of
-/// `testdata/reference/commands.txt`; the digit rule is the number rule of `convbin/mod.rs`.
+/// Rules M0, S1 to S3 and M4 for run 4 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 files): the shown
+/// systems are GLONASS and Galileo. Source of the run: `testdata-local/reference/data-sets.txt`;
+/// the digit rule is the number rule of `convbin/mod.rs`.
 #[test]
 #[ignore = "local data"]
 fn local_spp_304_gre() {
@@ -1378,10 +1377,10 @@ fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
     rebuilt
 }
 
-/// Rules M0, S1 to S3, M4 and M5 for run 7 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04
-/// observation file and the 3.05 navigation file of run 6): the shown systems are GLONASS and
-/// Galileo. The run differs from run 4 only in the GLONASS `dtaun` and health (section 10 of
-/// `testdata/reference/commands.txt`, "Runs 6 to 8").
+/// Rules M0, S1 to S3, M4 and M5 for run 7 (`rnx2rtkp -p 0 -sys G,R,E` on the 3.04 observation
+/// file and the 3.05 navigation file of run 6): the shown systems are GLONASS and Galileo. The
+/// run differs from run 4 only in the GLONASS `dtaun` and health
+/// (`testdata-local/reference/data-sets.txt`, "Runs 6 to 8").
 #[test]
 #[ignore = "local data"]
 fn local_spp_305nav_gre() {

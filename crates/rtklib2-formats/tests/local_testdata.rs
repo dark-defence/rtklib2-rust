@@ -426,8 +426,8 @@ fn record_reader_read_panics_with_p1_for_bytes_that_are_not_utf8() {
 }
 
 /// The files of a data set: 12 paths from the repository root, named from the set name,
-/// in strictly rising byte order (rule P8), as section 10 of
-/// `testdata/reference/commands.txt` lists them.
+/// in strictly rising byte order (rule P8), as the record script in
+/// `testdata-local/reference/data-sets.txt` lists them.
 #[test]
 fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
     let files = local_record::data_set_files("s1");
@@ -461,7 +461,7 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
 }
 
 /// The table of the data set `local_set_1` has the 19 ids with the number of values
-/// that the record script of section 10 of `testdata/reference/commands.txt` writes for
+/// that the record script in `testdata-local/reference/data-sets.txt` writes for
 /// each id (a fixed table, not a number read from a local file).
 #[test]
 fn record_reader_table_of_the_first_data_set() {
@@ -478,12 +478,12 @@ fn record_reader_table_of_the_first_data_set() {
     );
 }
 
-/// The named path helpers of a data set give the file names of section 10 of
-/// `testdata/reference/commands.txt` (the variables `F`, `P3`, `P4`, `P5`, `P7` and `P8`
-/// and the log `testdata-local/ubx/<name>.ubx` of its script), written here by hand for the made-up
-/// set `s1`.
+/// The named path helpers of a data set give the file names of the record script in
+/// `testdata-local/reference/data-sets.txt` (the variables `F`, `P3`, `P4`, `P5`, `P7` and
+/// `P8` and the log `testdata-local/ubx/<name>.ubx` of its script), written here by hand for
+/// the made-up set `s1`.
 #[test]
-fn record_reader_path_helpers_name_the_files_of_section_10() {
+fn record_reader_path_helpers_name_the_files_of_the_record_script() {
     assert_eq!(local_record::ubx_log_relative("s1"), "ubx/s1.ubx");
     assert_eq!(
         local_record::rinex2_gnav_relative("s1"),

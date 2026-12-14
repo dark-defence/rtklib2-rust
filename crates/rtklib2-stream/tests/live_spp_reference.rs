@@ -5,8 +5,8 @@
 //! data. The tests that start with `local_` read the local receiver log. They are ignored
 //! and run only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
 //! `local_live_spp` uses the options of run 3 (GPS only). `local_live_spp_gre` and
-//! `local_live_spp_all` use the systems of runs 4 and 5 of section 10 of
-//! `testdata/reference/commands.txt`; all three share the function `check_live`.
+//! `local_live_spp_all` use the systems of runs 4 and 5 of the local data set;
+//! all three share the function `check_live`.
 //!
 //! The local tests stay silent about data. A failing test writes only the location of the
 //! failed check (see `quiet_panics`), so no value of the local files reaches the output.
