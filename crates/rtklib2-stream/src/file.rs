@@ -555,7 +555,11 @@ mod tests {
         let a = id_of(&dir.0.join("a"));
         assert!(is_existing(&a));
         assert_eq!(id_of(&dir.0.join("up")), a);
-        assert_eq!(id_of(&dir.0.join("uf/a")), a, "the rest of the path after a link");
+        assert_eq!(
+            id_of(&dir.0.join("uf/a")),
+            a,
+            "the rest of the path after a link"
+        );
         let new = id_of(&dir.0.join("new"));
         assert!(matches!(new, Some(FileId::New { .. })));
         assert_eq!(id_of(&dir.0.join("l1")), new);
