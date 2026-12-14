@@ -1654,7 +1654,7 @@ fn nodyn_after_epoch_0(run: &RtkRun) -> Rtk {
     rtk
 }
 
-/// Property (source 5 of the checks without a C result): a call that the engine refuses
+/// Property, with no C result (C goes on with the value): a call that the engine refuses
 /// leaves it as a run without that call. `first` has solved epoch 0; `refused` gets the
 /// epochs `rover` and `base` in place of epoch 1, `skipped` does not get epoch 1. Both then
 /// solve an epoch without records (which changes no state but clears the lists and events)
