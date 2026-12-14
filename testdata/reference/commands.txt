@@ -4483,12 +4483,13 @@ Line templates. Section 10 "Parse templates" holds them; they apply as written:
     ANTENNA: DELTA H/E/N 3 numbers; with delta 0 the height is H, E and N are 0
 
 
-21. Build of str2str and runs for the RTCM 3 station encoder
+21. Build of str2str and runs for the RTCM 3 station encoder and the NTRIP client
 
 This section holds the build of the C program str2str, two input files made for these
 runs and the C output of 3 runs, for CI. The output holds the RTCM 3 station messages
 1005, 1006, 1007, 1008, 1033 and 1230 as the C encoder writes them (src/rtcm3e.c,
-encode_type1005 to encode_type1230; frame: gen_rtcm3, src/rtcm.c).
+encode_type1005 to encode_type1230; frame: gen_rtcm3, src/rtcm.c). It also holds 4 runs
+n1 to n4 that store the request of the NTRIP client (src/stream.c, reqntrip_c).
 
 Build of str2str
   The working folder is the repository root. <ref> and <bin> are as in section 2.
@@ -4556,10 +4557,43 @@ Runs
   GLONASS code-phase bias and no alignment flag, and strconvnew takes its memory with
   malloc (src/streamsvr.c line 82), so before a decoded 1230 the C values are not set.
 
+  NTRIP client request, runs n1 to n4 (date of the runs: 2026-12-14; platform and program
+  as above; <out> is a new empty folder). The listener is the C TCP server stream
+  (tcpsvr). It writes what a client sends to its file and sends no answer, so the NTRIP
+  client sends one request and waits. All runs use 127.0.0.1 and port 24101.
+
+  n1  listener: <bin>/str2str -in tcpsvr://:24101 -out file://<out>/str2str_ntrip_request_a.txt
+      client:   <bin>/str2str -in ntrip://user:pw@127.0.0.1:24101/MOUNT -out file://<out>/unused_a.bin
+  n2  listener: <bin>/str2str -in tcpsvr://:24101 -out file://<out>/str2str_ntrip_request_b.txt
+      client:   <bin>/str2str -in ntrip://user:pw@caster.invalid/MOUNT -x 127.0.0.1:24101 -out file://<out>/unused_b.bin
+  n3  listener: <bin>/str2str -in tcpsvr://:24101 -out file://<out>/str2str_ntrip_request_c.txt
+      client:   <bin>/str2str -in ntrip://127.0.0.1:24101 -out file://<out>/unused_c.bin
+  n4  listener: <bin>/str2str -in tcpsvr://:24101 -out file://<out>/str2str_ntrip_request_d.txt
+      client:   <bin>/str2str -in ntrip://user:pw@caster.invalid:02101/MOUNT -x 127.0.0.1:24101 -out file://<out>/unused_d.bin
+
+  Start the listener in the background (stderr to <out>/<run>_l.log), then the client
+  (stderr to <out>/<run>_c.log). Wait until the request file is not empty and its size
+  stays the same for 2 s. Stop the client with kill -INT, then the listener, and wait
+  for both. Each file holds exactly one request (it ends with one empty line). A second
+  run of n1 to n4 gives equal files (cmp status 0). The logs are not stored.
+  n1: request line "GET /MOUNT HTTP/1.0" and an Authorization line with the Basic
+  base64 text of "user:pw" (src/stream.c lines 1617, 1625 to 1628). n2: the name
+  caster.invalid (a reserved name, RFC 6761 section 6.4) is never looked up: C connects
+  only to the proxy (lines 1795 to 1800) and writes the full URL, with the default port
+  2101, into the request line (lines 1789 to 1796). n3: no user and no mountpoint, so
+  the request asks for the source table, with the lines Accept and Connection (lines
+  1620 to 1622). n4: as n2 with the port text 02101; C keeps the port text as typed and
+  writes it into the URL (lines 1785 to 1796), so the request line holds
+  caster.invalid:02101. The User-Agent text is RTKLIB/EX_2.5.1 (NTRIP_AGENT, line 108).
+
 Stored files (size in bytes, SHA-256)
   str2str_station_a.rtcm3  238  5d190fff063cdf008bdd693f9ae4f3c9e971171145681c366637a9573ce040bf  frames 1005 1006 1007 1008 1033
   str2str_station_b.rtcm3  246  b3d27d478712a05ac513f32f82de0a6e539ca39264bb3fa8395cf1bfa89f55b9  frames 1005 1006 1007 1008 1033 1230
   str2str_station_c.rtcm3   90  bdad36e3396f7a95e467d319279bd47916ff4453acfcace5e118acb577349b60  frames 1005 1006 1007 1008 1033
+  str2str_ntrip_request_a.txt   93  d7711a18fc9071d4d91bfbebc3d31528aeb21c9d2be69622df1f47e41536a99a  n1
+  str2str_ntrip_request_b.txt  119  3cbd3f8d8a62d55f08b8ac76e874ed03bd6f668faedfac182d5c3a00d811c215  n2
+  str2str_ntrip_request_c.txt   85  6cfcc4e7ea4e866d3ad0d31e801a7dab2147ed904a409c0298fcaf0fbfc677f0  n3
+  str2str_ntrip_request_d.txt  120  b2403f4f80456d67fdffb539ab1e1f7535193a9ce29a5e5b0be3a3c7d52d9e32  n4
   A second run of a, b and c gives equal files (cmp status 0).
 
 22. Build of rnx2rtcm and run for the RTCM 3 ephemeris encoders
