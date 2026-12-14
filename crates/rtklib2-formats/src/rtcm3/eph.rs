@@ -77,6 +77,10 @@ pub(super) const TYPE_1042_DRAFT: u16 = 63;
 /// Half a week (s) (`302400.0`, `src/rtcm3.c:869-870`).
 const HALF_WEEK: f64 = 302_400.0;
 
+/// Two records have the same `toe` when they differ by less than this (s) (`<1.0`,
+/// `src/rtcm3.c:954`, `1525`).
+const SAME_TOE_S: f64 = 1.0;
+
 /// The reason of an error for a satellite number that does not exist
 /// (`satno` gives 0, `src/rtcm3.c:862`, `927`, `1277`, `1352`, `1433`, `1510`).
 const REASON_SATELLITE: &str = "satellite number error";
@@ -333,22 +337,27 @@ fn blank(satellite: Satellite, times: [Time; 3], group_delay: GroupDelay) -> Eph
     }
 }
 
+/// The week of a record whose `toe` is `tt` s after the time of the decoder: `week` plus 1
+/// when `tt` is below minus half a week, `week` minus 1 when it is half a week or more (C
+/// `src/rtcm3.c:869-870`, `1284-1285`, `1362-1363`, `1443-1444`, `1518-1519`).
+fn moved_week(week: i32, tt: f64) -> i32 {
+    if tt < -HALF_WEEK {
+        week + 1
+    } else if tt >= HALF_WEEK {
+        week - 1
+    } else {
+        week
+    }
+}
+
 impl Rtcm3Decoder {
     /// The week of a GPS-like record whose week is `week` and whose time of ephemeris in
-    /// the week is `toes` (s): `week` plus 1 when `toe` is more than half a week before the
-    /// time of the decoder, `week` minus 1 when it is half a week or more after it
+    /// the week is `toes` (s), moved by `moved_week` to the time of the decoder
     /// (`src/rtcm3.c:868-870`).
     fn week_near_time(&self, week: i32, toes: f64, number: u16) -> Result<i32, Error> {
         let time = self.time_for(number)?;
         let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
-        let tt = toe - time;
-        Ok(if tt < -HALF_WEEK {
-            week + 1
-        } else if tt >= HALF_WEEK {
-            week - 1
-        } else {
-            week
-        })
+        Ok(moved_week(week, toe - time))
     }
 
     /// The table of Kepler records: the Galileo F/NAV records have their own.
@@ -700,19 +709,15 @@ impl Rtcm3Decoder {
         let svh = f.unsigned(1)?;
         let satellite = satellite(System::BeiDou, prn, number)?;
         let time = self.time_for(number)?;
-        let mut week = Rtcm3Decoder::full_beidou_week(week, time, number)?;
+        let week = Rtcm3Decoder::full_beidou_week(week, time, number)?;
         let iode = ((toc / IODE_UNIT_S) as i32) % IODE_MODULO;
         let bdt_toe = |week: i32| {
             Time::from_bdt_week(week, toes)
                 .map(Time::bdt_to_gps)
                 .map_err(|_| time_error(number))
         };
-        let tt = bdt_toe(week)? - time;
-        if tt < -HALF_WEEK {
-            week += 1;
-        } else if tt >= HALF_WEEK {
-            week -= 1;
-        }
+        // moved to the time of the decoder (`src/rtcm3.c:1517-1519`)
+        let week = moved_week(week, bdt_toe(week)? - time);
         let toe = bdt_toe(week)?;
         let toc = Time::from_bdt_week(week, toc)
             .map(Time::bdt_to_gps)
@@ -750,7 +755,9 @@ impl Rtcm3Decoder {
         };
         // unchanged (`src/rtcm3.c:1525-1527`)
         let unchanged = self.table(false).get(&satellite).is_some_and(|stored| {
-            (stored.toe - eph.toe).abs() < 1.0 && stored.iode == eph.iode && stored.iodc == eph.iodc
+            (stored.toe - eph.toe).abs() < SAME_TOE_S
+                && stored.iode == eph.iode
+                && stored.iodc == eph.iodc
         });
         if unchanged {
             return Ok(Rtcm3Output::NoData);
@@ -845,7 +852,9 @@ impl Rtcm3Decoder {
             .ephemerides
             .glonass
             .get(&satellite.prn())
-            .is_some_and(|stored| (eph.toe - stored.toe).abs() < 1.0 && eph.svh == stored.svh);
+            .is_some_and(|stored| {
+                (eph.toe - stored.toe).abs() < SAME_TOE_S && eph.svh == stored.svh
+            });
         if unchanged {
             return Ok(Rtcm3Output::NoData);
         }
@@ -1077,6 +1086,17 @@ mod tests {
         let eph = kepler(decoder.decode_frame(&frame(1019, &fields, BODY_1019_BITS)));
         assert_eq!(eph.week, 1999);
         assert_eq!(eph.toe, Time::from_gps_week(1999, 592_000.0).unwrap());
+    }
+
+    /// `tt` of minus half a week and of 302399.5 s keeps the week; -302400.5 s adds one
+    /// week and half a week takes one off (`tt<-302400.0`, `tt>=302400.0`,
+    /// `src/rtcm3.c:869-870`).
+    #[test]
+    fn moved_week_has_its_bounds_at_the_c_values() {
+        assert_eq!(moved_week(2000, -302_400.5), 2001);
+        assert_eq!(moved_week(2000, -302_400.0), 2000);
+        assert_eq!(moved_week(2000, 302_399.5), 2000);
+        assert_eq!(moved_week(2000, 302_400.0), 1999);
     }
 
     /// The fields of a 1044 message; `prn` is the number after the offset 192.
