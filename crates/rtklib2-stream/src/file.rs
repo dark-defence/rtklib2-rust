@@ -546,6 +546,7 @@ mod tests {
         std::fs::create_dir_all(&dir.0).unwrap();
         std::fs::write(dir.0.join("a"), b"a").unwrap();
         symlink("m/../a", dir.0.join("up")).unwrap();
+        symlink("m/..", dir.0.join("uf")).unwrap();
         symlink("new", dir.0.join("l1")).unwrap();
         symlink("l1", dir.0.join("l2")).unwrap();
         symlink(dir.0.join("m/new"), dir.0.join("deep")).unwrap();
@@ -554,6 +555,7 @@ mod tests {
         let a = id_of(&dir.0.join("a"));
         assert!(is_existing(&a));
         assert_eq!(id_of(&dir.0.join("up")), a);
+        assert_eq!(id_of(&dir.0.join("uf/a")), a, "the rest of the path after a link");
         let new = id_of(&dir.0.join("new"));
         assert!(matches!(new, Some(FileId::New { .. })));
         assert_eq!(id_of(&dir.0.join("l1")), new);
@@ -561,6 +563,6 @@ mod tests {
         assert_eq!(id_of(&dir.0.join("deep")), id_of(&dir.0.join("m/new")));
         assert_eq!(id_of(&dir.0.join("p")), None, "a loop of links ends");
         let entries = std::fs::read_dir(&dir.0).unwrap().count();
-        assert_eq!(entries, 7, "nothing is made");
+        assert_eq!(entries, 8, "nothing is made");
     }
 }
