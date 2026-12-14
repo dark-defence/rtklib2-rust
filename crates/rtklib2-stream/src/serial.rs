@@ -142,8 +142,8 @@ impl Default for SerialSettings {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Io`] when the platform does not support the listing or the
-/// folder cannot be read (for example no permission).
+/// Returns [`Error::Io`] when the platform does not support the listing, or the
+/// folder (on Windows the registry key) cannot be read (for example no permission).
 pub fn available_ports() -> Result<Vec<String>, Error> {
     port_list(serial2::SerialPort::available_ports())
 }
