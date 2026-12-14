@@ -203,6 +203,17 @@ pub struct RinexObs {
     /// `decode_obsdata` rejects the record (`src/rinex.c:809-812`). Only records of epochs
     /// with the flag 0, 1 or 6 are counted.
     pub skipped_records: usize,
+    /// The number of observation values that were not read because the reader does not
+    /// know the type of their column for the system of the satellite: a type letter
+    /// other than `C`, `P`, `L`, `D` or `S` (known difference K8, point 1), a code that is
+    /// not a RINEX 3.04 code (C `obs2code` gives none and `decode_obsdata` skips the
+    /// value, `src/rinex.c:914`), or a RINEX 2 name that C `convcode` does not convert for
+    /// the system (`src/rinex.c:266-349`; no RINEX 2 name of NavIC, `src/rinex.c:468`).
+    /// A value counts when its field holds a number that is not 0 (0 is no value,
+    /// `src/rinex.c:914`). Only records of a known satellite in epochs with the flag 0, 1
+    /// or 6 count. A record of a system with no type list in a RINEX 3 header has no
+    /// column and does not count.
+    pub unread_values: usize,
 }
 
 /// Reads a RINEX 2 or RINEX 3 observation file.
@@ -249,6 +260,9 @@ pub struct RinexObs {
 /// of the data, as `-sys` of `rnx2rtkp` does it after the reader (`src/postpos.c:457`).
 /// A file that ends inside an epoch gives the epochs before it; the last, incomplete
 /// epoch is dropped, as in C.
+///
+/// A type that the reader does not know gives no error and moves no column: its values
+/// are not read and are counted in [`RinexObs::unread_values`].
 ///
 /// Each satellite has one [`SignalObs`] per observation code, in the order in which
 /// the codes first have a non-empty field in the record. The reader keeps every code.
@@ -314,6 +328,7 @@ pub struct RinexObs {
 ///   1. A type name whose first letter is not `C`, `P`, `L`, `D` or `S` gives no data.
 ///      C reads such a type as a pseudorange: `strchr(obscodes,tobs[i][0])` is `NULL`
 ///      and the type becomes 0 (`src/rinex.c:1001`, `obscodes` at `src/rinex.c:139`).
+///      Its values count in [`RinexObs::unread_values`].
 ///   2. The count of an epoch record with flag 2, 3, 4 or 5 is the number of special
 ///      records that follow. Flags 2, 3 and 4 read them as header lines. C reads the
 ///      records of flag 2 as observation data (`*flag<=2`, `src/rinex.c:1113`).
@@ -602,10 +617,18 @@ fn decode_line(
     first_column: usize,
     first_pseudorange_wins: bool,
     signals: &mut Vec<SignalObs>,
+    unread: &mut usize,
 ) -> Result<(), Fail> {
     for (slot, column) in columns.iter().enumerate() {
-        let Some(column) = column else { continue };
         let begin = first_column.saturating_add(slot.saturating_mul(FIELD_WIDTH));
+        let Some(column) = column else {
+            // A text that is no number is not counted and gives no error.
+            let value = parse_number(field(&current.bytes, begin, VALUE_WIDTH));
+            if matches!(value, Ok(Some(value)) if value != 0.0) {
+                *unread = unread.saturating_add(1);
+            }
+            continue;
+        };
         // C: a value of 0.0 is missing (`src/rinex.c:914`).
         let value = parse_number(field(&current.bytes, begin, VALUE_WIDTH))
             .map_err(|_| record_error(current.number, "observation value does not parse"))?
@@ -661,6 +684,7 @@ fn read_record<R: BufRead>(
     first: Line,
     decode: bool,
     first_pseudorange_wins: bool,
+    unread: &mut usize,
 ) -> Result<Vec<SignalObs>, Fail> {
     let line_count = type_count.div_ceil(FIELDS_PER_LINE).max(1);
     let mut signals: Vec<SignalObs> = Vec::new();
@@ -679,6 +703,7 @@ fn read_record<R: BufRead>(
             0,
             first_pseudorange_wins,
             &mut signals,
+            unread,
         )?;
     }
     Ok(signals)
@@ -735,6 +760,8 @@ struct Decoder<R> {
     time_system: TimeSystem,
     /// The number of records with an id that has no satellite.
     skipped: usize,
+    /// The number of values in a column of an unknown type.
+    unread: usize,
     /// The codes of all types of each system, in list order.
     listed: Vec<(System, Vec<Code>)>,
     /// The code selection of the epochs now: `None` up to version 2.11.
@@ -752,6 +779,7 @@ impl<R: BufRead> Decoder<R> {
             columns: Vec::new(),
             time_system: TimeSystem::Gps,
             skipped: 0,
+            unread: 0,
             listed: Vec::new(),
             selection: None,
             epochs: Vec::new(),
@@ -1010,6 +1038,10 @@ impl<R: BufRead> Decoder<R> {
             .iter()
             .map(|system| (*system, build_columns(self.version, *system, &self.names)))
             .collect();
+        // C converts no RINEX 2 name of NavIC (`src/rinex.c:462-468`): its columns are
+        // all unknown, so its values count as unread.
+        self.columns
+            .push((System::Navic, vec![None; self.names.len()]));
         Ok(extra_lines)
     }
 
@@ -1125,6 +1157,7 @@ impl<R: BufRead> Decoder<R> {
                 first,
                 decode,
                 self.version <= OLD_RULE_UP_TO,
+                &mut self.unread,
             )?;
             if let (true, Some(satellite)) = (decode, satellite) {
                 records.push(SatObs { satellite, signals });
@@ -1158,6 +1191,7 @@ impl<R: BufRead> Decoder<R> {
                 RECORD_3_FIRST_FIELD_COLUMN,
                 false,
                 &mut signals,
+                &mut self.unread,
             )?;
             records.push(SatObs { satellite, signals });
         }
@@ -1202,6 +1236,7 @@ impl<R: BufRead> Decoder<R> {
             version: self.version,
             epochs,
             skipped_records: self.skipped,
+            unread_values: self.unread,
         }
     }
 }
