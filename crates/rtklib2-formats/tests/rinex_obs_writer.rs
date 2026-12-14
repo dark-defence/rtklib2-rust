@@ -25,7 +25,8 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
-    ObsHeader, ObsTypes, read_obs_file, run_date_text, write_obs_epoch, write_obs_header,
+    ObsHeader, ObsTypes, ObservationType, ObservationTypeV2, RinexObs, read_obs, read_obs_file,
+    run_date_text, write_obs_epoch, write_obs_header,
 };
 
 /// Stored C files of section 19 (obs and nav files).
@@ -55,7 +56,7 @@ struct CText {
 fn c_text_211(name: &str) -> CText {
     let parsed = convbin::read_obs_211(&stored(name));
     let mut types = ObsTypes::new();
-    types.set_version2(parsed.types.clone());
+    types.set_version2(parsed.types.iter().map(|text| name2(text)).collect());
     let order = parsed.epochs.iter().map(|e| e.satellites.clone()).collect();
     CText { types, order }
 }
@@ -67,7 +68,7 @@ fn c_text_304(name: &str, version_text: &str) -> CText {
     let parsed = convbin::parse_obs_304(&text).expect("parse stored C file");
     let mut types = ObsTypes::new();
     for (system, list) in &parsed.types {
-        types.set(*system, list.clone());
+        types.set(*system, list.iter().map(|text| type3(text)).collect());
     }
     let order = parsed.epochs.iter().map(|e| e.satellites.clone()).collect();
     CText { types, order }
@@ -141,6 +142,7 @@ fn round_trip_c_files() {
     // u1
     let name = "ubx_20080526_304.obs";
     let read = read_obs_file(stored(name)).expect("read u1");
+    assert_eq!(read.unread_values, 0);
     let text = c_text_304(name, "     3.04");
     let (mut header, order) = c_header(304, text, &read.epochs);
     header.comments = comments.clone();
@@ -151,6 +153,7 @@ fn round_trip_c_files() {
     // u2
     let name = "ubx_20080526_211.obs";
     let read = read_obs_file(stored(name)).expect("read u2");
+    assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(211, c_text_211(name), &read.epochs);
     header.comments = comments.clone();
     header.approx_position = position;
@@ -160,6 +163,7 @@ fn round_trip_c_files() {
     // u3
     let name = "ubx_20080526_u3.obs";
     let read = read_obs_file(stored(name)).expect("read u3");
+    assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(304, c_text_304(name, "     3.04"), &read.epochs);
     header.comments = [vec!["RTKLIB2_TEST".to_string()], comments.clone()].concat();
     header.marker_name = "MARKER".to_string();
@@ -183,6 +187,7 @@ fn round_trip_c_files() {
     // u4
     let name = "ubx_20080526_u4.obs";
     let read = read_obs_file(stored(name)).expect("read u4");
+    assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(303, c_text_304(name, "     3.03"), &read.epochs);
     header.comments = comments;
     header.approx_position = position;
@@ -243,18 +248,33 @@ fn right(text: &str, width: usize) -> String {
     format!("{text:>width$}")
 }
 
+/// Type of version 3 from its text.
+fn type3(text: &str) -> ObservationType {
+    text.parse().expect("a type of version 3")
+}
+
+/// Name of version 2 from its text.
+fn name2(text: &str) -> ObservationTypeV2 {
+    text.parse().expect("a name of version 2")
+}
+
+/// List of types of version 3 from texts.
+fn list3(list: &[&str]) -> Vec<ObservationType> {
+    list.iter().map(|text| type3(text)).collect()
+}
+
 /// Types of version 3 from list of systems and their type texts.
 fn types3(lists: &[(System, &[&str])]) -> ObsTypes {
     let mut types = ObsTypes::new();
     for (system, list) in lists {
-        types.set(*system, list.iter().map(|text| text.to_string()).collect());
+        types.set(*system, list3(list));
     }
     types
 }
 
 fn types2(list: &[&str]) -> ObsTypes {
     let mut types = ObsTypes::new();
-    types.set_version2(list.iter().map(|text| text.to_string()).collect());
+    types.set_version2(list.iter().map(|text| name2(text)).collect());
     types
 }
 
@@ -553,12 +573,12 @@ fn version_3_type_lines() {
 fn version_3_type_lists_follow_c_order() {
     let label = "SYS / # / OBS TYPES";
     let mut types = ObsTypes::new();
-    types.set(System::BeiDou, vec!["C2I".to_string()]);
-    types.set(System::Galileo, vec!["C1X".to_string(), "L1X".to_string()]);
-    types.set(System::Gps, vec!["C1C".to_string()]);
-    types.set(System::Glonass, vec!["C1C".to_string()]);
+    types.set(System::BeiDou, list3(&["C2I"]));
+    types.set(System::Galileo, list3(&["C1X", "L1X"]));
+    types.set(System::Gps, list3(&["C1C"]));
+    types.set(System::Glonass, list3(&["C1C"]));
     types.set(System::Qzss, Vec::new());
-    types.set(System::Sbas, vec!["C1C".to_string()]);
+    types.set(System::Sbas, list3(&["C1C"]));
     let mut h = header(304, types);
     // GLONASS and SBAS are not in header.
     h.systems = vec![System::BeiDou, System::Galileo, System::Gps, System::Qzss];
@@ -652,17 +672,9 @@ fn time_lines() {
 fn phase_shift_lines() {
     let label = "SYS / PHASE SHIFT";
     let mut types = ObsTypes::new();
-    types.set(
-        System::Gps,
-        ["C1C", "L1C", "L2W", "L5X", "LZZ"]
-            .map(String::from)
-            .to_vec(),
-    );
-    types.set(System::Galileo, ["L1B", "L1X"].map(String::from).to_vec());
-    types.set(
-        System::BeiDou,
-        ["L2I", "L2X", "L7I"].map(String::from).to_vec(),
-    );
+    types.set(System::Gps, list3(&["C1C", "L1C", "L2W", "L5X"]));
+    types.set(System::Galileo, list3(&["L1B", "L1X"]));
+    types.set(System::BeiDou, list3(&["L2I", "L2X", "L7I"]));
     let systems = vec![System::Gps, System::Galileo, System::BeiDou];
     let mut h = header(301, types);
     h.systems = systems;
@@ -670,7 +682,6 @@ fn phase_shift_lines() {
         l80("G L1C", label),
         l80("G L2W  0.00000", label),
         l80("G L5X  0.00000", label),
-        l80("G LZZ  0.00000", label),
         l80("E L1B", label),
         l80("E L1X  0.00000", label),
         l80("C L2I", label),
@@ -684,7 +695,6 @@ fn phase_shift_lines() {
         l80("G L1C", label),
         l80("G L2W  0.00000", label),
         l80("G L5X  0.00000", label),
-        l80("G LZZ  0.00000", label),
         l80("E L1B", label),
         l80("E L1X  0.00000", label),
         l80("C L1I", label),
@@ -826,22 +836,18 @@ fn unsupported_versions() {
     }
 }
 
-/// Lists of types that do not fit version, and type text that is not 2 or 3 ASCII chars,
-/// give `Error::ObsTypes` and nothing is written (KD-O3 of
-/// `rtklib2_formats::rinex::write_obs`).
+/// Lists of types that do not fit version give `Error::ObsTypes` and nothing is written
+/// (KD-O3 of `rtklib2_formats::rinex::write_obs`).
 #[test]
 fn obs_types_that_do_not_fit() {
     let mut cases = vec![
         header(211, types3(&[(System::Gps, &["C1C"])])),
         header(304, types2(&["C1"])),
-        header(304, types3(&[(System::Gps, &["C"])])),
-        header(304, types3(&[(System::Gps, &["C1CX"])])),
-        header(211, types2(&["C\u{e9}"])),
+        header(211, types2(&["CA"])),
+        header(210, types2(&["LD"])),
     ];
     // List of version 3 for system that header does not write is also checked.
-    let mut other = header(304, types3(&[(System::Glonass, &["C1CX"])]));
-    other.systems = vec![System::Gps];
-    cases.push(other);
+    cases.push(header(211, types3(&[(System::Glonass, &["C1C"])])));
     for h in cases {
         let mut text = String::new();
         assert!(matches!(
@@ -1225,9 +1231,8 @@ fn version_2_type_matching() {
         (211, "S1", Gps, Code::L1W, true),
         (211, "D2", Gps, Code::L2P, true),
         (211, "L2", Gps, Code::L1C, false),
-        // RINEX 2.12 letters (lines 2407-2420), not in 2.11
+        // RINEX 2.12 letters (lines 2407-2420); a header before 2.12 refuses them
         (212, "LA", Gps, Code::L1C, true),
-        (211, "LA", Gps, Code::L1C, false),
         (212, "LB", Gps, Code::L1L, true),
         (212, "LB", Gps, Code::L1C, false),
         (212, "LC", Gps, Code::L2L, true),
@@ -1417,4 +1422,217 @@ fn record_ids_of_sbas_and_qzss() {
     let text = epoch_text(&h, &e);
     let ids: Vec<&str> = text.lines().skip(1).map(|line| &line[..3]).collect();
     assert_eq!(ids, ["S20", "J01"]);
+}
+
+// ---------------------------------------------------------------------------------
+// Write then read. Source: made-up data with a known answer and the property that the
+// reader gives back what the writer got. The type of each field is mapped by hand from
+// `obsindex`, `src/rinex.c:2387-2432`, and the reader `convcode`, `src/rinex.c:266-349`.
+// The C files that `round_trip_c_files` writes again hold only the types `C1 L1 D1 S1`
+// and `?1C`.
+// ---------------------------------------------------------------------------------
+
+/// Writes header and epoch, then reads the text.
+fn write_then_read(header: &ObsHeader, epoch: &ObsEpoch) -> RinexObs {
+    let mut text = header_text(header);
+    text.push_str(&epoch_text(header, epoch));
+    read_obs(text.as_bytes()).expect("read what the writer wrote")
+}
+
+/// The read signals of each satellite equal the input signals, both sorted by code, and
+/// the epoch has the time of the input.
+fn assert_read_equals_input(read: &RinexObs, input: &ObsEpoch) {
+    assert_eq!(read.epochs.len(), 1);
+    assert_eq!(read.unread_values, 0);
+    assert!((read.epochs[0].time - input.time).abs() < 1e-6);
+    let sorted = |satellites: &[SatObs]| {
+        let mut satellites = satellites.to_vec();
+        satellites.sort_by_key(|sat| sat.satellite);
+        for sat in &mut satellites {
+            sat.signals.sort_by_key(|signal| signal.code);
+        }
+        satellites
+    };
+    assert_eq!(
+        sorted(&read.epochs[0].satellites),
+        sorted(&input.satellites)
+    );
+}
+
+/// Signal with a pseudorange and a phase.
+fn signal_pr_cp(code: Code, pseudorange: f64, phase: f64) -> SignalObs {
+    SignalObs {
+        phase: Some(phase),
+        ..pseudorange_only(code, pseudorange)
+    }
+}
+
+/// A type text that is no type gives `Error::ObservationType` with the text, so no list
+/// with a `Z1C` next to a `C1C` can be built; a header with `C1C` alone writes its value
+/// and the reader finds it.
+#[test]
+fn z1c_next_to_c1c_is_refused() {
+    let list: Result<Vec<ObservationType>, Error> =
+        ["Z1C", "C1C"].iter().map(|text| text.parse()).collect();
+    assert!(matches!(list, Err(Error::ObservationType { text }) if text == "Z1C"));
+    let name = "Z1".parse::<ObservationTypeV2>();
+    assert!(matches!(name, Err(Error::ObservationType { text }) if text == "Z1"));
+    let h = header(304, types3(&[(System::Gps, &["C1C"])]));
+    let e = epoch(
+        FIRST,
+        vec![convbin::sat_obs(
+            System::Gps,
+            1,
+            vec![pseudorange_only(Code::L1C, 21234567.891)],
+        )],
+    );
+    let read = write_then_read(&h, &e);
+    assert_eq!(
+        read.epochs[0].satellites[0].signals[0].pseudorange,
+        Some(21234567.891)
+    );
+}
+
+/// Version 3.04 and 3.02 (BeiDou band 2 is printed as 1): the reader gives back every
+/// kind of every signal.
+#[test]
+fn write_then_read_version_3_gives_every_kind() {
+    let mut h = header(
+        304,
+        types3(&[
+            (
+                System::Gps,
+                &["C1C", "L1C", "D1C", "S1C", "C2W", "L2W", "D2W", "S2W"],
+            ),
+            (System::Galileo, &["C1X", "L1X", "D1X", "S1X", "C7Q", "L7Q"]),
+            (System::BeiDou, &["C2I", "L2I", "D2I", "S2I"]),
+        ]),
+    );
+    h.systems = vec![System::Gps, System::Galileo, System::BeiDou];
+    let e = epoch(
+        FIRST,
+        vec![
+            convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![
+                    signal(Code::L1C, [21000003.125, 110000003.25, -1234.5, 45.75], 1),
+                    signal(Code::L2W, [21000004.375, 85000004.5, -962.25, 38.5], 0),
+                ],
+            ),
+            convbin::sat_obs(
+                System::Galileo,
+                11,
+                vec![
+                    signal(Code::L1X, [23000011.5, 120000011.125, 2345.625, 47.25], 0),
+                    signal_pr_cp(Code::L7Q, 23000012.75, 91000012.375),
+                ],
+            ),
+            convbin::sat_obs(
+                System::BeiDou,
+                12,
+                vec![signal(
+                    Code::L2I,
+                    [24000012.875, 125000012.625, 345.5, 41.0],
+                    0,
+                )],
+            ),
+        ],
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
+    // Version 3.02: the header names the BeiDou types `1x`, the reader reads band 1 of
+    // that version as band 2 (`src/rinex.c:426-429`).
+    let mut h = header(
+        302,
+        types3(&[
+            (System::Gps, &["C1C", "L1C"]),
+            (System::BeiDou, &["C2I", "L2I", "D2I", "S2I"]),
+        ]),
+    );
+    h.systems = vec![System::Gps, System::BeiDou];
+    let e = epoch(
+        FIRST,
+        vec![
+            convbin::sat_obs(
+                System::Gps,
+                1,
+                vec![signal_pr_cp(Code::L1C, 20000001.5, 105000001.25)],
+            ),
+            convbin::sat_obs(
+                System::BeiDou,
+                12,
+                vec![signal(
+                    Code::L2I,
+                    [24000012.875, 125000012.625, 345.5, 41.0],
+                    0,
+                )],
+            ),
+        ],
+    );
+    let text = header_text(&h);
+    assert!(
+        labelled(&text, "SYS / # / OBS TYPES")
+            .contains(&l80("C    4 C1I L1I D1I S1I", "SYS / # / OBS TYPES"))
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
+}
+
+/// Version 2.11 and 2.12 (names `CA`, `LB`, `D` of GLONASS, `P1`): the reader gives back
+/// every kind of every signal. 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names
+/// take the first signal of their band. 2.12: `A` is 1C, `B` is 1X, `C` is 2X and `D` is
+/// 2C of GLONASS; the writer also fills `B` with 1S or 1L and `C` with 2S or 2L
+/// (`src/rinex.c:2387-2432`, `270-311`, `318-327`).
+#[test]
+fn write_then_read_version_2_gives_every_kind() {
+    let h = header(
+        211,
+        types2(&["C1", "P1", "L1", "D1", "S1", "P2", "L2", "D2", "S2"]),
+    );
+    let e = epoch(
+        FIRST,
+        vec![convbin::sat_obs(
+            System::Gps,
+            3,
+            vec![
+                signal(Code::L1C, [21000003.125, 110000003.25, -1234.5, 45.75], 1),
+                pseudorange_only(Code::L1W, 21000004.375),
+                signal(Code::L2W, [21000005.5, 85000005.125, -962.25, 38.5], 0),
+            ],
+        )],
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
+    let mut h = header(
+        212,
+        types2(&[
+            "CA", "LA", "DA", "SA", "P1", "CB", "LB", "CC", "LC", "P2", "L2", "CD", "LD",
+        ]),
+    );
+    h.systems = vec![System::Gps, System::Glonass];
+    let e = epoch(
+        FIRST,
+        vec![
+            convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![
+                    signal(Code::L1C, [21000003.125, 110000003.25, -1234.5, 45.75], 1),
+                    signal_pr_cp(Code::L1X, 21000004.375, 110000004.5),
+                    pseudorange_only(Code::L1W, 21000005.625),
+                    signal_pr_cp(Code::L2W, 21000006.75, 85000006.875),
+                    signal_pr_cp(Code::L2X, 21000007.125, 85000007.375),
+                ],
+            ),
+            convbin::sat_obs(
+                System::Glonass,
+                5,
+                vec![
+                    signal(Code::L1C, [19000005.25, 100000005.5, 1500.75, 42.5], 0),
+                    pseudorange_only(Code::L1P, 19000006.5),
+                    signal_pr_cp(Code::L2P, 19000007.75, 78000007.125),
+                    signal_pr_cp(Code::L2C, 19000008.875, 78000008.25),
+                ],
+            ),
+        ],
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
 }
