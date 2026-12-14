@@ -952,7 +952,7 @@ src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3
 src/rtcm.c	315	input_rtcm2f	RTCM 2	New				yes
 src/rtcm.c	334	input_rtcm3f	RTCM 3 decoding	Planned			file input of RTCM 3 for the converter	yes
 src/rtcm.c	359	gen_rtcm2	RTCM 2	Out			stub in C: "not yet implemented", returns 0 (src/rtcm.c)	yes
-src/rtcm.c	383	gen_rtcm3	RTCM 3 encoding	Planned				yes
+src/rtcm.c	383	gen_rtcm3	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/encoder.rs::encode crates/rtklib2-formats/src/rtcm3/frame.rs::from_payload crates/rtklib2-formats/src/rtcm3/frame.rs::to_bytes crates/rtklib2-formats/src/navmsg/bits.rs::into_bytes	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a message that the encoder does not write, the length error, the pad bits (each station message fits and ends on a whole byte)	yes
 src/rtcm2.c	16	adjhour	RTCM 2	New				
 src/rtcm2.c	31	obsindex	RTCM 2	New				
 src/rtcm2.c	52	decode_type1	RTCM 2	New				
@@ -988,7 +988,7 @@ src/rtcm3.c	386	decode_type1003	RTCM 3 decoding	Partly	crates/rtklib2-formats/sr
 src/rtcm3.c	394	decode_type1004	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_observations	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the L1 code P; the GPS L2 codes X, P and D; the L2 fields of an SBAS satellite; the invalid phase and the invalid L2 pseudorange difference; a satellite count other than the satellites of the message; a PRN field that names no satellite; more than 96 records; the clear of the records at a new time (the header clears them first); a 1004 that ends the epoch	
 src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Done	crates/rtklib2-formats/src/navmsg/bits.rs::get_bits_38	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header		
 src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1005	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: itrf, delta type, the length error, the station id reject	
-src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1006		no test checks it against C: all (no public 1006)	
+src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1006	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: the ITRF year, the delta type and the delta, the length error, the station id reject	
 src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1007	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial (descriptor and serial empty in public data and in C output; C prints no setup), the length error, the station id reject, texts longer than 31 characters	
 src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1008	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: the 1007 before each 1008 in the public data writes the same station id, and the texts are empty	
 src/rtcm3.c	607	decode_head1009	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::glonass_time_of_day_equals_c_epoch_time	no C check for: the clear of a finished epoch at the top of the header (no GLONASS header follows a finished epoch in the public data), the length error, the station id reject	
@@ -1010,7 +1010,7 @@ src/rtcm3.c	1012	decode_type1029	RTCM 3 decoding	New
 src/rtcm3.c	1044	decode_type1030	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1051	decode_type1031	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1058	decode_type1032	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
-src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial, receiver version, receiver serial (empty in public data), the length error, the station id reject, texts longer than 31 characters	
+src/rtcm3.c	1065	decode_type1033	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1033	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str	no C check for: the station id (an earlier message gives the same id in every decoded input), the receiver version (empty in every decoded input), a text byte above 127, the length error, the station id reject, texts longer than 31 characters	
 src/rtcm3.c	1122	decode_type1034	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1129	decode_type1035	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
@@ -1041,12 +1041,12 @@ src/rtcm3.c	2367	decode_msm4	RTCM 3 decoding	Planned
 src/rtcm3.c	2421	decode_msm5	RTCM 3 decoding	Planned				
 src/rtcm3.c	2489	decode_msm6	RTCM 3 decoding	Planned				
 src/rtcm3.c	2543	decode_msm7	RTCM 3 decoding	Planned				
-src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1230		no test checks it against C: all (no public 1230)	
+src/rtcm3.c	2617	decode_type1230	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1230	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str	no C check for: the length error, a message longer or shorter than its masked biases, the station id reject, a bias that an earlier 1230 set and this one leaves out or marks invalid, the alignment flag 0	
 src/rtcm3.c	2650	decode_type4073	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	2663	decode_type4076	RTCM 3 decoding	Planned				
 src/rtcm3.c	2726	decode_rtcm3	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	missing: the other message families; -RT_INP and nmsg3 (KD-RC6)	
 src/rtcm3e.c	90	setbitg	RTCM 3 encoding	Planned				
-src/rtcm3e.c	96	set38bits	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
+src/rtcm3e.c	96	set38bits	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::set_bits_38	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a value that is NaN or outside the 38-bit field, a low part of 64 (a value just below 0)	
 src/rtcm3e.c	104	locktime	RTCM 3 encoding	Planned				
 src/rtcm3e.c	110	locktime_d	RTCM 3 encoding	Planned				
 src/rtcm3e.c	116	fcn_glo	RTCM 3 encoding	Planned				
@@ -1065,10 +1065,10 @@ src/rtcm3e.c	366	encode_type1001	RTCM 3 encoding	Planned
 src/rtcm3e.c	403	encode_type1002	RTCM 3 encoding	Planned				
 src/rtcm3e.c	442	encode_type1003	RTCM 3 encoding	Planned				
 src/rtcm3e.c	483	encode_type1004	RTCM 3 encoding	Planned				
-src/rtcm3e.c	527	encode_type1005	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
-src/rtcm3e.c	551	encode_type1006	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
-src/rtcm3e.c	582	encode_type1007	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
-src/rtcm3e.c	602	encode_type1008	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
+src/rtcm3e.c	527	encode_type1005	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1005	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str		
+src/rtcm3e.c	551	encode_type1006	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1006	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a negative or NaN height, a height of exactly 6.5535 m	
+src/rtcm3e.c	582	encode_type1007	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1007	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a text with a 0 byte, a text byte above 127	
+src/rtcm3e.c	602	encode_type1008	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1008	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a text with a 0 byte, a text byte above 127	
 src/rtcm3e.c	629	encode_type1009	RTCM 3 encoding	Planned				
 src/rtcm3e.c	665	encode_type1010	RTCM 3 encoding	Planned				
 src/rtcm3e.c	705	encode_type1011	RTCM 3 encoding	Planned				
@@ -1076,7 +1076,7 @@ src/rtcm3e.c	747	encode_type1012	RTCM 3 encoding	Planned
 src/rtcm3e.c	792	encode_type1013	RTCM 3 encoding	New				
 src/rtcm3e.c	817	encode_type1019	RTCM 3 encoding	Planned				
 src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Planned				
-src/rtcm3e.c	981	encode_type1033	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
+src/rtcm3e.c	981	encode_type1033	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1033	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a text with a 0 byte, a text byte above 127	
 src/rtcm3e.c	1021	encode_type1041	RTCM 3 encoding	New				
 src/rtcm3e.c	1087	encode_type1044	RTCM 3 encoding	Planned				
 src/rtcm3e.c	1156	encode_type1045	RTCM 3 encoding	Planned				
@@ -1118,10 +1118,10 @@ src/rtcm3e.c	2501	encode_msm4	RTCM 3 encoding	Planned
 src/rtcm3e.c	2529	encode_msm5	RTCM 3 encoding	Planned				
 src/rtcm3e.c	2560	encode_msm6	RTCM 3 encoding	Planned				
 src/rtcm3e.c	2588	encode_msm7	RTCM 3 encoding	Planned				
-src/rtcm3e.c	2619	encode_type1230	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
+src/rtcm3e.c	2619	encode_type1230	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1230	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str	no C check for: a bias that is written as invalid (outside -32767 to 32767 units, NaN or infinite), the alignment flag 0, a station with no decoded message 1230	
 src/rtcm3e.c	2646	encode_type4073	RTCM 3 encoding	Out			stub in C: only a trace line, returns 0	
 src/rtcm3e.c	2654	encode_type4076	RTCM 3 encoding	New				
-src/rtcm3e.c	2704	encode_rtcm3	RTCM 3 encoding	Planned			set38bits, encode_rtcm3: helper and dispatch	
+src/rtcm3e.c	2704	encode_rtcm3	RTCM 3 encoding	Partly	crates/rtklib2-formats/src/rtcm3/encoder.rs::encode	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	missing: the encoders of the observation, ephemeris, SSR and other messages; the count per message (nmsg3); no C check for: a number with no encoder	
 src/rtkcmn.c	373	fatalerr	Common utilities	Out			replaced by Rust means: an allocation failure stops the program (Rust alloc); no callback	
 src/rtkcmn.c	388	add_fatal	Common utilities	Out			replaced by Rust means: an allocation failure stops the program (Rust alloc); no callback	yes
 src/rtkcmn.c	398	satno	Satellites, signals, obs data	Done	crates/rtklib2-core/src/sat.rs::Satellite	crates/rtklib2-formats/tests/rinex3_obs_reference.rs::str1_counts_match_the_file_and_the_trace crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace crates/rtklib2-formats/tests/rinex_nav_reference.rs::satellite_states_match_the_c_trace	no C check for: the PRN range of a system	yes
@@ -1147,7 +1147,7 @@ src/rtkcmn.c	814	getcodepri	Satellites, signals, obs data	Partly	crates/rtklib2-
 src/rtkcmn.c	848	getbitu	Common utilities	Done	crates/rtklib2-formats/src/navmsg/bits.rs::get_bitu	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records	the checks are local tests; they need receiver logs that are not in the repository.	yes
 src/rtkcmn.c	855	getbits	Common utilities	Done	crates/rtklib2-formats/src/navmsg/bits.rs::get_bits	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records	the checks are local tests; they need receiver logs that are not in the repository.	yes
 src/rtkcmn.c	869	setbitu	Common utilities	Done	crates/rtklib2-formats/src/navmsg/bits.rs::set_bitu	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records	the checks are local tests; they need receiver logs that are not in the repository.	yes
-src/rtkcmn.c	878	setbits	Common utilities	Planned			bit writer of the RTCM 3 frame writer	yes
+src/rtkcmn.c	878	setbits	Common utilities	Done	crates/rtklib2-formats/src/navmsg/bits.rs::set_bits	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a value outside the field, a width of 0 or above 32 bits	yes
 src/rtkcmn.c	890	rtk_crc32	Common utilities	New			CRC of NovAtel and Unicore frames	yes
 src/rtkcmn.c	912	rtk_crc24q	Common utilities	Done	crates/rtklib2-formats/src/navmsg/bits.rs::crc24q	crates/rtklib2-formats/src/navmsg/bits.rs::crc24q_equals_the_long_division_of_the_icd crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records		yes
 src/rtkcmn.c	929	rtk_crc16	Common utilities	New			CRC of BINEX frames	yes

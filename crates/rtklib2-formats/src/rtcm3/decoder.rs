@@ -62,8 +62,8 @@ pub enum Rtcm3Output {
 ///   1012 need it.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
-///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`): only the monitor windows of C read
-///   it.
+///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
+///   (`app/consapp/rtkrcv/rtkrcv.c:773-783`) and the monitor window of `rtknavi` print it.
 ///
 /// The code uses `core` and `alloc` only. The station math is integer bit reads and one
 /// multiply by a decimal step (`* 0.0001`, `* 0.02`), correctly rounded by IEEE 754, so
