@@ -589,7 +589,7 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
     for block in queue.iter() {
         worker.drop_block(&block);
     }
-    worker.publish();
+    publish_last(&mut worker);
 }
 
 /// The thread of the input: the loop, which drops the senders of the outputs and the
@@ -613,7 +613,17 @@ fn run_input(
     for block in relay.iter() {
         worker.drop_block(&block);
     }
-    worker.publish();
+    publish_last(&mut worker);
+}
+
+/// The last `publish` of a thread, after its loop. A panic of the stream in `state` or
+/// `message` there sets the state `Error` and the message `thread panicked`, as a panic
+/// in the loop does.
+fn publish_last(worker: &mut Worker) {
+    if catch_unwind(AssertUnwindSafe(|| worker.publish())).is_err() {
+        worker.panicked();
+        worker.publish();
+    }
 }
 
 /// Least cycle of the server threads (KD-SV6).
@@ -1060,6 +1070,8 @@ mod tests {
         /// `message_waits`.
         message_hold: AtomicBool,
         message_waits: AtomicUsize,
+        /// `state()` panics while this is set.
+        panic_state: AtomicBool,
     }
 
     impl Probe {
@@ -1190,6 +1202,10 @@ mod tests {
         }
 
         fn state(&self) -> StreamState {
+            assert!(
+                !self.probe.panic_state.load(Ordering::SeqCst),
+                "test panic in state"
+            );
             (*self.probe.state.lock().unwrap()).unwrap_or(self.state)
         }
 
@@ -1778,6 +1794,36 @@ mod tests {
         });
         probe.message_hold.store(false, Ordering::SeqCst);
         let _ = server.stop();
+    }
+
+    #[test]
+    fn panic_in_state_after_the_stop_gives_the_panic_status() {
+        // The input and output 1 wait in `message` while the stop flag is set. Then
+        // `state` panics: in each thread the next `state` call is the last status call
+        // after its loop, and the status still gets the state `Error` and the message
+        // `thread panicked`.
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![output]);
+        for probe in [&input_probe, &output_probe] {
+            probe.message_hold.store(true, Ordering::SeqCst);
+        }
+        wait_until("waits in message", || {
+            input_probe.message_waits.load(Ordering::SeqCst) >= 1
+                && output_probe.message_waits.load(Ordering::SeqCst) >= 1
+        });
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        for probe in [&input_probe, &output_probe] {
+            probe.panic_state.store(true, Ordering::SeqCst);
+            probe.message_hold.store(false, Ordering::SeqCst);
+        }
+        let status = stopper.join().expect("stop thread");
+        for stream in &status.streams {
+            assert_eq!(stream.state, StreamState::Error);
+            assert_eq!(stream.message.as_deref(), Some("thread panicked"));
+        }
     }
 
     #[test]
