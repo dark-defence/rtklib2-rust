@@ -13,13 +13,13 @@
 //! index (the file has the URA in m, which maps back to the index) and `toe` as a time (the
 //! file has `toes` and the week); for GLONASS the accuracy index, the status flags, `dtaun`,
 //! `iode`, the satellite health bits 1 to 3 (the 2.11 file has `svh & 1`), the position,
-//! velocity and acceleration beyond the 12 printed digits, the day of `tof` (the file has
-//! the time of day) and `toe` beyond the tenth of a second of the first line. Some values are the
-//! same in every record of both files, so they have no C check either: GPS `f2` (0),
-//! `flag` (0), `code` (1) and the fit flag (0); GLONASS `age` (0) and the health bit 0 (0).
-//! No record has the IODE 0, a GPS `toe` half a week or more from the time of the decoder,
-//! or a GLONASS time that moves back one day. The files have no message 1042, 1044, 1045 or
-//! 1046: those decoders have no check against C here.
+//! velocity and acceleration beyond the 12 printed digits, the day of `tof` (the file has the
+//! time of day) and `toe` beyond the tenth of a second of the first line. Some values are the
+//! same in every record of both files, so they have no C check either: GPS `f2` (0), `flag`
+//! (0), `code` (1) and the fit flag (0); GLONASS `age` (0) and the health bit 0 (0). No
+//! record has the IODE 0, a GPS `toe` half a week or more from the time of the decoder, or a
+//! GLONASS time that moves back one day. The files have no message 1042, 1044, 1045 or 1046:
+//! those decoders have no check against C here.
 
 mod common;
 mod convbin;
