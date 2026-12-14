@@ -36,7 +36,9 @@ fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
     let id = station.station_id;
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_station(station);
-    // C `out->staid` keeps 0 when no station message gave an id (src/streamsvr.c:191)
+    // C `out->staid` is `rtcm->staid` (src/streamsvr.c:191): 0 (src/rtcm.c:76) until a
+    // message gives an id (src/rtcm3.c:287-288). In runs b and c message 1006 comes first,
+    // so `station_id` (C `sta.name`) holds the same id.
     if let Some(id) = id {
         encoder.set_station_id(id).expect("station id");
     }
