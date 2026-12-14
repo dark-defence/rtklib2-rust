@@ -154,6 +154,7 @@ impl Rtcm3Encoder {
     /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table of
     /// message 1045, any other to the table of message 1046 (C `set`,
     /// `util/rnx2rtcm/rnx2rtcm.c:136`).
+    ///
     /// The record of the other Galileo message of that satellite stays, as the stream server
     /// of C keeps it (`src/streamsvr.c:215`); C `rnx2rtcm` clears it
     /// (`util/rnx2rtcm/rnx2rtcm.c:140-141`).
