@@ -57,7 +57,7 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
-use super::rawx::{Rawx, RawxDecoder};
+use super::rawx::{CodeChoice, Rawx, RawxDecoder};
 use super::rxm_raw::RxmRaw;
 use super::rxm_sfrb::RxmSfrb;
 use super::sfrbx::{Sfrbx, SfrbxDecoder};
@@ -111,11 +111,18 @@ impl Default for UbxDecoder {
 }
 
 impl UbxDecoder {
-    /// A decoder with no state.
+    /// A decoder with no state. RXM-RAWX signals have the choice
+    /// [`CodeChoice::Multicode`].
     pub fn new() -> UbxDecoder {
+        UbxDecoder::with_code_choice(CodeChoice::default())
+    }
+
+    /// A decoder with no state and the given choice of the code of the RXM-RAWX signals
+    /// (C: the receiver option `-MULTICODE`, see [`CodeChoice`]).
+    pub fn with_code_choice(code_choice: CodeChoice) -> UbxDecoder {
         UbxDecoder {
             reader: FrameReader::new(),
-            rawx: RawxDecoder::new(),
+            rawx: RawxDecoder::with_code_choice(code_choice),
             sfrbx: SfrbxDecoder::new(),
             last_time: None,
             waiting: VecDeque::new(),

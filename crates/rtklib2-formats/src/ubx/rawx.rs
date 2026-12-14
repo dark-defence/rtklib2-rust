@@ -10,13 +10,15 @@
 //!
 //! # What follows C, and with which receiver options
 //!
-//! The decoder follows C with the receiver option `-MULTICODE` and with none of the
-//! options `-TADJ`, `-RCVSTDS`, `-MAX_STD_CP` and `-STD_SLIP`. `-MULTICODE` changes only
-//! the choice of the code (`src/rcv/ublox.c:433`, `476-479`): for a message version of 1
-//! or more the code is [`ids::signal`] (C `ubx_sig`, `src/rcv/ublox.c:178`), for
-//! version 0 it is one fixed code per system (`src/rcv/ublox.c:482`). The C default
-//! `ubx_sig_combined` (`src/rcv/ublox.c:231`) is not used. A convbin run that is
-//! compared with this decoder uses `-ro -MULTICODE`.
+//! The decoder follows C with none of the options `-TADJ`, `-RCVSTDS`, `-MAX_STD_CP` and
+//! `-STD_SLIP`. The option `-MULTICODE` changes only the choice of the code
+//! (`src/rcv/ublox.c:433`, `475-483`), and [`CodeChoice`] holds both ways. For a message
+//! version of 1 or more, [`CodeChoice::Multicode`] gives [`ids::signal`] (C `ubx_sig`,
+//! `src/rcv/ublox.c:178`) and [`CodeChoice::Combined`] gives the combined code of it
+//! ([`ids::combined_code`]; C `ubx_sig_combined`, `src/rcv/ublox.c:231`). For version 0
+//! both give one fixed code per system (`src/rcv/ublox.c:482`). [`RawxDecoder::new`]
+//! takes `Multicode`; [`CodeChoice::from_options`] reads the receiver options as C does,
+//! so a decoder made with it follows C without `-MULTICODE` too.
 //!
 //! The limits of C are `MAX_CPSTD_VALID_GEN8` 5 and `MAX_CPSTD_VALID_GEN9` 14
 //! (`src/rcv/ublox.c:115-116`) and `CPSTD_SLIP` 15 (`src/rcv/ublox.c:117`).
@@ -333,6 +335,35 @@ struct SignalState {
     slip_pending: bool,
 }
 
+/// The choice of the code of a signal of a message with a version of 1 or more. C: the
+/// receiver option `-MULTICODE` (`src/rcv/ublox.c:433`, `475-479`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CodeChoice {
+    /// The code of the signal, as [`ids::signal`] gives it. C: with `-MULTICODE`.
+    #[default]
+    Multicode,
+    /// The combined code of the signal, as [`ids::combined_code`] gives it: one code for
+    /// the signals of a frequency, for example `L2X` for GPS `L2L` and `L2S`. A signal
+    /// with no combined code is dropped. C: the default, without `-MULTICODE`.
+    Combined,
+}
+
+impl CodeChoice {
+    /// The choice that C makes from the text of the receiver options: `-MULTICODE`
+    /// anywhere in the text gives [`CodeChoice::Multicode`] (`strstr`,
+    /// `src/rcv/ublox.c:433`), else [`CodeChoice::Combined`].
+    pub fn from_options(text: &str) -> CodeChoice {
+        if text.contains(MULTICODE_OPTION) {
+            CodeChoice::Multicode
+        } else {
+            CodeChoice::Combined
+        }
+    }
+}
+
+/// The receiver option that selects [`CodeChoice::Multicode`] (`src/rcv/ublox.c:433`).
+const MULTICODE_OPTION: &str = "-MULTICODE";
+
 /// The decoder of UBX-RXM-RAWX: the C function `decode_rxmrawx`
 /// (`src/rcv/ublox.c:378-547`) with its state. See the module documentation for the
 /// options of C that it follows and for the known differences.
@@ -343,6 +374,8 @@ struct SignalState {
 pub struct RawxDecoder {
     state: BTreeMap<(Satellite, Code), SignalState>,
     glonass_channels: BTreeMap<Satellite, i8>,
+    /// The choice of the code of a message with a version of 1 or more.
+    code_choice: CodeChoice,
     /// A signal with `sigId` above 1 has been seen (C: `raw->rcvtype=1`).
     generation_9: bool,
 }
@@ -394,9 +427,18 @@ fn sig_idx(system: System, code: Code) -> Option<usize> {
 
 impl RawxDecoder {
     /// A decoder with no state: no lock time, no half-cycle bit, no slip, no GLONASS
-    /// channel, and the limit of a generation 8 receiver (as C at the start).
+    /// channel, and the limit of a generation 8 receiver (as C at the start). It has the
+    /// choice [`CodeChoice::Multicode`].
     pub fn new() -> RawxDecoder {
         RawxDecoder::default()
+    }
+
+    /// A decoder as [`RawxDecoder::new`] with the given choice of the code.
+    pub fn with_code_choice(code_choice: CodeChoice) -> RawxDecoder {
+        RawxDecoder {
+            code_choice,
+            ..RawxDecoder::default()
+        }
     }
 
     /// The GLONASS frequency channel number (-7 to 6) of a satellite, as `freqId - 7`
@@ -452,7 +494,11 @@ impl RawxDecoder {
                 }
             }
             let code = if rawx.version >= 1 {
-                ids::signal(m.gnss_id, m.sig_id) // src/rcv/ublox.c:475-477
+                // src/rcv/ublox.c:475-479
+                ids::signal(m.gnss_id, m.sig_id).and_then(|code| match self.code_choice {
+                    CodeChoice::Multicode => Some(code),
+                    CodeChoice::Combined => ids::combined_code(system, code),
+                })
             } else {
                 Some(version_0_code(system)) // src/rcv/ublox.c:481-483
             };
