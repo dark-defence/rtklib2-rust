@@ -717,12 +717,11 @@ mod tests {
         assert_eq!(field(&bytes, 292, 11), 379, "NT");
     }
 
-    /// A Kepler record with values that the RINEX file of the C run never varies, for the
-    /// fields that T14 checks: the week (BeiDou: `bdt_week`), `toes` 590400 s, `e` 0.3,
-    /// `deln` -4.0e-9 and `toc` at `toc_tow` of GPS week 2100. The expected fields of the
-    /// tests are worked out by hand from the cited C lines, outside this code: `e` =
-    /// 0.3 / `P2_33` = 2576980378, `deln` = -4.0e-9 / `P2_43` / `SC2RAD` = -11200, which a
-    /// 16-bit field holds as 65536 - 11200 = 54336.
+    /// A Kepler record with values that the RINEX file of the C run never varies: the `week`
+    /// of the argument, `toes` 590400 s, `e` 0.3, `deln` -4.0e-9 and `toc` at `toc_tow` of
+    /// GPS week 2100. The expected fields of the tests are worked out by hand from the cited
+    /// C lines, outside this code: `e` = 0.3 / `P2_33` = 2576980378, `deln` = -4.0e-9 /
+    /// `P2_43` / `SC2RAD` = -11200, which a 16-bit field holds as 65536 - 11200 = 54336.
     fn varied_record(system: System, prn: u8, week: i32, toc_tow: f64) -> Ephemeris {
         let mut eph = record(system, prn);
         eph.week = week;
