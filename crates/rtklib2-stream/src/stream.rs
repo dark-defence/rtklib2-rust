@@ -1,5 +1,5 @@
 //! The byte stream interface and the stream kinds file, standard input and output,
-//! serial port, TCP server and TCP client.
+//! serial port, TCP server, TCP client and NTRIP client.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
 //! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
@@ -53,8 +53,8 @@
 //!   bytes may be written before the `Err`.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and a file
-//! path with a time keyword (`%Y`, `%h` and the others of
+//! NTRIP server and caster, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and
+//! a file path with a time keyword (`%Y`, `%h` and the others of
 //! `rtklib2_formats::keywords::has_time_keyword`).
 
 use std::io;
@@ -62,6 +62,7 @@ use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::file::FileStream;
+use crate::ntrip::NtripClientStream;
 use crate::path::{Direction, StreamPath, parse_file_path};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
@@ -256,18 +257,22 @@ impl StreamOptions {
 /// poll time. [`StreamPath::TcpServer`] listens on every IPv4 address of the host and
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
-/// interval of `options`. The file and serial kinds use no option.
+/// interval of `options`. [`StreamPath::NtripClient`] is an
+/// [`NtripClientStream`](crate::ntrip::NtripClientStream) on a TCP client; it also
+/// uses `options.proxy`. The file and serial kinds use no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP or UDP, a file has an option
-///   other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file path has a
-///   time keyword.
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file has
+///   an option other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file
+///   path has a time keyword.
 /// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
 ///   the serial port cannot be opened, or the TCP server address cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
+/// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
+///   NTRIP client has a bad proxy text or a bad text in its request.
 /// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
 ///   changed is empty or has a bad `::` option.
 ///
@@ -319,7 +324,7 @@ pub fn open_stream(
         StreamPath::TcpClient { host, port } => {
             Ok(Box::new(TcpClientStream::new(host, *port, options)?))
         }
-        StreamPath::NtripClient(_) => Err(Error::Unsupported("ntrip")),
+        StreamPath::NtripClient(path) => Ok(Box::new(NtripClientStream::new(path, options)?)),
         StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
         StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
         StreamPath::UdpServer { .. } => Err(Error::Unsupported("udpsvr")),
@@ -708,7 +713,6 @@ mod tests {
     fn unsupported_kinds() {
         let options = StreamOptions::default();
         let cases = [
-            ("ntrip://host/MNT", Direction::Input, "ntrip"),
             ("ntrips://:pw@host/MNT", Direction::Output, "ntrips"),
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
             ("udpsvr://:5000", Direction::Input, "udpsvr"),

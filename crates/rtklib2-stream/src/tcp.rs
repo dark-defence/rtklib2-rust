@@ -889,7 +889,7 @@ mod tests {
 
     #[test]
     fn interval_grows_only_above_300000_ms_and_resets() {
-        // C `src/stream.c` line 1710: `if (tirecon>300000) tirecon=tirecon*5/4` in int ms.
+        // C `src/stream.c` line 1710: `if (tirecon>300000) tirecon=tirecon*5/4`, int ms.
         let mut options = StreamOptions::default();
         options.reconnect = Duration::from_millis(300_000);
         let mut rule = Reconnect::new(&options);
