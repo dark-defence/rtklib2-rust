@@ -34,10 +34,21 @@ pub(crate) fn say(text: &str) {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
+    let mut args = Vec::new();
+    for arg in std::env::args_os().skip(1) {
+        match arg.into_string() {
+            Ok(text) => args.push(text),
+            Err(arg) => {
+                // C takes the bytes as they are; a lossy text would name another file
+                // (KD-CL1 of `str2str.rs`).
+                say(&format!(
+                    "argument is not UTF-8 text: {}",
+                    arg.to_string_lossy()
+                ));
+                return ExitCode::from(EXIT_USAGE);
+            }
+        }
+    }
     match args.first().map(String::as_str) {
         None => {
             let _ = write!(std::io::stderr(), "{MAIN_HELP}");

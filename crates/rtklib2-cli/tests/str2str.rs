@@ -351,3 +351,28 @@ fn first_status_line_shows_gps_time() {
         "{line}: {shown} not in {low}..={high}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn argument_that_is_not_utf8_text_is_an_option_error() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let dir = TempDir::new("not_utf8");
+    let mut input = file_text(&dir.file("in")).into_bytes();
+    input.extend_from_slice(b"\xff.bin");
+    let args = [
+        OsString::from("str2str"),
+        OsString::from("-in"),
+        OsString::from_vec(input),
+        OsString::from("-out"),
+        OsString::from(file_text(&dir.file("o.bin"))),
+    ];
+    let (code, lines) = Running::start(&args, Stdio::null()).exit();
+    assert_eq!(code, Some(2), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("argument is not UTF-8 text: ")),
+        "{lines:?}"
+    );
+}
