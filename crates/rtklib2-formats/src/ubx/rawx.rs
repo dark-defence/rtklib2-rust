@@ -49,13 +49,14 @@
 //!
 //! # Known differences from C
 //!
-//! - K1. The state of C is kept for each frequency slot (`raw->lockt[sat-1][idx]`). The
-//!   state here is kept for each satellite and code. The two differ only when two codes
-//!   of one satellite share a slot (GPS L5 I and L5 Q, for example; the slot is the one
-//!   of `sig_idx`): C then keeps one state for both (the later one wins), so the LLI of
-//!   the later signal can differ. The default decoder also keeps both signals; the
-//!   decoder of the converter keeps one signal for each slot, as C does. No source
-//!   says whether a receiver sends two such signals in one epoch.
+//! - K1. The state of C is kept for each frequency slot (`raw->lockt[sat-1][idx]`,
+//!   `src/rcv/ublox.c:503-516`). The default decoder keeps it for each satellite and
+//!   code. The two differ only when two codes of one satellite share a slot (GPS L5 I
+//!   and L5 Q, for example; the slot is the one of `sig_idx`): C then keeps one state for
+//!   both (the later signal reads what the earlier one left), so the LLI of the later
+//!   signal can differ. The decoder of the converter keeps the state for each satellite
+//!   and slot, as C does, and one signal for each slot. The default decoder keeps both
+//!   signals. No source says whether a receiver sends two such signals in one epoch.
 //! - K2. C stops when `obs.data` holds `MAXOBS` satellite records (`n<MAXOBS`,
 //!   `src/rtklib.h:253`, `src/rcv/ublox.c:443`; `n` grows at `src/rcv/ublox.c:532`). There
 //!   is no limit here (the same as known difference K8 of
@@ -212,7 +213,7 @@ const GLONASS_FREQ_ID_OFFSET: i16 = 7;
 
 // Bits of the loss of lock indicator (`src/rtklib.h:528-532`).
 /// C: `LLI_SLIP`, cycle slip (`src/rtklib.h:528`).
-const LLI_SLIP: u8 = 0x01;
+pub(crate) const LLI_SLIP: u8 = 0x01;
 /// C: `LLI_HALFC`, half cycle not resolved (`src/rtklib.h:529`).
 const LLI_HALFC: u8 = 0x02;
 /// C: `LLI_HALFA`, half cycle added (`src/rtklib.h:531`).
@@ -341,6 +342,14 @@ impl Message for Rawx {
     }
 }
 
+/// What a state belongs to: a code (default decoder) or a slot of `sig_idx` (slot rule,
+/// as C: `raw->lockt[sat-1][idx]`, `src/rcv/ublox.c:503-516`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StateKey {
+    Code(Code),
+    Slot(usize),
+}
+
 /// The state that C keeps for a signal of a satellite: `raw->lockt`, `raw->halfc` and
 /// `raw->lockflag` (`src/rcv/ublox.c:503-516`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -395,7 +404,7 @@ const MULTICODE_OPTION: &str = "-MULTICODE";
 /// receiver.
 #[derive(Clone, Debug, Default)]
 pub struct RawxDecoder {
-    state: BTreeMap<(Satellite, Code), SignalState>,
+    state: BTreeMap<(Satellite, StateKey), SignalState>,
     glonass_channels: BTreeMap<Satellite, i8>,
     /// The choice of the code of a message with a version of 1 or more.
     code_choice: CodeChoice,
@@ -440,8 +449,8 @@ const _: () = assert!(EXTRA_SLOTS >= 2);
 /// Every other code has its frequency index ([`Code::frequency_index`]) when that is
 /// below `NFREQ` (`src/rcv/ublox.c:299`). The default decoder uses the slot only as a
 /// test of "dropped or not"; the decoder with the slot rule of C also keeps one signal
-/// for each slot, in slot order. The state of the decoder is kept for each satellite and
-/// code (K1).
+/// for each slot, in slot order, and keeps its state for each slot (K1); the default
+/// decoder keeps the state for each satellite and code.
 pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
     match (system, code) {
         (System::Gps, Code::L2S) => Some(NFREQ),
@@ -473,7 +482,7 @@ impl RawxDecoder {
     /// data of C hold them: a later signal of a slot of `sig_idx` replaces the earlier one,
     /// code included (`src/rcv/ublox.c:534-541`), and the signals of a satellite are in the
     /// order of their slots, the order in which C reads them (`src/convrnx.c:788`). The
-    /// state is still kept for each satellite and code (K1).
+    /// lock state is kept for each satellite and slot, as C does (K1).
     pub(crate) fn with_slot_rule(code_choice: CodeChoice) -> RawxDecoder {
         RawxDecoder {
             code_choice,
@@ -563,7 +572,12 @@ impl RawxDecoder {
             };
             let half_cycle_subtracted = m.half_cycle_subtracted; // src/rcv/ublox.c:502
 
-            let state = self.state.entry((satellite, code)).or_default();
+            let key = if self.slot_rule {
+                StateKey::Slot(slot)
+            } else {
+                StateKey::Code(code)
+            };
+            let state = self.state.entry((satellite, key)).or_default();
             // src/rcv/ublox.c:503-506
             let mut slip = m.locktime_ms == 0
                 || m.locktime_ms < state.locktime_ms
@@ -1796,6 +1810,34 @@ pub(crate) mod tests {
             epoch.satellites[2].signals[0].pseudorange,
             Some(22_000_000.5)
         );
+    }
+
+    #[test]
+    fn the_slot_rule_keeps_one_lock_state_for_each_slot() {
+        // GPS L5 I (sigId 6) and L5 Q (sigId 7) share slot 2 (`src/rcv/ublox.c:299`). C
+        // reads and writes one `lockt` for the slot (`503-516`); the kept signal is the
+        // later one (`534-541`). Epoch 1: 1000 ms, then 500 ms: 500 < 1000 is a slip. Epoch 2:
+        // 2000 ms, then 1500 ms: 1500 < 2000 is a slip again.
+        let at = |sig_id, locktime_ms| RawxMeasurement {
+            sig_id,
+            locktime_ms,
+            ..meas(GPS, 7)
+        };
+        let epochs = [
+            vec![at(6, 1000), at(7, 500)],
+            vec![at(6, 2000), at(7, 1500)],
+        ];
+        let mut slot = RawxDecoder::with_slot_rule(CodeChoice::Multicode);
+        let mut separate = RawxDecoder::new();
+        for measurements in epochs {
+            let kept = slot.decode(&rawx(1, measurements.clone())).unwrap();
+            let signal = &kept.satellites[0].signals[0];
+            assert_eq!((signal.code, signal.lli), (Code::L5Q, LLI_SLIP));
+            // the default decoder has a state of its own for each code: no slip
+            let both = separate.decode(&rawx(1, measurements)).unwrap();
+            let signal = &both.satellites[0].signals[1];
+            assert_eq!((signal.code, signal.lli), (Code::L5Q, 0));
+        }
     }
 
     /// K5: a pseudorange, phase or Doppler that is not finite is not there; the other
