@@ -84,12 +84,12 @@ app/consapp/rtkrcv/vt.c	388	vt_chkbrk	Real-time server, rtkrcv	New
 app/consapp/rtkrcv/vt.c	400	vt_openlog	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	410	vt_closelog	Real-time server, rtkrcv	New				
 app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -b -h --version; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -x -t -fl --daemon, stream kinds ntrip ntrips ntripc udpsvr udpcli, file options, formats; no test checks it against C: help text	
-app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Planned				
+app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::handle_signals		stop on SIGINT and SIGTERM, SIGHUP ignored; no test checks it against C: the signals	
 app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the format names	
 app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the stream kinds	
 app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Planned				
 app/consapp/str2str/str2str.c	249	daemonise	Stream server (str2str)	Out			platform code (POSIX fork); the port has no option --daemon	
-app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -b -h --version, status line, stop by the line q; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -x -t -fl --daemon, format conversion, stop by signal; no test checks it against C: options, status line and stop	
+app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -b -h --version, status line, stop by SIGINT and SIGTERM; missing: options -msg -sta -opt -n -f -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -x -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
 src/convgpx.c	24	outpoint	Solution reading and export	New				
 src/convgpx.c	54	outtrack	Solution reading and export	New				
 src/convgpx.c	87	savegpx	Solution reading and export	New				
