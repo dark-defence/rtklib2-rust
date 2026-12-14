@@ -70,6 +70,10 @@ pub(super) const TYPE_1044: u16 = 1044;
 pub(super) const TYPE_1045: u16 = 1045;
 pub(super) const TYPE_1046: u16 = 1046;
 
+/// Draft number of the BeiDou ephemeris message: C decodes it as a 1042
+/// (`src/rtcm3.c:2778`).
+pub(super) const TYPE_1042_DRAFT: u16 = 63;
+
 /// Half a week (s) (`302400.0`, `src/rtcm3.c:869-870`).
 const HALF_WEEK: f64 = 302_400.0;
 
@@ -654,7 +658,9 @@ impl Rtcm3Decoder {
             .map_err(|_| time_error(number))
     }
 
-    /// Decodes a 1042 message: C `decode_type1042` (`src/rtcm3.c:1461-1533`).
+    /// Decodes a 1042 message, or one with the draft number 63 (C `case 63`,
+    /// `src/rtcm3.c:2778`): C `decode_type1042` (`src/rtcm3.c:1461-1533`). An error carries
+    /// the number of the frame.
     pub(super) fn decode_1042(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         check_length(frame, BODY_1042_BITS)?;
         let number = frame.number();
@@ -1482,6 +1488,16 @@ mod tests {
         later[17] = (17, 12501);
         let eph = kepler(decoder.decode_frame(&frame(1042, &later, BODY_1042_BITS)));
         assert_eq!(eph.toes, 100_008.0);
+    }
+
+    /// C decodes the draft number 63 as a 1042 (`src/rtcm3.c:2778`): the payload of a 1042
+    /// gives the same record.
+    #[test]
+    fn draft_number_63_decodes_as_1042() {
+        let fields = fields_1042(3, 9, 17);
+        let standard = kepler(decoder().decode_frame(&frame(1042, &fields, BODY_1042_BITS)));
+        let draft = kepler(decoder().decode_frame(&frame(63, &fields, BODY_1042_BITS)));
+        assert_eq!(draft, standard);
     }
 
     /// A sign-magnitude field of `width` bits: the first bit is the sign, the rest is the size.

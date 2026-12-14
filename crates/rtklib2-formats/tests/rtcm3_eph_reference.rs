@@ -84,7 +84,7 @@ fn decode(case: &Case) -> Decoded {
     while let Some(frame) = reader.next_frame() {
         let before = decoder.time();
         let result = decoder.decode_frame(&frame);
-        if matches!(frame.number(), 1019 | 1020 | 1042 | 1044 | 1045 | 1046) {
+        if matches!(frame.number(), 1019 | 1020 | 1042 | 1044 | 1045 | 1046 | 63) {
             assert!(
                 decoder.time() == before,
                 "E6 an ephemeris frame changed the time of the decoder"
