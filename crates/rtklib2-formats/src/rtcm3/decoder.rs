@@ -78,8 +78,9 @@ pub enum Rtcm3Output {
 ///   1012, the MSM messages and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and
 ///   1046 need it.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
-///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
-///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
+///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock; the option text
+///   refuses `-RT_INP` (KD-RC7 of `Rtcm3Options::from_options`). No count per message
+///   number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
 ///   (`app/consapp/rtkrcv/rtkrcv.c:773-783`) and the monitor window of `rtknavi` print it.
 ///   No signal text per system (`msmtype`, `src/rtcm3.c:2178-2210`); of the C programs only
 ///   the monitor window of `rtknavi` shows it.

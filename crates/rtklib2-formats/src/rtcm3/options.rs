@@ -70,10 +70,10 @@ impl Rtcm3Options {
     /// options with no blank between them, `-STA=` with no number, with text after the
     /// number or with a number outside 0 to 4095, a second `-STA=`, a code option with
     /// a blank after `-GL`, with one character (`-GL1`), with a code that the system does
-    /// not have, a second code for one band, and `-RT_INP` (KD-RC6). C finds each option
-    /// with `strstr` or `sscanf` anywhere in the text and ignores the rest
-    /// (`src/rtcm3.c` 283, 875; `src/rtkcmn.c` 834-837). Every text that this function
-    /// accepts gives the result of C.
+    /// not have, a second code for one band, and `-RT_INP` (KD-RC6 of `Rtcm3Decoder`). C
+    /// finds each option with `strstr` or `sscanf` anywhere in the text and ignores the
+    /// rest (`src/rtcm3.c` 283, 875; `src/rtkcmn.c` 834-837). Every text that this
+    /// function accepts gives the result of C.
     pub fn from_options(text: &str) -> Result<Rtcm3Options, Error> {
         let mut options = Rtcm3Options::default();
         for word in text.split_ascii_whitespace() {
