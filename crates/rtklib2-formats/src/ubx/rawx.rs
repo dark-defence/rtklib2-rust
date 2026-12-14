@@ -341,6 +341,10 @@ struct SignalState {
 
 /// The choice of the code of a signal of a message with a version of 1 or more. C: the
 /// receiver option `-MULTICODE` (`src/rcv/ublox.c:433`, `475-479`).
+///
+/// [`Default`] gives [`CodeChoice::Multicode`], which keeps every code of the receiver;
+/// `convbin` without `-MULTICODE` uses [`CodeChoice::Combined`] (see
+/// [`CodeChoice::from_options`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CodeChoice {
     /// The code of the signal, as [`ids::signal`] gives it. C: with `-MULTICODE`.

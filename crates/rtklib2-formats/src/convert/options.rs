@@ -8,6 +8,15 @@
 //! line (`-ts`, `-te`, `-span`, `-hc` and the other `-h` options) is the work of the
 //! program, not of this module.
 //!
+//! Fields of `rnxopt_t` that are not here: `outtime` and `outleaps` (`-ot`, `-ol`; set by
+//! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by no function of the
+//! library, so they change no output), `sortsats` (`-sortsats`, the order of the
+//! satellites in pass 2), `halfcyc` (`-halfc`, the half-cycle correction), `staid` (`-c`,
+//! the names of the output files), `trtcm` (`-tr`, the time of an RTCM input), the fields
+//! that `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`),
+//! and the values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`: see
+//! [`crate::convert::scan`]).
+//!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
 //! seven systems, a time tolerance of 0.005 s, six frequencies and no mask.
@@ -191,9 +200,13 @@ const CONTINUATION_INDENT: usize = 2;
 /// * The list holds at most 100 comments. When the text needs a place beyond that, the
 ///   function returns `false` and the rest of the text is lost.
 ///
-/// A cut that would split a character moves back to the start of that character, so the
-/// line is shorter than C writes it (C cuts the bytes, which a `String` cannot hold).
-/// For ASCII text the lines are those of C.
+/// C takes the text as a `printf` format (`src/rinex.c:1717`), and `convbin` passes the
+/// text of `-hc` as that format (`app/consapp/convbin/convbin.c:478`); here the text is
+/// taken as it is.
+///
+/// KD-CS3: a cut that would split a character moves back to the start of that character,
+/// so the line is shorter than C writes it (C cuts the bytes, which a `String` cannot
+/// hold). For ASCII text, the text of a RINEX header, the lines are those of C.
 ///
 /// ```
 /// use rtklib2_formats::convert::options::add_comment;

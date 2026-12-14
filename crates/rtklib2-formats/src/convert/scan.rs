@@ -570,12 +570,26 @@ impl ScanResult {
 /// * the comments: those of the options, `format: u-blox UBX`, `options: ...` for
 ///   receiver options, and `log: ...` for each input that had data;
 /// * the ionosphere (when the options ask for it): the values at the end of the scan;
+/// * the approximate position, when `options.header.approx_position` is `None`: the
+///   first single point solution of pass 2 of C (`setopt_apppos`,
+///   `src/convrnx.c:1243-1258`, called at `1418-1420`), with the store of the C decoder
+///   (one record for each satellite, the last one) and the signal of slot 0 of each
+///   satellite (`src/pntpos.c:118`);
 /// * the texts and numbers of [`ConvertOptions::header`].
+///
+/// KD-CS2: SBAS satellites are not used by that solution. C uses an SBAS satellite once
+/// an SBAS message of type 9 has given its ephemeris (`sbsupdatecorr`,
+/// `src/convrnx.c:1230`; `decode_sbstype9`, `src/sbas.c:226-264`); the single point
+/// solution of this library uses no SBAS satellite. The position can differ when SBAS is
+/// one of the systems and such a message comes before the first solution.
 ///
 /// # Errors
 ///
-/// [`Error::Io`] when an input cannot be opened or read. C skips an input that it cannot
-/// open (`src/convrnx.c:771-773`) and goes on. The errors of [`select_obs_types`].
+/// KD-CS1: [`Error::Io`] when an input cannot be opened or read. C skips an input that it
+/// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
+/// (`input_ubxf` gives -2, `src/rcv/ublox.c:1475`, `1480`, `1488`; loop
+/// `src/convrnx.c:774`) with the data read so far, and goes on with the next input. With
+/// inputs that can be read the results are the same. The errors of [`select_obs_types`].
 pub fn scan(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -740,8 +754,10 @@ mod tests {
         let frame = Frame::new(0x02, 0x15, payload(&message)).unwrap();
         let input = Bytes(frame.to_bytes());
         let inputs: [&dyn ConvertInput; 1] = [&input];
-        let mut options = ConvertOptions::default();
-        options.receiver_options = "-MULTICODE".to_string();
+        let options = ConvertOptions {
+            receiver_options: "-MULTICODE".to_string(),
+            ..ConvertOptions::default()
+        };
         let result = scan(&inputs, InputFormat::Ubx, &options).unwrap();
         assert_eq!(
             result.seen_codes(),
