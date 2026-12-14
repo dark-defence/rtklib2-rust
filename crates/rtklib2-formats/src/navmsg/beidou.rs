@@ -128,7 +128,8 @@ use rtklib2_core::time::Time;
 
 use super::NavEvent;
 use super::bits::{
-    SC2RAD, get_bits_parts, get_bitu, get_bitu_parts, p2_neg, set_bitu, week_of_toe,
+    P2_6, P2_19, P2_24, P2_27, P2_30, P2_31, P2_50, P2P11, P2P14, P2P16, SC2RAD, get_bits_parts,
+    get_bitu, get_bitu_parts, p2_neg, set_bitu, week_of_toe,
 };
 
 /// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:1058`; the length test
@@ -427,19 +428,8 @@ const CODE_UNKNOWN: i32 = 0;
 /// The `fit` of a record: 0 (C: `eph_bds={0}`, `src/rcvraw.c:553`, `696`).
 const FIT_NOT_USED: f64 = 0.0;
 
-const P2_6: f64 = p2_neg(6);
-const P2_24: f64 = p2_neg(24);
-const P2_27: f64 = p2_neg(27);
-const P2_30: f64 = p2_neg(30);
-/// `2^11`, `2^14`, `2^16` (C: `P2P11`, `P2P14`, `P2P16`, `src/rcvraw.c:64-68`).
-const P2P11: f64 = (1_u64 << 11) as f64;
-const P2P14: f64 = (1_u64 << 14) as f64;
-const P2P16: f64 = (1_u64 << 16) as f64;
-const P2_19: f64 = p2_neg(19);
-const P2_31: f64 = p2_neg(31);
 const P2_33: f64 = p2_neg(33);
 const P2_43: f64 = p2_neg(43);
-const P2_50: f64 = p2_neg(50);
 const P2_66: f64 = p2_neg(66);
 
 /// The raw group delay (an integer of 0.1 ns) in s, in the C order `raw*0.1*1E-9`.

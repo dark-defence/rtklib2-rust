@@ -226,12 +226,22 @@ pub(crate) const SC2RAD: f64 = 3.1415926535898;
 pub(crate) const P2_5: f64 = 0.03125;
 /// `0.015625` (`src/rtklib.h:535`), exact.
 pub(crate) const P2_6: f64 = 0.015625;
+/// `0.00390625` (`src/rcvraw.c:54`), exact.
+pub(crate) const P2_8: f64 = 0.00390625;
+/// `0.0009765625` (`src/rtcm3.c:59`, `src/rtcm3e.c:54`), exact.
+pub(crate) const P2_10: f64 = 0.0009765625;
 /// `4.882812500000000E-04` (`src/rtklib.h:536`), exact.
 pub(crate) const P2_11: f64 = 0.00048828125;
+/// `3.051757812500000E-05` (`src/rtklib.h:537`, `src/rcvraw.c:55`), exact.
+pub(crate) const P2_15: f64 = 3.0517578125E-5;
 /// `1.907348632812500E-06` (`src/rtklib.h:539`), exact.
 pub(crate) const P2_19: f64 = 1.9073486328125E-6;
 /// `9.536743164062500E-07` (`src/rtklib.h:540`), exact.
 pub(crate) const P2_20: f64 = 9.5367431640625E-7;
+/// `5.960464477539063E-08` (`src/rtklib.h:543`), exact.
+pub(crate) const P2_24: f64 = 5.960464477539063E-8;
+/// `7.450580596923828E-09` (`src/rtklib.h:544`), exact.
+pub(crate) const P2_27: f64 = 7.450580596923828E-9;
 /// `1.862645149230957E-09` (`src/rtklib.h:545`), exact.
 pub(crate) const P2_29: f64 = 1.862645149230957E-9;
 /// `9.313225746154785E-10` (`src/rtklib.h:546`), exact.
@@ -258,6 +268,12 @@ pub(crate) const P2_55: f64 = 2.775557561562891E-17;
 pub(crate) const P2_59: f64 = 1.73472347597681E-18;
 /// `1.355252715606880E-20` (`src/rtcm3.c:65`, `src/rtcm3e.c:60`), 4 ulp below 2^-66.
 pub(crate) const P2_66_RTCM3: f64 = 1.35525271560688E-20;
+/// `2048.0` (`src/rcvraw.c:64`), exact.
+pub(crate) const P2P11: f64 = 2048.0;
+/// `16384.0` (`src/rcvraw.c:66`), exact.
+pub(crate) const P2P14: f64 = 16384.0;
+/// `65536.0` (`src/rcvraw.c:68`), exact.
+pub(crate) const P2P16: f64 = 65536.0;
 
 /// Half a week (s). C: `302400.0`, `src/rcvraw.c:1086-1087` (GPS), `src/rcvraw.c:331-332`
 /// (Galileo) and `src/rcvraw.c:615-616`, `803-804` (BeiDou).
@@ -451,12 +467,17 @@ pub(crate) mod test_support {
     /// The C texts of the scale macros, `(n, text)` for 2^n: `P2_<-n>` and `P2P<n>`
     /// (`src/rtklib.h:534-557`, `src/rcvraw.c:54-68`, `src/rtcm3.c:59-65`). 2^-66 has two
     /// texts: `C_P2_66_RTCM3` and `C_P2_66_RCVRAW`.
-    pub(crate) const C_P2_TEXTS: [(i32, &str); 17] = [
+    pub(crate) const C_P2_TEXTS: [(i32, &str); 25] = [
         (-5, "0.03125"),
         (-6, "0.015625"),
+        (-8, "0.00390625"),
+        (-10, "0.0009765625"),
         (-11, "4.882812500000000E-04"),
+        (-15, "3.051757812500000E-05"),
         (-19, "1.907348632812500E-06"),
         (-20, "9.536743164062500E-07"),
+        (-24, "5.960464477539063E-08"),
+        (-27, "7.450580596923828E-09"),
         (-29, "1.862645149230957E-09"),
         (-30, "9.313225746154785E-10"),
         (-31, "4.656612873077393E-10"),
@@ -469,6 +490,9 @@ pub(crate) mod test_support {
         (-50, "8.881784197001252E-16"),
         (-55, "2.775557561562891E-17"),
         (-59, "1.734723475976810E-18"),
+        (11, "2048.0"),
+        (14, "16384.0"),
+        (16, "65536.0"),
     ];
     /// The C text of 2^-66 of the RTCM 3 decoder and encoder (`src/rtcm3.c:65`, `src/rtcm3e.c:60`).
     pub(crate) const C_P2_66_RTCM3: &str = "1.355252715606880E-20";
@@ -805,9 +829,14 @@ mod tests {
         for (value, n, ulp) in [
             (P2_5, -5, 0),
             (P2_6, -6, 0),
+            (P2_8, -8, 0),
+            (P2_10, -10, 0),
             (P2_11, -11, 0),
+            (P2_15, -15, 0),
             (P2_19, -19, 0),
             (P2_20, -20, 0),
+            (P2_24, -24, 0),
+            (P2_27, -27, 0),
             (P2_29, -29, 0),
             (P2_30, -30, 0),
             (P2_31, -31, 0),
@@ -820,6 +849,9 @@ mod tests {
             (P2_50, -50, 0),
             (P2_55, -55, -1),
             (P2_59, -59, 8),
+            (P2P11, 11, 0),
+            (P2P14, 14, 0),
+            (P2P16, 16, 0),
         ] {
             assert_eq!(value.to_bits(), c_scale(n).to_bits(), "2^{n}");
             assert_eq!(steps(value, n), ulp, "2^{n}");

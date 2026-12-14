@@ -115,7 +115,10 @@ use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
-use super::bits::{Cursor, SC2RAD, crc24q, get_bitu, p2_neg, set_bitu, week_of_toe};
+use super::bits::{
+    Cursor, P2_5, P2_8, P2_15, P2_19, P2_29, P2_31, SC2RAD, crc24q, get_bitu, p2_neg, set_bitu,
+    week_of_toe,
+};
 use super::{GalileoIonosphere, NavEvent};
 
 /// Number of words of a page (C: the loop `i<8`, `src/rcv/ublox.c:940`; the length test
@@ -232,10 +235,6 @@ pub(crate) fn inav_health(e5b_hs: u32, e5b_dvs: u32, e1b_hs: u32, e1b_dvs: u32) 
     (e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs
 }
 
-const P2_5: f64 = p2_neg(5);
-const P2_19: f64 = p2_neg(19);
-const P2_29: f64 = p2_neg(29);
-const P2_31: f64 = p2_neg(31);
 const P2_32: f64 = p2_neg(32);
 const P2_33: f64 = p2_neg(33);
 const P2_34: f64 = p2_neg(34);
@@ -387,9 +386,6 @@ const ION_FLAG_BITS: usize = 5;
 
 /// Scale of `ai0`: 0.25, that is `2^-2` (C: `*0.25`, `src/rcvraw.c:349`).
 const AI0_SCALE: f64 = 0.25;
-
-const P2_8: f64 = p2_neg(8);
-const P2_15: f64 = p2_neg(15);
 
 /// Reads the ionosphere values of the word type 5 of the buffer.
 ///

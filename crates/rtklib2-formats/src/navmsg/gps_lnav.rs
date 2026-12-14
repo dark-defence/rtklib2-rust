@@ -97,7 +97,10 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::NavEvent;
-use super::bits::{Cursor, SC2RAD, get_bitu, p2_neg, set_bitu, week_of_toe};
+use super::bits::{
+    Cursor, P2_5, P2_19, P2_24, P2_27, P2_29, P2_30, P2_31, P2P11, P2P14, P2P16, SC2RAD, get_bitu,
+    p2_neg, set_bitu, week_of_toe,
+};
 
 /// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:905`).
 pub const WORDS_PER_SUBFRAME: usize = 10;
@@ -234,20 +237,9 @@ const ION_VALUES_AT: usize = 56;
 /// `src/rcvraw.c:1225-1232`).
 const ION_VALUE_BITS: usize = 8;
 
-const P2_5: f64 = p2_neg(5);
-const P2_19: f64 = p2_neg(19);
-const P2_24: f64 = p2_neg(24);
-const P2_27: f64 = p2_neg(27);
-const P2_29: f64 = p2_neg(29);
-const P2_30: f64 = p2_neg(30);
-const P2_31: f64 = p2_neg(31);
 const P2_33: f64 = p2_neg(33);
 const P2_43: f64 = p2_neg(43);
 const P2_55: f64 = p2_neg(55);
-/// `2^11`, `2^14`, `2^16` (C: `P2P11`, `P2P14`, `P2P16`, `src/rcvraw.c:64-68`).
-const P2P11: f64 = (1_u64 << 11) as f64;
-const P2P14: f64 = (1_u64 << 14) as f64;
-const P2P16: f64 = (1_u64 << 16) as f64;
 
 /// The group delay `TGD` (s) from the raw 8-bit value. `-128` means "not
 /// available" and gives 0. C: `src/rcvraw.c:1071`.

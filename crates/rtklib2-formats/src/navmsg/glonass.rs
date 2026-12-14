@@ -85,7 +85,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::NavEvent;
-use super::bits::{Cursor, get_bitu, p2_neg};
+use super::bits::{Cursor, P2_11, P2_20, P2_30, get_bitu, p2_neg};
 
 /// Number of words of a string (C: `raw->len<24+off`, 4 words of 4 bytes,
 /// `src/rcv/ublox.c:1119` and the loop `i<4`, `src/rcv/ublox.c:1123`).
@@ -175,11 +175,11 @@ const MASK_HAMMING: [[u8; HAMMING_BYTES]; HAMMING_SUMS] = [
 ];
 
 /// Scale of a position (C: `P2_11`, `src/rtklib.h:536`).
-const SCALE_POS: f64 = p2_neg(11);
+const SCALE_POS: f64 = P2_11;
 /// Scale of a velocity (C: `P2_20`, `src/rtklib.h:540`).
-const SCALE_VEL: f64 = p2_neg(20);
+const SCALE_VEL: f64 = P2_20;
 /// Scale of an acceleration, of `taun` and of `dtaun` (C: `P2_30`, `src/rtklib.h:546`).
-const SCALE_ACC: f64 = p2_neg(30);
+const SCALE_ACC: f64 = P2_30;
 /// Scale of `gamn` (C: `P2_40`, `src/rtklib.h:553`; see KG1).
 const SCALE_GAMN: f64 = p2_neg(40);
 
