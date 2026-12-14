@@ -351,6 +351,34 @@ fn missing_input_file_is_a_start_error() {
     assert!(start < error && error < detail, "{stderr}");
 }
 
+/// An output that names the input file by another text is a start error before any
+/// open, so the input keeps its bytes (C empties it). The first two lines and the
+/// exit code are those of C (`str2str.c` lines 422 and 434-435).
+#[test]
+fn output_naming_the_input_file_is_a_start_error() {
+    let dir = TempDir::new("output_is_input");
+    let data = made_up_bytes(1000);
+    std::fs::write(dir.file("in.bin"), &data).unwrap();
+    let dotted = dir.0.join(".").join("in.bin");
+    let (code, stderr) = run_to_end(&[
+        "str2str",
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &file_text(&dotted),
+    ]);
+    assert_eq!(code, Some(1));
+    let lines: Vec<&str> = stderr.lines().collect();
+    let expected = [
+        "stream server start",
+        "stream server start error",
+        "output path error: output 1 is the input path",
+    ];
+    let at = |text: &str| lines.iter().position(|line| *line == text).expect(&stderr);
+    assert!(at(expected[0]) < at(expected[1]) && at(expected[1]) < at(expected[2]));
+    assert_eq!(std::fs::read(dir.file("in.bin")).unwrap(), data);
+}
+
 /// GPS time minus UTC in seconds since 2017-01-01: the last entry of the C table
 /// `leaps` (`src/rtkcmn.c`, -18 for UTC minus GPS time).
 const GPS_MINUS_UTC: i64 = 18;

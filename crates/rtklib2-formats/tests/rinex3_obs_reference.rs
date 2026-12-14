@@ -100,6 +100,8 @@ fn str1_counts_match_the_file_and_the_trace() {
     assert_eq!(obs.epochs.len(), epoch_lines);
     assert_eq!(obs.skipped_records, c56);
     assert_eq!(obs.skipped_records, 120);
+    // Every type of the stored file is known, so no value is left unread.
+    assert_eq!(obs.unread_values, 0);
     assert_eq!(records, record_lines.len() - c56);
     assert_eq!(records, 6278);
     assert_eq!(records, trace.extract.nobs, "nobs of the stored trace");
@@ -1303,6 +1305,80 @@ fn a_type_with_an_unknown_code_keeps_the_columns_of_the_later_types() {
     let selection = obs.epochs[0].code_selection.expect("selection");
     assert_eq!(selection.code(System::Gps, 0), Some(Code::L1C));
     assert_eq!(selection.code(System::Gps, 1), Some(Code::L2W));
+}
+
+// Sources: `decode_obsdata`, `src/rinex.c:912-926`, and `set_index`, `src/rinex.c:1000`.
+// X1C: the letter `X` is not in `obscodes`, C reads the type as a pseudorange of 1C
+// (`src/rinex.c:1001`, known difference K8, point 1) and its save loop keeps 7.0. C5Y has
+// no code, C skips it (`src/rinex.c:914`). The value 0.000 is no value (`src/rinex.c:914`).
+// This reader keeps the columns at their place and counts the two values of G01. The
+// field `x` of X1C in G03 is no number: it gives no error and no count (`str2num` gives
+// 0 for such text, which `src/rinex.c:914` skips).
+#[test]
+fn unknown_types_keep_their_columns_and_are_counted() {
+    let types = [('G', &["C1C", "X1C", "C5Y", "L1C", "S1C"][..])];
+    let body = [
+        epoch3(T0, '0', 3),
+        record(
+            "G01",
+            &plain(&["21000001.000", "7.000", "8.000", "110000001.000", "45.000"]),
+        ),
+        record(
+            "G02",
+            &plain(&["21000002.000", "0.000", "", "110000002.000", "44.000"]),
+        ),
+        record(
+            "G03",
+            &plain(&["21000003.000", "x", "", "110000003.000", "43.000"]),
+        ),
+    ]
+    .concat();
+    let obs = parse(&file("3.04", 'G', "GPS", &types, &body)).unwrap();
+    let satellites = &obs.epochs[0].satellites;
+    assert_eq!(satellites.len(), 3);
+    for (satellite, pseudorange, phase, strength) in [
+        (&satellites[0], 21000001.0, 110000001.0, 45.0),
+        (&satellites[1], 21000002.0, 110000002.0, 44.0),
+        (&satellites[2], 21000003.0, 110000003.0, 43.0),
+    ] {
+        assert_eq!(satellite.signals.len(), 1);
+        let signal = &satellite.signals[0];
+        assert_eq!(signal.code, Code::L1C);
+        assert_eq!(signal.pseudorange, Some(pseudorange));
+        assert_eq!(signal.phase, Some(phase));
+        assert_eq!(signal.snr, Some(strength));
+    }
+    assert_eq!(obs.unread_values, 2);
+}
+
+// Source: `readrnxh`, `src/rinex.c:462-468`: C converts no RINEX 2 name of NavIC (comment
+// "IRN missing"), so its columns have no type. The record of I05 stays with no signal and
+// its one value counts as unread. G03 reads both values.
+#[test]
+fn navic_values_of_a_rinex_2_file_are_counted() {
+    let text = [
+        header(
+            "     2.11           OBSERVATION DATA    M (MIXED)",
+            "RINEX VERSION / TYPE",
+        ),
+        header("     2    C1    L1", "# / TYPES OF OBSERV"),
+        header("", "END OF HEADER"),
+        " 05  4  2  0  0  0.0000000  0  2G 3I 5\n".to_string(),
+        format!("{}\n", plain(&["21000003.000", "110000003.000"]).concat()),
+        format!("{}\n", plain(&["22000005.000", ""]).concat()),
+    ]
+    .concat();
+    let obs = parse(&text).unwrap();
+    let satellites = &obs.epochs[0].satellites;
+    assert_eq!(satellites.len(), 2);
+    assert_eq!(satellites[0].satellite, sat(System::Gps, 3));
+    assert_eq!(satellites[0].signals.len(), 1);
+    assert_eq!(satellites[0].signals[0].code, Code::L1C);
+    assert_eq!(satellites[0].signals[0].pseudorange, Some(21000003.0));
+    assert_eq!(satellites[0].signals[0].phase, Some(110000003.0));
+    assert_eq!(satellites[1].satellite, sat(System::Navic, 5));
+    assert!(satellites[1].signals.is_empty());
+    assert_eq!(obs.unread_values, 1);
 }
 
 // Known difference K7 for RINEX 3: an epoch line that does not parse gives a record

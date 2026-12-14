@@ -28,6 +28,12 @@
 //!   lost low bits of that fraction, so the port tests the fraction of the calendar second
 //!   against 0.995 minus 2^-47 s (about 7.1e-15 s). It carries a fraction in the 7.1e-15 s
 //!   below 0.995 that C does not. Every carry of C is also a carry here.
+//! - KD-R37-6, minute 60. C rounds the arc seconds to 7 decimals (1e-7 arc second) and
+//!   carries only arc seconds that round to 60 (`deg2dms`, `src/rtkcmn.c:2094-2102`). The
+//!   sum `dms[1]+dms[2]/60.0` can still print as `60.0000000` with `%010.7f`
+//!   (`src/solution.c:1371-1374`): latitude 48.9999999999 deg gives `4860.0000000`. The
+//!   port carries minutes that print as 60 into the degree and gives `4900.0000000`. A
+//!   degree of 90 or 180 after the carry prints `9000.0000000` or `18000.0000000`.
 
 use alloc::format;
 use alloc::string::String;
@@ -66,6 +72,9 @@ const ARC_SECOND_UNIT: f64 = 1e-7;
 
 /// Arc minutes of one degree. Also arc seconds of one arc minute.
 const ARC_STEP: f64 = 60.0;
+
+/// Decimals of the arc minutes in the sentence. C: `%010.7f`, `src/solution.c:1371`.
+const MINUTE_DECIMALS: usize = 7;
 
 /// The fix that [`gga`] writes.
 ///
@@ -148,7 +157,8 @@ pub fn gga_quality(status: SolutionStatus) -> u8 {
 /// C: `deg2dms`, `src/rtkcmn.c:2088-2102`, with `ndec` 7, and the sum `dms[1]+dms[2]/60.0`
 /// of `src/solution.c:1373`. A rounding of the arc seconds to 60 goes to the minutes, and 60
 /// minutes go to the degrees. The truncation to whole numbers is the C `floor` of a
-/// non-negative value.
+/// non-negative value. Minutes that print as 60 with 7 decimals go to the degree (known
+/// difference KD-R37-6).
 fn degrees_minutes(angle: f64) -> (f64, f64) {
     let mut degrees = (angle as u64) as f64;
     let rest = (angle - degrees) * ARC_STEP;
@@ -163,7 +173,12 @@ fn degrees_minutes(angle: f64) -> (f64, f64) {
             degrees += 1.0;
         }
     }
-    (degrees, minutes + seconds / ARC_STEP)
+    let minutes = minutes + seconds / ARC_STEP;
+    let printed = format!("{minutes:.MINUTE_DECIMALS$}");
+    if printed.parse::<f64>().is_ok_and(|value| value >= ARC_STEP) {
+        return (degrees + 1.0, 0.0);
+    }
+    (degrees, minutes)
 }
 
 /// Hour, minute and second of the sentence, with the carry rule of C.
@@ -208,7 +223,7 @@ fn finish(body: &str) -> String {
 /// and `M`; age (s); station id with 4 digits. The hemisphere letters come from the sign of
 /// the angles, and the numbers are the absolute values.
 ///
-/// Known differences KD-R37-1 to KD-R37-4: see the module text.
+/// Known differences KD-R37-1 to KD-R37-6: see the module text.
 ///
 /// ```
 /// use rtklib2_formats::nmea::{GgaFix, gga};
@@ -228,8 +243,8 @@ pub fn gga(fix: &GgaFix) -> String {
     let east = if fix.longitude >= 0.0 { "E" } else { "W" };
     let body = format!(
         "{TALKER}GGA,{hour:02}{minute:02}{second:05.2},\
-         {lat_degrees:02.0}{lat_minutes:010.7},{north},\
-         {lon_degrees:03.0}{lon_minutes:010.7},{east},{quality},{satellites:02},{hdop:.1},\
+         {lat_degrees:02.0}{lat_minutes:010.MINUTE_DECIMALS$},{north},\
+         {lon_degrees:03.0}{lon_minutes:010.MINUTE_DECIMALS$},{east},{quality},{satellites:02},{hdop:.1},\
          {altitude:.3},M,{separation:.3},M,{age:.1},{station:04}",
         quality = fix.quality,
         satellites = fix.satellites,
@@ -329,10 +344,10 @@ mod tests {
     }
 
     /// By hand from `src/rtkcmn.c:2092-2101`: arc seconds that round to 60 go to the minute,
-    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: without the
-    /// carry the text is `1060.0000000`, with it `1100.0000000`. A carry of the seconds into
-    /// a minute below 59 prints the same text with and without the carry block, so it has
-    /// no case here.
+    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: C prints
+    /// `1100.0000000`. Without the carry block the minutes are 60.0, and the check of
+    /// KD-R37-6 gives the same text, so no text of `gga` shows that block. A carry of the
+    /// seconds into a minute below 59 prints the same text with and without the block.
     #[test]
     fn minute_and_degree_carry() {
         let almost_degree = 10.0 + 59.0 / 60.0 + 59.999_999_96 / 3600.0;
@@ -345,6 +360,55 @@ mod tests {
             1,
         ));
         assert!(text.contains(",1100.0000000,N,"), "{text}");
+    }
+
+    /// A minute that prints as 60 goes to the degree. By hand; no C result: C prints
+    /// `4860.0000000` for 48.9999999999 deg (`src/solution.c:1371-1374`). Below the edge
+    /// the text of C stays.
+    #[test]
+    fn minute_that_prints_as_60_goes_to_the_degree() {
+        let text_of = |lat: f64, lon: f64| {
+            gga(&GgaFix::new(
+                [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
+                lat,
+                lon,
+                0.0,
+                1,
+                1,
+            ))
+        };
+        let text = text_of(48.999_999_999_9, 179.999_999_999_9);
+        assert!(text.contains(",4900.0000000,N,18000.0000000,E,"), "{text}");
+        let text = text_of(-0.999_999_999_9, -0.999_999_999_9);
+        assert!(text.contains(",0100.0000000,S,00100.0000000,W,"), "{text}");
+        let text = text_of(89.999_999_999_9, 0.0);
+        assert!(text.contains(",9000.0000000,N,00000.0000000,E,"), "{text}");
+        let text = text_of(48.999_999_98, 0.0);
+        assert!(text.contains(",4859.9999988,N,"), "{text}");
+    }
+
+    /// The minutes of `degrees_minutes` print below 60 and stay near the angle, for angles
+    /// just below a whole degree. By hand; no C result for the carried cases.
+    #[test]
+    fn degrees_minutes_keep_minutes_below_60() {
+        let mut carries = 0;
+        for whole in [0.0, 1.0, 48.0, 89.0, 179.0] {
+            let mut x = 2e-11;
+            while x < 1e-5 {
+                let angle = whole + 1.0 - x;
+                let (degrees, minutes) = degrees_minutes(angle);
+                let printed: f64 = format!("{minutes:.MINUTE_DECIMALS$}").parse().unwrap();
+                assert!(printed < ARC_STEP, "angle {angle}");
+                let back = degrees + printed / ARC_STEP;
+                let tolerance = 0.5e-7 / 60.0 + 0.5e-7 / 3600.0 + 1e-12;
+                assert!((back - angle).abs() <= tolerance, "angle {angle}");
+                if degrees == whole + 1.0 {
+                    carries += 1;
+                }
+                x *= 1.25;
+            }
+        }
+        assert!(carries > 0);
     }
 
     /// Altitude is height minus separation; the separation field is the separation;
