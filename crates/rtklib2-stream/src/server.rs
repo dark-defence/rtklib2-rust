@@ -75,9 +75,8 @@
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -441,6 +440,28 @@ fn waits_for_outputs(path: &StreamPath) -> bool {
     matches!(path, StreamPath::File(_) | StreamPath::Stdio)
 }
 
+/// The stop of the server, shared by its threads. It is unset while the server runs;
+/// `stop` and drop set it once, to the end of the write-out time (KD-SV4).
+#[derive(Debug, Default)]
+struct StopSignal {
+    /// The end of the write-out time; `None` inside: no end (the time is too large for
+    /// an `Instant`).
+    end: OnceLock<Option<Instant>>,
+}
+
+impl StopSignal {
+    /// Sets the stop at `now` with the write-out time `limit`. A later call changes
+    /// nothing.
+    fn set(&self, now: Instant, limit: Duration) {
+        let _ = self.end.set(now.checked_add(limit));
+    }
+
+    /// True when the stop is set.
+    fn is_set(&self) -> bool {
+        self.end.get().is_some()
+    }
+}
+
 /// A stream with its counts and its shared status. One worker thread owns it.
 struct Worker {
     stream: Box<dyn ByteStream>,
@@ -448,7 +469,7 @@ struct Worker {
     counter: StreamCounter,
     /// The text of the first `Err` of the stream; the worker makes no more calls.
     failed: Option<String>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopSignal>,
     /// The input gives its read rate, an output and a log their write rate.
     is_input: bool,
 }
@@ -457,7 +478,7 @@ impl Worker {
     fn new(
         stream: Box<dyn ByteStream>,
         window: Duration,
-        stop: Arc<AtomicBool>,
+        stop: Arc<StopSignal>,
         is_input: bool,
     ) -> Worker {
         let status = StreamStatus {
@@ -479,7 +500,7 @@ impl Worker {
     }
 
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.stop.is_set()
     }
 
     /// True when the stream is open and not failed: state `Connected` or `Active` (C
@@ -727,7 +748,9 @@ fn thread_cycle(cycle: Duration) -> Duration {
 /// ended its current call (KD-SV4).
 #[must_use = "the server stops when it is dropped"]
 pub struct StreamServer {
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopSignal>,
+    /// The write-out time of the stop (KD-SV4).
+    write_out_time: Duration,
     handles: Vec<JoinHandle<()>>,
     streams: Vec<SharedStatus>,
     logs: Vec<Option<SharedStatus>>,
@@ -816,12 +839,13 @@ impl StreamServer {
         }
         let options = config.options.checked();
         let cycle = thread_cycle(config.cycle);
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(StopSignal::default());
         let worker = |stream, is_input| {
             Worker::new(stream, options.rate_window, Arc::clone(&stop), is_input)
         };
         let mut server = StreamServer {
             stop: Arc::clone(&stop),
+            write_out_time: options.wait_limit(),
             handles: Vec::new(),
             streams: Vec::new(),
             logs: Vec::new(),
@@ -925,7 +949,7 @@ impl StreamServer {
     }
 
     fn shutdown(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.set(Instant::now(), self.write_out_time);
         for handle in self.handles.drain(..) {
             let _ = handle.join();
         }
@@ -1144,7 +1168,7 @@ mod tests {
     }
 
     use std::collections::VecDeque;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// Longest time a test waits for a state (start value, untested).
     const TIMEOUT: Duration = Duration::from_secs(10);
@@ -1421,6 +1445,27 @@ mod tests {
         );
     }
 
+    // The write-out time of the stop is the timeout of the checked options: 10 s for
+    // `None` and 0, at least 1 s otherwise (C `strsetopt`, `src/stream.c` line 3117).
+    #[test]
+    fn write_out_time_is_the_timeout_of_the_options() {
+        let second = Duration::from_secs(1);
+        for (timeout, expected) in [
+            (None, 10 * second),
+            (Some(Duration::ZERO), 10 * second),
+            (Some(second / 2), second),
+            (Some(3 * second), 3 * second),
+        ] {
+            let (input, _) = test_stream();
+            let (output, _) = test_stream();
+            let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+            config.options.timeout = timeout;
+            let server = start_plain(config, input, vec![output]);
+            assert_eq!(server.write_out_time, expected, "{timeout:?}");
+            let _ = server.stop();
+        }
+    }
+
     #[test]
     fn log_count_must_match_the_configuration() {
         let (input, _) = test_stream();
@@ -1624,7 +1669,7 @@ mod tests {
             status
         });
         // No block is written after the stop flag is set: wait for it, then open.
-        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        wait_until("stop flag", || stop_flag.is_set());
         std::thread::sleep(Duration::from_millis(100));
         assert!(
             !done.load(Ordering::SeqCst),
@@ -1825,7 +1870,7 @@ mod tests {
         });
         let stop_flag = Arc::clone(&server.stop);
         let stopper = std::thread::spawn(move || server.stop());
-        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        wait_until("stop flag", || stop_flag.is_set());
         gate.open();
         let status = stopper.join().expect("stop thread");
         assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 1);
@@ -1926,7 +1971,7 @@ mod tests {
         });
         let stop_flag = Arc::clone(&server.stop);
         let stopper = std::thread::spawn(move || server.stop());
-        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        wait_until("stop flag", || stop_flag.is_set());
         for probe in [&input_probe, &output_probe] {
             probe.panic_state.store(true, Ordering::SeqCst);
             probe.message_hold.store(false, Ordering::SeqCst);
@@ -1968,7 +2013,7 @@ mod tests {
         });
         let stop_flag = Arc::clone(&server.stop);
         let stopper = std::thread::spawn(move || server.stop());
-        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        wait_until("stop flag", || stop_flag.is_set());
         gate.open();
         let status = stopper.join().expect("stop thread");
         assert_eq!(status.streams[0].bytes_read, TEST_BLOCK as u64);
@@ -2015,7 +2060,7 @@ mod tests {
             flag.store(true, Ordering::SeqCst);
             status
         });
-        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        wait_until("stop flag", || stop_flag.is_set());
         gate.open();
         wait_until("stop returned", || done.load(Ordering::SeqCst));
         let status = stopper.join().expect("stop thread");
