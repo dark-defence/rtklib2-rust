@@ -73,13 +73,6 @@
 //!   [`GalileoInav::ionosphere`].
 //! - KE4: the receiver options `-EPHALL`, `-GALFNAV` and `-GALINAV` (`src/rcv/ublox.c:928`,
 //!   `985-989`, `998`) are not ported. The decoder works as C without them.
-//! - KE5: the scale factors are exact powers of two, not the decimal literals of C.
-//!   `P2_32`, `P2_33` and `P2_43` (`src/rtklib.h:548`, `549`, `554`) and `P2_34`, `P2_46`
-//!   and `P2_59` (`src/rcvraw.c:57`, `59`, `61`) differ from the exact powers: 1 ulp below
-//!   (`P2_32`, `P2_33`, `P2_34`), 2 ulp below (`P2_43`, `P2_46`) and 8 ulp above (`P2_59`).
-//!   `P2_5`, `P2_19`, `P2_29` and `P2_31` (`src/rtklib.h:534`, `539`, `545`, `547`) are
-//!   exact. A check against the RINEX text of C compares numbers within half a unit of the
-//!   last printed digit, not the text.
 //! - KE6: `iodc` is 0, as the rustdoc of the core type says and as the RINEX reader gives
 //!   for Galileo. C sets it to IODnav (`src/rcvraw.c:327`).
 //!
@@ -383,7 +376,7 @@ const AI0_SCALE: f64 = 0.25;
 /// Reads the ionosphere values of the word type 5 of the buffer.
 ///
 /// C: `decode_gal_inav_ion`, `src/rcvraw.c:341-354`. The type field of the slot must be 5
-/// (`src/rcvraw.c:347`), else `None`. The scales are exact powers of two (KE5).
+/// (`src/rcvraw.c:347`), else `None`.
 fn decode_ionosphere(words: &Words) -> Option<GalileoIonosphere> {
     let mut c = Cursor::at(words, ION_WORD_AT);
     if c.unsigned(WORD_TYPE_BITS)? != ION_WORD_TYPE {
@@ -591,8 +584,10 @@ pub(crate) mod tests {
     // 0 and the odd part at the bit 128, most significant bit first, 8 pad bits after each
     // part) comes from C (`src/rcv/ublox.c:940-946`), because UBX-22008968 R01 (3.17.9) does
     // not describe the Galileo words. The expected values of a record are the chosen integers
-    // times the exact power of two of the tables and, for a semi-circle, times the pi of
-    // Table 66, in the order of C; no constant of the decoder is used.
+    // times the scale of the tables as its C literal gives it (`src/rtklib.h:534-557`,
+    // `src/rcvraw.c:57-61`; a few ulp from the power for 2^-32, 2^-33, 2^-34, 2^-43,
+    // 2^-46 and 2^-59) and, for a semi-circle, times the pi of Table 66, in the order of
+    // C; no constant of the decoder is used.
 
     // ----- The layout of the encoder (ICD Tables 35, 36 and 40 to 45) -----
 
@@ -1035,7 +1030,8 @@ pub(crate) mod tests {
     /// Every field of the record, from the words of record A (negative signed values, unsigned
     /// values with the top bit set) and of record B (positive values). Source: ICD Tables 40 to
     /// 45, 65, 68, 70 (the bits and the scale factors) and C `src/rcvraw.c:261-336`; the
-    /// comparison is exact (`assert_eq!`), as the scale factors are exact powers of two (KE5).
+    /// comparison is exact (`assert_eq!`), as both sides multiply by the C literals in the
+    /// order of C.
     /// The ionosphere fields and the fields of the word 6 are not zero and must not reach a
     /// field.
     #[test]

@@ -35,15 +35,6 @@
 //!   clock of the computer (call at `src/rtcm3.c:1514`).
 //! - Known difference KD-RE3: the 10-bit week of 1044 is completed as for 1019 (C takes the
 //!   clock of the computer, `src/rtcm3.c:1281`).
-//! - Known difference KD-RE4: the scale factors are exact powers of two, not the decimal
-//!   literals of C. `P2_32`, `P2_33`, `P2_40`, `P2_43` and `P2_55` (`src/rtklib.h:548`,
-//!   `549`, `553`, `554`, `557`) and `P2_34`, `P2_46`, `P2_59` and `P2_66`
-//!   (`src/rtcm3.c:61`, `63`, `64`, `65`) differ from the exact powers: 1 ulp below
-//!   (`P2_32`, `P2_33`, `P2_34`, `P2_55`), 2 ulp below (`P2_40`, `P2_43`, `P2_46`), 4 ulp
-//!   below (`P2_66`) and 8 ulp above (`P2_59`). `P2_5`, `P2_6`, `P2_11`, `P2_19`, `P2_20`,
-//!   `P2_29`, `P2_30`, `P2_31` and `P2_50` (`src/rtklib.h:534-556`) are exact. A value can
-//!   differ from C by a few ulp; a check against the RINEX text of C compares numbers
-//!   within half a unit of the last printed digit.
 //! - Known difference KD-RE5: the GLONASS table starts empty, so the first 1020 record of a
 //!   slot is always new. C starts each slot with `toe` 0 (1970-01-01 00:00:00) and the
 //!   health 0 (`geph0={0,-1}`, `src/rtcm.c:128-129`), so it drops a first record with the
@@ -55,8 +46,8 @@
 //! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in C
 //! (`src/rtcm3.c:851-852`).
 //!
-//! The code uses `core` and `alloc` only. The decoders multiply integers by exact powers of
-//! two and by constants, so `libm` has no effect.
+//! The code uses `core` and `alloc` only. The decoders multiply integers by constants, so
+//! `libm` has no effect.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output, time_error};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
@@ -961,7 +952,7 @@ mod tests {
 
     /// 1019: every field at its C bit position, scale and rule. The week 976 of the message
     /// is week 2000 with the time of the decoder; the expected values are the raw integers
-    /// times the exact power of two of the C lines (`src/rtcm3.c:816-845`).
+    /// times the C scale literals of the C lines (`src/rtcm3.c:816-845`).
     #[test]
     fn decodes_1019_with_the_c_scales() {
         let mut decoder = decoder();
@@ -1286,7 +1277,7 @@ mod tests {
     }
 
     /// The record that the Galileo fields of the tests give, without the data source, the
-    /// health and the group delay: the integers times the exact powers of two of
+    /// health and the group delay: the integers times the C scale literals of
     /// `src/rtcm3.c:1311-1338`. `toes` is 1666 times 60 s and `toc` 1667 times 60 s.
     fn galileo_expected(group_delay: GroupDelay) -> Ephemeris {
         let toe = Time::from_gps_week(2000, 99_960.0).unwrap();

@@ -38,20 +38,6 @@
 //!   (`src/rtkcmn.c:2029`) does: a result of the library must not depend on the day
 //!   of the run. The formula of `adjgpsweek` is the same, with `time` in the place
 //!   of the clock.
-//! - The scale factors are exact powers of two, as the `2^-n` comments of C and the
-//!   standard say. C has `P2_33`, `P2_43` and `P2_55` (`src/rtklib.h:549`, `554`,
-//!   `557`) as decimal literals of 16 digits. Their `f64` values are below the power
-//!   of two by 1 ulp (`P2_33`), 2 ulp (`P2_43`) and 1 ulp (`P2_55`). So `e`, `f1`,
-//!   `f2`, `deln`, `omgd` and `idot` can differ from C by a few ulp (relative below
-//!   1e-15).
-//! - C writes RINEX navigation values with 12 significant digits (`outnavf`,
-//!   `src/rinex.c:2596-2606`). For some values of these six fields the last printed
-//!   digit then differs by 1 unit from the C text: up to about 2 in 10000 values of
-//!   `deln` and `idot`, fewer for `e`, `f1` and `omgd`, none for `f2`. Example: `idot`
-//!   raw 1558 prints as `.556451749877D-09` from the C value and as
-//!   `.556451749878D-09` from the exact value. As numbers, both values are within
-//!   half a unit of the last printed digit of the C text, so a check against C
-//!   compares numbers with that bound, not the text.
 //! - A subframe id outside 1 to 5 gives `None` here. C returns -1, an error
 //!   (`src/rcv/ublox.c:909-912`). The same holds for a word count below 10, which
 //!   is an error in both (see `SfrbxDecoder`).
@@ -527,7 +513,7 @@ pub(crate) mod tests {
     // `1215-1237`), as word number and bit number inside the word, both counted from 1
     // (the six parity bits of each word are not part of the 24 bits). It does not use
     // the constants of the decoder. The expected values are the chosen integers times
-    // the exact power of two 2^-n (the `2^-n` comments of `src/rtklib.h:534-557`);
+    // the C literal of the scale 2^-n (`src/rtklib.h:534-557`, from the C text);
     // semi-circle fields are also times pi = 3.1415926535898 (`SC2RAD`,
     // `src/rtklib.h:90`).
 
@@ -799,10 +785,10 @@ pub(crate) mod tests {
         decoder.push(gps(prn), &p.sf3(), now())
     }
 
-    /// Every field equals the chosen integer times the exact power of two of the C
-    /// comments (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with
-    /// `assert_eq!`. Exact equality holds: both sides make the exact product of the
-    /// integer and the power of two, and then one product with pi. Week: the week bits
+    /// Every field equals the chosen integer times the C literal of its scale
+    /// (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with `assert_eq!`.
+    /// Exact equality holds: both sides multiply the integer by the same C value and
+    /// then by pi, in the order of C. Week: the week bits
     /// 399 at the time of week 2447 give 2447 (see
     /// `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within half a
     /// week of `tow1` 600000 s, so the week stays.

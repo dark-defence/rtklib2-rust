@@ -9,10 +9,9 @@
 //! and `rtcm->nav.geph[prn-1]`. Each field is the record value divided by the scale of
 //! the message and rounded with C `ROUND` (`floor(x+0.5)`, `src/rtcm3e.c:62`).
 //!
-//! A scale is the value of its C literal. Nine literals are not exact powers of two (the
-//! constants `P2_32` to `P2_66` of this file, each with its C line); the encoders divide by
-//! them as C does, so a field is the one of C for every value. The decoders multiply by
-//! exact powers of two (KD-RE4 in `rtcm3/eph.rs`).
+//! A scale is the value of its C literal (the scale constants of `navmsg::bits`, each with
+//! its C line); the encoders divide by them as C does, so a field is the one of C for every
+//! value. The decoders multiply by the same constants.
 //!
 //! A record that is not there, one of another satellite system and a table slot of another
 //! satellite give an error, where C gives no frame (`src/rtcm3e.c:826-828`, `897-899`,

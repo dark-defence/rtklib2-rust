@@ -76,13 +76,6 @@
 //!   to 5.
 //! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`). C
 //!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
-//! - KB5: the scale factors are exact powers of two, not the decimal literals of C. `P2_33`
-//!   (`src/rtklib.h:549`) is 1 ulp below `2^-33`, `P2_43` (`src/rtklib.h:554`) 2 ulp below
-//!   `2^-43`, and `P2_66` (`src/rcvraw.c:62`) 2 ulp above `2^-66`; `P2_6`, `P2_19`, `P2_31`
-//!   and `P2_50` are exact. So `f0`, `e`, `deln`, `omgd`, `idot` and `f2` can differ from C
-//!   by a few ulp. A check against the RINEX text of C compares numbers within half a unit
-//!   of the last printed digit. The group delays are the integer times 0.1 times 1E-9 in
-//!   this order, as C (`src/rcvraw.c:566-567`, `713-714`).
 //! - KB6: the receiver option `-EPHALL` (`src/rcv/ublox.c:1100`) is not ported. The decoder
 //!   works as C without it: a record with the `toe` of the last record gives `None`, also when
 //!   other values changed.
@@ -872,8 +865,8 @@ pub(crate) mod tests {
     // constant of the decoder. Layout from C only: the BeiDou interface control document was
     // not read (see the module documentation).
     //
-    // The expected values of a record are the chosen integers times the exact power of two of
-    // the C code (`src/rtklib.h:534-557`, `src/rcvraw.c:57-62`), times the pi of `SC2RAD`
+    // The expected values of a record are the chosen integers times the C literal of the
+    // scale (`src/rtklib.h:534-557`, `src/rcvraw.c:57-62`), times the pi of `SC2RAD`
     // (`src/rtklib.h:90`) for a semi-circle, in the order of C; the group delays are the
     // integer times 0.1 times 1E-9 (`src/rcvraw.c:566-567`). The times are worked out by hand
     // below.
