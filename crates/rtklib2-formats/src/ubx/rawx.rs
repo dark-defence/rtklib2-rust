@@ -10,13 +10,15 @@
 //!
 //! # What follows C, and with which receiver options
 //!
-//! The decoder follows C with the receiver option `-MULTICODE` and with none of the
-//! options `-TADJ`, `-RCVSTDS`, `-MAX_STD_CP` and `-STD_SLIP`. `-MULTICODE` changes only
-//! the choice of the code (`src/rcv/ublox.c:433`, `476-479`): for a message version of 1
-//! or more the code is [`ids::signal`] (C `ubx_sig`, `src/rcv/ublox.c:178`), for
-//! version 0 it is one fixed code per system (`src/rcv/ublox.c:482`). The C default
-//! `ubx_sig_combined` (`src/rcv/ublox.c:231`) is not used. A convbin run that is
-//! compared with this decoder uses `-ro -MULTICODE`.
+//! The decoder follows C with none of the options `-TADJ`, `-RCVSTDS`, `-MAX_STD_CP` and
+//! `-STD_SLIP`. The option `-MULTICODE` changes only the choice of the code
+//! (`src/rcv/ublox.c:433`, `475-483`), and [`CodeChoice`] holds both ways. For a message
+//! version of 1 or more, [`CodeChoice::Multicode`] gives [`ids::signal`] (C `ubx_sig`,
+//! `src/rcv/ublox.c:178`) and [`CodeChoice::Combined`] gives the combined code of it
+//! ([`ids::combined_code`]; C `ubx_sig_combined`, `src/rcv/ublox.c:231`). For version 0
+//! both give one fixed code per system (`src/rcv/ublox.c:482`). [`RawxDecoder::new`]
+//! takes `Multicode`; [`CodeChoice::from_options`] reads the receiver options as C does,
+//! so a decoder made with it follows C without `-MULTICODE` too.
 //!
 //! The limits of C are `MAX_CPSTD_VALID_GEN8` 5 and `MAX_CPSTD_VALID_GEN9` 14
 //! (`src/rcv/ublox.c:115-116`) and `CPSTD_SLIP` 15 (`src/rcv/ublox.c:117`).
@@ -50,8 +52,9 @@
 //! - K1. The state of C is kept for each frequency slot (`raw->lockt[sat-1][idx]`). The
 //!   state here is kept for each satellite and code. The two differ only when two codes
 //!   of one satellite share a slot (GPS L5 I and L5 Q, for example; the slot is the one
-//!   of `sig_idx`): C then keeps one value for both (the later one wins), and this
-//!   decoder keeps both codes. No source
+//!   of `sig_idx`): C then keeps one state for both (the later one wins), so the LLI of
+//!   the later signal can differ. The default decoder also keeps both signals; the
+//!   decoder of the converter keeps one signal for each slot, as C does. No source
 //!   says whether a receiver sends two such signals in one epoch.
 //! - K2. C stops when `obs.data` holds `MAXOBS` satellite records (`n<MAXOBS`,
 //!   `src/rtklib.h:253`, `src/rcv/ublox.c:443`; `n` grows at `src/rcv/ublox.c:532`). There
@@ -81,8 +84,11 @@
 //!
 //! The satellites of the epoch are in the order of their first measurement in the
 //! message, as in `obs.data` of C (`src/rcv/ublox.c:518-533`). C puts each signal into
-//! a slot of the satellite that `sig_idx` chooses (`src/rcv/ublox.c:485`, `534-541`);
-//! here the signals of a satellite are in the order of their first measurement.
+//! a slot of the satellite that `sig_idx` chooses (`src/rcv/ublox.c:485`, `534-541`): a
+//! later signal of a slot replaces the earlier one, code included. The default decoder
+//! keeps the signals of a satellite in the order of their first measurement, one for
+//! each code. The decoder of the converter follows C: one signal for each slot, the
+//! last one, in the order of the slots.
 //!
 //! ```
 //! use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
@@ -333,6 +339,39 @@ struct SignalState {
     slip_pending: bool,
 }
 
+/// The choice of the code of a signal of a message with a version of 1 or more. C: the
+/// receiver option `-MULTICODE` (`src/rcv/ublox.c:433`, `475-479`).
+///
+/// [`Default`] gives [`CodeChoice::Multicode`], which keeps every code of the receiver;
+/// `convbin` without `-MULTICODE` uses [`CodeChoice::Combined`] (see
+/// [`CodeChoice::from_options`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CodeChoice {
+    /// The code of the signal, as [`ids::signal`] gives it. C: with `-MULTICODE`.
+    #[default]
+    Multicode,
+    /// The combined code of the signal, as [`ids::combined_code`] gives it: one code for
+    /// the signals of a frequency, for example `L2X` for GPS `L2L` and `L2S`. A signal
+    /// with no combined code is dropped. C: the default, without `-MULTICODE`.
+    Combined,
+}
+
+impl CodeChoice {
+    /// The choice that C makes from the text of the receiver options: `-MULTICODE`
+    /// anywhere in the text gives [`CodeChoice::Multicode`] (`strstr`,
+    /// `src/rcv/ublox.c:433`), else [`CodeChoice::Combined`].
+    pub fn from_options(text: &str) -> CodeChoice {
+        if text.contains(MULTICODE_OPTION) {
+            CodeChoice::Multicode
+        } else {
+            CodeChoice::Combined
+        }
+    }
+}
+
+/// The receiver option that selects [`CodeChoice::Multicode`] (`src/rcv/ublox.c:433`).
+const MULTICODE_OPTION: &str = "-MULTICODE";
+
 /// The decoder of UBX-RXM-RAWX: the C function `decode_rxmrawx`
 /// (`src/rcv/ublox.c:378-547`) with its state. See the module documentation for the
 /// options of C that it follows and for the known differences.
@@ -343,8 +382,13 @@ struct SignalState {
 pub struct RawxDecoder {
     state: BTreeMap<(Satellite, Code), SignalState>,
     glonass_channels: BTreeMap<Satellite, i8>,
+    /// The choice of the code of a message with a version of 1 or more.
+    code_choice: CodeChoice,
     /// A signal with `sigId` above 1 has been seen (C: `raw->rcvtype=1`).
     generation_9: bool,
+    /// The slot rule of C: one signal for each `sig_idx` slot, the last one, and the
+    /// signals of a satellite in the order of the slots (`src/rcv/ublox.c:534-541`).
+    slot_rule: bool,
 }
 
 /// The code of a signal when the message has version 0 (no `sigId`). C:
@@ -379,9 +423,11 @@ const _: () = assert!(EXTRA_SLOTS >= 2);
 /// Galileo `1B` (`src/rcv/ublox.c:292`), Galileo `7I` (`src/rcv/ublox.c:293`) and QZSS
 /// `1Z` (`src/rcv/ublox.c:297`).
 /// Every other code has its frequency index ([`Code::frequency_index`]) when that is
-/// below `NFREQ` (`src/rcv/ublox.c:299`). The slot number is only a test of "dropped or
-/// not" here: the state of the decoder is kept for each satellite and code (K1).
-fn sig_idx(system: System, code: Code) -> Option<usize> {
+/// below `NFREQ` (`src/rcv/ublox.c:299`). The default decoder uses the slot only as a
+/// test of "dropped or not"; the decoder with the slot rule of C also keeps one signal
+/// for each slot, in slot order. The state of the decoder is kept for each satellite and
+/// code (K1).
+pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
     match (system, code) {
         (System::Gps, Code::L2S) => Some(NFREQ),
         (System::Galileo, Code::L1B) => Some(NFREQ),
@@ -394,9 +440,31 @@ fn sig_idx(system: System, code: Code) -> Option<usize> {
 
 impl RawxDecoder {
     /// A decoder with no state: no lock time, no half-cycle bit, no slip, no GLONASS
-    /// channel, and the limit of a generation 8 receiver (as C at the start).
+    /// channel, and the limit of a generation 8 receiver (as C at the start). It has the
+    /// choice [`CodeChoice::Multicode`].
     pub fn new() -> RawxDecoder {
         RawxDecoder::default()
+    }
+
+    /// A decoder as [`RawxDecoder::new`] with the given choice of the code.
+    pub fn with_code_choice(code_choice: CodeChoice) -> RawxDecoder {
+        RawxDecoder {
+            code_choice,
+            ..RawxDecoder::default()
+        }
+    }
+
+    /// A decoder as [`RawxDecoder::with_code_choice`] that keeps the signals as the obs
+    /// data of C hold them: a later signal of a slot of `sig_idx` replaces the earlier one,
+    /// code included (`src/rcv/ublox.c:534-541`), and the signals of a satellite are in the
+    /// order of their slots, the order in which C reads them (`src/convrnx.c:788`). The
+    /// state is still kept for each satellite and code (K1).
+    pub(crate) fn with_slot_rule(code_choice: CodeChoice) -> RawxDecoder {
+        RawxDecoder {
+            code_choice,
+            slot_rule: true,
+            ..RawxDecoder::default()
+        }
     }
 
     /// The GLONASS frequency channel number (-7 to 6) of a satellite, as `freqId - 7`
@@ -452,16 +520,20 @@ impl RawxDecoder {
                 }
             }
             let code = if rawx.version >= 1 {
-                ids::signal(m.gnss_id, m.sig_id) // src/rcv/ublox.c:475-477
+                // src/rcv/ublox.c:475-479
+                ids::signal(m.gnss_id, m.sig_id).and_then(|code| match self.code_choice {
+                    CodeChoice::Multicode => Some(code),
+                    CodeChoice::Combined => ids::combined_code(system, code),
+                })
             } else {
                 Some(version_0_code(system)) // src/rcv/ublox.c:481-483
             };
             let Some(code) = code else {
                 continue; // CODE_NONE has no slot, src/rcv/ublox.c:485-488
             };
-            if sig_idx(system, code).is_none() {
+            let Some(slot) = sig_idx(system, code) else {
                 continue; // src/rcv/ublox.c:485-488
-            }
+            };
             if system == System::BeiDou && is_geo(satellite.prn()) && phase != 0.0 {
                 phase += BEIDOU_GEO_PHASE_SHIFT_CYCLES; // src/rcv/ublox.c:495-497
             }
@@ -510,8 +582,10 @@ impl RawxDecoder {
                 snr: Some(f64::from(m.cno_dbhz)).filter(|v| *v != 0.0),
                 lli,
             };
-            // src/rcv/ublox.c:518-541: one record for each satellite; a later
-            // measurement of the same code replaces the earlier one.
+            // src/rcv/ublox.c:518-541: one record for each satellite. With the slot rule a
+            // later measurement of the same slot replaces every field and the code
+            // (`src/rcv/ublox.c:534-541`); without it, a later measurement of the same code
+            // replaces the earlier one.
             let index = match satellites.iter().position(|s| s.satellite == satellite) {
                 Some(index) => index,
                 None => {
@@ -523,9 +597,23 @@ impl RawxDecoder {
                 }
             };
             let signals = &mut satellites[index].signals;
-            match signals.iter_mut().find(|s| s.code == code) {
+            let existing = if self.slot_rule {
+                signals
+                    .iter_mut()
+                    .find(|s| sig_idx(system, s.code) == Some(slot))
+            } else {
+                signals.iter_mut().find(|s| s.code == code)
+            };
+            match existing {
                 Some(existing) => *existing = signal,
                 None => signals.push(signal),
+            }
+        }
+        if self.slot_rule {
+            // C reads the slots in order, 0 to NFREQ+NEXOBS-1 (`src/convrnx.c:788`).
+            for satellite in &mut satellites {
+                let system = satellite.satellite.system();
+                satellite.signals.sort_by_key(|s| sig_idx(system, s.code));
             }
         }
         Some(ObsEpoch {
@@ -563,7 +651,7 @@ pub(crate) mod tests {
 
     /// One measurement with the values of the tests; change a field with the
     /// struct syntax.
-    fn meas(gnss_id: u8, sv_id: u8) -> RawxMeasurement {
+    pub(crate) fn meas(gnss_id: u8, sv_id: u8) -> RawxMeasurement {
         RawxMeasurement {
             pr_m: 21_000_000.5,
             cp_cycles: 110_000_000.25,
@@ -1520,5 +1608,174 @@ pub(crate) mod tests {
                 code.rinex()
             );
         }
+    }
+
+    // ---- The choice of the code (C: `-MULTICODE`, src/rcv/ublox.c:433, 475-483) ----
+
+    /// The signal of one measurement that a decoder with the choice gives.
+    fn one_with(choice: CodeChoice, version: u8, m: RawxMeasurement) -> Option<SignalObs> {
+        let mut decoder = RawxDecoder::with_code_choice(choice);
+        let epoch = decoder.decode(&rawx(version, vec![m])).unwrap();
+        epoch
+            .satellites
+            .into_iter()
+            .next()?
+            .signals
+            .into_iter()
+            .next()
+    }
+
+    #[test]
+    fn the_choice_follows_the_text_of_the_receiver_options() {
+        // `strstr(raw->opt,"-MULTICODE")` (line 433): the text anywhere, in this case.
+        assert_eq!(CodeChoice::from_options(""), CodeChoice::Combined);
+        assert_eq!(CodeChoice::from_options("-TADJ=1"), CodeChoice::Combined);
+        assert_eq!(
+            CodeChoice::from_options("-MULTICODE"),
+            CodeChoice::Multicode
+        );
+        assert_eq!(
+            CodeChoice::from_options("-TADJ=1 -MULTICODE -RCVSTDS"),
+            CodeChoice::Multicode
+        );
+        assert_eq!(CodeChoice::from_options("-multicode"), CodeChoice::Combined);
+        assert_eq!(CodeChoice::default(), CodeChoice::Multicode);
+    }
+
+    #[test]
+    fn combined_choice_gives_the_combined_code_of_a_version_1_signal() {
+        // Rows of `ubx_sig_combined` (src/rcv/ublox.c:231-282) as (gnssId, sigId, combined
+        // code, code of `ubx_sig` at the same row: src/rcv/ublox.c:178-229).
+        let rows = [
+            (GPS, 0, "1C", "1C"),
+            (GPS, 3, "2X", "2L"),
+            (GPS, 4, "2X", "2S"),
+            (GPS, 6, "5X", "5I"),
+            (GPS, 7, "5X", "5Q"),
+            (GLONASS, 2, "2C", "2C"),
+            (GALILEO, 1, "1X", "1B"),
+            (GALILEO, 3, "5X", "5I"),
+            (GALILEO, 5, "7X", "7I"),
+            (GALILEO, 8, "6X", "6B"),
+            (QZSS, 1, "1C", "1Z"),
+            (QZSS, 4, "2X", "2S"),
+            (BEIDOU, 0, "2I", "2I"),
+            (BEIDOU, 2, "7I", "7I"),
+            (BEIDOU, 4, "6I", "6I"),
+            (NAVIC, 0, "5A", "5A"),
+            (SBAS, 0, "1C", "1C"),
+        ];
+        for (gnss, sig_id, combined, multicode) in rows {
+            let mut m = meas(gnss, valid_sv(gnss));
+            m.sig_id = sig_id;
+            let found = |choice| {
+                one_with(choice, 1, m.clone()).map(|signal| signal.code.rinex().to_string())
+            };
+            assert_eq!(
+                found(CodeChoice::Combined).as_deref(),
+                Some(combined),
+                "{gnss} sig {sig_id} combined"
+            );
+            assert_eq!(
+                found(CodeChoice::Multicode).as_deref(),
+                Some(multicode),
+                "{gnss} sig {sig_id} multicode"
+            );
+        }
+    }
+
+    #[test]
+    fn combined_choice_runs_sig_idx_on_the_combined_code() {
+        // `sig_idx` gets the code that was chosen (line 485), and the state is kept for
+        // that code: two signals of one satellite that have one combined code (GPS 2L and
+        // 2S) end as one signal.
+        let mut l2l = meas(GPS, 1);
+        l2l.sig_id = 3;
+        let mut l2s = meas(GPS, 1);
+        l2s.sig_id = 4;
+        l2s.pr_m = 22_000_000.5;
+        let mut combined = RawxDecoder::with_code_choice(CodeChoice::Combined);
+        let epoch = combined
+            .decode(&rawx(1, vec![l2l.clone(), l2s.clone()]))
+            .unwrap();
+        let codes: Vec<Code> = epoch.satellites[0].signals.iter().map(|s| s.code).collect();
+        assert_eq!(codes, [Code::L2X]);
+        // The later measurement of the same code replaces the earlier one (line 534-541).
+        assert_eq!(
+            epoch.satellites[0].signals[0].pseudorange,
+            Some(22_000_000.5)
+        );
+        let mut multicode = RawxDecoder::with_code_choice(CodeChoice::Multicode);
+        let epoch = multicode.decode(&rawx(1, vec![l2l, l2s])).unwrap();
+        let codes: Vec<Code> = epoch.satellites[0].signals.iter().map(|s| s.code).collect();
+        assert_eq!(codes, [Code::L2L, Code::L2S]);
+    }
+
+    #[test]
+    fn version_0_has_one_fixed_code_with_both_choices() {
+        // Line 482 sits outside the `if (multicode)`: the fixed code is not combined.
+        // Galileo `1X` has no `ubx_sig_combined` row, so a combined map would drop it.
+        for choice in [CodeChoice::Multicode, CodeChoice::Combined] {
+            for (gnss, sv, code) in [
+                (GPS, 1u8, Code::L1C),
+                (GALILEO, 1, Code::L1X),
+                (BEIDOU, 7, Code::L2I),
+            ] {
+                let mut m = meas(gnss, sv);
+                m.sig_id = 3;
+                assert_eq!(one_with(choice, 0, m).unwrap().code, code, "{gnss}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_slot_rule_keeps_the_last_signal_of_each_slot_in_slot_order() {
+        // Expected values by hand from `sig_idx` and `ubx_sig` (`src/rcv/ublox.c:181-185`,
+        // `192-193`, `284-300`), the phase rule (`src/rcv/ublox.c:456-457`) and the one
+        // record of each satellite (`src/rcv/ublox.c:518-541`); C reads the slots in order
+        // (`src/convrnx.c:788`).
+        let with = |gnss, sv, sig_id| RawxMeasurement {
+            sig_id,
+            ..meas(gnss, sv)
+        };
+        let measurements = vec![
+            with(GPS, 5, 3),
+            with(GPS, 5, 0),
+            with(GPS, 5, 6),
+            RawxMeasurement {
+                cp_valid: false,
+                ..with(GPS, 5, 7)
+            },
+            with(GALILEO, 11, 1),
+            with(GALILEO, 11, 0),
+            with(GPS, 7, 6),
+            with(GPS, 7, 7),
+            RawxMeasurement {
+                pr_m: 22_000_000.5,
+                ..with(GPS, 7, 6)
+            },
+        ];
+        let mut decoder = RawxDecoder::with_slot_rule(CodeChoice::Multicode);
+        let epoch = decoder.decode(&rawx(1, measurements)).unwrap();
+        let found: Vec<(Satellite, Vec<Code>)> = epoch
+            .satellites
+            .iter()
+            .map(|s| (s.satellite, s.signals.iter().map(|g| g.code).collect()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (sat(System::Gps, 5), vec![Code::L1C, Code::L2L, Code::L5Q]),
+                (sat(System::Galileo, 11), vec![Code::L1C, Code::L1B]),
+                (sat(System::Gps, 7), vec![Code::L5I]),
+            ]
+        );
+        let l5q = &epoch.satellites[0].signals[2];
+        assert_eq!(l5q.phase, None);
+        assert_eq!(l5q.pseudorange, Some(21_000_000.5));
+        assert_eq!(
+            epoch.satellites[2].signals[0].pseudorange,
+            Some(22_000_000.5)
+        );
     }
 }

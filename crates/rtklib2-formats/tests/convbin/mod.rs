@@ -62,6 +62,8 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -74,13 +76,15 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
 
 use crate::common::{
-    DEVIATION_BOUND, POSITION_BOUND, PosLine, TIME_BOUND, compare_pos_line, testdata,
+    DEVIATION_BOUND, POSITION_BOUND, PosLine, STORED_OUTPUT_HOST, TIME_BOUND, compare_pos_line,
+    testdata,
 };
 
 /// Number of frequency slots of a satellite in the C build: `-DNFREQ=4` (section 10 of
@@ -2480,7 +2484,7 @@ const SYSCODES: &str = "GREJSCI";
 
 /// The kinds of an observation type in the order of the bits of the scan: `type_str`
 /// (`src/convrnx.c:397`).
-const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
+pub const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
 
 /// The digit of `ver3code` for a code that a decoder can give: the lowest `rnxver`
 /// minus 300 at which convbin writes the code, or `None` for a code that it never writes
@@ -3242,6 +3246,142 @@ pub fn assert_same_text(name: &str, written: &str, stored: &str) {
         assert_eq!(a, b, "{name}: line {} differs", index + 1);
     }
     assert_eq!(left.len(), right.len(), "{name}: number of lines");
+}
+
+// ---------------------------------------------------------------------------------
+// The header of a converter file
+// ---------------------------------------------------------------------------------
+
+/// An input of the converter that is a file. `name` is the text that the header comment
+/// `log: ...` shows (the path that the C run was given).
+pub struct FileInput {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl ConvertInput for FileInput {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(File::open(&self.path)?))
+    }
+}
+
+/// Label of the line with the approximate position.
+pub const APPROX_POSITION_LABEL: &str = "APPROX POSITION XYZ";
+
+/// Width of one value of the line `APPROX POSITION XYZ`: `%14.4f` (`src/rinex.c:2324`).
+const APPROX_VALUE_WIDTH: usize = 14;
+
+/// Number of values of that line (`src/rinex.c:2324`).
+const APPROX_VALUES: usize = 3;
+
+/// Slack of the check of a value of that line, for the print step: two values of `%14.4f`
+/// that differ by one step differ by a little more than the step in binary.
+const APPROX_PRINT_SLACK: f64 = 1e-9;
+
+/// The header lines of a file up to and including `END OF HEADER`.
+fn header_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        lines.push(line);
+        if line
+            .get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(END_LABEL))
+        {
+            break;
+        }
+    }
+    lines
+}
+
+/// The header lines that the comparison uses: up to and including `END OF HEADER`, with
+/// the run date left out (see `without_run_date`).
+fn compared_header(text: &str) -> Vec<String> {
+    without_run_date(&header_lines(text).join("\n"))
+}
+
+/// The three values of a line `APPROX POSITION XYZ`; `None` when a value is missing or
+/// does not parse.
+fn approx_values(line: &str) -> Option<[f64; APPROX_VALUES]> {
+    let mut values = [0.0; APPROX_VALUES];
+    for (index, value) in values.iter_mut().enumerate() {
+        let start = index * APPROX_VALUE_WIDTH;
+        *value = line
+            .get(start..start + APPROX_VALUE_WIDTH)?
+            .trim()
+            .parse()
+            .ok()?;
+    }
+    Some(values)
+}
+
+/// The first difference of a written header from the header of a stored C file: the
+/// number of the line (from 1; 0 for the number of lines) and a fixed text, or `None`
+/// when they are equal. The run date of the line `PGM / RUN BY / DATE` is left out (see
+/// `without_run_date`). The line `APPROX POSITION XYZ` is exact on the host of the stored
+/// output (macOS on ARM64) in a release build, as the solution lines of the RTK checks
+/// are. On any other host or in a debug build each value must be within `POSITION_BOUND`
+/// of the stored one, the bound of the single point checks, because the last bits of the
+/// math library can differ. Every other line is exact everywhere. The result holds no
+/// text and no value of either file, so a local test can assert on it.
+pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
+    let exact_position = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+    let left = compared_header(written);
+    let right = compared_header(stored);
+    if left.len() != right.len() {
+        return Some((0, "number of header lines"));
+    }
+    for (index, (a, b)) in left.iter().zip(&right).enumerate() {
+        let line = index + 1;
+        let is_position = a
+            .get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(APPROX_POSITION_LABEL));
+        if !is_position || exact_position {
+            if a != b {
+                return Some((line, "line differs"));
+            }
+            continue;
+        }
+        if a.get(LABEL_AT..) != b.get(LABEL_AT..) {
+            return Some((line, "label differs"));
+        }
+        let (Some(p), Some(q)) = (approx_values(a), approx_values(b)) else {
+            return Some((line, "approximate position does not parse"));
+        };
+        let bound = POSITION_BOUND + APPROX_PRINT_SLACK;
+        if p.iter().zip(&q).any(|(x, y)| (x - y).abs() > bound) {
+            return Some((line, "approximate position differs"));
+        }
+    }
+    None
+}
+
+/// Asserts that a written header equals the header of a stored C file, by
+/// [`header_difference`]. Public data only: the message shows both lines of the first
+/// difference. A local test calls [`header_difference`] and asserts with a fixed text.
+#[track_caller]
+pub fn assert_c_header(name: &str, written: &str, stored: &str) {
+    let Some((line, what)) = header_difference(written, stored) else {
+        return;
+    };
+    let left = compared_header(written);
+    let right = compared_header(stored);
+    let shown = |lines: &[String]| {
+        line.checked_sub(1)
+            .and_then(|index| lines.get(index))
+            .cloned()
+            .unwrap_or_default()
+    };
+    panic!(
+        "{name}: {what}, line {line} ({} written, {} stored)\nwritten: {}\nstored:  {}",
+        left.len(),
+        right.len(),
+        shown(&left),
+        shown(&right)
+    );
 }
 
 // ---------------------------------------------------------------------------------

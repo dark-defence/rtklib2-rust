@@ -4,14 +4,14 @@
 //!
 //! C: `sort_obstype`, `setopt_obstype` and `convcode` (`src/convrnx.c:126-163`,
 //! `378-456`), and the options `-f`, `-mask`, `-nomask`, `-od` and `-os` of
-//! `app/consapp/convbin/convbin.c`. Pass 1 of the converter (C `scan_file`, not ported
-//! yet) scans the data and gives the codes seen; [`select_obs_types`] turns them into
-//! [`ObsTypes`] of the header: a code with no frequency, a code of a frequency not asked
-//! for (`-f`), a masked code and, for version 3, a code that the version lacks are left
-//! out; the rest is sorted by frequency and priority, and each kind (code, phase,
-//! Doppler, strength) that was seen and is asked for becomes one type, except the code
-//! type of a codeless code (`C?N`, `src/convrnx.c:436`) and a version 2 name that the
-//! list has already (`444-446`).
+//! `app/consapp/convbin/convbin.c`. Pass 1 of the converter (C `scan_file`,
+//! [`crate::convert::scan`]) scans the data and gives the codes seen; [`select_obs_types`]
+//! turns them into [`ObsTypes`] of the header: a code with no frequency, a code of a
+//! frequency not asked for (`-f`), a masked code and, for version 3, a code that the
+//! version lacks are left out; the rest is sorted by frequency and priority, and each
+//! kind (code, phase, Doppler, strength) that was seen and is asked for becomes one type,
+//! except the code type of a codeless code (`C?N`, `src/convrnx.c:436`) and a version 2
+//! name that the list has already (`444-446`).
 //!
 //! Known differences from C (other input gives the C result):
 //!
