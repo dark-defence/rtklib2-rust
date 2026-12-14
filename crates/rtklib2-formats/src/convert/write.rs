@@ -413,4 +413,46 @@ mod tests {
         assert_eq!(run(&free, &kinds, None, &event)[0].2, 1);
         assert_eq!(run(&options, &kinds, None, &event)[0].2, 0);
     }
+
+    #[test]
+    fn records_go_to_the_file_of_the_version() {
+        // `sep_nav` is true up to version 2.99 (`src/convrnx.c:1104`): GPS to `ofp[1]`,
+        // GLONASS to `ofp[2]`; version 3 takes every system into `ofp[1]`
+        // (`src/convrnx.c:1126-1191`).
+        let gps = NavEvent::Ephemeris(kepler_record(System::Gps, 5));
+        let glonass = NavEvent::GlonassEphemeris(glonass_record());
+        let both = [NavFileKind::Mixed, NavFileKind::Glonass];
+        let counts = |options: &ConvertOptions, kinds: &[NavFileKind], event: &NavEvent| {
+            let found = run(options, kinds, Some(now()), event);
+            found.iter().map(|row| row.2).collect::<Vec<_>>()
+        };
+        let old = options(211);
+        assert_eq!(counts(&old, &both, &gps), [1, 0]);
+        assert_eq!(counts(&old, &both, &glonass), [0, 1]);
+        let new = options(304);
+        assert_eq!(counts(&new, &[NavFileKind::Mixed], &gps), [1]);
+        assert_eq!(counts(&new, &[NavFileKind::Mixed], &glonass), [1]);
+        // no output of the kind: no text, no count
+        assert_eq!(counts(&old, &[NavFileKind::Mixed], &glonass), [0]);
+        assert!(run(&new, &[], Some(now()), &gps).is_empty());
+        // an excluded satellite and a system that is not in the options (`1111`)
+        let mut excluded = options(304);
+        excluded.excluded = vec![sat(System::Gps, 5)];
+        assert_eq!(counts(&excluded, &[NavFileKind::Mixed], &gps), [0]);
+        let mut only_glonass = options(304);
+        only_glonass.systems = vec![System::Glonass];
+        assert_eq!(counts(&only_glonass, &[NavFileKind::Mixed], &gps), [0]);
+        assert_eq!(counts(&only_glonass, &[NavFileKind::Mixed], &glonass), [1]);
+    }
+
+    #[test]
+    fn a_record_that_the_writer_leaves_out_counts() {
+        // The Galileo file of version 2.11 has no records (gate of `write_ephemeris`,
+        // `Ok(false)`); C counts the call all the same (`src/convrnx.c:1128-1129` and the
+        // same lines of each branch).
+        let event = NavEvent::Ephemeris(kepler_record(System::Galileo, 11));
+        let options = options(211);
+        let found = run(&options, &[NavFileKind::Galileo], Some(now()), &event);
+        assert_eq!(found, [(NavFileKind::Galileo, 0, 1)]);
+    }
 }
