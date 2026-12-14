@@ -423,6 +423,7 @@ fn near_misses_give_no_hit() {
         "RR-",
         "rr-0",
         "replanner",
+        "ticketsx",
         "xWP0",
         "WP0x",
         "xP0.0",
