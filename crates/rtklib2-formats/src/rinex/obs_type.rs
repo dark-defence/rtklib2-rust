@@ -10,6 +10,9 @@
 //! [`write_obs`](super::write_obs)).
 //!
 //! * [`ObservationType`]: RINEX 3 type, kind and RINEX 3.04 code (`C1C`).
+//! * [`ObservationTypeV2`]: RINEX 2 name (`C1`, `P2`, `LA`). A name is no pair of kind and
+//!   code: the one list of a RINEX 2 header serves every system (`P1` is `1W` of GPS and
+//!   `1P` of GLONASS, `src/rinex.c:270-273`).
 
 use core::fmt;
 use core::str::FromStr;
@@ -117,5 +120,66 @@ impl fmt::Display for ObservationType {
     /// The text of the type, for example `C1C`. Width and alignment are honoured.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(&format!("{}{}", self.kind.letter(), self.code.rinex()))
+    }
+}
+
+/// A RINEX 2 observation name, text `C1`, `P2` or `LA`.
+///
+/// The name is a kind letter (`C`, `P`, `L`, `D`, `S`) and a band digit `1` to `9` or a
+/// letter `A` to `D` (names of RINEX 2.12, `src/rinex.c:2407-2420`).
+///
+/// ```
+/// use rtklib2_formats::rinex::{ObservationKind, ObservationTypeV2};
+///
+/// let name: ObservationTypeV2 = "P2".parse()?;
+/// assert_eq!(name.kind(), ObservationKind::Pseudorange);
+/// assert_eq!(name.as_str(), "P2");
+/// assert!("Z1".parse::<ObservationTypeV2>().is_err());
+/// # Ok::<(), rtklib2_formats::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ObservationTypeV2 {
+    kind: ObservationKind,
+    /// Two ASCII bytes, checked when the value is built.
+    text: [u8; 2],
+}
+
+impl ObservationTypeV2 {
+    /// What the name measures. `C` and `P` give a pseudorange.
+    pub fn kind(self) -> ObservationKind {
+        self.kind
+    }
+
+    /// The text of the name, for example `L1`.
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.text).unwrap_or_default()
+    }
+}
+
+impl FromStr for ObservationTypeV2 {
+    type Err = Error;
+
+    /// Parses exactly 2 chars: the letter `C`, `P`, `L`, `D` or `S`, and a digit `1` to
+    /// `9` or a letter `A` to `D`. Any other text gives [`Error::ObservationType`].
+    fn from_str(text: &str) -> Result<ObservationTypeV2, Error> {
+        if let [first, second] = *text.as_bytes()
+            && let Some(kind) = ObservationKind::from_letter(first)
+            && matches!(second, b'1'..=b'9' | b'A'..=b'D')
+        {
+            return Ok(ObservationTypeV2 {
+                kind,
+                text: [first, second],
+            });
+        }
+        Err(Error::ObservationType {
+            text: text.to_string(),
+        })
+    }
+}
+
+impl fmt::Display for ObservationTypeV2 {
+    /// The text of the name, for example `C1`. Width and alignment are honoured.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
     }
 }
