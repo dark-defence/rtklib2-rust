@@ -7,6 +7,7 @@
 //! * [`obstypes`]: the observation types of the RINEX header (C `src/convrnx.c`,
 //!   `sort_obstype`, `setopt_obstype`, `convcode`; options of `convbin`).
 
+mod input;
 pub mod obstypes;
 pub mod options;
 mod screen;
