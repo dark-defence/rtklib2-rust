@@ -100,7 +100,8 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// - KD-RW7: an ephemeris value that is NaN or infinite, or whose rounded value does not fit
 ///   the 32-bit integer of C (`int`, and `uint32_t` for `e` and the square root of `a`), gives
 ///   [`Error::Rtcm3`] and no frame. C casts such a value (`ROUND` and `ROUND_U`,
-///   `src/rtcm3e.c:62-63`); the result of that cast is undefined in C. A value that fits the
+///   `src/rtcm3e.c:62-63`; `(int)floor` of `NT`, `912`); the result of that cast is
+///   undefined in C. A value that fits the
 ///   integer but not its field is written as C writes it: the low bits of the field, and in
 ///   a signed field the sign bit of the value (`setbits`, `src/rtkcmn.c:878-882`). A week or
 ///   a GLONASS channel so near the `i32` limits that the `int` arithmetic of C overflows
