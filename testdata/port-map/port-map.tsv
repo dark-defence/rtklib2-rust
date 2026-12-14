@@ -974,7 +974,7 @@ src/rtcm2.c	384	decode_type59	RTCM 2	New
 src/rtcm2.c	390	decode_rtcm2	RTCM 2	New				
 src/rtcm3.c	192	getbitg	RTCM 3 decoding	Done	crates/rtklib2-formats/src/navmsg/bits.rs::get_bitg	crates/rtklib2-formats/tests/rtcm3_eph_reference.rs::glonass_records_equal_c_navigation_file		
 src/rtcm3.c	198	adjweek	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::adjweek	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the move by one week (the public data stay in one week)	
-src/rtcm3.c	211	adjbdtweek	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::full_beidou_week		no test checks it against C: all (no public data)	
+src/rtcm3.c	211	adjbdtweek	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::full_beidou_week		no test checks it against C: all	
 src/rtcm3.c	219	adjday_glot	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::adjday_glot	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::glonass_time_of_day_equals_c_epoch_time	no C check for: the move by one day (the public data stay in one GLONASS day)	
 src/rtcm3.c	235	adjcp	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/obs.rs::adjcp		no test checks it against C: the move by 1500 cycles (no phase step of more than 750 cycles in the public data)	
 src/rtcm3.c	244	lossoflock	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::lossoflock	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output		
@@ -1017,10 +1017,10 @@ src/rtcm3.c	1136	decode_type1037	RTCM 3 decoding	Out			stub in C: only a trace l
 src/rtcm3.c	1143	decode_type1038	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1150	decode_type1039	RTCM 3 decoding	Out			stub in C: only a trace line, returns 0; C decode_rtcm3 still counts the message (nmsg3)	
 src/rtcm3.c	1157	decode_type1041	RTCM 3 decoding	New				
-src/rtcm3.c	1227	decode_type1044	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1044		no test checks it against C: all (no public data)	
-src/rtcm3.c	1301	decode_type1045	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1045 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all (no public data)	
-src/rtcm3.c	1380	decode_type1046	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1046 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all (no public data)	
-src/rtcm3.c	1461	decode_type1042	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1042		no test checks it against C: all (no public data)	
+src/rtcm3.c	1227	decode_type1044	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1044		no test checks it against C: all	
+src/rtcm3.c	1301	decode_type1045	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1045 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all	
+src/rtcm3.c	1380	decode_type1046	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1046 crates/rtklib2-formats/src/rtcm3/eph.rs::decode_galileo		no test checks it against C: all	
+src/rtcm3.c	1461	decode_type1042	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/eph.rs::decode_1042		no test checks it against C: all	
 src/rtcm3.c	1535	decode_ssr_epoch	RTCM 3 decoding	Planned				
 src/rtcm3.c	1559	decode_ssr1_head	RTCM 3 decoding	Planned				
 src/rtcm3.c	1601	decode_ssr2_head	RTCM 3 decoding	Planned				
@@ -1074,14 +1074,14 @@ src/rtcm3e.c	665	encode_type1010	RTCM 3 encoding	Planned
 src/rtcm3e.c	705	encode_type1011	RTCM 3 encoding	Planned				
 src/rtcm3e.c	747	encode_type1012	RTCM 3 encoding	Planned				
 src/rtcm3e.c	792	encode_type1013	RTCM 3 encoding	New				
-src/rtcm3e.c	817	encode_type1019	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1019	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a satellite of another system (no frame)	
-src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1020	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a satellite of another system (no frame)	
+src/rtcm3e.c	817	encode_type1019	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1019	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1020	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: the status flags, the accuracy index and dtaun (0 in every record), a satellite of another system (no frame), a value that is not finite or does not fit a 32-bit integer	
 src/rtcm3e.c	981	encode_type1033	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1033	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a text with a 0 byte, a text byte above 127	
 src/rtcm3e.c	1021	encode_type1041	RTCM 3 encoding	New				
-src/rtcm3e.c	1087	encode_type1044	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1044	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a satellite of another system (no frame)	
-src/rtcm3e.c	1156	encode_type1045	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1045	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a satellite of another system (no frame)	
-src/rtcm3e.c	1226	encode_type1046	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1046	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a satellite of another system (no frame)	
-src/rtcm3e.c	1300	encode_type1042	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1042	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a satellite of another system (no frame)	
+src/rtcm3e.c	1087	encode_type1044	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1044	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	1156	encode_type1045	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1045	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	1226	encode_type1046	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1046	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	1300	encode_type1042	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1042	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: a value that is not finite or does not fit a 32-bit integer	
 src/rtcm3e.c	1369	encode_type63	RTCM 3 encoding	New				
 src/rtcm3e.c	1438	encode_ssr_head	RTCM 3 encoding	New				
 src/rtcm3e.c	1558	encode_ssr1	RTCM 3 encoding	New				
