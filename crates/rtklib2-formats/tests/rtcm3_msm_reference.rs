@@ -117,6 +117,79 @@ fn compare_u_blox_slots(epochs: &[ObsEpoch], obs: &Obs304Text) {
     convbin::compare_observations_304(&written, obs, &scanned);
 }
 
+/// A satellite as it is written: the signals of the decoder in the order of their slots, so
+/// the signal of a header type is the one with the code of the type (`rinex3_slot` takes the
+/// first slot that has the code).
+fn written_satellite(sat: &SatObs) -> WrittenSat {
+    let mut slots: [Option<_>; SLOTS] = Default::default();
+    for (slot, signal) in slots.iter_mut().zip(&sat.signals) {
+        *slot = Some(signal.clone());
+    }
+    WrittenSat {
+        satellite: sat.satellite,
+        slots,
+    }
+}
+
+/// The compare of the MSM data. The MSM decoder puts two signals of one frequency in two
+/// slots (the better one in the slot of the frequency, the other in an extended slot, C
+/// `sigindex`), so the slots of the u-blox decoder (`c_slots`) do not fit. The epochs are
+/// written as they are (the satellite order of the decoder, empty epochs left out) and the
+/// types of the C header are the scan: the compare of `compare_observations_304` then checks
+/// satellites, times, values and LLI against the C file (H3 to H5). T1: every value of the
+/// decoder has a type in the header of its system, so the scan of C finds no signal that the
+/// decoder lacks.
+fn compare_by_code(epochs: &[ObsEpoch], obs: &Obs304Text) {
+    let mut written = Vec::new();
+    for epoch in epochs {
+        let satellites: Vec<WrittenSat> = epoch
+            .satellites
+            .iter()
+            .filter(|sat| {
+                let list = obs.types_of(sat.satellite.system());
+                sat.signals
+                    .iter()
+                    .any(|signal| list.iter().any(|t| t[1..] == *signal.code.rinex()))
+            })
+            .map(written_satellite)
+            .collect();
+        if !satellites.is_empty() {
+            written.push(WrittenEpoch {
+                time: epoch.time,
+                satellites,
+            });
+        }
+    }
+    let scanned: Vec<_> = obs
+        .types
+        .iter()
+        .map(|(system, list)| (*system, list.iter().cloned().collect::<BTreeSet<String>>()))
+        .collect();
+    assert!(
+        written.len() == obs.epochs.len(),
+        "M4A the written epochs equal the C file"
+    );
+    convbin::compare_observations_304(&written, obs, &scanned);
+    for sat in epochs.iter().flat_map(|epoch| &epoch.satellites) {
+        let list = obs.types_of(sat.satellite.system());
+        for signal in &sat.signals {
+            let values = [
+                ('C', signal.pseudorange),
+                ('L', signal.phase),
+                ('D', signal.doppler),
+                ('S', signal.snr),
+            ];
+            for (kind, value) in values {
+                let wanted = format!("{kind}{}", signal.code.rinex());
+                assert!(
+                    value.is_none_or(|value| value == 0.0) || list.contains(&wanted),
+                    "T1A a value of the decoder has no type in the C header"
+                );
+            }
+        }
+    }
+}
+
 /// G1: the original file. C adds 14 s to the BeiDou time (`src/rtcm3.c:2300`) and a satellite
 /// of another time starts a new epoch (`src/rtcm3.c:2223-2226`), so each epoch holds
 /// BeiDou satellites only, as the C file does.
@@ -133,5 +206,28 @@ fn original_file_equals_c_convbin() {
             .iter()
             .all(|sat| sat.satellite.system() == System::BeiDou)),
         "G1A only BeiDou satellites"
+    );
+}
+
+/// D1: the file with BeiDou time. The four systems have one epoch time, so every epoch
+/// holds GPS, GLONASS, QZSS and BeiDou satellites.
+#[test]
+fn bdt_file_equals_c_convbin() {
+    let epochs = compare_with_c(
+        "rtcm/GMSD7_20121014_bdt.rtcm3",
+        "reference/GMSD7_20121014_bdt_304.obs",
+        compare_by_code,
+    );
+    let systems = |epoch: &ObsEpoch| {
+        [System::Gps, System::Glonass, System::Qzss, System::BeiDou].map(|system| {
+            epoch
+                .satellites
+                .iter()
+                .any(|sat| sat.satellite.system() == system)
+        })
+    };
+    assert!(
+        epochs.iter().all(|epoch| systems(epoch) == [true; 4]),
+        "D1A each epoch holds the four systems"
     );
 }
