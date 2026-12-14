@@ -66,3 +66,105 @@ pub(crate) fn screen_time(
     }) && start.is_none_or(|start| time - start >= -tolerance)
         && end.is_none_or(|end| time - end < tolerance)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A time of the GPS week 1481 (2008-05-26), `seconds` after the start of the week.
+    fn at(seconds: f64) -> Time {
+        Time::from_gps_week(1481, seconds).unwrap()
+    }
+
+    // Expected values below are worked by hand from the C lines of the module doc.
+
+    #[test]
+    fn before_start_uses_the_tolerance_and_needs_a_start() {
+        let start = at(1000.0);
+        // `timediff(time,ts)<-ttol` (`src/convrnx.c:775`), ttol 0.005.
+        assert!(!before_start(Some(at(999.996)), Some(start), 0.005));
+        assert!(before_start(Some(at(999.994)), Some(start), 0.005));
+        assert!(!before_start(Some(at(1000.0)), Some(start), 0.005));
+        // No start time: nothing is skipped.
+        assert!(!before_start(Some(at(1.0)), None, 0.005));
+        assert!(!before_start(None, None, 0.005));
+        // Time 0 of C is before any start time.
+        assert!(before_start(None, Some(start), 0.005));
+        // A wider tolerance keeps the time that the narrow one skips.
+        assert!(!before_start(Some(at(999.994)), Some(start), 0.01));
+    }
+
+    #[test]
+    fn reached_end_stops_before_the_end_time_by_the_tolerance() {
+        let end = at(2000.0);
+        // `timediff(time,te)>-ttol` (`src/convrnx.c:776`), ttol 0.005.
+        assert!(reached_end(Some(at(2000.0)), Some(end), 0.005));
+        assert!(reached_end(Some(at(1999.996)), Some(end), 0.005));
+        assert!(!reached_end(Some(at(1999.994)), Some(end), 0.005));
+        assert!(reached_end(Some(at(2500.0)), Some(end), 0.005));
+        // No end time, or no time of the input yet: never stops.
+        assert!(!reached_end(Some(at(2500.0)), None, 0.005));
+        assert!(!reached_end(None, Some(end), 0.005));
+    }
+
+    #[test]
+    fn handover_drops_an_epoch_earlier_than_the_last_one_by_more_than_the_tolerance() {
+        let last = at(3000.0);
+        // `timediff(time,*tend)<-ttol` (`src/convrnx.c:1051`), ttol 0.005.
+        assert!(!is_handover_duplicate(at(2999.996), Some(last), 0.005));
+        assert!(is_handover_duplicate(at(2999.994), Some(last), 0.005));
+        assert!(!is_handover_duplicate(at(3000.0), Some(last), 0.005));
+        assert!(!is_handover_duplicate(at(3001.0), Some(last), 0.005));
+        // The first epoch has nothing before it.
+        assert!(!is_handover_duplicate(at(1.0), None, 0.005));
+    }
+
+    #[test]
+    fn screen_keeps_the_epochs_from_start_up_to_end() {
+        let (start, end) = (Some(at(100.0)), Some(at(200.0)));
+        // `timediff(time,ts)>=-ttol` and `timediff(time,te)<ttol` (`src/convrnx.c:1029`).
+        let kept = |seconds: f64| screen_time(at(seconds), start, end, None, 0.005);
+        assert!(kept(99.996)); // the tolerance before the start
+        assert!(!kept(99.994));
+        assert!(kept(100.0));
+        assert!(kept(199.0));
+        assert!(kept(200.004)); // up to the tolerance after the end
+        assert!(!kept(200.006));
+        // No start and no end: every time is kept.
+        assert!(screen_time(at(1.0), None, None, None, 0.005));
+        assert!(screen_time(at(1.0e5), None, None, None, 0.005));
+    }
+
+    #[test]
+    fn screen_keeps_the_epochs_on_the_interval() {
+        // `fmod(gpst+ttol,tint)<=ttol*2` (`src/convrnx.c:1028`): with tint 2 and ttol 0.005,
+        // 100.005 gives 0.005, 99.999 gives 100.004 - 100 = 0.004 and 101.0 gives 1.005.
+        let kept = |seconds: f64, interval: Option<f64>, tolerance: f64| {
+            screen_time(at(seconds), None, None, interval, tolerance)
+        };
+        assert!(kept(100.0, Some(2.0), 0.005));
+        assert!(kept(99.999, Some(2.0), 0.005));
+        assert!(kept(100.005, Some(2.0), 0.005));
+        assert!(!kept(101.0, Some(2.0), 0.005));
+        assert!(!kept(100.999, Some(2.0), 0.005));
+        // The tolerance is twice in the test: 100.4 + 0.5 = 100.9 gives 0.9 <= 1.0,
+        // 100.6 + 0.5 = 101.1 gives 1.1 > 1.0.
+        assert!(kept(100.4, Some(2.0), 0.5));
+        assert!(!kept(100.6, Some(2.0), 0.5));
+        // No interval, or an interval of 0 or less: every epoch is kept.
+        assert!(kept(101.0, None, 0.005));
+        assert!(kept(101.0, Some(0.0), 0.005));
+        assert!(kept(101.0, Some(-2.0), 0.005));
+    }
+
+    #[test]
+    fn screen_uses_the_default_tolerance_for_a_tolerance_of_zero_or_less() {
+        let start = Some(at(100.0));
+        // `ttol<=0.0` gives `DTTOL`, 0.025 (`src/convrnx.c:1025`).
+        assert!(screen_time(at(99.98), start, None, None, 0.0));
+        assert!(!screen_time(at(99.97), start, None, None, 0.0));
+        assert!(screen_time(at(99.98), start, None, None, -1.0));
+        // The tolerance of 0.005 keeps neither.
+        assert!(!screen_time(at(99.98), start, None, None, 0.005));
+    }
+}
