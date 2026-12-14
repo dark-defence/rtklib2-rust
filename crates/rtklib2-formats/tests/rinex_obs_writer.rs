@@ -25,8 +25,8 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
-    ObsHeader, ObsTypes, ObservationType, ObservationTypeV2, read_obs_file, run_date_text,
-    write_obs_epoch, write_obs_header,
+    ObsHeader, ObsTypes, ObservationType, ObservationTypeV2, RinexObs, read_obs, read_obs_file,
+    run_date_text, write_obs_epoch, write_obs_header,
 };
 
 /// Stored C files of section 19 (obs and nav files).
@@ -1422,4 +1422,156 @@ fn record_ids_of_sbas_and_qzss() {
     let text = epoch_text(&h, &e);
     let ids: Vec<&str> = text.lines().skip(1).map(|line| &line[..3]).collect();
     assert_eq!(ids, ["S20", "J01"]);
+}
+
+// ---------------------------------------------------------------------------------
+// Write then read. Source: made-up data with a known answer and the property that the
+// reader gives back what the writer got. The type of each field is mapped by hand from
+// `obsindex`, `src/rinex.c:2387-2432`, and the reader `convcode`, `src/rinex.c:266-349`.
+// The stored C files hold only the types `C1 L1 D1 S1` and `?1C`.
+// ---------------------------------------------------------------------------------
+
+/// Writes header and epoch, then reads the text.
+fn write_then_read(header: &ObsHeader, epoch: &ObsEpoch) -> RinexObs {
+    let mut text = header_text(header);
+    text.push_str(&epoch_text(header, epoch));
+    read_obs(text.as_bytes()).expect("read what the writer wrote")
+}
+
+/// The read signals of each satellite equal the input signals, both sorted by code, and
+/// the epoch has the time of the input.
+fn assert_read_equals_input(read: &RinexObs, input: &ObsEpoch) {
+    assert_eq!(read.epochs.len(), 1);
+    assert_eq!(read.unread_values, 0);
+    assert!((read.epochs[0].time - input.time).abs() < 1e-6);
+    let sorted = |satellites: &[SatObs]| {
+        let mut satellites = satellites.to_vec();
+        satellites.sort_by_key(|sat| sat.satellite);
+        for sat in &mut satellites {
+            sat.signals.sort_by_key(|signal| signal.code);
+        }
+        satellites
+    };
+    assert_eq!(
+        sorted(&read.epochs[0].satellites),
+        sorted(&input.satellites)
+    );
+}
+
+/// Signal with a pseudorange and a phase.
+fn signal_pr_cp(code: Code, pseudorange: f64, phase: f64) -> SignalObs {
+    SignalObs {
+        phase: Some(phase),
+        ..pseudorange_only(code, pseudorange)
+    }
+}
+
+/// A type text that is no type gives `Error::ObservationType` with the text, so no list
+/// with a `Z1C` next to a `C1C` can be built; a header with `C1C` alone writes its value
+/// and the reader finds it.
+#[test]
+fn z1c_next_to_c1c_is_refused() {
+    let list: Result<Vec<ObservationType>, Error> =
+        ["Z1C", "C1C"].iter().map(|text| text.parse()).collect();
+    assert!(matches!(list, Err(Error::ObservationType { text }) if text == "Z1C"));
+    let name = "Z1".parse::<ObservationTypeV2>();
+    assert!(matches!(name, Err(Error::ObservationType { text }) if text == "Z1"));
+    let h = header(304, types3(&[(System::Gps, &["C1C"])]));
+    let e = epoch(
+        FIRST,
+        vec![convbin::sat_obs(
+            System::Gps,
+            1,
+            vec![pseudorange_only(Code::L1C, 21234567.891)],
+        )],
+    );
+    let read = write_then_read(&h, &e);
+    assert_eq!(
+        read.epochs[0].satellites[0].signals[0].pseudorange,
+        Some(21234567.891)
+    );
+}
+
+/// Version 3.04 and 3.02 (BeiDou band 2 is printed as 1): the reader gives back every
+/// kind of every signal.
+#[test]
+fn write_then_read_version_3_gives_every_kind() {
+    let mut h = header(
+        304,
+        types3(&[
+            (
+                System::Gps,
+                &["C1C", "L1C", "D1C", "S1C", "C2W", "L2W", "D2W", "S2W"],
+            ),
+            (System::Galileo, &["C1X", "L1X", "D1X", "S1X", "C7Q", "L7Q"]),
+            (System::BeiDou, &["C2I", "L2I", "D2I", "S2I"]),
+        ]),
+    );
+    h.systems = vec![System::Gps, System::Galileo, System::BeiDou];
+    let e = epoch(
+        FIRST,
+        vec![
+            convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![
+                    signal(Code::L1C, [21000003.125, 110000003.25, -1234.5, 45.75], 1),
+                    signal(Code::L2W, [21000004.375, 85000004.5, -962.25, 38.5], 0),
+                ],
+            ),
+            convbin::sat_obs(
+                System::Galileo,
+                11,
+                vec![
+                    signal(Code::L1X, [23000011.5, 120000011.125, 2345.625, 47.25], 0),
+                    signal_pr_cp(Code::L7Q, 23000012.75, 91000012.375),
+                ],
+            ),
+            convbin::sat_obs(
+                System::BeiDou,
+                12,
+                vec![signal(
+                    Code::L2I,
+                    [24000012.875, 125000012.625, 345.5, 41.0],
+                    0,
+                )],
+            ),
+        ],
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
+    // Version 3.02: the header names the BeiDou types `1x`, the reader reads band 1 of
+    // that version as band 2 (`src/rinex.c:426-429`).
+    let mut h = header(
+        302,
+        types3(&[
+            (System::Gps, &["C1C", "L1C"]),
+            (System::BeiDou, &["C2I", "L2I", "D2I", "S2I"]),
+        ]),
+    );
+    h.systems = vec![System::Gps, System::BeiDou];
+    let e = epoch(
+        FIRST,
+        vec![
+            convbin::sat_obs(
+                System::Gps,
+                1,
+                vec![signal_pr_cp(Code::L1C, 20000001.5, 105000001.25)],
+            ),
+            convbin::sat_obs(
+                System::BeiDou,
+                12,
+                vec![signal(
+                    Code::L2I,
+                    [24000012.875, 125000012.625, 345.5, 41.0],
+                    0,
+                )],
+            ),
+        ],
+    );
+    let text = header_text(&h);
+    assert!(
+        labelled(&text, "SYS / # / OBS TYPES")
+            .contains(&l80("C    4 C1I L1I D1I S1I", "SYS / # / OBS TYPES"))
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
 }
