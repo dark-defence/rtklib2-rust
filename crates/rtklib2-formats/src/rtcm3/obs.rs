@@ -433,6 +433,8 @@ mod tests {
         // exactly 750 above the stored 1440 stays; above it, the phase moves down
         assert_eq!(decoder.adjcp(gps(5), 0, 2190.0), 2190.0);
         assert_eq!(decoder.adjcp(gps(5), 0, 2940.5), 1440.5);
+        // exactly 750 below the stored 1440.5 stays
+        assert_eq!(decoder.adjcp(gps(5), 0, 690.5), 690.5);
     }
 
     /// `lossoflock` (`src/rtcm3.c:244-249`): 1 for lock 0 after 0 and for a lock time that

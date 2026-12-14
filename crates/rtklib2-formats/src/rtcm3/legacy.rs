@@ -558,7 +558,7 @@ mod tests {
             assert!(decoder.obs_complete);
             let more = gps_header(8, number, 515_221_000, 1, 0).frame();
             assert_eq!(decoder.decode_frame(&more).unwrap(), Rtcm3Output::NoData);
-            // the finished epoch was cleared by this header, and the flag is 0 again
+            // more messages follow, so the flag of a complete epoch is 0
             assert!(!decoder.obs_complete);
             assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
         }
@@ -586,10 +586,20 @@ mod tests {
     /// The size check (`i+52<=len*8`, `src/rtcm3.c:311`; `i+49`, `617`): the length of C
     /// counts the 3 header bytes, so a GPS header needs 36 + 52 = 88 bits and a GLONASS
     /// header 36 + 49 = 85 bits, both 8 payload bytes (24 + 7 * 8 = 80 bits is too short).
-    /// A short message is an error and changes neither the time nor the flag.
+    /// A short message is an error and does not change the time; a finished epoch is
+    /// cleared first, as C does (`307` before `311`).
     #[test]
     fn short_header_is_a_length_error() {
         let mut decoder = gps_decoder();
+        let finished = message(
+            &GPS,
+            TYPE_1004,
+            515_220_000,
+            (0, 1),
+            &[(SAT5, Some(SAT5_L2))],
+        );
+        epoch_of(&mut decoder, &finished);
+        assert!(decoder.obs_complete);
         let short = gps_header(8, TYPE_1001, 515_220_000, 0, 0).frame_of(7);
         assert!(matches!(
             decoder.decode_frame(&short),
@@ -602,6 +612,83 @@ mod tests {
         ));
         assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_220.0));
         assert!(!decoder.obs_complete);
+        assert!(decoder.first_obs_time().is_none());
+    }
+
+    /// A header clears a finished epoch (`src/rtcm3.c:307`): the second 1004 has the time
+    /// of the first, so only the clear of the header removes the record of satellite 5.
+    #[test]
+    fn header_clears_a_finished_epoch_of_the_same_time() {
+        let sat7 = L1 { prn: 7, ..SAT5 };
+        let mut decoder = gps_decoder();
+        let first = message(
+            &GPS,
+            TYPE_1004,
+            515_220_000,
+            (0, 1),
+            &[(SAT5, Some(SAT5_L2))],
+        );
+        let epoch = epoch_of(&mut decoder, &first);
+        assert_eq!(prns(&epoch), [5]);
+        let second = message(
+            &GPS,
+            TYPE_1004,
+            515_220_000,
+            (0, 1),
+            &[(sat7, Some(SAT5_L2))],
+        );
+        let epoch = epoch_of(&mut decoder, &second);
+        assert_eq!(prns(&epoch), [7]);
+    }
+
+    /// The loop ends at the satellite count of the header (`j<nsat`, `src/rtcm3.c:403`):
+    /// the message holds 2 satellites, the count is 1.
+    #[test]
+    fn satellite_count_ends_the_loop() {
+        let sat7 = L1 { prn: 7, ..SAT5 };
+        let sats = [(SAT5, Some(SAT5_L2)), (sat7, Some(SAT5_L2))];
+        let frame = message(&GPS, TYPE_1004, 515_220_000, (0, 1), &sats);
+        let epoch = epoch_of(&mut gps_decoder(), &frame);
+        assert_eq!(prns(&epoch), [5]);
+    }
+
+    /// Unsigned fields with the top bit set (`getbitu`, `src/rtcm3.c:312-313`, `357`): the
+    /// station id 3000; the time of week 600000000 ms, 10000 s after the time of the
+    /// decoder (week 1562, 590000 s), so the week stays; the ambiguity 200, so the
+    /// pseudorange is 1000000 * 0.02 + 200 * 299792.458 = 59978491.6 m.
+    #[test]
+    fn gps_fields_with_the_top_bit_set() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(1562, 590_000.0).unwrap());
+        let mut header = Payload::new(8, TYPE_1001);
+        header.put(STATION_ID_BITS, 3000);
+        header.put(GPS.time_bits, 600_000_000);
+        header.put(SYNC_BITS, 0);
+        header.put(COUNT_BITS, 0);
+        let epoch = epoch_of(&mut decoder, &header.frame());
+        assert_eq!(epoch.time.to_gps_week(), (1562, 600_000.0));
+        assert_eq!(decoder.station_id, 3000);
+        let big = L1 { amb: 200, ..SAT5 };
+        let frame = message(&GPS, TYPE_1002, 515_220_000, (0, 1), &[(big, None)]);
+        let epoch = epoch_of(&mut gps_decoder(), &frame);
+        let pseudorange = epoch.satellites[0].signals[0].pseudorange.unwrap();
+        assert!((pseudorange - 59_978_491.6).abs() < 1e-6);
+    }
+
+    /// The time of day 79180000 ms has the top bit of its 27 bits set (`getbitu`,
+    /// `src/rtcm3.c:619`). The decoder at GPS 2009-12-18 19:00:00 is at UTC 18:59:45 (GPS
+    /// minus UTC is 15 s, `src/rtkcmn.c:175`) and GLONASS 21:59:45, 79185 s of the day, so
+    /// the time is GLONASS 21:59:40, GPS 18:59:55.
+    #[test]
+    fn glonass_time_of_day_with_the_top_bit_set() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 19.0, 0.0, 0.0]).unwrap());
+        let frame = glonass_header(8, TYPE_1009, 79_180_000, 0, 0).frame();
+        let epoch = epoch_of(&mut decoder, &frame);
+        assert_eq!(
+            epoch.time.to_calendar(),
+            [2009.0, 12.0, 18.0, 18.0, 59.0, 55.0]
+        );
     }
 
     /// Without a time the message is an error (C takes the clock, `src/rtcm3.c:204`).
@@ -716,6 +803,11 @@ mod tests {
         lock: 0,
         cnr: 140,
     };
+
+    /// The PRNs of the satellites of an epoch, in order.
+    fn prns(epoch: &rtklib2_core::obs::ObsEpoch) -> Vec<u8> {
+        epoch.satellites.iter().map(|s| s.satellite.prn()).collect()
+    }
 
     /// The epoch of a decoded message.
     fn epoch_of(decoder: &mut Rtcm3Decoder, frame: &Rtcm3Frame) -> rtklib2_core::obs::ObsEpoch {
