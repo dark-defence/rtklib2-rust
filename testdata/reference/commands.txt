@@ -4622,12 +4622,12 @@ Build of str2str
 
   cc -O2 -ffp-contract=off -w -std=c99 -I<ref>/src -DENAGLO -DENAGAL -DENAQZS -DENACMP -DENAIRN -DTRACE -DNFREQ=4 -DNEXOBS=3 -DSVR_REUSEADDR -o <bin>/str2str <ref>/app/consapp/str2str/str2str.c <ref>/src/stream.c <ref>/src/rtkcmn.c <ref>/src/trace.c <ref>/src/solution.c <ref>/src/sbas.c <ref>/src/geoid.c <ref>/src/rcvraw.c <ref>/src/rcv/novatel.c <ref>/src/rcv/ublox.c <ref>/src/rcv/crescent.c <ref>/src/rcv/skytraq.c <ref>/src/rcv/javad.c <ref>/src/rcv/nvs.c <ref>/src/rcv/binex.c <ref>/src/rcv/rt17.c <ref>/src/rtcm.c <ref>/src/rtcm2.c <ref>/src/rtcm3.c <ref>/src/rtcm3e.c <ref>/src/preceph.c <ref>/src/streamsvr.c <ref>/src/rcv/septentrio.c <ref>/src/rcv/swiftnav.c <ref>/src/rcv/unicore.c <ref>/src/sofa.c -lm -lpthread
 
-  Sources: the objects of app/consapp/str2str/gcc/makefile, lines 14 to 18, in that
+  Sources: the objects of app/consapp/str2str/gcc/makefile, lines 15 to 19, in that
   order. Defines: line 10 of that makefile. Flags: as section 2. No source file of
   this build uses __FILE__, __DATE__ or __TIME__.
   <bin>/str2str --version prints "str2str RTKLIB EX 2.5.1".
   SHA-256 of the build on the platform of section 3, made in the repository root with
-  <ref> written as reference/RTKLIB-EX (any <bin>):
+  <ref> written as reference/RTKLIB-EX and <bin> as reference/bin:
     str2str  b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
 
 Input
@@ -4650,7 +4650,8 @@ Input
       "RECEIVER B", version empty, receiver serial of 31 bytes); 1230 (station 4095,
       alignment 1, mask 1101, raw biases 32767, -32768, -50).
     station_in_c: 1006 (station 1, ITRF 0, x -38692975138, y 34365713345,
-      z 37173693757, height 65535).
+      z 37173693757, height 65535); x, y and z are copied from message 1005 of
+      testglo.rtcm3 (section 20).
   Why: for x and y of station_in_b, (raw * 0.0001) / 0.0001 is just below raw, so
   set38bits writes raw - 1 (src/rtcm3e.c line 98). Height 65535 gives
   6.5535000000000005 m, above 6.5535 (line 558), so C writes 0.
@@ -4664,7 +4665,7 @@ Runs
   b  <bin>/str2str -in "file://<repo>/testdata/rtcm/station_in_b.rtcm3#rtcm3" -msg "1005(0.0001),1006(0.0001),1007(0.0001),1008(0.0001),1033(0.0001),1230(0.0001)" -out "file://<out>/str2str_station_b.rtcm3#rtcm3"
   c  <bin>/str2str -in "file://<repo>/testdata/rtcm/station_in_c.rtcm3#rtcm3" -msg "1005(0.0001),1006(0.0001),1007(0.0001),1008(0.0001),1033(0.0001)" -out "file://<out>/str2str_station_c.rtcm3#rtcm3"
 
-  str2str runs until SIGINT or SIGTERM (app/consapp/str2str/str2str.c lines 412 to
+  str2str runs until SIGINT or SIGTERM (app/consapp/str2str/str2str.c lines 411 to
   451). Start it in the background with stderr to <out>/<run>.log, wait until the
   output file has the size below, then stop it with kill -INT and wait for it. It
   prints "stream server stop" and exits with 0. The logs are not stored.
