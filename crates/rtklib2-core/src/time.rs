@@ -197,6 +197,12 @@ const SEC_INT_DIGITS: usize = 2;
 /// Width of the decimal point in the text. C: the `3` of `n+3`, `src/rtkcmn.c:2008`.
 const POINT_WIDTH: usize = 1;
 
+/// Largest number of decimals that the check of `to_calendar_for_text` uses. With 14 or
+/// more decimals no `f64` below 60 prints as 60: the step of `f64` below 60 is 2^-47
+/// (about 7.1e-15), more than half a unit of the 14th decimal (5e-15). More decimals give
+/// the same answer.
+const MAX_SECOND_CHECK_DECIMALS: usize = 14;
+
 /// Day of year of the first day of each month in a common year.
 /// C: `doy` in `epoch2time`, `src/rtkcmn.c:1622`.
 const DOY: [i32; 12] = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
@@ -566,10 +572,56 @@ impl Time {
         (self - start) / SECS_PER_DAY as f64 + 1.0
     }
 
+    /// Converts the time to a calendar time for a text that prints the second with
+    /// `decimals` decimals: [`Time::to_calendar`], but when that second prints as 60, the
+    /// calendar time of the next whole second (second 0 of the next minute).
+    ///
+    /// Known difference KD-TX1: C prints the second of `time2epoch` (`src/rtkcmn.c:1657`)
+    /// with `printf`, which rounds, so a second of 59.5 or more can print as `60` or
+    /// `60.0...`. `time2str` and `time2epoch_n` carry first, but only when
+    /// `1.0-t.sec<0.5/pow(10.0,n)` (`src/rtkcmn.c:2005`, `1663`); that test misses a
+    /// fraction that `printf` rounds up, for example 0.5 with 0 decimals. The time lines of
+    /// the RINEX observation header and the record time of the RINEX navigation file have no
+    /// carry (`src/rinex.c:2339-2345`, `2794-2810`, `2954-2964`). This function rounds first
+    /// and carries then, so a printed second is always below 60. A second that does not
+    /// print as 60 gives the calendar time of C. C time has no leap second: a day has
+    /// 86400 s (`src/rtkcmn.c:1651-1657`), so second 60 is never a leap second.
+    ///
+    /// A NaN fraction gives a NaN second and no carry.
+    ///
+    /// ```
+    /// use rtklib2_core::time::Time;
+    ///
+    /// let time = Time::from_calendar([2026.0, 12.0, 31.0, 23.0, 59.0, 59.5])?;
+    /// assert_eq!(time.to_calendar()[5], 59.5);
+    /// assert_eq!(time.to_calendar_for_text(0), [2027.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    /// assert_eq!(time.to_calendar_for_text(1)[5], 59.5);
+    /// # Ok::<(), rtklib2_core::Error>(())
+    /// ```
+    pub fn to_calendar_for_text(self, decimals: usize) -> [f64; 6] {
+        let ep = self.to_calendar();
+        let n = decimals.min(MAX_SECOND_CHECK_DECIMALS);
+        let printed = format!("{:.n$}", ep[5]);
+        if printed
+            .parse::<f64>()
+            .is_ok_and(|second| second >= SECS_PER_MIN as f64)
+        {
+            Time {
+                secs: self.secs.saturating_add(1),
+                frac: 0.0,
+            }
+            .to_calendar()
+        } else {
+            ep
+        }
+    }
+
     /// Formats the time as `yyyy/mm/dd hh:mm:ss.sss` with `decimals` decimals (at most 12).
     ///
     /// C: `time2str`, `src/rtkcmn.c:2000`. When the fraction rounds up to the next
-    /// second, the second is increased first, as in C (`src/rtkcmn.c:2005`).
+    /// second, the second is increased first, as in C (`src/rtkcmn.c:2005`). A second that
+    /// still prints as 60 goes to the next minute ([`Time::to_calendar_for_text`], known
+    /// difference KD-TX1).
     pub fn format(self, decimals: usize) -> String {
         let n = decimals.min(MAX_DECIMALS);
         let mut t = self;
@@ -577,7 +629,7 @@ impl Time {
             t.secs = t.secs.saturating_add(1);
             t.frac = 0.0;
         }
-        let ep = t.to_calendar();
+        let ep = t.to_calendar_for_text(n);
         let width = if n == 0 {
             SEC_INT_DIGITS
         } else {
@@ -1017,6 +1069,61 @@ mod tests {
         assert_eq!(t.format(3), "2000/01/01 00:00:00.000");
         assert_eq!(t.format(0), "2000/01/01 00:00:00");
         assert_eq!(t.format(12), "2000/01/01 00:00:00.000000000000");
+    }
+
+    /// A second that prints as 60 goes to the next minute in `format`. By hand; no C
+    /// result: `time2str` (`src/rtkcmn.c:2005`) carries only when `1.0-t.sec` is below
+    /// `0.5/pow(10.0,n)`, so C prints 60 for the first four cases. Cases below the edge
+    /// keep the text of C.
+    #[test]
+    fn format_carries_a_second_that_prints_as_60() {
+        let s59 = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
+        let at = |frac: f64| Time::from_parts(s59, frac).unwrap();
+        assert_eq!(at(0.5).format(0), "2027/01/01 00:00:00");
+        assert_eq!(at(0.95).format(1), "2027/01/01 00:00:00.0");
+        assert_eq!(at(0.999_999_95).format(7), "2027/01/01 00:00:00.0000000");
+        assert_eq!(
+            at(0.999_999_999_999_5).format(12),
+            "2027/01/01 00:00:00.000000000000"
+        );
+        assert_eq!(at(0.499_999_999_99).format(0), "2026/12/31 23:59:59");
+        assert_eq!(at(0.94).format(1), "2026/12/31 23:59:59.9");
+    }
+
+    /// `to_calendar_for_text` differs from `to_calendar` only when the second prints as
+    /// 60. By hand; no C result: `time2epoch` gives second 60.0 for a fraction of 1.0
+    /// (`src/rtkcmn.c:1657`). 13 decimals still print the largest `f64` below 60 as 60;
+    /// 14 do not.
+    #[test]
+    fn to_calendar_for_text_carries_only_a_second_that_prints_as_60() {
+        let s59 = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
+        let s30 = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 30.0]).secs();
+        let next = [2011.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+        let at = |secs: i64, frac: f64| Time::from_parts(secs, frac).unwrap();
+        assert_eq!(at(s59, 1.0).to_calendar()[5], 60.0);
+        assert_eq!(at(s59, 1.0).to_calendar_for_text(0), next);
+        assert_eq!(at(s59, 1.0).to_calendar_for_text(12), next);
+        assert_eq!(at(s59, 0.999_999_96).to_calendar_for_text(7), next);
+        assert_eq!(
+            at(s59, 0.999_999_96).to_calendar_for_text(8)[5],
+            59.0 + 0.999_999_96
+        );
+        assert_eq!(
+            at(s30, 0.999_999_96).to_calendar_for_text(7)[5],
+            30.0 + 0.999_999_96
+        );
+        let top = 60.0_f64.next_down() - 59.0;
+        assert_eq!(at(s59, top).to_calendar_for_text(13), next);
+        assert_eq!(
+            at(s59, top).to_calendar_for_text(14)[5],
+            60.0_f64.next_down()
+        );
+        assert_eq!(
+            at(s59, top).to_calendar_for_text(100)[5],
+            60.0_f64.next_down()
+        );
+        let nan = cal([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]) + f64::NAN;
+        assert!(nan.to_calendar_for_text(0)[5].is_nan());
     }
 
     /// A negative time of week with a fraction (`gpst2time`, rtkcmn.c:1672-1679):
