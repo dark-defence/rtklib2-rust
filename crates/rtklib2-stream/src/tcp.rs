@@ -1211,7 +1211,9 @@ mod tests {
             "{:?}",
             socket.timeouts
         );
-        assert!(elapsed < LIMIT + Duration::from_secs(2), "{elapsed:?}");
+        // Wide bound: a loaded runner can stop a test for seconds. The count of writes
+        // above shows that the deadline stopped the loop.
+        assert!(elapsed < LIMIT + WAIT_LIMIT, "{elapsed:?}");
     }
 
     #[test]

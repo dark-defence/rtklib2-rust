@@ -26,6 +26,12 @@ use loopback::{TIMEOUT, try_accept_before};
 /// Timeout of a call that must end early. A stalled runner may not even connect
 /// in it.
 const SHORT_TIMEOUT: Duration = Duration::from_millis(400);
+/// Upper bound of a call that must end early (by `SHORT_TIMEOUT` or a short read
+/// timeout): the hold of the test caster, not a small margin, because a loaded runner
+/// can stop a test for seconds (more than 6 s was seen). A call that waits until the
+/// caster gives up still fails: it ends after this bound, or with the close of the
+/// caster in place of the result that the test expects.
+const EARLY_END: Duration = TIMEOUT;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A test caster: one connection, handled by `handler` in a thread.
@@ -280,18 +286,19 @@ fn ntrip_connect_silent_caster_times_out() {
     let start = Instant::now();
     let error = NtripClient::connect(&settings(c.port, "MOUNT"), SHORT_TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
-    assert!(start.elapsed() < TIMEOUT);
+    assert!(start.elapsed() < EARLY_END);
     c.finish_after_timeout();
     // A read timeout longer than `timeout` does not make the wait longer.
     let c = caster(Box::new(|_, wait| {
         let _ = wait.recv_timeout(TIMEOUT);
     }));
     let mut long_read = settings(c.port, "MOUNT");
-    long_read.read_timeout = TIMEOUT;
+    // Longer than the hold of the caster: a client that waits for it gets the close.
+    long_read.read_timeout = TIMEOUT * 2;
     let start = Instant::now();
     let error = NtripClient::connect(&long_read, SHORT_TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
-    assert!(start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(1));
+    assert!(start.elapsed() < EARLY_END);
     c.finish_after_timeout();
 }
 
@@ -340,7 +347,7 @@ fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     let mut buffer = [0u8; 16];
     let start = Instant::now();
     assert_eq!(client.read(&mut buffer).unwrap(), 0);
-    assert!(start.elapsed() < settings.read_timeout + Duration::from_secs(1));
+    assert!(start.elapsed() < EARLY_END);
     // An empty buffer gives Ok(0) too.
     assert_eq!(client.read(&mut []).unwrap(), 0);
     go.send(()).unwrap();
@@ -555,11 +562,12 @@ fn ntrip_source_table_silent_caster_times_out_with_a_long_read_timeout() {
         let _ = wait.recv_timeout(TIMEOUT);
     }));
     let mut long_read = settings(caster.port, "");
-    long_read.read_timeout = TIMEOUT;
+    // Longer than the hold of the caster: a client that waits for it gets the close.
+    long_read.read_timeout = TIMEOUT * 2;
     let start = Instant::now();
     let error = source_table(&long_read, SHORT_TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::TimedOut, "{error:?}");
-    assert!(start.elapsed() < SHORT_TIMEOUT + Duration::from_secs(1));
+    assert!(start.elapsed() < EARLY_END);
     caster.finish_after_timeout();
 }
 
@@ -585,11 +593,13 @@ fn ntrip_client_can_move_to_a_thread() {
 // for 64 MiB with no wait), so there `Ok` is right too. The rule "one deadline for
 // the whole call" is held by the unit tests of `write_before`. A connect that times
 // out (the whole handshake in 400 ms, which a stalled runner may miss) proves nothing
-// about the write, so that run is made again, 3 runs at most.
+// about the write, so that run is made again, for at most `TIMEOUT` in all: a loaded
+// runner can be slow for seconds.
 #[test]
 fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
-    let mut stalls = Vec::new();
-    for _ in 0..3 {
+    let begin = Instant::now();
+    let mut stalls = 0;
+    while begin.elapsed() < TIMEOUT {
         let caster = caster(Box::new(|stream, wait| {
             // The client may have given up already.
             let _ = stream.write_all(b"ICY 200 OK\r\n");
@@ -600,7 +610,7 @@ fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
         let mut client = match NtripClient::connect(&settings, SHORT_TIMEOUT) {
             Ok(client) => client,
             Err(Error::Io(error)) if error.kind() == ErrorKind::TimedOut => {
-                stalls.push(error.to_string());
+                stalls += 1;
                 caster.finish_after_timeout();
                 continue;
             }
@@ -617,14 +627,12 @@ fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
             Ok(()) if cfg!(not(unix)) => {}
             Ok(()) => panic!("Ok on Unix: the socket took 64 MiB"),
         }
-        assert!(
-            elapsed < SHORT_TIMEOUT + Duration::from_secs(2),
-            "{elapsed:?}"
-        );
+        assert!(elapsed < EARLY_END, "{elapsed:?}");
         caster.finish();
         return;
     }
-    panic!("every connect timed out: {stalls:?}");
+    let took = begin.elapsed();
+    panic!("every connect timed out: {stalls} runs in {took:?}");
 }
 
 #[test]
