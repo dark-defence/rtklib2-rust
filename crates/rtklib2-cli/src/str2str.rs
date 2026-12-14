@@ -77,12 +77,14 @@ pub(crate) const HELP_TEXT: &str = "
     serial       : serial://port[:brate[:bsize[:parity[:stopb[:fctr]]]]]
     tcp server   : tcpsvr://:port
     tcp client   : tcpcli://addr[:port]
+    ntrip client : ntrip://[user[:passwd]@]addr[:port][/mntpnt]
     file         : [file://]path
 
  -log file         input log file or output return log file
  -s  msec          timeout time (ms) [10000]
  -r  msec          reconnect interval (ms) [10000]
  -d  msec          status interval (ms) [5000]
+ -x  proxy_addr    http/ntrip proxy address [no]
  -b  str_no        relay back messages from output str to input str [no]
  --version         print version
  -h                print help
@@ -154,9 +156,9 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 }
 
 /// The C options that this program does not have (`str2str.c` lines 311-368).
-const UNSUPPORTED: [&str; 21] = [
+const UNSUPPORTED: [&str; 20] = [
     "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i",
-    "-o", "-l", "-x", "-t", "-fl", "--daemon", "--deamon",
+    "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
 ];
 
 /// A whole number of ASCII digits (C reads the options with `atoi`, KD-CL1).
@@ -185,6 +187,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut reconnect: Option<u64> = None;
     let mut interval = DEFAULT_INTERVAL_MS;
     let mut relay_back = None;
+    let mut proxy = String::new();
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -224,6 +227,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 let output: usize = number(name, value(args, &mut index)?)?;
                 relay_back = (output != 0).then_some(output);
             }
+            "-x" => proxy = value(args, &mut index)?.to_owned(),
             "-h" => return Ok(Command::Help),
             "--version" => return Ok(Command::Version),
             _ if UNSUPPORTED.contains(&name) => {
@@ -247,6 +251,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     if let Some(ms) = reconnect {
         config.options.reconnect = Duration::from_millis(ms);
     }
+    // An empty text is no proxy, as C `*proxyaddr` (`src/stream.c` line 1795).
+    config.options.proxy = Some(proxy).filter(|text| !text.is_empty());
     config.relay_back = relay_back;
     Ok(Command::Run(Box::new(RunOptions {
         config,
@@ -627,7 +633,7 @@ mod tests {
         // (`app/consapp/str2str/str2str.c` lines 318-368).
         let names = [
             "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px",
-            "-a", "-i", "-o", "-l", "-x", "-t", "-fl", "--daemon", "--deamon",
+            "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
         ];
         for name in names {
             assert_eq!(
@@ -635,6 +641,30 @@ mod tests {
                 format!("option not supported yet: {name}")
             );
         }
+    }
+
+    #[test]
+    fn proxy_option_sets_the_proxy_of_the_stream_options() {
+        // C `main` reads `-x` into `proxy` (`app/consapp/str2str/str2str.c` line 363).
+        let (options, _) = run_options(&["-x", "127.0.0.1:2101"]);
+        assert_eq!(
+            options.config.options.proxy.as_deref(),
+            Some("127.0.0.1:2101")
+        );
+        let (options, _) = run_options(&[]);
+        assert_eq!(options.config.options.proxy, None);
+        let (options, _) = run_options(&["-x", ""]);
+        assert_eq!(options.config.options.proxy, None);
+        assert_eq!(error_of(&["-x"]), "option needs a value: -x");
+    }
+
+    #[test]
+    fn ntrip_client_path_is_an_input() {
+        let (options, _) = run_options(&["-in", "ntrip://u:p@caster.example:2102/MNT"]);
+        assert!(matches!(
+            options.config.input.path,
+            StreamPath::NtripClient(_)
+        ));
     }
 
     #[test]
