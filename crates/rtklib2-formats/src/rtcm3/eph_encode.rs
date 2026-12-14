@@ -32,10 +32,10 @@
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
-    BDT_WEEK_MODULO, CHANNEL_OFFSET, DAY_S, FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET,
-    GLONASS_AHEAD_UTC_S, HOUR_S, KM_TO_M, MINUTE_S, QZSS_PRN_OFFSET, TB_UNIT_S, TGD_UNIT_1042,
-    TIME_UNIT_8, TIME_UNIT_16, TIME_UNIT_60, TK_SECONDS_UNIT, TYPE_1019, TYPE_1020, TYPE_1042,
-    TYPE_1044, TYPE_1045, TYPE_1046,
+    BDT_WEEK_MODULO, CHANNEL_OFFSET, DAY_S, FIT_1019_H, FIT_1044_H, GLONASS_AHEAD_UTC_S, HOUR_S,
+    KM_TO_M, MINUTE_S, QZSS_PRN_OFFSET, TB_UNIT_S, TGD_UNIT_1042, TIME_UNIT_8, TIME_UNIT_16,
+    TIME_UNIT_60, TK_SECONDS_UNIT, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045,
+    TYPE_1046,
 };
 use super::frame::NUMBER_BITS;
 use crate::Error;
@@ -43,6 +43,7 @@ use crate::navmsg::bits::{
     BitWriter, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_32, P2_33, P2_34, P2_40,
     P2_43, P2_46, P2_50, P2_55, P2_59, P2_66_RTCM3, SC2RAD,
 };
+use crate::navmsg::galileo_inav::GST_WEEK_OFFSET;
 use crate::navmsg::gps_lnav::WEEK_MODULO;
 use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
@@ -310,7 +311,7 @@ impl Rtcm3Encoder {
         // "gst-week = gal-week - 1024" (`src/rtcm3e.c:1168`).
         writer.unsigned(
             12,
-            (eph.week.wrapping_sub(GALILEO_WEEK_OFFSET) % GALILEO_WEEK_MODULO) as u32,
+            (eph.week.wrapping_sub(GST_WEEK_OFFSET) % GALILEO_WEEK_MODULO) as u32,
         );
         writer.unsigned(10, eph.iode as u32);
         writer.unsigned(8, u32::from(eph.sva));

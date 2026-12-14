@@ -205,9 +205,10 @@ const ODD_DATA_BYTES: usize = SLOT_BYTES - EVEN_DATA_BYTES;
 /// Number of bits of a byte.
 const BYTE_BITS: usize = 8;
 
-/// The GPS week is the GST week plus 1024 (C: `week+1024`, `src/rcvraw.c:335`; the start of
-/// GST is the start of the GPS week 1024, `gst0`, `src/rtkcmn.c:168`).
-const GST_WEEK_OFFSET: i64 = 1024;
+/// The GPS week is the GST week plus 1024 (C: `week+1024`, `src/rcvraw.c:335`; "gal-week =
+/// gst-week + 1024", `src/rtcm3.c:1359`, `1440`; back, `src/rtcm3e.c:1168`, `1238`; the
+/// start of GST is the start of the GPS week 1024, `gst0`, `src/rtkcmn.c:168`).
+pub(crate) const GST_WEEK_OFFSET: i32 = 1024;
 
 /// Unit of `toe` and `toc` (s): ICD issue 2.1, Tables 65 and 68 (C: `*60.0`,
 /// `src/rcvraw.c:264`, `294`).
@@ -312,7 +313,7 @@ fn decode_ephemeris(words: &Words) -> Option<Ephemeris> {
 
     // Times (`src/rcvraw.c:329-335`): C takes `tt` of two times of the same GST week, so the
     // rule is the one of `week_of_toe`.
-    let gps_week = i64::from(gst_week) + GST_WEEK_OFFSET;
+    let gps_week = i64::from(gst_week) + i64::from(GST_WEEK_OFFSET);
     let ttr = Time::from_gps_week(i32::try_from(gps_week).ok()?, tow).ok()?;
     let week = i32::try_from(week_of_toe(gps_week, tow, toes)).ok()?;
     let toe = Time::from_gps_week(week, toes).ok()?;

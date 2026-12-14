@@ -57,7 +57,7 @@ use crate::navmsg::bits::{
     Cursor, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_32, P2_33, P2_34, P2_40,
     P2_43, P2_46, P2_50, P2_55, P2_59, P2_66_RTCM3, SC2RAD,
 };
-use crate::navmsg::galileo_inav::inav_health;
+use crate::navmsg::galileo_inav::{GST_WEEK_OFFSET, inav_health};
 use crate::navmsg::gps_lnav::full_week;
 use alloc::collections::BTreeMap;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
@@ -114,10 +114,6 @@ pub(super) const BODY_1046_BITS: usize = 492;
 
 /// Unit of `toc` and `toes` of the Galileo messages in s (`*60.0`, `src/rtcm3.c:1316`).
 pub(super) const TIME_UNIT_60: f64 = 60.0;
-
-/// Weeks that C adds to the Galileo week of the message to get the GPS week: "gal-week =
-/// gst-week + 1024" (`src/rtcm3.c:1359`, `1440`).
-pub(super) const GALILEO_WEEK_OFFSET: i32 = 1024;
 
 /// The data sources of a 1045 record: F/NAV and the clock for E5a/E1 (`(1<<1)+(1<<8)`,
 /// `src/rtcm3.c:1369`).
@@ -626,7 +622,7 @@ impl Rtcm3Decoder {
         };
         let satellite = satellite(System::Galileo, prn, number)?;
         let time = self.time_for(number)?;
-        let week = self.week_near_time(week as i32 + GALILEO_WEEK_OFFSET, toes, number)?;
+        let week = self.week_near_time(week as i32 + GST_WEEK_OFFSET, toes, number)?;
         let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
         let toc = Time::from_gps_week(week, toc).map_err(|_| time_error(number))?;
         let eph = Ephemeris {
