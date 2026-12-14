@@ -13,6 +13,13 @@ use core::fmt;
 /// C: `14` in `getcodepri`, `src/rtkcmn.c:839`.
 const TOP_PRIORITY: u8 = 14;
 
+/// The priority of a code that a code option chose. C: `15` in `getcodepri`,
+/// `src/rtkcmn.c:836`.
+const CHOSEN_PRIORITY: u8 = 15;
+
+/// Number of band digits of the RINEX codes, `1` to `9`: one slot of a code option.
+const BAND_COUNT: usize = 9;
+
 /// Number of frequency indexes in a row of `codepris`. C: `MAXFREQ`, `src/rtklib.h:101`.
 const MAX_FREQ: usize = 6;
 
@@ -303,14 +310,90 @@ impl Code {
     /// The letters of each system and frequency index are the table `codepris`
     /// (`src/rtkcmn.c:269-278`); the earlier the letter, the higher the priority.
     /// `None` replaces the C result `0` for a code that the table does not list
-    /// and for a code with no frequency in the system. The code options of C
-    /// (`-GL1C`) are not supported.
+    /// and for a code with no frequency in the system. For the code options of C
+    /// (`-GL1C`) use [`Code::priority_with`].
     pub fn priority(self, system: System) -> Option<u8> {
         let index = self.frequency_index(system)?;
         let attribute = char::from(*self.rinex().as_bytes().get(1)?);
         let letters = CODE_PRIORITIES.get(priority_row(system))?.get(index)?;
         let position = u8::try_from(letters.find(attribute)?).ok()?;
         TOP_PRIORITY.checked_sub(position)
+    }
+
+    /// The priority of the code with code options. C: `getcodepri` with its option
+    /// text, `src/rtkcmn.c:814-840`.
+    ///
+    /// A code with no frequency index in the system gives `None` (C 830). When
+    /// `options` chose a code for the band of this code, the chosen code gives
+    /// `Some(15)` and every other code of the band gives `None` (C 836). Without a
+    /// chosen code of the band the result is [`Code::priority`] (C 839).
+    pub fn priority_with(self, system: System, options: &CodeOptions) -> Option<u8> {
+        self.frequency_index(system)?;
+        match options.chosen(system, self) {
+            Some(chosen) if chosen == self => Some(CHOSEN_PRIORITY),
+            Some(_) => None,
+            None => self.priority(system),
+        }
+    }
+
+    /// The band digit of the code, `1` to `9`, as an index from 0 to 8. C: `obs[0]`
+    /// of `code2obs`, `src/rtkcmn.c:831`.
+    fn band_slot(self) -> Option<usize> {
+        let digit = usize::from(*self.rinex().as_bytes().first()?);
+        digit
+            .checked_sub(usize::from(b'1'))
+            .filter(|slot| *slot < BAND_COUNT)
+    }
+}
+
+/// Code options of C `getcodepri` (`-GL1C`, `src/rtkcmn.c:820-837`): at most one
+/// chosen code for each system and band. A band with a chosen code gives that code
+/// the priority 15 and every other code of the band the priority 0.
+///
+/// ```
+/// use rtklib2_core::sat::System;
+/// use rtklib2_core::signal::{Code, CodeOptions};
+///
+/// let mut options = CodeOptions::default();
+/// assert!(options.choose(System::Gps, Code::L2X));
+/// assert_eq!(Code::L2X.priority_with(System::Gps, &options), Some(15));
+/// assert_eq!(Code::L2W.priority_with(System::Gps, &options), None);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeOptions {
+    /// The chosen code of each system (row, as `priority_row`) and band slot.
+    chosen: [[Option<Code>; BAND_COUNT]; 7],
+}
+
+impl CodeOptions {
+    /// Chooses `code` for its band in `system`. Gives `false`, and changes nothing,
+    /// when the code has no frequency index in the system or the band has a chosen
+    /// code already.
+    pub fn choose(&mut self, system: System, code: Code) -> bool {
+        if code.frequency_index(system).is_none() {
+            return false;
+        }
+        let Some(slot) = code.band_slot() else {
+            return false;
+        };
+        let Some(place) = self
+            .chosen
+            .get_mut(priority_row(system))
+            .and_then(|row| row.get_mut(slot))
+        else {
+            return false;
+        };
+        if place.is_some() {
+            return false;
+        }
+        *place = Some(code);
+        true
+    }
+
+    /// The code chosen for the band of `code` in `system`, if there is one.
+    fn chosen(&self, system: System, code: Code) -> Option<Code> {
+        let slot = code.band_slot()?;
+        *self.chosen.get(priority_row(system))?.get(slot)?
     }
 }
 
