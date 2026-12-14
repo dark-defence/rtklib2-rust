@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(field_of(-3869297.51385), Some(-38_692_975_139.0));
         // high -1, rest 64 written as 0: -64 units
         assert_eq!(field_of(-1e-20), Some(-64.0));
-        // high -1, rest 63 after rounding: -1 unit
+        // high -1, rest 63.99999999999999 cut to 63: -1 unit
         assert_eq!(field_of(-4e-19), Some(-1.0));
     }
 
@@ -308,6 +308,9 @@ mod tests {
             (bits(0, 12), bits(12, 12), bits(152, 16)),
             (1006, 611, 12345)
         );
+        // 6.5535 m is 65535 units: the top bit of the unsigned field is set
+        let frame = encoder_at(position, 6.5535).encode(1006, false).unwrap();
+        assert_eq!(get_bitu(frame.payload(), 152, 16), Some(65535));
     }
 
     /// A coordinate that does not fit gives an error with the message number (KD-RW2).
