@@ -28,7 +28,7 @@
 //!   lost low bits of that fraction, so the port tests the fraction of the calendar second
 //!   against 0.995 minus 2^-47 s (about 7.1e-15 s). It carries a fraction in the 7.1e-15 s
 //!   below 0.995 that C does not. Every carry of C is also a carry here.
-//! - KD-R37-6, minute 60. C rounds the arc seconds to 7 decimals of the minutes and
+//! - KD-R37-6, minute 60. C rounds the arc seconds to 7 decimals (1e-7 arc second) and
 //!   carries only arc seconds that round to 60 (`deg2dms`, `src/rtkcmn.c:2094-2102`). The
 //!   sum `dms[1]+dms[2]/60.0` can still print as `60.0000000` with `%010.7f`
 //!   (`src/solution.c:1371-1374`): latitude 48.9999999999 deg gives `4860.0000000`. The
@@ -223,7 +223,7 @@ fn finish(body: &str) -> String {
 /// and `M`; age (s); station id with 4 digits. The hemisphere letters come from the sign of
 /// the angles, and the numbers are the absolute values.
 ///
-/// Known differences KD-R37-1 to KD-R37-4 and KD-R37-6: see the module text.
+/// Known differences KD-R37-1 to KD-R37-6: see the module text.
 ///
 /// ```
 /// use rtklib2_formats::nmea::{GgaFix, gga};
@@ -344,10 +344,10 @@ mod tests {
     }
 
     /// By hand from `src/rtkcmn.c:2092-2101`: arc seconds that round to 60 go to the minute,
-    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: without the
-    /// carry the text is `1060.0000000`, with it `1100.0000000`. A carry of the seconds into
-    /// a minute below 59 prints the same text with and without the carry block, so it has
-    /// no case here.
+    /// and 60 minutes go to the degree. The case is 10 deg 59 min 59.99999996 s: C prints
+    /// `1100.0000000`. Without the carry block the minutes are 60.0, and the check of
+    /// KD-R37-6 gives the same text, so no text of `gga` shows that block. A carry of the
+    /// seconds into a minute below 59 prints the same text with and without the block.
     #[test]
     fn minute_and_degree_carry() {
         let almost_degree = 10.0 + 59.0 / 60.0 + 59.999_999_96 / 3600.0;
