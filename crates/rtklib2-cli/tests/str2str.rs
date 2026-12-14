@@ -69,6 +69,17 @@ fn file_length(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |meta| meta.len())
 }
 
+/// Sends the signal `name` (`INT`, `TERM` or `HUP`) to the program with the program
+/// `kill` of the system.
+#[cfg(unix)]
+fn send_signal(running: &Running, name: &str) {
+    let status = Command::new("kill")
+        .args(["-s", name, &running.child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success(), "kill -s {name}");
+}
+
 /// A started program. Dropping it kills the program and waits for its end, also when
 /// a test panics, so that no program stays alive after a failed test. A test declares
 /// it after the `TempDir` of its files, so that it drops first.
@@ -178,7 +189,7 @@ fn first_status_line(running: &mut Running) -> String {
 }
 
 #[test]
-fn file_input_to_two_files_and_stop_by_q() {
+fn file_input_to_two_files() {
     let dir = TempDir::new("two_files");
     let bytes = made_up_bytes(1 << 20);
     std::fs::write(dir.file("in.bin"), &bytes).unwrap();
@@ -193,24 +204,63 @@ fn file_input_to_two_files_and_stop_by_q() {
         "-d",
         "100",
     ]);
+    running.line("start line", |line| line == "stream server start");
     let length = bytes.len() as u64;
     wait_until("both outputs have the input length", || {
         file_length(&out1) == length && file_length(&out2) == length
     });
-    let mut stdin = running.child.stdin.take().unwrap();
-    stdin.write_all(b"q\n").unwrap();
-    let (code, lines) = running.exit();
-    assert_eq!(code, Some(0), "{lines:?}");
     assert_eq!(std::fs::read(&out1).unwrap(), bytes);
     assert_eq!(std::fs::read(&out2).unwrap(), bytes);
-    assert!(
-        lines.iter().any(|line| line == "stream server start"),
-        "{lines:?}"
-    );
-    assert!(
-        lines.iter().any(|line| line == "stream server stop"),
-        "{lines:?}"
-    );
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_and_terminate_stop_the_server() {
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("signal_{signal}"));
+        let bytes = made_up_bytes(1000);
+        std::fs::write(dir.file("in.bin"), &bytes).unwrap();
+        let output = dir.file("o.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&dir.file("in.bin")),
+            "-out",
+            &file_text(&output),
+            "-d",
+            "100",
+        ]);
+        // The program clears its stop flag before the first status line.
+        first_status_line(&mut running);
+        wait_until("the output has the input length", || {
+            file_length(&output) == 1000
+        });
+        send_signal(&running, signal);
+        let (code, lines) = running.exit();
+        assert_eq!(code, Some(0), "{signal}: {lines:?}");
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("stream server stop"),
+            "{signal}"
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hangup_does_not_stop_the_server() {
+    let dir = TempDir::new("hangup");
+    std::fs::write(dir.file("in.bin"), made_up_bytes(1000)).unwrap();
+    let mut running = start_str2str(&[
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &file_text(&dir.file("o.bin")),
+    ]);
+    first_status_line(&mut running);
+    send_signal(&running, "HUP");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(running.child.try_wait().unwrap().is_none());
 }
 
 #[test]
