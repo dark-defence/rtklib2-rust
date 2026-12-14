@@ -881,6 +881,7 @@ impl Rtcm3Decoder {
 mod tests {
     use super::*;
     use crate::navmsg::bits::set_bitu;
+    use rtklib2_core::obs::ObsEpoch;
     use rtklib2_core::sat::Satellite;
     use rtklib2_core::time::Time;
 
@@ -998,8 +999,16 @@ mod tests {
         }
 
         fn put(&mut self, len: usize, value: u32) {
+            while self.bytes.len() * 8 < self.pos + len {
+                self.bytes.push(0);
+            }
             set_bitu(&mut self.bytes, self.pos, len, value).unwrap();
             self.pos += len;
+        }
+
+        /// A signed field, in two's complement.
+        fn put_signed(&mut self, len: usize, value: i32) {
+            self.put(len, value as u32 & (u32::MAX >> (32 - len)));
         }
 
         fn frame(&self) -> Rtcm3Frame {
@@ -1163,4 +1172,115 @@ mod tests {
         let result = Rtcm3Decoder::new().decode_msm_head(&payload.frame(), System::Gps);
         assert!(matches!(result, Err(Error::Rtcm3 { number: 1077, .. })));
     }
+
+    /// The raw fields of one satellite of an MSM5 or MSM7 message (MSM4 and MSM6 use the
+    /// rough range and the fine range only).
+    #[derive(Clone, Copy)]
+    struct SatFields {
+        rough: u32,
+        extended: u32,
+        fine: u32,
+        rate: i32,
+    }
+
+    /// The raw fields of one cell.
+    #[derive(Clone, Copy)]
+    struct CellFields {
+        pseudorange: i32,
+        phase: i32,
+        lock: u32,
+        half: u32,
+        cnr: u32,
+        rate: i32,
+    }
+
+    /// The widths of the cell fields of MSM4 to MSM7, from RTCM 10403.3 tables 3.5-78 to
+    /// 3.5-84: pseudorange, phase range, lock time, signal to noise ratio; and whether the
+    /// message has the rates.
+    fn widths(kind: u8) -> (usize, usize, usize, usize, bool) {
+        match kind {
+            4 => (15, 22, 4, 6, false),
+            5 => (15, 22, 4, 6, true),
+            6 => (20, 24, 10, 10, false),
+            _ => (20, 24, 10, 10, true),
+        }
+    }
+
+    /// An MSM4 to MSM7 message `number` of `kind` 4 to 7: header, masks and the data of the
+    /// satellites and cells in the order of the standard (all fields of one kind together).
+    #[allow(clippy::too_many_arguments, reason = "the fields of one message")]
+    fn message(
+        number: u16,
+        kind: u8,
+        glonass: bool,
+        time_field: u32,
+        sync: u32,
+        sats: &[(u8, SatFields)],
+        sigs: &[u8],
+        mask: &[u32],
+        cells: &[CellFields],
+    ) -> Payload {
+        let mut payload = header(0, number, glonass, time_field, sync);
+        let ids: Vec<u8> = sats.iter().map(|(id, _)| *id).collect();
+        masks(&mut payload, &ids, sigs, mask);
+        let (pr_bits, cp_bits, lock_bits, cnr_bits, rates) = widths(kind);
+        for (_, sat) in sats {
+            payload.put(8, sat.rough);
+        }
+        if rates {
+            for (_, sat) in sats {
+                payload.put(4, sat.extended);
+            }
+        }
+        for (_, sat) in sats {
+            payload.put(10, sat.fine);
+        }
+        if rates {
+            for (_, sat) in sats {
+                payload.put_signed(14, sat.rate);
+            }
+        }
+        for cell in cells {
+            payload.put_signed(pr_bits, cell.pseudorange);
+        }
+        for cell in cells {
+            payload.put_signed(cp_bits, cell.phase);
+        }
+        for cell in cells {
+            payload.put(lock_bits, cell.lock);
+        }
+        for cell in cells {
+            payload.put(1, cell.half);
+        }
+        for cell in cells {
+            payload.put(cnr_bits, cell.cnr);
+        }
+        if rates {
+            for cell in cells {
+                payload.put_signed(15, cell.rate);
+            }
+        }
+        payload
+    }
+
+    /// Satellite 5, signal 1C: rough range 70 (70 ms of light, 20985472.06 m), fine range 512
+    /// (0.5 ms, 149896.229 m), so the range is 21135368.289 m; rate 100 m/s.
+    const SAT5: SatFields = SatFields {
+        rough: 70,
+        extended: 15,
+        fine: 512,
+        rate: 100,
+    };
+
+    /// MSM7 cell: pseudorange 2^18 * 2^-29 ms = 146.3830361 m, phase range 2^22 * 2^-31 ms
+    /// = 585.5321445 m, lock 100, half-cycle flag 1, 720 * 0.0625 = 45 dB-Hz, fine rate
+    /// 5000 * 0.0001 = 0.5 m/s.
+    const CELL7: CellFields = CellFields {
+        pseudorange: 262_144,
+        phase: 4_194_304,
+        lock: 100,
+        half: 1,
+        cnr: 720,
+        rate: 5000,
+    };
 }
