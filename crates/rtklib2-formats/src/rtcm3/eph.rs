@@ -10,9 +10,11 @@
 //! record of each satellite, as C keeps `nav.eph` and `nav.geph` (the Galileo F/NAV records
 //! in their own table, `nav.eph[sat-1+MAXSAT]`). A record that equals the stored one in the
 //! fields that C compares gives [`Rtcm3Output::NoData`], as C returns 0 (`src/rtcm3.c:876`,
-//! `954-955`, `1292-1293`, `1372`, `1453`, `1525-1527`). The C option `-EPHALL` (every
-//! record is new), `-GALINAV` and `-GALFNAV` (one Galileo message type is dropped) are not
-//! ported.
+//! `954-955`, `1292-1293`, `1372`, `1453`, `1525-1527`). The receiver options of
+//! [`Rtcm3Options`](super::Rtcm3Options) change this: `all_ephemerides` (C `-EPHALL`)
+//! skips the test, so every frame gives a record that replaces the stored one;
+//! `galileo_inav_only` (`-GALINAV`) makes 1045 give no data and `galileo_fnav_only`
+//! (`-GALFNAV`) makes 1046 give no data, before any other check.
 //!
 //! Two fields of a frame do not reach the record, as in C. In 1020 the 2 bits after the
 //! accuracy index `FT` are the top bits of the day number `NT`; C reads them as `M`
@@ -473,8 +475,8 @@ impl Rtcm3Decoder {
             f2,
             ..blank(satellite, [toe, toc, time], GroupDelay::Tgd(tgd))
         };
-        // unchanged (`src/rtcm3.c:876`)
-        if eph.iode == self.stored_iode(satellite, false) {
+        // unchanged (`src/rtcm3.c:875-876`; `-EPHALL` skips the test)
+        if !self.options.all_ephemerides && eph.iode == self.stored_iode(satellite, false) {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, false))
@@ -550,25 +552,36 @@ impl Rtcm3Decoder {
             f2,
             ..blank(satellite, [toe, toc, time], GroupDelay::Tgd(tgd))
         };
-        // unchanged (`src/rtcm3.c:1292-1293`)
-        let unchanged = self
-            .table(false)
-            .get(&satellite)
-            .map_or((NO_IOD, NO_IOD), |stored| (stored.iode, stored.iodc))
-            == (eph.iode, eph.iodc);
+        // unchanged (`src/rtcm3.c:1291-1293`; `-EPHALL` skips the test)
+        let unchanged = !self.options.all_ephemerides
+            && self
+                .table(false)
+                .get(&satellite)
+                .map_or((NO_IOD, NO_IOD), |stored| (stored.iode, stored.iodc))
+                == (eph.iode, eph.iodc);
         if unchanged {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, false))
     }
 
-    /// Decodes a 1045 message: C `decode_type1045` (`src/rtcm3.c:1301-1378`).
+    /// Decodes a 1045 message: C `decode_type1045` (`src/rtcm3.c:1301-1378`). With the
+    /// option `-GALINAV` the message gives no data at once, before the length check (C
+    /// 1308; the second test at 1355 is never reached).
     pub(super) fn decode_1045(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        if self.options.galileo_inav_only {
+            return Ok(Rtcm3Output::NoData);
+        }
         self.decode_galileo(frame, true)
     }
 
-    /// Decodes a 1046 message: C `decode_type1046` (`src/rtcm3.c:1380-1459`).
+    /// Decodes a 1046 message: C `decode_type1046` (`src/rtcm3.c:1380-1459`). With the
+    /// option `-GALFNAV` the message gives no data at once, before the length check (C
+    /// 1387; the second test at 1436 is never reached).
     pub(super) fn decode_1046(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        if self.options.galileo_fnav_only {
+            return Ok(Rtcm3Output::NoData);
+        }
         self.decode_galileo(frame, false)
     }
 
@@ -660,8 +673,8 @@ impl Rtcm3Decoder {
                 },
             )
         };
-        // unchanged (`src/rtcm3.c:1372`, `1453`)
-        if eph.iode == self.stored_iode(satellite, fnav) {
+        // unchanged (`src/rtcm3.c:1371-1372`, `1452-1453`; `-EPHALL` skips the test)
+        if !self.options.all_ephemerides && eph.iode == self.stored_iode(satellite, fnav) {
             return Ok(Rtcm3Output::NoData);
         }
         Ok(self.store_kepler(eph, fnav))
@@ -758,12 +771,13 @@ impl Rtcm3Decoder {
                 GroupDelay::BeiDou { tgd1, tgd2 },
             )
         };
-        // unchanged (`src/rtcm3.c:1525-1527`)
-        let unchanged = self.table(false).get(&satellite).is_some_and(|stored| {
-            (stored.toe - eph.toe).abs() < SAME_TOE_S
-                && stored.iode == eph.iode
-                && stored.iodc == eph.iodc
-        });
+        // unchanged (`src/rtcm3.c:1524-1527`; `-EPHALL` skips the test)
+        let unchanged = !self.options.all_ephemerides
+            && self.table(false).get(&satellite).is_some_and(|stored| {
+                (stored.toe - eph.toe).abs() < SAME_TOE_S
+                    && stored.iode == eph.iode
+                    && stored.iodc == eph.iodc
+            });
         if unchanged {
             return Ok(Rtcm3Output::NoData);
         }
@@ -848,14 +862,15 @@ impl Rtcm3Decoder {
             gamn,
             dtaun: Some(dtaun),
         };
-        // unchanged (`src/rtcm3.c:954-955`)
-        let unchanged = self
-            .ephemerides
-            .glonass
-            .get(&satellite.prn())
-            .is_some_and(|stored| {
-                (eph.toe - stored.toe).abs() < SAME_TOE_S && eph.svh == stored.svh
-            });
+        // unchanged (`src/rtcm3.c:953-955`; `-EPHALL` skips the test)
+        let unchanged = !self.options.all_ephemerides
+            && self
+                .ephemerides
+                .glonass
+                .get(&satellite.prn())
+                .is_some_and(|stored| {
+                    (eph.toe - stored.toe).abs() < SAME_TOE_S && eph.svh == stored.svh
+                });
         if unchanged {
             return Ok(Rtcm3Output::NoData);
         }
@@ -870,6 +885,7 @@ impl Rtcm3Decoder {
 mod tests {
     use super::super::decoder::REASON_NO_TIME;
     use super::super::frame::{NUMBER_BITS, REASON_LENGTH};
+    use super::super::options::Rtcm3Options;
     use super::*;
     use crate::navmsg::bits::set_bitu;
     use crate::navmsg::bits::test_support::{C_P2_66_RTCM3, scaled, scaled_by, semicircles};
@@ -1831,6 +1847,109 @@ mod tests {
         for (fields, svh, flags, tow) in [(b, 6, 164, 135_978.0), (c, 1, 77, 99_978.0)] {
             let eph = glonass(decoder().decode_frame(&frame(1020, &fields, BODY_1020_BITS)));
             assert_eq!((eph.svh, eph.flags, eph.tof), (svh, Some(flags), tof(tow)));
+        }
+    }
+
+    /// A decoder with the time of the tests and the given options.
+    fn decoder_with(options: Rtcm3Options) -> Rtcm3Decoder {
+        let mut decoder = decoder();
+        decoder.set_options(options);
+        decoder
+    }
+
+    /// The frame without the last payload byte.
+    fn one_byte_short(full: &Rtcm3Frame) -> Rtcm3Frame {
+        let payload = full.payload();
+        Rtcm3Frame::from_payload(&payload[..payload.len() - 1]).unwrap()
+    }
+
+    /// With `-EPHALL` the same frame gives its record again, for every message type; the
+    /// frame without the option gives no data the second time.
+    #[test]
+    fn all_ephemerides_gives_a_repeated_record() {
+        let mut fnav = fields_galileo(7, 513);
+        fnav.extend([(2, 0), (1, 0), (7, 0)]);
+        let mut inav = fields_galileo(7, 513);
+        inav.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let frames = [
+            frame(1019, &fields_1019(5, 77), BODY_1019_BITS),
+            frame(1020, &fields_1020(8, 27, 1), BODY_1020_BITS),
+            frame(1042, &fields_1042(3, 9, 17), BODY_1042_BITS),
+            frame(1044, &fields_1044(1, 77, 333), BODY_1044_BITS),
+            frame(1045, &fnav, BODY_1045_BITS),
+            frame(1046, &inav, BODY_1046_BITS),
+        ];
+        let all = Rtcm3Options {
+            all_ephemerides: true,
+            ..Rtcm3Options::default()
+        };
+        for frame in &frames {
+            let mut decoder = decoder_with(all);
+            let first = decoder.decode_frame(frame).unwrap();
+            assert!(
+                matches!(first, Rtcm3Output::Navigation(_)),
+                "{}",
+                frame.number()
+            );
+            assert_eq!(
+                decoder.decode_frame(frame).unwrap(),
+                first,
+                "{}",
+                frame.number()
+            );
+            let mut plain = self::decoder();
+            plain.decode_frame(frame).unwrap();
+            assert_eq!(plain.decode_frame(frame).unwrap(), Rtcm3Output::NoData);
+        }
+    }
+
+    /// `-GALINAV` gives no data for 1045 before the length check (`src/rtcm3.c:1308`),
+    /// nothing is stored, and 1046 still decodes. `-GALFNAV` is the mirror (1387).
+    #[test]
+    fn galileo_options_drop_one_message_type() {
+        let mut fnav = fields_galileo(7, 513);
+        fnav.extend([(2, 0), (1, 0), (7, 0)]);
+        let mut inav = fields_galileo(7, 513);
+        inav.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let full_1045 = frame(1045, &fnav, BODY_1045_BITS);
+        let short_1045 = one_byte_short(&full_1045);
+        let full_1046 = frame(1046, &inav, BODY_1046_BITS);
+        let short_1046 = one_byte_short(&full_1046);
+        // the short frames are errors without an option
+        assert!(self::decoder().decode_frame(&short_1045).is_err());
+        assert!(self::decoder().decode_frame(&short_1046).is_err());
+        let inav_only = Rtcm3Options {
+            galileo_inav_only: true,
+            ..Rtcm3Options::default()
+        };
+        let mut decoder = decoder_with(inav_only);
+        for dropped in [&full_1045, &short_1045] {
+            assert_eq!(decoder.decode_frame(dropped).unwrap(), Rtcm3Output::NoData);
+        }
+        kepler(decoder.decode_frame(&full_1046));
+        // nothing was stored by 1045: with default options the frame is new
+        decoder.set_options(Rtcm3Options::default());
+        kepler(decoder.decode_frame(&full_1045));
+        let fnav_only = Rtcm3Options {
+            galileo_fnav_only: true,
+            ..Rtcm3Options::default()
+        };
+        let mut decoder = decoder_with(fnav_only);
+        for dropped in [&full_1046, &short_1046] {
+            assert_eq!(decoder.decode_frame(dropped).unwrap(), Rtcm3Output::NoData);
+        }
+        kepler(decoder.decode_frame(&full_1045));
+        decoder.set_options(Rtcm3Options::default());
+        kepler(decoder.decode_frame(&full_1046));
+        // both options: no Galileo record
+        let both = Rtcm3Options {
+            galileo_inav_only: true,
+            galileo_fnav_only: true,
+            ..Rtcm3Options::default()
+        };
+        let mut decoder = decoder_with(both);
+        for dropped in [&full_1045, &full_1046] {
+            assert_eq!(decoder.decode_frame(dropped).unwrap(), Rtcm3Output::NoData);
         }
     }
 }

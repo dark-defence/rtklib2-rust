@@ -45,9 +45,9 @@ pub(super) fn time_error(number: u16) -> Error {
 pub enum Rtcm3Output {
     /// The frame gave no data (C returns 0): the message has no decoder in this version, an
     /// epoch of observation messages goes on, or an ephemeris equals the stored record of
-    /// its satellite. C also returns 0 for a number with no `case` in
-    /// `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example 1013,
-    /// `src/rtcm3.c:2754`).
+    /// its satellite (not with the option `all_ephemerides`). C also returns 0 for a
+    /// number with no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers
+    /// (for example 1013, `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
@@ -60,10 +60,10 @@ pub enum Rtcm3Output {
     /// A new ephemeris was decoded (C returns 2): the record of one GPS, GLONASS, BeiDou,
     /// QZSS or Galileo satellite, or of an SBAS satellite for a 1019 with a PRN of 40 or
     /// more (`src/rtcm3.c:851-852`). A record equal to the last one of the satellite gives
-    /// [`Rtcm3Output::NoData`], as C returns 0. The field `ttr` (transmission time) of an
-    /// `Ephemeris` is the time of the decoder at the frame ([`Rtcm3Decoder::time`]), as in
-    /// C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an ephemeris message does not change
-    /// that time.
+    /// [`Rtcm3Output::NoData`], as C returns 0, unless `all_ephemerides` is set. The field
+    /// `ttr` (transmission time) of an `Ephemeris` is the time of the decoder at the frame
+    /// ([`Rtcm3Decoder::time`]), as in C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an
+    /// ephemeris message does not change that time.
     Navigation(NavEvent),
 }
 
