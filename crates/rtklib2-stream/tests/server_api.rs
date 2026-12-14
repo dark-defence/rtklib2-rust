@@ -4,15 +4,17 @@
 //! input bytes (C `strsvrthread` writes each block it reads to every output,
 //! `src/streamsvr.c` lines 507-515). Every wait ends at the first moment that the
 //! thing happens and fails after `TIMEOUT`. The test peer is a listener on `127.0.0.1`
-//! port 0.
+//! port 0. It also checks that the start refuses, before any open, a configuration in
+//! which two paths name one file (KD-SV1 of `rtklib2_stream::server`).
 
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use rtklib2_stream::Error;
 use rtklib2_stream::path::{Direction, parse_stream};
-use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::server::{FileRole, ServerConfig, StreamServer, StreamSpec};
 
 mod loopback;
 
@@ -149,4 +151,170 @@ fn file_goes_to_a_tcp_client_output() {
     peer.read_exact(&mut got).expect("peer read");
     assert!(got == data);
     let _ = server.stop();
+}
+
+// Expected values of the tests below: made-up files, folders and links, so which names
+// open one file is known by construction. C has no such check (known difference
+// KD-SV1), so there is no C result.
+
+/// A stream spec from a stream text.
+fn from_text(text: &str, direction: Direction) -> StreamSpec {
+    StreamSpec::new(parse_stream(text, direction).expect("stream text").0)
+}
+
+/// The text of a file `name` of the folder, with a `.` before the name.
+fn dotted(dir: &TempDir, name: &str) -> String {
+    format!("{}/./{name}", dir.0.display())
+}
+
+/// A `tcpcli` output with the log `log`. Nothing connects: the check comes first.
+fn tcp_with_log(listener: &TcpListener, log: &str) -> StreamSpec {
+    let port = listener.local_addr().expect("address").port();
+    let mut tcp = from_text(&format!("tcpcli://127.0.0.1:{port}"), Direction::Output);
+    tcp.log = Some(parse_stream(log, Direction::Output).expect("stream text").0);
+    tcp
+}
+
+/// The error of a start that must fail.
+fn start_error(config: ServerConfig) -> Error {
+    match StreamServer::start(config) {
+        Ok(_) => panic!("start must fail"),
+        Err(error) => error,
+    }
+}
+
+fn entries(dir: &TempDir) -> usize {
+    std::fs::read_dir(&dir.0).expect("read the folder").count()
+}
+
+fn write_input(dir: &TempDir, name: &str) -> Vec<u8> {
+    let data = made_up_bytes(1000);
+    std::fs::write(dir.path(name), &data).expect("write the input");
+    data
+}
+
+fn input_spec(dir: &TempDir, name: &str) -> StreamSpec {
+    spec(&dir.path(name), Direction::Input)
+}
+
+#[test]
+fn output_naming_the_input_file_is_refused_before_any_open() {
+    let dir = TempDir::new("same-out");
+    let data = write_input(&dir, "in.bin");
+    std::fs::write(dir.path("out1.bin"), [0x5Au8; 100]).expect("write an output");
+    let outputs = [
+        spec(&dir.path("out1.bin"), Direction::Output),
+        spec(&dir.path("new.bin"), Direction::Output),
+        from_text(&dotted(&dir, "in.bin"), Direction::Output),
+    ];
+    let config = ServerConfig::new(input_spec(&dir, "in.bin"), outputs.to_vec());
+    assert!(matches!(start_error(config), Error::OutputPath(3)));
+    assert_eq!(std::fs::read(dir.path("in.bin")).expect("input"), data);
+    assert_eq!(
+        std::fs::read(dir.path("out1.bin")).expect("output"),
+        [0x5Au8; 100]
+    );
+    assert!(!dir.path("new.bin").exists());
+    assert_eq!(entries(&dir), 2);
+}
+
+#[test]
+fn log_naming_the_input_file_is_refused_before_any_open() {
+    let dir = TempDir::new("same-log");
+    let data = write_input(&dir, "in.bin");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let log = dotted(&dir, "in.bin");
+    let config = ServerConfig::new(
+        input_spec(&dir, "in.bin"),
+        vec![tcp_with_log(&listener, &log)],
+    );
+    let error = start_error(config);
+    assert_eq!(
+        error.to_string(),
+        format!("same file for input and output 1 log: {log}")
+    );
+    match error {
+        Error::SameFile {
+            first,
+            second,
+            path,
+        } => {
+            assert_eq!((first, second), (FileRole::Stream(0), FileRole::Log(1)));
+            assert_eq!(path, log);
+        }
+        other => panic!("wrong error: {other}"),
+    }
+    assert_eq!(std::fs::read(dir.path("in.bin")).expect("input"), data);
+}
+
+/// Checks a start that must give `SameFile` with these roles and this display text;
+/// nothing is made in the folder.
+fn assert_same_file(config: ServerConfig, dir: &TempDir, roles: (FileRole, FileRole), text: &str) {
+    let before = entries(dir);
+    let error = start_error(config);
+    assert_eq!(error.to_string(), text);
+    match error {
+        Error::SameFile {
+            first,
+            second,
+            path,
+        } => {
+            assert_eq!((first, second), roles);
+            assert!(text.ends_with(&path), "{path}");
+        }
+        other => panic!("wrong error: {other}"),
+    }
+    assert_eq!(entries(dir), before, "nothing is made");
+}
+
+#[test]
+fn two_writers_of_one_file_are_refused() {
+    let dir = TempDir::new("two-writers");
+    write_input(&dir, "in.bin");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let input = || input_spec(&dir, "in.bin");
+    let out = |name: &str| spec(&dir.path(name), Direction::Output);
+    // a: two outputs.
+    let second = dotted(&dir, "o.bin");
+    let config = ServerConfig::new(
+        input(),
+        vec![out("o.bin"), from_text(&second, Direction::Output)],
+    );
+    let text = format!("same file for output 1 and output 2: {second}");
+    assert_same_file(
+        config,
+        &dir,
+        (FileRole::Stream(1), FileRole::Stream(2)),
+        &text,
+    );
+    // b: an output and the log of another output.
+    let log = dir.path("o.bin").to_str().expect("path text").to_owned();
+    let config = ServerConfig::new(input(), vec![out("o.bin"), tcp_with_log(&listener, &log)]);
+    let text = format!("same file for output 1 and output 2 log: {log}");
+    assert_same_file(config, &dir, (FileRole::Stream(1), FileRole::Log(2)), &text);
+    // c: two logs.
+    let first = dir.path("l.bin").to_str().expect("path text").to_owned();
+    let second = dotted(&dir, "l.bin");
+    let config = ServerConfig::new(
+        input(),
+        vec![
+            tcp_with_log(&listener, &first),
+            tcp_with_log(&listener, &second),
+        ],
+    );
+    let text = format!("same file for output 1 log and output 2 log: {second}");
+    assert_same_file(config, &dir, (FileRole::Log(1), FileRole::Log(2)), &text);
+    // d: the log of the input and an output.
+    let port = listener.local_addr().expect("address").port();
+    let mut tcp = from_text(&format!("tcpcli://127.0.0.1:{port}"), Direction::Input);
+    let log = dir.path("x.bin").to_str().expect("path text").to_owned();
+    tcp.log = Some(
+        parse_stream(&log, Direction::Output)
+            .expect("stream text")
+            .0,
+    );
+    let output = dotted(&dir, "x.bin");
+    let config = ServerConfig::new(tcp, vec![from_text(&output, Direction::Output)]);
+    let text = format!("same file for output 1 and input log: {log}");
+    assert_same_file(config, &dir, (FileRole::Stream(1), FileRole::Log(0)), &text);
 }
