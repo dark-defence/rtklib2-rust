@@ -441,8 +441,8 @@ mod tests {
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
 
-    // Expected values: made-up folders, files and links, so which names open one file is
-    // known by construction (no C result: the file check is a known difference).
+    // Expected values: made-up folders, files and links, so which names open one file
+    // is known by construction (no C result: the file check is a known difference).
     fn id_of(path: &Path) -> Option<FileId> {
         file_id(path.to_str().expect("path text"))
     }

@@ -10,11 +10,31 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-SV1: the output path check compares typed paths. C compares the path texts
-//!   without the scheme, cut at the first `::` (`strsvrstart`, `src/streamsvr.c` lines
-//!   676-678). So `serial://x` and `file://x` clash in C and not here, and two serial
-//!   texts that give the same port and settings (one with the default rate, one with
-//!   the rate written) clash here and not in C.
+//! - KD-SV1: the start checks the paths before it opens any stream, and two file paths
+//!   clash when they name one file, whatever their text. C checks and opens stream by
+//!   stream (`strsvrstart`, `src/streamsvr.c` lines 675-696): it refuses only an
+//!   output whose path text, without the scheme and cut at the first `::`, is the
+//!   input text (lines 676-678), and it opens the logs with no check (lines 697-700).
+//!   So C empties the input file when an output or the log of an output names it by
+//!   another text (`./a`, a relative path, a link), lets two outputs or logs write one
+//!   file, and has emptied the earlier outputs when a later output fails its check.
+//!   The port refuses each of these before any open:
+//!   [`Error::OutputPath`](crate::Error::OutputPath) for an output that names the
+//!   input, [`Error::SameFile`](crate::Error::SameFile) for two other streams or logs.
+//!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
+//!   C and not here, and two serial texts that give the same port and settings (one
+//!   with the default rate, one with the rate written) clash here and not in C. Limits
+//!   of the file compare: a path that names no regular file (a folder, a device such
+//!   as `/dev/null`, a pipe), or that the system cannot look up, is left out, and its
+//!   open gives its error. An existing file is known on Unix by its device and inode
+//!   number, so every link is found; on other systems by its canonical path
+//!   (`std::fs::canonicalize`), so symbolic links and letter case are found and hard
+//!   links are not. A file that does not exist yet is known by the nearest folder
+//!   above it that exists and the names below that folder, with `.` and `..` applied:
+//!   two names of one new file that differ only in letter case or Unicode form on a
+//!   file system that ignores these, or a symbolic link whose target does not exist,
+//!   are not found, and both streams write the one new file. A file that another
+//!   program makes, moves or links between the check and the open is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
 //!   that is not a file, and a log that cannot open are start errors. C opens no log
 //!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
@@ -204,8 +224,8 @@ const MAX_OUTPUTS: usize = 4;
 impl ServerConfig {
     /// Checks the configuration without opening a stream: the number of outputs, the
     /// relay back and the logs (KD-SV2 of [`crate::server`]). [`StreamServer::start`]
-    /// and [`StreamServer::start_streams`] run it first. The output path check comes
-    /// later, with the opens, as in C.
+    /// and [`StreamServer::start_streams`] run it first. The file check of
+    /// [`StreamServer::start`] comes after it, before any open (KD-SV1).
     ///
     /// # Errors
     ///
@@ -711,20 +731,27 @@ pub struct StreamServer {
 }
 
 impl StreamServer {
-    /// Opens the paths of `config` and starts the server.
+    /// Checks `config`, compares the files of its paths, then opens the paths and
+    /// starts the server.
     ///
-    /// The input opens first, then each output in order: the path check (KD-SV1) and
-    /// the open, as C does stream by stream (`src/streamsvr.c` lines 675-696); then
-    /// the logs (KD-SV2). The input opens for [`Direction::Input`], an output and a log
-    /// for [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
-    /// connects at its first read or write. A stream or a log that cannot open is an
-    /// error, and the streams opened before it are closed.
+    /// 1. [`ServerConfig::check`].
+    /// 2. The file check (KD-SV1): an output whose path is the input path or names the
+    ///    input file, and any two streams or logs that name one file, are refused.
+    ///    Nothing is opened, made or emptied before this check passes.
+    /// 3. The opens: the input, then each output in order, then the logs (KD-SV2). The
+    ///    input opens for [`Direction::Input`], an output and a log for
+    ///    [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
+    ///    connects at its first read or write. A stream or a log that cannot open is an
+    ///    error, and the streams opened before it are closed; a file of an output or log
+    ///    opened before it is made or emptied already, as in C (`src/streamsvr.c` lines
+    ///    691-695).
     ///
     /// # Errors
     ///
     /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
-    /// is the input path; the errors of [`open_stream`], also for a log; [`Error::Io`]
-    /// when a thread cannot start.
+    /// is the input path or names the input file; [`Error::SameFile`] for two other
+    /// streams or logs that name one file; the errors of [`open_stream`], also for a
+    /// log; [`Error::Io`] when a thread cannot start.
     pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
         config.check()?;
         check_files(&config)?;

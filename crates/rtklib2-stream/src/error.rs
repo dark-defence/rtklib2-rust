@@ -76,13 +76,13 @@ pub enum Error {
     /// The relay back names no output. Holds the number (outputs count from 1).
     RelayBack(usize),
     /// An output path is the input path, or names the input file (C `output path
-    /// error`, `src/streamsvr.c` line 679; KD-SV1 of [`crate::server`]). Holds the number of the output, from
-    /// 1.
+    /// error`, `src/streamsvr.c` line 679; KD-SV1 of [`crate::server`]). Holds the
+    /// number of the output, from 1.
     OutputPath(usize),
-    /// Two streams or logs of the server name one file (KD-SV1 of [`crate::server`]);
-    /// an output that names the input file is [`Error::OutputPath`]. Holds both, the
-    /// first in the order input, outputs, input log, output logs, and the path text of
-    /// the second.
+    /// Two streams or logs of the server name one file (KD-SV1 of
+    /// [`crate::server`]); an output that names the input file is
+    /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs, input
+    /// log, output logs, and the path text of the second.
     SameFile {
         /// The first of the two.
         first: FileRole,
