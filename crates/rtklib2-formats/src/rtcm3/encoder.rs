@@ -3,12 +3,17 @@
 //! The RTCM 3 encoder: the state of C `rtcm_t` for encoding and the dispatch of
 //! `encode_rtcm3`.
 
+use super::eph::{
+    EphemerisTables, FNAV_CODE, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
+};
 use super::frame::Rtcm3Frame;
 use super::station::{
     STATION_ID_BITS, StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
 use crate::navmsg::bits::BitWriter;
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
+use rtklib2_core::sat::{Satellite, System};
 
 /// Largest station id: the id has 12 bits (`setbitu(...,12,rtcm->staid)`,
 /// `src/rtcm3e.c:535`).
@@ -21,8 +26,14 @@ const REASON_STATION_ID: &str = "station id is above 4095";
 /// (`src/rtcm3e.c:2704-2827`).
 const REASON_NUMBER: &str = "no encoder for this message number";
 
-/// Encodes RTCM 3 messages. It holds the state that C keeps in one `rtcm_t` for encoding,
-/// the station id and the station data, and writes a message as a [`Rtcm3Frame`].
+/// The reason of the error of an ephemeris message with no record to write: C gives no frame
+/// when the last satellite is of another system or its table slot holds another satellite
+/// (`src/rtcm3e.c:826-828`, `897-899`).
+pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite for this message";
+
+/// Encodes RTCM 3 messages. It holds the state that C keeps in one `rtcm_t` for encoding:
+/// the station id, the station data and the last ephemeris records. It writes a message
+/// as a [`Rtcm3Frame`].
 ///
 /// A new encoder has the station id 0 and [`StationInfo::default`] (C `init_rtcm`,
 /// `src/rtcm.c:66-135`). The id of the encoder is the one that is written, as C
@@ -45,6 +56,13 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// GPS 1, GLONASS 1, Galileo 0, reference station 0 (`536-540`). Message 1006 adds the
 /// antenna height in units of 0.0001 m, rounded, when it is 0 to 6.5535 m, else 0
 /// (`558-563`).
+///
+/// Messages 1019 (GPS), 1020 (GLONASS), 1042 (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV) and
+/// 1046 (Galileo I/NAV) write the last record that
+/// [`set_ephemeris`](Rtcm3Encoder::set_ephemeris) or
+/// [`set_glonass_ephemeris`](Rtcm3Encoder::set_glonass_ephemeris) stored, as C writes
+/// `rtcm->nav.eph` and `rtcm->nav.geph` for `rtcm->ephsat`. They give [`Error::Rtcm3`] where C
+/// writes no frame: no record, or a satellite of another system.
 ///
 /// ```
 /// use rtklib2_formats::rtcm3::{Rtcm3Encoder, StationInfo};
@@ -79,12 +97,25 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 ///   for each bad sequence of 1 to 3 bytes. Each mark is written as the 3 bytes EF BF BD, so the
 ///   bytes differ from C and the count can grow; a text that grows above 31 bytes loses its end.
 ///   C writes the bytes as they were decoded (`src/rtcm3e.c:594-596`; 1008 and 1033 alike).
+/// - KD-RW7: an ephemeris value that is NaN or infinite, or whose rounded value does not fit
+///   the 32-bit integer of C (`int`, and `uint32_t` for `e` and the square root of `a`), gives
+///   [`Error::Rtcm3`] and no frame. C casts such a value (`ROUND` and `ROUND_U`,
+///   `src/rtcm3e.c:62-63`; `(int)floor` of `NT`, `912`); the result of that cast is
+///   undefined in C. A value that fits the integer but not its field is written as C writes
+///   it: the low bits of the field, and in a signed field the sign bit of the value
+///   (`setbits`, `src/rtkcmn.c:878-882`). A week or a GLONASS channel so near the `i32`
+///   limits that the `int` arithmetic of C overflows (undefined in C; `src/rtcm3e.c:900`,
+///   `1168`, `1238`) keeps the low bits of the exact result.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
     pub(super) station_id: u16,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
+    /// C `rtcm->nav.eph` and `rtcm->nav.geph`.
+    pub(super) ephemerides: EphemerisTables,
+    /// C `rtcm->ephsat`: the satellite of the last stored ephemeris.
+    pub(super) ephemeris_satellite: Option<Satellite>,
 }
 
 impl Rtcm3Encoder {
@@ -122,16 +153,48 @@ impl Rtcm3Encoder {
         &self.station
     }
 
+    /// Stores a Kepler ephemeris and makes its satellite the one that the ephemeris messages
+    /// write (C `rtcm->nav.eph[sat-1]` and `rtcm->ephsat`, as `src/streamsvr.c:213-217`).
+    ///
+    /// A Galileo record whose `code` has the F/NAV bit (bit 1 or bit 8) goes to the table of
+    /// message 1045, any other to the table of message 1046 (C `set`,
+    /// `util/rnx2rtcm/rnx2rtcm.c:136`).
+    ///
+    /// The record of the other Galileo message of that satellite stays, as the stream server
+    /// of C keeps it (`src/streamsvr.c:215`); C `rnx2rtcm` clears it
+    /// (`util/rnx2rtcm/rnx2rtcm.c:140-141`).
+    pub fn set_ephemeris(&mut self, ephemeris: Ephemeris) {
+        let satellite = ephemeris.satellite;
+        let fnav = satellite.system() == System::Galileo && ephemeris.code & FNAV_CODE != 0;
+        self.ephemerides.put_kepler(ephemeris, fnav);
+        self.ephemeris_satellite = Some(satellite);
+    }
+
+    /// Stores a GLONASS ephemeris and makes its satellite the one that the ephemeris messages
+    /// write (C `rtcm->nav.geph[prn-1]` and `rtcm->ephsat`, as `src/streamsvr.c:209-211`).
+    ///
+    /// A record of a satellite of another system is ignored and the encoder does not change,
+    /// as C skips it (`util/rnx2rtcm/rnx2rtcm.c:156`).
+    pub fn set_glonass_ephemeris(&mut self, ephemeris: GlonassEphemeris) {
+        if ephemeris.satellite.system() != System::Glonass {
+            return;
+        }
+        self.ephemeris_satellite = Some(ephemeris.satellite);
+        self.ephemerides.put_glonass(ephemeris);
+    }
+
     /// Encodes the message `number` from the state of the encoder and makes its frame
     /// (C `encode_rtcm3` and `gen_rtcm3`, `src/rtcm.c:383-421`).
     ///
     /// `sync` is the multiple message bit of observation messages (C `sync` of
-    /// `gen_rtcm3`); station messages do not write it.
+    /// `gen_rtcm3`); station and ephemeris messages do not write it.
     ///
-    /// Gives [`Error::Rtcm3`] for a number with no encoder, for a station position that
-    /// messages 1005 and 1006 cannot write (KD-RW2), and for a payload above 1023 bytes.
+    /// Gives [`Error::Rtcm3`] for a number with no encoder, for an ephemeris message with no
+    /// record to write or with a value of KD-RW7, for a station position that messages 1005
+    /// and 1006 cannot write (KD-RW2), and for a payload above 1023 bytes.
     pub fn encode(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
-        // C uses `sync` in the station encoders only for the trace (`src/rtcm3e.c:532`).
+        // C uses `sync` in the station and ephemeris encoders only for the trace
+        // (`src/rtcm3e.c:532`, `824`).
         let _ = sync;
         let mut writer = BitWriter::new();
         match number {
@@ -141,6 +204,12 @@ impl Rtcm3Encoder {
             TYPE_1008 => self.encode_1008(&mut writer),
             TYPE_1033 => self.encode_1033(&mut writer),
             TYPE_1230 => self.encode_1230(&mut writer),
+            TYPE_1019 => self.encode_1019(&mut writer)?,
+            TYPE_1044 => self.encode_1044(&mut writer)?,
+            TYPE_1020 => self.encode_1020(&mut writer)?,
+            TYPE_1042 => self.encode_1042(&mut writer)?,
+            TYPE_1045 => self.encode_1045(&mut writer)?,
+            TYPE_1046 => self.encode_1046(&mut writer)?,
             _ => {
                 return Err(Error::Rtcm3 {
                     number,
