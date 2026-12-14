@@ -58,6 +58,10 @@ pub enum Error {
         /// Number of rows (C `nv`), with the baseline length row when there is one.
         count: usize,
     },
+    /// A value of the input or of the result is not finite (NaN or infinity).
+    /// [`Rtk::solve`](crate::rtk::Rtk::solve) gives it and keeps the state of before the
+    /// call (known difference D20 of `rtklib2_core::rtk`).
+    NotFinite,
 }
 
 impl fmt::Display for Error {
@@ -88,6 +92,7 @@ impl fmt::Display for Error {
             Error::TooFewDoubleDifferences { count } => {
                 write!(f, "not enough double differences: {count}")
             }
+            Error::NotFinite => f.write_str("value is not finite"),
         }
     }
 }
@@ -124,5 +129,6 @@ mod tests {
             Error::TooFewDoubleDifferences { count: 3 }.to_string(),
             "not enough double differences: 3"
         );
+        assert_eq!(Error::NotFinite.to_string(), "value is not finite");
     }
 }
