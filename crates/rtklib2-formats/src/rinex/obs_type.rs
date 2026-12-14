@@ -5,14 +5,14 @@
 //! A type is a kind (`C`, `L`, `D`, `S`) and a signal. C keeps the type as text in
 //! `tobs` and looks the kind letter up in `obscodes` (`CLDS`, `src/rinex.c:139`). Its
 //! writer has a `switch` on the first letter with the cases `C`, `P`, `L`, `D` and `S`
-//! and no default (`src/rinex.c:2553-2570`), so a text of another letter writes no field.
-//! Here a type that the writer cannot write cannot be built (known difference KD-O3 of
-//! [`write_obs`](super::write_obs)).
+//! and no default (`src/rinex.c:2553-2570`), so a text of another letter writes no
+//! field. Here a type that the writer cannot write cannot be built (known difference
+//! KD-O3 of [`write_obs`](super::write_obs)).
 //!
 //! * [`ObservationType`]: RINEX 3 type, kind and RINEX 3.04 code (`C1C`).
-//! * [`ObservationTypeV2`]: RINEX 2 name (`C1`, `P2`, `LA`). A name is no pair of kind and
-//!   code: the one list of a RINEX 2 header serves every system (`P1` is `1W` of GPS and
-//!   `1P` of GLONASS, `src/rinex.c:270-273`).
+//! * [`ObservationTypeV2`]: RINEX 2 name (`C1`, `P2`, `LA`). A name is no pair of kind
+//!   and code: the one list of a RINEX 2 header serves every system (`P1` is `1W` of
+//!   GPS and `1P` of GLONASS, `src/rinex.c:270-273`).
 
 use core::fmt;
 use core::str::FromStr;
@@ -54,7 +54,8 @@ impl ObservationKind {
         }
     }
 
-    /// The kind of a type letter. `C` and `P` are pseudoranges (`src/rinex.c:2554-2555`).
+    /// The kind of a type letter. `C` and `P` are pseudoranges
+    /// (`src/rinex.c:2554-2555`).
     /// Any other letter gives `None` (the reader gives no value for it, a difference
     /// from C, see [`read_obs`](super::read_obs)).
     pub(crate) fn from_letter(letter: u8) -> Option<ObservationKind> {
