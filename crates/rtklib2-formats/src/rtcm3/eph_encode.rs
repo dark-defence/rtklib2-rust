@@ -23,8 +23,9 @@
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, round_i64};
 use super::eph::{
-    FIT_1019_H, FIT_1044_H, P2_5, P2_6, P2_19, P2_29, P2_31, P2_33, P2_34, P2_43, P2_46, P2_50,
-    P2_55, P2_59, P2_66, QZSS_PRN_OFFSET, TIME_UNIT_16, TYPE_1019, TYPE_1044,
+    FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET, P2_5, P2_6, P2_19, P2_29, P2_31, P2_32, P2_33,
+    P2_34, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66, QZSS_PRN_OFFSET, TIME_UNIT_16, TIME_UNIT_60,
+    TYPE_1019, TYPE_1044, TYPE_1045, TYPE_1046,
 };
 use super::frame::NUMBER_BITS;
 use crate::Error;
@@ -35,6 +36,9 @@ use rtklib2_core::time::Time;
 
 /// The GPS week field has 10 bits (`eph->week%1024`, `src/rtcm3e.c:829`, `1099`).
 const GPS_WEEK_MODULO: i32 = 1024;
+
+/// The Galileo week field has 12 bits (`(eph->week-1024)%4096`, `src/rtcm3e.c:1168`, `1238`).
+const GALILEO_WEEK_MODULO: i32 = 4096;
 
 /// The reason of the error for a value that the rounded field cannot hold.
 const REASON_FIELD: &str = "ephemeris value is outside the field of the message";
@@ -180,14 +184,14 @@ fn gps_tow(time: Time) -> f64 {
     time.to_gps_week().1
 }
 
-/// The first group delay of a record (C `tgd[0]`).
-fn tgd_first(eph: &Ephemeris) -> f64 {
+/// The group delays of a record (C `tgd[0]` and `tgd[1]`).
+fn group_delays(eph: &Ephemeris) -> [f64; 2] {
     match eph.group_delay {
-        GroupDelay::Tgd(tgd) => tgd,
-        GroupDelay::Galileo { e1_e5a, .. } => e1_e5a,
-        GroupDelay::BeiDou { tgd1, .. } => tgd1,
-        // The other kinds have no `tgd[0]` of the Kepler record: C holds 0 there.
-        _ => 0.0,
+        GroupDelay::Tgd(tgd) => [tgd, 0.0],
+        GroupDelay::Galileo { e1_e5a, e1_e5b } => [e1_e5a, e1_e5b],
+        GroupDelay::BeiDou { tgd1, tgd2 } => [tgd1, tgd2],
+        // The other kinds have no group delay of the Kepler record: C holds 0 there.
+        _ => [0.0, 0.0],
     }
 }
 
@@ -199,7 +203,7 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &GPS_SCALES)?;
         let toe = r.round(eph.toes / TIME_UNIT_16)?;
         let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_16)?;
-        let tgd = r.round(tgd_first(eph) / P2_31)?;
+        let tgd = r.round(group_delays(eph)[0] / P2_31)?;
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1019));
         writer.unsigned(6, u32::from(eph.satellite.prn()));
         writer.unsigned(10, (eph.week % GPS_WEEK_MODULO) as u32);
@@ -230,7 +234,7 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &GPS_SCALES)?;
         let toe = r.round(eph.toes / TIME_UNIT_16)?;
         let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_16)?;
-        let tgd = r.round(tgd_first(eph) / P2_31)?;
+        let tgd = r.round(group_delays(eph)[0] / P2_31)?;
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1044));
         writer.unsigned(4, u32::from(eph.satellite.prn()) - QZSS_PRN_OFFSET);
         writer.unsigned(16, toc as u32);
@@ -249,6 +253,70 @@ impl Rtcm3Encoder {
         writer.unsigned(10, eph.iodc as u32);
         writer.unsigned(1, u32::from(eph.fit > FIT_1044_H[0]));
         Ok(())
+    }
+}
+
+impl Rtcm3Encoder {
+    /// Message 1045: the Galileo F/NAV ephemeris (C `encode_type1045`,
+    /// `src/rtcm3e.c:1156-1224`).
+    pub(super) fn encode_1045(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        let (eph, bgd) = self.write_galileo(writer, TYPE_1045, true)?;
+        writer.signed(10, bgd[0]);
+        // E5a health and data validity (`src/rtcm3e.c:1191-1192`).
+        writer.unsigned(2, (eph.svh >> 4) & 3);
+        writer.unsigned(1, (eph.svh >> 3) & 1);
+        // Reserved (`src/rtcm3e.c:1221`).
+        writer.unsigned(7, 0);
+        Ok(())
+    }
+
+    /// Message 1046: the Galileo I/NAV ephemeris (C `encode_type1046`,
+    /// `src/rtcm3e.c:1226-1298`).
+    pub(super) fn encode_1046(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        let (eph, bgd) = self.write_galileo(writer, TYPE_1046, false)?;
+        writer.signed(10, bgd[0]);
+        writer.signed(10, bgd[1]);
+        // E5b and E1 health and data validity (`src/rtcm3e.c:1261-1264`).
+        writer.unsigned(2, (eph.svh >> 7) & 3);
+        writer.unsigned(1, (eph.svh >> 6) & 1);
+        writer.unsigned(2, (eph.svh >> 1) & 3);
+        writer.unsigned(1, eph.svh & 1);
+        Ok(())
+    }
+
+    /// Writes the fields of 1045 and 1046 up to the rate of the ascending node, which are
+    /// the same (`src/rtcm3e.c:1193-1217`, `1265-1289`). Gives the record and the rounded
+    /// group delays `bgd1` and `bgd2` (`1189-1190`, `1259-1260`).
+    fn write_galileo(
+        &self,
+        writer: &mut BitWriter,
+        number: u16,
+        fnav: bool,
+    ) -> Result<(&Ephemeris, [i32; 2]), Error> {
+        let eph = self.stored_kepler(number, System::Galileo, fnav)?;
+        let r = Rounder { number };
+        let k = Kepler::new(&r, eph, &GALILEO_SCALES)?;
+        let toe = r.round(eph.toes / TIME_UNIT_60)?;
+        let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_60)?;
+        let [bgd1, bgd2] = group_delays(eph);
+        let bgd = [r.round(bgd1 / P2_32)?, r.round(bgd2 / P2_32)?];
+        writer.unsigned(NUMBER_BITS, u32::from(number));
+        writer.unsigned(6, u32::from(eph.satellite.prn()));
+        // "gst-week = gal-week - 1024" (`src/rtcm3e.c:1168`).
+        writer.unsigned(
+            12,
+            ((eph.week - GALILEO_WEEK_OFFSET) % GALILEO_WEEK_MODULO) as u32,
+        );
+        writer.unsigned(10, eph.iode as u32);
+        writer.unsigned(8, u32::from(eph.sva));
+        writer.signed(14, k.idot);
+        writer.unsigned(14, toc as u32);
+        writer.signed(6, k.clock[2]);
+        writer.signed(21, k.clock[1]);
+        writer.signed(31, k.clock[0]);
+        writer.signed(16, k.crs);
+        write_orbit(writer, &k, toe, 14);
+        Ok((eph, bgd))
     }
 }
 
