@@ -1,12 +1,12 @@
 //! Guard: files in Git hold no internal project text.
 //!
 //! The test walks fixed places of the workspace, reads each file and looks for words and
-//! ids that a user of the library has no use for: task keys, plan ids, role words, names of
-//! local rule files. Each hit prints as `path:line: rule match`. The words that the test
-//! searches for are data of the test; this file is left out of the walk.
+//! ids that a user of the library has no use for, such as task keys, plan ids, role words
+//! and names of local rule files. Each hit prints as `path:line: rule match`. The words
+//! that the test searches for are data of the test; this file is left out of the walk.
 //!
-//! No `git` call and no process: the walk reads folders by `std::fs`, sorted by path.
-//! A missing fixed file fails the test.
+//! No `git` call and no child process: the walk reads folders by `std::fs`; the file
+//! list is sorted by path. A missing fixed file fails the test.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,7 +104,7 @@ struct Hit {
 /// line, the line folded to ASCII lower case (same length), the start.
 type Matcher = fn(&[u8], &[u8], usize) -> Option<usize>;
 
-/// Role words (whole words, case-insensitive, with an optional plural `s`).
+/// Role and process words (whole words, case-insensitive, with an optional plural `s`).
 const WORDS: [&str; 10] = [
     "planner",
     "coordinator",
@@ -203,6 +203,16 @@ fn digits_end(line: &[u8], i: usize) -> usize {
         + i
 }
 
+/// End of `X<digits>.<digits>` at `i`, where `X` is `letter`.
+fn dotted_end(line: &[u8], i: usize, letter: u8) -> Option<usize> {
+    if line[i] != letter {
+        return None;
+    }
+    let a = digits_end(line, i + 1);
+    let b = digits_end(line, a + 1);
+    (a > i + 1 && line.get(a) == Some(&b'.') && b > a + 1).then_some(b)
+}
+
 /// Plan id: `WP` and digits, or `P`, digits, `.`, digits (whole token).
 fn plan_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
     if !edge_before(line, i) {
@@ -212,9 +222,7 @@ fn plan_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
         let e = digits_end(line, i + 2);
         (e > i + 2).then_some(e)
     } else if line[i] == b'P' {
-        let a = digits_end(line, i + 1);
-        let b = digits_end(line, a + 1);
-        (a > i + 1 && line.get(a) == Some(&b'.') && b > a + 1).then_some(b)
+        dotted_end(line, i, b'P')
     } else {
         None
     };
@@ -242,11 +250,14 @@ fn word_then(
     rest(e + 1).filter(|&end| edge_after(low, end))
 }
 
+/// Least number of digits of a comment id.
+const COMMENT_ID_DIGITS: usize = 4;
+
 /// Comment id: `comment` or `comments`, one blank, four or more digits.
 fn comment_id(_line: &[u8], low: &[u8], i: usize) -> Option<usize> {
     word_then(low, i, "comment", |s| {
         let e = digits_end(low, s);
-        (e >= s + 4).then_some(e)
+        (e >= s + COMMENT_ID_DIGITS).then_some(e)
     })
 }
 
@@ -260,12 +271,10 @@ fn question_id(line: &[u8], low: &[u8], i: usize) -> Option<usize> {
 
 /// Dotted id: `A`, digits, `.`, digits (whole token).
 fn dotted_id(line: &[u8], _low: &[u8], i: usize) -> Option<usize> {
-    if !edge_before(line, i) || line[i] != b'A' {
+    if !edge_before(line, i) {
         return None;
     }
-    let a = digits_end(line, i + 1);
-    let b = digits_end(line, a + 1);
-    (a > i + 1 && line.get(a) == Some(&b'.') && b > a + 1 && edge_after(line, b)).then_some(b)
+    dotted_end(line, i, b'A').filter(|&e| edge_after(line, e))
 }
 
 /// The rules in order: id and matcher.
@@ -312,14 +321,18 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
 /// text of a line.
 const ALLOWED: &[(&str, &str, usize)] = &[];
 
-/// Removes the hits that `allowed` lists. Returns the rest and a message for each entry
-/// whose count differs from the real number of hits.
+/// Removes the hits of the pairs that `allowed` lists with the exact count. Returns the
+/// rest and a message for each entry that is stale: its count is 0 or differs from the
+/// real number of hits. The hits of a stale entry stay in the rest.
 fn apply_allowed(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> (Vec<Hit>, Vec<String>) {
     let listed = |h: &Hit, path: &str, rule: &str| h.path == path && h.rule == rule;
     let mut stale = Vec::new();
+    let mut passed = Vec::new();
     for &(path, rule, count) in allowed {
         let found = hits.iter().filter(|h| listed(h, path, rule)).count();
-        if found != count {
+        if count > 0 && found == count {
+            passed.push((path, rule));
+        } else {
             stale.push(format!(
                 "allow entry {path} {rule}: lists {count}, found {found}"
             ));
@@ -327,7 +340,7 @@ fn apply_allowed(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> (Vec<Hit>, 
     }
     let rest = hits
         .into_iter()
-        .filter(|h| !allowed.iter().any(|&(p, r, _)| listed(h, p, r)))
+        .filter(|h| !passed.iter().any(|&(p, r)| listed(h, p, r)))
         .collect();
     (rest, stale)
 }
@@ -467,9 +480,14 @@ fn allow_entry_needs_the_exact_count() {
     };
     let hits = || vec![hit(1), hit(2)];
     assert!(report(hits(), &[("a.rs", "G1", 2)]).is_empty());
-    assert_eq!(report(hits(), &[("a.rs", "G1", 1)]).len(), 1);
-    assert_eq!(report(hits(), &[("a.rs", "G1", 3)]).len(), 1);
+    for entry in [("a.rs", "G1", 1), ("a.rs", "G1", 3), ("a.rs", "G1", 0)] {
+        let lines = report(hits(), &[entry]);
+        assert_eq!(lines.len(), 3, "{entry:?}");
+        assert!(lines[0].starts_with("a.rs:1: G1 "), "{entry:?}");
+        assert!(lines[2].starts_with("allow entry a.rs G1:"), "{entry:?}");
+    }
     assert_eq!(report(hits(), &[("b.rs", "G1", 1)]).len(), 3);
+    assert_eq!(report(hits(), &[("b.rs", "G1", 0)]).len(), 3);
     assert_eq!(report(hits(), &[]).len(), 2);
 }
 
@@ -491,10 +509,20 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
     }
 }
 
+/// Removes a folder when dropped, also when the test panics. A failed remove is ignored.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn walk_skips_build_output_folders() {
     let base = std::env::temp_dir().join(format!("public_text_walk_{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
+    let _cleanup = RemoveOnDrop(base.clone());
     for dir in ["part/target/deep", "part/targets", "part/src"] {
         fs::create_dir_all(base.join(dir)).expect("make folder");
     }
@@ -509,7 +537,6 @@ fn walk_skips_build_output_folders() {
     }
     let mut out = Vec::new();
     walk(&base, "part", keep_sources, &mut out);
-    fs::remove_dir_all(&base).expect("remove folder");
     out.sort();
     assert_eq!(out, ["part/src/c.rs", "part/targets/e.rs"]);
 }
