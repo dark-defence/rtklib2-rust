@@ -39,7 +39,8 @@
 //!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
 //!   line has no length limit; C writes it into a buffer of 1024 bytes with no bound
 //!   check (`app/consapp/str2str/str2str.c` line 293, `src/streamsvr.c` line 780).
-//!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`.
+//!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`; a second that
+//!   prints as 60 goes to the next minute (KD-TX1 of `rtklib2_core::time`).
 
 use std::fmt;
 use std::io::Write;

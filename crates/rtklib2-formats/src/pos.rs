@@ -58,6 +58,9 @@
 //!   (`app/consapp/rnx2rtkp/rnx2rtkp.c:115`), so this case does not occur in C runs.
 //! - The week rollover (see below) at the largest `i32` week prints the week as a
 //!   number one above it; C overflows an `int` there, which is undefined.
+//! - The date and time text of the lines `obs start` and `obs end`: where C prints second
+//!   `60.0` (`time2str`, `src/postpos.c:174-177`), the writer prints second `00.0` of the
+//!   next minute. Known difference KD-TX1 of [`Time::to_calendar_for_text`].
 //!
 //! ```
 //! use rtklib2_core::spp::{Solution, SolutionStatus};
