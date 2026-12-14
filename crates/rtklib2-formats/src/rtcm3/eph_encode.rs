@@ -323,7 +323,7 @@ impl Rtcm3Encoder {
         // "gst-week = gal-week - 1024" (`src/rtcm3e.c:1168`).
         writer.unsigned(
             12,
-            ((eph.week - GALILEO_WEEK_OFFSET) % GALILEO_WEEK_MODULO) as u32,
+            (eph.week.wrapping_sub(GALILEO_WEEK_OFFSET) % GALILEO_WEEK_MODULO) as u32,
         );
         writer.unsigned(10, eph.iode as u32);
         writer.unsigned(8, u32::from(eph.sva));
@@ -394,7 +394,7 @@ impl Rtcm3Encoder {
                 reason: REASON_EPHEMERIS,
             })?;
         let r = Rounder { number: TYPE_1020 };
-        let fcn = eph.channel + CHANNEL_OFFSET;
+        let fcn = eph.channel.wrapping_add(CHANNEL_OFFSET);
         // Time of frame within the day (UTC(SU) = UTC + 3 h) and the day number `NT`.
         let frame_time = eph.tof.gps_to_utc() + GLONASS_AHEAD_UTC_S;
         let ep = frame_time.to_calendar();
@@ -402,9 +402,15 @@ impl Rtcm3Encoder {
         // Day number since January 1 of the leap year (`src/rtcm3e.c:909-912`).
         let leap_year =
             floor_i64(ep[0] / LEAP_CYCLE_YEARS).ok_or_else(|| r.error())? as f64 * LEAP_CYCLE_YEARS;
-        let leap_start =
-            Time::from_calendar([leap_year, 1.0, 1.0, 0.0, 0.0, 0.0]).map_err(|_| r.error())?;
-        let nt = floor_i64((frame_time - leap_start) / DAY_S + 1.0).ok_or_else(|| r.error())?;
+        // C `epoch2time` gives the time 0 (1970-01-01 00:00:00) for a year outside 1970 to
+        // 2099 (`src/rtkcmn.c:1626`): `NT` of a frame time in 1970, 1971 or from 2100 on
+        // counts from 1970. `Time::from_parts(0, 0.0)` is `Ok`.
+        let leap_start = Time::from_calendar([leap_year, 1.0, 1.0, 0.0, 0.0, 0.0])
+            .or_else(|_| Time::from_parts(0, 0.0))
+            .map_err(|_| r.error())?;
+        let nt = floor_i64((frame_time - leap_start) / DAY_S + 1.0)
+            .and_then(|days| i32::try_from(days).ok())
+            .ok_or_else(|| r.error())?;
         // Index of the time interval within the day (`src/rtcm3e.c:915-917`).
         let ep_toe = (eph.toe.gps_to_utc() + GLONASS_AHEAD_UTC_S).to_calendar();
         let tb = r.round((ep_toe[3] * HOUR_S + ep_toe[4] * MINUTE_S + ep_toe[5]) / TB_UNIT_S)?;
@@ -587,11 +593,16 @@ mod tests {
         get_bitu(bytes, pos, len).unwrap()
     }
 
-    /// The frame bytes of message `number` of a stored Kepler record.
-    fn bytes_of(eph: Ephemeris, number: u16) -> Vec<u8> {
+    /// A new encoder that holds a Kepler record.
+    fn encoder_with(eph: Ephemeris) -> Rtcm3Encoder {
         let mut encoder = Rtcm3Encoder::new();
         encoder.set_ephemeris(eph);
-        encoder.encode(number, false).unwrap().to_bytes()
+        encoder
+    }
+
+    /// The frame bytes of message `number` of a stored Kepler record.
+    fn bytes_of(eph: Ephemeris, number: u16) -> Vec<u8> {
+        encoder_with(eph).encode(number, false).unwrap().to_bytes()
     }
 
     /// The scale constants of C that are not exact powers of two have the bits of their C
@@ -663,6 +674,47 @@ mod tests {
         let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
         // 960: gamn 241/11, sign then magnitude: 2 (1).
         assert_eq!(field(&bytes, 241, 11), 2);
+    }
+
+    /// A week or a channel so near the `i32` limits that the `int` arithmetic of C overflows
+    /// (undefined in C) keeps the low bits of the exact result, and does not panic in debug.
+    /// By hand: `i32::MIN - 1024` is 2^31 - 1024 modulo 2^32, and that modulo 4096 is 3072;
+    /// `i32::MAX + 7` is `i32::MIN + 6`, whose low 5 bits are 6. The field positions are
+    /// the C indices of `src/rtcm3e.c:1193-1195` and `938-940`.
+    #[test]
+    fn int_overflow_keeps_the_low_bits() {
+        let mut galileo = record(System::Galileo, 7);
+        galileo.code = FNAV_CODE;
+        galileo.week = i32::MIN;
+        let bytes = bytes_of(galileo, TYPE_1045);
+        assert_eq!(field(&bytes, 42, 12), 3072);
+        let mut glonass = glonass_record();
+        glonass.channel = i32::MAX;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_ephemeris(glonass);
+        let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
+        assert_eq!(field(&bytes, 42, 5), 6);
+        let mut beidou = record(System::BeiDou, 5);
+        beidou.toc = Time::from_parts(i64::MIN, 0.0).unwrap();
+        assert!(encoder_with(beidou).encode(TYPE_1042, false).is_ok());
+    }
+
+    /// A GLONASS frame time in 2100 gives the day number of C: `epoch2time` gives the time 0
+    /// for the year 2100 (`src/rtkcmn.c:1626`), so `NT` counts from 1970-01-01. By hand: the
+    /// GPS time 4102434018 s minus 18 s leap seconds plus 10800 s is 2100-01-01 00:00:00,
+    /// 4102444800 s after 1970; 4102444800 / 86400 + 1 = 47483, whose low 11 bits are 379.
+    #[test]
+    fn glonass_frame_time_after_2099_counts_from_1970() {
+        let mut glonass = glonass_record();
+        let time = Time::from_parts(4_102_434_018, 0.0).unwrap();
+        glonass.tof = time;
+        glonass.toe = time;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_ephemeris(glonass);
+        let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
+        assert_eq!(field(&bytes, 51, 5), 0, "tk_h");
+        assert_eq!(field(&bytes, 56, 6), 0, "tk_m");
+        assert_eq!(field(&bytes, 292, 11), 379, "NT");
     }
 
     /// The messages that give a frame for the last stored record, among the six.
