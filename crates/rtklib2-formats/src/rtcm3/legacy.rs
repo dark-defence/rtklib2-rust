@@ -19,7 +19,7 @@
 //! `427`, `674`, `729`). The port does the same.
 
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
-use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
+use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::bits::Cursor;
 use rtklib2_core::consts::{CLIGHT, FREQL1, FREQL2};
@@ -37,10 +37,6 @@ pub(super) const TYPE_1010: u16 = 1010;
 pub(super) const TYPE_1011: u16 = 1011;
 pub(super) const TYPE_1012: u16 = 1012;
 
-/// Bit position of the first field after the message number (`i=24`, then `i+=12`,
-/// `src/rtcm3.c:305`, `309`).
-const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
-
 /// Width of the station id (`src/rtcm3.c:312`).
 const STATION_ID_BITS: usize = 12;
 
@@ -54,12 +50,6 @@ const TIME_STEP: f64 = 0.001;
 /// Two times of an epoch are the same when they differ by at most this (s)
 /// (`fabs(tt)>1E-9`, `src/rtcm3.c:370`).
 const SAME_TIME: f64 = 1e-9;
-
-/// The reason of an error for a message that is too short.
-const REASON_LENGTH: &str = "length error";
-
-/// The reason of an error for a message of another station.
-const REASON_STATION: &str = "station id invalid";
 
 /// Width of the satellite number (`src/rtcm3.c:352`).
 const PRN_BITS: usize = 6;
@@ -290,14 +280,6 @@ fn read_satellite(
     Some((band1, Some(band2)))
 }
 
-/// The length error of message `number`.
-fn length_error(number: u16) -> Error {
-    Error::Rtcm3 {
-        number,
-        reason: REASON_LENGTH,
-    }
-}
-
 impl Rtcm3Decoder {
     /// Decodes a message 1001 to 1004 or 1009 to 1012 (`src/rtcm3.c:2742-2753`). The result
     /// is [`Rtcm3Output::Epoch`] when C returns 1 (the epoch is complete) and
@@ -342,12 +324,7 @@ impl Rtcm3Decoder {
             return Err(length_error(number));
         };
         // 12 bits: the value fits in a u16.
-        if !self.test_station_id(id as u16) {
-            return Err(Error::Rtcm3 {
-                number,
-                reason: REASON_STATION,
-            });
-        }
+        self.check_station(id as u16, number)?;
         let time = f64::from(raw_time) * TIME_STEP;
         let time = if layout.glonass {
             self.adjday_glot(time, number)?
@@ -484,6 +461,7 @@ impl Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::frame::NUMBER_BITS;
     use super::*;
     use crate::navmsg::bits::set_bitu;
 

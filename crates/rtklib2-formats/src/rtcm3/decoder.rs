@@ -12,6 +12,20 @@ use crate::Error;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 
+/// The reason of an error for a message that needs the time when the decoder has none.
+pub(super) const REASON_NO_TIME: &str = "time of the decoder is not set";
+
+/// The reason of an error for a time that is out of range.
+const REASON_TIME: &str = "time out of range";
+
+/// The error of message `number` whose time cannot be made.
+pub(super) fn time_error(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_TIME,
+    }
+}
+
 /// The result of [`Rtcm3Decoder::decode_frame`] when the frame was valid.
 ///
 /// New kinds of results can be added in a later version, so a `match` needs a wildcard arm.
@@ -86,6 +100,14 @@ impl Rtcm3Decoder {
     /// The time of the decoder, `None` before [`set_time`](Rtcm3Decoder::set_time).
     pub fn time(&self) -> Option<Time> {
         self.time
+    }
+
+    /// The time of the decoder, or the error of message `number` that needs it (KD-RC5).
+    pub(super) fn time_for(&self, number: u16) -> Result<Time, Error> {
+        self.time.ok_or(Error::Rtcm3 {
+            number,
+            reason: REASON_NO_TIME,
+        })
     }
 
     /// Sets the station filter, C option `-STA=<id>` (`src/rtcm3.c:283-285`): a station

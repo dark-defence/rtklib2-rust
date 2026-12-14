@@ -39,6 +39,21 @@ pub(crate) const NUMBER_POS: usize = 24;
 /// Width of the message number in bits (`src/rtcm3.c:2729`).
 pub(crate) const NUMBER_BITS: usize = 12;
 
+/// Bit position of the first field after the message number (`i=24+12`, for example
+/// `src/rtcm3.c:464`, `813`).
+pub(crate) const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
+
+/// The reason of an error for a message that is too short or has a wrong size.
+pub(super) const REASON_LENGTH: &str = "length error";
+
+/// The length error of message `number`.
+pub(super) fn length_error(number: u16) -> Error {
+    Error::Rtcm3 {
+        number,
+        reason: REASON_LENGTH,
+    }
+}
+
 /// Longest payload: the largest value of the 10-bit length (`src/rtcm.c:291`).
 pub(crate) const MAX_PAYLOAD: usize = 1023;
 

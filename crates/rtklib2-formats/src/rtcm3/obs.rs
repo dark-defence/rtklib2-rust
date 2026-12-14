@@ -8,7 +8,7 @@
 //! The helpers port `adjweek`, `adjday_glot`, `adjcp`, `lossoflock`, `snratio` and
 //! `obsindex` (`src/rtcm3.c:198-275`).
 
-use super::decoder::Rtcm3Decoder;
+use super::decoder::{Rtcm3Decoder, time_error};
 use crate::Error;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -50,12 +50,6 @@ const HALF_DAY: f64 = 43_200.0;
 /// GLONASS time is UTC plus 3 hours, in s (`10800.0`, `src/rtcm3.c:225`, `232`).
 const GLONASS_TIME_OFFSET: f64 = 10_800.0;
 
-/// The reason of an error when the time of the decoder is not set.
-const REASON_NO_TIME: &str = "time of the decoder is not set";
-
-/// The reason of an error when a time is out of range.
-const REASON_TIME: &str = "time out of range";
-
 /// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:597`), with the
 /// slots as arrays. A value of 0 means "no value".
 #[derive(Clone, Debug)]
@@ -92,23 +86,6 @@ pub(super) struct ObsState {
     glo_fcn: [u8; GLO_FCN_SIZE],
 }
 
-/// The error of a message that needs the time when the decoder has none (the C clock is
-/// not used).
-fn no_time(number: u16) -> Error {
-    Error::Rtcm3 {
-        number,
-        reason: REASON_NO_TIME,
-    }
-}
-
-/// The error of a time that cannot be made.
-fn bad_time(number: u16) -> Error {
-    Error::Rtcm3 {
-        number,
-        reason: REASON_TIME,
-    }
-}
-
 impl Rtcm3Decoder {
     /// C `adjweek` (`src/rtcm3.c:198-209`): completes the time of week `tow` with the week of
     /// the time of the decoder, moves it by one week when it is more than half a week away,
@@ -116,9 +93,9 @@ impl Rtcm3Decoder {
     /// (`src/rinex.c:161-167`: a time difference, strict, 302400 s). Without a time C takes
     /// the clock of the computer (`src/rtcm3.c:204`); here it is an error.
     pub(super) fn adjweek(&mut self, tow: f64, number: u16) -> Result<Time, Error> {
-        let reference = self.time().ok_or_else(|| no_time(number))?;
+        let reference = self.time_for(number)?;
         let (week, _) = reference.to_gps_week();
-        let time = Time::from_gps_week(week, tow).map_err(|_| bad_time(number))?;
+        let time = Time::from_gps_week(week, tow).map_err(|_| time_error(number))?;
         let time = time.adjust_week(reference);
         self.set_time(time);
         Ok(time)
@@ -129,7 +106,7 @@ impl Rtcm3Decoder {
     /// decoder and returns it. It works in GLONASS time, UTC + 3 h, so the day changes at 21:00 UTC. A
     /// time of day more than half a day away moves by one day (`225-232`).
     pub(super) fn adjday_glot(&mut self, tod: f64, number: u16) -> Result<Time, Error> {
-        let reference = self.time().ok_or_else(|| no_time(number))?;
+        let reference = self.time_for(number)?;
         let glonass_time = reference.gps_to_utc() + GLONASS_TIME_OFFSET;
         let (week, tow) = glonass_time.to_gps_week();
         let tod_p = tow % DAY;
@@ -141,7 +118,7 @@ impl Rtcm3Decoder {
         } else {
             tod
         };
-        let time = Time::from_gps_week(week, tow + tod).map_err(|_| bad_time(number))?;
+        let time = Time::from_gps_week(week, tow + tod).map_err(|_| time_error(number))?;
         let time = (time - GLONASS_TIME_OFFSET).utc_to_gps();
         self.set_time(time);
         Ok(time)
@@ -258,7 +235,7 @@ impl Rtcm3Decoder {
     pub(super) fn obs_epoch(&self, number: u16) -> Result<ObsEpoch, Error> {
         let time = match self.obs.records.first() {
             Some(record) => record.time,
-            None => self.time().ok_or_else(|| no_time(number))?,
+            None => self.time_for(number)?,
         };
         let value = |x: f64| (x != 0.0).then_some(x);
         let satellites = self

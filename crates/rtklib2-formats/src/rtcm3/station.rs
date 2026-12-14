@@ -8,13 +8,10 @@
 //! the decoder as C writes `rtcm->sta` (`sta_t`, `src/rtklib.h:900-919`).
 
 use super::decoder::Rtcm3Decoder;
-use super::frame::{NUMBER_BITS, NUMBER_POS, Rtcm3Frame};
+use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::bits::{get_bits, get_bits_38, get_bitu};
 use crate::ubx::mon::text;
-
-/// Bit position of the first field after the message number (`i=24+12`, `src/rtcm3.c:464`).
-const BODY_POS: usize = NUMBER_POS + NUMBER_BITS;
 
 /// Width of the station id (`src/rtcm3.c:467`).
 const STATION_ID_BITS: usize = 12;
@@ -46,9 +43,6 @@ const BODY_1006_BITS: usize = 156;
 /// Step of a coordinate and of the antenna height in m (`rr[j]*0.0001`,
 /// `src/rtcm3.c:490`, `532`).
 const POSITION_STEP: f64 = 0.0001;
-
-/// The reason of an error for a message that is too short or has a wrong size.
-const REASON_LENGTH: &str = "length error";
 
 /// The reason of an error for a message of another station (`test_staid` returns 0).
 const REASON_STATION: &str = "station id invalid";
@@ -103,14 +97,6 @@ const BIAS_STEP: f64 = 0.02;
 /// Bits of 1230 up to the mask: the message is too short when `i+20>=rtcm->len*8`
 /// (`src/rtcm3.c:2621`).
 const BODY_1230_MIN_BITS: usize = 20;
-
-/// The length error of message `number`.
-fn length_error(number: u16) -> Error {
-    Error::Rtcm3 {
-        number,
-        reason: REASON_LENGTH,
-    }
-}
 
 /// The unsigned field `pos`, `len` of the frame; a length error when it is not inside.
 fn field(buff: &[u8], pos: usize, len: usize, number: u16) -> Result<u32, Error> {
@@ -205,7 +191,7 @@ fn reference_point(buff: &[u8], number: u16) -> Result<(u16, u8, [f64; 3], usize
 
 impl Rtcm3Decoder {
     /// The station id test of every station message: an error when `test_staid` gives 0.
-    fn check_station(&mut self, id: u16, number: u16) -> Result<(), Error> {
+    pub(super) fn check_station(&mut self, id: u16, number: u16) -> Result<(), Error> {
         if self.test_station_id(id) {
             Ok(())
         } else {
