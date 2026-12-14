@@ -16,8 +16,9 @@
 //! The code uses `core` and `alloc` only: byte slices, no file, no clock.
 //!
 //! [`Rtcm3Encoder`] holds the state of the C `rtcm_t` for encoding and writes the station
-//! messages 1005, 1006, 1007, 1008, 1033 and 1230 as a frame; [`Rtcm3Frame::to_bytes`]
-//! gives its bytes with the CRC-24Q.
+//! messages 1005, 1006, 1007, 1008, 1033 and 1230 and the ephemeris messages 1019, 1020,
+//! 1042, 1044, 1045 and 1046 as a frame; [`Rtcm3Frame::to_bytes`] gives its bytes with the
+//! CRC-24Q.
 //!
 //! Known differences from C (each has its text in the rustdoc of the item):
 //!

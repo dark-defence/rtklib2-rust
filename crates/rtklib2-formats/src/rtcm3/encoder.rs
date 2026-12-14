@@ -56,6 +56,13 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// antenna height in units of 0.0001 m, rounded, when it is 0 to 6.5535 m, else 0
 /// (`558-563`).
 ///
+/// Messages 1019 (GPS), 1020 (GLONASS), 1042 (BeiDou), 1044 (QZSS), 1045 (Galileo F/NAV) and
+/// 1046 (Galileo I/NAV) write the last record that
+/// [`set_ephemeris`](Rtcm3Encoder::set_ephemeris) or
+/// [`set_glonass_ephemeris`](Rtcm3Encoder::set_glonass_ephemeris) stored, as C writes
+/// `rtcm->nav.eph` and `rtcm->nav.geph` for `rtcm->ephsat`. They give [`Error::Rtcm3`] where C
+/// writes no frame: no record, or a satellite of another system.
+///
 /// ```
 /// use rtklib2_formats::rtcm3::{Rtcm3Encoder, StationInfo};
 ///
@@ -166,10 +173,11 @@ impl Rtcm3Encoder {
     /// (C `encode_rtcm3` and `gen_rtcm3`, `src/rtcm.c:383-421`).
     ///
     /// `sync` is the multiple message bit of observation messages (C `sync` of
-    /// `gen_rtcm3`); station messages do not write it.
+    /// `gen_rtcm3`); station and ephemeris messages do not write it.
     ///
-    /// Gives [`Error::Rtcm3`] for a number with no encoder, for a station position that
-    /// messages 1005 and 1006 cannot write (KD-RW2), and for a payload above 1023 bytes.
+    /// Gives [`Error::Rtcm3`] for a number with no encoder, for an ephemeris message with no
+    /// record to write, for a station position that messages 1005 and 1006 cannot write
+    /// (KD-RW2), and for a payload above 1023 bytes.
     pub fn encode(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
         // C uses `sync` in the station encoders only for the trace (`src/rtcm3e.c:532`).
         let _ = sync;
