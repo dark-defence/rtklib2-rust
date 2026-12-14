@@ -276,7 +276,7 @@ fn closed_connection_sends_request_again() {
     first.write_all(b"ICY 200 OK\r\nab").expect("write");
     read_while(client.as_mut(), |_, bytes| bytes.len() >= 2);
     drop(first);
-    // The close shows as the message and the state, never as an error (C lines 1527-1530).
+    // A close shows as message and state, never as an error (C lines 1527-1530).
     read_while(client.as_mut(), |client, _| {
         client.message().as_deref() == Some("disconnected")
     });
