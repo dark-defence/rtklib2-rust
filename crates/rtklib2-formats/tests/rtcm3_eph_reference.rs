@@ -224,15 +224,15 @@ const SC2RAD_TEXT: &str = "3.1415926535898";
 
 /// The C texts of the scales that the six decoders use (`src/rtklib.h:548-557`,
 /// `src/rtcm3.c:61-65`).
-const P2_32: (&str, i32) = ("2.328306436538696E-10", -32);
-const P2_33: (&str, i32) = ("1.164153218269348E-10", -33);
-const P2_34: (&str, i32) = ("5.820766091346740E-11", -34);
-const P2_40: (&str, i32) = ("9.094947017729280E-13", -40);
-const P2_43: (&str, i32) = ("1.136868377216160E-13", -43);
-const P2_46: (&str, i32) = ("1.421085471520200E-14", -46);
-const P2_55: (&str, i32) = ("2.775557561562891E-17", -55);
-const P2_59: (&str, i32) = ("1.734723475976810E-18", -59);
-const P2_66: (&str, i32) = ("1.355252715606880E-20", -66);
+const C_P2_32: (&str, i32) = ("2.328306436538696E-10", -32);
+const C_P2_33: (&str, i32) = ("1.164153218269348E-10", -33);
+const C_P2_34: (&str, i32) = ("5.820766091346740E-11", -34);
+const C_P2_40: (&str, i32) = ("9.094947017729280E-13", -40);
+const C_P2_43: (&str, i32) = ("1.136868377216160E-13", -43);
+const C_P2_46: (&str, i32) = ("1.421085471520200E-14", -46);
+const C_P2_55: (&str, i32) = ("2.775557561562891E-17", -55);
+const C_P2_59: (&str, i32) = ("1.734723475976810E-18", -59);
+const C_P2_66: (&str, i32) = ("1.355252715606880E-20", -66);
 
 /// The C readers of a field: `getbitu`, `getbits` (`src/rtkcmn.c:848`, `855`) and `getbitg`
 /// (`src/rtcm3.c:192-196`).
@@ -280,7 +280,7 @@ fn rad(at: usize, bits: usize, get: fn(&NavEvent) -> f64) -> Field {
         at,
         bits,
         reader: Reader::Signed,
-        scale: P2_43,
+        scale: C_P2_43,
         semicircle: true,
         get,
     }
@@ -304,7 +304,7 @@ fn eccentricity(at: usize) -> Field {
         at,
         bits: 32,
         reader: Reader::Unsigned,
-        scale: P2_33,
+        scale: C_P2_33,
         semicircle: false,
         get: |e| kepler(e).e,
     }
@@ -319,9 +319,9 @@ fn fields_of(number: u16) -> Vec<Field> {
     let galileo = |idot_at, f2_at, f1_at, f0_at, deln_at, e_at, omgd_at| {
         vec![
             rad(idot_at, 14, idot),
-            signed(f2_at, 6, P2_59, |e| kepler(e).f2),
-            signed(f1_at, 21, P2_46, |e| kepler(e).f1),
-            signed(f0_at, 31, P2_34, |e| kepler(e).f0),
+            signed(f2_at, 6, C_P2_59, |e| kepler(e).f2),
+            signed(f1_at, 21, C_P2_46, |e| kepler(e).f1),
+            signed(f0_at, 31, C_P2_34, |e| kepler(e).f0),
             rad(deln_at, 16, deln),
             eccentricity(e_at),
             rad(omgd_at, 24, omgd),
@@ -330,15 +330,15 @@ fn fields_of(number: u16) -> Vec<Field> {
     match number {
         1019 => vec![
             rad(58, 14, idot),
-            signed(96, 8, P2_55, |e| kepler(e).f2),
-            signed(104, 16, P2_43, |e| kepler(e).f1),
+            signed(96, 8, C_P2_55, |e| kepler(e).f2),
+            signed(104, 16, C_P2_43, |e| kepler(e).f1),
             rad(168, 16, deln),
             eccentricity(232),
             rad(472, 24, omgd),
         ],
         1044 => vec![
-            signed(56, 8, P2_55, |e| kepler(e).f2),
-            signed(64, 16, P2_43, |e| kepler(e).f1),
+            signed(56, 8, C_P2_55, |e| kepler(e).f2),
+            signed(64, 16, C_P2_43, |e| kepler(e).f1),
             rad(126, 16, deln),
             eccentricity(190),
             rad(430, 24, omgd),
@@ -346,16 +346,16 @@ fn fields_of(number: u16) -> Vec<Field> {
         ],
         1045 | 1046 => {
             let mut fields = galileo(72, 100, 106, 127, 174, 238, 476);
-            fields.push(signed(500, 10, P2_32, |e| galileo_delay(e, false)));
+            fields.push(signed(500, 10, C_P2_32, |e| galileo_delay(e, false)));
             if number == 1046 {
-                fields.push(signed(510, 10, P2_32, |e| galileo_delay(e, true)));
+                fields.push(signed(510, 10, C_P2_32, |e| galileo_delay(e, true)));
             }
             fields
         }
         1042 => vec![
             rad(59, 14, idot),
-            signed(95, 11, P2_66, |e| kepler(e).f2),
-            signed(128, 24, P2_33, |e| kepler(e).f0),
+            signed(95, 11, C_P2_66, |e| kepler(e).f2),
+            signed(128, 24, C_P2_33, |e| kepler(e).f0),
             rad(175, 16, deln),
             eccentricity(241),
             rad(490, 24, omgd),
@@ -364,7 +364,7 @@ fn fields_of(number: u16) -> Vec<Field> {
             at: 241,
             bits: 11,
             reader: Reader::SignMagnitude,
-            scale: P2_40,
+            scale: C_P2_40,
             semicircle: false,
             get: |e| match e {
                 NavEvent::GlonassEphemeris(eph) => eph.gamn,
