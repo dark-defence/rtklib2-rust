@@ -13,7 +13,7 @@ use crate::Error;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
@@ -222,10 +222,15 @@ impl Rtcm3Decoder {
         }
     }
 
-    /// The channel number of a GLONASS slot (-7 to 24) that a message 1010 or 1012 gave, or
-    /// `None` when none was seen. C keeps it in `nav.glo_fcn` (`src/rtklib.h:890`).
-    pub fn glonass_channel(&self, prn: u8) -> Option<i32> {
-        let index = usize::from(prn).checked_sub(1)?;
+    /// The channel number of a GLONASS satellite that an observation message gave, or
+    /// `None` when none gave it and for a satellite that is not GLONASS. The first value
+    /// stays: C keeps it in `nav.glo_fcn` (`src/rtklib.h:890`; `src/rtcm3.c:670-672`,
+    /// `725-727`).
+    pub fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
+        if satellite.system() != System::Glonass {
+            return None;
+        }
+        let index = usize::from(satellite.prn()).checked_sub(1)?;
         match self.obs.glo_fcn.get(index) {
             Some(&stored) if stored != 0 => Some(i32::from(stored) - GLO_FCN_OFFSET),
             _ => None,
@@ -272,7 +277,10 @@ impl Rtcm3Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rtklib2_core::sat::System;
+
+    fn glonass(prn: u8) -> Satellite {
+        Satellite::new(System::Glonass, prn).unwrap()
+    }
 
     fn gps(prn: u8) -> Satellite {
         Satellite::new(System::Gps, prn).unwrap()
@@ -330,16 +338,16 @@ mod tests {
     #[test]
     fn glonass_channel_keeps_the_first_value() {
         let mut decoder = Rtcm3Decoder::new();
-        assert_eq!(decoder.glonass_channel(3), None);
+        assert_eq!(decoder.glonass_channel(glonass(3)), None);
         decoder.store_glonass_channel(3, -7);
         decoder.store_glonass_channel(3, 3);
-        assert_eq!(decoder.glonass_channel(3), Some(-7));
+        assert_eq!(decoder.glonass_channel(glonass(3)), Some(-7));
         decoder.store_glonass_channel(4, 24);
-        assert_eq!(decoder.glonass_channel(4), Some(24));
+        assert_eq!(decoder.glonass_channel(glonass(4)), Some(24));
         decoder.store_glonass_channel(0, 1);
         decoder.store_glonass_channel(33, 1);
-        assert_eq!(decoder.glonass_channel(0), None);
-        assert_eq!(decoder.glonass_channel(33), None);
+        assert_eq!(decoder.glonass_channel(glonass(5)), None);
+        assert_eq!(decoder.glonass_channel(gps(4)), None);
     }
 
     /// A decoder with the time of a GPS week and time of week.

@@ -870,7 +870,10 @@ mod tests {
         assert!((l2.phase.unwrap() - 82_447_436.358_767_6).abs() < 1e-6);
         assert_eq!((l1.snr, l2.snr), (Some(50.0), Some(30.0)));
         assert_eq!((l1.lli, l2.lli), (0, 0));
-        assert_eq!(decoder.glonass_channel(3), Some(3));
+        assert_eq!(
+            decoder.glonass_channel(Satellite::new(System::Glonass, 3).unwrap()),
+            Some(3)
+        );
         assert!(decoder.obs_complete);
     }
 
@@ -944,11 +947,17 @@ mod tests {
         assert_eq!(epoch.satellites[0].signals.len(), 1);
         assert!(signal.pseudorange.is_some());
         assert_eq!(signal.phase, None);
-        assert_eq!(decoder.glonass_channel(3), Some(13));
+        assert_eq!(
+            decoder.glonass_channel(Satellite::new(System::Glonass, 3).unwrap()),
+            Some(13)
+        );
         assert!(!decoder.obs_complete);
         let later = message(&GLONASS, TYPE_1010, 7_601_000, (0, 1), &[(GLO3, None)]);
         decoder.decode_frame(&later).unwrap();
-        assert_eq!(decoder.glonass_channel(3), Some(13));
+        assert_eq!(
+            decoder.glonass_channel(Satellite::new(System::Glonass, 3).unwrap()),
+            Some(13)
+        );
         let none = L1 { prn: 28, ..GLO3 };
         let frame = message(&GLONASS, TYPE_1010, 7_602_000, (0, 1), &[(none, None)]);
         // the satellite is skipped before the new time is seen, so the epoch keeps the
@@ -956,7 +965,6 @@ mod tests {
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(epoch.satellites.len(), 1);
         assert_eq!(epoch.time.to_calendar()[5], 56.0);
-        assert_eq!(decoder.glonass_channel(28), None);
     }
 
     /// The satellites of an epoch from several messages: the first message has the flag
