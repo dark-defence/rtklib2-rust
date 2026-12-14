@@ -26,6 +26,8 @@ use loopback::TIMEOUT;
 const RECONNECT: Duration = Duration::from_millis(50);
 /// The agent text of C in the stored requests (`NTRIP_AGENT`, `src/stream.c` line 108).
 const C_AGENT: &str = "RTKLIB/EX_2.5.1";
+/// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
+const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
 
 fn options(proxy: Option<String>) -> StreamOptions {
     let mut options = StreamOptions::default();
@@ -172,10 +174,23 @@ fn ok_answer_gives_bytes_after_answer_and_message() {
     let (mut caster, _) = serve(client.as_mut(), &listener);
     // The answer and the first data bytes come in one write (C lines 1686-1695).
     caster.write_all(b"ICY 200 OK\r\nabcdef").expect("write");
+    // Taken before the data moves in the reads of `read_while`.
+    let before = Instant::now();
     let data = read_while(client.as_mut(), |_, bytes| bytes.len() >= 6);
     assert_eq!(data, b"abcdef");
     assert_eq!(client.message().as_deref(), Some("127.0.0.1/MOUNT"));
-    assert_eq!(client.state(), StreamState::Active);
+    // Active up to 200 ms after the data (C `strstat`, `src/stream.c` line 3035); a
+    // runner that stalled longer may see `Connected`.
+    let state = client.state();
+    let took = before.elapsed();
+    if took <= ACTIVE_WINDOW {
+        assert_eq!(state, StreamState::Active, "after {took:?}");
+    } else {
+        assert!(
+            matches!(state, StreamState::Active | StreamState::Connected),
+            "{state:?} after {took:?}"
+        );
+    }
     // Later data and a write to the caster.
     caster.write_all(b"xyz").expect("write");
     assert_eq!(
