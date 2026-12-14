@@ -31,14 +31,13 @@ const GLO_FCN_SIZE: usize = 32;
 /// (`src/rtcm3.c:670-672`, `src/rtklib.h:890`).
 const GLO_FCN_OFFSET: i32 = 8;
 
-/// A phase rollover step in cycles (`1500.0`, `src/rtcm3.c:238-239`): the phase of the
-/// messages 1002, 1004, 1010 and 1012 has 20 bits of 0.0005 cycles.
+/// A phase rollover step in cycles (`1500.0`, `src/rtcm3.c:238-239`).
 const PHASE_ROLLOVER: f64 = 1500.0;
 
 /// Half a phase rollover in cycles (`750.0`, `src/rtcm3.c:238-239`).
 const HALF_PHASE_ROLLOVER: f64 = 750.0;
 
-/// Highest signal to noise ratio that counts, in dB-Hz (`100.0`, `src/rtcm3.c:253`).
+/// Smallest signal to noise ratio that is dropped, in dB-Hz (`100.0`, `src/rtcm3.c:253`).
 const SNR_LIMIT: f64 = 100.0;
 
 /// A day in s (`86400.0`, `src/rtcm3.c:228`).
@@ -47,11 +46,11 @@ const DAY: f64 = 86_400.0;
 /// Half a day in s (`43200.0`, `src/rtcm3.c:229-230`).
 const HALF_DAY: f64 = 43_200.0;
 
-/// GLONASS time is UTC plus 3 hours, in s (`10800.0`, `src/rtcm3.c:225`, `232`).
+/// GLONASS time is UTC plus 3 hours, in s (`10800.0`, `src/rtcm3.c:226`, `232`).
 const GLONASS_TIME_OFFSET: f64 = 10_800.0;
 
-/// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:597`), with the
-/// slots as arrays. A value of 0 means "no value".
+/// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:588-603`), with
+/// the slots as arrays. A value of 0 means "no value".
 #[derive(Clone, Debug)]
 pub(super) struct ObsRecord {
     pub(super) time: Time,
@@ -102,9 +101,9 @@ impl Rtcm3Decoder {
     }
 
     /// C `adjday_glot` (`src/rtcm3.c:219-233`): completes the GLONASS time of day `tod` (s,
-    /// Moscow time) with the day of the time of the decoder and sets the time of the
-    /// decoder and returns it. It works in GLONASS time, UTC + 3 h, so the day changes at 21:00 UTC. A
-    /// time of day more than half a day away moves by one day (`225-232`).
+    /// Moscow time) with the day of the time of the decoder, sets the time of the decoder
+    /// and returns it. It works in GLONASS time, UTC + 3 h, so the day changes at 21:00
+    /// UTC. A time of day more than half a day away moves by one day (`229-230`).
     pub(super) fn adjday_glot(&mut self, tod: f64, number: u16) -> Result<Time, Error> {
         let reference = self.time_for(number)?;
         let glonass_time = reference.gps_to_utc() + GLONASS_TIME_OFFSET;
@@ -153,7 +152,7 @@ impl Rtcm3Decoder {
         u8::from(lli)
     }
 
-    /// C `snratio` (`src/rtcm3.c:251-254`): 0 for a value outside 0 to 100 dB-Hz.
+    /// C `snratio` (`src/rtcm3.c:251-254`): 0 for a value of 0 or less and of 100 or more.
     pub(super) fn snratio(snr: f64) -> f64 {
         if snr <= 0.0 || SNR_LIMIT <= snr {
             0.0

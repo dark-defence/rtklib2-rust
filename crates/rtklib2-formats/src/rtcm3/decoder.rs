@@ -45,7 +45,9 @@ pub enum Rtcm3Output {
     /// the message.
     Station(StationInfo),
     /// An observation epoch is complete (C returns 1): the last message of the epoch had
-    /// no "more messages follow" flag. Holds the records of the epoch.
+    /// no "more messages follow" flag. Holds the records of the epoch. 1001, 1003, 1009 and
+    /// 1011 add no records, and after 1002 or 1010 the next message of the same time adds
+    /// to the same records, as in C.
     Epoch(ObsEpoch),
 }
 

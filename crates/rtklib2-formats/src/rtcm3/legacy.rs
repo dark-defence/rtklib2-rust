@@ -252,7 +252,8 @@ struct Head {
 }
 
 /// The L1 fields and, when `dual`, the L2 fields of the satellite at `pos`
-/// (`src/rtcm3.c:352-358`, `404-415`, `658-665`, `708-720`). `None` when they are not inside the buffer.
+/// (`src/rtcm3.c:352-358`, `404-415`, `658-665`, `708-720`). `None` when they are not
+/// inside the buffer.
 fn read_satellite(
     buff: &[u8],
     pos: usize,
@@ -358,10 +359,10 @@ impl Rtcm3Decoder {
         Ok(!head.sync)
     }
 
-    /// 1002, 1004, 1010 and 1012 (`src/rtcm3.c:344-384`, `394-453`, `650-689`, `699-757`): the header and the
-    /// satellites. A satellite that does not fit in the message ends the loop without an
-    /// error (`i+74<=rtcm->len*8` in the loop condition, `351`). C sets the flag of a complete
-    /// epoch for the dual messages only (`451`, `755`). Returns `!sync`.
+    /// 1002, 1004, 1010 and 1012 (`src/rtcm3.c:344-384`, `394-453`, `650-689`, `699-757`):
+    /// the header and the satellites. A satellite that does not fit in the message ends the
+    /// loop without an error (`i+74<=rtcm->len*8` in the loop condition, `351`). C sets the
+    /// flag of a complete epoch for the dual messages only (`451`, `755`). Returns `!sync`.
     fn decode_observations(
         &mut self,
         frame: &Rtcm3Frame,
@@ -1099,8 +1100,8 @@ mod tests {
     }
 
     /// 1002 does not set the flag of a complete epoch (`src/rtcm3.c:344-384`), so the
-    /// records of the old epoch go when a satellite of a new time comes (`src/rtcm3.c:369-370`),
-    /// and a satellite that is seen twice at one time keeps one record.
+    /// records of the old epoch go when a satellite of a new time comes (`369-370`), and a
+    /// satellite that is seen twice at one time keeps one record.
     #[test]
     fn type_1002_epochs_are_separated_by_the_time() {
         let sat7 = L1 { prn: 7, ..SAT5 };
@@ -1136,7 +1137,7 @@ mod tests {
     /// L1 phase of 400000 * 0.0005 m is 1051.0070937 cycles and of -400000 it is
     /// -1051.0070937; that jump is more than 750 cycles, so `adjcp` adds 1500 and the phase
     /// is 1500 - 1051.0070937 = 448.9929063 cycles. The phase is the pseudorange of
-    /// `SAT5` (21005472.06 m, 110385500.7093714 cycles) plus that value (decimal
+    /// `SAT5` (21005472.06 m, 110384500.7093714 cycles) plus that value (decimal
     /// arithmetic outside this code): 110385551.7164651 and 110384949.7022777.
     #[test]
     fn lock_time_and_phase_rollover_follow_the_earlier_epochs() {
