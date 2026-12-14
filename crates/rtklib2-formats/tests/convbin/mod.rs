@@ -80,7 +80,8 @@ use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
 
 use crate::common::{
-    DEVIATION_BOUND, POSITION_BOUND, PosLine, TIME_BOUND, compare_pos_line, testdata,
+    DEVIATION_BOUND, POSITION_BOUND, PosLine, STORED_OUTPUT_HOST, TIME_BOUND, compare_pos_line,
+    testdata,
 };
 
 /// Number of frequency slots of a satellite in the C build: `-DNFREQ=4` (section 10 of
@@ -3242,6 +3243,85 @@ pub fn assert_same_text(name: &str, written: &str, stored: &str) {
         assert_eq!(a, b, "{name}: line {} differs", index + 1);
     }
     assert_eq!(left.len(), right.len(), "{name}: number of lines");
+}
+
+// ---------------------------------------------------------------------------------
+// The header of a converter file
+// ---------------------------------------------------------------------------------
+
+/// Label of the line with the approximate position.
+pub const APPROX_POSITION_LABEL: &str = "APPROX POSITION XYZ";
+
+/// Width of one value of the line `APPROX POSITION XYZ`: `%14.4f` (`src/rinex.c:2324`).
+const APPROX_VALUE_WIDTH: usize = 14;
+
+/// Number of values of that line (`src/rinex.c:2324`).
+const APPROX_VALUES: usize = 3;
+
+/// Slack of the check of a value of that line, for the print step: two values of `%14.4f`
+/// that differ by one step differ by a little more than the step in binary.
+const APPROX_PRINT_SLACK: f64 = 1e-9;
+
+/// The header lines of a file up to and including `END OF HEADER`.
+fn header_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        lines.push(line);
+        if line
+            .get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(END_LABEL))
+        {
+            break;
+        }
+    }
+    lines
+}
+
+/// The three values of a line `APPROX POSITION XYZ`.
+fn approx_values(line: &str) -> Vec<f64> {
+    (0..APPROX_VALUES)
+        .map(|index| {
+            let start = index * APPROX_VALUE_WIDTH;
+            line[start..start + APPROX_VALUE_WIDTH]
+                .trim()
+                .parse::<f64>()
+                .expect("a value of the approximate position")
+        })
+        .collect()
+}
+
+/// Asserts that a written header equals the header of a stored C file. The run date of the
+/// line `PGM / RUN BY / DATE` is left out (see `without_run_date`). The line
+/// `APPROX POSITION XYZ` is exact on the host of the stored output (macOS on ARM64) in a
+/// release build, as the solution lines of the RTK checks are. On any other host or in a
+/// debug build each value must be within `POSITION_BOUND` of the stored one, the bound of
+/// the single point checks, because the last bits of the math library can differ. Every
+/// other line is exact everywhere. The first difference is printed (public data).
+pub fn assert_c_header(name: &str, written: &str, stored: &str) {
+    let exact_position = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+    let left = without_run_date(&header_lines(written).join("\n"));
+    let right = without_run_date(&header_lines(stored).join("\n"));
+    assert_eq!(left.len(), right.len(), "{name}: number of header lines");
+    for (index, (a, b)) in left.iter().zip(&right).enumerate() {
+        let is_position = a
+            .get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(APPROX_POSITION_LABEL));
+        if is_position && !exact_position {
+            assert!(
+                b.get(LABEL_AT..) == a.get(LABEL_AT..),
+                "{name}: label of line {}",
+                index + 1
+            );
+            for (x, y) in approx_values(a).into_iter().zip(approx_values(b)) {
+                assert!(
+                    (x - y).abs() <= POSITION_BOUND + APPROX_PRINT_SLACK,
+                    "{name}: approximate position {x} against {y}"
+                );
+            }
+        } else {
+            assert_eq!(a, b, "{name}: header line {} differs", index + 1);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------
