@@ -1325,4 +1325,119 @@ mod tests {
         assert_eq!(signal.snr, Some(45.0));
         assert_eq!(signal.lli, 2);
     }
+
+    /// The cell of MSM4, MSM5, MSM6 and MSM7 with the same values: pseudorange 146.3830361 m
+    /// (2^13 * 2^-24 ms for 15 bits, 2^18 * 2^-29 for 20 bits), phase range 585.5321445 m
+    /// (2^20 * 2^-29 ms for 22 bits, 2^22 * 2^-31 for 24 bits) and 40 dB-Hz (40 for 6 bits,
+    /// 640 * 0.0625 for 10 bits). With the satellite of `SAT5` all four give the pseudorange
+    /// and the phase of `msm7_gives_the_values_of_the_cell`.
+    fn same_cell(kind: u8) -> CellFields {
+        let low = kind < 6;
+        CellFields {
+            pseudorange: if low { 8192 } else { 262_144 },
+            phase: if low { 1_048_576 } else { 4_194_304 },
+            lock: 5,
+            half: 0,
+            cnr: if low { 40 } else { 640 },
+            rate: 5000,
+        }
+    }
+
+    /// MSM4 to MSM7 give the same values from their own field widths and units. Only MSM5 and
+    /// MSM7 give the Doppler (-528.1310425 Hz as above). The lock time 5 is no slip and the
+    /// half-cycle flag is 0, so the LLI is 0.
+    #[test]
+    fn the_four_layouts_give_the_same_values() {
+        for kind in 4..=7_u8 {
+            let number = 1070 + u16::from(kind);
+            let cell = same_cell(kind);
+            let payload = message(
+                number,
+                kind,
+                false,
+                515_221_000,
+                0,
+                &[(5, SAT5)],
+                &[2],
+                &[1],
+                &[cell],
+            );
+            let epoch = epoch_of(&mut gps_decoder(), &payload);
+            let signal = &epoch.satellites[0].signals[0];
+            assert!((signal.pseudorange.unwrap() - 21_135_514.672_036).abs() < 1e-5);
+            assert!((signal.phase.unwrap() - 111_070_186.992_187).abs() < 1e-5);
+            assert_eq!(signal.snr, Some(40.0));
+            assert_eq!(signal.lli, 0);
+            let rates = kind == 5 || kind == 7;
+            assert_eq!(signal.doppler.is_some(), rates);
+            if rates {
+                assert_eq!(signal.doppler, Some(-528.131_042_480_468_8));
+            }
+        }
+    }
+
+    /// The invalid markers (`src/rtcm3.c:2390`, `2397-2415`): the rough range 255 gives range
+    /// 0, so no pseudorange and no phase even when their fields are valid; the other markers
+    /// of MSM7 are -524288 (pseudorange), -8388608 (phase) and -16384 (fine rate). A value
+    /// that is not marked is kept: the phase here, with the pseudorange marked.
+    #[test]
+    fn invalid_fields_give_no_value() {
+        let no_range = SatFields { rough: 255, ..SAT5 };
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, no_range)],
+            &[2],
+            &[1],
+            &[CELL7],
+        );
+        let epoch = epoch_of(&mut gps_decoder(), &payload);
+        let signal = &epoch.satellites[0].signals[0];
+        assert_eq!((signal.pseudorange, signal.phase), (None, None));
+        // the Doppler needs only the fine rate: the rate of the satellite is read as is
+        assert!(signal.doppler.is_some());
+        let marked = CellFields {
+            pseudorange: -524_288,
+            rate: -16_384,
+            ..CELL7
+        };
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[marked],
+        );
+        let epoch = epoch_of(&mut gps_decoder(), &payload);
+        let signal = &epoch.satellites[0].signals[0];
+        assert_eq!(signal.pseudorange, None);
+        assert!((signal.phase.unwrap() - 111_070_186.992_187).abs() < 1e-5);
+        assert_eq!(signal.doppler, None);
+        let marked = CellFields {
+            phase: -8_388_608,
+            ..CELL7
+        };
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[2],
+            &[1],
+            &[marked],
+        );
+        let epoch = epoch_of(&mut gps_decoder(), &payload);
+        let signal = &epoch.satellites[0].signals[0];
+        assert_eq!(signal.phase, None);
+        assert!(signal.pseudorange.is_some());
+    }
 }
