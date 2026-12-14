@@ -79,8 +79,8 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{
-    Answer, DEFAULT_CLIENT_PORT, client_answer, client_request, parse_source_table, proxy_url,
-    source_table_body, source_table_complete,
+    Answer, DEFAULT_CLIENT_PORT, MAX_ANSWER, client_answer, client_request, parse_source_table,
+    proxy_url, source_table_body, source_table_complete,
 };
 
 pub use rtklib2_formats::ntrip::{Refusal, SourceTableEntry};
@@ -107,11 +107,6 @@ pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
 /// Size of one read of the answer and of the source table.
 const HANDSHAKE_READ_SIZE: usize = 4096;
-
-/// Most answer bytes that [`NtripClientStream`] keeps: `NTRIP_MAXRSP` is 32768
-/// (`src/stream.c` line 111) and `waitntrip` reads at most `NTRIP_MAXRSP-nb-1` bytes
-/// (line 1755).
-const ANSWER_LIMIT: usize = 32_767;
 
 /// Status text when the caster sent the source table to a request with a mountpoint
 /// (`src/stream.c` line 1704).
@@ -533,7 +528,7 @@ impl NtripClientStream {
             self.phase = Phase::Answer;
         }
         if self.phase == Phase::Answer {
-            let room = ANSWER_LIMIT.saturating_sub(self.buffer.len());
+            let room = MAX_ANSWER.saturating_sub(self.buffer.len());
             let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
             let count = match self.tcp.read(&mut chunk[..room.min(HANDSHAKE_READ_SIZE)]) {
                 Ok(count) if count > 0 => count,
