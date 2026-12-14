@@ -9,6 +9,9 @@
 //! are unit tests in `src/convert/obstypes.rs` and `src/ubx/ids.rs`; they are no check
 //! against C output.
 //!
+//! The local test scans the local UBX log with `rtklib2_formats::convert::scan`, with the
+//! options of each run, and compares the types of the header that the scan gives.
+//!
 //! The local test prints nothing. It compares with `assert!` and an id, never with a
 //! macro that shows a value.
 
@@ -16,31 +19,30 @@ mod common;
 mod convbin;
 mod local_record;
 
-use convbin::ALL_SYSTEMS;
+use convbin::{ALL_SYSTEMS, FileInput};
 use local_record::{
-    LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_B, LOCAL_SET_1_B_COUNTS, LOCAL_SET_1_COUNTS,
-    RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, local_file, quiet_panics, read_local_record,
-    rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative, ubx_log_relative,
+    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_B, LOCAL_SET_1_B_COUNTS,
+    LOCAL_SET_1_COUNTS, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, local_file, quiet_panics,
+    read_local_record, rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
+    ubx_log_relative,
 };
-use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
+use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask, select_obs_types};
+use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
+use rtklib2_formats::convert::scan::{ScanResult, scan};
 use rtklib2_formats::rinex::{ObsHeader, write_obs_header};
-use rtklib2_formats::ubx::ids::combined_code;
 
 /// Systems that C keeps for version 2.11: `sys_GRS|SYS_GAL` is GPS, GLONASS, SBAS and
-/// Galileo (`src/convrnx.c:1470`, `1480`). C limits `navsys` by version before the scan
-/// (`src/convrnx.c:1479-1484`); `convrnx_s` gets that copy (`1493`) and gives it to
-/// `scan_file` (`1332`). Above 3.02 there is no limit.
+/// Galileo (`src/convrnx.c:1470`, `1480`). The scan limits the systems by the version
+/// (`src/convrnx.c:1479-1484`); this list is for the call of `select_obs_types` on a
+/// reversed order of the codes. Above 3.02 there is no limit.
 const SYSTEMS_2_11: [System; 4] = [System::Gps, System::Glonass, System::Galileo, System::Sbas];
 
 /// RINEX version number 2.11 (run 1).
 const VERSION_2_11: u16 = 211;
-
-/// Most codes of one system that the scan keeps (`n[l]<32`, `src/convrnx.c:795`).
-const SCAN_CODES_PER_SYSTEM: usize = 32;
 
 /// Value of `-f` of `convbin` that is the default (`nf=6`, `convbin.c:430`).
 const DEFAULT_FREQUENCIES: u8 = 6;
@@ -61,54 +63,24 @@ const COUNT_WIDTH_2: usize = 6;
 /// `src/rinex.c:2124`).
 const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
-/// The codes of each system seen in the data and the kinds seen for each, in the order of
-/// first sight (`scan_file`, `src/convrnx.c:779-804`).
-fn scan(epochs: &[ObsEpoch], combined: bool) -> Vec<(System, Code, ObsKinds)> {
-    let mut seen: Vec<(System, Code, ObsKinds)> = Vec::new();
-    for epoch in epochs {
-        for sat in &epoch.satellites {
-            let system = sat.satellite.system();
-            // Run 9: the code is the combined one; a signal with no combined code is
-            // dropped (`CODE_NONE`, `sig_idx` -1, `src/rcv/ublox.c:485`).
-            let signals: Vec<SignalObs> = sat
-                .signals
-                .iter()
-                .filter_map(|signal| {
-                    let code = if combined {
-                        combined_code(system, signal.code)?
-                    } else {
-                        signal.code
-                    };
-                    Some(SignalObs {
-                        code,
-                        ..signal.clone()
-                    })
-                })
-                .collect();
-            let (slots, _) = convbin::c_slots(system, &signals);
-            for index in slots.into_iter().flatten() {
-                let signal = &signals[index];
-                let known = seen
-                    .iter()
-                    .position(|(s, code, _)| *s == system && *code == signal.code);
-                let count = seen.iter().filter(|(s, ..)| *s == system).count();
-                let position = match known {
-                    Some(position) => position,
-                    None if count < SCAN_CODES_PER_SYSTEM => {
-                        seen.push((system, signal.code, ObsKinds::default()));
-                        seen.len() - 1
-                    }
-                    None => continue,
-                };
-                let kinds = &mut seen[position].2;
-                kinds.code |= convbin::signal_kind_value(signal, 'C').is_some();
-                kinds.phase |= convbin::signal_kind_value(signal, 'L').is_some();
-                kinds.doppler |= convbin::signal_kind_value(signal, 'D').is_some();
-                kinds.strength |= convbin::signal_kind_value(signal, 'S').is_some();
-            }
-        }
-    }
-    seen
+/// The scan of the log with the options of a run: RINEX version, receiver options, and
+/// `-od -os`.
+fn scan_log(log: &FileInput, version: u16, receiver_options: &str) -> ScanResult {
+    let mut options = ConvertOptions::default();
+    options.version = version;
+    options.receiver_options = receiver_options.to_string();
+    options.kinds = ObsKinds::new(true, true, true, true);
+    let inputs: [&dyn ConvertInput; 1] = [log];
+    scan(&inputs, InputFormat::Ubx, &options)
+        .unwrap_or_else(|_| panic!("T0 the scan of the log succeeds"))
+}
+
+/// The type lines of the observation header that a scan gives.
+fn scan_type_lines(result: &ScanResult, label: &str) -> Vec<String> {
+    let mut text = String::new();
+    let written = write_obs_header(&mut text, &result.obs_header);
+    assert!(written.is_ok(), "T2b the header can be written");
+    type_lines(&text, label)
 }
 
 /// The type lines of a header text: the lines with the label of version 2 or 3.
@@ -124,11 +96,7 @@ fn type_lines(text: &str, label: &str) -> Vec<String> {
 }
 
 /// The type lines that the library writes for the selected types.
-fn written_type_lines(
-    version: u16,
-    seen: &[(System, Code, ObsKinds)],
-    first: &ObsEpoch,
-) -> Vec<String> {
+fn written_type_lines(version: u16, seen: &[(System, Code, ObsKinds)], first: Time) -> Vec<String> {
     let kinds = ObsKinds::new(true, true, true, true); // `-od -os`, code and phase on
     let systems: &[System] = if version == VERSION_2_11 {
         &SYSTEMS_2_11
@@ -144,7 +112,7 @@ fn written_type_lines(
         kinds,
     )
     .expect("the options are valid");
-    let mut header = ObsHeader::new(version, types, first.time, first.time);
+    let mut header = ObsHeader::new(version, types, first, first);
     header.systems = systems.to_vec();
     let mut text = String::new();
     write_obs_header(&mut text, &header).expect("the header is valid");
@@ -199,11 +167,10 @@ fn local_convert_obstypes() {
     let obs_2 = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
     let obs_3 = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
     let obs_9 = local_file(&folder, &rinex3_obs_combined_relative(LOCAL_SET_1));
-    let log_bytes = std::fs::read(log_file);
-    assert!(log_bytes.is_ok(), "T0 the log can be read");
-    let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
-    assert!(!log.epochs.is_empty(), "T1 the log has epochs");
-    let first = &log.epochs[0];
+    let log = FileInput {
+        name: format!("{LOCAL_FOLDER_PREFIX}{}", ubx_log_relative(LOCAL_SET_1)),
+        path: log_file,
+    };
     let read_text = |path: &std::path::Path| {
         std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     };
@@ -220,23 +187,27 @@ fn local_convert_obstypes() {
         text_9.unwrap_or_default(),
     );
 
-    let plain = scan(&log.epochs, false);
-    let combined = scan(&log.epochs, true);
+    // The scan of the log with the options of the runs: `-ro -MULTICODE` for runs 1 and 2,
+    // none for run 9 (the combined codes of C), `-od -os` for all.
+    let run_1 = scan_log(&log, VERSION_2_11, "-MULTICODE");
+    let run_2 = scan_log(&log, 304, "-MULTICODE");
+    let run_9 = scan_log(&log, 304, "");
+    assert!(!run_2.seen_codes().is_empty(), "T1 the log has codes");
     // Scan order is data order. C sorts the codes of each system (`sort_obstype`). For
     // distinct keys (frequency index, priority) the sorted order does not depend on the
     // input order, so the reverse scan order must give the C lines too: it makes the sort
     // do work. Premise: no two codes of one system share a key. Equal keys can change
     // place with the input order, so T4b, T7b or T10b would fail then (no false pass).
-    let plain_reversed: Vec<_> = plain.iter().rev().copied().collect();
-    let combined_reversed: Vec<_> = combined.iter().rev().copied().collect();
+    let reversed =
+        |run: &ScanResult| -> Vec<_> { run.seen_codes().iter().rev().copied().collect() };
 
     // Run 1, version 2.11: one list; the count of the record N04.
     let lines_c = type_lines(&text_2, LABEL_TYPES_2);
-    let lines_rust = written_type_lines(VERSION_2_11, &plain, first);
+    let lines_rust = scan_type_lines(&run_1, LABEL_TYPES_2);
     assert!(!lines_c.is_empty(), "T3 run 1 has type lines");
     assert!(lines_rust == lines_c, "T4 run 1 type lines equal C");
     assert!(
-        written_type_lines(VERSION_2_11, &plain_reversed, first) == lines_c,
+        written_type_lines(VERSION_2_11, &reversed(&run_1), run_1.obs_header.first) == lines_c,
         "T4b run 1 type lines equal C for the reverse scan order"
     );
     assert!(
@@ -246,11 +217,11 @@ fn local_convert_obstypes() {
 
     // Run 2, version 3.04: per system; the counts of the record N05.
     let lines_c = type_lines(&text_3, LABEL_TYPES_3);
-    let lines_rust = written_type_lines(304, &plain, first);
+    let lines_rust = scan_type_lines(&run_2, LABEL_TYPES_3);
     assert!(!lines_c.is_empty(), "T6 run 2 has type lines");
     assert!(lines_rust == lines_c, "T7 run 2 type lines equal C");
     assert!(
-        written_type_lines(304, &plain_reversed, first) == lines_c,
+        written_type_lines(304, &reversed(&run_2), run_2.obs_header.first) == lines_c,
         "T7b run 2 type lines equal C for the reverse scan order"
     );
     assert!(
@@ -260,11 +231,11 @@ fn local_convert_obstypes() {
 
     // Run 9, version 3.04 with the combined codes; the counts of the record M04.
     let lines_c = type_lines(&text_9, LABEL_TYPES_3);
-    let lines_rust = written_type_lines(304, &combined, first);
+    let lines_rust = scan_type_lines(&run_9, LABEL_TYPES_3);
     assert!(!lines_c.is_empty(), "T9 run 9 has type lines");
     assert!(lines_rust == lines_c, "T10 run 9 type lines equal C");
     assert!(
-        written_type_lines(304, &combined_reversed, first) == lines_c,
+        written_type_lines(304, &reversed(&run_9), run_9.obs_header.first) == lines_c,
         "T10b run 9 type lines equal C for the reverse scan order"
     );
     assert!(
