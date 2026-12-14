@@ -30,16 +30,19 @@
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use super::obs::SLOTS;
+use super::station::STATION_ID_BITS;
 use crate::Error;
-use crate::navmsg::bits::Cursor;
+use crate::navmsg::bits::{Cursor, p2_neg};
 use alloc::vec::Vec;
 use rtklib2_core::consts::CLIGHT;
+use rtklib2_core::obs::CodeSelection;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 
 /// Number of frequency slots that hold the signals of the first priority (`NFREQ`,
-/// `src/rtklib.h:158-160`; the reference build sets 4, as `SLOTS` of `obs.rs`).
-const NFREQ: usize = 4;
+/// `src/rtklib.h:158-160`; the reference build sets 4). The one owner of the value is the
+/// core item.
+const NFREQ: usize = CodeSelection::FREQUENCY_INDEXES;
 
 /// Number of extended slots after the first `NFREQ` (`NEXOBS`, `src/rtklib.h:162-164`; the
 /// reference build sets 3, so `NFREQ + NEXOBS` is `SLOTS` of `obs.rs`).
@@ -176,9 +179,6 @@ pub(crate) fn signal_index(system: System, codes: &[Option<Code>]) -> Vec<Option
     }
     slots
 }
-
-/// Width of the station id (`src/rtcm3.c:2291`).
-const STATION_ID_BITS: usize = 12;
 
 /// Width of the GLONASS day of the week, which the decoder does not use (`src/rtcm3.c:2294`).
 const DAY_OF_WEEK_BITS: usize = 3;
@@ -545,7 +545,7 @@ const FINE_RATE_BITS: usize = 15;
 const HALF_BITS: usize = 1;
 
 /// Unit of the fine range: 2^-10 of `RANGE_MS` (`P2_10`, `src/rtcm3.c:59`).
-const RANGE_FINE_STEP: f64 = 1.0 / 1024.0;
+const RANGE_FINE_STEP: f64 = p2_neg(10);
 
 /// Unit of the rate of a satellite, m/s (`rate*1.0`, `src/rtcm3.c:2458`, `2581`).
 const RATE_STEP: f64 = 1.0;
@@ -553,11 +553,11 @@ const RATE_STEP: f64 = 1.0;
 /// Unit of the fine rate of a cell, m/s (`rrv*0.0001`, `src/rtcm3.c:2480`, `2606`).
 const FINE_RATE_STEP: f64 = 0.0001;
 
-/// 2^-24, 2^-29 and 2^-31 (`P2_24`, `P2_29`, `P2_31`, `src/rtklib.h:543`, `545`, `547`; the decimal
-/// literals of C are the exact powers).
-const P2_24: f64 = 1.0 / 16_777_216.0;
-const P2_29: f64 = 1.0 / 536_870_912.0;
-const P2_31: f64 = 1.0 / 2_147_483_648.0;
+/// 2^-24, 2^-29 and 2^-31 (`P2_24`, `P2_29`, `P2_31`, `src/rtklib.h:543`, `545`, `547`;
+/// the decimal literals of C are the exact powers).
+const P2_24: f64 = p2_neg(24);
+const P2_29: f64 = p2_neg(29);
+const P2_31: f64 = p2_neg(31);
 
 /// The field widths and units of one of the messages MSM4 to MSM7 (the four C decoders differ
 /// only in these).
