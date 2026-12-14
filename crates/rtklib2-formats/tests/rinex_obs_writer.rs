@@ -1575,3 +1575,62 @@ fn write_then_read_version_3_gives_every_kind() {
     );
     assert_read_equals_input(&write_then_read(&h, &e), &e);
 }
+
+/// Version 2.11 and 2.12 (names `CA`, `LB`, `D` of GLONASS, `P1`): the reader gives back
+/// every kind of every signal. 2.11: `C1` is 1C, `P1` is 1W, `P2` is 2W, the other names
+/// take the first signal of their band. 2.12: `A` is 1C, `B` is 1S, 1L or 1X, `C` is 2S,
+/// 2L or 2X and `D` is 2C of GLONASS (`src/rinex.c:2387-2432`, `270-311`, `325-327`).
+#[test]
+fn write_then_read_version_2_gives_every_kind() {
+    let h = header(
+        211,
+        types2(&["C1", "P1", "L1", "D1", "S1", "P2", "L2", "D2", "S2"]),
+    );
+    let e = epoch(
+        FIRST,
+        vec![convbin::sat_obs(
+            System::Gps,
+            3,
+            vec![
+                signal(Code::L1C, [21000003.125, 110000003.25, -1234.5, 45.75], 1),
+                pseudorange_only(Code::L1W, 21000004.375),
+                signal(Code::L2W, [21000005.5, 85000005.125, -962.25, 38.5], 0),
+            ],
+        )],
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
+    let mut h = header(
+        212,
+        types2(&[
+            "CA", "LA", "DA", "SA", "P1", "CB", "LB", "CC", "LC", "P2", "L2", "CD", "LD",
+        ]),
+    );
+    h.systems = vec![System::Gps, System::Glonass];
+    let e = epoch(
+        FIRST,
+        vec![
+            convbin::sat_obs(
+                System::Gps,
+                3,
+                vec![
+                    signal(Code::L1C, [21000003.125, 110000003.25, -1234.5, 45.75], 1),
+                    signal_pr_cp(Code::L1X, 21000004.375, 110000004.5),
+                    pseudorange_only(Code::L1W, 21000005.625),
+                    signal_pr_cp(Code::L2W, 21000006.75, 85000006.875),
+                    signal_pr_cp(Code::L2X, 21000007.125, 85000007.375),
+                ],
+            ),
+            convbin::sat_obs(
+                System::Glonass,
+                5,
+                vec![
+                    signal(Code::L1C, [19000005.25, 100000005.5, 1500.75, 42.5], 0),
+                    pseudorange_only(Code::L1P, 19000006.5),
+                    signal_pr_cp(Code::L2P, 19000007.75, 78000007.125),
+                    signal_pr_cp(Code::L2C, 19000008.875, 78000008.25),
+                ],
+            ),
+        ],
+    );
+    assert_read_equals_input(&write_then_read(&h, &e), &e);
+}
