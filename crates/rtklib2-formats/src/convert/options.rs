@@ -2,11 +2,11 @@
 
 //! Options of the converter and the input that it reads.
 //!
-//! C: the structure `rnxopt_t` (`src/rtklib.h:1146-1189`) that `convbin` fills
-//! (`cmdopts`, `app/consapp/convbin/convbin.c:425`) and that `convrnx` reads. [`ConvertOptions`]
-//! holds the values that the scan of the input and the header need. The text parse of the
-//! command line (`-ts`, `-te`, `-span`, `-hc` and the other `-h` options) is the work of
-//! the program, not of this module.
+//! C: the structure `rnxopt_t` (`src/rtklib.h:1146-1189`) that `convbin` fills (`cmdopts`,
+//! `app/consapp/convbin/convbin.c:425`) and that `convrnx` reads. [`ConvertOptions`] holds
+//! the values that the scan of the input and the header need. The text parse of the command
+//! line (`-ts`, `-te`, `-span`, `-hc` and the other `-h` options) is the work of the
+//! program, not of this module.
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all

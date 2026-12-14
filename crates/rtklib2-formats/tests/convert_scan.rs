@@ -179,10 +179,11 @@ struct LocalRun {
     nav_files: Vec<(NavFileKind, String)>,
 }
 
-/// The local runs of `convbin` on the local UBX log, all with `-od -os -oi`: run 1 (2.11,
-/// `-ro -MULTICODE`, a GPS and a GLONASS navigation file), run 2 (3.04, `-ro -MULTICODE`),
-/// run 6 (3.05, `-ro -MULTICODE`, navigation file only) and run 9 (3.04, no receiver
-/// option, so the combined codes of C).
+/// The local runs of `convbin` on the local UBX log, all with `-od -os -oi`:
+/// - run 1: 2.11, `-ro -MULTICODE`, a GPS and a GLONASS navigation file;
+/// - run 2: 3.04, `-ro -MULTICODE`;
+/// - run 6: 3.05, `-ro -MULTICODE`, navigation file only;
+/// - run 9: 3.04, no receiver option, so the combined codes of C.
 fn local_runs() -> Vec<LocalRun> {
     let set = LOCAL_SET_1;
     vec![

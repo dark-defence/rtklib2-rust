@@ -187,8 +187,8 @@ fn local_convert_obstypes() {
         text_9.unwrap_or_default(),
     );
 
-    // The scan of the log with the options of the runs: `-ro -MULTICODE` for runs 1 and 2,
-    // none for run 9 (the combined codes of C), `-od -os` for all.
+    // The scan of the log with the options of the runs: `-ro -MULTICODE` for runs 1
+    // and 2, none for run 9 (the combined codes of C), `-od -os` for all.
     let run_1 = scan_log(&log, VERSION_2_11, "-MULTICODE");
     let run_2 = scan_log(&log, 304, "-MULTICODE");
     let run_9 = scan_log(&log, 304, "");
