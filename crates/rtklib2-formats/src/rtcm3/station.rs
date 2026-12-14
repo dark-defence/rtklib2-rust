@@ -190,7 +190,8 @@ fn reference_point(buff: &[u8], number: u16) -> Result<(u16, u8, [f64; 3], usize
 }
 
 impl Rtcm3Decoder {
-    /// The station id test of every station message: an error when `test_staid` gives 0.
+    /// The station id test of the station and observation messages: an error when
+    /// `test_staid` gives 0.
     pub(super) fn check_station(&mut self, id: u16, number: u16) -> Result<(), Error> {
         if self.test_station_id(id) {
             Ok(())

@@ -224,7 +224,7 @@ impl Rtcm3Decoder {
     /// The channel number of a GLONASS satellite that an observation message gave, or
     /// `None` when none gave it and for a satellite that is not GLONASS. The first value
     /// stays: C keeps it in `nav.glo_fcn` (`src/rtklib.h:890`; `src/rtcm3.c:670-672`,
-    /// `725-727`).
+    /// `725-727`). A 1010 or 1012 message gives -7 to 24 (its 5-bit field less 7).
     pub fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
         if satellite.system() != System::Glonass {
             return None;
