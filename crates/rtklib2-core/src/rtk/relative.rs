@@ -1330,7 +1330,7 @@ mod tests {
 
     /// E05 with the values of `full_record`, the L1C pseudorange `l1c` in place of its own,
     /// and an L8Q signal with only the pseudorange `l8q`. 8Q is Galileo band 8, frequency
-    /// index 4, which no record slot holds (C `NFREQ` is 4).
+    /// index 4, which no record slot holds (C `NFREQ` is 4 in the reference build).
     fn e05_with_band_8(l1c: Option<f64>, l8q: f64) -> SatObs {
         let mut obs = full_record(sat(System::Galileo, 5));
         obs.signals[0].pseudorange = l1c;
