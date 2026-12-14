@@ -6,9 +6,16 @@
 //!
 //! * [`obstypes`]: the observation types of the RINEX header (C `src/convrnx.c`,
 //!   `sort_obstype`, `setopt_obstype`, `convcode`; options of `convbin`).
+//! * [`options`]: the options of the converter, the input trait and the comment list of
+//!   the header (C `rnxopt_t`, `rnxcomment`).
+//! * [`scan`]: pass 1, which scans the inputs and gives the values of the headers (C
+//!   `scan_file`, `setopt_file`, `setopt_apppos`).
+//!
+//! The time rules of the passes and the decoder of the input are private modules of this
+//! one.
 
 mod input;
 pub mod obstypes;
 pub mod options;
-mod scan;
+pub mod scan;
 mod screen;

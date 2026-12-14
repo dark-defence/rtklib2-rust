@@ -24,13 +24,14 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
 use super::input::InputStream;
-use super::obstypes::ObsKinds;
-use super::options::{ConvertInput, ConvertOptions, InputFormat};
-use super::screen::{before_start, reached_end};
+use super::obstypes::{ObsKinds, select_obs_types};
+use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
+use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::raw::{RawDecoder, RawEvent};
 use crate::rinex::write_obs::RNX_SYSTEMS;
+use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
 
 /// Systems of C `sys_GRS` that every RINEX version of the converter has: GPS, GLONASS and
 /// SBAS (`src/convrnx.c:1470`).
@@ -232,10 +233,11 @@ fn collect(
             }
             let stop = reached_end(time, options.end, options.tolerance);
             for event in &events {
-                if let RawEvent::Epoch(epoch) = event {
-                    if !stop && !epoch.satellites.is_empty() {
-                        collected.epochs.push((index, epoch.time));
-                    }
+                if let RawEvent::Epoch(epoch) = event
+                    && !stop
+                    && !epoch.satellites.is_empty()
+                {
+                    collected.epochs.push((index, epoch.time));
                 }
             }
             if before_start(time, options.start, options.tolerance) {
@@ -281,4 +283,85 @@ impl Collected {
             }
         }
     }
+}
+
+/// The text of the format in the header comment `format: ...` (`formatstrs[format]`,
+/// `src/rtkcmn.c:239` for UBX).
+fn format_text(format: InputFormat) -> &'static str {
+    match format {
+        InputFormat::Ubx => "u-blox UBX",
+    }
+}
+
+/// The comments of the headers: the comments of the options, then `format: ...`, then
+/// `options: ...` when there are receiver options, then `log: ...` for each input that
+/// had data. C: `setopt_file`, `src/convrnx.c:355-365`.
+fn header_comments(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+    with_data: &[bool],
+) -> Vec<String> {
+    let mut comments = options.header.comments.clone();
+    add_comment(&mut comments, &format!("format: {}", format_text(format)));
+    if !options.receiver_options.is_empty() {
+        add_comment(
+            &mut comments,
+            &format!("options: {}", options.receiver_options),
+        );
+    }
+    for (input, _) in inputs
+        .iter()
+        .zip(with_data)
+        .filter(|(_, with_data)| **with_data)
+    {
+        add_comment(&mut comments, &format!("log: {}", input.name()));
+    }
+    comments
+}
+
+/// The GLONASS slots and their channels for the header line `GLONASS SLOT / FRQ #`: each
+/// slot with a channel, in the order of the slot number, when GLONASS is in the systems.
+/// C: `outrnx_glo_fcn`, `src/rinex.c:2188-2201`.
+fn glonass_slots(table: &[i32; GLONASS_SLOTS], systems: &[System]) -> Vec<(u8, i32)> {
+    if !systems.contains(&System::Glonass) {
+        return Vec::new();
+    }
+    (1..=u8::MAX)
+        .zip(table)
+        .filter(|(_, entry)| **entry != 0)
+        .map(|(slot, entry)| (slot, entry - GLONASS_CHANNEL_OFFSET))
+        .collect()
+}
+
+/// The time zero of C, for a header with no epoch (`gtime_t` with `time` 0).
+fn time_zero() -> Time {
+    Time::from_parts(0, 0.0).expect("a fraction of 0 is valid")
+}
+
+/// The first and the last time of the epochs that pass 2 writes: each epoch of an input
+/// that had data, in order, goes through the hand-over guard and then the screen. C:
+/// `convobs`, `src/convrnx.c:1050-1053` and `1094-1095`.
+fn written_times(collected: &Collected, options: &ConvertOptions) -> (Time, Time) {
+    let (mut first, mut last, mut guard) = (None, None, None);
+    for &(index, time) in &collected.epochs {
+        if !collected.with_data[index] || is_handover_duplicate(time, guard, options.tolerance) {
+            continue;
+        }
+        guard = Some(time);
+        if screen_time(
+            time,
+            options.start,
+            options.end,
+            options.interval,
+            options.tolerance,
+        ) {
+            first = first.or(Some(time));
+            last = Some(time);
+        }
+    }
+    (
+        first.unwrap_or_else(time_zero),
+        last.unwrap_or_else(time_zero),
+    )
 }
