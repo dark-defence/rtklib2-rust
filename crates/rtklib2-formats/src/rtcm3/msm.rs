@@ -1440,4 +1440,83 @@ mod tests {
         assert_eq!(signal.phase, None);
         assert!(signal.pseudorange.is_some());
     }
+
+    /// A one-cell MSM7 message of GPS satellite `id` at the time of week `ms` with the flag
+    /// `sync`.
+    fn gps_msm7(id: u8, ms: u32, sync: u32) -> Payload {
+        message(
+            1077,
+            7,
+            false,
+            ms,
+            sync,
+            &[(id, SAT5)],
+            &[2],
+            &[1],
+            &[CELL7],
+        )
+    }
+
+    /// The prns of an epoch.
+    fn prns(epoch: &ObsEpoch) -> Vec<u8> {
+        epoch.satellites.iter().map(|s| s.satellite.prn()).collect()
+    }
+
+    /// The flag "more messages follow" 1 gives no data and keeps the records; the message with
+    /// 0 gives the epoch with the satellites of both (`return sync?0:1`, `src/rtcm3.c:2418`).
+    #[test]
+    fn the_epoch_ends_with_the_message_that_has_flag_0() {
+        let mut decoder = gps_decoder();
+        let first = gps_msm7(5, 515_221_000, 1);
+        assert_eq!(
+            decoder.decode_frame(&first.frame()).unwrap(),
+            Rtcm3Output::NoData
+        );
+        assert!(!decoder.obs_complete);
+        let epoch = epoch_of(&mut decoder, &gps_msm7(7, 515_221_000, 0));
+        assert_eq!(prns(&epoch), [5, 7]);
+        assert!(decoder.obs_complete);
+    }
+
+    /// A message of another time starts a new epoch (`src/rtcm3.c:2223-2226`), and a finished
+    /// epoch is cleared by the next header (`2285`).
+    #[test]
+    fn a_new_time_or_a_finished_epoch_starts_a_new_epoch() {
+        let mut decoder = gps_decoder();
+        decoder
+            .decode_frame(&gps_msm7(5, 515_221_000, 1).frame())
+            .unwrap();
+        let epoch = epoch_of(&mut decoder, &gps_msm7(7, 515_222_000, 0));
+        assert_eq!(prns(&epoch), [7]);
+        assert_eq!(epoch.time.to_gps_week(), (1562, 515_222.0));
+        // the epoch is finished: the next message of the same time starts again
+        let epoch = epoch_of(&mut decoder, &gps_msm7(9, 515_222_000, 0));
+        assert_eq!(prns(&epoch), [9]);
+    }
+
+    /// BeiDou time is 14 s behind: the same raw time is a later time than GPS, so it does not
+    /// join the GPS epoch and the epoch holds only BeiDou (the reason that C writes only the
+    /// BeiDou records of a stream that sends GPS time in all messages).
+    #[test]
+    fn beidou_does_not_join_a_gps_epoch_of_the_same_raw_time() {
+        let mut decoder = gps_decoder();
+        decoder
+            .decode_frame(&gps_msm7(5, 515_221_000, 1).frame())
+            .unwrap();
+        let beidou = message(
+            1127,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(3, SAT5)],
+            &[2],
+            &[1],
+            &[CELL7],
+        );
+        let epoch = epoch_of(&mut decoder, &beidou);
+        assert_eq!(epoch.satellites.len(), 1);
+        assert_eq!(epoch.satellites[0].satellite.system(), System::BeiDou);
+        assert_eq!(epoch.time.to_gps_week(), (1562, 515_235.0));
+    }
 }
