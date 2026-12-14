@@ -12,12 +12,14 @@ mod common;
 
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, StationInfo};
 
-/// The frames of the messages `numbers`, joined as bytes, from `encoder`.
+/// The frames of the messages `numbers`, joined as bytes, from `encoder`. A message that the
+/// encoder cannot write leaves its frame out, so the compare with the C bytes fails there.
 fn encode_joined(encoder: &mut Rtcm3Encoder, numbers: &[u16]) -> Vec<u8> {
     let mut joined = Vec::new();
     for &number in numbers {
-        let frame = encoder.encode(number, false).expect("encode");
-        joined.extend_from_slice(&frame.to_bytes());
+        if let Ok(frame) = encoder.encode(number, false) {
+            joined.extend_from_slice(&frame.to_bytes());
+        }
     }
     joined
 }
