@@ -18,9 +18,11 @@
 use std::collections::BTreeSet;
 
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
+use rtklib2_core::spp::{Spp, SppOptions};
 use rtklib2_core::time::Time;
 
 use super::input::InputStream;
@@ -393,6 +395,64 @@ fn navigation_header(
     header
 }
 
+/// The approximate position of the header, from the data. C: `setopt_apppos`,
+/// `src/convrnx.c:1243-1258`, called by pass 2 after each observation message while the
+/// position is 0 (`src/convrnx.c:1418-1420`).
+///
+/// The inputs are decoded again from the start, as pass 2 does, and the replay stops where
+/// the scan stopped. The navigation data start empty: C clears the ephemerides after the
+/// scan, and the new decoder has none; only the ionosphere of the end of the scan is kept
+/// (`init_raw` does not reset it, `src/rcvraw.c:1300-1380`). The ephemerides of the replay
+/// are added as the messages come. For each epoch a new single point solution runs with the
+/// default options and the systems of the converter, from the position 0; the first
+/// solution that succeeds gives the position, else it is 0, 0, 0.
+fn approx_position(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+    collected: &Collected,
+) -> Result<[f64; 3], Error> {
+    let mut stream = InputStream::new(format, options);
+    stream.set_time(collected.first_time); // src/convrnx.c:1357
+    let mut navigation = Navigation::new(Vec::new(), collected.klobuchars.gps);
+    let mut spp_options = SppOptions::default();
+    spp_options.systems = options.systems.clone();
+    for (index, input) in inputs.iter().enumerate() {
+        if !collected.with_data[index] {
+            continue;
+        }
+        stream.open(*input)?;
+        while let Some(events) = stream.next()? {
+            if reached_end(stream.time(), options.end, options.tolerance) {
+                break;
+            }
+            for event in events {
+                match event {
+                    RawEvent::Navigation(NavEvent::Ephemeris(ephemeris)) => {
+                        navigation.insert(ephemeris);
+                    }
+                    RawEvent::Navigation(NavEvent::GlonassEphemeris(ephemeris)) => {
+                        navigation.insert_glonass(ephemeris);
+                    }
+                    RawEvent::Navigation(NavEvent::Klobuchar(klobuchar)) => {
+                        navigation.merge(Navigation::new(Vec::new(), Some(klobuchar)));
+                    }
+                    RawEvent::Epoch(epoch) => {
+                        // A new engine for each epoch: C starts `pntpos` from `sol.rr`=0.
+                        let mut spp = Spp::new(spp_options.clone());
+                        if let Ok(solution) = spp.solve(&epoch, &navigation) {
+                            return Ok(solution.position);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        stream.close();
+    }
+    Ok([0.0; 3])
+}
+
 /// The header values that pass 1 gives.
 ///
 /// [`ScanResult::obs_header`] is the header of the observation file, complete: it can go
@@ -472,7 +532,10 @@ pub fn scan(
     header.agency = fields.agency.clone();
     header.receiver = fields.receiver.clone();
     header.antenna = fields.antenna.clone();
-    header.approx_position = fields.approx_position.unwrap_or([0.0; 3]);
+    header.approx_position = match fields.approx_position {
+        Some(position) => position,
+        None => approx_position(inputs, format, &limited, &collected)?,
+    };
     header.antenna_delta = fields.antenna_delta;
     header.systems = limited.systems.clone();
     header.masked = collected
