@@ -76,12 +76,14 @@ const LEFT_OUT_ROWS: usize = 37;
 /// Largest allowed length of an area name in characters (PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
-/// The four library crates whose code and tests a row may name (PM-D6, PM-D7).
-const LIBRARY_CRATES: [&str; 4] = [
+/// Crates whose code and tests a row may name: the four library crates and the
+/// program crate `rtklib2-cli`.
+const LIBRARY_CRATES: [&str; 5] = [
     "rtklib2",
     "rtklib2-core",
     "rtklib2-formats",
     "rtklib2-stream",
+    "rtklib2-cli",
 ];
 /// Folder of the local-only tests that need receiver logs.
 const LOCAL_TEST_PREFIX: &str = "crates/rtklib2-formats/tests/";
