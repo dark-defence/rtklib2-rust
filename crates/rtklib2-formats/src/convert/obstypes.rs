@@ -447,6 +447,34 @@ mod tests {
         types
     }
 
+    /// Property: for every version, system, kind and code of the table, the name of
+    /// `version2_type` parses back to itself and has the kind of the input. The codes
+    /// are the 70 of `VER3_BANDS` and `VER3_ATTRIBUTES` (C `obscodes` order).
+    #[test]
+    fn version2_type_gives_a_valid_name_for_every_type() {
+        let codes: Vec<Code> = VER3_BANDS
+            .chars()
+            .zip(VER3_ATTRIBUTES.chars())
+            .map(|(band, attribute)| Code::from_rinex(&format!("{band}{attribute}")).unwrap())
+            .collect();
+        assert_eq!(codes.len(), 70);
+        for version in [210, 211, 212] {
+            for system in RNX_SYSTEMS {
+                for kind in ObservationKind::ALL {
+                    for &code in &codes {
+                        let name = version2_type(version, system, ObservationType::new(kind, code));
+                        assert_eq!(
+                            name.as_str().parse::<ObservationTypeV2>().ok(),
+                            Some(name),
+                            "{version} {system:?} {kind:?} {code:?}"
+                        );
+                        assert_eq!(name.kind(), kind);
+                    }
+                }
+            }
+        }
+    }
+
     /// One row for each branch of `convcode`, versions 2.11 and 2.12. By hand from
     /// `src/convrnx.c:126-163`: rows are (version, system, type 3, type 2).
     #[test]
