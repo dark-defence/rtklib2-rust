@@ -27,17 +27,15 @@ use super::eph::{
     GLONASS_AHEAD_UTC_S, HOUR_S, KM_TO_M, MINUTE_S, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30,
     P2_31, P2_32, P2_33, P2_34, P2_40, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66, QZSS_PRN_OFFSET,
     TB_UNIT_S, TGD_UNIT_1042, TIME_UNIT_8, TIME_UNIT_16, TIME_UNIT_60, TK_SECONDS_UNIT, TYPE_1019,
-    TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046, WEEK_SECS,
+    TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
 };
 use super::frame::NUMBER_BITS;
 use crate::Error;
 use crate::navmsg::bits::{BitWriter, SC2RAD};
-use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
+use crate::navmsg::gps_lnav::WEEK_MODULO;
+use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
-
-/// The GPS week field has 10 bits (`eph->week%1024`, `src/rtcm3e.c:829`, `1099`).
-const GPS_WEEK_MODULO: i32 = 1024;
 
 /// The Galileo week field has 12 bits (`(eph->week-1024)%4096`, `src/rtcm3e.c:1168`, `1238`).
 const GALILEO_WEEK_MODULO: i32 = 4096;
@@ -191,28 +189,6 @@ fn gps_tow(time: Time) -> f64 {
     time.to_gps_week().1
 }
 
-/// The time of week of a GPS time in BeiDou time (C `time2bdt(gpst2bdt(time))`,
-/// `src/rtcm3e.c:1314`). The week count starts at 2006-01-01 00:00:00 BDT.
-fn bdt_tow(time: Time) -> Result<f64, Error> {
-    let origin = Time::from_bdt_week(0, 0.0).map_err(|_| Error::Rtcm3 {
-        number: TYPE_1042,
-        reason: REASON_FIELD,
-    })?;
-    let bdt = time.gps_to_bdt();
-    Ok((bdt.secs() - origin.secs()).rem_euclid(WEEK_SECS) as f64 + bdt.frac())
-}
-
-/// The group delays of a record (C `tgd[0]` and `tgd[1]`).
-fn group_delays(eph: &Ephemeris) -> [f64; 2] {
-    match eph.group_delay {
-        GroupDelay::Tgd(tgd) => [tgd, 0.0],
-        GroupDelay::Galileo { e1_e5a, e1_e5b } => [e1_e5a, e1_e5b],
-        GroupDelay::BeiDou { tgd1, tgd2 } => [tgd1, tgd2],
-        // The other kinds have no group delay of the Kepler record: C holds 0 there.
-        _ => [0.0, 0.0],
-    }
-}
-
 impl Rtcm3Encoder {
     /// Message 1019: the GPS ephemeris (C `encode_type1019`, `src/rtcm3e.c:817-885`).
     pub(super) fn encode_1019(&self, writer: &mut BitWriter) -> Result<(), Error> {
@@ -221,10 +197,10 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &GPS_SCALES)?;
         let toe = r.round(eph.toes / TIME_UNIT_16)?;
         let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_16)?;
-        let tgd = r.round(group_delays(eph)[0] / P2_31)?;
+        let tgd = r.round(eph.group_delay.to_tgd()[0] / P2_31)?;
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1019));
         writer.unsigned(6, u32::from(eph.satellite.prn()));
-        writer.unsigned(10, (eph.week % GPS_WEEK_MODULO) as u32);
+        writer.unsigned(10, (i64::from(eph.week) % WEEK_MODULO) as u32);
         writer.unsigned(4, u32::from(eph.sva));
         writer.unsigned(2, eph.code as u32);
         writer.signed(14, k.idot);
@@ -252,7 +228,7 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &GPS_SCALES)?;
         let toe = r.round(eph.toes / TIME_UNIT_16)?;
         let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_16)?;
-        let tgd = r.round(group_delays(eph)[0] / P2_31)?;
+        let tgd = r.round(eph.group_delay.to_tgd()[0] / P2_31)?;
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1044));
         writer.unsigned(4, u32::from(eph.satellite.prn()) - QZSS_PRN_OFFSET);
         writer.unsigned(16, toc as u32);
@@ -264,7 +240,7 @@ impl Rtcm3Encoder {
         write_orbit(writer, &k, toe, 16);
         writer.signed(14, k.idot);
         writer.unsigned(2, eph.code as u32);
-        writer.unsigned(10, (eph.week % GPS_WEEK_MODULO) as u32);
+        writer.unsigned(10, (i64::from(eph.week) % WEEK_MODULO) as u32);
         writer.unsigned(4, u32::from(eph.sva));
         writer.unsigned(6, eph.svh);
         writer.signed(8, tgd);
@@ -316,7 +292,7 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &GALILEO_SCALES)?;
         let toe = r.round(eph.toes / TIME_UNIT_60)?;
         let toc = r.round(gps_tow(eph.toc) / TIME_UNIT_60)?;
-        let [bgd1, bgd2] = group_delays(eph);
+        let [bgd1, bgd2] = eph.group_delay.to_tgd();
         let bgd = [r.round(bgd1 / P2_32)?, r.round(bgd2 / P2_32)?];
         writer.unsigned(NUMBER_BITS, u32::from(number));
         writer.unsigned(6, u32::from(eph.satellite.prn()));
@@ -346,8 +322,9 @@ impl Rtcm3Encoder {
         let k = Kepler::new(&r, eph, &BEIDOU_SCALES)?;
         let week = (i64::from(eph.week) % BDT_WEEK_MODULO) as u32;
         let toe = r.round(eph.toes / TIME_UNIT_8)?;
-        let toc = r.round(bdt_tow(eph.toc)? / TIME_UNIT_8)?;
-        let [tgd1, tgd2] = group_delays(eph);
+        // C `time2bdt(gpst2bdt(eph->toc),NULL)` (`src/rtcm3e.c:1314`).
+        let toc = r.round(eph.toc.gps_to_bdt().to_bdt_week().1 / TIME_UNIT_8)?;
+        let [tgd1, tgd2] = eph.group_delay.to_tgd();
         writer.unsigned(NUMBER_BITS, u32::from(TYPE_1042));
         writer.unsigned(6, u32::from(eph.satellite.prn()));
         writer.unsigned(13, week);
@@ -488,7 +465,7 @@ mod tests {
         BODY_1046_BITS, FNAV_CODE,
     };
     use super::*;
-    use rtklib2_core::ephemeris::GlonassEphemeris;
+    use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay};
     use rtklib2_core::sat::Satellite;
 
     /// C `setbitg` (`src/rtcm3e.c:92-93`): the sign bit, then the magnitude. Worked out by

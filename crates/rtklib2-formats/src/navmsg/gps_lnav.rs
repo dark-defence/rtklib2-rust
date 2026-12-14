@@ -185,8 +185,9 @@ const TGD_UNAVAILABLE: i32 = -128;
 /// `src/rcvraw.c:1079`).
 const IODE_MASK: u32 = 0xFF;
 
-/// Number of values of the 10-bit week number (C: `1024`, `src/rtkcmn.c:2034`).
-const WEEK_MODULO: i64 = 1024;
+/// Number of values of the 10-bit week number (C: `1024`, `src/rtkcmn.c:2034`; the
+/// encoders of 1019 and 1044 write `eph->week%1024`, `src/rtcm3e.c:829`, `1099`).
+pub(crate) const WEEK_MODULO: i64 = 1024;
 
 /// Earliest week that is used to resolve the week number: 2009/12/1 (C: `1560`,
 /// `src/rtkcmn.c:2033`).

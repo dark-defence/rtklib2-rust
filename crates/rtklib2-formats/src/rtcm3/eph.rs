@@ -180,9 +180,6 @@ pub(super) const BDT_WEEK_MODULO: i64 = 8192;
 const BDT_WEEK_ROUND: i64 = 4095;
 const BDT_WEEK_MIN: i64 = 1;
 
-/// Seconds of a week.
-pub(super) const WEEK_SECS: i64 = 604_800;
-
 /// Bits of a 1020 body after the number (`i+348 > rtcm->len*8` is an error,
 /// `src/rtcm3.c:891`).
 pub(super) const BODY_1020_BITS: usize = 348;
@@ -707,10 +704,7 @@ impl Rtcm3Decoder {
     /// at least 1. C: `adjbdtweek`, `src/rtcm3.c:211-217`: `week+(w-week+4095)/8192*8192`
     /// with the integer division of C (toward zero).
     fn full_beidou_week(week: u32, time: Time, number: u16) -> Result<i32, Error> {
-        let origin = Time::from_bdt_week(0, 0.0).map_err(|_| time_error(number))?;
-        let w = (time.gps_to_bdt().secs() - origin.secs())
-            .div_euclid(WEEK_SECS)
-            .max(BDT_WEEK_MIN);
+        let w = i64::from(time.gps_to_bdt().to_bdt_week().0).max(BDT_WEEK_MIN);
         let week = i64::from(week);
         i32::try_from(week + (w - week + BDT_WEEK_ROUND) / BDT_WEEK_MODULO * BDT_WEEK_MODULO)
             .map_err(|_| time_error(number))
