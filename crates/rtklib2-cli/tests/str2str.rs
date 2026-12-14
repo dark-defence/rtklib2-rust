@@ -352,8 +352,8 @@ fn missing_input_file_is_a_start_error() {
 }
 
 /// An output that names the input file by another text is a start error before any
-/// open, so the input keeps its bytes (C empties it). The first two lines and the exit
-/// code are those of C (`str2str.c` lines 422 and 434-435).
+/// open, so the input keeps its bytes (C empties it). The first two lines and the
+/// exit code are those of C (`str2str.c` lines 422 and 434-435).
 #[test]
 fn output_naming_the_input_file_is_a_start_error() {
     let dir = TempDir::new("output_is_input");
