@@ -1,0 +1,5 @@
+GET / HTTP/1.0
+User-Agent: NTRIP RTKLIB/EX_2.5.1
+Accept: */*
+Connection: close
+
