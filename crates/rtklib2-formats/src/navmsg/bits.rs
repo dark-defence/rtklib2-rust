@@ -9,11 +9,12 @@
 //! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
 //! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
 //! `get_bits_parts`, of the reference commit. It also owns the scale constants of C (the
-//! values of the C literals `P2_5` to `P2P16`), the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
-//! CRC-24Q `crc24q` (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule
-//! `week_of_toe`, which more than one decoder needs. For the RTCM 3 encoder it ports
-//! `setbits` (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter`
-//! for the index `i` of the C encoders.
+//! values of the C literals `P2_5` to `P2P16`), the moving reader `Cursor` that the
+//! decoders use for the index `i` of the C code, the CRC-24Q `crc24q`
+//! (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule `week_of_toe`, which
+//! more than one decoder needs. For the RTCM 3 encoder it ports `setbits`
+//! (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter` for the
+//! index `i` of the C encoders.
 //!
 //! Known difference from C: the C functions read and write outside the buffer when
 //! the position is too large and take `int` arguments; these functions give `None`
@@ -480,7 +481,7 @@ pub(crate) mod test_support {
         (14, "16384.0"),
         (16, "65536.0"),
     ];
-    /// The C text of 2^-66 of the RTCM 3 decoder and encoder (`src/rtcm3.c:65`, `src/rtcm3e.c:60`).
+    /// The C text of 2^-66 of the RTCM 3 decoder and encoder (`src/rtcm3.c:65`, `rtcm3e.c:60`).
     pub(crate) const C_P2_66_RTCM3: &str = "1.355252715606880E-20";
     /// The C text of 2^-66 of the BeiDou navigation message decoder (`src/rcvraw.c:62`).
     pub(crate) const C_P2_66_RCVRAW: &str = "1.355252715606881E-20";

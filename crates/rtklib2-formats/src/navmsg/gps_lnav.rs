@@ -788,10 +788,9 @@ pub(crate) mod tests {
     /// Every field equals the chosen integer times the C literal of its scale
     /// (`src/rcvraw.c:1023-1067`, `src/rtklib.h:534-557`), compared with `assert_eq!`.
     /// Exact equality holds: both sides multiply the integer by the same C value and
-    /// then by pi, in the order of C. Week: the week bits
-    /// 399 at the time of week 2447 give 2447 (see
-    /// `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within half a
-    /// week of `tow1` 600000 s, so the week stays.
+    /// then by pi, in the order of C. Week: the week bits 399 at the time of week 2447 give
+    /// 2447 (see `week_number_is_resolved_with_the_given_time`); `toes` 480000 s is within
+    /// half a week of `tow1` 600000 s, so the week stays.
     #[test]
     fn ephemeris_fields_are_integers_times_scale() {
         let p = params();

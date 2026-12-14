@@ -1032,9 +1032,8 @@ pub(crate) mod tests {
     /// values with the top bit set) and of record B (positive values). Source: ICD Tables 40 to
     /// 45, 65, 68, 70 (the bits and the scale factors) and C `src/rcvraw.c:261-336`; the
     /// comparison is exact (`assert_eq!`), as both sides multiply by the C literals in the
-    /// order of C.
-    /// The ionosphere fields and the fields of the word 6 are not zero and must not reach a
-    /// field.
+    /// order of C. The ionosphere fields and the fields of the word 6 are not zero and must
+    /// not reach a field.
     #[test]
     fn every_field_is_decoded() {
         for (raw_kind, raw) in [('a', raw_a()), ('b', raw_b())] {
