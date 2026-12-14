@@ -120,7 +120,7 @@ src/convrnx.c	655	add_halfc	RINEX writing, convbin	Planned
 src/convrnx.c	667	update_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	707	dump_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	730	resolve_halfc	RINEX writing, convbin	Planned				
-src/convrnx.c	756	scan_file	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	missing: half-cycle list, station list	
+src/convrnx.c	756	scan_file	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	missing: half-cycle list, station list; no C check for: part of the branches	
 src/convrnx.c	871	write_header	RINEX writing, convbin	Planned				
 src/convrnx.c	886	openfile	RINEX writing, convbin	Planned				
 src/convrnx.c	917	closefile	RINEX writing, convbin	Planned				
@@ -132,9 +132,9 @@ src/convrnx.c	1032	cmpobs	RINEX writing, convbin	Planned
 src/convrnx.c	1038	convobs	RINEX writing, convbin	Planned				
 src/convrnx.c	1100	convnav	RINEX writing, convbin	Planned				
 src/convrnx.c	1194	convsbs	SBAS	New				
-src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::approx_position	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: no position at any epoch	
+src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::approx_position	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan	no C check for: part of the branches	
 src/convrnx.c	1260	showstat	RINEX writing, convbin	Planned				
-src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: pass 2, output files, keywords and wildcards of the input path	
+src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: pass 2, output files, keywords and wildcards of the input path; no C check for: more than one input	
 src/convrnx.c	1465	convrnx	RINEX writing, convbin	Planned				yes
 src/datum.c	22	cmpprm	Earth models, geoid, datums	New				
 src/datum.c	28	searchprm	Earth models, geoid, datums	New				
@@ -785,7 +785,7 @@ src/rcv/ublox.c	178	ubx_sig	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx
 src/rcv/ublox.c	231	ubx_sig_combined	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/ids.rs::combined_code	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: part of the rows of the table, a code with no combined code	
 src/rcv/ublox.c	284	sig_idx	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/rawx.rs::sig_idx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations	known difference K1 (rustdoc of sig_idx, module doc of ubx/rawx.rs): C keeps decoder state per frequency slot, the port per satellite and code; known difference KS1 (module doc of ubx/rawx.rs): slots of the reference build NFREQ 4, NEXOBS 3; no C check for: part of the branches	
 src/rcv/ublox.c	302	decode_rxmraw	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rxm_raw.rs::RxmRaw crates/rtklib2-formats/src/ubx/rxm_raw.rs::epoch	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_observations	missing: options -TADJ and -INVCP; no C check for: week 0, a PRN with no satellite	
-src/rcv/ublox.c	378	decode_rxmrawx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rawx.rs::RawxDecoder crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/rawx.rs::CodeChoice	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	decoding done (ubx/rawx.rs); missing: receiver options -TADJ, -STD_SLIP, -MAX_STD_CP, -RCVSTDS, -INVCP	
+src/rcv/ublox.c	378	decode_rxmrawx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rawx.rs::RawxDecoder crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/rawx.rs::CodeChoice	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	decoding done (ubx/rawx.rs); missing: receiver options -TADJ, -STD_SLIP, -MAX_STD_CP, -RCVSTDS; no C check for: part of the branches	
 src/rcv/ublox.c	549	decode_navsol	Receiver: u-blox	New				
 src/rcv/ublox.c	568	decode_navtime	Receiver: u-blox	New				
 src/rcv/ublox.c	587	decode_trkmeas	Receiver: u-blox	New				
