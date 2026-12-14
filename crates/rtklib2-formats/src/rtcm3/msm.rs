@@ -425,6 +425,128 @@ impl Rtcm3Decoder {
         }
         self.glonass_channel(satellite).unwrap_or(NO_CHANNEL)
     }
+
+    /// C `save_msm_obs` (`src/rtcm3.c:2164-2275`): adds the values of a message to the records
+    /// of the epoch under construction. A satellite that has no number is skipped; so is a
+    /// cell with no code, no slot or no record (the epoch holds 96 records). A new time
+    /// starts a new epoch (`2223-2226`).
+    fn save_msm_obs(
+        &mut self,
+        number: u16,
+        system: System,
+        head: &MsmHead,
+        values: &MsmValues,
+    ) -> Result<(), Error> {
+        let codes: Vec<Option<Code>> = head
+            .signals
+            .iter()
+            .map(|&id| signal_code(system, id))
+            .collect();
+        let slots = signal_index(system, &codes);
+        let mut cell = 0;
+        for (i, &id) in head.satellites.iter().enumerate() {
+            let satellite = satellite_of(system, id);
+            let mut index = None;
+            if let Some(satellite) = satellite {
+                let time = self.time_for(number)?;
+                let same = self
+                    .first_obs_time()
+                    .is_some_and(|first| (first - time).abs() <= SAME_TIME);
+                if self.obs_complete || !same {
+                    self.clear_msm_obs();
+                }
+                index = self.obsindex(time, satellite);
+            }
+            let channel = if system == System::Glonass {
+                let extended = values.extended.as_ref().map(|extended| extended[i]);
+                self.glonass_slot_channel(id, satellite, extended)
+            } else {
+                0
+            };
+            for k in 0..head.signals.len() {
+                if !head.cells[k + i * head.signals.len()] {
+                    continue;
+                }
+                if let (Some(satellite), Some(index), Some(slot), Some(code)) =
+                    (satellite, index, slots[k], codes[k])
+                {
+                    self.save_cell(satellite, index, slot, code, channel, i, cell, values);
+                }
+                cell += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// The values of one cell in the record `index` (C `src/rtcm3.c:2251-2271`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the variables of one C loop body"
+    )]
+    fn save_cell(
+        &mut self,
+        satellite: Satellite,
+        index: usize,
+        slot: usize,
+        code: Code,
+        channel: i32,
+        i: usize,
+        j: usize,
+        values: &MsmValues,
+    ) {
+        let system = satellite.system();
+        let frequency = if channel < MIN_CHANNEL {
+            None
+        } else if system == System::Glonass {
+            code.glonass_frequency(channel)
+        } else {
+            code.frequency(system)
+        }
+        .unwrap_or(0.0);
+        let range = values.range[i];
+        let mut lli = self.lossoflock(satellite, slot, values.lock[j]);
+        if values.half[j] {
+            lli += HALF_CYCLE_LLI;
+        }
+        let record = self.obs_record(index);
+        if let (true, Some(pseudorange)) = (range != 0.0, values.pseudorange[j]) {
+            record.pseudorange[slot] = range + pseudorange;
+        }
+        if let (true, Some(phase)) = (range != 0.0, values.phase[j]) {
+            record.phase[slot] = (range + phase) * frequency / CLIGHT;
+        }
+        record.lli[slot] = lli;
+        record.snr[slot] = values.cnr[j];
+        record.code[slot] = Some(code);
+        let time = record.time;
+        if let Some(rates) = &values.rates
+            && let Some(fine) = rates.cell[j]
+        {
+            // a float in C (`D` is `float`)
+            let doppler = f64::from((-(rates.satellite[i] + fine) * frequency / CLIGHT) as f32);
+            self.msm.doppler.insert((satellite, slot), (time, doppler));
+        }
+    }
+
+    /// The epoch under construction with the Doppler values of the MSM messages. The records
+    /// of the legacy messages have no Doppler (C `D` is 0 there).
+    fn msm_epoch(&mut self, number: u16) -> Result<ObsEpoch, Error> {
+        let mut epoch = self.obs_epoch(number)?;
+        for (index, satellite) in epoch.satellites.iter_mut().enumerate() {
+            let record = self.obs_record(index).clone();
+            let slots = (0..SLOTS).filter(|&slot| record.code[slot].is_some());
+            for (slot, signal) in slots.zip(satellite.signals.iter_mut()) {
+                signal.doppler = self
+                    .msm
+                    .doppler
+                    .get(&(record.satellite, slot))
+                    .filter(|(time, _)| *time == record.time)
+                    .map(|&(_, doppler)| doppler)
+                    .filter(|&doppler| doppler != 0.0);
+            }
+        }
+        Ok(epoch)
+    }
 }
 
 #[cfg(test)]
