@@ -259,7 +259,7 @@ impl Rtcm3Reader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A made-up payload of `n` bytes that starts with the message number 1005 (0x3ED:
@@ -335,7 +335,7 @@ mod tests {
 
     /// The bytes of a frame with the CRC of `crc24q` (test helper only; this version has no
     /// frame writer).
-    fn frame_bytes(payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn frame_bytes(payload: &[u8]) -> Vec<u8> {
         let mut bytes = Rtcm3Frame::from_payload(payload).unwrap().buff().to_vec();
         let crc = crc24q(&bytes);
         bytes.extend_from_slice(&crc.to_be_bytes()[1..]);

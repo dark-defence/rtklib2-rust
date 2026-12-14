@@ -462,6 +462,7 @@ impl Rtcm3Decoder {
 #[cfg(test)]
 mod tests {
     use super::super::frame::NUMBER_BITS;
+    use super::super::frame::tests::frame_bytes;
     use super::*;
     use crate::navmsg::bits::set_bitu;
 
@@ -1048,14 +1049,6 @@ mod tests {
         assert_eq!(signal.lli, 1);
     }
 
-    /// The bytes of a frame: header, payload and the CRC-24Q.
-    fn frame_bytes(frame: &Rtcm3Frame) -> Vec<u8> {
-        let mut bytes = frame.buff().to_vec();
-        let crc = crate::navmsg::bits::crc24q(&bytes);
-        bytes.extend_from_slice(&crc.to_be_bytes()[1..]);
-        bytes
-    }
-
     /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits
     /// that run into the CRC as C does (`src/rtcm3.c:2729`), is 1004. The payload byte is
     /// 0x3E and the CRC starts with the nibble 0xC, so the 12 bits are 0x3EC = 1004. The 6
@@ -1096,11 +1089,11 @@ mod tests {
             (0, 1),
             &[(sat7, Some(SAT5_L2))],
         );
-        let mut plain = frame_bytes(&epoch1);
-        plain.extend(frame_bytes(&epoch2));
-        let mut with_short = frame_bytes(&epoch1);
+        let mut plain = frame_bytes(epoch1.payload());
+        plain.extend(frame_bytes(epoch2.payload()));
+        let mut with_short = frame_bytes(epoch1.payload());
         with_short.extend(SHORT_1004);
-        with_short.extend(frame_bytes(&epoch2));
+        with_short.extend(frame_bytes(epoch2.payload()));
         let expected = outputs(&plain);
         assert_eq!(expected.len(), 2);
         assert!(matches!(expected[0], Rtcm3Output::Epoch(_)));
