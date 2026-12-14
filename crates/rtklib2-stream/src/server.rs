@@ -426,9 +426,32 @@ impl Queue {
             self.sender.try_send(block_copy).is_ok()
         };
         if !given {
-            lock(&self.status).dropped += block.len() as u64;
+            self.count_dropped(block.len());
         }
     }
+
+    /// Adds `len` bytes that this stream does not get to its `dropped`.
+    fn count_dropped(&self, len: usize) {
+        lock(&self.status).dropped += len as u64;
+    }
+}
+
+/// Gives the `bytes` that a thread read to each of `queues`. A thread that has seen the
+/// stop gives nothing and adds the length to `dropped` of each queue: C writes no block
+/// that it reads after the stop (`src/streamsvr.c` line 507), and the sums of
+/// [`StreamServer::stop`] hold (KD-SV4). Gives false after the stop.
+fn hand_out<'a>(queues: impl IntoIterator<Item = &'a Queue>, bytes: &[u8], stopped: bool) -> bool {
+    if stopped {
+        for queue in queues {
+            queue.count_dropped(bytes.len());
+        }
+        return false;
+    }
+    let block: Block = Arc::from(bytes);
+    for queue in queues {
+        queue.push(&block);
+    }
+    true
 }
 
 /// True when the input thread waits for room in the queue of an output: for a file or
@@ -628,12 +651,9 @@ fn sink_loop(
             if count == 0 {
                 break;
             }
-            let block: Block = Arc::from(&buffer[..count]);
-            if let Some(log) = &back.log {
-                log.push(&block);
-            }
-            if let Some(relay) = &back.relay {
-                relay.push(&block);
+            let queues = back.log.iter().chain(&back.relay);
+            if !hand_out(queues, &buffer[..count], worker.stopped()) {
+                break;
             }
         }
     }
@@ -662,14 +682,8 @@ fn input_loop(
             if count == 0 {
                 break;
             }
-            let block: Block = Arc::from(&buffer[..count]);
-            for output in &outputs {
-                output.push(&block);
-            }
-            if let Some(log) = &log {
-                log.push(&block);
-            }
-            if worker.stopped() {
+            let queues = outputs.iter().chain(&log);
+            if !hand_out(queues, &buffer[..count], worker.stopped()) || worker.stopped() {
                 break;
             }
         }
