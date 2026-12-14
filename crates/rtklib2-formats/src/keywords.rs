@@ -136,7 +136,7 @@ pub fn has_time_keyword(path: &str) -> bool {
 /// `values.time` `None` is [`Error::PathKeyword`] (C returns -1, `src/rtkcmn.c:3548`).
 /// A keyword that is not in the table stays in the text.
 ///
-/// Known differences: KD-KW1 and KD-KW2 (module doc).
+/// Known differences: KD-KW1, KD-KW2 and KD-KW3 (module doc).
 /// `%W`, `%D`: known difference K4, module doc.
 pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Error> {
     let mut text = path.to_string();
@@ -423,6 +423,8 @@ mod tests {
     fn keyword_second_60_takes_the_next_second() {
         // KD-KW3: fraction 1.0 at 23:59:59 is calendar second 60.0; C floor(ep[5]), line
         // 3536, gives "60". Expected: by hand; no C result. Fraction 0.5 keeps 59, as C.
+        // Week end: 2010-12-25 23:59:59 plus 1.0 is 2010-12-26, day 0 of GPS week 1616.
+        // Without the carry the text would be `16157` (time of week 604800.0).
         let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
         let t = Time::from_parts(base.secs(), 1.0).unwrap();
         assert_eq!(t.to_calendar()[5], 60.0);
@@ -434,6 +436,8 @@ mod tests {
             one("%Y%m%d%h%M%S", [2010.0, 12.0, 31.0, 23.0, 59.0, 59.5]),
             "20101231235959"
         );
+        let s = Time::from_parts(time([2010.0, 12.0, 25.0, 23.0, 59.0, 59.0]).secs(), 1.0).unwrap();
+        assert_eq!(replace_keywords("%W%D", &with_time(s)).unwrap(), "16160");
     }
 
     #[test]
