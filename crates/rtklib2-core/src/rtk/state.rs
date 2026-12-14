@@ -59,6 +59,16 @@ impl States {
         &self.keys
     }
 
+    /// Whether every value, covariance element and kept variance is finite (known difference
+    /// D20 of `rtklib2_core::rtk`).
+    pub(crate) fn is_finite(&self) -> bool {
+        self.values
+            .iter()
+            .chain(&self.covariance)
+            .chain(self.kept.values())
+            .all(|v| v.is_finite())
+    }
+
     /// Whether the key is held (see [`States::init`]).
     pub(crate) fn contains(&self, key: StateKey) -> bool {
         self.keys.binary_search(&key).is_ok()
@@ -265,6 +275,26 @@ pub(crate) struct SatTrack {
 }
 
 impl SatTrack {
+    /// Whether every float of the track is finite.
+    fn is_finite(&self) -> bool {
+        let floats = self
+            .azel
+            .iter()
+            .flatten()
+            .chain(self.code_residual.iter().flatten())
+            .chain(self.phase_residual.iter().flatten())
+            .chain(&self.gf)
+            .chain(self.phase.iter().flatten());
+        let mut times = self.phase_time.iter().flatten().flatten();
+        floats.copied().all(f64::is_finite)
+            && self
+                .snr_rover
+                .iter()
+                .chain(&self.snr_base)
+                .all(|v| v.is_finite())
+            && times.all(|t| t.frac().is_finite())
+    }
+
     /// A track as C has it after `rtkinit` (`src/rtkpos.c:2241-2273`): zero everywhere.
     fn new(system: System) -> SatTrack {
         SatTrack {
@@ -316,6 +346,11 @@ impl Tracks {
     /// Counts one call of `udbias` (at its end).
     pub(crate) fn add_call(&mut self) {
         self.calls = self.calls.wrapping_add(1);
+    }
+
+    /// Whether every float of every track is finite.
+    pub(crate) fn is_finite(&self) -> bool {
+        self.tracks.values().all(SatTrack::is_finite)
     }
 
     /// The track of a satellite, if it has one.
@@ -371,6 +406,25 @@ pub(crate) struct ObsRecord {
     pub(crate) doppler: [Option<f32>; MAX_FREQUENCIES],     // C `D` (Hz), a C `float`
     pub(crate) snr: [Option<f32>; MAX_FREQUENCIES],         // C `SNR` (dB-Hz), a C `float`
     pub(crate) lli: [u8; MAX_FREQUENCIES],                  // C `LLI`, bits 0-1
+}
+
+impl ObsRecord {
+    /// Whether the time, the phases, the pseudoranges, the Dopplers and the SNRs are finite.
+    pub(crate) fn is_finite(&self) -> bool {
+        self.time.frac().is_finite()
+            && self
+                .phase
+                .iter()
+                .chain(&self.pseudorange)
+                .flatten()
+                .all(|v| v.is_finite())
+            && self
+                .doppler
+                .iter()
+                .chain(&self.snr)
+                .flatten()
+                .all(|v| v.is_finite())
+    }
 }
 
 #[cfg(test)]
@@ -580,5 +634,78 @@ mod tests {
         tracks.add_call();
         assert_eq!(tracks.track_mut(g01(), 2, 2, 5).outage, [9, 3, 0, 0]);
         assert_eq!(tracks.calls(), 4);
+    }
+
+    /// Known difference D20: the store check reads the values, the covariance and the kept
+    /// variances.
+    #[test]
+    fn the_store_check_reads_values_covariance_and_kept_variances() {
+        let (s, [a, b, _]) = three();
+        assert!(States::new().is_finite() && s.is_finite());
+        let mut value = s.clone();
+        value.init(a, f64::NAN, 1.0);
+        assert!(!value.is_finite());
+        let mut covariance = s.clone();
+        assert!(covariance.set_covariance(a, b, f64::INFINITY));
+        assert!(!covariance.is_finite());
+        let mut kept = s;
+        kept.add_variance(StateKey::Position(8), f64::NAN);
+        assert!(!kept.is_finite());
+    }
+
+    /// Known difference D20: the track check reads every float of the track.
+    #[test]
+    fn the_track_check_reads_every_float() {
+        let bad = f64::NAN;
+        let mut track = SatTrack::new(System::Gps);
+        assert!(track.is_finite());
+        let changes: [fn(&mut SatTrack, f64); 8] = [
+            |t, v| t.azel = Some([v, 0.0]),
+            |t, v| t.code_residual[3] = Some(v),
+            |t, v| t.phase_residual[1] = Some(v),
+            |t, v| t.snr_rover[2] = v as f32,
+            |t, v| t.snr_base[0] = v as f32,
+            |t, v| t.gf[2] = v,
+            |t, v| t.phase[1][3] = v,
+            |t, v| t.phase_time[1][2] = Some(Time::from_gps_week(2000, 100.0).unwrap() + v),
+        ];
+        for change in changes {
+            change(&mut track, bad);
+            assert!(!track.is_finite());
+            track = SatTrack::new(System::Gps);
+        }
+        let mut tracks = Tracks::new();
+        assert!(tracks.is_finite());
+        tracks.track_mut(g01(), 2, 20, 0).gf[0] = f64::INFINITY;
+        assert!(!tracks.is_finite());
+    }
+
+    /// Known difference D20: the record check reads the time and every measured value.
+    #[test]
+    fn the_record_check_reads_every_value() {
+        let record = ObsRecord {
+            satellite: g01(),
+            receiver: Receiver::Rover,
+            time: Time::from_gps_week(2000, 100.0).unwrap(),
+            code: [None; MAX_FREQUENCIES],
+            phase: [Some(1.0); MAX_FREQUENCIES],
+            pseudorange: [Some(2.0e7); MAX_FREQUENCIES],
+            doppler: [Some(3.0); MAX_FREQUENCIES],
+            snr: [Some(40.0); MAX_FREQUENCIES],
+            lli: [0; MAX_FREQUENCIES],
+        };
+        assert!(record.is_finite());
+        let changes: [fn(&mut ObsRecord); 5] = [
+            |r| r.phase[1] = Some(f64::NAN),
+            |r| r.pseudorange[2] = Some(f64::INFINITY),
+            |r| r.doppler[0] = Some(f32::NEG_INFINITY),
+            |r| r.snr[3] = Some(f32::NAN),
+            |r| r.time = r.time + f64::NAN,
+        ];
+        for change in changes {
+            let mut bad = record.clone();
+            change(&mut bad);
+            assert!(!bad.is_finite());
+        }
     }
 }

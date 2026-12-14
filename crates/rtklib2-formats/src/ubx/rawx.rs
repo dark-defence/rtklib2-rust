@@ -67,6 +67,14 @@
 //!   (`src/rtkcmn.c:1677`) is undefined in C.
 //! - K4. A GLONASS frequency channel that does not fit [`i8`] after `freqId - 7` is not
 //!   stored. The valid range of `freqId` is 0 to 13 (3.17.6).
+//! - K5. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is not there:
+//!   `None`, and the rules of the BeiDou GEO shift and of the LLI see such a phase as 0.0
+//!   (`src/rcv/ublox.c:495-497`, `509`, `516`, `542`). C keeps the value: a NaN phase
+//!   passes the tests of line 457, gets `LLI_HALFC` when the half cycle is not valid,
+//!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
+//!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
+//!   It differs for a message with such a value and, through the slip flag, for the
+//!   next valid phase of the signal.
 //!
 //! # Length of the payload
 //!
@@ -80,7 +88,8 @@
 //! C writes 0.0 for a value that is not there. This decoder gives `None`: for the
 //! pseudorange, the phase, the Doppler and the C/N0 (`SNR`, `src/rtklib.h:597`), the
 //! same rule as the RINEX reader (`src/rinex.c:914`). A measurement whose C/N0 is 0 has
-//! no signal strength. The LLI is always set.
+//! no signal strength. A pseudorange, phase or Doppler that is not finite is `None` too
+//! (K5). The LLI is always set.
 //!
 //! The satellites of the epoch are in the order of their first measurement in the
 //! message, as in `obs.data` of C (`src/rcv/ublox.c:518-533`). C puts each signal into
@@ -269,6 +278,12 @@ pub struct Rawx {
     pub version: u8,
     /// The measurements, in the order of the message.
     pub measurements: Vec<RawxMeasurement>,
+}
+
+/// A measured value, or `None` when it is not there: 0.0 (C writes 0.0 for a value that is
+/// not there, `src/rinex.c:2359-2360`) or a value that is not finite (K5).
+pub(super) fn measured(value: f64) -> Option<f64> {
+    (value != 0.0 && value.is_finite()).then_some(value)
 }
 
 fn measurement(fields: &Fields<'_>, n: usize) -> Result<RawxMeasurement, Error> {
@@ -501,8 +516,12 @@ impl RawxDecoder {
                 pseudorange = 0.0; // src/rcv/ublox.c:456
             }
             let mut phase = m.cp_cycles;
-            if !m.cp_valid || phase == INVALID_PHASE_CYCLES || m.cp_std_index > max_cp_std_valid {
-                phase = 0.0; // src/rcv/ublox.c:457
+            if !m.cp_valid
+                || phase == INVALID_PHASE_CYCLES
+                || m.cp_std_index > max_cp_std_valid
+                || !phase.is_finite()
+            {
+                phase = 0.0; // src/rcv/ublox.c:457; not finite: K5
             }
             if m.sig_id > GEN9_SIG_ID_ABOVE {
                 self.generation_9 = true; // src/rcv/ublox.c:458
@@ -576,10 +595,10 @@ impl RawxDecoder {
 
             let signal = SignalObs {
                 code,
-                pseudorange: Some(pseudorange).filter(|v| *v != 0.0),
-                phase: Some(phase).filter(|v| *v != 0.0),
-                doppler: Some(m.do_hz).filter(|v| *v != 0.0),
-                snr: Some(f64::from(m.cno_dbhz)).filter(|v| *v != 0.0),
+                pseudorange: measured(pseudorange),
+                phase: measured(phase),
+                doppler: measured(m.do_hz),
+                snr: measured(f64::from(m.cno_dbhz)),
                 lli,
             };
             // src/rcv/ublox.c:518-541: one record for each satellite. With the slot rule a
@@ -1777,5 +1796,51 @@ pub(crate) mod tests {
             epoch.satellites[2].signals[0].pseudorange,
             Some(22_000_000.5)
         );
+    }
+
+    /// K5: a pseudorange, phase or Doppler that is not finite is not there; the other
+    /// values stay (C `L=0.0` and `P=0.0` path, lines 456-457).
+    #[test]
+    fn values_that_are_not_finite_are_not_there() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut m = meas(GPS, 1);
+            m.pr_m = bad;
+            let s = one(1, m).unwrap();
+            assert_eq!(s.pseudorange, None);
+            assert_eq!(s.phase, Some(110_000_000.25));
+            assert_eq!(s.doppler, Some(-1500.5));
+            assert_eq!(s.snr, Some(42.0));
+            let mut m = meas(GPS, 1);
+            m.cp_cycles = bad;
+            let s = one(1, m).unwrap();
+            assert_eq!(s.phase, None);
+            assert_eq!(s.pseudorange, Some(21_000_000.5));
+            let mut m = meas(GPS, 1);
+            m.do_hz = bad;
+            assert_eq!(one(1, m).unwrap().doppler, None);
+        }
+    }
+
+    /// K5: a phase that is not finite follows the rules of a missing phase: no
+    /// `LLI_HALFC` (line 509), and the pending slip waits for the next valid phase
+    /// (503-506, 516, 542).
+    #[test]
+    fn a_phase_that_is_not_finite_follows_the_rules_of_a_missing_phase() {
+        let mut m = meas(GPS, 1);
+        m.half_cycle_valid = false;
+        assert_eq!(one(1, m.clone()).unwrap().lli, LLI_HALFC);
+        m.cp_cycles = f64::NAN;
+        assert_eq!(one(1, m).unwrap().lli, 0);
+        let mut d = RawxDecoder::new();
+        assert_eq!(next(&mut d, meas(GPS, 1)).lli, 0);
+        let mut m = meas(GPS, 1);
+        m.locktime_ms = 0;
+        m.cp_cycles = f64::NAN;
+        let s = next(&mut d, m);
+        assert_eq!((s.phase, s.lli), (None, 0));
+        let mut m = meas(GPS, 1);
+        m.locktime_ms = 6000;
+        let s = next(&mut d, m);
+        assert_eq!((s.phase.is_some(), s.lli), (true, LLI_SLIP));
     }
 }
