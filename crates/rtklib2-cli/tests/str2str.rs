@@ -1,13 +1,15 @@
 //! Tests of the program `rtklib2` and its command `str2str`: they start the built
 //! binary with pipes for standard input and standard error. Every wait polls with a
-//! deadline.
+//! deadline, except each fixed wait of 1 s that shows that the program still runs.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Longest wait of a test for a file or an exit.
+/// Longest wait of a test for a file, a line or an exit.
 const DEADLINE: Duration = Duration::from_secs(10);
 /// Pause between two polls.
 const POLL: Duration = Duration::from_millis(20);
@@ -54,18 +56,6 @@ fn program() -> Command {
     Command::new(env!("CARGO_BIN_EXE_rtklib2"))
 }
 
-/// Starts `str2str` with the arguments, standard input and error piped.
-fn spawn_str2str(args: &[&str]) -> Child {
-    program()
-        .arg("str2str")
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
-}
-
 /// Polls until `done` is true; panics at the deadline with `what`.
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
@@ -79,30 +69,112 @@ fn file_length(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |meta| meta.len())
 }
 
-/// Waits for the exit of `child` and gives its exit code and its standard error.
-fn wait_exit(child: &mut Child) -> (Option<i32>, String) {
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(start.elapsed() < DEADLINE, "deadline: exit");
-        std::thread::sleep(POLL);
-    };
-    let mut text = String::new();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut text)
-        .unwrap();
-    (status.code(), text)
+/// A started program. Dropping it kills the program and waits for its end, also when
+/// a test panics, so that no program stays alive after a failed test. A test declares
+/// it after the `TempDir` of its files, so that it drops first.
+struct Running {
+    child: Child,
+    /// Lines of standard error, read by a thread from the start, so that the pipe
+    /// never fills.
+    lines: Receiver<String>,
+    /// Lines that `line` took.
+    seen: Vec<String>,
 }
 
-/// Kills the child and waits for it.
-fn kill(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
+impl Running {
+    /// Starts the program with `args`; standard input is `stdin`, standard output is
+    /// closed.
+    fn start<S: AsRef<OsStr>>(args: &[S], stdin: Stdio) -> Running {
+        let mut child = program()
+            .args(args)
+            .stdin(stdin)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (sender, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Running {
+            child,
+            lines,
+            seen: Vec::new(),
+        }
+    }
+
+    /// Waits for the first line of standard error that `wanted` accepts; panics at
+    /// the deadline with `what`.
+    fn line(&mut self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
+        let start = Instant::now();
+        loop {
+            match self
+                .lines
+                .recv_timeout(DEADLINE.saturating_sub(start.elapsed()))
+            {
+                Ok(line) => {
+                    self.seen.push(line.clone());
+                    if wanted(&line) {
+                        return line;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => panic!("deadline: {what}"),
+                Err(RecvTimeoutError::Disconnected) => panic!("end of standard error: {what}"),
+            }
+        }
+    }
+
+    /// Waits for the exit. Gives the exit code and every line of standard error.
+    fn exit(&mut self) -> (Option<i32>, Vec<String>) {
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < DEADLINE, "deadline: exit");
+            std::thread::sleep(POLL);
+        };
+        let mut lines = std::mem::take(&mut self.seen);
+        loop {
+            match self.lines.recv_timeout(DEADLINE) {
+                Ok(line) => lines.push(line),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => panic!("deadline: end of standard error"),
+            }
+        }
+        (status.code(), lines)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts `str2str` with the arguments and a pipe for standard input.
+fn start_str2str(args: &[&str]) -> Running {
+    let mut all = Vec::from(["str2str"]);
+    all.extend_from_slice(args);
+    Running::start(&all, Stdio::piped())
+}
+
+/// Runs the program with the arguments and closed standard input to its end. Gives
+/// the exit code and the standard error text.
+fn run_to_end(args: &[&str]) -> (Option<i32>, String) {
+    let (code, lines) = Running::start(args, Stdio::null()).exit();
+    (code, lines.iter().map(|line| format!("{line}\n")).collect())
+}
+
+/// Waits for the first status line (the first line that starts with a date).
+fn first_status_line(running: &mut Running) -> String {
+    running.line("status line", |line| line.starts_with("20"))
 }
 
 #[test]
@@ -111,7 +183,7 @@ fn file_input_to_two_files_and_stop_by_q() {
     let bytes = made_up_bytes(1 << 20);
     std::fs::write(dir.file("in.bin"), &bytes).unwrap();
     let (out1, out2) = (dir.file("o1.bin"), dir.file("o2.bin"));
-    let mut child = spawn_str2str(&[
+    let mut running = start_str2str(&[
         "-in",
         &file_text(&dir.file("in.bin")),
         "-out",
@@ -125,61 +197,52 @@ fn file_input_to_two_files_and_stop_by_q() {
     wait_until("both outputs have the input length", || {
         file_length(&out1) == length && file_length(&out2) == length
     });
-    let mut stdin = child.stdin.take().unwrap();
+    let mut stdin = running.child.stdin.take().unwrap();
     stdin.write_all(b"q\n").unwrap();
-    stdin.flush().unwrap();
-    let (code, stderr) = wait_exit(&mut child);
-    assert_eq!(code, Some(0));
+    let (code, lines) = running.exit();
+    assert_eq!(code, Some(0), "{lines:?}");
     assert_eq!(std::fs::read(&out1).unwrap(), bytes);
     assert_eq!(std::fs::read(&out2).unwrap(), bytes);
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert!(lines.contains(&"stream server start"), "{stderr}");
-    assert!(lines.contains(&"stream server stop"), "{stderr}");
+    assert!(
+        lines.iter().any(|line| line == "stream server start"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line == "stream server stop"),
+        "{lines:?}"
+    );
 }
 
 #[test]
 fn closed_standard_input_does_not_stop_the_server() {
     let dir = TempDir::new("closed_stdin");
     std::fs::write(dir.file("in.bin"), made_up_bytes(1000)).unwrap();
-    let mut child = program()
-        .args(["str2str", "-in", &file_text(&dir.file("in.bin"))])
-        .args(["-out", &file_text(&dir.file("o.bin"))])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let args = [
+        "str2str",
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &file_text(&dir.file("o.bin")),
+    ];
+    let mut running = Running::start(&args, Stdio::null());
     std::thread::sleep(Duration::from_secs(1));
-    assert!(child.try_wait().unwrap().is_none());
-    kill(&mut child);
+    assert!(running.child.try_wait().unwrap().is_none());
 }
 
 #[test]
 fn no_input_reads_standard_input() {
     let dir = TempDir::new("stdin_input");
     let output = dir.file("s.bin");
-    let mut child = spawn_str2str(&["-out", &file_text(&output)]);
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(b"0123456789").unwrap();
+    let mut running = start_str2str(&["-out", &file_text(&output)]);
+    let mut stdin = running.child.stdin.take().unwrap();
+    // A line `q` in the data is data.
+    stdin.write_all(b"q\n0123456789").unwrap();
     drop(stdin);
-    wait_until("the 10 bytes are in the output", || {
-        file_length(&output) == 10
+    wait_until("the 12 bytes are in the output", || {
+        file_length(&output) == 12
     });
-    assert_eq!(std::fs::read(&output).unwrap(), b"0123456789");
-    kill(&mut child);
-}
-
-/// Runs the program with the arguments to its end. Gives the exit code and the
-/// standard error text.
-fn run_to_end(args: &[&str]) -> (Option<i32>, String) {
-    let mut child = program()
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    wait_exit(&mut child)
+    assert_eq!(std::fs::read(&output).unwrap(), b"q\n0123456789");
+    assert!(running.child.try_wait().unwrap().is_none());
 }
 
 #[test]
@@ -194,6 +257,12 @@ fn version_text_and_exit_codes() {
     let (code, stderr) = run_to_end(&["xx"]);
     assert_eq!(code, Some(2));
     assert!(stderr.contains("unknown command: xx"), "{stderr}");
+    let (code, stderr) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        stderr.starts_with("\n usage: rtklib2 str2str [-in stream]"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -265,32 +334,15 @@ fn first_status_line_shows_gps_time() {
     let dir = TempDir::new("gps_time");
     std::fs::write(dir.file("in.bin"), made_up_bytes(1000)).unwrap();
     let before = unix_seconds_now();
-    let mut child = spawn_str2str(&[
+    let mut running = start_str2str(&[
         "-in",
         &file_text(&dir.file("in.bin")),
         "-out",
         &file_text(&dir.file("o.bin")),
     ]);
-    let stderr = child.stderr.take().unwrap();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
-                return;
-            }
-        }
-    });
-    // The status line is the first line that starts with a date.
-    let line = loop {
-        let line = receiver
-            .recv_timeout(DEADLINE)
-            .expect("deadline: status line");
-        if line.starts_with("20") {
-            break line;
-        }
-    };
+    let line = first_status_line(&mut running);
     let after = unix_seconds_now();
-    kill(&mut child);
+    drop(running);
     let shown = seconds_of_text(&line);
     // One second of slack on each side for the cut of the fraction.
     let (low, high) = (before + GPS_MINUS_UTC - 1, after + GPS_MINUS_UTC + 1);
