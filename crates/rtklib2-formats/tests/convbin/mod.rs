@@ -2480,7 +2480,7 @@ const SYSCODES: &str = "GREJSCI";
 
 /// The kinds of an observation type in the order of the bits of the scan: `type_str`
 /// (`src/convrnx.c:397`).
-const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
+pub const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
 
 /// The digit of `ver3code` for a code that a decoder can give: the lowest `rnxver`
 /// minus 300 at which convbin writes the code, or `None` for a code that it never writes

@@ -14,17 +14,19 @@
 //! the check.
 //!
 //! No C check for: Galileo, SBAS and NavIC signals, the messages MSM1 to MSM6, the station
-//! id test and the error for more than 64 cells (the public data have none of them).
+//! id test, the error for more than 64 cells, the choice of a slot by code priority (the C
+//! file finds each value by its code), the NEXOBS limit, the GLONASS channel from the
+//! ephemeris, invalid values and the half-cycle flag (the public data have none of them).
 
 mod common;
 mod convbin;
 
-use convbin::{Obs304Text, SLOTS, WrittenEpoch, WrittenSat};
+use convbin::{FieldText, Obs304Text};
 use rtklib2_core::obs::{ObsEpoch, SatObs};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The time of the option `-tr` of the runs g1 and d1: year, month, day, hour, minute,
 /// second.
@@ -117,77 +119,99 @@ fn compare_u_blox_slots(epochs: &[ObsEpoch], obs: &Obs304Text) {
     convbin::compare_observations_304(&written, obs, &scanned);
 }
 
-/// A satellite as it is written: the signals of the decoder in the order of their slots, so
-/// the signal of a header type is the one with the code of the type (`rinex3_slot` takes the
-/// first slot that has the code).
-fn written_satellite(sat: &SatObs) -> WrittenSat {
-    let mut slots: [Option<_>; SLOTS] = Default::default();
-    for (slot, signal) in slots.iter_mut().zip(&sat.signals) {
-        *slot = Some(signal.clone());
-    }
-    WrittenSat {
-        satellite: sat.satellite,
-        slots,
-    }
-}
+/// The values of one satellite by RINEX type (kind letter and code): the value (`None` =
+/// blank) and the LLI digit (`None` = blank). A type is in the map when its field has a
+/// value or an LLI digit.
+type TypeValues = BTreeMap<String, (Option<f64>, Option<u8>)>;
 
-/// The compare of the MSM data. The MSM decoder puts two signals of one frequency in two
-/// slots (the better one in the slot of the frequency, the other in an extended slot, C
-/// `sigindex`), so the slots of the u-blox decoder (`c_slots`) do not fit. The epochs are
-/// written as they are (the satellite order of the decoder, empty epochs left out) and the
-/// types of the C header are the scan: the compare of `compare_observations_304` then checks
-/// satellites, times, values and LLI against the C file (H3 to H5). T1: every value of the
-/// decoder has a type in the header of its system, so the scan of C finds no signal that the
-/// decoder lacks.
-fn compare_by_code(epochs: &[ObsEpoch], obs: &Obs304Text) {
-    let mut written = Vec::new();
-    for epoch in epochs {
-        let satellites: Vec<WrittenSat> = epoch
-            .satellites
-            .iter()
-            .filter(|sat| {
-                let list = obs.types_of(sat.satellite.system());
-                sat.signals
-                    .iter()
-                    .any(|signal| list.iter().any(|t| t[1..] == *signal.code.rinex()))
-            })
-            .map(written_satellite)
-            .collect();
-        if !satellites.is_empty() {
-            written.push(WrittenEpoch {
-                time: epoch.time,
-                satellites,
-            });
-        }
-    }
-    let scanned: Vec<_> = obs
-        .types
-        .iter()
-        .map(|(system, list)| (*system, list.iter().cloned().collect::<BTreeSet<String>>()))
-        .collect();
-    assert!(
-        written.len() == obs.epochs.len(),
-        "M4A the written epochs equal the C file"
-    );
-    convbin::compare_observations_304(&written, obs, &scanned);
-    for sat in epochs.iter().flat_map(|epoch| &epoch.satellites) {
-        let list = obs.types_of(sat.satellite.system());
-        for signal in &sat.signals {
-            let values = [
-                ('C', signal.pseudorange),
-                ('L', signal.phase),
-                ('D', signal.doppler),
-                ('S', signal.snr),
-            ];
-            for (kind, value) in values {
-                let wanted = format!("{kind}{}", signal.code.rinex());
-                assert!(
-                    value.is_none_or(|value| value == 0.0) || list.contains(&wanted),
-                    "T1A a value of the decoder has no type in the C header"
-                );
+/// The values of a satellite of the decoder: for each signal and each kind of
+/// `TYPE_KINDS`, the value of `signal_kind_value` and the LLI digit of `printed_lli`.
+fn decoder_values(sat: &SatObs) -> TypeValues {
+    let mut values = TypeValues::new();
+    for signal in &sat.signals {
+        for kind in convbin::TYPE_KINDS {
+            let value = convbin::signal_kind_value(signal, kind);
+            let lli = convbin::printed_lli(Some(signal), kind);
+            if value.is_some() || lli.is_some() {
+                let key = format!("{kind}{}", signal.code.rinex());
+                let old = values.insert(key, (value, lli));
+                assert!(old.is_none(), "D2A one signal of each code in a satellite");
             }
         }
     }
+    values
+}
+
+/// The values of a satellite line of the C file: the fields with a value or an LLI digit,
+/// by the header type of their column.
+fn c_values(types: &[String], fields: &[FieldText]) -> TypeValues {
+    types
+        .iter()
+        .zip(fields)
+        .filter(|(_, field)| field.value.is_some() || field.lli.is_some())
+        .map(|(rinex_type, field)| (rinex_type.clone(), (field.value, field.lli)))
+        .collect()
+}
+
+/// D2: the epochs of the decoder against the 3.04 file of C, by type, with no model of the
+/// writer of C. C finds the field of a header type by its code (`rinex3_slot`), so the
+/// slot of a signal does not matter. Each epoch has the time and the satellites (in order)
+/// of the C epoch; each satellite has the same types with a value or an LLI digit, each
+/// value within half a print step and the same LLI digit. A rule of the writer of C that
+/// drops an epoch, a satellite or a value would make this compare fail. D2G: the header
+/// types of each system are the types with a value in the decoder epochs (C lists a type
+/// when a value of it is not 0, `src/convrnx.c:798-803`).
+fn compare_by_type(epochs: &[ObsEpoch], obs: &Obs304Text) {
+    let mut decoder_types: BTreeMap<System, BTreeSet<String>> = BTreeMap::new();
+    for (epoch, text) in epochs.iter().zip(&obs.epochs) {
+        let c_time = Time::from_calendar(text.calendar);
+        assert!(c_time.is_ok(), "D2B the time of the file is a time");
+        let difference = epoch.time - c_time.unwrap_or(epoch.time);
+        let bound = convbin::print_bound(convbin::SECOND_DECIMALS);
+        assert!(difference.abs() <= bound, "D2B the epoch time");
+        let same_satellites = epoch
+            .satellites
+            .iter()
+            .map(|sat| sat.satellite)
+            .eq(text.satellites.iter().copied());
+        assert!(same_satellites, "D2C the satellites and their order");
+        for (sat, fields) in epoch.satellites.iter().zip(&text.fields) {
+            let system = sat.satellite.system();
+            let decoder = decoder_values(sat);
+            let c = c_values(obs.types_of(system), fields);
+            assert!(
+                decoder.keys().eq(c.keys()),
+                "D2D the types with a value or an LLI digit"
+            );
+            for ((value, lli), (c_value, c_lli)) in decoder.values().zip(c.values()) {
+                let same_value = match (value, c_value) {
+                    (Some(value), Some(printed)) => {
+                        convbin::printed_value_matches(*value, *printed)
+                    }
+                    (None, None) => true,
+                    _ => false,
+                };
+                assert!(same_value, "D2E the value of the field");
+                assert!(lli == c_lli, "D2F the LLI digit");
+            }
+            let types = decoder_types.entry(system).or_default();
+            for (rinex_type, (value, _)) in decoder {
+                if value.is_some() {
+                    types.insert(rinex_type);
+                }
+            }
+        }
+    }
+    decoder_types.retain(|_, types| !types.is_empty());
+    let header: BTreeMap<System, BTreeSet<String>> = obs
+        .types
+        .iter()
+        .map(|(system, list)| (*system, list.iter().cloned().collect()))
+        .collect();
+    assert!(
+        header == decoder_types,
+        "D2G the header types of each system"
+    );
 }
 
 /// G1: the original file. C adds 14 s to the BeiDou time (`src/rtcm3.c:2300`) and a satellite
@@ -216,7 +240,7 @@ fn bdt_file_equals_c_convbin() {
     let epochs = compare_with_c(
         "rtcm/GMSD7_20121014_bdt.rtcm3",
         "reference/GMSD7_20121014_bdt_304.obs",
-        compare_by_code,
+        compare_by_type,
     );
     let systems = |epoch: &ObsEpoch| {
         [System::Gps, System::Glonass, System::Qzss, System::BeiDou].map(|system| {
