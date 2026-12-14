@@ -927,7 +927,7 @@ mod tests {
             (16, 1500),
             (32, -123_456_789),
             (16, 700),
-            (32, 19_088_743),
+            (32, 2_271_560_481),
             (16, -800),
             (32, 2_684_354_560),
             (16, 6250),
@@ -963,7 +963,7 @@ mod tests {
             code: 1,
             flag: 1,
             a: 5120.0 * 5120.0,
-            e: scaled(19_088_743, -33),
+            e: scaled(2_271_560_481, -33),
             i0: semicircles(1_000_000_000, -31),
             omg0: semicircles(987_654_321, -31),
             omg: semicircles(-2_000_000_000, -31),
@@ -1112,7 +1112,7 @@ mod tests {
             (16, 1500),
             (32, -123_456_789),
             (16, 700),
-            (32, 19_088_743),
+            (32, 2_271_560_481),
             (16, -800),
             (32, 2_684_354_560),
             (16, 6250),
@@ -1152,7 +1152,7 @@ mod tests {
             code: 2,
             flag: 1,
             a: 5120.0 * 5120.0,
-            e: scaled(19_088_743, -33),
+            e: scaled(2_271_560_481, -33),
             i0: semicircles(1_000_000_000, -31),
             omg0: semicircles(987_654_321, -31),
             omg: semicircles(-2_000_000_000, -31),
@@ -1203,6 +1203,24 @@ mod tests {
         ));
     }
 
+    /// The week of 1044 moves as the one of 1019 (`src/rtcm3.c:1283-1285`): the time of the
+    /// decoder is GPS week 2000, 1000 s, and `toes` 37000 * 16 = 592000 s of week 2000 is
+    /// half a week or more after it, so the week is 1999. `toc` is 37001 * 16 = 592016 s.
+    /// Both 16-bit fields have the top bit set and no sign (`getbitu`, `src/rtcm3.c:1236`,
+    /// `1248`).
+    #[test]
+    fn week_of_1044_follows_the_time() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(2000, 1000.0).unwrap());
+        let mut fields = fields_1044(1, 77, 333);
+        fields[1].1 = 37_001;
+        fields[13].1 = 37_000;
+        let eph = kepler(decoder.decode_frame(&frame(1044, &fields, BODY_1044_BITS)));
+        assert_eq!(eph.week, 1999);
+        assert_eq!(eph.toe, Time::from_gps_week(1999, 592_000.0).unwrap());
+        assert_eq!(eph.toc, Time::from_gps_week(1999, 592_016.0).unwrap());
+    }
+
     /// The fields of 1045 and 1046 up to the group delay E5a/E1.
     fn fields_galileo(prn: i64, iode: i64) -> Vec<(usize, i64)> {
         vec![
@@ -1219,7 +1237,7 @@ mod tests {
             (16, 1500),
             (32, -123_456_789),
             (16, 700),
-            (32, 19_088_743),
+            (32, 2_271_560_481),
             (16, -800),
             (32, 2_684_354_560),
             (14, 1666),
@@ -1246,7 +1264,7 @@ mod tests {
             sva: 100,
             week: 2000,
             a: 5120.0 * 5120.0,
-            e: scaled(19_088_743, -33),
+            e: scaled(2_271_560_481, -33),
             i0: semicircles(1_000_000_000, -31),
             omg0: semicircles(987_654_321, -31),
             omg: semicircles(-2_000_000_000, -31),
@@ -1358,6 +1376,25 @@ mod tests {
         ));
     }
 
+    /// The week of a Galileo record moves as the one of 1019 (`src/rtcm3.c:1442-1444`): the
+    /// week 976 of the message is GPS week 2000 (`week+1024`), and `toes`
+    /// 9000 * 60 = 540000 s is half a week or more after the time of the decoder (GPS week
+    /// 2000, 1000 s), so the week is 1999. `toc` is 9001 * 60 = 540060 s. Both 14-bit
+    /// fields have the top bit set and no sign (`getbitu`, `src/rtcm3.c:1395`, `1406`).
+    #[test]
+    fn week_of_galileo_follows_the_time() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(2000, 1000.0).unwrap());
+        let mut fields = fields_galileo(7, 513);
+        fields[5].1 = 9001;
+        fields[16].1 = 9000;
+        fields.extend([(10, 0), (2, 0), (1, 0), (2, 0), (1, 0)]);
+        let eph = kepler(decoder.decode_frame(&frame(1046, &fields, BODY_1046_BITS)));
+        assert_eq!(eph.week, 1999);
+        assert_eq!(eph.toe, Time::from_gps_week(1999, 540_000.0).unwrap());
+        assert_eq!(eph.toc, Time::from_gps_week(1999, 540_060.0).unwrap());
+    }
+
     /// The fields of a 1042 message.
     fn fields_1042(prn: i64, iode_seed: i64, iodc: i64) -> Vec<(usize, i64)> {
         vec![
@@ -1366,7 +1403,7 @@ mod tests {
             (4, 3),
             (14, -1234),
             (5, iode_seed),
-            (17, 12502),
+            (17, 12600),
             (11, -5),
             (22, -300),
             (24, -100_000),
@@ -1375,7 +1412,7 @@ mod tests {
             (16, 1500),
             (32, -123_456_789),
             (18, 700),
-            (32, 19_088_743),
+            (32, 2_271_560_481),
             (18, -800),
             (32, 2_684_354_560),
             (17, 12500),
@@ -1394,23 +1431,24 @@ mod tests {
 
     /// 1042: the layout of `src/rtcm3.c:1469-1496`. The time of the decoder is BeiDou week
     /// 644, time of week 99986 s; `toe` 12500 * 8 s = 100000 s of the BeiDou week is GPS time
-    /// of week 100014 s of week 2000. The IODE is `(toc/720)%240` with `toc` 12502 * 8 =
-    /// 100016: 138 (the 5 bits of AODE are skipped, the IODC is the AODC).
+    /// of week 100014 s of week 2000. The IODE is `(toc/720)%240` (`src/rtcm3.c:1515`) with
+    /// `toc` 12600 * 8 = 100800: 140, where `toes` would give 138 (the 5 bits of AODE are
+    /// skipped, the IODC is the AODC).
     #[test]
     fn decodes_1042_with_the_c_scales() {
         let mut decoder = decoder();
         let eph =
             kepler(decoder.decode_frame(&frame(1042, &fields_1042(3, 9, 17), BODY_1042_BITS)));
         let toe = Time::from_gps_week(2000, 100_014.0).unwrap();
-        let toc = Time::from_gps_week(2000, 100_030.0).unwrap();
+        let toc = Time::from_gps_week(2000, 100_814.0).unwrap();
         let expected = Ephemeris {
-            iode: 138,
+            iode: 140,
             iodc: 17,
             sva: 3,
             svh: 1,
             week: 644,
             a: 5120.0 * 5120.0,
-            e: scaled(19_088_743, -33),
+            e: scaled(2_271_560_481, -33),
             i0: semicircles(1_000_000_000, -31),
             omg0: semicircles(987_654_321, -31),
             omg: semicircles(-2_000_000_000, -31),
@@ -1529,6 +1567,25 @@ mod tests {
         later[17] = (17, 12501);
         let eph = kepler(decoder.decode_frame(&frame(1042, &later, BODY_1042_BITS)));
         assert_eq!(eph.toes, 100_008.0);
+    }
+
+    /// The week of 1042 moves by the same rule in BeiDou time (`src/rtcm3.c:1517-1519`):
+    /// the time of the decoder is GPS week 2000, 1014 s, which is BeiDou week 644, 1000 s,
+    /// and `toes` 70000 * 8 = 560000 s of BeiDou week 644 is half a week or more after it,
+    /// so the week is 643 and `toe` is GPS week 1999, 560014 s. `toc` 70002 * 8 = 560016 s
+    /// is GPS time of week 560030 s. Both 17-bit fields have the top bit set and no sign
+    /// (`getbitu`, `src/rtcm3.c:1474`, `1486`).
+    #[test]
+    fn week_of_1042_follows_the_time() {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_gps_week(2000, 1014.0).unwrap());
+        let mut fields = fields_1042(3, 9, 17);
+        fields[5].1 = 70_002;
+        fields[17].1 = 70_000;
+        let eph = kepler(decoder.decode_frame(&frame(1042, &fields, BODY_1042_BITS)));
+        assert_eq!(eph.week, 643);
+        assert_eq!(eph.toe, Time::from_gps_week(1999, 560_014.0).unwrap());
+        assert_eq!(eph.toc, Time::from_gps_week(1999, 560_030.0).unwrap());
     }
 
     /// C decodes the draft number 63 as a 1042 (`src/rtcm3.c:2778`): the payload of a 1042
