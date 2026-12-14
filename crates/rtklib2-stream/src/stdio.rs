@@ -275,7 +275,9 @@ mod tests {
     use super::*;
     use crate::stream::test_support::assert_active_since;
 
-    const DEADLINE: Duration = Duration::from_secs(5);
+    /// How long a test waits for data or an end. Wide: a loaded runner can stop a test
+    /// for seconds, and a wait ends as soon as the thing comes.
+    const DEADLINE: Duration = Duration::from_secs(10);
 
     // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
     #[test]

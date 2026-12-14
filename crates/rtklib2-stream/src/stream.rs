@@ -878,7 +878,9 @@ mod tests {
         use super::*;
         use crate::serial::pty_pair;
 
-        const DEADLINE: Duration = Duration::from_secs(5);
+        /// How long a pty test waits for data or for the error. Wide: a loaded runner
+        /// can stop a test for seconds, and a wait ends as soon as the thing comes.
+        const DEADLINE: Duration = Duration::from_secs(10);
 
         // The pair `a`, `b`, our stream opened on the device of `b`, and that device.
         fn open_pair() -> (

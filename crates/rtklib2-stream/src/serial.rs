@@ -407,8 +407,9 @@ mod tests {
 
         use super::*;
 
-        /// How long a pty test waits for data or for the error.
-        const DEADLINE: Duration = Duration::from_secs(2);
+        /// How long a pty test waits for data or for the error. Wide: a loaded runner
+        /// can stop a test for seconds, and a wait ends as soon as the thing comes.
+        const DEADLINE: Duration = Duration::from_secs(10);
 
         /// The raw end `a` of a pair, the second end `b` (kept open so that the pair
         /// stays connected), and our port opened on the path of `b`.
