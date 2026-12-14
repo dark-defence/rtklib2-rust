@@ -303,6 +303,12 @@ fn watch_for_q<R: BufRead>(mut reader: R, stop: &Sender<()>) {
     }
 }
 
+/// The time of a status line: the UTC `clock` in GPS time (C
+/// `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c` line 446).
+fn status_time(clock: Time) -> Time {
+    clock.utc_to_gps()
+}
+
 /// Runs the command with the arguments after its name. Gives the exit code: 0 after a
 /// stop, 1 when the server cannot start, 2 for an option error.
 pub(crate) fn run(args: &[String]) -> ExitCode {
@@ -351,7 +357,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             .streams
             .first()
             .map_or((0, 0), |input| (input.bytes_read, input.rate_bps));
-        let time = system_time().utc_to_gps();
+        let time = status_time(system_time());
         crate::say(&status_line(time, &states, bytes, rate_bps, &message));
         if stop_receiver.recv_timeout(options.interval).is_ok() {
             break;
@@ -673,5 +679,14 @@ mod tests {
             watch_for_q(text.as_bytes(), &sender);
             assert!(receiver.try_recv().is_err(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn status_line_time_is_gps_time() {
+        // UTC 2023-11-14 22:13:20 is 1700000000 s after 1970. The last leap second
+        // of the table (2017-01-01) makes GPS time 18 s ahead, so 22:13:38.
+        let clock = Time::from_parts(1_700_000_000, 0.0).unwrap();
+        let line = status_line(status_time(clock), &[], 0, 0, "");
+        assert!(line.starts_with("2023/11/14 22:13:38 ["), "{line}");
     }
 }
