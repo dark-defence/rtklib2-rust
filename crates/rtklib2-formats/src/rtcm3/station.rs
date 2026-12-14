@@ -343,7 +343,8 @@ pub enum DeltaType {
 ///
 /// Known differences from C:
 ///
-/// - KD-RC3: a text byte that is not UTF-8 becomes U+FFFD. C keeps the byte.
+/// - KD-RC3: a bad UTF-8 sequence of 1 to 3 text bytes becomes one U+FFFD. C keeps the
+///   bytes.
 /// - KD-RC4: a text count of 64 or more gives the same text as a count from 31 to 63. C
 ///   writes the end mark past the 64 bytes of the field (`antdes[n]`, `src/rtklib.h:291`,
 ///   `906-910`).

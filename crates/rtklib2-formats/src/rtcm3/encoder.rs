@@ -74,10 +74,11 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 ///   of C before any station data writes what the memory holds.
 /// - KD-RW5: no count per message number (`nmsg3`, `src/rtcm3e.c:2828-2832`). Of the C
 ///   programs, `rnx2rtcm` prints it (`util/rnx2rtcm/rnx2rtcm.c:281-287`).
-/// - KD-RW6: a text is written as its UTF-8 bytes. A text that `Rtcm3Decoder` read with a
-///   byte that is not UTF-8 holds U+FFFD there (KD-RC3); it is written again as the 3
-///   bytes EF BF BD, and its count grows (at most 31 bytes). C writes the byte as it was
-///   decoded (`src/rtcm3e.c:594-596`; 1008 and 1033 alike).
+/// - KD-RW6: a text is written as its UTF-8 bytes. Where `Rtcm3Decoder` read bytes that
+///   are not UTF-8, the text holds U+FFFD (KD-RC3): one mark for each bad sequence of 1 to
+///   3 bytes. Each mark is written as the 3 bytes EF BF BD, so the bytes differ from C and
+///   the count can grow; a text that grows above 31 bytes loses its end. C writes the bytes
+///   as they were decoded (`src/rtcm3e.c:594-596`; 1008 and 1033 alike).
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
