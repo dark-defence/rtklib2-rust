@@ -23,9 +23,11 @@ use std::fmt;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
 use rtklib2_stream::server::{ServerConfig, StreamSpec};
+use rtklib2_stream::stream::StreamState;
 
 /// Help text of the command (C `help`, `app/consapp/str2str/str2str.c` lines 48-121,
 /// for the options of this program).
@@ -225,6 +227,58 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         config,
         interval: Duration::from_millis(interval),
     })))
+}
+
+/// Slots of the status line: the input and four outputs (C `MAXSTR`,
+/// `app/consapp/str2str/str2str.c` line 39 and the loop of line 443).
+const STATUS_SLOTS: usize = 5;
+
+/// The letter of a stream state in the status line (C `ss[stat+1]` with
+/// `ss={'E','-','W','C','C'}`, line 286).
+fn state_letter(state: StreamState) -> char {
+    match state {
+        StreamState::Error => 'E',
+        StreamState::Closed => '-',
+        StreamState::Waiting => 'W',
+        StreamState::Connected | StreamState::Active => 'C',
+        // A state that a later version of the library adds shows as closed.
+        _ => '-',
+    }
+}
+
+/// A byte count or a rate as C prints it: a `uint32_t` count given as `int`
+/// (`src/rtklib.h` line 1283, `str2str.c` lines 297 and 447-448).
+fn as_c_int(count: u64) -> i32 {
+    count as u32 as i32
+}
+
+/// One status line as C prints it (`str2str.c` lines 447-448):
+/// `"%s [%s] %10d B %7d bps %s"`. `time` is in GPS time. `states` are the states of
+/// the input and the outputs; a slot with no stream shows `-`. `bytes` and `rate_bps`
+/// are those of the input.
+pub(crate) fn status_line(
+    time: Time,
+    states: &[StreamState],
+    bytes: u64,
+    rate_bps: u64,
+    message: &str,
+) -> String {
+    let letters: String = (0..STATUS_SLOTS)
+        .map(|slot| states.get(slot).map_or('-', |state| state_letter(*state)))
+        .collect();
+    format!(
+        "{} [{letters}] {:>10} B {:>7} bps {message}",
+        time.format(0),
+        as_c_int(bytes),
+        as_c_int(rate_bps),
+    )
+}
+
+/// The message of the next status line: the new text, or the last text when the new
+/// one is empty (C writes nothing into its buffer then, `str2str.c` lines 293 and
+/// 440, `src/streamsvr.c` line 780).
+pub(crate) fn next_message(last: &str, new: &str) -> String {
+    if new.is_empty() { last } else { new }.to_owned()
 }
 
 /// Runs the command with the arguments after its name. Gives the exit code.
@@ -483,5 +537,51 @@ mod tests {
             options.config.input.path,
             StreamPath::TcpServer { port: 2101 }
         );
+    }
+
+    fn gps_time(unix_secs: i64) -> Time {
+        Time::from_parts(unix_secs, 0.0).unwrap().utc_to_gps()
+    }
+
+    #[test]
+    fn status_line_has_the_c_format() {
+        // 1700000000 is 2023-11-14 22:13:20 UTC; GPS time is 18 s later.
+        let line = status_line(
+            gps_time(1_700_000_000),
+            &[StreamState::Active, StreamState::Waiting],
+            1234,
+            5678,
+            "(1) waiting... ",
+        );
+        assert_eq!(
+            line,
+            "2023/11/14 22:13:38 [CW---]       1234 B    5678 bps (1) waiting... "
+        );
+    }
+
+    #[test]
+    fn status_line_letters() {
+        let states = [
+            StreamState::Error,
+            StreamState::Closed,
+            StreamState::Connected,
+        ];
+        let line = status_line(gps_time(1_700_000_000), &states, 0, 0, "");
+        assert!(line.contains(" [E-C--] "), "{line}");
+    }
+
+    #[test]
+    fn status_line_counts_wrap_as_c_int() {
+        let time = gps_time(1_700_000_000);
+        let wrapped = status_line(time, &[], 4_294_967_301, 0, "");
+        assert!(wrapped.contains("]          5 B "), "{wrapped}");
+        let negative = status_line(time, &[], 2_147_483_648, 0, "");
+        assert!(negative.contains("] -2147483648 B "), "{negative}");
+    }
+
+    #[test]
+    fn empty_message_keeps_the_last_one() {
+        assert_eq!(next_message("(0) a ", ""), "(0) a ");
+        assert_eq!(next_message("(0) a ", "(1) b "), "(1) b ");
     }
 }
