@@ -22,6 +22,8 @@ mod convbin;
 
 use convbin::SLOTS;
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
+use rtklib2_core::sat::System;
+use rtklib2_core::signal::{Code, CodeOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output};
 
@@ -33,6 +35,9 @@ const START_TIME: [f64; 6] = [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0];
 
 /// The stored 2.11 file of run o5 (no option).
 const DEFAULT_HEAD: &str = "reference/GMSD7_20121014_bdt_head_211.obs";
+
+/// The stored 2.11 file of run o6 (`-GL2X -RL1P`).
+const CODES_HEAD: &str = "reference/GMSD7_20121014_bdt_head_codes_211.obs";
 
 /// The epochs of the decoder for the whole file with the receiver options `options`.
 fn decode_epochs(options: &str) -> Vec<ObsEpoch> {
@@ -120,8 +125,52 @@ fn compare_head(options: &str, c_file: &str) {
     }
 }
 
+/// The lines of a stored file after the header.
+fn data_lines(file: &str) -> Vec<String> {
+    let text = String::from_utf8(common::read_bytes(file)).expect("ASCII file");
+    text.lines()
+        .skip_while(|line| !line.contains("END OF HEADER"))
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The run without an option (o5): the compare holds with the table priority.
 #[test]
 fn default_head_equals_c_convbin() {
     compare_head("", DEFAULT_HEAD);
+}
+
+/// The run with `-GL2X -RL1P` (o6). Premise (C4): the two C files differ in at least one
+/// data line, so the compare of this test can fail for a decoder that ignores the options.
+#[test]
+fn code_options_equal_c_convbin() {
+    assert!(
+        data_lines(DEFAULT_HEAD) != data_lines(CODES_HEAD),
+        "C4 the option changes the C file"
+    );
+    compare_head("-GL2X -RL1P", CODES_HEAD);
+}
+
+/// E12: another crate can build the options with the public items only (the struct is
+/// `non_exhaustive`) and set them in a decoder.
+#[test]
+#[allow(
+    clippy::field_reassign_with_default,
+    reason = "a non_exhaustive struct of another crate has no struct update syntax"
+)]
+fn options_can_be_built_by_another_crate() {
+    let mut codes = CodeOptions::default();
+    assert!(codes.choose(System::Gps, Code::L2X));
+    let mut options = Rtcm3Options::default();
+    options.all_ephemerides = true;
+    options.station = Some(611);
+    options.codes = codes;
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_options(options);
+    assert!(
+        decoder.options() == &options,
+        "E12 the decoder keeps the options"
+    );
+    assert!(decoder.options().codes == codes, "E12 the code options");
 }
