@@ -10,23 +10,7 @@
 
 mod common;
 
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Reader, StationInfo};
-
-/// The bytes of a test file under `testdata/`.
-fn read_bytes(relative: &str) -> Vec<u8> {
-    std::fs::read(common::testdata(relative)).expect("test file")
-}
-
-/// All frames of a byte stream.
-fn read_frames(bytes: &[u8]) -> Vec<Rtcm3Frame> {
-    let mut reader = Rtcm3Reader::new();
-    reader.push(bytes);
-    let mut frames = Vec::new();
-    while let Some(frame) = reader.next_frame() {
-        frames.push(frame);
-    }
-    frames
-}
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, StationInfo};
 
 /// The frames of the messages `numbers`, joined as bytes, from `encoder`.
 fn encode_joined(encoder: &mut Rtcm3Encoder, numbers: &[u16]) -> Vec<u8> {
@@ -42,14 +26,18 @@ fn encode_joined(encoder: &mut Rtcm3Encoder, numbers: &[u16]) -> Vec<u8> {
 /// station of the decoder and its station id (C `out->sta` and `out->staid`).
 fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
     let mut decoder = Rtcm3Decoder::new();
-    for frame in read_frames(&read_bytes(relative)) {
+    let bytes = common::read_bytes(relative);
+    for frame in common::read_rtcm3_frames(&bytes, bytes.len()).0 {
         decoder.decode_frame(&frame).expect("decode");
     }
     let station = decoder.station().clone();
-    let id = station.station_id.expect("station id");
+    let id = station.station_id;
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_station(station);
-    encoder.set_station_id(id).expect("station id");
+    // C `out->staid` keeps 0 when no station message gave an id (src/streamsvr.c:191)
+    if let Some(id) = id {
+        encoder.set_station_id(id).expect("station id");
+    }
     encoder
 }
 
@@ -70,7 +58,7 @@ fn options_station_equals_c_str2str() {
     encoder.set_station(station);
     encoder.set_station_id(1234).unwrap();
     let bytes = encode_joined(&mut encoder, &[1005, 1006, 1007, 1008, 1033]);
-    assert_eq!(bytes, read_bytes("rtcm/str2str_station_a.rtcm3"));
+    assert_eq!(bytes, common::read_bytes("rtcm/str2str_station_a.rtcm3"));
 }
 
 /// Run b: the station and the id come from the decoded stream. The stream has 1006, 1033
@@ -79,7 +67,7 @@ fn options_station_equals_c_str2str() {
 fn decoded_station_equals_c_str2str() {
     let mut encoder = encoder_after_decoding("rtcm/station_in_b.rtcm3");
     let bytes = encode_joined(&mut encoder, &[1005, 1006, 1007, 1008, 1033, 1230]);
-    assert_eq!(bytes, read_bytes("rtcm/str2str_station_b.rtcm3"));
+    assert_eq!(bytes, common::read_bytes("rtcm/str2str_station_b.rtcm3"));
 }
 
 /// Run c: the antenna height 6.5535000000000005 m is above 6.5535, so C writes 0.
@@ -87,7 +75,7 @@ fn decoded_station_equals_c_str2str() {
 fn height_out_of_range_equals_c_str2str() {
     let mut encoder = encoder_after_decoding("rtcm/station_in_c.rtcm3");
     let bytes = encode_joined(&mut encoder, &[1005, 1006, 1007, 1008, 1033]);
-    assert_eq!(bytes, read_bytes("rtcm/str2str_station_c.rtcm3"));
+    assert_eq!(bytes, common::read_bytes("rtcm/str2str_station_c.rtcm3"));
 }
 
 /// A frame that the reader gives is written again with the same bytes: header and CRC-24Q
@@ -99,9 +87,9 @@ fn public_frames_are_written_again() {
         ("rtcm/testglo.rtcm3", 58, None, 429),
         ("rtcm/GMSD7_20121014.rtcm3", 0, Some(261_842), 1143),
     ] {
-        let bytes = read_bytes(file);
+        let bytes = common::read_bytes(file);
         let end = end.unwrap_or(bytes.len());
-        let frames = read_frames(&bytes);
+        let frames = common::read_rtcm3_frames(&bytes, bytes.len()).0;
         assert_eq!(frames.len(), count, "{file}");
         let joined: Vec<u8> = frames.iter().flat_map(Rtcm3Frame::to_bytes).collect();
         assert_eq!(joined, bytes[start..end], "{file}");
@@ -114,10 +102,10 @@ fn public_frames_are_written_again() {
 /// as 1 (`src/rtcm3e.c:538`, `542`), so these 2 bits differ.
 #[test]
 fn public_station_frames_encode_again() {
-    let bytes = read_bytes("rtcm/GMSD7_20121014.rtcm3");
+    let bytes = common::read_bytes("rtcm/GMSD7_20121014.rtcm3");
     let mut decoder = Rtcm3Decoder::new();
     let mut checked = 0;
-    for frame in read_frames(&bytes) {
+    for frame in common::read_rtcm3_frames(&bytes, bytes.len()).0 {
         if ![1007, 1008, 1033].contains(&frame.number()) {
             continue;
         }
@@ -132,16 +120,19 @@ fn public_station_frames_encode_again() {
         checked += 1;
     }
     assert_eq!(checked, 84);
-    let bytes = read_bytes("rtcm/testglo.rtcm3");
+    let bytes = common::read_bytes("rtcm/testglo.rtcm3");
     let mut decoder = Rtcm3Decoder::new();
     let mut checked = 0;
-    for frame in read_frames(&bytes) {
+    for frame in common::read_rtcm3_frames(&bytes, bytes.len()).0 {
         if frame.number() != 1005 {
             continue;
         }
         decoder.decode_frame(&frame).expect("decode");
         let mut encoder = Rtcm3Encoder::new();
         encoder.set_station(decoder.station().clone());
+        encoder
+            .set_station_id(decoder.station().station_id.expect("id"))
+            .unwrap();
         let again = encoder.encode(1005, false).unwrap();
         let differing: Vec<usize> = (0..frame.payload().len() * 8)
             .filter(|&bit| bit_of(frame.payload(), bit) != bit_of(again.payload(), bit))
