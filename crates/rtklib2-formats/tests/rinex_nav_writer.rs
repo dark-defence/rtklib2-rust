@@ -30,9 +30,9 @@ use convbin::{
     stored_text, without_run_date,
 };
 use local_record::{
-    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, local_file,
-    quiet_panics, read_local_record, rinex2_gnav_relative, rinex2_nav_relative,
-    rinex3_nav_relative, rinex305_nav_relative,
+    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_COUNTS, local_file, quiet_panics,
+    read_local_record, rinex2_gnav_relative, rinex2_nav_relative, rinex3_nav_relative,
+    rinex305_nav_relative,
 };
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation};
@@ -419,8 +419,8 @@ fn local_rinex_nav_writer_roundtrip() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let set = ZEDF9P_20261205;
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let set = LOCAL_SET_1;
     let cases = [
         (rinex2_nav_relative(set), NavFileKind::Mixed),
         (rinex2_gnav_relative(set), NavFileKind::Glonass),

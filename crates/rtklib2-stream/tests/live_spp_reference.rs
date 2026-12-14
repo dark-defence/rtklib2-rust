@@ -31,7 +31,7 @@ mod convbin;
 mod local_record;
 
 use convbin::{UbxLog, decode_ubx_log, run_spp};
-use local_record::{ZEDF9P_20261205, local_file, quiet_panics, ubx_log_relative};
+use local_record::{LOCAL_SET_1, local_file, quiet_panics, ubx_log_relative};
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
@@ -180,7 +180,7 @@ struct LocalLog {
 fn read_local_log(options: SppOptions) -> LocalLog {
     quiet_panics();
     let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
     let bytes = std::fs::read(log_file);
     assert!(bytes.is_ok(), "K-LOG the log can be read");
     let bytes = bytes.unwrap_or_default();

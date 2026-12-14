@@ -17,8 +17,8 @@ use convbin::{
     decode_ubx_log, ephemeris_frames, ion_frame, rxm_frame, satellite, sfrbx_frame_with,
 };
 use local_record::{
-    LOCAL_RECORD, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, local_file, quiet_panics,
-    read_local_record, ubx_log_relative,
+    LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_COUNTS, local_file, quiet_panics, read_local_record,
+    ubx_log_relative,
 };
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::System;
@@ -331,8 +331,8 @@ fn local_ubx_decoder_matches_oracle() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let _record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
+    let _record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "D0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();

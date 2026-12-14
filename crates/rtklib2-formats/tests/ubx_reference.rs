@@ -17,8 +17,8 @@ use std::path::Path;
 use common::PosLine;
 use convbin::{NavValue, Q_VALUES, RINEX_VERSION, SppCounts, SppRule, glonass_file_svh};
 use local_record::{
-    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LocalRecord, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS,
-    ZEDF9P_20261205, ZEDF9P_20261205_COUNTS, data_set_files, local_file, quiet_panics,
+    LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_COUNTS, LocalRecord,
+    RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, data_set_files, local_file, quiet_panics,
     read_local_record, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
     rinex3_nav_relative, rinex3_obs_relative, spp_all_pos_relative, spp_gps_pos_relative,
     spp_gre_pos_relative, ubx_log_relative,
@@ -76,10 +76,10 @@ fn local_record() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
     let listed: Vec<String> = record.files().map(|(path, _)| path.to_string()).collect();
     assert!(
-        listed == data_set_files(ZEDF9P_20261205),
+        listed == data_set_files(LOCAL_SET_1),
         "R4 the block lists the files of section 10"
     );
     for (path, size) in record.files() {
@@ -109,9 +109,9 @@ fn local_observations() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "O0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -256,9 +256,9 @@ fn local_navigation() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex2_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex2_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "N0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -381,9 +381,9 @@ fn local_glonass_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let gnav_file = local_file(&folder, &rinex2_gnav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let gnav_file = local_file(&folder, &rinex2_gnav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "G0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -499,9 +499,9 @@ fn local_galileo_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "E0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -658,9 +658,9 @@ fn local_beidou_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "B0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -806,9 +806,9 @@ fn local_qzss_records() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "J0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -905,7 +905,7 @@ const RUN_5: SppRunRecord = SppRunRecord {
 
 /// The counts of a run from the record: N01 (epochs of the file), N11 (solutions), N12
 /// (epochs without a solution) and the count of the solutions of each Q (N13 to N15, N17 or N18);
-/// each id has the length of its entry in `ZEDF9P_20261205_COUNTS`.
+/// each id has the length of its entry in `LOCAL_SET_1_COUNTS`.
 fn spp_counts(record: &LocalRecord, run: &SppRunRecord) -> SppCounts {
     let per_q = record.count(run.per_q_id);
     assert!(
@@ -925,7 +925,7 @@ fn spp_counts(record: &LocalRecord, run: &SppRunRecord) -> SppCounts {
 /// The solution lines of the `.pos` file of a run: the one parser of `tests/common/mod.rs`.
 /// A read error and a missing file have a line of their own.
 fn local_pos_lines(folder: &Path, run: &SppRunRecord) -> Vec<PosLine> {
-    let file = local_file(folder, &(run.pos_relative)(ZEDF9P_20261205));
+    let file = local_file(folder, &(run.pos_relative)(LOCAL_SET_1));
     let text = std::fs::read_to_string(file);
     assert!(text.is_ok(), "S1 the solution file cannot be read");
     common::parse_pos_lines(&text.unwrap_or_default())
@@ -974,9 +974,9 @@ fn local_spp() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "S0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1036,9 +1036,9 @@ fn local_spp_rinex() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let obs_file = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex2_nav_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex2_nav_relative(LOCAL_SET_1));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("S4 the observation file cannot be read");
@@ -1073,9 +1073,9 @@ fn local_observations_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "H0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1145,9 +1145,9 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let obs_file = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &(nav_run.relative)(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let obs_file = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &(nav_run.relative)(LOCAL_SET_1));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("M0 the observation file cannot be read");
@@ -1291,8 +1291,8 @@ fn local_spp_304_all() {
 fn local_live_inputs_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_file = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_file = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "B0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1442,12 +1442,9 @@ fn local_glonass_305() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(
-        &folder,
-        &local_record::rinex305_nav_relative(ZEDF9P_20261205),
-    );
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &local_record::rinex305_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "GF0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1527,7 +1524,7 @@ fn run_all_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
 /// be read as text) and ST0A to ST0G (one per `SiteFormat`); a missing file is reported
 /// by `local_file`. No text holds a value of the file.
 fn read_site_point(folder: &Path) -> site::SitePoint {
-    let file = local_file(folder, &site::site_point_relative(ZEDF9P_20261205));
+    let file = local_file(folder, &site::site_point_relative(LOCAL_SET_1));
     let Ok(text) = std::fs::read_to_string(file) else {
         panic!("ST0 the site file cannot be read as text");
     };
@@ -1578,10 +1575,10 @@ fn check_site(
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
     let point = read_site_point(&folder);
-    let obs_file = local_file(&folder, &obs_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &nav_relative(ZEDF9P_20261205));
+    let obs_file = local_file(&folder, &obs_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &nav_relative(LOCAL_SET_1));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("ST1A the observation file cannot be read");

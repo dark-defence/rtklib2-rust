@@ -24,13 +24,13 @@ use rtklib2_core::sat::System;
 pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 
 /// Name of the local data set of the first recording.
-pub const ZEDF9P_20261205: &str = "zedf9p_20261205";
+pub const LOCAL_SET_1: &str = "local_set_1";
 
-/// Ids of the counts of the data set `zedf9p_20261205` and the number of values of each
+/// Ids of the counts of the data set `local_set_1` and the number of values of each
 /// (the ids are the ones of "Counts of this data set" in section 10 of
 /// `testdata/reference/commands.txt`; the number of values is the one that the record
 /// script of that section writes for each id).
-pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
+pub const LOCAL_SET_1_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
     ("N02", 7),
     ("N03", 7),
@@ -54,12 +54,12 @@ pub const ZEDF9P_20261205_COUNTS: [(&str, usize); 19] = [
 
 /// Name of the local data set of runs 9 and 10 of section 10 of
 /// `testdata/reference/commands.txt`.
-pub const ZEDF9P_20261205_RR103: &str = "zedf9p_20261205_rr103";
+pub const LOCAL_SET_1_B: &str = "local_set_1_b";
 
-/// Ids of the counts of the data set `zedf9p_20261205_rr103` and the number of values of
+/// Ids of the counts of the data set `local_set_1_b` and the number of values of
 /// each (M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of that set
 /// in section 10 of `testdata/reference/commands.txt`).
-pub const ZEDF9P_20261205_RR103_COUNTS: [(&str, usize); 5] =
+pub const LOCAL_SET_1_B_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
 /// The number of systems in a count of the record that is given per system.

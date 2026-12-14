@@ -1548,7 +1548,7 @@ fn log_counts_bad_checksums_and_skipped_bytes() {
 
 #[test]
 fn record_name_stays_in_its_folder() {
-    assert!(valid_record_name("zedf9p_20261205"));
+    assert!(valid_record_name("local_set_1"));
     assert!(valid_record_name("a-b_C9"));
     for bad in ["", "../x", "a/b", "a.b", "a b", "a\\b"] {
         assert!(!valid_record_name(bad), "{bad:?}");

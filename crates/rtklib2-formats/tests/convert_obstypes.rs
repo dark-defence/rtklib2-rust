@@ -18,10 +18,9 @@ mod local_record;
 
 use convbin::ALL_SYSTEMS;
 use local_record::{
-    LOCAL_RECORD, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, ZEDF9P_20261205, ZEDF9P_20261205_COUNTS,
-    ZEDF9P_20261205_RR103, ZEDF9P_20261205_RR103_COUNTS, local_file, quiet_panics,
-    read_local_record, rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
-    ubx_log_relative,
+    LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_B, LOCAL_SET_1_B_COUNTS, LOCAL_SET_1_COUNTS,
+    RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, local_file, quiet_panics, read_local_record,
+    rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative, ubx_log_relative,
 };
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
@@ -194,16 +193,12 @@ fn local_convert_obstypes() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, ZEDF9P_20261205, &ZEDF9P_20261205_COUNTS);
-    let record_9 = read_local_record(
-        &record_file,
-        ZEDF9P_20261205_RR103,
-        &ZEDF9P_20261205_RR103_COUNTS,
-    );
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let obs_2 = local_file(&folder, &rinex2_obs_relative(ZEDF9P_20261205));
-    let obs_3 = local_file(&folder, &rinex3_obs_relative(ZEDF9P_20261205));
-    let obs_9 = local_file(&folder, &rinex3_obs_combined_relative(ZEDF9P_20261205));
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let record_9 = read_local_record(&record_file, LOCAL_SET_1_B, &LOCAL_SET_1_B_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let obs_2 = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
+    let obs_3 = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
+    let obs_9 = local_file(&folder, &rinex3_obs_combined_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "T0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());

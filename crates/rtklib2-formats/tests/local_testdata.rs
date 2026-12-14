@@ -460,14 +460,14 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
     );
 }
 
-/// The table of the data set `zedf9p_20261205` has the 19 ids with the number of values
+/// The table of the data set `local_set_1` has the 19 ids with the number of values
 /// that the record script of section 10 of `testdata/reference/commands.txt` writes for
 /// each id (a fixed table, not a number read from a local file).
 #[test]
 fn record_reader_table_of_the_first_data_set() {
-    assert_eq!(local_record::ZEDF9P_20261205, "zedf9p_20261205");
+    assert_eq!(local_record::LOCAL_SET_1, "local_set_1");
     assert_eq!(local_record::LOCAL_RECORD, "reference/local-record.txt");
-    let table = local_record::ZEDF9P_20261205_COUNTS;
+    let table = local_record::LOCAL_SET_1_COUNTS;
     for (index, (id, _)) in table.iter().enumerate() {
         assert_eq!(*id, format!("N{:02}", index + 1));
     }
