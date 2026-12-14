@@ -109,16 +109,16 @@ pub(super) const P2_20: f64 = p2_neg(20);
 pub(super) const P2_29: f64 = p2_neg(29);
 pub(super) const P2_30: f64 = p2_neg(30);
 pub(super) const P2_31: f64 = p2_neg(31);
-pub(super) const P2_33: f64 = p2_neg(33);
-pub(super) const P2_32: f64 = p2_neg(32);
-pub(super) const P2_34: f64 = p2_neg(34);
-pub(super) const P2_40: f64 = p2_neg(40);
-pub(super) const P2_43: f64 = p2_neg(43);
-pub(super) const P2_46: f64 = p2_neg(46);
+const P2_33: f64 = p2_neg(33);
+const P2_32: f64 = p2_neg(32);
+const P2_34: f64 = p2_neg(34);
+const P2_40: f64 = p2_neg(40);
+const P2_43: f64 = p2_neg(43);
+const P2_46: f64 = p2_neg(46);
 pub(super) const P2_50: f64 = p2_neg(50);
-pub(super) const P2_55: f64 = p2_neg(55);
-pub(super) const P2_59: f64 = p2_neg(59);
-pub(super) const P2_66: f64 = p2_neg(66);
+const P2_55: f64 = p2_neg(55);
+const P2_59: f64 = p2_neg(59);
+const P2_66: f64 = p2_neg(66);
 
 /// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
 /// `src/rtcm3.c:815`).
