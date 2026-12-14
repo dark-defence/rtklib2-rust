@@ -465,9 +465,19 @@ pub struct ScanResult {
     pub obs_header: ObsHeader,
     /// The navigation header, for the mixed file.
     navigation: NavHeader,
+    /// The codes seen and their kinds, see [`ScanResult::seen_codes`].
+    seen: Vec<(System, Code, ObsKinds)>,
 }
 
 impl ScanResult {
+    /// The codes that the data have for each system of the options, with the kinds seen
+    /// for each code, in the order of first sight (C `codes` and `types` of `scan_file`,
+    /// `src/convrnx.c:756-802`). At most 32 codes for each system. The observation types
+    /// of the header come from these values by [`select_obs_types`].
+    pub fn seen_codes(&self) -> &[(System, Code, ObsKinds)] {
+        &self.seen
+    }
+
     /// The header of a navigation file of the given kind: the values are those of the
     /// observation header (version, program, comments, systems, ionosphere).
     pub fn nav_header(&self, kind: NavFileKind) -> NavHeader {
@@ -550,5 +560,6 @@ pub fn scan(
     Ok(ScanResult {
         obs_header: header,
         navigation: navigation_header(&collected, &limited, &comments),
+        seen: collected.seen,
     })
 }
