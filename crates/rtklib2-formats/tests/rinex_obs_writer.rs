@@ -142,6 +142,7 @@ fn round_trip_c_files() {
     // u1
     let name = "ubx_20080526_304.obs";
     let read = read_obs_file(stored(name)).expect("read u1");
+    assert_eq!(read.unread_values, 0);
     let text = c_text_304(name, "     3.04");
     let (mut header, order) = c_header(304, text, &read.epochs);
     header.comments = comments.clone();
@@ -152,6 +153,7 @@ fn round_trip_c_files() {
     // u2
     let name = "ubx_20080526_211.obs";
     let read = read_obs_file(stored(name)).expect("read u2");
+    assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(211, c_text_211(name), &read.epochs);
     header.comments = comments.clone();
     header.approx_position = position;
@@ -161,6 +163,7 @@ fn round_trip_c_files() {
     // u3
     let name = "ubx_20080526_u3.obs";
     let read = read_obs_file(stored(name)).expect("read u3");
+    assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(304, c_text_304(name, "     3.04"), &read.epochs);
     header.comments = [vec!["RTKLIB2_TEST".to_string()], comments.clone()].concat();
     header.marker_name = "MARKER".to_string();
@@ -184,6 +187,7 @@ fn round_trip_c_files() {
     // u4
     let name = "ubx_20080526_u4.obs";
     let read = read_obs_file(stored(name)).expect("read u4");
+    assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(303, c_text_304(name, "     3.03"), &read.epochs);
     header.comments = comments;
     header.approx_position = position;
