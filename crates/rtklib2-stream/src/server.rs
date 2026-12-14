@@ -2216,9 +2216,8 @@ mod tests {
         // two blocks to give. The stop flag is set, then the gate opens: each read gives
         // a block after the stop, and no thread reads again. A block that a thread reads
         // after the stop is not written (KD-SV4), and it is in the counts of every
-        // stream that it goes to.
-        // C does not write an input block that it reads after the stop either
-        // (`src/streamsvr.c` line 507).
+        // stream that it goes to. C does not write an input block that it reads after
+        // the stop either (`src/streamsvr.c` line 507).
         let gate = Gate::closed();
         let (mut input, input_probe) = test_stream();
         input.read_gate = Some(Arc::clone(&gate));
