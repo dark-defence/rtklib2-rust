@@ -23,9 +23,10 @@
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, round_i64};
 use super::eph::{
-    FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET, P2_5, P2_6, P2_19, P2_29, P2_31, P2_32, P2_33,
-    P2_34, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66, QZSS_PRN_OFFSET, TIME_UNIT_16, TIME_UNIT_60,
-    TYPE_1019, TYPE_1044, TYPE_1045, TYPE_1046,
+    BDT_WEEK_MODULO, FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET, P2_5, P2_6, P2_19, P2_29, P2_31,
+    P2_32, P2_33, P2_34, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66, QZSS_PRN_OFFSET, TGD_UNIT_1042,
+    TIME_UNIT_8, TIME_UNIT_16, TIME_UNIT_60, TYPE_1019, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
+    WEEK_SECS,
 };
 use super::frame::NUMBER_BITS;
 use crate::Error;
@@ -184,6 +185,17 @@ fn gps_tow(time: Time) -> f64 {
     time.to_gps_week().1
 }
 
+/// The time of week of a GPS time in BeiDou time (C `time2bdt(gpst2bdt(time))`,
+/// `src/rtcm3e.c:1314`). The week count starts at 2006-01-01 00:00:00 BDT.
+fn bdt_tow(time: Time) -> Result<f64, Error> {
+    let origin = Time::from_bdt_week(0, 0.0).map_err(|_| Error::Rtcm3 {
+        number: TYPE_1042,
+        reason: REASON_FIELD,
+    })?;
+    let bdt = time.gps_to_bdt();
+    Ok((bdt.secs() - origin.secs()).rem_euclid(WEEK_SECS) as f64 + bdt.frac())
+}
+
 /// The group delays of a record (C `tgd[0]` and `tgd[1]`).
 fn group_delays(eph: &Ephemeris) -> [f64; 2] {
     match eph.group_delay {
@@ -317,6 +329,49 @@ impl Rtcm3Encoder {
         writer.signed(16, k.crs);
         write_orbit(writer, &k, toe, 14);
         Ok((eph, bgd))
+    }
+}
+
+impl Rtcm3Encoder {
+    /// Message 1042: the BeiDou ephemeris (C `encode_type1042`, `src/rtcm3e.c:1300-1367`).
+    pub(super) fn encode_1042(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        let eph = self.stored_kepler(TYPE_1042, System::BeiDou, false)?;
+        let r = Rounder { number: TYPE_1042 };
+        let k = Kepler::new(&r, eph, &BEIDOU_SCALES)?;
+        let week = (i64::from(eph.week) % BDT_WEEK_MODULO) as u32;
+        let toe = r.round(eph.toes / TIME_UNIT_8)?;
+        let toc = r.round(bdt_tow(eph.toc)? / TIME_UNIT_8)?;
+        let [tgd1, tgd2] = group_delays(eph);
+        writer.unsigned(NUMBER_BITS, u32::from(TYPE_1042));
+        writer.unsigned(6, u32::from(eph.satellite.prn()));
+        writer.unsigned(13, week);
+        writer.unsigned(4, u32::from(eph.sva));
+        writer.signed(14, k.idot);
+        writer.unsigned(5, eph.iode as u32);
+        writer.unsigned(17, toc as u32);
+        writer.signed(11, k.clock[2]);
+        writer.signed(22, k.clock[1]);
+        writer.signed(24, k.clock[0]);
+        writer.unsigned(5, eph.iodc as u32);
+        writer.signed(18, k.crs);
+        writer.signed(16, k.deln);
+        writer.signed(32, k.m0);
+        writer.signed(18, k.cuc);
+        writer.unsigned(32, k.e);
+        writer.signed(18, k.cus);
+        writer.unsigned(32, k.sqrt_a);
+        writer.unsigned(17, toe as u32);
+        writer.signed(18, k.cic);
+        writer.signed(32, k.omg0);
+        writer.signed(18, k.cis);
+        writer.signed(32, k.i0);
+        writer.signed(18, k.crc);
+        writer.signed(32, k.omg);
+        writer.signed(24, k.omgd);
+        writer.signed(10, r.round(tgd1 / TGD_UNIT_1042)?);
+        writer.signed(10, r.round(tgd2 / TGD_UNIT_1042)?);
+        writer.unsigned(1, eph.svh);
+        Ok(())
     }
 }
 
