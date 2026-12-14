@@ -482,7 +482,12 @@ fn write_orbit(writer: &mut BitWriter, k: &Kepler, toe: i32, toe_bits: usize) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::eph::{
+        BODY_1019_BITS, BODY_1020_BITS, BODY_1042_BITS, BODY_1044_BITS, BODY_1045_BITS,
+        BODY_1046_BITS, FNAV_CODE,
+    };
     use super::*;
+    use rtklib2_core::ephemeris::GlonassEphemeris;
     use rtklib2_core::sat::Satellite;
 
     /// C `setbitg` (`src/rtcm3e.c:92-93`): the sign bit, then the magnitude. Worked out by
@@ -608,6 +613,79 @@ mod tests {
             galileo.code = code;
             encoder.set_ephemeris(galileo);
             assert_eq!(written(&mut encoder), vec![expected], "code {code}");
+        }
+    }
+
+    /// The payload of each message has the number and the bits of its body (the sizes that
+    /// the decoders check, `src/rtcm3.c:815`, `1234`, `1310`, `1389`, `1468`), then zero bits
+    /// up to a whole byte: 1042 has 12 + 499 = 511 bits (1 bit of padding), 1044 has
+    /// 12 + 473 = 485 bits (3 bits).
+    #[test]
+    fn payload_has_the_bits_of_the_body() {
+        for (number, system, prn, body, code) in [
+            (TYPE_1019, System::Gps, 5, BODY_1019_BITS, 0),
+            (TYPE_1042, System::BeiDou, 5, BODY_1042_BITS, 0),
+            (TYPE_1044, System::Qzss, 195, BODY_1044_BITS, 0),
+            (TYPE_1045, System::Galileo, 7, BODY_1045_BITS, FNAV_CODE),
+            (TYPE_1046, System::Galileo, 7, BODY_1046_BITS, 0),
+        ] {
+            let mut encoder = Rtcm3Encoder::new();
+            let mut eph = record(system, prn);
+            eph.code = code;
+            encoder.set_ephemeris(eph);
+            let bytes = encoder.encode(number, false).unwrap().to_bytes();
+            let payload = (NUMBER_BITS + body).div_ceil(8);
+            assert_eq!(bytes.len(), 3 + payload + 3, "message {number}");
+        }
+    }
+
+    /// A GLONASS record gives 1020 only, and a record of a GPS satellite is not stored there.
+    #[test]
+    fn glonass_record_gives_1020() {
+        let mut encoder = Rtcm3Encoder::new();
+        let time = Time::from_gps_week(2000, 0.0).unwrap();
+        let glonass = GlonassEphemeris {
+            satellite: Satellite::new(System::Glonass, 5).unwrap(),
+            iode: 0,
+            channel: 1,
+            svh: 0,
+            sva: Some(0),
+            age: 0,
+            flags: Some(0),
+            toe: time,
+            tof: time,
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            acceleration: [0.0; 3],
+            taun: 0.0,
+            gamn: 0.0,
+            dtaun: Some(0.0),
+        };
+        encoder.set_glonass_ephemeris(glonass.clone());
+        assert_eq!(written(&mut encoder), vec![TYPE_1020]);
+        let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
+        assert_eq!(bytes.len(), 3 + (NUMBER_BITS + BODY_1020_BITS) / 8 + 3);
+        encoder.set_ephemeris(record(System::Gps, 5));
+        assert_eq!(written(&mut encoder), vec![TYPE_1019]);
+        let mut other = glonass;
+        other.satellite = Satellite::new(System::Gps, 6).unwrap();
+        encoder.set_glonass_ephemeris(other);
+        assert_eq!(written(&mut encoder), vec![TYPE_1019]);
+    }
+
+    /// A value that is not finite is an error with the reason of the field, and no frame.
+    #[test]
+    fn value_outside_the_field_is_an_error() {
+        let mut encoder = Rtcm3Encoder::new();
+        let mut gps = record(System::Gps, 5);
+        gps.e = f64::NAN;
+        encoder.set_ephemeris(gps);
+        match encoder.encode(TYPE_1019, false) {
+            Err(Error::Rtcm3 { number, reason }) => {
+                assert_eq!(number, TYPE_1019);
+                assert_eq!(reason, REASON_FIELD);
+            }
+            other => panic!("{other:?}"),
         }
     }
 }
