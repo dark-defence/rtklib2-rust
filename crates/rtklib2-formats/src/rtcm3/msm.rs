@@ -27,7 +27,7 @@
 //! channel table in C (`glo_fcn[prn-1]`, `src/rtcm3.c:2237-2238`); the port ignores such an
 //! id.
 
-use super::decoder::Rtcm3Decoder;
+use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use super::obs::SLOTS;
 use crate::Error;
@@ -548,6 +548,56 @@ impl Rtcm3Decoder {
         Ok(epoch)
     }
 }
+
+/// The first and the last message number of the MSM messages (`src/rtcm3.c:2792-2840`).
+pub(super) const TYPE_MSM_FIRST: u16 = 1071;
+pub(super) const TYPE_MSM_LAST: u16 = 1137;
+
+/// The first number of the messages of each system, in steps of 10: 1071 GPS, 1081 GLONASS,
+/// 1091 Galileo, 1101 SBAS, 1111 QZSS, 1121 BeiDou, 1131 NavIC (`src/rtcm3.c:2792-2840`).
+const SYSTEM_STEP: u16 = 10;
+
+/// The systems of the message groups, in the order of the numbers.
+const MSM_SYSTEMS: [System; 7] = [
+    System::Gps,
+    System::Glonass,
+    System::Galileo,
+    System::Sbas,
+    System::Qzss,
+    System::BeiDou,
+    System::Navic,
+];
+
+/// Range of a satellite in 1 ms of light: `RANGE_MS` (`src/rtcm3.c:57`).
+const RANGE_MS: f64 = CLIGHT * 0.001;
+
+/// The range field that stands for "invalid" (`rng!=255`, `src/rtcm3.c:2390`).
+const RANGE_INVALID: u32 = 255;
+
+/// Widths of the fields (`src/rtcm3.c:2386-2417`, `2443-2485`): the rough range, the extended
+/// information, the fine range, the rate of the satellite, the fine rate of a cell and the
+/// half-cycle flag.
+const RANGE_BITS: usize = 8;
+const EXTENDED_BITS: usize = 4;
+const RANGE_FINE_BITS: usize = 10;
+const RATE_BITS: usize = 14;
+const FINE_RATE_BITS: usize = 15;
+const HALF_BITS: usize = 1;
+
+/// Unit of the fine range: 2^-10 of `RANGE_MS` (`P2_10`, `src/rtcm3.c:59`).
+const RANGE_FINE_STEP: f64 = 1.0 / 1024.0;
+
+/// Unit of the rate of a satellite, m/s (`rate*1.0`, `src/rtcm3.c:2458`, `2581`).
+const RATE_STEP: f64 = 1.0;
+
+/// Unit of the fine rate of a cell, m/s (`rrv*0.0001`, `src/rtcm3.c:2480`, `2606`).
+const FINE_RATE_STEP: f64 = 0.0001;
+
+/// 2^-24, 2^-29 and 2^-31 (`P2_24`, `P2_29`, `P2_31`, `src/rtklib.h:543`, `545`, `547`; the decimal
+/// literals of C are the exact powers).
+const P2_24: f64 = 1.0 / 16_777_216.0;
+const P2_29: f64 = 1.0 / 536_870_912.0;
+const P2_31: f64 = 1.0 / 2_147_483_648.0;
 
 #[cfg(test)]
 mod tests {
