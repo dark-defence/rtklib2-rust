@@ -881,7 +881,7 @@ impl Rtcm3Decoder {
 mod tests {
     use super::*;
     use crate::navmsg::bits::set_bitu;
-    use rtklib2_core::obs::ObsEpoch;
+    use rtklib2_core::obs::{ObsEpoch, SignalObs};
     use rtklib2_core::sat::Satellite;
     use rtklib2_core::time::Time;
 
@@ -1624,5 +1624,92 @@ mod tests {
             epoch_of(&mut decoder, &second).satellites[0].signals[0].lli,
             1
         );
+    }
+
+    /// The decoder of the GLONASS tests: GPS 2009-12-18 23:07:00, as the time of day test.
+    fn glonass_decoder() -> Rtcm3Decoder {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+        decoder
+    }
+
+    /// An MSM5 message of GLONASS satellite `id` with extended information `extended`: one
+    /// signal (id 2, L1 C) and the cell of `same_cell`.
+    fn glonass_msm5(id: u8, extended: u32) -> Payload {
+        let sat = SatFields { extended, ..SAT5 };
+        message(
+            1085,
+            5,
+            true,
+            7_600_000,
+            0,
+            &[(id, sat)],
+            &[2],
+            &[1],
+            &[same_cell(5)],
+        )
+    }
+
+    /// The first signal of the first satellite of the epoch of a message.
+    fn first_signal(decoder: &mut Rtcm3Decoder, payload: &Payload) -> SignalObs {
+        epoch_of(decoder, payload).satellites[0].signals[0].clone()
+    }
+
+    /// The extended information 10 is the channel 3 (10 - 7, `src/rtcm3.c:2236`): the G1
+    /// frequency is 1602 MHz + 3 * 0.5625 MHz = 1603.6875 MHz, so the phase is
+    /// (21135368.289 + 585.5321445) * 1603.6875e6 / 299792458 = 113063100.952148 cycles and
+    /// the Doppler -(100 + 0.5) * 1603.6875e6 / 299792458 = -537.607238 Hz (a float). The
+    /// channel is stored: a later message with 15 ("not known") and 14 take it.
+    #[test]
+    fn glonass_channel_comes_from_the_extended_information_and_is_kept() {
+        let mut decoder = glonass_decoder();
+        let signal = first_signal(&mut decoder, &glonass_msm5(3, 10));
+        assert!((signal.phase.unwrap() - 113_063_100.952_148).abs() < 1e-4);
+        assert_eq!(signal.doppler, Some(-537.607_238_769_531_2));
+        let satellite = Satellite::new(System::Glonass, 3).unwrap();
+        assert_eq!(decoder.glonass_channel(satellite), Some(3));
+        for extended in [15, 14] {
+            let signal = first_signal(&mut decoder, &glonass_msm5(3, extended));
+            assert!((signal.phase.unwrap() - 113_063_100.952_148).abs() < 1e-4);
+        }
+    }
+
+    /// A satellite with no channel known has the frequency 0 (`fcn=-8`, `src/rtcm3.c:2234`,
+    /// `2252`): the pseudorange is kept, the phase and the Doppler are 0, so `None`.
+    #[test]
+    fn glonass_without_a_channel_has_no_phase() {
+        let signal = first_signal(&mut glonass_decoder(), &glonass_msm5(3, 15));
+        assert!(signal.pseudorange.is_some());
+        assert_eq!((signal.phase, signal.doppler), (None, None));
+    }
+
+    /// A message 1020 with the channel field 12 (channel 5) for slot 5.
+    fn glonass_ephemeris_1020(prn: u32) -> Payload {
+        // 12 bits of number and 348 of body: 45 bytes; the fields after the channel are 0.
+        let mut payload = Payload::new(45, 1020);
+        payload.put(6, prn);
+        payload.put(5, 12);
+        payload
+    }
+
+    /// The order of the channel sources (`src/rtcm3.c:2235-2246`): the extended information
+    /// first, then the stored ephemeris, then the stored channel. Slot 5 has channel 5 in its
+    /// ephemeris (frequency 1602 MHz + 5 * 0.5625 MHz: phase 113142415.649414 cycles). With
+    /// the information 15 the ephemeris gives it, also when an earlier message stored channel
+    /// 3 in the channel table; the information 10 wins over the ephemeris.
+    #[test]
+    fn glonass_channel_order_is_information_then_ephemeris_then_table() {
+        let mut decoder = glonass_decoder();
+        // the table holds channel 3 for slot 5
+        first_signal(&mut decoder, &glonass_msm5(5, 10));
+        let output = decoder.decode_frame(&glonass_ephemeris_1020(5).frame());
+        assert!(matches!(output, Ok(Rtcm3Output::Navigation(_))));
+        let signal = first_signal(&mut decoder, &glonass_msm5(5, 15));
+        assert!((signal.phase.unwrap() - 113_142_415.649_414).abs() < 1e-4);
+        let signal = first_signal(&mut decoder, &glonass_msm5(5, 10));
+        assert!((signal.phase.unwrap() - 113_063_100.952_148).abs() < 1e-4);
+        // the ephemeris does not change the table
+        let satellite = Satellite::new(System::Glonass, 5).unwrap();
+        assert_eq!(decoder.glonass_channel(satellite), Some(3));
     }
 }
