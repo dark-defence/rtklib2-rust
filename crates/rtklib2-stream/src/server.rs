@@ -1294,8 +1294,8 @@ mod tests {
         message: Option<String>,
         take: Take,
         fail_write: bool,
-        /// `write` panics.
-        panic_write: bool,
+        /// `write` call number `k` and later panic.
+        panic_from: Option<usize>,
         /// `write` call number `k` and later wait until the gate is open.
         gate: Option<(usize, Arc<Gate>)>,
         /// Each `read` waits until the gate is open.
@@ -1367,7 +1367,10 @@ mod tests {
             {
                 gate.pass();
             }
-            assert!(!self.panic_write, "test panic in write");
+            assert!(
+                !self.panic_from.is_some_and(|first| call >= first),
+                "test panic in write"
+            );
             if self.fail_write {
                 return Err(Error::Io(std::io::Error::other("test failure")));
             }
@@ -1410,7 +1413,7 @@ mod tests {
             message: None,
             take: Take::All,
             fail_write: false,
-            panic_write: false,
+            panic_from: None,
             gate: None,
             read_gate: None,
         };
@@ -1986,7 +1989,7 @@ mod tests {
     fn panic_in_write_ends_the_calls_of_that_stream_only() {
         let (input, input_probe) = test_stream();
         let (mut panicking, panicking_probe) = test_stream();
-        panicking.panic_write = true;
+        panicking.panic_from = Some(1);
         let (fine, fine_probe) = test_stream();
         give_big(&input_probe, 1, 1);
         let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
@@ -2014,6 +2017,120 @@ mod tests {
             status.streams[2].bytes_written + status.streams[2].dropped,
             3000
         );
+    }
+
+    // The write-out time ends while output 1 waits in its first write: the blocks that
+    // still wait in its queue are not written, and their length is in `dropped`. The
+    // least write-out time is 1 s (C `strsetopt`, `src/stream.c` line 3117).
+    #[test]
+    fn blocks_left_when_the_write_out_time_ends_are_dropped() {
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.timeout = Some(Duration::from_secs(1));
+        let server = start_plain(config, input, vec![slow]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, 9);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        let signal = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || signal.is_set());
+        let end = signal.end.get().copied().flatten().expect("an end");
+        // Sleep to the end: a sleep is never shorter, so the end has passed after it.
+        while Instant::now() < end {
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        }
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(slow_probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(slow_probe.written(), block(1));
+        assert_eq!(status.streams[1].bytes_written, TEST_BLOCK as u64);
+        assert_eq!(status.streams[1].dropped, (8 * TEST_BLOCK) as u64);
+        assert_sums(&status, None);
+    }
+
+    // C writes each block to the log at once (`src/streamsvr.c` lines 519 and 537), so
+    // no block of a log waits at its stop: the write-out gives each log every block.
+    #[test]
+    fn logs_are_written_out_at_the_stop() {
+        let gate = Gate::closed();
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let (mut input_log, input_log_probe) = test_stream();
+        input_log.gate = Some((1, Arc::clone(&gate)));
+        let (mut output_log, output_log_probe) = test_stream();
+        output_log.gate = Some((1, Arc::clone(&gate)));
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.timeout = Some(WRITE_OUT_ROOM);
+        let logs = vec![Some(boxed(input_log)), Some(boxed(output_log))];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        input_probe.give(&block(1));
+        output_probe.give(&block(11));
+        wait_until("first log writes", || {
+            input_log_probe.write_calls.load(Ordering::SeqCst) == 1
+                && output_log_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, 5);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        let (list, _) = blocks(12, 15);
+        let mark = output_probe.give_all(list);
+        wait_input_took_all(&output_probe, mark);
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.is_set());
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(input_log_probe.written(), blocks(1, 5).1);
+        assert_eq!(output_log_probe.written(), blocks(11, 15).1);
+        for log in status.logs.iter().flatten() {
+            assert_eq!(log.dropped, 0);
+        }
+        assert_sums(&status, None);
+    }
+
+    // A panic of a stream in the write-out sets the state `Error` and the message
+    // `thread panicked`; the block of the write that panicked is in no count.
+    #[test]
+    fn panic_in_the_write_out_gives_the_panic_status() {
+        let (input, input_probe) = test_stream();
+        let (mut panicking, panicking_probe) = test_stream();
+        let gate = Gate::closed();
+        panicking.gate = Some((1, Arc::clone(&gate)));
+        panicking.panic_from = Some(QUEUE_BLOCKS + 1);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.timeout = Some(WRITE_OUT_ROOM);
+        let server = start_plain(config, input, vec![panicking]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            panicking_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, QUEUE_BLOCKS + 1);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.is_set());
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        // The pass writes 64 blocks (calls 1 to 64); call 65 is in the write-out.
+        let output = &status.streams[1];
+        assert_eq!(output.state, StreamState::Error);
+        assert_eq!(output.message.as_deref(), Some("thread panicked"));
+        assert_eq!(output.bytes_written, (QUEUE_BLOCKS * TEST_BLOCK) as u64);
+        assert_eq!(output.dropped, 0);
+        assert_eq!(
+            status.streams[0].bytes_read,
+            ((QUEUE_BLOCKS + 1) * TEST_BLOCK) as u64
+        );
+        assert!(panicking_probe.dropped.load(Ordering::SeqCst));
     }
 
     #[test]
