@@ -807,6 +807,74 @@ impl Rtcm3Decoder {
             half,
         })
     }
+
+    /// The common part of C `decode_msm4`, `decode_msm5`, `decode_msm6` and `decode_msm7`: the
+    /// header, the size check, the values and the records. A message that is too short for its
+    /// cells is not an error: it adds no record and gives the flag of the header
+    /// (`src/rtcm3.c:2378-2384`).
+    fn decode_msm_layout(
+        &mut self,
+        frame: &Rtcm3Frame,
+        system: System,
+        layout: &Layout,
+    ) -> Result<Rtcm3Output, Error> {
+        let number = frame.number();
+        let head = self.decode_msm_head(frame, system)?;
+        let size = head.end
+            + head.satellites.len() * layout.satellite_bits()
+            + head.cell_count * layout.cell_bits();
+        if size > frame.bit_len() {
+            return self.finish_msm(number, head.sync);
+        }
+        let values = Self::read_msm_values(frame, &head, layout)?;
+        self.save_msm_obs(number, system, &head, &values)?;
+        self.finish_msm(number, head.sync)
+    }
+
+    /// C `decode_msm0` (`src/rtcm3.c:2358-2365`): MSM1 to MSM3, header only.
+    fn decode_msm0(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
+        let head = self.decode_msm_head(frame, system)?;
+        self.finish_msm(frame.number(), head.sync)
+    }
+
+    /// C `decode_msm4`: full pseudorange and phase range plus signal to noise ratio.
+    fn decode_msm4(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
+        self.decode_msm_layout(frame, system, &MSM4)
+    }
+
+    /// C `decode_msm5`: MSM4 plus the phase range rate and the extended information.
+    fn decode_msm5(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
+        self.decode_msm_layout(frame, system, &MSM5)
+    }
+
+    /// C `decode_msm6`: MSM4 with a finer pseudorange, phase range and signal to noise ratio.
+    fn decode_msm6(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
+        self.decode_msm_layout(frame, system, &MSM6)
+    }
+
+    /// C `decode_msm7`: MSM6 plus the phase range rate and the extended information.
+    fn decode_msm7(&mut self, frame: &Rtcm3Frame, system: System) -> Result<Rtcm3Output, Error> {
+        self.decode_msm_layout(frame, system, &MSM7)
+    }
+
+    /// Decodes a message 1071 to 1137 (`src/rtcm3.c:2792-2840`). The result is
+    /// [`Rtcm3Output::Epoch`] when C returns 1 (the epoch is complete) and
+    /// [`Rtcm3Output::NoData`] when it returns 0 (more messages follow). A number of the range
+    /// that C has no case for (for example 1078) gives `NoData`.
+    pub(super) fn decode_msm(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
+        let offset = frame.number() - TYPE_MSM_FIRST;
+        let Some(&system) = MSM_SYSTEMS.get(usize::from(offset / SYSTEM_STEP)) else {
+            return Ok(Rtcm3Output::NoData);
+        };
+        match offset % SYSTEM_STEP {
+            0..=2 => self.decode_msm0(frame, system),
+            3 => self.decode_msm4(frame, system),
+            4 => self.decode_msm5(frame, system),
+            5 => self.decode_msm6(frame, system),
+            6 => self.decode_msm7(frame, system),
+            _ => Ok(Rtcm3Output::NoData),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use super::eph::{
 };
 use super::frame::Rtcm3Frame;
 use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
-use super::msm::MsmState;
+use super::msm::{MsmState, TYPE_MSM_FIRST, TYPE_MSM_LAST};
 use super::obs::ObsState;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
@@ -166,6 +166,7 @@ impl Rtcm3Decoder {
             TYPE_1044 => return self.decode_1044(frame),
             TYPE_1045 => return self.decode_1045(frame),
             TYPE_1046 => return self.decode_1046(frame),
+            TYPE_MSM_FIRST..=TYPE_MSM_LAST => return self.decode_msm(frame),
             _ => return Ok(Rtcm3Output::NoData),
         };
         station.map(|()| Rtcm3Output::Station(self.station.clone()))
