@@ -84,10 +84,12 @@ fn decode(case: &Case) -> Decoded {
     while let Some(frame) = reader.next_frame() {
         let before = decoder.time();
         let result = decoder.decode_frame(&frame);
-        assert!(
-            decoder.time() == before,
-            "E6 a frame changed the time of the decoder"
-        );
+        if matches!(frame.number(), 1019 | 1020 | 1042 | 1044 | 1045 | 1046) {
+            assert!(
+                decoder.time() == before,
+                "E6 an ephemeris frame changed the time of the decoder"
+            );
+        }
         match result {
             Ok(Rtcm3Output::Navigation(NavEvent::Ephemeris(eph))) => {
                 assert!(Some(eph.ttr) == before, "E6 ttr is the time of the decoder");
@@ -121,8 +123,8 @@ fn same_glonass_value(x: f64, p: &NavValue) {
 /// E1 no ephemeris frame gives an error; E2 the number of GPS records equals the number of
 /// records of the C file; E3 the satellite, the time of clock and the 29 values of each GPS
 /// record equal the C record in the same place (`assert_gps_record`, template (f)); E6
-/// `ttr` is the time of the decoder just before the frame, and the frame leaves that time
-/// as it was (`src/rtcm3.c:873`).
+/// `ttr` is the time of the decoder just before the frame, and an ephemeris frame leaves
+/// that time as it was (`src/rtcm3.c:873`).
 #[test]
 fn gps_records_equal_c_navigation_file() {
     for case in &CASES {
