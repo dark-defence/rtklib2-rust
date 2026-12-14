@@ -668,4 +668,70 @@ mod tests {
         let found = run(&options, &[NavFileKind::Galileo], Some(now()), &event);
         assert_eq!(found, [(NavFileKind::Galileo, 0, 1)]);
     }
+
+    #[test]
+    fn two_outputs_of_one_kind_are_refused() {
+        let scan = crate::convert::scan::scan(&[], InputFormat::Ubx, &options(304)).unwrap();
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        let mut outputs = RinexOutputs::new();
+        outputs.navigation.push((NavFileKind::Mixed, &mut first));
+        outputs.navigation.push((NavFileKind::Mixed, &mut second));
+        let result = write_rinex(&[], &scan, &mut outputs);
+        assert!(matches!(result, Err(Error::NavFileKind { .. })));
+        drop(outputs);
+        assert!(first.is_empty() && second.is_empty());
+    }
+
+    #[test]
+    fn a_slip_of_a_dropped_epoch_goes_to_the_next_written_one() {
+        // `convobs` (`src/convrnx.c:1051-1060`): the slip is saved before the screen and
+        // restored after it, and a hand-over duplicate returns before the save. Interval
+        // 2 s keeps the epochs at 100 s and 102 s, tolerance 0.005 s.
+        let mut options = options(304);
+        options.interval = Some(2.0);
+        let mut types = crate::rinex::ObsTypes::new();
+        types.set(
+            System::Gps,
+            vec!["C1C".parse().unwrap(), "L1C".parse().unwrap()],
+        );
+        let time = |seconds| Time::from_gps_week(1481, seconds).unwrap();
+        let mut header = ObsHeader::new(304, types, time(100.0), time(102.0));
+        header.systems = vec![System::Gps];
+        let (g05, g06) = (sat(System::Gps, 5), sat(System::Gps, 6));
+        let at = |seconds, satellite, lli| ObsEpoch {
+            time: time(seconds),
+            satellites: vec![one(
+                satellite,
+                vec![signal(Code::L1C, Some(123_456.789), lli)],
+            )],
+            code_selection: None,
+        };
+        let mut state = ObsState::default();
+        let mut text = Vec::new();
+        let steps = [
+            (100.0, g05, 0),
+            (101.0, g05, LLI_SLIP), // dropped by the interval: the slip waits
+            (99.0, g06, LLI_SLIP),  // earlier than the last epoch: a hand-over duplicate
+            (102.0, g05, 0),
+        ];
+        let counts = [1, 1, 1, 2];
+        for ((seconds, satellite, lli), count) in steps.into_iter().zip(counts) {
+            let epoch = at(seconds, satellite, lli);
+            convert_epoch(
+                &options,
+                InputFormat::Ubx,
+                &header,
+                &mut state,
+                &mut text,
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.count, count, "{seconds}");
+        }
+        let text = String::from_utf8(text).unwrap();
+        // `%14.3f` then the LLI digit: the epoch of 100 s has none, the one of 102 s has 1
+        assert_eq!(text.matches("123456.789 ").count(), 1);
+        assert_eq!(text.matches("123456.7891").count(), 1);
+        assert!(state.slips.0.is_empty());
+    }
 }
