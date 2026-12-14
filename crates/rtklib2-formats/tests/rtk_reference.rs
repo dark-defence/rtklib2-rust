@@ -45,6 +45,7 @@ use rtklib2_core::rtk::{
     RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
 use rtklib2_core::time::Time;
 
@@ -1606,4 +1607,103 @@ fn pos_writer_writes_every_c_line_of_the_rtk_runs() {
         total += stored.len();
     }
     assert_eq!(total, 2307);
+}
+
+/// The G07 L1 phase of the rover epoch 1 of `gps_nodyn`, as the RINEX file
+/// `testdata/rinex/07590920.05o` has it (cycles).
+const G07_L1_ROVER_PHASE: f64 = -701_908.445;
+
+/// The G07 L1 phase of the base epoch of the rover epoch 1 of `gps_nodyn`, as the RINEX file
+/// `testdata/rinex/30400920.05o` has it (cycles).
+const G07_L1_BASE_PHASE: f64 = -9_696_843.016;
+
+/// The epoch with the phase of the L1 signal of G07 replaced by `phase`. It asserts that
+/// the old phase is `expected`, so a change of the input file is seen.
+fn with_g07_l1(mut epoch: ObsEpoch, expected: f64, phase: Option<f64>) -> ObsEpoch {
+    let g07 = Satellite::new(System::Gps, 7).unwrap();
+    let signal = epoch
+        .satellites
+        .iter_mut()
+        .find(|sat| sat.satellite == g07)
+        .and_then(|sat| sat.signals.iter_mut().find(|s| s.code == Code::L1C))
+        .expect("G07 L1C in the epoch");
+    assert_eq!(signal.phase, Some(expected));
+    signal.phase = phase;
+    epoch
+}
+
+/// An engine that solved epoch 0 of `gps_nodyn`.
+fn nodyn_after_epoch_0(run: &RtkRun) -> Rtk {
+    let mut rtk = Rtk::new(pair_options(run)).expect("valid options");
+    rtk.solve(
+        &run.rover[0],
+        &run.engine_base(0),
+        &run.base_position,
+        &run.nav,
+    )
+    .expect("epoch 0");
+    rtk
+}
+
+/// Property (source 5 of the checks without a C result): a call that the engine refuses
+/// leaves it as a run without that call. `first` has solved epoch 0; `refused` gets the
+/// epochs `rover` and `base` in place of epoch 1, `skipped` does not get epoch 1. Both then
+/// solve an epoch without records (which changes no state but clears the lists and events)
+/// and epoch 2: results, events and the `Debug` text of the engines are equal.
+fn assert_refused_call_changes_nothing(
+    run: &RtkRun,
+    first: &Rtk,
+    rover: &ObsEpoch,
+    base: &ObsEpoch,
+    label: &str,
+) {
+    let mut refused = first.clone();
+    let mut skipped = first.clone();
+    let result = refused.solve(rover, base, &run.base_position, &run.nav);
+    assert_eq!(result, Err(Error::NotFinite), "{label}");
+    assert_eq!(refused.events(), [RtkEvent::NotFinite], "{label}");
+    assert!(refused.double_differences().is_empty(), "{label}");
+    assert!(refused.baseline_residuals().is_empty(), "{label}");
+    let empty = ObsEpoch {
+        time: run.rover[2].time,
+        satellites: Vec::new(),
+        code_selection: None,
+    };
+    for rtk in [&mut refused, &mut skipped] {
+        let result = rtk.solve(&empty, &empty, &run.base_position, &run.nav);
+        assert_eq!(result, Err(Error::NoObservations), "{label}");
+    }
+    assert_eq!(format!("{refused:?}"), format!("{skipped:?}"), "{label}");
+    let base_2 = run.engine_base(2);
+    let after_refused = refused.solve(&run.rover[2], &base_2, &run.base_position, &run.nav);
+    let after_skipped = skipped.solve(&run.rover[2], &base_2, &run.base_position, &run.nav);
+    assert!(after_skipped.is_ok(), "{label}");
+    assert_eq!(after_refused, after_skipped, "{label}");
+    assert_eq!(refused.events(), skipped.events(), "{label}");
+    assert_eq!(format!("{refused:?}"), format!("{skipped:?}"), "{label}");
+}
+
+/// Property. Input path: a phase of NaN or infinity in the rover epoch 1 is refused, and
+/// epoch 2 gives what it gives in a run that never saw epoch 1.
+#[test]
+fn rtk_an_input_that_is_not_finite_leaves_the_engine_as_before() {
+    let run = read_rtk_run("gps_nodyn");
+    let first = nodyn_after_epoch_0(&run);
+    let base = run.engine_base(1);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let rover = with_g07_l1(run.rover[1].clone(), G07_L1_ROVER_PHASE, Some(bad));
+        assert_refused_call_changes_nothing(&run, &first, &rover, &base, &format!("{bad}"));
+    }
+}
+
+/// Property. End check: the phases of the rover and the base are finite, and their single
+/// difference (`MAX - (-MAX)`) is infinity, so a bias state would not be finite. The call
+/// is refused after its steps, and the engine is as before the call.
+#[test]
+fn rtk_a_result_that_is_not_finite_leaves_the_engine_as_before() {
+    let run = read_rtk_run("gps_nodyn");
+    let first = nodyn_after_epoch_0(&run);
+    let rover = with_g07_l1(run.rover[1].clone(), G07_L1_ROVER_PHASE, Some(f64::MAX));
+    let base = with_g07_l1(run.engine_base(1), G07_L1_BASE_PHASE, Some(-f64::MAX));
+    assert_refused_call_changes_nothing(&run, &first, &rover, &base, "MAX");
 }
