@@ -41,6 +41,11 @@ const MAX_BDT_SOW: f64 = 1e9;
 /// C: `epoch2time(bdt0)`, `bdt0` at `src/rtkcmn.c:169`.
 const BDT_EPOCH_SECS: i64 = 1_136_073_600;
 
+/// Weeks from the GPS time origin (1980-01-06) to the BeiDou time origin (2006-01-01):
+/// 1356. Both origins are a Sunday 00:00, so the time of week is the same. C: `gpst0` and
+/// `bdt0`, `src/rtkcmn.c:167`, `169`.
+const BDT_WEEK_OFFSET: i32 = ((BDT_EPOCH_SECS - GPS_EPOCH_SECS) / SECS_PER_WEEK) as i32;
+
 /// BeiDou time is behind GPS time by this many seconds (s). C: `14.0` in `gpst2bdt` and
 /// `bdt2gpst`, `src/rtkcmn.c:1950` and `1960`.
 const GPST_MINUS_BDT: f64 = 14.0;
@@ -395,6 +400,22 @@ impl Time {
         let w = sec.div_euclid(SECS_PER_WEEK);
         let week = i32::try_from(w).unwrap_or(if w < 0 { i32::MIN } else { i32::MAX });
         (week, sec.rem_euclid(SECS_PER_WEEK) as f64 + self.frac)
+    }
+
+    /// Returns the BeiDou week number and the time of week (s) of a time in BeiDou time
+    /// (BDT). The week 0 starts at 2006-01-01 00:00:00 BDT. A GPS time goes through
+    /// [`Time::gps_to_bdt`] first, as C calls `gpst2bdt` first.
+    ///
+    /// C: `time2bdt`, `src/rtkcmn.c:1747-1755`.
+    ///
+    /// Known difference K4, as in [`Time::to_gps_week`]: C divides toward zero
+    /// (`src/rtkcmn.c:1751`), so a time before 2006-01-01 gives the week 0 and a negative
+    /// time of week there. This function uses floor division: the week is negative and the
+    /// time of week is in `0..604800` (plus the fraction). The week saturates at the `i32`
+    /// limits.
+    pub fn to_bdt_week(self) -> (i32, f64) {
+        let (week, tow) = self.to_gps_week();
+        (week.saturating_sub(BDT_WEEK_OFFSET), tow)
     }
 
     /// Whole seconds since 1970-01-01 00:00:00 (`gtime_t.time`).
@@ -1442,5 +1463,28 @@ mod tests {
         ] {
             assert!(matches!(Time::from_parts(7, bad), Err(Error::InvalidTime)));
         }
+    }
+
+    // `bdt0` is 2006-01-01, `src/rtkcmn.c:169`; the week of BDT starts there.
+    #[test]
+    fn bdt_week_counts_from_2006() {
+        let time = |calendar| Time::from_calendar(calendar).unwrap();
+        // 2008-05-26 05:59:46 as BDT: GPS week 1481, BDT week 1481 - 1356 = 125, time of
+        // week 1 day and 6 hours minus 14 s = 107986 s.
+        assert_eq!(
+            time([2008.0, 5.0, 26.0, 5.0, 59.0, 46.0]).to_bdt_week(),
+            (125, 107_986.0)
+        );
+        // The origin: week 0, time 0.
+        assert_eq!(
+            time([2006.0, 1.0, 1.0, 0.0, 0.0, 0.0]).to_bdt_week(),
+            (0, 0.0)
+        );
+        // K4: before the origin the week floors (-1, time of week 604790); C truncates to
+        // week 0 and gives -10.
+        assert_eq!(
+            time([2005.0, 12.0, 31.0, 23.0, 59.0, 50.0]).to_bdt_week(),
+            (-1, 604_790.0)
+        );
     }
 }

@@ -7,8 +7,8 @@
 //!
 //! Every stream kind has one interface, [`stream::ByteStream`]: read bytes, write
 //! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
-//! or output, a serial port, a TCP server or a TCP client.
-//! [`ntrip`] has the NTRIP 1.0 client for one connection. [`tcp`] has the TCP server and
+//! or output, a serial port, a TCP server, a TCP client or an NTRIP client.
+//! [`ntrip`] has the NTRIP 1.0 client, also as a stream. [`tcp`] has the TCP server and
 //! client streams. [`server`] has the stream server: one input, up to four outputs,
 //! logs and relay back. [`clock`] reads the system clock as a time in UTC.
 //!
