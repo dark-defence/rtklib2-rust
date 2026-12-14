@@ -53,8 +53,7 @@ fn made_up_bytes(len: usize) -> Vec<u8> {
 }
 
 fn spec(path: &std::path::Path, direction: Direction) -> StreamSpec {
-    let text = path.to_str().expect("path text");
-    StreamSpec::new(parse_stream(text, direction).expect("stream text").0)
+    from_text(path.to_str().expect("path text"), direction)
 }
 
 fn wait_until(what: &str, condition: impl Fn() -> bool) {
@@ -167,10 +166,11 @@ fn dotted(dir: &TempDir, name: &str) -> String {
     format!("{}/./{name}", dir.0.display())
 }
 
-/// A `tcpcli` output with the log `log`. Nothing connects: the check comes first.
-fn tcp_with_log(listener: &TcpListener, log: &str) -> StreamSpec {
+/// A `tcpcli` stream for `direction` with the log `log`. Nothing connects: the check
+/// comes first.
+fn tcp_with_log(listener: &TcpListener, direction: Direction, log: &str) -> StreamSpec {
     let port = listener.local_addr().expect("address").port();
-    let mut tcp = from_text(&format!("tcpcli://127.0.0.1:{port}"), Direction::Output);
+    let mut tcp = from_text(&format!("tcpcli://127.0.0.1:{port}"), direction);
     tcp.log = Some(parse_stream(log, Direction::Output).expect("stream text").0);
     tcp
 }
@@ -226,7 +226,7 @@ fn log_naming_the_input_file_is_refused_before_any_open() {
     let log = dotted(&dir, "in.bin");
     let config = ServerConfig::new(
         input_spec(&dir, "in.bin"),
-        vec![tcp_with_log(&listener, &log)],
+        vec![tcp_with_log(&listener, Direction::Output, &log)],
     );
     let error = start_error(config);
     assert_eq!(
@@ -289,7 +289,13 @@ fn two_writers_of_one_file_are_refused() {
     );
     // b: an output and the log of another output.
     let log = dir.path("o.bin").to_str().expect("path text").to_owned();
-    let config = ServerConfig::new(input(), vec![out("o.bin"), tcp_with_log(&listener, &log)]);
+    let config = ServerConfig::new(
+        input(),
+        vec![
+            out("o.bin"),
+            tcp_with_log(&listener, Direction::Output, &log),
+        ],
+    );
     let text = format!("same file for output 1 and output 2 log: {log}");
     assert_same_file(config, &dir, (FileRole::Stream(1), FileRole::Log(2)), &text);
     // c: two logs.
@@ -298,21 +304,15 @@ fn two_writers_of_one_file_are_refused() {
     let config = ServerConfig::new(
         input(),
         vec![
-            tcp_with_log(&listener, &first),
-            tcp_with_log(&listener, &second),
+            tcp_with_log(&listener, Direction::Output, &first),
+            tcp_with_log(&listener, Direction::Output, &second),
         ],
     );
     let text = format!("same file for output 1 log and output 2 log: {second}");
     assert_same_file(config, &dir, (FileRole::Log(1), FileRole::Log(2)), &text);
     // d: the log of the input and an output.
-    let port = listener.local_addr().expect("address").port();
-    let mut tcp = from_text(&format!("tcpcli://127.0.0.1:{port}"), Direction::Input);
     let log = dir.path("x.bin").to_str().expect("path text").to_owned();
-    tcp.log = Some(
-        parse_stream(&log, Direction::Output)
-            .expect("stream text")
-            .0,
-    );
+    let tcp = tcp_with_log(&listener, Direction::Input, &log);
     let output = dotted(&dir, "x.bin");
     let config = ServerConfig::new(tcp, vec![from_text(&output, Direction::Output)]);
     let text = format!("same file for output 1 and input log: {log}");
