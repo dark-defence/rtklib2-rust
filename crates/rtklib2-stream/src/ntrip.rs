@@ -746,8 +746,8 @@ mod tests {
 
     #[test]
     fn full_answer_buffer_ends_the_answer() {
-        // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9). The buffer
-        // is set full by hand: the answer judge ends a full answer first.
+        // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9). The
+        // buffer is set full by hand: the answer judge ends a full answer first.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let mut caster = path("127.0.0.1", "MNT");
@@ -773,7 +773,7 @@ mod tests {
 
     #[test]
     fn debug_text_has_no_request_and_no_password() {
-        // A made-up password, put together so that no whole secret stands in the source.
+        // A made-up password, put together so no whole secret stands in the source.
         let secret = ["sec", "ret", "-pw"].concat();
         let mut caster = path("caster.example", "MNT");
         caster.user = "user".to_owned();
