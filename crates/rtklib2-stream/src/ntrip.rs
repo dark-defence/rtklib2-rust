@@ -217,24 +217,25 @@ fn read_before(
     map_read_result(buffer.len(), stream.read(buffer), DISCONNECTED)
 }
 
-/// Connect, send the request, read until the answer is decided (C `openntrip` and
-/// `waitntrip`). One function for every new connection.
-fn handshake(
+/// TCP target and request of a client (C `openntrip`, `src/stream.c` lines 1788-1798,
+/// and `reqntrip_c`, line 1611). With a proxy the TCP target is the proxy and the
+/// request holds the caster URL with `port_text` as given (C keeps the port text, lines
+/// 1792 and 1796); an empty `port_text` gives port 2101 (lines 1789-1791). One function
+/// for [`NtripClient`], [`source_table`] and [`NtripClientStream`].
+fn target_and_request(
     settings: &NtripSettings,
+    port_text: &str,
     mountpoint: &str,
-    timeout: Duration,
-) -> Result<Handshake, Error> {
-    let deadline = deadline_after(timeout)?;
-    // Proxy text, URL and request come first: a bad field opens no connection.
-    let (proxy_address, url) = match &settings.proxy {
-        Some(proxy) => {
+    proxy: Option<&str>,
+) -> Result<((String, u16), Vec<u8>), Error> {
+    let (target, url) = match proxy {
+        Some(text) => {
             // C reads the proxy text as a `tcpcli` text (KD-NC4).
-            let address = plain_tcp(proxy, true)?;
-            let port_text = settings.port.to_string();
-            let url = proxy_url(&settings.host, Some(&port_text), DEFAULT_CLIENT_PORT);
-            (Some(address), Some(url))
+            let target = plain_tcp(text, true)?;
+            let url = proxy_url(&settings.host, Some(port_text), DEFAULT_CLIENT_PORT);
+            (target, Some(url))
         }
-        None => (None, None),
+        None => ((settings.host.clone(), settings.port), None),
     };
     let request = client_request(
         mountpoint,
@@ -244,10 +245,25 @@ fn handshake(
         url.as_deref(),
     )
     .map_err(Error::NtripRequest)?;
-    let mut stream = match proxy_address {
-        Some((host, port)) => tcp_connect(&host, port, deadline)?,
-        None => tcp_connect(&settings.host, settings.port, deadline)?,
-    };
+    Ok((target, request))
+}
+
+/// Connect, send the request, read until the answer is decided (C `openntrip` and
+/// `waitntrip`). One function for every new connection.
+fn handshake(
+    settings: &NtripSettings,
+    mountpoint: &str,
+    timeout: Duration,
+) -> Result<Handshake, Error> {
+    let deadline = deadline_after(timeout)?;
+    // Target and request come first: a bad field opens no connection.
+    let ((host, port), request) = target_and_request(
+        settings,
+        &settings.port.to_string(),
+        mountpoint,
+        settings.proxy.as_deref(),
+    )?;
+    let mut stream = tcp_connect(&host, port, deadline)?;
     write_before(&mut stream, deadline, &request)?;
     let has_mountpoint = !mountpoint.is_empty();
     let mut received = Vec::new();
@@ -482,24 +498,15 @@ impl NtripClientStream {
     pub fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
         let mut settings = NtripSettings::new(&path.host, &path.mountpoint);
         settings.port = path.port.unwrap_or(DEFAULT_CLIENT_PORT);
+        settings.user.clone_from(&path.user);
+        settings.password.clone_from(&path.password);
         let proxy = options.proxy.as_deref().filter(|text| !text.is_empty());
-        let (tcp_host, tcp_port, url) = match proxy {
-            Some(text) => {
-                let (host, port) = plain_tcp(text, true)?;
-                let port_text = settings.port.to_string();
-                let url = proxy_url(&settings.host, Some(&port_text), DEFAULT_CLIENT_PORT);
-                (host, port, Some(url))
-            }
-            None => (settings.host.clone(), settings.port, None),
-        };
-        let request = client_request(
+        let ((tcp_host, tcp_port), request) = target_and_request(
+            &settings,
+            &settings.port.to_string(),
             &settings.mountpoint,
-            &path.user,
-            &path.password,
-            &settings.agent,
-            url.as_deref(),
-        )
-        .map_err(Error::NtripRequest)?;
+            proxy,
+        )?;
         Ok(NtripClientStream {
             tcp: TcpClientStream::new(&tcp_host, tcp_port, options)?,
             request,
