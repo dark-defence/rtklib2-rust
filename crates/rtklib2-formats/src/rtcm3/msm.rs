@@ -309,6 +309,7 @@ impl Rtcm3Decoder {
 mod tests {
     use super::*;
     use crate::navmsg::bits::set_bitu;
+    use rtklib2_core::sat::Satellite;
     use rtklib2_core::time::Time;
 
     // Source of the expected values: the tables `msm_sig_*` of
@@ -521,5 +522,73 @@ mod tests {
             decoder.time().unwrap().to_calendar(),
             [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
         );
+    }
+
+    /// The size check `i+157<=len*8` (`src/rtcm3.c:2290`) counts the 3 header bytes, so the
+    /// header needs 36 + 157 = 193 bits, 22 payload bytes (21 give 192 bits). The check of
+    /// the cell mask (`2335`) needs 9 more bits for 3 satellites and 3 signals: 202 bits, 23
+    /// payload bytes. A finished epoch is cleared before both checks (`2285`).
+    #[test]
+    fn short_message_is_a_length_error() {
+        let mut decoder = gps_decoder();
+        let satellite = Satellite::new(System::Gps, 5).unwrap();
+        decoder.obsindex(decoder.time().unwrap(), satellite);
+        decoder.obs_complete = true;
+        let short = header(21, 1077, false, 515_221_000, 0).frame();
+        let result = decoder.decode_msm_head(&short, System::Gps);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1077, .. })));
+        assert!(!decoder.obs_complete);
+        assert!(decoder.first_obs_time().is_none());
+        // the masks fit 22 bytes, the 9 cells do not
+        let mut payload = header(22, 1077, false, 515_221_000, 0);
+        masks(&mut payload, &[1, 2, 3], &[2, 3, 4], &[]);
+        let result = decoder.decode_msm_head(&payload.frame(), System::Gps);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1077, .. })));
+        // with 23 bytes the same message is good
+        let mut payload = header(23, 1077, false, 515_221_000, 0);
+        masks(&mut payload, &[1, 2, 3], &[2, 3, 4], &[1; 9]);
+        assert!(
+            decoder
+                .decode_msm_head(&payload.frame(), System::Gps)
+                .is_ok()
+        );
+    }
+
+    /// 9 satellites and 8 signals are 72 cells: more than 64 is an error (`src/rtcm3.c:2330`).
+    /// 8 satellites and 8 signals are 64 cells and pass.
+    #[test]
+    fn more_than_64_cells_is_an_error() {
+        let sats: Vec<u8> = (1..=9).collect();
+        let sigs: Vec<u8> = (2..=9).collect();
+        let mut payload = header(30, 1077, false, 515_221_000, 0);
+        masks(&mut payload, &sats, &sigs, &[]);
+        let result = gps_decoder().decode_msm_head(&payload.frame(), System::Gps);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1077, .. })));
+        let mut payload = header(30, 1077, false, 515_221_000, 0);
+        masks(&mut payload, &sats[..8], &sigs, &[1; 64]);
+        let head = gps_decoder().decode_msm_head(&payload.frame(), System::Gps);
+        assert_eq!(head.unwrap().cell_count, 64);
+    }
+
+    /// A station id that differs from the stored one is an error (`src/rtcm3.c:2328`), but the
+    /// time of the message has moved the time of the decoder before (`2305`).
+    #[test]
+    fn other_station_is_an_error_after_the_time_moved() {
+        let mut payload = header(HEAD_SIZE, 1077, false, 515_221_000, 0);
+        masks(&mut payload, &[1, 2, 3], &[2, 3], &[1; 6]);
+        let mut decoder = gps_decoder();
+        decoder.station_id = 612;
+        let result = decoder.decode_msm_head(&payload.frame(), System::Gps);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1077, .. })));
+        assert_eq!(decoder.time().unwrap().to_gps_week(), (1562, 515_221.0));
+    }
+
+    /// A decoder with no time gives an error for a message that needs it.
+    #[test]
+    fn no_time_is_an_error() {
+        let mut payload = header(HEAD_SIZE, 1077, false, 515_221_000, 0);
+        masks(&mut payload, &[1, 2, 3], &[2, 3], &[1; 6]);
+        let result = Rtcm3Decoder::new().decode_msm_head(&payload.frame(), System::Gps);
+        assert!(matches!(result, Err(Error::Rtcm3 { number: 1077, .. })));
     }
 }
