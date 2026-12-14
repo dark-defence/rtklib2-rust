@@ -532,7 +532,11 @@ fn sink_loop(
 
 /// The loop of the input; the thread keeps `relay` after it. Read blocks and give each
 /// to every output and to the log (C `src/streamsvr.c` lines 507-522), write the read
-/// back bytes to the input (lines 533-535), wait the rest of the cycle (line 553).
+/// back bytes to the input (lines 533-535), wait the rest of the cycle (line 553). The
+/// stop is checked after a block is given, so each block that is read is in the counts
+/// of every output and of the log: a thread that has seen the stop counts it as
+/// dropped (KD-SV4). C checks the stop between the read and the writes, and does not
+/// write the block that it reads after the stop (line 507).
 fn input_loop(
     worker: &mut Worker,
     relay: &Receiver<Block>,
@@ -546,7 +550,7 @@ fn input_loop(
         let tick = Instant::now();
         loop {
             let count = worker.read(&mut buffer);
-            if count == 0 || worker.stopped() {
+            if count == 0 {
                 break;
             }
             let block: Block = Arc::from(&buffer[..count]);
@@ -555,6 +559,9 @@ fn input_loop(
             }
             if let Some(log) = &log {
                 log.push(&block);
+            }
+            if worker.stopped() {
+                break;
             }
         }
         while !worker.stopped() {
@@ -1499,6 +1506,24 @@ mod tests {
     /// Bytes in a test block.
     const TEST_BLOCK: usize = 10;
 
+    /// The sums of the status that `stop` gives: `bytes_written + dropped` of each
+    /// output and of the log of the input is `bytes_read` of the input, of the log of
+    /// an output `bytes_read` of that output, of the input `bytes_read` of the relay
+    /// back output (0 with no relay back).
+    fn assert_sums(status: &ServerStatus, relay_back: Option<usize>) {
+        let sum = |stream: &StreamStatus| stream.bytes_written + stream.dropped;
+        let input = &status.streams[0];
+        for (index, output) in status.streams.iter().enumerate().skip(1) {
+            assert_eq!(sum(output), input.bytes_read, "output {index}");
+        }
+        for (index, log) in status.logs.iter().enumerate() {
+            let Some(log) = log else { continue };
+            assert_eq!(sum(log), status.streams[index].bytes_read, "log {index}");
+        }
+        let relayed = relay_back.map_or(0, |number| status.streams[number].bytes_read);
+        assert_eq!(sum(input), relayed, "input");
+    }
+
     /// A block of `TEST_BLOCK` bytes, each byte the index, so that the order shows.
     fn block(index: usize) -> Vec<u8> {
         vec![index as u8; TEST_BLOCK]
@@ -1730,5 +1755,48 @@ mod tests {
         });
         probe.message_hold.store(false, Ordering::SeqCst);
         let _ = server.stop();
+    }
+
+    #[test]
+    fn blocks_read_at_the_stop_are_counted() {
+        // The input and the read back of output 1 wait in `read` on one gate. The stop
+        // flag is set, then the gate opens: each read gives a block after the stop. No
+        // block is written after the stop (KD-SV4), and each is in the counts of every
+        // stream that it goes to. C does not write an input block that it reads after
+        // the stop either (`src/streamsvr.c` line 507).
+        let gate = Gate::closed();
+        let (mut input, input_probe) = test_stream();
+        input.read_gate = Some(Arc::clone(&gate));
+        let (mut output, output_probe) = test_stream();
+        output.read_gate = Some(Arc::clone(&gate));
+        let (input_log, input_log_probe) = test_stream();
+        let (output_log, output_log_probe) = test_stream();
+        input_probe.give(&block(1));
+        output_probe.give(&block(2));
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.relay_back = Some(1);
+        let logs = vec![Some(boxed(input_log)), Some(boxed(output_log))];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        wait_until("reads at the gate", || {
+            input_probe.read_calls.load(Ordering::SeqCst) == 1
+                && output_probe.read_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(status.streams[0].bytes_read, TEST_BLOCK as u64);
+        assert_eq!(status.streams[1].bytes_read, TEST_BLOCK as u64);
+        for probe in [
+            &input_probe,
+            &output_probe,
+            &input_log_probe,
+            &output_log_probe,
+        ] {
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        }
+        assert_sums(&status, Some(1));
     }
 }
