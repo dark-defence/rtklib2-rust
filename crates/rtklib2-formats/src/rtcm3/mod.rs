@@ -1,22 +1,24 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! RTCM 3: the frame reader and writer, and the station messages.
+//! RTCM 3: the frame reader and writer, the decoder and the encoder.
 //!
 //! [`Rtcm3Reader`] cuts RTCM 3 frames out of a byte stream and checks the CRC-24Q. A
 //! [`Rtcm3Frame`] keeps the 3 header bytes and the payload, as the C buffer `rtcm->buff`
 //! does, so a decoder reads with the C bit positions. [`Rtcm3Decoder`] holds the state of
 //! the C `rtcm_t` and decodes a frame; this version decodes the station messages 1005,
 //! 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`]. The code uses `core` and `alloc`
-//! only: byte slices, no file, no clock. [`Rtcm3Encoder`] holds the C `rtcm_t` state for
-//! encoding and writes the same six messages as a frame; [`Rtcm3Frame::to_bytes`] gives the
-//! bytes with the CRC-24Q.
+//! only: byte slices, no file, no clock.
+//!
+//! [`Rtcm3Encoder`] holds the state of the C `rtcm_t` for encoding and writes the station
+//! messages 1005, 1006, 1007, 1008, 1033 and 1230 as a frame; [`Rtcm3Frame::to_bytes`]
+//! gives its bytes with the CRC-24Q.
 //!
 //! Known differences from C (each has its text in the rustdoc of the item):
 //!
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
-//! - KD-RW1 to KD-RW5: [`Rtcm3Encoder`].
+//! - KD-RW1 to KD-RW6: [`Rtcm3Encoder`].
 //!
 //! ```
 //! use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};

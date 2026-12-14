@@ -5,14 +5,14 @@
 
 use super::frame::Rtcm3Frame;
 use super::station::{
-    StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
+    STATION_ID_BITS, StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
 use crate::Error;
 use crate::navmsg::bits::BitWriter;
 
 /// Largest station id: the id has 12 bits (`setbitu(...,12,rtcm->staid)`,
 /// `src/rtcm3e.c:535`).
-const MAX_STATION_ID: u16 = 4095;
+const MAX_STATION_ID: u16 = (1 << STATION_ID_BITS) - 1;
 
 /// The reason of the error of [`Rtcm3Encoder::set_station_id`].
 const REASON_STATION_ID: &str = "station id is above 4095";
@@ -65,14 +65,19 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// - KD-RW2: messages 1005 and 1006 give [`Error::Rtcm3`] when a coordinate is not finite or
 ///   `coordinate / 0.0001` is outside the 38-bit field (below -2^37, or 2^37 and above). C
 ///   converts `floor(value/64.0)` to `int` there, which is undefined (`src/rtcm3e.c:98`).
-/// - KD-RW3: a GLONASS code-phase bias that is NaN is written as -32768 (invalid). C `ROUND`
-///   of NaN is undefined (`src/rtcm3e.c:62`, `2628`), so the C value depends on compiler and
-///   CPU.
+/// - KD-RW3: a GLONASS code-phase bias that is NaN, infinite or so large that
+///   `floor(bias/0.02+0.5)` is outside `int` is written as -32768 (invalid). C `ROUND` of
+///   such a value is undefined (`src/rtcm3e.c:62`, `2628`), so the C value depends on
+///   compiler and CPU.
 /// - KD-RW4: a new encoder has the GLONASS alignment flag off and the four biases 0
 ///   ([`StationInfo::default`]). C `init_rtcm` sets neither (`src/rtcm.c:76-86`), so a 1230
 ///   of C before any station data writes what the memory holds.
-/// - KD-RW5: no count per message number (`nmsg3`, `src/rtcm3e.c:2828-2832`); only the
-///   monitor windows of C read it.
+/// - KD-RW5: no count per message number (`nmsg3`, `src/rtcm3e.c:2828-2832`). Of the C
+///   programs, `rnx2rtcm` prints it (`util/rnx2rtcm/rnx2rtcm.c:281-287`).
+/// - KD-RW6: a text is written as its UTF-8 bytes. A text that `Rtcm3Decoder` read with a
+///   byte that is not UTF-8 holds U+FFFD there (KD-RC3); it is written again as the 3
+///   bytes EF BF BD, and its count grows (at most 31 bytes). C writes the byte as it was
+///   decoded (`src/rtcm3e.c:594-596`; 1008 and 1033 alike).
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
@@ -122,8 +127,8 @@ impl Rtcm3Encoder {
     /// `sync` is the multiple message bit of observation messages (C `sync` of
     /// `gen_rtcm3`); station messages do not write it.
     ///
-    /// Gives [`Error::Rtcm3`] for a number with no encoder, and for a payload that is longer
-    /// than 1023 bytes.
+    /// Gives [`Error::Rtcm3`] for a number with no encoder, for a station position that
+    /// messages 1005 and 1006 cannot write (KD-RW2), and for a payload above 1023 bytes.
     pub fn encode(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
         // C uses `sync` in the station encoders only for the trace (`src/rtcm3e.c:532`).
         let _ = sync;
