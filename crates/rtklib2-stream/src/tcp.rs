@@ -285,8 +285,9 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 /// time as an argument.
 ///
 /// - A first try is allowed at once (`tcon` 0, `opentcpcli` line 1478).
-/// - After a disconnect or a failed name lookup the next try, lookup and connect,
-///   waits the interval from that time (`discontcp` lines 1219-1227, `consock` lines
+/// - After a disconnect the next try, lookup and connect, waits the interval from that
+///   time; after a failed name lookup it waits the options value (`discontcp` lines
+///   1219-1227 take the interval, `gentcp` line 1207 takes `ticonnect`; `consock` lines
 ///   1438-1441). C waits only before the connect and looks the name up again at each
 ///   call while it fails (KD-TC9).
 /// - A failed connect changes nothing: the next call tries again (`consock` lines
@@ -294,6 +295,9 @@ pub(crate) fn server_address(port: u16) -> SocketAddr {
 /// - Data that moved in a read or a write count as activity (`readtcpcli` line 1535,
 ///   `writetcpcli` line 1556); `timeout` with no activity is inactivity (`waittcpcli`
 ///   lines 1505-1506, strict "longer than").
+/// - The NTRIP client makes the interval 5/4 as long after a source table answer to a
+///   mountpoint request when it is above 300000 ms, and sets it back to the options
+///   value after a good answer (`src/stream.c` lines 1694 and 1710).
 #[derive(Clone, Debug)]
 pub(crate) struct Reconnect {
     /// Wait between a disconnect and the next try. Starts as `base`; the NTRIP client
@@ -301,6 +305,9 @@ pub(crate) struct Reconnect {
     interval: Duration,
     /// The `options.reconnect` value (C `ticonnect`).
     base: Duration,
+    /// Wait of the next try from `disconnect`: `interval` after a disconnect, `base`
+    /// after a failed name lookup (C `discontcp` line 1225, `gentcp` line 1207).
+    wait: Duration,
     /// Inactivity timeout (`options.timeout`); `None` or 0: no timeout.
     timeout: Option<Duration>,
     /// When the last disconnect or name error happened (C `tdis`).
@@ -315,6 +322,7 @@ impl Reconnect {
         Reconnect {
             interval: options.reconnect,
             base: options.reconnect,
+            wait: options.reconnect,
             timeout: options.nonzero_timeout(),
             disconnect: None,
             activity: None,
@@ -322,7 +330,8 @@ impl Reconnect {
     }
 
     /// Makes the interval 5/4 as long when it is above 300000 ms (C `src/stream.c`
-    /// line 1710, integer ms). It never grows from a smaller value.
+    /// line 1710, integer ms). It never grows from a smaller value, and it does not
+    /// overflow (KD-NC10 of [`crate::ntrip`]).
     pub(crate) fn grow(&mut self) {
         if self.interval > GROW_ABOVE {
             let millis = self.interval.as_millis() * GROW_NUMERATOR / GROW_DENOMINATOR;
@@ -338,7 +347,7 @@ impl Reconnect {
     /// True when a connect try is allowed at `now`.
     pub(crate) fn may_connect(&self, now: Instant) -> bool {
         match self.disconnect {
-            Some(time) => now.saturating_duration_since(time) >= self.interval,
+            Some(time) => now.saturating_duration_since(time) >= self.wait,
             None => true,
         }
     }
@@ -364,15 +373,18 @@ impl Reconnect {
         }
     }
 
-    /// The connection was closed at `now`.
+    /// The connection was closed at `now`: the next try waits the interval (C
+    /// `discontcp` line 1225).
     pub(crate) fn disconnected(&mut self, now: Instant) {
         self.disconnect = Some(now);
+        self.wait = self.interval;
     }
 
-    /// The name lookup failed at `now`: the next try waits as after a disconnect
-    /// (KD-TC9).
+    /// The name lookup failed at `now`: the next try waits the options value, also when
+    /// the interval grew (C `gentcp` line 1207 sets `tcon=ticonnect`; KD-TC9).
     pub(crate) fn name_error(&mut self, now: Instant) {
-        self.disconnected(now);
+        self.disconnect = Some(now);
+        self.wait = self.base;
     }
 }
 
@@ -963,6 +975,25 @@ mod tests {
         let mut reconnect = Reconnect::new(&options);
         reconnect.connected(t);
         assert!(!reconnect.inactive(t + Duration::from_secs(100_000)));
+    }
+
+    #[test]
+    fn name_error_waits_the_options_value_after_growth() {
+        // C `gentcp` line 1207 (`tcon=ticonnect`), `discontcp` line 1225, line 1710.
+        let options = StreamOptions {
+            reconnect: Duration::from_millis(400_000),
+            ..StreamOptions::default()
+        };
+        let mut rule = Reconnect::new(&options);
+        rule.grow();
+        assert_eq!(rule.interval, Duration::from_millis(500_000));
+        let start = Instant::now();
+        rule.name_error(start);
+        assert!(!rule.may_connect(start + Duration::from_millis(399_999)));
+        assert!(rule.may_connect(start + Duration::from_millis(400_000)));
+        rule.disconnected(start);
+        assert!(!rule.may_connect(start + Duration::from_millis(499_999)));
+        assert!(rule.may_connect(start + Duration::from_millis(500_000)));
     }
 
     // A failed name lookup (KD-TC9). A NUL byte in the host makes std refuse
