@@ -705,6 +705,110 @@ impl Reader<'_> {
     }
 }
 
+impl Rtcm3Decoder {
+    /// The end of a message: the flag of a complete epoch is `!sync` and the result is the
+    /// epoch when it is set (C `rtcm->obsflag=!sync; return sync?0:1;`).
+    fn finish_msm(&mut self, number: u16, sync: bool) -> Result<Rtcm3Output, Error> {
+        self.obs_complete = !sync;
+        if sync {
+            Ok(Rtcm3Output::NoData)
+        } else {
+            Ok(Rtcm3Output::Epoch(self.msm_epoch(number)?))
+        }
+    }
+
+    /// The values of the satellites and the cells of an MSM4 to MSM7 message that follow the
+    /// header (C `src/rtcm3.c:2386-2417` and the same in the other three decoders).
+    fn read_msm_values(
+        frame: &Rtcm3Frame,
+        head: &MsmHead,
+        layout: &Layout,
+    ) -> Result<MsmValues, Error> {
+        let mut reader = Reader {
+            cursor: Cursor::at(frame.buff(), head.end),
+            number: frame.number(),
+        };
+        let satellites = head.satellites.len();
+        let cells = head.cell_count;
+        let mut range = Vec::with_capacity(satellites);
+        for _ in 0..satellites {
+            let rough = reader.unsigned(RANGE_BITS)?;
+            range.push(if rough == RANGE_INVALID {
+                0.0
+            } else {
+                f64::from(rough) * RANGE_MS
+            });
+        }
+        let mut extended = Vec::new();
+        if layout.rates {
+            for _ in 0..satellites {
+                extended.push(reader.unsigned(EXTENDED_BITS)?);
+            }
+        }
+        for value in &mut range {
+            let fine = reader.unsigned(RANGE_FINE_BITS)?;
+            if *value != 0.0 {
+                *value += f64::from(fine) * RANGE_FINE_STEP * RANGE_MS;
+            }
+        }
+        let mut rate = Vec::new();
+        if layout.rates {
+            for _ in 0..satellites {
+                let field = reader.signed(RATE_BITS)?;
+                rate.push(if field == invalid_field(RATE_BITS) {
+                    0.0
+                } else {
+                    f64::from(field) * RATE_STEP
+                });
+            }
+        }
+        let mut pseudorange = Vec::with_capacity(cells);
+        for _ in 0..cells {
+            pseudorange.push(reader.range_field(layout.pseudorange_bits, layout.pseudorange_step)?);
+        }
+        let mut phase = Vec::with_capacity(cells);
+        for _ in 0..cells {
+            phase.push(reader.range_field(layout.phase_bits, layout.phase_step)?);
+        }
+        let mut lock = Vec::with_capacity(cells);
+        for _ in 0..cells {
+            // at most 10 bits
+            lock.push(reader.unsigned(layout.lock_bits)? as u16);
+        }
+        let mut half = Vec::with_capacity(cells);
+        for _ in 0..cells {
+            half.push(reader.unsigned(HALF_BITS)? == 1);
+        }
+        let mut cnr = Vec::with_capacity(cells);
+        for _ in 0..cells {
+            cnr.push(f64::from(reader.unsigned(layout.cnr_bits)?) * layout.cnr_step);
+        }
+        let mut fine_rate = Vec::new();
+        if layout.rates {
+            for _ in 0..cells {
+                let field = reader.signed(FINE_RATE_BITS)?;
+                fine_rate.push(
+                    (field != invalid_field(FINE_RATE_BITS))
+                        .then(|| f64::from(field) * FINE_RATE_STEP),
+                );
+            }
+        }
+        Ok(MsmValues {
+            range,
+            rates: layout.rates.then_some(Rates {
+                satellite: rate,
+                cell: fine_rate,
+            }),
+            extended: layout.rates.then_some(extended),
+            pseudorange,
+            phase,
+            cnr,
+            lock,
+            half,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
