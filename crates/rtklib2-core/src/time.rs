@@ -978,6 +978,71 @@ mod tests {
         }
     }
 
+    /// Made-up times (whole seconds, fraction) with their place in the true order: a
+    /// time with fraction `1.0` has the place of the next second with fraction 0, and
+    /// `-0.0` the place of `0.0`. Expected values: the true value `secs + frac` of each
+    /// pair, worked out by hand.
+    const ORDERED: [(i64, f64, u32); 20] = [
+        (i64::MIN, 0.0, 0),
+        (i64::MIN, 1e-17, 1),
+        (0, 0.0, 2),
+        (0, -0.0, 2),
+        (0, 5e-324, 3),
+        (0, 1e-17, 4),
+        (0, 0.5, 5),
+        (0, 1.0 - f64::EPSILON / 2.0, 6),
+        (0, 1.0, 7),
+        (1, 0.0, 7),
+        (1, 1e-17, 8),
+        (1, 1.0, 9),
+        (2, 0.0, 9),
+        (1_700_000_000, 1.0, 10),
+        (1_700_000_001, 0.0, 10),
+        (1_700_000_001, 1e-17, 11),
+        (1_700_000_001, 0.5, 12),
+        (i64::MAX, 0.0, 13),
+        (i64::MAX, 0.5, 14),
+        (i64::MAX, 1.0, 15),
+    ];
+
+    /// The laws of `PartialEq` and `PartialOrd` (symmetric, dual, transitive, `==`
+    /// and `<` agree with `partial_cmp`) and the true order of `ORDERED`, over every
+    /// pair and every triple. Where both fractions are below `1.0`, the sign of the
+    /// difference (`timediff`, rtkcmn.c:1776) gives the same order.
+    #[test]
+    fn compare_laws_on_made_up_times() {
+        let times =
+            ORDERED.map(|(secs, frac, place)| (Time::from_parts(secs, frac).unwrap(), place));
+        for &(a, pa) in &times {
+            for &(b, pb) in &times {
+                let ord = a.partial_cmp(&b);
+                assert_eq!(ord, Some(pa.cmp(&pb)), "{a:?} {b:?}");
+                assert_eq!(ord, b.partial_cmp(&a).map(Ordering::reverse), "{a:?} {b:?}");
+                assert_eq!(a == b, b == a, "{a:?} {b:?}");
+                assert_eq!(a == b, ord == Some(Ordering::Equal), "{a:?} {b:?}");
+                assert_ne!(a != b, a == b, "{a:?} {b:?}");
+                assert_eq!(a < b, ord == Some(Ordering::Less), "{a:?} {b:?}");
+                assert_eq!(a > b, ord == Some(Ordering::Greater), "{a:?} {b:?}");
+                assert_eq!(a <= b, ord != Some(Ordering::Greater), "{a:?} {b:?}");
+                assert_eq!(a >= b, ord != Some(Ordering::Less), "{a:?} {b:?}");
+                if a.frac() < 1.0 && b.frac() < 1.0 {
+                    assert_eq!((a - b).partial_cmp(&0.0), ord, "{a:?} {b:?}");
+                }
+                for &(c, _) in &times {
+                    if a < b && b < c {
+                        assert!(a < c, "{a:?} {b:?} {c:?}");
+                    }
+                    if a == b && b == c {
+                        assert!(a == c, "{a:?} {b:?} {c:?}");
+                    }
+                    if a <= b && b <= c {
+                        assert!(a <= c, "{a:?} {b:?} {c:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// `adjweek`, rinex.c:161.
     #[test]
     fn adjust_week_moves_by_one_week() {
