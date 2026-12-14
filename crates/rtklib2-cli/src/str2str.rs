@@ -19,7 +19,13 @@
 //!   is not the input stream; the end of standard input stops nothing. C stops only
 //!   on a signal (`app/consapp/str2str/str2str.c` lines 411-412 and 437).
 
+use std::fmt;
 use std::process::ExitCode;
+use std::time::Duration;
+
+use rtklib2_stream::Error;
+use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
+use rtklib2_stream::server::{ServerConfig, StreamSpec};
 
 /// Help text of the command (C `help`, `app/consapp/str2str/str2str.c` lines 48-121,
 /// for the options of this program).
@@ -52,9 +58,143 @@ pub(crate) const HELP_TEXT: &str = "
  -h                print help
 ";
 
+/// Default status interval, 5000 ms (`dispint`, `app/consapp/str2str/str2str.c`
+/// line 295).
+const DEFAULT_INTERVAL: Duration = Duration::from_millis(5000);
+
+/// What the arguments ask for.
+#[derive(Debug)]
+pub(crate) enum Command {
+    /// Print the help text.
+    Help,
+    /// Print the version.
+    Version,
+    /// Run the stream server.
+    Run(Box<RunOptions>),
+}
+
+/// The options of a run.
+#[derive(Debug)]
+pub(crate) struct RunOptions {
+    /// The configuration of the stream server.
+    pub(crate) config: ServerConfig,
+    /// The wait between two status lines.
+    pub(crate) interval: Duration,
+}
+
+/// An error of the options. Holds the message.
+#[derive(Debug, PartialEq)]
+pub(crate) struct OptionError(String);
+
+impl fmt::Display for OptionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The error of a stream path text of the option `name`.
+fn path_error(name: &str, error: Error) -> OptionError {
+    OptionError(format!("{name}: {error}"))
+}
+
+/// The value of the option at `args[*index]`; moves `index` to the value.
+fn value<'a>(args: &'a [String], index: &mut usize) -> Result<&'a str, OptionError> {
+    match args.get(*index + 1) {
+        Some(text) => {
+            *index += 1;
+            Ok(text)
+        }
+        None => Err(OptionError(format!(
+            "option needs a value: {}",
+            args[*index]
+        ))),
+    }
+}
+
+/// The log of the next stream from the pending log text: none for an empty text,
+/// else a file path (C passes the text to a file stream, `src/streamsvr.c` lines
+/// 699-700). The `#` and `file://` of a text stay in the file name.
+fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
+    let text = std::mem::take(pending);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let file = parse_file_path(&text).map_err(|error| path_error("-log", error))?;
+    Ok(Some(StreamPath::File(file)))
+}
+
+/// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
+fn ignored_log(text: &str) -> String {
+    format!("Warning log '{text}' ignored.")
+}
+
+/// Reads the arguments after the command name, in order, as C `main` does
+/// (`app/consapp/str2str/str2str.c` lines 311-380). Warnings go to `warnings`.
+pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Command, OptionError> {
+    let mut input = StreamSpec::new(StreamPath::Stdio);
+    let mut outputs: Vec<StreamSpec> = Vec::new();
+    let mut log = String::new();
+    let mut index = 0;
+    while index < args.len() {
+        let name = args[index].as_str();
+        match name {
+            "-in" => {
+                let text = value(args, &mut index)?;
+                let (path, _format) =
+                    parse_stream(text, Direction::Input).map_err(|e| path_error(name, e))?;
+                input = StreamSpec::new(path);
+                input.log = take_log(&mut log)?;
+            }
+            "-out" => {
+                let text = value(args, &mut index)?;
+                let (path, format) =
+                    parse_stream(text, Direction::Output).map_err(|e| path_error(name, e))?;
+                if format.is_some() {
+                    return Err(OptionError(format!(
+                        "format conversion not supported yet: output {}",
+                        outputs.len() + 1
+                    )));
+                }
+                let mut spec = StreamSpec::new(path);
+                spec.log = take_log(&mut log)?;
+                outputs.push(spec);
+            }
+            "-log" => {
+                let text = value(args, &mut index)?;
+                if !log.is_empty() {
+                    warnings.push(ignored_log(&log));
+                }
+                log = text.to_owned();
+            }
+            _ => return Err(OptionError(format!("unknown option: {name}"))),
+        }
+        index += 1;
+    }
+    if outputs.is_empty() {
+        let mut spec = StreamSpec::new(StreamPath::Stdio);
+        spec.log = take_log(&mut log)?;
+        outputs.push(spec);
+    } else if !log.is_empty() {
+        warnings.push(ignored_log(&log));
+    }
+    Ok(Command::Run(Box::new(RunOptions {
+        config: ServerConfig::new(input, outputs),
+        interval: DEFAULT_INTERVAL,
+    })))
+}
+
 /// Runs the command with the arguments after its name. Gives the exit code.
 pub(crate) fn run(args: &[String]) -> ExitCode {
-    let _ = args;
-    crate::say(HELP_TEXT.trim_end());
-    ExitCode::SUCCESS
+    let mut warnings = Vec::new();
+    let result = parse(args, &mut warnings);
+    for warning in &warnings {
+        crate::say(warning);
+    }
+    match result {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => {
+            crate::say(&error.to_string());
+            ExitCode::from(crate::EXIT_USAGE)
+        }
+    }
 }
