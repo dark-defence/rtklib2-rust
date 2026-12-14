@@ -945,7 +945,7 @@ src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Partly	crates/rtklib2-format
 src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the QZSS file	yes
 src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the BeiDou file	yes
 src/rinex.c	3197	outrnxinavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the NavIC file	yes
-src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/decoder.rs::Rtcm3Decoder		missing: observation, lock, navigation and SSR state; no test checks it against C: the initial state	yes
+src/rtcm.c	66	init_rtcm	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/decoder.rs::Rtcm3Decoder		missing: MSM, navigation and SSR state; no test checks it against C: the initial state	yes
 src/rtcm.c	141	free_rtcm	RTCM 3 decoding	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtcm.c	164	input_rtcm2	RTCM 2	New				yes
 src/rtcm.c	278	input_rtcm3	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/frame.rs::Rtcm3Reader crates/rtklib2-formats/src/rtcm3/decoder.rs::decode_frame	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::frames_equal_c_trace crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: bad CRC (KD-RC1), payload under 2 bytes (KD-RC2)	yes
@@ -973,29 +973,29 @@ src/rtcm2.c	378	decode_type37	RTCM 2	New
 src/rtcm2.c	384	decode_type59	RTCM 2	New				
 src/rtcm2.c	390	decode_rtcm2	RTCM 2	New				
 src/rtcm3.c	192	getbitg	RTCM 3 decoding	Planned				
-src/rtcm3.c	198	adjweek	RTCM 3 decoding	Planned				
+src/rtcm3.c	198	adjweek	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::adjweek	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the move by one week (the public data stay in one week)	
 src/rtcm3.c	211	adjbdtweek	RTCM 3 decoding	Planned				
-src/rtcm3.c	219	adjday_glot	RTCM 3 decoding	Planned				
-src/rtcm3.c	235	adjcp	RTCM 3 decoding	Planned				
-src/rtcm3.c	244	lossoflock	RTCM 3 decoding	Planned				
-src/rtcm3.c	251	snratio	RTCM 3 decoding	Planned				
-src/rtcm3.c	256	obsindex	RTCM 3 decoding	Planned				
+src/rtcm3.c	219	adjday_glot	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::adjday_glot	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::glonass_time_of_day_equals_c_epoch_time	no C check for: the move by one day (the public data stay in one GLONASS day)	
+src/rtcm3.c	235	adjcp	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/obs.rs::adjcp		no test checks it against C: the move by 1500 cycles (no phase step of more than 750 cycles in the public data)	
+src/rtcm3.c	244	lossoflock	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::lossoflock	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output		
+src/rtcm3.c	251	snratio	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/obs.rs::snratio		no test checks it against C: the limits (the 8-bit field of 0.25 dB-Hz gives 0 to 63.75, and 0 stays 0)	
+src/rtcm3.c	256	obsindex	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/obs.rs::obsindex	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: a satellite that is already in the epoch; the limit of 96 records	
 src/rtcm3.c	277	test_staid	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/decoder.rs::test_station_id	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: station id change, -STA= (public data have one id)	
-src/rtcm3.c	301	decode_head1001	RTCM 3 decoding	Planned				
-src/rtcm3.c	336	decode_type1001	RTCM 3 decoding	Planned				
-src/rtcm3.c	344	decode_type1002	RTCM 3 decoding	Planned				
-src/rtcm3.c	386	decode_type1003	RTCM 3 decoding	Planned				
-src/rtcm3.c	394	decode_type1004	RTCM 3 decoding	Planned				
+src/rtcm3.c	301	decode_head1001	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the clear of a finished epoch at the top of the header (each next epoch of the public data has a new time, which clears it too), the length error, the station id reject	
+src/rtcm3.c	336	decode_type1001	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head_only		no test checks it against C: all (no public data)	
+src/rtcm3.c	344	decode_type1002	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_observations		no test checks it against C: all (no public data)	
+src/rtcm3.c	386	decode_type1003	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head_only		no test checks it against C: all (no public data)	
+src/rtcm3.c	394	decode_type1004	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_observations	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the L1 code P; the GPS L2 codes X, P and D; the L2 fields of an SBAS satellite; the invalid phase and the invalid L2 pseudorange difference; a satellite count other than the satellites of the message; a PRN field that names no satellite; more than 96 records; the clear of the records at a new time (the header clears them first); a 1004 that ends the epoch	
 src/rtcm3.c	455	getbits_38	RTCM 3 decoding	Done	crates/rtklib2-formats/src/navmsg/bits.rs::get_bits_38	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header		
 src/rtcm3.c	460	decode_type1005	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1005	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: itrf, delta type, the length error, the station id reject	
 src/rtcm3.c	498	decode_type1006	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1006		no test checks it against C: all (no public 1006)	
 src/rtcm3.c	537	decode_type1007	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1007	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no C check for: antenna descriptor, setup, antenna serial (descriptor and serial empty in public data and in C output; C prints no setup), the length error, the station id reject, texts longer than 31 characters	
 src/rtcm3.c	570	decode_type1008	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/station.rs::decode_1008	crates/rtklib2-formats/tests/rtcm3_station_reference.rs::station_equals_c_header	no test checks it against C: the 1007 before each 1008 in the public data writes the same station id, and the texts are empty	
-src/rtcm3.c	607	decode_head1009	RTCM 3 decoding	Planned				
-src/rtcm3.c	642	decode_type1009	RTCM 3 decoding	Planned				
-src/rtcm3.c	650	decode_type1010	RTCM 3 decoding	Planned				
-src/rtcm3.c	691	decode_type1011	RTCM 3 decoding	Planned				
-src/rtcm3.c	699	decode_type1012	RTCM 3 decoding	Planned				
+src/rtcm3.c	607	decode_head1009	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::glonass_time_of_day_equals_c_epoch_time	no C check for: the clear of a finished epoch at the top of the header (no GLONASS header follows a finished epoch in the public data), the length error, the station id reject	
+src/rtcm3.c	642	decode_type1009	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head_only		no test checks it against C: all (no public data)	
+src/rtcm3.c	650	decode_type1010	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_observations		no test checks it against C: all (no public data)	
+src/rtcm3.c	691	decode_type1011	RTCM 3 decoding	Partly	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_head_only		no test checks it against C: all (no public data)	
+src/rtcm3.c	699	decode_type1012	RTCM 3 decoding	Done	crates/rtklib2-formats/src/rtcm3/legacy.rs::decode_observations	crates/rtklib2-formats/tests/rtcm3_legacy_reference.rs::observations_equal_c_output	no C check for: the L1 code P and the L2 code P; the channel table (the C header takes the channels of the 1020 messages); a channel outside -7 to 6; the invalid phase and the invalid L2 pseudorange difference; a satellite count other than the satellites of the message; a PRN field that names no satellite; more than 96 records; the clear of the records at a new time; a 1012 that does not end the epoch	
 src/rtcm3.c	759	decode_type1013	RTCM 3 decoding	New				
 src/rtcm3.c	808	decode_type1019	RTCM 3 decoding	Planned				
 src/rtcm3.c	884	decode_type1020	RTCM 3 decoding	Planned				
