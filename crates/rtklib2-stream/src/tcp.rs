@@ -1418,8 +1418,15 @@ mod tests {
         assert_eq!(kind_of(result), ErrorKind::PermissionDenied);
     }
 
-    // The client socket has TCP_NODELAY (C `setsock` line 1037). Connecting to a
-    // listener that never accepts is enough: the connection waits in its queue.
+    /// Longest timer tick of a Linux kernel: 10 ms at `HZ` 100, the slowest of the
+    /// choices 100, 250, 300 and 1000 (`kernel/Kconfig.hz`). Linux keeps a socket
+    /// timeout in whole ticks, rounded up (`sock_set_timeout`, `net/core/sock.c`), so
+    /// 10 ms reads back as 12 ms at `HZ` 250 and as 13.333 ms at `HZ` 300.
+    const LONGEST_KERNEL_TICK: Duration = Duration::from_millis(10);
+
+    // The client socket has TCP_NODELAY (C `setsock` line 1037) and the poll time as
+    // its read timeout, which the kernel may round up by up to one tick. Connecting to
+    // a listener that never accepts is enough: the connection waits in its queue.
     #[test]
     fn client_socket_has_nodelay_and_the_poll_read_timeout() {
         with_limit(|| {
@@ -1430,7 +1437,14 @@ mod tests {
             assert!(client.ready());
             let socket = client.socket.as_ref().expect("socket");
             assert!(socket.nodelay().expect("nodelay"));
-            assert_eq!(socket.read_timeout().expect("timeout"), Some(POLL_TIME));
+            let timeout = socket
+                .read_timeout()
+                .expect("timeout")
+                .expect("a read timeout");
+            assert!(
+                (POLL_TIME..=POLL_TIME + LONGEST_KERNEL_TICK).contains(&timeout),
+                "{timeout:?}"
+            );
         });
     }
 }
