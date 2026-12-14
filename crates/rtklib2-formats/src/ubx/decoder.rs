@@ -270,8 +270,9 @@ mod tests {
 
     /// RXM-RAW gives an epoch event (C `raw->obs`, `src/rcv/ublox.c:373-375`). Week 0 gives
     /// none and counts in `rxm_raw_without_epoch` (`src/rcv/ublox.c:328-331`); a payload
-    /// that is too short counts in `bad_messages` (KD-U6-1). Two frames of week 0 and one
-    /// short frame: counts (2, 1) differ, so a swap of the two counters fails.
+    /// that is too short counts in `bad_messages` (KD-U6-1 of
+    /// `rtklib2_formats::ubx::rxm_raw`). Two frames of week 0 and one short frame: counts
+    /// (2, 1) differ, so a swap of the two counters fails.
     #[test]
     fn rxm_raw_gives_epochs_and_counts() {
         let mut decoder = UbxDecoder::new();
@@ -356,7 +357,8 @@ mod tests {
 
     /// SBAS RXM-SFRB is counted and not decoded (`src/rcv/ublox.c:1291`, `1306-1309`); a
     /// PRN with no satellite (PRN 0, 33, 119, 159) and a payload below 42 bytes count in
-    /// `bad_messages` (`src/rcv/ublox.c:1286-1296`, KD-U6-2).
+    /// `bad_messages` (`src/rcv/ublox.c:1286-1296`, KD-U6-2 of
+    /// `rtklib2_formats::ubx::rxm_sfrb`).
     #[test]
     fn rxm_sfrb_sbas_and_bad_messages_are_counted() {
         let (sf1, ..) = sample_words();

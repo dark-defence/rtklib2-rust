@@ -84,7 +84,7 @@ pub(crate) const MIN_READ_TIMEOUT: Duration = Duration::from_millis(1);
 /// Most bytes that one socket write gets: the default buffer of the C stream server,
 /// which reads and writes at most that many bytes per call (`opts[3]`,
 /// `app/consapp/str2str/str2str.c:295`; `src/streamsvr.c:507`, 515). It bounds each
-/// hand-off to the system (KD-NC7).
+/// hand-off to the system (KD-NC7 of `rtklib2_stream::ntrip`).
 pub(crate) const WRITE_CHUNK: usize = 32_768;
 
 /// Sets the options of a connected socket: `TCP_NODELAY` (`setsock`, `src/stream.c`

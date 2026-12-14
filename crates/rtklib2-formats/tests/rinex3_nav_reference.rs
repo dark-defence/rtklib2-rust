@@ -645,7 +645,8 @@ fn klobuchar_none_for_str1_and_values_of_gpsa_and_gpsb() {
     let nav = parse(&only_alpha).expect("file reads");
     assert_eq!(nav.klobuchar().expect("alpha").beta, [0.0; 4]);
 
-    // A value that does not parse is a header error with its line (K7).
+    // A value that does not parse is a header error with its line (K7 of
+    // `rtklib2_formats::rinex::read_nav`).
     let bad = only_alpha.replacen("1.1176E-08", "1.1176E-0x", 1);
     assert!(matches!(parse(&bad), Err(Error::Header { line: 2, .. })));
 
@@ -1344,9 +1345,9 @@ fn two_files_are_merged() {
 
 // The versions on each side of every C test of the navigation reader: `ver>=3.0`
 // (`src/rinex.c:1421`, `:1425`), `ver >= 3.05` (`:1414`, `:1352`), `ver<=2.99` (`:1331`; the
-// `ver >= 3.04` of `readrnxh`, `:675`, decides only where the clock file type is read).
-// A version between 2.99 and 3.00 is an error (D9: C would read the RINEX 2 layout with the
-// RINEX 3 time rule), and so are RINEX 4 and a version below 2.00.
+// `ver >= 3.04` of `readrnxh`, `:675`, decides only where the clock file type is read). A version
+// between 2.99 and 3.00 is an error (D9 of `rtklib2_formats::rinex::read_nav`: C would read the
+// RINEX 2 layout with the RINEX 3 time rule), and so are RINEX 4 and a version below 2.00.
 #[test]
 fn versions_on_each_side_of_the_c_tests() {
     let glonass = glonass_values(172800.0, 0.0, 1.0);

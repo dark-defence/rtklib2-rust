@@ -15,7 +15,7 @@
 //! * A number is what `f64::from_str` takes, and it must be finite. A value on a limit is
 //!   accepted.
 //! * Template for the writer of the file (4 lines):
-//!   `# antenna point of zedf9p_20261205`, `latitude_deg <degrees>`,
+//!   `# antenna point of local_set_1`, `latitude_deg <degrees>`,
 //!   `longitude_deg <degrees>`, `ellipsoidal_height_m <metres>`.
 //!
 //! This module owns the format, the parser, the measure, the bands, the rule and the

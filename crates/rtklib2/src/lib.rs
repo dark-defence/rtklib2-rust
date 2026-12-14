@@ -52,7 +52,7 @@
 //! # Errors
 //!
 //! The readers return an error for a line or a field that C skips or reads as 0.0
-//! (known difference K7); use `?` to pass it on. [`CoreError`] is the error of the
+//! (a difference from C); use `?` to pass it on. [`CoreError`] is the error of the
 //! engines and [`FormatsError`] is the error of the readers and the writers. An epoch
 //! that has no solution gives an `Err` from [`spp::Spp::solve`] or [`rtk::Rtk::solve`];
 //! it is not a failure of the run, the epoch gets no line in the `.pos` file (as in the

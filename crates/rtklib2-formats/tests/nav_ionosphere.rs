@@ -14,9 +14,7 @@ mod convbin;
 mod local_record;
 
 use convbin::{ION_DIGITS, ION_VALUES_PER_LINE, IonLine, ion_lines, nav_value_matches};
-use local_record::{
-    ZEDF9P_20261205, local_file, quiet_panics, rinex3_nav_relative, ubx_log_relative,
-};
+use local_record::{LOCAL_SET_1, local_file, quiet_panics, rinex3_nav_relative, ubx_log_relative};
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_formats::navmsg::NavEvent;
 
@@ -129,19 +127,20 @@ GAL    .1500D+02  .2500D-01 -.1000D-02                  IONOSPHERIC CORR
 }
 
 /// I1: the ionosphere values of the decoders are those of the ION lines of the 3.04
-/// navigation file of the C run 2 (`-v 3.04 -oi`). GPS is the last `Klobuchar` event, QZSS
-/// the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`, Galileo the value of
-/// `SfrbxDecoder::galileo_ionosphere` at the end of the log (`ai` only). C writes the
-/// header at the end of the log from the last stored values (`src/convrnx.c:917-933`). The
-/// lines of a system exist if and only if the decoder gave values and one of the written
-/// values is not 0 (`src/rinex.c:2614`, three Galileo values: `src/rinex.c:2636`).
+/// navigation file of run 2 of the local data set (`-v 3.04 -oi`). GPS is the last
+/// `Klobuchar` event, QZSS the last `QzssKlobuchar`, BeiDou the last `BeiDouKlobuchar`,
+/// Galileo the value of `SfrbxDecoder::galileo_ionosphere` at the end of the log (`ai`
+/// only). C writes the header at the end of the log from the last stored values
+/// (`src/convrnx.c:917-933`). The lines of a system exist if and only if the decoder gave
+/// values and one of the written values is not 0 (`src/rinex.c:2614`, three Galileo
+/// values: `src/rinex.c:2636`).
 #[test]
 #[ignore = "local data"]
 fn local_nav_ionosphere_304() {
     quiet_panics();
     let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(ZEDF9P_20261205));
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "I0 the log can be read");
     let nav_text = std::fs::read_to_string(nav_file);

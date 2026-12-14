@@ -5,8 +5,8 @@
 //! data. The tests that start with `local_` read the local receiver log. They are ignored
 //! and run only with `--ignored` and the variable `RTKLIB2_LOCAL_TESTDATA`.
 //! `local_live_spp` uses the options of run 3 (GPS only). `local_live_spp_gre` and
-//! `local_live_spp_all` use the systems of runs 4 and 5 of section 10 of
-//! `testdata/reference/commands.txt`; all three share the function `check_live`.
+//! `local_live_spp_all` use the systems of runs 4 and 5 of the local data set;
+//! all three share the function `check_live`.
 //!
 //! The local tests stay silent about data. A failing test writes only the location of the
 //! failed check (see `quiet_panics`), so no value of the local files reaches the output.
@@ -31,7 +31,7 @@ mod convbin;
 mod local_record;
 
 use convbin::{UbxLog, decode_ubx_log, run_spp};
-use local_record::{ZEDF9P_20261205, local_file, quiet_panics, ubx_log_relative};
+use local_record::{LOCAL_SET_1, local_file, quiet_panics, ubx_log_relative};
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
@@ -180,7 +180,7 @@ struct LocalLog {
 fn read_local_log(options: SppOptions) -> LocalLog {
     quiet_panics();
     let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(ZEDF9P_20261205));
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
     let bytes = std::fs::read(log_file);
     assert!(bytes.is_ok(), "K-LOG the log can be read");
     let bytes = bytes.unwrap_or_default();

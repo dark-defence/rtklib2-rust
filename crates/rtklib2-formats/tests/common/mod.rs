@@ -284,8 +284,9 @@ pub const POS_COLUMN_NAMES: [&str; POS_COLUMNS] = [
 /// The columns of the six standard deviations (`sdn` to `sdun`) in a solution line.
 pub const POS_DEVIATION_COLUMNS: std::ops::Range<usize> = 7..13;
 
-/// Bound of a standard deviation (m): the `.pos` file prints 4 decimals (one print step
-/// is 0.0001 m); the margin covers the `float` storage of C (K10). `untested`.
+/// Bound of a standard deviation (m): the `.pos` file prints 4 decimals (one print step is
+/// 0.0001 m); the margin covers the `float` storage of C (K10 of `rtklib2_formats::pos`).
+/// `untested`.
 pub const DEVIATION_BOUND: f64 = 0.0001 + 1e-9;
 
 /// The 15 whitespace separated fields of a solution line, as text.
@@ -916,15 +917,15 @@ pub const VELOCITY_PRINT_STEP: f64 = 1e-5;
 /// Float margin that is added to a bound of the velocity columns (m/s).
 const VELOCITY_FLOAT_MARGIN: f64 = 1e-9;
 
-/// Bound of one east, north or up component of the velocity (m/s): one print step of the
-/// `.pos` file, as `DEVIATION_BOUND`, and a float margin. Half a step is not enough because of
-/// the known difference K14: the satellite velocity is a difference over 1 ms, so a last-bit
-/// difference of a satellite position is divided by 1 ms there. Measured on the stored
+/// Bound of one east, north or up component of the velocity (m/s): one print step of the `.pos`
+/// file, as `DEVIATION_BOUND`, and a float margin. Half a step is not enough because of the known
+/// difference K14 of `rtklib2_core::spp`: the satellite velocity is a difference over 1 ms, so a
+/// last-bit difference of a satellite position is divided by 1 ms there. Measured on the stored
 /// hour (`spp_vel_str1.pos`), the largest differences are 5.132e-6 (north, epoch 45), 4.980e-6
-/// (east, epoch 13) and 5.047e-6 m/s (up, epoch 42). Rounded to 5 decimals, 357 of the 360
-/// values equal the printed C value and 3 are one print step away (none more); all 60 values
-/// of the RAIM run equal it. Not proven directly: the satellite velocities of C are in no
-/// stored output. `untested` on other data.
+/// (east, epoch 13) and 5.047e-6 m/s (up, epoch 42). Rounded to 5 decimals, 357 of the 360 values
+/// equal the printed C value and 3 are one print step away (none more); all 60 values of the RAIM
+/// run equal it. Not proven directly: the satellite velocities of C are in no stored output.
+/// `untested` on other data.
 pub const VELOCITY_BOUND: f64 = VELOCITY_PRINT_STEP + VELOCITY_FLOAT_MARGIN;
 
 /// Start value of the bound of a standard deviation of the velocity (m/s): one print step,

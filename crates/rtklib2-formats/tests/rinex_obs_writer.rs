@@ -827,7 +827,8 @@ fn unsupported_versions() {
 }
 
 /// Lists of types that do not fit version, and type text that is not 2 or 3 ASCII chars,
-/// give `Error::ObsTypes` and nothing is written (KD-O3).
+/// give `Error::ObsTypes` and nothing is written (KD-O3 of
+/// `rtklib2_formats::rinex::write_obs`).
 #[test]
 fn obs_types_that_do_not_fit() {
     let mut cases = vec![

@@ -641,8 +641,8 @@ fn written_epochs_step_4_stops_at_maxobs() {
 }
 
 /// Source: `sig_idx`, `src/rcv/ublox.c:299`: GPS L5 I and L5 Q share slot 2. The count K1
-/// is the number of satellites with a shared slot, over all given epochs, also those that
-/// are dropped.
+/// (known difference K1 of `rtklib2_formats::ubx::rawx`) is the number of satellites with a
+/// shared slot, over all given epochs, also those that are dropped.
 #[test]
 fn written_epochs_counts_the_shared_slots() {
     let shared = || {
@@ -748,7 +748,7 @@ fn decode_ubx_log_keeps_the_epochs_in_log_order() {
 /// the time of the epoch. The same formula, `week + (w - week + 1) / 1024 * 1024` with C
 /// integer division, gives the full week; the two agree only when the clock and the
 /// epoch are in the same window of 1024 weeks (section 10 of
-/// `testdata/reference/commands.txt` gives the window of the real run). Without a clock
+/// `testdata/reference/commands.txt`, "GPS week", gives the window). Without a clock
 /// the test asserts what the formula gives for the time of the epoch: the week bits 976
 /// with `w` = 2000 give 976 + (2000 - 976 + 1) / 1024 * 1024 = 976 + 1024 = 2000, and with
 /// `w` = 3100 they give 976 + (3100 - 976 + 1) / 1024 * 1024 = 976 + 2048 = 3024. So the
@@ -1534,7 +1534,7 @@ fn parse_nav_211_reads_ion_lines_and_records() {
     }
 }
 
-/// Source: the record script of section 10 (N06): `lines_left` is the number of body
+/// Source: the record script of the local data set (N06): `lines_left` is the number of body
 /// lines modulo 8. 9 body lines are 1 record and 1 line left; the extra line is not read.
 /// A header with no ION line (C writes none when all 8 values are 0, `src/rinex.c:2614`)
 /// and no record gives no value and no record.

@@ -560,7 +560,7 @@ mod tests {
         let now = Instant::now();
         let mut model = started();
         let view = spp_view(&model, true, true, now);
-        // The five systems of run 5, in the order of `System`.
+        // The five systems of `-sys G,R,E,J,C`, in the order of `System`.
         assert_eq!(
             view.options,
             "GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg, RAIM off"
