@@ -717,6 +717,141 @@ mod tests {
         assert_eq!(field(&bytes, 292, 11), 379, "NT");
     }
 
+    /// A Kepler record with values that the RINEX file of the C run never varies, for the
+    /// fields that T14 checks: the week (BeiDou: `bdt_week`), `toes` 590400 s, `e` 0.3,
+    /// `deln` -4.0e-9 and `toc` at `toc_tow` of GPS week 2100. The expected fields of the
+    /// tests are worked out by hand from the cited C lines, outside this code: `e` =
+    /// 0.3 / `P2_33` = 2576980378, `deln` = -4.0e-9 / `P2_43` / `SC2RAD` = -11200, which a
+    /// 16-bit field holds as 65536 - 11200 = 54336.
+    fn varied_record(system: System, prn: u8, week: i32, toc_tow: f64) -> Ephemeris {
+        let mut eph = record(system, prn);
+        eph.week = week;
+        eph.toes = 590_400.0;
+        eph.e = 0.3;
+        eph.deln = -4.0e-9;
+        eph.toc = Time::from_gps_week(2100, toc_tow).unwrap();
+        eph
+    }
+
+    /// Checks the fields `(name, pos, len, value)` of a frame.
+    fn assert_fields(bytes: &[u8], fields: &[(&str, usize, usize, u32)]) {
+        for &(name, pos, len, value) in fields {
+            assert_eq!(field(bytes, pos, len), value, "{name} at {pos}/{len}");
+        }
+    }
+
+    /// Values that the C run never varies, for the GPS and QZSS messages. The positions are the
+    /// C indices of `src/rtcm3e.c:852-882` (1019) and `1122-1151` (1044). `fit` 6 is above 4 and
+    /// 4 is above 2, so the fit flags are 1; `f2` = 2^-49 / `P2_55` = 64; week 2100 modulo 1024
+    /// is 52; `toc` 532800 / 16 = 33300 and `toes` 590400 / 16 = 36900.
+    #[test]
+    fn fields_that_the_c_run_never_varies_gps_and_qzss() {
+        let mut gps = varied_record(System::Gps, 5, 2100, 532_800.0);
+        (gps.sva, gps.code, gps.flag, gps.fit) = (9, 2, 1, 6.0);
+        gps.f2 = 1.7763568394002505E-15;
+        let bytes = bytes_of(gps, TYPE_1019);
+        assert_fields(
+            &bytes,
+            &[
+                ("week", 42, 10, 52),
+                ("sva", 52, 4, 9),
+                ("code", 56, 2, 2),
+                ("toc", 80, 16, 33_300),
+                ("af2", 96, 8, 64),
+                ("deln", 168, 16, 54_336),
+                ("e", 232, 32, 2_576_980_378),
+                ("toe", 312, 16, 36_900),
+                ("flag", 510, 1, 1),
+                ("fit", 511, 1, 1),
+            ],
+        );
+        let mut qzss = varied_record(System::Qzss, 195, 2100, 532_800.0);
+        (qzss.sva, qzss.code, qzss.fit) = (9, 2, 4.0);
+        qzss.f2 = 1.7763568394002505E-15;
+        let bytes = bytes_of(qzss, TYPE_1044);
+        assert_fields(
+            &bytes,
+            &[
+                ("toc", 40, 16, 33_300),
+                ("af2", 56, 8, 64),
+                ("deln", 126, 16, 54_336),
+                ("e", 190, 32, 2_576_980_378),
+                ("toe", 270, 16, 36_900),
+                ("code", 468, 2, 2),
+                ("week", 470, 10, 52),
+                ("sva", 480, 4, 9),
+                ("fit", 508, 1, 1),
+            ],
+        );
+    }
+
+    /// Values that the C run never varies, for the Galileo and BeiDou messages. The positions
+    /// are the C indices of `src/rtcm3e.c:1193-1221` (1045), `1265-1295` (1046) and
+    /// `1336-1364` (1042). Galileo week 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880 and
+    /// `toes` 590400 / 60 = 9840. The `svh` 40 has E5a health (40 >> 4) & 3 = 2 and validity
+    /// (40 >> 3) & 1 = 1. The `svh` 322 has E5b health (322 >> 7) & 3 = 2, validity
+    /// (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3 = 1 and validity 322 & 1 = 0. BeiDou: the
+    /// `toc` 532814 GPS is 532800 BDT, / 8 = 66600; `toes` / 8 = 73800; `f2` = 2^-60 /
+    /// `P2_66` = 64.
+    #[test]
+    fn fields_that_the_c_run_never_varies_galileo_and_beidou() {
+        let mut fnav = varied_record(System::Galileo, 7, 2100, 532_800.0);
+        (fnav.code, fnav.iode, fnav.sva, fnav.svh) = (FNAV_CODE, 600, 200, 40);
+        let bytes = bytes_of(fnav, TYPE_1045);
+        assert_fields(
+            &bytes,
+            &[
+                ("week", 42, 12, 1076),
+                ("IODnav", 54, 10, 600),
+                ("SISA", 64, 8, 200),
+                ("toc", 86, 14, 8880),
+                ("deln", 174, 16, 54_336),
+                ("e", 238, 32, 2_576_980_378),
+                ("toe", 318, 14, 9840),
+                ("E5a health", 510, 2, 2),
+                ("E5a validity", 512, 1, 1),
+            ],
+        );
+        let mut inav = varied_record(System::Galileo, 7, 2100, 532_800.0);
+        (inav.code, inav.iode, inav.sva, inav.svh) = (1, 600, 200, 322);
+        let bytes = bytes_of(inav, TYPE_1046);
+        assert_fields(
+            &bytes,
+            &[
+                ("week", 42, 12, 1076),
+                ("IODnav", 54, 10, 600),
+                ("SISA", 64, 8, 200),
+                ("toc", 86, 14, 8880),
+                ("deln", 174, 16, 54_336),
+                ("e", 238, 32, 2_576_980_378),
+                ("toe", 318, 14, 9840),
+                ("E5b health", 520, 2, 2),
+                ("E5b validity", 522, 1, 1),
+                ("E1 health", 523, 2, 1),
+                ("E1 validity", 525, 1, 0),
+            ],
+        );
+        let mut beidou = varied_record(System::BeiDou, 5, 1100, 532_814.0);
+        (beidou.sva, beidou.iode, beidou.iodc, beidou.svh) = (9, 17, 30, 1);
+        beidou.f2 = 8.673617379884035E-19;
+        let bytes = bytes_of(beidou, TYPE_1042);
+        assert_fields(
+            &bytes,
+            &[
+                ("week", 42, 13, 1100),
+                ("sva", 55, 4, 9),
+                ("AODE", 73, 5, 17),
+                ("toc", 78, 17, 66_600),
+                ("af2", 95, 11, 64),
+                ("AODC", 152, 5, 30),
+                ("deln", 175, 16, 54_336),
+                ("e", 241, 32, 2_576_980_378),
+                ("toe", 323, 17, 73_800),
+                ("health", 534, 1, 1),
+            ],
+        );
+    }
+
     /// The messages that give a frame for the last stored record, among the six.
     fn written(encoder: &mut Rtcm3Encoder) -> Vec<u16> {
         [
