@@ -101,12 +101,11 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   the 32-bit integer of C (`int`, and `uint32_t` for `e` and the square root of `a`), gives
 ///   [`Error::Rtcm3`] and no frame. C casts such a value (`ROUND` and `ROUND_U`,
 ///   `src/rtcm3e.c:62-63`; `(int)floor` of `NT`, `912`); the result of that cast is
-///   undefined in C. A value that fits the
-///   integer but not its field is written as C writes it: the low bits of the field, and in
-///   a signed field the sign bit of the value (`setbits`, `src/rtkcmn.c:878-882`). A week or
-///   a GLONASS channel so near the `i32` limits that the `int` arithmetic of C overflows
-///   (undefined in C; `src/rtcm3e.c:900`, `1168`, `1238`) keeps the low bits of the exact
-///   result.
+///   undefined in C. A value that fits the integer but not its field is written as C writes
+///   it: the low bits of the field, and in a signed field the sign bit of the value
+///   (`setbits`, `src/rtkcmn.c:878-882`). A week or a GLONASS channel so near the `i32`
+///   limits that the `int` arithmetic of C overflows (undefined in C; `src/rtcm3e.c:900`,
+///   `1168`, `1238`) keeps the low bits of the exact result.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
