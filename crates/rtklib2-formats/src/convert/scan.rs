@@ -15,10 +15,10 @@
 //! the last epoch as the time of the input. It skips the messages before the start time and
 //! stops at the end time, with the time tolerance of the options.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rtklib2_core::atmos::Klobuchar;
-use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, Navigation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -395,17 +395,59 @@ fn navigation_header(
     header
 }
 
+/// The navigation data of the replay, in the shape of the store of the C decoder: for
+/// each satellite the last Kepler record and the last GLONASS record that the messages
+/// gave (`raw->nav.eph[sat-1]`, `src/rcv/ublox.c:868`, `990`, `1104`;
+/// `raw->nav.geph[prn-1]`, `src/rcv/ublox.c:1155`), and the GPS Klobuchar values of the
+/// last message (`raw->nav.ion_gps`, `src/rcv/ublox.c:886`). A record that repeats the
+/// held one gives no event (`src/rcv/ublox.c:861-866`), so the held one stays. The UBX
+/// decoder gives no Galileo F/NAV record, so the second set of C
+/// (`raw->nav.eph[sat-1+MAXSAT]`, `src/rcv/ublox.c:1041`) has no place here.
+#[derive(Default)]
+struct ReplayStore {
+    ephemerides: BTreeMap<Satellite, Ephemeris>,
+    glonass: BTreeMap<Satellite, GlonassEphemeris>,
+    klobuchar: Option<Klobuchar>,
+}
+
+impl ReplayStore {
+    /// Takes one navigation event; `true` when the store changed.
+    fn take(&mut self, event: NavEvent) -> bool {
+        match event {
+            NavEvent::Ephemeris(record) => {
+                self.ephemerides.insert(record.satellite, record);
+            }
+            NavEvent::GlonassEphemeris(record) => {
+                self.glonass.insert(record.satellite, record);
+            }
+            NavEvent::Klobuchar(values) => self.klobuchar = Some(values),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The store as the navigation data of the single point solution.
+    fn navigation(&self) -> Navigation {
+        let mut navigation =
+            Navigation::new(self.ephemerides.values().cloned().collect(), self.klobuchar);
+        for record in self.glonass.values() {
+            navigation.insert_glonass(record.clone());
+        }
+        navigation
+    }
+}
+
 /// The approximate position of the header, from the data. C: `setopt_apppos`,
 /// `src/convrnx.c:1243-1258`, called by pass 2 after each observation message while the
 /// position is 0 (`src/convrnx.c:1418-1420`).
 ///
 /// The inputs are decoded again from the start, as pass 2 does, and the replay stops where
-/// the scan stopped. The navigation data start empty: C clears the ephemerides after the
-/// scan, and the new decoder has none; only the ionosphere of the end of the scan is kept
-/// (`init_raw` does not reset it, `src/rcvraw.c:1300-1380`). The ephemerides of the replay
-/// are added as the messages come. For each epoch a new single point solution runs with the
-/// default options and the systems of the converter, from the position 0; the first
-/// solution that succeeds gives the position, else it is 0, 0, 0.
+/// the scan stopped. The navigation data are a `ReplayStore`, the shape of the C decoder
+/// store: they start with no record (C clears the ephemerides after the scan, and the new
+/// decoder has none) and with the ionosphere of the end of the scan (`init_raw` does not
+/// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
+/// with the default options and the systems of the converter, from the position 0; the
+/// first solution that succeeds gives the position, else it is 0, 0, 0.
 fn approx_position(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -414,7 +456,12 @@ fn approx_position(
 ) -> Result<[f64; 3], Error> {
     let mut stream = InputStream::new(format, options);
     stream.set_time(collected.first_time); // src/convrnx.c:1357
-    let mut navigation = Navigation::new(Vec::new(), collected.klobuchars.gps);
+    let mut store = ReplayStore {
+        klobuchar: collected.klobuchars.gps,
+        ..ReplayStore::default()
+    };
+    let mut navigation = store.navigation();
+    let mut changed = false;
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
     for (index, input) in inputs.iter().enumerate() {
@@ -428,23 +475,18 @@ fn approx_position(
             }
             for event in events {
                 match event {
-                    RawEvent::Navigation(NavEvent::Ephemeris(ephemeris)) => {
-                        navigation.insert(ephemeris);
-                    }
-                    RawEvent::Navigation(NavEvent::GlonassEphemeris(ephemeris)) => {
-                        navigation.insert_glonass(ephemeris);
-                    }
-                    RawEvent::Navigation(NavEvent::Klobuchar(klobuchar)) => {
-                        navigation.merge(Navigation::new(Vec::new(), Some(klobuchar)));
-                    }
+                    RawEvent::Navigation(event) => changed |= store.take(event),
                     RawEvent::Epoch(epoch) => {
+                        if changed {
+                            navigation = store.navigation();
+                            changed = false;
+                        }
                         // A new engine for each epoch: C starts `pntpos` from `sol.rr`=0.
                         let mut spp = Spp::new(spp_options.clone());
                         if let Ok(solution) = spp.solve(&epoch, &navigation) {
                             return Ok(solution.position);
                         }
                     }
-                    _ => {}
                 }
             }
         }
@@ -570,6 +612,9 @@ pub fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::navmsg::glonass::GlonassNav;
+    use crate::navmsg::gps_lnav::GpsLnav;
+    use crate::navmsg::gps_lnav::tests::{now, sample_words};
     use crate::ubx::Frame;
     use crate::ubx::rawx::RawxMeasurement;
     use crate::ubx::rawx::tests::{meas, payload, rawx};
@@ -683,5 +728,85 @@ mod tests {
                 ObsKinds::new(true, false, false, false)
             )]
         );
+    }
+
+    /// The GPS record of the sample words, for a satellite.
+    fn gps_record(prn: u8) -> Ephemeris {
+        let satellite = Satellite::new(System::Gps, prn).unwrap();
+        let (sf1, sf2, sf3, _) = sample_words();
+        let mut decoder = GpsLnav::new();
+        decoder.push(satellite, &sf1, now());
+        decoder.push(satellite, &sf2, now());
+        match decoder.push(satellite, &sf3, now()) {
+            Some(NavEvent::Ephemeris(record)) => record,
+            other => panic!("expected an ephemeris, got {other:?}"),
+        }
+    }
+
+    /// The GLONASS record of the sample words, slot 5.
+    fn glonass_record() -> GlonassEphemeris {
+        let satellite = Satellite::new(System::Glonass, 5).unwrap();
+        let mut decoder = GlonassNav::new();
+        let mut found = None;
+        for words in crate::navmsg::glonass::tests::sample_words(5) {
+            found = decoder.push(satellite, &words, 0, now());
+        }
+        match found {
+            Some(NavEvent::GlonassEphemeris(record)) => record,
+            other => panic!("expected a GLONASS ephemeris, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_replay_store_holds_the_last_record_of_each_satellite() {
+        // C keeps one record for each satellite and the last one wins
+        // (`src/rcv/ublox.c:868`, `990`, `1155`). The selection rules are those of
+        // `seleph` (`src/ephemeris.c:442-463`: Galileo skips a record with `toe` at or
+        // after the time) and `selgeph` (`MAXDTOE_GLO` 1800 s, `src/rtklib.h:266`).
+        // (a) GPS: the later record replaces the earlier one.
+        let first = gps_record(5);
+        let t0 = first.toe;
+        let mut store = ReplayStore::default();
+        assert!(store.take(NavEvent::Ephemeris(first.clone())));
+        let later = Ephemeris {
+            toe: t0 + 7200.0,
+            toc: first.toc + 7200.0,
+            ..first.clone()
+        };
+        assert!(store.take(NavEvent::Ephemeris(later)));
+        let navigation = store.navigation();
+        assert_eq!(navigation.ephemerides().len(), 1);
+        let satellite = Satellite::new(System::Gps, 5).unwrap();
+        let chosen = navigation.select(satellite, t0 + 60.0).unwrap();
+        assert_eq!(chosen.toe, t0 + 7200.0);
+
+        // (b) Galileo: a record with toe after the time is skipped; the record before
+        // the time is gone, so there is none.
+        let galileo = Satellite::new(System::Galileo, 11).unwrap();
+        let time = t0 + 3600.0;
+        let mut store = ReplayStore::default();
+        for toe in [time - 600.0, time + 600.0] {
+            store.take(NavEvent::Ephemeris(Ephemeris {
+                satellite: galileo,
+                toe,
+                ..first.clone()
+            }));
+        }
+        assert!(store.navigation().select(galileo, time).is_none());
+
+        // (c) GLONASS: the later record replaces the earlier one.
+        let base = glonass_record();
+        let t1 = base.toe;
+        let mut store = ReplayStore::default();
+        store.take(NavEvent::GlonassEphemeris(base.clone()));
+        store.take(NavEvent::GlonassEphemeris(GlonassEphemeris {
+            toe: t1 + 1800.0,
+            ..base.clone()
+        }));
+        let navigation = store.navigation();
+        let chosen = navigation
+            .select_glonass(base.satellite, t1 + 60.0)
+            .unwrap();
+        assert_eq!(chosen.toe, t1 + 1800.0);
     }
 }
