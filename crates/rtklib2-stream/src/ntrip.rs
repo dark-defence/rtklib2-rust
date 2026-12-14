@@ -505,12 +505,8 @@ impl NtripClientStream {
         settings.user.clone_from(&path.user);
         settings.password.clone_from(&path.password);
         let proxy = options.proxy.as_deref().filter(|text| !text.is_empty());
-        let ((tcp_host, tcp_port), request) = target_and_request(
-            &settings,
-            &settings.port.to_string(),
-            &settings.mountpoint,
-            proxy,
-        )?;
+        let ((tcp_host, tcp_port), request) =
+            target_and_request(&settings, &path.port_text, &settings.mountpoint, proxy)?;
         Ok(NtripClientStream {
             tcp: TcpClientStream::new(&tcp_host, tcp_port, options)?,
             request,
@@ -672,6 +668,7 @@ mod tests {
             password: String::new(),
             host: host.to_owned(),
             port: None,
+            port_text: String::new(),
             mountpoint: mountpoint.to_owned(),
             extra: String::new(),
         }

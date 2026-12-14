@@ -186,6 +186,10 @@ pub struct NtripPath {
     pub host: String,
     /// Port, `None` when left out.
     pub port: Option<u16>,
+    /// Port text as typed (for example `02101`), empty when left out. C writes this
+    /// text into the caster URL of a request through a proxy (`src/stream.c` lines 1792
+    /// and 1796), so a client request keeps it.
+    pub port_text: String,
     /// Mountpoint, empty when left out.
     pub mountpoint: String,
     /// Text after the first `:` behind the mountpoint (`str` of a client and a
@@ -200,6 +204,7 @@ impl fmt::Debug for NtripPath {
             .field("user", &self.user)
             .field("host", &self.host)
             .field("port", &self.port)
+            .field("port_text", &self.port_text)
             .field("mountpoint", &self.mountpoint)
             .field("extra", &self.extra)
             .finish_non_exhaustive()
@@ -544,6 +549,7 @@ fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<Ntri
         password: parts.password.to_owned(),
         host: parts.host.to_owned(),
         port,
+        port_text: parts.port.to_owned(),
         mountpoint: parts.mountpoint.to_owned(),
         extra: parts.extra.to_owned(),
     })
@@ -727,6 +733,7 @@ mod tests {
             password: password.to_owned(),
             host: host.to_owned(),
             port,
+            port_text: port.map(|port| port.to_string()).unwrap_or_default(),
             mountpoint: mount.to_owned(),
             extra: extra.to_owned(),
         }
@@ -1263,6 +1270,27 @@ mod tests {
         match path(&format!("ntrip://h/{long}"), Direction::Input) {
             StreamPath::NtripClient(parts) => assert_eq!(parts.mountpoint, long),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn ntrip_port_text_is_kept_as_typed() {
+        // C keeps the port text (`decodetcppath`, line 1003) and an empty one gives the
+        // default port (lines 1789-1791).
+        let cases = [
+            ("ntrip://host:02101/MNT", Some(2101), "02101"),
+            ("ntrip://host:2101/MNT", Some(2101), "2101"),
+            ("ntrip://host/MNT", None, ""),
+            ("ntrip://host:/MNT", None, ""),
+        ];
+        for (text, port, port_text) in cases {
+            match parse_stream(text, Direction::Input).unwrap().0 {
+                StreamPath::NtripClient(path) => {
+                    assert_eq!(path.port, port, "{text}");
+                    assert_eq!(path.port_text, port_text, "{text}");
+                }
+                other => panic!("{text}: {other:?}"),
+            }
         }
     }
 
