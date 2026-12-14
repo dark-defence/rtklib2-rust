@@ -404,3 +404,93 @@ fn local_convert_scan() {
         "run 9: headers equal C"
     );
 }
+
+/// What pass 2 writes for one local run, compared with its C files: whether the
+/// observation file is equal (`None` when the run has none) and whether each navigation
+/// file is equal, in the order of `nav_files`. `None` when a step fails. Nothing shows a
+/// value of a file.
+fn local_run_files_equal_c(
+    folder: &Path,
+    log_path: &Path,
+    run: &LocalRun,
+) -> Option<(Option<bool>, Vec<bool>)> {
+    let first_file = run
+        .obs_file
+        .as_ref()
+        .or(run.nav_files.first().map(|(_, file)| file));
+    let name = first_file
+        .and_then(|file| local_text(folder, file))
+        .and_then(|text| log_name(&text))?;
+    let log = FileInput {
+        name,
+        path: log_path.to_path_buf(),
+    };
+    let inputs: [&dyn ConvertInput; 1] = [&log];
+    let mut options = run_options(run.version);
+    options.receiver_options = run.receiver_options.to_string();
+    let result = scan(&inputs, InputFormat::Ubx, &options).ok()?;
+    let mut obs = Vec::new();
+    let mut navs: Vec<Vec<u8>> = run.nav_files.iter().map(|_| Vec::new()).collect();
+    let mut outputs = RinexOutputs::new();
+    if run.obs_file.is_some() {
+        outputs.observation = Some(&mut obs);
+    }
+    for ((kind, _), nav) in run.nav_files.iter().zip(navs.iter_mut()) {
+        outputs.navigation.push((*kind, nav));
+    }
+    write_rinex(&inputs, &result, &mut outputs).ok()?;
+    drop(outputs);
+    let obs_equal = match &run.obs_file {
+        Some(file) => {
+            let stored = local_text(folder, file)?;
+            let written = String::from_utf8(obs).ok()?;
+            Some(obs_file_difference(&written, &stored).is_none())
+        }
+        None => None,
+    };
+    let mut nav_equal = Vec::new();
+    for ((_, file), nav) in run.nav_files.iter().zip(navs) {
+        let c_text = without_sbas_records(&local_text(folder, file)?);
+        let written = String::from_utf8(nav).ok()?;
+        nav_equal.push(nav_file_difference(&written, &c_text).is_none());
+    }
+    Some((obs_equal, nav_equal))
+}
+
+/// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
+/// 2, 6 and 9 (see `local_runs`): the observation file line by line, the navigation files
+/// by `nav_file_difference` after `without_sbas_records` has taken the SBAS records out
+/// of the C text (the library writes none; the 3.xx files of the local set hold 16 of them
+/// each, the 2.11 files none). The test prints nothing: each run and file has an assert
+/// with a fixed text, and no assert or helper shows a value. It holds for the premises
+/// that the local Galileo records are all I/NAV and that no signal pair of the data shares
+/// a slot (`ubx_reference.rs`).
+#[test]
+#[ignore = "local data"]
+fn local_convert_write() {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let log_path = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let runs = local_runs();
+    assert!(runs.len() == 4, "four local runs");
+    let results = [
+        ("run 1", &runs[0]),
+        ("run 2", &runs[1]),
+        ("run 6", &runs[2]),
+        ("run 9", &runs[3]),
+    ]
+    .map(|(name, run)| (name, run, local_run_files_equal_c(&folder, &log_path, run)));
+    for (name, run, result) in results {
+        let Some((obs, navs)) = result else {
+            panic!("{name}: pass 2 runs and the C files read");
+        };
+        assert!(
+            run.obs_file.is_some() == obs.is_some() && obs.unwrap_or(true),
+            "{name}: observation file equals C"
+        );
+        assert!(
+            navs.len() == run.nav_files.len() && navs.iter().all(|equal| *equal),
+            "{name}: navigation files equal C"
+        );
+    }
+}
