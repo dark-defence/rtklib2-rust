@@ -86,7 +86,7 @@ use rtklib2_formats::ntrip::{
 pub use rtklib2_formats::ntrip::{Refusal, SourceTableEntry};
 
 use crate::Error;
-use crate::path::{NtripPath, plain_tcp};
+use crate::path::{NtripPath, plain_tcp, without_user_part};
 use crate::read_result::map_read_result;
 use crate::stream::{Activity, ByteStream, POLL_TIME, StreamOptions, StreamState};
 use crate::tcp::{
@@ -172,14 +172,8 @@ impl std::fmt::Debug for NtripSettings {
             .field("port", &self.port)
             .field("mountpoint", &self.mountpoint)
             .field("user", &self.user)
-            // Only the part after the last `@`: it may hold a user and a password.
-            .field(
-                "proxy",
-                &self
-                    .proxy
-                    .as_deref()
-                    .and_then(|text| text.rsplit('@').next()),
-            )
+            // A user and a password stand before the last `@` of the text.
+            .field("proxy", &self.proxy.as_deref().map(without_user_part))
             .field("agent", &self.agent)
             .field("read_timeout", &self.read_timeout)
             .finish_non_exhaustive()

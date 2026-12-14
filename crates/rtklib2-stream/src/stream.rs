@@ -63,7 +63,7 @@ use std::time::{Duration, Instant};
 use crate::Error;
 use crate::file::FileStream;
 use crate::ntrip::NtripClientStream;
-use crate::path::{Direction, StreamPath, parse_file_path};
+use crate::path::{Direction, StreamPath, parse_file_path, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
@@ -183,7 +183,7 @@ pub trait ByteStream: Send {
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct StreamOptions {
     /// Inactive timeout. `None` or `Some(0)`: no timeout (C 0). The TCP kinds also use
     /// it as the longest wait of a connect and of the rest of a block, 10 s when
@@ -198,10 +198,27 @@ pub struct StreamOptions {
     /// File swap margin.
     pub swap_margin: Duration,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
-    /// proxy. One value for every stream, as C `proxyaddr` (`strsetproxy`,
-    /// `src/stream.c` lines 3163-3168; the test of `*proxyaddr` is line 1795). The text
-    /// is read as a TCP client text of [`path`](crate::path): no user, no password.
+    /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
+    /// every stream (`proxyaddr`, `strsetproxy`, lines 3163-3168); here each options
+    /// value has its own (KD-NC4 of [`ntrip`](crate::ntrip)). The text is read as a TCP
+    /// client text of [`path`](crate::path): no user, no password. The `Debug` text
+    /// shows only the part after the last `@`.
     pub proxy: Option<String>,
+}
+
+impl std::fmt::Debug for StreamOptions {
+    // The proxy text shows only the part after the last `@`: a user and a password
+    // stand before it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamOptions")
+            .field("timeout", &self.timeout)
+            .field("reconnect", &self.reconnect)
+            .field("rate_window", &self.rate_window)
+            .field("buffer_size", &self.buffer_size)
+            .field("swap_margin", &self.swap_margin)
+            .field("proxy", &self.proxy.as_deref().map(without_user_part))
+            .finish()
+    }
 }
 
 impl Default for StreamOptions {
@@ -558,6 +575,20 @@ mod tests {
 
     // Expected values: the limits and defaults printed from `src/stream.c` lines
     // 3117-3121 and `str2str.c` line 295 (hand values from the C source).
+    #[test]
+    fn debug_text_shows_only_the_proxy_after_its_user_part() {
+        // A made-up secret, put together so that no whole secret stands in the source.
+        let secret = ["sec", "ret", "-pw"].concat();
+        let options = StreamOptions {
+            proxy: Some(format!("user:{secret}@proxy.example:3128")),
+            ..StreamOptions::default()
+        };
+        for text in [format!("{options:?}"), format!("{options:#?}")] {
+            assert!(!text.contains(&secret), "{text}");
+            assert!(text.contains("proxy.example:3128"), "{text}");
+        }
+    }
+
     #[test]
     fn default_options_are_the_str2str_values() {
         let options = StreamOptions::default();

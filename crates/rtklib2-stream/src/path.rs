@@ -514,6 +514,13 @@ pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Er
     Ok((parts.host.to_owned(), port))
 }
 
+/// The part of a TCP or NTRIP text after its last `@`, the whole text when it has none:
+/// the user and the password stand before that `@` (C `decodetcppath`, `src/stream.c`
+/// lines 985 and 993-1000). For `Debug` texts of a proxy.
+pub(crate) fn without_user_part(text: &str) -> &str {
+    text.rfind('@').map_or(text, |at| &text[at + 1..])
+}
+
 /// Path of `ntrip`, `ntrips` and `ntripc`. A client and a server need a host; a caster
 /// has none and needs a mountpoint (`src/stream.c` line 1896).
 fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<NtripPath, Error> {
