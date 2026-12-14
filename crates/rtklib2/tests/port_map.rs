@@ -91,7 +91,7 @@ const LOCAL_TEST_PREFIX: &str = "crates/rtklib2-formats/tests/";
 const LOCAL_TEST_NAME: &str = "local_";
 /// Start of a comment in Rust code.
 const COMMENT_START: &str = "//";
-/// Parts of a library crate that a path may name (PM-D6, PM-D7).
+/// Parts of a crate of `LIBRARY_CRATES` that a path may name (PM-D6, PM-D7).
 const SRC_PART: &str = "src";
 const TESTS_PART: &str = "tests";
 /// The attribute lines that PM-D7 looks for.
@@ -550,7 +550,7 @@ fn check_rust_entry(src: &mut Sources, id: &str, entry: &str) -> Option<String> 
         Some((_, SRC_PART)) => {}
         _ => {
             return Some(format!(
-                "PM-D6 {id}: `{path}` is not a clean `.rs` file under `src` of a library crate"
+                "PM-D6 {id}: `{path}` is not a clean `.rs` file under `src` of a crate that a row may name"
             ));
         }
     }
@@ -602,7 +602,7 @@ fn check_test_entry(src: &mut Sources, id: &str, entry: &str) -> Option<String> 
     };
     if library_path_parts(path).is_none_or(|(_, part)| part != SRC_PART && part != TESTS_PART) {
         return Some(format!(
-            "PM-D7 {id}: `{path}` is not a clean `.rs` file under `src` or `tests` of a library crate"
+            "PM-D7 {id}: `{path}` is not a clean `.rs` file under `src` or `tests` of a crate that a row may name"
         ));
     }
     let Some(text) = src.get(path) else {
