@@ -652,9 +652,10 @@ mod tests {
     }
 
     fn with_proxy(proxy: &str) -> StreamOptions {
-        let mut options = StreamOptions::default();
-        options.proxy = Some(proxy.to_owned());
-        options
+        StreamOptions {
+            proxy: Some(proxy.to_owned()),
+            ..StreamOptions::default()
+        }
     }
 
     #[test]

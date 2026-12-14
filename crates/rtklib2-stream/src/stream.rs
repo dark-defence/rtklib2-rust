@@ -257,9 +257,8 @@ impl StreamOptions {
 /// poll time. [`StreamPath::TcpServer`] listens on every IPv4 address of the host and
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
-/// interval of `options`. [`StreamPath::NtripClient`] is an
-/// [`NtripClientStream`](crate::ntrip::NtripClientStream) on a TCP client; it also
-/// uses `options.proxy`. The file and serial kinds use no option.
+/// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
+/// TCP client; it also uses `options.proxy`. The file and serial kinds use no option.
 ///
 /// # Errors
 ///
