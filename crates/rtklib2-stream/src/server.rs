@@ -1,0 +1,1966 @@
+//! The stream server: one input, up to four outputs, logs and relay back.
+//!
+//! Port of the C stream server `strsvrinit`, `strsvrstart`, `strsvrthread`,
+//! `strsvrstop` and `strsvrstat` (`src/streamsvr.c` lines 569, 642, 489, 736 and 764).
+//! The server reads the input, writes every block to each output and to the log of
+//! the input, reads back from each connected output into the log of that output, and
+//! writes the read back bytes to the input for the output named by `relay_back`.
+//! Conversion, periodic and start or stop commands, and the NMEA request of C are not
+//! ported.
+//!
+//! # Known differences from C
+//!
+//! - KD-SV1: the output path check compares typed paths. C compares the path texts
+//!   without the scheme, cut at the first `::` (`strsvrstart`, `src/streamsvr.c` lines
+//!   676-678). So `serial://x` and `file://x` clash in C and not here, and two serial
+//!   texts that give the same port and settings (one with the default rate, one with
+//!   the rate written) clash here and not in C.
+//! - KD-SV2: a log for a file stream or for standard input or output, a log path
+//!   that is not a file, and a log that cannot open are start errors. C opens no log
+//!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
+//!   name and does not check that open (line 700).
+//! - KD-SV3: each stream and each log has its own thread, and an output or a log gets
+//!   its blocks through a queue of 64 blocks. When the input is a file or standard
+//!   input (C opens both as a file, `src/stream.c` lines 608-610), the input thread
+//!   waits while the queue of an output is full, so no input block is dropped for a
+//!   full queue, as in C. For another input the thread does not wait: while the queue
+//!   of an output or a log is full, a new block is dropped for that stream only and
+//!   its length is added to `dropped`, so a stream that waits in `write` stops no
+//!   other output and not the reads of the input. Bytes read back from an output go
+//!   to its log and to the relay back through such a queue too: whatever the input, a
+//!   full queue drops them and adds their length to `dropped` of that log or of the
+//!   input. The input thread writes the relay back bytes itself, so a relay back write
+//!   that waits delays the reads of the input, as in C. C reads and writes all streams
+//!   in one thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the
+//!   input and every output, whatever the input.
+//! - KD-SV4: `stop` waits until each thread has ended its current call. The stream
+//!   sets the time limit of a call: a TCP server `write` waits up to the timeout for
+//!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
+//!   32 times the timeout. Blocks that still wait in a queue are not written; their
+//!   length is added to `dropped`. C waits for its one thread with no limit
+//!   (`strsvrstop`, `src/streamsvr.c` line 751); on Windows it waits at most 10 s and
+//!   goes on (line 748). C writes each block that it read to every output before it
+//!   reads the next one (lines 507-519), so no block waits at its stop.
+//! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
+//!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
+//!   `src/stream.c` lines 3088-3096).
+//! - KD-SV6: a cycle under 1 ms is raised to 1 ms, so that no thread turns without a
+//!   wait. C takes any cycle (`strsvrstart`, `src/streamsvr.c` line 658) and waits the
+//!   rest of it with `sleepms` (line 553): on Windows 1 ms when the rest is under 5 ms
+//!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
+//!   less (line 2075).
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crate::Error;
+use crate::path::{Direction, StreamPath};
+use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
+
+/// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
+
+/// One stream of the server: its path and the path of its log.
+///
+/// Build it with [`StreamSpec::new`] and set `log` by assignment.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct StreamSpec {
+    /// The path of the stream.
+    pub path: StreamPath,
+    /// The log of the stream, a file path. For the input the log gets the input
+    /// bytes; for an output it gets the bytes that are read back from that output.
+    pub log: Option<StreamPath>,
+}
+
+impl StreamSpec {
+    /// A stream with no log.
+    #[must_use]
+    pub fn new(path: StreamPath) -> StreamSpec {
+        StreamSpec { path, log: None }
+    }
+}
+
+/// The configuration of a [`StreamServer`].
+///
+/// Build it with [`ServerConfig::new`] and set the other fields by assignment.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct ServerConfig {
+    /// The input stream.
+    pub input: StreamSpec,
+    /// The output streams, 1 to 4.
+    pub outputs: Vec<StreamSpec>,
+    /// The options of the streams. The server uses [`StreamOptions::checked`] of them.
+    pub options: StreamOptions,
+    /// The output (counted from 1, as option `-b` of `str2str`) whose read back bytes
+    /// are written to the input.
+    pub relay_back: Option<usize>,
+    /// The server cycle: the wait of the input thread when there is no data, and the
+    /// longest wait of an output or a log thread for a block. A value under 1 ms is
+    /// raised to 1 ms (KD-SV6).
+    pub cycle: Duration,
+}
+
+impl ServerConfig {
+    /// A configuration with the default options, no relay back and the cycle of
+    /// `str2str`, 10 ms (C `strsvrinit` sets zero; `str2str` gives the values,
+    /// `app/consapp/str2str/str2str.c` line 295).
+    #[must_use]
+    pub fn new(input: StreamSpec, outputs: Vec<StreamSpec>) -> ServerConfig {
+        ServerConfig {
+            input,
+            outputs,
+            options: StreamOptions::default(),
+            relay_back: None,
+            cycle: DEFAULT_CYCLE,
+        }
+    }
+}
+
+/// The status of one stream or log of the server.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct StreamStatus {
+    /// State of the stream (C `strstat`, `src/stream.c` line 3002).
+    pub state: StreamState,
+    /// Bytes read from the stream (C `inb`; KD-SV5).
+    pub bytes_read: u64,
+    /// Bytes that the stream took in `write` (C `outb`; KD-SV5).
+    pub bytes_written: u64,
+    /// Bits per second: of the read bytes for the input, of the written bytes for an
+    /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
+    pub rate_bps: u64,
+    /// Bytes that this stream did not take. For an output or a log: blocks dropped
+    /// while its queue was full (KD-SV3), the part of a block that its `write` did not
+    /// take (the whole block when `write` gave `Err`), each block after an `Err` or a
+    /// panic of its thread, and blocks that waited in its queue at the stop (KD-SV4).
+    /// For the input: the same for the bytes of the relay back. A TCP server takes a
+    /// block when one client takes it (C `writetcpsvr` gives the largest count,
+    /// `src/stream.c` lines 1385 and 1389).
+    pub dropped: u64,
+    /// Last status text of the stream.
+    pub message: Option<String>,
+}
+
+/// The status of the server: every stream and every log.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct ServerStatus {
+    /// The streams, the input first.
+    pub streams: Vec<StreamStatus>,
+    /// The logs, one entry for each stream in the same order; `None` for a stream
+    /// with no log.
+    pub logs: Vec<Option<StreamStatus>>,
+}
+
+impl ServerStatus {
+    /// The status texts of the streams as C `strsvrstat` joins them (`src/streamsvr.c`
+    /// line 780): `(<i>) <message> ` for each stream `i` (0 is the input) whose
+    /// message is not empty, joined with nothing.
+    #[must_use]
+    pub fn message_text(&self) -> String {
+        let mut text = String::new();
+        for (index, stream) in self.streams.iter().enumerate() {
+            if let Some(message) = stream.message.as_deref().filter(|m| !m.is_empty()) {
+                text.push_str(&format!("({index}) {message} "));
+            }
+        }
+        text
+    }
+}
+
+/// Most outputs of the server (C `MAXSTR` 5 streams with the input,
+/// `app/consapp/str2str/str2str.c` lines 39 and 319).
+const MAX_OUTPUTS: usize = 4;
+
+impl ServerConfig {
+    /// Checks the configuration without opening a stream: the number of outputs, the
+    /// relay back and the logs (KD-SV2 of [`crate::server`]). [`StreamServer::start`]
+    /// and [`StreamServer::start_streams`] run it first. The output path check comes
+    /// later, with the opens, as in C.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutputCount`], [`Error::RelayBack`], [`Error::LogNotAllowed`] or
+    /// [`Error::LogPath`].
+    pub fn check(&self) -> Result<(), Error> {
+        if !(1..=MAX_OUTPUTS).contains(&self.outputs.len()) {
+            return Err(Error::OutputCount(self.outputs.len()));
+        }
+        let outputs = 1..=self.outputs.len();
+        if let Some(number) = self.relay_back.filter(|number| !outputs.contains(number)) {
+            return Err(Error::RelayBack(number));
+        }
+        let specs = || {
+            std::iter::once(&self.input)
+                .chain(&self.outputs)
+                .enumerate()
+        };
+        for (index, spec) in specs() {
+            let file_or_stdio = matches!(spec.path, StreamPath::File(_) | StreamPath::Stdio);
+            if spec.log.is_some() && file_or_stdio {
+                return Err(Error::LogNotAllowed(index));
+            }
+        }
+        for (index, spec) in specs() {
+            if spec
+                .log
+                .as_ref()
+                .is_some_and(|log| !matches!(log, StreamPath::File(_)))
+            {
+                return Err(Error::LogPath(index));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// True when `output` is the input path (C `strsvrstart`, `src/streamsvr.c` lines
+/// 674-684; KD-SV1). Standard input has an empty text, which C does not compare. Two
+/// files are compared by their `path` only (C cuts the text at the first `::`); other
+/// kinds by the whole typed path.
+fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
+    match (input, output) {
+        (StreamPath::Stdio, _) => false,
+        (StreamPath::File(input), StreamPath::File(output)) => input.path == output.path,
+        _ => input == output,
+    }
+}
+
+/// Byte counts and rates of one stream (C `stream_t` fields `inb`, `inr`, `outb`, `outr`
+/// and their ticks; `strread` and `strwrite`, `src/stream.c` lines 2906-2997).
+///
+/// Each method takes the time as an argument, so a test needs no clock.
+#[derive(Debug)]
+pub(crate) struct StreamCounter {
+    window_ms: u128,
+    read_bytes: u64,
+    read_rate: u64,
+    read_tick: Instant,
+    read_mark: u64,
+    write_bytes: u64,
+    write_rate: u64,
+    write_tick: Instant,
+    write_mark: u64,
+}
+
+impl StreamCounter {
+    /// Starts the counts at `start`, the time the server takes the stream (C `stropen`
+    /// sets both ticks, `src/stream.c` lines 2812-2814). `window` is the rate window.
+    pub(crate) fn new(start: Instant, window: Duration) -> StreamCounter {
+        StreamCounter {
+            window_ms: window.as_millis(),
+            read_bytes: 0,
+            read_rate: 0,
+            read_tick: start,
+            read_mark: 0,
+            write_bytes: 0,
+            write_rate: 0,
+            write_tick: start,
+            write_mark: 0,
+        }
+    }
+
+    /// Notes a `read` call at `now` that gave `count` bytes. The rate is updated when
+    /// the time since its last update is at least the window (C line 2939, on every
+    /// call, also for 0 bytes).
+    pub(crate) fn read(&mut self, count: usize, now: Instant) {
+        self.read_bytes += count as u64;
+        let elapsed = now.saturating_duration_since(self.read_tick).as_millis();
+        if elapsed >= self.window_ms {
+            self.read_rate = rate(self.read_bytes - self.read_mark, elapsed);
+            self.read_tick = now;
+            self.read_mark = self.read_bytes;
+        }
+    }
+
+    /// Notes a `write` call at `now` that took `count` bytes. The rate is updated when
+    /// the time since its last update is more than the window (C line 2989).
+    pub(crate) fn write(&mut self, count: usize, now: Instant) {
+        self.write_bytes += count as u64;
+        let elapsed = now.saturating_duration_since(self.write_tick).as_millis();
+        if elapsed > self.window_ms {
+            self.write_rate = rate(self.write_bytes - self.write_mark, elapsed);
+            self.write_tick = now;
+            self.write_mark = self.write_bytes;
+        }
+    }
+}
+
+/// Bits per second of `bytes` in `elapsed_ms`, cut to an integer (`src/stream.c` lines
+/// 2940-2941 and 2990-2991: the byte count times 8 as `double`, over `tt*0.001`, cast
+/// to `uint32_t`).
+fn rate(bytes: u64, elapsed_ms: u128) -> u64 {
+    ((bytes * 8) as f64 / (elapsed_ms as f64 * 0.001)) as u64
+}
+
+/// A block of bytes that goes to more than one queue.
+type Block = Arc<[u8]>;
+
+/// The status of a stream, shared between its worker and the server.
+type SharedStatus = Arc<Mutex<StreamStatus>>;
+
+/// Blocks in the queue of an output or a log (KD-SV3). Start value, not tested.
+const QUEUE_BLOCKS: usize = 64;
+
+/// Size of the buffer for the bytes read back from an output (C `buff[1024]`,
+/// `src/streamsvr.c` line 495).
+const READ_BACK_SIZE: usize = 1024;
+
+/// The message of a stream whose thread panicked.
+const PANIC_TEXT: &str = "thread panicked";
+
+/// Locks a status. A worker that panicked leaves the numbers as they were.
+fn lock(status: &SharedStatus) -> MutexGuard<'_, StreamStatus> {
+    status.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The queue to the worker of one stream or log.
+struct Queue {
+    sender: SyncSender<Block>,
+    status: SharedStatus,
+    /// Wait for room in a full queue (a file or standard input), else drop (KD-SV3).
+    wait: bool,
+}
+
+impl Queue {
+    /// Gives `block` to the thread. A full queue makes a waiting queue wait for room
+    /// and a dropping queue drop the block for this stream only. A block that cannot
+    /// be given (the queue is closed, or full and not waiting) adds its length to
+    /// `dropped` (KD-SV3).
+    fn push(&self, block: &Block) {
+        let block_copy = Arc::clone(block);
+        let given = if self.wait {
+            self.sender.send(block_copy).is_ok()
+        } else {
+            self.sender.try_send(block_copy).is_ok()
+        };
+        if !given {
+            lock(&self.status).dropped += block.len() as u64;
+        }
+    }
+}
+
+/// True when the input thread waits for room in the queue of an output: for a file or
+/// standard input (C opens both as a file, `src/stream.c` lines 608-610). Such an input
+/// loses nothing while it waits, and C writes each block to every output before it
+/// reads the next (`src/streamsvr.c` lines 507-519). Another kind is live: data that
+/// comes while its thread waits can be lost, so it never waits for an output.
+fn waits_for_outputs(path: &StreamPath) -> bool {
+    matches!(path, StreamPath::File(_) | StreamPath::Stdio)
+}
+
+/// A stream with its counts and its shared status. One worker thread owns it.
+struct Worker {
+    stream: Box<dyn ByteStream>,
+    status: SharedStatus,
+    counter: StreamCounter,
+    /// The text of the first `Err` of the stream; the worker makes no more calls.
+    failed: Option<String>,
+    stop: Arc<AtomicBool>,
+    /// The input gives its read rate, an output and a log their write rate.
+    is_input: bool,
+}
+
+impl Worker {
+    fn new(
+        stream: Box<dyn ByteStream>,
+        window: Duration,
+        stop: Arc<AtomicBool>,
+        is_input: bool,
+    ) -> Worker {
+        let status = StreamStatus {
+            state: stream.state(),
+            bytes_read: 0,
+            bytes_written: 0,
+            rate_bps: 0,
+            dropped: 0,
+            message: stream.message(),
+        };
+        Worker {
+            stream,
+            status: Arc::new(Mutex::new(status)),
+            counter: StreamCounter::new(Instant::now(), window),
+            failed: None,
+            stop,
+            is_input,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// True when the stream is open and not failed: state `Connected` or `Active` (C
+    /// `strstat(...)>=2`, `src/streamsvr.c` line 530).
+    fn connected(&self) -> bool {
+        self.failed.is_none()
+            && matches!(
+                self.stream.state(),
+                StreamState::Connected | StreamState::Active
+            )
+    }
+
+    /// Reads into `buffer` and gives the count; 0 after a failure.
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        if self.failed.is_some() {
+            return 0;
+        }
+        let now = Instant::now();
+        let count = match self.stream.read(buffer) {
+            Ok(count) => count.min(buffer.len()),
+            Err(error) => {
+                self.failed = Some(error.to_string());
+                0
+            }
+        };
+        self.counter.read(count, now);
+        self.publish();
+        count
+    }
+
+    /// Writes `bytes`. The part that the stream does not take, or all of it after a
+    /// failure, is added to `dropped`.
+    fn write(&mut self, bytes: &[u8]) {
+        let mut taken = 0;
+        if self.failed.is_none() {
+            let now = Instant::now();
+            match self.stream.write(bytes) {
+                Ok(count) => taken = count.min(bytes.len()),
+                Err(error) => self.failed = Some(error.to_string()),
+            }
+            self.counter.write(taken, now);
+        }
+        lock(&self.status).dropped += (bytes.len() - taken) as u64;
+        self.publish();
+    }
+
+    /// The stream panicked in a call: no more calls; state `Error`, message
+    /// `thread panicked` (after the next `publish`).
+    fn panicked(&mut self) {
+        self.failed = Some(PANIC_TEXT.to_owned());
+    }
+
+    /// Adds the length of `block`, which is not written, to `dropped`.
+    fn drop_block(&self, block: &Block) {
+        lock(&self.status).dropped += block.len() as u64;
+    }
+
+    /// Copies the state, the message and the counts to the shared status. A failed
+    /// stream keeps the state `Error` and the error text.
+    ///
+    /// The state and the message are taken before the lock, so that a stream that waits
+    /// in `state` or `message` does not block `status`.
+    fn publish(&self) {
+        let (state, message) = match &self.failed {
+            Some(text) => (StreamState::Error, Some(text.clone())),
+            None => (self.stream.state(), self.stream.message()),
+        };
+        let mut status = lock(&self.status);
+        status.state = state;
+        status.message = message;
+        status.bytes_read = self.counter.read_bytes;
+        status.bytes_written = self.counter.write_bytes;
+        status.rate_bps = if self.is_input {
+            self.counter.read_rate
+        } else {
+            self.counter.write_rate
+        };
+    }
+}
+
+/// Where the bytes read back from an output go (C `src/streamsvr.c` lines 527-539).
+struct ReadBack {
+    /// The log of the output.
+    log: Option<Queue>,
+    /// The input worker, when this output is the relay back.
+    relay: Option<Queue>,
+}
+
+/// The loop of an output or a log; the thread keeps `queue` after it. A write pass
+/// takes the first block, waiting at most one cycle, then each block that waits
+/// already, at most [`QUEUE_BLOCKS`] in one pass; a block that is taken after the stop
+/// is not written but counted as dropped. For an output, one read back pass follows
+/// each write pass, also after a pass with no block (C `src/streamsvr.c` lines
+/// 507-539: every block is written before the read back).
+fn sink_loop(
+    worker: &mut Worker,
+    queue: &Receiver<Block>,
+    cycle: Duration,
+    back: Option<ReadBack>,
+) {
+    let mut buffer = [0u8; READ_BACK_SIZE];
+    while !worker.stopped() {
+        match queue.recv_timeout(cycle) {
+            Ok(first) => {
+                let mut next = Some(first);
+                let mut taken = 0;
+                while let Some(block) = next.take() {
+                    if worker.stopped() {
+                        worker.drop_block(&block);
+                    } else {
+                        worker.write(&block);
+                    }
+                    taken += 1;
+                    if taken < QUEUE_BLOCKS {
+                        next = queue.try_recv().ok();
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => worker.publish(),
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        let Some(back) = &back else { continue };
+        while !worker.stopped() && worker.connected() {
+            let count = worker.read(&mut buffer);
+            if count == 0 {
+                break;
+            }
+            let block: Block = Arc::from(&buffer[..count]);
+            if let Some(log) = &back.log {
+                log.push(&block);
+            }
+            if let Some(relay) = &back.relay {
+                relay.push(&block);
+            }
+        }
+    }
+}
+
+/// The loop of the input; the thread keeps `relay` after it. Read blocks and give each
+/// to every output and to the log (C `src/streamsvr.c` lines 507-522), write the read
+/// back bytes to the input (lines 533-535), wait the rest of the cycle (line 553). The
+/// stop is checked after a block is given, so each block that is read is in the counts
+/// of every output and of the log: a thread that has seen the stop counts it as
+/// dropped (KD-SV4). C checks the stop between the read and the writes, and does not
+/// write the block that it reads after the stop (line 507).
+fn input_loop(
+    worker: &mut Worker,
+    relay: &Receiver<Block>,
+    outputs: Vec<Queue>,
+    log: Option<Queue>,
+    buffer_size: usize,
+    cycle: Duration,
+) {
+    let mut buffer = vec![0u8; buffer_size];
+    while !worker.stopped() {
+        let tick = Instant::now();
+        loop {
+            let count = worker.read(&mut buffer);
+            if count == 0 {
+                break;
+            }
+            let block: Block = Arc::from(&buffer[..count]);
+            for output in &outputs {
+                output.push(&block);
+            }
+            if let Some(log) = &log {
+                log.push(&block);
+            }
+            if worker.stopped() {
+                break;
+            }
+        }
+        while !worker.stopped() {
+            let Ok(block) = relay.try_recv() else { break };
+            worker.write(&block);
+        }
+        std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
+    }
+}
+
+/// The thread of an output or a log: the loop, then every block that is left in the
+/// queue until it has no sender left (the input thread, or for the log of an output
+/// that output thread) is counted as dropped (KD-SV4). A panic of the stream sets the
+/// state `Error` and the message `thread panicked`.
+fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        sink_loop(&mut worker, &queue, cycle, back);
+    }));
+    if outcome.is_err() {
+        worker.panicked();
+        worker.publish();
+    }
+    for block in queue.iter() {
+        worker.drop_block(&block);
+    }
+    publish_last(&mut worker);
+}
+
+/// The thread of the input: the loop, which drops the senders of the outputs and the
+/// log when it ends, then every relay back block that is left until the relay back
+/// output has ended is counted as dropped.
+fn run_input(
+    mut worker: Worker,
+    relay: Receiver<Block>,
+    outputs: Vec<Queue>,
+    log: Option<Queue>,
+    buffer_size: usize,
+    cycle: Duration,
+) {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        input_loop(&mut worker, &relay, outputs, log, buffer_size, cycle);
+    }));
+    if outcome.is_err() {
+        worker.panicked();
+        worker.publish();
+    }
+    for block in relay.iter() {
+        worker.drop_block(&block);
+    }
+    publish_last(&mut worker);
+}
+
+/// The last `publish` of a thread, after its loop. A panic of the stream in `state` or
+/// `message` there sets the state `Error` and the message `thread panicked`, as a panic
+/// in the loop does.
+fn publish_last(worker: &mut Worker) {
+    if catch_unwind(AssertUnwindSafe(|| worker.publish())).is_err() {
+        worker.panicked();
+        worker.publish();
+    }
+}
+
+/// Least cycle of the server threads (KD-SV6).
+const MIN_CYCLE: Duration = Duration::from_millis(1);
+
+/// The cycle that the threads use for `cycle` of the configuration (KD-SV6).
+fn thread_cycle(cycle: Duration) -> Duration {
+    cycle.max(MIN_CYCLE)
+}
+
+/// A running stream server (KD-SV3, KD-SV4).
+///
+/// One thread reads the input; each output and each log has a thread of its own. Drop
+/// and [`stop`](StreamServer::stop) end them all, and both wait until each thread has
+/// ended its current call (KD-SV4).
+#[must_use = "the server stops when it is dropped"]
+pub struct StreamServer {
+    stop: Arc<AtomicBool>,
+    handles: Vec<JoinHandle<()>>,
+    streams: Vec<SharedStatus>,
+    logs: Vec<Option<SharedStatus>>,
+}
+
+impl StreamServer {
+    /// Opens the paths of `config` and starts the server.
+    ///
+    /// The input opens first, then each output in order: the path check (KD-SV1) and
+    /// the open, as C does stream by stream (`src/streamsvr.c` lines 675-696); then
+    /// the logs (KD-SV2). The input opens for [`Direction::Input`], an output and a log
+    /// for [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
+    /// connects at its first read or write. A stream or a log that cannot open is an
+    /// error, and the streams opened before it are closed.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
+    /// is the input path; the errors of [`open_stream`], also for a log; [`Error::Io`]
+    /// when a thread cannot start.
+    pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
+        config.check()?;
+        let options = config.options.clone().checked();
+        let input = open_stream(&config.input.path, Direction::Input, &options)?;
+        let mut outputs = Vec::new();
+        for (index, spec) in config.outputs.iter().enumerate() {
+            if output_is_input(&config.input.path, &spec.path) {
+                return Err(Error::OutputPath(index + 1));
+            }
+            outputs.push(open_stream(&spec.path, Direction::Output, &options)?);
+        }
+        let mut logs = Vec::new();
+        for spec in std::iter::once(&config.input).chain(&config.outputs) {
+            logs.push(match &spec.log {
+                Some(log) => Some(open_stream(log, Direction::Output, &options)?),
+                None => None,
+            });
+        }
+        StreamServer::start_streams(config, input, outputs, logs)
+    }
+
+    /// Starts a server on streams that the caller opened. The paths of `config` are
+    /// not opened. `logs` has one entry for each stream, the input first; the `log`
+    /// fields of `config` are only checked ([`ServerConfig::check`]). The kind of
+    /// `config.input.path` sets what the input thread does when the queue of an
+    /// output is full (KD-SV3): for a file or standard input it waits, for another
+    /// kind it drops the block for that output.
+    ///
+    /// When a stream panics in a call, its thread makes no more calls: the status of
+    /// that stream or log gets the state [`StreamState::Error`] and the message
+    /// `thread panicked`, and each later block for it is added to `dropped`. The block
+    /// that the thread holds at the panic can be missing from `bytes_written` and
+    /// `dropped` of the streams that it goes to. A panic of the input also ends the
+    /// threads of the outputs and the logs once their queues are empty; after that no
+    /// output is read back, and their status keeps its last values.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`ServerConfig::check`]; [`Error::StreamCount`] when `outputs` or
+    /// `logs` has not the number of streams of `config`; [`Error::Io`] when a thread
+    /// cannot start.
+    pub fn start_streams(
+        config: ServerConfig,
+        input: Box<dyn ByteStream>,
+        outputs: Vec<Box<dyn ByteStream>>,
+        logs: Vec<Option<Box<dyn ByteStream>>>,
+    ) -> Result<StreamServer, Error> {
+        config.check()?;
+        let count = config.outputs.len();
+        if outputs.len() != count {
+            return Err(Error::StreamCount {
+                expected: count,
+                given: outputs.len(),
+            });
+        }
+        if logs.len() != count + 1 {
+            return Err(Error::StreamCount {
+                expected: count + 1,
+                given: logs.len(),
+            });
+        }
+        let options = config.options.checked();
+        let cycle = thread_cycle(config.cycle);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = |stream, is_input| {
+            Worker::new(stream, options.rate_window, Arc::clone(&stop), is_input)
+        };
+        let mut server = StreamServer {
+            stop: Arc::clone(&stop),
+            handles: Vec::new(),
+            streams: Vec::new(),
+            logs: Vec::new(),
+        };
+        let input_worker = worker(input, true);
+        let output_workers: Vec<Worker> = outputs
+            .into_iter()
+            .map(|stream| worker(stream, false))
+            .collect();
+        server.streams.push(Arc::clone(&input_worker.status));
+        server
+            .streams
+            .extend(output_workers.iter().map(|w| Arc::clone(&w.status)));
+        let mut log_queues = Vec::new();
+        for log in logs {
+            let Some(stream) = log else {
+                server.logs.push(None);
+                log_queues.push(None);
+                continue;
+            };
+            let log_worker = worker(stream, false);
+            let (sender, receiver) = sync_channel(QUEUE_BLOCKS);
+            server.logs.push(Some(Arc::clone(&log_worker.status)));
+            log_queues.push(Some(Queue {
+                sender,
+                status: Arc::clone(&log_worker.status),
+                wait: false,
+            }));
+            server.spawn(move || run_sink(log_worker, receiver, cycle, None))?;
+        }
+        let wait = waits_for_outputs(&config.input.path);
+        let (relay_sender, relay_receiver) = sync_channel(QUEUE_BLOCKS);
+        let mut output_queues = Vec::new();
+        for (index, output_worker) in output_workers.into_iter().enumerate() {
+            let (sender, receiver) = sync_channel(QUEUE_BLOCKS);
+            output_queues.push(Queue {
+                sender,
+                status: Arc::clone(&output_worker.status),
+                wait,
+            });
+            let relay = (config.relay_back == Some(index + 1)).then(|| Queue {
+                sender: relay_sender.clone(),
+                status: Arc::clone(&input_worker.status),
+                wait: false,
+            });
+            let back = ReadBack {
+                log: log_queues[index + 1].take(),
+                relay,
+            };
+            server.spawn(move || run_sink(output_worker, receiver, cycle, Some(back)))?;
+        }
+        drop(relay_sender);
+        let input_log = log_queues[0].take();
+        let buffer_size = options.buffer_size;
+        server.spawn(move || {
+            run_input(
+                input_worker,
+                relay_receiver,
+                output_queues,
+                input_log,
+                buffer_size,
+                cycle,
+            );
+        })?;
+        Ok(server)
+    }
+
+    /// Starts a thread of the server. A server that fails to start a thread ends the
+    /// threads it has (drop).
+    fn spawn(&mut self, work: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+        let handle = std::thread::Builder::new().spawn(work)?;
+        self.handles.push(handle);
+        Ok(())
+    }
+
+    /// The status of every stream and log now.
+    #[must_use]
+    pub fn status(&self) -> ServerStatus {
+        let copy = |status: &SharedStatus| lock(status).clone();
+        ServerStatus {
+            streams: self.streams.iter().map(copy).collect(),
+            logs: self.logs.iter().map(|log| log.as_ref().map(copy)).collect(),
+        }
+    }
+
+    /// Ends every thread, closes the streams and the logs, and gives the last status.
+    ///
+    /// Waits until each thread has ended its current call (KD-SV4): a stream that
+    /// waits in `write` delays the return up to its own time limit. Blocks that still
+    /// wait in a queue are not written; their length is added to `dropped`.
+    ///
+    /// In the status that it gives, `bytes_written + dropped` is `bytes_read` of the
+    /// input for each output and for the log of the input, `bytes_read` of the output
+    /// for the log of an output, and `bytes_read` of the relay back output for the
+    /// input (0 with no relay back). Only a panic of a stream can break these sums
+    /// ([`StreamServer::start_streams`]).
+    #[must_use]
+    pub fn stop(mut self) -> ServerStatus {
+        self.shutdown();
+        self.status()
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for StreamServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(message: Option<&str>) -> StreamStatus {
+        StreamStatus {
+            state: StreamState::Connected,
+            bytes_read: 0,
+            bytes_written: 0,
+            rate_bps: 0,
+            dropped: 0,
+            message: message.map(str::to_owned),
+        }
+    }
+
+    fn server_status(messages: &[Option<&str>]) -> ServerStatus {
+        ServerStatus {
+            streams: messages.iter().map(|m| status(*m)).collect(),
+            logs: vec![None; messages.len()],
+        }
+    }
+
+    #[test]
+    fn message_text_numbers_streams_from_zero_and_skips_empty() {
+        // C `strsvrstat` prints "(%d) %s " for a non-empty message (line 780).
+        let text = server_status(&[Some("a"), None, Some("b")]).message_text();
+        assert_eq!(text, "(0) a (2) b ");
+        let text = server_status(&[Some(""), Some("x")]).message_text();
+        assert_eq!(text, "(1) x ");
+    }
+
+    const WINDOW: Duration = Duration::from_millis(2_000);
+
+    fn ms(base: Instant, millis: u64) -> Instant {
+        base + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn read_rate_updates_at_the_window_and_cuts() {
+        // C `strread` uses `>=` (`src/stream.c` line 2939): 1000 bytes at 2000 ms are
+        // 8000 bit / 2 s.
+        let start = Instant::now();
+        let mut counter = StreamCounter::new(start, WINDOW);
+        counter.read(1000, ms(start, 1_999));
+        assert_eq!(counter.read_rate, 0);
+        counter.read(0, ms(start, 2_000));
+        assert_eq!(counter.read_rate, 4_000);
+        assert_eq!(counter.read_bytes, 1000);
+        // 1 byte in the next 3000 ms: 8 / 3 = 2.67, cut to 2 (`src/stream.c` line 2941).
+        counter.read(1, ms(start, 5_000));
+        assert_eq!(counter.read_rate, 2);
+    }
+
+    #[test]
+    fn write_rate_updates_above_the_window() {
+        // C `strwrite` uses `>` (`src/stream.c` line 2989): no update at 2000 ms, one at
+        // 2001 ms: 8000 / 2.001 = 3998.0.
+        let start = Instant::now();
+        let mut counter = StreamCounter::new(start, WINDOW);
+        counter.write(1000, ms(start, 2_000));
+        assert_eq!(counter.write_rate, 0);
+        counter.write(0, ms(start, 2_001));
+        assert_eq!(counter.write_rate, 3_998);
+        assert_eq!(counter.write_bytes, 1000);
+    }
+
+    use crate::path::{Direction, parse_stream};
+
+    fn path(text: &str) -> StreamPath {
+        parse_stream(text, Direction::Input).expect("stream text").0
+    }
+
+    fn spec(text: &str) -> StreamSpec {
+        StreamSpec::new(path(text))
+    }
+
+    fn config(input: &str, outputs: &[&str]) -> ServerConfig {
+        ServerConfig::new(spec(input), outputs.iter().map(|o| spec(o)).collect())
+    }
+
+    #[test]
+    fn check_gives_each_variant() {
+        let tcp = "tcpcli://127.0.0.1:2101";
+        assert!(config(tcp, &["file://a"]).check().is_ok());
+        assert!(matches!(
+            config(tcp, &[]).check(),
+            Err(Error::OutputCount(0))
+        ));
+        let five = ["file://a"; 5];
+        assert!(matches!(
+            config(tcp, &five).check(),
+            Err(Error::OutputCount(5))
+        ));
+        for (number, expected) in [(0, 0), (3, 3)] {
+            let mut two = config(tcp, &["file://a", "file://b"]);
+            two.relay_back = Some(number);
+            assert!(matches!(two.check(), Err(Error::RelayBack(n)) if n == expected));
+        }
+        let mut with_log = config("file://in", &["file://a"]);
+        with_log.input.log = Some(path("file://log"));
+        assert!(matches!(with_log.check(), Err(Error::LogNotAllowed(0))));
+        let mut stdio = config(tcp, &[""]);
+        stdio.outputs[0].log = Some(path("file://log"));
+        assert!(matches!(stdio.check(), Err(Error::LogNotAllowed(1))));
+        let mut not_file = config(tcp, &["file://a"]);
+        not_file.input.log = Some(path("tcpsvr://:2101"));
+        assert!(matches!(not_file.check(), Err(Error::LogPath(0))));
+    }
+
+    #[test]
+    fn output_path_check_follows_the_input_kind() {
+        // Two files clash on the path alone, whatever the `::` options.
+        assert!(output_is_input(&path("file://a"), &path("file://a::S=1")));
+        assert!(!output_is_input(&path("file://a"), &path("file://b")));
+        // Standard input: no check, also for standard output.
+        assert!(!output_is_input(&path(""), &path("")));
+        // Other kinds: the whole typed path.
+        let tcp = path("tcpcli://127.0.0.1:2101");
+        assert!(output_is_input(&tcp, &tcp.clone()));
+        assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
+    }
+
+    use crate::stream::test_support::Temp;
+
+    /// The text of `name` in the folder of `dir`.
+    fn text(dir: &Temp, name: &str) -> String {
+        dir.0.join(name).to_str().expect("path text").to_owned()
+    }
+
+    fn start_error(config: ServerConfig) -> Error {
+        match StreamServer::start(config) {
+            Ok(_) => panic!("start must fail"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn check_makes_no_file() {
+        let dir = Temp::new("check");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let mut config = config("tcpcli://127.0.0.1:2101", &["tcpcli://127.0.0.1:2102"]);
+        config.outputs[0].log = Some(path(&text(&dir, "log")));
+        config.check().expect("a valid configuration");
+        config.input.log = Some(path("tcpsvr://:2101"));
+        assert!(matches!(config.check(), Err(Error::LogPath(0))));
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn output_that_is_the_input_is_an_error_before_its_open() {
+        let dir = Temp::new("same");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let input = text(&dir, "a");
+        std::fs::write(&input, b"x").expect("make the input");
+        let same = format!("{input}::S=1");
+        assert!(matches!(
+            start_error(config(&input, &[&same])),
+            Error::OutputPath(1)
+        ));
+    }
+
+    #[test]
+    fn missing_input_is_an_open_error_before_the_path_check() {
+        let dir = Temp::new("missing");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let input = text(&dir, "missing");
+        let same = format!("{input}::S=1");
+        assert!(matches!(
+            start_error(config(&input, &[&same])),
+            Error::Open { .. }
+        ));
+    }
+
+    #[test]
+    fn log_that_cannot_open_is_an_open_error() {
+        let dir = Temp::new("log");
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        let folder = text(&dir, "folder");
+        std::fs::create_dir(&folder).expect("make the folder");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let mut config = config(&format!("tcpcli://127.0.0.1:{port}"), &[&text(&dir, "out")]);
+        config.input.log = Some(path(&folder));
+        assert!(matches!(start_error(config), Error::Open { .. }));
+    }
+
+    use std::collections::VecDeque;
+    use std::sync::atomic::AtomicUsize;
+
+    /// Longest time a test waits for a state (start value, untested).
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// Waits until `condition` holds; fails after `TIMEOUT`.
+    fn wait_until(what: &str, condition: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !condition() {
+            assert!(start.elapsed() < TIMEOUT, "timeout: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// What a test stream saw and what it gives; shared with the test.
+    #[derive(Default)]
+    struct Probe {
+        to_read: Mutex<VecDeque<Vec<u8>>>,
+        written: Mutex<Vec<u8>>,
+        write_calls: AtomicUsize,
+        read_calls: AtomicUsize,
+        read_sizes: Mutex<Vec<usize>>,
+        dropped: AtomicBool,
+        /// Reads that gave data, and reads that gave 0 bytes; both change under the
+        /// lock of `to_read`.
+        blocks_read: AtomicUsize,
+        empty_reads: AtomicUsize,
+        /// One letter for each call, in order: `w` at the entry of `write`, `r` at the
+        /// entry of `read`.
+        events: Mutex<String>,
+        /// State that `state()` gives when it is set.
+        state: Mutex<Option<StreamState>>,
+        /// `message()` waits while this is set, and counts each wait in
+        /// `message_waits`.
+        message_hold: AtomicBool,
+        message_waits: AtomicUsize,
+        /// `state()` panics while this is set.
+        panic_state: AtomicBool,
+    }
+
+    impl Probe {
+        fn give(&self, bytes: &[u8]) {
+            self.to_read.lock().unwrap().push_back(bytes.to_vec());
+        }
+
+        /// Gives all `blocks` under one lock, and gives the count of empty reads at
+        /// that moment. The input has taken them all when `empty_reads` is above it:
+        /// the input thread reads until 0 and gives each block to the queues first.
+        fn give_all(&self, blocks: impl IntoIterator<Item = Vec<u8>>) -> usize {
+            let mut queue = self.to_read.lock().unwrap();
+            queue.extend(blocks);
+            self.empty_reads.load(Ordering::SeqCst)
+        }
+
+        fn events(&self) -> String {
+            self.events.lock().unwrap().clone()
+        }
+
+        fn written(&self) -> Vec<u8> {
+            self.written.lock().unwrap().clone()
+        }
+
+        fn written_len(&self) -> usize {
+            self.written.lock().unwrap().len()
+        }
+    }
+
+    /// How much of a block a test stream takes in `write`.
+    #[derive(Clone, Copy)]
+    enum Take {
+        All,
+        Nothing,
+        Half,
+    }
+
+    struct TestStream {
+        probe: Arc<Probe>,
+        state: StreamState,
+        message: Option<String>,
+        take: Take,
+        fail_write: bool,
+        /// `write` panics.
+        panic_write: bool,
+        /// `write` call number `k` and later wait until the gate is open.
+        gate: Option<(usize, Arc<Gate>)>,
+        /// Each `read` waits until the gate is open.
+        read_gate: Option<Arc<Gate>>,
+    }
+
+    /// A gate that a test holds closed to make `write` wait.
+    struct Gate {
+        open: Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Gate {
+        fn closed() -> Arc<Gate> {
+            Arc::new(Gate {
+                open: Mutex::new(false),
+                changed: std::sync::Condvar::new(),
+            })
+        }
+
+        fn open(&self) {
+            *self.open.lock().unwrap() = true;
+            self.changed.notify_all();
+        }
+
+        /// Waits until the gate is open, at most `TIMEOUT`.
+        fn pass(&self) {
+            let mut open = self.open.lock().unwrap();
+            let start = Instant::now();
+            while !*open && start.elapsed() < TIMEOUT {
+                open = self.changed.wait_timeout(open, TIMEOUT).unwrap().0;
+            }
+        }
+    }
+
+    impl Drop for TestStream {
+        fn drop(&mut self) {
+            self.probe.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl ByteStream for TestStream {
+        fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+            self.probe.read_calls.fetch_add(1, Ordering::SeqCst);
+            self.probe.events.lock().unwrap().push('r');
+            self.probe.read_sizes.lock().unwrap().push(buffer.len());
+            if let Some(gate) = &self.read_gate {
+                gate.pass();
+            }
+            let mut queue = self.probe.to_read.lock().unwrap();
+            let Some(mut block) = queue.pop_front() else {
+                self.probe.empty_reads.fetch_add(1, Ordering::SeqCst);
+                return Ok(0);
+            };
+            self.probe.blocks_read.fetch_add(1, Ordering::SeqCst);
+            let count = block.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&block[..count]);
+            if count < block.len() {
+                queue.push_front(block.split_off(count));
+            }
+            Ok(count)
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+            let call = self.probe.write_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            self.probe.events.lock().unwrap().push('w');
+            if let Some((first, gate)) = &self.gate
+                && call >= *first
+            {
+                gate.pass();
+            }
+            assert!(!self.panic_write, "test panic in write");
+            if self.fail_write {
+                return Err(Error::Io(std::io::Error::other("test failure")));
+            }
+            let count = match self.take {
+                Take::All => bytes.len(),
+                Take::Nothing => 0,
+                Take::Half => bytes.len() / 2,
+            };
+            self.probe.written.lock().unwrap().extend(&bytes[..count]);
+            Ok(count)
+        }
+
+        fn state(&self) -> StreamState {
+            assert!(
+                !self.probe.panic_state.load(Ordering::SeqCst),
+                "test panic in state"
+            );
+            (*self.probe.state.lock().unwrap()).unwrap_or(self.state)
+        }
+
+        fn message(&self) -> Option<String> {
+            let probe = &self.probe;
+            if probe.message_hold.load(Ordering::SeqCst) {
+                probe.message_waits.fetch_add(1, Ordering::SeqCst);
+                let start = Instant::now();
+                while probe.message_hold.load(Ordering::SeqCst) && start.elapsed() < TIMEOUT {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            self.message.clone()
+        }
+    }
+
+    /// A test stream that takes all bytes, in state `Connected`, and its probe.
+    fn test_stream() -> (TestStream, Arc<Probe>) {
+        let probe = Arc::new(Probe::default());
+        let stream = TestStream {
+            probe: Arc::clone(&probe),
+            state: StreamState::Connected,
+            message: None,
+            take: Take::All,
+            fail_write: false,
+            panic_write: false,
+            gate: None,
+            read_gate: None,
+        };
+        (stream, probe)
+    }
+
+    fn boxed(stream: TestStream) -> Box<dyn ByteStream> {
+        Box::new(stream)
+    }
+
+    const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
+    const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
+
+    #[test]
+    fn logs_and_relay_back_follow_the_c_loop() {
+        // C (`src/streamsvr.c`): input bytes go to the input log (line 519); bytes read
+        // back from output 2 go to the log of output 2 (line 537) and, for relay back 2,
+        // to the input (lines 533-534).
+        let input_bytes: Vec<u8> = (0..3000u32).map(|i| i as u8).collect();
+        let back_bytes = vec![7u8; 1500];
+        for relay_back in [Some(2), Some(1)] {
+            let (input, input_probe) = test_stream();
+            let (input_log, input_log_probe) = test_stream();
+            let (out1, _) = test_stream();
+            let (out2, out2_probe) = test_stream();
+            let (out2_log, out2_log_probe) = test_stream();
+            input_probe.give(&input_bytes);
+            out2_probe.give(&back_bytes);
+            let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+            config.relay_back = relay_back;
+            let logs = vec![Some(boxed(input_log)), None, Some(boxed(out2_log))];
+            let server = StreamServer::start_streams(
+                config,
+                boxed(input),
+                vec![boxed(out1), boxed(out2)],
+                logs,
+            )
+            .expect("start");
+            wait_until("input log", || input_log_probe.written() == input_bytes);
+            wait_until("output 2 log", || out2_log_probe.written() == back_bytes);
+            if relay_back == Some(2) {
+                wait_until("relay back", || input_probe.written() == back_bytes);
+            } else {
+                // Two more input cycles: a relay block would have been written.
+                let calls = input_probe.read_calls.load(Ordering::SeqCst);
+                wait_until("input cycles", || {
+                    input_probe.read_calls.load(Ordering::SeqCst) >= calls + 2
+                });
+                assert!(input_probe.written().is_empty());
+            }
+            let status = server.stop();
+            assert_sums(&status, relay_back);
+        }
+    }
+
+    #[test]
+    fn only_file_and_standard_input_wait_for_outputs() {
+        for (text, waits) in [
+            ("file://a", true),
+            ("", true),
+            ("serial://ttyUSB0:9600", false),
+            ("tcpsvr://:2101", false),
+            ("tcpcli://127.0.0.1:2101", false),
+        ] {
+            assert_eq!(waits_for_outputs(&path(text)), waits, "{text}");
+        }
+    }
+
+    #[test]
+    fn cycle_floor_is_one_millisecond() {
+        let one = Duration::from_millis(1);
+        assert_eq!(thread_cycle(Duration::ZERO), one);
+        assert_eq!(thread_cycle(Duration::from_micros(999)), one);
+        assert_eq!(
+            thread_cycle(Duration::from_millis(10)),
+            Duration::from_millis(10)
+        );
+    }
+
+    #[test]
+    fn log_count_must_match_the_configuration() {
+        let (input, _) = test_stream();
+        let (out1, _) = test_stream();
+        let (out2, _) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let outputs = vec![boxed(out1), boxed(out2)];
+        let error =
+            match StreamServer::start_streams(config, boxed(input), outputs, vec![None, None]) {
+                Ok(_) => panic!("start must fail"),
+                Err(error) => error,
+            };
+        assert!(matches!(
+            error,
+            Error::StreamCount {
+                expected: 3,
+                given: 2
+            }
+        ));
+    }
+
+    #[test]
+    fn stream_counts_must_match_the_configuration() {
+        let (input, _) = test_stream();
+        let (output, _) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let error = match StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None, None],
+        ) {
+            Ok(_) => panic!("start must fail"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            Error::StreamCount {
+                expected: 2,
+                given: 1
+            }
+        ));
+    }
+
+    /// Starts a server with no logs on test streams.
+    fn start_plain(
+        config: ServerConfig,
+        input: TestStream,
+        outputs: Vec<TestStream>,
+    ) -> StreamServer {
+        let logs = (0..=outputs.len()).map(|_| None).collect();
+        let outputs = outputs.into_iter().map(boxed).collect();
+        StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start")
+    }
+
+    #[test]
+    fn bytes_that_a_stream_does_not_take_are_dropped() {
+        // Three blocks of 1000 bytes. A stream that takes none drops 3000; one that
+        // takes half of each block drops 1500. The other output gets every byte.
+        for (take, dropped) in [(Take::Nothing, 3000), (Take::Half, 1500)] {
+            let (input, input_probe) = test_stream();
+            let (mut slow, _) = test_stream();
+            slow.take = take;
+            let (full, full_probe) = test_stream();
+            for _ in 0..3 {
+                input_probe.give(&[1u8; 1000]);
+            }
+            let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+            let server = start_plain(config, input, vec![slow, full]);
+            wait_until("every byte", || full_probe.written_len() == 3000);
+            wait_until("dropped", || server.status().streams[1].dropped == dropped);
+            let status = server.stop();
+            assert_eq!(status.streams[1].bytes_written, 3000 - dropped);
+            assert_eq!(status.streams[2].dropped, 0);
+            assert_eq!(status.streams[2].bytes_written, 3000);
+            assert_sums(&status, None);
+        }
+    }
+
+    #[test]
+    fn failed_stream_is_not_called_again() {
+        let (input, input_probe) = test_stream();
+        let (mut failing, failing_probe) = test_stream();
+        failing.fail_write = true;
+        input_probe.give(&[1u8; 1000]);
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![failing]);
+        wait_until("state Error", || {
+            server.status().streams[1].state == StreamState::Error
+        });
+        input_probe.give(&[2u8; 1000]);
+        wait_until("dropped", || server.status().streams[1].dropped == 2000);
+        let status = server.stop();
+        let message = status.streams[1].message.clone().unwrap_or_default();
+        assert!(message.contains("test failure"), "message: {message}");
+        assert_eq!(failing_probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_sums(&status, None);
+    }
+
+    #[test]
+    fn stop_returns_and_drops_every_stream() {
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let (log, log_probe) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let logs = vec![Some(boxed(log)), None];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        let start = Instant::now();
+        let _ = server.stop();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        for probe in [input_probe, output_probe, log_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn read_back_only_when_connected_and_in_blocks_of_1024() {
+        // C reads an output back only when `strstat >= 2` (`src/streamsvr.c` line 530),
+        // into `buff[1024]` (line 495).
+        let (input, input_probe) = test_stream();
+        let (mut waiting, waiting_probe) = test_stream();
+        waiting.state = StreamState::Waiting;
+        let (connected, connected_probe) = test_stream();
+        let (waiting_log, waiting_log_probe) = test_stream();
+        let (connected_log, connected_log_probe) = test_stream();
+        waiting_probe.give(&[1u8; 500]);
+        connected_probe.give(&[2u8; 3000]);
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let logs = vec![None, Some(boxed(waiting_log)), Some(boxed(connected_log))];
+        let outputs = vec![boxed(waiting), boxed(connected)];
+        let server =
+            StreamServer::start_streams(config, boxed(input), outputs, logs).expect("start");
+        // The second block is written after the first read back check of the worker.
+        input_probe.give(&[3u8; 10]);
+        wait_until("first block", || waiting_probe.written_len() == 10);
+        input_probe.give(&[3u8; 10]);
+        wait_until("second block", || waiting_probe.written_len() == 20);
+        wait_until("read back", || connected_log_probe.written_len() == 3000);
+        let status = server.stop();
+        assert_sums(&status, None);
+        assert_eq!(waiting_probe.read_calls.load(Ordering::SeqCst), 0);
+        assert!(waiting_log_probe.written().is_empty());
+        let sizes = connected_probe.read_sizes.lock().unwrap().clone();
+        assert!(!sizes.is_empty() && sizes.iter().all(|size| *size == 1024));
+    }
+
+    #[test]
+    fn input_buffer_is_at_least_4096_bytes() {
+        // C `strsvrstart` (`src/streamsvr.c` line 659) and `strsetopt` (`src/stream.c`
+        // line 3120).
+        for (buffer_size, expected) in [(Some(100), 4096), (None, 32_768)] {
+            let (input, input_probe) = test_stream();
+            let (output, _) = test_stream();
+            let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+            if let Some(size) = buffer_size {
+                config.options.buffer_size = size;
+            }
+            let server = start_plain(config, input, vec![output]);
+            wait_until("reads", || {
+                input_probe.read_calls.load(Ordering::SeqCst) >= 2
+            });
+            let _ = server.stop();
+            let sizes = input_probe.read_sizes.lock().unwrap().clone();
+            assert!(sizes.iter().all(|size| *size == expected), "{sizes:?}");
+        }
+    }
+
+    #[test]
+    fn slow_output_stops_no_other_stream_but_delays_stop() {
+        // Output 1 waits in `write` on a gate. Output 2 still gets every byte of 200
+        // blocks, and output 1 drops blocks. `stop` waits for the call of output 1.
+        const BLOCKS: usize = 200;
+        const BLOCK: usize = 100;
+        const BATCH: usize = 32;
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let (fast, fast_probe) = test_stream();
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![slow, fast]);
+        // Batches that fit in a queue, so that output 2 never drops a block.
+        for sent in (0..BLOCKS).step_by(BATCH) {
+            let batch = BATCH.min(BLOCKS - sent);
+            for _ in 0..batch {
+                input_probe.give(&[9u8; BLOCK]);
+            }
+            wait_until("output 2", || {
+                fast_probe.written_len() == (sent + batch) * BLOCK
+            });
+        }
+        wait_until("drops of output 1", || {
+            server.status().streams[1].dropped > 0
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || {
+            let status = server.stop();
+            flag.store(true, Ordering::SeqCst);
+            status
+        });
+        // No block is written after the stop flag is set: wait for it, then open.
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !done.load(Ordering::SeqCst),
+            "stop returned during the write"
+        );
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        for probe in [&input_probe, &slow_probe, &fast_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+        }
+        // Output 1 took the block of its first write only; every other block of it
+        // is counted as dropped, so the counts of each output add up to the input.
+        let read = status.streams[0].bytes_read;
+        assert_eq!(read, (BLOCKS * BLOCK) as u64);
+        assert_eq!(status.streams[1].bytes_written, BLOCK as u64);
+        assert_sums(&status, None);
+        assert_eq!(status.streams[2].dropped, 0);
+    }
+
+    /// Bytes in a test block.
+    const TEST_BLOCK: usize = 10;
+
+    /// The sums of the status that `stop` gives: `bytes_written + dropped` of each
+    /// output and of the log of the input is `bytes_read` of the input, of the log of
+    /// an output `bytes_read` of that output, of the input `bytes_read` of the relay
+    /// back output (0 with no relay back).
+    fn assert_sums(status: &ServerStatus, relay_back: Option<usize>) {
+        let sum = |stream: &StreamStatus| stream.bytes_written + stream.dropped;
+        let input = &status.streams[0];
+        for (index, output) in status.streams.iter().enumerate().skip(1) {
+            assert_eq!(sum(output), input.bytes_read, "output {index}");
+        }
+        for (index, log) in status.logs.iter().enumerate() {
+            let Some(log) = log else { continue };
+            assert_eq!(sum(log), status.streams[index].bytes_read, "log {index}");
+        }
+        let relayed = relay_back.map_or(0, |number| status.streams[number].bytes_read);
+        assert_eq!(sum(input), relayed, "input");
+    }
+
+    /// A block of `TEST_BLOCK` bytes, each byte the index, so that the order shows.
+    fn block(index: usize) -> Vec<u8> {
+        vec![index as u8; TEST_BLOCK]
+    }
+
+    /// The blocks `first` to `last` (included) and the bytes of all of them.
+    fn blocks(first: usize, last: usize) -> (Vec<Vec<u8>>, Vec<u8>) {
+        let list: Vec<Vec<u8>> = (first..=last).map(block).collect();
+        let bytes = list.concat();
+        (list, bytes)
+    }
+
+    /// Waits until the input has taken every block given at `mark` (see `give_all`).
+    fn wait_input_took_all(probe: &Probe, mark: usize) {
+        wait_until("the input took all blocks", || {
+            probe.empty_reads.load(Ordering::SeqCst) > mark
+        });
+    }
+
+    #[test]
+    fn write_pass_comes_before_read_back_and_is_bounded() {
+        // C writes every block before the read back (`src/streamsvr.c` lines 507-539).
+        // The first read back call waits on the read gate, the second write waits on
+        // the write gate; so one write pass holds `QUEUE_BLOCKS` blocks.
+        let (input, input_probe) = test_stream();
+        let (mut output, probe) = test_stream();
+        let read_gate = Gate::closed();
+        let write_gate = Gate::closed();
+        output.read_gate = Some(Arc::clone(&read_gate));
+        output.gate = Some((2, Arc::clone(&write_gate)));
+        *probe.state.lock().unwrap() = Some(StreamState::Waiting);
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![output]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || probe.write_calls.load(Ordering::SeqCst) == 1);
+        *probe.state.lock().unwrap() = Some(StreamState::Connected);
+        wait_until("read 1", || probe.read_calls.load(Ordering::SeqCst) == 1);
+        let (list, _) = blocks(2, QUEUE_BLOCKS + 1);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        read_gate.open();
+        wait_until("write 2", || probe.write_calls.load(Ordering::SeqCst) == 2);
+        let mark = input_probe.give_all([block(QUEUE_BLOCKS + 2)]);
+        wait_input_took_all(&input_probe, mark);
+        write_gate.open();
+        let total = (QUEUE_BLOCKS + 2) * TEST_BLOCK;
+        let events_len = QUEUE_BLOCKS + 5;
+        wait_until("all blocks and reads", || {
+            probe.written_len() == total && probe.events().len() >= events_len
+        });
+        let status = server.stop();
+        let expected = format!("wr{}rwr", "w".repeat(QUEUE_BLOCKS));
+        assert_eq!(&probe.events()[..events_len], expected);
+        let (_, bytes) = blocks(1, QUEUE_BLOCKS + 2);
+        assert_eq!(probe.written(), bytes);
+        assert_eq!(status.streams[1].dropped, 0);
+        assert_sums(&status, None);
+    }
+
+    #[test]
+    fn file_input_waits_for_a_full_output_queue() {
+        // Output 1 waits in its first write. The input fills its queue and then
+        // waits for room: no block is dropped (C writes each block before the next
+        // read, `src/streamsvr.c` lines 507-519).
+        let count = QUEUE_BLOCKS + 8;
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let (fast, fast_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let config = config("file://in", &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![slow, fast]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, count + 1);
+        input_probe.give_all(list);
+        let read_before_wait = QUEUE_BLOCKS + 2;
+        wait_until("the queue is full", || {
+            input_probe.blocks_read.load(Ordering::SeqCst) >= read_before_wait
+        });
+        assert_eq!(
+            input_probe.blocks_read.load(Ordering::SeqCst),
+            read_before_wait
+        );
+        assert_eq!(
+            input_probe.to_read.lock().unwrap().len(),
+            count - QUEUE_BLOCKS - 1
+        );
+        gate.open();
+        let (_, bytes) = blocks(1, count + 1);
+        wait_until("both outputs", || {
+            slow_probe.written_len() == bytes.len() && fast_probe.written_len() == bytes.len()
+        });
+        let status = server.stop();
+        assert_eq!(slow_probe.written(), bytes);
+        assert_eq!(fast_probe.written(), bytes);
+        assert_eq!(status.streams[1].dropped + status.streams[2].dropped, 0);
+        assert_eq!(status.streams[0].bytes_read, bytes.len() as u64);
+        assert_sums(&status, None);
+    }
+
+    #[test]
+    fn live_input_drops_for_a_full_output_queue() {
+        // A live input does not wait: the blocks after the full queue are dropped for
+        // that output only, and the count is exact.
+        let count = QUEUE_BLOCKS + 8;
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![slow]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, count + 1);
+        let mark = input_probe.give_all(list);
+        wait_input_took_all(&input_probe, mark);
+        let dropped = (count - QUEUE_BLOCKS) * TEST_BLOCK;
+        assert_eq!(server.status().streams[1].dropped, dropped as u64);
+        gate.open();
+        let (_, kept) = blocks(1, QUEUE_BLOCKS + 1);
+        wait_until("the queued blocks", || {
+            slow_probe.written_len() == kept.len()
+        });
+        let status = server.stop();
+        assert_eq!(slow_probe.written(), kept);
+        let all = ((count + 1) * TEST_BLOCK) as u64;
+        assert_eq!(status.streams[0].bytes_read, all);
+        assert_sums(&status, None);
+    }
+
+    /// Gives `blocks` of 1000 bytes, each filled with its index, to the probe.
+    fn give_big(probe: &Probe, first: usize, last: usize) -> usize {
+        probe.give_all((first..=last).map(|index| vec![index as u8; 1000]))
+    }
+
+    #[test]
+    fn relay_back_blocks_left_at_stop_are_not_written() {
+        // The input waits in its first relay write. The stop flag is set, then the
+        // gate opens: the two other relay blocks are not written but counted.
+        let (mut input, input_probe) = test_stream();
+        let gate = Gate::closed();
+        input.gate = Some((1, Arc::clone(&gate)));
+        let (output1, _) = test_stream();
+        let (output2, output2_probe) = test_stream();
+        give_big(&output2_probe, 1, 3);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        config.relay_back = Some(2);
+        let server = start_plain(config, input, vec![output1, output2]);
+        wait_until("read back", || {
+            output2_probe.empty_reads.load(Ordering::SeqCst) >= 1
+        });
+        wait_until("relay write", || {
+            input_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(status.streams[0].bytes_written, 1000);
+        assert_eq!(status.streams[0].dropped, 2000);
+        assert_eq!(status.streams[2].bytes_read, 3000);
+        assert_sums(&status, Some(2));
+    }
+
+    #[test]
+    fn log_state_follows_the_stream_with_no_data() {
+        // A log thread that gets no block publishes its state at each cycle.
+        let (input, _) = test_stream();
+        let (output, _) = test_stream();
+        let (log, log_probe) = test_stream();
+        *log_probe.state.lock().unwrap() = Some(StreamState::Active);
+        let logs = vec![Some(boxed(log)), None];
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        let log_state = || server.status().logs[0].as_ref().map(|log| log.state);
+        wait_until("Active", || log_state() == Some(StreamState::Active));
+        *log_probe.state.lock().unwrap() = Some(StreamState::Connected);
+        wait_until("Connected", || log_state() == Some(StreamState::Connected));
+        let _ = server.stop();
+    }
+
+    #[test]
+    fn panic_in_write_ends_the_calls_of_that_stream_only() {
+        let (input, input_probe) = test_stream();
+        let (mut panicking, panicking_probe) = test_stream();
+        panicking.panic_write = true;
+        let (fine, fine_probe) = test_stream();
+        give_big(&input_probe, 1, 1);
+        let config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        let server = start_plain(config, input, vec![panicking, fine]);
+        wait_until("panic status", || {
+            let status = server.status();
+            status.streams[1].state == StreamState::Error
+                && status.streams[1].message.as_deref() == Some("thread panicked")
+        });
+        give_big(&input_probe, 2, 3);
+        wait_until("later blocks", || {
+            server.status().streams[1].dropped == 2000 && fine_probe.written_len() == 3000
+        });
+        let status = server.stop();
+        for probe in [&input_probe, &panicking_probe, &fine_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+        }
+        // The block of the write that panicked is in no count.
+        assert_eq!(status.streams[0].bytes_read, 3000);
+        assert_eq!(
+            status.streams[1].bytes_written + status.streams[1].dropped,
+            2000
+        );
+        assert_eq!(
+            status.streams[2].bytes_written + status.streams[2].dropped,
+            3000
+        );
+    }
+
+    #[test]
+    fn status_does_not_wait_for_a_stream_that_waits_in_message() {
+        let (input, _) = test_stream();
+        let (output, probe) = test_stream();
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![output]);
+        probe.message_hold.store(true, Ordering::SeqCst);
+        wait_until("a wait in message", || {
+            probe.message_waits.load(Ordering::SeqCst) >= 1
+        });
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _ = server.status();
+                done.store(true, Ordering::SeqCst);
+            });
+            wait_until("status", || done.load(Ordering::SeqCst));
+        });
+        probe.message_hold.store(false, Ordering::SeqCst);
+        let _ = server.stop();
+    }
+
+    #[test]
+    fn panic_in_state_after_the_stop_gives_the_panic_status() {
+        // The input and output 1 wait in `message` while the stop flag is set. Then
+        // `state` panics: in each thread the next `state` call is the last status call
+        // after its loop, and the status still gets the state `Error` and the message
+        // `thread panicked`.
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let server = start_plain(config(INPUT_TEXT, &[OUTPUT_TEXT]), input, vec![output]);
+        for probe in [&input_probe, &output_probe] {
+            probe.message_hold.store(true, Ordering::SeqCst);
+        }
+        wait_until("waits in message", || {
+            input_probe.message_waits.load(Ordering::SeqCst) >= 1
+                && output_probe.message_waits.load(Ordering::SeqCst) >= 1
+        });
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        for probe in [&input_probe, &output_probe] {
+            probe.panic_state.store(true, Ordering::SeqCst);
+            probe.message_hold.store(false, Ordering::SeqCst);
+        }
+        let status = stopper.join().expect("stop thread");
+        for stream in &status.streams {
+            assert_eq!(stream.state, StreamState::Error);
+            assert_eq!(stream.message.as_deref(), Some("thread panicked"));
+        }
+    }
+
+    #[test]
+    fn blocks_read_at_the_stop_are_counted() {
+        // The input and the read back of output 1 wait in `read` on one gate, each with
+        // two blocks to give. The stop flag is set, then the gate opens: each read gives
+        // a block after the stop, and no thread reads again. No block is written after
+        // the stop (KD-SV4), and each is in the counts of every stream that it goes to.
+        // C does not write an input block that it reads after the stop either
+        // (`src/streamsvr.c` line 507).
+        let gate = Gate::closed();
+        let (mut input, input_probe) = test_stream();
+        input.read_gate = Some(Arc::clone(&gate));
+        let (mut output, output_probe) = test_stream();
+        output.read_gate = Some(Arc::clone(&gate));
+        let (input_log, input_log_probe) = test_stream();
+        let (output_log, output_log_probe) = test_stream();
+        input_probe.give(&block(1));
+        input_probe.give(&block(3));
+        output_probe.give(&block(2));
+        output_probe.give(&block(4));
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.relay_back = Some(1);
+        let logs = vec![Some(boxed(input_log)), Some(boxed(output_log))];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        wait_until("reads at the gate", || {
+            input_probe.read_calls.load(Ordering::SeqCst) == 1
+                && output_probe.read_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || server.stop());
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        gate.open();
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(status.streams[0].bytes_read, TEST_BLOCK as u64);
+        assert_eq!(status.streams[1].bytes_read, TEST_BLOCK as u64);
+        assert_eq!(input_probe.to_read.lock().unwrap().len(), 1);
+        assert_eq!(output_probe.to_read.lock().unwrap().len(), 1);
+        for probe in [
+            &input_probe,
+            &output_probe,
+            &input_log_probe,
+            &output_log_probe,
+        ] {
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        }
+        assert_sums(&status, Some(1));
+    }
+
+    #[test]
+    fn file_input_waiting_at_the_stop_counts_every_block() {
+        // A file input waits for room in the full queue of output 1, whose first write
+        // waits on the gate. The stop flag is set, then the gate opens: the input gives
+        // the block that it holds and reads no more. Output 1 writes no block after the
+        // stop and counts each one as dropped.
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let server = start_plain(config("file://in", &[OUTPUT_TEXT]), input, vec![slow]);
+        input_probe.give(&block(1));
+        wait_until("write 1", || {
+            slow_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let (list, _) = blocks(2, QUEUE_BLOCKS + 3);
+        input_probe.give_all(list);
+        let read_before_wait = QUEUE_BLOCKS + 2;
+        wait_until("the queue is full", || {
+            input_probe.blocks_read.load(Ordering::SeqCst) >= read_before_wait
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        let stop_flag = Arc::clone(&server.stop);
+        let stopper = std::thread::spawn(move || {
+            let status = server.stop();
+            flag.store(true, Ordering::SeqCst);
+            status
+        });
+        wait_until("stop flag", || stop_flag.load(Ordering::SeqCst));
+        gate.open();
+        wait_until("stop returned", || done.load(Ordering::SeqCst));
+        let status = stopper.join().expect("stop thread");
+        assert_eq!(
+            input_probe.blocks_read.load(Ordering::SeqCst),
+            read_before_wait
+        );
+        assert_eq!(input_probe.to_read.lock().unwrap().len(), 1);
+        assert_eq!(slow_probe.write_calls.load(Ordering::SeqCst), 1);
+        let read = (read_before_wait * TEST_BLOCK) as u64;
+        assert_eq!(status.streams[0].bytes_read, read);
+        assert_eq!(status.streams[1].bytes_written, TEST_BLOCK as u64);
+        assert_sums(&status, None);
+    }
+
+    #[test]
+    fn read_back_drops_for_full_queues_whatever_the_input() {
+        // A file input. The log of output 1 and the relay back write of the input wait
+        // on gates in their first write. Output 1 then reads back 8 blocks more than a
+        // queue holds: the queue of the log and the relay back queue each drop those 8
+        // blocks, and the output thread does not wait. C writes read back bytes at
+        // once (`src/streamsvr.c` lines 533-537).
+        let (mut input, input_probe) = test_stream();
+        let relay_gate = Gate::closed();
+        input.gate = Some((1, Arc::clone(&relay_gate)));
+        let (output, output_probe) = test_stream();
+        let (mut log, log_probe) = test_stream();
+        let log_gate = Gate::closed();
+        log.gate = Some((1, Arc::clone(&log_gate)));
+        let mut config = config("file://in", &[OUTPUT_TEXT]);
+        config.relay_back = Some(1);
+        let logs = vec![None, Some(boxed(log))];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        output_probe.give(&block(1));
+        wait_until("first writes", || {
+            log_probe.write_calls.load(Ordering::SeqCst) == 1
+                && input_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let extra = 8;
+        let (list, _) = blocks(2, QUEUE_BLOCKS + extra + 1);
+        let mark = output_probe.give_all(list);
+        wait_until("output 1 read back all", || {
+            output_probe.empty_reads.load(Ordering::SeqCst) > mark
+        });
+        let dropped = (extra * TEST_BLOCK) as u64;
+        let status = server.status();
+        assert_eq!(
+            status.logs[1].as_ref().map(|log| log.dropped),
+            Some(dropped)
+        );
+        assert_eq!(status.streams[0].dropped, dropped);
+        log_gate.open();
+        relay_gate.open();
+        let status = server.stop();
+        assert_sums(&status, Some(1));
+    }
+}
