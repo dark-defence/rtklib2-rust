@@ -1222,4 +1222,140 @@ mod tests {
             RtkEvent::LargeResidual { sigma, .. } if sigma == 0.0
         ));
     }
+
+    /// A record with every measured value of the first frequency.
+    fn full_record(satellite: Satellite) -> SatObs {
+        let mut obs = record(satellite, 2.0e7);
+        obs.signals[0].phase = Some(1.0e5);
+        obs.signals[0].doppler = Some(100.0);
+        obs.signals[0].snr = Some(40.0);
+        obs
+    }
+
+    /// Known difference D20: a value that is not finite in a record of the systems, or in the
+    /// base position, is refused before any step, and the engine stays as it was.
+    #[test]
+    fn a_value_that_is_not_finite_is_refused_before_any_step() {
+        type Change = fn(&mut ObsEpoch, &mut ObsEpoch, &mut [f64; 3]);
+        let changes: [Change; 10] = [
+            |r, _, _| r.satellites[0].signals[0].phase = Some(f64::NAN),
+            |r, _, _| r.satellites[0].signals[0].pseudorange = Some(f64::INFINITY),
+            |r, _, _| r.satellites[0].signals[0].doppler = Some(f64::NEG_INFINITY),
+            |r, _, _| r.satellites[0].signals[0].doppler = Some(1e300),
+            |r, _, _| r.satellites[0].signals[0].snr = Some(f64::NAN),
+            |_, b, _| b.satellites[0].signals[0].phase = Some(f64::NEG_INFINITY),
+            |_, b, _| b.satellites[0].signals[0].pseudorange = Some(f64::NAN),
+            |_, _, p| p[1] = f64::NAN,
+            |r, _, _| r.time = r.time + f64::NAN,
+            |_, b, _| b.time = b.time + f64::INFINITY,
+        ];
+        for change in changes {
+            let mut rtk = Rtk::new(gps_only()).unwrap();
+            rtk.states.init(StateKey::Position(0), 1.0, 900.0);
+            rtk.tt = 30.0;
+            rtk.solution.time = Some(start());
+            rtk.events.push(RtkEvent::FilterError);
+            let mut expected = rtk.clone();
+            expected.events = alloc::vec![RtkEvent::NotFinite];
+            let mut rover = epoch(start(), alloc::vec![full_record(sat(System::Gps, 3))]);
+            let mut base = rover.clone();
+            let mut position = BASE;
+            change(&mut rover, &mut base, &mut position);
+            let result = rtk.solve(&rover, &base, &position, &empty_nav());
+            assert_eq!(result, Err(Error::NotFinite));
+            assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
+            assert!(rtk.double_differences().is_empty());
+            assert!(rtk.baseline_residuals().is_empty());
+            assert_eq!(alloc::format!("{rtk:?}"), alloc::format!("{expected:?}"));
+        }
+    }
+
+    /// A value that is not finite in a record of a system that is not in the options is not
+    /// read: `procpos` drops that record first (`src/postpos.c:457-460`).
+    #[test]
+    fn a_value_of_a_system_that_is_not_used_is_not_read() {
+        let mut rtk = Rtk::new(gps_only()).unwrap();
+        let mut galileo = full_record(sat(System::Galileo, 5));
+        galileo.signals[0].phase = Some(f64::NAN);
+        let rover = epoch(
+            start(),
+            alloc::vec![full_record(sat(System::Gps, 3)), galileo],
+        );
+        let result = rtk.solve(&rover, &rover, &BASE, &empty_nav());
+        assert_ne!(result, Err(Error::NotFinite));
+        assert!(!rtk.events().contains(&RtkEvent::NotFinite));
+    }
+
+    /// Known difference D20, end check: a state that is NaN at the end of the call gives
+    /// `NotFinite`, and the engine is as before the call (without the refusal, line 2382
+    /// would set the solution time).
+    #[test]
+    fn a_call_that_ends_with_a_value_that_is_not_finite_is_refused() {
+        let mut rtk = Rtk::new(gps_only()).unwrap();
+        rtk.states.init(StateKey::Position(0), 1.0, f64::NAN);
+        let mut expected = rtk.clone();
+        expected.events = alloc::vec![RtkEvent::NotFinite];
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
+        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        assert_eq!(result, Err(Error::NotFinite));
+        assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
+        assert_eq!(rtk.solution.time, None);
+        assert_eq!(alloc::format!("{rtk:?}"), alloc::format!("{expected:?}"));
+    }
+
+    /// Known difference D20: the check of the solution copy reads every value.
+    #[test]
+    fn the_solution_copy_check_reads_every_value() {
+        let good = SolutionCopy::default();
+        assert!(good.is_finite());
+        let velocity = Velocity {
+            ecef: [1.0, 2.0, 3.0],
+            covariance: [[0.0; 3]; 3],
+            clock_drift: Some(0.0),
+        };
+        let with_velocity = SolutionCopy {
+            writer: VelocityWriter::SinglePoint(velocity),
+            ..SolutionCopy::default()
+        };
+        assert!(with_velocity.is_finite());
+        let bad = f64::NAN;
+        let mut cases: Vec<SolutionCopy> = Vec::new();
+        let mut copy = |change: &dyn Fn(&mut SolutionCopy)| {
+            let mut value = good.clone();
+            change(&mut value);
+            cases.push(value);
+        };
+        copy(&|c| c.time = Some(start() + bad));
+        copy(&|c| c.rr[5] = f64::INFINITY);
+        copy(&|c| c.covariance[2][1] = bad);
+        copy(&|c| c.velocity_covariance[0][0] = f64::INFINITY);
+        copy(&|c| c.clock_bias = bad);
+        copy(&|c| {
+            c.time_offsets.push(TimeOffset {
+                system: System::Galileo,
+                offset: f64::INFINITY,
+            })
+        });
+        copy(&|c| c.age = f32::NAN);
+        let single = |velocity: Velocity| SolutionCopy {
+            writer: VelocityWriter::SinglePoint(velocity),
+            ..SolutionCopy::default()
+        };
+        cases.push(single(Velocity {
+            clock_drift: Some(bad),
+            ..velocity
+        }));
+        cases.push(single(Velocity {
+            ecef: [bad, 2.0, 3.0],
+            ..velocity
+        }));
+        cases.push(single(Velocity {
+            covariance: [[0.0, 0.0, 0.0], [0.0, 0.0, bad], [0.0, 0.0, 0.0]],
+            ..velocity
+        }));
+        for case in cases {
+            assert!(!case.is_finite(), "{case:?}");
+        }
+    }
 }
