@@ -52,10 +52,6 @@
 //! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
 //!   [`Rtcm3Decoder`]).
 //!
-//! The 2 bits `M` of 1020 are read right after the 4 bits `FT` (`src/rtcm3.c:924`), where the
-//! standard has the 11 bits `NT` (day number). The port reads the same bits, so the bits 7
-//! and 8 of the `flags` of a GLONASS record hold the top bits of `NT`, as in C.
-//!
 //! A 1019 record with a PRN of 40 or more is an SBAS satellite (PRN + 80), as in C
 //! (`src/rtcm3.c:851-852`).
 //!

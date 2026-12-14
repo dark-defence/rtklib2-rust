@@ -42,7 +42,7 @@
 //! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
 //!   the C library); no panic.
 //! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
-//! * K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides toward zero;
+//! * K4: [`rtklib2_core::time::Time::to_calendar`] and [`rtklib2_core::time::Time::to_gps_week`] floor, C divides toward zero;
 //!   differ before 1970 (calendar), before 1980-01-06 (GPS week of `ttr`, frame time of
 //!   GLONASS) and before 2006 (BeiDou week).
 
@@ -538,7 +538,7 @@ fn write_lines(out: &mut impl Write, sep: &str, lines: &[&[f64]]) -> Result<(), 
 /// and BeiDou from 3.02, NavIC from 3.03, GPS in version 2 form up to 2.99 and in version
 /// 3 form from 3.00.
 ///
-/// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
+/// Known difference K4: [`rtklib2_core::time::Time::to_calendar`] and [`rtklib2_core::time::Time::to_gps_week`] floor, C divides
 /// toward zero; they differ only before 1970 (calendar), before 1980-01-06 (GPS week of
 /// `ttr`) and before 2006 (BeiDou week).
 pub fn write_ephemeris(
@@ -626,7 +626,7 @@ pub fn write_ephemeris(
 /// flags, `dtaun`, accuracy and extended health (`2989-2995`); a value that the record
 /// has not is 0.
 ///
-/// Known difference K4: [`Time::to_calendar`] and [`Time::to_gps_week`] floor, C divides
+/// Known difference K4: [`rtklib2_core::time::Time::to_calendar`] and [`rtklib2_core::time::Time::to_gps_week`] floor, C divides
 /// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (week of
 /// the frame time).
 pub fn write_glonass_ephemeris(

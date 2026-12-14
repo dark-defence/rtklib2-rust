@@ -21,6 +21,11 @@
 //! A field value that is NaN or infinite, or whose rounded value does not fit the 32-bit
 //! integer of C, gives an error (KD-RW7 of [`Rtcm3Encoder`]).
 //!
+//! A time of clock before the origin of its week count (1980-01-06 for GPS, QZSS and
+//! Galileo, 2006-01-01 for BeiDou) and a GLONASS time before 1970 give other fields than
+//! C: known difference K4 of `rtklib2_core::time::Time` (`to_gps_week`, `to_bdt_week`,
+//! `to_calendar`).
+//!
 //! The 1020 encoder writes the leap-year day number `NT` (11 bits) before the 2 bits `M`
 //! (`src/rtcm3e.c:968-969`), and the bit `ln` from the bit 2 of the health, the bit that
 //! `Cn_a` also reads (`929-930`), as C does. The decoder puts `ln` at the bit 3
@@ -455,8 +460,8 @@ impl Rtcm3Encoder {
         writer.unsigned(4, eph.sva.unwrap_or(0) as u32);
         writer.unsigned(11, nt as u32);
         writer.unsigned(2, (flags >> 7) & 3);
-        // The additional data flag, `NA`, `tauc`, `N4`, `taugps`, `ln` and 7 reserved bits are 0
-        // (`src/rtcm3e.c:970-976`).
+        // The additional data flag, `NA`, `tauc`, `N4`, `taugps`, `ln` and 7 reserved bits
+        // are 0 (`src/rtcm3e.c:970-976`).
         writer.unsigned(1, 0);
         writer.unsigned(11, 0);
         writer.unsigned(32, 0);
@@ -923,8 +928,8 @@ mod tests {
         assert!(written(&mut encoder).is_empty());
     }
 
-    /// A Galileo record goes to the table of 1045 when its `code` has the F/NAV bit 1 or bit 8,
-    /// else to the table of 1046 (`util/rnx2rtcm/rnx2rtcm.c:136`).
+    /// A Galileo record goes to the table of 1045 when its `code` has the F/NAV bit 1 or
+    /// bit 8, else to the table of 1046 (`util/rnx2rtcm/rnx2rtcm.c:136`).
     #[test]
     fn galileo_code_selects_the_message() {
         for (code, expected) in [
@@ -943,10 +948,11 @@ mod tests {
         }
     }
 
-    /// The payload of each message has the number and the bits of its body (the sizes that
-    /// the decoders check, `src/rtcm3.c:815`, `1234`, `1310`, `1389`, `1468`), then zero bits
-    /// up to a whole byte: 1042 has 12 + 499 = 511 bits (1 bit of padding), 1044 has
-    /// 12 + 473 = 485 bits (3 bits).
+    /// The payload of each message has the number and the bits of its body, then zero bits
+    /// up to a whole byte. Its byte count is the one of the size that the decoders check
+    /// (`src/rtcm3.c:815`, `1234`, `1310`, `1389`, `1468`): 1042 has 12 + 499 = 511 bits (1
+    /// bit of padding), 1044 has 12 + 473 = 485 bits (3 bits), and 1046 writes 12 + 490 bits
+    /// (`src/rtcm3e.c:1265-1295`) where the decoder checks 492, both 63 bytes.
     #[test]
     fn payload_has_the_bits_of_the_body() {
         for (number, system, prn, body, code) in [
@@ -983,9 +989,9 @@ mod tests {
         assert_eq!(written(&mut encoder), vec![TYPE_1019]);
     }
 
-    /// KD-RW7: a value that is NaN or does not fit the 32-bit integer is an error with the
-    /// reason of the value, and no frame. C has no value there (the cast is undefined). With
-    /// `e = 1.0` the field is 1.0 / 2^-33 = 2^33, above `u32::MAX`.
+    /// A value that is NaN or does not fit the 32-bit integer is an error with the reason of
+    /// the value, and no frame (KD-RW7 of `Rtcm3Encoder`). C has no value there (the cast is
+    /// undefined). With `e = 1.0` the field is 1.0 / `P2_33`, about 2^33, above `u32::MAX`.
     #[test]
     fn value_not_finite_or_above_32_bits_is_an_error() {
         for e in [f64::NAN, 1.0] {

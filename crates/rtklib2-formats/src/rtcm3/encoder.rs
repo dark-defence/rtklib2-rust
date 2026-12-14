@@ -31,8 +31,9 @@ const REASON_NUMBER: &str = "no encoder for this message number";
 /// (`src/rtcm3e.c:826-828`, `897-899`).
 pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite for this message";
 
-/// Encodes RTCM 3 messages. It holds the state that C keeps in one `rtcm_t` for encoding,
-/// the station id and the station data, and writes a message as a [`Rtcm3Frame`].
+/// Encodes RTCM 3 messages. It holds the state that C keeps in one `rtcm_t` for encoding:
+/// the station id, the station data and the last ephemeris records. It writes a message
+/// as a [`Rtcm3Frame`].
 ///
 /// A new encoder has the station id 0 and [`StationInfo::default`] (C `init_rtcm`,
 /// `src/rtcm.c:66-135`). The id of the encoder is the one that is written, as C
@@ -100,7 +101,11 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   the 32-bit integer of C (`int`, and `uint32_t` for `e` and the square root of `a`), gives
 ///   [`Error::Rtcm3`] and no frame. C casts such a value (`ROUND` and `ROUND_U`,
 ///   `src/rtcm3e.c:62-63`); the result of that cast is undefined in C. A value that fits the
-///   integer but not its field keeps the low bits of the field, as in C.
+///   integer but not its field is written as C writes it: the low bits of the field, and in
+///   a signed field the sign bit of the value (`setbits`, `src/rtkcmn.c:878-882`). A week or
+///   a GLONASS channel so near the `i32` limits that the `int` arithmetic of C overflows
+///   (undefined in C; `src/rtcm3e.c:900`, `1168`, `1238`) keeps the low bits of the exact
+///   result.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
@@ -185,10 +190,11 @@ impl Rtcm3Encoder {
     /// `gen_rtcm3`); station and ephemeris messages do not write it.
     ///
     /// Gives [`Error::Rtcm3`] for a number with no encoder, for an ephemeris message with no
-    /// record to write, for a station position that messages 1005 and 1006 cannot write
-    /// (KD-RW2), and for a payload above 1023 bytes.
+    /// record to write or with a value of KD-RW7, for a station position that messages 1005
+    /// and 1006 cannot write (KD-RW2), and for a payload above 1023 bytes.
     pub fn encode(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
-        // C uses `sync` in the station encoders only for the trace (`src/rtcm3e.c:532`).
+        // C uses `sync` in the station and ephemeris encoders only for the trace
+        // (`src/rtcm3e.c:532`, `824`).
         let _ = sync;
         let mut writer = BitWriter::new();
         match number {
