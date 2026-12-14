@@ -1,8 +1,9 @@
 //! NTRIP 1.0 client for one connection: source table and stream.
 //!
 //! The message code (request texts, answers, source table, base64) is
-//! [`rtklib2_formats::ntrip`]; this module only runs it over one TCP connection. It
-//! has no reconnect: a stream that connects again is not ported yet.
+//! [`rtklib2_formats::ntrip`]; this module only runs it over one TCP connection.
+//! [`NtripClient`] is the blocking client. [`NtripClientStream`] is the same client as a
+//! [`ByteStream`]: it connects and asks again after a close, as C `str2str` does.
 //!
 //! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
 //! caster address, the default port and the proxy; it opens no connection
@@ -85,9 +86,12 @@ use rtklib2_formats::ntrip::{
 pub use rtklib2_formats::ntrip::{Refusal, SourceTableEntry};
 
 use crate::Error;
-use crate::path::plain_tcp;
+use crate::path::{NtripPath, plain_tcp};
 use crate::read_result::map_read_result;
-use crate::tcp::{MIN_READ_TIMEOUT, deadline_after, io_error, tcp_connect, write_before};
+use crate::stream::{Activity, ByteStream, POLL_TIME, StreamOptions, StreamState};
+use crate::tcp::{
+    MIN_READ_TIMEOUT, TcpClientStream, deadline_after, io_error, tcp_connect, write_before,
+};
 
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_millis(50);
@@ -103,6 +107,20 @@ pub const MAX_SOURCE_TABLE: usize = 4 * 1024 * 1024;
 
 /// Size of one read of the answer and of the source table.
 const HANDSHAKE_READ_SIZE: usize = 4096;
+
+/// Most answer bytes that [`NtripClientStream`] keeps: `NTRIP_MAXRSP` is 32768
+/// (`src/stream.c` line 111) and `waitntrip` reads at most `NTRIP_MAXRSP-nb-1` bytes
+/// (line 1755).
+const ANSWER_LIMIT: usize = 32_767;
+
+/// Status text when the caster sent the source table to a request with a mountpoint
+/// (`src/stream.c` line 1704).
+const NO_MOUNTPOINT_TEXT: &str = "no mountp. reconnect...";
+/// Status text when the answer is too long (`src/stream.c` line 1725).
+const OVERFLOW_TEXT: &str = "response overflow";
+/// Status text of a source table answer to an empty mountpoint (`src/stream.c` line
+/// 1700).
+const SOURCE_TABLE_TEXT: &str = "source table received";
 
 /// Settings of one NTRIP 1.0 client connection.
 ///
@@ -407,4 +425,89 @@ pub fn source_table(
     // The table text is the body (KD-NC3).
     let text = String::from_utf8_lossy(source_table_body(&received[header_len..]));
     parse_source_table(&text).map_err(Error::SourceTable)
+}
+
+/// Where the client is in the request and answer (C `ntrip->state`, 0 to 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// The request is not sent (C 0).
+    Request,
+    /// The request is sent, the answer is not decided (C 1).
+    Answer,
+    /// The answer is good: bytes are stream data (C 2).
+    Ready,
+}
+
+/// An NTRIP 1.0 client as a [`ByteStream`] (C `ntrip_t` of type client, `openntrip`,
+/// `waitntrip`, `readntrip`, `writentrip` and `statentrip`, `src/stream.c` lines 1767,
+/// 1736, 1816, 1840 and 1849).
+///
+/// It is made on a [`TcpClientStream`]: that stream connects, waits the reconnect
+/// interval and gives the status text. At each `read` and `write` the client sends the
+/// request when the TCP connection is new, and reads the answer; after the answer it
+/// hands out the bytes that came with it and then the stream data. A close by the
+/// caster, a refusal and a source table answer to a request with a mountpoint end the
+/// connection; the next calls connect again after the reconnect interval and send the
+/// request again. After an answer `SOURCETABLE 200 OK` to a request with a mountpoint
+/// the interval grows as in C (`Reconnect::grow`).
+///
+/// With a proxy in the options the TCP connection goes to the proxy and the request
+/// holds the full caster URL. The client makes no lookup and no connect of its own.
+/// Known differences: KD-NC2 (agent text), KD-NC4 (proxy text) and the ones of
+/// [`TcpClientStream`] in [`crate::tcp`]. The state is `Waiting` as soon as the
+/// connection is lost; C keeps 2 until its next call (`statentrip`, line 1851).
+#[derive(Debug)]
+pub struct NtripClientStream {
+    tcp: TcpClientStream,
+    /// The request, made once at open.
+    request: Vec<u8>,
+    /// Host of the TCP connection, for the status text (C `svr.saddr`).
+    tcp_host: String,
+    mountpoint: String,
+    phase: Phase,
+    /// Answer bytes, then the bytes that came with the answer (C `ntrip->buff`).
+    buffer: Vec<u8>,
+    activity: Activity,
+}
+
+impl NtripClientStream {
+    /// Makes the stream. It connects at its first `read` or `write`. The default port
+    /// is 2101; `options.proxy` makes the connection go to the proxy.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPathPart`] and [`Error::InvalidPort`] for a bad proxy text,
+    /// [`Error::NtripRequest`] when a text of the request holds a CR, an LF or a 0 byte,
+    /// [`Error::Io`] when the timeout of `options` is too large.
+    pub fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
+        let mut settings = NtripSettings::new(&path.host, &path.mountpoint);
+        settings.port = path.port.unwrap_or(DEFAULT_CLIENT_PORT);
+        let proxy = options.proxy.as_deref().filter(|text| !text.is_empty());
+        let (tcp_host, tcp_port, url) = match proxy {
+            Some(text) => {
+                let (host, port) = plain_tcp(text, true)?;
+                let port_text = settings.port.to_string();
+                let url = proxy_url(&settings.host, Some(&port_text), DEFAULT_CLIENT_PORT);
+                (host, port, Some(url))
+            }
+            None => (settings.host.clone(), settings.port, None),
+        };
+        let request = client_request(
+            &settings.mountpoint,
+            &path.user,
+            &path.password,
+            &settings.agent,
+            url.as_deref(),
+        )
+        .map_err(Error::NtripRequest)?;
+        Ok(NtripClientStream {
+            tcp: TcpClientStream::new(&tcp_host, tcp_port, options)?,
+            request,
+            tcp_host,
+            mountpoint: settings.mountpoint,
+            phase: Phase::Request,
+            buffer: Vec::new(),
+            activity: Activity::default(),
+        })
+    }
 }
