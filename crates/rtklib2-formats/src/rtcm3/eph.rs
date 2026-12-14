@@ -56,6 +56,7 @@ use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::navmsg::bits::{Cursor, SC2RAD, p2_neg};
+use crate::navmsg::galileo_inav::inav_health;
 use crate::navmsg::gps_lnav::full_week;
 use alloc::collections::BTreeMap;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
@@ -607,7 +608,7 @@ impl Rtcm3Decoder {
             let e1_hs = f.unsigned(2)?;
             let e1_dvs = f.unsigned(1)?;
             (
-                (e5b_hs << 7) + (e5b_dvs << 6) + (e1_hs << 1) + e1_dvs,
+                inav_health(e5b_hs, e5b_dvs, e1_hs, e1_dvs),
                 INAV_CODE,
                 bgd_e5b,
             )

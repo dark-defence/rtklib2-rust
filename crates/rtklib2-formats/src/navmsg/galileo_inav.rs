@@ -226,6 +226,12 @@ const CODE_SOURCE_E1: i32 = 1 << 0;
 /// The `iodc` of a record: 0 (KE6).
 const IODC_NOT_USED: i32 = 0;
 
+/// The health of an I/NAV record: C `(e5b_hs<<7)|(e5b_dvs<<6)|(e1b_hs<<1)|e1b_dvs`
+/// (`src/rcvraw.c:328`). The RTCM 3 message 1046 has the same rule (`src/rtcm3.c:1449`).
+pub(crate) fn inav_health(e5b_hs: u32, e5b_dvs: u32, e1b_hs: u32, e1b_dvs: u32) -> u32 {
+    (e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs
+}
+
 const P2_5: f64 = p2_neg(5);
 const P2_19: f64 = p2_neg(19);
 const P2_29: f64 = p2_neg(29);
@@ -332,8 +338,7 @@ fn decode_ephemeris(words: &Words) -> Option<Ephemeris> {
         iode: i32::try_from(iod_nav1).ok()?,
         iodc: IODC_NOT_USED,
         sva: u8::try_from(sva).ok()?,
-        // `src/rcvraw.c:328`.
-        svh: (e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs,
+        svh: inav_health(e5b_hs, e5b_dvs, e1b_hs, e1b_dvs),
         week,
         code: CODE_INAV_CLOCK | CODE_SOURCE_E1,
         flag: 0,
