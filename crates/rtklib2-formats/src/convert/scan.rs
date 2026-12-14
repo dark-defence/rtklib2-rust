@@ -466,8 +466,10 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
 /// store: they start with no record (C clears the ephemerides after the scan, and the new
 /// decoder has none) and with the ionosphere of the end of the scan (`init_raw` does not
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
-/// with the default options and the systems of the converter, from the position 0; the
-/// first solution that succeeds gives the position, else it is 0, 0, 0.
+/// with the default options and the systems of the converter, from the position 0, on the
+/// signal of slot 0 of each satellite (`slot_0_only`); the first solution that succeeds
+/// gives the position, else it is 0, 0, 0. SBAS satellites are not used (KD-CS2 of
+/// `scan`).
 fn approx_position(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
