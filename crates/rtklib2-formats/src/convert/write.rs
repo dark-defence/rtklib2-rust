@@ -74,6 +74,17 @@ pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut 
     }
 }
 
+/// Sorts the satellites of an epoch by the satellite number of C. C: `cmpobs`,
+/// `src/convrnx.c:1032-1036`, in `qsort` of `convobs` (`src/convrnx.c:1083-1085`); the
+/// order of [`Satellite`] is the order of `satno` (`src/rtkcmn.c:398-430`). A satellite
+/// occurs once in an epoch, so the order is complete.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
+    epoch
+        .satellites
+        .sort_by_key(|satellite| satellite.satellite);
+}
+
 #[cfg(test)]
 mod tests {
     use rtklib2_core::obs::{SatObs, SignalObs};
@@ -150,5 +161,44 @@ mod tests {
         let mut with_phase = epoch(vec![one(g05, vec![signal(Code::L2L, Some(1.0), 0)])]);
         restore_slips(&mut slips, format, &mut with_phase);
         assert_eq!(with_phase.satellites[0].signals[0].lli, LLI_SLIP);
+    }
+
+    #[test]
+    fn sort_satellites_follows_the_c_numbers() {
+        // `satno` order (`src/rtkcmn.c:398-430`): GPS, GLONASS, Galileo, QZSS, BeiDou,
+        // NavIC, SBAS; `cmpobs` compares `sat` (`src/convrnx.c:1032-1036`)
+        let order = [
+            (System::Sbas, 129),
+            (System::BeiDou, 1),
+            (System::Gps, 18),
+            (System::Navic, 1),
+            (System::Galileo, 5),
+            (System::Qzss, 193),
+            (System::Glonass, 1),
+        ];
+        let mut input = epoch(
+            order
+                .iter()
+                .map(|&(system, prn)| one(sat(system, prn), Vec::new()))
+                .collect(),
+        );
+        sort_satellites(&mut input);
+        let found: Vec<(System, u8)> = input
+            .satellites
+            .iter()
+            .map(|s| (s.satellite.system(), s.satellite.prn()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (System::Gps, 18),
+                (System::Glonass, 1),
+                (System::Galileo, 5),
+                (System::Qzss, 193),
+                (System::BeiDou, 1),
+                (System::Navic, 1),
+                (System::Sbas, 129),
+            ]
+        );
     }
 }
