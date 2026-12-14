@@ -273,8 +273,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::stream::test_support::assert_active_since;
 
-    const DEADLINE: Duration = Duration::from_secs(5);
+    /// How long a test waits for data or an end. Wide: a loaded runner can stop a test
+    /// for seconds, and a wait ends as soon as the thing comes.
+    const DEADLINE: Duration = Duration::from_secs(10);
 
     // A reader on 10 bytes: the bytes, then `Ok(0)`, `Closed`, `end of input`.
     #[test]
@@ -316,7 +319,7 @@ mod tests {
             received.extend_from_slice(&buffer[..count]);
         }
         assert_eq!(received, [1, 2, 3]);
-        assert_eq!(stream.state(), StreamState::Active);
+        assert_active_since(stream.state(), start);
         drop(writer);
         let start = Instant::now();
         while stream.state() != StreamState::Closed {
@@ -445,17 +448,24 @@ mod tests {
         }
     }
 
-    // A reader that never has data is not read in a tight loop. After the first call,
-    // 200 ms with a wait of 10 ms per call make about 20 calls; a spinning thread makes
-    // thousands (limit 100). The lower limit is not tested: a slow runner may be late.
+    // A reader that never has data is not read in a tight loop: the thread waits 10 ms
+    // (`POLL_TIME`) after each empty read; a spinning thread makes thousands of reads
+    // in 200 ms. Limit: fewer reads than one per 2 ms of the measured time, so a sleep
+    // that wakes late makes the limit larger, not the test fail. The lower limit is not
+    // tested: a slow runner may be late.
     #[test]
     fn stdin_reader_waits_between_empty_reads() {
+        /// Shortest mean time between two reads that the test takes.
+        const SHORTEST_GAP: Duration = Duration::from_millis(2);
         let (stream, calls, dropped) = idle_stream();
         wait_for("no first read", || calls.load(Ordering::Relaxed) > 0);
+        let start = Instant::now();
         let first = calls.load(Ordering::Relaxed);
         thread::sleep(Duration::from_millis(200));
         let delta = calls.load(Ordering::Relaxed) - first;
-        assert!(delta < 100, "{delta} reads in 200 ms");
+        let window = start.elapsed();
+        let limit = window.as_millis() / SHORTEST_GAP.as_millis();
+        assert!((delta as u128) < limit, "{delta} reads in {window:?}");
         drop(stream);
         wait_for("thread did not end", || dropped.load(Ordering::Relaxed));
     }
@@ -501,11 +511,12 @@ mod tests {
         let recorder = Recorder::default();
         let mut stream = StdoutStream::from_writer(recorder.clone());
         assert_eq!(stream.state(), StreamState::Connected);
+        let before = Instant::now();
         assert_eq!(stream.write(&[1, 2, 3]).unwrap(), 3);
         assert_eq!(*recorder.flushed.lock().unwrap(), [1, 2, 3]);
         assert_eq!(stream.write(&[4]).unwrap(), 1);
         assert_eq!(*recorder.flushed.lock().unwrap(), [1, 2, 3, 4]);
-        assert_eq!(stream.state(), StreamState::Active);
+        assert_active_since(stream.state(), before);
         let mut buffer = [0u8; 4];
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
