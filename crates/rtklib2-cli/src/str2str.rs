@@ -23,9 +23,12 @@
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
 //!   not name (lines 48-133).
-//! - KD-CL3: the line `q` on standard input stops the program when standard input
-//!   is not the input stream; the end of standard input stops nothing. C stops only
-//!   on a signal (`app/consapp/str2str/str2str.c` lines 411-412 and 437).
+//! - KD-CL3: the program stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
+//!   (`app/consapp/str2str/str2str.c` lines 411-413). It looks at the stop every
+//!   100 ms while it waits between two status lines; C looks once per status line
+//!   (lines 437 and 450), so C can stop up to `-d` ms later. A failure to set the
+//!   signal handlers stops the program with exit code 1 before the line
+//!   `stream server start`; C does not check `signal`.
 //! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
 //!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
 //!   line has no length limit; C writes it into a buffer of 1024 bytes with no bound
@@ -33,10 +36,11 @@
 //!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`.
 
 use std::fmt;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::process::ExitCode;
-use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
@@ -52,11 +56,13 @@ pub(crate) const HELP_TEXT: &str = "
 
  Input data from a stream and divide and output them to multiple streams.
  The input stream can be serial, tcp client, tcp server or a file. The output
- stream can be serial, tcp client, tcp server or a file. To stop it, type q and
- Enter, when the input is not stdin. To specify the log file use the -log
- option before a respective -in or -out option, and the streams should have
- separate log files. If the options -in or -out are omitted then stdin for
- input or stdout for output are used. Command options are as follows.
+ stream can be serial, tcp client, tcp server or a file. rtklib2 str2str is a
+ resident type application. To stop it, type Ctrl-C in the console if run in
+ the foreground or send the signal SIGINT or SIGTERM to a background process.
+ To specify the log file use the -log option before a respective -in or -out
+ option, and the streams should have separate log files. If the options -in
+ or -out are omitted then stdin for input or stdout for output are used.
+ Command options are as follows.
 
  -in  stream       input  stream path
  -out stream       output stream path
@@ -294,23 +300,41 @@ pub(crate) fn next_message(last: &str, new: &str) -> String {
     if new.is_empty() { last } else { new }.to_owned()
 }
 
-/// Reads lines from `reader` and sends one message when a line is `q` (a line end
-/// `\n` or `\r\n` is cut). The end of the input or a read error ends the watch and
-/// sends nothing, so the end of standard input stops no server.
-fn watch_for_q<R: BufRead>(mut reader: R, stop: &Sender<()>) {
-    let mut line = String::new();
+/// Pause between two looks at the stop flag while the program waits for the next
+/// status line. Start value, not tested.
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+/// Waits up to `interval` for the stop flag. Gives `true` when the flag is set.
+fn wait_for_stop(stop: &AtomicBool, interval: Duration) -> bool {
+    let start = Instant::now();
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
+        if stop.load(Ordering::SeqCst) {
+            return true;
         }
-        let text = line.strip_suffix('\n').unwrap_or(&line);
-        if text.strip_suffix('\r').unwrap_or(text) == "q" {
-            let _ = stop.send(());
-            return;
+        let elapsed = start.elapsed();
+        if elapsed >= interval {
+            return false;
         }
+        std::thread::sleep(STOP_POLL.min(interval - elapsed));
     }
+}
+
+/// Sets `stop` on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
+/// (`app/consapp/str2str/str2str.c` lines 411-413). The Rust runtime ignores `SIGPIPE`
+/// already (line 414). On Windows, Ctrl-C gives `SIGINT`; `SIGHUP` does not exist
+/// there.
+fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    use signal_hook::flag::register;
+    register(SIGINT, Arc::clone(stop))?;
+    register(SIGTERM, Arc::clone(stop))?;
+    // A flag that nothing reads, so `SIGHUP` stops nothing.
+    #[cfg(unix)]
+    register(
+        signal_hook::consts::SIGHUP,
+        Arc::new(AtomicBool::new(false)),
+    )?;
+    Ok(())
 }
 
 /// The time of a status line: the UTC `clock` in GPS time (C
@@ -342,8 +366,12 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     if let Err(error) = options.config.check() {
         return usage_error(&error.to_string());
     }
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Err(error) = handle_signals(&stop) {
+        crate::say(&format!("signal handler error: {error}"));
+        return ExitCode::FAILURE;
+    }
     crate::say("stream server start");
-    let input_is_stdin = options.config.input.path == StreamPath::Stdio;
     let server = match StreamServer::start(options.config) {
         Ok(server) => server,
         Err(error) => {
@@ -352,12 +380,9 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // This sender stays alive, so the wait below ends only at a time out or a stop.
-    let (stop_sender, stop_receiver) = channel();
-    if !input_is_stdin {
-        let sender = stop_sender.clone();
-        std::thread::spawn(move || watch_for_q(std::io::stdin().lock(), &sender));
-    }
+    // C clears its flag when the loop starts (line 437), so a signal during the start
+    // stops nothing.
+    stop.store(false, Ordering::SeqCst);
     let mut message = String::new();
     loop {
         let status = server.status();
@@ -369,11 +394,10 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             .map_or((0, 0), |input| (input.bytes_read, input.rate_bps));
         let time = status_time(system_time());
         crate::say(&status_line(time, &states, bytes, rate_bps, &message));
-        if stop_receiver.recv_timeout(options.interval).is_ok() {
+        if wait_for_stop(&stop, options.interval) {
             break;
         }
     }
-    drop(stop_sender);
     let _status = server.stop();
     crate::say("stream server stop");
     ExitCode::SUCCESS
@@ -695,21 +719,23 @@ mod tests {
     }
 
     #[test]
-    fn q_line_asks_for_the_stop() {
-        for text in ["q\n", "x\nq\r\n", "q"] {
-            let (sender, receiver) = channel();
-            watch_for_q(text.as_bytes(), &sender);
-            assert!(receiver.try_recv().is_ok(), "{text:?}");
-        }
+    fn set_stop_flag_ends_the_wait() {
+        let start = Instant::now();
+        assert!(wait_for_stop(
+            &AtomicBool::new(true),
+            Duration::from_secs(10)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
-    fn other_lines_and_the_end_of_input_ask_for_nothing() {
-        for text in ["", "quit\n", " q\n", "Q\n"] {
-            let (sender, receiver) = channel();
-            watch_for_q(text.as_bytes(), &sender);
-            assert!(receiver.try_recv().is_err(), "{text:?}");
-        }
+    fn wait_without_stop_lasts_the_interval() {
+        let start = Instant::now();
+        assert!(!wait_for_stop(
+            &AtomicBool::new(false),
+            Duration::from_millis(50)
+        ));
+        assert!(start.elapsed() >= Duration::from_millis(50));
     }
 
     #[test]
