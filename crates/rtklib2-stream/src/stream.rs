@@ -1,5 +1,5 @@
 //! The byte stream interface and the stream kinds file, standard input and output,
-//! serial port, TCP server and TCP client.
+//! serial port, TCP server, TCP client and NTRIP client.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
 //! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
@@ -53,8 +53,8 @@
 //!   bytes may be written before the `Err`.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and a file
-//! path with a time keyword (`%Y`, `%h` and the others of
+//! NTRIP server and caster, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and
+//! a file path with a time keyword (`%Y`, `%h` and the others of
 //! `rtklib2_formats::keywords::has_time_keyword`).
 
 use std::io;
@@ -62,7 +62,8 @@ use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::file::FileStream;
-use crate::path::{Direction, StreamPath, parse_file_path};
+use crate::ntrip::NtripClientStream;
+use crate::path::{Direction, StreamPath, parse_file_path, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
@@ -182,7 +183,7 @@ pub trait ByteStream: Send {
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct StreamOptions {
     /// Inactive timeout. `None` or `Some(0)`: no timeout (C 0). The TCP kinds also use
     /// it as the longest wait of a connect and of the rest of a block, 10 s when
@@ -196,6 +197,28 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin.
     pub swap_margin: Duration,
+    /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
+    /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
+    /// every stream (`proxyaddr`, `strsetproxy`, lines 3163-3168); here each options
+    /// value has its own (KD-NC4 of [`ntrip`](crate::ntrip)). The text is read as a TCP
+    /// client text of [`path`](crate::path): no user, no password. The `Debug` text
+    /// shows only the part after the last `@`.
+    pub proxy: Option<String>,
+}
+
+impl std::fmt::Debug for StreamOptions {
+    // The proxy text shows only the part after the last `@`: a user and a password
+    // stand before it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamOptions")
+            .field("timeout", &self.timeout)
+            .field("reconnect", &self.reconnect)
+            .field("rate_window", &self.rate_window)
+            .field("buffer_size", &self.buffer_size)
+            .field("swap_margin", &self.swap_margin)
+            .field("proxy", &self.proxy.as_deref().map(without_user_part))
+            .finish()
+    }
 }
 
 impl Default for StreamOptions {
@@ -208,6 +231,7 @@ impl Default for StreamOptions {
             rate_window: DEFAULT_RATE_WINDOW,
             buffer_size: DEFAULT_BUFFER_SIZE,
             swap_margin: DEFAULT_SWAP_MARGIN,
+            proxy: None,
         }
     }
 }
@@ -250,18 +274,21 @@ impl StreamOptions {
 /// poll time. [`StreamPath::TcpServer`] listens on every IPv4 address of the host and
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
-/// interval of `options`. The file and serial kinds use no option.
+/// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
+/// TCP client; it also uses `options.proxy`. The file and serial kinds use no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP or UDP, a file has an option
-///   other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file path has a
-///   time keyword.
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file has
+///   an option other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file
+///   path has a time keyword.
 /// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
 ///   the serial port cannot be opened, or the TCP server address cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
+/// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
+///   NTRIP client has a bad proxy text or a bad text in its request.
 /// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
 ///   changed is empty or has a bad `::` option.
 ///
@@ -313,7 +340,7 @@ pub fn open_stream(
         StreamPath::TcpClient { host, port } => {
             Ok(Box::new(TcpClientStream::new(host, *port, options)?))
         }
-        StreamPath::NtripClient(_) => Err(Error::Unsupported("ntrip")),
+        StreamPath::NtripClient(path) => Ok(Box::new(NtripClientStream::new(path, options)?)),
         StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
         StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
         StreamPath::UdpServer { .. } => Err(Error::Unsupported("udpsvr")),
@@ -573,6 +600,20 @@ mod tests {
     // Expected values: the limits and defaults printed from `src/stream.c` lines
     // 3117-3121 and `str2str.c` line 295 (hand values from the C source).
     #[test]
+    fn debug_text_shows_only_the_proxy_after_its_user_part() {
+        // A made-up secret, put together so that no whole secret stands in the source.
+        let secret = ["sec", "ret", "-pw"].concat();
+        let options = StreamOptions {
+            proxy: Some(format!("user:{secret}@proxy.example:3128")),
+            ..StreamOptions::default()
+        };
+        for text in [format!("{options:?}"), format!("{options:#?}")] {
+            assert!(!text.contains(&secret), "{text}");
+            assert!(text.contains("proxy.example:3128"), "{text}");
+        }
+    }
+
+    #[test]
     fn default_options_are_the_str2str_values() {
         let options = StreamOptions::default();
         assert_eq!(options.timeout, Some(Duration::from_millis(10_000)));
@@ -580,6 +621,7 @@ mod tests {
         assert_eq!(options.rate_window, Duration::from_millis(2_000));
         assert_eq!(options.buffer_size, 32_768);
         assert_eq!(options.swap_margin, Duration::from_secs(30));
+        assert_eq!(options.proxy, None);
         // The defaults are over every limit: `checked` changes nothing.
         assert_eq!(options.clone().checked(), options);
     }
@@ -752,7 +794,6 @@ mod tests {
     fn unsupported_kinds() {
         let options = StreamOptions::default();
         let cases = [
-            ("ntrip://host/MNT", Direction::Input, "ntrip"),
             ("ntrips://:pw@host/MNT", Direction::Output, "ntrips"),
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
             ("udpsvr://:5000", Direction::Input, "udpsvr"),
