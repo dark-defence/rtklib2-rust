@@ -3,21 +3,34 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-CL1: an option error stops the program with exit code 2 and a message that
-//!   names the option: an unknown option, an option with no value, a number that is
-//!   not a whole number, a bad stream path, a C option that this program does not
-//!   have yet, a format on an output, and the errors of the configuration check (a
-//!   fifth `-out`, a `-b` that names no output, a `-log` for a file stream or for
-//!   standard input or output). C prints the help and exits 0 on an unknown option,
-//!   an option with no value and a fifth `-out` (`app/consapp/str2str/str2str.c`
-//!   lines 319 and 373), exits 1 on a bad path (line 313), converts to RTCM 3 (lines
-//!   382-395), reads a number with `atoi`, and ignores a bad `-b` and a log for a
-//!   file stream (`src/streamsvr.c` lines 533 and 699).
+//! - KD-CL1: an option error stops the program with exit code 2 and a message: an
+//!   argument that is not UTF-8 text, an unknown option (also an argument that does
+//!   not start with `-`), an option with no value, a number that is not a whole
+//!   number, a bad stream path, a C option that this program does not have yet, a
+//!   format on an output, and the errors of the configuration check (a fifth
+//!   `-out`, a `-b` that names no output, a `-log` for a file stream or for standard
+//!   input or output). C takes the bytes of an argument as they are, prints the help
+//!   and exits 0 on an unknown option, an option with no value and a fifth `-out`
+//!   (`app/consapp/str2str/str2str.c` lines 140, 319 and 373), ignores an argument
+//!   that does not start with `-` (line 373), exits 1 on a stream path with an
+//!   unknown scheme (lines 200-202, 313 and 320) and leaves the other parts of a path
+//!   to the open of the stream, converts to RTCM 3 or exits 1 on a format on an
+//!   output (lines 382-395) but relays `#rtcm2` with no conversion (its format
+//!   number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads a number with
+//!   `atoi`, and ignores a bad `-b` and a log for a file stream (`src/streamsvr.c`
+//!   lines 533 and 699).
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
-//!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370).
+//!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
+//!   text names only the options of this program, also `-d`, which the C help does
+//!   not name (lines 48-133).
 //! - KD-CL3: the line `q` on standard input stops the program when standard input
 //!   is not the input stream; the end of standard input stops nothing. C stops only
 //!   on a signal (`app/consapp/str2str/str2str.c` lines 411-412 and 437).
+//! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
+//!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
+//!   line has no length limit; C writes it into a buffer of 1024 bytes with no bound
+//!   check (`app/consapp/str2str/str2str.c` line 293, `src/streamsvr.c` line 780).
+//!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`.
 
 use std::fmt;
 use std::io::{BufRead, Write};

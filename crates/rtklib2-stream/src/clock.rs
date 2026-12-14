@@ -10,6 +10,11 @@ use rtklib2_core::time::Time;
 /// A clock before 1970-01-01 or out of the range of [`Time`] gives the time 0
 /// (1970-01-01 00:00:00), as C `timeget` gives when the clock read fails (a zero
 /// epoch, `src/rtkcmn.c` lines 1787 and 1808).
+///
+/// Known difference KD-CK1: C gives the time 0 also for a year after 2099
+/// (`epoch2time`, `src/rtkcmn.c` line 1626) and reads the clock in microseconds, on
+/// Windows in milliseconds (lines 1804 and 1793). This function gives each time that
+/// [`Time`] can take, with the resolution of the system clock.
 #[must_use]
 pub fn system_time() -> Time {
     time_from_unix(SystemTime::now().duration_since(UNIX_EPOCH).ok())
