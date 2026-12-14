@@ -1812,4 +1812,46 @@ mod tests {
         );
         assert_eq!(first_signal(&mut decoder, &next).doppler, None);
     }
+
+    /// A frame with a good CRC and a payload of 1 byte whose number, read from the bits that
+    /// run into the CRC as C does (`src/rtcm3.c:2729`), is 1077: the payload byte is 0x43 and
+    /// the CRC starts with the nibble 0x5, so the 12 bits are 0x435. The 6 reserved bits are
+    /// 010001, which C does not read; with them the CRC is 0x5774D1 (CRC-24Q of
+    /// `D3 44 01 43`, computed outside this code).
+    const SHORT_1077: [u8; 7] = [0xD3, 0x44, 0x01, 0x43, 0x57, 0x74, 0xD1];
+
+    /// The decoder output of a byte stream.
+    fn outputs(bytes: &[u8]) -> Vec<Rtcm3Output> {
+        let mut reader = crate::rtcm3::Rtcm3Reader::new();
+        let mut decoder = gps_decoder();
+        reader.push(bytes);
+        let mut out = Vec::new();
+        while let Some(frame) = reader.next_frame() {
+            out.push(decoder.decode_frame(&frame).unwrap());
+        }
+        out
+    }
+
+    /// A short frame that C reads as 1077 clears a finished epoch before its length check
+    /// (`src/rtcm3.c:2285`). The reader drops the frame, so the decoder keeps the finished
+    /// epoch until the next MSM header, which clears it the same way: the outputs equal
+    /// those of the stream without the short frame.
+    #[test]
+    fn short_frame_with_an_msm_number_changes_no_output() {
+        let epoch1 = gps_msm7(5, 515_221_000, 0).frame();
+        let epoch2 = gps_msm7(7, 515_222_000, 0).frame();
+        let mut plain = epoch1.to_bytes();
+        plain.extend(epoch2.to_bytes());
+        let mut with_short = epoch1.to_bytes();
+        with_short.extend(SHORT_1077);
+        with_short.extend(epoch2.to_bytes());
+        let expected = outputs(&plain);
+        assert_eq!(expected.len(), 2);
+        assert!(matches!(expected[0], Rtcm3Output::Epoch(_)));
+        assert_eq!(outputs(&with_short), expected);
+        let mut reader = crate::rtcm3::Rtcm3Reader::new();
+        reader.push(&SHORT_1077);
+        assert!(reader.next_frame().is_none());
+        assert_eq!(reader.stats().short_frames, 1);
+    }
 }
