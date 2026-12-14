@@ -20,13 +20,16 @@
 //!   on a signal (`app/consapp/str2str/str2str.c` lines 411-412 and 437).
 
 use std::fmt;
+use std::io::{BufRead, Write};
 use std::process::ExitCode;
+use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
+use rtklib2_stream::clock::system_time;
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
-use rtklib2_stream::server::{ServerConfig, StreamSpec};
+use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
 
 /// Help text of the command (C `help`, `app/consapp/str2str/str2str.c` lines 48-121,
@@ -281,20 +284,89 @@ pub(crate) fn next_message(last: &str, new: &str) -> String {
     if new.is_empty() { last } else { new }.to_owned()
 }
 
-/// Runs the command with the arguments after its name. Gives the exit code.
+/// Reads lines from `reader` and sends one message when a line is `q` (a line end
+/// `\n` or `\r\n` is cut). The end of the input or a read error ends the watch and
+/// sends nothing, so the end of standard input stops no server.
+fn watch_for_q<R: BufRead>(mut reader: R, stop: &Sender<()>) {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let text = line.strip_suffix('\n').unwrap_or(&line);
+        if text.strip_suffix('\r').unwrap_or(text) == "q" {
+            let _ = stop.send(());
+            return;
+        }
+    }
+}
+
+/// Runs the command with the arguments after its name. Gives the exit code: 0 after a
+/// stop, 1 when the server cannot start, 2 for an option error.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let mut warnings = Vec::new();
     let result = parse(args, &mut warnings);
     for warning in &warnings {
         crate::say(warning);
     }
-    match result {
-        Ok(_) => ExitCode::SUCCESS,
+    let options = match result {
+        Err(error) => return usage_error(&error.to_string()),
+        Ok(Command::Help) => {
+            let _ = write!(std::io::stderr(), "{HELP_TEXT}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Version) => {
+            crate::say(&crate::version_text());
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Run(options)) => *options,
+    };
+    if let Err(error) = options.config.check() {
+        return usage_error(&error.to_string());
+    }
+    crate::say("stream server start");
+    let input_is_stdin = options.config.input.path == StreamPath::Stdio;
+    let server = match StreamServer::start(options.config) {
+        Ok(server) => server,
         Err(error) => {
+            crate::say("stream server start error");
             crate::say(&error.to_string());
-            ExitCode::from(crate::EXIT_USAGE)
+            return ExitCode::FAILURE;
+        }
+    };
+    // This sender stays alive, so the wait below ends only at a time out or a stop.
+    let (stop_sender, stop_receiver) = channel();
+    if !input_is_stdin {
+        let sender = stop_sender.clone();
+        std::thread::spawn(move || watch_for_q(std::io::stdin().lock(), &sender));
+    }
+    let mut message = String::new();
+    loop {
+        let status = server.status();
+        message = next_message(&message, &status.message_text());
+        let states: Vec<StreamState> = status.streams.iter().map(|s| s.state).collect();
+        let (bytes, rate_bps) = status
+            .streams
+            .first()
+            .map_or((0, 0), |input| (input.bytes_read, input.rate_bps));
+        let time = system_time().utc_to_gps();
+        crate::say(&status_line(time, &states, bytes, rate_bps, &message));
+        if stop_receiver.recv_timeout(options.interval).is_ok() {
+            break;
         }
     }
+    drop(stop_sender);
+    let _status = server.stop();
+    crate::say("stream server stop");
+    ExitCode::SUCCESS
+}
+
+/// Prints an option error and gives the exit code of a bad option.
+fn usage_error(text: &str) -> ExitCode {
+    crate::say(text);
+    ExitCode::from(crate::EXIT_USAGE)
 }
 
 #[cfg(test)]
@@ -583,5 +655,23 @@ mod tests {
     fn empty_message_keeps_the_last_one() {
         assert_eq!(next_message("(0) a ", ""), "(0) a ");
         assert_eq!(next_message("(0) a ", "(1) b "), "(1) b ");
+    }
+
+    #[test]
+    fn q_line_asks_for_the_stop() {
+        for text in ["q\n", "x\nq\r\n", "q"] {
+            let (sender, receiver) = channel();
+            watch_for_q(text.as_bytes(), &sender);
+            assert!(receiver.try_recv().is_ok(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn other_lines_and_the_end_of_input_ask_for_nothing() {
+        for text in ["", "quit\n", " q\n", "Q\n"] {
+            let (sender, receiver) = channel();
+            watch_for_q(text.as_bytes(), &sender);
+            assert!(receiver.try_recv().is_err(), "{text:?}");
+        }
     }
 }
