@@ -318,3 +318,91 @@ fn two_writers_of_one_file_are_refused() {
     let text = format!("same file for output 1 and input log: {log}");
     assert_same_file(config, &dir, (FileRole::Stream(1), FileRole::Log(0)), &text);
 }
+
+// Unix only: links need no rights there.
+#[cfg(unix)]
+#[test]
+fn links_to_the_input_file_are_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("links");
+    std::fs::create_dir_all(dir.path("real")).expect("make a folder");
+    let data = write_input(&dir, "real/in.bin");
+    symlink(dir.path("real/in.bin"), dir.path("l.bin")).expect("symbolic link");
+    std::fs::hard_link(dir.path("real/in.bin"), dir.path("h.bin")).expect("hard link");
+    symlink(dir.path("real"), dir.path("lf")).expect("folder link");
+    for name in ["l.bin", "h.bin", "lf/in.bin"] {
+        let config = ServerConfig::new(
+            input_spec(&dir, "real/in.bin"),
+            vec![spec(&dir.path(name), Direction::Output)],
+        );
+        assert!(
+            matches!(start_error(config), Error::OutputPath(1)),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(dir.path("real/in.bin")).expect("input"), data);
+    }
+}
+
+// Unix only: on Windows the temp folder and the working folder can be on two drives,
+// so no relative path exists.
+#[cfg(unix)]
+#[test]
+fn relative_output_path_of_the_input_is_refused() {
+    use std::path::Component;
+    let dir = TempDir::new("relative");
+    let data = write_input(&dir, "in.bin");
+    let current = std::env::current_dir().expect("working folder");
+    let up = current
+        .components()
+        .filter(|part| matches!(part, Component::Normal(_)))
+        .count();
+    let input = dir.path("in.bin");
+    let below_root = input.strip_prefix("/").expect("absolute path");
+    let relative = format!("{}{}", "../".repeat(up), below_root.display());
+    let config = ServerConfig::new(
+        input_spec(&dir, "in.bin"),
+        vec![from_text(&relative, Direction::Output)],
+    );
+    assert!(matches!(start_error(config), Error::OutputPath(1)));
+    assert_eq!(std::fs::read(&input).expect("input"), data);
+}
+
+/// The oracle is the file system: when `case.bin` opens the file `Case.bin`, the two
+/// names are one file and the start refuses; else they are two files and it starts.
+#[test]
+fn letter_case_follows_the_file_system() {
+    let dir = TempDir::new("case");
+    let data = write_input(&dir, "Case.bin");
+    let one_file = std::fs::metadata(dir.path("case.bin")).is_ok() && entries(&dir) == 1;
+    let config = ServerConfig::new(
+        input_spec(&dir, "Case.bin"),
+        vec![spec(&dir.path("case.bin"), Direction::Output)],
+    );
+    if one_file {
+        assert!(matches!(start_error(config), Error::OutputPath(1)));
+    } else {
+        let server = StreamServer::start(config).expect("start");
+        let _ = server.stop();
+    }
+    assert_eq!(std::fs::read(dir.path("Case.bin")).expect("input"), data);
+}
+
+// Unix only: `/dev/null` does not exist on Windows. C compares the text of an output
+// with the input only, so two outputs on one device start; the port leaves a path
+// that names no regular file out of the file compare.
+#[cfg(unix)]
+#[test]
+fn same_device_for_two_outputs_is_allowed() {
+    let dir = TempDir::new("device");
+    let data = write_input(&dir, "in.bin");
+    let config = ServerConfig::new(
+        input_spec(&dir, "in.bin"),
+        vec![
+            from_text("/dev/null", Direction::Output),
+            from_text("/dev/null", Direction::Output),
+        ],
+    );
+    let server = StreamServer::start(config).expect("start");
+    let _ = server.stop();
+    assert_eq!(std::fs::read(dir.path("in.bin")).expect("input"), data);
+}
