@@ -95,28 +95,28 @@ const REASON_SATELLITE: &str = "satellite number error";
 /// (`src/rtcm.c:70`, `120`). No message has the IODE or IODC -1, so a first record is new.
 const NO_IOD: i32 = -1;
 
-const P2_5: f64 = p2_neg(5);
-const P2_6: f64 = p2_neg(6);
-const P2_11: f64 = p2_neg(11);
-const P2_19: f64 = p2_neg(19);
-const P2_20: f64 = p2_neg(20);
-const P2_29: f64 = p2_neg(29);
-const P2_30: f64 = p2_neg(30);
-const P2_31: f64 = p2_neg(31);
-const P2_33: f64 = p2_neg(33);
-const P2_32: f64 = p2_neg(32);
-const P2_34: f64 = p2_neg(34);
-const P2_40: f64 = p2_neg(40);
-const P2_43: f64 = p2_neg(43);
-const P2_46: f64 = p2_neg(46);
-const P2_50: f64 = p2_neg(50);
-const P2_55: f64 = p2_neg(55);
-const P2_59: f64 = p2_neg(59);
-const P2_66: f64 = p2_neg(66);
+pub(super) const P2_5: f64 = p2_neg(5);
+pub(super) const P2_6: f64 = p2_neg(6);
+pub(super) const P2_11: f64 = p2_neg(11);
+pub(super) const P2_19: f64 = p2_neg(19);
+pub(super) const P2_20: f64 = p2_neg(20);
+pub(super) const P2_29: f64 = p2_neg(29);
+pub(super) const P2_30: f64 = p2_neg(30);
+pub(super) const P2_31: f64 = p2_neg(31);
+pub(super) const P2_33: f64 = p2_neg(33);
+pub(super) const P2_32: f64 = p2_neg(32);
+pub(super) const P2_34: f64 = p2_neg(34);
+pub(super) const P2_40: f64 = p2_neg(40);
+pub(super) const P2_43: f64 = p2_neg(43);
+pub(super) const P2_46: f64 = p2_neg(46);
+pub(super) const P2_50: f64 = p2_neg(50);
+pub(super) const P2_55: f64 = p2_neg(55);
+pub(super) const P2_59: f64 = p2_neg(59);
+pub(super) const P2_66: f64 = p2_neg(66);
 
 /// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
 /// `src/rtcm3.c:815`).
-const BODY_1019_BITS: usize = 476;
+pub(super) const BODY_1019_BITS: usize = 476;
 
 /// First PRN of 1019 that is an SBAS satellite (`prn>=40`, `src/rtcm3.c:851-852`), and the
 /// number that C adds (`prn+=80`).
@@ -124,40 +124,40 @@ const SBAS_FIRST_PRN_1019: u32 = 40;
 const SBAS_PRN_OFFSET_1019: u32 = 80;
 
 /// Bits of a 1044 body after the number (`i+473<=rtcm->len*8`, `src/rtcm3.c:1234`).
-const BODY_1044_BITS: usize = 473;
+pub(super) const BODY_1044_BITS: usize = 473;
 
 /// Number that C adds to the 4-bit PRN of 1044 (`getbitu(...)+192`, `src/rtcm3.c:1235`).
-const QZSS_PRN_OFFSET: u32 = 192;
+pub(super) const QZSS_PRN_OFFSET: u32 = 192;
 
 /// Bits of a 1045 body after the number (`i+484<=rtcm->len*8`, `src/rtcm3.c:1310`).
-const BODY_1045_BITS: usize = 484;
+pub(super) const BODY_1045_BITS: usize = 484;
 
 /// Bits of a 1046 body after the number (`i+492<=rtcm->len*8`, `src/rtcm3.c:1389`).
-const BODY_1046_BITS: usize = 492;
+pub(super) const BODY_1046_BITS: usize = 492;
 
 /// Unit of `toc` and `toes` of the Galileo messages in s (`*60.0`, `src/rtcm3.c:1316`).
-const TIME_UNIT_60: f64 = 60.0;
+pub(super) const TIME_UNIT_60: f64 = 60.0;
 
 /// Weeks that C adds to the Galileo week of the message to get the GPS week: "gal-week =
 /// gst-week + 1024" (`src/rtcm3.c:1359`, `1440`).
-const GALILEO_WEEK_OFFSET: i32 = 1024;
+pub(super) const GALILEO_WEEK_OFFSET: i32 = 1024;
 
 /// The data sources of a 1045 record: F/NAV and the clock for E5a/E1 (`(1<<1)+(1<<8)`,
 /// `src/rtcm3.c:1369`).
-const FNAV_CODE: i32 = (1 << 1) + (1 << 8);
+pub(super) const FNAV_CODE: i32 = (1 << 1) + (1 << 8);
 
 /// The data sources of a 1046 record: I/NAV, E1 and E5b (`(1<<0)+(1<<2)+(1<<9)`,
 /// `src/rtcm3.c:1450`).
 const INAV_CODE: i32 = (1 << 0) + (1 << 2) + (1 << 9);
 
 /// Bits of a 1042 body after the number (`i+499<=rtcm->len*8`, `src/rtcm3.c:1468`).
-const BODY_1042_BITS: usize = 499;
+pub(super) const BODY_1042_BITS: usize = 499;
 
 /// Unit of `toc` and `toes` of 1042 in s (`*8.0`, `src/rtcm3.c:1474`).
-const TIME_UNIT_8: f64 = 8.0;
+pub(super) const TIME_UNIT_8: f64 = 8.0;
 
 /// Unit of the group delays of 1042 in s (`*1E-10`, `src/rtcm3.c:1494-1495`).
-const TGD_UNIT_1042: f64 = 1E-10;
+pub(super) const TGD_UNIT_1042: f64 = 1E-10;
 
 /// Bits of the AODE field of 1042 that C skips (`i+= 5`, `src/rtcm3.c:1473`).
 const AODE_BITS: usize = 5;
@@ -170,58 +170,58 @@ const IODE_MODULO: i32 = 240;
 /// The BeiDou week number field has 13 bits: C completes it in steps of 8192 weeks and adds
 /// 4095 first to round (`src/rtcm3.c:216`); it takes the week 1 for a time before
 /// 2006-01-01 (`src/rtcm3.c:215`).
-const BDT_WEEK_MODULO: i64 = 8192;
+pub(super) const BDT_WEEK_MODULO: i64 = 8192;
 const BDT_WEEK_ROUND: i64 = 4095;
 const BDT_WEEK_MIN: i64 = 1;
 
 /// Seconds of a week.
-const WEEK_SECS: i64 = 604_800;
+pub(super) const WEEK_SECS: i64 = 604_800;
 
 /// Bits of a 1020 body after the number (`i+348 > rtcm->len*8` is an error,
 /// `src/rtcm3.c:891`).
-const BODY_1020_BITS: usize = 348;
+pub(super) const BODY_1020_BITS: usize = 348;
 
 /// Metres in a kilometre: the GLONASS position, velocity and acceleration fields are in km,
 /// km/s and km/s^2 (`*1E3`, `src/rtcm3.c:906-914`).
-const KM_TO_M: f64 = 1E3;
+pub(super) const KM_TO_M: f64 = 1E3;
 
 /// Seconds of a half minute: the field `tk_s` of 1020 is 0 or 1 half minute
 /// (`getbitu(...)*30.0`, `src/rtcm3.c:902`).
-const TK_SECONDS_UNIT: f64 = 30.0;
+pub(super) const TK_SECONDS_UNIT: f64 = 30.0;
 
 /// Seconds of an hour and of a minute (`tk_h*3600.0+tk_m*60.0`, `src/rtcm3.c:944`).
-const HOUR_S: f64 = 3600.0;
-const MINUTE_S: f64 = 60.0;
+pub(super) const HOUR_S: f64 = 3600.0;
+pub(super) const MINUTE_S: f64 = 60.0;
 
 /// Unit of the time of ephemeris `tb` in s: 15 minutes (`tb*900.0`, `src/rtcm3.c:948`).
-const TB_UNIT_S: f64 = 900.0;
+pub(super) const TB_UNIT_S: f64 = 900.0;
 
 /// Seconds that GLONASS time is ahead of UTC: 3 hours (`10800.0`, `src/rtcm3.c:944`, `948`).
-const GLONASS_AHEAD_UTC_S: f64 = 10_800.0;
+pub(super) const GLONASS_AHEAD_UTC_S: f64 = 10_800.0;
 
 /// Seconds of a day and of half a day (`86400.0`, `43200.0`, `src/rtcm3.c:943-950`).
-const DAY_S: f64 = 86_400.0;
+pub(super) const DAY_S: f64 = 86_400.0;
 const HALF_DAY_S: f64 = 43_200.0;
 
 /// The IODE of a GLONASS record is the 7 low bits of `tb` (`tb&0x7F`, `src/rtcm3.c:940`).
 const TB_MASK: u32 = 0x7F;
 
 /// The frequency channel of 1020 is the field minus 7 (`getbitu(...)-7`, `src/rtcm3.c:896`).
-const CHANNEL_OFFSET: i32 = 7;
+pub(super) const CHANNEL_OFFSET: i32 = 7;
 
 /// Fit interval of 1044 in hours for the fit flag 0 and 1 (`getbitu(...)?4:2`,
 /// `src/rtcm3.c:1263`).
-const FIT_1044_H: [f64; 2] = [2.0, 4.0];
+pub(super) const FIT_1044_H: [f64; 2] = [2.0, 4.0];
 
 /// The L2 P data flag of a QZSS record (`eph.flag=1`, `src/rtcm3.c:1290`).
 const QZSS_FLAG: i32 = 1;
 
 /// Fit interval of 1019 in hours for the fit flag 0 and 1 (`getbitu(...)?6:4`,
 /// `src/rtcm3.c:845`).
-const FIT_1019_H: [f64; 2] = [4.0, 6.0];
+pub(super) const FIT_1019_H: [f64; 2] = [4.0, 6.0];
 
 /// Unit of `toc` and `toes` of 1019 and 1044 in s (`*16.0`, `src/rtcm3.c:822`, `834`).
-const TIME_UNIT_16: f64 = 16.0;
+pub(super) const TIME_UNIT_16: f64 = 16.0;
 
 /// The last record of each satellite that the decoder has decoded: C `nav.eph` and
 /// `nav.geph`, which the "unchanged" tests read.
@@ -233,6 +233,38 @@ pub(super) struct EphemerisTables {
     fnav: BTreeMap<Satellite, Ephemeris>,
     /// C `nav.geph[prn-1]`, by the slot number.
     glonass: BTreeMap<u8, GlonassEphemeris>,
+}
+
+impl EphemerisTables {
+    /// Stores a Kepler record in its table, the F/NAV one for `fnav` (C
+    /// `nav.eph[sat-1+MAXSAT*set]`).
+    pub(super) fn put_kepler(&mut self, eph: Ephemeris, fnav: bool) {
+        let table = if fnav {
+            &mut self.fnav
+        } else {
+            &mut self.kepler
+        };
+        table.insert(eph.satellite, eph);
+    }
+
+    /// The stored Kepler record of `satellite`, from the F/NAV table for `fnav`.
+    pub(super) fn kepler_of(&self, satellite: Satellite, fnav: bool) -> Option<&Ephemeris> {
+        let table = if fnav { &self.fnav } else { &self.kepler };
+        table.get(&satellite)
+    }
+
+    /// Stores a GLONASS record in the slot of its satellite (C `nav.geph[prn-1]`).
+    pub(super) fn put_glonass(&mut self, eph: GlonassEphemeris) {
+        self.glonass.insert(eph.satellite.prn(), eph);
+    }
+
+    /// The stored GLONASS record of `satellite`: C gives no frame when the slot holds
+    /// another satellite (`geph->sat!=rtcm->ephsat`, `src/rtcm3e.c:899`).
+    pub(super) fn glonass_of(&self, satellite: Satellite) -> Option<&GlonassEphemeris> {
+        self.glonass
+            .get(&satellite.prn())
+            .filter(|stored| stored.satellite == satellite)
+    }
 }
 
 /// Reads the fields of a message at their C bit positions; a field that is not inside the
