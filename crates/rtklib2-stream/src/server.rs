@@ -22,15 +22,17 @@
 //! - KD-SV3: each stream and each log has its own thread, and an output or a log gets
 //!   its blocks through a queue of 64 blocks. When the input is a file or standard
 //!   input (C opens both as a file, `src/stream.c` lines 608-610), the input thread
-//!   waits while the queue of an output is full, so no block is dropped for a full
-//!   queue, as in C. For another input the thread does not wait: while the queue of an
-//!   output or a log is full, a new block is dropped for that stream only and its
-//!   length is added to `dropped`, so a stream that waits in `write` stops no other
-//!   output and not the reads of the input. The input thread writes the relay back
-//!   bytes itself, so a relay back write that waits delays the reads of the input, as
-//!   in C. C reads and writes all streams in one thread (`src/streamsvr.c` lines
-//!   503-554), so a write that waits stops the input and every output, whatever the
-//!   input.
+//!   waits while the queue of an output is full, so no input block is dropped for a
+//!   full queue, as in C. For another input the thread does not wait: while the queue
+//!   of an output or a log is full, a new block is dropped for that stream only and
+//!   its length is added to `dropped`, so a stream that waits in `write` stops no
+//!   other output and not the reads of the input. Bytes read back from an output go
+//!   to its log and to the relay back through such a queue too: whatever the input, a
+//!   full queue drops them and adds their length to `dropped` of that log or of the
+//!   input. The input thread writes the relay back bytes itself, so a relay back write
+//!   that waits delays the reads of the input, as in C. C reads and writes all streams
+//!   in one thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the
+//!   input and every output, whatever the input.
 //! - KD-SV4: `stop` waits until each thread has ended its current call. The stream
 //!   sets the time limit of a call: a TCP server `write` waits up to the timeout for
 //!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
@@ -1843,5 +1845,48 @@ mod tests {
         assert_eq!(status.streams[0].bytes_read, read);
         assert_eq!(status.streams[1].bytes_written, TEST_BLOCK as u64);
         assert_sums(&status, None);
+    }
+
+    #[test]
+    fn read_back_drops_for_full_queues_whatever_the_input() {
+        // A file input. The log of output 1 and the relay back write of the input wait
+        // on gates in their first write. Output 1 then reads back 8 blocks more than a
+        // queue holds: the queue of the log and the relay back queue each drop those 8
+        // blocks, and the output thread does not wait. C writes read back bytes at
+        // once (`src/streamsvr.c` lines 533-537).
+        let (mut input, input_probe) = test_stream();
+        let relay_gate = Gate::closed();
+        input.gate = Some((1, Arc::clone(&relay_gate)));
+        let (output, output_probe) = test_stream();
+        let (mut log, log_probe) = test_stream();
+        let log_gate = Gate::closed();
+        log.gate = Some((1, Arc::clone(&log_gate)));
+        let mut config = config("file://in", &[OUTPUT_TEXT]);
+        config.relay_back = Some(1);
+        let logs = vec![None, Some(boxed(log))];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        output_probe.give(&block(1));
+        wait_until("first writes", || {
+            log_probe.write_calls.load(Ordering::SeqCst) == 1
+                && input_probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let extra = 8;
+        let (list, _) = blocks(2, QUEUE_BLOCKS + extra + 1);
+        let mark = output_probe.give_all(list);
+        wait_until("output 1 read back all", || {
+            output_probe.empty_reads.load(Ordering::SeqCst) > mark
+        });
+        let dropped = (extra * TEST_BLOCK) as u64;
+        let status = server.status();
+        assert_eq!(
+            status.logs[1].as_ref().map(|log| log.dropped),
+            Some(dropped)
+        );
+        assert_eq!(status.streams[0].dropped, dropped);
+        log_gate.open();
+        relay_gate.open();
+        let status = server.stop();
+        assert_sums(&status, Some(1));
     }
 }
