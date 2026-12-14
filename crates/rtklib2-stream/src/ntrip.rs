@@ -635,3 +635,59 @@ impl ByteStream for NtripClientStream {
         self.tcp.message()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(host: &str, mountpoint: &str) -> NtripPath {
+        NtripPath {
+            user: String::new(),
+            password: String::new(),
+            host: host.to_owned(),
+            port: None,
+            mountpoint: mountpoint.to_owned(),
+            extra: String::new(),
+        }
+    }
+
+    fn with_proxy(proxy: &str) -> StreamOptions {
+        let mut options = StreamOptions::default();
+        options.proxy = Some(proxy.to_owned());
+        options
+    }
+
+    #[test]
+    fn bad_proxy_text_is_an_error_at_open() {
+        // `addr:port` is needed (KD-NC4); a user part is no part of the text.
+        for text in ["proxy.example", "proxy.example:0", "u:p@proxy.example:3128"] {
+            let result = NtripClientStream::new(&path("caster.example", "MNT"), &with_proxy(text));
+            assert!(result.is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn request_text_with_a_line_end_is_an_error_at_open() {
+        let result = NtripClientStream::new(&path("caster.example", "A\r\nB"), &with_proxy(""));
+        assert!(matches!(result, Err(Error::NtripRequest(_))));
+    }
+
+    #[test]
+    fn proxy_gives_the_full_url_with_the_default_port() {
+        // C `openntrip`: `http://` and the caster address, port 2101 when none (1789-1796).
+        let options = with_proxy("127.0.0.1:3128");
+        let stream = NtripClientStream::new(&path("caster.example", "MNT"), &options).unwrap();
+        let text = String::from_utf8(stream.request).unwrap();
+        assert!(text.starts_with("GET http://caster.example:2101/MNT HTTP/1.0\r\n"));
+        assert_eq!(stream.tcp_host, "127.0.0.1");
+    }
+
+    #[test]
+    fn empty_proxy_text_is_no_proxy() {
+        let stream =
+            NtripClientStream::new(&path("caster.example", "MNT"), &with_proxy("")).unwrap();
+        let text = String::from_utf8(stream.request).unwrap();
+        assert!(text.starts_with("GET /MNT HTTP/1.0\r\n"));
+        assert_eq!(stream.tcp_host, "caster.example");
+    }
+}
