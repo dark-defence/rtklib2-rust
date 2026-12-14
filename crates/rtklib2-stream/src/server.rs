@@ -29,11 +29,13 @@
 //!   number, so every link is found; on other systems by its canonical path
 //!   (`std::fs::canonicalize`), so symbolic links and letter case are found and hard
 //!   links are not. A file that does not exist yet is known by the nearest folder
-//!   above it that exists and the names below that folder, with `.` and `..` applied:
-//!   two names of one new file that differ only in letter case or Unicode form on a
-//!   file system that ignores these, or a symbolic link whose target does not exist,
-//!   are not found, and both streams write the one new file. A file that another
-//!   program makes, moves or links between the check and the open is not seen.
+//!   above it that exists and the names below that folder, with `.` and `..` applied,
+//!   and a symbolic link whose target does not exist yet by its target text: the open
+//!   follows that link once an earlier open has made a folder on the way. Two names
+//!   of one new file that differ only in letter case or Unicode form on a file system
+//!   that ignores these are not found, and both streams write the one new file. A
+//!   file that another program makes, moves or links between the check and the open
+//!   is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
 //!   that is not a file, and a log that cannot open are start errors. C opens no log
 //!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
