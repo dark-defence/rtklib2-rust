@@ -67,13 +67,6 @@ pub(crate) const HELP_TEXT: &str = "
 /// 295).
 const DEFAULT_INTERVAL_MS: u64 = 5000;
 
-/// Default timeout in ms (`opts[0]`, `app/consapp/str2str/str2str.c` line 295).
-const DEFAULT_TIMEOUT_MS: u64 = 10000;
-
-/// Default reconnect interval in ms (`opts[1]`, `app/consapp/str2str/str2str.c` line
-/// 295).
-const DEFAULT_RECONNECT_MS: u64 = 10000;
-
 /// What the arguments ask for.
 #[derive(Debug)]
 pub(crate) enum Command {
@@ -163,8 +156,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut input = StreamSpec::new(StreamPath::Stdio);
     let mut outputs: Vec<StreamSpec> = Vec::new();
     let mut log = String::new();
-    let mut timeout = DEFAULT_TIMEOUT_MS;
-    let mut reconnect = DEFAULT_RECONNECT_MS;
+    let mut timeout: Option<u64> = None;
+    let mut reconnect: Option<u64> = None;
     let mut interval = DEFAULT_INTERVAL_MS;
     let mut relay_back = None;
     let mut index = 0;
@@ -199,8 +192,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 }
                 log = text.to_owned();
             }
-            "-s" => timeout = number(name, value(args, &mut index)?)?,
-            "-r" => reconnect = number(name, value(args, &mut index)?)?,
+            "-s" => timeout = Some(number(name, value(args, &mut index)?)?),
+            "-r" => reconnect = Some(number(name, value(args, &mut index)?)?),
             "-d" => interval = number(name, value(args, &mut index)?)?,
             "-b" => {
                 let output: usize = number(name, value(args, &mut index)?)?;
@@ -223,8 +216,12 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         warnings.push(ignored_log(&log));
     }
     let mut config = ServerConfig::new(input, outputs);
-    config.options.timeout = Some(Duration::from_millis(timeout));
-    config.options.reconnect = Duration::from_millis(reconnect);
+    if let Some(ms) = timeout {
+        config.options.timeout = Some(Duration::from_millis(ms));
+    }
+    if let Some(ms) = reconnect {
+        config.options.reconnect = Duration::from_millis(ms);
+    }
     config.relay_back = relay_back;
     Ok(Command::Run(Box::new(RunOptions {
         config,
