@@ -229,9 +229,9 @@ fn days_since_base(year: i32, mon: i32, day: i32) -> Option<i64> {
 
 /// A point in GPS time: whole seconds since 1970-01-01 00:00:00 and a fraction.
 ///
-/// This is the C type `gtime_t` (`src/rtklib.h`). The fraction is in `0.0..=1.0`;
-/// as in C, rounding can give exactly `1.0`. The valid calendar range is the years
-/// 1970 to 2099.
+/// This is the C type `gtime_t` (`src/rtklib.h`). The fraction is in `0.0..=1.0`, or
+/// NaN after adding a value that is not finite; as in C, rounding can give exactly
+/// `1.0`. The valid calendar range is the years 1970 to 2099.
 ///
 /// Comparison (`==`, `<`, ...) is exact: it compares the whole seconds, then the
 /// fraction. A fraction of exactly `1.0` counts as the next whole second with
@@ -913,7 +913,7 @@ mod tests {
 
     /// A fraction of `1.0` against a tiny fraction of the next second: the sign of the
     /// difference is not symmetric here (`a - b` is `-1e-17`, `b - a` is `0.0`), the
-    /// comparison is. Expected values: the comparison rule of `Time` for the compares;
+    /// comparison is. Expected values: the true value `secs + frac` for the compares;
     /// for the differences the rule of C `timediff`, rtkcmn.c:1776:
     /// `(-1.0 + 1.0) - 1e-17` and `(1.0 + 1e-17) - 1.0` in `f64`.
     #[test]
@@ -934,7 +934,7 @@ mod tests {
     /// A fraction of `1.0` compares equal to the next whole second with fraction 0, and
     /// the comparison keeps the stored fields. `timeadd` (rtkcmn.c:1766) gives such a
     /// fraction: `0.0 + -1e-17` has the floor -1, and `-1e-17 + 1.0` rounds to `1.0`.
-    /// Expected values: the comparison rule of `Time` and the rule of that C line.
+    /// Expected values: the true value `secs + frac` and the rule of that C line.
     #[test]
     fn compare_carries_a_fraction_of_one() {
         let one = Time::from_parts(7, 1.0).unwrap();
