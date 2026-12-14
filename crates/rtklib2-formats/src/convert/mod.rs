@@ -10,4 +10,5 @@
 mod input;
 pub mod obstypes;
 pub mod options;
+mod scan;
 mod screen;
