@@ -1244,6 +1244,52 @@ pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
     (x - p.value).abs() <= PRINT_BOUND_FACTOR * 10f64.powi(p.exponent - digits)
 }
 
+/// Whether the run is a release build on the host of the stored output: the written text
+/// must equal the C text byte for byte.
+pub const EXACT: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+
+/// Text of a line with each navigation value replaced by `N`, and the values. Split at
+/// single blanks, so the layout stays.
+pub fn skeleton(line: &str) -> (String, Vec<NavValue>) {
+    let mut values = Vec::new();
+    let tokens: Vec<&str> = line
+        .split(' ')
+        .map(|token| match parse_nav_value(token) {
+            Some(value) => {
+                values.push(value);
+                "N"
+            }
+            None => token,
+        })
+        .collect();
+    (tokens.join(" "), values)
+}
+
+/// Whether the written line matches the C line: equal text in `EXACT` mode, else equal
+/// layout and values within one print step of `digits` significant digits.
+pub fn line_matches(written: &str, c_line: &str, digits: i32) -> bool {
+    if EXACT {
+        return written == c_line;
+    }
+    let (written_skeleton, written_values) = skeleton(written);
+    let (c_skeleton, c_values) = skeleton(c_line);
+    written_skeleton == c_skeleton
+        && written_values.len() == c_values.len()
+        && written_values
+            .iter()
+            .zip(&c_values)
+            .all(|(w, p)| nav_value_matches(w.value, p, digits))
+}
+
+/// Digits of the numbers of a header line: ION lines have 4.
+pub fn header_digits(line: &str) -> i32 {
+    if line.contains(ION_LABEL) || line.contains(ION_ALPHA_LABEL) || line.contains(ION_BETA_LABEL) {
+        ION_DIGITS
+    } else {
+        NAV_DIGITS
+    }
+}
+
 /// Checks the 29 values of a GPS or QZSS record against the ephemeris (template (f) of
 /// version 2 and template (h) of QZSS in version 3 have the same order): each value within
 /// half a print step (`nav_value_matches`), the URA as an index (C prints `uravalue` and
@@ -3328,7 +3374,7 @@ fn approx_values(line: &str) -> Option<[f64; APPROX_VALUES]> {
 /// math library can differ. Every other line is exact everywhere. The result holds no
 /// text and no value of either file, so a local test can assert on it.
 pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
-    let exact_position = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+    let exact_position = EXACT;
     let left = compared_header(written);
     let right = compared_header(stored);
     if left.len() != right.len() {

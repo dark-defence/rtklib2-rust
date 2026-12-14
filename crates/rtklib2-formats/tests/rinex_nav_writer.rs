@@ -25,9 +25,9 @@ mod convbin;
 mod local_record;
 
 use convbin::{
-    ALL_SYSTEMS, END_LABEL, ION_ALPHA_LABEL, ION_BETA_LABEL, ION_DIGITS, IonLine, LABEL_AT,
-    NAV_DIGITS, assert_same_text, ion_lines, l80, nav_value_matches, parse_nav_value, stored,
-    stored_text, without_run_date,
+    ALL_SYSTEMS, END_LABEL, ION_ALPHA_LABEL, ION_BETA_LABEL, IonLine, LABEL_AT, NAV_DIGITS,
+    assert_same_text, header_digits, ion_lines, l80, line_matches, stored, stored_text,
+    without_run_date,
 };
 use local_record::{
     LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_COUNTS, local_file, quiet_panics,
@@ -78,10 +78,6 @@ const NO_SBAS_SYSTEMS: [System; 6] = [
 // ---------------------------------------------------------------------------------
 // Round trip: split of C text and comparison
 // ---------------------------------------------------------------------------------
-
-/// Whether the run is a release build on the host of the stored output: the written text
-/// must equal the C text byte for byte.
-const EXACT: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
 
 /// A file split into header lines and records.
 struct Parts {
@@ -137,51 +133,6 @@ fn split_file(text: &str) -> Result<Parts, String> {
 /// Key of a record: the first `width` chars of its first line.
 fn key(record: &[String], width: usize) -> &str {
     record[0].get(..width).unwrap_or(&record[0])
-}
-
-/// Text of a line with each navigation value replaced by `N`, and the values. Split at
-/// single blanks, so the layout stays.
-fn skeleton(line: &str) -> (String, Vec<convbin::NavValue>) {
-    let mut values = Vec::new();
-    let tokens: Vec<&str> = line
-        .split(' ')
-        .map(|token| match parse_nav_value(token) {
-            Some(value) => {
-                values.push(value);
-                "N"
-            }
-            None => token,
-        })
-        .collect();
-    (tokens.join(" "), values)
-}
-
-/// Whether the written line matches the C line: equal text in `EXACT` mode, else equal
-/// layout and values within one print step of `digits` significant digits.
-fn line_matches(written: &str, c_line: &str, digits: i32) -> bool {
-    if EXACT {
-        return written == c_line;
-    }
-    let (written_skeleton, written_values) = skeleton(written);
-    let (c_skeleton, c_values) = skeleton(c_line);
-    written_skeleton == c_skeleton
-        && written_values.len() == c_values.len()
-        && written_values
-            .iter()
-            .zip(&c_values)
-            .all(|(w, p)| nav_value_matches(w.value, p, digits))
-}
-
-/// Digits of the numbers of a header line: ION lines have 4.
-fn header_digits(line: &str) -> i32 {
-    if line.contains(convbin::ION_LABEL)
-        || line.contains(ION_ALPHA_LABEL)
-        || line.contains(ION_BETA_LABEL)
-    {
-        ION_DIGITS
-    } else {
-        NAV_DIGITS
-    }
 }
 
 /// Compares the written text with the C text. `Ok` gives the number of records compared.
