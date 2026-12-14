@@ -9,7 +9,9 @@
 //!
 //! - the station messages 1005, 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`];
 //! - the observation messages 1001 to 1004 and 1009 to 1012 into an
-//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch).
+//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch);
+//! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
+//!   [`NavEvent`](crate::navmsg::NavEvent).
 //!
 //! The code uses `core` and `alloc` only: byte slices, no file, no clock.
 //!
@@ -18,6 +20,8 @@
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
+//! - KD-RE1 to KD-RE4: the ephemeris messages, in the module doc of the source file
+//!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
 //!
 //! ```
 //! use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
