@@ -69,10 +69,12 @@
 //!   stored. The valid range of `freqId` is 0 to 13 (3.17.6).
 //! - K5. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is not there:
 //!   `None`, and the rules of the BeiDou GEO shift and of the LLI see such a phase as 0.0
-//!   (`src/rcv/ublox.c:495-497`, `509`, `516`, `542`). C keeps the value: a NaN phase passes
-//!   the tests of line 457, gets `LLI_HALFC` when the half cycle is not valid and clears the
-//!   slip flag, and `convbin` writes `nan` in the RINEX field (`outrnxobsf`,
-//!   `src/rinex.c:2363`). It differs only for a message with such a value.
+//!   (`src/rcv/ublox.c:495-497`, `509`, `516`, `542`). C keeps the value: a NaN phase
+//!   passes the tests of line 457, gets `LLI_HALFC` when the half cycle is not valid,
+//!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
+//!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
+//!   It differs for a message with such a value and, through the slip flag, for the
+//!   next valid phase of the signal.
 //!
 //! # Length of the payload
 //!
