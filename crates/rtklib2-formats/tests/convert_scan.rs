@@ -21,8 +21,10 @@ use std::path::PathBuf;
 use convbin::{ALL_SYSTEMS, assert_c_header, stored_text};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
-use rtklib2_formats::convert::obstypes::ObsKinds;
-use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
+use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
+use rtklib2_formats::convert::options::{
+    ConvertInput, ConvertOptions, HeaderFields, InputFormat, add_comment,
+};
 use rtklib2_formats::convert::scan::{ScanResult, scan};
 use rtklib2_formats::rinex::{NavFileKind, write_nav_header, write_obs_header};
 
@@ -153,4 +155,32 @@ fn public_headers_equal_c() {
             &stored_text(&format!("{stem}.nav")),
         );
     }
+}
+
+/// The defaults are the values that `convbin` has before it reads an argument
+/// (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, the seven
+/// systems, a tolerance of 0.005 s, six frequencies, a mask that allows every signal and
+/// no header text. The type of the options is `#[non_exhaustive]`, so a program builds it
+/// from the default as this test does.
+#[test]
+fn default_options_are_the_defaults_of_convbin() {
+    let options = ConvertOptions::default();
+    assert_eq!(options.version, 304);
+    assert_eq!(options.systems, ALL_SYSTEMS);
+    assert_eq!(options.kinds, ObsKinds::new(true, true, false, false));
+    assert_eq!(options.tolerance, 0.005);
+    assert_eq!(options.frequencies, 6);
+    assert_eq!(options.mask, SignalMask::new());
+    assert!(options.excluded.is_empty());
+    assert_eq!(
+        (options.start, options.end, options.interval),
+        (None, None, None)
+    );
+    assert!(!options.ionosphere);
+    assert!(options.receiver_options.is_empty());
+    assert!(options.glonass_channels.is_empty());
+    assert_eq!(options.header, HeaderFields::default());
+    assert_eq!(options.header.approx_position, None);
+    assert_eq!(options.header.antenna_delta, [0.0; 3]);
+    assert!(options.header.comments.is_empty());
 }
