@@ -21,12 +21,13 @@
 //! (`src/rtcm3e.c:968-969`), and the bit `ln` from the bit 2 of the health, the bit that
 //! `Cn_a` also reads (`929-930`), as C does.
 
-use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, round_i64};
+use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
-    BDT_WEEK_MODULO, FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET, P2_5, P2_6, P2_19, P2_29, P2_31,
-    P2_32, P2_33, P2_34, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66, QZSS_PRN_OFFSET, TGD_UNIT_1042,
-    TIME_UNIT_8, TIME_UNIT_16, TIME_UNIT_60, TYPE_1019, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
-    WEEK_SECS,
+    BDT_WEEK_MODULO, CHANNEL_OFFSET, DAY_S, FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET,
+    GLONASS_AHEAD_UTC_S, HOUR_S, KM_TO_M, MINUTE_S, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30,
+    P2_31, P2_32, P2_33, P2_34, P2_40, P2_43, P2_46, P2_50, P2_55, P2_59, P2_66, QZSS_PRN_OFFSET,
+    TB_UNIT_S, TGD_UNIT_1042, TIME_UNIT_8, TIME_UNIT_16, TIME_UNIT_60, TK_SECONDS_UNIT, TYPE_1019,
+    TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046, WEEK_SECS,
 };
 use super::frame::NUMBER_BITS;
 use crate::Error;
@@ -40,6 +41,10 @@ const GPS_WEEK_MODULO: i32 = 1024;
 
 /// The Galileo week field has 12 bits (`(eph->week-1024)%4096`, `src/rtcm3e.c:1168`, `1238`).
 const GALILEO_WEEK_MODULO: i32 = 4096;
+
+/// Years of the leap cycle: the day number `NT` counts from January 1 of the last leap year
+/// (`floor(ep[0]/4.0)*4.0`, `src/rtcm3e.c:910`).
+const LEAP_CYCLE_YEARS: f64 = 4.0;
 
 /// The reason of the error for a value that the rounded field cannot hold.
 const REASON_FIELD: &str = "ephemeris value is outside the field of the message";
@@ -371,6 +376,86 @@ impl Rtcm3Encoder {
         writer.signed(10, r.round(tgd1 / TGD_UNIT_1042)?);
         writer.signed(10, r.round(tgd2 / TGD_UNIT_1042)?);
         writer.unsigned(1, eph.svh);
+        Ok(())
+    }
+}
+
+impl Rtcm3Encoder {
+    /// Message 1020: the GLONASS ephemeris (C `encode_type1020`, `src/rtcm3e.c:887-979`).
+    pub(super) fn encode_1020(&self, writer: &mut BitWriter) -> Result<(), Error> {
+        let eph = self
+            .ephemeris_satellite
+            .filter(|satellite| satellite.system() == System::Glonass)
+            .and_then(|satellite| self.ephemerides.glonass_of(satellite))
+            .ok_or(Error::Rtcm3 {
+                number: TYPE_1020,
+                reason: REASON_EPHEMERIS,
+            })?;
+        let r = Rounder { number: TYPE_1020 };
+        let fcn = eph.channel + CHANNEL_OFFSET;
+        // Time of frame within the day (UTC(SU) = UTC + 3 h) and the day number `NT`.
+        let frame_time = eph.tof.gps_to_utc() + GLONASS_AHEAD_UTC_S;
+        let ep = frame_time.to_calendar();
+        let tk_s = r.round(ep[5] / TK_SECONDS_UNIT)?;
+        // Day number since January 1 of the leap year (`src/rtcm3e.c:909-912`).
+        let leap_year =
+            floor_i64(ep[0] / LEAP_CYCLE_YEARS).ok_or_else(|| r.error())? as f64 * LEAP_CYCLE_YEARS;
+        let leap_start =
+            Time::from_calendar([leap_year, 1.0, 1.0, 0.0, 0.0, 0.0]).map_err(|_| r.error())?;
+        let nt = floor_i64((frame_time - leap_start) / DAY_S + 1.0).ok_or_else(|| r.error())?;
+        // Index of the time interval within the day (`src/rtcm3e.c:915-917`).
+        let ep_toe = (eph.toe.gps_to_utc() + GLONASS_AHEAD_UTC_S).to_calendar();
+        let tb = r.round((ep_toe[3] * HOUR_S + ep_toe[4] * MINUTE_S + ep_toe[5]) / TB_UNIT_S)?;
+        let mut pos = [0; 3];
+        let mut vel = [0; 3];
+        let mut acc = [0; 3];
+        for j in 0..3 {
+            pos[j] = r.round(eph.position[j] / P2_11 / KM_TO_M)?;
+            vel[j] = r.round(eph.velocity[j] / P2_20 / KM_TO_M)?;
+            acc[j] = r.round(eph.acceleration[j] / P2_30 / KM_TO_M)?;
+        }
+        let gamn = r.round(eph.gamn / P2_40)?;
+        let taun = r.round(eph.taun / P2_30)?;
+        let dtaun = r.round(eph.dtaun.unwrap_or(0.0) / P2_30)?;
+        let flags = eph.flags.unwrap_or(0) as u32;
+        writer.unsigned(NUMBER_BITS, u32::from(TYPE_1020));
+        writer.unsigned(6, u32::from(eph.satellite.prn()));
+        writer.unsigned(5, fcn as u32);
+        writer.unsigned(1, (eph.svh >> 1) & 1);
+        writer.unsigned(1, (eph.svh >> 2) & 1);
+        writer.unsigned(2, (flags >> 2) & 3);
+        writer.unsigned(5, ep[3] as u32);
+        writer.unsigned(6, ep[4] as u32);
+        writer.unsigned(1, tk_s as u32);
+        writer.unsigned(1, eph.svh & 1);
+        writer.unsigned(1, (flags >> 4) & 1);
+        writer.unsigned(7, tb as u32);
+        for j in 0..3 {
+            set_bitg(writer, 24, vel[j]);
+            set_bitg(writer, 27, pos[j]);
+            set_bitg(writer, 5, acc[j]);
+        }
+        writer.unsigned(1, (flags >> 5) & 1);
+        set_bitg(writer, 11, gamn);
+        writer.unsigned(2, flags & 3);
+        // C writes `ln` from the bit 2 of the health, as `Cn_a` (`src/rtcm3e.c:929-930`).
+        writer.unsigned(1, (eph.svh >> 2) & 1);
+        set_bitg(writer, 22, taun);
+        set_bitg(writer, 5, dtaun);
+        writer.unsigned(5, eph.age as u32);
+        writer.unsigned(1, (flags >> 6) & 1);
+        writer.unsigned(4, eph.sva.unwrap_or(0) as u32);
+        writer.unsigned(11, nt as u32);
+        writer.unsigned(2, (flags >> 7) & 3);
+        // The additional data flag, `NA`, `tauc`, `N4`, `taugps`, `ln` and 7 reserved bits are 0
+        // (`src/rtcm3e.c:970-976`).
+        writer.unsigned(1, 0);
+        writer.unsigned(11, 0);
+        writer.unsigned(32, 0);
+        writer.unsigned(5, 0);
+        writer.unsigned(22, 0);
+        writer.unsigned(1, 0);
+        writer.unsigned(7, 0);
         Ok(())
     }
 }

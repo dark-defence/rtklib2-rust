@@ -4,7 +4,7 @@
 //! `encode_rtcm3`.
 
 use super::eph::{
-    EphemerisTables, FNAV_CODE, TYPE_1019, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
+    EphemerisTables, FNAV_CODE, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
 };
 use super::frame::Rtcm3Frame;
 use super::station::{
@@ -183,6 +183,7 @@ impl Rtcm3Encoder {
             TYPE_1230 => self.encode_1230(&mut writer),
             TYPE_1019 => self.encode_1019(&mut writer)?,
             TYPE_1044 => self.encode_1044(&mut writer)?,
+            TYPE_1020 => self.encode_1020(&mut writer)?,
             TYPE_1042 => self.encode_1042(&mut writer)?,
             TYPE_1045 => self.encode_1045(&mut writer)?,
             TYPE_1046 => self.encode_1046(&mut writer)?,
