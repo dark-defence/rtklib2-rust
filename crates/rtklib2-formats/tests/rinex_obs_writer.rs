@@ -614,8 +614,9 @@ fn interval_line() {
 /// By hand from `src/rinex.c:2339-2345`, format of lines 2340 and 2344:
 /// `  %04.0f    %02.0f    %02.0f    %02.0f    %02.0f   %010.7f     %-12s`
 /// with system text `GPS`. `time2epoch` has no carry and no rounding to next second
-/// (unlike `time2epoch_n` of epoch line): second 59.99999996 prints `60.0000000` and
-/// keeps minute.
+/// (unlike `time2epoch_n` of epoch line): C prints second 59.99999996 as `60.0000000`
+/// and keeps minute. Here it goes to the next minute (KD-TX1 of `rtklib2_core::time`).
+/// Expected value of that case: by hand, a second is below 60; no C result.
 #[test]
 fn time_lines() {
     let text = header_text(&header(304, ObsTypes::new()));
@@ -638,7 +639,7 @@ fn time_lines() {
     assert_eq!(
         labelled(&header_text(&h), "TIME OF LAST OBS"),
         vec![l80(
-            "  2010    12    31    23    59   60.0000000     GPS",
+            "  2011    01    01    00    00   00.0000000     GPS",
             "TIME OF LAST OBS"
         )]
     );
@@ -1395,6 +1396,45 @@ fn epoch_time_rounds_to_7_decimals() {
         };
         let line = epoch_text(&h, &e).lines().next().unwrap().to_string();
         assert_eq!(line, format!("> {text}  0  1{}", " ".repeat(21)));
+    }
+}
+
+/// Epoch second that prints as 60 goes to next minute (KD-TX1 of `rtklib2_core::time`).
+/// Fraction 0.99999995 at second 59: `time2epoch_n` does not carry (`1-frac` is not below
+/// 0.5e-7 in `f64`, `src/rtkcmn.c:1663`) and C prints `60.0000000` (`src/rinex.c:2513`,
+/// `2521`). Expected values: by hand, a second is below 60; no C result. 0.99999994 keeps
+/// the text of C.
+#[test]
+fn epoch_second_that_prints_as_60_goes_to_the_next_minute() {
+    let h3 = header(304, types3(&[(System::Gps, &["C1C"])]));
+    let h2 = header(211, types2(&["C1"]));
+    let base = time([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+    let blanks = " ".repeat(21);
+    for (fraction, text3, text2) in [
+        (
+            0.99999995,
+            "2011 01 01 00 00 00.0000000",
+            "11 01 01 00 00 00.0000000",
+        ),
+        (
+            0.99999994,
+            "2010 12 31 23 59 59.9999999",
+            "10 12 31 23 59 59.9999999",
+        ),
+    ] {
+        let e = ObsEpoch {
+            time: base + fraction,
+            satellites: vec![convbin::sat_obs(
+                System::Gps,
+                1,
+                vec![pseudorange_only(Code::L1C, 1.0)],
+            )],
+            code_selection: None,
+        };
+        let line = epoch_text(&h3, &e).lines().next().unwrap().to_string();
+        assert_eq!(line, format!("> {text3}  0  1{blanks}"));
+        let line = epoch_text(&h2, &e).lines().next().unwrap().to_string();
+        assert_eq!(line, format!(" {text2}  0  1G01"));
     }
 }
 

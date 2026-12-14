@@ -37,6 +37,9 @@
 //!   `trkStat`, `cpMes` -0.5 and `cpStdev` (`src/rcv/ublox.c:456-457`); `convobs` passes
 //!   them on (`src/convrnx.c:1038-1098`); `outrnxobsb` writes them (`src/rinex.c:2559`,
 //!   `src/rinex.c:2565`, `src/rinex.c:2568`).
+//! * Time text: a second that prints as 60 goes to the next minute, in the epoch line and
+//!   in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C prints `60.0000000`
+//!   (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 //! * K4: [`Time::to_calendar`] floors, C divides toward zero; differ only before 1970.
 
 use core::fmt::Write;
@@ -141,6 +144,9 @@ const TIME_SYSTEM: &str = "GPS";
 /// Fractional digits of epoch time in epoch line. C: `time2epoch_n(...,7)`,
 /// `src/rinex.c:2481`.
 const EPOCH_DECIMALS: usize = 7;
+
+/// Decimals of the second of the time lines. C: `%010.7f`, `src/rinex.c:2340`, `2344`.
+const TIME_LINE_DECIMALS: usize = 7;
 
 /// Satellites on epoch line of version 2. C: `i%12==0`, `src/rinex.c:2516`.
 const V2_SATELLITES_PER_LINE: usize = 12;
@@ -659,12 +665,13 @@ fn write_vector_line(out: &mut impl Write, values: [f64; 3], label: &str) -> Res
 }
 
 /// Time line: `TIME OF FIRST OBS` or `TIME OF LAST OBS`. C: `src/rinex.c:2339-2345`. No
-/// rounding, as `time2epoch`.
+/// carry test, as `time2epoch`, but a second that prints as `60.0000000` goes to the next
+/// minute (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), Error> {
-    let ep = time.to_calendar();
+    let ep = time.to_calendar_for_text(TIME_LINE_DECIMALS);
     write!(
         out,
-        "  {:04.0}    {:02.0}    {:02.0}    {:02.0}    {:02.0}   {:010.7}     {TIME_SYSTEM:<12}",
+        "  {:04.0}    {:02.0}    {:02.0}    {:02.0}    {:02.0}   {:010.TIME_LINE_DECIMALS$}     {TIME_SYSTEM:<12}",
         ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]
     )?;
     write_label(out, label)?;
@@ -917,7 +924,8 @@ pub fn write_obs_epoch(
 }
 
 /// Epoch line. C: `src/rinex.c:2481`, `2512-2523`. Calendar fields come from text of
-/// `Time::format(7)`, which rounds as `time2epoch_n` (`src/rtkcmn.c:1660-1665`).
+/// `Time::format(7)`, which rounds as `time2epoch_n` (`src/rtkcmn.c:1660-1665`) but never
+/// prints second 60 (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 fn write_epoch_line(
     out: &mut impl Write,
     version: u16,
