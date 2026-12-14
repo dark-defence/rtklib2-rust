@@ -14,6 +14,8 @@
 //!   and code: the one list of a RINEX 2 header serves every system (`P1` is `1W` of
 //!   GPS and `1P` of GLONASS, `src/rinex.c:270-273`).
 
+use alloc::format;
+use alloc::string::ToString;
 use core::fmt;
 use core::str::FromStr;
 
