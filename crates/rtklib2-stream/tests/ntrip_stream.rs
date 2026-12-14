@@ -224,3 +224,41 @@ fn answer_overflow_disconnects() {
     });
     assert_eq!(client.state(), StreamState::Waiting);
 }
+
+#[test]
+fn source_table_with_mountpoint_reconnects() {
+    let listener = listener();
+    let mut client = local_client(&listener, "/MOUNT");
+    let (mut first, request) = serve(&mut client, &listener);
+    // A source table for a request with a mountpoint (C lines 1704-1712).
+    first
+        .write_all(b"SOURCETABLE 200 OK\r\n\r\nENDSOURCETABLE\r\n")
+        .expect("write");
+    read_while(&mut client, |client, _| {
+        client.message().as_deref() == Some("no mountp. reconnect...")
+    });
+    assert_eq!(client.state(), StreamState::Waiting);
+    // The client connects again and sends the request again (line 1745).
+    let (_second, again) = serve(&mut client, &listener);
+    assert_eq!(again, request);
+}
+
+#[test]
+fn closed_connection_sends_request_again() {
+    let listener = listener();
+    let mut client = local_client(&listener, "/MOUNT");
+    let (mut first, request) = serve(&mut client, &listener);
+    first.write_all(b"ICY 200 OK\r\nab").expect("write");
+    read_while(&mut client, |_, bytes| bytes.len() >= 2);
+    drop(first);
+    // The close shows as the message and the state, never as an error (C lines 1527-1530).
+    read_while(&mut client, |client, _| {
+        client.message().as_deref() == Some("disconnected")
+    });
+    assert_eq!(client.state(), StreamState::Waiting);
+    let (mut second, again) = serve(&mut client, &listener);
+    assert_eq!(again, request);
+    second.write_all(b"ICY 200 OK\r\ncd").expect("write");
+    assert_eq!(read_while(&mut client, |_, bytes| bytes.len() >= 2), b"cd");
+    assert_eq!(client.message().as_deref(), Some("127.0.0.1/MOUNT"));
+}
