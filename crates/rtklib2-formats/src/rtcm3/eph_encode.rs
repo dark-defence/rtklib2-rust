@@ -489,6 +489,7 @@ mod tests {
         BODY_1046_BITS, FNAV_CODE,
     };
     use super::*;
+    use crate::navmsg::bits::{get_bitu, p2_neg};
     use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay};
     use rtklib2_core::sat::Satellite;
 
@@ -578,6 +579,90 @@ mod tests {
             gamn: 0.0,
             dtaun: Some(0.0),
         }
+    }
+
+    /// The unsigned field of `len` bits at the C index `pos` of a frame: the frame bytes hold
+    /// the 24 header bits first, as the C buffer `rtcm->buff`.
+    fn field(bytes: &[u8], pos: usize, len: usize) -> u32 {
+        get_bitu(bytes, pos, len).unwrap()
+    }
+
+    /// The frame bytes of message `number` of a stored Kepler record.
+    fn bytes_of(eph: Ephemeris, number: u16) -> Vec<u8> {
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_ephemeris(eph);
+        encoder.encode(number, false).unwrap().to_bytes()
+    }
+
+    /// The scale constants of C that are not exact powers of two have the bits of their C
+    /// text (`src/rtklib.h:548-557`, `src/rtcm3e.c:56-60`), and so differ from `2^-n`. The
+    /// texts and the powers are written here from the C lines, outside the code under test.
+    #[test]
+    fn scale_literals_are_the_c_text() {
+        for (value, text, n) in [
+            (P2_32, "2.328306436538696E-10", 32),
+            (P2_33, "1.164153218269348E-10", 33),
+            (P2_34, "5.820766091346740E-11", 34),
+            (P2_40, "9.094947017729280E-13", 40),
+            (P2_43, "1.136868377216160E-13", 43),
+            (P2_46, "1.421085471520200E-14", 46),
+            (P2_55, "2.775557561562891E-17", 55),
+            (P2_59, "1.734723475976810E-18", 59),
+            (P2_66, "1.355252715606880E-20", 66),
+        ] {
+            assert_eq!(
+                value.to_bits(),
+                text.parse::<f64>().unwrap().to_bits(),
+                "{text}"
+            );
+            assert_ne!(value.to_bits(), p2_neg(n).to_bits(), "2^-{n}");
+        }
+    }
+
+    /// Values off the grid of the field: C `(int)floor(x/literal+0.5)` gives the asserted
+    /// field, and the exact power gives the number in brackets. The fields are worked out by
+    /// hand from the cited C lines, outside this code. `pos/len` is the C index and width.
+    #[test]
+    fn off_grid_values_round_as_c() {
+        let mut gps = record(System::Gps, 5);
+        gps.e = 1.2950663222E-4;
+        gps.f1 = 2.8182398637E-9;
+        gps.f2 = 4.1633363423443364E-17;
+        let bytes = bytes_of(gps, TYPE_1019);
+        // `src/rtcm3e.c:868`: e 232/32 = 1112454 (exact power 1112453).
+        assert_eq!(field(&bytes, 232, 32), 1_112_454);
+        // 861: f1 104/16 = 24790 (24789).
+        assert_eq!(field(&bytes, 104, 16), 24_790);
+        // 860: f2 96/8 = 2 (1).
+        assert_eq!(field(&bytes, 96, 8), 2);
+        let mut galileo = record(System::Galileo, 7);
+        galileo.code = FNAV_CODE;
+        galileo.f0 = 9.7997544799E-6;
+        galileo.f1 = 9.47500922166E-9;
+        galileo.f2 = 2.6020852139652106E-18;
+        galileo.group_delay = GroupDelay::Galileo {
+            e1_e5a: 3.492459654808044E-10,
+            e1_e5b: 0.0,
+        };
+        let bytes = bytes_of(galileo, TYPE_1045);
+        // 1202: af0 127/31 = 168359 (168358). 1201: af1 106/21 = 666745 (666744).
+        assert_eq!(field(&bytes, 127, 31), 168_359);
+        assert_eq!(field(&bytes, 106, 21), 666_745);
+        // 1200: af2 100/6 = 1 (2). 1218: bgd1 500/10 = 2 (1).
+        assert_eq!(field(&bytes, 100, 6), 1);
+        assert_eq!(field(&bytes, 500, 10), 2);
+        let mut beidou = record(System::BeiDou, 5);
+        beidou.f2 = 8.666841116306E-18;
+        let bytes = bytes_of(beidou, TYPE_1042);
+        // 1343: af2 95/11 = 640 (639).
+        assert_eq!(field(&bytes, 95, 11), 640);
+        let mut glonass = glonass_record();
+        glonass.gamn = 1.3642420526593922E-12;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_ephemeris(glonass);
+        let bytes = encoder.encode(TYPE_1020, false).unwrap().to_bytes();
+        // 960: gamn 241/11, sign then magnitude: 2 (1).
+        assert_eq!(field(&bytes, 241, 11), 2);
     }
 
     /// The messages that give a frame for the last stored record, among the six.
