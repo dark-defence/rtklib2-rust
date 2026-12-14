@@ -8,7 +8,7 @@ use super::eph::{
 };
 use super::frame::Rtcm3Frame;
 use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
-use super::msm::{MsmState, TYPE_MSM_FIRST, TYPE_MSM_LAST};
+use super::msm::{TYPE_MSM_FIRST, TYPE_MSM_LAST};
 use super::obs::ObsState;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
@@ -102,8 +102,6 @@ pub struct Rtcm3Decoder {
     pub(super) obs: ObsState,
     /// C `rtcm->nav.eph` and `rtcm->nav.geph`: the last ephemeris of each satellite.
     pub(super) ephemerides: EphemerisTables,
-    /// The MSM state that C keeps in its observation records: the Doppler values.
-    pub(super) msm: MsmState,
 }
 
 impl Rtcm3Decoder {

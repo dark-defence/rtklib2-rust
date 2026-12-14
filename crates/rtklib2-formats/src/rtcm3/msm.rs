@@ -32,13 +32,10 @@ use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use super::obs::SLOTS;
 use crate::Error;
 use crate::navmsg::bits::Cursor;
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use rtklib2_core::consts::CLIGHT;
-use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
-use rtklib2_core::time::Time;
 
 /// Number of frequency slots that hold the signals of the first priority (`NFREQ`,
 /// `src/rtklib.h:158-160`; the reference build sets 4, as `SLOTS` of `obs.rs`).
@@ -244,7 +241,7 @@ impl Rtcm3Decoder {
     fn decode_msm_head(&mut self, frame: &Rtcm3Frame, system: System) -> Result<MsmHead, Error> {
         let number = frame.number();
         if self.obs_complete {
-            self.clear_msm_obs();
+            self.clear_obs();
         }
         if BODY_POS + HEAD_BITS > frame.bit_len() {
             return Err(length_error(number));
@@ -339,15 +336,6 @@ const SAME_TIME: f64 = 1e-9;
 /// The value of the flag "half-cycle ambiguity" in the LLI (`half[j]?2:0`, `src/rtcm3.c:2268`).
 const HALF_CYCLE_LLI: u8 = 2;
 
-/// The MSM state that C keeps in the record of the epoch: the Doppler of a signal (`D`,
-/// `src/rtcm3.c:2263-2266`). The record of the epoch has no field for it, so it is kept here
-/// with the time of the record that it belongs to. A value is used only for a record of the
-/// same time.
-#[derive(Clone, Debug, Default)]
-pub(super) struct MsmState {
-    doppler: BTreeMap<(Satellite, usize), (Time, f64)>,
-}
-
 /// The values of the satellites and the cells of one message, as the arrays of C
 /// `decode_msm4` to `decode_msm7`. A value that the message marks as invalid is `None` (C
 /// `-1E16`); the range of a satellite is 0 when it is invalid.
@@ -393,13 +381,6 @@ fn satellite_of(system: System, id: u8) -> Option<Satellite> {
 }
 
 impl Rtcm3Decoder {
-    /// Empties the epoch under construction (C `rtcm->obs.n=rtcm->obsflag=0`) and the
-    /// Doppler values that belong to it.
-    fn clear_msm_obs(&mut self) {
-        self.clear_obs();
-        self.msm.doppler.clear();
-    }
-
     /// The channel number of the GLONASS satellite with the mask id `id` (C `fcn`,
     /// `src/rtcm3.c:2232-2247`). First the extended information of the message: a value of 13
     /// or less is the channel plus 7, and it is stored when the table has none. Else the
@@ -453,7 +434,7 @@ impl Rtcm3Decoder {
                     .first_obs_time()
                     .is_some_and(|first| (first - time).abs() <= SAME_TIME);
                 if self.obs_complete || !same {
-                    self.clear_msm_obs();
+                    self.clear_obs();
                 }
                 index = self.obsindex(time, satellite);
             }
@@ -518,34 +499,13 @@ impl Rtcm3Decoder {
         record.lli[slot] = lli;
         record.snr[slot] = values.cnr[j];
         record.code[slot] = Some(code);
-        let time = record.time;
         if let Some(rates) = &values.rates
             && let Some(fine) = rates.cell[j]
         {
             // a float in C (`D` is `float`)
-            let doppler = f64::from((-(rates.satellite[i] + fine) * frequency / CLIGHT) as f32);
-            self.msm.doppler.insert((satellite, slot), (time, doppler));
+            record.doppler[slot] =
+                f64::from((-(rates.satellite[i] + fine) * frequency / CLIGHT) as f32);
         }
-    }
-
-    /// The epoch under construction with the Doppler values of the MSM messages. The records
-    /// of the legacy messages have no Doppler (C `D` is 0 there).
-    fn msm_epoch(&mut self, number: u16) -> Result<ObsEpoch, Error> {
-        let mut epoch = self.obs_epoch(number)?;
-        for (index, satellite) in epoch.satellites.iter_mut().enumerate() {
-            let record = self.obs_record(index).clone();
-            let slots = (0..SLOTS).filter(|&slot| record.code[slot].is_some());
-            for (slot, signal) in slots.zip(satellite.signals.iter_mut()) {
-                signal.doppler = self
-                    .msm
-                    .doppler
-                    .get(&(record.satellite, slot))
-                    .filter(|(time, _)| *time == record.time)
-                    .map(|&(_, doppler)| doppler)
-                    .filter(|&doppler| doppler != 0.0);
-            }
-        }
-        Ok(epoch)
     }
 }
 
@@ -713,7 +673,7 @@ impl Rtcm3Decoder {
         if sync {
             Ok(Rtcm3Output::NoData)
         } else {
-            Ok(Rtcm3Output::Epoch(self.msm_epoch(number)?))
+            Ok(Rtcm3Output::Epoch(self.obs_epoch(number)?))
         }
     }
 
