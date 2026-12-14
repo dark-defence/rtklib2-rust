@@ -695,8 +695,8 @@ impl StreamServer {
     /// `thread panicked`, and each later block for it is added to `dropped`. The block
     /// that the thread holds at the panic can be missing from `bytes_written` and
     /// `dropped` of the streams that it goes to. A panic of the input also ends the
-    /// threads of the outputs and the logs once their queues are empty, so no output is
-    /// read back after it; their status keeps its last values.
+    /// threads of the outputs and the logs once their queues are empty; after that no
+    /// output is read back, and their status keeps its last values.
     ///
     /// # Errors
     ///
