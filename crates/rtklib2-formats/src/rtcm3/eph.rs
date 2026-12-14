@@ -62,7 +62,9 @@ use super::decoder::{Rtcm3Decoder, Rtcm3Output, time_error};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::NavEvent;
-use crate::navmsg::bits::{Cursor, SC2RAD, p2_neg};
+use crate::navmsg::bits::{
+    Cursor, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_50, SC2RAD, p2_neg,
+};
 use crate::navmsg::galileo_inav::inav_health;
 use crate::navmsg::gps_lnav::full_week;
 use alloc::collections::BTreeMap;
@@ -97,21 +99,12 @@ const REASON_SATELLITE: &str = "satellite number error";
 /// (`src/rtcm.c:70`, `120`). No message has the IODE or IODC -1, so a first record is new.
 const NO_IOD: i32 = -1;
 
-pub(super) const P2_5: f64 = p2_neg(5);
-pub(super) const P2_6: f64 = p2_neg(6);
-pub(super) const P2_11: f64 = p2_neg(11);
-pub(super) const P2_19: f64 = p2_neg(19);
-pub(super) const P2_20: f64 = p2_neg(20);
-pub(super) const P2_29: f64 = p2_neg(29);
-pub(super) const P2_30: f64 = p2_neg(30);
-pub(super) const P2_31: f64 = p2_neg(31);
 const P2_33: f64 = p2_neg(33);
 const P2_32: f64 = p2_neg(32);
 const P2_34: f64 = p2_neg(34);
 const P2_40: f64 = p2_neg(40);
 const P2_43: f64 = p2_neg(43);
 const P2_46: f64 = p2_neg(46);
-pub(super) const P2_50: f64 = p2_neg(50);
 const P2_55: f64 = p2_neg(55);
 const P2_59: f64 = p2_neg(59);
 const P2_66: f64 = p2_neg(66);

@@ -34,14 +34,16 @@
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
     BDT_WEEK_MODULO, CHANNEL_OFFSET, DAY_S, FIT_1019_H, FIT_1044_H, GALILEO_WEEK_OFFSET,
-    GLONASS_AHEAD_UTC_S, HOUR_S, KM_TO_M, MINUTE_S, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30,
-    P2_31, P2_50, QZSS_PRN_OFFSET, TB_UNIT_S, TGD_UNIT_1042, TIME_UNIT_8, TIME_UNIT_16,
-    TIME_UNIT_60, TK_SECONDS_UNIT, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045,
-    TYPE_1046,
+    GLONASS_AHEAD_UTC_S, HOUR_S, KM_TO_M, MINUTE_S, QZSS_PRN_OFFSET, TB_UNIT_S, TGD_UNIT_1042,
+    TIME_UNIT_8, TIME_UNIT_16, TIME_UNIT_60, TK_SECONDS_UNIT, TYPE_1019, TYPE_1020, TYPE_1042,
+    TYPE_1044, TYPE_1045, TYPE_1046,
 };
 use super::frame::NUMBER_BITS;
 use crate::Error;
-use crate::navmsg::bits::{BitWriter, SC2RAD};
+use crate::navmsg::bits::{
+    BitWriter, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_32, P2_33, P2_34, P2_40,
+    P2_43, P2_46, P2_50, P2_55, P2_59, P2_66_RTCM3, SC2RAD,
+};
 use crate::navmsg::gps_lnav::WEEK_MODULO;
 use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
@@ -57,25 +59,6 @@ const LEAP_CYCLE_YEARS: f64 = 4.0;
 /// The reason of the error for a value that is not finite or whose rounded value does not fit
 /// a 32-bit integer (KD-RW7).
 const REASON_FIELD: &str = "ephemeris value is not finite or does not fit a 32-bit integer";
-
-/// `2.328306436538696E-10` (`src/rtklib.h:548`), 1 ulp below 2^-32.
-const P2_32: f64 = 2.328306436538696E-10;
-/// `1.164153218269348E-10` (`src/rtklib.h:549`), 1 ulp below 2^-33.
-const P2_33: f64 = 1.164153218269348E-10;
-/// `5.820766091346740E-11` (`src/rtcm3e.c:56`), 1 ulp below 2^-34.
-const P2_34: f64 = 5.82076609134674E-11;
-/// `9.094947017729280E-13` (`src/rtklib.h:553`), 2 ulp below 2^-40.
-const P2_40: f64 = 9.09494701772928E-13;
-/// `1.136868377216160E-13` (`src/rtklib.h:554`), 2 ulp below 2^-43.
-const P2_43: f64 = 1.13686837721616E-13;
-/// `1.421085471520200E-14` (`src/rtcm3e.c:58`), 2 ulp below 2^-46.
-const P2_46: f64 = 1.4210854715202E-14;
-/// `2.775557561562891E-17` (`src/rtklib.h:557`), 1 ulp below 2^-55.
-const P2_55: f64 = 2.775557561562891E-17;
-/// `1.734723475976810E-18` (`src/rtcm3e.c:59`), 8 ulp above 2^-59.
-const P2_59: f64 = 1.73472347597681E-18;
-/// `1.355252715606880E-20` (`src/rtcm3e.c:60`), 4 ulp below 2^-66.
-const P2_66: f64 = 1.35525271560688E-20;
 
 /// C `setbitg` (`src/rtcm3e.c:90-94`): a sign bit, 1 for a negative value, then the
 /// magnitude in `len - 1` bits.
@@ -147,7 +130,7 @@ const GALILEO_SCALES: Scales = Scales {
 const BEIDOU_SCALES: Scales = Scales {
     radius: P2_6,
     harmonic: P2_31,
-    clock: [P2_33, P2_50, P2_66],
+    clock: [P2_33, P2_50, P2_66_RTCM3],
 };
 
 /// The rounded fields that every Kepler message holds (`src/rtcm3e.c:832-849`).
@@ -500,7 +483,7 @@ mod tests {
         BODY_1046_BITS, FNAV_CODE,
     };
     use super::*;
-    use crate::navmsg::bits::{get_bitu, p2_neg};
+    use crate::navmsg::bits::get_bitu;
     use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay};
     use rtklib2_core::sat::Satellite;
 
@@ -608,31 +591,6 @@ mod tests {
     /// The frame bytes of message `number` of a stored Kepler record.
     fn bytes_of(eph: Ephemeris, number: u16) -> Vec<u8> {
         encoder_with(eph).encode(number, false).unwrap().to_bytes()
-    }
-
-    /// The scale constants of C that are not exact powers of two have the bits of their C
-    /// text (`src/rtklib.h:548-557`, `src/rtcm3e.c:56-60`), and so differ from `2^-n`. The
-    /// texts and the powers are written here from the C lines, outside the code under test.
-    #[test]
-    fn scale_literals_are_the_c_text() {
-        for (value, text, n) in [
-            (P2_32, "2.328306436538696E-10", 32),
-            (P2_33, "1.164153218269348E-10", 33),
-            (P2_34, "5.820766091346740E-11", 34),
-            (P2_40, "9.094947017729280E-13", 40),
-            (P2_43, "1.136868377216160E-13", 43),
-            (P2_46, "1.421085471520200E-14", 46),
-            (P2_55, "2.775557561562891E-17", 55),
-            (P2_59, "1.734723475976810E-18", 59),
-            (P2_66, "1.355252715606880E-20", 66),
-        ] {
-            assert_eq!(
-                value.to_bits(),
-                text.parse::<f64>().unwrap().to_bits(),
-                "{text}"
-            );
-            assert_ne!(value.to_bits(), p2_neg(n).to_bits(), "2^-{n}");
-        }
     }
 
     /// Values off the grid of the field: C `(int)floor(x/literal+0.5)` gives the asserted
