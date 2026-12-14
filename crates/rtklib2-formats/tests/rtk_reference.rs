@@ -39,6 +39,7 @@ use rtk_harness::{
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{ecef_to_geodetic, enu_rotation};
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{
     BaselineConstraint, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode,
@@ -1632,6 +1633,14 @@ fn with_g07_l1(mut epoch: ObsEpoch, expected: f64, phase: Option<f64>) -> ObsEpo
     epoch
 }
 
+/// False when the text holds the word `NaN` or `inf`, which is how `Debug` prints a value that
+/// is not finite.
+fn no_value_that_is_not_finite(text: &str) -> bool {
+    !text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|word| word == "NaN" || word == "inf")
+}
+
 /// An engine that solved epoch 0 of `gps_nodyn`.
 fn nodyn_after_epoch_0(run: &RtkRun) -> Rtk {
     let mut rtk = Rtk::new(pair_options(run)).expect("valid options");
@@ -1706,4 +1715,71 @@ fn rtk_a_result_that_is_not_finite_leaves_the_engine_as_before() {
     let rover = with_g07_l1(run.rover[1].clone(), G07_L1_ROVER_PHASE, Some(f64::MAX));
     let base = with_g07_l1(run.engine_base(1), G07_L1_BASE_PHASE, Some(-f64::MAX));
     assert_refused_call_changes_nothing(&run, &first, &rover, &base, "MAX");
+}
+
+/// Property. Decoder path: the decoders give `None` for a phase that is not finite, so the
+/// engine solves epoch 1 from the other signals (a Float solution), and epoch 2 follows.
+#[test]
+fn rtk_a_missing_phase_is_solved_from_the_rest() {
+    let run = read_rtk_run("gps_nodyn");
+    let mut rtk = nodyn_after_epoch_0(&run);
+    let rover = with_g07_l1(run.rover[1].clone(), G07_L1_ROVER_PHASE, None);
+    let solution = rtk
+        .solve(&rover, &run.engine_base(1), &run.base_position, &run.nav)
+        .expect("epoch 1");
+    assert_eq!(solution.status, SolutionStatus::Float);
+    assert!(solution.position.iter().all(|v| v.is_finite()));
+    rtk.solve(
+        &run.rover[2],
+        &run.engine_base(2),
+        &run.base_position,
+        &run.nav,
+    )
+    .expect("epoch 2");
+}
+
+/// Whether every float of the solution is finite.
+fn solution_is_finite(s: &Solution) -> bool {
+    let velocity = s.velocity.is_none_or(|v| {
+        v.ecef
+            .iter()
+            .chain(v.covariance.iter().flatten())
+            .all(|x| x.is_finite())
+            && v.clock_drift.is_none_or(f64::is_finite)
+    });
+    s.time.frac().is_finite()
+        && s.position
+            .iter()
+            .chain(s.covariance.iter().flatten())
+            .all(|x| x.is_finite())
+        && s.clock_bias.is_finite()
+        && s.time_offsets.iter().all(|o| o.offset.is_finite())
+        && s.age.is_none_or(f64::is_finite)
+        && velocity
+}
+
+/// Property. A clock bias of NaN in the G07 ephemeris gives an error or a finite solution
+/// for every epoch, and the engine holds no value that is not finite after any call.
+#[test]
+fn rtk_an_ephemeris_value_that_is_not_finite_gives_no_value_that_is_not_finite() {
+    let run = read_rtk_run("gps_nodyn");
+    let g07 = Satellite::new(System::Gps, 7).unwrap();
+    let mut ephemerides = run.nav.ephemerides().to_vec();
+    for record in ephemerides.iter_mut().filter(|e| e.satellite == g07) {
+        record.f0 = f64::NAN;
+    }
+    let nav = Navigation::new(ephemerides, run.nav.klobuchar().copied());
+    let mut options = pair_options(&run);
+    options.raim = true;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    for (index, rover) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        if let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &nav) {
+            assert!(solution_is_finite(&solution), "epoch {index}");
+        }
+        assert!(
+            no_value_that_is_not_finite(&format!("{rtk:?}")),
+            "epoch {index}"
+        );
+    }
 }
