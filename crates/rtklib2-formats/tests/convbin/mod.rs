@@ -3297,51 +3297,91 @@ fn header_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// The three values of a line `APPROX POSITION XYZ`.
-fn approx_values(line: &str) -> Vec<f64> {
-    (0..APPROX_VALUES)
-        .map(|index| {
-            let start = index * APPROX_VALUE_WIDTH;
-            line[start..start + APPROX_VALUE_WIDTH]
-                .trim()
-                .parse::<f64>()
-                .expect("a value of the approximate position")
-        })
-        .collect()
+/// The header lines that the comparison uses: up to and including `END OF HEADER`, with
+/// the run date left out (see `without_run_date`).
+fn compared_header(text: &str) -> Vec<String> {
+    without_run_date(&header_lines(text).join("\n"))
 }
 
-/// Asserts that a written header equals the header of a stored C file. The run date of the
-/// line `PGM / RUN BY / DATE` is left out (see `without_run_date`). The line
-/// `APPROX POSITION XYZ` is exact on the host of the stored output (macOS on ARM64) in a
-/// release build, as the solution lines of the RTK checks are. On any other host or in a
-/// debug build each value must be within `POSITION_BOUND` of the stored one, the bound of
-/// the single point checks, because the last bits of the math library can differ. Every
-/// other line is exact everywhere. The first difference is printed (public data).
-pub fn assert_c_header(name: &str, written: &str, stored: &str) {
+/// The three values of a line `APPROX POSITION XYZ`; `None` when a value is missing or
+/// does not parse.
+fn approx_values(line: &str) -> Option<[f64; APPROX_VALUES]> {
+    let mut values = [0.0; APPROX_VALUES];
+    for (index, value) in values.iter_mut().enumerate() {
+        let start = index * APPROX_VALUE_WIDTH;
+        *value = line
+            .get(start..start + APPROX_VALUE_WIDTH)?
+            .trim()
+            .parse()
+            .ok()?;
+    }
+    Some(values)
+}
+
+/// The first difference of a written header from the header of a stored C file: the
+/// number of the line (from 1; 0 for the number of lines) and a fixed text, or `None`
+/// when they are equal. The run date of the line `PGM / RUN BY / DATE` is left out (see
+/// `without_run_date`). The line `APPROX POSITION XYZ` is exact on the host of the stored
+/// output (macOS on ARM64) in a release build, as the solution lines of the RTK checks
+/// are. On any other host or in a debug build each value must be within `POSITION_BOUND`
+/// of the stored one, the bound of the single point checks, because the last bits of the
+/// math library can differ. Every other line is exact everywhere. The result holds no
+/// text and no value of either file, so a local test can assert on it.
+pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
     let exact_position = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
-    let left = without_run_date(&header_lines(written).join("\n"));
-    let right = without_run_date(&header_lines(stored).join("\n"));
-    assert_eq!(left.len(), right.len(), "{name}: number of header lines");
+    let left = compared_header(written);
+    let right = compared_header(stored);
+    if left.len() != right.len() {
+        return Some((0, "number of header lines"));
+    }
     for (index, (a, b)) in left.iter().zip(&right).enumerate() {
+        let line = index + 1;
         let is_position = a
             .get(LABEL_AT..)
             .is_some_and(|rest| rest.starts_with(APPROX_POSITION_LABEL));
-        if is_position && !exact_position {
-            assert!(
-                b.get(LABEL_AT..) == a.get(LABEL_AT..),
-                "{name}: label of line {}",
-                index + 1
-            );
-            for (x, y) in approx_values(a).into_iter().zip(approx_values(b)) {
-                assert!(
-                    (x - y).abs() <= POSITION_BOUND + APPROX_PRINT_SLACK,
-                    "{name}: approximate position {x} against {y}"
-                );
+        if !is_position || exact_position {
+            if a != b {
+                return Some((line, "line differs"));
             }
-        } else {
-            assert_eq!(a, b, "{name}: header line {} differs", index + 1);
+            continue;
+        }
+        if a.get(LABEL_AT..) != b.get(LABEL_AT..) {
+            return Some((line, "label differs"));
+        }
+        let (Some(p), Some(q)) = (approx_values(a), approx_values(b)) else {
+            return Some((line, "approximate position does not parse"));
+        };
+        let bound = POSITION_BOUND + APPROX_PRINT_SLACK;
+        if p.iter().zip(&q).any(|(x, y)| (x - y).abs() > bound) {
+            return Some((line, "approximate position differs"));
         }
     }
+    None
+}
+
+/// Asserts that a written header equals the header of a stored C file, by
+/// [`header_difference`]. Public data only: the message shows both lines of the first
+/// difference. A local test calls [`header_difference`] and asserts with a fixed text.
+#[track_caller]
+pub fn assert_c_header(name: &str, written: &str, stored: &str) {
+    let Some((line, what)) = header_difference(written, stored) else {
+        return;
+    };
+    let left = compared_header(written);
+    let right = compared_header(stored);
+    let shown = |lines: &[String]| {
+        line.checked_sub(1)
+            .and_then(|index| lines.get(index))
+            .cloned()
+            .unwrap_or_default()
+    };
+    panic!(
+        "{name}: {what}, line {line} ({} written, {} stored)\nwritten: {}\nstored:  {}",
+        left.len(),
+        right.len(),
+        shown(&left),
+        shown(&right)
+    );
 }
 
 // ---------------------------------------------------------------------------------

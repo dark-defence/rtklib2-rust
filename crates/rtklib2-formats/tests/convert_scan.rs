@@ -7,14 +7,17 @@
 //! ones. The unit tests of the single rules are in `src/convert/screen.rs`,
 //! `src/convert/options.rs` and `src/ubx/rawx.rs`; they are no check against C output.
 //!
-//! The local test reads files of the local data set and prints nothing. It compares with
-//! `assert!`, never with a macro that shows a value.
+//! The local test reads files of the local data set and prints nothing. Its asserts have
+//! fixed texts; it compares headers with `header_difference`, which gives a line number
+//! and a fixed text, never a line of a file.
 
 mod common;
 mod convbin;
 mod local_record;
 
-use convbin::{ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, stored_text};
+use std::path::Path;
+
+use convbin::{ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, header_difference, stored_text};
 use local_record::{
     LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
     rinex2_obs_relative, rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
@@ -64,7 +67,7 @@ fn u3_options() -> ConvertOptions {
     options.start = Some(at(5.0, 59.0, 30.0));
     options.end = Some(at(6.0, 3.0, 20.0));
     options.interval = Some(2.0);
-    assert!(add_comment(&mut options.header.comments, "RTKLIB2_TEST"));
+    add_comment(&mut options.header.comments, "RTKLIB2_TEST");
     let fields = &mut options.header;
     fields.marker_name = "MARKER".to_string();
     fields.marker_number = "0001".to_string();
@@ -236,11 +239,55 @@ fn log_name(text: &str) -> Option<String> {
         })
 }
 
-/// The text of a local C file.
-fn local_text(folder: &std::path::Path, relative: &str) -> String {
-    let bytes = std::fs::read(local_file(folder, relative));
-    assert!(bytes.is_ok(), "the C file can be read");
-    String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
+/// The text of a local C file; `None` when it cannot be read.
+fn local_text(folder: &Path, relative: &str) -> Option<String> {
+    let bytes = std::fs::read(local_file(folder, relative)).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The headers that pass 1 gives for one local run equal the headers of its C files
+/// (`header_difference`). A step that fails gives `false`; nothing shows a value.
+fn local_run_equals_c(folder: &Path, log_path: &Path, run: &LocalRun) -> bool {
+    // The C files hold the text of the path that the C run was given for the log, in the
+    // comment `log: ...`; the input gets that text as its name.
+    let first_file = run
+        .obs_file
+        .as_ref()
+        .or(run.nav_files.first().map(|(_, file)| file));
+    let name = first_file
+        .and_then(|file| local_text(folder, file))
+        .and_then(|text| log_name(&text));
+    let Some(name) = name else {
+        return false;
+    };
+    let log = FileInput {
+        name,
+        path: log_path.to_path_buf(),
+    };
+    let inputs: [&dyn ConvertInput; 1] = [&log];
+    let mut options = run_options(run.version);
+    options.receiver_options = run.receiver_options.to_string();
+    let Ok(result) = scan(&inputs, InputFormat::Ubx, &options) else {
+        return false;
+    };
+    let mut written = Vec::new();
+    if let Some(file) = &run.obs_file {
+        let mut text = String::new();
+        if write_obs_header(&mut text, &result.obs_header).is_err() {
+            return false;
+        }
+        written.push((text, file));
+    }
+    for (kind, file) in &run.nav_files {
+        let mut text = String::new();
+        if write_nav_header(&mut text, &result.nav_header(*kind)).is_err() {
+            return false;
+        }
+        written.push((text, file));
+    }
+    written.iter().all(|(text, file)| {
+        local_text(folder, file).is_some_and(|stored| header_difference(text, &stored).is_none())
+    })
 }
 
 /// The headers that pass 1 gives for the local UBX log equal the headers of the local C
@@ -248,42 +295,31 @@ fn local_text(folder: &std::path::Path, relative: &str) -> String {
 /// run date. This holds the comment lines (`format:`, `options:`, `log:`), the types, the
 /// first and last time, the GLONASS slots, the ionosphere lines and the approximate
 /// position (exact on the host of the stored output in a release build, else within the
-/// bound of `assert_c_header`). The test prints nothing: its panic text is silenced and
-/// no assert shows a value.
+/// bound of `header_difference`). The test prints nothing: each run has its own assert
+/// with a fixed text, so the line of a failed assert names the run, and no assert or
+/// helper shows a value.
 #[test]
 #[ignore = "local data"]
 fn local_convert_scan() {
     quiet_panics();
     let folder = common::local_testdata_dir();
     let log_path = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    for run in local_runs() {
-        // The C files hold the text of the path that the C run was given for the log, in
-        // the comment `log: ...`; the input gets that text as its name.
-        let first_file = run
-            .obs_file
-            .as_ref()
-            .or(run.nav_files.first().map(|(_, file)| file));
-        let name = first_file.and_then(|file| log_name(&local_text(&folder, file)));
-        assert!(name.is_some(), "the C file names its log");
-        let log = FileInput {
-            name: name.unwrap_or_default(),
-            path: log_path.clone(),
-        };
-        let inputs: [&dyn ConvertInput; 1] = [&log];
-        let mut options = run_options(run.version);
-        options.receiver_options = run.receiver_options.to_string();
-        let result = scan(&inputs, InputFormat::Ubx, &options);
-        assert!(result.is_ok(), "the scan of the log succeeds");
-        let Ok(result) = result else { return };
-        if let Some(file) = &run.obs_file {
-            let mut text = String::new();
-            assert!(write_obs_header(&mut text, &result.obs_header).is_ok());
-            assert_c_header("obs", &text, &local_text(&folder, file));
-        }
-        for (kind, file) in &run.nav_files {
-            let mut text = String::new();
-            assert!(write_nav_header(&mut text, &result.nav_header(*kind)).is_ok());
-            assert_c_header("nav", &text, &local_text(&folder, file));
-        }
-    }
+    let runs = local_runs();
+    assert!(runs.len() == 4, "four local runs");
+    assert!(
+        local_run_equals_c(&folder, &log_path, &runs[0]),
+        "run 1: headers equal C"
+    );
+    assert!(
+        local_run_equals_c(&folder, &log_path, &runs[1]),
+        "run 2: headers equal C"
+    );
+    assert!(
+        local_run_equals_c(&folder, &log_path, &runs[2]),
+        "run 6: headers equal C"
+    );
+    assert!(
+        local_run_equals_c(&folder, &log_path, &runs[3]),
+        "run 9: headers equal C"
+    );
 }

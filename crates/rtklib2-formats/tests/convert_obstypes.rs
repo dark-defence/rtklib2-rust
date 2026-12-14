@@ -65,17 +65,21 @@ const COUNT_COLUMNS_3: std::ops::Range<usize> = 3..6;
 
 /// The scan of the log with the options of a run: RINEX version, receiver options, and
 /// `-od -os`.
+#[track_caller]
 fn scan_log(log: &FileInput, version: u16, receiver_options: &str) -> ScanResult {
     let mut options = ConvertOptions::default();
     options.version = version;
     options.receiver_options = receiver_options.to_string();
     options.kinds = ObsKinds::new(true, true, true, true);
     let inputs: [&dyn ConvertInput; 1] = [log];
-    scan(&inputs, InputFormat::Ubx, &options)
-        .unwrap_or_else(|_| panic!("T0 the scan of the log succeeds"))
+    match scan(&inputs, InputFormat::Ubx, &options) {
+        Ok(result) => result,
+        Err(_) => panic!("T0 the scan of the log succeeds"),
+    }
 }
 
 /// The type lines of the observation header that a scan gives.
+#[track_caller]
 fn scan_type_lines(result: &ScanResult, label: &str) -> Vec<String> {
     let mut text = String::new();
     let written = write_obs_header(&mut text, &result.obs_header);
