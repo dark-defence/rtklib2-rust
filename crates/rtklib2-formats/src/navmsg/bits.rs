@@ -8,8 +8,8 @@
 //! (`src/rtkcmn.c:855`), `setbitu` (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg`
 //! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
 //! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
-//! `get_bits_parts`, of the reference commit. It also owns the exact power of two `p2_neg`,
-//! the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
+//! `get_bits_parts`, of the reference commit. It also owns the scale constants of C (the
+//! values of the C literals `P2_5` to `P2P16`), the moving reader `Cursor` that the decoders use for the index `i` of the C code, the
 //! CRC-24Q `crc24q` (`src/rtkcmn.c:912-921`), the constant `SC2RAD` and the week rule
 //! `week_of_toe`, which more than one decoder needs. For the RTCM 3 encoder it ports
 //! `setbits` (`src/rtkcmn.c:878-882`) as `set_bits` and has the moving writer `BitWriter`
@@ -147,23 +147,6 @@ pub(crate) fn get_bits_38(buff: &[u8], pos: usize) -> Option<f64> {
     Some(high * BITS_38_SCALE + f64::from(low))
 }
 
-/// Power of two, `2^-n`. The C code has a decimal literal of each factor (`P2_5` and so on,
-/// `src/rtklib.h:534-557`; `P2P11` and so on, `src/rcvraw.c:64-68`); the factor here is the
-/// exact power. The decoders name the literals of C that are not exact in their module
-/// documentation (differences from C).
-///
-/// Each halving is exact, so the result is exact for every `n` up to 1022 (a normal `f64`);
-/// BeiDou needs `2^-66` (`P2_66`, `src/rcvraw.c:62`), which does not fit a `u64` shift.
-pub(crate) const fn p2_neg(n: u32) -> f64 {
-    let mut value = 1.0;
-    let mut halvings = 0;
-    while halvings < n {
-        value /= 2.0;
-        halvings += 1;
-    }
-    value
-}
-
 /// A reader of bit fields that moves forward, as the index `i` of the C decoders. A field
 /// that is not inside the buffer gives `None`, as the functions above.
 pub(crate) struct Cursor<'a> {
@@ -268,6 +251,8 @@ pub(crate) const P2_55: f64 = 2.775557561562891E-17;
 pub(crate) const P2_59: f64 = 1.73472347597681E-18;
 /// `1.355252715606880E-20` (`src/rtcm3.c:65`, `src/rtcm3e.c:60`), 4 ulp below 2^-66.
 pub(crate) const P2_66_RTCM3: f64 = 1.35525271560688E-20;
+/// `1.355252715606881E-20` (`src/rcvraw.c:62`), 2 ulp above 2^-66.
+pub(crate) const P2_66_RCVRAW: f64 = 1.355252715606881E-20;
 /// `2048.0` (`src/rcvraw.c:64`), exact.
 pub(crate) const P2P11: f64 = 2048.0;
 /// `16384.0` (`src/rcvraw.c:66`), exact.
@@ -448,8 +433,9 @@ impl BitWriter {
 }
 
 /// Helpers of the unit tests of the decoders that make a record from chosen integers. They are
-/// not code of the decoders: the expected values of a test are an integer times an exact power
-/// of two, with the value of pi of the interface documents.
+/// not code of the decoders: the expected values of a test are an integer times the value of
+/// the C literal of its scale (from the C text), with the value of pi of the interface
+/// documents.
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::navmsg::NavEvent;
@@ -496,6 +482,8 @@ pub(crate) mod test_support {
     ];
     /// The C text of 2^-66 of the RTCM 3 decoder and encoder (`src/rtcm3.c:65`, `src/rtcm3e.c:60`).
     pub(crate) const C_P2_66_RTCM3: &str = "1.355252715606880E-20";
+    /// The C text of 2^-66 of the BeiDou navigation message decoder (`src/rcvraw.c:62`).
+    pub(crate) const C_P2_66_RCVRAW: &str = "1.355252715606881E-20";
 
     /// The value of the C literal of the scale 2^n, from its C text. Panics when the table has
     /// no text for `n` (2^-66 has two texts).
@@ -512,10 +500,14 @@ pub(crate) mod test_support {
         2.0_f64.powi(n)
     }
 
-    /// The integer `raw` times the exact power of two `2^n` (both are exact in `f64`, so the
-    /// product is exact).
+    /// The integer `raw` times the value of the C text `text` (one rounding, as C).
+    pub(crate) fn scaled_by(raw: i64, text: &str) -> f64 {
+        raw as f64 * text.parse::<f64>().unwrap()
+    }
+
+    /// The integer `raw` times the C literal of 2^n (one rounding, as C `raw*P2_n`).
     pub(crate) fn scaled(raw: i64, n: i32) -> f64 {
-        raw as f64 * two(n)
+        raw as f64 * c_scale(n)
     }
 
     /// A semi-circle field: the scaled integer times pi (one rounding, as in C
@@ -824,7 +816,7 @@ mod tests {
     /// fails for 2^-32, 2^-33, 2^-34, 2^-40, 2^-43, 2^-46, 2^-55, 2^-59 and 2^-66.
     #[test]
     fn scale_constants_are_the_c_text() {
-        use super::test_support::{C_P2_66_RTCM3, c_scale, two};
+        use super::test_support::{C_P2_66_RCVRAW, C_P2_66_RTCM3, c_scale, two};
         let steps = |value: f64, n: i32| value.to_bits() as i64 - two(n).to_bits() as i64;
         for (value, n, ulp) in [
             (P2_5, -5, 0),
@@ -856,29 +848,17 @@ mod tests {
             assert_eq!(value.to_bits(), c_scale(n).to_bits(), "2^{n}");
             assert_eq!(steps(value, n), ulp, "2^{n}");
         }
-        let text = C_P2_66_RTCM3;
-        assert_eq!(
-            P2_66_RTCM3.to_bits(),
-            text.parse::<f64>().unwrap().to_bits(),
-            "{text}"
-        );
-        assert_eq!(steps(P2_66_RTCM3, -66), -4, "{text}");
-    }
-
-    #[test]
-    fn exact_powers_of_two() {
-        assert_eq!(p2_neg(0), 1.0);
-        assert_eq!(p2_neg(1), 0.5);
-        assert_eq!(p2_neg(10), 1.0 / 1024.0);
-        assert_eq!(
-            p2_neg(40) * f64::from(1_u32 << 20) * f64::from(1_u32 << 20),
-            1.0
-        );
-        // 2^-66 times 2^30, 2^30 and 2^6 is 1 (the shift of a `u64` cannot make 2^66)
-        assert_eq!(
-            p2_neg(66) * f64::from(1_u32 << 30) * f64::from(1_u32 << 30) * 64.0,
-            1.0
-        );
+        for (value, text, ulp) in [
+            (P2_66_RTCM3, C_P2_66_RTCM3, -4),
+            (P2_66_RCVRAW, C_P2_66_RCVRAW, 2),
+        ] {
+            assert_eq!(
+                value.to_bits(),
+                text.parse::<f64>().unwrap().to_bits(),
+                "{text}"
+            );
+            assert_eq!(steps(value, -66), ulp, "{text}");
+        }
     }
 
     #[test]

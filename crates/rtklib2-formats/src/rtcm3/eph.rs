@@ -63,7 +63,8 @@ use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::navmsg::bits::{
-    Cursor, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_50, SC2RAD, p2_neg,
+    Cursor, P2_5, P2_6, P2_11, P2_19, P2_20, P2_29, P2_30, P2_31, P2_32, P2_33, P2_34, P2_40,
+    P2_43, P2_46, P2_50, P2_55, P2_59, P2_66_RTCM3, SC2RAD,
 };
 use crate::navmsg::galileo_inav::inav_health;
 use crate::navmsg::gps_lnav::full_week;
@@ -98,16 +99,6 @@ const REASON_SATELLITE: &str = "satellite number error";
 /// The IODE and IODC of a slot of the C table that holds no record yet: `eph0={0,-1,-1}`
 /// (`src/rtcm.c:70`, `120`). No message has the IODE or IODC -1, so a first record is new.
 const NO_IOD: i32 = -1;
-
-const P2_33: f64 = p2_neg(33);
-const P2_32: f64 = p2_neg(32);
-const P2_34: f64 = p2_neg(34);
-const P2_40: f64 = p2_neg(40);
-const P2_43: f64 = p2_neg(43);
-const P2_46: f64 = p2_neg(46);
-const P2_55: f64 = p2_neg(55);
-const P2_59: f64 = p2_neg(59);
-const P2_66: f64 = p2_neg(66);
 
 /// Bits of a 1019 body after the number: the smallest size (`i+476<=rtcm->len*8`,
 /// `src/rtcm3.c:815`).
@@ -712,7 +703,7 @@ impl Rtcm3Decoder {
         let idot = f.signed(14)? * P2_43 * SC2RAD;
         f.skip(AODE_BITS);
         let toc = f.real(17)? * TIME_UNIT_8;
-        let f2 = f.signed(11)? * P2_66;
+        let f2 = f.signed(11)? * P2_66_RTCM3;
         let f1 = f.signed(22)? * P2_50;
         let f0 = f.signed(24)? * P2_33;
         let iodc = f.unsigned(5)?;
@@ -894,7 +885,7 @@ mod tests {
     use super::super::frame::{NUMBER_BITS, REASON_LENGTH};
     use super::*;
     use crate::navmsg::bits::set_bitu;
-    use crate::navmsg::bits::test_support::{scaled, semicircles};
+    use crate::navmsg::bits::test_support::{C_P2_66_RTCM3, scaled, scaled_by, semicircles};
 
     /// The time of the decoder of the tests: GPS week 2000, time of week 100000 s.
     fn decoder_time() -> Time {
@@ -1529,7 +1520,7 @@ mod tests {
             toes: 100_000.0,
             f0: scaled(-100_000, -33),
             f1: scaled(-300, -50),
-            f2: scaled(-5, -66),
+            f2: scaled_by(-5, C_P2_66_RTCM3),
             ..blank(
                 satellite(System::BeiDou, 3, 1042).unwrap(),
                 [toe, toc, decoder_time()],

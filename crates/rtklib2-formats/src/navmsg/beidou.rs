@@ -128,8 +128,8 @@ use rtklib2_core::time::Time;
 
 use super::NavEvent;
 use super::bits::{
-    P2_6, P2_19, P2_24, P2_27, P2_30, P2_31, P2_50, P2P11, P2P14, P2P16, SC2RAD, get_bits_parts,
-    get_bitu, get_bitu_parts, p2_neg, set_bitu, week_of_toe,
+    P2_6, P2_19, P2_24, P2_27, P2_30, P2_31, P2_33, P2_43, P2_50, P2_66_RCVRAW, P2P11, P2P14,
+    P2P16, SC2RAD, get_bits_parts, get_bitu, get_bitu_parts, set_bitu, week_of_toe,
 };
 
 /// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:1058`; the length test
@@ -428,10 +428,6 @@ const CODE_UNKNOWN: i32 = 0;
 /// The `fit` of a record: 0 (C: `eph_bds={0}`, `src/rcvraw.c:553`, `696`).
 const FIT_NOT_USED: f64 = 0.0;
 
-const P2_33: f64 = p2_neg(33);
-const P2_43: f64 = p2_neg(43);
-const P2_66: f64 = p2_neg(66);
-
 /// The raw group delay (an integer of 0.1 ns) in s, in the C order `raw*0.1*1E-9`.
 fn group_delay_s(raw: i32) -> f64 {
     f64::from(raw) * TGD_UNIT_NS * NS_TO_S
@@ -551,7 +547,7 @@ fn decode_d1(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     let toc_raw = unsigned(buff, D1_TOC)?;
     let tgd1 = group_delay_s(signed(buff, D1_TGD1)?);
     let tgd2 = group_delay_s(signed(buff, D1_TGD2)?);
-    let f2 = f64::from(signed(buff, D1_F2)?) * P2_66;
+    let f2 = f64::from(signed(buff, D1_F2)?) * P2_66_RCVRAW;
     let f0 = f64::from(signed(buff, D1_F0)?) * P2_33;
     let f1 = f64::from(signed(buff, D1_F1)?) * P2_50;
 
@@ -659,7 +655,7 @@ fn decode_d2(buff: &Buffer, satellite: Satellite) -> Option<Ephemeris> {
     // Pages 3 to 10 (`src/rcvraw.c:716-773`), with the joins of `src/rcvraw.c:794-800`.
     let f0 = f64::from(signed(buff, D2_F0)?) * P2_33;
     let f1 = f64::from(signed(buff, D2_F1)?) * P2_50;
-    let f2 = f64::from(signed(buff, D2_F2)?) * P2_66;
+    let f2 = f64::from(signed(buff, D2_F2)?) * P2_66_RCVRAW;
     let deln = f64::from(signed(buff, D2_DELN)?) * P2_43 * SC2RAD;
     let cuc = f64::from(signed(buff, D2_CUC)?) * P2_31;
     let m0 = f64::from(signed(buff, D2_M0)?) * P2_31 * SC2RAD;
@@ -865,7 +861,9 @@ impl BeidouNav {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::navmsg::bits::test_support::{ephemeris, scaled, semicircles, two};
+    use crate::navmsg::bits::test_support::{
+        C_P2_66_RCVRAW, ephemeris, scaled, scaled_by, semicircles, two,
+    };
 
     // The test frames are made by an encoder that is written from the layout of the C code
     // (`src/rcvraw.c:551-623` for D1 and `694-811` for D2), as a row, a bit position and a width
@@ -1342,7 +1340,7 @@ pub(crate) mod tests {
         );
         assert_times(eph, raw.week, raw.sow1, raw.toe, 0);
         assert_eq!(eph.iode, iode(raw.toc));
-        assert_eq!(eph.f2, scaled(raw.f2, -66));
+        assert_eq!(eph.f2, scaled_by(raw.f2, C_P2_66_RCVRAW));
         assert_eq!(eph.f0, scaled(raw.f0, -33));
         assert_eq!(eph.f1, scaled(raw.f1, -50));
         assert_eq!(eph.deln, semicircles(raw.deln, -43));
@@ -1376,7 +1374,7 @@ pub(crate) mod tests {
         assert_eq!(eph.iode, iode(raw.toc));
         assert_eq!(eph.f0, scaled(raw.f0, -33));
         assert_eq!(eph.f1, scaled(raw.f1, -50));
-        assert_eq!(eph.f2, scaled(raw.f2, -66));
+        assert_eq!(eph.f2, scaled_by(raw.f2, C_P2_66_RCVRAW));
         assert_eq!(eph.deln, semicircles(raw.deln, -43));
         assert_eq!(eph.cuc, scaled(raw.cuc, -31));
         assert_eq!(eph.m0, semicircles(raw.m0, -31));

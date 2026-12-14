@@ -98,8 +98,8 @@ use rtklib2_core::time::Time;
 
 use super::NavEvent;
 use super::bits::{
-    Cursor, P2_5, P2_19, P2_24, P2_27, P2_29, P2_30, P2_31, P2P11, P2P14, P2P16, SC2RAD, get_bitu,
-    p2_neg, set_bitu, week_of_toe,
+    Cursor, P2_5, P2_19, P2_24, P2_27, P2_29, P2_30, P2_31, P2_33, P2_43, P2_55, P2P11, P2P14,
+    P2P16, SC2RAD, get_bitu, set_bitu, week_of_toe,
 };
 
 /// Number of words of a subframe (C: the loop `i<10`, `src/rcv/ublox.c:905`).
@@ -236,10 +236,6 @@ const ION_VALUES_AT: usize = 56;
 /// Width of each of the eight ionosphere values (C: `getbits(buff,i,8)`,
 /// `src/rcvraw.c:1225-1232`).
 const ION_VALUE_BITS: usize = 8;
-
-const P2_33: f64 = p2_neg(33);
-const P2_43: f64 = p2_neg(43);
-const P2_55: f64 = p2_neg(55);
 
 /// The group delay `TGD` (s) from the raw 8-bit value. `-128` means "not
 /// available" and gives 0. C: `src/rcvraw.c:1071`.

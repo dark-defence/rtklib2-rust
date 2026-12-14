@@ -116,8 +116,8 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::bits::{
-    Cursor, P2_5, P2_8, P2_15, P2_19, P2_29, P2_31, SC2RAD, crc24q, get_bitu, p2_neg, set_bitu,
-    week_of_toe,
+    Cursor, P2_5, P2_8, P2_15, P2_19, P2_29, P2_31, P2_32, P2_33, P2_34, P2_43, P2_46, P2_59,
+    SC2RAD, crc24q, get_bitu, set_bitu, week_of_toe,
 };
 use super::{GalileoIonosphere, NavEvent};
 
@@ -234,13 +234,6 @@ const IODC_NOT_USED: i32 = 0;
 pub(crate) fn inav_health(e5b_hs: u32, e5b_dvs: u32, e1b_hs: u32, e1b_dvs: u32) -> u32 {
     (e5b_hs << 7) | (e5b_dvs << 6) | (e1b_hs << 1) | e1b_dvs
 }
-
-const P2_32: f64 = p2_neg(32);
-const P2_33: f64 = p2_neg(33);
-const P2_34: f64 = p2_neg(34);
-const P2_43: f64 = p2_neg(43);
-const P2_46: f64 = p2_neg(46);
-const P2_59: f64 = p2_neg(59);
 
 /// The words of a satellite as C keeps them: 7 slots of 16 bytes (`raw->subfrm[sat-1]`).
 type Words = [u8; BUFFER_BYTES];
@@ -568,7 +561,7 @@ impl GalileoInav {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::navmsg::bits::test_support::{PI_IS, two};
+    use crate::navmsg::bits::test_support::{PI_IS, c_scale, two};
 
     // The test pages are made by an encoder with the layout of the Galileo OS SIS ICD, issue
     // 2.1 (November 2023). These places of the PDF were read (the text of the pages, and
@@ -971,7 +964,7 @@ pub(crate) mod tests {
     fn expected(raw: &Raw, shift: i32) -> Ephemeris {
         let week = i32::try_from(raw.wn).unwrap() + 1024;
         let time = |w: i32, s: f64| Time::from_gps_week(w, s).unwrap();
-        let sqrt_a = raw.sqrt_a as f64 * two(-19);
+        let sqrt_a = raw.sqrt_a as f64 * c_scale(-19);
         Ephemeris {
             satellite: galileo(u8::try_from(raw.svid).unwrap()),
             iode: i32::try_from(raw.iod).unwrap(),
@@ -986,28 +979,28 @@ pub(crate) mod tests {
             toc: time(week + shift, raw.toc as f64 * 60.0),
             ttr: time(week, raw.tow as f64),
             a: sqrt_a * sqrt_a,
-            e: raw.e as f64 * two(-33),
-            i0: raw.i0 as f64 * two(-31) * PI_IS,
-            omg0: raw.omg0 as f64 * two(-31) * PI_IS,
-            omg: raw.omg as f64 * two(-31) * PI_IS,
-            m0: raw.m0 as f64 * two(-31) * PI_IS,
-            deln: raw.deln as f64 * two(-43) * PI_IS,
-            omgd: raw.omgd as f64 * two(-43) * PI_IS,
-            idot: raw.idot as f64 * two(-43) * PI_IS,
-            crc: raw.crc as f64 * two(-5),
-            crs: raw.crs as f64 * two(-5),
-            cuc: raw.cuc as f64 * two(-29),
-            cus: raw.cus as f64 * two(-29),
-            cic: raw.cic as f64 * two(-29),
-            cis: raw.cis as f64 * two(-29),
+            e: raw.e as f64 * c_scale(-33),
+            i0: raw.i0 as f64 * c_scale(-31) * PI_IS,
+            omg0: raw.omg0 as f64 * c_scale(-31) * PI_IS,
+            omg: raw.omg as f64 * c_scale(-31) * PI_IS,
+            m0: raw.m0 as f64 * c_scale(-31) * PI_IS,
+            deln: raw.deln as f64 * c_scale(-43) * PI_IS,
+            omgd: raw.omgd as f64 * c_scale(-43) * PI_IS,
+            idot: raw.idot as f64 * c_scale(-43) * PI_IS,
+            crc: raw.crc as f64 * c_scale(-5),
+            crs: raw.crs as f64 * c_scale(-5),
+            cuc: raw.cuc as f64 * c_scale(-29),
+            cus: raw.cus as f64 * c_scale(-29),
+            cic: raw.cic as f64 * c_scale(-29),
+            cis: raw.cis as f64 * c_scale(-29),
             toes: raw.toe as f64 * 60.0,
             fit: 0.0,
-            f0: raw.f0 as f64 * two(-34),
-            f1: raw.f1 as f64 * two(-46),
-            f2: raw.f2 as f64 * two(-59),
+            f0: raw.f0 as f64 * c_scale(-34),
+            f1: raw.f1 as f64 * c_scale(-46),
+            f2: raw.f2 as f64 * c_scale(-59),
             group_delay: GroupDelay::Galileo {
-                e1_e5a: raw.bgd_e5a as f64 * two(-32),
-                e1_e5b: raw.bgd_e5b as f64 * two(-32),
+                e1_e5a: raw.bgd_e5a as f64 * c_scale(-32),
+                e1_e5b: raw.bgd_e5b as f64 * c_scale(-32),
             },
         }
     }

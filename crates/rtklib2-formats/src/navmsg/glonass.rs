@@ -85,7 +85,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::NavEvent;
-use super::bits::{Cursor, P2_11, P2_20, P2_30, get_bitu, p2_neg};
+use super::bits::{Cursor, P2_11, P2_20, P2_30, P2_40, get_bitu};
 
 /// Number of words of a string (C: `raw->len<24+off`, 4 words of 4 bytes,
 /// `src/rcv/ublox.c:1119` and the loop `i<4`, `src/rcv/ublox.c:1123`).
@@ -181,7 +181,7 @@ const SCALE_VEL: f64 = P2_20;
 /// Scale of an acceleration, of `taun` and of `dtaun` (C: `P2_30`, `src/rtklib.h:546`).
 const SCALE_ACC: f64 = P2_30;
 /// Scale of `gamn` (C: `P2_40`, `src/rtklib.h:553`; see KG1).
-const SCALE_GAMN: f64 = p2_neg(40);
+const SCALE_GAMN: f64 = P2_40;
 
 /// Factor from km to m of a position, velocity or acceleration (C: `1E3`,
 /// `src/rcvraw.c:915-917`).
@@ -438,6 +438,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::navmsg::bits::test_support::c_scale;
     // The receiver time of most tests: 2026-12-05 12:00:00 GPS time.
     use crate::navmsg::gps_lnav::tests::now;
 
@@ -763,9 +764,10 @@ pub(crate) mod tests {
         signed * f64::from(1_u32 << n).recip()
     }
 
-    /// The scale `2^-40` is the product of two exact powers of two.
+    /// The scale of `gamn`: the value of the C literal `P2_40` (`src/rtklib.h:553`), from
+    /// its C text.
     fn sm40(value: Sm) -> f64 {
-        sm(value, 20) * f64::from(1_u32 << 20).recip()
+        sm(value, 0) * c_scale(-40)
     }
 
     fn assert_fields(eph: &GlonassEphemeris, raw: &Raw, channel: i32) {
