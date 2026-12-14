@@ -20,9 +20,9 @@
 //! record has the IODE 0, a GPS `toe` half a week or more from the time of the decoder, or a
 //! GLONASS time that moves back one day. The files have no message 1042, 1044, 1045 or 1046.
 //! Check E7 decodes the stored output of the C encoder program `rnx2rtcm` (all six types) and
-//! checks the scaled fields against the integer of the frame times the C literal of the scale;
-//! those values are worked out from the C source, so E7 is no check of the decoders against
-//! C output.
+//! checks each field whose C scale literal is not the exact power of two against the integer
+//! of the frame times that literal; those values are worked out from the C source, so E7 is no
+//! check of the decoders against C output.
 
 mod common;
 mod convbin;
@@ -310,8 +310,9 @@ fn eccentricity(at: usize) -> Field {
     }
 }
 
-/// The scaled fields of a message number, with the C index of each (`src/rtcm3.c:820-841`,
-/// `916`, `1237-1256`, `1315-1335`, `1394-1415`, `1472-1493`).
+/// The fields of a message number whose C scale literal is not the exact power of two, with
+/// the C index of each (`src/rtcm3.c:820-841`, `916`, `1237-1256`, `1315-1335`, `1394-1415`,
+/// `1472-1493`).
 fn fields_of(number: u16) -> Vec<Field> {
     let idot: fn(&NavEvent) -> f64 = |e| kepler(e).idot;
     let deln: fn(&NavEvent) -> f64 = |e| kepler(e).deln;
@@ -396,14 +397,16 @@ fn raw_of(bytes: &[u8], field: &Field) -> f64 {
     }
 }
 
-/// E7 each scaled field of every ephemeris frame of the stored `rnx2rtcm` output equals the
-/// integer of the frame times the value of the C literal of its scale, and for a semi-circle
-/// times `SC2RAD`, in the order of C (`src/rtcm3.c:820-841`, `916`, `1237-1256`, `1315-1335`,
-/// `1394-1415`, `1472-1493`), bit for bit. The expected value is worked out from the C source
-/// (the C texts of the scales), not printed by a C run. A new decoder for each frame gives
-/// each frame its record (the decoder keeps no older record). The counts of fields that the
-/// exact power of two changes show that the file tells the two apart; `f2` of 1019, 1044 and
-/// 1042 is 0 in every frame, so the unit tests of `rtcm3::eph` check `P2_55` and `P2_66`.
+/// E7 each field of every ephemeris frame of the stored `rnx2rtcm` output whose C scale
+/// literal is not the exact power of two (`P2_32`, `P2_33`, `P2_34`, `P2_40`, `P2_43`,
+/// `P2_46`, `P2_55`, `P2_59`, `P2_66`) equals the integer of the frame times the value of that
+/// literal, and for a semi-circle times `SC2RAD`, in the order of C (`src/rtcm3.c:820-841`,
+/// `916`, `1237-1256`, `1315-1335`, `1394-1415`, `1472-1493`), bit for bit; the fields with an
+/// exact literal are not read. The expected value is worked out from the C source (the C
+/// texts of the scales), not printed by a C run. A new decoder for each frame gives each frame
+/// its record (the decoder keeps no older record). The counts of fields that the exact power
+/// of two changes show that the file tells the two apart; `f2` of 1019, 1044 and 1042 is 0 in
+/// every frame, so the unit tests of `rtcm3::eph` check `P2_55` and `P2_66`.
 #[test]
 fn scale_fields_have_the_bits_of_the_c_literals() {
     let bytes = common::read_bytes(RNX2RTCM_FILE);
