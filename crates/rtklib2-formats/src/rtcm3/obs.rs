@@ -59,6 +59,9 @@ pub(super) struct ObsRecord {
     pub(super) pseudorange: [f64; SLOTS],
     /// C `L`.
     pub(super) phase: [f64; SLOTS],
+    /// C `D`: the Doppler in Hz, a `float` in C (`src/rtklib.h:596`). Only the MSM
+    /// messages write it (`src/rtcm3.c:2263-2266`).
+    pub(super) doppler: [f64; SLOTS],
     /// C `SNR`.
     pub(super) snr: [f64; SLOTS],
     /// C `LLI`.
@@ -177,6 +180,7 @@ impl Rtcm3Decoder {
             satellite,
             pseudorange: [0.0; SLOTS],
             phase: [0.0; SLOTS],
+            doppler: [0.0; SLOTS],
             snr: [0.0; SLOTS],
             lli: [0; SLOTS],
             code: [None; SLOTS],
@@ -257,7 +261,7 @@ impl Rtcm3Decoder {
                             code: record.code[slot]?,
                             pseudorange: value(record.pseudorange[slot]),
                             phase: value(record.phase[slot]),
-                            doppler: None,
+                            doppler: value(record.doppler[slot]),
                             snr: value(record.snr[slot]),
                             lli: record.lli[slot],
                         })
@@ -322,6 +326,7 @@ mod tests {
         record.code[1] = Some(Code::L2W);
         record.pseudorange[1] = 2.0e7;
         record.lli[1] = 1;
+        record.doppler[1] = -1.5;
         let epoch = decoder.obs_epoch(1004).unwrap();
         assert_eq!(epoch.time, time());
         let signals = &epoch.satellites[0].signals;
@@ -330,6 +335,7 @@ mod tests {
         assert_eq!(signals[0].pseudorange, Some(2.0e7));
         assert_eq!((signals[0].phase, signals[0].snr), (None, None));
         assert_eq!(signals[0].lli, 1);
+        assert_eq!(signals[0].doppler, Some(-1.5));
     }
 
     /// The channel table keeps the first channel (`src/rtcm3.c:670-672`); it holds the

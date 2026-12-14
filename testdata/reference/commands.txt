@@ -4286,10 +4286,10 @@ one note on (b) and one on the navigation files:
 
 20. Public RTCM 3 files and convbin runs
 
-This section holds two public RTCM 3 files, the C output of 4 runs of convbin on them
-and the frame lists of 2 trace runs, for CI. Tool data only. The program, its build,
-the run time mask and the line templates are in section 10; this section says only what
-differs.
+This section holds two public RTCM 3 files, a changed copy of one of them, the C output
+of 5 runs of convbin on them and the frame lists of 2 trace runs, for CI. Tool data only.
+The program, its build, the run time mask and the line templates are in section 10; this
+section says only what differs.
 
 Input
   testdata/rtcm/testglo.rtcm3
@@ -4334,10 +4334,69 @@ Input
   SHA-256:  8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1
   The file is a byte copy of the source file.
 
+  testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+  Source:   testdata/rtcm/GMSD7_20121014.rtcm3 (above), changed by the script below.
+  License:  as testdata/rtcm/GMSD7_20121014.rtcm3 above: BSD 2-Clause (RTKLIB-EX),
+            Copyright (c) 2007-2020, T. Takasu; the license allows redistribution
+            "with or without modification" when the notice is kept (LICENSE file of
+            this repository). Origin and citation of the IGS: as above.
+  Changes:  a changed copy, not the data as recorded. In each frame with message
+            number 1121 to 1127 (BeiDou MSM; the file has only 1127, 257 frames),
+            the 30-bit epoch time (frame bits 48 to 77, src/rtcm3.c line 2299) is
+            set to (value - 14000) modulo 604800000 (ms), and the CRC-24Q of the
+            frame is computed again. Every other byte is kept, also the cut frame
+            at the end. Reason: the source file has GPS time in this field; C adds
+            14 s (src/rtcm3.c line 2300) and keeps only BeiDou; with the change C
+            writes GPS, GLONASS, QZSS and BeiDou.
+  Size:     262144 bytes (1518 bytes differ from the source file)
+  SHA-256:  8a9ce51288f506abb03ae0fb64137ad0bc7c2cc1ed0dd94e2f8aac516db7fbaa
+  Script:   Python 3 of the system (a tool, not a dependency; no file of it is in Git).
+            The text is between the lines "# script begin" and "# script end" below.
+            <out> is a new empty folder outside the repository. The working folder
+            is the repository root.
+              sed -n '/^    # script begin$/,/^    # script end$/p' testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/derive_bdt.py
+              python3 -I <out>/derive_bdt.py testdata/rtcm/GMSD7_20121014.rtcm3 <out>/GMSD7_20121014_bdt.rtcm3
+            The output has the size and the SHA-256 above (two runs give equal files).
+    # script begin
+    import sys
+    def crc24q(b):
+        crc=0
+        for x in b:
+            crc^=x<<16
+            for _ in range(8):
+                crc<<=1
+                if crc&0x1000000: crc^=0x1864CFB
+        return crc&0xFFFFFF
+    def getbitu(b,pos,n):
+        v=0
+        for i in range(pos,pos+n): v=(v<<1)|((b[i//8]>>(7-i%8))&1)
+        return v
+    def setbitu(b,pos,n,v):
+        for i in range(n):
+            bit=(v>>(n-1-i))&1; j=pos+i
+            if bit: b[j//8]|=1<<(7-j%8)
+            else: b[j//8]&=~(1<<(7-j%8))&0xFF
+    src,dst=sys.argv[1],sys.argv[2]
+    d=open(src,'rb').read(); out=bytearray(); i=0; n=0
+    WEEK_MS=604800000; SHIFT_MS=14000
+    while i<len(d):
+        if d[i]!=0xD3 or i+3>len(d): out.append(d[i]); i+=1; continue
+        ln=((d[i+1]&3)<<8)|d[i+2]
+        if i+6+ln>len(d): out+=d[i:]; break
+        fr=bytearray(d[i:i+6+ln])
+        if crc24q(fr[:3+ln])!=int.from_bytes(fr[3+ln:6+ln],'big'): out.append(d[i]); i+=1; continue
+        num=getbitu(fr,24,12)
+        if 1121<=num<=1127:
+            tow=getbitu(fr,48,30); setbitu(fr,48,30,(tow-SHIFT_MS)%WEEK_MS)
+            fr[3+ln:6+ln]=crc24q(fr[:3+ln]).to_bytes(3,'big'); n+=1
+        out+=fr; i+=6+ln
+    open(dst,'wb').write(out); print('patched',n,'size',len(out))
+    # script end
+
 Runs
-  Date of the runs: 2026-12-09. Platform: as section 3. Program: build of section 10
-  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
-  folder is the repository root (the root of the checkout for these runs). The
+  Date of the runs: 2026-12-09; d1: 2026-12-14. Platform: as section 3. Program: build
+  of section 10 ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The
+  working folder is the repository root (the root of the checkout for these runs). The
   programs are called by absolute path. <bin> and <out> are as in section
   10: <out> is a new empty folder outside the repository. The input path is exactly
   testdata/rtcm/<file>: convbin writes it into the header line "log:" of every file
@@ -4353,6 +4412,11 @@ Runs
   t2  <bin>/convbin -r rtcm3 -tr 2009/12/18 23:07:00 -v 2.11 -od -os -oi -o <out>/testglo_211.obs -n <out>/testglo_211.nav -g <out>/testglo_211.gnav testdata/rtcm/testglo.rtcm3
   g1  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -o <out>/GMSD7_20121014_304.obs -n <out>/GMSD7_20121014_304.nav testdata/rtcm/GMSD7_20121014.rtcm3
   g2  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 2.11 -od -os -oi -o <out>/GMSD7_20121014_211.obs -n <out>/GMSD7_20121014_211.nav -g <out>/GMSD7_20121014_211.gnav testdata/rtcm/GMSD7_20121014.rtcm3
+  d1  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -o <out>/GMSD7_20121014_bdt_304.obs -n <out>/GMSD7_20121014_bdt_304.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+      Run d1 is on the changed copy: with the BeiDou time of the input 14 s earlier, the
+      time that C makes (src/rtcm3.c line 2300) is the time of the other systems, so the
+      epoch keeps GPS, GLONASS, QZSS and BeiDou. -tr is the same as in g1. The navigation
+      file of d1 is not stored.
 
   Trace runs. The working folder is <out>/f1 (f1) or <out>/f2 (f2), a new empty folder
   outside the repository, because convbin writes the trace file convbin.trace into the
@@ -4375,6 +4439,7 @@ the time of the first run)
   GMSD7_20121014_211.gnav  5525    b04dc0c48914d37edaa7fb4d4a101f2aa296815993fe141325fc50a81bc0e7c8
   GMSD7_20121014_211.nav   9435    686652b5f1008bc62decb7b3d083d9beb715e1a6d280efff984e40e95563094a
   GMSD7_20121014_304.obs   355664  450f29d7c445e5839d1cd1f7795d032ce03c7b41adf3f3dcca142d99bc48401b
+  GMSD7_20121014_bdt_304.obs 1342893  99d090aebefc85827582411e7ce131bfb75bb4c630860f6215ea32ba8a02414c
   GMSD7_20121014_rtcm3_frames.txt  9859  5a11c51f0b8e0c07ebc24b921e45c0a9e4c3af5cacf82f83ac0ed625f19cf32d
   testglo_211.gnav         4245    3c43bb769b52427f8114628f1cf338807c5f0d4c5a6e401826ada54e90e0905b
   testglo_211.nav          9435    39dccbe3e2540681d36dcccfc648d3011e474cbf0dd17f6907be619d4b515cc6
@@ -4387,9 +4452,9 @@ the time of the first run)
   logs of the runs are not stored.
 
 Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
-header line "PGM / RUN BY / DATE" of every file. A second run of t1, t2, g1, g2 gives
-files equal to the stored ones after the sed command of that item (cmp status 0 for
-each of the 6 files), and a second run of f1 and f2 gives frame lists equal to the
+header line "PGM / RUN BY / DATE" of every file. A second run of t1, t2, g1, g2 and d1
+gives files equal to the stored ones after the sed command of that item (cmp status 0
+for each of the 7 files), and a second run of f1 and f2 gives frame lists equal to the
 stored ones (cmp status 0). The files have only LF line ends.
 
 GPS week. As "GPS week" in section 10, with the weeks of these files. adjgpsweek
@@ -4404,6 +4469,9 @@ Line templates. Section 10 "Parse templates" holds them; they apply as written:
                         equal to GPS time of week; C adds 14 s (src/rtcm3.c lines 2299
                         to 2301) and save_msm_obs resets the epoch (lines 2223 to 2226),
                         so the GPS, GLONASS and QZSS cells are lost.
+  d1 observation file   (c) and (d); systems G R J C, 257 epochs from 23:59:44 (the
+                        end of the GPS week is inside the file). The epoch time of the
+                        BeiDou messages equals that of the other messages.
   t2, g2 navigation     (f) GPS records and (g) GLONASS records (the -g file)
   Station header lines of t1 and g1 (src/rinex.c lines 2308 to 2327, units m, "%14.4f"
   for the numbers; src/convrnx.c lines 545 to 551, 564 to 580 and 601 to 604):
