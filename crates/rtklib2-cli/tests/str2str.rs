@@ -136,3 +136,35 @@ fn file_input_to_two_files_and_stop_by_q() {
     assert!(lines.contains(&"stream server start"), "{stderr}");
     assert!(lines.contains(&"stream server stop"), "{stderr}");
 }
+
+#[test]
+fn closed_standard_input_does_not_stop_the_server() {
+    let dir = TempDir::new("closed_stdin");
+    std::fs::write(dir.file("in.bin"), made_up_bytes(1000)).unwrap();
+    let mut child = program()
+        .args(["str2str", "-in", &file_text(&dir.file("in.bin"))])
+        .args(["-out", &file_text(&dir.file("o.bin"))])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(child.try_wait().unwrap().is_none());
+    kill(&mut child);
+}
+
+#[test]
+fn no_input_reads_standard_input() {
+    let dir = TempDir::new("stdin_input");
+    let output = dir.file("s.bin");
+    let mut child = spawn_str2str(&["-out", &file_text(&output)]);
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"0123456789").unwrap();
+    drop(stdin);
+    wait_until("the 10 bytes are in the output", || {
+        file_length(&output) == 10
+    });
+    assert_eq!(std::fs::read(&output).unwrap(), b"0123456789");
+    kill(&mut child);
+}
