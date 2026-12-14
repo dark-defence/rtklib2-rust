@@ -1126,6 +1126,95 @@ mod tests {
         assert!(nan.to_calendar_for_text(0)[5].is_nan());
     }
 
+    /// C `time2str` (`src/rtkcmn.c:2000-2010`) written apart from `format`: carry when
+    /// `1.0-t.sec<0.5/pow(10.0,n)`, then `%04.0f/%02.0f/%02.0f %02.0f:%02.0f:%0*.*f`. Rust
+    /// and C both print the exact value of the `f64` rounded to the decimals.
+    fn c_time_text(t: Time, n: usize) -> String {
+        let mut scale = 1.0_f64;
+        for _ in 0..n {
+            scale *= 10.0;
+        }
+        let t = if 1.0 - t.frac() < 0.5 / scale {
+            Time::from_parts(t.secs() + 1, 0.0).unwrap()
+        } else {
+            t
+        };
+        let ep = t.to_calendar();
+        let width = if n == 0 { 2 } else { n + 3 };
+        format!(
+            "{:04.0}/{:02.0}/{:02.0} {:02.0}:{:02.0}:{:0width$.n$}",
+            ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]
+        )
+    }
+
+    /// `format` never prints second 60, for fractions around the edges of the rounding.
+    /// By hand; no C result for the carried texts. A text whose C second is below 60 equals
+    /// the C text. Others equal the C text of the next whole second. The time of the text
+    /// is at most half a unit of the last decimal from the time (two `f64` roundings near
+    /// 60 add 1e-14).
+    #[test]
+    fn format_sweep_never_prints_60() {
+        let year_end = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 59.0]).secs();
+        let half_minute = cal([2026.0, 12.0, 31.0, 23.0, 59.0, 30.0]).secs();
+        for n in 0..=12_usize {
+            let mut scale = 1.0_f64;
+            for _ in 0..n {
+                scale *= 10.0;
+            }
+            let mut carries = 0;
+            for anchor in [1.0 - 0.5 / scale, 0.5, 0.0, 1.0] {
+                let mut fracs = alloc::vec::Vec::new();
+                let mut low = anchor;
+                fracs.push(low);
+                for _ in 0..128 {
+                    low = low.next_down();
+                    fracs.push(low);
+                }
+                let mut up = low;
+                for _ in 0..257 {
+                    up = up.next_up();
+                    fracs.push(up);
+                }
+                for frac in fracs {
+                    for secs in [year_end, half_minute] {
+                        let Ok(t) = Time::from_parts(secs, frac) else {
+                            continue;
+                        };
+                        let text = t.format(n);
+                        let fields: alloc::vec::Vec<f64> = text
+                            .split(['/', ' ', ':'])
+                            .map(|field| field.parse().unwrap())
+                            .collect();
+                        assert_eq!(fields.len(), 6, "{text}");
+                        assert!((1.0..=12.0).contains(&fields[1]), "{text}");
+                        assert!((1.0..=31.0).contains(&fields[2]), "{text}");
+                        assert!(fields[3] < 24.0 && fields[4] < 60.0, "{text}");
+                        assert!(fields[5] < 60.0, "{text}");
+                        let c_text = c_time_text(t, n);
+                        let c_second: f64 = c_text.rsplit(':').next().unwrap().parse().unwrap();
+                        if c_second < 60.0 {
+                            assert_eq!(text, c_text, "n {n} secs {secs} frac {frac}");
+                        } else {
+                            let next = Time::from_parts(t.secs() + 1, 0.0).unwrap();
+                            assert_eq!(text, c_time_text(next, n), "n {n} frac {frac}");
+                            carries += 1;
+                        }
+                        let back = cal([
+                            fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
+                        ]);
+                        assert!(
+                            (back - t).abs() <= 0.5 / scale + 1e-14,
+                            "{text} frac {frac}"
+                        );
+                    }
+                }
+            }
+            if [0, 1, 6, 7, 8, 12].contains(&n) {
+                assert!(carries > 0, "n {n}: no carry seen");
+            }
+        }
+    }
+
     /// A negative time of week with a fraction (`gpst2time`, rtkcmn.c:1672-1679):
     /// the time minus the time of the same week with tow 0 equals the tow, within
     /// the tolerance of utest3 (t_time.c:74, 78 and 85 use 1E-14).
