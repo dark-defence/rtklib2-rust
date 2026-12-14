@@ -296,6 +296,7 @@ mod tests {
                 let name: ObservationTypeV2 = text.parse().unwrap();
                 assert_eq!(name.as_str(), text);
                 assert_eq!(name.to_string(), text);
+                assert_eq!(name.is_2_12_name(), matches!(second, 'A'..='D'));
                 let kind = match first {
                     'C' | 'P' => ObservationKind::Pseudorange,
                     'L' => ObservationKind::Phase,

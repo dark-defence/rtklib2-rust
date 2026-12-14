@@ -469,6 +469,7 @@ mod tests {
                             "{version} {system:?} {kind:?} {code:?}"
                         );
                         assert_eq!(name.kind(), kind);
+                        assert!(version >= VERSION_2_12 || !name.is_2_12_name());
                     }
                 }
             }

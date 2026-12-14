@@ -1311,12 +1311,14 @@ fn a_type_with_an_unknown_code_keeps_the_columns_of_the_later_types() {
 // X1C: the letter `X` is not in `obscodes`, C reads the type as a pseudorange of 1C
 // (`src/rinex.c:1001`, known difference K8, point 1) and its save loop keeps 7.0. C5Y has
 // no code, C skips it (`src/rinex.c:914`). The value 0.000 is no value (`src/rinex.c:914`).
-// This reader keeps the columns at their place and counts the two values of G01.
+// This reader keeps the columns at their place and counts the two values of G01. The
+// field `x` of X1C in G03 is no number: it gives no error and no count (`str2num` gives
+// 0 for such text, which `src/rinex.c:914` skips).
 #[test]
 fn unknown_types_keep_their_columns_and_are_counted() {
     let types = [('G', &["C1C", "X1C", "C5Y", "L1C", "S1C"][..])];
     let body = [
-        epoch3(T0, '0', 2),
+        epoch3(T0, '0', 3),
         record(
             "G01",
             &plain(&["21000001.000", "7.000", "8.000", "110000001.000", "45.000"]),
@@ -1325,14 +1327,19 @@ fn unknown_types_keep_their_columns_and_are_counted() {
             "G02",
             &plain(&["21000002.000", "0.000", "", "110000002.000", "44.000"]),
         ),
+        record(
+            "G03",
+            &plain(&["21000003.000", "x", "", "110000003.000", "43.000"]),
+        ),
     ]
     .concat();
     let obs = parse(&file("3.04", 'G', "GPS", &types, &body)).unwrap();
     let satellites = &obs.epochs[0].satellites;
-    assert_eq!(satellites.len(), 2);
+    assert_eq!(satellites.len(), 3);
     for (satellite, pseudorange, phase, strength) in [
         (&satellites[0], 21000001.0, 110000001.0, 45.0),
         (&satellites[1], 21000002.0, 110000002.0, 44.0),
+        (&satellites[2], 21000003.0, 110000003.0, 43.0),
     ] {
         assert_eq!(satellite.signals.len(), 1);
         let signal = &satellite.signals[0];
