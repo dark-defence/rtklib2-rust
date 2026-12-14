@@ -119,7 +119,8 @@ impl Rtcm3Frame {
     ///
     /// C: `gen_rtcm3`, `src/rtcm.c:414-415`.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = self.buff.clone();
+        let mut bytes = Vec::with_capacity(self.buff.len() + CRC_LEN);
+        bytes.extend_from_slice(&self.buff);
         bytes.resize(self.buff.len() + CRC_LEN, 0);
         // The 3 added bytes hold the 24 bits at the end of the frame.
         let _ = set_bitu(&mut bytes, self.bit_len(), CRC_BITS, crc24q(&self.buff));
