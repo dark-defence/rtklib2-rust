@@ -23,7 +23,8 @@ mod loopback;
 
 use loopback::{TIMEOUT, try_accept_before};
 
-/// Timeout of a call that must end early. A stalled runner may not even connect in it.
+/// Timeout of a call that must end early. A stalled runner may not even connect
+/// in it.
 const SHORT_TIMEOUT: Duration = Duration::from_millis(400);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -56,8 +57,8 @@ fn caster(handler: Handler) -> Caster {
 }
 
 impl Caster {
-    /// Lets the handler end and returns the request bytes. Fails the test when no whole
-    /// request came.
+    /// Lets the handler end and returns the request bytes. Fails the test when no
+    /// whole request came.
     fn finish(self) -> Vec<u8> {
         let _ = self.release.send(());
         self.thread
