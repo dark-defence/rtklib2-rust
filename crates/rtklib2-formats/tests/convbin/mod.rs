@@ -62,6 +62,8 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -74,6 +76,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
@@ -3248,6 +3251,23 @@ pub fn assert_same_text(name: &str, written: &str, stored: &str) {
 // ---------------------------------------------------------------------------------
 // The header of a converter file
 // ---------------------------------------------------------------------------------
+
+/// An input of the converter that is a file. `name` is the text that the header comment
+/// `log: ...` shows (the path that the C run was given).
+pub struct FileInput {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl ConvertInput for FileInput {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(File::open(&self.path)?))
+    }
+}
 
 /// Label of the line with the approximate position.
 pub const APPROX_POSITION_LABEL: &str = "APPROX POSITION XYZ";

@@ -14,11 +14,7 @@ mod common;
 mod convbin;
 mod local_record;
 
-use std::fs::File;
-use std::io::{self, Read};
-use std::path::PathBuf;
-
-use convbin::{ALL_SYSTEMS, assert_c_header, stored_text};
+use convbin::{ALL_SYSTEMS, FileInput, assert_c_header, stored_text};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -33,22 +29,6 @@ const LOG_NAME: &str = "testdata/raw/ubx_20080526.ubx";
 
 /// The program text of the stored C files (`PRGNAME`, `VER_RTKLIB`, `PATCH_LEVEL`).
 const PROGRAM: &str = "CONVBIN EX 2.5.1";
-
-/// An input that is a file and has a name for the header.
-struct FileInput {
-    name: String,
-    path: PathBuf,
-}
-
-impl ConvertInput for FileInput {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn open(&self) -> io::Result<Box<dyn Read + '_>> {
-        Ok(Box::new(File::open(&self.path)?))
-    }
-}
 
 /// The public log as the input of the C runs.
 fn public_log() -> FileInput {
