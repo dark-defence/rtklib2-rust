@@ -365,3 +365,127 @@ fn written_times(collected: &Collected, options: &ConvertOptions) -> (Time, Time
         last.unwrap_or_else(time_zero),
     )
 }
+
+/// The navigation header that the options and the scan give, for the file kind
+/// [`NavFileKind::Mixed`]. The ionosphere is there only when the options ask for it
+/// (`-oi`); C writes the values that the decoder holds at the end of the scan.
+fn navigation_header(
+    collected: &Collected,
+    options: &ConvertOptions,
+    comments: &[String],
+) -> NavHeader {
+    let mut header = NavHeader::new(options.version, NavFileKind::Mixed);
+    header.program = options.program.clone();
+    header.run_by = options.run_by.clone();
+    header.date = options.date.clone();
+    header.comments = comments.to_vec();
+    header.systems = options.systems.clone();
+    if options.ionosphere {
+        let klobuchars = &collected.klobuchars;
+        header.ionosphere = NavIonosphere {
+            gps: klobuchars.gps,
+            galileo: collected.galileo,
+            qzss: klobuchars.qzss,
+            beidou: klobuchars.beidou,
+            ..NavIonosphere::default()
+        };
+    }
+    header
+}
+
+/// The header values that pass 1 gives.
+///
+/// [`ScanResult::obs_header`] is the header of the observation file, complete: it can go
+/// to [`write_obs_header`](crate::rinex::write_obs_header). The navigation headers come
+/// from [`ScanResult::nav_header`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScanResult {
+    /// The header of the observation file.
+    pub obs_header: ObsHeader,
+    /// The navigation header, for the mixed file.
+    navigation: NavHeader,
+}
+
+impl ScanResult {
+    /// The header of a navigation file of the given kind: the values are those of the
+    /// observation header (version, program, comments, systems, ionosphere).
+    pub fn nav_header(&self, kind: NavFileKind) -> NavHeader {
+        NavHeader {
+            kind,
+            ..self.navigation.clone()
+        }
+    }
+}
+
+/// Pass 1 of the converter: scans the inputs and gives the header values.
+///
+/// The options are limited first by the RINEX version: the systems that the version has
+/// and, up to version 2.10, two frequencies (`convrnx`, `src/convrnx.c:1479-1487`); the
+/// systems of the result are the limited ones. The steps follow, each as C does them:
+///
+/// * the scan of the inputs (`scan_file`): skip before the start time, stop at the end
+///   time, the codes and the kinds seen for each system, and the observation types of
+///   [`select_obs_types`];
+/// * the first and the last time of the epochs that pass 2 writes, and the interval of
+///   the options;
+/// * the GLONASS slots: the channel of the last GLONASS ephemeris of the slot, else the
+///   channel of the options, else the channel that the receiver reported;
+/// * the comments: those of the options, `format: u-blox UBX`, `options: ...` for
+///   receiver options, and `log: ...` for each input that had data;
+/// * the ionosphere (when the options ask for it): the values at the end of the scan;
+/// * the texts and numbers of [`ConvertOptions::header`].
+///
+/// # Errors
+///
+/// [`Error::Io`] when an input cannot be opened or read. C skips an input that it cannot
+/// open (`src/convrnx.c:771-773`) and goes on. The errors of [`select_obs_types`].
+pub fn scan(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+) -> Result<ScanResult, Error> {
+    let mut limited = options.clone();
+    limited.systems = systems_for_version(options.version, &options.systems);
+    limited.frequencies = frequencies_for_version(options.version, options.frequencies);
+    let collected = collect(inputs, format, &limited)?;
+    let types = select_obs_types(
+        limited.version,
+        &collected.seen,
+        &limited.systems,
+        limited.frequencies,
+        &limited.mask,
+        limited.kinds,
+    )?;
+    let (first, last) = written_times(&collected, &limited);
+    let comments = header_comments(inputs, format, &limited, &collected.with_data);
+    let fields = &limited.header;
+    let mut header = ObsHeader::new(limited.version, types, first, last);
+    header.program = limited.program.clone();
+    header.run_by = limited.run_by.clone();
+    header.date = limited.date.clone();
+    header.comments = comments.clone();
+    header.marker_name = fields.marker_name.clone();
+    header.marker_number = fields.marker_number.clone();
+    header.marker_type = fields.marker_type.clone();
+    header.observer = fields.observer.clone();
+    header.agency = fields.agency.clone();
+    header.receiver = fields.receiver.clone();
+    header.antenna = fields.antenna.clone();
+    header.approx_position = fields.approx_position.unwrap_or([0.0; 3]);
+    header.antenna_delta = fields.antenna_delta;
+    header.systems = limited.systems.clone();
+    header.masked = collected
+        .codes
+        .iter()
+        .filter(|(system, code)| !limited.mask.allows(*system, *code))
+        .copied()
+        .collect();
+    header.interval = limited.interval.filter(|interval| *interval > 0.0);
+    header.glonass_slots = glonass_slots(&collected.glonass_table, &limited.systems);
+    header.excluded = limited.excluded.clone();
+    Ok(ScanResult {
+        obs_header: header,
+        navigation: navigation_header(&collected, &limited, &comments),
+    })
+}
