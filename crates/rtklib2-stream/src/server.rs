@@ -56,14 +56,26 @@
 //!   that waits delays the reads of the input, as in C. C reads and writes all streams
 //!   in one thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the
 //!   input and every output, whatever the input.
-//! - KD-SV4: `stop` waits until each thread has ended its current call. The stream
-//!   sets the time limit of a call: a TCP server `write` waits up to the timeout for
-//!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
-//!   32 times the timeout. Blocks that still wait in a queue are not written; their
-//!   length is added to `dropped`. C waits for its one thread with no limit
-//!   (`strsvrstop`, `src/streamsvr.c` line 751); on Windows it waits at most 10 s and
-//!   goes on (line 748). C writes each block that it read to every output before it
-//!   reads the next one (lines 507-519), so no block waits at its stop.
+//! - KD-SV4: at the stop the reads end, and then the thread of each output and of each
+//!   log, and the input thread for the relay back, writes the blocks that wait in its
+//!   queue, for at most the write-out time: the timeout of the options (10 s when it
+//!   is `None` or 0), counted from the call of `stop` or from the drop. The time is
+//!   checked before each block, so a block is written whole or not at all; the blocks
+//!   that still wait at the end of that time are not written, and their length is
+//!   added to `dropped`. A call that runs at the stop or at the end of that time ends
+//!   with the time limit of its stream, so the stop can take longer: a TCP server
+//!   `write` waits up to the timeout for each client that took a part of the block
+//!   (KD-TC4 of [`crate::tcp`]), so up to 32 times the timeout; a TCP or NTRIP client
+//!   may connect first, up to the timeout; a serial port waits up to 3 s (KD-S2 of
+//!   [`crate::stream`]); a file and standard output have no limit. A block that a
+//!   thread reads after it has seen the stop is not written, and its length is added
+//!   to `dropped`; no output is read back after the stop. C writes each block that it
+//!   reads to every output and to the log before it reads the next one
+//!   (`src/streamsvr.c` lines 507-519), so no block waits at its stop. C writes no
+//!   input block that it reads after the stop (line 507), but in that last pass it
+//!   still reads back from each output and writes those bytes at once (lines 527-539
+//!   do not check the stop). C waits for its one thread with no limit (`strsvrstop`,
+//!   line 751); on Windows it waits at most 10 s and goes on (line 748).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
@@ -120,6 +132,8 @@ pub struct ServerConfig {
     /// The output streams, 1 to 4.
     pub outputs: Vec<StreamSpec>,
     /// The options of the streams. The server uses [`StreamOptions::checked`] of them.
+    /// Their timeout (10 s when `None` or 0) is also the write-out time of the stop
+    /// (KD-SV4).
     pub options: StreamOptions,
     /// The output (counted from 1, as option `-b` of `str2str`) whose read back bytes
     /// are written to the input.
@@ -162,9 +176,10 @@ pub struct StreamStatus {
     /// Bytes that this stream did not take. For an output or a log: blocks dropped
     /// while its queue was full (KD-SV3), the part of a block that its `write` did not
     /// take (the whole block when `write` gave `Err`), each block after an `Err` or a
-    /// panic of its thread, and blocks that waited in its queue at the stop (KD-SV4).
-    /// For the input: the same for the bytes of the relay back. A TCP server takes a
-    /// block when one client takes it (C `writetcpsvr` gives the largest count,
+    /// panic of its thread, blocks that a thread read after it saw the stop, and blocks
+    /// that still waited in its queue at the end of the write-out time of the stop
+    /// (KD-SV4). For the input: the same for the bytes of the relay back. A TCP server
+    /// takes a block when one client takes it (C `writetcpsvr` gives the largest count,
     /// `src/stream.c` lines 1385 and 1389).
     pub dropped: u64,
     /// Last status text of the stream.
@@ -638,10 +653,11 @@ struct ReadBack {
 
 /// The loop of an output or a log; the thread keeps `queue` after it. A write pass
 /// takes the first block, waiting at most one cycle, then each block that waits
-/// already, at most [`QUEUE_BLOCKS`] in one pass; a block that is taken after the stop
-/// is not written but counted as dropped. For an output, one read back pass follows
-/// each write pass, also after a pass with no block (C `src/streamsvr.c` lines
-/// 507-539: every block is written before the read back).
+/// already, at most [`QUEUE_BLOCKS`] in one pass; a block that is taken after the end
+/// of the write-out time of the stop is not written but counted as dropped (KD-SV4).
+/// For an output, one read back pass follows each write pass until the stop, also
+/// after a pass with no block (C `src/streamsvr.c` lines 507-539: every block is
+/// written before the read back).
 fn sink_loop(
     worker: &mut Worker,
     queue: &Receiver<Block>,
@@ -682,10 +698,11 @@ fn sink_loop(
 /// The loop of the input; the thread keeps `relay` after it. Read blocks and give each
 /// to every output and to the log (C `src/streamsvr.c` lines 507-522), write the read
 /// back bytes to the input (lines 533-535), wait the rest of the cycle (line 553). The
-/// stop is checked after a block is given, so each block that is read is in the counts
-/// of every output and of the log: a thread that has seen the stop counts it as
-/// dropped (KD-SV4). C checks the stop between the read and the writes, and does not
-/// write the block that it reads after the stop (line 507).
+/// stop is checked after the read, as C does (line 507): a block that is read after
+/// the stop goes to no queue, and its length is added to `dropped` of each output and
+/// of the log (KD-SV4), so each block that is read is in the counts of every output
+/// and of the log. It is checked again after a block is given, so the thread reads no
+/// more after a stop that came while it gave the block.
 fn input_loop(
     worker: &mut Worker,
     relay: &Receiver<Block>,
@@ -715,10 +732,11 @@ fn input_loop(
     }
 }
 
-/// The thread of an output or a log: the loop, then every block that is left in the
-/// queue until it has no sender left (the input thread, or for the log of an output
-/// that output thread) is counted as dropped (KD-SV4). A panic of the stream sets the
-/// state `Error` and the message `thread panicked`.
+/// The thread of an output or a log: the loop, then the write-out of the blocks that
+/// are left in the queue until it has no sender left (the input thread, or for the log
+/// of an output that output thread; KD-SV4). A panic of the stream sets the state
+/// `Error` and the message `thread panicked`, and each block left after it is counted
+/// as dropped.
 fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         sink_loop(&mut worker, &queue, cycle, back);
@@ -735,8 +753,9 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
 }
 
 /// The thread of the input: the loop, which drops the senders of the outputs and the
-/// log when it ends, then every relay back block that is left until the relay back
-/// output has ended is counted as dropped.
+/// log when it ends, then the write-out of the relay back blocks that are left until
+/// the relay back output has ended (KD-SV4). After a panic each of them is counted as
+/// dropped.
 fn run_input(
     mut worker: Worker,
     relay: Receiver<Block>,
@@ -780,8 +799,9 @@ fn thread_cycle(cycle: Duration) -> Duration {
 /// A running stream server (KD-SV3, KD-SV4).
 ///
 /// One thread reads the input; each output and each log has a thread of its own. Drop
-/// and [`stop`](StreamServer::stop) end them all, and both wait until each thread has
-/// ended its current call (KD-SV4).
+/// and [`stop`](StreamServer::stop) end them all in the same way (KD-SV4): the reads
+/// end, the queues are written for at most the write-out time, then each stream
+/// closes.
 #[must_use = "the server stops when it is dropped"]
 pub struct StreamServer {
     stop: Arc<StopSignal>,
@@ -967,11 +987,17 @@ impl StreamServer {
         }
     }
 
-    /// Ends every thread, closes the streams and the logs, and gives the last status.
+    /// Ends the reads, writes the blocks that wait in the queues, closes the streams
+    /// and the logs, and gives the last status.
     ///
-    /// Waits until each thread has ended its current call (KD-SV4): a stream that
-    /// waits in `write` delays the return up to its own time limit. Blocks that still
-    /// wait in a queue are not written; their length is added to `dropped`.
+    /// The write-out time is the timeout of the options (10 s when `None` or 0),
+    /// counted from this call (KD-SV4). Each thread first ends the call that runs at
+    /// the stop. Then the thread of each output and log, and the input thread for the
+    /// relay back, writes the blocks of its queue in order; a block that comes after
+    /// the end of the write-out time is not written, and its length is added to
+    /// `dropped`. A write that starts before that end runs to the time limit of its
+    /// stream, so `stop` can return later. A block that a thread reads after it has
+    /// seen the stop is not written either, and its length is added to `dropped`.
     ///
     /// In the status that it gives, `bytes_written + dropped` is `bytes_read` of the
     /// input for each output and for the log of the input, `bytes_read` of the output

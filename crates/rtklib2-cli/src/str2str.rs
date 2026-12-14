@@ -31,8 +31,10 @@
 //!   once; on Windows the sleep goes on (line 2072), so C can stop up to `-d` ms
 //!   later. On Windows the C library sets `SIGINT` back to its default action when
 //!   it calls the handler, so a second Ctrl-C can end C at once; here each Ctrl-C
-//!   asks for the stop. At the stop, blocks that still wait in a queue are not
-//!   written (KD-SV4 of `rtklib2_stream::server`). A failure to set the signal
+//!   asks for the stop. At the stop the server writes the blocks that wait in its
+//!   queues for at most the `-s` time (10 s when it is 0), so with an output that
+//!   takes no data the stop can take that long and more; blocks left after that time
+//!   are not written (KD-SV4 of `rtklib2_stream::server`). A failure to set the signal
 //!   handlers stops the program with exit code 1 before the line
 //!   `stream server start`; C does not check `signal`.
 //! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
