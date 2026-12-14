@@ -343,6 +343,45 @@ fn links_to_the_input_file_are_refused() {
     }
 }
 
+// Unix only: links need no rights there. A link whose target does not exist at the
+// check names a file once an earlier open has made a folder on the way, so the check
+// follows the link by its target text.
+#[cfg(unix)]
+#[test]
+fn link_whose_target_is_missing_is_followed() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("dangling");
+    let data = write_input(&dir, "in.bin");
+    symlink("m/../in.bin", dir.path("up")).expect("symbolic link");
+    symlink("new.bin", dir.path("ahead")).expect("symbolic link");
+    let out = |name: &str| spec(&dir.path(name), Direction::Output);
+    // Output 1 makes the folder `m`, then `up` names the input.
+    let config = ServerConfig::new(input_spec(&dir, "in.bin"), vec![out("m/o.bin"), out("up")]);
+    assert!(matches!(start_error(config), Error::OutputPath(2)));
+    assert_eq!(std::fs::read(dir.path("in.bin")).expect("input"), data);
+    assert!(!dir.path("m").exists());
+    // The same without a link: `..` after the missing `m`.
+    let config = ServerConfig::new(
+        input_spec(&dir, "in.bin"),
+        vec![out("m/o.bin"), out("m/../in.bin")],
+    );
+    assert!(matches!(start_error(config), Error::OutputPath(2)));
+    assert!(!dir.path("m").exists());
+    // `ahead` names the new file of output 1.
+    let ahead = dir.path("ahead").to_str().expect("path text").to_owned();
+    let config = ServerConfig::new(
+        input_spec(&dir, "in.bin"),
+        vec![out("new.bin"), out("ahead")],
+    );
+    let text = format!("same file for output 1 and output 2: {ahead}");
+    assert_same_file(
+        config,
+        &dir,
+        (FileRole::Stream(1), FileRole::Stream(2)),
+        &text,
+    );
+}
+
 // Unix only: on Windows the temp folder and the working folder can be on two drives,
 // so no relative path exists.
 #[cfg(unix)]
