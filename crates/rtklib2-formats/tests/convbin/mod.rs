@@ -2484,14 +2484,14 @@ const SYSCODES: &str = "GREJSCI";
 /// (`src/convrnx.c:397`).
 const TYPE_KINDS: [char; 4] = ['C', 'L', 'D', 'S'];
 
-/// The digit of `ver3code` for a code that the decoder can give: the lowest `rnxver`
+/// The digit of `ver3code` for a code that a decoder can give: the lowest `rnxver`
 /// minus 300 at which convbin writes the code, or `None` for a code that it never writes
 /// in version 3 (the C character `.`). The rows are `src/convrnx.c:101-107` and the code
 /// of each column is in the comment lines `src/convrnx.c:99-100`. It holds exactly the
 /// codes of `ubx_sig` (`src/rcv/ublox.c:178-229`) and of `src/rcv/ublox.c:482`, and the GPS
-/// and GLONASS codes of the RTCM 3 messages 1004 and 1012 (`src/rtcm3.c:438`, `449`, `741`,
-/// `753`; the digits of the columns 1P, 2C, 2D, 2X, 2P and 2W, `src/convrnx.c:101-102`):
-/// another code gives `None` here.
+/// and GLONASS codes of the RTCM 3 messages 1002, 1004, 1010 and 1012 (`src/rtcm3.c:381`,
+/// `438`, `449`, `686`, `741`, `753`; the digits of the columns 1P, 2C, 2D, 2X, 2P and 2W,
+/// `src/convrnx.c:101-102`): another code gives `None` here.
 pub fn version_3_digit(system: System, code: Code) -> Option<u32> {
     let listed = match system {
         // GPS, `src/convrnx.c:101`: digit 0.
