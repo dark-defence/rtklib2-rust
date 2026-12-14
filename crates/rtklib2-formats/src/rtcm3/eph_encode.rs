@@ -483,6 +483,7 @@ fn write_orbit(writer: &mut BitWriter, k: &Kepler, toe: i32, toe_bits: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::sat::Satellite;
 
     /// C `setbitg` (`src/rtcm3e.c:92-93`): the sign bit, then the magnitude. Worked out by
     /// hand: -5 in 8 bits is 1 then 0000101 (0x85); 5 is 0x05; 100 in 11 bits is 0 then
@@ -509,5 +510,104 @@ mod tests {
         let mut writer = BitWriter::new();
         set_bitg(&mut writer, 8, 129);
         assert_eq!(writer.into_bytes(), vec![0x01]);
+    }
+
+    /// A record of `system` with every field 0.
+    fn record(system: System, prn: u8) -> Ephemeris {
+        let time = Time::from_gps_week(2000, 0.0).unwrap();
+        Ephemeris {
+            satellite: Satellite::new(system, prn).unwrap(),
+            iode: 0,
+            iodc: 0,
+            sva: 0,
+            svh: 0,
+            week: 2000,
+            code: 0,
+            flag: 0,
+            toe: time,
+            toc: time,
+            ttr: time,
+            a: 0.0,
+            e: 0.0,
+            i0: 0.0,
+            omg0: 0.0,
+            omg: 0.0,
+            m0: 0.0,
+            deln: 0.0,
+            omgd: 0.0,
+            idot: 0.0,
+            crc: 0.0,
+            crs: 0.0,
+            cuc: 0.0,
+            cus: 0.0,
+            cic: 0.0,
+            cis: 0.0,
+            toes: 0.0,
+            fit: 0.0,
+            f0: 0.0,
+            f1: 0.0,
+            f2: 0.0,
+            group_delay: GroupDelay::Tgd(0.0),
+        }
+    }
+
+    /// The messages that give a frame for the last stored record, among the six.
+    fn written(encoder: &mut Rtcm3Encoder) -> Vec<u16> {
+        [
+            TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1044, TYPE_1045, TYPE_1046,
+        ]
+        .into_iter()
+        .filter(|&number| encoder.encode(number, false).is_ok())
+        .collect()
+    }
+
+    /// An encoder with no record gives no frame, as C with no satellite (`src/rtcm3e.c:826`).
+    #[test]
+    fn no_record_gives_an_error() {
+        let mut encoder = Rtcm3Encoder::new();
+        assert!(written(&mut encoder).is_empty());
+        match encoder.encode(TYPE_1019, false) {
+            Err(Error::Rtcm3 { number, reason }) => {
+                assert_eq!(number, TYPE_1019);
+                assert_eq!(reason, REASON_EPHEMERIS);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Each record gives the one message of its system and no other (`src/rtcm3e.c:826`,
+    /// `897`, `1096`, `1165`, `1235`, `1309`). The last stored satellite decides: after a
+    /// QZSS record the GPS record that was stored before gives no 1019.
+    #[test]
+    fn a_record_gives_only_the_message_of_its_system() {
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_ephemeris(record(System::Gps, 5));
+        assert_eq!(written(&mut encoder), vec![TYPE_1019]);
+        encoder.set_ephemeris(record(System::Qzss, 195));
+        assert_eq!(written(&mut encoder), vec![TYPE_1044]);
+        encoder.set_ephemeris(record(System::BeiDou, 5));
+        assert_eq!(written(&mut encoder), vec![TYPE_1042]);
+        encoder.set_ephemeris(record(System::Sbas, 120));
+        assert!(written(&mut encoder).is_empty());
+    }
+
+    /// A Galileo record goes to the table of 1045 when its `code` has the F/NAV bit 1 or bit 8,
+    /// else to the table of 1046 (`util/rnx2rtcm/rnx2rtcm.c:136`).
+    #[test]
+    fn galileo_code_selects_the_message() {
+        for (code, expected) in [
+            (1 << 1, TYPE_1045),
+            (1 << 8, TYPE_1045),
+            ((1 << 1) | (1 << 9), TYPE_1045),
+            (1 << 0, TYPE_1046),
+            ((1 << 0) | (1 << 2) | (1 << 9), TYPE_1046),
+            (0, TYPE_1046),
+        ] {
+            let mut encoder = Rtcm3Encoder::new();
+            let mut galileo = record(System::Galileo, 7);
+            galileo.code = code;
+            encoder.set_ephemeris(galileo);
+            assert_eq!(written(&mut encoder), vec![expected], "code {code}");
+        }
     }
 }
