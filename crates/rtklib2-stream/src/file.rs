@@ -440,4 +440,81 @@ mod tests {
         let mut buffer = [0u8; 4];
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
+
+    // Expected values: made-up folders, files and links, so which names open one file is
+    // known by construction (no C result: the file check is a known difference).
+    fn id_of(path: &Path) -> Option<FileId> {
+        file_id(path.to_str().expect("path text"))
+    }
+
+    fn is_existing(id: &Option<FileId>) -> bool {
+        matches!(id, Some(FileId::Existing(_)))
+    }
+
+    #[test]
+    fn file_id_finds_one_existing_file_by_each_name() {
+        let dir = Temp::new("id-existing");
+        std::fs::create_dir_all(dir.0.join("sub")).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        std::fs::write(dir.0.join("b"), b"b").unwrap();
+        let a = id_of(&dir.0.join("a"));
+        assert!(is_existing(&a));
+        for name in ["./a", "sub/../a", "missing/../a"] {
+            assert_eq!(id_of(&dir.0.join(name)), a, "{name}");
+        }
+        let b = id_of(&dir.0.join("b"));
+        assert!(is_existing(&b));
+        assert_ne!(a, b);
+        assert!(!dir.0.join("missing").exists());
+    }
+
+    #[test]
+    fn file_id_of_a_new_file_is_its_folder_and_names() {
+        let dir = Temp::new("id-new");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        let new = id_of(&dir.0.join("new"));
+        assert!(matches!(new, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("./new")), new);
+        assert_eq!(id_of(&dir.0.join("gone/../new")), new);
+        let deep = id_of(&dir.0.join("n1/new"));
+        assert!(matches!(deep, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("n1/./new")), deep);
+        assert_ne!(deep, new);
+        assert_ne!(deep, id_of(&dir.0.join("n2/new")));
+        let entries = std::fs::read_dir(&dir.0).unwrap().count();
+        assert_eq!(entries, 1, "nothing is made");
+    }
+
+    // Unix only: links need no rights there.
+    #[cfg(unix)]
+    #[test]
+    fn file_id_follows_links() {
+        use std::os::unix::fs::symlink;
+        let dir = Temp::new("id-links");
+        std::fs::create_dir_all(dir.0.join("sub")).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        symlink(dir.0.join("a"), dir.0.join("l")).unwrap();
+        std::fs::hard_link(dir.0.join("a"), dir.0.join("h")).unwrap();
+        symlink(dir.0.join("sub"), dir.0.join("lf")).unwrap();
+        let a = id_of(&dir.0.join("a"));
+        assert!(is_existing(&a));
+        assert_eq!(id_of(&dir.0.join("l")), a);
+        assert_eq!(id_of(&dir.0.join("h")), a);
+        let new = id_of(&dir.0.join("sub/new"));
+        assert!(matches!(new, Some(FileId::New { .. })));
+        assert_eq!(id_of(&dir.0.join("lf/new")), new);
+    }
+
+    #[test]
+    fn file_id_leaves_out_what_is_no_regular_file() {
+        let dir = Temp::new("id-none");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("a"), b"a").unwrap();
+        assert_eq!(id_of(&dir.0), None);
+        assert_eq!(file_id(""), None);
+        assert_eq!(id_of(&dir.0.join("a/x")), None);
+        #[cfg(unix)]
+        assert_eq!(file_id("/dev/null"), None);
+    }
 }
