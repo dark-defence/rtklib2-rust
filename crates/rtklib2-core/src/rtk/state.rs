@@ -635,4 +635,77 @@ mod tests {
         assert_eq!(tracks.track_mut(g01(), 2, 2, 5).outage, [9, 3, 0, 0]);
         assert_eq!(tracks.calls(), 4);
     }
+
+    /// Known difference D20: the store check reads the values, the covariance and the kept
+    /// variances.
+    #[test]
+    fn the_store_check_reads_values_covariance_and_kept_variances() {
+        let (s, [a, b, _]) = three();
+        assert!(States::new().is_finite() && s.is_finite());
+        let mut value = s.clone();
+        value.init(a, f64::NAN, 1.0);
+        assert!(!value.is_finite());
+        let mut covariance = s.clone();
+        assert!(covariance.set_covariance(a, b, f64::INFINITY));
+        assert!(!covariance.is_finite());
+        let mut kept = s;
+        kept.add_variance(StateKey::Position(8), f64::NAN);
+        assert!(!kept.is_finite());
+    }
+
+    /// Known difference D20: the track check reads every float of the track.
+    #[test]
+    fn the_track_check_reads_every_float() {
+        let bad = f64::NAN;
+        let mut track = SatTrack::new(System::Gps);
+        assert!(track.is_finite());
+        let changes: [fn(&mut SatTrack, f64); 8] = [
+            |t, v| t.azel = Some([v, 0.0]),
+            |t, v| t.code_residual[3] = Some(v),
+            |t, v| t.phase_residual[1] = Some(v),
+            |t, v| t.snr_rover[2] = v as f32,
+            |t, v| t.snr_base[0] = v as f32,
+            |t, v| t.gf[2] = v,
+            |t, v| t.phase[1][3] = v,
+            |t, v| t.phase_time[1][2] = Some(Time::from_gps_week(2000, 100.0).unwrap() + v),
+        ];
+        for change in changes {
+            change(&mut track, bad);
+            assert!(!track.is_finite());
+            track = SatTrack::new(System::Gps);
+        }
+        let mut tracks = Tracks::new();
+        assert!(tracks.is_finite());
+        tracks.track_mut(g01(), 2, 20, 0).gf[0] = f64::INFINITY;
+        assert!(!tracks.is_finite());
+    }
+
+    /// Known difference D20: the record check reads the time and every measured value.
+    #[test]
+    fn the_record_check_reads_every_value() {
+        let record = ObsRecord {
+            satellite: g01(),
+            receiver: Receiver::Rover,
+            time: Time::from_gps_week(2000, 100.0).unwrap(),
+            code: [None; MAX_FREQUENCIES],
+            phase: [Some(1.0); MAX_FREQUENCIES],
+            pseudorange: [Some(2.0e7); MAX_FREQUENCIES],
+            doppler: [Some(3.0); MAX_FREQUENCIES],
+            snr: [Some(40.0); MAX_FREQUENCIES],
+            lli: [0; MAX_FREQUENCIES],
+        };
+        assert!(record.is_finite());
+        let changes: [fn(&mut ObsRecord); 5] = [
+            |r| r.phase[1] = Some(f64::NAN),
+            |r| r.pseudorange[2] = Some(f64::INFINITY),
+            |r| r.doppler[0] = Some(f32::NEG_INFINITY),
+            |r| r.snr[3] = Some(f32::NAN),
+            |r| r.time = r.time + f64::NAN,
+        ];
+        for change in changes {
+            let mut bad = record.clone();
+            change(&mut bad);
+            assert!(!bad.is_finite());
+        }
+    }
 }
