@@ -1072,6 +1072,8 @@ fn k8_unknown_type_letter_gives_no_data() {
     let signals = &obs.epochs[0].satellites[0].signals;
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].pseudorange, Some(8.0));
+    // The value of the X1 field (7.000) is counted as not read.
+    assert_eq!(obs.unread_values, 1);
 }
 
 // Known difference K8, limit of satellites. C chain: `decode_obsepoch` keeps the ids of
