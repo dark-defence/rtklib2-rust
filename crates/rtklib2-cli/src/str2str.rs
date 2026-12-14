@@ -24,10 +24,16 @@
 //!   text names only the options of this program, also `-d`, which the C help does
 //!   not name (lines 48-133).
 //! - KD-CL3: the program stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
-//!   (`app/consapp/str2str/str2str.c` lines 411-413). It looks at the stop every
-//!   100 ms while it waits between two status lines; C looks once per status line
-//!   (lines 437 and 450), so C can stop up to `-d` ms later. A failure to set the
-//!   signal handlers stops the program with exit code 1 before the line
+//!   (`app/consapp/str2str/str2str.c` lines 411-413). It looks for the stop every
+//!   100 ms while it waits between two status lines. C looks for it once per status
+//!   line, after a sleep of `-d` ms (lines 437 and 450): on Linux and macOS a signal
+//!   can end that sleep (`nanosleep`, `src/rtkcmn.c` line 2078), so C can stop at
+//!   once; on Windows the sleep goes on (line 2072), so C can stop up to `-d` ms
+//!   later. On Windows the C library sets `SIGINT` back to its default action when
+//!   it calls the handler, so a second Ctrl-C can end C at once; here each Ctrl-C
+//!   asks for the stop. At the stop, blocks that still wait in a queue are not
+//!   written (KD-SV4 of `rtklib2_stream::server`). A failure to set the signal
+//!   handlers stops the program with exit code 1 before the line
 //!   `stream server start`; C does not check `signal`.
 //! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
 //!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
