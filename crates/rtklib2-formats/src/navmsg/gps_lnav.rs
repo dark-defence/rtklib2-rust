@@ -26,7 +26,7 @@
 //!
 //! The checked source of every bit position and scale factor is the C code at the
 //! reference commit: `decode_frame_eph` (`src/rcvraw.c:1015-1093`), `decode_frame_ion`
-//! (`src/rcvraw.c:1215-1237`) and the `2^-n` comments of `src/rtklib.h:534-557`. The
+//! (`src/rcvraw.c:1215-1237`) and the scale literals of `src/rtklib.h:534-557`. The
 //! interface document IS-GPS-200 (section 20.3.3, tables 20-I to 20-III, table 20-X
 //! for the ionosphere page) was not available: these section numbers are `unknown`,
 //! they are only pointers.

@@ -1471,8 +1471,8 @@ pub(crate) mod tests {
     }
 
     /// Every field of D1 equals the integer times the scale of C, for the record A (signs and
-    /// top bits set) and the record B (the complement), with `assert_eq!` (both sides make
-    /// the exact product, and one product with pi).
+    /// top bits set) and the record B (the complement), with `assert_eq!` (both sides multiply
+    /// the integer by the same C value and then by pi, in the order of C).
     #[test]
     fn d1_fields_are_integers_times_scale() {
         for variant in [Variant::A, Variant::B] {

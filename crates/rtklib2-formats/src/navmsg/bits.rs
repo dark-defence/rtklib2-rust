@@ -511,8 +511,8 @@ pub(crate) mod test_support {
         raw as f64 * c_scale(n)
     }
 
-    /// A semi-circle field: the scaled integer times pi (one rounding, as in C
-    /// `getbits(...)*P2_n*SC2RAD`, `src/rcvraw.c:1044-1067`).
+    /// A semi-circle field: the scaled integer times pi, one rounding after each product, as
+    /// in C `getbits(...)*P2_n*SC2RAD` (`src/rcvraw.c:1044-1067`).
     pub(crate) fn semicircles(raw: i64, n: i32) -> f64 {
         scaled(raw, n) * PI_IS
     }
