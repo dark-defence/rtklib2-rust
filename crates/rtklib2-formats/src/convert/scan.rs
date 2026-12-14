@@ -472,8 +472,11 @@ pub struct ScanResult {
 impl ScanResult {
     /// The codes that the data have for each system of the options, with the kinds seen
     /// for each code, in the order of first sight (C `codes` and `types` of `scan_file`,
-    /// `src/convrnx.c:756-802`). At most 32 codes for each system. The observation types
-    /// of the header come from these values by [`select_obs_types`].
+    /// `src/convrnx.c:756-802`): the epochs in order, the satellites in the order of the
+    /// epoch, the signals of a satellite in the order of their slot, one signal for each
+    /// slot as the C decoder keeps them (`src/rcv/ublox.c:534-541`). At most 32 codes for
+    /// each system. The observation types of the header come from these values by
+    /// [`select_obs_types`].
     pub fn seen_codes(&self) -> &[(System, Code, ObsKinds)] {
         &self.seen
     }
@@ -567,6 +570,9 @@ pub fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ubx::Frame;
+    use crate::ubx::rawx::RawxMeasurement;
+    use crate::ubx::rawx::tests::{meas, payload, rawx};
 
     /// The seven systems of `convbin` without `-y`.
     const ALL: [System; 7] = [
@@ -630,5 +636,52 @@ mod tests {
         // Without GLONASS in the systems there is no slot (`opt->navsys&SYS_GLO`).
         assert!(glonass_slots(&table, &[System::Gps]).is_empty());
         assert!(glonass_slots(&[0; GLONASS_SLOTS], &ALL).is_empty());
+    }
+
+    /// An input that is a block of bytes.
+    struct Bytes(Vec<u8>);
+
+    impl ConvertInput for Bytes {
+        fn name(&self) -> &str {
+            "made-up"
+        }
+
+        fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+            Ok(Box::new(self.0.as_slice()))
+        }
+    }
+
+    #[test]
+    fn the_scan_sees_the_signal_of_c_in_a_shared_slot() {
+        // GPS L5 I (sigId 6) and L5 Q (sigId 7) share a slot; the later signal replaces the
+        // earlier one, code and values included. The later one has a pseudorange only, so
+        // the kind is code only and the code is `L5Q`. Source: `src/rcv/ublox.c:456-457`,
+        // `534-541`; `src/convrnx.c:788-802`.
+        let first = RawxMeasurement {
+            sig_id: 6,
+            ..meas(0, 5)
+        };
+        let second = RawxMeasurement {
+            sig_id: 7,
+            cp_valid: false,
+            do_hz: 0.0,
+            cno_dbhz: 0,
+            ..meas(0, 5)
+        };
+        let message = rawx(1, vec![first, second]);
+        let frame = Frame::new(0x02, 0x15, payload(&message)).unwrap();
+        let input = Bytes(frame.to_bytes());
+        let inputs: [&dyn ConvertInput; 1] = [&input];
+        let mut options = ConvertOptions::default();
+        options.receiver_options = "-MULTICODE".to_string();
+        let result = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+        assert_eq!(
+            result.seen_codes(),
+            [(
+                System::Gps,
+                Code::L5Q,
+                ObsKinds::new(true, false, false, false)
+            )]
+        );
     }
 }

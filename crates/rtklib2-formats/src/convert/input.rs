@@ -39,11 +39,13 @@ pub(crate) struct InputStream<'a> {
 
 impl<'a> InputStream<'a> {
     /// A stream with no input open and no time. The decoder takes the code choice of the
-    /// receiver options (`-MULTICODE`).
+    /// receiver options (`-MULTICODE`) and the slot rule of C: one signal for each slot of
+    /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), so pass 1 and the
+    /// replay see the epochs of C.
     pub(crate) fn new(format: InputFormat, options: &ConvertOptions) -> InputStream<'a> {
         let choice = CodeChoice::from_options(&options.receiver_options);
         let decoder = match format {
-            InputFormat::Ubx => UbxDecoder::with_code_choice(choice),
+            InputFormat::Ubx => UbxDecoder::with_slot_rule(choice),
         };
         InputStream {
             reader: FrameReader::new(),
@@ -76,7 +78,8 @@ impl<'a> InputStream<'a> {
         &self.decoder
     }
 
-    /// Opens an input from its start; an input that is open is closed first.
+    /// Opens an input from its start; an input that is open is closed first. An input that
+    /// cannot be opened is an error (KD-CS1 of [`crate::convert::scan::scan`]).
     pub(crate) fn open(&mut self, input: &'a dyn ConvertInput) -> io::Result<()> {
         self.source = Some(input.open()?);
         Ok(())
@@ -89,7 +92,8 @@ impl<'a> InputStream<'a> {
 
     /// Reads the next frame and gives the events that its decoding makes (no event for a
     /// message that gives none), or `None` at the end of the input. An epoch event sets
-    /// the time of the stream.
+    /// the time of the stream. A read error is an error (KD-CS1 of
+    /// [`crate::convert::scan::scan`]).
     pub(crate) fn next(&mut self) -> io::Result<Option<Vec<RawEvent>>> {
         let frame = loop {
             if let Some(frame) = self.reader.next_frame() {
