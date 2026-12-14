@@ -27,12 +27,18 @@
 //! channel table in C (`glo_fcn[prn-1]`, `src/rtcm3.c:2237-2238`); the port ignores such an
 //! id.
 
+use super::obs::SLOTS;
+use alloc::vec::Vec;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 
 /// Number of frequency slots that hold the signals of the first priority (`NFREQ`,
 /// `src/rtklib.h:158-160`; the reference build sets 4, as `SLOTS` of `obs.rs`).
 const NFREQ: usize = 4;
+
+/// Number of extended slots after the first `NFREQ` (`NEXOBS`, `src/rtklib.h:162-164`; the
+/// reference build sets 3, so `NFREQ + NEXOBS` is `SLOTS` of `obs.rs`).
+const NEXOBS: usize = SLOTS - NFREQ;
 
 /// Signal ids of a message: the width of the signal mask (`src/rtcm3.c:2318-2321`).
 const SIGNAL_IDS: usize = 32;
@@ -112,6 +118,60 @@ pub(crate) fn signal_code(system: System, id: u8) -> Option<Code> {
     Code::from_rinex(signal_table(system).get(index)?)
 }
 
+/// The slot of each signal of a message in the record of a satellite: C `sigindex`
+/// (`src/rtcm3.c:2126-2162`). `codes` are the codes of the signal ids of the message
+/// ([`signal_code`]); the result has one entry per signal, `None` for no slot.
+///
+/// The signal of the highest priority of each frequency index takes the slot of the index
+/// (0 to `NFREQ-1`). Every other signal, and every signal of an index from `NFREQ` on, takes
+/// the next extended slot (`NFREQ` and up) in the order of the message; with no extended
+/// slot left it has no slot (`src/rtcm3.c:2154-2157`). A signal with no code has no slot.
+/// C `getcodepri` gives 0 for a code that is not in its table, so such a code never wins.
+/// A code with no frequency index (C reads `pri_h[-1]` there) has no slot; the signal
+/// tables hold no such code.
+pub(crate) fn signal_index(system: System, codes: &[Option<Code>]) -> Vec<Option<usize>> {
+    let mut slots: Vec<Option<usize>> = codes
+        .iter()
+        .map(|code| code.and_then(|code| code.frequency_index(system)))
+        .collect();
+    let mut priority = [0_u8; NFREQ];
+    // The best signal of an index, as its position plus 1; 0 = none (C `index[8]`).
+    let mut best = [0_usize; NFREQ];
+    let mut extended = alloc::vec![false; codes.len()];
+    for (i, code) in codes.iter().enumerate() {
+        let (Some(code), Some(frequency)) = (code, slots[i]) else {
+            continue;
+        };
+        if frequency >= NFREQ {
+            extended[i] = true;
+            continue;
+        }
+        let code_priority = code.priority(system).unwrap_or(0);
+        if code_priority > priority[frequency] {
+            if best[frequency] != 0 {
+                extended[best[frequency] - 1] = true;
+            }
+            priority[frequency] = code_priority;
+            best[frequency] = i + 1;
+        } else {
+            extended[i] = true;
+        }
+    }
+    let mut used = 0;
+    for (slot, &is_extended) in slots.iter_mut().zip(&extended) {
+        if !is_extended {
+            continue;
+        }
+        *slot = if used < NEXOBS {
+            used += 1;
+            Some(NFREQ + used - 1)
+        } else {
+            None
+        };
+    }
+    slots
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +218,57 @@ mod tests {
         assert_eq!(signal_code(System::BeiDou, 26), Some(Code::L7P));
         assert_eq!(signal_code(System::Navic, 8), Some(Code::L9A));
         assert_eq!(signal_code(System::Navic, 25), Some(Code::L5X));
+    }
+
+    /// The codes of the ids of a system, as the decoder reads them.
+    fn codes(system: System, ids: &[u8]) -> Vec<Option<Code>> {
+        ids.iter().map(|&id| signal_code(system, id)).collect()
+    }
+
+    /// One signal on each of three frequencies takes the slots 0, 1 and 2 (`src/rtcm3.c:2133`
+    /// to `2150`; the frequency indexes of GPS L1, L2 and L5 are 0, 1 and 2).
+    #[test]
+    fn one_signal_per_frequency_takes_its_index() {
+        // ids 2 (1C), 10 (2W) and 23 (5Q)
+        let slots = signal_index(System::Gps, &codes(System::Gps, &[2, 10, 23]));
+        assert_eq!(slots, [Some(0), Some(1), Some(2)]);
+    }
+
+    /// Two signals of one frequency: the one of the higher priority takes the index and the
+    /// other takes the first extended slot. GPS L1 priority is "CPYWMNSLX", so C is better
+    /// than P: 14 and 13 (`getcodepri`, `src/rtkcmn.c:839`). The order in the message does not
+    /// change that: with P first, the later C replaces it (`src/rtcm3.c:2145-2147`).
+    #[test]
+    fn the_better_signal_of_a_frequency_takes_the_index() {
+        // ids 2 (1C) and 3 (1P)
+        let slots = signal_index(System::Gps, &codes(System::Gps, &[2, 3]));
+        assert_eq!(slots, [Some(0), Some(NFREQ)]);
+        let slots = signal_index(System::Gps, &codes(System::Gps, &[3, 2]));
+        assert_eq!(slots, [Some(NFREQ), Some(0)]);
+    }
+
+    /// Five signals of GPS L1 (ids 2, 3, 4, 30 and 31: C, P, W, S and L): C wins. The other
+    /// four are extended in the order of the message; only `NEXOBS` = 3 fit, the fourth has
+    /// no slot (`src/rtcm3.c:2154-2157`).
+    #[test]
+    fn extended_slots_run_out_after_three() {
+        let slots = signal_index(System::Gps, &codes(System::Gps, &[2, 3, 4, 30, 31]));
+        assert_eq!(slots, [Some(0), Some(4), Some(5), Some(6), None]);
+    }
+
+    /// A frequency index from `NFREQ` on is extended at once (`src/rtcm3.c:2137-2140`):
+    /// BeiDou ids 5 (1S, index 4) and 24 (5X, index 2). The 1S slot is the first extended one.
+    #[test]
+    fn a_high_frequency_index_is_extended() {
+        let slots = signal_index(System::BeiDou, &codes(System::BeiDou, &[5, 24, 2]));
+        // 5X takes index 2, 2I index 0 (BeiDou B1I is index 0)
+        assert_eq!(slots, [Some(NFREQ), Some(2), Some(0)]);
+    }
+
+    /// An id with no code has no slot and takes no part (`src/rtcm3.c:2134`).
+    #[test]
+    fn an_id_with_no_code_has_no_slot() {
+        let slots = signal_index(System::Gps, &codes(System::Gps, &[1, 2]));
+        assert_eq!(slots, [None, Some(0)]);
     }
 }
