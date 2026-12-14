@@ -10,6 +10,10 @@
 //! - the station messages 1005, 1006, 1007, 1008, 1033 and 1230 into a [`StationInfo`];
 //! - the observation messages 1001 to 1004 and 1009 to 1012 into an
 //!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch);
+//! - the MSM observation messages 1074 to 1077, 1084 to 1087, 1094 to 1097, 1104 to 1107,
+//!   1114 to 1117, 1124 to 1127 and 1134 to 1137 into an
+//!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch); 1071 to 1073 and the same in the other
+//!   systems read the header only;
 //! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
 //!   [`NavEvent`](crate::navmsg::NavEvent).
 //!
