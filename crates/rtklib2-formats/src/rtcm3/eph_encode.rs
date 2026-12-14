@@ -592,8 +592,8 @@ mod tests {
         }
     }
 
-    /// The unsigned field of `len` bits at the C index `pos` of a frame: the frame bytes hold
-    /// the 24 header bits first, as the C buffer `rtcm->buff`.
+    /// The unsigned field of `len` bits at the C index `pos` of a frame: the frame bytes
+    /// hold the 24 header bits first, as the C buffer `rtcm->buff`.
     fn field(bytes: &[u8], pos: usize, len: usize) -> u32 {
         get_bitu(bytes, pos, len).unwrap()
     }
@@ -744,10 +744,10 @@ mod tests {
         }
     }
 
-    /// Values that the C run never varies, for the GPS and QZSS messages. The positions are the
-    /// C indices of `src/rtcm3e.c:852-882` (1019) and `1122-1151` (1044). `fit` 6 is above 4 and
-    /// 4 is above 2, so the fit flags are 1; `f2` = 2^-49 / `P2_55` = 64; week 2100 modulo 1024
-    /// is 52; `toc` 532800 / 16 = 33300 and `toes` 590400 / 16 = 36900.
+    /// Values that the C run never varies, for the GPS and QZSS messages. The positions are
+    /// the C indices of `src/rtcm3e.c:852-882` (1019) and `1122-1151` (1044). `fit` 6 is
+    /// above 4 and 4 is above 2, so the fit flags are 1; `f2` = 2^-49 / `P2_55` = 64; week
+    /// 2100 modulo 1024 is 52; `toc` 532800 / 16 = 33300 and `toes` 590400 / 16 = 36900.
     #[test]
     fn fields_that_the_c_run_never_varies_gps_and_qzss() {
         let mut gps = varied_record(System::Gps, 5, 2100, 532_800.0);
@@ -789,14 +789,14 @@ mod tests {
         );
     }
 
-    /// Values that the C run never varies, for the Galileo and BeiDou messages. The positions
-    /// are the C indices of `src/rtcm3e.c:1193-1221` (1045), `1265-1295` (1046) and
-    /// `1336-1364` (1042). Galileo week 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880 and
-    /// `toes` 590400 / 60 = 9840. The `svh` 40 has E5a health (40 >> 4) & 3 = 2 and validity
-    /// (40 >> 3) & 1 = 1. The `svh` 322 has E5b health (322 >> 7) & 3 = 2, validity
-    /// (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3 = 1 and validity 322 & 1 = 0. BeiDou: the
-    /// `toc` 532814 GPS is 532800 BDT, / 8 = 66600; `toes` / 8 = 73800; `f2` = 2^-60 /
-    /// `P2_66` = 64.
+    /// Values that the C run never varies, for the Galileo and BeiDou messages. The
+    /// positions are the C indices of `src/rtcm3e.c:1193-1221` (1045), `1265-1295` (1046)
+    /// and `1336-1364` (1042). Galileo week 2100 - 1024 = 1076; `toc` 532800 / 60 = 8880
+    /// and `toes` 590400 / 60 = 9840. The `svh` 40 has E5a health (40 >> 4) & 3 = 2 and
+    /// validity (40 >> 3) & 1 = 1. The `svh` 322 has E5b health (322 >> 7) & 3 = 2,
+    /// validity (322 >> 6) & 1 = 1, E1 health (322 >> 1) & 3 = 1 and validity 322 & 1 = 0.
+    /// BeiDou: the `toc` 532814 GPS is 532800 BDT, / 8 = 66600; `toes` / 8 = 73800; `f2` =
+    /// 2^-60 / `P2_66` = 64.
     #[test]
     fn fields_that_the_c_run_never_varies_galileo_and_beidou() {
         let mut fnav = varied_record(System::Galileo, 7, 2100, 532_800.0);
@@ -856,10 +856,10 @@ mod tests {
         );
     }
 
-    /// Values that the C run never varies, for message 1020. The positions are the C indices
-    /// of `src/rtcm3e.c:938-976`. The `flags` 505 are 0b111111001: `M` (505 >> 7) & 3 = 3,
-    /// `P4` 1, `P3` 1, `P2` 1, `P1` (505 >> 2) & 3 = 2, `P` 505 & 3 = 1. The `svh` 1 has `Bn`
-    /// 1. The `dtaun` -3 * 2^-30 is sign 1 and magnitude 3: 10011 = 19 in 5 bits.
+    /// Values that the C run never varies, for message 1020. The positions are the C
+    /// indices of `src/rtcm3e.c:938-976`. The `flags` 505 are 0b111111001: `M` (505 >> 7) &
+    /// 3 = 3, `P4` 1, `P3` 1, `P2` 1, `P1` (505 >> 2) & 3 = 2, `P` 505 & 3 = 1. The `svh` 1
+    /// has `Bn` 1. The `dtaun` -3 * 2^-30 is sign 1 and magnitude 3: 10011 = 19 in 5 bits.
     #[test]
     fn fields_that_the_c_run_never_varies_glonass() {
         let mut glonass = glonass_record();
