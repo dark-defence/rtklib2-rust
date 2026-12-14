@@ -801,4 +801,71 @@ mod tests {
             Some(1.202025E9)
         );
     }
+
+    // Expected values of the code option tests: `getcodepri`,
+    // reference/RTKLIB-EX/src/rtkcmn.c:814-840 (no option: 839; chosen code: 836).
+
+    /// Empty options give the table priority for every code and system (C 839).
+    #[test]
+    fn default_options_give_the_table_priority() {
+        let options = CodeOptions::default();
+        for system in ALL_SYSTEMS {
+            for code in Code::ALL.iter().copied() {
+                assert_eq!(
+                    code.priority_with(system, &options),
+                    code.priority(system),
+                    "{system:?} {code}"
+                );
+            }
+        }
+    }
+
+    /// GPS `L2X` chosen: `L2X` is 15, the other band 2 code is 0, band 1 is untouched.
+    #[test]
+    fn chosen_code_wins_its_band() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Gps, Code::L2X));
+        assert_eq!(Code::L2X.priority_with(System::Gps, &options), Some(15));
+        assert_eq!(Code::L2W.priority_with(System::Gps, &options), None);
+        assert_eq!(
+            Code::L1C.priority_with(System::Gps, &options),
+            Code::L1C.priority(System::Gps)
+        );
+        // the choice holds for GPS only
+        assert_eq!(
+            Code::L2W.priority_with(System::Qzss, &options),
+            Code::L2W.priority(System::Qzss)
+        );
+    }
+
+    /// `choose` refuses a second code of a band and a band the system lacks.
+    #[test]
+    fn choose_refuses_and_changes_nothing() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Gps, Code::L2X));
+        let before = options;
+        assert!(!options.choose(System::Gps, Code::L2W));
+        assert!(!options.choose(System::Gps, Code::L7I));
+        assert_eq!(options, before);
+    }
+
+    /// SBAS `L1C` and NavIC `L5A` (C 825, 827).
+    #[test]
+    fn sbas_and_navic_options() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Sbas, Code::L1C));
+        assert!(options.choose(System::Navic, Code::L5A));
+        assert_eq!(Code::L1C.priority_with(System::Sbas, &options), Some(15));
+        assert_eq!(Code::L5A.priority_with(System::Navic, &options), Some(15));
+        assert_eq!(Code::L5B.priority_with(System::Navic, &options), None);
+    }
+
+    /// A code with no frequency index in the system gives nothing, with any options (C 830).
+    #[test]
+    fn code_without_index_gives_none() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Gps, Code::L2X));
+        assert_eq!(Code::L7I.priority_with(System::Gps, &options), None);
+        assert_eq!(Code::L7I.priority_with(System::Glonass, &options), None);
+    }
 }
