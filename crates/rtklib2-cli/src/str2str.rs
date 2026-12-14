@@ -198,3 +198,131 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// Parses `args` to run options and the warnings.
+    fn run_options(args: &[&str]) -> (RunOptions, Vec<String>) {
+        let mut warnings = Vec::new();
+        match parse(&strings(args), &mut warnings) {
+            Ok(Command::Run(options)) => (*options, warnings),
+            other => panic!("not a run: {other:?}"),
+        }
+    }
+
+    fn file(text: &str) -> StreamPath {
+        StreamPath::File(parse_file_path(text).unwrap())
+    }
+
+    #[test]
+    fn paths_get_their_direction() {
+        let (options, warnings) = run_options(&[
+            "-in",
+            "tcpcli://base.example:5000#ubx",
+            "-out",
+            "tcpsvr://:2101",
+            "-out",
+            "file://a.bin",
+        ]);
+        let input = StreamPath::TcpClient {
+            host: "base.example".to_owned(),
+            port: 5000,
+        };
+        assert_eq!(options.config.input.path, input);
+        assert_eq!(options.config.outputs.len(), 2);
+        assert_eq!(
+            options.config.outputs[0].path,
+            StreamPath::TcpServer { port: 2101 }
+        );
+        assert_eq!(options.config.outputs[1].path, file("a.bin"));
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn no_in_and_no_out_are_standard_streams() {
+        let (options, _) = run_options(&[]);
+        assert_eq!(options.config.input.path, StreamPath::Stdio);
+        assert_eq!(options.config.outputs.len(), 1);
+        assert_eq!(options.config.outputs[0].path, StreamPath::Stdio);
+    }
+
+    #[test]
+    fn log_goes_to_the_next_stream() {
+        let (options, warnings) = run_options(&[
+            "-log",
+            "a",
+            "-in",
+            "tcpsvr://:1",
+            "-log",
+            "b",
+            "-out",
+            "tcpsvr://:2",
+            "-out",
+            "tcpsvr://:3",
+            "-log",
+            "c",
+            "-out",
+            "tcpsvr://:4",
+        ]);
+        assert!(warnings.is_empty());
+        assert_eq!(options.config.input.log, Some(file("a")));
+        let logs: Vec<_> = options
+            .config
+            .outputs
+            .iter()
+            .map(|o| o.log.clone())
+            .collect();
+        assert_eq!(logs, [Some(file("b")), None, Some(file("c"))]);
+    }
+
+    #[test]
+    fn empty_log_is_no_log_and_no_warning() {
+        let (options, warnings) = run_options(&["-log", "", "-log", "", "-out", "tcpsvr://:2"]);
+        assert_eq!(options.config.outputs[0].log, None);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn log_text_keeps_hash_and_scheme_in_the_file_name() {
+        let (options, _) = run_options(&[
+            "-log",
+            "x#y",
+            "-out",
+            "tcpsvr://:2",
+            "-log",
+            "file://z",
+            "-out",
+            "tcpsvr://:3",
+        ]);
+        assert_eq!(options.config.outputs[0].log, Some(file("x#y")));
+        assert_eq!(options.config.outputs[1].log, Some(file("file://z")));
+    }
+
+    #[test]
+    fn second_log_before_its_stream_warns() {
+        let (options, warnings) = run_options(&["-log", "a", "-log", "b", "-out", "tcpsvr://:2"]);
+        assert_eq!(warnings, ["Warning log 'a' ignored."]);
+        assert_eq!(options.config.outputs[0].log, Some(file("b")));
+    }
+
+    #[test]
+    fn left_over_log_with_an_out_warns() {
+        let (options, warnings) = run_options(&["-out", "tcpsvr://:2", "-log", "a"]);
+        assert_eq!(warnings, ["Warning log 'a' ignored."]);
+        assert_eq!(options.config.outputs[0].log, None);
+    }
+
+    #[test]
+    fn left_over_log_with_no_out_is_the_log_of_standard_output() {
+        let (options, warnings) = run_options(&["-log", "a"]);
+        assert!(warnings.is_empty());
+        assert_eq!(options.config.outputs[0].path, StreamPath::Stdio);
+        assert_eq!(options.config.outputs[0].log, Some(file("a")));
+    }
+}
