@@ -1449,7 +1449,8 @@ mod tests {
         input_probe.give(&[3u8; 10]);
         wait_until("second block", || waiting_probe.written_len() == 20);
         wait_until("read back", || connected_log_probe.written_len() == 3000);
-        let _ = server.stop();
+        let status = server.stop();
+        assert_sums(&status, None);
         assert_eq!(waiting_probe.read_calls.load(Ordering::SeqCst), 0);
         assert!(waiting_log_probe.written().is_empty());
         let sizes = connected_probe.read_sizes.lock().unwrap().clone();
@@ -1610,6 +1611,7 @@ mod tests {
         let (_, bytes) = blocks(1, QUEUE_BLOCKS + 2);
         assert_eq!(probe.written(), bytes);
         assert_eq!(status.streams[1].dropped, 0);
+        assert_sums(&status, None);
     }
 
     #[test]
