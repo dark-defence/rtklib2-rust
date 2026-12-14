@@ -168,3 +168,66 @@ fn no_input_reads_standard_input() {
     assert_eq!(std::fs::read(&output).unwrap(), b"0123456789");
     kill(&mut child);
 }
+
+/// Runs the program with the arguments to its end. Gives the exit code and the
+/// standard error text.
+fn run_to_end(args: &[&str]) -> (Option<i32>, String) {
+    let mut child = program()
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_exit(&mut child)
+}
+
+#[test]
+fn version_text_and_exit_codes() {
+    let version = format!("rtklib2 {}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(run_to_end(&["--version"]), (Some(0), version.clone()));
+    assert_eq!(run_to_end(&["str2str", "--version"]), (Some(0), version));
+    let (code, stderr) = run_to_end(&["str2str", "-zz"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("-zz"), "{stderr}");
+    assert_eq!(run_to_end(&[]).0, Some(2));
+    let (code, stderr) = run_to_end(&["xx"]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("unknown command: xx"), "{stderr}");
+}
+
+#[test]
+fn relay_back_that_names_no_output_is_an_option_error() {
+    let dir = TempDir::new("relay_back");
+    let (code, stderr) = run_to_end(&[
+        "str2str",
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &file_text(&dir.file("o.bin")),
+        "-b",
+        "3",
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("relay back names no output: 3"), "{stderr}");
+    assert!(!stderr.contains("stream server start"), "{stderr}");
+}
+
+#[test]
+fn missing_input_file_is_a_start_error() {
+    let dir = TempDir::new("missing_input");
+    let (code, stderr) = run_to_end(&[
+        "str2str",
+        "-in",
+        &file_text(&dir.file("missing.bin")),
+        "-out",
+        &file_text(&dir.file("o.bin")),
+    ]);
+    assert_eq!(code, Some(1));
+    let lines: Vec<&str> = stderr.lines().collect();
+    let position = |predicate: &dyn Fn(&str) -> bool| lines.iter().position(|l| predicate(l));
+    let start = position(&|line| line == "stream server start").expect(&stderr);
+    let error = position(&|line| line == "stream server start error").expect(&stderr);
+    let detail = position(&|line| line.contains("open error")).expect(&stderr);
+    assert!(start < error && error < detail, "{stderr}");
+}
