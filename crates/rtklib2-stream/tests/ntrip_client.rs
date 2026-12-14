@@ -29,8 +29,8 @@ const SHORT_TIMEOUT: Duration = Duration::from_millis(400);
 /// Upper bound of a call that must end early (by `SHORT_TIMEOUT` or a short read
 /// timeout): the hold of the test caster, not a small margin, because a loaded runner
 /// can stop a test for seconds (more than 6 s was seen). A call that waits until the
-/// caster gives up still fails: it ends after this bound, or with the close of the
-/// caster in place of the result that the test expects.
+/// caster gives up still fails: it ends after this bound, or with what the caster
+/// sends at that time (more data or the close) in place of the expected result.
 const EARLY_END: Duration = TIMEOUT;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
