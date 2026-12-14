@@ -474,7 +474,6 @@ impl Rtcm3Decoder {
 #[cfg(test)]
 mod tests {
     use super::super::frame::NUMBER_BITS;
-    use super::super::frame::tests::frame_bytes;
     use super::*;
     use crate::navmsg::bits::set_bitu;
 
@@ -1201,11 +1200,11 @@ mod tests {
             (0, 1),
             &[(sat7, Some(SAT5_L2))],
         );
-        let mut plain = frame_bytes(epoch1.payload());
-        plain.extend(frame_bytes(epoch2.payload()));
-        let mut with_short = frame_bytes(epoch1.payload());
+        let mut plain = epoch1.to_bytes();
+        plain.extend(epoch2.to_bytes());
+        let mut with_short = epoch1.to_bytes();
         with_short.extend(SHORT_1004);
-        with_short.extend(frame_bytes(epoch2.payload()));
+        with_short.extend(epoch2.to_bytes());
         let expected = outputs(&plain);
         assert_eq!(expected.len(), 2);
         assert!(matches!(expected[0], Rtcm3Output::Epoch(_)));
