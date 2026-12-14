@@ -27,7 +27,11 @@
 //! channel table in C (`glo_fcn[prn-1]`, `src/rtcm3.c:2237-2238`); the port ignores such an
 //! id.
 
+use super::decoder::Rtcm3Decoder;
+use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use super::obs::SLOTS;
+use crate::Error;
+use crate::navmsg::bits::Cursor;
 use alloc::vec::Vec;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
@@ -172,9 +176,140 @@ pub(crate) fn signal_index(system: System, codes: &[Option<Code>]) -> Vec<Option
     slots
 }
 
+/// Width of the station id (`src/rtcm3.c:2291`).
+const STATION_ID_BITS: usize = 12;
+
+/// Width of the GLONASS day of the week, which the decoder does not use (`src/rtcm3.c:2294`).
+const DAY_OF_WEEK_BITS: usize = 3;
+
+/// Width of the GLONASS time of day (`src/rtcm3.c:2295`).
+const TIME_OF_DAY_BITS: usize = 27;
+
+/// Width of the time of week of the other systems (`src/rtcm3.c:2299`, `2304`).
+const TIME_OF_WEEK_BITS: usize = 30;
+
+/// Step of the time fields in s (`*0.001`, `src/rtcm3.c:2295`, `2299`, `2304`).
+const TIME_STEP: f64 = 0.001;
+
+/// The time of BeiDou is 14 s behind GPS time (`tow+=14.0`, `src/rtcm3.c:2300`).
+const BDT_TO_GPST: f64 = 14.0;
+
+/// Width of the fields between the flag "more messages follow" and the masks: IOD station
+/// (3), time steered (7), clock steering (2), external clock (2), smoothing (1) and
+/// smoothing interval (3) (`src/rtcm3.c:2308-2313`).
+const SKIPPED_FIELD_BITS: usize = 3 + 7 + 2 + 2 + 1 + 3;
+
+/// Number of satellite ids and of signal ids of the masks (`src/rtcm3.c:2314-2321`).
+const SATELLITE_IDS: usize = 64;
+
+/// The most cells (satellite and signal pairs) of a message (`h->nsat*h->nsig>64`,
+/// `src/rtcm3.c:2330`).
+const MAX_CELLS: usize = 64;
+
+/// Size of the header in bits from the start of the station id, 157 (`i+157`,
+/// `src/rtcm3.c:2290`).
+const HEAD_BITS: usize =
+    STATION_ID_BITS + TIME_OF_WEEK_BITS + 1 + SKIPPED_FIELD_BITS + SATELLITE_IDS + SIGNAL_IDS;
+
+/// The reason of an error for a message with more than 64 cells.
+const REASON_CELLS: &str = "too many satellites and signals";
+
+/// The header of an MSM message: C `msm_h_t` with the flag of `decode_msm_head`.
+#[derive(Debug)]
+struct MsmHead {
+    /// The flag "more messages of the epoch follow" (C `sync`).
+    sync: bool,
+    /// The ids of the satellites in the mask, 1 to 64 (C `sats`).
+    satellites: Vec<u8>,
+    /// The ids of the signals in the mask, 1 to 32 (C `sigs`).
+    signals: Vec<u8>,
+    /// The cell mask: satellite `i`, signal `k` is at `i * signals.len() + k` (C `cellmask`).
+    cells: Vec<bool>,
+    /// The number of cells in the mask (C `ncell`).
+    cell_count: usize,
+    /// The bit position after the header, the start of the satellite data (C `hsize`).
+    end: usize,
+}
+
+impl Rtcm3Decoder {
+    /// C `decode_msm_head` (`src/rtcm3.c:2277-2356`) for `system`: the header of an MSM
+    /// message. A finished epoch is cleared first (`2285`). The time of the message moves the
+    /// time of the decoder (`adjday_glot` for GLONASS, `adjweek` for the others, BeiDou 14 s
+    /// later) before the station id is tested, as in C, so a message of another station
+    /// still moves the time.
+    fn decode_msm_head(&mut self, frame: &Rtcm3Frame, system: System) -> Result<MsmHead, Error> {
+        let number = frame.number();
+        if self.obs_complete {
+            self.clear_obs();
+        }
+        if BODY_POS + HEAD_BITS > frame.bit_len() {
+            return Err(length_error(number));
+        }
+        let missing = || length_error(number);
+        let mut cursor = Cursor::at(frame.buff(), BODY_POS);
+        let station = cursor.unsigned(STATION_ID_BITS).ok_or_else(missing)?;
+        if system == System::Glonass {
+            cursor.skip(DAY_OF_WEEK_BITS);
+            let tod = cursor.unsigned(TIME_OF_DAY_BITS).ok_or_else(missing)?;
+            self.adjday_glot(f64::from(tod) * TIME_STEP, number)?;
+        } else {
+            let tow = cursor.unsigned(TIME_OF_WEEK_BITS).ok_or_else(missing)?;
+            let tow = f64::from(tow) * TIME_STEP;
+            let tow = if system == System::BeiDou {
+                tow + BDT_TO_GPST
+            } else {
+                tow
+            };
+            self.adjweek(tow, number)?;
+        }
+        let sync = cursor.unsigned(1).ok_or_else(missing)? == 1;
+        cursor.skip(SKIPPED_FIELD_BITS);
+        let mut read_mask = |ids: usize| -> Result<Vec<u8>, Error> {
+            let mut present = Vec::new();
+            for id in 1..=ids {
+                if cursor.unsigned(1).ok_or_else(missing)? == 1 {
+                    // at most 64, so the id fits a byte
+                    present.push(id as u8);
+                }
+            }
+            Ok(present)
+        };
+        let satellites = read_mask(SATELLITE_IDS)?;
+        let signals = read_mask(SIGNAL_IDS)?;
+        // 12 bits, so the id fits a u16
+        self.check_station(station as u16, number)?;
+        let cell_total = satellites.len() * signals.len();
+        if cell_total > MAX_CELLS {
+            return Err(Error::Rtcm3 {
+                number,
+                reason: REASON_CELLS,
+            });
+        }
+        let start = BODY_POS + HEAD_BITS;
+        if start + cell_total > frame.bit_len() {
+            return Err(length_error(number));
+        }
+        let mut cursor = Cursor::at(frame.buff(), start);
+        let mut cells = Vec::with_capacity(cell_total);
+        for _ in 0..cell_total {
+            cells.push(cursor.unsigned(1).ok_or_else(missing)? == 1);
+        }
+        Ok(MsmHead {
+            sync,
+            satellites,
+            signals,
+            cell_count: cells.iter().filter(|&&cell| cell).count(),
+            cells,
+            end: start + cell_total,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::navmsg::bits::set_bitu;
+    use rtklib2_core::time::Time;
 
     // Source of the expected values: the tables `msm_sig_*` of
     // `reference/RTKLIB-EX/src/rtcm3.c:83-126`; the id is the position in the table plus 1.
