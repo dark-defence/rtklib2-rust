@@ -267,4 +267,46 @@ mod tests {
         let error = "Z1C".parse::<ObservationType>().unwrap_err();
         assert_eq!(error.to_string(), "observation type 'Z1C' is not valid");
     }
+
+    #[test]
+    fn version_2_names_round_trip() {
+        for first in ['C', 'P', 'L', 'D', 'S'] {
+            for second in ('1'..='9').chain('A'..='D') {
+                let text = format!("{first}{second}");
+                let name: ObservationTypeV2 = text.parse().unwrap();
+                assert_eq!(name.as_str(), text);
+                assert_eq!(name.to_string(), text);
+                let kind = match first {
+                    'C' | 'P' => ObservationKind::Pseudorange,
+                    'L' => ObservationKind::Phase,
+                    'D' => ObservationKind::Doppler,
+                    _ => ObservationKind::Strength,
+                };
+                assert_eq!(name.kind(), kind);
+            }
+        }
+    }
+
+    #[test]
+    fn version_2_names_that_are_refused() {
+        let texts = [
+            "Z1", "X1", "C0", "CE", "CZ", "c1", "C", "C1C", "", " 1", "1C", "C\u{e9}", "\u{e9}",
+        ];
+        for text in texts {
+            match text.parse::<ObservationTypeV2>() {
+                Err(Error::ObservationType { text: found }) => assert_eq!(found, text),
+                other => panic!("text {text:?} gave {other:?}"),
+            }
+        }
+    }
+
+    /// C `%6s` right-aligns a name in 6 columns (`src/rinex.c:2104`).
+    #[test]
+    fn display_honours_width() {
+        let name: ObservationTypeV2 = "C1".parse().unwrap();
+        assert_eq!(format!("{name:>6}"), "    C1");
+        let value: ObservationType = "L2W".parse().unwrap();
+        assert_eq!(format!("{value:<5}|"), "L2W  |");
+        assert_eq!(format!("{value}"), "L2W");
+    }
 }
