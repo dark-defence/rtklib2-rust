@@ -101,13 +101,13 @@ src/convkml.c	166	convkml	Solution reading and export	New				yes
 src/convkml.c	226	savecsv	Solution reading and export	New				
 src/convkml.c	280	convcsv	Solution reading and export	New				yes
 src/convrnx.c	126	convcode	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/obstypes.rs::version2_type	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: part of the branches, names of version 2.12	
-src/convrnx.c	165	gen_strfile	RINEX writing, convbin	Planned				
+src/convrnx.c	165	gen_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
 src/convrnx.c	230	free_strfile	RINEX writing, convbin	Out			replaced by Rust means: Drop frees the memory	
-src/convrnx.c	260	input_strfile	RINEX writing, convbin	Planned				
-src/convrnx.c	306	open_strfile	RINEX writing, convbin	Planned				
-src/convrnx.c	340	close_strfile	RINEX writing, convbin	Planned				
-src/convrnx.c	355	setopt_file	RINEX writing, convbin	Planned				
-src/convrnx.c	367	unsetopt_file	RINEX writing, convbin	Planned				
+src/convrnx.c	260	input_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
+src/convrnx.c	306	open_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
+src/convrnx.c	340	close_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
+src/convrnx.c	355	setopt_file	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: the options comment, an input with no data	
+src/convrnx.c	367	unsetopt_file	RINEX writing, convbin	Out			replaced by Rust means: scan puts the comments into its result and does not change the options	
 src/convrnx.c	378	sort_obstype	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/obstypes.rs::select_obs_types	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: two codes of one frequency, a code with no frequency index	
 src/convrnx.c	394	setopt_obstype	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/obstypes.rs::select_obs_types	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: a code with no frequency index, -f below 6, -mask, -nomask, the version digits of 3.00 to 3.03 and 3.05, a code that the version lacks, more than 64 types, a codeless code, an obs kind not asked for, an obs kind not seen, a system outside navsys	
 src/convrnx.c	458	setopt_phshift	RINEX writing, convbin	Planned				
@@ -120,21 +120,21 @@ src/convrnx.c	655	add_halfc	RINEX writing, convbin	Planned
 src/convrnx.c	667	update_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	707	dump_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	730	resolve_halfc	RINEX writing, convbin	Planned				
-src/convrnx.c	756	scan_file	RINEX writing, convbin	Planned				
+src/convrnx.c	756	scan_file	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	missing: half-cycle list, station list; no C check for: part of the branches	
 src/convrnx.c	871	write_header	RINEX writing, convbin	Planned				
 src/convrnx.c	886	openfile	RINEX writing, convbin	Planned				
 src/convrnx.c	917	closefile	RINEX writing, convbin	Planned				
 src/convrnx.c	935	outrnxevent	RINEX writing, convbin	Planned			dump_stas is not named; outrnxevent is ported as outrinexevent	
 src/convrnx.c	1001	save_slips	RINEX writing, convbin	Planned				
 src/convrnx.c	1010	rest_slips	RINEX writing, convbin	Planned				
-src/convrnx.c	1022	screent_ttol	RINEX writing, convbin	Planned				
+src/convrnx.c	1022	screent_ttol	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/screen.rs::screen_time	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: tolerance 0	
 src/convrnx.c	1032	cmpobs	RINEX writing, convbin	Planned				
 src/convrnx.c	1038	convobs	RINEX writing, convbin	Planned				
 src/convrnx.c	1100	convnav	RINEX writing, convbin	Planned				
 src/convrnx.c	1194	convsbs	SBAS	New				
-src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Planned				
+src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::approx_position	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan	no C check for: part of the branches	
 src/convrnx.c	1260	showstat	RINEX writing, convbin	Planned				
-src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Planned				
+src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: pass 2, output files, keywords and wildcards of the input path; no C check for: more than one input	
 src/convrnx.c	1465	convrnx	RINEX writing, convbin	Planned				yes
 src/datum.c	22	cmpprm	Earth models, geoid, datums	New				
 src/datum.c	28	searchprm	Earth models, geoid, datums	New				
@@ -785,7 +785,7 @@ src/rcv/ublox.c	178	ubx_sig	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx
 src/rcv/ublox.c	231	ubx_sig_combined	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/ids.rs::combined_code	crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	no C check for: part of the rows of the table, a code with no combined code	
 src/rcv/ublox.c	284	sig_idx	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/rawx.rs::sig_idx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations	known difference K1 (rustdoc of sig_idx, module doc of ubx/rawx.rs): C keeps decoder state per frequency slot, the port per satellite and code; known difference KS1 (module doc of ubx/rawx.rs): slots of the reference build NFREQ 4, NEXOBS 3; no C check for: part of the branches	
 src/rcv/ublox.c	302	decode_rxmraw	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rxm_raw.rs::RxmRaw crates/rtklib2-formats/src/ubx/rxm_raw.rs::epoch	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_observations	missing: options -TADJ and -INVCP; no C check for: week 0, a PRN with no satellite	
-src/rcv/ublox.c	378	decode_rxmrawx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rawx.rs::RawxDecoder crates/rtklib2-formats/src/ubx/rawx.rs::Rawx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations	decoding done (ubx/rawx.rs); missing: receiver options -TADJ, -STD_SLIP, -MAX_STD_CP, -RCVSTDS, -INVCP; the C default code choice without -MULTICODE (ubx_sig_combined) is not ported, the port always uses ubx_sig	
+src/rcv/ublox.c	378	decode_rxmrawx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rawx.rs::RawxDecoder crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/rawx.rs::CodeChoice	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	decoding done (ubx/rawx.rs); missing: receiver options -TADJ, -STD_SLIP, -MAX_STD_CP, -RCVSTDS; no C check for: part of the branches	
 src/rcv/ublox.c	549	decode_navsol	Receiver: u-blox	New				
 src/rcv/ublox.c	568	decode_navtime	Receiver: u-blox	New				
 src/rcv/ublox.c	587	decode_trkmeas	Receiver: u-blox	New				
@@ -907,7 +907,7 @@ src/rinex.c	1531	readrnxnav	RINEX reading	Partly	crates/rtklib2-formats/src/rine
 src/rinex.c	1559	readrnxclk	Precise products and antennas	Planned				
 src/rinex.c	1647	readrnxfp	RINEX reading	Partly	crates/rtklib2-formats/src/rinex/obs.rs::read_obs crates/rtklib2-formats/src/rinex/nav.rs::read_nav	crates/rtklib2-formats/tests/rinex_obs_reference.rs::stored_file_matches_the_c_trace crates/rtklib2-formats/tests/rinex_nav_reference.rs::satellite_states_match_the_c_trace	observation and navigation files done; missing: clock files, SBAS navigation files; the caller picks read_obs or read_nav, there is no choice by the file type; known differences D4, D7, D9, K3, K7, K8 (rustdoc of read_obs in rinex/obs.rs) and D9, D10, D11, K5, K7 (rustdoc of read_nav in rinex/nav.rs)	
 src/rinex.c	1678	readrnxfile	RINEX reading	Partly	crates/rtklib2-formats/src/rinex/obs.rs::read_obs_file crates/rtklib2-formats/src/rinex/nav.rs::read_nav_file	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/rinex_nav_reference.rs::satellite_states_match_the_c_trace	plain files done; missing: compressed files	
-src/rinex.c	1713	rnxcomment	RINEX writing, convbin	Planned			comment lines of the converter header	yes
+src/rinex.c	1713	rnxcomment	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/options.rs::add_comment	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: a text above 60 characters, the cut at 255 bytes, the limit of 100 comments	yes
 src/rinex.c	1782	readrnxt	RINEX reading	Partly	crates/rtklib2-formats/src/rinex/obs.rs::read_obs_file crates/rtklib2-formats/src/rinex/nav.rs::read_nav_file	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/rinex_nav_reference.rs::satellite_states_match_the_c_trace	reading done; missing: time limits, reader option text and event marks; wild-card expansion, standard input and the station name from the file name are not done	yes
 src/rinex.c	1819	readrnx	RINEX reading	Partly	crates/rtklib2-formats/src/rinex/obs.rs::read_obs_file crates/rtklib2-formats/src/rinex/nav.rs::read_nav_file	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program crates/rtklib2-formats/tests/rinex_nav_reference.rs::satellite_states_match_the_c_trace	reading of a given observation or navigation file done; missing: reader option text, wild-card expansion, standard input and station data; the caller picks the reader by the file type	yes
 src/rinex.c	1829	cmppclk	Precise products and antennas	Planned				

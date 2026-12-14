@@ -1,0 +1,888 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! Pass 1 of the converter: one scan of the inputs that gives the values of the RINEX
+//! headers.
+//!
+//! C: `scan_file` (`src/convrnx.c:756-869`) with the parts of `convrnx` and `convrnx_s`
+//! that run before and after it (`src/convrnx.c:1287-1441`, `1465-1500`), `setopt_file`
+//! (`src/convrnx.c:355-365`) and `setopt_apppos` (`src/convrnx.c:1243-1258`). C scans the
+//! inputs, then converts them in a second pass that also writes the header again at the
+//! end. The scan here gives the header values of that second pass: the observation
+//! types, the first and the last time of the epochs that pass 2 writes, the interval, the
+//! GLONASS slots, the comments, the ionosphere and the approximate position.
+//!
+//! The scan decodes the inputs as C does: one decoder, one message at a time, the time of
+//! the last epoch as the time of the input. It skips the messages before the start time and
+//! stops at the end time, with the time tolerance of the options.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, Navigation};
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::signal::Code;
+use rtklib2_core::spp::{Spp, SppOptions};
+use rtklib2_core::time::Time;
+
+use super::input::InputStream;
+use super::obstypes::{ObsKinds, select_obs_types};
+use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
+use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
+use crate::Error;
+use crate::navmsg::NavEvent;
+use crate::raw::{RawDecoder, RawEvent};
+use crate::rinex::write_obs::RNX_SYSTEMS;
+use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
+use crate::ubx::rawx::sig_idx;
+
+/// Systems of C `sys_GRS` that every RINEX version of the converter has: GPS, GLONASS and
+/// SBAS (`src/convrnx.c:1470`).
+const SYSTEMS_GRS: [System; 3] = [System::Gps, System::Glonass, System::Sbas];
+
+/// The rows of the `if` chain of C that limits the systems by the version
+/// (`src/convrnx.c:1479-1484`): the last version of the row and the systems that the row
+/// adds to [`SYSTEMS_GRS`]. The first row with a last version at or above the version
+/// holds. A version above the last row keeps every system.
+const SYSTEMS_BY_VERSION: [(u16, &[System]); 6] = [
+    (210, &[]),
+    (211, &[System::Galileo]),
+    (212, &[System::Galileo, System::BeiDou]),
+    (300, &[System::Galileo]),
+    (301, &[System::Galileo, System::BeiDou]),
+    (302, &[System::Galileo, System::BeiDou, System::Qzss]),
+];
+
+/// Last version that has only two frequencies (`opt->rnxver<=210`,
+/// `src/convrnx.c:1487`).
+const VERSION_TWO_FREQUENCIES: u16 = 210;
+
+/// Number of frequencies of that version (`freqtype&=0x3`, `src/convrnx.c:1487`).
+const FREQUENCIES_TWO: u8 = 2;
+
+/// The systems that the converter keeps for a RINEX version: the given systems that the
+/// version allows. C: `convrnx`, `src/convrnx.c:1479-1484`.
+fn systems_for_version(version: u16, systems: &[System]) -> Vec<System> {
+    let allowed: Option<Vec<System>> = SYSTEMS_BY_VERSION
+        .iter()
+        .find(|(last, _)| version <= *last)
+        .map(|(_, added)| SYSTEMS_GRS.iter().chain(added.iter()).copied().collect());
+    systems
+        .iter()
+        .copied()
+        .filter(|system| allowed.as_ref().is_none_or(|list| list.contains(system)))
+        .collect()
+}
+
+/// The number of frequencies that the converter keeps for a RINEX version. C: `convrnx`,
+/// `src/convrnx.c:1487`.
+fn frequencies_for_version(version: u16, frequencies: u8) -> u8 {
+    if version <= VERSION_TWO_FREQUENCIES {
+        frequencies.min(FREQUENCIES_TWO)
+    } else {
+        frequencies
+    }
+}
+
+/// Most codes of one system that the scan keeps (`n[l]<32`, `src/convrnx.c:795`).
+const MAX_CODES_PER_SYSTEM: usize = 32;
+
+/// Number of GLONASS slots (`MAXPRNGLO`, `src/rtklib.h:174`).
+const GLONASS_SLOTS: usize = 27;
+
+/// Offset of a GLONASS channel in the table of C, where 0 means no channel
+/// (`glo_fcn[prn-1]=geph.frq+8`, `src/convrnx.c:860`).
+const GLONASS_CHANNEL_OFFSET: i32 = 8;
+
+/// The Klobuchar values of the systems that have them, as the last navigation messages
+/// gave them.
+#[derive(Default)]
+struct Klobuchars {
+    gps: Option<Klobuchar>,
+    qzss: Option<Klobuchar>,
+    beidou: Option<Klobuchar>,
+}
+
+/// What pass 1 collects from the inputs.
+struct Collected {
+    /// The codes seen for each system with the kinds seen, in the order of first sight
+    /// (`codes` and `types` of `scan_file`).
+    seen: Vec<(System, Code, ObsKinds)>,
+    /// Every code seen in the systems of the options, also one that the limit of 32 left
+    /// out of `seen`.
+    codes: BTreeSet<(System, Code)>,
+    /// For each input: whether a message passed the time tests (`mask`,
+    /// `src/convrnx.c:777`).
+    with_data: Vec<bool>,
+    /// The input and the time of each epoch that has satellites and comes before the stop
+    /// of the pass. Pass 2 sees these epochs.
+    epochs: Vec<(usize, Time)>,
+    /// The GLONASS channels plus 8, 0 for none (C `glo_fcn`).
+    glonass_table: [i32; GLONASS_SLOTS],
+    /// The channel of the last GLONASS ephemeris of each slot.
+    ephemeris_channels: [Option<i32>; GLONASS_SLOTS],
+    klobuchars: Klobuchars,
+    /// The Galileo ionosphere values `ai0`, `ai1`, `ai2`.
+    galileo: Option<[f64; 3]>,
+    /// The first time of the stream (C `str->tstart`), where pass 2 starts.
+    first_time: Option<Time>,
+}
+
+impl Collected {
+    /// Takes the effect of a navigation message: the channel of a GLONASS ephemeris and the
+    /// Klobuchar values. C: the decoder fills `raw->nav`, which `scan_file` reads at its
+    /// end (`src/convrnx.c:858-860`) and the header writer reads later.
+    fn take_navigation(&mut self, event: &NavEvent) {
+        match event {
+            NavEvent::GlonassEphemeris(ephemeris) => {
+                let slot = usize::from(ephemeris.satellite.prn()).checked_sub(1);
+                if let Some(place) = slot.and_then(|slot| self.ephemeris_channels.get_mut(slot)) {
+                    *place = Some(ephemeris.channel);
+                }
+            }
+            NavEvent::Klobuchar(klobuchar) => self.klobuchars.gps = Some(*klobuchar),
+            NavEvent::QzssKlobuchar(klobuchar) => self.klobuchars.qzss = Some(*klobuchar),
+            NavEvent::BeiDouKlobuchar(klobuchar) => self.klobuchars.beidou = Some(*klobuchar),
+            _ => {}
+        }
+    }
+
+    /// Takes the codes and the kinds of one epoch. C: the loops of `scan_file`
+    /// (`src/convrnx.c:779-802`): a satellite of a system that is not in the options is
+    /// skipped; a code is new when the system has fewer than 32 codes; a kind is set by a
+    /// value that is not 0.
+    fn take_epoch(&mut self, epoch: &ObsEpoch, systems: &[System]) {
+        for satellite in &epoch.satellites {
+            let system = satellite.satellite.system();
+            if !systems.contains(&system) || !RNX_SYSTEMS.contains(&system) {
+                continue;
+            }
+            for signal in &satellite.signals {
+                self.codes.insert((system, signal.code));
+                let known = self
+                    .seen
+                    .iter()
+                    .position(|(seen, code, _)| *seen == system && *code == signal.code);
+                let count = self
+                    .seen
+                    .iter()
+                    .filter(|(seen, ..)| *seen == system)
+                    .count();
+                let place = match known {
+                    Some(place) => place,
+                    None if count < MAX_CODES_PER_SYSTEM => {
+                        self.seen.push((system, signal.code, ObsKinds::default()));
+                        self.seen.len() - 1
+                    }
+                    None => continue,
+                };
+                let kinds = &mut self.seen[place].2;
+                kinds.code |= signal.pseudorange.is_some();
+                kinds.phase |= signal.phase.is_some();
+                kinds.doppler |= signal.doppler.is_some();
+                kinds.strength |= signal.snr.is_some();
+            }
+        }
+    }
+}
+
+/// Pass 1: reads the inputs in order and collects what the headers need. C: `scan_file`,
+/// `src/convrnx.c:756-869`, with the start of `convrnx_s` before it
+/// (`src/convrnx.c:1322-1331`).
+///
+/// A message is skipped while the time of the input is before the start time, and the
+/// scan of an input stops when the time reaches the end time (`src/convrnx.c:775-776`);
+/// the messages of the stop and of the skip are still decoded, so their navigation data
+/// count. C goes on with the next input after a stop.
+///
+/// The code of the GLONASS channels follows the order of C: the channels of the options
+/// first, then the channel of the receiver messages for a slot with none, then the
+/// channel of the last GLONASS ephemeris of the slot (`src/convrnx.c:1328-1330`,
+/// `src/rcv/ublox.c:472-474`, `src/convrnx.c:858-860`).
+fn collect(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+) -> Result<Collected, Error> {
+    let mut stream = InputStream::new(format, options);
+    if let Some(start) = options.start {
+        stream.set_time(Some(start - 1.0)); // src/convrnx.c:1325
+    }
+    let mut collected = Collected {
+        seen: Vec::new(),
+        codes: BTreeSet::new(),
+        with_data: vec![false; inputs.len()],
+        epochs: Vec::new(),
+        glonass_table: [0; GLONASS_SLOTS],
+        ephemeris_channels: [None; GLONASS_SLOTS],
+        klobuchars: Klobuchars::default(),
+        galileo: None,
+        first_time: None,
+    };
+    for &(slot_number, channel) in &options.glonass_channels {
+        let slot = usize::from(slot_number).checked_sub(1);
+        if let Some(place) = slot.and_then(|slot| collected.glonass_table.get_mut(slot)) {
+            *place = channel.saturating_add(GLONASS_CHANNEL_OFFSET);
+        }
+    }
+    for (index, input) in inputs.iter().enumerate() {
+        stream.open(*input)?;
+        while let Some(events) = stream.next()? {
+            let time = stream.time();
+            for event in &events {
+                if let RawEvent::Navigation(navigation) = event {
+                    collected.take_navigation(navigation);
+                }
+            }
+            let stop = reached_end(time, options.end, options.tolerance);
+            for event in &events {
+                if let RawEvent::Epoch(epoch) = event
+                    && !stop
+                    && !epoch.satellites.is_empty()
+                {
+                    collected.epochs.push((index, epoch.time));
+                }
+            }
+            if before_start(time, options.start, options.tolerance) {
+                continue;
+            }
+            if stop {
+                break;
+            }
+            collected.with_data[index] = true;
+            for event in &events {
+                if let RawEvent::Epoch(epoch) = event {
+                    collected.take_epoch(epoch, &options.systems);
+                }
+            }
+        }
+        stream.close();
+    }
+    collected.finish_glonass(&stream);
+    collected.galileo = stream
+        .decoder()
+        .galileo_ionosphere()
+        .map(|values| values.ai);
+    collected.first_time = stream.first_time();
+    Ok(collected)
+}
+
+impl Collected {
+    /// Fills the GLONASS table at the end of the scan: the channel of the receiver
+    /// messages where the table has none, then the channel of the last ephemeris of each
+    /// slot, which wins over both.
+    fn finish_glonass(&mut self, stream: &InputStream<'_>) {
+        for (index, place) in self.glonass_table.iter_mut().enumerate() {
+            let satellite = u8::try_from(index + 1)
+                .ok()
+                .and_then(|prn| Satellite::new(System::Glonass, prn).ok());
+            let channel =
+                satellite.and_then(|satellite| stream.decoder().glonass_channel(satellite));
+            if let (0, Some(channel)) = (*place, channel) {
+                *place = channel + GLONASS_CHANNEL_OFFSET;
+            }
+            if let Some(channel) = self.ephemeris_channels[index] {
+                *place = channel.saturating_add(GLONASS_CHANNEL_OFFSET);
+            }
+        }
+    }
+}
+
+/// The text of the format in the header comment `format: ...` (`formatstrs[format]`,
+/// `src/rtkcmn.c:239` for UBX).
+fn format_text(format: InputFormat) -> &'static str {
+    match format {
+        InputFormat::Ubx => "u-blox UBX",
+    }
+}
+
+/// The comments of the headers: the comments of the options, then `format: ...`, then
+/// `options: ...` when there are receiver options, then `log: ...` for each input that
+/// had data. C: `setopt_file`, `src/convrnx.c:355-365`.
+fn header_comments(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+    with_data: &[bool],
+) -> Vec<String> {
+    let mut comments = options.header.comments.clone();
+    add_comment(&mut comments, &format!("format: {}", format_text(format)));
+    if !options.receiver_options.is_empty() {
+        add_comment(
+            &mut comments,
+            &format!("options: {}", options.receiver_options),
+        );
+    }
+    for (input, _) in inputs
+        .iter()
+        .zip(with_data)
+        .filter(|(_, with_data)| **with_data)
+    {
+        add_comment(&mut comments, &format!("log: {}", input.name()));
+    }
+    comments
+}
+
+/// The GLONASS slots and their channels for the header line `GLONASS SLOT / FRQ #`: each
+/// slot with a channel, in the order of the slot number, when GLONASS is in the systems.
+/// C: `outrnx_glo_fcn`, `src/rinex.c:2188-2201`.
+fn glonass_slots(table: &[i32; GLONASS_SLOTS], systems: &[System]) -> Vec<(u8, i32)> {
+    if !systems.contains(&System::Glonass) {
+        return Vec::new();
+    }
+    (1..=u8::MAX)
+        .zip(table)
+        .filter(|(_, entry)| **entry != 0)
+        .map(|(slot, entry)| (slot, entry - GLONASS_CHANNEL_OFFSET))
+        .collect()
+}
+
+/// The time zero of C, for a header with no epoch (`gtime_t` with `time` 0).
+fn time_zero() -> Time {
+    Time::from_parts(0, 0.0).expect("a fraction of 0 is valid")
+}
+
+/// The first and the last time of the epochs that pass 2 writes: each epoch of an input
+/// that had data, in order, goes through the hand-over guard and then the screen. C:
+/// `convobs`, `src/convrnx.c:1050-1053` and `1094-1095`.
+fn written_times(collected: &Collected, options: &ConvertOptions) -> (Time, Time) {
+    let (mut first, mut last, mut guard) = (None, None, None);
+    for &(index, time) in &collected.epochs {
+        if !collected.with_data[index] || is_handover_duplicate(time, guard, options.tolerance) {
+            continue;
+        }
+        guard = Some(time);
+        if screen_time(
+            time,
+            options.start,
+            options.end,
+            options.interval,
+            options.tolerance,
+        ) {
+            first = first.or(Some(time));
+            last = Some(time);
+        }
+    }
+    (
+        first.unwrap_or_else(time_zero),
+        last.unwrap_or_else(time_zero),
+    )
+}
+
+/// The navigation header that the options and the scan give, for the file kind
+/// [`NavFileKind::Mixed`]. The ionosphere is there only when the options ask for it
+/// (`-oi`); C writes the values that the decoder holds at the end of the scan.
+fn navigation_header(
+    collected: &Collected,
+    options: &ConvertOptions,
+    comments: &[String],
+) -> NavHeader {
+    let mut header = NavHeader::new(options.version, NavFileKind::Mixed);
+    header.program = options.program.clone();
+    header.run_by = options.run_by.clone();
+    header.date = options.date.clone();
+    header.comments = comments.to_vec();
+    header.systems = options.systems.clone();
+    if options.ionosphere {
+        let klobuchars = &collected.klobuchars;
+        header.ionosphere = NavIonosphere {
+            gps: klobuchars.gps,
+            galileo: collected.galileo,
+            qzss: klobuchars.qzss,
+            beidou: klobuchars.beidou,
+            ..NavIonosphere::default()
+        };
+    }
+    header
+}
+
+/// The navigation data of the replay, in the shape of the store of the C decoder: for
+/// each satellite the last Kepler record and the last GLONASS record that the messages
+/// gave (`raw->nav.eph[sat-1]`, `src/rcv/ublox.c:868`, `990`, `1104`;
+/// `raw->nav.geph[prn-1]`, `src/rcv/ublox.c:1155`), and the GPS Klobuchar values of the
+/// last message (`raw->nav.ion_gps`, `src/rcv/ublox.c:886`). A record that repeats the
+/// held one gives no event (`src/rcv/ublox.c:861-866`), so the held one stays. The UBX
+/// decoder gives no Galileo F/NAV record, so the second set of C
+/// (`raw->nav.eph[sat-1+MAXSAT]`, `src/rcv/ublox.c:1041`) has no place here.
+#[derive(Default)]
+struct ReplayStore {
+    ephemerides: BTreeMap<Satellite, Ephemeris>,
+    glonass: BTreeMap<Satellite, GlonassEphemeris>,
+    klobuchar: Option<Klobuchar>,
+}
+
+impl ReplayStore {
+    /// Takes one navigation event; `true` when the store changed.
+    fn take(&mut self, event: NavEvent) -> bool {
+        match event {
+            NavEvent::Ephemeris(record) => {
+                self.ephemerides.insert(record.satellite, record);
+            }
+            NavEvent::GlonassEphemeris(record) => {
+                self.glonass.insert(record.satellite, record);
+            }
+            NavEvent::Klobuchar(values) => self.klobuchar = Some(values),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The store as the navigation data of the single point solution.
+    fn navigation(&self) -> Navigation {
+        let mut navigation =
+            Navigation::new(self.ephemerides.values().cloned().collect(), self.klobuchar);
+        for record in self.glonass.values() {
+            navigation.insert_glonass(record.clone());
+        }
+        navigation
+    }
+}
+
+/// Keeps for each satellite only the signal of slot 0, the one that C `pntpos` uses: the
+/// pseudorange and the code of slot 0 (`obs->P[0]`, `obs->code[0]`, `src/pntpos.c:118`,
+/// `124`); a satellite with no pseudorange there is not used (`src/pntpos.c:123`, `332`).
+/// The slot is the one of the decoder of the format (UBX: C `sig_idx`,
+/// `src/rcv/ublox.c:284-300`), so a Galileo `1B` or a QZSS `1Z` signal is not used. The
+/// record of the satellite stays, as in C.
+fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
+    match format {
+        InputFormat::Ubx => {
+            for satellite in &mut epoch.satellites {
+                let system = satellite.satellite.system();
+                satellite
+                    .signals
+                    .retain(|signal| sig_idx(system, signal.code) == Some(0));
+            }
+        }
+    }
+}
+
+/// The approximate position of the header, from the data. C: `setopt_apppos`,
+/// `src/convrnx.c:1243-1258`, called by pass 2 after each observation message while the
+/// position is 0 (`src/convrnx.c:1418-1420`).
+///
+/// The inputs are decoded again from the start, as pass 2 does, and the replay stops where
+/// the scan stopped. The navigation data are a `ReplayStore`, the shape of the C decoder
+/// store: they start with no record (C clears the ephemerides after the scan, and the new
+/// decoder has none) and with the ionosphere of the end of the scan (`init_raw` does not
+/// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
+/// with the default options and the systems of the converter, from the position 0, on the
+/// signal of slot 0 of each satellite (`slot_0_only`); the first solution that succeeds
+/// gives the position, else it is 0, 0, 0. SBAS satellites are not used (KD-CS2 of
+/// `scan`).
+fn approx_position(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+    collected: &Collected,
+) -> Result<[f64; 3], Error> {
+    let mut stream = InputStream::new(format, options);
+    stream.set_time(collected.first_time); // src/convrnx.c:1357
+    let mut store = ReplayStore {
+        klobuchar: collected.klobuchars.gps,
+        ..ReplayStore::default()
+    };
+    let mut navigation = store.navigation();
+    let mut changed = false;
+    let mut spp_options = SppOptions::default();
+    spp_options.systems = options.systems.clone();
+    for (index, input) in inputs.iter().enumerate() {
+        if !collected.with_data[index] {
+            continue;
+        }
+        stream.open(*input)?;
+        while let Some(events) = stream.next()? {
+            if reached_end(stream.time(), options.end, options.tolerance) {
+                break;
+            }
+            for event in events {
+                match event {
+                    RawEvent::Navigation(event) => changed |= store.take(event),
+                    RawEvent::Epoch(mut epoch) => {
+                        slot_0_only(format, &mut epoch);
+                        if changed {
+                            navigation = store.navigation();
+                            changed = false;
+                        }
+                        // A new engine for each epoch: C starts `pntpos` from `sol.rr`=0.
+                        let mut spp = Spp::new(spp_options.clone());
+                        if let Ok(solution) = spp.solve(&epoch, &navigation) {
+                            return Ok(solution.position);
+                        }
+                    }
+                }
+            }
+        }
+        stream.close();
+    }
+    Ok([0.0; 3])
+}
+
+/// The header values that pass 1 gives.
+///
+/// [`ScanResult::obs_header`] is the header of the observation file, complete: it can go
+/// to [`write_obs_header`](crate::rinex::write_obs_header). The navigation headers come
+/// from [`ScanResult::nav_header`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScanResult {
+    /// The header of the observation file.
+    pub obs_header: ObsHeader,
+    /// The navigation header, for the mixed file.
+    navigation: NavHeader,
+    /// The codes seen and their kinds, see [`ScanResult::seen_codes`].
+    seen: Vec<(System, Code, ObsKinds)>,
+}
+
+impl ScanResult {
+    /// The codes that the data have for each system of the options, with the kinds seen
+    /// for each code, in the order of first sight (C `codes` and `types` of `scan_file`,
+    /// `src/convrnx.c:756-802`): the epochs in order, the satellites in the order of the
+    /// epoch, the signals of a satellite in the order of their slot, one signal for each
+    /// slot as the C decoder keeps them (`src/rcv/ublox.c:534-541`). At most 32 codes for
+    /// each system. The observation types of the header come from these values by
+    /// [`select_obs_types`].
+    pub fn seen_codes(&self) -> &[(System, Code, ObsKinds)] {
+        &self.seen
+    }
+
+    /// The header of a navigation file of the given kind: the values are those of the
+    /// observation header (version, program, comments, systems, ionosphere).
+    pub fn nav_header(&self, kind: NavFileKind) -> NavHeader {
+        NavHeader {
+            kind,
+            ..self.navigation.clone()
+        }
+    }
+}
+
+/// Pass 1 of the converter: scans the inputs and gives the header values.
+///
+/// The options are limited first by the RINEX version: the systems that the version has
+/// and, up to version 2.10, two frequencies (`convrnx`, `src/convrnx.c:1479-1487`); the
+/// systems of the result are the limited ones. The steps follow, each as C does them:
+///
+/// * the scan of the inputs (`scan_file`): skip before the start time, stop at the end
+///   time, the codes and the kinds seen for each system, and the observation types of
+///   [`select_obs_types`];
+/// * the first and the last time of the epochs that pass 2 writes, and the interval of
+///   the options;
+/// * the GLONASS slots: the channel of the last GLONASS ephemeris of the slot, else the
+///   channel of the options, else the channel that the receiver reported;
+/// * the comments: those of the options, `format: u-blox UBX`, `options: ...` for
+///   receiver options, and `log: ...` for each input that had data;
+/// * the ionosphere (when the options ask for it): the values at the end of the scan;
+/// * the approximate position, when `options.header.approx_position` is `None`: the
+///   first single point solution of pass 2 of C (`setopt_apppos`,
+///   `src/convrnx.c:1243-1258`, called at `1418-1420`), with the store of the C decoder
+///   (one record for each satellite, the last one) and the signal of slot 0 of each
+///   satellite (`src/pntpos.c:118`);
+/// * the texts and numbers of [`ConvertOptions::header`].
+///
+/// KD-CS2: SBAS satellites are not used by that solution. C uses an SBAS satellite once
+/// an SBAS message of type 9 has given its ephemeris (`sbsupdatecorr`,
+/// `src/convrnx.c:1230`; `decode_sbstype9`, `src/sbas.c:226-264`); the single point
+/// solution of this library uses no SBAS satellite. The position can differ when SBAS is
+/// one of the systems and such a message comes before the first solution.
+///
+/// # Errors
+///
+/// KD-CS1: [`Error::Io`] when an input cannot be opened or read. C skips an input that it
+/// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
+/// (`input_ubxf` gives -2, `src/rcv/ublox.c:1475`, `1480`, `1488`; loop
+/// `src/convrnx.c:774`) with the data read so far, and goes on with the next input. With
+/// inputs that can be read the results are the same. The errors of [`select_obs_types`].
+pub fn scan(
+    inputs: &[&dyn ConvertInput],
+    format: InputFormat,
+    options: &ConvertOptions,
+) -> Result<ScanResult, Error> {
+    let mut limited = options.clone();
+    limited.systems = systems_for_version(options.version, &options.systems);
+    limited.frequencies = frequencies_for_version(options.version, options.frequencies);
+    let collected = collect(inputs, format, &limited)?;
+    let types = select_obs_types(
+        limited.version,
+        &collected.seen,
+        &limited.systems,
+        limited.frequencies,
+        &limited.mask,
+        limited.kinds,
+    )?;
+    let (first, last) = written_times(&collected, &limited);
+    let comments = header_comments(inputs, format, &limited, &collected.with_data);
+    let fields = &limited.header;
+    let mut header = ObsHeader::new(limited.version, types, first, last);
+    header.program = limited.program.clone();
+    header.run_by = limited.run_by.clone();
+    header.date = limited.date.clone();
+    header.comments = comments.clone();
+    header.marker_name = fields.marker_name.clone();
+    header.marker_number = fields.marker_number.clone();
+    header.marker_type = fields.marker_type.clone();
+    header.observer = fields.observer.clone();
+    header.agency = fields.agency.clone();
+    header.receiver = fields.receiver.clone();
+    header.antenna = fields.antenna.clone();
+    header.approx_position = match fields.approx_position {
+        Some(position) => position,
+        None => approx_position(inputs, format, &limited, &collected)?,
+    };
+    header.antenna_delta = fields.antenna_delta;
+    header.systems = limited.systems.clone();
+    header.masked = collected
+        .codes
+        .iter()
+        .filter(|(system, code)| !limited.mask.allows(*system, *code))
+        .copied()
+        .collect();
+    header.interval = limited.interval.filter(|interval| *interval > 0.0);
+    header.glonass_slots = glonass_slots(&collected.glonass_table, &limited.systems);
+    header.excluded = limited.excluded.clone();
+    Ok(ScanResult {
+        obs_header: header,
+        navigation: navigation_header(&collected, &limited, &comments),
+        seen: collected.seen,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtklib2_core::obs::{SatObs, SignalObs};
+
+    use crate::navmsg::glonass::GlonassNav;
+    use crate::navmsg::gps_lnav::GpsLnav;
+    use crate::navmsg::gps_lnav::tests::{now, sample_words};
+    use crate::ubx::Frame;
+    use crate::ubx::rawx::RawxMeasurement;
+    use crate::ubx::rawx::tests::{meas, payload, rawx};
+
+    /// The seven systems of `convbin` without `-y`.
+    const ALL: [System; 7] = [
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::Sbas,
+        System::BeiDou,
+        System::Navic,
+    ];
+
+    // Expected values are worked by hand from the `if` chain of `convrnx`
+    // (`src/convrnx.c:1479-1487`).
+
+    #[test]
+    fn the_version_limits_the_systems() {
+        use System::{BeiDou, Galileo, Glonass, Gps, Navic, Qzss, Sbas};
+        let rows: [(u16, &[System]); 8] = [
+            (200, &[Gps, Glonass, Sbas]),
+            (210, &[Gps, Glonass, Sbas]),
+            (211, &[Gps, Glonass, Galileo, Sbas]),
+            (212, &[Gps, Glonass, Galileo, Sbas, BeiDou]),
+            (300, &[Gps, Glonass, Galileo, Sbas]),
+            (301, &[Gps, Glonass, Galileo, Sbas, BeiDou]),
+            (302, &[Gps, Glonass, Galileo, Qzss, Sbas, BeiDou]),
+            (303, &[Gps, Glonass, Galileo, Qzss, Sbas, BeiDou, Navic]),
+        ];
+        for (version, expected) in rows {
+            assert_eq!(systems_for_version(version, &ALL), expected, "{version}");
+        }
+        // Only the given systems stay, in the given order.
+        assert_eq!(
+            systems_for_version(211, &[System::Galileo, System::Qzss, System::Gps]),
+            [System::Galileo, System::Gps]
+        );
+        assert!(systems_for_version(304, &[]).is_empty());
+    }
+
+    #[test]
+    fn up_to_version_2_10_two_frequencies_stay() {
+        assert_eq!(frequencies_for_version(210, 6), 2);
+        assert_eq!(frequencies_for_version(210, 7), 2);
+        assert_eq!(frequencies_for_version(210, 1), 1);
+        assert_eq!(frequencies_for_version(211, 6), 6);
+        assert_eq!(frequencies_for_version(304, 3), 3);
+    }
+
+    #[test]
+    fn glonass_slots_are_the_slots_with_a_channel_in_order() {
+        // The table holds channel + 8; 0 is no channel. Slot 3 has channel -7, slot 10 has
+        // channel 0 (stored as 8), slot 27 has channel 6.
+        let mut table = [0; GLONASS_SLOTS];
+        table[2] = 1;
+        table[9] = 8;
+        table[26] = 14;
+        assert_eq!(
+            glonass_slots(&table, &[System::Gps, System::Glonass]),
+            [(3, -7), (10, 0), (27, 6)]
+        );
+        // Without GLONASS in the systems there is no slot (`opt->navsys&SYS_GLO`).
+        assert!(glonass_slots(&table, &[System::Gps]).is_empty());
+        assert!(glonass_slots(&[0; GLONASS_SLOTS], &ALL).is_empty());
+    }
+
+    /// An input that is a block of bytes.
+    struct Bytes(Vec<u8>);
+
+    impl ConvertInput for Bytes {
+        fn name(&self) -> &str {
+            "made-up"
+        }
+
+        fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+            Ok(Box::new(self.0.as_slice()))
+        }
+    }
+
+    #[test]
+    fn the_scan_sees_the_signal_of_c_in_a_shared_slot() {
+        // GPS L5 I (sigId 6) and L5 Q (sigId 7) share a slot; the later signal replaces the
+        // earlier one, code and values included. The later one has a pseudorange only, so
+        // the kind is code only and the code is `L5Q`. Source: `src/rcv/ublox.c:456-457`,
+        // `534-541`; `src/convrnx.c:788-802`.
+        let first = RawxMeasurement {
+            sig_id: 6,
+            ..meas(0, 5)
+        };
+        let second = RawxMeasurement {
+            sig_id: 7,
+            cp_valid: false,
+            do_hz: 0.0,
+            cno_dbhz: 0,
+            ..meas(0, 5)
+        };
+        let message = rawx(1, vec![first, second]);
+        let frame = Frame::new(0x02, 0x15, payload(&message)).unwrap();
+        let input = Bytes(frame.to_bytes());
+        let inputs: [&dyn ConvertInput; 1] = [&input];
+        let options = ConvertOptions {
+            receiver_options: "-MULTICODE".to_string(),
+            ..ConvertOptions::default()
+        };
+        let result = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+        assert_eq!(
+            result.seen_codes(),
+            [(
+                System::Gps,
+                Code::L5Q,
+                ObsKinds::new(true, false, false, false)
+            )]
+        );
+    }
+
+    /// The GPS record of the sample words, for a satellite.
+    fn gps_record(prn: u8) -> Ephemeris {
+        let satellite = Satellite::new(System::Gps, prn).unwrap();
+        let (sf1, sf2, sf3, _) = sample_words();
+        let mut decoder = GpsLnav::new();
+        decoder.push(satellite, &sf1, now());
+        decoder.push(satellite, &sf2, now());
+        match decoder.push(satellite, &sf3, now()) {
+            Some(NavEvent::Ephemeris(record)) => record,
+            other => panic!("expected an ephemeris, got {other:?}"),
+        }
+    }
+
+    /// The GLONASS record of the sample words, slot 5.
+    fn glonass_record() -> GlonassEphemeris {
+        let satellite = Satellite::new(System::Glonass, 5).unwrap();
+        let mut decoder = GlonassNav::new();
+        let mut found = None;
+        for words in crate::navmsg::glonass::tests::sample_words(5) {
+            found = decoder.push(satellite, &words, 0, now());
+        }
+        match found {
+            Some(NavEvent::GlonassEphemeris(record)) => record,
+            other => panic!("expected a GLONASS ephemeris, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_replay_store_holds_the_last_record_of_each_satellite() {
+        // C keeps one record for each satellite and the last one wins
+        // (`src/rcv/ublox.c:868`, `990`, `1155`). The selection rules are those of
+        // `seleph` (`src/ephemeris.c:442-463`: Galileo skips a record with `toe` at or
+        // after the time) and `selgeph` (`MAXDTOE_GLO` 1800 s, `src/rtklib.h:266`).
+        // (a) GPS: the later record replaces the earlier one.
+        let first = gps_record(5);
+        let t0 = first.toe;
+        let mut store = ReplayStore::default();
+        assert!(store.take(NavEvent::Ephemeris(first.clone())));
+        let later = Ephemeris {
+            toe: t0 + 7200.0,
+            toc: first.toc + 7200.0,
+            ..first.clone()
+        };
+        assert!(store.take(NavEvent::Ephemeris(later)));
+        let navigation = store.navigation();
+        assert_eq!(navigation.ephemerides().len(), 1);
+        let satellite = Satellite::new(System::Gps, 5).unwrap();
+        let chosen = navigation.select(satellite, t0 + 60.0).unwrap();
+        assert_eq!(chosen.toe, t0 + 7200.0);
+
+        // (b) Galileo: a record with toe after the time is skipped; the record before
+        // the time is gone, so there is none.
+        let galileo = Satellite::new(System::Galileo, 11).unwrap();
+        let time = t0 + 3600.0;
+        let mut store = ReplayStore::default();
+        for toe in [time - 600.0, time + 600.0] {
+            store.take(NavEvent::Ephemeris(Ephemeris {
+                satellite: galileo,
+                toe,
+                ..first.clone()
+            }));
+        }
+        assert!(store.navigation().select(galileo, time).is_none());
+
+        // (c) GLONASS: the later record replaces the earlier one.
+        let base = glonass_record();
+        let t1 = base.toe;
+        let mut store = ReplayStore::default();
+        store.take(NavEvent::GlonassEphemeris(base.clone()));
+        store.take(NavEvent::GlonassEphemeris(GlonassEphemeris {
+            toe: t1 + 1800.0,
+            ..base.clone()
+        }));
+        let navigation = store.navigation();
+        let chosen = navigation
+            .select_glonass(base.satellite, t1 + 60.0)
+            .unwrap();
+        assert_eq!(chosen.toe, t1 + 1800.0);
+    }
+
+    #[test]
+    fn the_replay_gives_spp_only_slot_0() {
+        // Slots by `sig_idx` (`src/rcv/ublox.c:292`, `297`, `299`): Galileo `1B` and
+        // QZSS `1Z` are extra slots, GPS `1C` is slot 0 and `2L` is slot 1. `pntpos` reads
+        // slot 0 only (`src/pntpos.c:118`, `123`).
+        let signal = |code| SignalObs {
+            code,
+            pseudorange: Some(21_000_000.0),
+            phase: None,
+            doppler: None,
+            snr: None,
+            lli: 0,
+        };
+        let record = |system, prn, codes: &[Code]| SatObs {
+            satellite: Satellite::new(system, prn).unwrap(),
+            signals: codes.iter().map(|code| signal(*code)).collect(),
+        };
+        let mut epoch = ObsEpoch {
+            time: now(),
+            satellites: vec![
+                record(System::Galileo, 11, &[Code::L1B]),
+                record(System::Qzss, 193, &[Code::L1Z]),
+                record(System::Gps, 5, &[Code::L1C, Code::L2L]),
+            ],
+            code_selection: None,
+        };
+        slot_0_only(InputFormat::Ubx, &mut epoch);
+        let codes: Vec<Vec<Code>> = epoch
+            .satellites
+            .iter()
+            .map(|s| s.signals.iter().map(|g| g.code).collect())
+            .collect();
+        assert_eq!(codes, [vec![], vec![], vec![Code::L1C]]);
+    }
+}

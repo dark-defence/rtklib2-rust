@@ -1,0 +1,142 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! The input of the converter: one decoder over the bytes of the inputs, one message at a
+//! time.
+//!
+//! C: the stream file of the converter, `gen_strfile` (`src/convrnx.c:165`),
+//! `input_strfile` (`src/convrnx.c:260`), `open_strfile` (`src/convrnx.c:306`) and
+//! `close_strfile` (`src/convrnx.c:340`), for the UBX format. The decoder and the frame
+//! reader live from the first input to the last, as the raw data of C do, so the state of
+//! the decoder passes from one input to the next.
+//!
+//! One call of [`InputStream::next`] reads one frame and gives the events that it makes,
+//! as one call of C `input_strfile` decodes one message. The caller can stop after a frame
+//! and the decoder holds no later one.
+
+use std::io::{self, Read};
+
+use rtklib2_core::time::Time;
+
+use super::options::{ConvertInput, ConvertOptions, InputFormat};
+use crate::raw::RawEvent;
+use crate::ubx::FrameReader;
+use crate::ubx::decoder::UbxDecoder;
+use crate::ubx::rawx::CodeChoice;
+
+/// Bytes that one read of a source asks for.
+const READ_CHUNK_BYTES: usize = 1 << 16;
+
+/// The decoder, the reader and the open source of the converter input.
+pub(crate) struct InputStream<'a> {
+    reader: FrameReader,
+    decoder: UbxDecoder,
+    source: Option<Box<dyn Read + 'a>>,
+    /// The time of the last epoch (C `str->time`); `None` is C time 0.
+    time: Option<Time>,
+    /// The first time that the stream had after a read (C `str->tstart`).
+    first_time: Option<Time>,
+}
+
+impl<'a> InputStream<'a> {
+    /// A stream with no input open and no time. The decoder takes the code choice of the
+    /// receiver options (`-MULTICODE`) and the slot rule of C: one signal for each slot of
+    /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), so pass 1 and the
+    /// replay see the codes and values of the epochs of C (the LLI of two codes of one slot
+    /// can differ: K1 of `crate::ubx::rawx`).
+    pub(crate) fn new(format: InputFormat, options: &ConvertOptions) -> InputStream<'a> {
+        let choice = CodeChoice::from_options(&options.receiver_options);
+        let decoder = match format {
+            InputFormat::Ubx => UbxDecoder::with_slot_rule(choice),
+        };
+        InputStream {
+            reader: FrameReader::new(),
+            decoder,
+            source: None,
+            time: None,
+            first_time: None,
+        }
+    }
+
+    /// Sets the time of the stream (C `str->time=...`, `src/convrnx.c:1325`, `1357`).
+    pub(crate) fn set_time(&mut self, time: Option<Time>) {
+        self.time = time;
+    }
+
+    /// The time of the last epoch that the stream gave, or the time that was set.
+    pub(crate) fn time(&self) -> Option<Time> {
+        self.time
+    }
+
+    /// The first time that the stream had after a call of [`InputStream::next`], also a
+    /// time that was set before it (C `str->tstart`, `src/convrnx.c:298-300`).
+    pub(crate) fn first_time(&self) -> Option<Time> {
+        self.first_time
+    }
+
+    /// The decoder, for the values that it keeps (the GLONASS channels, the Galileo
+    /// ionosphere).
+    pub(crate) fn decoder(&self) -> &UbxDecoder {
+        &self.decoder
+    }
+
+    /// Opens an input from its start; an input that is open is closed first. An input that
+    /// cannot be opened is an error (KD-CS1 of [`crate::convert::scan::scan`]).
+    pub(crate) fn open(&mut self, input: &'a dyn ConvertInput) -> io::Result<()> {
+        self.source = Some(input.open()?);
+        Ok(())
+    }
+
+    /// Closes the input that is open.
+    pub(crate) fn close(&mut self) {
+        self.source = None;
+    }
+
+    /// Reads the next frame and gives the events that its decoding makes (no event for a
+    /// message that gives none), or `None` at the end of the input. An epoch event sets
+    /// the time of the stream. A read error is an error (KD-CS1 of
+    /// [`crate::convert::scan::scan`]).
+    pub(crate) fn next(&mut self) -> io::Result<Option<Vec<RawEvent>>> {
+        let frame = loop {
+            if let Some(frame) = self.reader.next_frame() {
+                break Some(frame);
+            }
+            if !self.read_chunk()? {
+                break None;
+            }
+        };
+        let events = frame.map(|frame| {
+            let mut events = Vec::new();
+            self.decoder.push_frame(&frame, &mut events);
+            events
+        });
+        for event in events.iter().flatten() {
+            if let RawEvent::Epoch(epoch) = event {
+                self.time = Some(epoch.time);
+            }
+        }
+        if self.first_time.is_none() {
+            self.first_time = self.time;
+        }
+        Ok(events)
+    }
+
+    /// Reads bytes of the source into the frame reader; `false` at the end of the input or
+    /// when no input is open.
+    fn read_chunk(&mut self) -> io::Result<bool> {
+        let Some(source) = self.source.as_mut() else {
+            return Ok(false);
+        };
+        let mut chunk = vec![0; READ_CHUNK_BYTES];
+        loop {
+            match source.read(&mut chunk) {
+                Ok(0) => return Ok(false),
+                Ok(count) => {
+                    self.reader.push(&chunk[..count]);
+                    return Ok(true);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
