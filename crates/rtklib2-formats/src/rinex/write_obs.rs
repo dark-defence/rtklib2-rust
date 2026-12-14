@@ -17,8 +17,13 @@
 //!   ASCII.
 //! * KD-O2: version outside 2.10 to 2.12 and 3.00 to 3.05 gives
 //!   [`Error::UnsupportedVersion`]. C writes any number.
-//! * KD-O3: type list that does not fit version, or type text that is not 2 or 3 ASCII
-//!   chars, gives [`Error::ObsTypes`]. C has one list for version 2, takes text as is.
+//! * KD-O3: type lists that do not fit the version give [`Error::ObsTypes`]: a version 3
+//!   list in a header of version 2, or a version 2 list in a header of version 3. C writes
+//!   one list for version 2 (`src/rinex.c:2099-2104`) and any text. A type is an
+//!   [`ObservationType`] or [`ObservationTypeV2`] value; a text that is no such type
+//!   gives [`Error::ObservationType`] when it is parsed. C writes any text, and for a
+//!   kind letter other than `C`, `P`, `L`, `D`, `S` it writes no field
+//!   (`src/rinex.c:2553-2570`), so the later fields of the line move.
 //! * KD-O4: phase shift of every type is 0 (header has no field for it). C takes
 //!   `opt->shift`; `convbin` never sets `phshift`, so `setopt_phshift` does not run
 //!   (`src/convrnx.c:851-853`). Record shift `dL` is 0 too (`src/rinex.c:2550`).
@@ -51,6 +56,7 @@ use super::header_text::{
     write_content_line, write_end_of_header, write_label, write_program_line, write_text_field,
     write_version_line,
 };
+use super::obs_type::{ObservationKind, ObservationType, ObservationTypeV2};
 use crate::Error;
 
 // Module `obs` is private to `rinex`; the converter reads the cap through this path.
@@ -181,10 +187,6 @@ const RADOME_COLUMN: usize = 16;
 /// Width of antenna type buffer of `igsanttype`. C: `buff[21]`, `src/rinex.c:2234`.
 const ANTENNA_TYPE_WIDTH: usize = 20;
 
-/// Fewest and most chars of observation type text. C: `tobs[4]` of `rnxopt_t`,
-/// `src/rtklib.h:1186`; code part read at `tobs[1]` (`src/rinex.c:2427`, `2432`).
-const TYPE_TEXT_LENGTHS: core::ops::RangeInclusive<usize> = 2..=3;
-
 /// Number taken from PRN of SBAS satellite. C: `prn-100`, `src/rinex.c:195`.
 const SBAS_ID_OFFSET: u8 = 100;
 
@@ -241,27 +243,28 @@ const PHASE_SHIFT_REFERENCE: [&[Code]; RNX_NUMSYS] = [
     &[Code::L5A, Code::L9A],
 ];
 
-/// Observation types of header, as texts of C table `tobs`.
+/// Observation types of header, as values of C table `tobs`.
 ///
 /// Version 3 has one list for each system ([`ObsTypes::set`]); version 2 has one list
 /// ([`ObsTypes::set_version2`]). Writer gives [`Error::ObsTypes`] when lists do not fit
-/// version of header (KD-O3). Type text is 3 chars for version 3 (`C1C`) and 2 chars for
-/// version 2 (`C1`).
+/// version of header (KD-O3). A type is an [`ObservationType`] for version 3 (`C1C`) and
+/// an [`ObservationTypeV2`] for version 2 (`C1`).
 ///
 /// ```
 /// use rtklib2_core::sat::System;
 /// use rtklib2_formats::rinex::ObsTypes;
 ///
 /// let mut types = ObsTypes::new();
-/// types.set(System::Gps, vec!["C1C".to_string(), "L1C".to_string()]);
+/// types.set(System::Gps, Vec::from(["C1C".parse()?, "L1C".parse()?]));
+/// # Ok::<(), rtklib2_formats::Error>(())
 /// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObsTypes {
     /// One list of version 2.
-    version2: Vec<String>,
+    version2: Vec<ObservationTypeV2>,
     /// Lists of version 3, in order of `RNX_SYSTEMS`.
-    by_system: [Vec<String>; RNX_NUMSYS],
+    by_system: [Vec<ObservationType>; RNX_NUMSYS],
 }
 
 impl ObsTypes {
@@ -271,7 +274,7 @@ impl ObsTypes {
     }
 
     /// Sets list of system for header of version 3. Old list of system is replaced.
-    pub fn set(&mut self, system: System, types: Vec<String>) {
+    pub fn set(&mut self, system: System, types: Vec<ObservationType>) {
         if let Some(index) = rnx_index(system)
             && let Some(slot) = self.by_system.get_mut(index)
         {
@@ -280,22 +283,50 @@ impl ObsTypes {
     }
 
     /// Sets one list of header of version 2. Old list is replaced.
-    pub fn set_version2(&mut self, types: Vec<String>) {
+    pub fn set_version2(&mut self, types: Vec<ObservationTypeV2>) {
         self.version2 = types;
     }
 
     /// List of system of version 3.
-    fn list3(&self, index: usize) -> &[String] {
+    fn list3(&self, index: usize) -> &[ObservationType] {
         self.by_system.get(index).map_or(&[], Vec::as_slice)
     }
 
     /// List that version uses for table position `index`: version 2 list for every system
     /// of version 2 (C `m=RNX_SYS_GPS`, `src/rinex.c:2497`, `2530`).
-    fn list(&self, version: u16, index: usize) -> &[String] {
-        if version <= VERSION_2_LAST {
-            &self.version2
-        } else {
-            self.list3(index)
+    fn list(&self, version: u16, index: usize) -> impl Iterator<Item = HeaderType> + '_ {
+        let is_v2 = version <= VERSION_2_LAST;
+        let list_2: &[ObservationTypeV2] = if is_v2 { &self.version2 } else { &[] };
+        let list_3: &[ObservationType] = if is_v2 { &[] } else { self.list3(index) };
+        list_2
+            .iter()
+            .map(|&tobs| HeaderType::V2(tobs))
+            .chain(list_3.iter().map(|&tobs| HeaderType::V3(tobs)))
+    }
+}
+
+/// One type of a header list, of the version of the header.
+#[derive(Clone, Copy)]
+enum HeaderType {
+    V2(ObservationTypeV2),
+    V3(ObservationType),
+}
+
+impl HeaderType {
+    /// What the type measures.
+    fn kind(self) -> ObservationKind {
+        match self {
+            HeaderType::V2(tobs) => tobs.kind(),
+            HeaderType::V3(tobs) => tobs.kind(),
+        }
+    }
+
+    /// Whether signal fills the type. C: `obsindex`, `src/rinex.c:2386-2432`. Version 3:
+    /// code text equal (`2430-2432`).
+    fn matches(self, version: u16, system: System, code: Code) -> bool {
+        match self {
+            HeaderType::V2(tobs) => matches_version_2(version, system, code, tobs),
+            HeaderType::V3(tobs) => code == tobs.code(),
         }
     }
 }
@@ -415,7 +446,7 @@ pub(crate) fn rinex_satellite_id(satellite: Satellite) -> String {
     }
 }
 
-/// Checks version, lists of types and their texts. KD-O2, KD-O3.
+/// Checks version and lists of types. KD-O2, KD-O3.
 fn check_header(header: &ObsHeader) -> Result<(), Error> {
     let version = header.version;
     check_version(version)?;
@@ -430,18 +461,6 @@ fn check_header(header: &ObsHeader) -> Result<(), Error> {
         return Err(Error::ObsTypes {
             reason: "version 2 list in a header of version 3",
         });
-    }
-    let all = header
-        .types
-        .version2
-        .iter()
-        .chain(header.types.by_system.iter().flatten());
-    for text in all {
-        if !text.is_ascii() || !TYPE_TEXT_LENGTHS.contains(&text.len()) {
-            return Err(Error::ObsTypes {
-                reason: "an observation type is not 2 or 3 ASCII chars",
-            });
-        }
     }
     Ok(())
 }
@@ -510,19 +529,22 @@ fn igs_antenna_type(anttype: &str) -> String {
 
 /// Type text of header line: BeiDou B2 is named B1 in version 3.02. C:
 /// `src/rinex.c:2132-2134`, `2169-2171`.
-fn printed_type(version: u16, index: usize, tobs: &str) -> String {
+fn printed_type(version: u16, index: usize, tobs: ObservationType) -> String {
     let is_beidou = RNX_SYSTEMS.get(index) == Some(&System::BeiDou);
-    if is_beidou && version == VERSION_GLONASS_LINES && tobs.as_bytes().get(1) == Some(&b'2') {
-        let mut text = tobs.to_string();
-        text.replace_range(1..2, "1");
-        text
+    let code = tobs.code().rinex();
+    if is_beidou && version == VERSION_GLONASS_LINES && code.starts_with('2') {
+        format!(
+            "{}1{}",
+            tobs.kind().letter(),
+            code.get(1..).unwrap_or_default()
+        )
     } else {
         tobs.to_string()
     }
 }
 
 /// Version 2 type list. C: `outobstype_ver2`, `src/rinex.c:2092-2111`.
-fn write_types_2(out: &mut impl Write, types: &[String]) -> Result<(), Error> {
+fn write_types_2(out: &mut impl Write, types: &[ObservationTypeV2]) -> Result<(), Error> {
     write!(out, "{:6}", types.len())?;
     for (i, tobs) in types.iter().enumerate() {
         if i > 0 && i % V2_TYPES_PER_LINE == 0 {
@@ -550,7 +572,7 @@ fn write_types_3(out: &mut impl Write, header: &ObsHeader) -> Result<(), Error> 
             continue;
         }
         write!(out, "{}  {:3}", system.letter(), types.len())?;
-        for (j, tobs) in types.iter().enumerate() {
+        for (j, &tobs) in types.iter().enumerate() {
             if j > 0 && j % V3_TYPES_PER_LINE == 0 {
                 out.write_str(V3_CONTINUATION)?;
             }
@@ -577,13 +599,13 @@ fn write_phase_shift(out: &mut impl Write, header: &ObsHeader) -> Result<(), Err
         if !header.systems.contains(&system) || types.is_empty() {
             continue;
         }
-        for tobs in types.iter().filter(|tobs| tobs.starts_with('L')) {
-            let code = tobs.get(1..).and_then(Code::from_rinex);
-            let is_reference = code.is_some_and(|code| {
-                PHASE_SHIFT_REFERENCE
-                    .get(index)
-                    .is_some_and(|list| list.contains(&code))
-            });
+        for &tobs in types
+            .iter()
+            .filter(|tobs| tobs.kind() == ObservationKind::Phase)
+        {
+            let is_reference = PHASE_SHIFT_REFERENCE
+                .get(index)
+                .is_some_and(|list| list.contains(&tobs.code()));
             let printed = printed_type(header.version, index, tobs);
             write!(out, "{} {:>3} ", system.letter(), printed)?;
             if is_reference {
@@ -740,7 +762,8 @@ pub fn write_obs_header(out: &mut impl Write, header: &ObsHeader) -> Result<(), 
 
 /// Whether signal fills version 2 type `tobs`. C: version 2 branch of `obsindex`,
 /// `src/rinex.c:2387-2429`; chain of `else if` keeps its order.
-fn matches_version_2(version: u16, system: System, code: Code, tobs: &str) -> bool {
+fn matches_version_2(version: u16, system: System, code: Code, tobs: ObservationTypeV2) -> bool {
+    let tobs = tobs.as_str();
     let second = tobs.as_bytes().get(1).copied().unwrap_or(0);
     let is_2_12 = version >= VERSION_2_12;
     if tobs == "C1"
@@ -783,17 +806,13 @@ fn obs_index<'a>(
     system: System,
     mask_system: System,
     signals: &'a [SignalObs],
-    tobs: &str,
+    tobs: HeaderType,
 ) -> Option<&'a SignalObs> {
     signals.iter().find(|signal| {
         if header.is_masked(mask_system, signal.code) {
             return false;
         }
-        if header.version <= VERSION_2_LAST {
-            matches_version_2(header.version, system, signal.code, tobs)
-        } else {
-            tobs.get(1..) == Some(signal.code.rinex())
-        }
+        tobs.matches(header.version, system, signal.code)
     })
 }
 
@@ -858,15 +877,15 @@ pub fn write_obs_epoch(
         if !header.systems.contains(&system) || header.excluded.contains(&sat.satellite) {
             continue;
         }
-        let list = header.types.list(version, table);
         // C: version 2 filter takes GPS mask and GPS list (`src/rinex.c:2497-2501`).
         let filter_system = if is_v2 {
             RNX_SYSTEMS[RNX_SYS_GPS]
         } else {
             system
         };
-        let found = list
-            .iter()
+        let found = header
+            .types
+            .list(version, table)
             .any(|tobs| obs_index(header, system, filter_system, &sat.signals, tobs).is_some());
         if !found {
             continue;
@@ -889,7 +908,7 @@ pub fn write_obs_epoch(
         if !is_v2 {
             write!(out, "{:<SATELLITE_ID_WIDTH$}", item.id)?;
         }
-        for (j, tobs) in list.iter().enumerate() {
+        for (j, tobs) in list.enumerate() {
             if is_v2 && j % V2_FIELDS_PER_LINE == 0 {
                 writeln!(out)?;
             }
@@ -898,12 +917,11 @@ pub fn write_obs_epoch(
                 write_field(out, None, None)?;
                 continue;
             };
-            match tobs.as_bytes().first() {
-                Some(b'C' | b'P') => write_field(out, signal.pseudorange, None)?,
-                Some(b'L') => write_field(out, signal.phase, Some(signal.lli))?,
-                Some(b'D') => write_field(out, signal.doppler, None)?,
-                Some(b'S') => write_field(out, signal.snr, None)?,
-                _ => {}
+            match tobs.kind() {
+                ObservationKind::Pseudorange => write_field(out, signal.pseudorange, None)?,
+                ObservationKind::Phase => write_field(out, signal.phase, Some(signal.lli))?,
+                ObservationKind::Doppler => write_field(out, signal.doppler, None)?,
+                ObservationKind::Strength => write_field(out, signal.snr, None)?,
             }
         }
         if !is_v2 {

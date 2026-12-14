@@ -30,11 +30,11 @@ use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 
 use crate::Error;
-use crate::rinex::ObsTypes;
 use crate::rinex::header_text::{
     VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, unsupported_version,
 };
 use crate::rinex::write_obs::{MAX_OBS_TYPES, RNX_NUMSYS, RNX_SYSTEMS};
+use crate::rinex::{ObsTypes, ObservationKind, ObservationType, ObservationTypeV2};
 
 /// First version number of RINEX 4 (`rnxver>=400`, `src/convrnx.c:415`). Not ported
 /// (KD-OT3).
@@ -47,10 +47,6 @@ const FREQUENCY_OPTION_MAX: u8 = 7;
 /// Number of frequency bits of `freqtype` (`FREQTYPE_L1` to `FREQTYPE_L6`,
 /// `src/rtklib.h:309-314`).
 const FREQUENCY_BITS: u8 = 6;
-
-/// Letters of the kinds, in the C order of bits and of types (`type_str`,
-/// `src/convrnx.c:397`).
-const KIND_LETTERS: [char; 4] = ['C', 'L', 'D', 'S'];
 
 /// Minimum length of a mask token (`strlen(p)<4`, `app/consapp/convbin/convbin.c:329`).
 const MASK_TOKEN_MIN_LEN: usize = 4;
@@ -111,14 +107,13 @@ impl ObsKinds {
         }
     }
 
-    /// Whether bit `bit` of the C order (code, phase, Doppler, strength) is set.
-    fn has(self, bit: usize) -> bool {
-        match bit {
-            0 => self.code,
-            1 => self.phase,
-            2 => self.doppler,
-            3 => self.strength,
-            _ => false,
+    /// Whether the kind is set.
+    fn has(self, kind: ObservationKind) -> bool {
+        match kind {
+            ObservationKind::Pseudorange => self.code,
+            ObservationKind::Phase => self.phase,
+            ObservationKind::Doppler => self.doppler,
+            ObservationKind::Strength => self.strength,
         }
     }
 }
@@ -264,40 +259,44 @@ fn version_has_code(version: u16, system_index: usize, code: Code) -> bool {
 /// give `A` and `D`. BeiDou `2I`, `2Q`, `2X` give `2` (all versions). `C1P`, `C1W`,
 /// `C1Y`, `C1N` give `P1`; `C2P`, `C2W`, `C2Y`, `C2N`, `C2D` give `P2`. Every other type
 /// is cut to 2 chars.
-pub fn version2_type(version: u16, system: System, type3: &str) -> String {
-    let rest = type3.get(1..).unwrap_or_default();
-    let first = type3.get(..1).unwrap_or_default();
+pub fn version2_type(version: u16, system: System, type3: ObservationType) -> ObservationTypeV2 {
+    let kind = type3.kind();
+    let code = type3.code();
+    let rest = code.rinex();
     let new_rest = if version >= VERSION_2_12
         && matches!(system, System::Gps | System::Qzss | System::Sbas)
         && rest == "1C"
     {
-        Some("A") // L1C/A, C `src/convrnx.c:128`
+        Some(b'A') // L1C/A, C `src/convrnx.c:128`
     } else if version >= VERSION_2_12
         && matches!(system, System::Gps | System::Qzss)
         && matches!(rest, "1S" | "1L" | "1X")
     {
-        Some("B") // L1C
+        Some(b'B') // L1C
     } else if version >= VERSION_2_12
         && matches!(system, System::Gps | System::Qzss)
         && matches!(rest, "2S" | "2L" | "2X")
     {
-        Some("C") // L2C
+        Some(b'C') // L2C
     } else if version >= VERSION_2_12 && system == System::Glonass && rest == "1C" {
-        Some("A") // L1C/A
+        Some(b'A') // L1C/A
     } else if version >= VERSION_2_12 && system == System::Glonass && rest == "2C" {
-        Some("D") // L2C/A
+        Some(b'D') // L2C/A
     } else if system == System::BeiDou && matches!(rest, "2I" | "2Q" | "2X") {
-        Some("2") // B1_2
+        Some(b'2') // B1_2
     } else {
         None
     };
-    if let Some(rest) = new_rest {
-        return format!("{first}{rest}");
+    let letter = kind.letter() as u8;
+    if let Some(second) = new_rest {
+        return ObservationTypeV2::from_valid(kind, [letter, second]);
     }
-    match type3 {
-        "C1P" | "C1W" | "C1Y" | "C1N" => "P1".to_string(), // L1P, P(Y)
-        "C2P" | "C2W" | "C2Y" | "C2N" | "C2D" => "P2".to_string(), // L2P, P(Y)
-        _ => type3.get(..2).unwrap_or(type3).to_string(),
+    let is_pseudorange = kind == ObservationKind::Pseudorange;
+    let band = rest.as_bytes().first().copied().unwrap_or(b'1');
+    match (is_pseudorange, rest) {
+        (true, "1P" | "1W" | "1Y" | "1N") => ObservationTypeV2::from_valid(kind, *b"P1"), // L1P, P(Y)
+        (true, "2P" | "2W" | "2Y" | "2N" | "2D") => ObservationTypeV2::from_valid(kind, *b"P2"), // L2P, P(Y)
+        _ => ObservationTypeV2::from_valid(kind, [letter, band]),
     }
 }
 
@@ -362,7 +361,7 @@ pub fn select_obs_types(
     }
     let is_version_2 = version <= VERSION_2_LAST;
     let mut types = ObsTypes::new();
-    let mut list_2: Vec<String> = Vec::new();
+    let mut list_2: Vec<ObservationTypeV2> = Vec::new();
     for (index, &system) in RNX_SYSTEMS.iter().enumerate() {
         if !systems.contains(&system) {
             continue;
@@ -373,7 +372,7 @@ pub fn select_obs_types(
             .map(|&(_, code, seen_kinds)| (code, seen_kinds))
             .collect();
         sort_obstype(system, &mut entries);
-        let mut list_3: Vec<String> = Vec::new();
+        let mut list_3: Vec<ObservationType> = Vec::new();
         for (code, seen_kinds) in entries {
             if code.frequency_index(system).is_none()
                 || !frequency_allowed(frequencies, system, code)
@@ -382,16 +381,16 @@ pub fn select_obs_types(
             {
                 continue;
             }
-            for (bit, letter) in KIND_LETTERS.iter().enumerate() {
-                if !kinds.has(bit) || !seen_kinds.has(bit) {
+            for kind in ObservationKind::ALL {
+                if !kinds.has(kind) || !seen_kinds.has(kind) {
                     continue;
                 }
-                let name = format!("{letter}{}", code.rinex());
-                if *letter == 'C' && name.ends_with('N') {
+                let name = ObservationType::new(kind, code);
+                if kind == ObservationKind::Pseudorange && code.rinex().ends_with('N') {
                     continue; // codeless, C `src/convrnx.c:436`
                 }
                 if is_version_2 {
-                    let name = version2_type(version, system, &name);
+                    let name = version2_type(version, system, name);
                     if !list_2.contains(&name) && list_2.len() < MAX_OBS_TYPES {
                         list_2.push(name);
                     }
@@ -424,17 +423,27 @@ mod tests {
         )
     }
 
+    /// Types of version 3 from texts.
+    fn list_3(list: &[&str]) -> Vec<ObservationType> {
+        list.iter()
+            .map(|text| text.parse().expect("a type of version 3"))
+            .collect()
+    }
+
     /// Expected `ObsTypes` of version 3 with one system list.
     fn types_3(system: System, list: &[&str]) -> ObsTypes {
         let mut types = ObsTypes::new();
-        types.set(system, list.iter().map(|text| text.to_string()).collect());
+        types.set(system, list_3(list));
         types
     }
 
     /// Expected `ObsTypes` of version 2.
     fn types_2(list: &[&str]) -> ObsTypes {
         let mut types = ObsTypes::new();
-        types.set_version2(list.iter().map(|text| text.to_string()).collect());
+        let names = list
+            .iter()
+            .map(|text| text.parse().expect("a name of version 2"));
+        types.set_version2(names.collect());
         types
     }
 
@@ -491,8 +500,9 @@ mod tests {
             (211, Glo, "C2C", "C2"),
         ];
         for (version, system, type3, expected) in rows {
+            let type3 = type3.parse().expect("a type of version 3");
             assert_eq!(
-                version2_type(version, system, type3),
+                version2_type(version, system, type3).as_str(),
                 expected,
                 "{version} {system:?} {type3}"
             );
@@ -874,7 +884,7 @@ mod tests {
         ];
         let both = [System::Gps, System::Galileo];
         let mut expected = ObsTypes::new();
-        expected.set(System::Gps, vec!["C1C".into(), "L1C".into()]);
+        expected.set(System::Gps, list_3(&["C1C", "L1C"]));
         // `-f 1`: only index 0.
         let one = select_obs_types(
             304,
@@ -887,14 +897,8 @@ mod tests {
         assert_eq!(one.unwrap(), expected);
         // `-f 2`: GPS L1C, L2W and Galileo L1X, L7Q (E5b has index 1).
         let mut expected = ObsTypes::new();
-        expected.set(
-            System::Gps,
-            ["C1C", "L1C", "C2W", "L2W"].map(String::from).to_vec(),
-        );
-        expected.set(
-            System::Galileo,
-            ["C1X", "L1X", "C7Q", "L7Q"].map(String::from).to_vec(),
-        );
+        expected.set(System::Gps, list_3(&["C1C", "L1C", "C2W", "L2W"]));
+        expected.set(System::Galileo, list_3(&["C1X", "L1X", "C7Q", "L7Q"]));
         let two = select_obs_types(304, &seen, &both, 2, &SignalMask::new(), kinds("CL"));
         assert_eq!(two.unwrap(), expected);
         // `-f 7` equals `-f 6`.
@@ -905,19 +909,16 @@ mod tests {
         let mask = SignalMask::only("GL1C,EL7Q").unwrap();
         let masked = select_obs_types(304, &seen, &both, 6, &mask, kinds("CL")).unwrap();
         let mut expected = ObsTypes::new();
-        expected.set(System::Gps, vec!["C1C".into(), "L1C".into()]);
-        expected.set(System::Galileo, vec!["C7Q".into(), "L7Q".into()]);
+        expected.set(System::Gps, list_3(&["C1C", "L1C"]));
+        expected.set(System::Galileo, list_3(&["C7Q", "L7Q"]));
         assert_eq!(masked, expected);
         // `-nomask GL2W,EL1X` on the default mask.
         let mut mask = SignalMask::new();
         mask.remove("GL2W,EL1X").unwrap();
         let removed = select_obs_types(304, &seen, &both, 6, &mask, kinds("CL")).unwrap();
         let mut expected = ObsTypes::new();
-        expected.set(
-            System::Gps,
-            ["C1C", "L1C", "C5Q", "L5Q"].map(String::from).to_vec(),
-        );
-        expected.set(System::Galileo, ["C7Q", "L7Q"].map(String::from).to_vec());
+        expected.set(System::Gps, list_3(&["C1C", "L1C", "C5Q", "L5Q"]));
+        expected.set(System::Galileo, list_3(&["C7Q", "L7Q"]));
         assert_eq!(removed, expected);
     }
 

@@ -25,7 +25,8 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
-    ObsHeader, ObsTypes, read_obs_file, run_date_text, write_obs_epoch, write_obs_header,
+    ObsHeader, ObsTypes, ObservationType, ObservationTypeV2, read_obs_file, run_date_text,
+    write_obs_epoch, write_obs_header,
 };
 
 /// Stored C files of section 19 (obs and nav files).
@@ -55,7 +56,7 @@ struct CText {
 fn c_text_211(name: &str) -> CText {
     let parsed = convbin::read_obs_211(&stored(name));
     let mut types = ObsTypes::new();
-    types.set_version2(parsed.types.clone());
+    types.set_version2(parsed.types.iter().map(|text| name2(text)).collect());
     let order = parsed.epochs.iter().map(|e| e.satellites.clone()).collect();
     CText { types, order }
 }
@@ -67,7 +68,7 @@ fn c_text_304(name: &str, version_text: &str) -> CText {
     let parsed = convbin::parse_obs_304(&text).expect("parse stored C file");
     let mut types = ObsTypes::new();
     for (system, list) in &parsed.types {
-        types.set(*system, list.clone());
+        types.set(*system, list.iter().map(|text| type3(text)).collect());
     }
     let order = parsed.epochs.iter().map(|e| e.satellites.clone()).collect();
     CText { types, order }
@@ -243,18 +244,33 @@ fn right(text: &str, width: usize) -> String {
     format!("{text:>width$}")
 }
 
+/// Type of version 3 from its text.
+fn type3(text: &str) -> ObservationType {
+    text.parse().expect("a type of version 3")
+}
+
+/// Name of version 2 from its text.
+fn name2(text: &str) -> ObservationTypeV2 {
+    text.parse().expect("a name of version 2")
+}
+
+/// List of types of version 3 from texts.
+fn list3(list: &[&str]) -> Vec<ObservationType> {
+    list.iter().map(|text| type3(text)).collect()
+}
+
 /// Types of version 3 from list of systems and their type texts.
 fn types3(lists: &[(System, &[&str])]) -> ObsTypes {
     let mut types = ObsTypes::new();
     for (system, list) in lists {
-        types.set(*system, list.iter().map(|text| text.to_string()).collect());
+        types.set(*system, list3(list));
     }
     types
 }
 
 fn types2(list: &[&str]) -> ObsTypes {
     let mut types = ObsTypes::new();
-    types.set_version2(list.iter().map(|text| text.to_string()).collect());
+    types.set_version2(list.iter().map(|text| name2(text)).collect());
     types
 }
 
@@ -553,12 +569,12 @@ fn version_3_type_lines() {
 fn version_3_type_lists_follow_c_order() {
     let label = "SYS / # / OBS TYPES";
     let mut types = ObsTypes::new();
-    types.set(System::BeiDou, vec!["C2I".to_string()]);
-    types.set(System::Galileo, vec!["C1X".to_string(), "L1X".to_string()]);
-    types.set(System::Gps, vec!["C1C".to_string()]);
-    types.set(System::Glonass, vec!["C1C".to_string()]);
+    types.set(System::BeiDou, list3(&["C2I"]));
+    types.set(System::Galileo, list3(&["C1X", "L1X"]));
+    types.set(System::Gps, list3(&["C1C"]));
+    types.set(System::Glonass, list3(&["C1C"]));
     types.set(System::Qzss, Vec::new());
-    types.set(System::Sbas, vec!["C1C".to_string()]);
+    types.set(System::Sbas, list3(&["C1C"]));
     let mut h = header(304, types);
     // GLONASS and SBAS are not in header.
     h.systems = vec![System::BeiDou, System::Galileo, System::Gps, System::Qzss];
@@ -652,17 +668,9 @@ fn time_lines() {
 fn phase_shift_lines() {
     let label = "SYS / PHASE SHIFT";
     let mut types = ObsTypes::new();
-    types.set(
-        System::Gps,
-        ["C1C", "L1C", "L2W", "L5X", "LZZ"]
-            .map(String::from)
-            .to_vec(),
-    );
-    types.set(System::Galileo, ["L1B", "L1X"].map(String::from).to_vec());
-    types.set(
-        System::BeiDou,
-        ["L2I", "L2X", "L7I"].map(String::from).to_vec(),
-    );
+    types.set(System::Gps, list3(&["C1C", "L1C", "L2W", "L5X"]));
+    types.set(System::Galileo, list3(&["L1B", "L1X"]));
+    types.set(System::BeiDou, list3(&["L2I", "L2X", "L7I"]));
     let systems = vec![System::Gps, System::Galileo, System::BeiDou];
     let mut h = header(301, types);
     h.systems = systems;
@@ -670,7 +678,6 @@ fn phase_shift_lines() {
         l80("G L1C", label),
         l80("G L2W  0.00000", label),
         l80("G L5X  0.00000", label),
-        l80("G LZZ  0.00000", label),
         l80("E L1B", label),
         l80("E L1X  0.00000", label),
         l80("C L2I", label),
@@ -684,7 +691,6 @@ fn phase_shift_lines() {
         l80("G L1C", label),
         l80("G L2W  0.00000", label),
         l80("G L5X  0.00000", label),
-        l80("G LZZ  0.00000", label),
         l80("E L1B", label),
         l80("E L1X  0.00000", label),
         l80("C L1I", label),
@@ -826,22 +832,16 @@ fn unsupported_versions() {
     }
 }
 
-/// Lists of types that do not fit version, and type text that is not 2 or 3 ASCII chars,
-/// give `Error::ObsTypes` and nothing is written (KD-O3 of
-/// `rtklib2_formats::rinex::write_obs`).
+/// Lists of types that do not fit version give `Error::ObsTypes` and nothing is written
+/// (KD-O3 of `rtklib2_formats::rinex::write_obs`).
 #[test]
 fn obs_types_that_do_not_fit() {
     let mut cases = vec![
         header(211, types3(&[(System::Gps, &["C1C"])])),
         header(304, types2(&["C1"])),
-        header(304, types3(&[(System::Gps, &["C"])])),
-        header(304, types3(&[(System::Gps, &["C1CX"])])),
-        header(211, types2(&["C\u{e9}"])),
     ];
     // List of version 3 for system that header does not write is also checked.
-    let mut other = header(304, types3(&[(System::Glonass, &["C1CX"])]));
-    other.systems = vec![System::Gps];
-    cases.push(other);
+    cases.push(header(211, types3(&[(System::Glonass, &["C1C"])])));
     for h in cases {
         let mut text = String::new();
         assert!(matches!(

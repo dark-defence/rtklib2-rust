@@ -36,6 +36,14 @@ pub enum ObservationKind {
 }
 
 impl ObservationKind {
+    /// The kinds in the C order of types and of bits (`type_str`, `src/convrnx.c:397`).
+    pub(crate) const ALL: [ObservationKind; 4] = [
+        ObservationKind::Pseudorange,
+        ObservationKind::Phase,
+        ObservationKind::Doppler,
+        ObservationKind::Strength,
+    ];
+
     /// The letter of the kind in a RINEX 3 type: `C`, `L`, `D` or `S`.
     pub fn letter(self) -> char {
         match self {
@@ -145,6 +153,15 @@ pub struct ObservationTypeV2 {
 }
 
 impl ObservationTypeV2 {
+    /// The name of a kind and two bytes that follow the rule of [`FromStr`]. The caller
+    /// holds the rule; a debug build checks it.
+    pub(crate) fn from_valid(kind: ObservationKind, text: [u8; 2]) -> ObservationTypeV2 {
+        debug_assert!(
+            core::str::from_utf8(&text).is_ok_and(|text| text.parse::<ObservationTypeV2>().is_ok())
+        );
+        ObservationTypeV2 { kind, text }
+    }
+
     /// What the name measures. `C` and `P` give a pseudorange.
     pub fn kind(self) -> ObservationKind {
         self.kind
@@ -201,16 +218,12 @@ mod tests {
         "7D", "7P", "7Z", "8D", "8P", "4A", "4B", "4X", "6D", "6P",
     ];
 
-    const KINDS: [ObservationKind; 4] = [
-        ObservationKind::Pseudorange,
-        ObservationKind::Phase,
-        ObservationKind::Doppler,
-        ObservationKind::Strength,
-    ];
-
     #[test]
     fn kind_letters_follow_c() {
-        let letters: String = KINDS.iter().map(|kind| kind.letter()).collect();
+        let letters: String = ObservationKind::ALL
+            .iter()
+            .map(|kind| kind.letter())
+            .collect();
         assert_eq!(letters, "CLDS");
         assert_eq!(
             ObservationKind::from_letter(b'C'),
@@ -232,14 +245,14 @@ mod tests {
             ObservationKind::from_letter(b'S'),
             Some(ObservationKind::Strength)
         );
-        for letter in [b'X', b'I', b'Z', b'c', b' ', b'0'] {
+        for &letter in b"XIZc 0" {
             assert_eq!(ObservationKind::from_letter(letter), None);
         }
     }
 
     #[test]
     fn observation_type_text_round_trip() {
-        for kind in KINDS {
+        for kind in ObservationKind::ALL {
             for text in OBSCODES {
                 let code = Code::from_rinex(text).expect("code of the C table");
                 let value = ObservationType::new(kind, code);
