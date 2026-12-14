@@ -599,6 +599,112 @@ const P2_24: f64 = 1.0 / 16_777_216.0;
 const P2_29: f64 = 1.0 / 536_870_912.0;
 const P2_31: f64 = 1.0 / 2_147_483_648.0;
 
+/// The field widths and units of one of the messages MSM4 to MSM7 (the four C decoders differ
+/// only in these).
+struct Layout {
+    /// Width of the pseudorange field of a cell and its unit (times `RANGE_MS`).
+    pseudorange_bits: usize,
+    pseudorange_step: f64,
+    /// Width of the phase range field of a cell and its unit (times `RANGE_MS`).
+    phase_bits: usize,
+    phase_step: f64,
+    /// Width of the lock time field.
+    lock_bits: usize,
+    /// Width of the signal to noise field and its unit.
+    cnr_bits: usize,
+    cnr_step: f64,
+    /// The message has the extended information and the phase range rates (MSM5, MSM7).
+    rates: bool,
+}
+
+/// MSM4: `decode_msm4` (`src/rtcm3.c:2367-2419`).
+const MSM4: Layout = Layout {
+    pseudorange_bits: 15,
+    pseudorange_step: P2_24,
+    phase_bits: 22,
+    phase_step: P2_29,
+    lock_bits: 4,
+    cnr_bits: 6,
+    cnr_step: 1.0,
+    rates: false,
+};
+
+/// MSM5: `decode_msm5` (`src/rtcm3.c:2421-2487`).
+const MSM5: Layout = Layout {
+    rates: true,
+    ..MSM4
+};
+
+/// MSM6: `decode_msm6` (`src/rtcm3.c:2489-2541`).
+const MSM6: Layout = Layout {
+    pseudorange_bits: 20,
+    pseudorange_step: P2_29,
+    phase_bits: 24,
+    phase_step: P2_31,
+    lock_bits: 10,
+    cnr_bits: 10,
+    cnr_step: 0.0625,
+    rates: false,
+};
+
+/// MSM7: `decode_msm7` (`src/rtcm3.c:2543-2615`).
+const MSM7: Layout = Layout {
+    rates: true,
+    ..MSM6
+};
+
+impl Layout {
+    /// Bits of the data of one satellite: 18 for MSM4 and MSM6, 36 for MSM5 and MSM7 (the
+    /// size checks `nsat*18`, `nsat*36`, `src/rtcm3.c:2378`, `2433`, `2500`, `2555`).
+    fn satellite_bits(&self) -> usize {
+        let rates = if self.rates {
+            EXTENDED_BITS + RATE_BITS
+        } else {
+            0
+        };
+        RANGE_BITS + RANGE_FINE_BITS + rates
+    }
+
+    /// Bits of the data of one cell: 48, 63, 65 and 80 (`ncell*48`, `63`, `65`, `80`).
+    fn cell_bits(&self) -> usize {
+        let rate = if self.rates { FINE_RATE_BITS } else { 0 };
+        self.pseudorange_bits + self.phase_bits + self.lock_bits + HALF_BITS + self.cnr_bits + rate
+    }
+}
+
+/// The value of a signed field that means "invalid": the most negative one (`-16384` for 15
+/// bits, `-2097152` for 22, `-8192` for 14, `-524288` for 20, `-8388608` for 24).
+fn invalid_field(bits: usize) -> i32 {
+    -(1 << (bits - 1))
+}
+
+/// Reads the fields of a message; a field that is not inside the message is a length error.
+struct Reader<'a> {
+    cursor: Cursor<'a>,
+    number: u16,
+}
+
+impl Reader<'_> {
+    fn unsigned(&mut self, bits: usize) -> Result<u32, Error> {
+        self.cursor
+            .unsigned(bits)
+            .ok_or_else(|| length_error(self.number))
+    }
+
+    fn signed(&mut self, bits: usize) -> Result<i32, Error> {
+        self.cursor
+            .signed(bits)
+            .ok_or_else(|| length_error(self.number))
+    }
+
+    /// A signed field of a cell: its value times `step` times `RANGE_MS`, or `None` for the
+    /// invalid value.
+    fn range_field(&mut self, bits: usize, step: f64) -> Result<Option<f64>, Error> {
+        let value = self.signed(bits)?;
+        Ok((value != invalid_field(bits)).then(|| f64::from(value) * step * RANGE_MS))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
