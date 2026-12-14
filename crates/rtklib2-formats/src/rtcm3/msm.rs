@@ -32,9 +32,13 @@ use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use super::obs::SLOTS;
 use crate::Error;
 use crate::navmsg::bits::Cursor;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use rtklib2_core::sat::System;
+use rtklib2_core::consts::CLIGHT;
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
+use rtklib2_core::time::Time;
 
 /// Number of frequency slots that hold the signals of the first priority (`NFREQ`,
 /// `src/rtklib.h:158-160`; the reference build sets 4, as `SLOTS` of `obs.rs`).
@@ -240,7 +244,7 @@ impl Rtcm3Decoder {
     fn decode_msm_head(&mut self, frame: &Rtcm3Frame, system: System) -> Result<MsmHead, Error> {
         let number = frame.number();
         if self.obs_complete {
-            self.clear_obs();
+            self.clear_msm_obs();
         }
         if BODY_POS + HEAD_BITS > frame.bit_len() {
             return Err(length_error(number));
@@ -302,6 +306,124 @@ impl Rtcm3Decoder {
             cells,
             end: start + cell_total,
         })
+    }
+}
+
+/// The number added to the satellite id of QZSS to get the PRN: `MINPRNQZS-1`
+/// (`src/rtcm3.c:2219`).
+const QZSS_PRN_OFFSET: u16 = 192;
+
+/// The number added to the satellite id of SBAS to get the PRN: `MINPRNSBS-1`
+/// (`src/rtcm3.c:2220`).
+const SBAS_PRN_OFFSET: u16 = 119;
+
+/// The channel that stands for "no channel known" (`fcn=-8`, `src/rtcm3.c:2234`).
+const NO_CHANNEL: i32 = -8;
+
+/// Offset of the extended information of a GLONASS satellite to its channel: the field holds
+/// the channel plus 7 (`fcn=ex[i]-7`, `src/rtcm3.c:2236`).
+const CHANNEL_OFFSET: i32 = 7;
+
+/// The largest extended information that is a channel: 14 and 15 mean "not known"
+/// (`ex[i]<=13`, `src/rtcm3.c:2235`).
+const MAX_CHANNEL_FIELD: u32 = 13;
+
+/// The lowest channel for which C takes a frequency: a lower value gives 0 (`fcn<-7`,
+/// `src/rtcm3.c:2252`).
+const MIN_CHANNEL: i32 = -7;
+
+/// Two times of an epoch are the same when they differ by at most this (s) (`fabs(tt)>1E-9`,
+/// `src/rtcm3.c:2224`).
+const SAME_TIME: f64 = 1e-9;
+
+/// The value of the flag "half-cycle ambiguity" in the LLI (`half[j]?2:0`, `src/rtcm3.c:2268`).
+const HALF_CYCLE_LLI: u8 = 2;
+
+/// The MSM state that C keeps in the record of the epoch: the Doppler of a signal (`D`,
+/// `src/rtcm3.c:2263-2266`). The record of the epoch has no field for it, so it is kept here
+/// with the time of the record that it belongs to. A value is used only for a record of the
+/// same time.
+#[derive(Clone, Debug, Default)]
+pub(super) struct MsmState {
+    doppler: BTreeMap<(Satellite, usize), (Time, f64)>,
+}
+
+/// The values of the satellites and the cells of one message, as the arrays of C
+/// `decode_msm4` to `decode_msm7`. A value that the message marks as invalid is `None` (C
+/// `-1E16`); the range of a satellite is 0 when it is invalid.
+#[derive(Debug)]
+struct MsmValues {
+    /// Range of each satellite in m (C `r`).
+    range: Vec<f64>,
+    /// The phase range rate of each satellite and of each cell: MSM5 and MSM7 only.
+    rates: Option<Rates>,
+    /// The extended information of each satellite (C `ex`): MSM5 and MSM7 only.
+    extended: Option<Vec<u32>>,
+    /// Pseudorange of each cell in m, before the range of the satellite is added (C `pr`).
+    pseudorange: Vec<Option<f64>>,
+    /// Phase range of each cell in m (C `cp`).
+    phase: Vec<Option<f64>>,
+    /// Signal to noise ratio of each cell (C `cnr`).
+    cnr: Vec<f64>,
+    /// Lock time indicator of each cell (C `lock`).
+    lock: Vec<u16>,
+    /// Half-cycle ambiguity flag of each cell (C `half`).
+    half: Vec<bool>,
+}
+
+/// The phase range rates of MSM5 and MSM7 (C `rr` and `rrf`).
+#[derive(Debug)]
+struct Rates {
+    /// The rate of each satellite in m/s; 0 when invalid (C `rr`).
+    satellite: Vec<f64>,
+    /// The fine rate of each cell in m/s (C `rrf`).
+    cell: Vec<Option<f64>>,
+}
+
+/// The satellite of the id of a mask: C `prn=h->sats[i]`, plus the offset of QZSS and SBAS,
+/// then `satno` (`src/rtcm3.c:2218-2222`). `None` when C `satno` gives 0.
+fn satellite_of(system: System, id: u8) -> Option<Satellite> {
+    let offset = match system {
+        System::Qzss => QZSS_PRN_OFFSET,
+        System::Sbas => SBAS_PRN_OFFSET,
+        _ => 0,
+    };
+    let prn = u8::try_from(u16::from(id) + offset).ok()?;
+    Satellite::new(system, prn).ok()
+}
+
+impl Rtcm3Decoder {
+    /// Empties the epoch under construction (C `rtcm->obs.n=rtcm->obsflag=0`) and the
+    /// Doppler values that belong to it.
+    fn clear_msm_obs(&mut self) {
+        self.clear_obs();
+        self.msm.doppler.clear();
+    }
+
+    /// The channel number of the GLONASS satellite with the mask id `id` (C `fcn`,
+    /// `src/rtcm3.c:2232-2247`). First the extended information of the message: a value of 13
+    /// or less is the channel plus 7, and it is stored when the table has none. Else the
+    /// channel of the stored GLONASS ephemeris, else the stored channel. -8 when none is
+    /// known. The ephemeris and the stored channel need a satellite with a number.
+    fn glonass_slot_channel(
+        &mut self,
+        id: u8,
+        satellite: Option<Satellite>,
+        extended: Option<u32>,
+    ) -> i32 {
+        if let Some(field) = extended.filter(|&field| field <= MAX_CHANNEL_FIELD) {
+            // at most 13, so it fits an i32
+            let channel = field as i32 - CHANNEL_OFFSET;
+            self.store_glonass_channel(id, channel);
+            return channel;
+        }
+        let Some(satellite) = satellite else {
+            return NO_CHANNEL;
+        };
+        if let Some(ephemeris) = self.glonass_ephemeris(id) {
+            return ephemeris.channel;
+        }
+        self.glonass_channel(satellite).unwrap_or(NO_CHANNEL)
     }
 }
 
