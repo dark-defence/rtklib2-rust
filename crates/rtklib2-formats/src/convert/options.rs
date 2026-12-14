@@ -75,3 +75,93 @@ pub struct HeaderFields {
     /// Antenna delta, height, east and north (m) (`antdel`).
     pub antenna_delta: [f64; 3],
 }
+
+/// The options of the converter. See the module documentation.
+///
+/// Build it with [`ConvertOptions::default`] and set the fields by assignment.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConvertOptions {
+    /// RINEX version number, 210 to 212 or 300 to 305 (`rnxver`).
+    pub version: u16,
+    /// Systems to convert (`navsys`). The scan limits them by the version first
+    /// (`convrnx`, `src/convrnx.c:1479-1484`).
+    pub systems: Vec<System>,
+    /// Satellites that are not written (`exsats`).
+    pub excluded: Vec<Satellite>,
+    /// Start time (`ts`); `None` keeps all from the start of the input.
+    pub start: Option<Time>,
+    /// End time (`te`); `None` keeps all up to the end of the input.
+    pub end: Option<Time>,
+    /// Interval of the epochs to write (s) (`tint`); `None` or 0 keeps all.
+    pub interval: Option<f64>,
+    /// Tolerance of the time tests (s) (`ttol`). 0 or less gives the default 0.025 s in
+    /// the epoch screen only (`screent_ttol`, `src/convrnx.c:1025`).
+    pub tolerance: f64,
+    /// Number of the frequencies (`-f`, `nf`), 1 to 7. The scan limits it to 2 for
+    /// version 2.10 and below (`src/convrnx.c:1487`).
+    pub frequencies: u8,
+    /// Signal mask (`mask`).
+    pub mask: SignalMask,
+    /// Kinds of the observation types to write (`obstype`).
+    pub kinds: ObsKinds,
+    /// Whether the navigation header holds the ionosphere (`outiono`, option `-oi`).
+    pub ionosphere: bool,
+    /// Receiver options (`rcvopt`, option `-ro`), for example `-MULTICODE`.
+    pub receiver_options: String,
+    /// GLONASS channels given by the user, as slot number and channel (`glofcn`, option
+    /// `--glofcn`).
+    pub glonass_channels: Vec<(u8, i32)>,
+    /// Header texts and numbers.
+    pub header: HeaderFields,
+    /// Program name of the header (`prog`).
+    pub program: String,
+    /// Run by of the header (`runby`).
+    pub run_by: String,
+    /// Date text of the header (`date`); [`run_date_text`](crate::rinex::run_date_text)
+    /// gives the C text.
+    pub date: String,
+}
+
+impl Default for ConvertOptions {
+    fn default() -> ConvertOptions {
+        ConvertOptions {
+            version: DEFAULT_VERSION,
+            systems: vec![
+                System::Gps,
+                System::Glonass,
+                System::Galileo,
+                System::Qzss,
+                System::Sbas,
+                System::BeiDou,
+                System::Navic,
+            ],
+            excluded: Vec::new(),
+            start: None,
+            end: None,
+            interval: None,
+            tolerance: DEFAULT_TOLERANCE_S,
+            frequencies: DEFAULT_FREQUENCIES,
+            mask: SignalMask::new(),
+            kinds: ObsKinds::new(true, true, false, false),
+            ionosphere: false,
+            receiver_options: String::new(),
+            glonass_channels: Vec::new(),
+            header: HeaderFields::default(),
+            program: String::new(),
+            run_by: String::new(),
+            date: String::new(),
+        }
+    }
+}
+
+/// RINEX version of `convbin` without `-v` (`opt->rnxver=304`,
+/// `app/consapp/convbin/convbin.c:433`).
+const DEFAULT_VERSION: u16 = 304;
+
+/// Time tolerance of `convbin` (`opt->ttol=0.005`, `app/consapp/convbin/convbin.c:436`).
+const DEFAULT_TOLERANCE_S: f64 = 0.005;
+
+/// Number of frequencies of `convbin` without `-f` (`nf=6`,
+/// `app/consapp/convbin/convbin.c:430`).
+const DEFAULT_FREQUENCIES: u8 = 6;
