@@ -13,6 +13,13 @@ use core::fmt;
 /// C: `14` in `getcodepri`, `src/rtkcmn.c:839`.
 const TOP_PRIORITY: u8 = 14;
 
+/// The priority of a code that a code option chose. C: `15` in `getcodepri`,
+/// `src/rtkcmn.c:836`.
+const CHOSEN_PRIORITY: u8 = 15;
+
+/// Number of band digits of the RINEX codes, `1` to `9`: one slot of a code option.
+const BAND_COUNT: usize = 9;
+
 /// Number of frequency indexes in a row of `codepris`. C: `MAXFREQ`, `src/rtklib.h:101`.
 const MAX_FREQ: usize = 6;
 
@@ -303,14 +310,90 @@ impl Code {
     /// The letters of each system and frequency index are the table `codepris`
     /// (`src/rtkcmn.c:269-278`); the earlier the letter, the higher the priority.
     /// `None` replaces the C result `0` for a code that the table does not list
-    /// and for a code with no frequency in the system. The code options of C
-    /// (`-GL1C`) are not supported.
+    /// and for a code with no frequency in the system. For the code options of C
+    /// (`-GL1C`) use [`Code::priority_with`].
     pub fn priority(self, system: System) -> Option<u8> {
         let index = self.frequency_index(system)?;
         let attribute = char::from(*self.rinex().as_bytes().get(1)?);
         let letters = CODE_PRIORITIES.get(priority_row(system))?.get(index)?;
         let position = u8::try_from(letters.find(attribute)?).ok()?;
         TOP_PRIORITY.checked_sub(position)
+    }
+
+    /// The priority of the code with code options. C: `getcodepri` with its option
+    /// text, `src/rtkcmn.c:814-840`.
+    ///
+    /// A code with no frequency index in the system gives `None` (C 830). When
+    /// `options` chose a code for the band of this code, the chosen code gives
+    /// `Some(15)` and every other code of the band gives `None` (C 836). Without a
+    /// chosen code of the band the result is [`Code::priority`] (C 839).
+    pub fn priority_with(self, system: System, options: &CodeOptions) -> Option<u8> {
+        self.frequency_index(system)?;
+        match options.chosen(system, self) {
+            Some(chosen) if chosen == self => Some(CHOSEN_PRIORITY),
+            Some(_) => None,
+            None => self.priority(system),
+        }
+    }
+
+    /// The band digit of the code, `1` to `9`, as an index from 0 to 8. C: `obs[0]`
+    /// of `code2obs`, `src/rtkcmn.c:831`.
+    fn band_slot(self) -> Option<usize> {
+        let digit = usize::from(*self.rinex().as_bytes().first()?);
+        digit
+            .checked_sub(usize::from(b'1'))
+            .filter(|slot| *slot < BAND_COUNT)
+    }
+}
+
+/// Code options of C `getcodepri` (`-GL1C`, `src/rtkcmn.c:820-837`): at most one
+/// chosen code for each system and band. A band with a chosen code gives that code
+/// the priority 15 and every other code of the band the priority 0.
+///
+/// ```
+/// use rtklib2_core::sat::System;
+/// use rtklib2_core::signal::{Code, CodeOptions};
+///
+/// let mut options = CodeOptions::default();
+/// assert!(options.choose(System::Gps, Code::L2X));
+/// assert_eq!(Code::L2X.priority_with(System::Gps, &options), Some(15));
+/// assert_eq!(Code::L2W.priority_with(System::Gps, &options), None);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeOptions {
+    /// The chosen code of each system (row, as `priority_row`) and band slot.
+    chosen: [[Option<Code>; BAND_COUNT]; 7],
+}
+
+impl CodeOptions {
+    /// Chooses `code` for its band in `system`. Gives `false`, and changes nothing,
+    /// when the code has no frequency index in the system or the band has a chosen
+    /// code already.
+    pub fn choose(&mut self, system: System, code: Code) -> bool {
+        if code.frequency_index(system).is_none() {
+            return false;
+        }
+        let Some(slot) = code.band_slot() else {
+            return false;
+        };
+        let Some(place) = self
+            .chosen
+            .get_mut(priority_row(system))
+            .and_then(|row| row.get_mut(slot))
+        else {
+            return false;
+        };
+        if place.is_some() {
+            return false;
+        }
+        *place = Some(code);
+        true
+    }
+
+    /// The code chosen for the band of `code` in `system`, if there is one.
+    fn chosen(&self, system: System, code: Code) -> Option<Code> {
+        let slot = code.band_slot()?;
+        *self.chosen.get(priority_row(system))?.get(slot)?
     }
 }
 
@@ -717,5 +800,72 @@ mod tests {
             Code::L3I.carrier_frequency(System::Glonass, None),
             Some(1.202025E9)
         );
+    }
+
+    // Expected values of the code option tests: `getcodepri`,
+    // reference/RTKLIB-EX/src/rtkcmn.c:814-840 (no option: 839; chosen code: 836).
+
+    /// Empty options give the table priority for every code and system (C 839).
+    #[test]
+    fn default_options_give_the_table_priority() {
+        let options = CodeOptions::default();
+        for system in ALL_SYSTEMS {
+            for code in Code::ALL.iter().copied() {
+                assert_eq!(
+                    code.priority_with(system, &options),
+                    code.priority(system),
+                    "{system:?} {code}"
+                );
+            }
+        }
+    }
+
+    /// GPS `L2X` chosen: `L2X` is 15, the other band 2 code is 0, band 1 is untouched.
+    #[test]
+    fn chosen_code_wins_its_band() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Gps, Code::L2X));
+        assert_eq!(Code::L2X.priority_with(System::Gps, &options), Some(15));
+        assert_eq!(Code::L2W.priority_with(System::Gps, &options), None);
+        assert_eq!(
+            Code::L1C.priority_with(System::Gps, &options),
+            Code::L1C.priority(System::Gps)
+        );
+        // the choice holds for GPS only
+        assert_eq!(
+            Code::L2W.priority_with(System::Qzss, &options),
+            Code::L2W.priority(System::Qzss)
+        );
+    }
+
+    /// `choose` refuses a second code of a band and a band the system lacks.
+    #[test]
+    fn choose_refuses_and_changes_nothing() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Gps, Code::L2X));
+        let before = options;
+        assert!(!options.choose(System::Gps, Code::L2W));
+        assert!(!options.choose(System::Gps, Code::L7I));
+        assert_eq!(options, before);
+    }
+
+    /// SBAS `L1C` and NavIC `L5A` (C 825, 827).
+    #[test]
+    fn sbas_and_navic_options() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Sbas, Code::L1C));
+        assert!(options.choose(System::Navic, Code::L5A));
+        assert_eq!(Code::L1C.priority_with(System::Sbas, &options), Some(15));
+        assert_eq!(Code::L5A.priority_with(System::Navic, &options), Some(15));
+        assert_eq!(Code::L5B.priority_with(System::Navic, &options), None);
+    }
+
+    /// A code with no frequency index in the system gives nothing, with any options (C 830).
+    #[test]
+    fn code_without_index_gives_none() {
+        let mut options = CodeOptions::default();
+        assert!(options.choose(System::Gps, Code::L2X));
+        assert_eq!(Code::L7I.priority_with(System::Gps, &options), None);
+        assert_eq!(Code::L7I.priority_with(System::Glonass, &options), None);
     }
 }

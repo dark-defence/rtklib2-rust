@@ -30,6 +30,7 @@
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
+//! - KD-RC7: [`Rtcm3Options::from_options`].
 //! - KD-RM1: the MSM messages, in the module doc of the source file `rtcm3/msm.rs`.
 //! - KD-RE1 to KD-RE3, KD-RE5: the ephemeris messages, in the module doc of the source file
 //!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
@@ -65,8 +66,10 @@ mod legacy;
 mod obs;
 
 mod msm;
+mod options;
 
 pub use decoder::{Rtcm3Decoder, Rtcm3Output};
 pub use encoder::Rtcm3Encoder;
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
+pub use options::Rtcm3Options;
 pub use station::{DeltaType, StationInfo};
