@@ -51,10 +51,10 @@
 //! whole second (at most about 6e-11 s for the time of week and about 2e-9 s for the
 //! seconds of the year, less at an earlier day end) gives the next day in C at the end of
 //! a day: `%D` 7 at the end of a GPS week, `%n` 366 at the end of a year that is not a
-//! leap year, 367 at the end of a leap year. The first step of [`replace_keywords_span`] comes from the whole seconds of
-//! the start in the same way. C rounds the time of week of the start
-//! (`src/rtkcmn.c:3580-3581`), so a start in that band begins at the next step, and a
-//! span inside the step gives no path.
+//! leap year, 367 at the end of a leap year. The first step of
+//! [`replace_keywords_span`] comes from the whole seconds of the start in the same way.
+//! C rounds the time of week of the start (`src/rtkcmn.c:3580-3581`), so a start in that
+//! band begins at the next step, and a span inside the step gives no path.
 //!
 //! ```
 //! use rtklib2_core::time::Time;
@@ -268,9 +268,9 @@ pub fn replace_keywords_span(
     // floor(tow/step)*step of the whole second of the start, after the carry of KD-KW3
     // (KD-KW4, module doc); tow >= 0 and step is a whole number of seconds.
     let first = tow as i64 / step * step;
-    // Cannot fire: `first` is below 604800 (the time of week of a whole second) and finite;
-    // the range of `from_gps_week` is 1E9.
-    // Kept so that no `unwrap` hides a later change of that range.
+    // Cannot fire: `first` is below 604800 (the time of week of a whole second) and
+    // finite; the range of `from_gps_week` is 1E9. Kept so that no `unwrap` hides a later
+    // change of that range.
     let mut time = Time::from_gps_week(week, first as f64).map_err(|_| Error::PathKeyword {
         reason: REASON_TIME_RANGE,
     })?;
