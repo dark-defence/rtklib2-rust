@@ -4348,9 +4348,10 @@ it with a blank after the last count (src/convrnx.c line 1282), which the lines 
 leave out. O is n[0], the count of epochs that convobs gave to the writer (line 1097).
 N is n[1], the count of records that went to the navigation file: those of convnav and
 the SBAS records of convsbs (lines 1126 to 1191 and 1232 to 1235; status text: showstat,
-lines 1260 to 1285). H is n[3], the count of records that went to the SBAS file (lines
-1236 to 1239). S is n[8], the count of lines of the SBAS message log (lines 1225 to
-1228). showstat leaves out a count of 0 (line 1281).
+lines 1260 to 1285). H is n[3], the count of records that went to the SBAS file: those
+of convnav (lines 1147 to 1150; u10) and of convsbs (lines 1236 to 1239). S is n[8],
+the count of lines of the SBAS message log (lines 1225 to 1228). showstat leaves out a
+count of 0 (line 1281).
   u1  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
   u2  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18
   u3  2008/05/26 05:59:30-05/26 06:03:18: O=115 N=18
