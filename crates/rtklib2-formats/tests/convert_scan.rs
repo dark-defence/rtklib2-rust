@@ -6,8 +6,7 @@
 //! the status lines with the counts are in section 19 of
 //! `testdata/reference/commands.txt`). The tests give the library the options of each
 //! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
-//! whole files, and they are compared with the stored ones, except for the SBAS
-//! navigation records, which the library does not write. The unit tests of the single
+//! whole files, and they are compared with the stored ones. The unit tests of the single
 //! rules are in `src/convert/screen.rs`, `src/convert/options.rs`,
 //! `src/convert/write.rs` and `src/ubx/rawx.rs`; they are no check against C output.
 //!
@@ -23,7 +22,7 @@ use std::path::Path;
 
 use convbin::{
     ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, header_difference, nav_file_difference,
-    obs_file_difference, stored_text, without_sbas_records,
+    obs_file_difference, stored_text,
 };
 use local_record::{
     LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
@@ -187,19 +186,17 @@ fn line_of(text: &str, number: usize) -> &str {
 /// goes by `header_difference` (the line `APPROX POSITION XYZ` within a bound off the
 /// host of the stored output or in a debug build); the numbers of the navigation file are
 /// within one print step of C, and equal in a release build on the host of the stored
-/// output (see `nav_file_difference`). The C navigation text of u1 and u3 goes through
-/// `without_sbas_records`: the library writes no SBAS record. The counts are the ones of
-/// the status lines of the runs (section 19 of `commands.txt`): `O=` and `N=` less the
-/// SBAS records (u1 22 less 4, u3 18 less 2).
+/// output (see `nav_file_difference`). The counts are the ones of the status lines of the
+/// runs (section 19 of `commands.txt`): `O=` and `N=`.
 #[test]
 fn public_files_equal_c() {
     let runs = [
-        ("u1", run_options(304), "ubx_20080526_304", 242, 18, true),
-        ("u2", run_options(211), "ubx_20080526_211", 242, 18, false),
-        ("u3", u3_options(), "ubx_20080526_u3", 115, 16, true),
-        ("u4", u4_options(), "ubx_20080526_u4", 180, 18, false),
+        ("u1", run_options(304), "ubx_20080526_304", 242, 22),
+        ("u2", run_options(211), "ubx_20080526_211", 242, 18),
+        ("u3", u3_options(), "ubx_20080526_u3", 115, 18),
+        ("u4", u4_options(), "ubx_20080526_u4", 180, 18),
     ];
-    for (run, options, stem, epochs, records, has_sbas) in runs {
+    for (run, options, stem, epochs, records) in runs {
         let (obs, nav, counts) = written_files(&options);
         let stored_obs = stored_text(&format!("{stem}.obs"));
         if let Some((line, what)) = obs_file_difference(&obs, &stored_obs) {
@@ -209,12 +206,7 @@ fn public_files_equal_c() {
                 line_of(&stored_obs, line)
             );
         }
-        let stored_nav = stored_text(&format!("{stem}.nav"));
-        let c_nav = if has_sbas {
-            without_sbas_records(&stored_nav)
-        } else {
-            stored_nav
-        };
+        let c_nav = stored_text(&format!("{stem}.nav"));
         if let Some((line, what)) = nav_file_difference(&nav, &c_nav) {
             panic!(
                 "{run} nav file: {what}, line {line}\nwritten: {}\nC:       {}",
@@ -442,7 +434,7 @@ fn local_run_files_equal_c(
     };
     let mut nav_equal = Vec::new();
     for ((_, file), nav) in run.nav_files.iter().zip(navs) {
-        let c_text = without_sbas_records(&local_text(folder, file)?);
+        let c_text = local_text(folder, file)?;
         let written = String::from_utf8(nav).ok()?;
         nav_equal.push(nav_file_difference(&written, &c_text).is_none());
     }
@@ -451,10 +443,8 @@ fn local_run_files_equal_c(
 
 /// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
 /// 2, 6 and 9 (see `local_runs`): the observation file by `obs_file_difference`, the
-/// navigation files by `nav_file_difference` after `without_sbas_records` has taken the
-/// SBAS records out of the C text (the library writes none). The test prints nothing:
-/// each run and file has an assert with a fixed text, and no assert or helper shows a
-/// value.
+/// navigation files by `nav_file_difference`. The test prints nothing: each run and file
+/// has an assert with a fixed text, and no assert or helper shows a value.
 #[test]
 #[ignore = "local data"]
 fn local_convert_write() {

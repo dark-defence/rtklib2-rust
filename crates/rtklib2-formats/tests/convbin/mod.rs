@@ -8,8 +8,8 @@
 //! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
 //! navigation header" and "The default systems of convbin and the header line form" hold
 //! the helpers of the RINEX writer tests and of the converter test. The functions
-//! `obs_file_difference`, `nav_file_difference` and `without_sbas_records` compare a whole
-//! written file with a C file, for pass 2 of the converter.
+//! `obs_file_difference` and `nav_file_difference` compare a whole written file with a C
+//! file, for pass 2 of the converter.
 //!
 //! The ports here are the oracle of the local tests `local_observations`,
 //! `local_navigation`, `local_spp`, `local_glonass_records`, `local_galileo_records`,
@@ -3564,37 +3564,6 @@ pub fn nav_file_difference(written: &str, c_text: &str) -> Option<(usize, &'stat
         return Some((0, "number of lines"));
     }
     None
-}
-
-/// The text of a navigation file without its SBAS records: after `END OF HEADER` each
-/// record whose first line starts with `S` is dropped with its continuation lines (the
-/// lines that start with a blank). Every other byte stays. The library writes no SBAS
-/// record (known difference KD-CW1 in the module doc of `convert/write.rs`), so the C
-/// text goes through this function before the comparison.
-pub fn without_sbas_records(text: &str) -> String {
-    let mut kept: Vec<&str> = Vec::new();
-    let mut in_header = true;
-    let mut dropping = false;
-    for line in text.split('\n') {
-        if in_header {
-            in_header = !line
-                .get(LABEL_AT..)
-                .is_some_and(|rest| rest.starts_with(END_LABEL));
-            kept.push(line);
-            continue;
-        }
-        if line.starts_with(' ') {
-            if !dropping {
-                kept.push(line);
-            }
-            continue;
-        }
-        dropping = line.starts_with('S');
-        if !dropping {
-            kept.push(line);
-        }
-    }
-    kept.join("\n")
 }
 
 /// Asserts that a written header equals the header of a stored C file, by
