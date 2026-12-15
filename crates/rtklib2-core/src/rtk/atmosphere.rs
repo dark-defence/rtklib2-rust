@@ -62,11 +62,12 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// reads both counters also with 1 frequency, where the second stays 0, so it never resets.
 /// Then for each common satellite: a state with the value 0.0 is started with 1E-6 and the
 /// variance `(std*bl/1E4)^2` (588-590), else the process noise `(prn*bl/1E4*cos(el))^2*|tt|`
-/// is added to its variance (592-596). Known difference KD-RK15 of the same documentation:
-/// with a baseline length of 0.0 no state is started. `el` is the elevation of the single
-/// point position of the satellite (the rover one, as in C: the base elevation differs by at
-/// most about the baseline length over the earth radius, 5.2e-4 rad at 3.3 km, which changes
-/// the factor by 1.4e-4 of its value at 15 degrees), 0.0 when it has none (594).
+/// is added to its variance (592-596). Known difference KD-RK15 of the module documentation
+/// of `rtklib2_core::rtk`: with a baseline length of 0.0 no state is started. `el` is the
+/// elevation of the single point position of the satellite (the rover one, as in C: the base
+/// elevation differs by at most about the baseline length over the earth radius, 5.2e-4 rad at
+/// 3.3 km, which changes the factor by 1.4e-4 of its value at 15 degrees), 0.0 when it has
+/// none (594).
 ///
 /// A state value of exactly 0.0 is the mark of a state that is not held, as in C (the filter
 /// leaves out such a state, `src/rtkcmn.c:1485`); a filter result of exactly 0.0 does not
