@@ -6,6 +6,8 @@
 //! RINEX navigation file, one at a time, and compares its frames with the C frames. The
 //! build of `rnx2rtcm`, the run and the rules of the check are in the section "Build of
 //! rnx2rtcm and run for the RTCM 3 ephemeris encoders" of `testdata/reference/commands.txt`.
+//! The test `c_glonass_frames_decode_with_their_own_m_and_ln` decodes the C 1020 frames of
+//! the same file; its expected values are read by hand from the frame bits.
 
 mod common;
 
@@ -35,10 +37,13 @@ const KEPLER_NUMBERS: [u16; 5] = [1019, 1042, 1044, 1045, 1046];
 /// The message that C asks for a GLONASS record (`is_gnav`, `38`, loop at `162-166`).
 const GLONASS_NUMBER: u16 = 1020;
 
+/// The 1020 frames that C wrote.
+const GLONASS_FRAMES: usize = 450;
+
 /// The frames that C wrote, per message number: the count that C prints (`281-288`).
 const C_FRAMES: [(u16, usize); 6] = [
     (1019, 185),
-    (1020, 450),
+    (1020, GLONASS_FRAMES),
     (1042, 458),
     (1044, 132),
     (1045, 1059),
@@ -142,11 +147,11 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
     frames
 }
 
-/// The bytes that the compare uses. A 1020 frame has no CRC (the CRC of the port frames is
-/// checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C `ln`). For a C
-/// frame `ln` is set to the bit 3 of the health of the record that made it, which is 0 for
-/// every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps the `ln` that
-/// the port wrote. Another frame is as it is.
+/// The bytes that the compare uses. For 1020 they leave out the CRC (the CRC of the port
+/// frames is checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C `ln`).
+/// For a C frame `ln` is set to the bit 3 of the health of the record that made it, which
+/// is 0 for every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps the
+/// `ln` that the port wrote. Another frame is as it is.
 fn compared_bytes(number: u16, bytes: &[u8], from_c: bool) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     if number == GLONASS_NUMBER {
@@ -219,7 +224,7 @@ fn eph_frames_equal_c_rnx2rtcm() {
         0,
         "port 1020 frames pass the CRC"
     );
-    assert_eq!(port_frames.len(), 450, "port 1020 frames");
+    assert_eq!(port_frames.len(), GLONASS_FRAMES, "port 1020 frames");
     let c_ln = c_frames
         .iter()
         .filter(|frame| {
@@ -282,5 +287,5 @@ fn c_glonass_frames_decode_with_their_own_m_and_ln() {
         );
         count += 1;
     }
-    assert_eq!(count, 450, "C 1020 frames");
+    assert_eq!(count, GLONASS_FRAMES, "C 1020 frames");
 }

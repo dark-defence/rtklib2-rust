@@ -56,7 +56,7 @@ const GALILEO_WEEK_MODULO: i32 = 4096;
 const LEAP_CYCLE_YEARS: f64 = 4.0;
 
 /// The bit of the health `svh` that holds `ln` of 1020: the bit where the decoder puts it
-/// (`(ln<<3)`, `src/rtcm3.c:938`).
+/// (`ln << 3`, `src/rtcm3.c:938`).
 const LN_BIT: u32 = 3;
 
 /// The reason of the error for a value that is not finite or whose rounded value does not fit
@@ -856,7 +856,8 @@ mod tests {
     /// and `ln` the message bit 230 (RTCM 10403 field order; `src/rtcm3e.c:938-962`), so the
     /// bits 48 and 254 of the frame. The `svh` 8 has `ln` 1 and `Cn_a` 0; C writes 0 and 0.
     /// The `svh` 4 has `ln` 0 and `Cn_a` 1; C writes 1 and 1. A decoded frame has the same
-    /// bits 0 to 3 of `svh`.
+    /// bits 0 to 3 of `svh` and the same `M` 0 (bits 7 and 8 of `flags`); its `NT` 857 has
+    /// the top 2 bits 1, which C reads as `M`.
     #[test]
     fn ln_of_1020_is_bit_3_of_the_health() {
         const CN_A_BIT: usize = 48;
@@ -881,6 +882,7 @@ mod tests {
                 panic!("expected a GLONASS ephemeris");
             };
             assert_eq!(back.svh & 0xF, svh);
+            assert_eq!(back.flags.map(|flags| (flags >> 7) & 3), Some(0), "M");
         }
     }
 

@@ -16,9 +16,10 @@
 //! `galileo_inav_only` (`-GALINAV`) makes 1045 give no data and `galileo_fnav_only`
 //! (`-GALFNAV`) makes 1046 give no data, before any other check.
 //!
-//! One field of a frame does not reach the record, as in C: in 1042 the field AODE is read
-//! over (`src/rtcm3.c:1473`), and `iode` is made from the time of clock
-//! (`src/rtcm3.c:1515`).
+//! Two fields of a frame do not reach the record. In 1020 the day number `NT` is skipped:
+//! the record has no field for it, as C `geph_t` has none (`src/rtklib.h:679-693`; KD-RE6).
+//! In 1042 the field AODE is read over (`src/rtcm3.c:1473`), and `iode` is made from the
+//! time of clock (`src/rtcm3.c:1515`), as in C.
 //!
 //! The field `ttr` of a record is the time of the decoder at the frame, as C sets
 //! `eph.ttr=rtcm->time` (`src/rtcm3.c:873`, `1288`, `1366`, `1447`, `1522`). These decoders
@@ -159,7 +160,7 @@ const BDT_WEEK_MIN: i64 = 1;
 pub(super) const BODY_1020_BITS: usize = 348;
 
 /// Bits of the day number `NT` of 1020, between `FT` and `M` (RTCM 10403 DF129;
-/// `getbitu(...,11)` of the C encoder, `src/rtcm3e.c:968`).
+/// `setbitu(...,11,NT)` of the C encoder, `src/rtcm3e.c:968`).
 const NT_BITS: usize = 11;
 
 /// Metres in a kilometre: the GLONASS position, velocity and acceleration fields are in km,
@@ -1727,12 +1728,12 @@ mod tests {
         }
     }
 
-    /// 1020: the layout of `src/rtcm3.c:895-924` and the rules of `src/rtcm3.c:938-951`. The
+    /// 1020: the layout of `src/rtcm3.c:895-923` and the rules of `src/rtcm3.c:938-951`. The
     /// time of the decoder is GPS week 2000, time of week 100000 s, which is UTC time of week
     /// 99982 s (18 leap seconds), the UTC day starts at 86400 s and the time of day is 13582 s.
     /// `tk` 6:46:30 GLONASS time is 13590 s of the UTC day, so `tof` is GPS time of week
     /// 86400 + 13590 + 18 = 100008 s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS time
-    /// of week 99918 s.
+    /// of week 99918 s. `M` comes after the 11 bits `NT` (KD-RE6), not at `src/rtcm3.c:924`.
     #[test]
     fn decodes_1020_with_the_c_scales() {
         let mut decoder = decoder();
