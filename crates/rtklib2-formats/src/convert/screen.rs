@@ -10,12 +10,8 @@
 //! same functions, so the first and the last time of the header are the times of the
 //! epochs that pass 2 writes.
 
+use crate::DTTOL;
 use rtklib2_core::time::Time;
-
-/// Tolerance of a time difference when the option is 0 or less: `DTTOL` of the build
-/// without `OBS_100HZ` (`src/rtklib.h:260`). `screent_ttol` replaces the option with it
-/// (`src/convrnx.c:1025`).
-const DEFAULT_TOLERANCE_S: f64 = 0.025;
 
 /// Whether a message is skipped because the time of the input is before the start time
 /// (`opt->ts.time&&timediff(str->time,opt->ts)<-opt->ttol`, `src/convrnx.c:775`). No
@@ -58,7 +54,7 @@ pub(crate) fn screen_time(
     tolerance: f64,
 ) -> bool {
     let tolerance = if tolerance <= 0.0 {
-        DEFAULT_TOLERANCE_S
+        DTTOL // src/convrnx.c:1025
     } else {
         tolerance
     };

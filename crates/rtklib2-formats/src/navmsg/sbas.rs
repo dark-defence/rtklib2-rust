@@ -13,6 +13,7 @@
 //! give nothing. The module uses only `core` and `alloc` items.
 
 use super::bits;
+use crate::DTTOL;
 use rtklib2_core::ephemeris::SbasEphemeris;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -22,10 +23,6 @@ pub const MESSAGE_BYTES: usize = 29;
 
 /// Words of a receiver that make an SBAS message (`src/sbas.c:916-923`).
 pub const MESSAGE_WORDS: usize = 8;
-
-/// Tolerance that is added to the time of week before it is cut to whole seconds. C:
-/// `DTTOL`, `src/rtklib.h:260`.
-const DTTOL: f64 = 0.025;
 
 /// Mask of the CRC in the last word (`src/sbas.c:923`).
 const CRC_MASK: u32 = 0xFF_FFFF;

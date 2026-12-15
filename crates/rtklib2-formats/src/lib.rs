@@ -24,6 +24,10 @@
 // For the modules that use only core and alloc.
 extern crate alloc;
 
+/// Tolerance of a time difference (s). C: `DTTOL` of the build without `OBS_100HZ`,
+/// `src/rtklib.h:260`.
+pub(crate) const DTTOL: f64 = 0.025;
+
 mod error;
 
 pub mod pos;
