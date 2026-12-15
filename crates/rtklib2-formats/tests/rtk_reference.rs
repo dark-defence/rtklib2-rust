@@ -40,7 +40,7 @@ use rtk_harness::{
 use rtklib2_core::Error;
 use rtklib2_core::coord::{ecef_to_geodetic, enu_rotation};
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::obs::{CodeSelection, ObsEpoch};
 use rtklib2_core::rtk::{
     BaselineConstraint, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode,
     RtkOptions, RtkTroposphere,
@@ -1781,5 +1781,106 @@ fn rtk_an_ephemeris_value_that_is_not_finite_gives_no_value_that_is_not_finite()
             no_value_that_is_not_finite(&format!("{rtk:?}")),
             "epoch {index}"
         );
+    }
+}
+
+/// Galileo E23, in both files of the run `multi_kin`: the rover file has the signals 1C, 6X,
+/// 5Q, 7Q and 8Q, the base file 1X, 5X, 7X, 8X and 6B.
+const E23: u8 = 23;
+
+/// The epochs of `multi_kin` that the test of frequency index 4 solves.
+const INDEX_4_EPOCHS: usize = 20;
+
+/// The epoch with no code selection, as an epoch of a RINEX 2.11 file or of a decoder.
+fn without_selection(mut epoch: ObsEpoch) -> ObsEpoch {
+    epoch.code_selection = None;
+    epoch
+}
+
+/// The epoch with no E23 pseudorange of a frequency index below 4, and with none of index 4
+/// or more too when `keep_index_4` is false. It asserts that E23 had a pseudorange of each
+/// kind, so a change of the input file is seen.
+fn e23_without_pseudoranges(mut epoch: ObsEpoch, keep_index_4: bool) -> ObsEpoch {
+    let e23 = Satellite::new(System::Galileo, E23).unwrap();
+    let sat = epoch
+        .satellites
+        .iter_mut()
+        .find(|sat| sat.satellite == e23)
+        .expect("E23 in the epoch");
+    let (mut low, mut high) = (0, 0);
+    for signal in sat.signals.iter_mut().filter(|s| s.pseudorange.is_some()) {
+        let index = signal
+            .code
+            .frequency_index(System::Galileo)
+            .expect("Galileo code");
+        let below = index < CodeSelection::FREQUENCY_INDEXES;
+        if below {
+            low += 1;
+        } else {
+            high += 1;
+        }
+        if below || !keep_index_4 {
+            signal.pseudorange = None;
+        }
+    }
+    assert!(
+        low > 0 && high > 0,
+        "E23 pseudoranges: {low} below index 4, {high} above"
+    );
+    epoch
+}
+
+/// Property from the C rule: C `satposs` searches only the slots below `NFREQ`
+/// (`src/ephemeris.c:797-802`), and C keeps a pseudorange of frequency index 4 or more above
+/// them (slot 4 of a RINEX 2.11 file, `src/rinex.c:850`; an extra slot of RTCM 3,
+/// `src/rtcm3.c:2135-2136` and `:2153`). So C gives the same output with and without such a
+/// pseudorange. Two engines solve the first epochs of `multi_kin` with no code selection;
+/// E23 of the rover (then of the base) has no pseudorange of an index below 4, and only the
+/// first engine gets its 8Q (8X) pseudorange. Each epoch gives equal results, events, double
+/// differences, baseline rows and satellite views.
+#[test]
+fn rtk_a_pseudorange_of_frequency_index_4_is_never_read() {
+    let run = read_rtk_run("multi_kin");
+    for change_rover in [true, false] {
+        let mut with = Rtk::new(pair_options(&run)).expect("valid options");
+        let mut without = with.clone();
+        for index in 0..INDEX_4_EPOCHS {
+            let label = format!("rover {change_rover}, epoch {index}");
+            let rover = without_selection(run.rover[index].clone());
+            let base = without_selection(run.engine_base(index));
+            let (rover_with, base_with, rover_without, base_without) = if change_rover {
+                let with = e23_without_pseudoranges(rover.clone(), true);
+                (
+                    with,
+                    base.clone(),
+                    e23_without_pseudoranges(rover, false),
+                    base,
+                )
+            } else {
+                let with = e23_without_pseudoranges(base.clone(), true);
+                (
+                    rover.clone(),
+                    with,
+                    rover,
+                    e23_without_pseudoranges(base, false),
+                )
+            };
+            let result_with = with.solve(&rover_with, &base_with, &run.base_position, &run.nav);
+            let result_without =
+                without.solve(&rover_without, &base_without, &run.base_position, &run.nav);
+            assert_eq!(result_with, result_without, "{label}");
+            assert_eq!(with.events(), without.events(), "{label}");
+            assert_eq!(
+                with.double_differences(),
+                without.double_differences(),
+                "{label}"
+            );
+            assert_eq!(
+                with.baseline_residuals(),
+                without.baseline_residuals(),
+                "{label}"
+            );
+            assert_eq!(with.satellites(), without.satellites(), "{label}");
+        }
     }
 }
