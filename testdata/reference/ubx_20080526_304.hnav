@@ -1,0 +1,5 @@
+     3.04           N: GNSS NAV DATA    S: SBAS Payload     RINEX VERSION / TYPE
+CONVBIN EX 2.5.1                        20261215 144054 UTC PGM / RUN BY / DATE 
+format: u-blox UBX                                          COMMENT             
+log: testdata/raw/ubx_20080526.ubx                          COMMENT             
+                                                            END OF HEADER       

@@ -3,8 +3,8 @@
 //! Bit fields of a byte buffer, most significant bit first.
 //!
 //! The functions are the owner of the bit access of all navigation message decoders (GPS and
-//! QZSS LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2) and of the RTCM 3 frame reader and
-//! station decoder (`rtcm3`). They port `getbitu` (`src/rtkcmn.c:848`), `getbits`
+//! QZSS LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS) and of the RTCM 3 frame reader
+//! and station decoder (`rtcm3`). They port `getbitu` (`src/rtkcmn.c:848`), `getbits`
 //! (`src/rtkcmn.c:855`), `setbitu` (`src/rtkcmn.c:869`), the sign-magnitude reader `getbitg`
 //! (`src/rcvraw.c:110-114`) and the readers of a field that is split in parts, `getbitu2`,
 //! `getbitu3`, `getbits2` and `getbits3` (`src/rcvraw.c:73-99`), as `get_bitu_parts` and
@@ -200,11 +200,11 @@ pub(crate) const SC2RAD: f64 = 3.1415926535898;
 
 // The scale factors of C. Each constant is the value of the decimal literal of its C macro
 // (`P2_n` is 2^-n, `P2Pn` is 2^n), so a product or quotient with it has the bits of C. Most
-// literals are the exact power of two; `P2_32`, `P2_33`, `P2_34`, `P2_40`, `P2_43`, `P2_46`,
-// `P2_55`, `P2_59` and both literals of 2^-66 are a few ulp from it. C has two literals of
-// 2^-66: the RTCM 3 decoder and encoder use `P2_66_RTCM3`, the BeiDou navigation message
-// decoder uses `P2_66_RCVRAW`. Each doc line gives the C text and its file and line; the
-// Rust text is the shortest text of the same `f64`.
+// literals are the exact power of two; `P2_32`, `P2_33`, `P2_34`, `P2_39`, `P2_40`, `P2_43`,
+// `P2_46`, `P2_55`, `P2_59` and both literals of 2^-66 are a few ulp from it.
+// C has two literals of 2^-66: the RTCM 3 decoder and encoder use `P2_66_RTCM3`, the BeiDou
+// navigation message decoder uses `P2_66_RCVRAW`. Each doc line gives the C text and its
+// file and line; the Rust text is the shortest text of the same `f64`.
 
 /// `0.03125` (`src/rtklib.h:534`), exact.
 pub(crate) const P2_5: f64 = 0.03125;
@@ -238,6 +238,8 @@ pub(crate) const P2_32: f64 = 2.328306436538696E-10;
 pub(crate) const P2_33: f64 = 1.164153218269348E-10;
 /// `5.820766091346740E-11` (`src/rtcm3.c:61`, `rtcm3e.c:56`, `rcvraw.c:57`), 1 ulp below 2^-34.
 pub(crate) const P2_34: f64 = 5.82076609134674E-11;
+/// `1.818989403545856E-12` (`src/rtklib.h:552`), 2 ulp below 2^-39.
+pub(crate) const P2_39: f64 = 1.818989403545856E-12;
 /// `9.094947017729280E-13` (`src/rtklib.h:553`), 2 ulp below 2^-40.
 pub(crate) const P2_40: f64 = 9.09494701772928E-13;
 /// `1.136868377216160E-13` (`src/rtklib.h:554`), 2 ulp below 2^-43.
@@ -454,7 +456,7 @@ pub(crate) mod test_support {
     /// The C texts of the scale macros, `(n, text)` for 2^n: `P2_<-n>` and `P2P<n>`
     /// (`src/rtklib.h:534-557`, `src/rcvraw.c:54-68`, `src/rtcm3.c:59-65`). 2^-66 has two
     /// texts: `C_P2_66_RTCM3` and `C_P2_66_RCVRAW`.
-    pub(crate) const C_P2_TEXTS: [(i32, &str); 25] = [
+    pub(crate) const C_P2_TEXTS: [(i32, &str); 26] = [
         (-5, "0.03125"),
         (-6, "0.015625"),
         (-8, "0.00390625"),
@@ -471,6 +473,7 @@ pub(crate) mod test_support {
         (-32, "2.328306436538696E-10"),
         (-33, "1.164153218269348E-10"),
         (-34, "5.820766091346740E-11"),
+        (-39, "1.818989403545856E-12"),
         (-40, "9.094947017729280E-13"),
         (-43, "1.136868377216160E-13"),
         (-46, "1.421085471520200E-14"),
@@ -814,7 +817,7 @@ mod tests {
     /// Each scale constant has the bits of its C text (`test_support::C_P2_TEXTS`) and lies
     /// `ulp` steps of `f64` from 2^n. The steps are worked out from the C texts (IEEE 754
     /// parse of the text against 2^n): a test with the power of two in place of the literal
-    /// fails for 2^-32, 2^-33, 2^-34, 2^-40, 2^-43, 2^-46, 2^-55, 2^-59 and 2^-66.
+    /// fails for 2^-32, 2^-33, 2^-34, 2^-39, 2^-40, 2^-43, 2^-46, 2^-55, 2^-59 and 2^-66.
     #[test]
     fn scale_constants_are_the_c_text() {
         use super::test_support::{C_P2_66_RCVRAW, C_P2_66_RTCM3, c_scale, two};
@@ -836,6 +839,7 @@ mod tests {
             (P2_32, -32, -1),
             (P2_33, -33, -1),
             (P2_34, -34, -1),
+            (P2_39, -39, -2),
             (P2_40, -40, -2),
             (P2_43, -43, -2),
             (P2_46, -46, -2),

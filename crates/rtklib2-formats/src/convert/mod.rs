@@ -10,8 +10,8 @@
 //!   the header (C `rnxopt_t`, `rnxcomment`).
 //! * [`scan`]: pass 1, which scans the inputs and gives the values of the headers (C
 //!   `scan_file`, `setopt_file`, `setopt_apppos`).
-//! * [`mod@write`]: pass 2, which writes the observation and navigation records (C
-//!   `convrnx_s`, `convobs`, `convnav`).
+//! * [`mod@write`]: pass 2, which writes the observation and navigation records and the
+//!   SBAS message log (C `convrnx_s`, `convobs`, `convnav`, `convsbs`).
 //!
 //! The time rules of the passes and the decoder of the input are private modules of this
 //! one.
@@ -19,6 +19,7 @@
 mod input;
 pub mod obstypes;
 pub mod options;
+mod sbas;
 pub mod scan;
 mod screen;
 
