@@ -230,8 +230,8 @@ fn ubx6_navigation() {
     println!("ubx6_navigation: {} ephemerides", decoded.ephemerides.len());
 }
 
-/// The line of the C log for a message: the template of `sbsoutmsg` (`src/sbas.c:599-600`),
-/// `"%4d %6d %3d %2d : "` and the 29 bytes, each `"%02X"`.
+/// The line of the C log for a message: the template of `sbsoutmsg`
+/// (`src/sbas.c:599-600`), `"%4d %6d %3d %2d : "` and the 29 bytes, each `"%02X"`.
 fn sbas_log_line(message: &SbasMessage) -> String {
     let bytes: String = message
         .msg

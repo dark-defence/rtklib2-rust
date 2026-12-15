@@ -1,8 +1,8 @@
 //! The C rules of `convbin` for the observation file and for the GPS navigation file,
 //! the parsers of its RINEX 2.11 observation and navigation files, the parser of its 3.04
-//! navigation file for the Galileo, BeiDou, QZSS and SBAS records, the parser of its 3.04 observation
-//! file for every system (rules W1 to W7), and the inputs and the comparison of the SPP run of
-//! `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit
+//! navigation file for the Galileo, BeiDou, QZSS and SBAS records, the parser of its 3.04
+//! observation file for every system (rules W1 to W7), and the inputs and the comparison of
+//! the SPP run of `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit
 //! 62d4677). A C line is cited as `<path>.c:<n>`.
 //!
 //! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
@@ -1903,8 +1903,7 @@ fn parse_line_1_304(line: &str, number: usize) -> Result<RecordText, String> {
 /// continues the record above it; any other line starts a record with its first letter, one
 /// of G R E S J C I (F6). An `E`, `C` or `J` record must have 8 lines and an `S` record 4
 /// lines (F6); they are parsed (F7 line 1, F8 the value lines); the records of the other
-/// letters are only counted.
-/// `header_end` is the index of the first body line.
+/// letters are only counted. `header_end` is the index of the first body line.
 fn parse_nav_304_body(lines: &[&str], header_end: usize) -> Result<Nav304Text, String> {
     let body = &lines[header_end..];
     let mut parsed = Nav304Text {

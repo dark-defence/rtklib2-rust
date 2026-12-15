@@ -226,9 +226,8 @@ impl SfrbxDecoder {
     /// BeiDou subframe does not use it either: the BeiDou week has 13 bits.
     ///
     /// Gives `Ok(None)` for a system other than GPS, QZSS, GLONASS, Galileo, BeiDou and
-    /// SBAS, for a
-    /// satellite that the library has no number for (for example GLONASS `svId` 255), and when the
-    /// subframe, string or page gives no new result. This includes a GLONASS string with a
+    /// SBAS, for a satellite that the library has no number for (for example GLONASS `svId`
+    /// 255), and when the subframe, string or page gives no new result. This includes a GLONASS string with a
     /// wrong Hamming code or a string number outside 1 to 15 (`src/rcv/ublox.c:1127-1135`,
     /// where C returns -1; KG2 of [`navmsg::glonass`](crate::navmsg::glonass)), a Galileo
     /// page with wrong even/odd bits, a wrong CRC or an SVID that is not the satellite of the
@@ -245,8 +244,8 @@ impl SfrbxDecoder {
     /// (`src/rcv/ublox.c:1168-1187`): the first 8 words, the week and the time of week (whole
     /// seconds, cut) of `time` minus 1 s, no CRC test. Gives [`Error::Ubx`]
     /// for an SBAS satellite or a QZSS L1S message with fewer than 8 words (C:
-    /// `raw->len<40+off`, `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer than 10 words (C: `raw->len<48+off`,
-    /// `src/rcv/ublox.c:897-900`), for a GLONASS satellite with fewer than 4 words (C:
+    /// `raw->len<40+off`, `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer than
+    /// 10 words (C: `raw->len<48+off`, `src/rcv/ublox.c:897-900`), for a GLONASS satellite with fewer than 4 words (C:
     /// `raw->len<24+off`, `src/rcv/ublox.c:1119-1122`) and for a Galileo satellite with fewer
     /// than 8 words (C: `raw->len<40+off`, `src/rcv/ublox.c:934-937`; for E5a
     /// `src/rcv/ublox.c:1000-1003`), for a BeiDou satellite with fewer than 10 words (C:
@@ -490,7 +489,8 @@ pub(crate) mod tests {
 
     /// Systems that have no decoder here and satellites without a number give
     /// `Ok(None)`: GLONASS `svId` 255 (`src/rcv/ublox.c:1206-1208`) and 28 (C `satno` gives
-    /// 0, `src/rcv/ublox.c:1205`), SBAS `svId` 119 and 159 (`satno` 0), an unknown `gnssId` 9, a GPS `svId` 0 or 33, a
+    /// 0, `src/rcv/ublox.c:1205`), SBAS `svId` 119 and 159 (`satno` 0), an unknown `gnssId` 9, a
+    /// GPS `svId` 0 or 33, a
     /// Galileo `svId` 0 or 37, a QZSS `svId` 0 (the PRN 192) or 11 (the PRN 203) and a BeiDou
     /// `svId` 0 or 51 (also `satno` 0). No error even for 2 words: the satellite check comes
     /// before the length check (`src/rcv/ublox.c:1205-1211` before `src/rcv/ublox.c:1119`,

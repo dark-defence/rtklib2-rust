@@ -3,8 +3,9 @@
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
 //! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] and RXM-RAW to [`RxmRaw`] (an epoch),
 //! RXM-SFRBX to [`SfrbxDecoder`] with the time of the last epoch (navigation data), GPS
-//! RXM-SFRB the same way as an SFRBX message, SBAS RXM-SFRB as an SBAS message. The session of `rtklib2-stream` uses it. It
-//! does no input or output and uses only `core` and `alloc`.
+//! RXM-SFRB the same way as an SFRBX message, SBAS RXM-SFRB as an SBAS message. The
+//! session of `rtklib2-stream` uses it. It does no input or output and uses only `core`
+//! and `alloc`.
 //!
 //! # Routing
 //!
@@ -435,10 +436,10 @@ mod tests {
 
     /// An SBAS RXM-SFRB frame before the first epoch waits (KD-UD1). The epoch frame then
     /// gives two events: the SBAS message, then the epoch. A frame whose CRC does not match
-    /// gives no event and counts in `bad_messages`. Source of the words: the first SBAS frame
-    /// of the public log `testdata/raw/ubx_20080526.ubx` (week 1481, iTOW 107964999 ms) and
-    /// line 1 of the C log `testdata/reference/ubx_20080526.sbs`; the bad frame has word 7
-    /// with the CRC bit 0 flipped.
+    /// gives no event and counts in `bad_messages`. Source of the words: the first SBAS
+    /// frame of the public log `testdata/raw/ubx_20080526.ubx` (week 1481, iTOW 107964999
+    /// ms) and line 1 of the C log `testdata/reference/ubx_20080526.sbs`; the bad frame has
+    /// word 7 with the CRC bit 0 flipped.
     #[test]
     fn sbas_rxm_sfrb_waits_and_gives_the_message() {
         let words = [
