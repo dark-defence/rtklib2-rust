@@ -898,13 +898,13 @@ fn rtk_multi_static_agrees_with_the_c_program() {
 /// within `RTK_KINEMATIC_DEVIATION_BOUND`: the run is sound (the counts (a) and (b) of
 /// `commands.txt`, paragraph "Soundness", are 0 and 0), and a change of each diagonal value of
 /// `R` by one unit in the last place moved the deviations by at most 7.1e-4 (sdne), less than the
-/// bound. With the reference rule of KD-RK8 the largest deviation difference from C is 4.4e-4 (sdne,
-/// epoch 67; macOS ARM64, release build). Rule RT is not applied to this run: known difference
-/// KD-RK8 of the module documentation of `rtklib2_core::rtk` (the reference satellite) changes
-/// some deviation digits. The week, Q, ns, age text and ratio stay rules, as does the position
-/// within its bound: while the outlier test keeps the same rows (this run has no outlier and no
-/// large residual, as C), the float position does not depend on the choice of the reference
-/// satellite (a change of it is a linear map of the same single differences with their
+/// bound. With the reference rule of KD-RK8 the largest deviation difference from C is 4.4e-4
+/// (sdne, epoch 67; macOS ARM64, release build). Rule RT is not applied to this run: known
+/// difference KD-RK8 of the module documentation of `rtklib2_core::rtk` (the reference satellite)
+/// changes some deviation digits. The week, Q, ns, age text and ratio stay rules, as does the
+/// position within its bound: while the outlier test keeps the same rows (this run has no outlier
+/// and no large residual, as C), the float position does not depend on the choice of the
+/// reference satellite (a change of it is a linear map of the same single differences with their
 /// covariance); the residuals, the outlier and post-fit tests of single rows and the last bits
 /// can change. The deviations stay within the bound.
 /// Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its

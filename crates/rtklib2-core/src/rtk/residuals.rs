@@ -1959,10 +1959,11 @@ mod tests {
     /// The half-cycle flag of the base record adds 0.01 to the phase variance of its
     /// satellite too, after the 0.01 of the rover record (two separate additions). The phase
     /// error is 0.3, so the phase variance of both satellites is `2.0 * (0.3 * 0.3)` = 0.18
-    /// (rounded), the code variance 16200 (error ratio 300), and the sum `(0.18 + 0.01) + 0.01` differs in the last bit from
-    /// `0.18 + 0.02`. G02 is the reference i, G01 the other satellite j; the code row stays.
-    /// The base list has the other order of the rover list (pairs `(0, 1)` and `(1, 0)`), so
-    /// a read of the base record by the rover index reads the flag of the other satellite.
+    /// (rounded), the code variance 16200 (error ratio 300), and the sum `(0.18 + 0.01) +
+    /// 0.01` differs in the last bit from `0.18 + 0.02`. G02 is the reference i, G01 the
+    /// other satellite j; the code row stays. The base list has the other order of the rover
+    /// list (pairs `(0, 1)` and `(1, 0)`), so a read of the base record by the rover index
+    /// reads the flag of the other satellite.
     #[test]
     fn the_half_cycle_flag_of_the_base_adds_its_variance() {
         let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
