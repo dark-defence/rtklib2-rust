@@ -10,6 +10,7 @@ use super::frame::Rtcm3Frame;
 use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
 use super::msm::{TYPE_MSM_FIRST, TYPE_MSM_LAST};
 use super::obs::ObsState;
+use super::options::Rtcm3Options;
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
@@ -43,10 +44,11 @@ pub(super) fn time_error(number: u16) -> Error {
 #[non_exhaustive]
 pub enum Rtcm3Output {
     /// The frame gave no data (C returns 0): the message has no decoder in this version, an
-    /// epoch of observation messages goes on, or an ephemeris equals the stored record of
-    /// its satellite. C also returns 0 for a number with no `case` in
-    /// `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example 1013,
-    /// `src/rtcm3.c:2754`).
+    /// epoch of observation messages goes on, an ephemeris equals the stored record of its
+    /// satellite (not with the option `all_ephemerides`), or the option `galileo_inav_only`
+    /// or `galileo_fnav_only` drops a 1045 or 1046 message. C also returns 0 for a number
+    /// with no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example
+    /// 1013, `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
@@ -59,10 +61,10 @@ pub enum Rtcm3Output {
     /// A new ephemeris was decoded (C returns 2): the record of one GPS, GLONASS, BeiDou,
     /// QZSS or Galileo satellite, or of an SBAS satellite for a 1019 with a PRN of 40 or
     /// more (`src/rtcm3.c:851-852`). A record equal to the last one of the satellite gives
-    /// [`Rtcm3Output::NoData`], as C returns 0. The field `ttr` (transmission time) of an
-    /// `Ephemeris` is the time of the decoder at the frame ([`Rtcm3Decoder::time`]), as in
-    /// C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an ephemeris message does not change
-    /// that time.
+    /// [`Rtcm3Output::NoData`], as C returns 0, unless `all_ephemerides` is set. The field
+    /// `ttr` (transmission time) of an `Ephemeris` is the time of the decoder at the frame
+    /// ([`Rtcm3Decoder::time`]), as in C (`eph.ttr=rtcm->time`, `src/rtcm3.c:873`); an
+    /// ephemeris message does not change that time.
     Navigation(NavEvent),
 }
 
@@ -75,10 +77,12 @@ pub enum Rtcm3Output {
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
 ///   (`src/rtcm3.c:204`, `225`, `941`). The observation messages 1001 to 1004 and 1009 to
 ///   1012, the MSM messages and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and
-///   1046 need it.
+///   1046 need it. Not 1045 with the option `galileo_inav_only` and not 1046 with
+///   `galileo_fnav_only`: they give no data before any use of the time (C 1308, 1387).
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
-///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock. No count per
-///   message number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
+///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock; the option text
+///   refuses `-RT_INP` (KD-RC7 of `Rtcm3Options::from_options`). No count per message
+///   number (`nmsg3`, `src/rtcm3.c:2876-2880`). Of the C programs, `rtkrcv`
 ///   (`app/consapp/rtkrcv/rtkrcv.c:773-783`) and the monitor window of `rtknavi` print it.
 ///   No signal text per system (`msmtype`, `src/rtcm3.c:2178-2210`); of the C programs only
 ///   the monitor window of `rtknavi` shows it.
@@ -96,8 +100,8 @@ pub struct Rtcm3Decoder {
     /// C `rtcm->obsflag`: the last observation message of an epoch was complete. Written by
     /// the observation decoders.
     pub(super) obs_complete: bool,
-    /// C option `-STA=`: only this station id is decoded.
-    pub(super) station_filter: Option<u16>,
+    /// C `rtcm->opt`: the receiver options, read by every message decoder.
+    pub(super) options: Rtcm3Options,
     /// C `rtcm->sta`.
     pub(super) station: StationInfo,
     /// The epoch under construction, the phase and lock time state of each satellite and
@@ -136,10 +140,17 @@ impl Rtcm3Decoder {
         })
     }
 
-    /// Sets the station filter, C option `-STA=<id>` (`src/rtcm3.c:283-285`): a station
-    /// message of another id is an error. `None` takes every station.
-    pub fn set_station_filter(&mut self, id: Option<u16>) {
-        self.station_filter = id;
+    /// Sets the receiver options, C `rtcm->opt` (`src/rtcm.c:216-230`). They hold for
+    /// every later frame; C may change the text at any time too. Default options give the
+    /// decoder of C with an empty option text. Use [`Rtcm3Options::from_options`] to read
+    /// the C text.
+    pub fn set_options(&mut self, options: Rtcm3Options) {
+        self.options = options;
+    }
+
+    /// The receiver options of the decoder.
+    pub fn options(&self) -> &Rtcm3Options {
+        &self.options
     }
 
     /// The station data decoded so far, C `rtcm->sta`.
@@ -176,7 +187,7 @@ impl Rtcm3Decoder {
     /// C `test_staid` (`src/rtcm3.c:277-299`): `false` when the message must be dropped.
     pub(super) fn test_station_id(&mut self, id: u16) -> bool {
         // option -STA= (283-285)
-        if self.station_filter.is_some_and(|wanted| wanted != id) {
+        if self.options.station.is_some_and(|wanted| wanted != id) {
             return false;
         }
         // save the station id (287-289)
@@ -237,11 +248,15 @@ mod tests {
     #[test]
     fn station_filter_drops_other_stations() {
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_station_filter(Some(611));
+        decoder.set_options(Rtcm3Options {
+            station: Some(611),
+            ..Rtcm3Options::default()
+        });
+        assert_eq!(decoder.options().station, Some(611));
         assert!(decoder.decode_frame(&frame_1005(612)).is_err());
         assert_eq!(decoder.station_id, 0);
         assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
-        decoder.set_station_filter(None);
+        decoder.set_options(Rtcm3Options::default());
         assert!(decoder.decode_frame(&frame_1005(611)).is_ok());
     }
 

@@ -15,8 +15,9 @@ use rtklib2_core::coord::ecef_to_geodetic;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
+use rtklib2_core::time::Time;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
-use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
 use std::path::PathBuf;
 
 /// The path of a file in the folder `testdata/` of the workspace root.
@@ -36,6 +37,19 @@ pub fn read_bytes(relative: &str) -> Vec<u8> {
 /// The bit `index` of a byte slice, bit 0 first (the most significant bit of byte 0).
 pub fn bit_of(bytes: &[u8], index: usize) -> u8 {
     bytes[index / 8] >> (7 - index % 8) & 1
+}
+
+/// The time of the option `-tr` of the C runs on the public file `GMSD7_20121014` and its
+/// copy with BeiDou time: year, month, day, hour, minute, second.
+pub const GMSD7_START_TIME: [f64; 6] = [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0];
+
+/// A decoder with the time of the C runs on the file `GMSD7_20121014` and the receiver
+/// options `options` (the text of the C option `-ro`).
+pub fn gmsd7_decoder(options: &str) -> Rtcm3Decoder {
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_calendar(GMSD7_START_TIME).expect("time"));
+    decoder.set_options(Rtcm3Options::from_options(options).expect("options"));
+    decoder
 }
 
 /// All RTCM 3 frames of a byte stream, pushed in pieces of `piece` bytes, and the reader.
