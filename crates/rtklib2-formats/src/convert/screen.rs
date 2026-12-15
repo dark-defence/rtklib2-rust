@@ -1,11 +1,12 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! Time rules of the converter: which messages pass 1 skips, where a pass stops, which
-//! epochs pass 2 writes and how a hand-over between two input files is guarded.
+//! epochs and navigation records pass 2 writes and how a hand-over between two input files
+//! is guarded.
 //!
 //! C: `scan_file` (`src/convrnx.c:775-776`), `convrnx_s` (`src/convrnx.c:1408`),
-//! `screent_ttol` (`src/convrnx.c:1022-1030`) and the first lines of `convobs`
-//! (`src/convrnx.c:1050-1052`). Pass 1 and pass 2 use the same functions, so the first and
+//! `screent_ttol` (`src/convrnx.c:1022-1030`), `screent` (`src/rtkcmn.c:3145-3150`) and
+//! the first lines of `convobs` (`src/convrnx.c:1050-1052`). Pass 1 and pass 2 use the same functions, so the first and
 //! the last time of the header are the times of the epochs that pass 2 writes.
 
 use rtklib2_core::time::Time;
@@ -35,7 +36,7 @@ pub(crate) fn reached_end(time: Option<Time>, end: Option<Time>, tolerance: f64)
 /// time is earlier than the time of the last epoch by more than the tolerance
 /// (`tend->time&&timediff(time,*tend)<-opt->ttol`, `src/convrnx.c:1050-1052`). `last` is
 /// the time of the last epoch that was not dropped here, also one that the screen
-/// refused (C sets `*tend` before it screens, `src/convrnx.c:1053`).
+/// refused (C sets `*tend` before it screens, `src/convrnx.c:1052`).
 pub(crate) fn is_handover_duplicate(time: Time, last: Option<Time>, tolerance: f64) -> bool {
     last.is_some_and(|last| time - last < -tolerance)
 }

@@ -98,8 +98,8 @@ pub struct ConvertOptions {
     /// Satellites that are not written (`exsats`).
     pub excluded: Vec<Satellite>,
     /// Whether pass 2 sorts the satellites of each epoch by satellite number (`sortsats`,
-    /// option `-sortsats`; `src/convrnx.c:1083-1085`). The default is `false`: the order of
-    /// the receiver.
+    /// option `-sortsats`; `src/convrnx.c:1083-1085`); pass 1 sorts the same epochs before
+    /// the approximate position. The default is `false`: the order of the receiver.
     pub sort_satellites: bool,
     /// Start time (`ts`); `None` keeps all from the start of the input.
     pub start: Option<Time>,

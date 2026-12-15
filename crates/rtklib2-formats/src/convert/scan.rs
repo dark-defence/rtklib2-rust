@@ -469,8 +469,10 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
 /// with the default options and the systems of the converter, from the position 0, on the
 /// signal of slot 0 of each satellite (`slot_0_only`); the first solution that succeeds
-/// gives the position, else it is 0, 0, 0. SBAS satellites are not used (KD-CS2 of
-/// `scan`).
+/// gives the position, else it is 0, 0, 0. With [`ConvertOptions::sort_satellites`] an
+/// epoch that passes the hand-over guard and the screen of pass 2 is sorted first (C sorts
+/// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). SBAS
+/// satellites are not used (KD-CS2 of `scan`).
 fn approx_position(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -573,8 +575,10 @@ impl ScanResult {
     }
 
     /// The first time of the stream (C `str->tstart`). C takes it for the keywords of the
-    /// output paths when the options have no start time (`src/convrnx.c:1343`). `None`
-    /// when no input gave a time.
+    /// output paths when the options have no start time (`src/convrnx.c:1343`). With a
+    /// start time it is that time less 1 s when the first message of the inputs gives no
+    /// time (`src/convrnx.c:1325`, `298-300`); `None` when the options have no start time
+    /// and no input gave a time.
     pub fn first_time(&self) -> Option<Time> {
         self.first_time
     }
