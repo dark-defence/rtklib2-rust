@@ -680,17 +680,17 @@ pub struct RtkOptions {
     /// `src/rtkcmn.c:204-226`).
     pub output_single: bool,
     /// Interpolate the base residuals to the rover time (C `intpref`): the engine keeps the
-    /// base epoch of an earlier call and mixes the residuals of the two base epochs linearly
-    /// (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024). The caller pairs the
-    /// epochs as C does with this option (see [`Rtk::solve`]). The current base epoch becomes
-    /// the saved epoch only at the first call that reaches the interpolation, while no earlier
-    /// call reached the relative step (C `rtk->epoch` 0), or when it is less than 0.025 s from
-    /// the rover time (1457-1461). Else the saved epoch is used while its time difference is
-    /// not above twice [`RtkOptions::max_age`] and is not equal to the one of the current
-    /// epoch (1468), also when it is old; a slip flag or a missing value on either side gives
-    /// no value for the slot (1494-1496). When the saved epoch is used, the age of the
-    /// solution is its time difference when the absolute value is smaller, else the one of
-    /// the current epoch (1502); in the other cases it is the one of the current epoch.
+    /// last two base epochs that it got and mixes the residuals of the current one and the one
+    /// before it linearly (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024; C keeps
+    /// one epoch, KD-RK1 of the module documentation). The caller pairs the epochs as C does
+    /// with this option (see [`Rtk::solve`]). The first base epoch, or a base epoch less than
+    /// 0.025 s from the rover time, is used as it is (1457-1461). Else the epoch before it is
+    /// used while its time difference is not above twice [`RtkOptions::max_age`] (1468); a
+    /// missing value on either side gives no value for the slot (1494), a slip flag clears only
+    /// the phase (KD-RK2, KD-RK3), and a satellite with no record in the epoch before has no
+    /// residual (KD-RK4). When the epoch before is used, the age of the solution is its time
+    /// difference when the absolute value is smaller, else the one of the current epoch (1502);
+    /// in the other cases it is the one of the current epoch.
     /// C: option `misc-timeinterp` (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
