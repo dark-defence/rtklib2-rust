@@ -72,8 +72,8 @@ const THIRD_SLOT: usize = 2;
 const DUAL_FREQUENCIES: usize = 2;
 
 /// The number of frequency slots in use: C `opt.nf`, at most `NFREQ`. [`slip_slots`] and
-/// [`iono_free_slot`] use it as C does. The C places of `NF(opt)` (`src/rtkpos.c:79`, for example 409, 809, 966, 1029 and
-/// 1221) use [`state_frequencies`].
+/// [`iono_free_slot`] use it as C does. The C places of `NF(opt)` (`src/rtkpos.c:79`, for
+/// example 409, 809, 966, 1029 and 1221) use [`state_frequencies`].
 pub(super) fn used_frequencies(options: &RtkOptions) -> usize {
     options.frequencies.min(MAX_FREQUENCIES)
 }
