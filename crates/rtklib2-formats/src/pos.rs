@@ -61,6 +61,13 @@
 //! - The date and time text of the lines `obs start` and `obs end`: where C prints second
 //!   `60.0` (`time2str`, `src/postpos.c:174-177`), the writer prints second `00.0` of the
 //!   next minute. Known difference KD-TX1 of [`Time::to_calendar_for_text`].
+//! - Known difference KD-PS1: the time of week of the lines `obs start` and `obs end`
+//!   never prints as `604800.0`. A time of week that would print so prints as `0.0` of
+//!   the next week, the rule of the solution lines (C `outsols`,
+//!   `src/solution.c:1757-1760`, here with 1 decimal). C prints these two values with no
+//!   such rule (`src/postpos.c:176-177`): a time in the last 0.05 s of a GPS week prints
+//!   `604800.0` with the old week, while the date text of the same line already shows
+//!   the next day.
 //!
 //! ```
 //! use rtklib2_core::spp::{Solution, SolutionStatus};
@@ -131,6 +138,10 @@ const HEADER_WEEK_WIDTH: usize = 4;
 /// `src/postpos.c:176`.
 const HEADER_TOW_WIDTH: usize = 8;
 const HEADER_TOW_DECIMALS: usize = 1;
+/// Half of the unit of the last decimal of the time of week in the header: the limit of
+/// the week carry, as `TOW_HALF_UNIT` for 1 decimal (`0.5/pow(10.0,timeu)`,
+/// `src/solution.c:1757`; the header decimals are those of `src/postpos.c:176`).
+const HEADER_TOW_HALF_UNIT: f64 = 0.5 / 10.0;
 
 /// The label of the program line. C: `src/postpos.c:154`.
 const PROGRAM_LABEL: &str = "program   :";
@@ -311,11 +322,25 @@ fn header_text(header: &PosHeader) -> String {
     text
 }
 
+/// GPS week and time of week of a time as text. A time of week that would print as the
+/// week length (its half unit of the last printed decimal reaches it) becomes week + 1
+/// and 0.0. C: `src/solution.c:1756-1760`. The week is `i64` so that the rollover cannot
+/// overflow (C: `int`).
+fn week_for_text(time: Time, half_unit: f64) -> (i64, f64) {
+    let (week, tow) = time.to_gps_week();
+    if SECS_PER_WEEK - tow < half_unit {
+        (i64::from(week) + 1, 0.0)
+    } else {
+        (i64::from(week), tow)
+    }
+}
+
 /// One line `obs start` or `obs end`. C: `src/postpos.c:176-177`, with `time2gpst`
 /// (`src/rtkcmn.c:1687`) for the week and the time of week and `time2str`
-/// (`src/rtkcmn.c:2000`) for the date.
+/// (`src/rtkcmn.c:2000`) for the date. Known difference KD-PS1 (module doc): the week
+/// carry of the solution lines.
 fn time_line(label: &str, time: Time) -> String {
-    let (week, tow) = time.to_gps_week();
+    let (week, tow) = week_for_text(time, HEADER_TOW_HALF_UNIT);
     format!(
         "{COMMENT} {label} {} {HEADER_TIME_SYSTEM} (week{week:0week_width$} {tow:tow_width$.tow_decimals$}s){HEADER_LINE_END}",
         time.format(HEADER_TIME_DECIMALS),
@@ -349,13 +374,7 @@ fn number(value: f64, width: usize, decimals: usize) -> String {
 /// One solution line. C: `outsols` (`src/solution.c:1748-1762`) for the time and
 /// `outpos` (`src/solution.c:1234-1263`) for the other fields.
 fn solution_text(solution: &Solution) -> String {
-    let (week, mut tow) = solution.time.to_gps_week();
-    // The week as `i64` so that the rollover cannot overflow (C: `int`).
-    let mut week_number = i64::from(week);
-    if SECS_PER_WEEK - tow < TOW_HALF_UNIT {
-        week_number += 1;
-        tow = 0.0;
-    }
+    let (week_number, tow) = week_for_text(solution.time, TOW_HALF_UNIT);
     let position = rtklib2_core::coord::ecef_to_geodetic(&solution.position);
     let deviations = solution.enu_deviations();
     let fields = [
@@ -590,6 +609,24 @@ mod tests {
     }
 
     /// Source: not a C result; bad input must not panic: a header time that is NaN.
+    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00. A time of week of 604799.96 prints 604800.0 with 1 decimal
+    /// (C rule), so it is week 1317 and 0.0; 604799.94 prints 604799.9, no carry.
+    #[test]
+    fn header_time_of_week_at_the_week_end_goes_to_the_next_week() {
+        let mut head = header();
+        head.first_epoch = Time::from_gps_week(1316, 604799.96).unwrap();
+        head.last_epoch = Time::from_gps_week(1316, 604799.94).unwrap();
+        let text = header_text(&head);
+        assert!(
+            text.contains("% obs start : 2005/04/03 00:00:00.0 GPST (week1317      0.0s)\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("% obs end   : 2005/04/02 23:59:59.9 GPST (week1316 604799.9s)\n"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn a_header_with_a_time_that_is_not_finite_does_not_panic() {
         let mut bad = header();
