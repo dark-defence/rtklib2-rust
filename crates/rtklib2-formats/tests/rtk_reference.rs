@@ -1923,3 +1923,68 @@ fn rtk_a_pseudorange_of_frequency_index_4_is_never_read() {
         }
     }
 }
+
+/// The base records reach the half-cycle variance: one engine call on epoch 0 of the run
+/// `gps_nodyn`, as stored, and one with the half-cycle bit (0x02) on the phase of one base record
+/// of a satellite that is the reference in no row. In the double differences of the first
+/// iteration pass every phase row of that satellite has its variance 0.01 higher than in the
+/// first call (C `src/rtkpos.c:1393-1394` adds 0.01 for a flag; the base record is known
+/// difference KD-RK10 of the module documentation of `rtklib2_core::rtk`); the variance of
+/// every other row, the references and the number of rows are equal. Source of the expected
+/// values: the constant 0.01 of C and the first call. The stored base epoch has no half-cycle
+/// bit, so no other test of this file reaches the base flag.
+#[test]
+fn a_half_cycle_bit_of_a_base_record_adds_its_variance_to_the_rows_of_its_satellite() {
+    let run = read_rtk_run("gps_nodyn");
+    let rover = &run.rover[0];
+    let base = run.engine_base(0);
+    let first_pass = |base: &ObsEpoch| {
+        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+        let _ = rtk.solve(rover, base, &run.base_position, &run.nav);
+        let rows: Vec<_> = rtk
+            .double_differences()
+            .iter()
+            .filter(|row| row.pass == DoubleDifferencePass::Iteration(0))
+            .cloned()
+            .collect();
+        assert!(!rows.is_empty(), "the call gives no rows");
+        rows
+    };
+    let plain = first_pass(&base);
+    let reference = plain[0].reference;
+    let flagged_satellite = plain
+        .iter()
+        .map(|row| row.satellite)
+        .find(|satellite| *satellite != reference)
+        .expect("a satellite besides the reference");
+    let mut flagged = base.clone();
+    for observation in &mut flagged.satellites {
+        if observation.satellite == flagged_satellite {
+            for signal in observation.signals.iter_mut().filter(|s| s.phase.is_some()) {
+                signal.lli |= 0x02;
+            }
+        }
+    }
+    assert_ne!(flagged, base);
+    let changed = first_pass(&flagged);
+    assert_eq!(plain.len(), changed.len());
+    let mut phase_rows_of_satellite = 0;
+    for (a, b) in plain.iter().zip(&changed) {
+        assert_eq!(
+            (a.reference, a.satellite, a.kind),
+            (b.reference, b.satellite, b.kind)
+        );
+        assert_ne!(
+            a.reference, flagged_satellite,
+            "the satellite is a reference"
+        );
+        assert_eq!(a.reference_variance, b.reference_variance);
+        if a.satellite == flagged_satellite && a.kind == ResidualKind::Phase {
+            phase_rows_of_satellite += 1;
+            assert_eq!(b.satellite_variance, a.satellite_variance + 0.01);
+        } else {
+            assert_eq!(a.satellite_variance, b.satellite_variance);
+        }
+    }
+    assert!(phase_rows_of_satellite > 0);
+}
