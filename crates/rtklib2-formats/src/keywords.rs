@@ -51,7 +51,10 @@
 //! whole second (within about 6e-11 s for the time of week, within about 2e-9 s for the
 //! seconds of the year) gives the next day in C at the end of a day: `%D` 7 at the end of
 //! a GPS week, `%n` 366 at the end of a year that is not a leap year, 367 at the end of a
-//! leap year.
+//! leap year. The first step of [`replace_keywords_span`] comes from the whole seconds of
+//! the start in the same way. C rounds the time of week of the start
+//! (`src/rtkcmn.c:3580-3581`), so a start in that band begins at the next step, and a
+//! span inside the step gives no path.
 //!
 //! ```
 //! use rtklib2_core::time::Time;
@@ -229,7 +232,8 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
 /// paths (C `nmax`, `src/rtkcmn.c:3583`). `start` after `end` gives an empty list
 /// (`src/rtkcmn.c:3575`).
 ///
-/// `%W`, `%D`: known difference K4, module doc.
+/// `%W`, `%D`: known difference K4, module doc. The first time: known difference KD-KW4,
+/// module doc.
 ///
 /// C also returns 0 when `start` or `end` is time 0 (`src/rtkcmn.c:3575`); the port has
 /// no such "no time" value, so the caller checks its `Option<Time>` first.
@@ -252,8 +256,11 @@ pub fn replace_keywords_span(
     } else {
         STEP_SPAN_DAY
     };
-    let (week, tow) = start.to_gps_week();
-    // floor(tow/step)*step; tow >= 0 and step is a whole number of seconds.
+    let (week, tow) = Time::from_parts(start.secs(), 0.0)
+        .unwrap_or(start)
+        .to_gps_week();
+    // floor(tow/step)*step of the whole seconds of the start (KD-KW4, module doc);
+    // tow >= 0 and step is a whole number of seconds.
     let first = tow as i64 / step * step;
     // Cannot fire: `first` is at most 604800 (tow can be 604800.0 when the fraction is 1.0)
     // and finite; the range of `from_gps_week` is 1E9.
@@ -456,6 +463,19 @@ mod tests {
             let text = replace_keywords(path, &with_time(near_end)).unwrap();
             assert_eq!(text, expected);
         }
+    }
+
+    /// A span that starts and ends in the last 2^-40 s before the end of a day. By hand:
+    /// the time is in the day 2010-12-22, step one day, so the first time is 2010-12-22
+    /// 00:00:00 and the list is that day. C rounds the time of week of the start up to
+    /// the next day, so its first time is after the end and its list is empty (KD-KW4).
+    #[test]
+    fn a_span_inside_the_band_keeps_the_step_of_its_start() {
+        let fraction = 1.0 - 2.0_f64.powi(-40);
+        let whole = time([2010.0, 12.0, 22.0, 23.0, 59.0, 59.0]);
+        let t = Time::from_parts(whole.secs(), fraction).unwrap();
+        let paths = replace_keywords_span("%Y%m%d", t, t, "", "", 10).unwrap();
+        assert_eq!(paths, ["20101222"]);
     }
 
     #[test]
