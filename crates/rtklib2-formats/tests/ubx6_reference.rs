@@ -1,16 +1,17 @@
 //! `UbxDecoder` against the C output of the public log of a u-blox 6 receiver
 //! (`testdata/raw/ubx_20080526.ubx`: RXM-RAW and RXM-SFRB messages, no RXM-RAWX).
 //!
-//! Both tests feed the whole log through `UbxDecoder::push_bytes` and compare with the
-//! stored output of the C program `convbin` of run u1 and run u2 (section 19 of
+//! The tests feed the whole log through `UbxDecoder::push_bytes` and compare with the
+//! stored output of the C program `convbin` of runs u1, u2 and u5 (section 19 of
 //! `testdata/reference/commands.txt`). The expected values come only from those files.
-//! Both tests are public and not ignored.
+//! The tests are public and not ignored.
 //!
 //! - `ubx6_observations` (rule ids XR): the epochs against `ubx_20080526_304.obs` (u1),
 //!   after the rules that `convbin` applies to the epochs (`convbin::written_epochs_304`).
 //! - `ubx6_navigation` (rule ids XS): the GPS ephemerides against `ubx_20080526_211.nav`
-//!   (u2), in order. The u1 navigation file also holds SBAS records, which this library
-//!   does not decode.
+//!   (u2), in order.
+//! - `ubx6_sbas` (rule ids XB): the SBAS messages against the C log `ubx_20080526.sbs`
+//!   (u5) and the type 9 records against the `S` records of `ubx_20080526_304.nav` (u1).
 //!
 //! Each assert message starts with the id of its check; search the id in this file to find
 //! the check.
@@ -25,6 +26,7 @@ use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::navmsg::sbas::{SbasMessage, SbasNav};
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::decoder::{DecoderStats, UbxDecoder};
@@ -40,10 +42,19 @@ const EPOCH_LINES: usize = 242;
 /// record).
 const NAV_RECORDS: usize = 18;
 
+/// The number of lines of the C log of run u5: `wc -l` on
+/// `testdata/reference/ubx_20080526.sbs` gives 482, and `convbin` reports `S=482`.
+const SBAS_LOG_LINES: usize = 482;
+
+/// The number of `S` records of the stored file of run u1: `grep -c '^S'` on
+/// `testdata/reference/ubx_20080526_304.nav` gives 4.
+const SBAS_RECORDS: usize = 4;
+
 /// The public log and what `UbxDecoder` gives for it.
 struct Decoded {
     epochs: Vec<ObsEpoch>,
     ephemerides: Vec<Ephemeris>,
+    sbas: Vec<SbasMessage>,
     stats: DecoderStats,
 }
 
@@ -61,16 +72,19 @@ fn decode_public_log() -> Decoded {
     decoder.push_bytes(&bytes, &mut events);
     let mut epochs = Vec::new();
     let mut ephemerides = Vec::new();
+    let mut sbas = Vec::new();
     for event in events {
         match event {
             RawEvent::Epoch(epoch) => epochs.push(epoch),
             RawEvent::Navigation(NavEvent::Ephemeris(eph)) => ephemerides.push(eph),
+            RawEvent::Navigation(NavEvent::SbasMessage(message)) => sbas.push(message),
             _ => {}
         }
     }
     Decoded {
         epochs,
         ephemerides,
+        sbas,
         stats: decoder.stats(),
     }
 }
@@ -214,4 +228,68 @@ fn ubx6_navigation() {
         convbin::assert_gps_record(eph, &rec.values, eph.fit, "XS3");
     }
     println!("ubx6_navigation: {} ephemerides", decoded.ephemerides.len());
+}
+
+/// The line of the C log for a message: the template of `sbsoutmsg` (`src/sbas.c:599-600`),
+/// `"%4d %6d %3d %2d : "` and the 29 bytes, each `"%02X"`.
+fn sbas_log_line(message: &SbasMessage) -> String {
+    let bytes: String = message
+        .msg
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect();
+    format!(
+        "{:4} {:6} {:3} {:2} : {bytes}",
+        message.week,
+        message.tow,
+        message.prn,
+        message.message_type()
+    )
+}
+
+/// Rules XB1 to XB4: the SBAS messages of the decoder against the C log of run u5 and the
+/// type 9 records against the `S` records of the u1 navigation file.
+///
+/// - XB1: no message is bad (no CRC failure), the C log has 482 lines and the decoder
+///   gives 482 SBAS messages.
+/// - XB2: message k in the C line template (`src/sbas.c:599-600`) equals line k of the C
+///   log: week and time of week (`src/sbas.c:913-914`), PRN, type and the 29 bytes
+///   (`src/sbas.c:916-919`).
+/// - XB3: `SbasNav` over the messages in order gives 4 records and the file has 4 `S`
+///   records; record k equals `S` record k (`convbin::assert_sbas_record`). C writes a
+///   record for each new type 9 message, in order (`src/convrnx.c:1229-1235`).
+/// - XB4: the public log has no SBAS message whose CRC fails (XB1) and only the PRN 129
+///   and 137, so the CRC branch (`src/sbas.c:923`) and a PRN with no satellite
+///   (`src/sbas.c:233-236`) have no check here.
+#[test]
+fn ubx6_sbas() {
+    let decoded = decode_public_log();
+    let log_text = std::fs::read_to_string(common::testdata("reference/ubx_20080526.sbs"))
+        .expect("the C log of SBAS messages can be read");
+    let log_lines: Vec<&str> = log_text.lines().collect();
+    let nav = convbin::read_nav_304(&common::testdata("reference/ubx_20080526_304.nav"));
+
+    assert_eq!(decoded.stats.bad_messages, 0, "XB1 a message is bad");
+    assert_eq!(log_lines.len(), SBAS_LOG_LINES, "XB1 lines of the C log");
+    assert_eq!(decoded.sbas.len(), SBAS_LOG_LINES, "XB1 messages");
+    for (message, line) in decoded.sbas.iter().zip(&log_lines) {
+        assert_eq!(sbas_log_line(message), *line, "XB2 a message");
+    }
+
+    let mut store = SbasNav::new();
+    let records: Vec<_> = decoded
+        .sbas
+        .iter()
+        .filter_map(|message| store.push(message))
+        .collect();
+    assert_eq!(nav.sbas.len(), SBAS_RECORDS, "XB3 S records of the file");
+    assert_eq!(records.len(), SBAS_RECORDS, "XB3 records of the decoder");
+    for (record, text) in records.iter().zip(&nav.sbas) {
+        convbin::assert_sbas_record(record, text, "XB3");
+    }
+    println!(
+        "ubx6_sbas: {} messages, {} records",
+        decoded.sbas.len(),
+        records.len()
+    );
 }
