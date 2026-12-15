@@ -20,7 +20,8 @@ pub struct SbasEphemeris {
     pub tof: Time,
     /// URA index of the message, 0 to 15 (C `sva`).
     pub sva: u8,
-    /// Health: 1 for the URA index 15, else 0 (`src/sbas.c:244`).
+    /// Health. Message type 9: 1 for the URA index 15, else 0 (`src/sbas.c:244`). RINEX
+    /// file: value 6 of the record (`src/rinex.c:1394`).
     pub svh: u32,
     /// Position at `t0` (m).
     pub position: [f64; 3],

@@ -256,9 +256,9 @@ pub struct SppOptions {
     /// `pntpos` (`src/postpos.c:457-461`); the default of `rnx2rtkp` is
     /// `SYS_GPS|SYS_GLO|SYS_GAL|SYS_CMP` (`app/consapp/rnx2rtkp/rnx2rtkp.c:195-197`). The
     /// order and repeated entries have no meaning. `System::Sbas` changes nothing:
-    /// [`Navigation::satellite_state`] gives no state for an SBAS satellite (the store can hold an
-    /// SBAS record, but `select` finds none for SBAS, and the RINEX reader keeps none), so no
-    /// SBAS satellite is used. Without GPS in the list the clock of GPS is not estimated: see
+    /// [`Navigation::satellite_state`] gives no state for an SBAS satellite (the store keeps SBAS
+    /// records, see [`Navigation::insert_sbas`], and can hold a Kepler record of an SBAS
+    /// satellite, but `select` finds none for SBAS), so no SBAS satellite is used. Without GPS in the list the clock of GPS is not estimated: see
     /// [`Solution::time_offsets`].
     pub systems: Vec<System>,
     /// Receiver autonomous integrity monitoring, fault detection and exclusion (the C option
