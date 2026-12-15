@@ -207,6 +207,16 @@ impl UbxDecoder {
         self.sfrbx.galileo_ionosphere()
     }
 
+    /// Sets the time that a message before the first epoch takes, as C `open_strfile`
+    /// does for the converter (`str->raw.time=str->time`, `src/convrnx.c:322`). With
+    /// messages in the waiting queue it does nothing: they keep the time of the first
+    /// epoch (KD-UD1).
+    pub(crate) fn set_time(&mut self, time: Time) {
+        if self.waiting.is_empty() {
+            self.last_time = Some(time);
+        }
+    }
+
     /// A message of SFRBX or RXM-SFRB: decoded with the time of the last epoch, or put in
     /// the waiting queue before the first epoch.
     fn route(&mut self, message: Waiting, out: &mut Vec<RawEvent>) {
@@ -470,6 +480,56 @@ mod tests {
         decoder.push_frame(&sbas_frame(bad).unwrap(), &mut events);
         assert!(events.is_empty());
         assert_eq!(decoder.stats().bad_messages, 1);
+    }
+
+    /// By hand from `src/sbas.c:912-914`: the time of week is `(int)(t+0.025)`.
+    #[test]
+    fn a_set_time_decodes_an_early_sbas_message_at_once() {
+        let frame = Frame::new(
+            RxmSfrb::CLASS,
+            RxmSfrb::ID,
+            sfrb_payload(4, 129, SBAS_FRAME_WORDS),
+        )
+        .unwrap();
+        let mut decoder = UbxDecoder::new();
+        decoder.set_time(Time::from_gps_week(1481, 107_965.5).unwrap());
+        let mut events = Vec::new();
+        decoder.push_frame(&frame, &mut events);
+        let [RawEvent::Navigation(NavEvent::SbasMessage(m))] = events.as_slice() else {
+            panic!("expected the message at once, got {events:?}");
+        };
+        assert_eq!((m.week, m.tow, m.prn), (1481, 107_965, 129));
+    }
+
+    /// A message that waits keeps the time of the first epoch, whatever `set_time` gives.
+    #[test]
+    fn a_set_time_leaves_waiting_messages_waiting() {
+        let frame = Frame::new(
+            RxmSfrb::CLASS,
+            RxmSfrb::ID,
+            sfrb_payload(4, 129, SBAS_FRAME_WORDS),
+        )
+        .unwrap();
+        let epoch = Frame::new(
+            RxmRaw::CLASS,
+            RxmRaw::ID,
+            raw_payload(107_964_999, 1481, &[rec(5)]),
+        )
+        .unwrap();
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&frame, &mut events);
+        decoder.set_time(Time::from_gps_week(1481, 100_000.0).unwrap());
+        assert!(events.is_empty());
+        decoder.push_frame(&epoch, &mut events);
+        let [
+            RawEvent::Navigation(NavEvent::SbasMessage(m)),
+            RawEvent::Epoch(_),
+        ] = events.as_slice()
+        else {
+            panic!("expected the message and the epoch, got {events:?}");
+        };
+        assert_eq!(m.tow, 107_965);
     }
 
     /// An SBAS RXM-SFRB frame whose CRC does not match, before the first epoch, waits as
