@@ -694,8 +694,7 @@ fn relative_position(
         solution.velocity_covariance = covariance_block(states, VELOCITY_STATE, VELOCITY_YZ);
         solution.writer = VelocityWriter::Filter;
     }
-    // 2214-2218: save the phases (KD-RK6 of the module documentation of
-    // `rtklib2_core::rtk`)
+    // 2214-2218: save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
     save_phases(tracks, obs, options);
     // 2219-2227
     for (_, track) in tracks.iter_mut() {

@@ -301,9 +301,11 @@ pub(super) fn update_position(
 /// Time update of the phase biases and the cycle slip detection. C: `udbias`
 /// (`src/rtkpos.c:805`) without the ambiguity resolution.
 ///
-/// The cleared slip slots (815), the detectors and the slot of `seliflc` use the number of
-/// used frequencies (C `opt.nf`); the half-cycle flags (835) and the frequency loop (840)
-/// use [`state_frequencies`] (C `NF`), which is 1 with [`RtkIonosphere::IonoFree`].
+/// The cleared slip slots (815) and the detectors use [`slip_slots`]: the used frequencies
+/// (C `opt.nf`) and, with the ionosphere-free combination, also its second slot (KD-RK5 of
+/// the module documentation of `rtklib2_core::rtk`). The slot of `seliflc` uses the number
+/// of used frequencies. The half-cycle flags (835) and the frequency loop (840) use
+/// [`state_frequencies`] (C `NF`), which is 1 with [`RtkIonosphere::IonoFree`].
 ///
 /// For every common satellite the slip bits 0-1 are cleared (813-816) and the detectors run
 /// (819-838). Then, for each frequency: the outage counter of every satellite grows and a
@@ -1478,9 +1480,10 @@ mod tests {
     }
 
     /// C 815 and 865-868 with one frequency and the combination: the second slot of GPS is
-    /// slot 2. An LLI flag on it resets the bias (variance `SQR(std[0])`, 30 cycles squared
-    /// is 900.0). The slip of call 2 is cleared before call 3, which has no flag: the bias
-    /// keeps its variance 4.0 plus the noise. C reads no flag on slot 2 with one frequency.
+    /// slot 2. An LLI flag on it resets the bias (variance `SQR(std[0])`: 900.0 for the
+    /// default 30, in m with the combination). The slip of call 2 is cleared before call 3,
+    /// which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no flag on
+    /// slot 2 with one frequency.
     #[test]
     fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
         let noise = (1e-4 * 1e-4) * 30.0;

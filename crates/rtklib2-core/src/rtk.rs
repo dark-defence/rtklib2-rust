@@ -33,9 +33,9 @@
 //! * `residuals`: the zero-difference residuals, the common satellites, the double
 //!   differences and the baseline length row (C `zdres`, `selsat`, `ddres`, `constbl`);
 //! * `interpolation`: the time interpolation of the base residuals (C `intpres`);
-//! * `slip`: the cycle slip detectors (C `detslp_*`) and the slot helpers that the residuals
-//!   and the bias update share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free
-//!   coefficients);
+//! * `slip`: the cycle slip detectors (C `detslp_*`), the save of the phases (C `relpos`,
+//!   `src/rtkpos.c:2214-2218`) and the slot helpers that the residuals and the bias update
+//!   share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free coefficients);
 //! * `update`: the time update of the states (C `udstate`);
 //! * `relative`: one epoch (C `rtkpos` and `relpos`) with the solution that C keeps between
 //!   the epochs.
