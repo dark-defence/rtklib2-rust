@@ -32,9 +32,6 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output};
 /// The file with BeiDou time.
 const FILE: &str = "rtcm/GMSD7_20121014_bdt.rtcm3";
 
-/// The time of the option `-tr` of the runs o5 and o6: year, month, day, hour, minute, second.
-const START_TIME: [f64; 6] = [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0];
-
 /// The stored 2.11 file of run o5 (no option).
 const DEFAULT_HEAD: &str = "reference/GMSD7_20121014_bdt_head_211.obs";
 
@@ -45,9 +42,7 @@ const CODES_HEAD: &str = "reference/GMSD7_20121014_bdt_head_codes_211.obs";
 fn decode_epochs(options: &str) -> Vec<ObsEpoch> {
     let bytes = common::read_bytes(FILE);
     let (frames, _) = common::read_rtcm3_frames(&bytes, bytes.len());
-    let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(START_TIME).expect("time"));
-    decoder.set_options(Rtcm3Options::from_options(options).expect("options"));
+    let mut decoder = common::gmsd7_decoder(options);
     let mut epochs = Vec::new();
     for frame in &frames {
         if let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(frame) {
@@ -67,10 +62,10 @@ fn first_slots(signals: &[SignalObs]) -> [Option<SignalObs>; SLOTS] {
     slots
 }
 
-/// C1: the C file has epochs and the decoder has more of them (the C run stops at the end of
-/// the head of the file). C2: each of the first epochs has the time and the satellites of the C epoch.
-/// C3: each header type is blank exactly when the first fitting signal has no value, and
-/// has its value and its LLI digit otherwise.
+/// C1: the C file has epochs and the decoder has more of them (the C run stops at the end
+/// of the head of the file). C2: each of the first epochs has the time and the satellites
+/// of the C epoch. C3: each header type is blank exactly when the first fitting signal has
+/// no value, and has its value and its LLI digit otherwise.
 fn compare_head(options: &str, c_file: &str) {
     let obs = convbin::read_obs_211(&common::testdata(c_file));
     let head = obs.epochs.len();

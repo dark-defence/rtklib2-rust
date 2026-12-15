@@ -19,8 +19,9 @@
 //! the station id inside a file (the public data have one id), the error for more than 64
 //! cells, the choice of a slot by code priority (the C file finds each value by its code;
 //! `rtcm3_codes_reference.rs` checks it on the RINEX 2.11 file), the NEXOBS limit, the
-//! GLONASS channel from the ephemeris, invalid values and the half-cycle flag (the public
-//! data have none of them).
+//! GLONASS channel from the ephemeris, invalid range, satellite rate, pseudorange and phase
+//! values and the half-cycle flag (the public data have none of them; they have invalid
+//! fine rates).
 
 mod common;
 mod convbin;
@@ -29,12 +30,8 @@ use convbin::{FieldText, Obs304Text};
 use rtklib2_core::obs::{ObsEpoch, SatObs};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output, Rtcm3Reader};
+use rtklib2_formats::rtcm3::{Rtcm3Output, Rtcm3Reader};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The time of the option `-tr` of the runs g1 and d1: year, month, day, hour, minute,
-/// second.
-const START_TIME: [f64; 6] = [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0];
 
 /// The MSM7 messages of the file and the number of frames of each (the C frame list).
 const MSM_NUMBERS: [u16; 4] = [1077, 1087, 1117, 1127];
@@ -42,20 +39,12 @@ const MSM_NUMBERS: [u16; 4] = [1077, 1087, 1117, 1127];
 /// The frame list of the C trace of the original file.
 const C_FRAMES: &str = "reference/GMSD7_20121014_rtcm3_frames.txt";
 
-/// A decoder with the time of the C runs and the receiver options `options`.
-fn decoder_with(options: &str) -> Rtcm3Decoder {
-    let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(START_TIME).expect("time"));
-    decoder.set_options(Rtcm3Options::from_options(options).expect("options"));
-    decoder
-}
-
 /// The epochs of the decoder for a whole file, and the number of frames of each MSM
 /// message.
 fn decode_file(file: &str, options: &str) -> (Vec<ObsEpoch>, [usize; 4]) {
     let bytes = std::fs::read(common::testdata(file)).expect("test file");
     let mut reader = Rtcm3Reader::new();
-    let mut decoder = decoder_with(options);
+    let mut decoder = common::gmsd7_decoder(options);
     reader.push(&bytes);
     let mut epochs = Vec::new();
     let mut counts = [0; 4];
@@ -293,7 +282,7 @@ fn invprr_head_equals_c_convbin() {
 fn station_run(options: &str) -> (usize, usize, usize) {
     let bytes = std::fs::read(common::testdata(BDT_FILE)).expect("test file");
     let mut reader = Rtcm3Reader::new();
-    let mut decoder = decoder_with(options);
+    let mut decoder = common::gmsd7_decoder(options);
     reader.push(&bytes);
     let (mut frames, mut errors, mut epochs) = (0, 0, 0);
     while let Some(frame) = reader.next_frame() {
@@ -307,20 +296,20 @@ fn station_run(options: &str) -> (usize, usize, usize) {
     (frames, errors, epochs)
 }
 
-/// S1: option `-STA=611` (run s2 of section 23) gives the epochs of run d1: the station id
-/// of the file is 611, so the option changes nothing. S2: option `-STA=612` (run s1) makes
-/// every MSM7 frame an error (C `test_staid` returns 0, then -1, `src/rtcm3.c:283-285`,
-/// `2328`) and no epoch comes, as C writes no observation file.
+/// S1: option `-STA=612` (run s1 of section 23) makes every MSM7 frame an error (C
+/// `test_staid` returns 0, then -1, `src/rtcm3.c:283-285`, `2328`) and no epoch comes, as
+/// C writes no observation file. S2: option `-STA=611` (run s2) gives the epochs of run d1:
+/// the station id of the file is 611, so the option changes nothing.
 #[test]
 fn station_option_equals_c_convbin() {
+    let (frames, errors, epochs) = station_run("-STA=612");
+    assert!(frames > 0, "S1A the file has MSM7 frames");
+    assert!(errors == frames, "S1B every MSM7 frame is an error");
+    assert!(epochs == 0, "S1C no epoch comes");
     compare_with_c(
         BDT_FILE,
         "-STA=611",
         "reference/GMSD7_20121014_bdt_304.obs",
         compare_by_type,
     );
-    let (frames, errors, epochs) = station_run("-STA=612");
-    assert!(frames > 0, "S2A the file has MSM7 frames");
-    assert!(errors == frames, "S2B every MSM7 frame is an error");
-    assert!(epochs == 0, "S2C no epoch comes");
 }
