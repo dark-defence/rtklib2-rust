@@ -30,9 +30,11 @@
 //! (`thresslip==0`, `src/rtkpos.c:733`; `thresdop<=0`, `src/rtkpos.c:762`).
 //!
 //! Besides the detectors, the module owns the slot helpers that the residuals and the bias
-//! update share: `NF`, `seliflc`, `sdobs`, `sat2freq` and the coefficients of the
-//! ionosphere-free combination; the slots that the slip tests read; and the save of the
-//! phases at the end of an epoch (C `relpos`, `src/rtkpos.c:2214-2218`).
+//! update share: `NF`, `seliflc`, `sdobs`, `sat2freq`, the coefficients of the
+//! ionosphere-free combination and the length of one of its cycles; the factors and the start
+//! variance of the bias options (`bias_scale`, `bias_noise_scale`, `bias_start_variance`); the
+//! slots that the slip tests read; and the save of the phases at the end of an epoch (C
+//! `relpos`, `src/rtkpos.c:2214-2218`).
 
 use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, Tracks};
 use super::{Receiver, RtkEvent, RtkIonosphere, RtkOptions};
@@ -238,18 +240,50 @@ impl IonoFreeCombination {
     }
 }
 
-/// The factor of the bias options `bias_std` and `bias_noise` for the satellite of `record`:
-/// the options are in cycles, and the bias state is in cycles, or in m with the ionosphere-free
-/// combination, where the factor is [`IonoFreeCombination::cycle_length`] of the record. A
-/// record with no combination, and every record without the ionosphere-free combination, gets
-/// 1.0 (the C numbers). Known difference KD-RK16 of the module documentation of
-/// `rtklib2_core::rtk`.
+/// The factor of the bias option `bias_std` for the satellite of `record`: the options are in
+/// cycles, and the bias state is in cycles, or in m with the ionosphere-free combination,
+/// where the factor is [`IonoFreeCombination::cycle_length`] of the record; else 1.0 (the C
+/// numbers). The callers of [`bias_start_variance`], the start of a bias and the new bias
+/// test, have a record with a combination (C 899 and 919; `pair_row` returns before the test
+/// without one). The noise uses [`bias_noise_scale`]. Known difference KD-RK16 of the module
+/// documentation of `rtklib2_core::rtk`.
 pub(super) fn bias_scale(record: &ObsRecord, options: &RtkOptions, nav: &Navigation) -> f64 {
+    combination_cycle_length(record, options, nav).unwrap_or(1.0)
+}
+
+/// The factor of the bias option `bias_noise` for the satellite of `track` in a call of
+/// `update_biases`, with its rover record `record`: when the record has a combination, its
+/// [`IonoFreeCombination::cycle_length`], which the track keeps (`SatTrack::cycle_length`);
+/// else the length that the track kept from the last record with one; else 1.0, the C
+/// number: without the ionosphere-free combination, and for a satellite that has had no
+/// combination, which holds no bias (a bias starts only with one, C 899 and 919). Only this
+/// function writes `SatTrack::cycle_length`. Known difference KD-RK16 of the module
+/// documentation of `rtklib2_core::rtk`.
+pub(super) fn bias_noise_scale(
+    track: &mut SatTrack,
+    record: &ObsRecord,
+    options: &RtkOptions,
+    nav: &Navigation,
+) -> f64 {
+    if let Some(length) = combination_cycle_length(record, options, nav) {
+        track.cycle_length = Some(length);
+    }
+    track.cycle_length.unwrap_or(1.0)
+}
+
+/// The length of one cycle of the combination of `record` with the ionosphere-free
+/// combination ([`IonoFreeCombination::cycle_length`]); `None` in another mode and for a
+/// record without a combination.
+fn combination_cycle_length(
+    record: &ObsRecord,
+    options: &RtkOptions,
+    nav: &Navigation,
+) -> Option<f64> {
     if options.ionosphere != RtkIonosphere::IonoFree {
-        return 1.0;
+        return None;
     }
     IonoFreeCombination::for_record(record, options, nav)
-        .map_or(1.0, |combination| combination.cycle_length())
+        .map(|combination| combination.cycle_length())
 }
 
 /// The start variance of the bias of the satellite of `record`: the square of `bias_std` times

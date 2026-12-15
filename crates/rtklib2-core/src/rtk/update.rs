@@ -18,7 +18,9 @@
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) `udbias` has one
 //! frequency (C `NF`), a slip of the second slot of the combination resets the bias
 //! (`src/rtkpos.c:865-868`), and the approximate bias is made from both slots, in m
-//! (891-905).
+//! (891-905); the noise and the start variance of a bias are the options in cycles times the
+//! length of one cycle of the combination (KD-RK16 of the module documentation of
+//! `rtklib2_core::rtk`).
 //!
 //! # Structural changes with equal results
 //!
@@ -39,9 +41,9 @@
 
 use super::atmosphere::{update_ionosphere, update_troposphere};
 use super::slip::{
-    IonoFreeCombination, LLI_HALFC, LLI_SLIP, bias_scale, bias_start_variance, detect_code_change,
-    detect_doppler, detect_geometry_free, detect_loss_of_lock, single_difference, slip_slots,
-    slot_flag, slot_frequency, state_frequencies, track_for,
+    IonoFreeCombination, LLI_HALFC, LLI_SLIP, bias_noise_scale, bias_start_variance,
+    detect_code_change, detect_doppler, detect_geometry_free, detect_loss_of_lock,
+    single_difference, slip_slots, slot_flag, slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
@@ -311,15 +313,19 @@ pub(super) fn update_position(
 /// (819-838). Then, for each frequency: the outage counter of every satellite grows and a
 /// held bias is removed above `max_outage` (event `OutageReset`, 842-858); the process noise
 /// is added to the bias of every common satellite and the bias is reset after a slip or two
-/// rejected double differences (861-876); the noise and the start variance of a bias (920) use
-/// the options `bias_noise` and `bias_std` in cycles, times the length of one cycle of the
-/// combination with the ionosphere-free combination (`bias_scale`, KD-RK16 of the module
-/// documentation of `rtklib2_core::rtk`); with the ionosphere-free combination a slip of the
+/// rejected double differences (861-876); with the ionosphere-free combination a slip of the
 /// second slot resets it too (865-868); an approximate bias from phase minus code is
 /// estimated for each common satellite (880-905), in cycles, or in m with the
 /// ionosphere-free combination from both slots, with the frequencies of the rover record
 /// (891-905); the held biases are moved by the mean offset (906-916); a new bias is started
 /// where there is none (918-925). At its end the call counter of the tracks grows by 1.
+///
+/// The noise and the start variance of a bias (862, 920) use the options `bias_noise` and
+/// `bias_std` in cycles; with the ionosphere-free combination they are multiplied by the
+/// length of one cycle of the combination (`bias_noise_scale`, `bias_start_variance`). For the
+/// noise of a satellite whose rover record has no combination, the length is the one that its
+/// track kept from the last record with one. Known difference KD-RK16 of the module
+/// documentation of `rtklib2_core::rtk`.
 pub(super) fn update_biases(
     states: &mut States,
     tracks: &mut Tracks,
@@ -387,11 +393,12 @@ pub(super) fn update_biases(
         // update the phase bias noise and check for cycle slips, 860-877
         for (satellite, (rover, _)) in satellites.iter().zip(&pairs) {
             let key = bias_key(k, *satellite);
-            // C order: prn[0]*prn[0]*fabs(tt), 862; the option in cycles, in m with the
-            // combination (KD-RK16 of the module documentation of `rtklib2_core::rtk`)
-            let noise = options.bias_noise * bias_scale(rover, options, input.nav);
-            states.add_variance(key, noise * noise * tt.abs());
             let track = track_for(tracks, *satellite, options);
+            // C order: prn[0]*prn[0]*fabs(tt), 862; the option is in cycles, times the length
+            // of one cycle with the combination, kept by the track for a record without one
+            // (KD-RK16 of the module documentation of `rtklib2_core::rtk`)
+            let noise = options.bias_noise * bias_noise_scale(track, rover, options, input.nav);
+            states.add_variance(key, noise * noise * tt.abs());
             // a slip of the second slot of the combination counts too (865-868)
             let slip = slot_flag(options, satellite.system(), k, LLI_SLIP, |slot| {
                 track.slip[slot]
@@ -1455,12 +1462,13 @@ mod tests {
         ));
     }
 
-    /// Without the combination the options are used as they are: the start variance is 900
-    /// (30 squared) and the noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the C numbers.
+    /// Without the combination the options are used as they are, also for a record whose slots
+    /// 0 and 1 would make one (2 frequencies): the start variance is 900 (30 squared) and the
+    /// noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the C numbers.
     #[test]
     fn update_biases_without_the_combination_keeps_the_option_values() {
         let mut s = Setup::new();
-        s.options.frequencies = 1;
+        s.options.frequencies = 2;
         s.call(30.0, &[pair(1)]);
         let key = s.key(0, 1);
         assert_eq!(s.states.variance(key), 900.0);
@@ -1468,13 +1476,41 @@ mod tests {
         assert_eq!(s.states.variance(key), 900.0 + (1e-4 * 1e-4) * 30.0);
     }
 
+    /// C 862 with known difference KD-RK16 of the module documentation of
+    /// `rtklib2_core::rtk`: in a call where the rover record of a satellite has no combination
+    /// (slot 1 without a code and a pseudorange, as the C RINEX reader gives a slot without a
+    /// pseudorange, `src/rinex.c:916-917`), the noise of its held bias uses the length of the
+    /// combination of its last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0,
+    /// with the closed form of the length for GPS L1/L2. A satellite that has had no
+    /// combination holds no bias, and its variance gets the C noise `1e-4 * 1e-4 * 30`.
+    #[test]
+    fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
+        let mut s = iono_free_setup(2);
+        s.call(30.0, &[pair(1)]);
+        let key = s.key(0, 1);
+        s.states.init(key, s.states.value(key), 4.0);
+        let without = |prn: u8| {
+            let (mut rover, base) = pair(prn);
+            rover.code[1] = None;
+            rover.pseudorange[1] = None;
+            (rover, base)
+        };
+        s.call(30.0, &[without(1), without(2)]);
+        let std = 1e-4 * c_cycle_length(GPS_L1, GPS_L2);
+        let wanted = 4.0 + std * std * 30.0;
+        let got = s.states.variance(key);
+        assert!((got - wanted).abs() <= 1e-12 * wanted, "{got} {wanted}");
+        assert!(!s.states.contains(s.key(0, 2)));
+        assert_eq!(s.states.variance(s.key(0, 2)), (1e-4 * 1e-4) * 30.0);
+    }
+
     /// C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies (slot
     /// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
-    /// slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a bias
-    /// that is not reset keeps its variance plus the noise. Call 3, without a slip after the
-    /// variance is set to 4.0 again, never resets: the clear of the slip bits (815,
-    /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
-    /// slot of call 2, so that bit does not stay for call 3.
+    /// slip in slot 2 does. A reset bias starts again with the start variance (30 cycles times
+    /// the length of one cycle, squared); a bias that is not reset keeps its variance plus the
+    /// noise. Call 3, without a slip after the variance is set to 4.0 again, never resets: the
+    /// clear of the slip bits (815, `rtk->opt.nf` slots, also with the combination, where `NF`
+    /// is 1) removed the bit of the slot of call 2, so that bit does not stay for call 3.
     #[test]
     fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
         // the bias noise of one call in m2: (1e-4 cycles * length)^2 * 30 s

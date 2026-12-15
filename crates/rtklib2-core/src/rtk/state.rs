@@ -272,6 +272,12 @@ pub(crate) struct SatTrack {
     pub(crate) phase_time: [[Option<Time>; MAX_FREQUENCIES]; 2], // C `pt`: [rover, base]
     pub(crate) phase: [[f64; MAX_FREQUENCIES]; 2], // C `ph` (cycles): [rover, base]
     pub(crate) code: [[Option<Code>; 2]; MAX_FREQUENCIES], // C `code[f][rcv-1]`: [rover, base]
+    /// The length of one cycle of the ionosphere-free combination of the last rover record of
+    /// the satellite that had one (m); `None` before the first. One value: with the
+    /// combination the bias has slot 0 only (C `NF`). Not in C: the factor of the bias noise
+    /// in a call where the record has no combination (`bias_noise_scale`, known difference
+    /// KD-RK16 of the module documentation of `rtklib2_core::rtk`).
+    pub(crate) cycle_length: Option<f64>,
 }
 
 impl SatTrack {
@@ -284,7 +290,8 @@ impl SatTrack {
             .chain(self.code_residual.iter().flatten())
             .chain(self.phase_residual.iter().flatten())
             .chain(&self.gf)
-            .chain(self.phase.iter().flatten());
+            .chain(self.phase.iter().flatten())
+            .chain(self.cycle_length.iter());
         let mut times = self.phase_time.iter().flatten().flatten();
         floats.copied().all(f64::is_finite)
             && self
@@ -317,6 +324,7 @@ impl SatTrack {
             phase_time: [[None; MAX_FREQUENCIES]; 2],
             phase: [[0.0; MAX_FREQUENCIES]; 2],
             code: [[None; 2]; MAX_FREQUENCIES],
+            cycle_length: None,
         }
     }
 }
