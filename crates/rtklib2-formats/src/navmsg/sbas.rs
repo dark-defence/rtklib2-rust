@@ -37,8 +37,8 @@ const LAST_WORD_SHIFT: u32 = 18;
 /// `src/rcv/ublox.c:1185`).
 pub(crate) const LAST_BYTE_MASK: u8 = 0xC0;
 
-/// The CRC covers the message shifted by 6 bits: 24 bits of preamble and header and so
-/// on, then the data (`src/sbas.c:920-921`).
+/// The CRC is taken over the 226 bits of the message moved right by 6 bits in 29 bytes, so
+/// the first 6 bits are 0 (`src/sbas.c:920-921`).
 const CRC_SHIFT: u32 = 6;
 
 /// Shift of the second byte that gives the message type (`src/sbas.c:595`).
@@ -98,7 +98,7 @@ const AF1_DIVISOR: f64 = 2.0;
 /// Two records with a `t0` closer than this (s) are the same (`src/sbas.c:260`).
 const SAME_T0: f64 = 1E-3;
 
-/// An SBAS message of 250 bits.
+/// An SBAS message without its CRC.
 ///
 /// This is the C type `sbsmsg_t` (`src/rtklib.h:774-778`) without the field `rcv`, which
 /// only the C real-time server sets (`src/rtksvr.c:228`). The week and the time of week
@@ -109,10 +109,10 @@ pub struct SbasMessage {
     pub week: i32,
     /// Time of week of the reception (s, whole seconds).
     pub tow: i32,
-    /// PRN of the satellite, 120 to 158.
+    /// PRN of the satellite: 120 to 158, or 183 to 192 for a QZSS L1S message.
     pub prn: u8,
-    /// The message: 250 bits, most significant bit first, the low 6 bits of the last byte
-    /// are 0.
+    /// The message without its CRC: 226 bits (C `sbsmsg_t`, `src/rtklib.h:777`), most
+    /// significant bit first; the low 6 bits of the last byte are 0.
     pub msg: [u8; MESSAGE_BYTES],
 }
 
@@ -124,6 +124,9 @@ impl SbasMessage {
     /// message, most significant byte first, and in the last word the 2 last data bits
     /// (bits 24 and 25) and the CRC-24Q (the low 24 bits). Gives `None` when the CRC does
     /// not match (C returns 0). C also returns 0 for a time 0; here the caller gives a time.
+    /// A time before the GPS origin gives a negative week and a time of week from 0 up
+    /// (floor division, `Time::to_gps_week`), where C gives week 0 and a negative time of
+    /// week; [`SbasNav::push`] then takes a message that C drops for week 0.
     pub fn from_words(time: Time, prn: u8, words: &[u32; MESSAGE_WORDS]) -> Option<SbasMessage> {
         let (week, tow) = time.to_gps_week();
         let mut msg = pack_words(words); // src/sbas.c:916-918
@@ -165,10 +168,10 @@ pub(crate) fn pack_words(words: &[u32; MESSAGE_WORDS]) -> [u8; MESSAGE_BYTES] {
 
 /// The SBAS ephemeris records that a decoder keeps, as C keeps them in `nav->seph`.
 ///
-/// C has two arrays of 39 records, the current and the previous one of each PRN 120 to
-/// 158 (`src/rcvraw.c:1347-1360`, `src/sbas.c:263-264`). [`SbasNav::push`] ports the
-/// type 9 arm of `sbsupdatecorr` with `decode_sbstype9`. The correction types give
-/// nothing: they are not decoded.
+/// C keeps one array of 78 records: the current record of each PRN 120 to 158, then the
+/// previous ones (`src/rcvraw.c:1347-1360`, `src/sbas.c:263-264`). [`SbasNav::push`]
+/// ports the type 9 arm of `sbsupdatecorr` with `decode_sbstype9`. The correction types
+/// give nothing: they are not decoded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SbasNav {
     current: [Option<SbasEphemeris>; SATELLITES],
@@ -195,7 +198,9 @@ impl SbasNav {
     /// 9 (`src/sbas.c:426-453`, `decode_sbstype9`). The current record becomes the
     /// previous one. A message of week 0 (`src/sbas.c:432`), of another type (the
     /// corrections are not decoded here) or of a PRN with no satellite
-    /// (`src/sbas.c:233-236`) gives `None`.
+    /// (`src/sbas.c:233-236`) gives `None`. A hand-built message with a time of week far
+    /// outside a week gives a defined value, where C overflows: the sum saturates, and a
+    /// time that is not valid gives `None`.
     pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
         if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
             return None; // src/sbas.c:432, 434-451
