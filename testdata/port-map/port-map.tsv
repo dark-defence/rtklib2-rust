@@ -104,7 +104,7 @@ src/convrnx.c	126	convcode	RINEX writing, convbin	Done	crates/rtklib2-formats/sr
 src/convrnx.c	165	gen_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
 src/convrnx.c	230	free_strfile	RINEX writing, convbin	Out			replaced by Rust means: Drop frees the memory	
 src/convrnx.c	260	input_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
-src/convrnx.c	306	open_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
+src/convrnx.c	306	open_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_sbas_messages_before_the_first_epoch_equal_c	missing: input formats other than UBX	
 src/convrnx.c	340	close_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
 src/convrnx.c	355	setopt_file	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: the options comment, an input with no data	
 src/convrnx.c	367	unsetopt_file	RINEX writing, convbin	Out			replaced by Rust means: scan puts the comments into its result and does not change the options	
@@ -1371,7 +1371,7 @@ src/sbas.c	455	readmsgs	SBAS	New
 src/sbas.c	526	cmpmsgs	SBAS	New				
 src/sbas.c	547	sbsreadmsgt	SBAS	New				yes
 src/sbas.c	579	sbsreadmsg	SBAS	New				yes
-src/sbas.c	593	sbsoutmsg	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasMessage	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c		yes
+src/sbas.c	593	sbsoutmsg	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasMessage	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: a week below 1000, a time of week below 100000 s	yes
 src/sbas.c	604	searchigp	SBAS	New				
 src/sbas.c	670	sbsioncorr	SBAS	New				yes
 src/sbas.c	729	getmet	SBAS	New				
