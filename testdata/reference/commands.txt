@@ -4296,11 +4296,11 @@ Run u9 (SBAS messages before the first epoch, with -ts)
   u9  tail -c +893 testdata/raw/ubx_20080526.ubx > <out>/cut.ubx
       <bin>/convbin -r ubx -v 3.04 -ts 2008/05/26 05:59:00 -te 2008/05/26 05:59:40 -o <out>/u9.obs -n <out>/u9.nav -s <out>/ubx_20080526_u9.sbs <out>/cut.ubx
 
-  The 2 early messages take the time ts - 1 s: pass 1 starts at it (src/convrnx.c
-  line 1325; the first frame of the cut is no epoch) and keeps it as the first time (lines 298 to 300), pass 2 starts at that
-  time (line 1357) and gives it to the decoder at the file open (line 322). The screen
-  of convsbs drops them (line 1204). The same command without -ts gives 30 lines, the
-  2 early messages with the time of the first epoch first.
+  The 2 early messages take the time ts - 1 s: pass 1 starts at it (src/convrnx.c line
+  1325; the first frame of the cut is no epoch) and keeps it as the first time (lines 298
+  to 300), pass 2 starts at that time (line 1357) and gives it to the decoder at the file
+  open (line 322). The screen of convsbs drops them (line 1204). The same command without
+  -ts gives 30 lines, the 2 early messages with the time of the first epoch first.
 
 Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
 the time of the first run)
