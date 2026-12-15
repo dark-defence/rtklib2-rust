@@ -24,7 +24,7 @@ use super::residuals::{
     BASELINE_REFERENCE_VARIANCE, DoubleDifferenceInput, common_satellites,
     double_difference_covariance, double_differences, nonzero, zero_difference,
 };
-use super::slip::{LLI_SLIP, receiver_index, state_frequencies, track_for};
+use super::slip::{LLI_SLIP, save_phases, state_frequencies, track_for};
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
 use super::update::{POSITION_STATES, TimeUpdate, position, update_states};
 use super::{
@@ -694,17 +694,8 @@ fn relative_position(
         solution.velocity_covariance = covariance_block(states, VELOCITY_STATE, VELOCITY_YZ);
         solution.writer = VelocityWriter::Filter;
     }
-    // 2214-2218: save the phases
-    for record in obs {
-        let track = track_for(tracks, record.satellite, options);
-        let receiver = receiver_index(record.receiver);
-        for (f, phase) in record.phase.iter().enumerate().take(nf) {
-            if let Some(phase) = phase.filter(|phase| *phase != 0.0) {
-                track.phase_time[receiver][f] = Some(record.time);
-                track.phase[receiver][f] = phase;
-            }
-        }
-    }
+    // 2214-2218: save the phases (KD-RK6 of the module documentation of `rtklib2_core::rtk`)
+    save_phases(tracks, obs, options);
     // 2219-2227
     for (_, track) in tracks.iter_mut() {
         for f in 0..nf {

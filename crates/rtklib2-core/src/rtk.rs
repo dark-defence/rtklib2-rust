@@ -33,9 +33,9 @@
 //! * `residuals`: the zero-difference residuals, the common satellites, the double
 //!   differences and the baseline length row (C `zdres`, `selsat`, `ddres`, `constbl`);
 //! * `interpolation`: the time interpolation of the base residuals (C `intpres`);
-//! * `slip`: the cycle slip detectors (C `detslp_*`) and the slot helpers that the residuals
-//!   and the bias update share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free
-//!   coefficients);
+//! * `slip`: the cycle slip detectors (C `detslp_*`), the save of the phases (C `relpos`,
+//!   `src/rtkpos.c:2214-2218`) and the slot helpers that the residuals and the bias update
+//!   share (C `NF`, `seliflc`, `sdobs`, `sat2freq`, the ionosphere-free coefficients);
 //! * `update`: the time update of the states (C `udstate`);
 //! * `relative`: one epoch (C `rtkpos` and `relpos`) with the solution that C keeps between
 //!   the epochs.
@@ -130,6 +130,18 @@
 //! its residual at the base time (`src/rtkpos.c:1486-1488`) while the other residuals move to
 //! the rover time and the age is that of the interpolation; for a value missing on one side C
 //! gives no value (1494).
+//!
+//! KD-RK5: with the ionosphere-free combination, the slip tests (code change, loss of lock,
+//! geometry-free, Doppler) and the clear of the slip flags also cover the second slot of the
+//! combination. C covers only the used frequencies (`src/rtkpos.c:815`, 659, 682, 734-737,
+//! 769); with one frequency the second slot is slot 2, or slot 1 for GLONASS
+//! (`src/rtkcmn.c:3768`), so C never finds a slip on it.
+//!
+//! KD-RK6: with the ionosphere-free combination, the phase and its time are saved for every
+//! slot that the slip tests read. C saves only slot 0 (`src/rtkpos.c:1986`, 2214-2218): its
+//! Doppler test never runs on the second slot (771), and a loss-of-lock flag of the second
+//! slot of a base epoch that pairs with several rover epochs is read again at each of them
+//! (685).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -554,8 +566,8 @@ pub enum RtkIonosphere {
     /// (C `NF`) and the phase biases are in m. [`Rtk::satellites`] gives one
     /// [`FrequencyStatus`] for each satellite and every [`DoubleDifference`] has the
     /// frequency 0. The measurement variance is 9 times that of slot 0 (C 445). The cycle
-    /// slip detectors still look at every used slot, and a slip of the second slot resets the
-    /// bias (C 865-868).
+    /// slip detectors look at every used slot and at the second slot of the combination
+    /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868).
     IonoFree,
     /// One ionosphere delay state for each satellite. C: `IONOOPT_EST`.
     Estimate,
