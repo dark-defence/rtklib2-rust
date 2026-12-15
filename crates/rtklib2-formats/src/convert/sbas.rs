@@ -287,6 +287,36 @@ mod tests {
         assert_eq!(found.navigation[0].1, 0);
     }
 
+    /// A log whose every write fails.
+    struct FailingLog;
+
+    impl io::Write for FailingLog {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("no space"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_write_error_of_the_log_is_an_error() {
+        // KD-CW2 of `convert::write`: C ignores the errors of `fprintf` in `sbsoutmsg`
+        // (`src/convrnx.c:1226`, `src/sbas.c:593-602`) and goes on.
+        let mut state = SbasState::default();
+        let mut log = FailingLog;
+        let found = convert_sbas(
+            &options(304),
+            &mut [],
+            Some(&mut log),
+            &mut state,
+            &sent(108_010, 137),
+        );
+        assert!(matches!(found, Err(Error::Io(_))));
+        assert_eq!(state.log_count, 0);
+    }
+
     #[test]
     fn the_log_count_needs_an_open_log() {
         // `ofp[NOUTFILE-1]` open: line and `n[8]++` (`1225-1228`); the record does not
