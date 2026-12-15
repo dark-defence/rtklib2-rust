@@ -3,11 +3,12 @@
 //!
 //! Source of every expected value: the stored C output under `testdata/reference/` (`.pos` files,
 //! status files and trace extracts), described in `testdata/reference/commands.txt`, sections 13 to
-//! 15, and the counts of those files, counted by hand. A test here is a rule (an assert) or
-//! information (a print); the comment of each test says which. The end-to-end tests of the engine
-//! compare the `.pos` files of the runs `rtk_gps_nodyn` and `rtk_gps_static` (all epochs) and
-//! `rtk_gps_kin` (epoch 0). The message of the assert in the test of the status views starts with
-//! the id `T1`; search the id in this file to find the check.
+//! 15, and the counts of those files, counted by hand; a property test takes its rule from the C
+//! source that its doc names. A test here is a rule (an assert) or information (a print); the
+//! comment of each test says which. The end-to-end tests of the engine compare the `.pos` files of
+//! the runs `rtk_gps_nodyn` and `rtk_gps_static` (all epochs) and `rtk_gps_kin` (epoch 0). The
+//! message of the assert in the test of the status views starts with the id `T1`; search the id in
+//! this file to find the check.
 //!
 //! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
 //! a build without debug assertions (`cargo test --release`), every solution line that the engine
@@ -1831,13 +1832,13 @@ fn e23_without_pseudoranges(mut epoch: ObsEpoch, keep_index_4: bool) -> ObsEpoch
 }
 
 /// Property from the C rule: C `satposs` searches only the slots below `NFREQ`
-/// (`src/ephemeris.c:797-802`), and C keeps a pseudorange of frequency index 4 or more above
-/// them (slot 4 of a RINEX 2.11 file, `src/rinex.c:850`; an extra slot of RTCM 3,
-/// `src/rtcm3.c:2135-2136` and `:2153`). So C gives the same output with and without such a
-/// pseudorange. Two engines solve the first epochs of `multi_kin` with no code selection;
-/// E23 of the rover (then of the base) has no pseudorange of an index below 4, and only the
-/// first engine gets its 8Q (8X) pseudorange. Each epoch gives equal results, events, double
-/// differences, baseline rows and satellite views.
+/// (`src/ephemeris.c:797-802`), and C keeps a pseudorange of frequency index 4 or more above them
+/// (slot 4 of a RINEX 2.11 file, `src/rinex.c:850`; an extra slot of RTCM 3,
+/// `src/rtcm3.c:2135-2136` and `:2153`; dropped when the extra slots are full, `:2154-2157`). So
+/// C gives the same output with and without such a pseudorange. Two engines solve the first
+/// epochs of `multi_kin` with no code selection; E23 of the rover (then of the base) has no
+/// pseudorange of an index below 4, and only the first engine gets its 8Q (8X) pseudorange. Each
+/// epoch gives equal results, events, double differences, baseline rows and satellite views.
 #[test]
 fn rtk_a_pseudorange_of_frequency_index_4_is_never_read() {
     let run = read_rtk_run("multi_kin");

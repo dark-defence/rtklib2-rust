@@ -399,8 +399,8 @@ impl SatObs {
     /// pseudorange of a frequency index of 4 or more is never read: C keeps it in a slot
     /// that `satposs` does not search (Galileo 8X of a RINEX 2.11 file in slot 4,
     /// `src/rinex.c:347` and `:850`; an RTCM 3 signal of such an index in an extra slot,
-    /// `src/rtcm3.c:2135-2136` and `:2153`), so a satellite with no other pseudorange
-    /// has none.
+    /// `src/rtcm3.c:2135-2136` and `:2153`; dropped when the extra slots are full,
+    /// `:2154-2157`), so a satellite with no other pseudorange has none.
     pub fn transmission_pseudorange(&self, selection: Option<&CodeSelection>) -> Option<f64> {
         (0..CodeSelection::FREQUENCY_INDEXES)
             .find_map(|index| self.pseudorange(index, selection))
@@ -677,9 +677,11 @@ mod tests {
 
     /// C `satposs` searches only the slots below `NFREQ` (4 in the reference build,
     /// `src/ephemeris.c:797-802`). Galileo band 8 is index 4 (`src/rtkcmn.c:652`), BeiDou
-    /// band 1 is 4 and band 8 is 5 (`:690-691`). C keeps such a code in slot 4 or 5 of a
-    /// RINEX 2.11 file (`src/rinex.c:850`) or in an extra slot of an RTCM 3 message
-    /// (`src/rtcm3.c:2135-2136`, `:2153`).
+    /// band 1 is 4 and band 8 is 5 (`:690-691`). C keeps a Galileo 8X code of a RINEX 2.11
+    /// file in slot 4 (`src/rinex.c:347` and `:850`; `convcode` makes no BeiDou code of
+    /// band 1 or 8) and such a code of an RTCM 3 message in an extra slot
+    /// (`src/rtcm3.c:2135-2136`, `:2153`; dropped when the extra slots are full,
+    /// `:2154-2157`).
     #[test]
     fn transmission_pseudorange_reads_no_index_of_4_or_more() {
         let galileo = |signals| SatObs {
