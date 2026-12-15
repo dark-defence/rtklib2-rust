@@ -2694,7 +2694,8 @@ mod tests {
     /// `b=f2*f2` the coefficients are `a/(a-b)` and `-b/(a-b)`, so the factor is
     /// `(a*a+b*b)/((a-b)*(a-b))`, 8.8700 at 4 decimals. Phase rows: G01 and the reference
     /// G02 have `2*0.5^2` = 0.5 plain, so 0.5 times the factor (each); code rows have
-    /// 45000 plain, so 45000 times the factor. A satellite without a second frequency gives no row.
+    /// 45000 plain, so 45000 times the factor. A satellite without a second frequency gives
+    /// no row.
     #[test]
     fn an_ionosphere_free_row_has_the_factor_of_its_satellite() {
         let (a, b) = (FREQL1 * FREQL1, FREQL2 * FREQL2);

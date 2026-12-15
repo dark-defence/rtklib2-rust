@@ -19,11 +19,10 @@
 //! held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known difference KD-RK8 of
 //! the module documentation of `rtklib2_core::rtk` changes digits of its deviations, and
 //! `gps_iflc`, where known difference KD-RK11 of the same documentation changes the weights
-//! of the rows and so every line. Rule
-//! RT does not hold, for example, the event counts, the fields of the status files and of the
-//! trace extracts that a doc below calls information, or the number of lines where the `f64`
-//! age text differs. In a debug build and on another target the number of lines with the whole
-//! C text is only printed.
+//! of the rows and so every line. Rule RT does not hold, for example, the event counts, the
+//! fields of the status files and of the trace extracts that a doc below calls information, or
+//! the number of lines where the `f64` age text differs. In a debug build and on another target
+//! the number of lines with the whole C text is only printed.
 
 mod common;
 
