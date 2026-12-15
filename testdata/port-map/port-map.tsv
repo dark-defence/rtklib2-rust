@@ -121,7 +121,7 @@ src/convrnx.c	667	update_halfc	RINEX writing, convbin	Planned
 src/convrnx.c	707	dump_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	730	resolve_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	756	scan_file	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	missing: half-cycle list, station list; no C check for: part of the branches	
-src/convrnx.c	871	write_header	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::write_headers	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: SBAS navigation file	
+src/convrnx.c	871	write_header	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::write_headers	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: the headers of the GLONASS, Galileo, QZSS, BeiDou and NavIC files	
 src/convrnx.c	886	openfile	RINEX writing, convbin	Planned				
 src/convrnx.c	917	closefile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no test checks it against C: flush at the end; the header has its final values at the first write (pass 1), so there is no rewrite	
 src/convrnx.c	935	outrnxevent	RINEX writing, convbin	Planned			dump_stas is not named; outrnxevent is ported as outrinexevent	
@@ -130,11 +130,11 @@ src/convrnx.c	1010	rest_slips	RINEX writing, convbin	Done	crates/rtklib2-formats
 src/convrnx.c	1022	screent_ttol	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/screen.rs::screen_time	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: tolerance 0	
 src/convrnx.c	1032	cmpobs	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::sort_satellites	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c		
 src/convrnx.c	1038	convobs	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::convert_epoch	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	missing: half-cycle correction, event of a new station, count of event epochs	
-src/convrnx.c	1100	convnav	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::convert_navigation	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	missing: SBAS records, known difference KD-CW1 (module doc of convert/write.rs); no C check for: part of the branches	
-src/convrnx.c	1194	convsbs	SBAS	New				
+src/convrnx.c	1100	convnav	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::convert_navigation	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	no C check for: part of the branches	
+src/convrnx.c	1194	convsbs	SBAS	Done	crates/rtklib2-formats/src/convert/sbas.rs::convert_sbas	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	no C check for: part of the branches	
 src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::approx_position	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan	no C check for: part of the branches	
 src/convrnx.c	1260	showstat	RINEX writing, convbin	Planned				
-src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: opening and removal of the output files, keywords and wildcards of the input path, SBAS messages, count of decoder errors; no C check for: more than one input	
+src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: opening and removal of the output files, keywords and wildcards of the input path, count of decoder errors; no C check for: more than one input	
 src/convrnx.c	1465	convrnx	RINEX writing, convbin	Planned				yes
 src/datum.c	22	cmpprm	Earth models, geoid, datums	New				
 src/datum.c	28	searchprm	Earth models, geoid, datums	New				
@@ -939,8 +939,8 @@ src/rinex.c	2736	outrnxnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats
 src/rinex.c	2783	outrnxnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: part of the branches, version 2.12, a system outside systems, a record that the version gates skip	yes
 src/rinex.c	2903	outrnxgnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	missing: time system correction and leap second lines (out_time, out_leaps); no C check for: the header of version 3	yes
 src/rinex.c	2939	outrnxgnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_glonass_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: a system outside systems	yes
-src/rinex.c	3005	outrnxhnavh	SBAS	New				yes
-src/rinex.c	3041	outrnxhnavb	SBAS	New				yes
+src/rinex.c	3005	outrnxhnavh	SBAS	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: time system correction and leap second lines (out_time, out_leaps)	yes
+src/rinex.c	3041	outrnxhnavb	SBAS	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_sbas_ephemeris	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: a system outside systems	yes
 src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the Galileo file	yes
 src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the QZSS file	yes
 src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the BeiDou file	yes
@@ -1371,7 +1371,7 @@ src/sbas.c	455	readmsgs	SBAS	New
 src/sbas.c	526	cmpmsgs	SBAS	New				
 src/sbas.c	547	sbsreadmsgt	SBAS	New				yes
 src/sbas.c	579	sbsreadmsg	SBAS	New				yes
-src/sbas.c	593	sbsoutmsg	SBAS	New				yes
+src/sbas.c	593	sbsoutmsg	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasMessage	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c		yes
 src/sbas.c	604	searchigp	SBAS	New				
 src/sbas.c	670	sbsioncorr	SBAS	New				yes
 src/sbas.c	729	getmet	SBAS	New				
