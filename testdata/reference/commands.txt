@@ -2002,17 +2002,28 @@ six deviations only as information. gps_kin (with dynamics): only its epoch 0 is
 of the engine comparison; the rest is information. The runs gps_static, multi_static,
 gps_nodyn and the 14 other runs of list L are sound by (a) and (b). The tests in
 crates/rtklib2-formats/tests/rtk_reference.rs hold the six deviations within a bound in
-16 runs; in gps_baselen, multi_kin and multi_l3, and in gps_kin after epoch 0, they are
-information. The doc of each test names its bound. For some runs (for example gps_iono,
-gps_baselen and multi_dop) the doc also gives how far the deviations moved when each
-diagonal value of the measurement variance R changed by one unit in the last place (a
-measure of the port, not of the C output). For gps_baselen the largest difference of a
-deviation from C is above the bound in the debug build, the release build gives the
-whole C text in all 115 lines, and its six deviations are information. On macOS on ARM64
-a release build of the tests holds more: rule RT of the test file
-crates/rtklib2-formats/tests/rtk_reference.rs asks that every solution line of the 20
-runs is the whole C text, so there the values that this paragraph calls information are
-held too.
+15 runs; in gps_baselen, gps_iflc, multi_kin and multi_l3, and in gps_kin after epoch 0,
+they are information. The doc of each test names its bound. For some runs (for example
+gps_iono, gps_baselen and multi_dop) the doc also gives how far the deviations moved
+when each diagonal value of the measurement variance R changed by one unit in the last
+place (a measure of the port, not of the C output). For gps_baselen the largest
+difference of a deviation from C is above the bound in the debug build, the release
+build gives the whole C text in all 115 lines, and its six deviations are information.
+On macOS on ARM64 a release build of the tests holds more: rule RT of the test file
+crates/rtklib2-formats/tests/rtk_reference.rs asks that every solution line of the 18
+runs that no known difference reaches is the whole C text (2072 lines), so there the
+values that this paragraph calls information are held too. The run multi_dop is not held
+to the whole text: the port picks the highest satellite without a slip flag as the
+reference satellite, C can keep a satellite with a slip flag, so some deviation digits
+differ (the largest difference of a deviation is 4.4e-4 m in a release build and 5.3e-4 m
+in a debug build, macOS on ARM64); position, status, number of satellites, age and ratio
+are equal to C in every line. The run gps_iflc is not held to it either: the port
+multiplies the variance of a row by the sum of the squared coefficients of the
+ionosphere-free combination (8.87 for GPS L1 and L2), C by 9 (known difference KD-RK11
+of the module documentation of rtklib2_core::rtk), so every line differs; week, time, Q,
+number of satellites, age and ratio are equal to C in every line, each position axis is
+within 1 mm of C (the largest difference is 5.9e-4 m), and the stored C files stay its
+base line.
 
 Size of the data files of sections 13 and 14 as first stored (bytes, without
 commands.txt):
@@ -4735,10 +4746,15 @@ Check
   (util/rnx2rtcm/rnx2rtcm.c lines 145 to 149), 1020 for a GLONASS record (lines 162 to
   166). A new encoder holds what C holds for that record: the C encoders read only the
   table slot of its satellite, and C clears the other Galileo table (lines 140 and 141).
-  Each frame of the stored file must equal one frame of the test, byte for byte. 7 frames
-  of the test are left over: before it writes, C drops 7 of the 3017 records of the other
-  systems as duplicates (uniqnav, line 362; section 9: uniqeph: n=3010). These 7 are
-  Galileo I/NAV records (section 9 (b)), so the 7 frames are of 1046.
+  Each frame of the stored file must equal one frame of the test, byte for byte, except
+  two parts of a 1020 frame: the CRC (the test checks the CRC of its own frames apart)
+  and the bit ln (message bit 230). C writes ln from the bit 2 of the health and the
+  Rust encoder from the bit 3 (KD-RW8 of Rtcm3Encoder), so the test sets that bit of
+  each C frame to the bit 3 of the health of its record: 0 in every GLONASS record of
+  the file (11 C frames hold 1). 7 frames of the test are left over: before it writes, C
+  drops 7 of the 3017 records of the other systems as duplicates (uniqnav, line 362;
+  section 9: uniqeph: n=3010). These 7 are Galileo I/NAV records (section 9 (b)), so the
+  7 frames are of 1046.
   The test rtcm3_eph_reference (check E7) decodes each frame of the stored file with a
   new decoder whose time is 2026-10-27 00:00:00 and checks the fields of the six
   decoders whose C scale literal is not the exact power of two (src/rtcm3.c lines

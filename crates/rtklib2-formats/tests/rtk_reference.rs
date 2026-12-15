@@ -12,13 +12,17 @@
 //!
 //! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
 //! a build without debug assertions (`cargo test --release`), every solution line that the engine
-//! gives for the 20 runs must be the whole text of the line of the stored `.pos` file
-//! (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of the `.pos` columns that a
-//! doc below calls information (for example the six deviations of `gps_baselen`, `multi_kin` and
-//! `multi_l3`) are held too, through the text. Rule RT does not hold, for example, the event
-//! counts, the fields of the status files and of the trace extracts that a doc below calls
-//! information, or the number of lines where the `f64` age text differs. In a debug build and on
-//! another target the number of lines with the whole C text is only printed.
+//! gives for the 18 runs that no known difference reaches must be the whole text of the line of
+//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of
+//! the `.pos` columns that a doc below calls information (for example the six deviations of
+//! `gps_baselen`, `multi_kin` and `multi_l3`) are held too, through the text. Two runs are not
+//! held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known difference KD-RK8 of
+//! the module documentation of `rtklib2_core::rtk` changes digits of its deviations, and
+//! `gps_iflc`, where known difference KD-RK11 of the same documentation changes the weights
+//! of the rows and so every line. Rule RT does not hold, for example, the event counts, the
+//! fields of the status files and of the trace extracts that a doc below calls information, or
+//! the number of lines where the `f64` age text differs. In a debug build and on another target
+//! the number of lines with the whole C text is only printed.
 
 mod common;
 
@@ -53,8 +57,8 @@ use rtklib2_core::time::Time;
 
 /// A deviation bound that no finite difference is above: the six deviations of a run are
 /// information (S-R21), printed by `print_largest`. The doc of each test that uses it names the
-/// reason: a change in the last bit of an input moves the deviations by more than the bound, or
-/// the run is not sound.
+/// reason: a change in the last bit of an input moves the deviations by more than the bound, the
+/// run is not sound, or a known difference changes them (`KNOWN_DIFFERENCE_RUNS`).
 const DEVIATIONS_AS_INFORMATION: f64 = f64::INFINITY;
 
 /// Number of epochs of every run and of every trace extract (`commands.txt`,
@@ -536,18 +540,63 @@ fn print_information(
 /// `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C program does.
 /// A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns them off with
 /// `--release` and on without it, and no `Cargo.toml` of this workspace changes a profile. Measured
-/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 20 runs, 2307
-/// lines. K10 of `rtklib2_formats::pos` (the port keeps the covariance as `f64`, C as `float`)
-/// could change a last digit of a deviation; on these runs it changes none.
+/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 18 runs that no
+/// known difference reaches, 2072 lines. K10 of `rtklib2_formats::pos` (the port keeps the
+/// covariance as `f64`, C as `float`) could change a last digit of a deviation; on these runs it
+/// changes none.
 const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+
+/// A stored run that a known difference reaches: rule RT is not applied to it (the number of
+/// lines with the whole C text is only printed), and the position and the six deviations are
+/// held as the entry says. The C files of the run stay the base line.
+struct KnownDifferenceRun {
+    /// The name of the run.
+    run: &'static str,
+    /// The label of the known difference, defined in the module documentation of
+    /// `rtklib2_core::rtk`.
+    label: &'static str,
+    /// The bound of each position axis (m).
+    position_bound: f64,
+    /// Whether the six deviations are a rule (within the bound of the test) or information.
+    deviations_are_a_rule: bool,
+}
+
+/// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the module
+/// documentation of `rtklib2_core::rtk` (the reference satellite) changes digits of the
+/// deviations, not the position. `gps_iflc`: known difference KD-RK11 of the same documentation
+/// (the variance factor of the ionosphere-free combination) changes the weights by 1.5 % for
+/// GPS L1 and L2, so the position moves from C by at most 0.00059 m on one axis (measured, macOS
+/// ARM64, C as the base line) and the deviations by at most 0.08 m. The bound of 1 mm is below
+/// twice that value.
+const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 2] = [
+    KnownDifferenceRun {
+        run: "multi_dop",
+        label: "KD-RK8",
+        position_bound: POSITION_BOUND,
+        deviations_are_a_rule: true,
+    },
+    KnownDifferenceRun {
+        run: "gps_iflc",
+        label: "KD-RK11",
+        position_bound: 1e-3,
+        deviations_are_a_rule: false,
+    },
+];
+
+/// The entry of [`KNOWN_DIFFERENCE_RUNS`] for the run `name`.
+fn known_difference(name: &str) -> Option<&'static KnownDifferenceRun> {
+    KNOWN_DIFFERENCE_RUNS.iter().find(|entry| entry.run == name)
+}
 
 /// Information (S-R21) on every build and target: prints the number of stored solution lines
 /// of the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
 /// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
 /// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names the run
 /// and both numbers) and every line is equal (the panic names the run, the first line that
-/// differs, both texts and the printed number). A debug build does not give the C text (every line
-/// in only 3 of the 20 runs, macOS ARM64), so there the number is not a rule.
+/// differs, both texts and the printed number). A run of `KNOWN_DIFFERENCE_RUNS` gets a line
+/// with the label of its known difference instead, and nothing is asserted. A debug build does
+/// not give the C text (every line in only 3 of the 20 runs, macOS ARM64), so there the number
+/// is not a rule.
 fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);
@@ -561,6 +610,13 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
         "{name}: .pos lines with the whole C text (information, S-R21): {equal} of {}",
         stored.len()
     );
+    if let Some(KnownDifferenceRun { label, .. }) = known_difference(name) {
+        println!(
+            "{name}: rule RT not applied (known difference {label} of the module documentation \
+             of `rtklib2_core::rtk`)"
+        );
+        return;
+    }
     if !WHOLE_C_TEXT_RULE {
         return;
     }
@@ -595,13 +651,20 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
 ///    epochs equals the number of lines of the `.pos` file.
 /// 2. Each `Ok` epoch is compared with the next line: week, Q, ns, age text and ratio.
 /// 3. Time, position and the six deviations are within `TIME_BOUND`, `POSITION_BOUND` and
-///    `deviation_bound`.
+///    `deviation_bound`. A run of `KNOWN_DIFFERENCE_RUNS` has the position bound of its entry,
+///    and its deviations are information when its entry says so.
 /// 4. Rule RT (module doc): on macOS on ARM64 in a release build every line is the whole C text
-///    (`check_whole_c_text`).
+///    (`check_whole_c_text`), not for a run of `KNOWN_DIFFERENCE_RUNS`.
 ///
 /// Information (printed): the largest difference of each column with its epoch and the event
 /// counts of the port and of C.
 fn check_pair_run(name: &str, deviation_bound: f64) {
+    let known = known_difference(name);
+    let position_bound = known.map_or(POSITION_BOUND, |entry| entry.position_bound);
+    let deviation_bound = match known {
+        Some(entry) if !entry.deviations_are_a_rule => DEVIATIONS_AS_INFORMATION,
+        _ => deviation_bound,
+    };
     let run = read_rtk_run(name);
     let lines = parse_pos_lines(&read_rtk_run_file(name, ".pos"));
     let trace = parse_rtk_trace_extract(&read_rtk_run_file(name, "_trace.txt"));
@@ -641,6 +704,7 @@ fn check_pair_run(name: &str, deviation_bound: f64) {
                     solution,
                     line,
                     &mut largest,
+                    position_bound,
                     deviation_bound,
                 );
                 differences.push((index, d));
@@ -790,17 +854,19 @@ fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
 /// The run `gps_iflc` (kinematic, no dynamics, `pos1-ionoopt` `dual-freq`:
 /// `RtkIonosphere::IonoFree`): 115 `Ok` epochs (Q2) and 5 `Err` epochs of C; 1 outage reset; its
 /// trace extract has the `3 sat=` lines (filter B, the `Filter:` line of `rtk_gps_iflc` in
-/// `commands.txt`). The rules and the information are those of [`check_pair_run`]. Source: the
-/// stored `rtk_gps_iflc.pos` (115 lines), its trace extract (5 "point pos error", 1 "3 udbias"
-/// line) and its option file (`commands.txt`, section 14, run `rtk_gps_iflc`). The six deviations
-/// are a rule, within `RTK_KINEMATIC_DEVIATION_BOUND`. D, the largest of the six deviation
-/// differences, is 5.019e-5 in the debug build, 4.995e-5 in the release build, 5.019e-5 in the
-/// debug build with the probe (each diagonal value of `R` times `1 + 2^-52`) and 5.005e-5 in the
-/// release build with the probe (macOS ARM64); D is not above half the bound (5.0e-4) in any of
-/// the four builds.
+/// `commands.txt`). Source: the stored `rtk_gps_iflc.pos` (115 lines), its trace extract (5
+/// "point pos error", 1 "3 udbias" line) and its option file (`commands.txt`, section 14, run
+/// `rtk_gps_iflc`). Known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`
+/// (the variance factor of the ionosphere-free combination) reaches this run, and the stored C
+/// files stay its base line. Rules: the epochs (`Ok` and `Err` as C), week, time, Q, ns, age text
+/// and ratio of C, and each position axis within 1 mm of the C line (`KNOWN_DIFFERENCE_RUNS`;
+/// measured, the largest axis difference is 0.00059 m). The six deviations are information, and
+/// so is every number of the status and trace checks that depends on the weights (see
+/// `STATUS_INFORMATION` and `TRACE_INFORMATION`). Rule RT is not applied. The test proves
+/// the C epochs, Q, ns, age and ratio and a position within 1 mm of C; it proves no accuracy.
 #[test]
-fn rtk_gps_iflc_agrees_with_the_c_program() {
-    check_pair_run("gps_iflc", RTK_KINEMATIC_DEVIATION_BOUND);
+fn rtk_gps_iflc_has_the_c_epochs_and_a_bounded_difference() {
+    check_pair_run("gps_iflc", DEVIATIONS_AS_INFORMATION);
 }
 
 /// The run `gps_intp` (kinematic, no dynamics, `misc-timeinterp` on, `pos2-maxage` 60, base file
@@ -880,8 +946,16 @@ fn rtk_multi_static_agrees_with_the_c_program() {
 /// within `RTK_KINEMATIC_DEVIATION_BOUND`: the run is sound (the counts (a) and (b) of
 /// `commands.txt`, paragraph "Soundness", are 0 and 0), and a change of each diagonal value of
 /// `R` by one unit in the last place moved the deviations by at most 7.1e-4 (sdne), less than the
-/// bound. Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its
-/// option file (`commands.txt`, section 14).
+/// bound. With the reference rule of KD-RK8 the largest deviation difference from C is 4.4e-4
+/// (sdne, epoch 67; macOS ARM64, release build). Rule RT is not applied to this run: known
+/// difference KD-RK8 of the module documentation of `rtklib2_core::rtk` (the reference satellite)
+/// changes some deviation digits. The week, Q, ns, age text and ratio stay rules, as does the
+/// position within its bound: while the outlier test keeps the same rows (this run has no outlier
+/// and no large residual, as C), the float position does not depend on the choice of the
+/// reference satellite (a change of it is a linear map of the same single differences with their
+/// covariance); the residuals, the outlier and post-fit tests of single rows and the last bits
+/// can change. The deviations stay within the bound. Source: the stored `rtk_multi_dop.pos` (120
+/// lines, all Q2), its trace extract and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_dop_agrees_with_the_c_program() {
     check_pair_run("multi_dop", RTK_KINEMATIC_DEVIATION_BOUND);
@@ -972,6 +1046,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
         solution,
         &lines[0],
         &mut largest,
+        POSITION_BOUND,
         DEVIATION_BOUND,
     );
     print_largest(&largest);
@@ -1064,6 +1139,32 @@ fn assert_status_pairing(
 /// `!UNSOUND_RUNS.contains(&name)`.
 const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 
+/// The fields of test T1 that are information for a run, not a rule: the residuals of
+/// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
+/// documentation of `rtklib2_core::rtk`), and the position, the residuals, the bias and its
+/// variance of `gps_iflc`, which depend on the weights (known difference KD-RK11 of the same
+/// documentation).
+const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
+    ("multi_dop", &["$SAT resp", "$SAT resc"]),
+    (
+        "gps_iflc",
+        &[
+            "$POS",
+            "$SAT resp",
+            "$SAT resc",
+            "$SAT bias",
+            "$SAT variance",
+        ],
+    ),
+];
+
+/// The fields of `rtk_double_differences_agree_with_the_c_trace` that are information for a run:
+/// the numbers of `gps_iflc` that depend on the weights (known difference KD-RK11 of the module
+/// documentation of `rtklib2_core::rtk`). The counts, the keys, the lock and the pass split stay
+/// rules.
+const TRACE_INFORMATION: [(&str, &[&str]); 1] =
+    [("gps_iflc", &["v", "R reference", "R satellite", "x", "P"])];
+
 /// The runs of test T1 with their count of status epochs (`$POS` lines of `rtk_<run>.pos.stat`,
 /// counted in the stored files, `commands.txt`, section 14), then the counts of the target
 /// cases of section 14: the solutions with the status `Single` (Q5), the solutions with the
@@ -1102,19 +1203,30 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `assert_status_pairing` and `assert_status_views`. The test also asserts the counts of
 /// [`STATUS_RUNS`], so that the comparison is not empty for the target cases: `gps_age` has 42
 /// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject
-/// count of 2 or more. The field "$SAT variance" is a rule for the seventeen sound runs, within
-/// `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the host of the stored C
-/// output, and of `%.3f` on another target), and information for `multi_kin` and `multi_l3`
-/// (`UNSOUND_RUNS`: their C covariance is not a covariance); every other field is a rule for all
-/// nineteen runs. The test checks every run (helper `check_status_run`), prints the largest
-/// difference of each field with its epoch (information; for a run that fails, only up to its first
+/// count of 2 or more. The field "$SAT variance" is a rule for the sixteen sound runs other than
+/// `gps_iflc`, within `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the
+/// host of the stored C output, and of `%.3f` on another target), and information for
+/// `multi_kin` and `multi_l3` (`UNSOUND_RUNS`: their C covariance is not a covariance); every
+/// other field is a rule for all nineteen runs, except the fields of `STATUS_INFORMATION`. The
+/// test checks every run (helper `check_status_run`), prints the largest difference of each
+/// field with its epoch (information; for a run that fails, only up to its first
 /// failure), and then fails once with the list of the runs that failed; the message of each failure
-/// is printed before that list.
+/// is printed before that list. For `multi_dop` the fields "$SAT resp" and "$SAT resc" are
+/// information (`STATUS_INFORMATION`): they are residuals against the reference satellite, and
+/// known difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes that
+/// satellite; the other fields stay rules. For `gps_iflc` the fields "$POS", "$SAT resp",
+/// "$SAT resc", "$SAT bias" and "$SAT variance" are information (`STATUS_INFORMATION`): they
+/// depend on the weights, which known difference KD-RK11 of the module documentation of
+/// `rtklib2_core::rtk` changes; the other fields stay rules.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
     for (name, epochs, singles, dgps, rejects) in STATUS_RUNS {
-        let mut largest = FieldLargest::default();
+        let information = STATUS_INFORMATION
+            .iter()
+            .find(|(run, _)| *run == name)
+            .map_or(&[][..], |(_, fields)| *fields);
+        let mut largest = FieldLargest::with_information(information);
         let checked = catch_unwind(AssertUnwindSafe(|| {
             check_status_run(name, epochs, singles, dgps, rejects, &mut largest);
         }));
@@ -1200,7 +1312,9 @@ fn check_status_run(
 /// `3 constbl` lines of each epoch of every run (the other runs have none), and `gps_baselen` has
 /// 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The
 /// field "P" is information for `multi_kin` (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and
-/// "x" are rules for every run. Information: the largest difference of each field.
+/// "x" are rules for every run, except `gps_iflc`, where those four and "P" are information
+/// (`TRACE_INFORMATION`: known difference KD-RK11 of the module documentation of
+/// `rtklib2_core::rtk` changes the weights). Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [
@@ -1220,7 +1334,11 @@ fn rtk_double_differences_agree_with_the_c_trace() {
         let iterations = rtk.options().iterations;
         assert_eq!(iterations as usize + 1, sums.len(), "{name}: iterations");
         let covariance_rule = !UNSOUND_RUNS.contains(&name);
-        let mut largest = FieldLargest::default();
+        let information = TRACE_INFORMATION
+            .iter()
+            .find(|(run, _)| *run == name)
+            .map_or(&[][..], |(_, fields)| *fields);
+        let mut largest = FieldLargest::with_information(information);
         let mut counts = vec![0; sums.len()];
         let mut baseline_rows = 0;
         for (index, (rover, c)) in run.rover.iter().zip(&trace).enumerate() {
@@ -1884,4 +2002,69 @@ fn rtk_a_pseudorange_of_frequency_index_4_is_never_read() {
             assert_eq!(with.satellites(), without.satellites(), "{label}");
         }
     }
+}
+
+/// The base records reach the half-cycle variance: one engine call on epoch 0 of the run
+/// `gps_nodyn`, as stored, and one with the half-cycle bit (0x02) on the phase of one base record
+/// of a satellite that is the reference in no row. In the double differences of the first
+/// iteration pass every phase row of that satellite has its variance 0.01 higher than in the
+/// first call (C `src/rtkpos.c:1393-1394` adds 0.01 for a flag; the base record is known
+/// difference KD-RK10 of the module documentation of `rtklib2_core::rtk`); the variance of
+/// every other row, the references and the number of rows are equal. Source of the expected
+/// values: the constant 0.01 of C and the first call. The stored base epoch has no half-cycle
+/// bit, so no other test of this file reaches the base flag.
+#[test]
+fn a_half_cycle_bit_of_a_base_record_adds_its_variance_to_the_rows_of_its_satellite() {
+    let run = read_rtk_run("gps_nodyn");
+    let rover = &run.rover[0];
+    let base = run.engine_base(0);
+    let first_pass = |base: &ObsEpoch| {
+        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+        let _ = rtk.solve(rover, base, &run.base_position, &run.nav);
+        let rows: Vec<_> = rtk
+            .double_differences()
+            .iter()
+            .filter(|row| row.pass == DoubleDifferencePass::Iteration(0))
+            .cloned()
+            .collect();
+        assert!(!rows.is_empty(), "the call gives no rows");
+        rows
+    };
+    let plain = first_pass(&base);
+    let reference = plain[0].reference;
+    let flagged_satellite = plain
+        .iter()
+        .map(|row| row.satellite)
+        .find(|satellite| *satellite != reference)
+        .expect("a satellite besides the reference");
+    let mut flagged = base.clone();
+    for observation in &mut flagged.satellites {
+        if observation.satellite == flagged_satellite {
+            for signal in observation.signals.iter_mut().filter(|s| s.phase.is_some()) {
+                signal.lli |= 0x02;
+            }
+        }
+    }
+    assert_ne!(flagged, base);
+    let changed = first_pass(&flagged);
+    assert_eq!(plain.len(), changed.len());
+    let mut phase_rows_of_satellite = 0;
+    for (a, b) in plain.iter().zip(&changed) {
+        assert_eq!(
+            (a.reference, a.satellite, a.kind),
+            (b.reference, b.satellite, b.kind)
+        );
+        assert_ne!(
+            a.reference, flagged_satellite,
+            "the satellite is a reference"
+        );
+        assert_eq!(a.reference_variance, b.reference_variance);
+        if a.satellite == flagged_satellite && a.kind == ResidualKind::Phase {
+            phase_rows_of_satellite += 1;
+            assert_eq!(b.satellite_variance, a.satellite_variance + 0.01);
+        } else {
+            assert_eq!(a.satellite_variance, b.satellite_variance);
+        }
+    }
+    assert!(phase_rows_of_satellite > 0);
 }

@@ -106,6 +106,11 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   (`setbits`, `src/rtkcmn.c:878-882`). A week or a GLONASS channel so near the `i32`
 ///   limits that the `int` arithmetic of C overflows (undefined in C; `src/rtcm3e.c:900`,
 ///   `1168`, `1238`) keeps the low bits of the exact result.
+/// - KD-RW8: message 1020 writes the bit `ln` (third string) from the bit 3 of the health
+///   `svh`, the bit where [`Rtcm3Decoder`](super::Rtcm3Decoder) puts it (`src/rtcm3.c:938`),
+///   so a decoded record is written back with its own `ln`. C writes `ln` from the bit 2
+///   (`src/rtcm3e.c:929-930`), the bit of `Cn_a`: a record with `Cn_a` 1 gives `ln` 1, and
+///   the `ln` of the record is lost.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
     /// C `rtcm->staid`: 0 to 4095.
