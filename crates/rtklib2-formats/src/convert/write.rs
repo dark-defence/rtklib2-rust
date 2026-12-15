@@ -36,6 +36,7 @@ use super::screen::{is_handover_duplicate, reached_end, screen_time, screent};
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::raw::RawEvent;
+use crate::rinex::header_text::VERSION_2_LAST;
 use crate::rinex::{
     NavFileKind, NavHeader, ObsHeader, write_ephemeris, write_glonass_ephemeris, write_nav_header,
     write_obs_epoch, write_obs_header,
@@ -141,7 +142,7 @@ struct ObsState {
 /// Writes one epoch to the observation file. C: `convobs`, `src/convrnx.c:1038-1098`:
 /// an epoch with no satellite is skipped (`1046`), a hand-over duplicate is skipped before
 /// it moves the guard time (`1051-1052`), the guard time is set before the screen
-/// (`1053`), the slips are saved before the screen and restored after it
+/// (`1052`), the slips are saved before the screen and restored after it
 /// (`1055-1060`), the satellites are sorted with the option (`1083-1085`) and the count
 /// grows for every epoch that is written (`1097`).
 fn convert_epoch(
@@ -207,9 +208,10 @@ fn write_headers(
 ///
 /// `inputs` and `scan` are those of pass 1 ([`scan`](super::scan::scan)); the options and
 /// the format are the ones of that call. The inputs that had no data in pass 1 are not
-/// read (`src/convrnx.c:1399`). The decoder starts with the time of the first epoch of
-/// pass 1 (`src/convrnx.c:1357`) and goes through each input to its end or to the end
-/// time (`src/convrnx.c:1408`); the next input goes on with the state of the decoder.
+/// read (`src/convrnx.c:1399`). The decoder starts with the first time of pass 1
+/// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
+/// each input to its end or to the end time (`src/convrnx.c:1408`); the next input goes on
+/// with the state of the decoder.
 /// After a write error the outputs hold the text written so far; at the end they are
 /// flushed. The counts say which files C removes (see [`WriteCounts`]).
 ///
@@ -310,14 +312,13 @@ pub fn write_rinex(
 /// The kind of navigation file that takes the records of a system, for a RINEX version.
 /// C: the branches of `convnav`, `src/convrnx.c:1126-1191`, with `sep_nav` true for
 /// version 2 (`src/convrnx.c:1104`) and false for version 3 (`convbin` never sets
-/// `-rt`/`sep_nav`): one file for every system, or one file for each system. No SBAS
-/// file: KD-CW1.
+/// `sep_nav`): one file for every system, or one file for each system. No SBAS file:
+/// KD-CW1.
 fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
-    const LAST_VERSION_2: u16 = 299;
     if system == System::Sbas {
         return None;
     }
-    if version > LAST_VERSION_2 {
+    if version > VERSION_2_LAST {
         return Some(NavFileKind::Mixed);
     }
     Some(match system {
@@ -344,7 +345,7 @@ pub(crate) struct NavTarget<'a> {
 /// `src/convrnx.c:1100-1192`.
 ///
 /// `time` is the time of the input (C `str->time`, `None` is time 0). Other events than
-/// an ephemeris write nothing (C `convnav` has no branch for the ionosphere). A system
+/// an ephemeris write nothing (C `convrnx_s` dispatches no type 9, `src/convrnx.c:1411-1416`). A system
 /// that is not in the options, an excluded satellite and a record that the time window
 /// refuses write nothing (`src/convrnx.c:1111-1124`). The window starts at the start
 /// time minus the largest `toe` difference of the system (`src/convrnx.c:1113-1124`)
@@ -448,7 +449,7 @@ mod tests {
             format,
             &epoch(vec![one(g05, vec![signal(Code::L1C, Some(1.0), LLI_SLIP)])]),
         );
-        // next epoch: phase on slot 0 gets the bit, a flag on slot 1 does not mark slot 0
+        // next epoch: phase on slot 0 gets the bit; the flag of slot 0 does not mark slot 1
         let mut next = epoch(vec![one(
             g05,
             vec![
@@ -469,9 +470,18 @@ mod tests {
             format,
             &epoch(vec![one(g05, vec![signal(Code::L2L, Some(1.0), LLI_SLIP)])]),
         );
-        let mut no_phase = epoch(vec![one(g05, vec![signal(Code::L2L, None, 0)])]);
+        // the flag of slot 1 waits and does not mark slot 0, which has a phase
+        let mut no_phase = epoch(vec![one(
+            g05,
+            vec![signal(Code::L1C, Some(1.0), 0), signal(Code::L2L, None, 0)],
+        )]);
         restore_slips(&mut slips, format, &mut no_phase);
-        assert_eq!(no_phase.satellites[0].signals[0].lli, 0);
+        let lli: Vec<u8> = no_phase.satellites[0]
+            .signals
+            .iter()
+            .map(|s| s.lli)
+            .collect();
+        assert_eq!(lli, [0, 0]);
         let mut with_phase = epoch(vec![one(g05, vec![signal(Code::L2L, Some(1.0), 0)])]);
         restore_slips(&mut slips, format, &mut with_phase);
         assert_eq!(with_phase.satellites[0].signals[0].lli, LLI_SLIP);
