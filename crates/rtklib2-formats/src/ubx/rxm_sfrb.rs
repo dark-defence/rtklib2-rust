@@ -235,24 +235,28 @@ pub(crate) mod tests {
         );
     }
 
+    /// The 10 words of the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx`
+    /// (PRN 129); line 1 of the C log `testdata/reference/ubx_20080526.sbs` is its message.
+    pub(crate) const SBAS_FRAME_WORDS: [u32; WORD_COUNT] = [
+        0x5309_9FFD,
+        0xFFDF_FDFF,
+        0xC005_FFDF,
+        0xFDFF_FFF5,
+        0xFFDF_FC00,
+        0x5FFF_FBB9,
+        0xFBB9_BB9B,
+        0x6ED5_5323,
+        0x0000_022D,
+        0x0010_1177,
+    ];
+
     /// An SBAS frame gives the message (`src/rcv/ublox.c:1306-1309`). Source of the words:
     /// the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and line 1 of
     /// the C log `testdata/reference/ubx_20080526.sbs`: week 1481, time of week 107965,
     /// PRN 129, the bytes start with 0x53.
     #[test]
     fn sbas_words_give_the_message() {
-        let words = [
-            0x5309_9FFD,
-            0xFFDF_FDFF,
-            0xC005_FFDF,
-            0xFDFF_FFF5,
-            0xFFDF_FC00,
-            0x5FFF_FBB9,
-            0xFBB9_BB9B,
-            0x6ED5_5323,
-            0x0000_022D,
-            0x0010_1177,
-        ];
+        let words = SBAS_FRAME_WORDS;
         let message = RxmSfrb::from_payload(&payload(4, 129, words)).unwrap();
         let time = Time::from_gps_week(1481, 107_964.999).unwrap();
         let m = message.sbas_message(time).unwrap();

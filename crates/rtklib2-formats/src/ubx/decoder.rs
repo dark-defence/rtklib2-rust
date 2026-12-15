@@ -272,7 +272,7 @@ mod tests {
     use super::super::Message;
     use super::super::rawx::tests::{meas, payload as rawx_payload, rawx};
     use super::super::rxm_raw::tests::{payload as raw_payload, rec};
-    use super::super::rxm_sfrb::tests::payload as sfrb_payload;
+    use super::super::rxm_sfrb::tests::{SBAS_FRAME_WORDS, payload as sfrb_payload};
     use super::super::sfrbx::tests::payload as sfrbx_payload;
     use super::*;
     use crate::navmsg::galileo_inav::tests::pages_in_order;
@@ -442,18 +442,7 @@ mod tests {
     /// word 7 with the CRC bit 0 flipped.
     #[test]
     fn sbas_rxm_sfrb_waits_and_gives_the_message() {
-        let words = [
-            0x5309_9FFD,
-            0xFFDF_FDFF,
-            0xC005_FFDF,
-            0xFDFF_FFF5,
-            0xFFDF_FC00,
-            0x5FFF_FBB9,
-            0xFBB9_BB9B,
-            0x6ED5_5323,
-            0x0000_022D,
-            0x0010_1177,
-        ];
+        let words = SBAS_FRAME_WORDS;
         let sbas_frame =
             |words| Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(4, 129, words));
         let mut decoder = UbxDecoder::new();
@@ -480,6 +469,31 @@ mod tests {
         bad[7] ^= 1;
         decoder.push_frame(&sbas_frame(bad).unwrap(), &mut events);
         assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 1);
+    }
+
+    /// An SBAS RXM-SFRB frame whose CRC does not match, before the first epoch, waits as
+    /// well. At the first epoch it gives no event and counts in `bad_messages`.
+    #[test]
+    fn waiting_sbas_rxm_sfrb_with_a_bad_crc_is_counted_at_the_epoch() {
+        let mut bad = SBAS_FRAME_WORDS;
+        bad[7] ^= 1;
+        let frame = Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(4, 129, bad)).unwrap();
+        let epoch = Frame::new(
+            RxmRaw::CLASS,
+            RxmRaw::ID,
+            raw_payload(107_964_999, 1481, &[rec(5)]),
+        )
+        .unwrap();
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&frame, &mut events);
+        assert_eq!(decoder.stats().bad_messages, 0, "counted at the epoch");
+        decoder.push_frame(&epoch, &mut events);
+        assert!(
+            matches!(events.as_slice(), [RawEvent::Epoch(_)]),
+            "{events:?}"
+        );
         assert_eq!(decoder.stats().bad_messages, 1);
     }
 
