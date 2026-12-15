@@ -2,6 +2,7 @@
 
 //! The receiver options of the RTCM 3 decoder: C `rtcm->opt` (`src/rtcm.c:216-230`).
 
+use super::station::STATION_ID_BITS;
 use crate::Error;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::{Code, CodeOptions};
@@ -24,8 +25,8 @@ const REASON_CODE: &str = "not a code of the system";
 /// The reason for a second code option of one band.
 const REASON_BAND_TWICE: &str = "band given twice";
 
-/// The highest station id: the id has 12 bits in the RTCM 3 messages.
-const MAX_STATION_ID: i64 = 4095;
+/// The highest station id: the id has `STATION_ID_BITS` bits in the RTCM 3 messages.
+const MAX_STATION_ID: i64 = (1 << STATION_ID_BITS) - 1;
 
 /// The options of the C decoder that C reads with `strstr` and `sscanf` in
 /// `src/rtcm3.c` and `getcodepri` (`src/rtkcmn.c:814-840`). `Default` gives the
@@ -46,8 +47,9 @@ pub struct Rtcm3Options {
     /// C `-INVPRR` (`src/rtcm3.c:2582`, `2607`): the phase range rate of the MSM7
     /// messages has the other sign. The MSM5 messages are not changed.
     pub invert_phase_range_rate: bool,
-    /// C `-STA=<id>` (`src/rtcm3.c:283-285`): only the messages of this station id are
-    /// decoded; a message of another id is an error.
+    /// C `-STA=<id>` (`src/rtcm3.c:283-285`): a message that has a station id (the
+    /// observation, station and 1230 messages) of another id is an error. The ephemeris
+    /// messages have no station id: the option does not change them.
     pub station: Option<u16>,
     /// C `-GLss`, `-RLss`, `-ELss`, `-JLss`, `-SLss`, `-CLss` and `-ILss`
     /// (`src/rtkcmn.c:820-837`): the code of a band that takes the signal slot.
@@ -58,11 +60,12 @@ impl Rtcm3Options {
     /// Reads the option text of C, for example `-EPHALL -GL2X -STA=611`. The words are
     /// separated by white space; an empty text gives the default options.
     ///
-    /// | Word | Meaning |
-    /// | --- | --- |
-    /// | `-EPHALL`, `-GALINAV`, `-GALFNAV`, `-INVPRR` | sets the flag of the same name; a word may repeat |
-    /// | `-STA=<id>` | the station id, 0 to 4095, with an optional sign |
-    /// | `-GL<cc>`, `-RL<cc>`, `-EL<cc>`, `-JL<cc>`, `-SL<cc>`, `-CL<cc>`, `-IL<cc>` | the code `<cc>` (for example `2X`) of its band in GPS, GLONASS, Galileo, QZSS, SBAS, BeiDou or NavIC |
+    /// - `-EPHALL`, `-GALINAV`, `-GALFNAV`, `-INVPRR`: sets the flag of the same name;
+    ///   a word may repeat.
+    /// - `-STA=<id>`: the station id, 0 to 4095, with an optional sign.
+    /// - `-GL<cc>`, `-RL<cc>`, `-EL<cc>`, `-JL<cc>`, `-SL<cc>`, `-CL<cc>` and `-IL<cc>`:
+    ///   the code `<cc>` (for example `2X`) of its band in GPS, GLONASS, Galileo, QZSS,
+    ///   SBAS, BeiDou or NavIC.
     ///
     /// Known difference KD-RC7: the text is read word by word; a word that C ignores or
     /// reads only in part is an error ([`Error::ReceiverOption`]) that names the word:
@@ -70,10 +73,14 @@ impl Rtcm3Options {
     /// options with no blank between them, `-STA=` with no number, with text after the
     /// number or with a number outside 0 to 4095, a second `-STA=`, a code option with
     /// a blank after `-GL`, with one character (`-GL1`), with a code that the system does
-    /// not have, a second code for one band, and `-RT_INP` (KD-RC6 of `Rtcm3Decoder`). C
-    /// finds each option with `strstr` or `sscanf` anywhere in the text and ignores the
-    /// rest (`src/rtcm3.c` 283, 875; `src/rtkcmn.c` 834-837). Every text that this
-    /// function accepts gives the result of C.
+    /// not have, a second code option for one band (also with the same code), and
+    /// `-RT_INP` (KD-RC6 of `Rtcm3Decoder`). C finds each option with `strstr` or `sscanf`
+    /// anywhere in the text and ignores the rest (`src/rtcm3.c` 283, 875; `src/rtkcmn.c`
+    /// 834-837). C keeps the text in a buffer of 256 bytes (`src/rtklib.h:1003`, `1172`)
+    /// and copies it with no length check (`app/consapp/convbin/convbin.c:472`,
+    /// `src/convrnx.c:190`, `src/streamsvr.c:114`), so a text of 256 bytes or more has no
+    /// defined result in C; this function reads a text of any length. Every shorter text
+    /// that this function accepts gives the result of C.
     pub fn from_options(text: &str) -> Result<Rtcm3Options, Error> {
         let mut options = Rtcm3Options::default();
         for word in text.split_ascii_whitespace() {

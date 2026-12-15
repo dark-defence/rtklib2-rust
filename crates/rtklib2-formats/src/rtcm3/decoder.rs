@@ -44,10 +44,11 @@ pub(super) fn time_error(number: u16) -> Error {
 #[non_exhaustive]
 pub enum Rtcm3Output {
     /// The frame gave no data (C returns 0): the message has no decoder in this version, an
-    /// epoch of observation messages goes on, or an ephemeris equals the stored record of
-    /// its satellite (not with the option `all_ephemerides`). C also returns 0 for a
-    /// number with no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers
-    /// (for example 1013, `src/rtcm3.c:2754`).
+    /// epoch of observation messages goes on, an ephemeris equals the stored record of its
+    /// satellite (not with the option `all_ephemerides`), or the option `galileo_inav_only`
+    /// or `galileo_fnav_only` drops a 1045 or 1046 message. C also returns 0 for a number
+    /// with no `case` in `src/rtcm3.c:2741-2875`, and decodes the other numbers (for example
+    /// 1013, `src/rtcm3.c:2754`).
     NoData,
     /// A station message was decoded (C returns 5). Holds the station of the decoder after
     /// the message.
@@ -76,7 +77,8 @@ pub enum Rtcm3Output {
 ///   when [`time`](Rtcm3Decoder::time) is `None`. C takes the clock of the computer
 ///   (`src/rtcm3.c:204`, `225`, `941`). The observation messages 1001 to 1004 and 1009 to
 ///   1012, the MSM messages and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and
-///   1046 need it.
+///   1046 need it. Not 1045 with the option `galileo_inav_only` and not 1046 with
+///   `galileo_fnav_only`: they give no data before any use of the time (C 1308, 1387).
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock; the option text
 ///   refuses `-RT_INP` (KD-RC7 of `Rtcm3Options::from_options`). No count per message
