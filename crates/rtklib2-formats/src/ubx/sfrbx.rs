@@ -33,9 +33,8 @@
 //! `src/rcv/ublox.c:934-937`, and for F/NAV `src/rcv/ublox.c:1000-1003`), fewer than 10
 //! words for a BeiDou satellite (C: -1 too, `src/rcv/ublox.c:1054-1057`), or fewer than 9
 //! words for a QZSS satellite that is not L1S (the GPS length test,
-//! `src/rcv/ublox.c:897-900`). GLONASS goes to `decode_gnav`
-//! with `freqId` (`src/rcv/ublox.c:1242`); the channel number is `freqId - 7`
-//! (`src/rcv/ublox.c:1150`).
+//! `src/rcv/ublox.c:897-900`). GLONASS goes to `decode_gnav` with `freqId`
+//! (`src/rcv/ublox.c:1242`); the channel number is `freqId - 7` (`src/rcv/ublox.c:1150`).
 //!
 //! Galileo: the signal E6 (`sigId` 8) gives `Ok(None)` before the length is checked (C
 //! returns 0, `src/rcv/ublox.c:1220-1224`). The signal E5a (`sigId` 3) is F/NAV, which this
@@ -243,15 +242,15 @@ impl SfrbxDecoder {
     /// `src/rcv/ublox.c:1212-1215`) give [`NavEvent::SbasMessage`], with the rule of C
     /// `decode_snav` (`src/rcv/ublox.c:1168-1187`): the first 8 words, the week and the
     /// time of week (whole seconds, cut) of `time` minus 1 s, no CRC test. Gives
-    /// [`Error::Ubx`] for an SBAS satellite with fewer than 8 words
-    /// (C: `raw->len<40+off`, `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer
-    /// than 10 words (C: `raw->len<48+off`, `src/rcv/ublox.c:897-900`), for a GLONASS
-    /// satellite with fewer than 4 words (C: `raw->len<24+off`,
-    /// `src/rcv/ublox.c:1119-1122`) and for a Galileo satellite with fewer than 8 words (C:
-    /// `raw->len<40+off`, `src/rcv/ublox.c:934-937`; for E5a `src/rcv/ublox.c:1000-1003`),
-    /// for a BeiDou satellite with fewer than 10 words (C: `raw->len<48+off`,
-    /// `src/rcv/ublox.c:1054-1057`) and for a QZSS satellite with fewer than 9 words (the
-    /// GPS length test, `src/rcv/ublox.c:897-900`); more words are ignored.
+    /// [`Error::Ubx`] for an SBAS satellite with fewer than 8 words (C: `raw->len<40+off`,
+    /// `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer than 10 words (C:
+    /// `raw->len<48+off`, `src/rcv/ublox.c:897-900`), for a GLONASS satellite with fewer
+    /// than 4 words (C: `raw->len<24+off`, `src/rcv/ublox.c:1119-1122`) and for a Galileo
+    /// satellite with fewer than 8 words (C: `raw->len<40+off`, `src/rcv/ublox.c:934-937`;
+    /// for E5a `src/rcv/ublox.c:1000-1003`), for a BeiDou satellite with fewer than 10
+    /// words (C: `raw->len<48+off`, `src/rcv/ublox.c:1054-1057`) and for a QZSS satellite
+    /// with fewer than 9 words (the GPS length test, `src/rcv/ublox.c:897-900`); more
+    /// words are ignored.
     pub fn decode(&mut self, sfrbx: &Sfrbx, time: Time) -> Result<Option<NavEvent>, Error> {
         let Some(system) = ids::system(sfrbx.gnss_id) else {
             return Ok(None);

@@ -2,8 +2,8 @@
 //!
 //! The modules hold the decoders of the messages that a satellite broadcasts. They
 //! work on the bits of the message and know nothing of the receiver format that
-//! delivered them (in this crate: UBX, through `ubx::sfrbx` and `ubx::rxm_sfrb`). They take
-//! values and byte slices and use only `core` and `alloc` items.
+//! delivered them (in this crate: UBX, through `ubx::sfrbx` and `ubx::rxm_sfrb`).
+//! They take values and byte slices and use only `core` and `alloc` items.
 //!
 //! - `bits` reads and writes bit fields (the one owner of this access; private to
 //!   the crate);
