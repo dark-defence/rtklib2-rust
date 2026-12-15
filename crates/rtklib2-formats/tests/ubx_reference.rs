@@ -24,12 +24,13 @@ use local_record::{
     spp_gre_pos_relative, ubx_log_relative,
 };
 use rtklib2_core::Error;
-use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay, Navigation, ura_index};
+use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris, ura_index};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::navmsg::sbas::SbasNav;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
 /// A count of the log as the `u64` of the record.
@@ -839,6 +840,77 @@ fn local_qzss_records() {
         );
 
         convbin::assert_gps_record(eph, &rec.values, convbin::qzss_fit_value(eph.fit), "J2");
+    }
+}
+
+/// Rules SB0 to SB2: the SBAS messages that the SFRBX decoder gives, through `SbasNav`,
+/// against the `S` records of the 3.04 navigation file of run 2 and against the record.
+/// New type 9 record k pairs with `S` record k of the file: C writes a record for each
+/// new type 9 message, in log order (`src/convrnx.c:1229-1235`).
+///
+/// SB0 are the premises of the pairing: SB0A the log has an epoch; SB0B no SBAS event is
+/// among the events before the first epoch (C takes `raw->time` for them,
+/// `src/rcv/ublox.c:1177`; KD-UD1 of `ubx::decoder`); SB0C no TRK-SFRBX frame (C decodes
+/// SBAS from it too, `src/rcv/ublox.c:1272`). SB1A and SB1B check the parser and the
+/// file against the record script; SB1C the records of `SbasNav` equal the parsed `S`
+/// records in number. SB2 each record (`convbin::assert_sbas_record`).
+#[test]
+#[ignore = "local data"]
+fn local_sbas_records() {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let record_file = local_file(&folder, LOCAL_RECORD);
+    let record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
+    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
+    let log_bytes = std::fs::read(log_file);
+    assert!(log_bytes.is_ok(), "SB0 the log can be read");
+    let log_bytes = log_bytes.unwrap_or_default();
+    let log = convbin::decode_ubx_log(&log_bytes);
+    let premises = convbin::sfrbx_premises(&log_bytes);
+    let nav = convbin::read_nav_304(&nav_file);
+
+    // SB0 premises.
+    assert!(!log.epochs.is_empty(), "SB0A the log has no epoch");
+    let early = &log.nav[..log.nav_before_first_epoch];
+    assert!(
+        !early
+            .iter()
+            .any(|event| matches!(event, NavEvent::SbasMessage(_))),
+        "SB0B an SBAS message comes before the first epoch"
+    );
+    assert!(
+        premises.trk_sfrbx_frames == 0,
+        "SB0C the log has a TRK-SFRBX frame"
+    );
+
+    // SB1: the file against the record, and the records against the file.
+    let s_index = convbin::NAV_304_LETTERS
+        .iter()
+        .position(|letter| *letter == 'S');
+    assert!(s_index.is_some(), "SB1 the letter S is in the list");
+    let s_index = s_index.unwrap_or_default();
+    assert!(
+        record.count("N08")[s_index] > 0,
+        "SB1A the file has no S record"
+    );
+    assert!(
+        as_record_count(nav.sbas.len()) == record.count("N08")[s_index],
+        "SB1B the number of S records"
+    );
+    let mut store = SbasNav::new();
+    let records: Vec<SbasEphemeris> = log
+        .sbas_messages()
+        .into_iter()
+        .filter_map(|message| store.push(message))
+        .collect();
+    assert!(
+        records.len() == nav.sbas.len(),
+        "SB1C the number of type 9 records"
+    );
+
+    for (found, text) in records.iter().zip(&nav.sbas) {
+        convbin::assert_sbas_record(found, text, "SB2");
     }
 }
 
