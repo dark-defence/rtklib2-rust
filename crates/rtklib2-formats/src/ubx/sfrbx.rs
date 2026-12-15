@@ -988,4 +988,55 @@ pub(crate) mod tests {
             }
         }
     }
+
+    // Source of `SBAS_WORDS` and `SBAS_BYTES`: the first SBAS frame of the public log
+    // `testdata/raw/ubx_20080526.ubx` and line 1 of the C log
+    // `testdata/reference/ubx_20080526.sbs`; the rule is C `decode_snav`,
+    // `src/rcv/ublox.c:1168-1187`. The last word is made up: its top byte `0xBF` is masked
+    // to `0x80` (`src/rcv/ublox.c:1185`).
+    const SBAS_WORDS: [u32; 8] = [
+        0x5309_9FFD,
+        0xFFDF_FDFF,
+        0xC005_FFDF,
+        0xFDFF_FFF5,
+        0xFFDF_FC00,
+        0x5FFF_FBB9,
+        0xFBB9_BB9B,
+        0xBFFF_FFFF,
+    ];
+    const SBAS_BYTES: [u8; 29] = [
+        0x53, 0x09, 0x9F, 0xFD, 0xFF, 0xDF, 0xFD, 0xFF, 0xC0, 0x05, 0xFF, 0xDF, 0xFD, 0xFF, 0xFF,
+        0xF5, 0xFF, 0xDF, 0xFC, 0x00, 0x5F, 0xFF, 0xFB, 0xB9, 0xFB, 0xB9, 0xBB, 0x9B, 0x80,
+    ];
+
+    /// An SBAS frame (`gnssId` 1, `svId` 129) gives the message with the time of week of
+    /// the time minus 1 s, cut: 107964.999 - 1 gives 107963. A ninth word is ignored; 7
+    /// words give an error.
+    #[test]
+    fn sbas_frame_gives_the_message() {
+        let time = Time::from_gps_week(1481, 107_964.999).unwrap();
+        let mut decoder = SfrbxDecoder::new();
+        let mut nine = SBAS_WORDS.to_vec();
+        nine.push(0x1234_5678);
+        for words in [&SBAS_WORDS[..], &nine[..]] {
+            let result = decoder.decode(&message(1, 129, words), time);
+            let Ok(Some(NavEvent::SbasMessage(m))) = result else {
+                panic!("expected an SBAS message, got {result:?}");
+            };
+            assert_eq!((m.week, m.tow, m.prn), (1481, 107_963, 129));
+            assert_eq!(m.msg, SBAS_BYTES);
+        }
+        let result = decoder.decode(&message(1, 129, &SBAS_WORDS[..7]), time);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Ubx {
+                    class: 0x02,
+                    id: 0x13,
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+    }
 }
