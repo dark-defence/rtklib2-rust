@@ -44,6 +44,15 @@
 //! all keywords of such a time: `%S` is 00 of the next minute, and the other keywords are
 //! those of that second.
 //!
+//! Known difference KD-KW4: `%D` and `%n` are the day of the whole second of the time
+//! (after the carry of KD-KW3), the day that `%Y`, `%m`, `%d` and `%h` also show. C takes
+//! them from floating point sums: the time of week (`src/rtkcmn.c:3525`) and the seconds
+//! since January 1 (3526). A fraction so near 1 that such a sum rounds up to the next
+//! whole second (within about 6e-11 s for the time of week, within about 2e-9 s for the
+//! seconds of the year) gives the next day in C at the end of a day: `%D` 7 at the end of
+//! a GPS week, `%n` 366 at the end of a year that is not a leap year, 367 at the end of a
+//! leap year.
+//!
 //! ```
 //! use rtklib2_core::time::Time;
 //! use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
@@ -136,7 +145,7 @@ pub fn has_time_keyword(path: &str) -> bool {
 /// `values.time` `None` is [`Error::PathKeyword`] (C returns -1, `src/rtkcmn.c:3548`).
 /// A keyword that is not in the table stays in the text.
 ///
-/// Known differences: KD-KW1, KD-KW2 and KD-KW3 (module doc).
+/// Known differences: KD-KW1, KD-KW2, KD-KW3 and KD-KW4 (module doc).
 /// `%W`, `%D`: known difference K4, module doc.
 pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Error> {
     let mut text = path.to_string();
@@ -180,11 +189,16 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
     let year = ep[0] as i64;
     let hour = ep[3] as u32;
     let minute = ep[4] as u32;
-    let (week, tow) = time.to_gps_week();
-    // `src/rtkcmn.c:3525`: floor(tow/86400); tow >= 0 so integer division is floor.
-    let dow = tow as i64 / SECS_PER_DAY;
-    // `src/rtkcmn.c:3526`: floor(days since Jan 1 of the year) + 1.
-    let doy = time.day_of_year() as i64;
+    let (week, _) = time.to_gps_week();
+    // `%D` and `%n` come from the whole second (KD-KW4, module doc). `from_parts` fails
+    // only for a fraction outside 0 to 1.
+    let whole = Time::from_parts(time.secs(), 0.0).unwrap_or(time);
+    // `src/rtkcmn.c:3525`: floor(tow/86400); tow of a whole second is a whole number
+    // >= 0 so the integer division is floor.
+    let dow = whole.to_gps_week().1 as i64 / SECS_PER_DAY;
+    // `src/rtkcmn.c:3526`: floor(days since Jan 1 of the year) + 1, from whole seconds.
+    let year_start = Time::from_calendar([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]).unwrap_or(whole);
+    let doy = (whole.secs() - year_start.secs()).div_euclid(SECS_PER_DAY) + 1;
     let hour_code = char::from(b'a' + hour as u8);
     [
         ("%ha", format!("{:02}", hour / STEP_HA * STEP_HA)),
@@ -417,6 +431,31 @@ mod tests {
     fn keyword_second_floor() {
         // `floor(ep[5])`, line 3536: 37.5 gives "37"
         assert_eq!(one("%S", TIME_A), "37");
+    }
+
+    /// The end of a day with a fraction of 1 - 2^-40 s (exact in binary), where C rounds
+    /// the sums of `%D` and `%n` up to the next day (KD-KW4). Values by hand: the day of
+    /// week is whole seconds since the Sunday 00:00:00 div 86400; the day of year is
+    /// whole seconds since January 1 div 86400, plus 1. 2010-12-25 is a Saturday (day 6,
+    /// day of year 359), 2010-12-31 a Friday (5, 365), 2012-12-31 a Monday of a leap year
+    /// (1, 366), 2010-12-22 a Wednesday (3, 356). C gives `%D` and `%n` 7 and 360, 6 and
+    /// 366, 2 and 367, 4 and 357 for the same times.
+    #[test]
+    fn day_keywords_come_from_the_whole_second() {
+        let fraction = 1.0 - 2.0_f64.powi(-40);
+        let path = "%Y%m%d%h%M%S_%W%D_%n";
+        let cases = [
+            ([2010.0, 12.0, 25.0], "20101225235959_16156_359"),
+            ([2010.0, 12.0, 31.0], "20101231235959_16165_365"),
+            ([2012.0, 12.0, 31.0], "20121231235959_17211_366"),
+            ([2010.0, 12.0, 22.0], "20101222235959_16153_356"),
+        ];
+        for (day, expected) in cases {
+            let whole = time([day[0], day[1], day[2], 23.0, 59.0, 59.0]);
+            let near_end = Time::from_parts(whole.secs(), fraction).unwrap();
+            let text = replace_keywords(path, &with_time(near_end)).unwrap();
+            assert_eq!(text, expected);
+        }
     }
 
     #[test]
