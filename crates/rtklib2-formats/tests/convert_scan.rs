@@ -1,15 +1,16 @@
 //! Tests of pass 1 and pass 2 of the converter (`rtklib2_formats::convert::scan` and
 //! `rtklib2_formats::convert::write`).
 //!
-//! Source of expected values: the files that the C program `convbin` wrote for the
-//! public UBX log, runs u1 to u9 (`testdata/reference/ubx_20080526_*`; u9 is on the log
-//! from its byte 893; the commands and the status lines with the counts are in section 19
-//! of `testdata/reference/commands.txt`). The tests give the library the options of each
+//! Source of expected values: the files that the C program `convbin` wrote for the public
+//! UBX log, runs u1 to u9 (`testdata/reference/ubx_20080526_*`; u9 is on the log from its
+//! byte 893; the commands and the status lines with the counts are in section 19 of
+//! `testdata/reference/commands.txt`). The tests give the library the options of each
 //! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
 //! whole files and the SBAS message log, and they are compared with the stored ones. The
-//! unit tests of the single rules are in `src/convert/screen.rs`, `src/convert/options.rs`,
-//! `src/convert/write.rs`, `src/convert/sbas.rs`, `src/navmsg/sbas.rs` (the log line),
-//! `src/ubx/decoder.rs` (the time of early messages) and `src/ubx/rawx.rs`; they are no
+//! unit tests of the single rules are in `src/convert/screen.rs`,
+//! `src/convert/options.rs`, `src/convert/write.rs`, `src/convert/sbas.rs`,
+//! `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the time of early messages)
+//! and `src/ubx/rawx.rs`; they are no
 //! check against C output.
 //!
 //! The local test reads files of the local data set and prints nothing. Its asserts have
