@@ -156,8 +156,8 @@ fn compared_bytes(number: u16, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Each C frame equals one frame of the encoder, and the encoder has 7 more, all of message
-/// 1046. Every other bit equals C. For 1020 the compare leaves out the CRC and sets `ln` to 0
-/// in the C frame: the port writes `ln` from the bit 3 of the health, which is 0 in every
+/// 1046. Every other bit equals C. For 1020 the compare leaves out the CRC and sets `ln` to
+/// 0 in the C frame: the port writes `ln` from the bit 3 of the health, which is 0 in every
 /// record of the file, and C writes `Cn_a` there (KD-RW8 of `Rtcm3Encoder`). The 1020
 /// frames of the port pass the CRC check, and 11 C frames have `ln` 1.
 #[test]
@@ -231,12 +231,12 @@ fn eph_frames_equal_c_rnx2rtcm() {
     assert_eq!(left, vec![LEFT_OVER_NUMBER; LEFT_OVER], "left-over frames");
 }
 
-/// The 450 C frames of 1020 decode with `M` from its own field and `ln` from the bit 3 of the
-/// health. Expected values are read by hand from the frame bits: `NT` (message bits 268 to
-/// 278) is the day number 1031 or 1032 in each frame, `M` (279 and 280) is 0 in each frame,
-/// and the frame has `Cn_a` at the message bit 24 and `ln` at the bit 230. C would read `M`
-/// from the top bits of `NT`: 1031 >> 9 = 1032 >> 9 = 2, so the flags bits 7 and 8 would be
-/// 2 in each frame.
+/// The 450 C frames of 1020 decode with `M` from its own field and `ln` from the bit 3 of
+/// the health. Expected values are read by hand from the frame bits: `NT` (message bits 268
+/// to 278) is the day number 1031 or 1032 in each frame, `M` (279 and 280) is 0 in each
+/// frame, and the frame has `Cn_a` at the message bit 24 and `ln` at the bit 230. C would
+/// read `M` from the top bits of `NT`: 1031 >> 9 = 1032 >> 9 = 2, so the flags bits 7 and 8
+/// would be 2 in each frame.
 #[test]
 fn c_glonass_frames_decode_with_their_own_m_and_ln() {
     let bytes = common::read_bytes("reference/rnx2rtcm_eph.rtcm3");
