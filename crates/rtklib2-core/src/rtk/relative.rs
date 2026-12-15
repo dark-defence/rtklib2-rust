@@ -36,7 +36,7 @@ use super::{
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
 use crate::geometry::sqrt_or_zero;
-use crate::obs::{ObsEpoch, SatObs};
+use crate::obs::{CodeSelection, ObsEpoch, SatObs};
 use crate::sat::{Satellite, System};
 use crate::spp::{Solution, SolutionStatus, TimeOffset, Velocity};
 use crate::time::Time;
@@ -235,16 +235,10 @@ pub(super) fn satellite_states(
         .collect()
 }
 
-/// Whether the pseudorange of the transmission time ([`satellite_states`]) of each satellite
-/// of `epoch` is finite or missing. Without a code selection it can be one of a frequency
-/// index of 4 or more, which no record slot holds ([`SatObs::first_pseudorange`]).
-fn transmission_pseudoranges_are_finite(epoch: &ObsEpoch) -> bool {
-    let selection = epoch.code_selection.as_ref();
-    epoch.satellites.iter().all(|sat| {
-        sat.transmission_pseudorange(selection)
-            .is_none_or(f64::is_finite)
-    })
-}
+// The record check reads every pseudorange slot below `MAX_FREQUENCIES`, and the transmission
+// pseudorange is one of the slots below `CodeSelection::FREQUENCY_INDEXES`, so the first must
+// not be smaller than the second (C has one `NFREQ` for both).
+const _: () = assert!(MAX_FREQUENCIES >= CodeSelection::FREQUENCY_INDEXES);
 
 /// One epoch. C: `rtkpos`, `src/rtkpos.c:2346-2457`. See [`Rtk::solve`] for the rules of the
 /// result.
@@ -270,14 +264,10 @@ pub(super) fn solve(
     obs.extend(records(&base, Receiver::Base));
     // known difference D20 of `rtklib2_core::rtk`: a value that is not finite is refused
     // first. This check reads each value that a step reads from the two epochs: the slots of
-    // the records and the pseudoranges of the transmission times. The saved base epoch of the
-    // interpolation is a copy of `base`, so a later call reads from it only values that this
-    // check has read.
-    if !obs.iter().all(ObsRecord::is_finite)
-        || !transmission_pseudoranges_are_finite(&rover)
-        || !transmission_pseudoranges_are_finite(&base)
-        || !base_position.iter().all(|v| v.is_finite())
-    {
+    // the records; the pseudorange of a transmission time is one of them. The saved base
+    // epoch of the interpolation is a copy of `base`, so a later call reads from it only
+    // values that this check has read.
+    if !obs.iter().all(ObsRecord::is_finite) || !base_position.iter().all(|v| v.is_finite()) {
         rtk.events.push(RtkEvent::NotFinite);
         return Err(Error::NotFinite);
     }
@@ -1345,13 +1335,13 @@ mod tests {
         obs
     }
 
-    /// Known difference D20: the pseudorange that gives the transmission time is checked also
-    /// where no record slot holds it. Without a code selection it is the one of the lowest
-    /// frequency index (`SatObs::first_pseudorange`): for E05 with no other pseudorange, the
-    /// 8Q one. Only in the base: with the interpolation of the base, the saved base epoch
-    /// would keep it for the next calls. In the rover: the single point position reads it.
+    /// C `satposs` reads only the slots below `NFREQ` (`src/ephemeris.c:797`), so the 8Q
+    /// pseudorange of E05 (frequency index 4), which no record slot holds, is never read:
+    /// with no L1C pseudorange E05 has no satellite state, and a value that is not finite
+    /// there is not refused, in the rover or in the base (with the interpolation of the base,
+    /// whose saved base epoch keeps it).
     #[test]
-    fn a_transmission_pseudorange_that_is_not_finite_is_refused() {
+    fn a_pseudorange_of_frequency_index_4_is_not_read() {
         let options = RtkOptions {
             interpolate_base: true,
             ..gps_and_galileo()
@@ -1362,9 +1352,9 @@ mod tests {
             with_e05.satellites.push(e05_with_band_8(None, bad));
             for (rover, base) in [(&g03, &with_e05), (&with_e05, &g03)] {
                 let mut rtk = used_engine(options.clone());
-                let before = rtk.clone();
                 let result = rtk.solve(rover, base, &BASE, &empty_nav());
-                assert_refused(&rtk, &before, result);
+                assert_ne!(result, Err(Error::NotFinite));
+                assert!(!rtk.events().contains(&RtkEvent::NotFinite));
             }
         }
     }
