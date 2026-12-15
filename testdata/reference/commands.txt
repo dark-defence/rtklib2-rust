@@ -4250,6 +4250,19 @@ the time of the first run)
   The logs of the runs hold only the epoch scan and the count of epochs; they are not
   stored.
 
+Status lines. The last line of the standard error of a run after `tr '\r' '\n'`; C ends
+it with a blank after the last count (src/convrnx.c line 1282), which the lines below
+leave out. O is n[0], the count of epochs that convobs gave to the writer (line 1097).
+N is n[1], the count of records that went to the navigation file: those of convnav and
+the SBAS records of convsbs (lines 1126 to 1191 and 1232 to 1235; status text: showstat,
+lines 1260 to 1285). The library writes no SBAS record, so its N is lower by the 4 (u1)
+and 2 (u3) SBAS records that the stored navigation files hold (module doc of the
+converter module `convert::write`).
+  u1  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
+  u2  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18
+  u3  2008/05/26 05:59:30-05/26 06:03:18: O=115 N=18
+  u4  2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18
+
 Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
 header line "PGM / RUN BY / DATE" of every file. A second run of u1 to u4 gives files
 equal to the stored ones after the sed command of that item (cmp status 0 for each of

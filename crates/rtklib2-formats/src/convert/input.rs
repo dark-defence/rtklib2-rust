@@ -17,14 +17,26 @@ use std::io::{self, Read};
 
 use rtklib2_core::time::Time;
 
+use rtklib2_core::sat::System;
+use rtklib2_core::signal::Code;
+
 use super::options::{ConvertInput, ConvertOptions, InputFormat};
 use crate::raw::RawEvent;
 use crate::ubx::FrameReader;
 use crate::ubx::decoder::UbxDecoder;
-use crate::ubx::rawx::CodeChoice;
+use crate::ubx::rawx::{CodeChoice, sig_idx};
 
 /// Bytes that one read of a source asks for.
 const READ_CHUNK_BYTES: usize = 1 << 16;
+
+/// The slot of a signal in the observation record of the format: the index that the C
+/// decoder gives the signal (UBX: `sig_idx`, `src/rcv/ublox.c:284-300`). `None`: the
+/// decoder drops the signal.
+pub(crate) fn slot(format: InputFormat, system: System, code: Code) -> Option<usize> {
+    match format {
+        InputFormat::Ubx => sig_idx(system, code),
+    }
+}
 
 /// The decoder, the reader and the open source of the converter input.
 pub(crate) struct InputStream<'a> {
@@ -40,9 +52,9 @@ pub(crate) struct InputStream<'a> {
 impl<'a> InputStream<'a> {
     /// A stream with no input open and no time. The decoder takes the code choice of the
     /// receiver options (`-MULTICODE`) and the slot rule of C: one signal for each slot of
-    /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), so pass 1 and the
-    /// replay see the codes and values of the epochs of C (the LLI of two codes of one slot
-    /// can differ: K1 of `crate::ubx::rawx`).
+    /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), and the lock state
+    /// of each slot (`src/rcv/ublox.c:503-516`), so every pass sees the codes, values and
+    /// LLI of the epochs of C (K1 of `crate::ubx::rawx`).
     pub(crate) fn new(format: InputFormat, options: &ConvertOptions) -> InputStream<'a> {
         let choice = CodeChoice::from_options(&options.receiver_options);
         let decoder = match format {
@@ -89,6 +101,16 @@ impl<'a> InputStream<'a> {
     /// Closes the input that is open.
     pub(crate) fn close(&mut self) {
         self.source = None;
+    }
+
+    /// Stops the input at the end time: closes it and drops every byte that the reader
+    /// holds. C reads a message at a time and no byte of a stopped input
+    /// (`src/convrnx.c:1408`, `1423`), so the next input starts at its own first byte.
+    /// [`InputStream::close`] at the end of an input keeps a partial frame, as the raw
+    /// buffer of C does.
+    pub(crate) fn stop(&mut self) {
+        self.source = None;
+        self.reader = FrameReader::new();
     }
 
     /// Reads the next frame and gives the events that its decoding makes (no event for a
@@ -138,5 +160,63 @@ impl<'a> InputStream<'a> {
                 Err(error) => return Err(error),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ubx::rawx::tests::{meas, payload, rawx};
+    use crate::ubx::{Frame, Message, rawx::Rawx};
+
+    /// An input over bytes in memory.
+    struct Bytes(Vec<u8>);
+
+    impl ConvertInput for Bytes {
+        fn name(&self) -> &str {
+            "bytes"
+        }
+
+        fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+            Ok(Box::new(self.0.as_slice()))
+        }
+    }
+
+    /// A frame of UBX-RXM-RAWX with one satellite: it gives one epoch event.
+    fn epoch_frame() -> Vec<u8> {
+        let message = rawx(1, vec![meas(0, 5)]);
+        Frame::new(Rawx::CLASS, Rawx::ID, payload(&message))
+            .unwrap()
+            .to_bytes()
+    }
+
+    #[test]
+    fn a_stopped_input_gives_no_more_frames() {
+        // C reads one message at a time and no byte after the stop (`src/convrnx.c:1408`,
+        // `1423`): the second frame of the stopped input never reaches the next input.
+        let options = ConvertOptions::default();
+        let first = Bytes([epoch_frame(), epoch_frame()].concat());
+        let second = Bytes(Vec::new());
+        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        stream.open(&first).unwrap();
+        assert!(stream.next().unwrap().is_some());
+        stream.stop();
+        stream.open(&second).unwrap();
+        assert!(stream.next().unwrap().is_none());
+
+        // The end of an input inside a frame is not a stop: the raw buffer of C lives on
+        // across inputs (`src/convrnx.c:1398-1424`), so the rest in the next input
+        // completes the frame.
+        let frame = epoch_frame();
+        let (head, tail) = frame.split_at(frame.len() / 2);
+        let first = Bytes([epoch_frame(), head.to_vec()].concat());
+        let second = Bytes(tail.to_vec());
+        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        stream.open(&first).unwrap();
+        assert!(stream.next().unwrap().is_some());
+        assert!(stream.next().unwrap().is_none());
+        stream.close();
+        stream.open(&second).unwrap();
+        assert!(stream.next().unwrap().is_some());
     }
 }

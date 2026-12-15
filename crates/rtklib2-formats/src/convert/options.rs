@@ -10,12 +10,11 @@
 //!
 //! Fields of `rnxopt_t` that are not here: `outtime` and `outleaps` (`-ot`, `-ol`; set by
 //! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by no function of the
-//! library, so they change no output), `sortsats` (`-sortsats`, the order of the
-//! satellites in pass 2), `halfcyc` (`-halfc`, the half-cycle correction), `staid` (`-c`,
-//! the names of the output files), `trtcm` (`-tr`, the time of an RTCM input), the fields
-//! that `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`),
-//! and the values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`: see
-//! [`crate::convert::scan`]).
+//! library, so they change no output), `halfcyc` (`-halfc`, the half-cycle correction),
+//! `staid` (`-c`, the names of the output files), `trtcm` (`-tr`, the time of an RTCM
+//! input), the fields that `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`,
+//! `glo_cp_bias`), and the values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`:
+//! see [`crate::convert::scan`]).
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
@@ -98,6 +97,10 @@ pub struct ConvertOptions {
     pub systems: Vec<System>,
     /// Satellites that are not written (`exsats`).
     pub excluded: Vec<Satellite>,
+    /// Whether pass 2 sorts the satellites of each epoch by satellite number (`sortsats`,
+    /// option `-sortsats`; `src/convrnx.c:1083-1085`); pass 1 sorts the same epochs before
+    /// the approximate position. The default is `false`: the order of the receiver.
+    pub sort_satellites: bool,
     /// Start time (`ts`); `None` keeps all from the start of the input.
     pub start: Option<Time>,
     /// End time (`te`); `None` keeps all up to the end of the input.
@@ -146,6 +149,7 @@ impl Default for ConvertOptions {
                 System::Navic,
             ],
             excluded: Vec::new(),
+            sort_satellites: false,
             start: None,
             end: None,
             interval: None,

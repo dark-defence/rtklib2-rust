@@ -1,12 +1,14 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! Time rules of the converter: which messages pass 1 skips, where a pass stops, which
-//! epochs pass 2 writes and how a hand-over between two input files is guarded.
+//! epochs and navigation records pass 2 writes and how a hand-over between two input files
+//! is guarded.
 //!
 //! C: `scan_file` (`src/convrnx.c:775-776`), `convrnx_s` (`src/convrnx.c:1408`),
-//! `screent_ttol` (`src/convrnx.c:1022-1030`) and the first lines of `convobs`
-//! (`src/convrnx.c:1050-1052`). Pass 1 and pass 2 use the same functions, so the first and
-//! the last time of the header are the times of the epochs that pass 2 writes.
+//! `screent_ttol` (`src/convrnx.c:1022-1030`), `screent` (`src/rtkcmn.c:3145-3150`) and
+//! the first lines of `convobs` (`src/convrnx.c:1050-1052`). Pass 1 and pass 2 use the
+//! same functions, so the first and the last time of the header are the times of the
+//! epochs that pass 2 writes.
 
 use rtklib2_core::time::Time;
 
@@ -35,7 +37,7 @@ pub(crate) fn reached_end(time: Option<Time>, end: Option<Time>, tolerance: f64)
 /// time is earlier than the time of the last epoch by more than the tolerance
 /// (`tend->time&&timediff(time,*tend)<-opt->ttol`, `src/convrnx.c:1050-1052`). `last` is
 /// the time of the last epoch that was not dropped here, also one that the screen
-/// refused (C sets `*tend` before it screens, `src/convrnx.c:1053`).
+/// refused (C sets `*tend` before it screens, `src/convrnx.c:1052`).
 pub(crate) fn is_handover_duplicate(time: Time, last: Option<Time>, tolerance: f64) -> bool {
     last.is_some_and(|last| time - last < -tolerance)
 }
@@ -65,6 +67,19 @@ pub(crate) fn screen_time(
         interval <= 0.0 || (seconds_of_week + tolerance) % interval <= tolerance * 2.0
     }) && start.is_none_or(|start| time - start >= -tolerance)
         && end.is_none_or(|end| time - end < tolerance)
+}
+
+/// Whether a time passes the screen of the library function `screent`. C: `screent`,
+/// `src/rtkcmn.c:3145-3150`: the same test as [`screen_time`] with the default
+/// tolerance of 0.025 s (`DTTOL`, `src/rtklib.h:260`); no option tolerance applies.
+/// `convnav` uses it for navigation records (`src/convrnx.c:1124`).
+pub(crate) fn screent(
+    time: Time,
+    start: Option<Time>,
+    end: Option<Time>,
+    interval: Option<f64>,
+) -> bool {
+    screen_time(time, start, end, interval, 0.0)
 }
 
 #[cfg(test)]
@@ -166,5 +181,20 @@ mod tests {
         assert!(screen_time(at(99.98), start, None, None, -1.0));
         // The tolerance of 0.005 keeps neither.
         assert!(!screen_time(at(99.98), start, None, None, 0.005));
+    }
+
+    #[test]
+    fn screent_keeps_the_c_bounds() {
+        // `src/rtkcmn.c:3147-3149`, `DTTOL` 0.025; no value sits on an exact bound
+        let start = Some(at(100.0));
+        let end = Some(at(200.0));
+        assert!(screent(at(99.976), start, None, None));
+        assert!(!screent(at(99.974), start, None, None));
+        assert!(screent(at(200.024), None, end, None));
+        assert!(!screent(at(200.026), None, end, None));
+        // interval 30: (30.02 + 0.025) % 30 = 0.045 <= 0.05, (30.03 + 0.025) % 30 = 0.055
+        assert!(screent(at(30.02), None, None, Some(30.0)));
+        assert!(!screent(at(30.03), None, None, Some(30.0)));
+        assert!(screent(at(1.0), None, None, None));
     }
 }

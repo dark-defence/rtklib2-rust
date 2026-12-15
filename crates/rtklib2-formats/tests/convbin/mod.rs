@@ -7,7 +7,9 @@
 //!
 //! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
 //! navigation header" and "The default systems of convbin and the header line form" hold
-//! the helpers of the RINEX writer tests and of the converter test.
+//! the helpers of the RINEX writer tests and of the converter test. The functions
+//! `obs_file_difference`, `nav_file_difference` and `without_sbas_records` compare a whole
+//! written file with a C file, for pass 2 of the converter.
 //!
 //! The ports here are the oracle of the local tests `local_observations`,
 //! `local_navigation`, `local_spp`, `local_glonass_records`, `local_galileo_records`,
@@ -1242,6 +1244,52 @@ pub fn nav_value_matches(x: f64, p: &NavValue, digits: i32) -> bool {
         return x.abs() < NAV_ZERO_BELOW;
     }
     (x - p.value).abs() <= PRINT_BOUND_FACTOR * 10f64.powi(p.exponent - digits)
+}
+
+/// Whether the run is a release build on the host of the stored output: the written text
+/// must equal the C text byte for byte.
+pub const EXACT: bool = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+
+/// Text of a line with each navigation value replaced by `N`, and the values. Split at
+/// single blanks, so the layout stays.
+pub fn skeleton(line: &str) -> (String, Vec<NavValue>) {
+    let mut values = Vec::new();
+    let tokens: Vec<&str> = line
+        .split(' ')
+        .map(|token| match parse_nav_value(token) {
+            Some(value) => {
+                values.push(value);
+                "N"
+            }
+            None => token,
+        })
+        .collect();
+    (tokens.join(" "), values)
+}
+
+/// Whether the written line matches the C line: equal text in `EXACT` mode, else equal
+/// layout and values within one print step of `digits` significant digits.
+pub fn line_matches(written: &str, c_line: &str, digits: i32) -> bool {
+    if EXACT {
+        return written == c_line;
+    }
+    let (written_skeleton, written_values) = skeleton(written);
+    let (c_skeleton, c_values) = skeleton(c_line);
+    written_skeleton == c_skeleton
+        && written_values.len() == c_values.len()
+        && written_values
+            .iter()
+            .zip(&c_values)
+            .all(|(w, p)| nav_value_matches(w.value, p, digits))
+}
+
+/// Digits of the numbers of a header line: ION lines have 4.
+pub fn header_digits(line: &str) -> i32 {
+    if line.contains(ION_LABEL) || line.contains(ION_ALPHA_LABEL) || line.contains(ION_BETA_LABEL) {
+        ION_DIGITS
+    } else {
+        NAV_DIGITS
+    }
 }
 
 /// Checks the 29 values of a GPS or QZSS record against the ephemeris (template (f) of
@@ -3328,7 +3376,7 @@ fn approx_values(line: &str) -> Option<[f64; APPROX_VALUES]> {
 /// math library can differ. Every other line is exact everywhere. The result holds no
 /// text and no value of either file, so a local test can assert on it.
 pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
-    let exact_position = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+    let exact_position = EXACT;
     let left = compared_header(written);
     let right = compared_header(stored);
     if left.len() != right.len() {
@@ -3357,6 +3405,99 @@ pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static
         }
     }
     None
+}
+
+/// The lines of a file after `END OF HEADER`, and the number of the header lines.
+fn record_lines(lines: &[String]) -> (usize, &[String]) {
+    let end = lines
+        .iter()
+        .position(|line| {
+            line.get(LABEL_AT..)
+                .is_some_and(|rest| rest.starts_with(END_LABEL))
+        })
+        .map_or(lines.len(), |index| index + 1);
+    (end, &lines[end..])
+}
+
+/// The first difference of a written observation file from a stored C file: the number
+/// of the line and a fixed text, or `None` when they are equal. The header goes by
+/// [`header_difference`]; every line after `END OF HEADER` is equal, and the number of
+/// lines is equal. The result holds no text and no value of either file, so a local
+/// test can assert on it.
+pub fn obs_file_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
+    if let Some(difference) = header_difference(written, stored) {
+        return Some(difference);
+    }
+    let left = without_run_date(written);
+    let right = without_run_date(stored);
+    let (header, left_records) = record_lines(&left);
+    let (_, right_records) = record_lines(&right);
+    for (index, (a, b)) in left_records.iter().zip(right_records).enumerate() {
+        if a != b {
+            return Some((header + index + 1, "record line differs"));
+        }
+    }
+    if left_records.len() != right_records.len() {
+        return Some((0, "number of lines"));
+    }
+    None
+}
+
+/// The first difference of a written navigation file from the C text: the number of the
+/// line and a fixed text, or `None` when they are equal. The run date is left out. Each
+/// header line and each record line matches by [`line_matches`] (equal text in `EXACT`
+/// mode, else equal layout and values within one print step; ION lines have 4 digits,
+/// the others 12), and the number of lines is equal. The result holds no text and no
+/// value of either file.
+pub fn nav_file_difference(written: &str, c_text: &str) -> Option<(usize, &'static str)> {
+    let left = without_run_date(written);
+    let right = without_run_date(c_text);
+    let (header, _) = record_lines(&right);
+    for (index, (a, b)) in left.iter().zip(&right).enumerate() {
+        let digits = if index < header {
+            header_digits(b)
+        } else {
+            NAV_DIGITS
+        };
+        if !line_matches(a, b, digits) {
+            return Some((index + 1, "line differs"));
+        }
+    }
+    if left.len() != right.len() {
+        return Some((0, "number of lines"));
+    }
+    None
+}
+
+/// The text of a navigation file without its SBAS records: after `END OF HEADER` each
+/// record whose first line starts with `S` is dropped with its continuation lines (the
+/// lines that start with a blank). Every other byte stays. The library writes no SBAS
+/// record (known difference KD-CW1 in the module doc of `convert/write.rs`), so the C
+/// text goes through this function before the comparison.
+pub fn without_sbas_records(text: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut in_header = true;
+    let mut dropping = false;
+    for line in text.split('\n') {
+        if in_header {
+            in_header = !line
+                .get(LABEL_AT..)
+                .is_some_and(|rest| rest.starts_with(END_LABEL));
+            kept.push(line);
+            continue;
+        }
+        if line.starts_with(' ') {
+            if !dropping {
+                kept.push(line);
+            }
+            continue;
+        }
+        dropping = line.starts_with('S');
+        if !dropping {
+            kept.push(line);
+        }
+    }
+    kept.join("\n")
 }
 
 /// Asserts that a written header equals the header of a stored C file, by
