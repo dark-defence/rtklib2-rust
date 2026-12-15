@@ -85,6 +85,9 @@ const TYPE_GPS_V2: &str = "N: GPS NAV DATA";
 /// Text of file type in a version 2 GLONASS file. C: `src/rinex.c:2914`.
 const TYPE_GLONASS_V2: &str = "GLONASS NAV DATA";
 
+/// File type of the SBAS file of version 2 (`src/rinex.c:3016`).
+const TYPE_SBAS_V2: &str = "H: GEO NAV MSG DATA";
+
 /// Text of file type of a file with a system text. C: `src/rinex.c:2761`, `2918`, `3107`,
 /// `3141`, `3175`, `3209`.
 const TYPE_GNSS: &str = "N: GNSS NAV DATA";
@@ -168,6 +171,9 @@ pub enum NavFileKind {
     BeiDou,
     /// NavIC file, from version 3.03. C: `outrnxinavh`.
     NavIc,
+    /// SBAS file (GEO navigation messages), `H: GEO NAV MSG DATA` in version 2. C:
+    /// `outrnxhnavh`.
+    Sbas,
 }
 
 /// Ionosphere values of a navigation header. C: `ion_gps`, `ion_gal`, `ion_qzs`,
@@ -248,6 +254,7 @@ fn kind_system(kind: NavFileKind) -> Option<System> {
         NavFileKind::Qzss => Some(System::Qzss),
         NavFileKind::BeiDou => Some(System::BeiDou),
         NavFileKind::NavIc => Some(System::Navic),
+        NavFileKind::Sbas => Some(System::Sbas),
         _ => None,
     }
 }
@@ -412,9 +419,9 @@ fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Resu
 /// Writes header of RINEX navigation file.
 ///
 /// C: `outrnxnavh` (`src/rinex.c:2736-2775`) for [`NavFileKind::Mixed`], `outrnxgnavh`
-/// (`2903-2931`) for GLONASS, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh`
+/// (`2903-2931`) for GLONASS, `outrnxhnavh` (`3005-3033`) for SBAS, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh`
 /// (`3095-3223`) for the others. Lines in C order: version, program, comments, ionosphere
-/// (not for GLONASS), end. Time system correction lines (`TIME SYSTEM CORR`, or
+/// (not for GLONASS and SBAS), end. Time system correction lines (`TIME SYSTEM CORR`, or
 /// `DELTA-UTC: A0,A1,T,W` for GPS up to version 2.11) and `LEAP SECONDS` (C `out_time`,
 /// `out_leaps`) are not written; the header has no values for them.
 ///
@@ -427,7 +434,7 @@ pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool
         return Ok(false);
     }
     let is_v2 = header.version <= VERSION_2_LAST;
-    // C: `src/rinex.c:2745-2761`, `2912-2918`, `3106-3107` and its siblings.
+    // C: `src/rinex.c:2745-2761`, `2912-2918`, `3014-3020`, `3106-3107` and its siblings.
     let (file_type, system) = match (header.kind, is_v2) {
         (NavFileKind::Mixed, true) => (TYPE_GPS_V2, ""),
         (NavFileKind::Mixed, false) => (TYPE_GNSS, mixed_system_text(&header.systems)),
@@ -437,12 +444,15 @@ pub fn write_nav_header(out: &mut impl Write, header: &NavHeader) -> Result<bool
         (NavFileKind::Qzss, _) => (TYPE_GNSS, TEXT_QZSS),
         (NavFileKind::BeiDou, _) => (TYPE_GNSS, TEXT_BEIDOU),
         (NavFileKind::NavIc, _) => (TYPE_GNSS, TEXT_NAVIC),
+        (NavFileKind::Sbas, true) => (TYPE_SBAS_V2, ""),
+        (NavFileKind::Sbas, false) => (TYPE_GNSS, TEXT_SBAS),
     };
     write_version_line(out, header.version, file_type, system)?;
     write_program_line(out, &header.program, &header.run_by, &header.date)?;
     write_comment_lines(out, &header.comments)?;
-    // C: `outrnxgnavh` (`src/rinex.c:2903-2931`) has no `out_iono` call.
-    if header.kind != NavFileKind::Glonass {
+    // C: `outrnxgnavh` and `outrnxhnavh` (`src/rinex.c:2903-2931`, `3005-3033`) have no
+    // `out_iono` call.
+    if !matches!(header.kind, NavFileKind::Glonass | NavFileKind::Sbas) {
         write_ionosphere(out, header)?;
     }
     write_end_of_header(out)?;
