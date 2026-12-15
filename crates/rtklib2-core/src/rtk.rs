@@ -150,10 +150,11 @@
 //!
 //! KD-RK8: the reference satellite of a group is the highest valid satellite without a slip;
 //! only when every valid satellite has a slip is it the highest valid one. In C a satellite
-//! with a slip stays the reference when it is the first valid one and no later one is as
-//! high (`src/rtkpos.c:1262-1264`), against its own comment "skip sat with slip unless no
-//! other valid sat". The float position does not depend on the reference; the residuals, the
-//! outlier test of each row and the last digit of a deviation can.
+//! with a slip stays the reference when it is the first valid one and no later satellite
+//! without a slip is as high (`src/rtkpos.c:1262-1264`), against its own comment "skip sat
+//! with slip unless no other valid sat". While the outlier test keeps the same rows, the float
+//! solution does not depend on the reference; the residuals, the outlier test and the
+//! post-fit test of each row, and the last digits of a deviation can.
 //!
 //! KD-RK9: with the ionosphere-free combination, the half-cycle variance (0.01 m2) is added
 //! when the half-cycle flag is set on slot 0 or on the second slot of the combination. C
@@ -586,7 +587,9 @@ pub enum RtkIonosphere {
     /// [`FrequencyStatus`] for each satellite and every [`DoubleDifference`] has the
     /// frequency 0. The measurement variance is 9 times that of slot 0 (C 445). The cycle
     /// slip detectors look at every used slot and at the second slot of the combination
-    /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868).
+    /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868). A slip or a
+    /// half-cycle flag of the second slot also counts for the choice of the reference
+    /// satellite and for the phase variance (KD-RK7, KD-RK9).
     IonoFree,
     /// One ionosphere delay state for each satellite. C: `IONOOPT_EST`.
     Estimate,
