@@ -185,6 +185,28 @@ impl SbasNav {
         }
     }
 
+    /// Takes a message. Gives the new record when the message is of type 9 and its `t0`
+    /// differs from the current record of the PRN, exactly when C `sbsupdatecorr` returns
+    /// 9 (`src/sbas.c:426-453`, `decode_sbstype9`). The current record becomes the
+    /// previous one. A message of week 0 (`src/sbas.c:432`), of another type (the
+    /// corrections are not decoded here) or of a PRN with no satellite
+    /// (`src/sbas.c:233-236`) gives `None`.
+    pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
+        if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
+            return None; // src/sbas.c:432, 434-451
+        }
+        let record = geo_nav_record(message)?; // src/sbas.c:233-257
+        let index = usize::from(message.prn - MIN_PRN); // src/sbas.c:259
+        let same = self.current[index]
+            .as_ref()
+            .is_some_and(|current| (current.t0 - record.t0).abs() < SAME_T0);
+        if same {
+            return None; // src/sbas.c:260-262
+        }
+        self.previous[index] = self.current[index].replace(record.clone()); // src/sbas.c:263-264
+        Some(record)
+    }
+
     /// The records in the order of the C array: the current records of the PRN 120 to
     /// 158, then the previous ones (`src/rcvraw.c:1347-1360`). A PRN with no record is
     /// left out: the C record is all zero there, its satellite is 0, and `selseph` skips
@@ -192,6 +214,43 @@ impl SbasNav {
     pub fn records(&self) -> impl Iterator<Item = &SbasEphemeris> + '_ {
         self.current.iter().chain(&self.previous).flatten()
     }
+}
+
+/// The record of a message of type 9 (C `decode_sbstype9`, `src/sbas.c:226-257`). `None`
+/// for a PRN with no satellite.
+fn geo_nav_record(message: &SbasMessage) -> Option<SbasEphemeris> {
+    let satellite = Satellite::new(System::Sbas, message.prn).ok()?; // src/sbas.c:233-236
+    let msg = &message.msg;
+    let (t0_pos, t0_len) = T0_FIELD;
+    let mut t =
+        bits::get_bitu(msg, t0_pos, t0_len)? as i32 * T0_SCALE - message.tow % SECONDS_PER_DAY; // src/sbas.c:237
+    if t <= -HALF_DAY {
+        t += SECONDS_PER_DAY; // src/sbas.c:238
+    } else if t > HALF_DAY {
+        t -= SECONDS_PER_DAY; // src/sbas.c:239
+    }
+    let t0 = Time::from_gps_week(message.week, f64::from(message.tow.saturating_add(t))).ok()?; // src/sbas.c:241
+    let tof = Time::from_gps_week(message.week, f64::from(message.tow)).ok()?; // src/sbas.c:242
+    let (ura_pos, ura_len) = URA_FIELD;
+    let sva = bits::get_bitu(msg, ura_pos, ura_len)? as u8; // src/sbas.c:243
+    let mut state = [0.0_f64; 9];
+    for (value, (pos, len, scale)) in state.iter_mut().zip(STATE_FIELDS) {
+        *value = f64::from(bits::get_bits(msg, pos, len)?) * scale; // src/sbas.c:246-254
+    }
+    let af0 = f64::from(bits::get_bits(msg, AF0_FIELD.0, AF0_FIELD.1)?) * bits::P2_31;
+    let af1 = f64::from(bits::get_bits(msg, AF1_FIELD.0, AF1_FIELD.1)?) * bits::P2_39 / AF1_DIVISOR; // src/sbas.c:256-257
+    Some(SbasEphemeris {
+        satellite,
+        t0,
+        tof,
+        sva,
+        svh: u32::from(sva == URA_UNHEALTHY), // src/sbas.c:244
+        position: [state[0], state[1], state[2]],
+        velocity: [state[3], state[4], state[5]],
+        acceleration: [state[6], state[7], state[8]],
+        af0,
+        af1,
+    })
 }
 
 #[cfg(test)]
