@@ -673,15 +673,16 @@ impl Largest {
 }
 
 /// The asserts of the values of one solution and its line of the `.pos` file: the same week,
-/// time, position, Q, ns and deviations, within the bounds above. `context` is written
-/// before `epoch` in each message; the difference is added to `largest`. It does not look at
-/// `age` and `ratio`.
+/// time, position, Q, ns and deviations, within the bounds above (`position_bound` for each
+/// position axis, `deviation_bound` for each deviation). `context` is written before `epoch` in
+/// each message; the difference is added to `largest`. It does not look at `age` and `ratio`.
 pub fn assert_pos_values(
     context: &str,
     index: usize,
     solution: &Solution,
     line: &PosLine,
     largest: &mut Largest,
+    position_bound: f64,
     deviation_bound: f64,
 ) -> PosDifference {
     let d = compare_pos_line(solution, line);
@@ -694,7 +695,7 @@ pub fn assert_pos_values(
     );
     for (axis, value) in d.position.iter().enumerate() {
         assert!(
-            *value <= POSITION_BOUND,
+            *value <= position_bound,
             "{context}epoch {index}: position axis {axis} differs by {value}"
         );
     }
@@ -722,23 +723,41 @@ pub fn assert_pos_line(
     line: &PosLine,
     largest: &mut Largest,
 ) {
-    let d = assert_pos_values(context, index, solution, line, largest, DEVIATION_BOUND);
+    let d = assert_pos_values(
+        context,
+        index,
+        solution,
+        line,
+        largest,
+        POSITION_BOUND,
+        DEVIATION_BOUND,
+    );
     assert!(d.age_ratio_none, "{context}epoch {index}: age and ratio");
 }
 
 /// The asserts for one RTK solution and its line of the `.pos` file: the values of
-/// [`assert_pos_values`] with the bound `deviation_bound` of the six deviations; the age text
-/// (`%.2f`, the width of `%6.2f` left out) equals the text of the file; `ratio` is `None` and
-/// the line prints 0.0. It gives the difference of the line.
+/// [`assert_pos_values`] with the bounds `position_bound` of each position axis and
+/// `deviation_bound` of the six deviations; the age text (`%.2f`, the width of `%6.2f` left
+/// out) equals the text of the file; `ratio` is `None` and the line prints 0.0. It gives the
+/// difference of the line.
 pub fn assert_rtk_pos_line(
     context: &str,
     index: usize,
     solution: &Solution,
     line: &PosLine,
     largest: &mut Largest,
+    position_bound: f64,
     deviation_bound: f64,
 ) -> PosDifference {
-    let d = assert_pos_values(context, index, solution, line, largest, deviation_bound);
+    let d = assert_pos_values(
+        context,
+        index,
+        solution,
+        line,
+        largest,
+        position_bound,
+        deviation_bound,
+    );
     let age = solution.age.expect("an RTK solution has an age");
     assert_eq!(
         format!("{age:.2}"),

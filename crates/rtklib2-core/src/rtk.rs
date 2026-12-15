@@ -162,6 +162,14 @@
 //!
 //! KD-RK10: the half-cycle variance is also added for a flag of the base record, once for
 //! each receiver with the flag. C reads only the rover record (`src/rtkpos.c:1393-1394`).
+//!
+//! KD-RK11: with the ionosphere-free combination, the variance of each satellite of a row (C
+//! `Ri`, `Rj`) is multiplied by C1^2+C2^2 of the two frequencies of that satellite, the
+//! variance factor of a combination of two measurements with equal independent variance:
+//! 8.870 for GPS L1/L2, 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS G1/G2 (every channel:
+//! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). In the stored run
+//! with the combination (GPS L1/L2) each position axis moves by at most 0.6 mm from C and
+//! the deviations by at most 0.08 m.
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -585,7 +593,8 @@ pub enum RtkIonosphere {
     /// GLONASS, else slot 2 (C `seliflc`). The states and the residuals have one frequency
     /// (C `NF`) and the phase biases are in m. [`Rtk::satellites`] gives one
     /// [`FrequencyStatus`] for each satellite and every [`DoubleDifference`] has the
-    /// frequency 0. The measurement variance is 9 times that of slot 0 (C 445). The cycle
+    /// frequency 0. The measurement variance is C1^2+C2^2 times that of slot 0, for the two
+    /// frequencies of the satellite (KD-RK11; C multiplies by 9, 445). The cycle
     /// slip detectors look at every used slot and at the second slot of the combination
     /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868). A slip flag of
     /// the second slot also counts for the choice of the reference satellite (KD-RK7), and a

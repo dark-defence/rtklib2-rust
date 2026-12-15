@@ -205,6 +205,14 @@ impl IonoFreeCombination {
         self.slot
     }
 
+    /// The factor of the variance of the measurement of one satellite: `C1*C1+C2*C2`, the
+    /// variance of the combination of two measurements with equal independent variance. C
+    /// multiplies by 9 for every satellite (`src/rtkpos.c:445`): known difference KD-RK11 of
+    /// the module documentation of `rtklib2_core::rtk`.
+    pub(super) fn variance_factor(&self) -> f64 {
+        self.c1 * self.c1 + self.c2 * self.c2
+    }
+
     /// The combination of two values in m: `C1*a+C2*b`. C: `src/rtkpos.c:980`, `986` and the
     /// second sum of `904`.
     pub(super) fn combine(&self, a: f64, b: f64) -> f64 {
@@ -1232,6 +1240,28 @@ pub(super) mod tests {
         let equal = IonoFreeCombination::new(1, FREQL1, FREQL1);
         assert!(!equal.c1.is_finite() && !equal.c2.is_finite());
         assert!(!equal.combine(1.0, 2.0).is_finite());
+    }
+
+    /// The variance factor of the combination is the sum of the squared coefficients, the
+    /// variance of a combination of two measurements with equal independent variance. The
+    /// expected value is worked out in the test from the carrier frequencies of the interface
+    /// documents, `(f1^4+f2^4)/(f1^2-f2^2)^2`: GPS L1 1575.42 MHz and L2 1227.60 MHz
+    /// (IS-GPS-200), L5 1176.45 MHz (IS-GPS-705), GLONASS G1 1602 MHz and G2 1246 MHz at
+    /// channel 0 (GLONASS ICD). Values at 4 decimals: 8.8700, 6.6995 and 8.7520.
+    #[test]
+    fn the_variance_factor_is_the_sum_of_the_squared_coefficients() {
+        let cases = [
+            (1575.42e6, 1227.60e6, 8.8700),
+            (1575.42e6, 1176.45e6, 6.6995),
+            (1602.0e6, 1246.0e6, 8.7520),
+        ];
+        for (freq1, freq2, printed) in cases {
+            let (a, b) = (freq1 * freq1, freq2 * freq2);
+            let expected = (a * a + b * b) / ((a - b) * (a - b));
+            let factor = IonoFreeCombination::new(1, freq1, freq2).variance_factor();
+            assert!((factor - expected).abs() <= 1e-12 * expected);
+            assert!((factor - printed).abs() < 5e-5, "{factor} {printed}");
+        }
     }
 
     /// C 840-844: a track made after 3 calls has the outage counter 3 over the `NF` slots
