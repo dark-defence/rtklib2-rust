@@ -97,8 +97,9 @@ pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
 /// The outputs of pass 2. Build it with [`RinexOutputs::new`] and set the fields.
 ///
 /// C: `ofp[0]` (observation), `ofp[1]` to `ofp[7]` (navigation) and `ofp[8]` (SBAS message
-/// log) of `convrnx_s`. The program opens the files (and names them; that is not the work of this module); an
-/// output that is not given is not written, as C does for a file name that is empty.
+/// log) of `convrnx_s`. The program opens the files (and names them; that is not the work of
+/// this module); an output that is not given is not written, as C does for a file name that
+/// is empty.
 #[non_exhaustive]
 #[derive(Default)]
 pub struct RinexOutputs<'a> {
@@ -217,9 +218,9 @@ fn write_headers(
 /// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
 /// each input to its end or to the end time (`src/convrnx.c:1408`); the next input goes on
 /// with the state of the decoder. SBAS messages give a line in [`RinexOutputs::sbas_log`]
-/// and, for a new ephemeris of message type 9, a record in the navigation file of the
-/// version (C `convsbs`, `src/convrnx.c:1194-1241`). After a write error the outputs hold the text written
-/// so far; at the end they are flushed. The counts say which files C removes (see
+/// and, for a new ephemeris of message type 9, a record in the navigation file of the version
+/// (C `convsbs`, `src/convrnx.c:1194-1241`). After a write error the outputs hold the text
+/// written so far; at the end they are flushed. The counts say which files C removes (see
 /// [`WriteCounts`]).
 ///
 /// # Errors

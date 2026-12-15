@@ -5,16 +5,15 @@
 //! Port of `outrnxnavh`, `outrnxgnavh`, `outrnxhnavh`, `outrnxlnavh`, `outrnxqnavh`,
 //! `outrnxcnavh`, `outrnxinavh` (headers, `src/rinex.c:2736-2775`, `2903-2931`,
 //! `3005-3033`, `3095-3223`) and `outrnxnavb`, `outrnxgnavb`, `outrnxhnavb` (records,
-//! `src/rinex.c:2783-2895`, `2939-2997`, `3041-3087`) with their helpers. Text goes into `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11,
-//! 2.12, 3.00 to 3.05.
+//! `src/rinex.c:2783-2895`, `2939-2997`, `3041-3087`) with their helpers. Text goes into
+//! `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11, 2.12, 3.00 to 3.05.
 //!
-//! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, SBAS
-//! ([`NavFileKind::Sbas`]), Galileo from 2.12; QZSS, BeiDou, NavIC files stay empty as
-//! in C (`Ok(false)`, nothing written). Version 3 has
-//! the mixed file and one file for each system (C `sep_nav`). C `sep_nav` GPS file of
-//! version 3 (`src/rinex.c:2757`) is [`NavFileKind::Mixed`] with `systems` GPS only: same
-//! text, same ionosphere lines, same records. Routing of records to files belongs to the
-//! converter (C `convnav`, `src/convrnx.c:1100-1192`).
+//! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, SBAS ([`NavFileKind::Sbas`]),
+//! Galileo from 2.12; QZSS, BeiDou, NavIC files stay empty as in C (`Ok(false)`, nothing
+//! written). Version 3 has the mixed file and one file for each system (C `sep_nav`). C
+//! `sep_nav` GPS file of version 3 (`src/rinex.c:2757`) is [`NavFileKind::Mixed`] with
+//! `systems` GPS only: same text, same ionosphere lines, same records. Routing of records to
+//! files belongs to the converter (C `convnav`, `src/convrnx.c:1100-1192`).
 //!
 //! Return value `Ok(true)`: text written. `Ok(false)`: C returns 0 and writes nothing
 //! (system not in `systems`, version gate of a record or of a header).
@@ -427,11 +426,12 @@ fn write_ionosphere(out: &mut impl Write, header: &NavHeader) -> core::fmt::Resu
 /// Writes header of RINEX navigation file.
 ///
 /// C: `outrnxnavh` (`src/rinex.c:2736-2775`) for [`NavFileKind::Mixed`], `outrnxgnavh`
-/// (`2903-2931`) for GLONASS, `outrnxhnavh` (`3005-3033`) for SBAS, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh`
-/// (`3095-3223`) for the others. Lines in C order: version, program, comments, ionosphere
-/// (not for GLONASS and SBAS), end. Time system correction lines (`TIME SYSTEM CORR`, or
-/// `DELTA-UTC: A0,A1,T,W` for GPS up to version 2.11) and `LEAP SECONDS` (C `out_time`,
-/// `out_leaps`) are not written; the header has no values for them.
+/// (`2903-2931`) for GLONASS, `outrnxhnavh` (`3005-3033`) for SBAS, `outrnxlnavh`,
+/// `outrnxqnavh`, `outrnxcnavh`, `outrnxinavh` (`3095-3223`) for the others. Lines in C
+/// order: version, program, comments, ionosphere (not for GLONASS and SBAS), end. Time system
+/// correction lines (`TIME SYSTEM CORR`, or `DELTA-UTC: A0,A1,T,W` for GPS up to version
+/// 2.11) and `LEAP SECONDS` (C `out_time`, `out_leaps`) are not written; the header has no
+/// values for them.
 ///
 /// Gates, `Ok(false)` and nothing written: Galileo kind below 2.12, QZSS and BeiDou kinds
 /// below 3.02, NavIC kind below 3.03. Version not 2.10 to 2.12 or 3.00 to 3.05 (4.00

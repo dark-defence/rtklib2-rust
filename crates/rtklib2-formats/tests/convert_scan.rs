@@ -226,17 +226,17 @@ struct PublicRun {
     log_lines: usize,
 }
 
-/// Check against C: the whole observation, navigation and SBAS files and the SBAS
-/// message log that pass 2 writes equal the stored files of the runs u1 to u8 of
-/// `convbin` for the public log, run date left out (u5 and u8 are the log of u1 and the
-/// SBAS file of u1 with `-h`, u6 is u2 with the SBAS file, u7 is u4 with the log). The
-/// records of the observation file are equal line by line on every target and its header
-/// goes by `header_difference` (the line `APPROX POSITION XYZ` within a bound off the
-/// host of the stored output or in a debug build); the numbers of the navigation files
-/// are within one print step of C, and equal in a release build on the host of the
-/// stored output (see `nav_file_difference`); the log is equal byte for byte. The counts
-/// are the ones of the status lines of the runs (section 19 of `commands.txt`): `O=`, `N=`
-/// and `H=` for the navigation outputs, `S=` for the log.
+/// Check against C: the whole observation, navigation and SBAS files and the SBAS message
+/// log that pass 2 writes equal the stored files of the runs u1 to u8 of `convbin` for
+/// the public log, run date left out (u5 and u8 are the log of u1 and the SBAS file of u1
+/// with `-h`, u6 is u2 with the SBAS file, u7 is u4 with the log). The records of the
+/// observation file are equal line by line on every target and its header goes by
+/// `header_difference` (the line `APPROX POSITION XYZ` within a bound off the host of the
+/// stored output or in a debug build); the numbers of the navigation files are within one
+/// print step of C, and equal in a release build on the host of the stored output (see
+/// `nav_file_difference`); the log is equal byte for byte. The counts are the ones of the
+/// status lines of the runs (section 19 of `commands.txt`): `O=`, `N=` and `H=` for the
+/// navigation outputs, `S=` for the log.
 #[test]
 fn public_files_equal_c() {
     let mixed = |file| (NavFileKind::Mixed, file);
