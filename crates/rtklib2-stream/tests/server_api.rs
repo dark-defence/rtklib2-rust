@@ -125,6 +125,45 @@ fn one_mib_goes_to_two_files() {
     }
 }
 
+/// Least buffer of C, 4096 bytes (`src/stream.c` line 3120).
+const STOP_BLOCK: usize = 4096;
+
+/// A stop that comes while a 4 MiB file is relayed to two files: each output holds the
+/// start of the input, with every byte that the input read written, except a block
+/// that it read after the stop, if there is one (C `src/streamsvr.c` line 507 writes no
+/// block that it reads after the stop). The write-out time is 60 s, far above the time
+/// of the writes, so no block is left at its end.
+#[test]
+fn stop_writes_every_block_read_before_it() {
+    let dir = TempDir::new("stop");
+    let data = made_up_bytes(4 * MIB);
+    std::fs::write(dir.path("in.bin"), &data).expect("write the input");
+    let mut config = ServerConfig::new(
+        spec(&dir.path("in.bin"), Direction::Input),
+        vec![
+            spec(&dir.path("a.bin"), Direction::Output),
+            spec(&dir.path("b.bin"), Direction::Output),
+        ],
+    );
+    config.options.buffer_size = STOP_BLOCK;
+    config.options.timeout = Some(Duration::from_secs(60));
+    let server = StreamServer::start(config).expect("start");
+    wait_until("the first read", || {
+        server.status().streams[0].bytes_read > 0
+    });
+    let status = server.stop();
+    let read = status.streams[0].bytes_read;
+    for (index, name) in ["a.bin", "b.bin"].into_iter().enumerate() {
+        let stream = &status.streams[index + 1];
+        let dropped = stream.dropped;
+        assert_eq!(stream.bytes_written + dropped, read, "{name}");
+        assert!(dropped <= STOP_BLOCK as u64, "{name}");
+        let file = std::fs::read(dir.path(name)).expect("output");
+        assert_eq!(file.len() as u64, stream.bytes_written, "{name}");
+        assert!(file == data[..file.len()], "{name}");
+    }
+}
+
 /// A file to a `tcpcli` output: the test listener gets every byte in order. The input
 /// is 10 blocks of 4096 bytes, so less than the buffers of the sockets: a write without
 /// wait (C `send_nb`) takes each block whole, whatever the speed of the peer.
