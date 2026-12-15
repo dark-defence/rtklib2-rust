@@ -2092,7 +2092,7 @@ fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
     for sat in &mut base.satellites {
         sat.signals[1].phase = None; // no phase on slot 1: no phase row for L2
     }
-    for options in [without_constraint, with_constraint] {
+    for (options, rows) in [(without_constraint, 0), (with_constraint, 1)] {
         let mut rtk = Rtk::new(options).expect("valid options");
         let result = rtk.solve(rover, &base, &run.base_position, &run.nav);
         assert_eq!(result, Err(Error::TooFewDoubleDifferences { count: 3 }));
@@ -2101,5 +2101,6 @@ fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
             Some(&RtkEvent::TooFewDoubleDifferences { count: 3 })
         );
         assert_eq!(rtk.double_differences().len(), 3);
+        assert_eq!(rtk.baseline_residuals().len(), rows); // the row exists, C counts it
     }
 }
