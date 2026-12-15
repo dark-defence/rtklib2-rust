@@ -1,9 +1,9 @@
-//! The C rules of `convbin` for the observation file and for the GPS navigation file,
-//! the parsers of its RINEX 2.11 observation and navigation files, the parser of its 3.04
-//! navigation file for the Galileo, BeiDou and QZSS records, the parser of its 3.04 observation
-//! file for every system (rules W1 to W7), and the inputs and the comparison of the SPP run of
-//! `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit
-//! 62d4677). A C line is cited as `<path>.c:<n>`.
+//! The C rules of `convbin` for the observation file and for the GPS navigation file, the
+//! parsers of its RINEX 2.11 observation and navigation files, the parser of its 3.04
+//! navigation file for the Galileo, BeiDou, QZSS and SBAS records, the parser of its 3.04
+//! observation file for every system (rules W1 to W7), and the inputs and the comparison of
+//! the SPP run of `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit
+//! (`reference/RTKLIB-EX`, commit 62d4677). A C line is cited as `<path>.c:<n>`.
 //!
 //! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
 //! navigation header" and "The default systems of convbin and the header line form" hold
@@ -72,7 +72,7 @@ use std::str::FromStr;
 use rtklib2_core::Error;
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, ura_index};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, SbasEphemeris, ura_index};
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -80,6 +80,7 @@ use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::navmsg::sbas::SbasMessage;
 use rtklib2_formats::ubx::FrameReader;
 use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
@@ -161,7 +162,8 @@ pub struct UbxLog {
     /// message with time in the scan pass (`:298-300`): without `-ts` the first epoch when
     /// no NAV-SOL, NAV-TIME or TRK message comes first. `decode_ubx_log` takes the time of
     /// the first epoch. A system whose C path reads `raw->time` (GLONASS,
-    /// `src/rcvraw.c:961`) needs a check that no event of it is among these.
+    /// `src/rcvraw.c:961`; SBAS, `src/rcv/ublox.c:1177`) needs a check that no event of it
+    /// is among these.
     pub nav_before_first_epoch: usize,
 }
 
@@ -172,6 +174,17 @@ impl UbxLog {
             .iter()
             .filter_map(|event| match event {
                 NavEvent::Ephemeris(eph) if eph.satellite.system() == system => Some(eph),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The SBAS messages of the log, in log order.
+    pub fn sbas_messages(&self) -> Vec<&SbasMessage> {
+        self.nav
+            .iter()
+            .filter_map(|event| match event {
+                NavEvent::SbasMessage(message) => Some(message),
                 _ => None,
             })
             .collect()
@@ -316,8 +329,8 @@ pub struct SfrbxPremises {
     /// The UBX-RXM-SFRBX frames of Galileo with `sigId` 3 (F/NAV pages): C decodes them with
     /// `decode_fnav` (`src/rcv/ublox.c:1225-1228`), the library gives `Ok(None)`.
     pub fnav_pages: usize,
-    /// The UBX-TRK-SFRBX frames: C decodes Galileo, BeiDou and QZSS data from them
-    /// (`src/rcv/ublox.c:1266-1270`), the library has no decoder for the message.
+    /// The UBX-TRK-SFRBX frames: C decodes GPS, QZSS, Galileo, BeiDou, GLONASS and SBAS data
+    /// from them (`src/rcv/ublox.c:1266-1272`), the library has no decoder for the message.
     pub trk_sfrbx_frames: usize,
     /// The UBX-RXM-SFRBX frames of a BeiDou GEO satellite with the subframe 5 and the page
     /// 102 (the UTC page), on a signal that C decodes (not `sigId` 6 and 8), with at least 10
@@ -1369,8 +1382,62 @@ pub fn assert_gps_record(eph: &Ephemeris, values: &[NavValue], fit: f64, tag: &s
     assert_record_value(fit, fit_text, tag);
 }
 
+/// Checks the 15 values and the time of an SBAS record of the 3.04 file against the record
+/// (`outrnxhnavb`, `src/rinex.c:3058-3086`): each value within half a print step
+/// (`nav_value_matches`), the URA as an index (C prints `uravalue`, `src/rinex.c:3078`). The
+/// PRN of the record is the number in the code plus `SBAS_CODE_OFFSET`. `tag` is the rule id
+/// of the caller; the messages hold no data, so local tests may call it. Not
+/// `#[track_caller]`: a failure names the line of the field here.
+pub fn assert_sbas_record(record: &SbasEphemeris, text: &RecordText, tag: &str) {
+    assert!(
+        record.satellite.prn() == text.prn + SBAS_CODE_OFFSET,
+        "{tag} the PRN"
+    );
+    let toc = Time::from_calendar(text.toc).expect("the time of clock of an SBAS record");
+    assert!(
+        (record.t0 - toc).abs() <= print_bound(NAV_304_SECOND_DECIMALS),
+        "{tag} the time of clock"
+    );
+    let [
+        af0,
+        af1,
+        tof,
+        pos_x,
+        vel_x,
+        acc_x,
+        svh,
+        pos_y,
+        vel_y,
+        acc_y,
+        ura,
+        pos_z,
+        vel_z,
+        acc_z,
+        zero,
+    ] = text.values.as_slice()
+    else {
+        panic!("{tag} the record has 15 values");
+    };
+    assert_record_value(record.af0, af0, tag);
+    assert_record_value(record.af1, af1, tag);
+    assert_record_value(record.tof.to_gps_week().1, tof, tag);
+    assert_record_value(record.position[0] / 1E3, pos_x, tag);
+    assert_record_value(record.velocity[0] / 1E3, vel_x, tag);
+    assert_record_value(record.acceleration[0] / 1E3, acc_x, tag);
+    assert_record_value(f64::from(record.svh), svh, tag);
+    assert_record_value(record.position[1] / 1E3, pos_y, tag);
+    assert_record_value(record.velocity[1] / 1E3, vel_y, tag);
+    assert_record_value(record.acceleration[1] / 1E3, acc_y, tag);
+    // The URA is printed as a value in m (`uravalue`); C reads it back as an index.
+    assert!(ura_index(ura.value) == record.sva, "{tag} the URA index");
+    assert_record_value(record.position[2] / 1E3, pos_z, tag);
+    assert_record_value(record.velocity[2] / 1E3, vel_z, tag);
+    assert_record_value(record.acceleration[2] / 1E3, acc_z, tag);
+    assert_record_value(0.0, zero, tag);
+}
+
 /// One value of a record (`nav_value_matches`, `NAV_DIGITS`). `#[track_caller]`: a failure
-/// names the line of the field in `assert_gps_record`.
+/// names the line of the field in `assert_gps_record` or `assert_sbas_record`.
 #[track_caller]
 fn assert_record_value(x: f64, p: &NavValue, tag: &str) {
     assert!(
@@ -1737,6 +1804,13 @@ pub const NAV_304_LETTERS: [char; 7] = ['G', 'R', 'E', 'S', 'J', 'C', 'I'];
 const GALILEO_LETTER: char = 'E';
 const QZSS_LETTER: char = 'J';
 const BEIDOU_LETTER: char = 'C';
+/// The letter of an SBAS record (`src/rinex.c:195`).
+const SBAS_LETTER: char = 'S';
+/// The number that `sat2code` subtracts from an SBAS PRN: `prn-100` (`src/rinex.c:195`).
+pub const SBAS_CODE_OFFSET: u8 = 100;
+/// Lines of an SBAS record of the 3.04 file: line 1 with 3 values and 3 value lines with 4
+/// values (`src/rinex.c:3064-3086`).
+const SBAS_RECORD_LINES: usize = 4;
 /// The number that `sat2code` subtracts from a QZSS PRN, plus one: `prn-MINPRNQZS+1`
 /// (`src/rinex.c:196`) with `MINPRNQZS` 193 (`src/rtklib.h:195`), so the PRN is the number of the
 /// code plus 192.
@@ -1760,7 +1834,8 @@ const NAV_304_YEAR_WIDTH: usize = 4;
 /// 2.11 line has one (`TOC_DECIMALS`).
 pub const NAV_304_SECOND_DECIMALS: usize = 0;
 
-/// The parsed 3.04 navigation file: only what the checks of Galileo, BeiDou and QZSS need.
+/// The parsed 3.04 navigation file: only what the checks of Galileo, BeiDou, QZSS and SBAS
+/// need.
 pub struct Nav304Text {
     /// The first letter of every record, in file order (G R E S J C I).
     pub letters: Vec<char>,
@@ -1770,6 +1845,8 @@ pub struct Nav304Text {
     pub beidou: Vec<RecordText>,
     /// The `J` records (QZSS), in file order, with their 29 values (template (h)).
     pub qzss: Vec<RecordText>,
+    /// The `S` records (SBAS), in file order, with their 15 values (`src/rinex.c:3058-3086`).
+    pub sbas: Vec<RecordText>,
 }
 
 /// Rule F7: line 1 of a record of E, C or J (template (h), `src/rinex.c:2803-2804`): the
@@ -1824,9 +1901,9 @@ fn parse_line_1_304(line: &str, number: usize) -> Result<RecordText, String> {
 
 /// Rules F6 to F8: the body of a 3.04 navigation file. A line that starts with a blank
 /// continues the record above it; any other line starts a record with its first letter, one
-/// of G R E S J C I (F6). An `E`, `C` or `J` record must have 8 lines (F6) and is parsed (F7
-/// line 1, F8 the value lines); the records of the other letters are only counted.
-/// `header_end` is the index of the first body line.
+/// of G R E S J C I (F6). An `E`, `C` or `J` record must have 8 lines and an `S` record 4
+/// lines (F6); they are parsed (F7 line 1, F8 the value lines); the records of the other
+/// letters are only counted. `header_end` is the index of the first body line.
 fn parse_nav_304_body(lines: &[&str], header_end: usize) -> Result<Nav304Text, String> {
     let body = &lines[header_end..];
     let mut parsed = Nav304Text {
@@ -1834,6 +1911,7 @@ fn parse_nav_304_body(lines: &[&str], header_end: usize) -> Result<Nav304Text, S
         galileo: Vec::new(),
         beidou: Vec::new(),
         qzss: Vec::new(),
+        sbas: Vec::new(),
     };
     let mut start = 0;
     while start < body.len() {
@@ -1852,19 +1930,37 @@ fn parse_nav_304_body(lines: &[&str], header_end: usize) -> Result<Nav304Text, S
             end += 1;
         }
         parsed.letters.push(letter);
-        // The list of the parsed records of the letter and the text of rule F6.
+        // The list of the parsed records of the letter, the number of lines of its record
+        // and the text of the F6 error.
         let target = match letter {
-            GALILEO_LETTER => Some((&mut parsed.galileo, "an E record has not 8 lines")),
-            BEIDOU_LETTER => Some((&mut parsed.beidou, "a C record has not 8 lines")),
-            QZSS_LETTER => Some((&mut parsed.qzss, "a J record has not 8 lines")),
+            GALILEO_LETTER => Some((
+                &mut parsed.galileo,
+                RECORD_LINES_304,
+                "an E record has not 8 lines",
+            )),
+            BEIDOU_LETTER => Some((
+                &mut parsed.beidou,
+                RECORD_LINES_304,
+                "a C record has not 8 lines",
+            )),
+            QZSS_LETTER => Some((
+                &mut parsed.qzss,
+                RECORD_LINES_304,
+                "a J record has not 8 lines",
+            )),
+            SBAS_LETTER => Some((
+                &mut parsed.sbas,
+                SBAS_RECORD_LINES,
+                "an S record has not 4 lines",
+            )),
             _ => None,
         };
-        if let Some((list, reason)) = target {
-            if end - start != RECORD_LINES_304 {
+        if let Some((list, lines_of_record, reason)) = target {
+            if end - start != lines_of_record {
                 return Err(fail("F6", number, reason));
             }
             let mut record = parse_line_1_304(body[start], number)?;
-            for offset in 1..RECORD_LINES_304 {
+            for offset in 1..lines_of_record {
                 let values = parse_record_line(
                     body[start + offset],
                     number + offset,
@@ -1882,13 +1978,14 @@ fn parse_nav_304_body(lines: &[&str], header_end: usize) -> Result<Nav304Text, S
 }
 
 /// Parses a RINEX 3.04 navigation file as convbin writes it (template (h) of section 10 of
-/// `testdata/reference/commands.txt`; `src/rinex.c:2799-2894`), for the Galileo, BeiDou and QZSS
-/// records:
+/// `testdata/reference/commands.txt`; `src/rinex.c:2799-2894`, `3058-3086`), for the Galileo,
+/// BeiDou, QZSS and SBAS records:
 ///
 /// * V1 bytes and line ends; F2 an ION line of the 2.11 kind in the header (the 3.04 file
 ///   has none); F3 the end of the header;
 /// * F6 the structure of the body (the first letter of a record, 8 lines for an `E`, a `C`
-///   and a `J` record); F7 line 1 of such a record; F8 the value lines of such a record.
+///   and a `J` record, 4 lines for an `S` record); F7 line 1 of such a record; F8 the value
+///   lines of such a record.
 ///
 /// The error text starts with the rule id and names the line number.
 pub fn parse_nav_304(text: &str) -> Result<Nav304Text, String> {
