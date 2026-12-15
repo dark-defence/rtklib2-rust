@@ -223,8 +223,8 @@ fn largest(slot: &mut f64, difference: f64) {
 // made by C `satposs` (`src/ephemeris.c:781`, trace line at `:839`). The epochs come
 // from `read_obs_file` on testdata/rinex/07590920.05o, the navigation from
 // `read_nav_file`. The pseudorange of the trace is the first non-zero `P[]` of C; the
-// reader of the observations must give the same value (`first_pseudorange`), which is
-// the path that single point positioning uses.
+// reader of the observations must give the same value (`transmission_pseudorange` with
+// the selection of the epoch), which is the path that single point positioning uses.
 #[test]
 fn satellite_states_match_the_c_trace() {
     let trace = read_trace_extract();
@@ -246,7 +246,7 @@ fn satellite_states_match_the_c_trace() {
                 .find(|s| s.satellite == satellite)
                 .unwrap_or_else(|| panic!("{context}: no observation"));
             let pr = observed
-                .first_pseudorange()
+                .transmission_pseudorange(epoch.code_selection.as_ref())
                 .unwrap_or_else(|| panic!("{context}: no pseudorange"));
             // The trace prints the pseudorange with 3 decimals, as the file does.
             assert_eq!(pr, line.pr, "{context}");

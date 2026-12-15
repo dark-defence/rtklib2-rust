@@ -391,39 +391,19 @@ impl SatObs {
     }
 
     /// The pseudorange that C `satposs` uses for the transmission time: the first
-    /// available over the slots 0, 1, 2, ... (`src/ephemeris.c:797-802`).
+    /// available over the slots 0, 1, 2 and 3 (`src/ephemeris.c:797-802`; `NFREQ` is 4 in
+    /// the reference build).
     ///
-    /// With `Some`: the value of [`SatObs::pseudorange`] for the lowest index below
-    /// [`CodeSelection::FREQUENCY_INDEXES`] that has one. With `None`:
-    /// [`SatObs::first_pseudorange`].
+    /// The value of [`SatObs::pseudorange`] for the lowest index below
+    /// [`CodeSelection::FREQUENCY_INDEXES`] that has one, with or without a selection. A
+    /// pseudorange of a frequency index of 4 or more is never read: C keeps it in a slot
+    /// that `satposs` does not search (Galileo 8X of a RINEX 2.11 file in slot 4,
+    /// `src/rinex.c:347` and `:850`; an RTCM 3 signal of such an index in an extra slot,
+    /// `src/rtcm3.c:2135-2136` and `:2153`), so a satellite with no other pseudorange
+    /// has none.
     pub fn transmission_pseudorange(&self, selection: Option<&CodeSelection>) -> Option<f64> {
-        if selection.is_none() {
-            return self.first_pseudorange();
-        }
         (0..CodeSelection::FREQUENCY_INDEXES)
             .find_map(|index| self.pseudorange(index, selection))
-            .map(|(_, pseudorange)| pseudorange)
-    }
-
-    /// The first available pseudorange: [`SatObs::best_pseudorange`] of the lowest
-    /// frequency index that has one. Returns `None` when no signal has a
-    /// pseudorange on a frequency of the system.
-    ///
-    /// This is the search of `satposs` for the transmission time (the first non-zero
-    /// pseudorange over the slots 0, 1, 2, ..., `src/ephemeris.c:797`) only for data
-    /// without a selection. It can return a pseudorange of a frequency index of 4 or
-    /// more (for example Galileo 8X of a RINEX 2.11 file, `convcode`, `src/rinex.c:346-347`),
-    /// which C never searches (`j<NFREQ`). Use [`SatObs::transmission_pseudorange`] for
-    /// the rule of C.
-    pub fn first_pseudorange(&self) -> Option<f64> {
-        let system = self.satellite.system();
-        let index = self
-            .signals
-            .iter()
-            .filter(|s| s.pseudorange.is_some())
-            .filter_map(|s| s.code.frequency_index(system))
-            .min()?;
-        self.best_pseudorange(index)
             .map(|(_, pseudorange)| pseudorange)
     }
 }
@@ -541,46 +521,46 @@ mod tests {
             signal(Code::L1X, Some(2.1e7)),
         ]);
         assert_eq!(sat.best_pseudorange(0), Some((Code::L1X, 2.1e7)));
-        assert_eq!(sat.first_pseudorange(), Some(2.1e7));
+        assert_eq!(sat.transmission_pseudorange(None), Some(2.1e7));
         // Galileo E5b (band 7) is index 1 (src/rtkcmn.c:649), not index 0.
         let sat = galileo(vec![signal(Code::L7Q, Some(2.3e7))]);
         assert_eq!(sat.best_pseudorange(0), None);
         assert_eq!(sat.best_pseudorange(1), Some((Code::L7Q, 2.3e7)));
-        assert_eq!(sat.first_pseudorange(), Some(2.3e7));
+        assert_eq!(sat.transmission_pseudorange(None), Some(2.3e7));
     }
 
     #[test]
-    fn first_pseudorange_takes_the_lowest_frequency_index() {
+    fn transmission_pseudorange_without_a_selection_takes_the_lowest_index() {
         // Only L2W: its value.
         let a = gps5(vec![signal(Code::L2W, Some(2.2e7))]);
-        assert_eq!(a.first_pseudorange(), Some(2.2e7));
+        assert_eq!(a.transmission_pseudorange(None), Some(2.2e7));
         // L1C and L2W: the L1C value, in either order.
         let b = gps5(vec![
             signal(Code::L1C, Some(2.1e7)),
             signal(Code::L2W, Some(2.2e7)),
         ]);
-        assert_eq!(b.first_pseudorange(), Some(2.1e7));
+        assert_eq!(b.transmission_pseudorange(None), Some(2.1e7));
         let c = gps5(vec![
             signal(Code::L2W, Some(2.2e7)),
             signal(Code::L1C, Some(2.1e7)),
         ]);
-        assert_eq!(c.first_pseudorange(), Some(2.1e7));
+        assert_eq!(c.transmission_pseudorange(None), Some(2.1e7));
         // L1C without a pseudorange: index 0 has none, so L2W.
         let d = gps5(vec![
             signal(Code::L1C, None),
             signal(Code::L2W, Some(2.2e7)),
         ]);
-        assert_eq!(d.first_pseudorange(), Some(2.2e7));
+        assert_eq!(d.transmission_pseudorange(None), Some(2.2e7));
         // The best code of the lowest index is used: L1C beats L1W.
         let e = gps5(vec![
             signal(Code::L1W, Some(2.0e7)),
             signal(Code::L1C, Some(2.1e7)),
             signal(Code::L5Q, Some(2.3e7)),
         ]);
-        assert_eq!(e.first_pseudorange(), Some(2.1e7));
-        assert_eq!(gps5(vec![]).first_pseudorange(), None);
+        assert_eq!(e.transmission_pseudorange(None), Some(2.1e7));
+        assert_eq!(gps5(vec![]).transmission_pseudorange(None), None);
         assert_eq!(
-            gps5(vec![signal(Code::L1C, None)]).first_pseudorange(),
+            gps5(vec![signal(Code::L1C, None)]).transmission_pseudorange(None),
             None
         );
     }
@@ -691,8 +671,39 @@ mod tests {
             signals: vec![signal(Code::L1P, Some(2.0e7))],
         };
         assert_eq!(sat.transmission_pseudorange(Some(&s)), None);
-        // The per-satellite rule reads index 4.
-        assert_eq!(sat.transmission_pseudorange(None), Some(2.0e7));
+        // C reads only the slots below NFREQ (src/ephemeris.c:797): index 4 gives none.
+        assert_eq!(sat.transmission_pseudorange(None), None);
+    }
+
+    /// C `satposs` searches only the slots below `NFREQ` (4 in the reference build,
+    /// `src/ephemeris.c:797-802`). Galileo band 8 is index 4 (`src/rtkcmn.c:652`), BeiDou
+    /// band 1 is 4 and band 8 is 5 (`:690-691`). C keeps such a code in slot 4 or 5 of a
+    /// RINEX 2.11 file (`src/rinex.c:850`) or in an extra slot of an RTCM 3 message
+    /// (`src/rtcm3.c:2135-2136`, `:2153`).
+    #[test]
+    fn transmission_pseudorange_reads_no_index_of_4_or_more() {
+        let galileo = |signals| SatObs {
+            satellite: Satellite::new(System::Galileo, 5).unwrap(),
+            signals,
+        };
+        let beidou = |signals| SatObs {
+            satellite: Satellite::new(System::BeiDou, 30).unwrap(),
+            signals,
+        };
+        let e5ab = signal(Code::L8Q, Some(2.0e7));
+        let b1c = signal(Code::L1P, Some(2.0e7));
+        let b2ab = signal(Code::L8X, Some(2.1e7));
+        let only = galileo(Vec::from([e5ab.clone()]));
+        assert_eq!(only.transmission_pseudorange(None), None);
+        let only = beidou(Vec::from([b1c.clone(), b2ab.clone()]));
+        assert_eq!(only.transmission_pseudorange(None), None);
+        // A value of a lower index is read, before or after them in the list.
+        let e6 = signal(Code::L6C, Some(2.2e7));
+        let sat = galileo(Vec::from([e5ab, e6]));
+        assert_eq!(sat.transmission_pseudorange(None), Some(2.2e7));
+        let b2 = signal(Code::L7I, Some(2.3e7));
+        let sat = beidou(Vec::from([b2, b1c, b2ab]));
+        assert_eq!(sat.transmission_pseudorange(None), Some(2.3e7));
     }
 
     #[test]

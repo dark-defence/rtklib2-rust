@@ -1345,13 +1345,13 @@ mod tests {
         obs
     }
 
-    /// Known difference D20: the pseudorange that gives the transmission time is checked also
-    /// where no record slot holds it. Without a code selection it is the one of the lowest
-    /// frequency index (`SatObs::first_pseudorange`): for E05 with no other pseudorange, the
-    /// 8Q one. Only in the base: with the interpolation of the base, the saved base epoch
-    /// would keep it for the next calls. In the rover: the single point position reads it.
+    /// C `satposs` reads only the slots below `NFREQ` (`src/ephemeris.c:797`), so the 8Q
+    /// pseudorange of E05 (frequency index 4), which no record slot holds, is never read:
+    /// with no L1C pseudorange E05 has no satellite state, and a value that is not finite
+    /// there is not refused, in the rover or in the base (with the interpolation of the base,
+    /// whose saved base epoch keeps it).
     #[test]
-    fn a_transmission_pseudorange_that_is_not_finite_is_refused() {
+    fn a_pseudorange_of_frequency_index_4_is_not_read() {
         let options = RtkOptions {
             interpolate_base: true,
             ..gps_and_galileo()
@@ -1362,9 +1362,9 @@ mod tests {
             with_e05.satellites.push(e05_with_band_8(None, bad));
             for (rover, base) in [(&g03, &with_e05), (&with_e05, &g03)] {
                 let mut rtk = used_engine(options.clone());
-                let before = rtk.clone();
                 let result = rtk.solve(rover, base, &BASE, &empty_nav());
-                assert_refused(&rtk, &before, result);
+                assert_ne!(result, Err(Error::NotFinite));
+                assert!(!rtk.events().contains(&RtkEvent::NotFinite));
             }
         }
     }
