@@ -344,6 +344,60 @@ fn public_files_equal_c() {
     }
 }
 
+/// The byte of the public log where the input of run u9 starts: the first SBAS RXM-SFRB
+/// frame after the first RXM-RAW frame (`tail -c +893`, section 19 of `commands.txt`), so
+/// that 2 SBAS messages come before the first epoch.
+const U9_START: usize = 892;
+
+/// An input over bytes in memory.
+struct Bytes(Vec<u8>);
+
+impl ConvertInput for Bytes {
+    fn name(&self) -> &str {
+        "cut.ubx"
+    }
+
+    fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        Ok(Box::new(self.0.as_slice()))
+    }
+}
+
+/// Check against C, run u9: SBAS messages before the first epoch, with a start time. C
+/// gives them the time of the start minus 1 s (`src/convrnx.c:322`, `1325`, `1357`), and
+/// the screen of `convsbs` drops them (`1204`), so the log holds 28 lines and no line of
+/// the 2 early messages. Without the time given to the decoder at the file open the 2
+/// messages take the time of the first epoch and the log holds 30 lines.
+#[test]
+fn public_sbas_messages_before_the_first_epoch_equal_c() {
+    let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
+    let input = Bytes(bytes[U9_START..].to_vec());
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    let mut options = run_options(304);
+    options.kinds = ObsKinds::new(true, true, false, false);
+    options.ionosphere = false;
+    options.start = Some(at(5.0, 59.0, 0.0));
+    options.end = Some(at(5.0, 59.0, 40.0));
+    let result = scan(&inputs, InputFormat::Ubx, &options).expect("scan");
+    let (mut obs, mut log) = (Vec::new(), Vec::new());
+    let mut outputs = RinexOutputs::new();
+    outputs.observation = Some(&mut obs);
+    outputs.sbas_log = Some(&mut log);
+    let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
+    drop(outputs);
+    let log = String::from_utf8(log).expect("log text");
+    let c_log = stored_text("ubx_20080526_u9.sbs");
+    assert_eq!((counts.observation, counts.sbas_log), (14, 28));
+    if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
+        .find(|line| line_of(&log, *line) != line_of(&c_log, *line))
+    {
+        panic!(
+            "u9 log: line {line}\nwritten: {}\nC:       {}",
+            line_of(&log, line),
+            line_of(&c_log, line)
+        );
+    }
+}
+
 /// The defaults are the values that `convbin` has before it reads an argument
 /// (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, the seven
 /// systems, a tolerance of 0.005 s, six frequencies, a mask that allows every signal and
