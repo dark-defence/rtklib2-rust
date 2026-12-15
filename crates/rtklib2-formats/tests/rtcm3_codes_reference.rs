@@ -15,7 +15,9 @@
 //!
 //! No C check for: Galileo, SBAS and NavIC signals (the file has none), the options
 //! `-JLss`, `-CLss`, `-SLss`, `-ELss` and `-ILss` (a 2.11 file holds no QZSS, BeiDou or
-//! NavIC, and the file has no SBAS or Galileo signal), the limit of the extended slots.
+//! NavIC, and the file has no SBAS or Galileo signal), the limit of the extended slots, a
+//! later signal of higher priority that moves the earlier one of its frequency to an
+//! extended slot (`src/rtcm3.c:2144`; no run of the file has such a case).
 
 mod common;
 mod convbin;
@@ -152,7 +154,7 @@ fn code_options_equal_c_convbin() {
     compare_head("-GL2X -RL1P", CODES_HEAD);
 }
 
-/// E12: another crate can build the options with the public items only (the struct is
+/// C5: another crate can build the options with the public items only (the struct is
 /// `non_exhaustive`) and set them in a decoder.
 #[test]
 #[allow(
@@ -170,7 +172,7 @@ fn options_can_be_built_by_another_crate() {
     decoder.set_options(options);
     assert!(
         decoder.options() == &options,
-        "E12 the decoder keeps the options"
+        "C5 the decoder keeps the options"
     );
-    assert!(decoder.options().codes == codes, "E12 the code options");
+    assert!(decoder.options().codes == codes, "C5 the code options");
 }
