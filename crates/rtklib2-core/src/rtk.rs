@@ -170,6 +170,26 @@
 //! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). In the stored run
 //! with the combination (GPS L1/L2) each position axis moves by at most 0.6 mm from C and
 //! the deviations by at most 0.08 m.
+//!
+//! KD-RK12: the test "fewer than 4 rows" counts only the double-difference rows, not the row of
+//! the baseline length constraint. C counts that row (`src/rtkpos.c:1431-1432`, 2096), so with
+//! the constraint and 3 double differences it gives a solution.
+//!
+//! KD-RK13: with the baseline length constraint, a rover position state equal to the base
+//! position gives no constraint row. C divides by the length 0 (`src/rtkpos.c:1132`,
+//! 1146-1148) and makes coefficients that are NaN; the engine would then refuse the epoch
+//! (D20).
+//!
+//! KD-RK14: with one frequency and the estimated ionosphere, the ionosphere state of a
+//! satellite starts again after an outage of more than 120 epochs on slot 0. C needs the outage
+//! counters of slots 0 and 1 above 120 (`src/rtkpos.c:581-583`); with one frequency the counter
+//! of slot 1 does not grow (840-844), so C never starts the state again.
+//!
+//! KD-RK15: with a baseline length of 0 no ionosphere state starts; it starts with the start
+//! variance once the length is above 0. C starts it with variance 0 and no noise
+//! (`src/rtkpos.c:590`, 596); the filter leaves out a state with variance 0
+//! (`src/rtkcmn.c:1485`), and when the length grows the state gets only the noise of each
+//! epoch, never the start variance (588).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
