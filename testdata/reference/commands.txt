@@ -4188,7 +4188,7 @@ GGA lines. The RMC and GST lines are kept as C wrote them.
 
 19. Public UBX log and convbin runs
 
-This section holds the public raw log and the C output of 4 runs of convbin on it, for
+This section holds the public raw log and the C output of 5 runs of convbin on it, for
 CI. Tool data only. The program, its build, the run time mask and the line templates
 are in section 10; this section says only what differs.
 
@@ -4237,8 +4237,24 @@ Runs
                format argument of rnxcomment (src/rinex.c line 1713) and has no %.
   -sortsats of u3: src/convrnx.c lines 1083 to 1085. -v 3.03 of u4 gives rnxver 303.
 
+Run u5 (SBAS message log)
+  Date of the run: 2026-12-15. Platform, program, working folder, <bin> and <out>: as
+  for u1 to u4. With -s, convbin writes each SBAS message of the decoder to the file
+  (src/convrnx.c lines 1225 to 1228). The observation and navigation files of this run
+  equal those of u1 after the run time mask (cmp status 0) and are not stored again.
+  Only the SBAS message log is copied to testdata/reference/.
+
+  u5  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/u5.obs -n <out>/u5.nav -s <out>/ubx_20080526.sbs testdata/raw/ubx_20080526.ubx
+
+  Line template of the SBAS message log (sbsoutmsg, src/sbas.c lines 593 to 602), one
+  line for each message, LF: "%4d %6d %3d %2d : " with the GPS week, the time of week
+  (s), the PRN and the message type (msg[1]>>2), then the 29 bytes of the message, each
+  "%02X". The file has no header and no run time; a second run gives the same bytes
+  (cmp status 0). convbin reports S=482 for the run.
+
 Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
 the time of the first run)
+  ubx_20080526.sbs      38560  4f91e31a1db7cda2fa142bbeb1aa4d06944eeba6bbb2787074d829486f755958
   ubx_20080526_211.nav  11241  d232d83c5180358170779d890654e9565503748d94638173b443cfeeba0f6668
   ubx_20080526_211.obs  190298 af8a130a35598119d6b267f0a912ed09c83f23af09856d249e6bd722bb8aa1f7
   ubx_20080526_304.nav  12681  316529b98903204c0611b8c27ab4504259cc87be7d807bd2832788e3bb390288
@@ -4659,10 +4675,15 @@ Check
   (util/rnx2rtcm/rnx2rtcm.c lines 145 to 149), 1020 for a GLONASS record (lines 162 to
   166). A new encoder holds what C holds for that record: the C encoders read only the
   table slot of its satellite, and C clears the other Galileo table (lines 140 and 141).
-  Each frame of the stored file must equal one frame of the test, byte for byte. 7 frames
-  of the test are left over: before it writes, C drops 7 of the 3017 records of the other
-  systems as duplicates (uniqnav, line 362; section 9: uniqeph: n=3010). These 7 are
-  Galileo I/NAV records (section 9 (b)), so the 7 frames are of 1046.
+  Each frame of the stored file must equal one frame of the test, byte for byte, except
+  two parts of a 1020 frame: the CRC (the test checks the CRC of its own frames apart)
+  and the bit ln (message bit 230). C writes ln from the bit 2 of the health and the
+  Rust encoder from the bit 3 (KD-RW8 of Rtcm3Encoder), so the test sets that bit of
+  each C frame to the bit 3 of the health of its record: 0 in every GLONASS record of
+  the file (11 C frames hold 1). 7 frames of the test are left over: before it writes, C
+  drops 7 of the 3017 records of the other systems as duplicates (uniqnav, line 362;
+  section 9: uniqeph: n=3010). These 7 are Galileo I/NAV records (section 9 (b)), so the
+  7 frames are of 1046.
   The test rtcm3_eph_reference (check E7) decodes each frame of the stored file with a
   new decoder whose time is 2026-10-27 00:00:00 and checks the fields of the six
   decoders whose C scale literal is not the exact power of two (src/rtcm3.c lines

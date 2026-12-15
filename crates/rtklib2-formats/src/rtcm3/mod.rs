@@ -32,9 +32,9 @@
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
 //! - KD-RC7: [`Rtcm3Options::from_options`].
 //! - KD-RM1: the MSM messages, in the module doc of the source file `rtcm3/msm.rs`.
-//! - KD-RE1 to KD-RE3, KD-RE5: the ephemeris messages, in the module doc of the source file
+//! - KD-RE1 to KD-RE3, KD-RE5, KD-RE6: the ephemeris messages, in the module doc of
 //!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
-//! - KD-RW1 to KD-RW7: [`Rtcm3Encoder`].
+//! - KD-RW1 to KD-RW8: [`Rtcm3Encoder`].
 //!
 //! ```
 //! use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
