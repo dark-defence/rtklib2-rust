@@ -38,6 +38,7 @@ use super::state::{MAX_FREQUENCIES, ObsRecord, SatTrack, Tracks};
 use super::{Receiver, RtkEvent, RtkIonosphere, RtkOptions};
 use crate::consts::CLIGHT;
 use crate::ephemeris::Navigation;
+use crate::math::sqrt;
 use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
@@ -213,6 +214,17 @@ impl IonoFreeCombination {
         self.c1 * self.c1 + self.c2 * self.c2
     }
 
+    /// The length of one cycle of the combination (m): the standard deviation of the
+    /// combination of one cycle of error on each carrier, independent, `sqrt((C1*lambda1)^2 +
+    /// (C2*lambda2)^2)` with `lambda = CLIGHT/freq`. C has no such value: it uses the bias options
+    /// as m with the combination (`src/rtkpos.c:862`, 920). Known difference KD-RK16 of the
+    /// module documentation of `rtklib2_core::rtk`.
+    pub(super) fn cycle_length(&self) -> f64 {
+        let first = self.c1 * CLIGHT / self.freq1;
+        let second = self.c2 * CLIGHT / self.freq2;
+        sqrt(first * first + second * second)
+    }
+
     /// The combination of two values in m: `C1*a+C2*b`. C: `src/rtkpos.c:980`, `986` and the
     /// second sum of `904`.
     pub(super) fn combine(&self, a: f64, b: f64) -> f64 {
@@ -224,6 +236,33 @@ impl IonoFreeCombination {
     pub(super) fn combine_cycles(&self, a: f64, b: f64) -> f64 {
         self.c1 * a * CLIGHT / self.freq1 + self.c2 * b * CLIGHT / self.freq2
     }
+}
+
+/// The factor of the bias options `bias_std` and `bias_noise` for the satellite of `record`:
+/// the options are in cycles, and the bias state is in cycles, or in m with the ionosphere-free
+/// combination, where the factor is [`IonoFreeCombination::cycle_length`] of the record. A
+/// record with no combination, and every record without the ionosphere-free combination, gets
+/// 1.0 (the C numbers). Known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk`.
+pub(super) fn bias_scale(record: &ObsRecord, options: &RtkOptions, nav: &Navigation) -> f64 {
+    if options.ionosphere != RtkIonosphere::IonoFree {
+        return 1.0;
+    }
+    IonoFreeCombination::for_record(record, options, nav)
+        .map_or(1.0, |combination| combination.cycle_length())
+}
+
+/// The start variance of the bias of the satellite of `record`: the square of `bias_std` times
+/// [`bias_scale`]. The new bias test of the double differences compares a variance with this
+/// value, as C does with `SQR(std[0])` (`src/rtkpos.c:920`, 1370-1371), so both places call
+/// this function. Without the combination it is `bias_std * bias_std`, the C bits.
+pub(super) fn bias_start_variance(
+    record: &ObsRecord,
+    options: &RtkOptions,
+    nav: &Navigation,
+) -> f64 {
+    let std = options.bias_std * bias_scale(record, options, nav);
+    std * std
 }
 
 /// The track of a satellite, made with the C counters of a new satellite when it is missing
@@ -1166,6 +1205,34 @@ pub(super) mod tests {
             c1 * a * CLIGHT / freq1 + c2 * b * CLIGHT / freq2 // 983
         } else {
             c1 * a + c2 * b // 986
+        }
+    }
+
+    /// The length of one cycle of the combination of two carriers (m) in the closed form of
+    /// the standard deviation of the sum of two independent cycle errors: `CLIGHT *
+    /// sqrt(f1^2 + f2^2) / (f1^2 - f2^2)`; written once for the tests of this module.
+    pub(crate) fn c_cycle_length(freq1: f64, freq2: f64) -> f64 {
+        let (a, b) = (freq1 * freq1, freq2 * freq2);
+        CLIGHT * sqrt(a + b) / (a - b)
+    }
+
+    /// Known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`: the
+    /// length of one cycle of the combination. Carrier frequencies of IS-GPS-200 (L1 1575.42
+    /// MHz, L2 1227.60 MHz), IS-GPS-705 (L5 1176.45 MHz) and the GLONASS ICD (G1 1602 MHz and
+    /// G2 1246 MHz, channel 0); the values are 0.614143, 0.536887 and 0.600098 m at 6
+    /// decimals, and the closed form of the test agrees within a relative 1e-12.
+    #[test]
+    fn the_cycle_length_of_the_combination() {
+        let cases = [
+            (FREQL1, FREQL2, 0.614143),
+            (FREQL1, FREQL5, 0.536887),
+            (1602.0e6, 1246.0e6, 0.600098),
+        ];
+        for (freq1, freq2, rounded) in cases {
+            let length = IonoFreeCombination::new(1, freq1, freq2).cycle_length();
+            let wanted = c_cycle_length(freq1, freq2);
+            assert!((length - wanted).abs() <= 1e-12 * wanted, "{freq1} {freq2}");
+            assert!((length - rounded).abs() < 5e-7, "{freq1} {freq2}");
         }
     }
 
