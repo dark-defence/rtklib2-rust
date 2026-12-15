@@ -267,7 +267,8 @@ impl<W: Write> PosWriter<W> {
     ///
     /// C: `outheader`, `src/postpos.c:135-190`, with `outsolheads`
     /// (`src/solution.c:1633`) for the legend. The header lines end with LF, the two
-    /// legend lines with CR LF.
+    /// legend lines with CR LF. The lines `obs start` and `obs end`: known difference
+    /// KD-PS1, module doc.
     ///
     /// # Errors
     ///
