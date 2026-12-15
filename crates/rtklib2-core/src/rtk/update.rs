@@ -40,8 +40,8 @@
 use super::atmosphere::{update_ionosphere, update_troposphere};
 use super::slip::{
     IonoFreeCombination, LLI_HALFC, LLI_SLIP, detect_code_change, detect_doppler,
-    detect_geometry_free, detect_loss_of_lock, iono_free_slot, single_difference, slot_frequency,
-    state_frequencies, track_for, used_frequencies,
+    detect_geometry_free, detect_loss_of_lock, iono_free_slot, single_difference, slip_slots,
+    slot_frequency, state_frequencies, track_for, used_frequencies,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
@@ -334,11 +334,12 @@ pub(super) fn update_biases(
         .map(|(u, r)| (&input.obs[*u], &input.obs[*r]))
         .collect();
     let satellites = input.satellites();
-    // clear the cycle slips, 813-816 (`opt.nf`, 815)
+    // clear the cycle slips, 813-816 (`opt.nf`, 815; with the combination also its second
+    // slot, KD-RK5 of the module documentation of `rtklib2_core::rtk`)
     for satellite in &satellites {
         let track = track_for(tracks, *satellite, options);
-        for slip in track.slip.iter_mut().take(used) {
-            *slip &= CLEAR_SLIP_MASK;
+        for f in slip_slots(options, satellite.system()) {
+            track.slip[f] &= CLEAR_SLIP_MASK;
         }
     }
     // detect a cycle slip by the Doppler and the phase difference, 819-820
@@ -1474,6 +1475,28 @@ mod tests {
         s.states.init(key, s.states.value(key), 4.0);
         s.call(30.0, &[pair(1)]);
         assert_eq!(s.states.variance(key), 4.0 + noise);
+    }
+
+    /// C 815 and 865-868 with one frequency and the combination: the second slot of GPS is
+    /// slot 2. An LLI flag on it resets the bias (variance `SQR(std[0])`, 30 cycles squared
+    /// is 900.0). The slip of call 2 is cleared before call 3, which has no flag: the bias
+    /// keeps its variance 4.0 plus the noise. C reads no flag on slot 2 with one frequency.
+    #[test]
+    fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
+        let noise = (1e-4 * 1e-4) * 30.0;
+        let mut s = iono_free_setup(1);
+        s.call(30.0, &[pair_with_l5(1)]);
+        let key = s.key(0, 1);
+        s.states.init(key, s.states.value(key), 4.0);
+        let (mut rover, base) = pair_with_l5(1);
+        rover.lli[2] = LLI_SLIP;
+        s.call(30.0, &[(rover, base)]);
+        assert_eq!(s.states.variance(key), 900.0);
+        assert_eq!(s.track(1).slip[2] & LLI_SLIP, LLI_SLIP);
+        s.states.init(key, s.states.value(key), 4.0);
+        s.call(30.0, &[pair_with_l5(1)]);
+        assert_eq!(s.states.variance(key), 4.0 + noise);
+        assert_eq!(s.track(1).slip[2] & LLI_SLIP, 0);
     }
 
     /// C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the ionosphere-free
