@@ -13,6 +13,8 @@
 //! give nothing. The module uses only `core` and `alloc` items.
 
 use super::bits;
+use rtklib2_core::ephemeris::SbasEphemeris;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 /// Bytes of an SBAS message (`msg[29]`, `src/rtklib.h:774-778`).
@@ -44,6 +46,60 @@ const CRC_SHIFT: u32 = 6;
 
 /// Shift of the second byte that gives the message type (`src/sbas.c:595`).
 const TYPE_SHIFT: u32 = 2;
+
+/// PRN of the first SBAS satellite. C: `MINPRNSBS`, `src/rtklib.h:244`.
+const MIN_PRN: u8 = 120;
+
+/// Number of SBAS satellites. C: `NSATSBS`, `src/rtklib.h:246`.
+const SATELLITES: usize = 39;
+
+/// The message type of the GEO navigation message (`src/sbas.c:443`).
+const TYPE_GEO_NAV: u8 = 9;
+
+/// Position and length (bits) of the field `t0` of message type 9 (`src/sbas.c:237`).
+const T0_FIELD: (usize, usize) = (22, 13);
+
+/// Scale of the field `t0` (s, `src/sbas.c:237`).
+const T0_SCALE: i32 = 16;
+
+/// Seconds of a day (`src/sbas.c:237-239`).
+const SECONDS_PER_DAY: i32 = 86_400;
+
+/// Half a day in seconds (`src/sbas.c:238-239`).
+const HALF_DAY: i32 = 43_200;
+
+/// Position and length (bits) of the URA index (`src/sbas.c:243`).
+const URA_FIELD: (usize, usize) = (35, 4);
+
+/// The URA index that marks an unhealthy satellite (`src/sbas.c:244`).
+const URA_UNHEALTHY: u8 = 15;
+
+/// Position, length (bits) and scale of the 9 fields of position, velocity and
+/// acceleration, in the order of C (`src/sbas.c:246-254`): position x, y, z (m), velocity
+/// x, y, z (m/s), acceleration x, y, z (m/s^2).
+const STATE_FIELDS: [(usize, usize, f64); 9] = [
+    (39, 30, 0.08),
+    (69, 30, 0.08),
+    (99, 25, 0.4),
+    (124, 17, 0.000625),
+    (141, 17, 0.000625),
+    (158, 18, 0.004),
+    (176, 10, 0.0000125),
+    (186, 10, 0.0000125),
+    (196, 10, 0.0000625),
+];
+
+/// Position and length (bits) of the clock offset `af0` (`src/sbas.c:256`).
+const AF0_FIELD: (usize, usize) = (206, 12);
+
+/// Position and length (bits) of the clock drift `af1` (`src/sbas.c:257`).
+const AF1_FIELD: (usize, usize) = (218, 8);
+
+/// Divisor of the clock drift after the scale (`src/sbas.c:257`).
+const AF1_DIVISOR: f64 = 2.0;
+
+/// Two records with a `t0` closer than this (s) are the same (`src/sbas.c:260`).
+const SAME_T0: f64 = 1E-3;
 
 /// An SBAS message of 250 bits.
 ///
@@ -99,6 +155,42 @@ impl SbasMessage {
     /// `src/sbas.c:595`; the same bits as `getbitu(msg,8,6)` in `src/sbas.c:428`).
     pub fn message_type(&self) -> u8 {
         self.msg[1] >> TYPE_SHIFT
+    }
+}
+
+/// The SBAS ephemeris records that a decoder keeps, as C keeps them in `nav->seph`.
+///
+/// C has two arrays of 39 records, the current and the previous one of each PRN 120 to
+/// 158 (`src/rcvraw.c:1347-1360`, `src/sbas.c:263-264`). [`SbasNav::push`] ports the
+/// type 9 arm of `sbsupdatecorr` with `decode_sbstype9`. The correction types give
+/// nothing: they are not decoded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SbasNav {
+    current: [Option<SbasEphemeris>; SATELLITES],
+    previous: [Option<SbasEphemeris>; SATELLITES],
+}
+
+impl Default for SbasNav {
+    fn default() -> SbasNav {
+        SbasNav::new()
+    }
+}
+
+impl SbasNav {
+    /// A store with no record.
+    pub fn new() -> SbasNav {
+        SbasNav {
+            current: [const { None }; SATELLITES],
+            previous: [const { None }; SATELLITES],
+        }
+    }
+
+    /// The records in the order of the C array: the current records of the PRN 120 to
+    /// 158, then the previous ones (`src/rcvraw.c:1347-1360`). A PRN with no record is
+    /// left out: the C record is all zero there, its satellite is 0, and `selseph` skips
+    /// it (`src/ephemeris.c:506`).
+    pub fn records(&self) -> impl Iterator<Item = &SbasEphemeris> + '_ {
+        self.current.iter().chain(&self.previous).flatten()
     }
 }
 
