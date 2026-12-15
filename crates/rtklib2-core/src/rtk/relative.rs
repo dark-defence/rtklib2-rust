@@ -48,7 +48,9 @@ const POST_FIT_THRESHOLD: f64 = 4.0;
 /// not 0.0 and not above this value (a negative variance, or NaN, or between 0.0 and the
 /// value). C: `STD_PREC_VAR_THRESH`, `src/rtkpos.c:54`; the test is in 2373.
 const STD_PREC_VAR_THRESH: f64 = 0.0;
-/// The least number of double differences of an iteration. C: `nv<4`, `src/rtkpos.c:2096`.
+/// The least number of double differences of an iteration. C: `nv<4`, `src/rtkpos.c:2096`,
+/// where `nv` also counts the baseline length row (KD-RK12 of the module documentation of
+/// `rtklib2_core::rtk`).
 const MIN_DOUBLE_DIFFERENCES: usize = 4;
 /// The least number of satellites with a valid phase for a `Float` solution; below it the
 /// status is `Dgps`. C: `rtk->sol.ns<4`, `src/rtkpos.c:2135`.

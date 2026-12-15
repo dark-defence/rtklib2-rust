@@ -503,7 +503,8 @@ pub(crate) struct DoubleDifferences {
     /// of C and the input of `valpos`). It has no entry for the baseline row.
     pub(crate) trace: Vec<DoubleDifference>,
     /// The baseline length row (C `constbl`), also in a pass without rows; `None` without a
-    /// constraint or with a length of 0.
+    /// constraint, with a length of 0, or when the position states equal the base position
+    /// (KD-RK13 of the module documentation of `rtklib2_core::rtk`).
     pub(crate) baseline: Option<BaselineResidual>,
 }
 

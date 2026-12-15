@@ -65,12 +65,12 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// is added to its variance (592-596). Known difference KD-RK15 of the module documentation
 /// of `rtklib2_core::rtk`: with a baseline length of 0.0 no state is started. `el` is the
 /// elevation of the single point position of the satellite (the rover one, as in C: the base
-/// elevation differs by at most about the baseline length over the earth radius, 5.2e-4 rad at
-/// 3.3 km, which changes the factor by 1.4e-4 of its value at 15 degrees), 0.0 when it has
-/// none (594).
+/// elevation differs by at most about the baseline length over the earth radius plus the
+/// baseline length over the satellite range, 6.9e-4 rad at 3.3 km, which changes the factor
+/// by less than 2e-4 of its value at 15 degrees), 0.0 when it has none (594).
 ///
 /// A state value of exactly 0.0 is the mark of a state that is not held, as in C (the filter
-/// leaves out such a state, `src/rtkcmn.c:1485`); a filter result of exactly 0.0 does not
+/// leaves out such a state, `src/rtkcmn.c:1486`); a filter result of exactly 0.0 does not
 /// occur on real data, and the state then starts again, a defined result. The loop is over the
 /// held states, not over all satellites as in C (579-584), with the same result: a satellite
 /// without a state is skipped by C too, as its value is 0.0 (581); and each held state has a
@@ -686,9 +686,9 @@ pub(super) mod tests {
         assert_eq!(states.variance(ion(g(2))), 0.25 + (n2 * n2) * 30.0);
     }
 
-    /// C 579-584 and 590: a held state is set to 0.0 (the variance stays) only when both
-    /// outage counters are above 120; with the satellite common it starts again in the same
-    /// call.
+    /// C 579-584 and 590: with 2 frequencies (the default) a held state is set to 0.0 (the
+    /// variance stays) only when both outage counters are above 120; with the satellite
+    /// common it starts again in the same call.
     #[test]
     fn udion_resets_a_state_only_after_both_outages() {
         let reset = |outage: [u32; 4], common: &[Satellite]| {
@@ -763,5 +763,20 @@ pub(super) mod tests {
         update_ionosphere(&mut states, &tracks, &[g(1)], 30.0, 1e4, &options);
         assert_eq!(states.value(ion(g(1))), 1E-6);
         assert_eq!(states.variance(ion(g(1))), c_start_variance(0.03, 1e4));
+    }
+
+    /// Only the length decides (KD-RK15): with the start deviation 0.0 and a length above 0
+    /// the state starts, as C 590 does, with 1E-6 and the variance 0.0.
+    #[test]
+    fn udion_with_a_start_deviation_of_zero_still_starts_the_state() {
+        let options = RtkOptions {
+            ionosphere_std: 0.0,
+            ..RtkOptions::default()
+        };
+        let mut states = States::new();
+        update_ionosphere(&mut states, &Tracks::new(), &[g(1)], 30.0, 1e4, &options);
+        assert_eq!(states.value(ion(g(1))), 1E-6);
+        assert_eq!(states.variance(ion(g(1))), c_start_variance(0.0, 1e4));
+        assert_eq!(states.variance(ion(g(1))), 0.0);
     }
 }
