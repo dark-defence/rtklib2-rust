@@ -395,7 +395,7 @@ pub struct RinexObs {
 /// let obs = read_obs(text.as_bytes())?;
 /// assert_eq!(obs.epochs.len(), 1);
 /// assert_eq!(obs.epochs[0].time.format(3), "2005/04/02 00:00:00.000");
-/// assert_eq!(obs.epochs[0].satellites[0].first_pseudorange(), Some(24767686.375));
+/// assert_eq!(obs.epochs[0].satellites[0].transmission_pseudorange(None), Some(24767686.375));
 /// # Ok::<(), rtklib2_formats::Error>(())
 /// ```
 pub fn read_obs<R: BufRead>(reader: R) -> Result<RinexObs, Error> {
