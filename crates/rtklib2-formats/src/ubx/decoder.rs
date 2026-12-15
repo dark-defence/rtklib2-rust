@@ -46,10 +46,11 @@
 //!   the time is the one of C. `rtksvr`: 0 until first message with time (`init_raw`,
 //!   `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it, `src/rcv/ublox.c:544`; RXM-RAW,
 //!   `src/rcv/ublox.c:373`); while it is 0, C gives no SBAS message of RXM-SFRB
-//!   (`src/sbas.c:912`). C also moves `raw->time` at NAV-SOL and NAV-TIMEGPS with valid
-//!   week and time (`src/rcv/ublox.c:562-563`, `581-582`) and at TRK-MEAS and TRK-D5
-//!   (`722`, `837`); this decoder reads none of them, so a later message keeps the time of
-//!   the last epoch. C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer clock,
+//! (`src/sbas.c:912`). C also moves `raw->time` at NAV-SOL and NAV-TIMEGPS with valid week
+//! and time (`src/rcv/ublox.c:562-563`, `581-582`) and at the TRK-MEAS and `decode_trkd5`
+//! frames (`722`, `837`); this decoder reads none of them, so a later message keeps the
+//! time of the last epoch. C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer
+//! clock,
 //!   `src/rcvraw.c:1084`). Values that C takes from `raw->time` can differ in `rtksvr` and
 //!   after such a NAV or TRK frame, also between two epochs: GLONASS `tof`
 //!   (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`, `src/rcv/ublox.c:880`), SBAS week
