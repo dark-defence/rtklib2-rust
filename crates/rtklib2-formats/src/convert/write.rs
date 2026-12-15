@@ -142,9 +142,9 @@ struct ObsState {
 /// Writes one epoch to the observation file. C: `convobs`, `src/convrnx.c:1038-1098`:
 /// an epoch with no satellite is skipped (`1046`), a hand-over duplicate is skipped before
 /// it moves the guard time (`1051-1052`), the guard time is set before the screen
-/// (`1052`), the slips are saved before the screen and restored after it
-/// (`1055-1060`), the satellites are sorted with the option (`1083-1085`) and the count
-/// grows for every epoch that is written (`1097`).
+/// (`1052`), the slips are saved before the screen and restored after it (`1055-1060`),
+/// the satellites are sorted with the option (`1083-1085`) and the count grows for every
+/// epoch that is written (`1097`).
 fn convert_epoch(
     options: &ConvertOptions,
     format: InputFormat,
@@ -211,16 +211,16 @@ fn write_headers(
 /// read (`src/convrnx.c:1399`). The decoder starts with the first time of pass 1
 /// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
 /// each input to its end or to the end time (`src/convrnx.c:1408`); the next input goes on
-/// with the state of the decoder.
-/// After a write error the outputs hold the text written so far; at the end they are
-/// flushed. The counts say which files C removes (see [`WriteCounts`]).
+/// with the state of the decoder. After a write error the outputs hold the text written
+/// so far; at the end they are flushed. The counts say which files C removes (see
+/// [`WriteCounts`]).
 ///
 /// # Errors
 ///
 /// [`Error::NavFileKind`] before anything is written when two navigation outputs have
-/// the same kind. KD-CS1 of [`scan`](super::scan::scan) and KD-CW2 (module doc): [`Error::Io`]
-/// when an input cannot be opened or read or an output cannot be written. The errors of
-/// the writers of the RINEX text.
+/// the same kind. KD-CS1 of [`scan`](super::scan::scan) and KD-CW2 (module doc):
+/// [`Error::Io`] when an input cannot be opened or read or an output cannot be written.
+/// The errors of the writers of the RINEX text.
 pub fn write_rinex(
     inputs: &[&dyn ConvertInput],
     scan: &ScanResult,
@@ -346,13 +346,13 @@ pub(crate) struct NavTarget<'a> {
 ///
 /// `time` is the time of the input (C `str->time`, `None` is time 0). Other events than
 /// an ephemeris write nothing (C `convrnx_s` dispatches no type 9,
-/// `src/convrnx.c:1411-1416`). A system
-/// that is not in the options, an excluded satellite and a record that the time window
-/// refuses write nothing (`src/convrnx.c:1111-1124`). The window starts at the start
-/// time minus the largest `toe` difference of the system (`src/convrnx.c:1113-1124`)
-/// and has no interval. A record that the writer leaves out still counts
-/// (`src/convrnx.c:1128-1129` and the same lines of each branch); an output of the kind
-/// that is not open writes and counts nothing.
+/// `src/convrnx.c:1411-1416`). A system that is not in the options, an excluded
+/// satellite and a record that the time window refuses write nothing
+/// (`src/convrnx.c:1111-1124`). The window starts at the start time minus the largest
+/// `toe` difference of the system (`src/convrnx.c:1113-1124`) and has no interval. A
+/// record that the writer leaves out still counts (`src/convrnx.c:1128-1129` and the
+/// same lines of each branch); an output of the kind that is not open writes and counts
+/// nothing.
 pub(crate) fn convert_navigation(
     options: &ConvertOptions,
     targets: &mut [NavTarget<'_>],

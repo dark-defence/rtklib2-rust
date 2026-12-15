@@ -345,7 +345,7 @@ fn time_zero() -> Time {
 
 /// The first and the last time of the epochs that pass 2 writes: each epoch of an input
 /// that had data, in order, goes through the hand-over guard and then the screen. C:
-/// `convobs`, `src/convrnx.c:1050-1053` and `1094-1095`.
+/// `convobs`, `src/convrnx.c:1050-1052`, `1057` and `1094-1095`.
 fn written_times(collected: &Collected, options: &ConvertOptions) -> (Time, Time) {
     let (mut first, mut last, mut guard) = (None, None, None);
     for &(index, time) in &collected.epochs {
