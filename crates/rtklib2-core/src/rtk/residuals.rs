@@ -2719,6 +2719,38 @@ mod tests {
         assert!(case.run(true).rows.is_empty());
     }
 
+    /// The two satellites of one row have the factors of their own frequencies. G02 (60
+    /// degrees, the reference) has L1 and L2, an SBAS satellite (30 degrees, factor 3 of its
+    /// system) has L1 and L5 (slot 1: code 5Q, 1176.45 MHz, IS-GPS-705). With `a=f1*f1` and
+    /// `b=f2*f2` the factor of a pair is `(a*a+b*b)/((a-b)*(a-b))`: F12 for L1 and L2, F15 for
+    /// L1 and L5. Plain variances: G02 phase `2*0.5^2` = 0.5, code `2*(300*0.5)^2` = 45000;
+    /// SBAS phase `2*(3*0.5)^2` = 4.5, code 405000. So the reference has 0.5*F12 (phase) and
+    /// 45000*F12 (code), the SBAS satellite 4.5*F15 and 405000*F15.
+    #[test]
+    fn the_two_satellites_of_a_row_have_the_factors_of_their_own_frequencies() {
+        let factor = |f1: f64, f2: f64| {
+            let (a, b) = (f1 * f1, f2 * f2);
+            (a * a + b * b) / ((a - b) * (a - b))
+        };
+        let (f12, f15) = (factor(FREQL1, FREQL2), factor(FREQL1, FREQL5));
+        assert!((f12 - f15).abs() > 2.0);
+        let sbas = sat(System::Sbas, 120);
+        let mut case = Case::new(&[(sbas, 30.0), (g(2), 60.0)]);
+        case.options.ionosphere = RtkIonosphere::IonoFree;
+        case.options.frequencies = 2;
+        case.records[0].code[1] = Some(Code::L5Q);
+        for zero_difference in &mut case.rover {
+            zero_difference.frequency[0] = Some(1.0);
+        }
+        let out = case.run(true);
+        assert_eq!(out.rows.len(), 2);
+        let close = |got: f64, wanted: f64| assert!((got - wanted).abs() <= 1e-12 * wanted);
+        close(out.reference_variances[0], 0.5 * f12);
+        close(out.reference_variances[1], 45000.0 * f12);
+        close(out.satellite_variances[0], 4.5 * f15);
+        close(out.satellite_variances[1], 405000.0 * f15);
+    }
+
     /// C 1326-1331 and 1370-1371: the phase row has `v` of the double difference of the
     /// residuals minus `x[ii]-x[jj]` (m), the coefficients 1.0 and -1.0 of the two biases
     /// (reference first); the code row has no bias key; the variance 900 of a bias state
