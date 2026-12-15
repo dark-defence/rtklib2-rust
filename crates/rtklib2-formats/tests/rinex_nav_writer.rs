@@ -1,9 +1,12 @@
 //! Tests of RINEX navigation writer (`rtklib2_formats::rinex::write_nav`).
 //!
 //! Sources of expected values:
-//! - the 4 stored C navigation files of `convbin`
-//!   (`testdata/reference/ubx_20080526_*.nav`, section 19 of
-//!   `testdata/reference/commands.txt`): test `round_trip_c_files`;
+//! - the stored C navigation files of runs u1 to u4 and the SBAS navigation file of run u6
+//!   (`testdata/reference/ubx_20080526_304.nav`, `_211.nav`, `_u3.nav`, `_u4.nav`,
+//!   `_211.hnav`; section 19 of `testdata/reference/commands.txt`): test
+//!   `round_trip_c_files`;
+//! - the C files of runs u10 and u11 of that section, where `convbin` reads a stored
+//!   navigation file: test `sbas_records_read_from_rinex_equal_c`;
 //! - the local C navigation files of runs 1, 2 and 6 of the local data set: ignored test
 //!   `local_rinex_nav_writer_roundtrip`; it prints no value and no text, only ids;
 //! - C format strings of `src/rinex.c` at reference commit 62d4677, worked out by hand:
@@ -13,7 +16,7 @@
 //! Header values of round trip are written here from the C header text. Records are
 //! paired by key (satellite and time of clock, first 23 chars of line 1 for version 3, 22
 //! for version 2), because the reader of the library sorts the records and C writes them
-//! in its own order. A C record of SBAS is dropped (the reader does not keep it).
+//! in its own order.
 //!
 //! Number text depends on `log10` and `pow` of the math library. On the host of the
 //! stored output, in a release build, the written text equals the C text. Elsewhere each
@@ -62,9 +65,6 @@ const KEY_WIDTH_V2: usize = 22;
 /// First version of RINEX 3 as a number.
 const FIRST_VERSION_3: f64 = 3.0;
 
-/// First letter of an SBAS record (C `sat2code`, `src/rinex.c:195`).
-const SBAS_LETTER: char = 'S';
-
 /// Systems of run u4 (`-y S`: SBAS off).
 const NO_SBAS_SYSTEMS: [System; 6] = [
     System::Gps,
@@ -83,7 +83,7 @@ const NO_SBAS_SYSTEMS: [System; 6] = [
 struct Parts {
     version: f64,
     header: Vec<String>,
-    /// Records: lines of each, sorted by key; SBAS records are dropped.
+    /// Records: lines of each, sorted by key.
     records: Vec<Vec<String>>,
 }
 
@@ -116,7 +116,6 @@ fn split_file(text: &str) -> Result<Parts, String> {
             records.push(vec![line.clone()]);
         }
     }
-    records.retain(|record| !record[0].starts_with(SBAS_LETTER));
     let width = if version < FIRST_VERSION_3 {
         KEY_WIDTH_V2
     } else {
@@ -233,6 +232,9 @@ fn write_all(header: &NavHeader, navigation: &Navigation) -> String {
     for eph in navigation.glonass_ephemerides() {
         write_glonass_ephemeris(&mut out, header, eph).expect("GLONASS record");
     }
+    for eph in navigation.sbas_ephemerides() {
+        write_sbas_ephemeris(&mut out, header, eph).expect("SBAS record");
+    }
     out
 }
 
@@ -246,14 +248,19 @@ fn version_of(text: &str) -> u16 {
     (version * 100.0).round() as u16
 }
 
-/// Round trip of one stored file.
+/// Round trip of one stored file of the kind `Mixed`.
 fn round_trip(name: &str, systems: &[System]) {
+    round_trip_kind(name, NavFileKind::Mixed, systems);
+}
+
+/// Round trip of one stored file of the given kind.
+fn round_trip_kind(name: &str, kind: NavFileKind, systems: &[System]) {
     let c_text = stored_text(name);
     let navigation = read_nav_file(stored(name)).expect("read the C file");
     let header = header_from_text(
         &c_text,
         version_of(&c_text),
-        NavFileKind::Mixed,
+        kind,
         systems,
         NavIonosphere::default(),
     );
@@ -270,11 +277,51 @@ fn round_trip(name: &str, systems: &[System]) {
 
 #[test]
 fn round_trip_c_files() {
-    // u1: 3.04; u2: 2.11; u3: 3.04 with a comment; u4: 3.03, SBAS off.
+    // u1: 3.04; u2: 2.11; u3: 3.04 with a comment; u4: 3.03, SBAS off; u6: the 2.11 SBAS
+    // file.
     round_trip("ubx_20080526_304.nav", &ALL_SYSTEMS);
     round_trip("ubx_20080526_211.nav", &ALL_SYSTEMS);
     round_trip("ubx_20080526_u3.nav", &ALL_SYSTEMS);
     round_trip("ubx_20080526_u4.nav", &NO_SBAS_SYSTEMS);
+    round_trip_kind("ubx_20080526_211.hnav", NavFileKind::Sbas, &ALL_SYSTEMS);
+}
+
+/// Runs u10 and u11 (section 19 of `testdata/reference/commands.txt`): C `convbin -r rinex`
+/// reads a stored navigation file with `readrnxnavb` and `decode_seph`
+/// (`src/rinex.c:1367-1398`, `:1400-1480`) and writes its SBAS records. This reader and the
+/// writer give the same files.
+#[test]
+fn sbas_records_read_from_rinex_equal_c() {
+    // u10: the RINEX 3.04 file of u1 (records `S29`, `S37`) to the RINEX 2.11 SBAS file.
+    let c_text = stored_text("ubx_20080526_u10.hnav");
+    let navigation = read_nav_file(stored("ubx_20080526_304.nav")).expect("read the u1 file");
+    let header = header_from_text(
+        &c_text,
+        version_of(&c_text),
+        NavFileKind::Sbas,
+        &ALL_SYSTEMS,
+        NavIonosphere::default(),
+    );
+    let mut written = String::new();
+    assert!(write_nav_header(&mut written, &header).expect("header"));
+    for eph in navigation.sbas_ephemerides() {
+        assert!(write_sbas_ephemeris(&mut written, &header, eph).expect("SBAS record"));
+    }
+    assert_eq!(compare_files(&written, &c_text, true), Ok(4));
+    // u11: the RINEX 2.11 SBAS file of u6 (PRN 29 and 37) to a RINEX 3.04 file.
+    let c_text = stored_text("ubx_20080526_u11.nav");
+    let navigation = read_nav_file(stored("ubx_20080526_211.hnav")).expect("read the u6 file");
+    let header = header_from_text(
+        &c_text,
+        version_of(&c_text),
+        NavFileKind::Mixed,
+        &ALL_SYSTEMS,
+        NavIonosphere::default(),
+    );
+    assert_eq!(
+        compare_files(&write_all(&header, &navigation), &c_text, true),
+        Ok(4)
+    );
 }
 
 // ---------------------------------------------------------------------------------
