@@ -100,6 +100,13 @@ pub enum Error {
         /// The text as given.
         text: String,
     },
+    /// A word of the receiver option text of a decoder is not valid.
+    ReceiverOption {
+        /// The word as given.
+        word: String,
+        /// What is wrong.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -131,6 +138,9 @@ impl fmt::Display for Error {
             Error::NavFileKind { reason } => write!(f, "navigation file kind: {reason}"),
             Error::ObservationType { text } => {
                 write!(f, "observation type '{text}' is not valid")
+            }
+            Error::ReceiverOption { word, reason } => {
+                write!(f, "receiver option '{word}': {reason}")
             }
         }
     }

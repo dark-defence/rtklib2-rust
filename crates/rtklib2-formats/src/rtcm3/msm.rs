@@ -15,10 +15,16 @@
 //!
 //! The messages MSM1 to MSM3 (1071 to 1073 and the same in the other systems) have a
 //! decoder that reads the header only, as C does ("not supported", `src/rtcm3.c:2792-2840`):
-//! they add no record and end the epoch when the flag says so. The C option `-INVPRR`
-//! (`src/rtcm3.c:2582`, `2607`) is not ported. The time of the message is completed with the
-//! time of the decoder ([`Rtcm3Decoder::set_time`]); a decoder with no time gives an error,
-//! as for the other observation messages.
+//! they add no record and end the epoch when the flag says so. The time of the message is
+//! completed with the time of the decoder ([`Rtcm3Decoder::set_time`]); a decoder with no
+//! time gives an error, as for the other observation messages.
+//!
+//! The receiver options of [`Rtcm3Options`](super::Rtcm3Options) change two steps.
+//! `invert_phase_range_rate` (C `-INVPRR`, `src/rtcm3.c:2582`, `2607`) changes the sign of
+//! the rate of a satellite and of the fine rate of a cell in MSM7 when they are valid, so
+//! the Doppler changes its sign; MSM5 is not changed. `codes` (C `-GLss` and the like,
+//! `getcodepri`, `src/rtkcmn.c:814-840`) chooses the code of a band that takes the slot of
+//! the band in `sigindex`.
 //!
 //! BeiDou time is BDT: the decoder adds 14 s to the time of week (`src/rtcm3.c:2300`) and
 //! then completes it as GPS time, as C does. A record of another time than the earlier ones
@@ -42,7 +48,7 @@ use alloc::vec::Vec;
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::obs::CodeSelection;
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::signal::Code;
+use rtklib2_core::signal::{Code, CodeOptions};
 
 /// Number of frequency slots that hold the signals of the first priority (`NFREQ`,
 /// `src/rtklib.h:158-160`; the reference build sets 4). The one owner of the value is the
@@ -141,8 +147,14 @@ pub(crate) fn signal_code(system: System, id: u8) -> Option<Code> {
 /// slot left it has no slot (`src/rtcm3.c:2154-2157`). A signal with no code has no slot.
 /// C `getcodepri` gives 0 for a code that is not in its table, so such a code never wins.
 /// A code with no frequency index (C reads `pri_h[-1]` there) has no slot; the signal
-/// tables hold no such code.
-pub(crate) fn signal_index(system: System, codes: &[Option<Code>]) -> Vec<Option<usize>> {
+/// tables hold no such code. The priority takes the code options `options` of the decoder
+/// ([`Code::priority_with`]): a chosen code of a band wins it, and the other codes of the
+/// band have the priority 0.
+pub(crate) fn signal_index(
+    system: System,
+    codes: &[Option<Code>],
+    options: &CodeOptions,
+) -> Vec<Option<usize>> {
     let mut slots: Vec<Option<usize>> = codes
         .iter()
         .map(|code| code.and_then(|code| code.frequency_index(system)))
@@ -159,7 +171,7 @@ pub(crate) fn signal_index(system: System, codes: &[Option<Code>]) -> Vec<Option
             extended[i] = true;
             continue;
         }
-        let code_priority = code.priority(system).unwrap_or(0);
+        let code_priority = code.priority_with(system, options).unwrap_or(0);
         if code_priority > priority[frequency] {
             if best[frequency] != 0 {
                 extended[best[frequency] - 1] = true;
@@ -428,7 +440,7 @@ impl Rtcm3Decoder {
             .iter()
             .map(|&id| signal_code(system, id))
             .collect();
-        let slots = signal_index(system, &codes);
+        let slots = signal_index(system, &codes, &self.options.codes);
         let mut cell = 0;
         for (i, &id) in head.satellites.iter().enumerate() {
             let satellite = satellite_of(system, id);
@@ -574,6 +586,9 @@ struct Layout {
     cnr_step: f64,
     /// The message has the extended information and the phase range rates (MSM5, MSM7).
     rates: bool,
+    /// The option `-INVPRR` changes the sign of the rates: MSM7 only (C `src/rtcm3.c:2582`,
+    /// `2607`; `decode_msm5` has no such test).
+    invertible_rates: bool,
 }
 
 /// MSM4: `decode_msm4` (`src/rtcm3.c:2367-2419`).
@@ -586,6 +601,7 @@ const MSM4: Layout = Layout {
     cnr_bits: 6,
     cnr_step: 1.0,
     rates: false,
+    invertible_rates: false,
 };
 
 /// MSM5: `decode_msm5` (`src/rtcm3.c:2421-2487`).
@@ -604,11 +620,13 @@ const MSM6: Layout = Layout {
     cnr_bits: 10,
     cnr_step: 0.0625,
     rates: false,
+    invertible_rates: false,
 };
 
 /// MSM7: `decode_msm7` (`src/rtcm3.c:2543-2615`).
 const MSM7: Layout = Layout {
     rates: true,
+    invertible_rates: true,
     ..MSM6
 };
 
@@ -682,6 +700,7 @@ impl Rtcm3Decoder {
         frame: &Rtcm3Frame,
         head: &MsmHead,
         layout: &Layout,
+        invert_rates: bool,
     ) -> Result<MsmValues, Error> {
         let mut reader = Reader {
             cursor: Cursor::at(frame.buff(), head.end),
@@ -716,6 +735,8 @@ impl Rtcm3Decoder {
                 let field = reader.signed(RATE_BITS)?;
                 rate.push(if field == invalid_field(RATE_BITS) {
                     0.0
+                } else if invert_rates {
+                    -(f64::from(field) * RATE_STEP)
                 } else {
                     f64::from(field) * RATE_STEP
                 });
@@ -746,10 +767,10 @@ impl Rtcm3Decoder {
         if layout.rates {
             for _ in 0..cells {
                 let field = reader.signed(FINE_RATE_BITS)?;
-                fine_rate.push(
-                    (field != invalid_field(FINE_RATE_BITS))
-                        .then(|| f64::from(field) * FINE_RATE_STEP),
-                );
+                fine_rate.push((field != invalid_field(FINE_RATE_BITS)).then(|| {
+                    let fine = f64::from(field) * FINE_RATE_STEP;
+                    if invert_rates { -fine } else { fine }
+                }));
             }
         }
         Ok(MsmValues {
@@ -785,7 +806,8 @@ impl Rtcm3Decoder {
         if size > frame.bit_len() {
             return self.finish_msm(number, head.sync);
         }
-        let values = Self::read_msm_values(frame, &head, layout)?;
+        let invert_rates = layout.invertible_rates && self.options.invert_phase_range_rate;
+        let values = Self::read_msm_values(frame, &head, layout, invert_rates)?;
         self.save_msm_obs(number, system, &head, &values)?;
         self.finish_msm(number, head.sync)
     }
@@ -838,6 +860,7 @@ impl Rtcm3Decoder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::options::Rtcm3Options;
     use super::*;
     use crate::navmsg::bits::set_bitu;
     use rtklib2_core::obs::{ObsEpoch, SignalObs};
@@ -898,7 +921,11 @@ mod tests {
     #[test]
     fn one_signal_per_frequency_takes_its_index() {
         // ids 2 (1C), 10 (2W) and 23 (5Q)
-        let slots = signal_index(System::Gps, &codes(System::Gps, &[2, 10, 23]));
+        let slots = signal_index(
+            System::Gps,
+            &codes(System::Gps, &[2, 10, 23]),
+            &CodeOptions::default(),
+        );
         assert_eq!(slots, [Some(0), Some(1), Some(2)]);
     }
 
@@ -909,9 +936,17 @@ mod tests {
     #[test]
     fn the_better_signal_of_a_frequency_takes_the_index() {
         // ids 2 (1C) and 3 (1P)
-        let slots = signal_index(System::Gps, &codes(System::Gps, &[2, 3]));
+        let slots = signal_index(
+            System::Gps,
+            &codes(System::Gps, &[2, 3]),
+            &CodeOptions::default(),
+        );
         assert_eq!(slots, [Some(0), Some(NFREQ)]);
-        let slots = signal_index(System::Gps, &codes(System::Gps, &[3, 2]));
+        let slots = signal_index(
+            System::Gps,
+            &codes(System::Gps, &[3, 2]),
+            &CodeOptions::default(),
+        );
         assert_eq!(slots, [Some(NFREQ), Some(0)]);
     }
 
@@ -920,7 +955,11 @@ mod tests {
     /// no slot (`src/rtcm3.c:2154-2157`).
     #[test]
     fn extended_slots_run_out_after_three() {
-        let slots = signal_index(System::Gps, &codes(System::Gps, &[2, 3, 4, 30, 31]));
+        let slots = signal_index(
+            System::Gps,
+            &codes(System::Gps, &[2, 3, 4, 30, 31]),
+            &CodeOptions::default(),
+        );
         assert_eq!(slots, [Some(0), Some(4), Some(5), Some(6), None]);
     }
 
@@ -928,7 +967,11 @@ mod tests {
     /// BeiDou ids 5 (1S, index 4) and 24 (5X, index 2). The 1S slot is the first extended one.
     #[test]
     fn a_high_frequency_index_is_extended() {
-        let slots = signal_index(System::BeiDou, &codes(System::BeiDou, &[5, 24, 2]));
+        let slots = signal_index(
+            System::BeiDou,
+            &codes(System::BeiDou, &[5, 24, 2]),
+            &CodeOptions::default(),
+        );
         // 5X takes index 2, 2I index 0 (BeiDou B1I is index 0)
         assert_eq!(slots, [Some(NFREQ), Some(2), Some(0)]);
     }
@@ -936,7 +979,11 @@ mod tests {
     /// An id with no code has no slot and takes no part (`src/rtcm3.c:2134`).
     #[test]
     fn an_id_with_no_code_has_no_slot() {
-        let slots = signal_index(System::Gps, &codes(System::Gps, &[1, 2]));
+        let slots = signal_index(
+            System::Gps,
+            &codes(System::Gps, &[1, 2]),
+            &CodeOptions::default(),
+        );
         assert_eq!(slots, [None, Some(0)]);
     }
 
@@ -1882,5 +1929,114 @@ mod tests {
         reader.push(&SHORT_1077);
         assert!(reader.next_frame().is_none());
         assert_eq!(reader.stats().short_frames, 1);
+    }
+
+    /// Slots of the codes of `ids` in `system` with the given code options.
+    fn slots_with(system: System, ids: &[u8], chosen: &[(System, Code)]) -> Vec<Option<usize>> {
+        let mut options = CodeOptions::default();
+        for &(system, code) in chosen {
+            assert!(options.choose(system, code));
+        }
+        signal_index(system, &codes(system, ids), &options)
+    }
+
+    /// Code options change the choice of `sigindex` (`src/rtcm3.c:2140`, `getcodepri`
+    /// `src/rtkcmn.c:836`). GPS 2W (id 10) and 2X (id 17): by the table 2W wins (priority
+    /// 11 against 5); with `L2X` chosen 2X has 15 and 2W has 0, so 2W is extended (slot
+    /// `NFREQ`) and 2X takes slot 1. GPS 1C (id 2) and 1W (id 4): 1C wins by the table; with
+    /// `L1W` chosen, 1W takes slot 0. GLONASS 1C (id 2) and 1P (id 3): with `L1P` chosen, 1P
+    /// takes slot 0.
+    #[test]
+    fn code_options_choose_the_slot() {
+        assert_eq!(
+            slots_with(System::Gps, &[10, 17], &[]),
+            [Some(1), Some(NFREQ)]
+        );
+        assert_eq!(
+            slots_with(System::Gps, &[10, 17], &[(System::Gps, Code::L2X)]),
+            [Some(NFREQ), Some(1)]
+        );
+        assert_eq!(
+            slots_with(System::Gps, &[2, 4], &[(System::Gps, Code::L1W)]),
+            [Some(NFREQ), Some(0)]
+        );
+        assert_eq!(
+            slots_with(System::Glonass, &[2, 3], &[(System::Glonass, Code::L1P)]),
+            [Some(NFREQ), Some(0)]
+        );
+        // an option of another system changes nothing
+        assert_eq!(
+            slots_with(System::Gps, &[10, 17], &[(System::Qzss, Code::L2X)]),
+            [Some(1), Some(NFREQ)]
+        );
+    }
+
+    /// The decoder with `-INVPRR`.
+    fn inverting_decoder() -> Rtcm3Decoder {
+        let mut decoder = gps_decoder();
+        decoder.set_options(Rtcm3Options {
+            invert_phase_range_rate: true,
+            ..Rtcm3Options::default()
+        });
+        decoder
+    }
+
+    /// A message with the satellite rate and the fine rate of the cell given.
+    fn rate_message(kind: u8, rate: i32, fine: i32) -> Payload {
+        let number = 1070 + u16::from(kind);
+        let sat = SatFields { rate, ..SAT5 };
+        let cell = CellFields {
+            rate: fine,
+            ..same_cell(kind)
+        };
+        message(
+            number,
+            kind,
+            false,
+            515_221_000,
+            0,
+            &[(5, sat)],
+            &[2],
+            &[1],
+            &[cell],
+        )
+    }
+
+    /// `-INVPRR` negates the rate and the fine rate of MSM7 (`src/rtcm3.c:2582`, `2607`), so
+    /// the Doppler of `msm7_gives_the_values_of_the_cell` (-(100 + 0.5) * f / c) has the
+    /// other sign: 528.1310424804688 (the negation is exact).
+    #[test]
+    fn invprr_negates_the_msm7_doppler() {
+        let signal = first_signal(&mut inverting_decoder(), &rate_message(7, 100, 5000));
+        assert_eq!(signal.doppler, Some(528.131_042_480_468_8));
+    }
+
+    /// MSM5 has no such test (`src/rtcm3.c:2456-2481`): the Doppler stays.
+    #[test]
+    fn invprr_does_not_change_msm5() {
+        let signal = first_signal(&mut inverting_decoder(), &rate_message(5, 100, 5000));
+        assert_eq!(signal.doppler, Some(-528.131_042_480_468_8));
+    }
+
+    /// An invalid fine rate (-16384) gives no Doppler, with the option or without
+    /// (`src/rtcm3.c:2263`). An invalid satellite rate (-8192) stays 0 and is not negated
+    /// (`2580-2583`), so only the fine rate counts: without the option -(0 + 0.5) * f / c =
+    /// -2.6275177001953125 (a float), with it the other sign.
+    #[test]
+    fn invprr_keeps_the_invalid_values_of_msm7() {
+        let invalid_fine = rate_message(7, 100, -16_384);
+        assert_eq!(
+            first_signal(&mut inverting_decoder(), &invalid_fine).doppler,
+            None
+        );
+        assert_eq!(
+            first_signal(&mut gps_decoder(), &invalid_fine).doppler,
+            None
+        );
+        let invalid_rate = rate_message(7, -8192, 5000);
+        let plain = first_signal(&mut gps_decoder(), &invalid_rate);
+        assert_eq!(plain.doppler, Some(-2.627_517_700_195_312_5));
+        let inverted = first_signal(&mut inverting_decoder(), &invalid_rate);
+        assert_eq!(inverted.doppler, Some(2.627_517_700_195_312_5));
     }
 }

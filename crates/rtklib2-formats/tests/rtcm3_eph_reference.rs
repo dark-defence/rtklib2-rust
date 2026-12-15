@@ -6,8 +6,9 @@
 //! records of the stored 2.11 navigation file in count and in order, and the GLONASS records
 //! (message 1020) equal the records of the stored 2.11 GLONASS navigation file. The runs, the
 //! files and the line formats are in `testdata/reference/commands.txt` (public RTCM 3 files
-//! and `convbin` runs). Each assert message starts with the id of its check; search the id
-//! in this file to find the check.
+//! and `convbin` runs). The third case is the file of `testglo` with the option `-EPHALL`;
+//! the Galileo options have their own test (check E8). Each assert message starts with the
+//! id of its check; search the id in this file to find the check.
 //!
 //! The 2.11 files do not print every value. No C check for: the GPS `sva` beyond its URA
 //! index (the file has the URA in m, which maps back to the index) and `toe` as a time (the
@@ -29,9 +30,10 @@ mod convbin;
 
 use convbin::{NavValue, RINEX_VERSION, assert_gps_record, glonass_file_svh, print_bound};
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
+use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output, Rtcm3Reader};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -48,20 +50,32 @@ struct Case {
     gnav: &'static str,
     /// The time of the option `-tr` of the run: year, month, day, hour, minute, second.
     time: [f64; 6],
+    /// The receiver option text of the run (`-ro`).
+    options: &'static str,
 }
 
-const CASES: [Case; 2] = [
+const CASES: [Case; 3] = [
     Case {
         file: "rtcm/testglo.rtcm3",
         nav: "reference/testglo_211.nav",
         gnav: "reference/testglo_211.gnav",
         time: [2009.0, 12.0, 18.0, 23.0, 7.0, 0.0],
+        options: "",
     },
     Case {
         file: "rtcm/GMSD7_20121014.rtcm3",
         nav: "reference/GMSD7_20121014_211.nav",
         gnav: "reference/GMSD7_20121014_211.gnav",
         time: [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0],
+        options: "",
+    },
+    // Run o1: every 1019 and 1020 frame gives a record (19 and 19 against 15 and 12).
+    Case {
+        file: "rtcm/testglo.rtcm3",
+        nav: "reference/testglo_211_ephall.nav",
+        gnav: "reference/testglo_211_ephall.gnav",
+        time: [2009.0, 12.0, 18.0, 23.0, 7.0, 0.0],
+        options: "-EPHALL",
     },
 ];
 
@@ -80,6 +94,7 @@ fn decode(case: &Case) -> Decoded {
     reader.push(&bytes);
     let mut decoder = Rtcm3Decoder::new();
     decoder.set_time(Time::from_calendar(case.time).expect("time"));
+    decoder.set_options(Rtcm3Options::from_options(case.options).expect("options"));
     let mut decoded = Decoded {
         gps: Vec::new(),
         glonass: Vec::new(),
@@ -462,4 +477,97 @@ fn scale_fields_have_the_bits_of_the_c_literals() {
             ],
         "E7 the file tells the literal from the power"
     );
+}
+
+/// The stored list of the Galileo records of the C run with `-EPHALL -GALINAV` (o2): one
+/// record per line, see `testdata/reference/commands.txt`.
+const INAV_LIST: &str = "reference/rnx2rtcm_eph_inav_e.txt";
+/// The same for the run with `-GALFNAV` (o3).
+const FNAV_LIST: &str = "reference/rnx2rtcm_eph_fnav_e.txt";
+
+/// A line of a Galileo list: the satellite text, the time of clock and two numbers that the
+/// C file prints in the D19.12 format.
+struct ListedRecord {
+    satellite: String,
+    toc: [f64; 6],
+    iodnav: i32,
+    source: i32,
+}
+
+/// The value of a D19.12 text (`.330000000000D+02`), a whole number here.
+fn whole_number(text: &str) -> i32 {
+    let value: f64 = text
+        .trim()
+        .replace('D', "E")
+        .parse()
+        .expect("D format number");
+    assert!(value.fract() == 0.0, "E8 a number of the list is whole");
+    value as i32
+}
+
+/// The lines of a list: 61 characters each (columns 1 to 3 satellite, 5 to 23 the time of
+/// clock, 24 to 42 the IODnav, 43 to 61 the data source).
+fn read_list(file: &str) -> Vec<ListedRecord> {
+    let bytes = common::read_bytes(file);
+    let text = String::from_utf8(bytes).expect("ASCII list");
+    text.lines()
+        .map(|line| {
+            assert!(line.len() == 61, "E8 a list line has 61 characters");
+            let mut toc = [0.0; 6];
+            for (value, field) in toc.iter_mut().zip(line[4..23].split_whitespace()) {
+                *value = field.parse().expect("time field");
+            }
+            ListedRecord {
+                satellite: line[..3].to_owned(),
+                toc,
+                iodnav: whole_number(&line[23..42]),
+                source: whole_number(&line[42..61]),
+            }
+        })
+        .collect()
+}
+
+/// The Galileo records of the file of `rnx2rtcm` for the receiver options `options`.
+fn galileo_records(options: &str) -> Vec<Ephemeris> {
+    let bytes = common::read_bytes(RNX2RTCM_FILE);
+    let (frames, _) = common::read_rtcm3_frames(&bytes, bytes.len());
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_calendar(RNX2RTCM_TIME).expect("time"));
+    decoder.set_options(Rtcm3Options::from_options(options).expect("options"));
+    let mut records = Vec::new();
+    for frame in &frames {
+        if let Ok(Rtcm3Output::Navigation(NavEvent::Ephemeris(eph))) = decoder.decode_frame(frame)
+            && eph.satellite.system() == System::Galileo
+        {
+            records.push(eph);
+        }
+    }
+    records
+}
+
+/// E8 the Galileo records of the decoder with `-EPHALL -GALINAV` (only 1046, every frame)
+/// and with `-GALFNAV` (only 1045) equal the records of the C runs o2 and o3: the same
+/// count (the lists are not empty), and for each record in the same place the satellite, the
+/// time of clock to the second, the IODnav and the data source (`code`; 517 for I/NAV, 258
+/// for F/NAV, `src/rtcm3.c` lines 1369 and 1450).
+#[test]
+fn galileo_options_equal_c_records() {
+    for (options, list) in [("-EPHALL -GALINAV", INAV_LIST), ("-GALFNAV", FNAV_LIST)] {
+        let listed = read_list(list);
+        assert!(!listed.is_empty(), "E8 the C list of {options} is empty");
+        let records = galileo_records(options);
+        assert!(
+            records.len() == listed.len(),
+            "E8 the number of Galileo records of {options}"
+        );
+        for (eph, line) in records.iter().zip(&listed) {
+            assert!(
+                eph.satellite.to_string() == line.satellite,
+                "E8 the satellite"
+            );
+            assert!(same_time(eph.toc, line.toc), "E8 the time of clock");
+            assert!(eph.iode == line.iodnav, "E8 the IODnav");
+            assert!(eph.code == line.source, "E8 the data source");
+        }
+    }
 }

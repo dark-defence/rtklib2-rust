@@ -4672,3 +4672,97 @@ Check
   (src/rtklib.h line 90), in the order of C, bit for bit. The fields with an exact
   literal are not read. These values are worked out from the C source; no C program
   prints them with all bits.
+
+
+23. Runs of convbin with the receiver options of the RTCM 3 decoder
+
+This section holds the C output of 3 runs with option -EPHALL, -GALINAV or -GALFNAV, 3
+runs on a head of a file, and 3 more runs that are only described, for CI. The options
+are the text that convbin takes with -ro (app/consapp/convbin/convbin.c line 472); it
+goes to rtcm->opt (src/convrnx.c lines 190, 1317 and 1369) and convbin writes it in the
+header comment "options: <text>" (src/convrnx.c lines 359 and 360). The C options
+that the decoder reads are in src/rtcm3.c (strstr of rtcm->opt) and in getcodepri
+(src/rtkcmn.c lines 814 to 840). Tool data only. The program, its build, the run time
+mask and the line templates are in section 10; the input files and the template of the
+runs are in sections 20 and 22; this section says only what differs.
+
+Runs
+  Date of the runs: 2026-12-14. Platform: as section 3. Program: build of section 10
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The working
+  folder is the repository root. The programs are called by absolute path. <bin> and
+  <out> are as in section 10: <out> is a new empty folder outside the repository. The
+  input path is exactly the path written below (convbin writes it into the header line
+  "log:"). The log of a run goes to /dev/null: its progress line is very long.
+  -te is the end time of the head runs. The pass loop stops at the first message
+  after -te minus the tolerance (src/convrnx.c lines 776 and 1408), so the head runs
+  keep the first 9 epochs (23:59:44 to 23:59:52). The input of o2 and o3 is the file of
+  section 22; -tr is the day of its data.
+
+  o1  <bin>/convbin -r rtcm3 -tr 2009/12/18 23:07:00 -v 2.11 -od -os -oi -ro -EPHALL -o <out>/o1.obs -n <out>/testglo_211_ephall.nav -g <out>/testglo_211_ephall.gnav testdata/rtcm/testglo.rtcm3
+  o2  <bin>/convbin -r rtcm3 -tr 2026/10/27 00:00:00 -v 3.04 -ro "-EPHALL -GALINAV" -o <out>/o2.obs -n <out>/o2.nav testdata/reference/rnx2rtcm_eph.rtcm3
+  o3  <bin>/convbin -r rtcm3 -tr 2026/10/27 00:00:00 -v 3.04 -ro -GALFNAV -o <out>/o3.obs -n <out>/o3.nav testdata/reference/rnx2rtcm_eph.rtcm3
+  o4  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -te 2012/10/13 23:59:53 -v 3.04 -od -os -oi -ro -INVPRR -o <out>/GMSD7_20121014_bdt_head_invprr_304.obs -n <out>/o4.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+  o5  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -te 2012/10/13 23:59:53 -v 2.11 -od -os -oi -o <out>/GMSD7_20121014_bdt_head_211.obs -n <out>/o5.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+  o6  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -te 2012/10/13 23:59:53 -v 2.11 -od -os -oi -ro "-GL2X -RL1P" -o <out>/GMSD7_20121014_bdt_head_codes_211.obs -n <out>/o6.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+
+  Runs that are not stored (their facts are in "Facts"):
+  s1  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -ro -STA=612 -o <out>/s1.obs -n <out>/s1.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+  s2  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -ro -STA=611 -o <out>/s2.obs -n <out>/s2.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+  p4  <bin>/convbin -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -ro "-GL2X -RL1P -JL1Z -CL7I" -o <out>/p4.obs -n <out>/p4.nav testdata/rtcm/GMSD7_20121014_bdt.rtcm3
+
+  Galileo lists. F is o2 or o3, <list> is the stored file. The awk program reads the
+  navigation file after "END OF HEADER": for each record of a Galileo satellite it
+  keeps the satellite and the time of clock (line 1), the IODnav (line 2) and the data
+  source (line 6):
+    awk 'p && /^[A-Z]/{e=($0 ~ /^E/); r=0} p && e{r++; if(r==1) h=substr($0,1,23); if(r==2) i=substr($0,5,19); if(r==6) print h i substr($0,24,19)} /END OF HEADER/{p=1}' <out>/F.nav > <list>
+  Line template: 61 characters and LF. Columns 1 to 3: the satellite (E13). Columns 5
+  to 23: the time of clock "yyyy mm dd hh mm ss". Columns 24 to 42: the IODnav (D19.12
+  format). Columns 43 to 61: the data source (D19.12 format).
+
+Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
+the time of the first run; the two lists are the output of the awk program)
+  GMSD7_20121014_bdt_head_211.obs         34047   4f07fb4721d490ed037cf5fdfa77c7f84dda4b63afd5cf9965f15707fa6d8d24
+  GMSD7_20121014_bdt_head_codes_211.obs   34128   50a1b34bdc0f549ab36ab969559da04f72c7089bc872ee6337c2a432cfd39de2
+  GMSD7_20121014_bdt_head_invprr_304.obs  50004   cd959775cd56b5e7c4270cab687d23d31a8223d79420bb8673091c24f44ef105
+  rnx2rtcm_eph_fnav_e.txt                 65658   d426c9867289e439064d56f1fd5f173aa6021213600be40a4bd00712e0642418
+  rnx2rtcm_eph_inav_e.txt                 72168   55c0fa4d0b34f0be6dea758088de517ac8c85628aeece755845050409d9ce37e
+  testglo_211_ephall.gnav                 6566    ac1f2a2b9a13fbfae30bff53fd6e8045bf6b2e89d3af2c609b478d84a174656f
+  testglo_211_ephall.nav                  11924   bcd1c4b2af8d2da12f73f58a66b18df61e6aa3d093cc2f23745af19d3367e4ac
+  Not stored: o1.obs, the navigation files of o2 and o3 (about 1.3 MB each), the
+  navigation files of o4, o5 and o6, and the output of s1, s2 and p4. The logs are
+  not stored.
+
+Run time. As "Run time in the RINEX files" in section 10. A second run of o1 to o6 gives
+files equal to the stored ones after the sed command of that item (cmp status 0 for
+each of the 5 RINEX files), and the Galileo lists of a second run of o2 and o3 equal
+the stored lists byte for byte (cmp status 0). The files have only LF line ends.
+
+GPS week. As "GPS week" in section 10, with the weeks of the inputs of section 20: o1
+(testglo) and o4 to o6 (GMSD7) give the stored bytes while the clock of the computer is
+before GPS week 2585.
+
+Facts of the runs (src/rtcm3.c at the reference commit)
+  o1 -EPHALL (lines 875 to 877, 953 to 956). Every frame of 1019 and 1020 gives a
+     record: 19 GPS records and 19 GLONASS records, where the default run of t2 (section
+     20) has 15 and 12. A repeated record is written again. The header line is
+     "options: -EPHALL".
+  o2 -EPHALL -GALINAV (lines 1308, 1452 to 1454). 1045 gives nothing, 1046 gives a
+     record for every frame: 1164 Galileo records, each with data source 517
+     (I/NAV, E1 and E5b). A run with -GALINAV alone gives 1156 records.
+  o3 -GALFNAV (lines 1387, 1371 to 1373). 1046 gives nothing, 1045 gives its 1059
+     frames: 1059 Galileo records, each with data source 258 (F/NAV, E1 and E5a).
+  o4 -INVPRR (lines 2582 and 2607, decode_msm7). The Doppler value of every cell has
+     the other sign. decode_msm5 has no such test (lines 2456 to 2481).
+  o5, o6. The RINEX 2.11 writer finds the field of a signal by its code with the
+     first fitting slot (obsindex, src/rinex.c lines 2374 to 2436). With -GL2X the
+     GPS L2 and S2 values come from the signal 2X and P2 stays 2W (the code option of
+     band 2 changes the slot choice of sigindex, src/rtcm3.c lines 2126 to 2162,
+     src/rtkcmn.c lines 820 to 837); with -RL1P the GLONASS L1 and S1 come from 1P (D1
+     is blank: the signal 1P has no Doppler in this file) and C1 stays 1C. The two
+     files differ in at least one data line.
+  s1 -STA=612 (lines 283 to 285, 2328). The station id of the file is 611, so test_staid
+     returns 0 and the observation message gives -1: no observation file is made, and
+     the navigation file is written.
+  s2 -STA=611. The output equals d1 except the line "options: -STA=611".
+  p4 -GL2X -RL1P -JL1Z -CL7I with RINEX 3.04. The RINEX 3 writer finds a field by its
+     code, so the output equals d1 except the line "options: ...".
