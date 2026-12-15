@@ -12,13 +12,16 @@
 //!
 //! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
 //! a build without debug assertions (`cargo test --release`), every solution line that the engine
-//! gives for the 20 runs must be the whole text of the line of the stored `.pos` file
-//! (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of the `.pos` columns that a
-//! doc below calls information (for example the six deviations of `gps_baselen`, `multi_kin` and
-//! `multi_l3`) are held too, through the text. Rule RT does not hold, for example, the event
-//! counts, the fields of the status files and of the trace extracts that a doc below calls
-//! information, or the number of lines where the `f64` age text differs. In a debug build and on
-//! another target the number of lines with the whole C text is only printed.
+//! gives for the 19 runs that no known difference reaches must be the whole text of the line of
+//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of
+//! the `.pos` columns that a doc below calls information (for example the six deviations of
+//! `gps_baselen`, `multi_kin` and `multi_l3`) are held too, through the text. The 20th run,
+//! `multi_dop`, is not held to the text: known difference KD-RK8 of the module documentation
+//! of `rtklib2_core::rtk` changes digits of its deviations (`WHOLE_C_TEXT_EXCEPTIONS`). Rule
+//! RT does not hold, for example, the event counts, the fields of the status files and of the
+//! trace extracts that a doc below calls information, or the number of lines where the `f64`
+//! age text differs. In a debug build and on another target the number of lines with the whole
+//! C text is only printed.
 
 mod common;
 
@@ -536,10 +539,16 @@ fn print_information(
 /// `cos` of one angle into one call of `__sincos_stret`, as the `-O2` build of the C program does.
 /// A test cannot read the opt-level, so it reads `debug_assertions`: Cargo turns them off with
 /// `--release` and on without it, and no `Cargo.toml` of this workspace changes a profile. Measured
-/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 20 runs, 2307
-/// lines. K10 of `rtklib2_formats::pos` (the port keeps the covariance as `f64`, C as `float`)
-/// could change a last digit of a deviation; on these runs it changes none.
+/// with macOS 27.0.1, stable 1.100.1, release build: every solution line of the 19 runs that no
+/// known difference reaches, 2187 lines. K10 of `rtklib2_formats::pos` (the port keeps the
+/// covariance as `f64`, C as `float`) could change a last digit of a deviation; on these runs it
+/// changes none.
 const WHOLE_C_TEXT_RULE: bool = common::STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+
+/// The runs where rule RT is not applied, with the label of the known difference that changes
+/// their solution text: known difference KD-RK8 of the module documentation of
+/// `rtklib2_core::rtk` (the reference satellite) changes the deviation digits of `multi_dop`.
+const WHOLE_C_TEXT_EXCEPTIONS: [(&str, &str); 1] = [("multi_dop", "KD-RK8")];
 
 /// Information (S-R21) on every build and target: prints the number of stored solution lines
 /// of the `.pos` file of `name` whose whole text equals the `PosWriter` text of the `Ok`
@@ -561,6 +570,13 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
         "{name}: .pos lines with the whole C text (information, S-R21): {equal} of {}",
         stored.len()
     );
+    if let Some((_, label)) = WHOLE_C_TEXT_EXCEPTIONS.iter().find(|(run, _)| *run == name) {
+        println!(
+            "{name}: rule RT not applied (known difference {label} of the module documentation \
+             of `rtklib2_core::rtk`)"
+        );
+        return;
+    }
     if !WHOLE_C_TEXT_RULE {
         return;
     }
@@ -880,7 +896,13 @@ fn rtk_multi_static_agrees_with_the_c_program() {
 /// within `RTK_KINEMATIC_DEVIATION_BOUND`: the run is sound (the counts (a) and (b) of
 /// `commands.txt`, paragraph "Soundness", are 0 and 0), and a change of each diagonal value of
 /// `R` by one unit in the last place moved the deviations by at most 7.1e-4 (sdne), less than the
-/// bound. Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its
+/// bound. Rule RT is not applied to this run: known difference KD-RK8 of the module documentation
+/// of `rtklib2_core::rtk` (the reference satellite) changes some deviation digits. The week,
+/// Q, ns, age text and ratio stay rules, as does the position within its bound: the float
+/// position does not depend on the choice of the reference satellite (a change of it is a linear
+/// map of the same single differences with their covariance); only the residuals, the outlier
+/// tests of single rows and the last bits can change. The deviations stay within the bound.
+/// Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its
 /// option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_dop_agrees_with_the_c_program() {
@@ -1064,6 +1086,11 @@ fn assert_status_pairing(
 /// `!UNSOUND_RUNS.contains(&name)`.
 const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 
+/// The fields of test T1 that are information for a run, not a rule: the residuals of
+/// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
+/// documentation of `rtklib2_core::rtk`).
+const STATUS_INFORMATION: [(&str, &[&str]); 1] = [("multi_dop", &["$SAT resp", "$SAT resc"])];
+
 /// The runs of test T1 with their count of status epochs (`$POS` lines of `rtk_<run>.pos.stat`,
 /// counted in the stored files, `commands.txt`, section 14), then the counts of the target
 /// cases of section 14: the solutions with the status `Single` (Q5), the solutions with the
@@ -1109,12 +1136,19 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// nineteen runs. The test checks every run (helper `check_status_run`), prints the largest
 /// difference of each field with its epoch (information; for a run that fails, only up to its first
 /// failure), and then fails once with the list of the runs that failed; the message of each failure
-/// is printed before that list.
+/// is printed before that list. For `multi_dop` the fields "$SAT resp" and "$SAT resc" are
+/// information (`STATUS_INFORMATION`): they are residuals against the reference satellite, and
+/// known difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes that
+/// satellite; the other fields stay rules.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
     for (name, epochs, singles, dgps, rejects) in STATUS_RUNS {
-        let mut largest = FieldLargest::default();
+        let information = STATUS_INFORMATION
+            .iter()
+            .find(|(run, _)| *run == name)
+            .map_or(&[][..], |(_, fields)| *fields);
+        let mut largest = FieldLargest::with_information(information);
         let checked = catch_unwind(AssertUnwindSafe(|| {
             check_status_run(name, epochs, singles, dgps, rejects, &mut largest);
         }));

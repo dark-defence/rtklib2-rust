@@ -142,6 +142,25 @@
 //! Doppler test never runs on the second slot (771), and a loss-of-lock flag of the second
 //! slot of a base epoch that pairs with several rover epochs is read again at each of them
 //! (685).
+//!
+//! KD-RK7: with the ionosphere-free combination, a satellite counts as slipped for the choice
+//! of the reference satellite when a slip flag is set on slot 0 or on the second slot of the
+//! combination. C reads only slot 0 (`src/rtkpos.c:1263`), but resets the bias on a slip of
+//! either slot (865-868).
+//!
+//! KD-RK8: the reference satellite of a group is the highest valid satellite without a slip;
+//! only when every valid satellite has a slip is it the highest valid one. In C a satellite
+//! with a slip stays the reference when it is the first valid one and no later one is as
+//! high (`src/rtkpos.c:1262-1264`), against its own comment "skip sat with slip unless no
+//! other valid sat". The float position does not depend on the reference; the residuals, the
+//! outlier test of each row and the last digit of a deviation can.
+//!
+//! KD-RK9: with the ionosphere-free combination, the half-cycle variance (0.01 m2) is added
+//! when the half-cycle flag is set on slot 0 or on the second slot of the combination. C
+//! reads only slot 0 (`src/rtkpos.c:1393-1394`).
+//!
+//! KD-RK10: the half-cycle variance is also added for a flag of the base record, once for
+//! each receiver with the flag. C reads only the rover record (`src/rtkpos.c:1393-1394`).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
