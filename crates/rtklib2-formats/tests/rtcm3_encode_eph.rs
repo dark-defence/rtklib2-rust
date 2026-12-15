@@ -9,9 +9,11 @@
 
 mod common;
 
+use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
+use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rinex::read_nav;
-use rtklib2_formats::rtcm3::Rtcm3Encoder;
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Output};
 use std::collections::BTreeMap;
 
 /// The navigation file of the C run.
@@ -54,6 +56,23 @@ const LEFT_OVER_NUMBER: u16 = 1046;
 /// Bit of a frame (header of 24 bits, then the message) that holds `ln` of 1020: the
 /// message bit 230 (RTCM 10403 field order, `src/rtcm3e.c:938-962`).
 const LN_FRAME_BIT: usize = 24 + 230;
+
+/// Bit of a frame that holds `Cn_a` of 1020: the message bit 24.
+const CN_A_FRAME_BIT: usize = 24 + 24;
+
+/// Bit of a frame that holds the 2 bits `M` of 1020: the message bits 279 and 280, after the
+/// 11 bits `NT` at 268 to 278.
+const M_FRAME_BIT: usize = 24 + 279;
+
+/// Bit of a frame that holds the 11 bits `NT` of 1020: the message bits 268 to 278.
+const NT_FRAME_BIT: usize = 24 + 268;
+
+/// The day numbers `NT` of the frames: day 1031 of the 4-year cycle that starts in 2024
+/// (366 + 365 + 300) is the day 2026-10-27 of the navigation file; 1032 is the next day.
+const FILE_NT: [usize; 2] = [1031, 1032];
+
+/// A time on the day of the navigation file, for the decoder.
+const FILE_TIME: [f64; 6] = [2026.0, 10.0, 27.0, 0.0, 0.0, 0.0];
 
 /// Bytes of the CRC at the end of a frame.
 const CRC_BYTES: usize = 3;
@@ -210,4 +229,53 @@ fn eph_frames_equal_c_rnx2rtcm() {
         .collect();
     println!("left over: {}", left.len());
     assert_eq!(left, vec![LEFT_OVER_NUMBER; LEFT_OVER], "left-over frames");
+}
+
+/// The 450 C frames of 1020 decode with `M` from its own field and `ln` from the bit 3 of the
+/// health. Expected values are read by hand from the frame bits: `NT` (message bits 268 to
+/// 278) is the day number 1031 or 1032 in each frame, `M` (279 and 280) is 0 in each frame,
+/// and the frame has `Cn_a` at the message bit 24 and `ln` at the bit 230. C would read `M`
+/// from the top bits of `NT`: 1031 >> 9 = 1032 >> 9 = 2, so the flags bits 7 and 8 would be
+/// 2 in each frame.
+#[test]
+fn c_glonass_frames_decode_with_their_own_m_and_ln() {
+    let bytes = common::read_bytes("reference/rnx2rtcm_eph.rtcm3");
+    let (frames, _) = common::read_rtcm3_frames(&bytes, bytes.len());
+    let bits = |bytes: &[u8], first: usize, len: usize| {
+        (first..first + len).fold(0_usize, |v, i| {
+            (v << 1) | usize::from(common::bit_of(bytes, i))
+        })
+    };
+    let mut count = 0;
+    for frame in frames.iter().filter(|f| f.number() == GLONASS_NUMBER) {
+        let frame_bytes = frame.to_bytes();
+        let nt = bits(&frame_bytes, NT_FRAME_BIT, 11);
+        assert!(FILE_NT.contains(&nt), "frame {count}: NT {nt}");
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar(FILE_TIME).expect("time"));
+        let Ok(Rtcm3Output::Navigation(NavEvent::GlonassEphemeris(eph))) =
+            decoder.decode_frame(frame)
+        else {
+            panic!("frame {count}: no GLONASS record");
+        };
+        let m = bits(&frame_bytes, M_FRAME_BIT, 2);
+        assert_eq!(m, 0, "frame {count}: M");
+        assert_eq!(
+            ((eph.flags.unwrap() >> 7) & 3) as usize,
+            m,
+            "frame {count}: flags M"
+        );
+        assert_eq!(
+            (eph.svh >> 3) & 1,
+            u32::from(common::bit_of(&frame_bytes, LN_FRAME_BIT)),
+            "frame {count}: ln"
+        );
+        assert_eq!(
+            (eph.svh >> 2) & 1,
+            u32::from(common::bit_of(&frame_bytes, CN_A_FRAME_BIT)),
+            "frame {count}: Cn_a"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 450, "C 1020 frames");
 }
