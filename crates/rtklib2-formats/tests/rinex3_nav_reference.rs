@@ -932,7 +932,7 @@ fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
 #[test]
 fn sbas_records_are_kept() {
     // Time of the frame: Tuesday 00:14:00 of the GPS week of the time of clock.
-    let sbas = glonass_values(173640.0, 0.0, 3.0);
+    let sbas = glonass_values(173640.0, 2.0, 3.0);
     let text = [
         header3("3.04"),
         record3("S20", "2026 10 27 00 15 00", &sbas[..15]),
@@ -953,7 +953,7 @@ fn sbas_records_are_kept() {
     assert_eq!(seph.acceleration, [0.0; 3]);
     // `uraindex` of 3.0: the first value of `ura_eph` at or above it is 3.4, index 1
     // (`src/rinex.c:141`, `:209-213`).
-    assert_eq!((seph.svh, seph.sva), (0, 1));
+    assert_eq!((seph.svh, seph.sva), (2, 1));
 
     let text = [
         version_line("2.10", "H: SBAS NAV DATA"),
@@ -1530,6 +1530,11 @@ fn file_types_and_the_system_letter() {
         let satellites: Vec<Satellite> =
             nav.sbas_ephemerides().iter().map(|e| e.satellite).collect();
         assert_eq!(satellites, kept, "PRN {prn}");
+        // `adjweek` (`src/rinex.c:161-167`): 900 s in the week of the Saturday `toc` is more
+        // than half a week before it, so `tof` is one week later.
+        let tofs: Vec<Time> = nav.sbas_ephemerides().iter().map(|e| e.tof).collect();
+        let tof = calendar([2005.0, 4.0, 3.0, 0.0, 15.0, 0.0]);
+        assert_eq!(tofs, vec![tof; kept.len()], "PRN {prn}");
     }
     // RINEX 2 N file with the system letter M: records are read and not kept.
     let mixed = [header("2.11", "N: GPS NAV DATA     M"), gps.clone()].concat();

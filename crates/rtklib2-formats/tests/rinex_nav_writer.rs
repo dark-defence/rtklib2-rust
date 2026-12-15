@@ -222,7 +222,8 @@ fn header_from_text(
     header
 }
 
-/// Text of header, Kepler records, then GLONASS records, as a converter writes one file.
+/// Text of header, Kepler records, GLONASS records, then SBAS records, as a converter
+/// writes one file.
 fn write_all(header: &NavHeader, navigation: &Navigation) -> String {
     let mut out = String::new();
     assert!(write_nav_header(&mut out, header).expect("header"));
@@ -286,10 +287,10 @@ fn round_trip_c_files() {
     round_trip_kind("ubx_20080526_211.hnav", NavFileKind::Sbas, &ALL_SYSTEMS);
 }
 
-/// Runs u10 and u11 (section 19 of `testdata/reference/commands.txt`): C `convbin -r
-/// rinex` reads a stored navigation file with `readrnxnavb` and `decode_seph`
-/// (`src/rinex.c:1367-1398`, `:1400-1480`) and writes its SBAS records. This reader and
-/// the writer give the same files.
+/// Runs u10 and u11 (section 19 of `testdata/reference/commands.txt`): C
+/// `convbin -r rinex` reads a stored navigation file with `readrnxnavb` and
+/// `decode_seph` (`src/rinex.c:1367-1398`, `:1400-1480`) and writes its SBAS records.
+/// This reader and the writer give the same files.
 #[test]
 fn sbas_records_read_from_rinex_equal_c() {
     // u10: the RINEX 3.04 file of u1 (records `S29`, `S37`) to the RINEX 2.11 SBAS file.
