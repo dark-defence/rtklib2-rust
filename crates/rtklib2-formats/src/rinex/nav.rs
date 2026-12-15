@@ -269,7 +269,8 @@ enum Decoded {
 /// Ported from `readrnxnav` (`src/rinex.c:1531`) around `readrnxnavb` (`src/rinex.c:1400`),
 /// which calls `decode_eph` (`src/rinex.c:1197`), `decode_geph` (`src/rinex.c:1307`) and
 /// `decode_seph` (`src/rinex.c:1367`), and from `readrnxh` (`src/rinex.c:657`) with
-/// `decode_navh` (`src/rinex.c:523`) for the header. C then runs `uniqnav` (`src/rtkcmn.c:3087`) over the records of all files.
+/// `decode_navh` (`src/rinex.c:523`) for the header. C then runs `uniqnav`
+/// (`src/rtkcmn.c:3087`) over the records of all files.
 ///
 /// The result is a [`Navigation`] with the Kepler records (GPS, Galileo, BeiDou, QZSS and
 /// NavIC), the GLONASS records and the SBAS records of the file, and the Klobuchar

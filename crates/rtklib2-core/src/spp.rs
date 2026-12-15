@@ -258,8 +258,8 @@ pub struct SppOptions {
     /// order and repeated entries have no meaning. `System::Sbas` changes nothing:
     /// [`Navigation::satellite_state`] gives no state for an SBAS satellite (the store keeps SBAS
     /// records, see [`Navigation::insert_sbas`], and can hold a Kepler record of an SBAS
-    /// satellite, but `select` finds none for SBAS), so no SBAS satellite is used. Without GPS in the list the clock of GPS is not estimated: see
-    /// [`Solution::time_offsets`].
+    /// satellite, but `select` finds none for SBAS), so no SBAS satellite is used. Without GPS
+    /// in the list the clock of GPS is not estimated: see [`Solution::time_offsets`].
     pub systems: Vec<System>,
     /// Receiver autonomous integrity monitoring, fault detection and exclusion (the C option
     /// `pos1-posopt5`, `posopt[4]`). Default: `false`, as in C.

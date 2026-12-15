@@ -1,8 +1,8 @@
 //! Tests of RINEX navigation writer (`rtklib2_formats::rinex::write_nav`).
 //!
 //! Sources of expected values:
-//! - the stored C navigation files of runs u1 to u4 and the SBAS navigation file of run u6
-//!   (`testdata/reference/ubx_20080526_304.nav`, `_211.nav`, `_u3.nav`, `_u4.nav`,
+//! - the stored C navigation files of runs u1 to u4 and the SBAS navigation file of run
+//!   u6 (`testdata/reference/ubx_20080526_304.nav`, `_211.nav`, `_u3.nav`, `_u4.nav`,
 //!   `_211.hnav`; section 19 of `testdata/reference/commands.txt`): test
 //!   `round_trip_c_files`;
 //! - the C files of runs u10 and u11 of that section, where `convbin` reads a stored
@@ -286,10 +286,10 @@ fn round_trip_c_files() {
     round_trip_kind("ubx_20080526_211.hnav", NavFileKind::Sbas, &ALL_SYSTEMS);
 }
 
-/// Runs u10 and u11 (section 19 of `testdata/reference/commands.txt`): C `convbin -r rinex`
-/// reads a stored navigation file with `readrnxnavb` and `decode_seph`
-/// (`src/rinex.c:1367-1398`, `:1400-1480`) and writes its SBAS records. This reader and the
-/// writer give the same files.
+/// Runs u10 and u11 (section 19 of `testdata/reference/commands.txt`): C `convbin -r
+/// rinex` reads a stored navigation file with `readrnxnavb` and `decode_seph`
+/// (`src/rinex.c:1367-1398`, `:1400-1480`) and writes its SBAS records. This reader and
+/// the writer give the same files.
 #[test]
 fn sbas_records_read_from_rinex_equal_c() {
     // u10: the RINEX 3.04 file of u1 (records `S29`, `S37`) to the RINEX 2.11 SBAS file.
