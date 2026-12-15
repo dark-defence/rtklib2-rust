@@ -34,8 +34,8 @@ use super::atmosphere::{
 };
 use super::filter::Measurement;
 use super::slip::{
-    IonoFreeCombination, LLI_HALFC, LLI_SLIP, iono_free_slot, slot_frequency, state_frequencies,
-    track_for, used_frequencies,
+    IonoFreeCombination, LLI_HALFC, LLI_SLIP, slot_flag, slot_frequency, state_frequencies,
+    track_for,
 };
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States, Tracks};
 use super::update::{MIN_POSITION_NORM, baseline_length, baseline_vector};
@@ -679,25 +679,6 @@ fn observed(input: &DoubleDifferenceInput, j: usize, frq: usize, code: bool) -> 
     let rover = input.rover.get(iu)?.residual(code, frq)?;
     let base = input.base.get(ir)?.residual(code, frq)?;
     (rover != 0.0 && base != 0.0).then_some((rover, base))
-}
-
-/// Whether a bit of `mask` is set in the flags of the slot `frq`, or with the ionosphere-free
-/// combination in the flags of its second slot ([`iono_free_slot`]). `flags` gives the flags
-/// of a slot. C reads the slot `frq` only (`src/rtkpos.c:1263`, 1393-1394); known differences
-/// KD-RK7 and KD-RK9 of the module documentation of `rtklib2_core::rtk`.
-fn slot_flag(
-    options: &RtkOptions,
-    system: System,
-    frq: usize,
-    mask: u8,
-    flags: impl Fn(usize) -> u8,
-) -> bool {
-    let second = (options.ionosphere == RtkIonosphere::IonoFree)
-        .then(|| iono_free_slot(used_frequencies(options), system));
-    [Some(frq), second]
-        .into_iter()
-        .flatten()
-        .any(|slot| flags(slot) & mask != 0)
 }
 
 /// The index in `pairs` of the reference satellite of a group, if any. C: `src/rtkpos.c:1258-1266`.

@@ -101,6 +101,25 @@ pub(super) fn iono_free_slot(frequencies: usize, system: System) -> usize {
     }
 }
 
+/// Whether a bit of `mask` is set in the flags of the slot `slot`, or with the ionosphere-free
+/// combination in the flags of its second slot ([`iono_free_slot`]). `flags` gives the flags
+/// of a slot. C reads the slot only (`src/rtkpos.c:1263`, 1393-1394, 1494-1495); known
+/// differences KD-RK2, KD-RK7 and KD-RK9 of the module documentation of `rtklib2_core::rtk`.
+pub(super) fn slot_flag(
+    options: &RtkOptions,
+    system: System,
+    slot: usize,
+    mask: u8,
+    flags: impl Fn(usize) -> u8,
+) -> bool {
+    let second = (options.ionosphere == RtkIonosphere::IonoFree)
+        .then(|| iono_free_slot(used_frequencies(options), system));
+    [Some(slot), second]
+        .into_iter()
+        .flatten()
+        .any(|slot| flags(slot) & mask != 0)
+}
+
 /// The slots that the slip tests read for a satellite of `system`, in ascending order: the
 /// used frequencies (C `opt.nf`; the loops of `src/rtkpos.c:659`, 682, 734-737, 769 and 815),
 /// and with the ionosphere-free combination also its second slot ([`iono_free_slot`]). With

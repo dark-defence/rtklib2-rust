@@ -40,8 +40,8 @@
 use super::atmosphere::{update_ionosphere, update_troposphere};
 use super::slip::{
     IonoFreeCombination, LLI_HALFC, LLI_SLIP, detect_code_change, detect_doppler,
-    detect_geometry_free, detect_loss_of_lock, iono_free_slot, single_difference, slip_slots,
-    slot_frequency, state_frequencies, track_for, used_frequencies,
+    detect_geometry_free, detect_loss_of_lock, single_difference, slip_slots, slot_flag,
+    slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
@@ -325,7 +325,6 @@ pub(super) fn update_biases(
 ) {
     let options = input.options;
     // C uses `opt.nf` at 815, 866, 892 and in the detectors, and `NF(opt)` at 835 and 840
-    let used = used_frequencies(options);
     let nf = state_frequencies(options);
     let iono_free = options.ionosphere == RtkIonosphere::IonoFree;
     let tt = input.tt;
@@ -388,12 +387,11 @@ pub(super) fn update_biases(
             // C order: prn[0]*prn[0]*fabs(tt), 862
             states.add_variance(key, options.bias_noise * options.bias_noise * tt.abs());
             let track = track_for(tracks, *satellite, options);
-            let mut slip = track.slip[k];
-            if iono_free {
-                // the slip of the second slot of the combination (865-868)
-                slip |= track.slip[iono_free_slot(used, satellite.system())];
-            }
-            if slip & LLI_SLIP == 0 && track.reject_count[k] < MAX_REJECTS {
+            // a slip of the second slot of the combination counts too (865-868)
+            let slip = slot_flag(options, satellite.system(), k, LLI_SLIP, |slot| {
+                track.slip[slot]
+            });
+            if !slip && track.reject_count[k] < MAX_REJECTS {
                 continue; // 869
             }
             // reset the bias after a slip or an outlier: the value is 0.0, the variance stays

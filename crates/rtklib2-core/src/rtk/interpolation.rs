@@ -42,9 +42,9 @@
 //! interpolated NaN residuals are NaN. No function here panics.
 
 use super::residuals::{ZeroDifference, nonzero, zero_difference};
-use super::slip::{DTTOL, LLI_SLIP, iono_free_slot, state_frequencies, used_frequencies};
+use super::slip::{DTTOL, LLI_SLIP, slot_flag, state_frequencies};
 use super::state::ObsRecord;
-use super::{Receiver, RtkIonosphere, RtkOptions};
+use super::{Receiver, RtkOptions};
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
 use crate::time::Time;
@@ -222,13 +222,9 @@ fn combine(
 /// `src/rtkpos.c:1494-1495`, which reads slot 0 only with the ionosphere-free combination
 /// (`nf` is 1). Here the flag of the second slot of the combination counts too (KD-RK2).
 fn slipped(record: &ObsRecord, slot: usize, options: &RtkOptions) -> bool {
-    let flag = |slot: usize| record.lli.get(slot).is_some_and(|lli| lli & LLI_SLIP != 0);
-    if options.ionosphere == RtkIonosphere::IonoFree {
-        let second = iono_free_slot(used_frequencies(options), record.satellite.system());
-        flag(0) || flag(second)
-    } else {
-        flag(slot)
-    }
+    slot_flag(options, record.satellite.system(), slot, LLI_SLIP, |slot| {
+        record.lli[slot]
+    })
 }
 
 /// One residual of C 1494-1499: no value when either value is missing or `slip` is set, else
