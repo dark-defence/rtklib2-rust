@@ -36,9 +36,9 @@
 //! interpolated NaN residuals are NaN. No function here panics.
 
 use super::residuals::{ZeroDifference, nonzero, zero_difference};
-use super::slip::{DTTOL, LLI_SLIP, state_frequencies};
+use super::slip::{DTTOL, LLI_SLIP, iono_free_slot, state_frequencies, used_frequencies};
 use super::state::ObsRecord;
-use super::{Receiver, RtkOptions};
+use super::{Receiver, RtkIonosphere, RtkOptions};
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
 use crate::time::Time;
@@ -156,6 +156,7 @@ pub(super) fn interpolate_base(
         (&previous.records, &saved_differences),
         state_frequencies(input.options), // 1482
         (tt, ttb),
+        input.options,
     );
     if ttb.abs() < tt.abs() { ttb } else { tt } // 1502
 }
@@ -164,28 +165,36 @@ pub(super) fn interpolate_base(
 ///
 /// `records` and `current` are the current base records and their zero differences;
 /// `saved_records` and `saved` are the same for the saved epoch. `slots` is the number of
-/// slots of the phase and of the code (C `nf`). For each current record with a saved record of
-/// the same satellite (the first one, 1486-1488), for each slot `f` below `slots`: the phase
-/// and the code of the slot get the value of [`interpolate`], or no value when one of the two
-/// is missing or the slip bit is set in `lli[f]` of either record (1494-1496). A record
-/// without a saved record, and the slots from `slots` on, do not change. `times` is `(tt,
-/// ttb)`: the time differences of the rover to the current and to the saved epoch.
+/// slots of the phase and of the code (C `nf`). For each current record, for each slot `f`
+/// below `slots`: the phase gets the value of [`interpolate`], or no value when one of the two
+/// is missing or the slip bit is set in either record ([`slipped`], 1494-1495). The code gets
+/// the same value, or no value when one of the two is missing; a slip bit does not clear it
+/// (KD-RK3). A record without a saved record of its satellite gets no value in every slot
+/// (KD-RK4). The slots from `slots` on do not change. `times` is `(tt, ttb)`: the time
+/// differences of the rover to the current and to the saved epoch.
 fn combine(
     records: &[ObsRecord],
     current: &mut [ZeroDifference],
     (saved_records, saved): (&[ObsRecord], &[ZeroDifference]),
     slots: usize,
     times: (f64, f64),
+    options: &RtkOptions,
 ) {
     for (record, difference) in records.iter().zip(current.iter_mut()) {
-        let Some(j) = saved_records
+        let found = saved_records
             .iter()
             .position(|saved_record| saved_record.satellite == record.satellite)
-        else {
-            continue; // 1488
-        };
-        let (Some(saved_record), Some(saved_difference)) = (saved_records.get(j), saved.get(j))
-        else {
+            .and_then(|j| Some((saved_records.get(j)?, saved.get(j)?)));
+        let Some((saved_record, saved_difference)) = found else {
+            for (phase, code) in difference
+                .phase
+                .iter_mut()
+                .zip(difference.code.iter_mut())
+                .take(slots)
+            {
+                *phase = None; // KD-RK4
+                *code = None;
+            }
             continue;
         };
         let values = difference
@@ -193,13 +202,26 @@ fn combine(
             .iter_mut()
             .zip(difference.code.iter_mut())
             .zip(saved_difference.phase.iter().zip(&saved_difference.code))
-            .zip(record.lli.iter().zip(&saved_record.lli))
+            .enumerate()
             .take(slots);
-        for (((phase, code), (saved_phase, saved_code)), (lli, saved_lli)) in values {
-            let slip = (lli | saved_lli) & LLI_SLIP != 0; // 1494-1495
+        for (slot, ((phase, code), (saved_phase, saved_code))) in values {
+            let slip = slipped(record, slot, options) || slipped(saved_record, slot, options);
             *phase = merge(*phase, *saved_phase, slip, times);
-            *code = merge(*code, *saved_code, slip, times);
+            *code = merge(*code, *saved_code, false, times);
         }
+    }
+}
+
+/// The slip flag of a state slot of one record. C: `obs[i].LLI[k%nf] & LLI_SLIP`,
+/// `src/rtkpos.c:1494-1495`, which reads slot 0 only with the ionosphere-free combination
+/// (`nf` is 1). Here the flag of the second slot of the combination counts too (KD-RK2).
+fn slipped(record: &ObsRecord, slot: usize, options: &RtkOptions) -> bool {
+    let flag = |slot: usize| record.lli.get(slot).is_some_and(|lli| lli & LLI_SLIP != 0);
+    if options.ionosphere == RtkIonosphere::IonoFree {
+        let second = iono_free_slot(used_frequencies(options), record.satellite.system());
+        flag(0) || flag(second)
+    } else {
+        flag(slot)
     }
 }
 
@@ -561,6 +583,15 @@ mod tests {
     /// record and the given slots; the current values are (1, 10) phase and (2, 20) code, the
     /// saved ones (3, 30) and (4, 40).
     fn combined(lli: [u8; 4], saved_lli: [u8; 4], slots: usize) -> ZeroDifference {
+        combined_with(lli, saved_lli, slots, &RtkOptions::default())
+    }
+
+    fn combined_with(
+        lli: [u8; 4],
+        saved_lli: [u8; 4],
+        slots: usize,
+        options: &RtkOptions,
+    ) -> ZeroDifference {
         let records = records_of(&[1], lli);
         let saved_records = records_of(&[1], saved_lli);
         let mut current = one([1.0, 10.0], [2.0, 20.0]);
@@ -571,6 +602,7 @@ mod tests {
             (&saved_records, &saved),
             slots,
             times(),
+            options,
         );
         current.remove(0)
     }
@@ -589,25 +621,52 @@ mod tests {
         assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// C 1494-1496: a slip bit in `lli[1]` of the current record gives no value for the
-    /// phase and the code of slot 1; slot 0 is interpolated. The half-cycle bit (2) is not a
-    /// slip.
+    /// C 1494-1495: a slip bit in `lli[1]` of the current record gives no phase in slot 1;
+    /// slot 0 is interpolated. The code of slot 1 is interpolated too (the flag belongs to the
+    /// phase, KD-RK3). The half-cycle bit (2) is not a slip. The values are exact: slot 1 code
+    /// is (30*20 + 30*40)/60 = 30.
     #[test]
-    fn a_slip_of_the_current_record_clears_the_slot() {
+    fn a_slip_of_the_current_record_clears_the_phase_only() {
         let out = combined([0, LLI_SLIP, 0, 0], [0; 4], 2);
         assert_eq!(out.phase, [Some(2.0), None, None, None]);
-        assert_eq!(out.code, [Some(3.0), None, None, None]);
+        assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
         let half_cycle = combined([0, 2, 0, 0], [0; 4], 2);
         assert_eq!(half_cycle.phase, [Some(2.0), Some(20.0), None, None]);
         assert_eq!(half_cycle.code, [Some(3.0), Some(30.0), None, None]);
     }
 
-    /// C 1495-1496: the same for a slip bit of the saved record.
+    /// C 1495: the same for a slip bit of the saved record in slot 0: no phase, the code is
+    /// (30*2 + 30*4)/60 = 3.
     #[test]
-    fn a_slip_of_the_saved_record_clears_the_slot() {
+    fn a_slip_of_the_saved_record_clears_the_phase_only() {
         let out = combined([0; 4], [LLI_SLIP, 0, 0, 0], 2);
         assert_eq!(out.phase, [None, Some(20.0), None, None]);
-        assert_eq!(out.code, [None, Some(30.0), None, None]);
+        assert_eq!(out.code, [Some(3.0), Some(30.0), None, None]);
+    }
+
+    /// C 1482 and 1494-1495 with the ionosphere-free combination (one slot, GPS, 2
+    /// frequencies, so the second slot is 1): a slip bit in slot 1 of the saved record clears
+    /// the phase of slot 0 (KD-RK2); the code of slot 0 is interpolated; a flag in slot 2 is
+    /// not read; with no flag both are interpolated.
+    #[test]
+    fn with_the_combination_the_flags_of_both_slots_count() {
+        let options = RtkOptions {
+            ionosphere: RtkIonosphere::IonoFree,
+            frequencies: 2,
+            ..RtkOptions::default()
+        };
+        let saved_slip = combined_with([0; 4], [0, LLI_SLIP, 0, 0], 1, &options);
+        assert_eq!(saved_slip.phase, [None, Some(10.0), None, None]);
+        assert_eq!(saved_slip.code, [Some(3.0), Some(20.0), None, None]);
+        let current_slip = combined_with([0, LLI_SLIP, 0, 0], [0; 4], 1, &options);
+        assert_eq!(current_slip.phase, [None, Some(10.0), None, None]);
+        let first_slip = combined_with([LLI_SLIP, 0, 0, 0], [0; 4], 1, &options);
+        assert_eq!(first_slip.phase, [None, Some(10.0), None, None]);
+        let other_slot = combined_with([0, 0, LLI_SLIP, 0], [0; 4], 1, &options);
+        assert_eq!(other_slot.phase, [Some(2.0), Some(10.0), None, None]);
+        let no_flag = combined_with([0; 4], [0; 4], 1, &options);
+        assert_eq!(no_flag.phase, [Some(2.0), Some(10.0), None, None]);
+        assert_eq!(no_flag.code, [Some(3.0), Some(20.0), None, None]);
     }
 
     /// C 1494: a missing value on either side gives no value, for each kind (the current phase,
@@ -626,7 +685,14 @@ mod tests {
             code: [Some(4.0), None, Some(7.0), None],
             ..ZeroDifference::default()
         }];
-        combine(&records, &mut current, (&saved_records, &saved), 3, times());
+        combine(
+            &records,
+            &mut current,
+            (&saved_records, &saved),
+            3,
+            times(),
+            &RtkOptions::default(),
+        );
         // slot 0: the current phase is missing; slot 1: the saved code is missing; slot 2: the
         // saved phase and the current code are missing
         assert_eq!(current[0].phase, [None, Some(20.0), None, None]);
@@ -641,11 +707,11 @@ mod tests {
         assert_eq!(merge(Some(1.0), Some(-3.0), false, (-1.0, 1.0)), Some(-1.0));
     }
 
-    /// C 1485-1488: a current record without a saved record of its satellite does not
-    /// change, and the saved record is found by its satellite, not by its place. The current
-    /// records are G01 and G02, the saved ones G02 and G03.
+    /// A current record without a saved record of its satellite has no residual in the slots
+    /// that C reads (KD-RK4); the saved record is found by its satellite, not by its place.
+    /// The current records are G01 and G02, the saved ones G02 and G03.
     #[test]
-    fn a_satellite_without_a_saved_record_does_not_change() {
+    fn a_satellite_without_a_saved_record_has_no_residual() {
         let records = records_of(&[1, 2], [0; 4]);
         let saved_records = records_of(&[2, 3], [0; 4]);
         let mut current = alloc::vec![
@@ -656,41 +722,18 @@ mod tests {
             difference([3.0, 30.0], [4.0, 40.0]),
             difference([500.0, 500.0], [500.0, 500.0])
         ];
-        combine(&records, &mut current, (&saved_records, &saved), 2, times());
-        assert_eq!(current[0], difference([1.0, 10.0], [2.0, 20.0]));
+        let options = RtkOptions::default();
+        combine(
+            &records,
+            &mut current,
+            (&saved_records, &saved),
+            2,
+            times(),
+            &options,
+        );
+        assert_eq!(current[0], missing());
         assert_eq!(current[1].phase, [Some(2.0), Some(20.0), None, None]);
         assert_eq!(current[1].code, [Some(3.0), Some(30.0), None, None]);
-    }
-
-    /// C 1482 and 1494-1495 with the ionosphere-free combination (one slot): all the options
-    /// of the function are on in one call: a satellite with a saved record and one without,
-    /// a slip bit in `lli[1]` of both records (not read), the residuals of both kinds, and a
-    /// second satellite whose saved record has the slip bit in `lli[0]` (read). Only slot 0
-    /// changes; slot 1 keeps its values.
-    #[test]
-    fn with_one_slot_only_the_first_slot_and_its_flag_count() {
-        let mut records = records_of(&[1, 2, 3], [0, LLI_SLIP, 0, 0]);
-        let mut saved_records = records_of(&[1, 2], [0, LLI_SLIP, 0, 0]);
-        saved_records[1].lli[0] = LLI_SLIP;
-        records[2].lli = [0; 4];
-        let mut current = alloc::vec![
-            difference([1.0, 10.0], [2.0, 20.0]),
-            difference([1.0, 10.0], [2.0, 20.0]),
-            difference([1.0, 10.0], [2.0, 20.0])
-        ];
-        let saved = alloc::vec![
-            difference([3.0, 30.0], [4.0, 40.0]),
-            difference([3.0, 30.0], [4.0, 40.0])
-        ];
-        combine(&records, &mut current, (&saved_records, &saved), 1, times());
-        // G01: slot 0 interpolated, the flag of slot 1 is not read, slot 1 keeps its values
-        assert_eq!(current[0].phase, [Some(2.0), Some(10.0), None, None]);
-        assert_eq!(current[0].code, [Some(3.0), Some(20.0), None, None]);
-        // G02: the slip bit of the saved record in slot 0 clears slot 0, slot 1 is kept
-        assert_eq!(current[1].phase, [None, Some(10.0), None, None]);
-        assert_eq!(current[1].code, [None, Some(20.0), None, None]);
-        // G03: no saved record
-        assert_eq!(current[2], difference([1.0, 10.0], [2.0, 20.0]));
     }
 
     /// C 1494 and 1499: a NaN residual is not "no value". A NaN current or saved residual
@@ -701,7 +744,14 @@ mod tests {
         let records = records_of(&[1], [0; 4]);
         let mut current = alloc::vec![difference([nan, 10.0], [2.0, nan])];
         let saved = alloc::vec![difference([3.0, nan], [nan, 40.0])];
-        combine(&records, &mut current, (&records, &saved), 2, times());
+        combine(
+            &records,
+            &mut current,
+            (&records, &saved),
+            2,
+            times(),
+            &RtkOptions::default(),
+        );
         for value in [
             current[0].phase[0],
             current[0].phase[1],
@@ -730,7 +780,14 @@ mod tests {
             code: [Some(4.0), Some(40.0), None, Some(80.0)],
             ..ZeroDifference::default()
         }];
-        combine(&records, &mut current, (&records, &saved), 2, times());
+        combine(
+            &records,
+            &mut current,
+            (&records, &saved),
+            2,
+            times(),
+            &RtkOptions::default(),
+        );
         assert_eq!(
             current[0].phase,
             [Some(2.0), Some(20.0), Some(5.0), Some(6.0)]
