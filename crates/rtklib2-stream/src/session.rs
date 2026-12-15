@@ -154,8 +154,6 @@ pub struct SessionStats {
     pub dropped_subframes: u64,
     /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
     pub rxm_raw_without_epoch: u64,
-    /// SBAS RXM-SFRB messages, not decoded.
-    pub skipped_sbas_subframes: u64,
 }
 
 /// The live SPP session of a u-blox receiver. See the module documentation.
@@ -206,7 +204,6 @@ impl UbxSppSession {
             rawx_without_epoch: stats.rawx_without_epoch,
             dropped_subframes: stats.dropped_subframes,
             rxm_raw_without_epoch: stats.rxm_raw_without_epoch,
-            skipped_sbas_subframes: stats.skipped_sbas_subframes,
         }
     }
 
@@ -309,12 +306,9 @@ mod tests {
     /// Size of the RXM-RAW header (`src/rcv/ublox.c:319-325`): iTOW (4), week (2), numSV
     /// (1), reserved (1).
     const RXM_RAW_HEADER_LEN: usize = 8;
-    /// Size of the RXM-SFRB payload: chn, svid and 10 words (`src/rcv/ublox.c:1286-1298`).
-    const RXM_SFRB_LEN: usize = 42;
-    /// Byte offset of `svid` in the RXM-SFRB payload (`src/rcv/ublox.c:1290`).
-    const RXM_SFRB_PRN_AT: usize = 1;
-    /// The first SBAS PRN: C `MINPRNSBS` (`src/rtklib.h:244`).
-    const SBAS_PRN: u8 = 120;
+    /// Size of a short RXM-SFRB payload: one byte below the 42 bytes of chn, svid and 10
+    /// words (`src/rcv/ublox.c:1286-1298`).
+    const RXM_SFRB_SHORT_LEN: usize = 41;
     /// A class that is not RXM, for a frame that the session must ignore.
     const OTHER_CLASS: u8 = 0x01;
     /// The piece sizes: 1, 7, 10 * 10 and 1 << 12 bytes.
@@ -562,27 +556,23 @@ mod tests {
 
     /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By hand
     /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
-    /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB message of PRN 120 and 42 bytes passes the
-    /// length test and is SBAS (`src/rcv/ublox.c:1286-1291`). The SBAS frame is pushed
-    /// twice, so the counts differ (1, 2) and a swap of the two fields fails.
+    /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB payload of 41 bytes is below the 42 bytes of
+    /// C (`raw->len<42`, `src/rcv/ublox.c:1286`; KD-U6-2 of `rtklib2_formats::ubx::rxm_sfrb`)
+    /// and counts as a bad message. The short frame is pushed twice, so the counts differ
+    /// (1, 2) and a swap of the two fields fails.
     #[test]
     fn rxm_counters_are_copied() {
         let mut session = UbxSppSession::new(SppOptions::default());
         let mut events = Vec::new();
         let raw = Frame::new(RxmRaw::CLASS, RxmRaw::ID, vec![0u8; RXM_RAW_HEADER_LEN]).unwrap();
-        let mut payload = vec![0u8; RXM_SFRB_LEN];
-        payload[RXM_SFRB_PRN_AT] = SBAS_PRN;
+        let payload = vec![0u8; RXM_SFRB_SHORT_LEN];
         let sfrb = Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, payload).unwrap();
         session.push_frame(&raw, &mut events);
         session.push_frame(&sfrb, &mut events);
         session.push_frame(&sfrb, &mut events);
         assert!(events.is_empty());
         let stats = session.stats();
-        assert_eq!(
-            (stats.rxm_raw_without_epoch, stats.skipped_sbas_subframes),
-            (1, 2)
-        );
-        assert_eq!(stats.bad_messages, 0);
+        assert_eq!((stats.rxm_raw_without_epoch, stats.bad_messages), (1, 2));
     }
 
     /// A made-up satellite observation with one signal (the values are not used).

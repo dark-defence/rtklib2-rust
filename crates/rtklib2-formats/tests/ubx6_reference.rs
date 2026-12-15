@@ -213,9 +213,5 @@ fn ubx6_navigation() {
         );
         convbin::assert_gps_record(eph, &rec.values, eph.fit, "XS3");
     }
-    println!(
-        "ubx6_navigation: {} ephemerides, {} sbas subframes skipped",
-        decoded.ephemerides.len(),
-        decoded.stats.skipped_sbas_subframes
-    );
+    println!("ubx6_navigation: {} ephemerides", decoded.ephemerides.len());
 }
