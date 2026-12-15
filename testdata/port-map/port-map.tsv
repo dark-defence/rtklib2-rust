@@ -801,7 +801,7 @@ src/rcv/ublox.c	1110	decode_gnav	Receiver: u-blox	Partly	crates/rtklib2-formats/
 src/rcv/ublox.c	1168	decode_snav	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/sfrbx.rs::snav_message	crates/rtklib2-formats/tests/ubx_reference.rs::local_sbas_records	no C check for: part of the branches	
 src/rcv/ublox.c	1189	decode_rxmsfrbx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/sfrbx.rs::SfrbxDecoder	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_glonass_records crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records crates/rtklib2-formats/tests/ubx_reference.rs::local_beidou_records crates/rtklib2-formats/tests/ubx_reference.rs::local_sbas_records	GPS, QZSS, Galileo I/NAV, BeiDou, GLONASS, SBAS done; missing: Galileo F/NAV; no C check for: part of the branches	
 src/rcv/ublox.c	1248	decode_trksfrbx	Receiver: u-blox	New				
-src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/rxm_sfrb.rs::RxmSfrb crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	no C check for: the ionosphere values of subframe 4, a PRN with no satellite, an SBAS message whose CRC does not match	
+src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rxm_sfrb.rs::RxmSfrb crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	missing: UTC values of subframe 4 (decode_ionutc); no C check for: the ionosphere values of subframe 4, a PRN with no satellite, an SBAS message whose CRC does not match, a payload below 42 bytes, a subframe id outside 1 to 5	
 src/rcv/ublox.c	1314	decode_timtm2	Receiver: u-blox	New				
 src/rcv/ublox.c	1367	decode_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::Frame crates/rtklib2-formats/src/ubx/frame.rs::Message crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/sfrbx.rs::Sfrbx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	RXM-RAWX, RXM-SFRBX, RXM-RAW and RXM-SFRB done (UbxDecoder in ubx/decoder.rs); missing: TRK, NAV and TIM	
 src/rcv/ublox.c	1397	sync_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::FrameReader		no test checks it against C: the search for the sync bytes between frames	
@@ -1358,7 +1358,7 @@ src/sbas.c	128	decode_sbstype1	SBAS	New
 src/sbas.c	154	decode_sbstype2	SBAS	New				
 src/sbas.c	190	decode_sbstype6	SBAS	New				
 src/sbas.c	209	decode_sbstype7	SBAS	New				
-src/sbas.c	226	decode_sbstype9	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasNav	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	no C check for: the previous record, a PRN with no satellite, the wrap of t at half a day	
+src/sbas.c	226	decode_sbstype9	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasNav	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	no C check for: the previous record, a PRN with no satellite, the wrap of t at half a day, the URA index 15 (health 1)	
 src/sbas.c	270	decode_sbstype18	SBAS	New				
 src/sbas.c	298	decode_longcorr0	SBAS	New				
 src/sbas.c	320	decode_longcorr1	SBAS	New				
