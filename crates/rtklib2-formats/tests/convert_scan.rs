@@ -1,11 +1,15 @@
-//! Tests of pass 1 of the converter (`rtklib2_formats::convert::scan`).
+//! Tests of pass 1 and pass 2 of the converter (`rtklib2_formats::convert::scan` and
+//! `rtklib2_formats::convert::write`).
 //!
-//! Source of expected values: the headers of the 8 files that the C program `convbin`
-//! wrote for the public UBX log, runs u1 to u4 (`testdata/reference/ubx_20080526_*`; the
-//! commands are in section 19 of `testdata/reference/commands.txt`). The test gives the
-//! library the options of each run and compares the written headers with the stored
-//! ones. The unit tests of the single rules are in `src/convert/screen.rs`,
-//! `src/convert/options.rs` and `src/ubx/rawx.rs`; they are no check against C output.
+//! Source of expected values: the 8 files that the C program `convbin` wrote for the
+//! public UBX log, runs u1 to u4 (`testdata/reference/ubx_20080526_*`; the commands and
+//! the status lines with the counts are in section 19 of
+//! `testdata/reference/commands.txt`). The tests give the library the options of each
+//! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
+//! whole files, and they are compared with the stored ones, except for the SBAS
+//! navigation records, which the library does not write. The unit tests of the single
+//! rules are in `src/convert/screen.rs`, `src/convert/options.rs`,
+//! `src/convert/write.rs` and `src/ubx/rawx.rs`; they are no check against C output.
 //!
 //! The local test reads files of the local data set and prints nothing. Its asserts have
 //! fixed texts; it compares headers with `header_difference`, which gives a line number
@@ -17,7 +21,10 @@ mod local_record;
 
 use std::path::Path;
 
-use convbin::{ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, header_difference, stored_text};
+use convbin::{
+    ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, header_difference, nav_file_difference,
+    obs_file_difference, stored_text, without_sbas_records,
+};
 use local_record::{
     LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
     rinex2_obs_relative, rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
@@ -30,6 +37,7 @@ use rtklib2_formats::convert::options::{
     ConvertInput, ConvertOptions, HeaderFields, InputFormat, add_comment,
 };
 use rtklib2_formats::convert::scan::{ScanResult, scan};
+use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::rinex::{NavFileKind, write_nav_header, write_obs_header};
 
 /// The path text of the input of the C runs, as the header comment `log:` has it.
@@ -67,6 +75,7 @@ fn u3_options() -> ConvertOptions {
     options.start = Some(at(5.0, 59.0, 30.0));
     options.end = Some(at(6.0, 3.0, 20.0));
     options.interval = Some(2.0);
+    options.sort_satellites = true;
     add_comment(&mut options.header.comments, "RTKLIB2_TEST");
     let fields = &mut options.header;
     fields.marker_name = "MARKER".to_string();
@@ -145,6 +154,79 @@ fn public_headers_equal_c() {
     }
 }
 
+/// Pass 1 and pass 2 for the public log: the text of the observation file and of the
+/// mixed navigation file, and the counts.
+fn written_files(options: &ConvertOptions) -> (String, String, WriteCounts) {
+    let log = public_log();
+    let inputs: [&dyn ConvertInput; 1] = [&log];
+    let result = scan(&inputs, InputFormat::Ubx, options).expect("scan");
+    let (mut obs, mut nav) = (Vec::new(), Vec::new());
+    let mut outputs = RinexOutputs::new();
+    outputs.observation = Some(&mut obs);
+    outputs.navigation.push((NavFileKind::Mixed, &mut nav));
+    let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
+    drop(outputs);
+    (
+        String::from_utf8(obs).expect("observation text"),
+        String::from_utf8(nav).expect("navigation text"),
+        counts,
+    )
+}
+
+/// The line of a text, from 1, for a failure message of public data.
+fn line_of(text: &str, number: usize) -> &str {
+    number
+        .checked_sub(1)
+        .and_then(|index| text.split('\n').nth(index))
+        .unwrap_or("")
+}
+
+/// Check against C: the whole observation and navigation files that pass 2 writes equal
+/// the 8 stored files of `convbin` for the public log, run date left out. The
+/// records of the observation file are equal line by line on every target and its header
+/// goes by `header_difference` (the line `APPROX POSITION XYZ` within a bound off the
+/// host of the stored output or in a debug build); the numbers of the navigation file are
+/// within one print step of C, and equal in a release build on the host of the stored
+/// output (see `nav_file_difference`). The C navigation text of u1 and u3 goes through
+/// `without_sbas_records`: the library writes no SBAS record. The counts are the ones of
+/// the status lines of the runs (section 19 of `commands.txt`): `O=` and `N=` less the
+/// SBAS records (u1 22 less 4, u3 18 less 2).
+#[test]
+fn public_files_equal_c() {
+    let runs = [
+        ("u1", run_options(304), "ubx_20080526_304", 242, 18, true),
+        ("u2", run_options(211), "ubx_20080526_211", 242, 18, false),
+        ("u3", u3_options(), "ubx_20080526_u3", 115, 16, true),
+        ("u4", u4_options(), "ubx_20080526_u4", 180, 18, false),
+    ];
+    for (run, options, stem, epochs, records, has_sbas) in runs {
+        let (obs, nav, counts) = written_files(&options);
+        let stored_obs = stored_text(&format!("{stem}.obs"));
+        if let Some((line, what)) = obs_file_difference(&obs, &stored_obs) {
+            panic!(
+                "{run} obs file: {what}, line {line}\nwritten: {}\nstored:  {}",
+                line_of(&obs, line),
+                line_of(&stored_obs, line)
+            );
+        }
+        let stored_nav = stored_text(&format!("{stem}.nav"));
+        let c_nav = if has_sbas {
+            without_sbas_records(&stored_nav)
+        } else {
+            stored_nav
+        };
+        if let Some((line, what)) = nav_file_difference(&nav, &c_nav) {
+            panic!(
+                "{run} nav file: {what}, line {line}\nwritten: {}\nC:       {}",
+                line_of(&nav, line),
+                line_of(&c_nav, line)
+            );
+        }
+        assert_eq!(counts.observation, epochs, "{run} observation count");
+        assert_eq!(counts.navigation, [records], "{run} navigation count");
+    }
+}
+
 /// The defaults are the values that `convbin` has before it reads an argument
 /// (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, the seven
 /// systems, a tolerance of 0.005 s, six frequencies, a mask that allows every signal and
@@ -160,6 +242,7 @@ fn default_options_are_the_defaults_of_convbin() {
     assert_eq!(options.frequencies, 6);
     assert_eq!(options.mask, SignalMask::new());
     assert!(options.excluded.is_empty());
+    assert!(!options.sort_satellites);
     assert_eq!(
         (options.start, options.end, options.interval),
         (None, None, None)
@@ -245,29 +328,32 @@ fn local_text(folder: &Path, relative: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The headers that pass 1 gives for one local run equal the headers of its C files
-/// (`header_difference`). A step that fails gives `false`; nothing shows a value.
-fn local_run_equals_c(folder: &Path, log_path: &Path, run: &LocalRun) -> bool {
-    // The C files hold the text of the path that the C run was given for the log, in the
-    // comment `log: ...`; the input gets that text as its name.
+/// The input and the pass 1 result of one local run. The C files hold the text of the
+/// path that the C run was given for the log, in the comment `log: ...`; the input gets
+/// that text as its name. `None` when a step fails.
+fn local_scan(folder: &Path, log_path: &Path, run: &LocalRun) -> Option<(FileInput, ScanResult)> {
     let first_file = run
         .obs_file
         .as_ref()
         .or(run.nav_files.first().map(|(_, file)| file));
     let name = first_file
         .and_then(|file| local_text(folder, file))
-        .and_then(|text| log_name(&text));
-    let Some(name) = name else {
-        return false;
-    };
+        .and_then(|text| log_name(&text))?;
     let log = FileInput {
         name,
         path: log_path.to_path_buf(),
     };
-    let inputs: [&dyn ConvertInput; 1] = [&log];
     let mut options = run_options(run.version);
     options.receiver_options = run.receiver_options.to_string();
-    let Ok(result) = scan(&inputs, InputFormat::Ubx, &options) else {
+    let inputs: [&dyn ConvertInput; 1] = [&log];
+    let result = scan(&inputs, InputFormat::Ubx, &options).ok()?;
+    Some((log, result))
+}
+
+/// The headers that pass 1 gives for one local run equal the headers of its C files
+/// (`header_difference`). A step that fails gives `false`; nothing shows a value.
+fn local_run_equals_c(folder: &Path, log_path: &Path, run: &LocalRun) -> bool {
+    let Some((_, result)) = local_scan(folder, log_path, run) else {
         return false;
     };
     let mut written = Vec::new();
@@ -322,4 +408,79 @@ fn local_convert_scan() {
         local_run_equals_c(&folder, &log_path, &runs[3]),
         "run 9: headers equal C"
     );
+}
+
+/// What pass 2 writes for one local run, compared with its C files: whether the
+/// observation file is equal (`None` when the run has none) and whether each navigation
+/// file is equal, in the order of `nav_files`. `None` when a step fails. Nothing shows a
+/// value of a file.
+fn local_run_files_equal_c(
+    folder: &Path,
+    log_path: &Path,
+    run: &LocalRun,
+) -> Option<(Option<bool>, Vec<bool>)> {
+    let (log, result) = local_scan(folder, log_path, run)?;
+    let inputs: [&dyn ConvertInput; 1] = [&log];
+    let mut obs = Vec::new();
+    let mut navs: Vec<Vec<u8>> = run.nav_files.iter().map(|_| Vec::new()).collect();
+    let mut outputs = RinexOutputs::new();
+    if run.obs_file.is_some() {
+        outputs.observation = Some(&mut obs);
+    }
+    for ((kind, _), nav) in run.nav_files.iter().zip(navs.iter_mut()) {
+        outputs.navigation.push((*kind, nav));
+    }
+    write_rinex(&inputs, &result, &mut outputs).ok()?;
+    drop(outputs);
+    let obs_equal = match &run.obs_file {
+        Some(file) => {
+            let stored = local_text(folder, file)?;
+            let written = String::from_utf8(obs).ok()?;
+            Some(obs_file_difference(&written, &stored).is_none())
+        }
+        None => None,
+    };
+    let mut nav_equal = Vec::new();
+    for ((_, file), nav) in run.nav_files.iter().zip(navs) {
+        let c_text = without_sbas_records(&local_text(folder, file)?);
+        let written = String::from_utf8(nav).ok()?;
+        nav_equal.push(nav_file_difference(&written, &c_text).is_none());
+    }
+    Some((obs_equal, nav_equal))
+}
+
+/// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
+/// 2, 6 and 9 (see `local_runs`): the observation file by `obs_file_difference`, the
+/// navigation files by `nav_file_difference` after `without_sbas_records` has taken the
+/// SBAS records out of the C text (the library writes none). The test prints nothing:
+/// each run and file has an assert with a fixed text, and no assert or helper shows a
+/// value.
+#[test]
+#[ignore = "local data"]
+fn local_convert_write() {
+    quiet_panics();
+    let folder = common::local_testdata_dir();
+    let log_path = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    let runs = local_runs();
+    assert!(runs.len() == 4, "four local runs");
+    let results = [
+        ("run 1", &runs[0]),
+        ("run 2", &runs[1]),
+        ("run 6", &runs[2]),
+        ("run 9", &runs[3]),
+    ]
+    .map(|(name, run)| (name, run, local_run_files_equal_c(&folder, &log_path, run)));
+    for (name, run, result) in results {
+        let Some((obs, navs)) = result else {
+            panic!("{name}: pass 2 runs and the C files read");
+        };
+        assert!(
+            run.obs_file.is_some() == obs.is_some() && obs.unwrap_or(true),
+            "{name}: observation file equals C"
+        );
+        assert!(
+            navs.len() == run.nav_files.len() && navs.iter().all(|equal| *equal),
+            "{name}: navigation files equal C"
+        );
+    }
 }

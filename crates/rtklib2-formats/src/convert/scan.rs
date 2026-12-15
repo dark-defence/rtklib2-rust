@@ -25,16 +25,16 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Spp, SppOptions};
 use rtklib2_core::time::Time;
 
-use super::input::InputStream;
+use super::input::{InputStream, slot};
 use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
 use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
+use super::write::sort_satellites;
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::raw::{RawDecoder, RawEvent};
 use crate::rinex::write_obs::RNX_SYSTEMS;
 use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
-use crate::ubx::rawx::sig_idx;
 
 /// Systems of C `sys_GRS` that every RINEX version of the converter has: GPS, GLONASS and
 /// SBAS (`src/convrnx.c:1470`).
@@ -247,6 +247,7 @@ fn collect(
                 continue;
             }
             if stop {
+                stream.stop();
                 break;
             }
             collected.with_data[index] = true;
@@ -344,7 +345,7 @@ fn time_zero() -> Time {
 
 /// The first and the last time of the epochs that pass 2 writes: each epoch of an input
 /// that had data, in order, goes through the hand-over guard and then the screen. C:
-/// `convobs`, `src/convrnx.c:1050-1053` and `1094-1095`.
+/// `convobs`, `src/convrnx.c:1050-1052`, `1057` and `1094-1095`.
 fn written_times(collected: &Collected, options: &ConvertOptions) -> (Time, Time) {
     let (mut first, mut last, mut guard) = (None, None, None);
     for &(index, time) in &collected.epochs {
@@ -451,7 +452,7 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
                 let system = satellite.satellite.system();
                 satellite
                     .signals
-                    .retain(|signal| sig_idx(system, signal.code) == Some(0));
+                    .retain(|signal| slot(format, system, signal.code) == Some(0));
             }
         }
     }
@@ -468,8 +469,10 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
 /// with the default options and the systems of the converter, from the position 0, on the
 /// signal of slot 0 of each satellite (`slot_0_only`); the first solution that succeeds
-/// gives the position, else it is 0, 0, 0. SBAS satellites are not used (KD-CS2 of
-/// `scan`).
+/// gives the position, else it is 0, 0, 0. With [`ConvertOptions::sort_satellites`] an
+/// epoch that passes the hand-over guard and the screen of pass 2 is sorted first (C sorts
+/// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). SBAS
+/// satellites are not used (KD-CS2 of `scan`).
 fn approx_position(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -484,6 +487,7 @@ fn approx_position(
     };
     let mut navigation = store.navigation();
     let mut changed = false;
+    let mut guard = None;
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
     for (index, input) in inputs.iter().enumerate() {
@@ -493,12 +497,28 @@ fn approx_position(
         stream.open(*input)?;
         while let Some(events) = stream.next()? {
             if reached_end(stream.time(), options.end, options.tolerance) {
+                stream.stop();
                 break;
             }
             for event in events {
                 match event {
                     RawEvent::Navigation(event) => changed |= store.take(event),
                     RawEvent::Epoch(mut epoch) => {
+                        if options.sort_satellites
+                            && !epoch.satellites.is_empty()
+                            && !is_handover_duplicate(epoch.time, guard, options.tolerance)
+                        {
+                            guard = Some(epoch.time);
+                            if screen_time(
+                                epoch.time,
+                                options.start,
+                                options.end,
+                                options.interval,
+                                options.tolerance,
+                            ) {
+                                sort_satellites(&mut epoch); // src/convrnx.c:1083-1085
+                            }
+                        }
                         slot_0_only(format, &mut epoch);
                         if changed {
                             navigation = store.navigation();
@@ -532,6 +552,14 @@ pub struct ScanResult {
     navigation: NavHeader,
     /// The codes seen and their kinds, see [`ScanResult::seen_codes`].
     seen: Vec<(System, Code, ObsKinds)>,
+    /// The options of the scan, limited by the version: pass 2 uses the same.
+    pub(super) options: ConvertOptions,
+    /// The format of the inputs.
+    pub(super) format: InputFormat,
+    /// The first time of the stream (C `str->tstart`), where pass 2 starts.
+    first_time: Option<Time>,
+    /// For each input: whether pass 1 found data in it (C `mask`).
+    pub(super) with_data: Vec<bool>,
 }
 
 impl ScanResult {
@@ -544,6 +572,15 @@ impl ScanResult {
     /// [`select_obs_types`].
     pub fn seen_codes(&self) -> &[(System, Code, ObsKinds)] {
         &self.seen
+    }
+
+    /// The first time of the stream (C `str->tstart`). C takes it for the keywords of the
+    /// output paths when the options have no start time (`src/convrnx.c:1343`). With a
+    /// start time it is that time less 1 s when the first message of the inputs gives no
+    /// time (`src/convrnx.c:1325`, `298-300`); `None` when the options have no start time
+    /// and no input gave a time.
+    pub fn first_time(&self) -> Option<Time> {
+        self.first_time
     }
 
     /// The header of a navigation file of the given kind: the values are those of the
@@ -643,6 +680,10 @@ pub fn scan(
         obs_header: header,
         navigation: navigation_header(&collected, &limited, &comments),
         seen: collected.seen,
+        options: limited,
+        format,
+        first_time: collected.first_time,
+        with_data: collected.with_data,
     })
 }
 
