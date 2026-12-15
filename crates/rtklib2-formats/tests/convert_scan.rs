@@ -153,23 +153,42 @@ fn public_headers_equal_c() {
     }
 }
 
-/// Pass 1 and pass 2 for the public log: the text of the observation file and of the
-/// mixed navigation file, and the counts.
-fn written_files(options: &ConvertOptions) -> (String, String, WriteCounts) {
+/// What pass 2 wrote for the public log.
+struct Written {
+    observation: String,
+    /// The text of each navigation output, in the order of the kinds.
+    navigation: Vec<String>,
+    /// The text of the SBAS message log; `None` when no log was given.
+    log: Option<String>,
+    counts: WriteCounts,
+}
+
+/// Pass 1 and pass 2 for the public log, with one output for each navigation kind and the
+/// SBAS message log when `with_log` is set.
+fn written_files(options: &ConvertOptions, kinds: &[NavFileKind], with_log: bool) -> Written {
     let log = public_log();
     let inputs: [&dyn ConvertInput; 1] = [&log];
     let result = scan(&inputs, InputFormat::Ubx, options).expect("scan");
-    let (mut obs, mut nav) = (Vec::new(), Vec::new());
+    let mut obs = Vec::new();
+    let mut navs: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
+    let mut sbas_log = Vec::new();
     let mut outputs = RinexOutputs::new();
     outputs.observation = Some(&mut obs);
-    outputs.navigation.push((NavFileKind::Mixed, &mut nav));
+    for (kind, nav) in kinds.iter().zip(navs.iter_mut()) {
+        outputs.navigation.push((*kind, nav));
+    }
+    if with_log {
+        outputs.sbas_log = Some(&mut sbas_log);
+    }
     let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
     drop(outputs);
-    (
-        String::from_utf8(obs).expect("observation text"),
-        String::from_utf8(nav).expect("navigation text"),
+    let text = |bytes| String::from_utf8(bytes).expect("text");
+    Written {
+        observation: text(obs),
+        navigation: navs.into_iter().map(text).collect(),
+        log: with_log.then(|| text(sbas_log)),
         counts,
-    )
+    }
 }
 
 /// The line of a text, from 1, for a failure message of public data.
@@ -197,7 +216,12 @@ fn public_files_equal_c() {
         ("u4", u4_options(), "ubx_20080526_u4", 180, 18),
     ];
     for (run, options, stem, epochs, records) in runs {
-        let (obs, nav, counts) = written_files(&options);
+        let written = written_files(&options, &[NavFileKind::Mixed], false);
+        let (obs, nav, counts) = (
+            written.observation,
+            written.navigation[0].clone(),
+            written.counts,
+        );
         let stored_obs = stored_text(&format!("{stem}.obs"));
         if let Some((line, what)) = obs_file_difference(&obs, &stored_obs) {
             panic!(
