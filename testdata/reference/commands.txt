@@ -4659,10 +4659,15 @@ Check
   (util/rnx2rtcm/rnx2rtcm.c lines 145 to 149), 1020 for a GLONASS record (lines 162 to
   166). A new encoder holds what C holds for that record: the C encoders read only the
   table slot of its satellite, and C clears the other Galileo table (lines 140 and 141).
-  Each frame of the stored file must equal one frame of the test, byte for byte. 7 frames
-  of the test are left over: before it writes, C drops 7 of the 3017 records of the other
-  systems as duplicates (uniqnav, line 362; section 9: uniqeph: n=3010). These 7 are
-  Galileo I/NAV records (section 9 (b)), so the 7 frames are of 1046.
+  Each frame of the stored file must equal one frame of the test, byte for byte, except
+  two parts of a 1020 frame: the CRC (the test checks the CRC of its own frames apart)
+  and the bit ln (message bit 230). C writes ln from the bit 2 of the health and the
+  Rust encoder from the bit 3 (KD-RW8 of Rtcm3Encoder), so the test sets that bit of
+  each C frame to the bit 3 of the health of its record: 0 in every GLONASS record of
+  the file (11 C frames hold 1). 7 frames of the test are left over: before it writes, C
+  drops 7 of the 3017 records of the other systems as duplicates (uniqnav, line 362;
+  section 9: uniqeph: n=3010). These 7 are Galileo I/NAV records (section 9 (b)), so the
+  7 frames are of 1046.
   The test rtcm3_eph_reference (check E7) decodes each frame of the stored file with a
   new decoder whose time is 2026-10-27 00:00:00 and checks the fields of the six
   decoders whose C scale literal is not the exact power of two (src/rtcm3.c lines
