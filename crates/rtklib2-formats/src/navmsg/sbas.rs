@@ -101,3 +101,65 @@ impl SbasMessage {
         self.msg[1] >> TYPE_SHIFT
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Source: the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and
+    // line 1 of the C log `testdata/reference/ubx_20080526.sbs` (made by `convbin -s`).
+    // C line 1: `1481 107965 129  2 : 53099FFD...BB9B80`. The values are worked by hand
+    // from `src/sbas.c:903-924`.
+    const WORDS: [u32; MESSAGE_WORDS] = [
+        0x5309_9FFD,
+        0xFFDF_FDFF,
+        0xC005_FFDF,
+        0xFDFF_FFF5,
+        0xFFDF_FC00,
+        0x5FFF_FBB9,
+        0xFBB9_BB9B,
+        0x6ED5_5323,
+    ];
+    const C_LINE_HEX: &str = "53099FFDFFDFFDFFC005FFDFFDFFFFF5FFDFFC005FFFFBB9FBB9BB9B80";
+
+    fn bytes_of(hex: &str) -> [u8; MESSAGE_BYTES] {
+        let mut out = [0_u8; MESSAGE_BYTES];
+        for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks(2)) {
+            *byte = u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap();
+        }
+        out
+    }
+
+    fn time(tow: f64) -> Time {
+        Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    /// The words of the first frame of the public log give the bytes of C log line 1.
+    #[test]
+    fn words_of_the_c_log_give_the_message() {
+        let m = SbasMessage::from_words(time(107_964.999), 129, &WORDS).unwrap();
+        assert_eq!((m.week, m.tow, m.prn), (1481, 107_965, 129));
+        assert_eq!(m.msg, bytes_of(C_LINE_HEX));
+        assert_eq!(m.message_type(), 2);
+    }
+
+    /// The CRC test (`src/sbas.c:923`): a changed CRC bit gives `None`.
+    #[test]
+    fn crc_failure_gives_none() {
+        let mut words = WORDS;
+        words[MESSAGE_WORDS - 1] = 0x6ED5_5322;
+        assert_eq!(
+            SbasMessage::from_words(time(107_964.999), 129, &words),
+            None
+        );
+    }
+
+    /// `(int)(tow+DTTOL)` (`src/sbas.c:914`): 99.98 + 0.025 gives 100, 99.97 + 0.025 gives
+    /// 99.
+    #[test]
+    fn tow_takes_dttol() {
+        let tow = |t| SbasMessage::from_words(time(t), 129, &WORDS).unwrap().tow;
+        assert_eq!(tow(99.98), 100);
+        assert_eq!(tow(99.97), 99);
+    }
+}
