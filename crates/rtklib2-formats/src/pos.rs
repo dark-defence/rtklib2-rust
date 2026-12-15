@@ -608,9 +608,9 @@ mod tests {
         assert!(text.ends_with("\r\n"));
     }
 
-    /// Source: not a C result; bad input must not panic: a header time that is NaN.
-    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00. A time of week of 604799.96 prints 604800.0 with 1 decimal
-    /// (C rule), so it is week 1317 and 0.0; 604799.94 prints 604799.9, no carry.
+    /// Worked by hand: week 1316 starts 2005-03-27, so its end is 2005-04-03 00:00:00.
+    /// A time of week of 604799.96 prints 604800.0 with 1 decimal (C rule), so it is
+    /// week 1317 and 0.0; 604799.94 prints 604799.9, no carry.
     #[test]
     fn header_time_of_week_at_the_week_end_goes_to_the_next_week() {
         let mut head = header();
@@ -627,6 +627,7 @@ mod tests {
         );
     }
 
+    /// Source: not a C result; bad input must not panic: a header time that is NaN.
     #[test]
     fn a_header_with_a_time_that_is_not_finite_does_not_panic() {
         let mut bad = header();
