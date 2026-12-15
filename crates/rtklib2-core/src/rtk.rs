@@ -105,6 +105,27 @@
 //! finite the results are those of C. A refused value can also be one that C does not keep,
 //! for example a Doppler: C `estvel` then gives no velocity (`src/pntpos.c:608-630`) and the
 //! slip test by Doppler skips it (`src/rtkpos.c:780`, `796`), so C writes its usual solution line.
+//!
+//! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
+//! keeps the last two base epochs that it got and interpolates between the current one and the
+//! one before it. C replaces its saved base epoch only when a base epoch is less than 0.025 s
+//! from a rover epoch (`src/rtkpos.c:1457-1461`), so with base epochs off the rover time grid
+//! it interpolates against an ever older epoch. With base epochs on the rover grid the results
+//! are those of C.
+//!
+//! KD-RK2: with the time interpolation and the ionosphere-free combination, a slip flag on slot
+//! 0 or on the second slot of the combination, in the current or the saved base record, clears
+//! the interpolated phase. C reads only the flag of slot 0 (`LLI[k%nf]` with `nf` 1,
+//! `src/rtkpos.c:1494-1495`).
+//!
+//! KD-RK3: with the time interpolation, a slip flag clears only the phase; the code is still
+//! interpolated. C clears both (`src/rtkpos.c:1494-1496`). The flag belongs to the phase: the C
+//! RINEX reader takes it only from a phase field (`src/rinex.c:920-921`).
+//!
+//! KD-RK4: with the time interpolation, a base satellite with no record in the saved epoch has
+//! no residual in that epoch. C keeps its residual at the base time (`src/rtkpos.c:1486-1488`)
+//! while the other residuals move to the rover time and the age is that of the interpolation;
+//! for a value missing on one side C gives no value (1494).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;

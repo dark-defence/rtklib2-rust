@@ -5,26 +5,32 @@
 //!
 //! The caller pairs the epochs: the base epoch is the first one with a time after the rover
 //! time minus 0.025 s (C `inputobs`, `src/postpos.c:276-283`), so it is less than 0.025 s
-//! before the rover epoch, or after it. [`interpolate_base`] keeps the base epoch of an earlier
-//! call and mixes the residuals of the two base epochs linearly to the rover time. The rules of
-//! C that look odd are ported as they are:
+//! before the rover epoch, or after it. [`interpolate_base`] keeps the base epochs of earlier
+//! calls and mixes the residuals of the two base epochs linearly to the rover time.
 //!
-//! * The saved base epoch is replaced only at the first call (no epoch saved yet), while the
-//!   epoch counter is 0, or when the current base epoch is less than 0.025 s from the rover
-//!   time (1457-1461). Otherwise the saved epoch stays, also when it is old; it is used only
-//!   while its time difference to the rover is not above twice the maximum age and is not
-//!   equal to the one of the current base epoch (1468).
-//! * The test of that age and the test of equal time differences are strict and exact
-//!   (`fabs(ttb)>maxtdiff*2.0` and `ttb==tt`, 1468).
+//! Kept from C:
+//!
+//! * The test of the age and the test of equal time differences are strict and exact
+//!   (`fabs(ttb)>maxtdiff*2.0` and `ttb==tt`, 1468). The exact compare is true only for the
+//!   same base epoch, and it guards the division by `ttb - tt`.
 //! * The satellite states of the saved records come from the ephemeris that is selected with
-//!   the rover time (1473).
-//! * A slip flag of either record, or a missing value on either side, gives no value for the
-//!   phase and for the code of the slot (1494-1496). With the ionosphere-free combination
-//!   there is one slot and only `LLI[0]` is read (`k%nf`).
+//!   the rover time (1473), as for every base record (2009), so one double difference uses
+//!   one ephemeris set.
+//! * A missing value on either side gives no value (1494).
 //! * When the function goes on to the interpolation, the value that it gives is the time
 //!   difference of the saved epoch when its absolute value is smaller, else the one of the
-//!   current epoch (also on a tie, 1502). Where it returns earlier, it gives the one of the
-//!   current epoch.
+//!   current epoch (also on a tie, 1502). It is the distance to the nearer base epoch, where
+//!   the error of a linear interpolation is 0 (it is largest midway). Where the function
+//!   returns earlier, it gives the one of the current epoch.
+//!
+//! Different from C:
+//!
+//! * KD-RK1 of the module documentation of `rtklib2_core::rtk`: two base epochs are kept.
+//! * KD-RK2 of the module documentation of `rtklib2_core::rtk`: with the ionosphere-free
+//!   combination the slip flags of both slots count.
+//! * KD-RK3 of the module documentation of `rtklib2_core::rtk`: a slip clears the phase only.
+//! * KD-RK4 of the module documentation of `rtklib2_core::rtk`: a satellite without a saved
+//!   record has no residual.
 //!
 //! # Not a number
 //!
