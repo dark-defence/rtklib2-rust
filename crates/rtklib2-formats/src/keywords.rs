@@ -48,10 +48,10 @@
 //! (after the carry of KD-KW3), the day that `%Y`, `%m`, `%d` and `%h` also show. C takes
 //! them from floating point sums: the time of week (`src/rtkcmn.c:3525`) and the seconds
 //! since January 1 (3526). A fraction so near 1 that such a sum rounds up to the next
-//! whole second (within about 6e-11 s for the time of week, within about 2e-9 s for the
-//! seconds of the year) gives the next day in C at the end of a day: `%D` 7 at the end of
-//! a GPS week, `%n` 366 at the end of a year that is not a leap year, 367 at the end of a
-//! leap year. The first step of [`replace_keywords_span`] comes from the whole seconds of
+//! whole second (at most about 6e-11 s for the time of week and about 2e-9 s for the
+//! seconds of the year, less at an earlier day end) gives the next day in C at the end of
+//! a day: `%D` 7 at the end of a GPS week, `%n` 366 at the end of a year that is not a
+//! leap year, 367 at the end of a leap year. The first step of [`replace_keywords_span`] comes from the whole seconds of
 //! the start in the same way. C rounds the time of week of the start
 //! (`src/rtkcmn.c:3580-3581`), so a start in that band begins at the next step, and a
 //! span inside the step gives no path.
@@ -177,15 +177,20 @@ pub fn replace_keywords(path: &str, values: &KeywordValues) -> Result<String, Er
     Ok(text)
 }
 
-/// Pairs of keyword and text for a time, in the order of C (`src/rtkcmn.c:3527-3541`).
-fn time_replacements(time: Time) -> [(&'static str, String); 15] {
-    // A second that floors to 60 takes the next whole second (KD-KW3, module doc).
-    let time = if time.to_calendar()[5] >= SECOND_SIXTY {
+/// The time that the keywords show: a time whose calendar second is 60.0 takes the next
+/// whole second (KD-KW3, module doc).
+fn keyword_time(time: Time) -> Time {
+    if time.to_calendar()[5] >= SECOND_SIXTY {
         // `from_parts` fails only for a fraction outside 0 to 1.
         Time::from_parts(time.secs().saturating_add(1), 0.0).unwrap_or(time)
     } else {
         time
-    };
+    }
+}
+
+/// Pairs of keyword and text for a time, in the order of C (`src/rtkcmn.c:3527-3541`).
+fn time_replacements(time: Time) -> [(&'static str, String); 15] {
+    let time = keyword_time(time);
     let ep = time.to_calendar();
     // All calendar fields are whole numbers (C prints them with "%.0f"); `ep[5]` has a
     // fraction and C takes `floor(ep[5])`, so the cast (toward zero, value >= 0) is equal.
@@ -200,8 +205,9 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
     // >= 0 so the integer division is floor.
     let dow = whole.to_gps_week().1 as i64 / SECS_PER_DAY;
     // `src/rtkcmn.c:3526`: floor(days since Jan 1 of the year) + 1, from whole seconds.
-    let year_start = Time::from_calendar([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]).unwrap_or(whole);
-    let doy = (whole.secs() - year_start.secs()).div_euclid(SECS_PER_DAY) + 1;
+    // For a year outside 1970 to 2099 C `epoch2time` gives time 0 (`src/rtkcmn.c:1626`).
+    let year_start = Time::from_calendar([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]).map_or(0, Time::secs);
+    let doy = (whole.secs() - year_start).div_euclid(SECS_PER_DAY) + 1;
     let hour_code = char::from(b'a' + hour as u8);
     [
         ("%ha", format!("{:02}", hour / STEP_HA * STEP_HA)),
@@ -256,14 +262,14 @@ pub fn replace_keywords_span(
     } else {
         STEP_SPAN_DAY
     };
-    let (week, tow) = Time::from_parts(start.secs(), 0.0)
+    let (week, tow) = Time::from_parts(keyword_time(start).secs(), 0.0)
         .unwrap_or(start)
         .to_gps_week();
-    // floor(tow/step)*step of the whole seconds of the start (KD-KW4, module doc);
-    // tow >= 0 and step is a whole number of seconds.
+    // floor(tow/step)*step of the whole second of the start, after the carry of KD-KW3
+    // (KD-KW4, module doc); tow >= 0 and step is a whole number of seconds.
     let first = tow as i64 / step * step;
-    // Cannot fire: `first` is at most 604800 (tow can be 604800.0 when the fraction is 1.0)
-    // and finite; the range of `from_gps_week` is 1E9.
+    // Cannot fire: `first` is below 604800 (the time of week of a whole second) and finite;
+    // the range of `from_gps_week` is 1E9.
     // Kept so that no `unwrap` hides a later change of that range.
     let mut time = Time::from_gps_week(week, first as f64).map_err(|_| Error::PathKeyword {
         reason: REASON_TIME_RANGE,
@@ -476,6 +482,37 @@ mod tests {
         let t = Time::from_parts(whole.secs(), fraction).unwrap();
         let paths = replace_keywords_span("%Y%m%d", t, t, "", "", 10).unwrap();
         assert_eq!(paths, ["20101222"]);
+    }
+
+    /// Day of year outside the years 1970 to 2099 of C `epoch2time` (`src/rtkcmn.c:1626`):
+    /// C counts from time 0. By hand: 2100-01-01 is 47482 days after 1970-01-01 (130 years
+    /// of 365 days and 32 leap days, 1972 to 2096), so its 12:00 gives floor(47482.5) + 1,
+    /// 47483. The time 1969-12-31 12:00 is half a day before time 0 (C `time2epoch` gives
+    /// the year 1970 there, `src/rtkcmn.c:1651-1656`), so floor(-0.5) + 1 = 0.
+    #[test]
+    fn day_of_year_outside_the_c_years_counts_from_time_0() {
+        let noon_2100 = Time::from_parts(4_102_488_000, 0.0).unwrap();
+        assert_eq!(
+            replace_keywords("%n", &with_time(noon_2100)).unwrap(),
+            "47483"
+        );
+        let noon_1969 = Time::from_parts(-43_200, 0.0).unwrap();
+        assert_eq!(
+            replace_keywords("%n", &with_time(noon_1969)).unwrap(),
+            "000"
+        );
+    }
+
+    /// A span whose start has the fraction 1.0 at 2010-12-22 23:59:59, the whole second
+    /// 2010-12-23 00:00:00 (KD-KW3). By hand: the first time is 2010-12-23 00:00:00, equal
+    /// to the end, so the list is that day only. C gives the same: the time of week of the
+    /// start is 345599 + 1.0, exactly 345600 (`src/rtkcmn.c:3580-3581`).
+    #[test]
+    fn a_span_start_with_the_fraction_1_begins_at_the_next_second() {
+        let whole = time([2010.0, 12.0, 22.0, 23.0, 59.0, 59.0]);
+        let t = Time::from_parts(whole.secs(), 1.0).unwrap();
+        let paths = replace_keywords_span("%Y%m%d", t, t, "", "", 10).unwrap();
+        assert_eq!(paths, ["20101223"]);
     }
 
     #[test]
