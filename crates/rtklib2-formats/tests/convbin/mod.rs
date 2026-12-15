@@ -162,7 +162,8 @@ pub struct UbxLog {
     /// message with time in the scan pass (`:298-300`): without `-ts` the first epoch when
     /// no NAV-SOL, NAV-TIME or TRK message comes first. `decode_ubx_log` takes the time of
     /// the first epoch. A system whose C path reads `raw->time` (GLONASS,
-    /// `src/rcvraw.c:961`) needs a check that no event of it is among these.
+    /// `src/rcvraw.c:961`; SBAS, `src/rcv/ublox.c:1177`) needs a check that no event of it
+    /// is among these.
     pub nav_before_first_epoch: usize,
 }
 
@@ -328,8 +329,8 @@ pub struct SfrbxPremises {
     /// The UBX-RXM-SFRBX frames of Galileo with `sigId` 3 (F/NAV pages): C decodes them with
     /// `decode_fnav` (`src/rcv/ublox.c:1225-1228`), the library gives `Ok(None)`.
     pub fnav_pages: usize,
-    /// The UBX-TRK-SFRBX frames: C decodes Galileo, BeiDou, QZSS and SBAS data from
-    /// them (`src/rcv/ublox.c:1266-1272`), the library has no decoder for the message.
+    /// The UBX-TRK-SFRBX frames: C decodes GPS, QZSS, Galileo, BeiDou, GLONASS and SBAS data
+    /// from them (`src/rcv/ublox.c:1266-1272`), the library has no decoder for the message.
     pub trk_sfrbx_frames: usize,
     /// The UBX-RXM-SFRBX frames of a BeiDou GEO satellite with the subframe 5 and the page
     /// 102 (the UTC page), on a signal that C decodes (not `sigId` 6 and 8), with at least 10
@@ -1383,14 +1384,13 @@ pub fn assert_gps_record(eph: &Ephemeris, values: &[NavValue], fit: f64, tag: &s
 
 /// Checks the 15 values and the time of an SBAS record of the 3.04 file against the record
 /// (`outrnxhnavb`, `src/rinex.c:3058-3086`): each value within half a print step
-/// (`nav_value_matches`), the URA as an index (C prints `uravalue`, `src/rinex.c:3079`). The
+/// (`nav_value_matches`), the URA as an index (C prints `uravalue`, `src/rinex.c:3078`). The
 /// PRN of the record is the number in the code plus `SBAS_CODE_OFFSET`. `tag` is the rule id
 /// of the caller; the messages hold no data, so local tests may call it. Not
 /// `#[track_caller]`: a failure names the line of the field here.
 pub fn assert_sbas_record(record: &SbasEphemeris, text: &RecordText, tag: &str) {
-    assert_eq!(
-        record.satellite.prn(),
-        text.prn + SBAS_CODE_OFFSET,
+    assert!(
+        record.satellite.prn() == text.prn + SBAS_CODE_OFFSET,
         "{tag} the PRN"
     );
     let toc = Time::from_calendar(text.toc).expect("the time of clock of an SBAS record");
@@ -1437,7 +1437,7 @@ pub fn assert_sbas_record(record: &SbasEphemeris, text: &RecordText, tag: &str) 
 }
 
 /// One value of a record (`nav_value_matches`, `NAV_DIGITS`). `#[track_caller]`: a failure
-/// names the line of the field in `assert_gps_record`.
+/// names the line of the field in `assert_gps_record` or `assert_sbas_record`.
 #[track_caller]
 fn assert_record_value(x: f64, p: &NavValue, tag: &str) {
     assert!(
