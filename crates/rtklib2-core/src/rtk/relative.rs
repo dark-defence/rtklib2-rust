@@ -262,9 +262,9 @@ pub(super) fn solve(
     obs.extend(records(&base, Receiver::Base));
     // known difference D20 of `rtklib2_core::rtk`: a value that is not finite is refused
     // first. This check reads each value that a step reads from the two epochs: the slots of
-    // the records; the pseudorange of a transmission time is one of them. The saved base
-    // epoch of the interpolation is a copy of `base`, so a later call reads from it only
-    // values that this check has read.
+    // the records; the pseudorange of a transmission time is one of them. The base epochs that
+    // the interpolation keeps are copies of `base` of their calls, so a later call reads from
+    // them only values that this check has read.
     if !obs.iter().all(ObsRecord::is_finite) || !base_position.iter().all(|v| v.is_finite()) {
         rtk.events.push(RtkEvent::NotFinite);
         return Err(Error::NotFinite);
@@ -1279,7 +1279,7 @@ mod tests {
     /// pseudorange of E05 (frequency index 4), which no record slot holds, is never read:
     /// with no L1C pseudorange E05 has no satellite state, and a value that is not finite
     /// there is not refused, in the rover or in the base (with the interpolation of the base,
-    /// whose saved base epoch keeps it).
+    /// whose kept base epochs keep it).
     #[test]
     fn a_pseudorange_of_frequency_index_4_is_not_read() {
         let options = RtkOptions {

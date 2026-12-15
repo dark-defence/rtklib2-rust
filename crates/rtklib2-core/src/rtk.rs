@@ -57,11 +57,12 @@
 //! * `P`, `I - K H'`, the new `P` and the new `x`: `3n^2 + n`.
 //!
 //! These buffers take `8 * max` of these four numbers in bytes. The count leaves out: the
-//! store, the satellite tracks, the rows that [`Rtk::double_differences`] and
-//! [`Rtk::baseline_residuals`] keep (one row for each double difference or baseline row of
-//! each pass of the last call), the caller's rows and `R`, the list of the keys, the work
-//! memory of the inversion inside `geometry::invert` (the copy of `Q` and the inverse, each
-//! `m x m`, and the pivot and scale lists of `m` values), and the overhead of the allocator.
+//! store, the satellite tracks, the two base epochs that the interpolation keeps, the rows
+//! that [`Rtk::double_differences`] and [`Rtk::baseline_residuals`] keep (one row for each
+//! double difference or baseline row of each pass of the last call), the caller's rows and
+//! `R`, the list of the keys, the work memory of the inversion inside `geometry::invert` (the
+//! copy of `Q` and the inverse, each `m x m`, and the pivot and scale lists of `m` values),
+//! and the overhead of the allocator.
 //! Each call also keeps a copy of the engine from the input test to its end, to give back the
 //! state of a refused call (D20): one more store, the tracks, the solution and the two saved base
 //! epochs. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
@@ -110,8 +111,10 @@
 //! keeps the last two base epochs that it got and interpolates between the current one and the
 //! one before it. C replaces its saved base epoch only when a base epoch is less than 0.025 s
 //! from a rover epoch (`src/rtkpos.c:1457-1461`), so with base epochs off the rover time grid
-//! it interpolates against an ever older epoch. With base epochs on the rover grid the results
-//! are those of C.
+//! it interpolates against an ever older epoch. The results are those of C when the
+//! interpolation gets each base epoch at least once with a rover epoch less than 0.025 s from
+//! it (base epochs on the rover grid); a rover epoch at the time of a base epoch that is
+//! missing, or that ends before the relative step, can give other results.
 //!
 //! KD-RK2: with the time interpolation and the ionosphere-free combination, a slip flag on slot
 //! 0 or on the second slot of the combination, in the current or the saved base record, clears
@@ -122,10 +125,11 @@
 //! interpolated. C clears both (`src/rtkpos.c:1494-1496`). The flag belongs to the phase: the C
 //! RINEX reader takes it only from a phase field (`src/rinex.c:920-921`).
 //!
-//! KD-RK4: with the time interpolation, a base satellite with no record in the saved epoch has
-//! no residual in that epoch. C keeps its residual at the base time (`src/rtkpos.c:1486-1488`)
-//! while the other residuals move to the rover time and the age is that of the interpolation;
-//! for a value missing on one side C gives no value (1494).
+//! KD-RK4: with the time interpolation, when the base residuals are interpolated, a base
+//! satellite with no record in the epoch before has no residual in the current epoch. C keeps
+//! its residual at the base time (`src/rtkpos.c:1486-1488`) while the other residuals move to
+//! the rover time and the age is that of the interpolation; for a value missing on one side C
+//! gives no value (1494).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
