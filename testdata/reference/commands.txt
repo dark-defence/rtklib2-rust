@@ -2015,8 +2015,9 @@ runs that no known difference reaches is the whole C text (2187 lines), so there
 values that this paragraph calls information are held too. The run multi_dop is not held
 to the whole text: the port picks the highest satellite without a slip flag as the
 reference satellite, C can keep a satellite with a slip flag, so some deviation digits
-differ (the largest difference of a deviation is 4.4e-4 m); position, status, number of
-satellites, age and ratio are equal to C in every line.
+differ (the largest difference of a deviation is 4.4e-4 m in a release build and 5.3e-4 m
+in a debug build, macOS on ARM64); position, status, number of satellites, age and ratio
+are equal to C in every line.
 
 Size of the data files of sections 13 and 14 as first stored (bytes, without
 commands.txt):
