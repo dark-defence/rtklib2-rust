@@ -2069,9 +2069,9 @@ fn a_half_cycle_bit_of_a_base_record_adds_its_variance_to_the_rows_of_its_satell
     assert!(phase_rows_of_satellite > 0);
 }
 
-/// The row of the baseline length constraint is not a double difference (known difference
-/// KD-RK12 of the module documentation of `rtklib2_core::rtk`; C counts it,
-/// `src/rtkpos.c:1431-1432` and 2096). The options and the inputs are those of the run `gps_baselen` (L1 and L2, the
+/// The row of the baseline length constraint is not a double difference (KD-RK12 of the
+/// module documentation of `rtklib2_core::rtk`; C counts it, `src/rtkpos.c:1431-1432` and
+/// 2096). The options and the inputs are those of the run `gps_baselen` (L1 and L2, the
 /// constraint 3335.4252 m with 0.01 m), epoch 0, with the base epoch cut to the satellites G07
 /// and G08 and the phase of their second signal removed. One pair then makes 3 double
 /// differences (phase L1, code L1, code L2). Without the constraint the call gives
