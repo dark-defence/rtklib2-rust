@@ -2,14 +2,15 @@
 
 //! RINEX navigation writer: header and records, text of C.
 //!
-//! Port of `outrnxnavh`, `outrnxgnavh`, `outrnxlnavh`, `outrnxqnavh`, `outrnxcnavh`,
-//! `outrnxinavh` (headers, `src/rinex.c:2736-2775`, `2903-2931`, `3095-3223`) and
-//! `outrnxnavb`, `outrnxgnavb` (records, `src/rinex.c:2783-2895`, `2939-2997`) with their
-//! helpers. Text goes into `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11,
+//! Port of `outrnxnavh`, `outrnxgnavh`, `outrnxhnavh`, `outrnxlnavh`, `outrnxqnavh`,
+//! `outrnxcnavh`, `outrnxinavh` (headers, `src/rinex.c:2736-2775`, `2903-2931`,
+//! `3005-3033`, `3095-3223`) and `outrnxnavb`, `outrnxgnavb`, `outrnxhnavb` (records,
+//! `src/rinex.c:2783-2895`, `2939-2997`, `3041-3087`) with their helpers. Text goes into `core::fmt::Write`; no file, no clock. Versions 2.10, 2.11,
 //! 2.12, 3.00 to 3.05.
 //!
-//! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, Galileo from 2.12; QZSS,
-//! BeiDou, NavIC files stay empty as in C (`Ok(false)`, nothing written). Version 3 has
+//! Files: version 2 has GPS ([`NavFileKind::Mixed`]), GLONASS, SBAS
+//! ([`NavFileKind::Sbas`]), Galileo from 2.12; QZSS, BeiDou, NavIC files stay empty as
+//! in C (`Ok(false)`, nothing written). Version 3 has
 //! the mixed file and one file for each system (C `sep_nav`). C `sep_nav` GPS file of
 //! version 3 (`src/rinex.c:2757`) is [`NavFileKind::Mixed`] with `systems` GPS only: same
 //! text, same ionosphere lines, same records. Routing of records to files belongs to the
@@ -38,7 +39,10 @@
 //!   Version 2: [`NavFileKind::Mixed`] takes GPS only, other kinds take their own system.
 //!   Version 3: [`NavFileKind::Mixed`] takes GPS, Galileo, QZSS, BeiDou and NavIC, other
 //!   kinds their own. C writes the record into the open file. An [`Ephemeris`] of GLONASS
-//!   or SBAS gives the error in every kind; C returns 0 (`src/rinex.c:2812-2814`).
+//!   or SBAS gives the error in every kind; C returns 0 (`src/rinex.c:2812-2814`). An
+//!   [`SbasEphemeris`] goes into [`NavFileKind::Sbas`], and into [`NavFileKind::Mixed`]
+//!   from version 3.00; one whose satellite is not SBAS gives the error in every kind, C
+//!   returns 0 (`src/rinex.c:3049`).
 //! * KD-NW3: value that is not finite: text is not C text (C text comes from `printf` of
 //!   the C library); no panic.
 //! * Time text: a record time whose second prints as 60 (`%02.0f` in version 3 form,
@@ -47,12 +51,12 @@
 //! * KD-O1, KD-O7 apply through `header_text` (see the module doc of `write_obs`).
 //! * K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides toward zero;
 //!   differ before 1970 (calendar), before 1980-01-06 (GPS week of `ttr`, frame time of
-//!   GLONASS) and before 2006 (BeiDou week).
+//!   GLONASS, time of message of SBAS) and before 2006 (BeiDou week).
 
 use core::fmt::Write;
 
 use rtklib2_core::atmos::Klobuchar;
-use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, sisa_value};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, SbasEphemeris, sisa_value};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
@@ -139,6 +143,10 @@ const SISA_UNKNOWN: f64 = -1.0;
 
 /// Km to m. C: literal `1E3`, `src/rinex.c:2972`.
 const KILO: f64 = 1e3;
+
+/// Number that C takes from the PRN of an SBAS satellite in the version 2 record
+/// (`prn-100`, `src/rinex.c:3054`).
+const SBAS_V2_PRN_OFFSET: u8 = 100;
 
 /// Mask of bit 0 of GLONASS health. C: `geph->svh & 1`, `src/rinex.c:2975`.
 const GLONASS_HEALTH_MASK: u32 = 1;
@@ -493,6 +501,7 @@ fn ura_value(sva: i32) -> f64 {
 /// `src/rinex.c:2803-2810`, `2957-2965`. Gives the separator of the next lines. C prints
 /// the second of `time2epoch` with no carry (`2794-2797`, `2954`), so `60` or `60.0` can
 /// occur. Here it goes to the next minute (KD-TX1 of [`Time::to_calendar_for_text`]).
+/// Version 2 form: the PRN, less 100 for SBAS (`src/rinex.c:3054`).
 fn write_record_start(
     out: &mut impl Write,
     is_v3_form: bool,
@@ -524,10 +533,15 @@ fn write_record_start(
         Ok(SEPARATOR_V3)
     } else {
         let epoch = time.to_calendar_for_text(SECOND_DECIMALS_V2);
+        let number = if satellite.system() == System::Sbas {
+            satellite.prn() - SBAS_V2_PRN_OFFSET
+        } else {
+            satellite.prn()
+        };
         write!(
             out,
             "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.SECOND_DECIMALS_V2$}",
-            satellite.prn(),
+            number,
             (epoch[0] as i64) % YEAR_MODULUS,
             epoch[1],
             epoch[2],
@@ -701,6 +715,59 @@ pub fn write_glonass_ephemeris(
     }
     let lines: Vec<&[f64]> = lines.iter().map(Vec::as_slice).collect();
     write_lines(out, sep, &lines)?;
+    writeln!(out)?;
+    Ok(true)
+}
+
+/// Writes one SBAS record (GEO navigation message).
+///
+/// C: `outrnxhnavb`, `src/rinex.c:3041-3087`. Check order: version (KD-NW1), satellite
+/// (KD-NW2: a satellite that is not SBAS is an error), kind (KD-NW2:
+/// [`NavFileKind::Sbas`] in every version, [`NavFileKind::Mixed`] from version 3.00), then
+/// `Ok(false)` with nothing written when SBAS is not in [`NavHeader::systems`] (`3049`).
+/// Line 1: `t0` in GPS time, `af0`, `af1` and `tof` as the second of the GPS week
+/// (`3051-3066`); the version 2 form has the PRN less 100 (`3054`). Lines 2 to 4: position
+/// (km), velocity (km/s) and acceleration (km/s^2) of x, y and z, then the health, the URA
+/// in m and 0 (`3069-3084`).
+///
+/// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
+/// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (`tof`).
+pub fn write_sbas_ephemeris(
+    out: &mut impl Write,
+    header: &NavHeader,
+    eph: &SbasEphemeris,
+) -> Result<bool, Error> {
+    check_version(header.version)?;
+    let is_v2 = header.version <= VERSION_2_LAST;
+    if eph.satellite.system() != System::Sbas {
+        return Err(kind_error("record system is not SBAS"));
+    }
+    let fits = match header.kind {
+        NavFileKind::Sbas => true,
+        NavFileKind::Mixed => !is_v2,
+        _ => false,
+    };
+    if !fits {
+        return Err(kind_error("record system is not the system of the file"));
+    }
+    if !header.has_system(System::Sbas) {
+        return Ok(false); // src/rinex.c:3049
+    }
+    let sep = write_record_start(out, !is_v2, eph.satellite, eph.t0)?;
+    let (_, tof) = eph.tof.to_gps_week(); // src/rinex.c:3066
+    let [px, py, pz] = eph.position.map(|value| value / KILO);
+    let [vx, vy, vz] = eph.velocity.map(|value| value / KILO);
+    let [ax, ay, az] = eph.acceleration.map(|value| value / KILO);
+    write_lines(
+        out,
+        sep,
+        &[
+            &[eph.af0, eph.af1, tof],
+            &[px, vx, ax, f64::from(eph.svh)],
+            &[py, vy, ay, ura_value(i32::from(eph.sva))],
+            &[pz, vz, az, 0.0],
+        ],
+    )?;
     writeln!(out)?;
     Ok(true)
 }

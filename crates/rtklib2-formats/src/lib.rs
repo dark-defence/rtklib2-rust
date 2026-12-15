@@ -14,7 +14,8 @@
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
 //! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
 //! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
-//! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`]); no file, no clock.
+//! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
+//! [`rinex::write_sbas_ephemeris`]); no file, no clock.
 //! Module [`rtcm3`] also writes RTCM 3 frames ([`rtcm3::Rtcm3Frame::to_bytes`]) and
 //! encodes the station and ephemeris messages ([`rtcm3::Rtcm3Encoder`]).
 
