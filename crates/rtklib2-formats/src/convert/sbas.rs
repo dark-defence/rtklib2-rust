@@ -88,6 +88,8 @@ pub(crate) fn convert_sbas(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::convert::screen::tests::at;
+    use crate::convert::write::tests::{options, targets};
     use crate::navmsg::sbas::tests::{TYPE_9, message};
     use crate::rinex::NavFileKind;
     use rtklib2_core::sat::Satellite;
@@ -109,20 +111,7 @@ mod tests {
         messages: &[SbasMessage],
     ) -> Run {
         let mut buffers: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
-        let mut targets: Vec<NavTarget<'_>> = kinds
-            .iter()
-            .zip(buffers.iter_mut())
-            .map(|(&kind, buffer)| {
-                let mut header = crate::rinex::NavHeader::new(options.version, kind);
-                header.systems = options.systems.clone();
-                NavTarget {
-                    kind,
-                    header,
-                    sink: buffer,
-                    count: 0,
-                }
-            })
-            .collect();
+        let mut targets = targets(options, kinds, &mut buffers);
         let mut log = Vec::new();
         let mut state = SbasState::default();
         for message in messages {
@@ -148,17 +137,6 @@ mod tests {
             tow,
             prn,
             ..message(TYPE_9[0])
-        }
-    }
-
-    fn at(tow: f64) -> Time {
-        Time::from_gps_week(1481, tow).unwrap()
-    }
-
-    fn options(version: u16) -> ConvertOptions {
-        ConvertOptions {
-            version,
-            ..ConvertOptions::default()
         }
     }
 

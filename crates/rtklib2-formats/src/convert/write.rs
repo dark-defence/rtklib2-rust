@@ -430,7 +430,7 @@ pub(crate) fn convert_navigation(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
     use rtklib2_core::obs::{SatObs, SignalObs};
     use rtklib2_core::sat::System;
@@ -589,23 +589,21 @@ mod tests {
         }
     }
 
-    fn options(version: u16) -> ConvertOptions {
+    pub(crate) fn options(version: u16) -> ConvertOptions {
         ConvertOptions {
             version,
             ..ConvertOptions::default()
         }
     }
 
-    /// Texts and counts that `convert_navigation` gives for one event, with one output
-    /// for each kind.
-    fn run(
+    /// One navigation output for each kind over the buffers (one buffer for each kind).
+    /// The headers take the version and the systems of the options.
+    pub(crate) fn targets<'a>(
         options: &ConvertOptions,
         kinds: &[NavFileKind],
-        time: Option<Time>,
-        event: &NavEvent,
-    ) -> Vec<(NavFileKind, usize, usize)> {
-        let mut buffers: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
-        let mut targets: Vec<NavTarget<'_>> = kinds
+        buffers: &'a mut [Vec<u8>],
+    ) -> Vec<NavTarget<'a>> {
+        kinds
             .iter()
             .zip(buffers.iter_mut())
             .map(|(&kind, buffer)| {
@@ -618,7 +616,19 @@ mod tests {
                     count: 0,
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// Texts and counts that `convert_navigation` gives for one event, with one output
+    /// for each kind.
+    fn run(
+        options: &ConvertOptions,
+        kinds: &[NavFileKind],
+        time: Option<Time>,
+        event: &NavEvent,
+    ) -> Vec<(NavFileKind, usize, usize)> {
+        let mut buffers: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
+        let mut targets = targets(options, kinds, &mut buffers);
         convert_navigation(options, &mut targets, time, event).unwrap();
         let counts: Vec<usize> = targets.iter().map(|target| target.count).collect();
         drop(targets);

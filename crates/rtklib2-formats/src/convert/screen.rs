@@ -79,11 +79,11 @@ pub(crate) fn screent(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A time of the GPS week 1481 (2008-05-26), `seconds` after the start of the week.
-    fn at(seconds: f64) -> Time {
+    pub(crate) fn at(seconds: f64) -> Time {
         Time::from_gps_week(1481, seconds).unwrap()
     }
 
