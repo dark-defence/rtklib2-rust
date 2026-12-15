@@ -4680,7 +4680,7 @@ Runs
   <out> are as in section 10: <out> is a new empty folder outside the repository. The
   input path is exactly the path written below (convbin writes it into the header line
   "log:"). The log of a run goes to /dev/null: its progress line is very long.
-  -te is the end time of the head runs. The pass loop stops at the first message at or
+  -te is the end time of the head runs. The pass loop stops at the first message
   after -te minus the tolerance (src/convrnx.c lines 776 and 1408), so the head runs
   keep the first 9 epochs (23:59:44 to 23:59:52). The input of o2 and o3 is the file of
   section 22; -tr is the day of its data.
@@ -4733,7 +4733,7 @@ Facts of the runs (src/rtcm3.c at the reference commit)
      record: 19 GPS records and 19 GLONASS records, where the default run of t2 (section
      20) has 15 and 12. A repeated record is written again. The header line is
      "options: -EPHALL".
-  o2 -EPHALL -GALINAV (lines 1308, 1371 to 1373). 1045 gives nothing, 1046 gives a
+  o2 -EPHALL -GALINAV (lines 1308, 1452 to 1454). 1045 gives nothing, 1046 gives a
      record for every frame: 1164 Galileo records, each with data source 517
      (I/NAV, E1 and E5b). A run with -GALINAV alone gives 1156 records.
   o3 -GALFNAV (lines 1387, 1371 to 1373). 1046 gives nothing, 1045 gives its 1059
