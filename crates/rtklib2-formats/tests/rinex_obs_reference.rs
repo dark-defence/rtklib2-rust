@@ -84,7 +84,7 @@ fn stored_file_matches_the_c_trace() {
                 .find(|s| s.satellite == gps(line.sat))
                 .unwrap_or_else(|| panic!("epoch {index}: no satellite {}", line.sat));
             let pr = sat
-                .first_pseudorange()
+                .transmission_pseudorange(epoch.code_selection.as_ref())
                 .unwrap_or_else(|| panic!("epoch {index}: no pseudorange of {}", line.sat));
             let difference = (pr - line.pr).abs();
             assert!(
@@ -199,7 +199,7 @@ fn a_zero_field_is_none() {
         }]
     );
     assert_eq!(sat.best_pseudorange(0), None);
-    assert_eq!(sat.first_pseudorange(), None);
+    assert_eq!(sat.transmission_pseudorange(None), None);
 }
 
 fn epoch_time(seconds: &str) -> String {
