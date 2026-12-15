@@ -2,10 +2,10 @@
 
 //! Reader of RINEX 2 and RINEX 3 navigation files.
 //!
-//! Ported from `readrnxh`, `decode_navh`, `readrnxnavb`, `decode_eph`, `decode_geph` and
-//! `readrnxnav` of `src/rinex.c` at the reference commit. Column positions are the ones of
-//! the RINEX 2.11 document (table A3 and A4), of the RINEX 3.04 document and of the C
-//! reader.
+//! Ported from `readrnxh`, `decode_navh`, `readrnxnavb`, `decode_eph`, `decode_geph`,
+//! `decode_seph` and `readrnxnav` of `src/rinex.c` at the reference commit. Column
+//! positions are the ones of the RINEX 2.11 document (table A3 and A4), of the RINEX 3.04
+//! document and of the C reader.
 
 use super::{
     FIRST_VERSION_3, LAST_VERSION, Line, Lines, field, file_type_letter, header_label, is_blank,
@@ -165,7 +165,8 @@ const FIT: usize = 28;
 const TAUN: usize = 0;
 /// Relative frequency bias `gamn`.
 const GAMN: usize = 1;
-/// Time of the message frame: seconds of the day (RINEX 2) or of the week (RINEX 3).
+/// Time of the message frame: seconds of the day (RINEX 2) or of the week (RINEX 3); for
+/// an SBAS record seconds of the week in both (`src/rinex.c:1385`).
 const FRAME_TIME: usize = 2;
 const POS_X: usize = 3;
 const VEL_X: usize = 4;

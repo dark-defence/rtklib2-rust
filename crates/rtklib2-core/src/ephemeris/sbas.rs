@@ -8,8 +8,9 @@ use crate::time::Time;
 /// An SBAS broadcast ephemeris record (the GEO navigation message, message type 9).
 ///
 /// This is the C type `seph_t` (`src/rtklib.h:713-723`), with the values that C
-/// `decode_sbstype9` (`src/sbas.c:226-268`) sets. Times are GPS time. Position is in m,
-/// velocity in m/s and acceleration in m/s^2, in the ECEF frame of the message.
+/// `decode_sbstype9` (`src/sbas.c:226-268`) sets, or for a RINEX file C `decode_seph`
+/// (`src/rinex.c:1367-1398`). Times are GPS time. Position is in m, velocity in m/s and
+/// acceleration in m/s^2, in the ECEF frame of the message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SbasEphemeris {
     /// Satellite.
