@@ -167,9 +167,8 @@
 //! `Ri`, `Rj`) is multiplied by C1^2+C2^2 of the two frequencies of that satellite, the
 //! variance factor of a combination of two measurements with equal independent variance:
 //! 8.870 for GPS L1/L2, 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS G1/G2 (every channel:
-//! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). In the stored run
-//! with the combination (GPS L1/L2) each position axis moves by at most 0.6 mm from C and
-//! the deviations by at most 0.08 m.
+//! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). For the stored run
+//! with the combination see KD-RK16.
 //!
 //! KD-RK12: the test "fewer than 4 rows" counts only the double-difference rows, not the row of
 //! the baseline length constraint. C counts that row (`src/rtkpos.c:1431-1432`, 2096), so with
@@ -190,6 +189,17 @@
 //! starts it with variance 0 and no noise (`src/rtkpos.c:590`, 596); the filter leaves out a
 //! state with variance 0 (`src/rtkcmn.c:1486`), and when the length grows the state gets only
 //! the noise of each epoch, never the start variance (588).
+//!
+//! KD-RK16: the options `bias_std` and `bias_noise` are in cycles in every mode. With the
+//! ionosphere-free combination the bias state is in m, and the engine multiplies the options
+//! by the length of one cycle of the combination of the satellite, sqrt((C1 lambda1)^2 +
+//! (C2 lambda2)^2) (0.614 m for GPS L1/L2); the test for a new bias uses the same start
+//! variance. C uses the numbers as m with the combination (`src/rtkpos.c:862`, 920,
+//! 1370-1371). In the stored run with the combination (GPS L1/L2), with KD-RK11 and this
+//! difference together, each position axis differs from C by at most 0.094 m (north, first
+//! epoch; 0.032 m east, 0.037 m up) and by at most 0.4 mm at the last epoch, and the
+//! deviations differ by at most 0.74 m. The numbers are the same in a debug and a release
+//! build.
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -791,8 +801,10 @@ pub struct RtkOptions {
     /// Stability of the satellite clock (s/s) (C `sclkstab`).
     /// C: option `stats-clkstab` (`src/options.c:162`), default 5e-12 (`src/rtkcmn.c:217`).
     pub clock_stability: f64,
-    /// Initial standard deviation of a phase bias (cycles; m with `IonoFree`) (C `std[0]`,
-    /// `src/rtkpos.c:920`; the bias unit: `889` and `904`).
+    /// Initial standard deviation of a phase bias, in cycles in every mode. With `IonoFree` the
+    /// bias state is in m, and the engine multiplies this value by the length of one cycle of
+    /// the combination of the satellite (KD-RK16) (C `std[0]`, `src/rtkpos.c:920`; the bias unit:
+    /// `889` and `904`; C uses the number as m with `IonoFree`).
     /// C: option `stats-stdbias` (`src/options.c:153`), default 30 (`src/rtkcmn.c:215`).
     pub bias_std: f64,
     /// Initial standard deviation of an ionosphere delay per 10 km of baseline length (m) (C
@@ -802,9 +814,11 @@ pub struct RtkOptions {
     /// Initial standard deviation of a troposphere delay (m) (C `std[2]`).
     /// C: option `stats-stdtrop` (`src/options.c:155`), default 0.3 (`src/rtkcmn.c:215`).
     pub troposphere_std: f64,
-    /// Process noise of a phase bias (cycles per square root of s; m per square root of s with
-    /// `IonoFree`): the variance grows by its square times the time step (C `prn[0]`,
-    /// `src/rtkpos.c:862`).
+    /// Process noise of a phase bias (cycles per square root of s in every mode): the variance
+    /// grows by its square times the time step. With `IonoFree` the bias state is in m, and the
+    /// engine multiplies this value by the length of one cycle of the combination of the
+    /// satellite (KD-RK16) (C `prn[0]`, `src/rtkpos.c:862`; C uses the number as m with
+    /// `IonoFree`).
     /// C: option `stats-prnbias` (`src/options.c:158`), default 1e-4 (`src/rtkcmn.c:216`).
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
