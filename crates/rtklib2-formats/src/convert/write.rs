@@ -1,23 +1,21 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! Pass 2 of the converter: writes the observation and navigation records of the RINEX
-//! files after the scan of pass 1.
+//! files and the SBAS message log after the scan of pass 1.
 //!
 //! C: the second part of `convrnx_s` (`src/convrnx.c:1340-1432`) with `convobs`
-//! (`src/convrnx.c:1038-1098`), `convnav` (`src/convrnx.c:1100-1192`), `save_slips`
-//! (`src/convrnx.c:1001-1008`), `rest_slips` (`src/convrnx.c:1010-1020`), `cmpobs`
-//! (`src/convrnx.c:1032-1036`), `write_header` (`src/convrnx.c:871-884`) and `closefile`
-//! (`src/convrnx.c:917-933`).
+//! (`src/convrnx.c:1038-1098`), `convnav` (`src/convrnx.c:1100-1192`), `convsbs`
+//! (`src/convrnx.c:1194-1241`), `save_slips` (`src/convrnx.c:1001-1008`), `rest_slips`
+//! (`src/convrnx.c:1010-1020`), `cmpobs` (`src/convrnx.c:1032-1036`), `write_header`
+//! (`src/convrnx.c:871-884`) and `closefile` (`src/convrnx.c:917-933`).
 //!
 //! Known differences from C:
 //!
-//! - KD-CW1. No SBAS navigation records. C writes the SBAS ephemeris of an SBAS message
-//!   of type 9 (`convsbs`, `src/convrnx.c:1230-1240`; the SBAS branch of `convnav`,
-//!   `src/convrnx.c:1142-1151`). The converter does not take the SBAS messages of the
-//!   decoder (`NavEvent::SbasMessage`), so pass 2 writes none. The count of records is
-//!   lower by the number that C writes for SBAS.
-//! - KD-CW2. A write error of an output stops pass 2 with [`crate::Error::Io`]. C ignores the
-//!   errors of `fprintf` and goes on.
+//! - KD-CW2. A write error of an output, also of the SBAS log, stops pass 2 with
+//!   [`crate::Error::Io`]. C ignores the errors of `fprintf` and goes on.
+//!
+//! The time of an SBAS message, so the time of week of its log line and the `tof` of its
+//! record, comes from the decoder: KD-UD1 of [`crate::ubx::decoder`].
 //!
 //! An input that cannot be opened is an error, as in pass 1 (KD-CS1 of
 //! [`crate::convert::scan`]); C skips it (`src/convrnx.c:1402`).
