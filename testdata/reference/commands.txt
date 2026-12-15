@@ -4188,7 +4188,7 @@ GGA lines. The RMC and GST lines are kept as C wrote them.
 
 19. Public UBX log and convbin runs
 
-This section holds the public raw log and the C output of 5 runs of convbin on it, for
+This section holds the public raw log and the C output of 8 runs of convbin on it, for
 CI. Tool data only. The program, its build, the run time mask and the line templates
 are in section 10; this section says only what differs.
 
@@ -4252,17 +4252,55 @@ Run u5 (SBAS message log)
   "%02X". The file has no header and no run time; a second run gives the same bytes
   (cmp status 0). convbin reports S=482 for the run.
 
+Runs u6 to u8 (SBAS navigation file and SBAS message log)
+  Date of the runs: 2026-12-15. Platform, program, working folder, <bin> and <out>: as
+  for u1 to u4. -h names the SBAS navigation file (ofp[3]; header outrnxhnavh,
+  src/rinex.c lines 3005 to 3033; records outrnxhnavb, lines 3041 to 3087). -s names the
+  SBAS message log, as in u5. The observation and navigation files of each run equal
+  those of the run named below after the run time mask (cmp status 0) and are not stored
+  again; only the file after -h or -s is copied to testdata/reference/.
+
+  u6  <bin>/convbin -r ubx -v 2.11 -od -os -oi -o <out>/u6.obs -n <out>/u6.nav -h <out>/ubx_20080526_211.hnav testdata/raw/ubx_20080526.ubx
+  u7  <bin>/convbin -r ubx -v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S -x S29 -o <out>/u7.obs -n <out>/u7.nav -s <out>/ubx_20080526_u7.sbs testdata/raw/ubx_20080526.ubx
+  u8  mkdir <out>/h && : > <out>/h/ubx_20080526_304.hnav && chmod 555 <out>/h
+      <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/u8.obs -n <out>/u8.nav -h <out>/h/ubx_20080526_304.hnav testdata/raw/ubx_20080526.ubx
+      chmod 755 <out>/h
+
+  u6: u2 with -h. Version 2 puts the SBAS records into the SBAS file (sep_nav,
+  src/convrnx.c lines 1198 and 1236 to 1239).
+  u7: u4 with -x S29 (SBAS PRN 129; satid2no, src/rtkcmn.c line 497) and -s. The log
+  holds the messages of PRN 137 with the time of week 108000 to 108179: convsbs
+  screens them with ts and te (src/convrnx.c line 1204), and the main loop stops when
+  the time of the stream reaches te (line 1408). -y S drops the records, not the log
+  lines (lines 1225 to 1230).
+  u8: u1 with -h. Version 3 puts the SBAS records into the navigation file (lines 1232
+  to 1235), so the SBAS file gets no record and convbin removes it at the end (lines
+  1429 to 1431). The folder of mode 555 with the file made before the run keeps it:
+  remove fails there, and fopen with "w" still empties and writes the file. The file
+  holds the header only.
+
+  Line templates. u6 SBAS file: header line "RINEX VERSION / TYPE" with
+  "H: GEO NAV MSG DATA" (src/rinex.c line 3016), "PGM / RUN BY / DATE", the COMMENT
+  lines and "END OF HEADER"; no ION lines (outrnxhnavh has no out_iono). Records as
+  the SBAS record of (h) in section 10, with line 1 in the form of (f) with the PRN
+  less 100 (line 3054) and lines 2 to 4 that start with 3 blanks (line 3056). u8 SBAS
+  file: the same header with "N: GNSS NAV DATA" and "S: SBAS Payload" (line 3020). u7
+  log: as u5.
+
 Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
 the time of the first run)
   ubx_20080526.sbs      38560  4f91e31a1db7cda2fa142bbeb1aa4d06944eeba6bbb2787074d829486f755958
+  ubx_20080526_211.hnav 1685   33b0705732b912c6ae99ddb9b9283d36e87652c0917e58ce9e8993194183e05b
   ubx_20080526_211.nav  11241  d232d83c5180358170779d890654e9565503748d94638173b443cfeeba0f6668
   ubx_20080526_211.obs  190298 af8a130a35598119d6b267f0a912ed09c83f23af09856d249e6bd722bb8aa1f7
+  ubx_20080526_304.hnav 405    c586c87391e4f27512c0f6db13d19514c3d1c5cff1b60cb36cf929ffd714ed8c
   ubx_20080526_304.nav  12681  316529b98903204c0611b8c27ab4504259cc87be7d807bd2832788e3bb390288
   ubx_20080526_304.obs  196511 00519fd9eacaade6828ddd8e94f50934cf5881a686fa83a029553b7ca77994e5
   ubx_20080526_u3.nav   10894  59ad5425a0b26d6a2ebbf365e9185997fda241c2980b7d60a1cb188c7d19b2d0
   ubx_20080526_u3.obs   86618  c0c7b96fed88738416bf686dcf44ca7b2e8d39600b2e4115026f83af8177fadc
   ubx_20080526_u4.nav   11385  a07ab807e8d582c3cd3438145c3e2d28825acaa3ee76b9702afda45a82ae39e0
   ubx_20080526_u4.obs   70119  e42ab91d2d2d106cfcd44bd12630a9b0c8a012dba05d180bddfaa2646a942c4f
+  ubx_20080526_u7.sbs   14400  ffc1f9f2223e361e2568dc2309a7381a0e5a618e1b023fc8efaca0072f75f269
   The logs of the runs hold only the epoch scan and the count of epochs; they are not
   stored.
 
@@ -4271,13 +4309,16 @@ it with a blank after the last count (src/convrnx.c line 1282), which the lines 
 leave out. O is n[0], the count of epochs that convobs gave to the writer (line 1097).
 N is n[1], the count of records that went to the navigation file: those of convnav and
 the SBAS records of convsbs (lines 1126 to 1191 and 1232 to 1235; status text: showstat,
-lines 1260 to 1285). The library writes no SBAS record, so its N is lower by the 4 (u1)
-and 2 (u3) SBAS records that the stored navigation files hold (module doc of the
-converter module `convert::write`).
+lines 1260 to 1285). H is n[3], the count of records that went to the SBAS file (lines
+1236 to 1239). S is n[8], the count of lines of the SBAS message log (lines 1225 to
+1228). showstat leaves out a count of 0 (line 1281).
   u1  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
   u2  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18
   u3  2008/05/26 05:59:30-05/26 06:03:18: O=115 N=18
   u4  2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18
+  u6  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18 H=4
+  u7  2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 S=180
+  u8  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
 
 Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
 header line "PGM / RUN BY / DATE" of every file. A second run of u1 to u4 gives files
