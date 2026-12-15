@@ -10,8 +10,7 @@
 //! unit tests of the single rules are in `src/convert/screen.rs`,
 //! `src/convert/options.rs`, `src/convert/write.rs`, `src/convert/sbas.rs`,
 //! `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the time of early messages)
-//! and `src/ubx/rawx.rs`; they are no
-//! check against C output.
+//! and `src/ubx/rawx.rs`; they are no check against C output.
 //!
 //! The local test reads files of the local data set and prints nothing. Its asserts have
 //! fixed texts; it compares headers with `header_difference`, which gives a line number
