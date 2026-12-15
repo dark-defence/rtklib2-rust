@@ -2068,3 +2068,40 @@ fn a_half_cycle_bit_of_a_base_record_adds_its_variance_to_the_rows_of_its_satell
     }
     assert!(phase_rows_of_satellite > 0);
 }
+
+/// The row of the baseline length constraint is not a double difference (KD-RK12 of the
+/// module documentation of `rtklib2_core::rtk`; C counts it, `src/rtkpos.c:1431-1432` and
+/// 2096). The options and the inputs are those of the run `gps_baselen` (L1 and L2, the
+/// constraint 3335.4252 m with 0.01 m), epoch 0, with the base epoch cut to the satellites G07
+/// and G08 and the phase of their second signal removed. One pair then makes 3 double
+/// differences (phase L1, code L1, code L2). Without the constraint the call gives
+/// `TooFewDoubleDifferences` with count 3 (C 2096); with the constraint the call gives the same
+/// error and event, where C counts a 4th row and goes on.
+#[test]
+fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
+    let run = read_rtk_run("gps_baselen");
+    let with_constraint = pair_options(&run);
+    assert!(with_constraint.baseline.is_some());
+    let mut without_constraint = with_constraint.clone();
+    without_constraint.baseline = None;
+    let rover = &run.rover[0];
+    let pair = [7, 8].map(|number| satellite_of_c_number(number).expect("a GPS satellite"));
+    let mut base = run.base_epoch(0).expect("a base epoch").clone();
+    base.satellites.retain(|sat| pair.contains(&sat.satellite));
+    assert_eq!(base.satellites.len(), 2);
+    for sat in &mut base.satellites {
+        sat.signals[1].phase = None; // no phase on slot 1: no phase row for L2
+    }
+    for (options, rows) in [(without_constraint, 0), (with_constraint, 1)] {
+        let mut rtk = Rtk::new(options).expect("valid options");
+        let result = rtk.solve(rover, &base, &run.base_position, &run.nav);
+        assert_eq!(result, Err(Error::TooFewDoubleDifferences { count: 3 }));
+        assert_eq!(
+            rtk.events().last(),
+            Some(&RtkEvent::TooFewDoubleDifferences { count: 3 })
+        );
+        assert_eq!(rtk.double_differences().len(), 3);
+        // 1 row with the constraint (C counts it, the port does not), 0 without
+        assert_eq!(rtk.baseline_residuals().len(), rows);
+    }
+}

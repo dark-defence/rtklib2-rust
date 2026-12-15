@@ -51,11 +51,11 @@ pub enum Error {
     /// Rover and base have no satellite in common. C: "no common satellite",
     /// `src/rtkpos.c:2039`.
     NoCommonSatellites,
-    /// Fewer than 4 rows (the double differences and, with the baseline length constraint,
-    /// its row). C: "not enough double-differenced residual", `src/rtkpos.c:2097`. `count`
-    /// is the number of rows (C `nv`).
+    /// Fewer than 4 double differences, without the row of the baseline length constraint
+    /// (known difference KD-RK12 of the module documentation of `rtklib2_core::rtk`). C:
+    /// "not enough double-differenced residual", `src/rtkpos.c:2097`.
     TooFewDoubleDifferences {
-        /// Number of rows (C `nv`), with the baseline length row when there is one.
+        /// Number of double differences (C `nv` also counts the baseline length row).
         count: usize,
     },
     /// A value of the input or of the result is not finite (NaN or infinity).

@@ -170,6 +170,26 @@
 //! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). In the stored run
 //! with the combination (GPS L1/L2) each position axis moves by at most 0.6 mm from C and
 //! the deviations by at most 0.08 m.
+//!
+//! KD-RK12: the test "fewer than 4 rows" counts only the double-difference rows, not the row of
+//! the baseline length constraint. C counts that row (`src/rtkpos.c:1431-1432`, 2096), so with
+//! the constraint and 3 double differences it gives a solution.
+//!
+//! KD-RK13: with the baseline length constraint, a rover position state equal to the base
+//! position gives no constraint row. C divides by the length 0 (`src/rtkpos.c:1132`,
+//! 1146-1148) and makes coefficients that are NaN; the engine would then refuse the epoch
+//! (D20).
+//!
+//! KD-RK14: with one frequency and the estimated ionosphere, the ionosphere state of a
+//! satellite starts again after an outage of more than 120 epochs on slot 0. C needs the outage
+//! counters of slots 0 and 1 above 120 (`src/rtkpos.c:581-583`); with one frequency the counter
+//! of slot 1 does not grow (840-844), so C never starts the state again.
+//!
+//! KD-RK15: with the position states at the base position (a baseline length of 0) no
+//! ionosphere state starts; it starts with the start variance once the length is above 0. C
+//! starts it with variance 0 and no noise (`src/rtkpos.c:590`, 596); the filter leaves out a
+//! state with variance 0 (`src/rtkcmn.c:1486`), and when the length grows the state gets only
+//! the noise of each epoch, never the start variance (588).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -504,7 +524,8 @@ impl Rtk {
     /// The baseline length rows of every pass of the last call of [`Rtk::solve`], in the order
     /// of the passes (C `constbl`, `src/rtkpos.c:1118-1156`, and its trace line 1153). Empty
     /// without [`RtkOptions::baseline`], with a length of 0, and after a call that did not
-    /// reach the double differences.
+    /// reach the double differences. A pass whose position states equal the base position has
+    /// no row (KD-RK13).
     pub fn baseline_residuals(&self) -> &[BaselineResidual] {
         &self.baseline_residuals
     }
@@ -742,10 +763,10 @@ pub struct RtkOptions {
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
     /// A length of 0 makes no constraint (`baseline[0]>0.0`, `src/rtkpos.c:1431`); a longer
-    /// one adds a row to each pass of the double differences (see
-    /// [`Rtk::baseline_residuals`]).
-    /// C: options `pos2-baselen` and `pos2-basesig` (`src/options.c:122-123`), default none (0)
-    /// (`src/rtkcmn.c:222`).
+    /// one adds a row to each pass of the double differences (see [`Rtk::baseline_residuals`]),
+    /// except a pass whose position states equal the base position (KD-RK13). The row does not
+    /// count for the least number of double differences (KD-RK12). C: options `pos2-baselen`
+    /// and `pos2-basesig` (`src/options.c:122-123`), default none (0) (`src/rtkcmn.c:222`).
     pub baseline: Option<BaselineConstraint>,
     /// Code to phase error ratio of each frequency (C `eratio`); the keys are `stats-eratio1`,
     /// `-eratio2`, `-eratio5`, `-eratio6` (lines 142 to 145).
@@ -788,7 +809,9 @@ pub struct RtkOptions {
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
     /// length): the variance grows by `(noise * bl/1E4 * cos(elevation))^2` times the time
-    /// step (C `prn[1]`, `src/rtkpos.c:596`).
+    /// step (C `prn[1]`, `src/rtkpos.c:596`). The elevation is the one of the rover, as in C;
+    /// the one of the base differs from it by at most about the baseline length over the earth
+    /// radius plus the baseline length over the satellite range (6.9e-4 rad at 3.3 km).
     /// C: option `stats-prniono` (`src/options.c:159`), default 1e-3 (`src/rtkcmn.c:216`).
     pub ionosphere_noise: f64,
     /// Process noise of a troposphere delay (m per square root of s): the variance grows by its
@@ -1012,10 +1035,10 @@ pub enum RtkEvent {
     NoCommonSatellite,
     /// The rover position is not known. C: "rover initial position error", `src/rtkpos.c:2080`.
     RoverPositionError,
-    /// Fewer than 4 rows (the double differences and, with the baseline length constraint,
-    /// its row). C: "not enough double-differenced residual", `src/rtkpos.c:2097`.
+    /// Fewer than 4 double differences, without the row of the baseline length constraint
+    /// (KD-RK12). C: "not enough double-differenced residual", `src/rtkpos.c:2097`.
     TooFewDoubleDifferences {
-        /// Number of rows (C `nv`), with the baseline length row when there is one.
+        /// Number of double differences (C `nv` also counts the baseline length row).
         count: usize,
     },
     /// The filter update failed. C: "filter error", `src/rtkpos.c:2107`.
