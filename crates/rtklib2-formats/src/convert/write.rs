@@ -13,8 +13,9 @@
 //!
 //! - KD-CW1. No SBAS navigation records. C writes the SBAS ephemeris of an SBAS message
 //!   of type 9 (`convsbs`, `src/convrnx.c:1230-1240`; the SBAS branch of `convnav`,
-//!   `src/convrnx.c:1142-1151`). The library decodes no SBAS message, so pass 2 writes
-//!   none. The count of records is lower by the number that C writes for SBAS.
+//!   `src/convrnx.c:1142-1151`). The converter does not take the SBAS messages of the
+//!   decoder (`NavEvent::SbasMessage`), so pass 2 writes none. The count of records is
+//!   lower by the number that C writes for SBAS.
 //! - KD-CW2. A write error of an output stops pass 2 with [`crate::Error::Io`]. C ignores the
 //!   errors of `fprintf` and goes on.
 //!
