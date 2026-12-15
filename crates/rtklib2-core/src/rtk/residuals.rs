@@ -34,7 +34,8 @@ use super::atmosphere::{
 };
 use super::filter::Measurement;
 use super::slip::{
-    IonoFreeCombination, LLI_HALFC, LLI_SLIP, slot_frequency, state_frequencies, track_for,
+    IonoFreeCombination, LLI_HALFC, LLI_SLIP, slot_flag, slot_frequency, state_frequencies,
+    track_for,
 };
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States, Tracks};
 use super::update::{MIN_POSITION_NORM, baseline_length, baseline_vector};
@@ -447,6 +448,8 @@ pub(super) const BASELINE_REFERENCE_VARIANCE: f64 = 0.0;
 pub(crate) struct DoubleDifferenceInput<'a> {
     /// The rover records (C `obs[0..nu]`).
     pub(crate) records: &'a [ObsRecord],
+    /// The base records (C `obs[nu..]`), indexed by the second element of `pairs`.
+    pub(crate) base_records: &'a [ObsRecord],
     /// The zero differences of the rover records, from the current rover position (C `y`,
     /// `e`, `azel`, `freq` of the rover).
     pub(crate) rover: &'a [ZeroDifference],
@@ -515,10 +518,11 @@ pub(crate) struct DoubleDifferences {
 /// The systems form groups in the order GPS with SBAS, GLONASS, Galileo, BeiDou, QZSS,
 /// NavIC (1251, 1183-1195); in each group, the phase of the frequencies comes first, then
 /// the code of the frequencies (1254). The reference satellite of a group is the valid
-/// satellite with the highest rover elevation, not SBAS; a later satellite with the same
-/// elevation replaces it; a satellite with the slip bit is not taken once a reference
-/// exists, but is taken when it is the first valid one (1258-1266). A group without a
-/// reference makes no entry in `group_sizes`.
+/// satellite, not SBAS, with the highest rover elevation and no slip flag; when every valid
+/// satellite has a slip flag, the highest valid one; a later satellite with the same
+/// elevation replaces it (1258-1266; see [`reference_index`], known differences KD-RK7 and
+/// KD-RK8 of the module documentation of `rtklib2_core::rtk`). A group without a reference
+/// makes no entry in `group_sizes`.
 ///
 /// With [`RtkIonosphere::IonoFree`] there is one frequency (C `NF`, 1221): a phase group and
 /// a code group, both of slot 0, and the phase row has the biases in m (1326-1331).
@@ -553,8 +557,11 @@ pub(crate) struct DoubleDifferences {
 /// for all common satellites (1245-1248) with the time of the input, the solution time.
 ///
 /// `Ri` and `Rj` come from [`measurement_variance`] with the rover elevation (1384-1391);
-/// a phase row has 0.01 added to `Ri` when the rover record of the first satellite has the
-/// half-cycle flag in the slot, and the same for `Rj` and the second satellite (1393-1394).
+/// a phase row adds 0.01 to `Ri` for each receiver, rover and base, whose record of the first
+/// satellite has the half-cycle flag in the slot, with the ionosphere-free combination in slot
+/// 0 or in its second slot; the same for `Rj` and the second satellite. C reads only the rover
+/// record and the slot (1393-1394): known differences KD-RK9 and KD-RK10 of the module
+/// documentation of `rtklib2_core::rtk`.
 ///
 /// The record `input.records[iu]` is the one of the pair `(iu, ir)`; an index out of range
 /// is a bug of the caller and panics.
@@ -679,6 +686,12 @@ fn observed(input: &DoubleDifferenceInput, j: usize, frq: usize, code: bool) -> 
 }
 
 /// The index in `pairs` of the reference satellite of a group, if any. C: `src/rtkpos.c:1258-1266`.
+///
+/// It is the highest valid satellite without a slip flag ([`slot_flag`]); when every valid
+/// satellite has a slip flag, the highest valid one. A tie goes to the later satellite (C
+/// `>=`, 1264). C keeps a satellite with a slip flag when it is the first valid one and no
+/// later satellite without a slip is as high, against its comment of 1262. Known difference
+/// KD-RK8 of the module documentation of `rtklib2_core::rtk`.
 fn reference_index(
     input: &DoubleDifferenceInput,
     tracks: &Tracks,
@@ -690,7 +703,14 @@ fn reference_index(
         let (iu, _) = input.pairs[j];
         input.rover[iu].look.map_or(0.0, |look| look.elevation)
     };
-    let mut reference: Option<usize> = None;
+    let higher = |best: Option<usize>, j: usize| {
+        if best.is_none_or(|i| elevation(j) >= elevation(i)) {
+            Some(j) // 1264
+        } else {
+            best
+        }
+    };
+    let (mut unslipped, mut any): (Option<usize>, Option<usize>) = (None, None);
     for (j, &(iu, _)) in input.pairs.iter().enumerate() {
         let satellite = input.records[iu].satellite;
         let system = satellite.system();
@@ -700,17 +720,17 @@ fn reference_index(
         if observed(input, j, frq, code).is_none() {
             continue; // 1261
         }
-        let slipped = tracks
-            .get(satellite)
-            .is_some_and(|track| track.slip[frq] & LLI_SLIP != 0);
-        if reference.is_some() && slipped {
-            continue; // 1263
-        }
-        if reference.is_none_or(|i| elevation(j) >= elevation(i)) {
-            reference = Some(j); // 1264
+        let slipped = tracks.get(satellite).is_some_and(|track| {
+            slot_flag(input.options, system, frq, LLI_SLIP, |slot| {
+                track.slip[slot]
+            })
+        });
+        any = higher(any, j);
+        if !slipped {
+            unslipped = higher(unslipped, j);
         }
     }
-    reference
+    unslipped.or(any)
 }
 
 /// The loop variables of one `(group, slot, kind)` of `ddres`.
@@ -751,7 +771,7 @@ fn pair_row(
         return None; // 1270
     }
     let options = input.options;
-    let ((iu_i, _), (iu_j, _)) = (input.pairs[i], input.pairs[j]);
+    let ((iu_i, ir_i), (iu_j, ir_j)) = (input.pairs[i], input.pairs[j]);
     let (sat_i, sat_j) = (input.records[iu_i].satellite, input.records[iu_j].satellite);
     let (freq_i, freq_j) = (
         input.rover[iu_i].frequency[frq],
@@ -872,11 +892,28 @@ fn pair_row(
     };
     let mut ri = measurement_variance(options, &terms(sat_i, iu_i, tracks));
     let mut rj = measurement_variance(options, &terms(sat_j, iu_j, tracks));
-    if !code && rover_i.lli[frq] & LLI_HALFC != 0 {
-        ri += HALF_CYCLE_VARIANCE; // 1393
-    }
-    if !code && rover_j.lli[frq] & LLI_HALFC != 0 {
-        rj += HALF_CYCLE_VARIANCE; // 1394
+    if !code {
+        // 1393-1394 read only the rover record and the slot `frq`: here each receiver with
+        // the flag adds the variance, also for the second slot of the combination (KD-RK9 and
+        // KD-RK10 of the module documentation of `rtklib2_core::rtk`)
+        let flagged = |satellite: Satellite, record: Option<&ObsRecord>| {
+            record.is_some_and(|record| {
+                slot_flag(options, satellite.system(), frq, LLI_HALFC, |slot| {
+                    record.lli[slot]
+                })
+            })
+        };
+        for (variance, satellite, rover, base) in [
+            (&mut ri, sat_i, rover_i, input.base_records.get(ir_i)),
+            (&mut rj, sat_j, rover_j, input.base_records.get(ir_j)),
+        ] {
+            if flagged(satellite, Some(rover)) {
+                *variance += HALF_CYCLE_VARIANCE;
+            }
+            if flagged(satellite, base) {
+                *variance += HALF_CYCLE_VARIANCE;
+            }
+        }
     }
     if !code {
         // 1397-1400: valid only with phase data
@@ -1520,6 +1557,8 @@ mod tests {
     /// reference `i` and the satellite `j` is then `0.25*(k_i-k_j)` for phase and code.
     struct Case {
         records: Vec<ObsRecord>,
+        base_records: Vec<ObsRecord>,
+        pairs: Vec<(usize, usize)>,
         rover: Vec<ZeroDifference>,
         base: Vec<ZeroDifference>,
         states: States,
@@ -1570,6 +1609,8 @@ mod tests {
                 ..RtkOptions::default()
             };
             Case {
+                base_records: records.clone(),
+                pairs: (0..records.len()).map(|k| (k, k)).collect(),
                 records,
                 rover,
                 base,
@@ -1598,12 +1639,12 @@ mod tests {
         }
 
         fn run_pass(&mut self, pass: DoubleDifferencePass) -> DoubleDifferences {
-            let pairs: Vec<_> = (0..self.records.len()).map(|k| (k, k)).collect();
             let input = DoubleDifferenceInput {
                 records: &self.records,
+                base_records: &self.base_records,
                 rover: &self.rover,
                 base: &self.base,
-                pairs: &pairs,
+                pairs: &self.pairs,
                 states: &self.states,
                 base_position: &self.base_position,
                 time: epoch(),
@@ -1688,12 +1729,16 @@ mod tests {
         assert_eq!(trace(&out)[..2], [(g(2), g(1), L), (g(2), g(3), L)]);
     }
 
-    /// C 1263-1264: a satellite with the slip bit is not taken as the reference once a
-    /// reference exists (a: G02 is higher but slipped); it is taken when it is the first
-    /// valid one (b: G01 is slipped and first, G02 is lower) and a later higher satellite
-    /// replaces it (c); only bit 0 of `slip` counts (d: the saved LLI bits 7-6).
+    /// C 1262 (comment "skip sat with slip unless no other valid sat"): the reference is the
+    /// highest valid satellite without a slip bit; only when every valid satellite has one
+    /// it is the highest valid one. Only bit 0 of `slip` counts. Cases: a) G02 is higher
+    /// but slipped; b) the first valid satellite G01 is slipped and a lower one is free;
+    /// c) the first valid G01 is the highest and slipped, two others are free (C keeps G01);
+    /// d) a saved base LLI bit (0x10, bits 5-4) is no slip; d2) the half-cycle bit 0x02 is no
+    /// slip; e) all three slipped: the highest; f) a tie of elevation: the later satellite,
+    /// free or all slipped.
     #[test]
-    fn a_slipped_satellite_is_not_a_reference_unless_it_is_the_first() {
+    fn a_slipped_satellite_is_the_reference_only_when_all_have_a_slip() {
         let reference = |list: &[(Satellite, f64)], slipped: &[(Satellite, u8)]| {
             let mut case = Case::new(list);
             for (satellite, bits) in slipped {
@@ -1701,13 +1746,21 @@ mod tests {
             }
             trace(&case.run(true))[0].0
         };
-        assert_eq!(reference(&[(g(1), 40.0), (g(2), 80.0)], &[(g(2), 1)]), g(1)); // a
-        assert_eq!(reference(&[(g(1), 40.0), (g(2), 30.0)], &[(g(1), 1)]), g(1)); // b
-        assert_eq!(reference(&[(g(1), 40.0), (g(2), 50.0)], &[(g(1), 1)]), g(2)); // c
-        assert_eq!(
-            reference(&[(g(1), 40.0), (g(2), 80.0)], &[(g(2), 0x10)]),
-            g(2)
-        ); // d
+        let (a, b) = ([(g(1), 40.0), (g(2), 80.0)], [(g(1), 40.0), (g(2), 30.0)]);
+        assert_eq!(reference(&a, &[(g(2), 1)]), g(1)); // a
+        assert_eq!(reference(&b, &[(g(1), 1)]), g(2)); // b
+        let c = [(g(1), 80.0), (g(2), 40.0), (g(3), 50.0)];
+        assert_eq!(reference(&c, &[(g(1), 1)]), g(3)); // c
+        assert_eq!(reference(&a, &[(g(2), 0x10)]), g(2)); // d
+        assert_eq!(reference(&a, &[(g(2), 0x02)]), g(2)); // d2
+        let all = [(g(1), 1), (g(2), 1), (g(3), 1)];
+        let e = [(g(1), 40.0), (g(2), 80.0), (g(3), 50.0)];
+        assert_eq!(reference(&e, &all), g(2)); // e
+        let f = [(g(1), 60.0), (g(2), 60.0), (g(3), 30.0)];
+        assert_eq!(reference(&f, &[]), g(2)); // f
+        assert_eq!(reference(&f, &all), g(2)); // f
+        let f = [(g(1), 60.0), (g(2), 60.0), (g(3), 80.0)];
+        assert_eq!(reference(&f, &[(g(3), 1)]), g(2)); // f
     }
 
     /// C 1260: SBAS is never the reference but is a satellite of the group of GPS. Without
@@ -1877,6 +1930,81 @@ mod tests {
         let out = case.run(true);
         assert_eq!(out.reference_variances, [0.5, 45000.0]);
         assert_eq!(out.satellite_variances, [0.5 + 0.01, 45000.0]);
+    }
+
+    /// With the ionosphere-free combination a half-cycle flag in the second slot (slot 1
+    /// with 2 frequencies) of the rover record adds 0.01 to the phase variance, as a flag
+    /// in slot 0 does (C reads slot 0 only); the code rows stay. A flag in slot 2 adds
+    /// nothing. Flags in slot 0 and in the second slot of one record add 0.01 once. G01 is
+    /// the other satellite j.
+    #[test]
+    fn the_half_cycle_flag_of_the_second_slot_adds_its_variance() {
+        let mut case = iono_free_case(0.0);
+        let plain = case.run(true).satellite_variances;
+        case.records[0].lli[1] = 0x02;
+        assert_eq!(
+            case.run(true).satellite_variances,
+            [plain[0] + 0.01, plain[1]]
+        );
+        case.records[0].lli[1] = 0;
+        case.records[0].lli[2] = 0x02;
+        assert_eq!(case.run(true).satellite_variances, plain);
+        case.records[0].lli[2] = 0;
+        case.records[0].lli[0] = 0x02; // slot 0 alone
+        assert_eq!(
+            case.run(true).satellite_variances,
+            [plain[0] + 0.01, plain[1]]
+        );
+        case.records[0].lli[1] = 0x02; // both slots of one record: 0.01 once
+        assert_eq!(
+            case.run(true).satellite_variances,
+            [plain[0] + 0.01, plain[1]]
+        );
+    }
+
+    /// The half-cycle flag of the base record adds 0.01 to the phase variance of its
+    /// satellite too, after the 0.01 of the rover record (two separate additions). The phase
+    /// error is 0.3, so the phase variance of both satellites is `2.0 * (0.3 * 0.3)` = 0.18
+    /// (rounded), the code variance 16200 (error ratio 300), and the sum `(0.18 + 0.01) +
+    /// 0.01` differs in the last bit from `0.18 + 0.02`. G02 is the reference i, G01 the
+    /// other satellite j; the code row stays. The base list has the other order of the rover
+    /// list (pairs `(0, 1)` and `(1, 0)`), so a read of the base record by the rover index
+    /// reads the flag of the other satellite.
+    #[test]
+    fn the_half_cycle_flag_of_the_base_adds_its_variance() {
+        let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
+        case.options.phase_error = 0.3;
+        case.base.reverse();
+        case.base_records.reverse();
+        case.pairs = vec![(0, 1), (1, 0)];
+        let plain = 2.0 * (0.3 * 0.3);
+        // the code variance: `2.0 * (300.0 * 0.3)^2`
+        let flag = |case: &mut Case, base_index: usize, rover_index: Option<usize>| {
+            for record in &mut case.base_records {
+                record.lli[0] = 0;
+            }
+            for record in &mut case.records {
+                record.lli[0] = 0;
+            }
+            case.base_records[base_index].lli[0] = 0x02;
+            if let Some(index) = rover_index {
+                case.records[index].lli[0] = 0x02;
+            }
+            let out = case.run(true);
+            (out.reference_variances, out.satellite_variances)
+        };
+        // the base record of G02 (base index 0): Ri only
+        let (ri, rj) = flag(&mut case, 0, None);
+        assert_eq!(ri, [plain + 0.01, 16200.0]);
+        assert_eq!(rj, [plain, 16200.0]);
+        // the base record of G01 (base index 1): Rj only
+        let (ri, rj) = flag(&mut case, 1, None);
+        assert_eq!(ri, [plain, 16200.0]);
+        assert_eq!(rj, [plain + 0.01, 16200.0]);
+        // the rover and the base record of G02: two additions, the rover first
+        let (ri, _) = flag(&mut case, 0, Some(1));
+        assert_eq!(ri, [plain + 0.01 + 0.01, 16200.0]);
+        assert_ne!(plain + 0.01 + 0.01, plain + 0.02);
     }
 
     /// C 2118: with no rows requested (the pass after the update) the trace, the
@@ -2599,18 +2727,25 @@ mod tests {
         assert_eq!(out.trace[0].residual, 7.75);
     }
 
-    /// C 1263: the reference reads the slip bit of slot 0 only. G02 has the highest
-    /// elevation: a slip in slot 1 keeps it the reference; a slip in slot 0 gives the
-    /// reference to G01, the first valid satellite.
+    /// With the ionosphere-free combination the reference skips a satellite with a slip bit
+    /// in slot 0 or in the second slot (slot 1 with 2 frequencies), as the bias reset of C
+    /// 865-868 does. G02 has the highest elevation: a slip in either slot gives the
+    /// reference to G01; a slip in an unrelated slot 2 keeps G02. Without the combination
+    /// the slot 1 slip does not count for slot 0 rows.
     #[test]
-    fn the_ionosphere_free_reference_reads_only_the_slip_of_slot_0() {
-        let reference = |slot: usize| {
+    fn the_ionosphere_free_reference_skips_a_slip_of_the_second_slot() {
+        let reference = |slot: usize, iono_free: bool| {
             let mut case = iono_free_case(0.0);
+            if !iono_free {
+                case.options.ionosphere = RtkIonosphere::Off;
+            }
             case.track(g(2)).slip[slot] = LLI_SLIP;
             trace(&case.run(true))[0].0
         };
-        assert_eq!(reference(1), g(2));
-        assert_eq!(reference(0), g(1));
+        assert_eq!(reference(0, true), g(1));
+        assert_eq!(reference(1, true), g(1));
+        assert_eq!(reference(2, true), g(2));
+        assert_eq!(reference(1, false), g(2));
     }
 
     /// A second term in the same residual: with the estimated troposphere with gradients

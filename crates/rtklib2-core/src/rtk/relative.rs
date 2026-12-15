@@ -599,6 +599,7 @@ fn relative_position(
         let dd = double_differences(
             &DoubleDifferenceInput {
                 records: rover_records,
+                base_records,
                 rover: &rover_differences,
                 base: &base_differences,
                 pairs: &pairs,
@@ -649,6 +650,7 @@ fn relative_position(
         let dd = double_differences(
             &DoubleDifferenceInput {
                 records: rover_records,
+                base_records,
                 rover: &rover_differences,
                 base: &base_differences,
                 pairs: &pairs,
