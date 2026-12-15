@@ -26,9 +26,8 @@
 //! `to_calendar`).
 //!
 //! The 1020 encoder writes the leap-year day number `NT` (11 bits) before the 2 bits `M`
-//! (`src/rtcm3e.c:968-969`), and the bit `ln` from the bit 2 of the health, the bit that
-//! `Cn_a` also reads (`929-930`), as C does. The decoder puts `ln` at the bit 3
-//! (`src/rtcm3.c:938`), so the `ln` of a decoded frame is not written back, as in C.
+//! (`src/rtcm3e.c:968-969`) and the bit `ln` from the bit 3 of the health, where the
+//! decoder puts it (KD-RW8 of [`Rtcm3Encoder`]).
 
 use super::encoder::{REASON_EPHEMERIS, Rtcm3Encoder, floor_i64, round_i64};
 use super::eph::{
@@ -55,6 +54,10 @@ const GALILEO_WEEK_MODULO: i32 = 4096;
 /// Years of the leap cycle: the day number `NT` counts from January 1 of the last leap year
 /// (`floor(ep[0]/4.0)*4.0`, `src/rtcm3e.c:910`).
 const LEAP_CYCLE_YEARS: f64 = 4.0;
+
+/// The bit of the health `svh` that holds `ln` of 1020: the bit where the decoder puts it
+/// (`(ln<<3)`, `src/rtcm3.c:938`).
+const LN_BIT: u32 = 3;
 
 /// The reason of the error for a value that is not finite or whose rounded value does not fit
 /// a 32-bit integer (KD-RW7).
@@ -434,8 +437,8 @@ impl Rtcm3Encoder {
         writer.unsigned(1, (flags >> 5) & 1);
         set_bitg(writer, 11, gamn);
         writer.unsigned(2, flags & 3);
-        // C writes `ln` from the bit 2 of the health, as `Cn_a` (`src/rtcm3e.c:929-930`).
-        writer.unsigned(1, (eph.svh >> 2) & 1);
+        // KD-RW8: `ln` is the bit 3 of the health; C takes the bit 2, as `Cn_a`.
+        writer.unsigned(1, (eph.svh >> LN_BIT) & 1);
         set_bitg(writer, 22, taun);
         set_bitg(writer, 5, dtaun);
         writer.unsigned(5, eph.age as u32);
@@ -478,11 +481,13 @@ fn write_orbit(writer: &mut BitWriter, k: &Kepler, toe: i32, toe_bits: usize) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::decoder::{Rtcm3Decoder, Rtcm3Output};
     use super::super::eph::{
         BODY_1019_BITS, BODY_1020_BITS, BODY_1042_BITS, BODY_1044_BITS, BODY_1045_BITS,
         BODY_1046_BITS, FNAV_CODE,
     };
     use super::*;
+    use crate::navmsg::NavEvent;
     use crate::navmsg::bits::get_bitu;
     use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay};
     use rtklib2_core::sat::Satellite;
@@ -844,6 +849,39 @@ mod tests {
                 ("M", 303, 2, 3),
             ],
         );
+    }
+
+    /// `ln` of 1020 is the bit 3 of the health (KD-RW8). The frame bytes start with 24 bits
+    /// of header, and the message bits count from its number: `Cn_a` is the message bit 24
+    /// and `ln` the message bit 230 (RTCM 10403 field order; `src/rtcm3e.c:938-962`), so the
+    /// bits 48 and 254 of the frame. The `svh` 8 has `ln` 1 and `Cn_a` 0; C writes 0 and 0.
+    /// The `svh` 4 has `ln` 0 and `Cn_a` 1; C writes 1 and 1. A decoded frame has the same
+    /// bits 0 to 3 of `svh`.
+    #[test]
+    fn ln_of_1020_is_bit_3_of_the_health() {
+        const CN_A_BIT: usize = 48;
+        const LN_FRAME_BIT: usize = 254;
+        let bit = |bytes: &[u8], index: usize| (bytes[index / 8] >> (7 - index % 8)) & 1;
+        for (svh, cn_a, ln) in [(8, 0, 1), (4, 1, 0)] {
+            let mut glonass = glonass_record();
+            glonass.svh = svh;
+            let mut encoder = Rtcm3Encoder::new();
+            encoder.set_glonass_ephemeris(glonass);
+            let frame = encoder.encode(TYPE_1020, false).unwrap();
+            let bytes = frame.to_bytes();
+            assert_eq!(
+                (bit(&bytes, CN_A_BIT), bit(&bytes, LN_FRAME_BIT)),
+                (cn_a, ln)
+            );
+            let mut decoder = Rtcm3Decoder::new();
+            decoder.set_time(Time::from_gps_week(2000, 100_000.0).unwrap());
+            let Ok(Rtcm3Output::Navigation(NavEvent::GlonassEphemeris(back))) =
+                decoder.decode_frame(&frame)
+            else {
+                panic!("expected a GLONASS ephemeris");
+            };
+            assert_eq!(back.svh & 0xF, svh);
+        }
     }
 
     /// The messages that give a frame for the last stored record, among the six.
