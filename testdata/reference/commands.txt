@@ -4188,9 +4188,10 @@ GGA lines. The RMC and GST lines are kept as C wrote them.
 
 19. Public UBX log and convbin runs
 
-This section holds the public raw log and the C output of 9 runs of convbin on it, for
-CI. Tool data only. The program, its build, the run time mask and the line templates
-are in section 10; this section says only what differs.
+This section holds the public raw log and the C output of 11 runs of convbin, 9 on the
+log and 2 on stored navigation files of this section, for CI. Tool data only. The
+program, its build, the run time mask and the line templates are in section 10; this
+section says only what differs.
 
 Input
   testdata/raw/ubx_20080526.ubx
@@ -4302,6 +4303,26 @@ Run u9 (SBAS messages before the first epoch, with -ts)
   open (line 322). The screen of convsbs drops them (line 1204). The same command without
   -ts gives 30 lines, the 2 early messages with the time of the first epoch first.
 
+Runs u10 and u11 (convbin reads a stored navigation file)
+  Date of the runs: 2026-12-15. Platform, program, working folder, <bin> and <out>: as
+  for u1 to u4. With -r rinex convbin reads the input with input_rnxctr (src/rinex.c
+  lines 2031 to 2086): one record at a time with readrnxnavb and decode_seph (lines 1400
+  to 1480 and 1367 to 1398), with no sort and no removal of duplicates; convnav writes
+  each record (src/convrnx.c lines 1100 to 1151). The input path is exactly the one
+  below: convbin writes it into the header line "log:". The times come from the input
+  file, not from the clock of the computer. No observation file is written (no epoch).
+  Only the file named in "Stored files" is copied to testdata/reference/.
+
+  u10 <bin>/convbin -r rinex -v 2.11 -o <out>/u10.obs -n <out>/u10.nav -h <out>/ubx_20080526_u10.hnav testdata/reference/ubx_20080526_304.nav
+  u11 <bin>/convbin -r rinex -v 3.04 -o <out>/u11.obs -n <out>/ubx_20080526_u11.nav testdata/reference/ubx_20080526_211.hnav
+
+  u10: the 4 SBAS records of the u1 navigation file go to the SBAS file of version 2.11.
+  The file equals ubx_20080526_211.hnav (u6) after the run time mask, except the
+  COMMENT lines "format:" and "log:". u10.nav (the 18 GPS records) equals
+  ubx_20080526_211.nav (u2) the same way and is not stored.
+  u11: the 4 records of the u6 SBAS file go to a navigation file of version 3.04. Its
+  records are the 4 SBAS records of ubx_20080526_304.nav (u1): same text, same order.
+
 Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
 the time of the first run)
   ubx_20080526.sbs      38560  4f91e31a1db7cda2fa142bbeb1aa4d06944eeba6bbb2787074d829486f755958
@@ -4317,6 +4338,8 @@ the time of the first run)
   ubx_20080526_u4.obs   70119  e42ab91d2d2d106cfcd44bd12630a9b0c8a012dba05d180bddfaa2646a942c4f
   ubx_20080526_u7.sbs   14400  ffc1f9f2223e361e2568dc2309a7381a0e5a618e1b023fc8efaca0072f75f269
   ubx_20080526_u9.sbs   2240   70305b288227e07a4614e462a9591e43440625323bc2998edc86be3e834fb2e1
+  ubx_20080526_u10.hnav 1685   45352161f9cee1989815daafc52194b883e108abfb4cd0cea7f01cbb0e4504fd
+  ubx_20080526_u11.nav  1701   31a6b607d245b7208ae852a0753194374ba5fc7030f339f78bfecbd5e0d9bbd3
   The logs of the runs hold only the epoch scan and the count of epochs; they are not
   stored.
 
@@ -4336,13 +4359,17 @@ lines 1260 to 1285). H is n[3], the count of records that went to the SBAS file 
   u7  2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 S=180
   u8  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
   u9  2008/05/26 05:59:26-05/26 05:59:39: O=14 S=28
+  u10 : N=18 H=4
+  u11 : N=4
+The lines of u10 and u11 have no time part.
 
 Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
 header line "PGM / RUN BY / DATE" of every file. A second run of u1 to u4 gives files
 equal to the stored ones after the sed command of that item (cmp status 0 for each of
-the 8 files). The SBAS navigation files ubx_20080526_211.hnav and ubx_20080526_304.hnav
-have a run time too and are compared the same way; the logs u5, u7 and u9 have none. The
-files have only LF line ends.
+the 8 files). The SBAS navigation files ubx_20080526_211.hnav, ubx_20080526_304.hnav and
+ubx_20080526_u10.hnav and the navigation file ubx_20080526_u11.nav have a run time too
+and are compared the same way; the logs u5, u7 and u9 have none. The files have only LF
+line ends.
 
 GPS week. As "GPS week" in section 10, with the week of this log. The first observation
 epoch is 2008-05-26 05:59:24.999 (header line "TIME OF FIRST OBS" of u1). 2008-05-26 is
