@@ -1281,9 +1281,10 @@ pub(super) mod tests {
     /// 739-749 on the slot of the combination, GPS L1 and L5 with one frequency. The single
     /// differences are 100.0 and 100.0 cycles at the first epoch and 100.0 and 100.5 at the
     /// second: the geometry-free value `L1*CLIGHT/f1 - L5*CLIGHT/f5` (398) moves by
-    /// `0.5*CLIGHT/f5`, which is 0.1275 m, above the threshold 0.05 m. The first call stores
+    /// `0.5*CLIGHT/f5`, which is 0.12741 m, above the threshold 0.05 m. The first call stores
     /// the value (no slip); the second sets the slip on the slots 0 and 2 with one event of
-    /// the frequency 2 and the jump `gf0-gf1`.
+    /// the frequency 2 and the jump `gf0-gf1`. A slip already set on slot 2 stops a third
+    /// call (734-735).
     #[test]
     fn with_one_frequency_and_the_combination_a_geometry_free_jump_on_slot_2_is_found() {
         let nav = Navigation::new(Vec::new(), None);
@@ -1300,7 +1301,7 @@ pub(super) mod tests {
         };
         let gf = |l5: f64| 100.0 * CLIGHT / FREQL1 - l5 * CLIGHT / FREQL5;
         let (gf0, gf1) = (gf(100.0), gf(100.5));
-        assert!(((gf0 - gf1).abs() - 0.1275).abs() < 1e-4);
+        assert!(((gf0 - gf1).abs() - 0.12741).abs() < 1e-5);
         let mut tracks = new_tracks();
         let track = track_of(&mut tracks, 3);
         let mut events = Vec::new();
@@ -1319,12 +1320,17 @@ pub(super) mod tests {
                 jump: gf0 - gf1
             }]
         );
+        // 734-735: a slip already set on slot 2 stops the test; the jump to 101.0 is not seen
+        track.slip = [0, 0, LLI_SLIP, 0];
+        let (rover, base) = epoch(1.0);
+        detect_geometry_free(track, &rover, &base, &nav, &options, &mut events);
+        assert_eq!((track.gf[1], events.len()), (gf1, 1));
     }
 
-    /// 2214-2218 and 685: the saved phase and its time are the C values for the slots of the
-    /// states: with 2 frequencies and the combination, slots 0 and 1 (C saves slot 0 only);
-    /// with 1 frequency and no combination, slot 0; with 1 frequency and the combination, slots
-    /// 0 and 2, as the slip tests read them. A phase of 0.0 is not saved.
+    /// 2214-2218: the phase and its time of the record are saved in the slots that the slip
+    /// tests read. With the combination and 2 frequencies, slots 0 and 1 (C saves slot 0
+    /// only, `NF` is 1); with the combination and 1 frequency, slots 0 and 2; without it, the
+    /// used slots, as C (1, 3 and 4 frequencies). A phase of 0.0 is not saved (2215).
     #[test]
     fn with_the_combination_the_phase_of_slot_1_is_saved() {
         let mut rover = record(7, Receiver::Rover, 100.0);
@@ -1334,11 +1340,12 @@ pub(super) mod tests {
             (RtkIonosphere::Off, 1, [true, false, false, false]),
             (RtkIonosphere::IonoFree, 1, [true, false, true, false]),
             (RtkIonosphere::Off, 3, [true, true, true, false]),
+            (RtkIonosphere::Off, 4, [true, true, true, false]),
         ];
         for (ionosphere, frequencies, saved) in cases {
             let options = with_ionosphere(ionosphere, frequencies);
             let mut tracks = new_tracks();
-            save_phases(&mut tracks, std::slice::from_ref(&rover), &options);
+            save_phases(&mut tracks, core::slice::from_ref(&rover), &options);
             let track = track_of(&mut tracks, 7);
             for (f, expected) in saved.into_iter().enumerate() {
                 let (phase, time) = (track.phase[0][f], track.phase_time[0][f]);
@@ -1367,11 +1374,78 @@ pub(super) mod tests {
         // the slip bit and the base LLI 1 saved at bit 4
         assert_eq!(track_of(&mut tracks, 7).slip, [0, 0x11, 0, 0]);
         assert_eq!(events.len(), 1);
-        save_phases(&mut tracks, std::slice::from_ref(&base), &options);
+        save_phases(&mut tracks, core::slice::from_ref(&base), &options);
         // the clear of `udbias` (815) before the next rover epoch
         track_of(&mut tracks, 7).slip[1] &= 0xFC;
         detect_loss_of_lock(track_of(&mut tracks, 7), &base, 30.0, &options, &mut events);
         assert_eq!(track_of(&mut tracks, 7).slip, [0, 0x10, 0, 0]);
         assert_eq!(events.len(), 1);
+    }
+
+    /// 659-669 on the slot of the combination, one frequency: slot 2 of GPS stores its
+    /// first code without a slip; a new code gives the slip on slot 2 and one event of the
+    /// frequency 2. C reads slot 0 only.
+    #[test]
+    fn with_one_frequency_and_the_combination_a_code_change_on_slot_2_is_found() {
+        let options = with_ionosphere(RtkIonosphere::IonoFree, 1);
+        let mut tracks = new_tracks();
+        let track = track_of(&mut tracks, 6);
+        let mut rover = record(6, Receiver::Rover, 100.0);
+        rover.code[2] = Some(Code::L5Q);
+        let mut events = Vec::new();
+        detect_code_change(track, &rover, &options, &mut events);
+        assert_eq!(
+            (track.code[2][0], track.slip, events.len()),
+            (Some(Code::L5Q), [0; 4], 0)
+        );
+        rover.code[2] = Some(Code::L5X);
+        detect_code_change(track, &rover, &options, &mut events);
+        assert_eq!(track.slip, [0, 0, LLI_SLIP, 0]);
+        assert_eq!(
+            events,
+            [RtkEvent::SlipCodeChange {
+                satellite: gps(6),
+                receiver: Receiver::Rover,
+                frequency: 2,
+                from: Code::L5Q,
+                to: Code::L5X,
+            }]
+        );
+    }
+
+    /// 769-799 on the slot of the combination, one frequency, `thresdop` 1. Saved phases
+    /// 1000.0 (slot 0) and 800.0 (slot 2) at the tow 100.0; at 101.0 the phases 1010.5 and
+    /// 809.0 with the Dopplers -10 and -4 give `dopdif` 0.5 and 5.0. 5.0 is not below 3, so
+    /// the mean is 0.5 (780); slot 2 is 4.5 from it: one slip and one event of the
+    /// frequency 2. C reads slot 0 only and finds no slip.
+    #[test]
+    fn with_one_frequency_and_the_combination_the_doppler_test_reads_slot_2() {
+        let mut options = with_ionosphere(RtkIonosphere::IonoFree, 1);
+        options.slip_threshold_doppler = Some(1.0);
+        let mut tracks = new_tracks();
+        let track = track_of(&mut tracks, 4);
+        for (f, phase) in [(0, 1000.0), (2, 800.0)] {
+            track.phase[0][f] = phase;
+            track.phase_time[0][f] = Some(at(100.0));
+        }
+        let mut rover = record(4, Receiver::Rover, 101.0);
+        rover.phase[0] = Some(1010.5);
+        rover.doppler[0] = Some(-10.0);
+        rover.phase[2] = Some(809.0);
+        rover.doppler[2] = Some(-4.0);
+        let mut events = Vec::new();
+        detect_doppler(&mut tracks, &[rover], &[0], &options, &mut events);
+        assert_eq!(track_of(&mut tracks, 4).slip, [0, 0, LLI_SLIP, 0]);
+        assert_eq!(
+            events,
+            [RtkEvent::SlipDoppler {
+                satellite: gps(4),
+                receiver: Receiver::Rover,
+                frequency: 2,
+                difference: 4.5,
+                offset: 0.5,
+                interval: 1.0,
+            }]
+        );
     }
 }
