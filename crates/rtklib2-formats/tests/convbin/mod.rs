@@ -162,8 +162,8 @@ pub struct UbxLog {
     /// message with time in the scan pass (`:298-300`): without `-ts` the first epoch when
     /// no NAV-SOL, NAV-TIME or TRK message comes first. `decode_ubx_log` takes the time of
     /// the first epoch. A system whose C path reads `raw->time` (GLONASS,
-    /// `src/rcvraw.c:961`; SBAS, `src/rcv/ublox.c:1177`) needs a check that no event of it
-    /// is among these.
+    /// `src/rcvraw.c:961`; SBAS, `src/rcv/ublox.c:1177` and `:1308`) needs a check that no
+    /// event of it is among these.
     pub nav_before_first_epoch: usize,
 }
 

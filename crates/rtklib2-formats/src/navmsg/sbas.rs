@@ -132,9 +132,11 @@ impl SbasMessage {
     /// message, most significant byte first, and in the last word the 2 last data bits
     /// (bits 24 and 25) and the CRC-24Q (the low 24 bits). Gives `None` when the CRC does
     /// not match (C returns 0). C also returns 0 for a time 0; here the caller gives a time.
-    /// A time before the GPS origin gives a negative week and a time of week from 0 up
-    /// (floor division, `Time::to_gps_week`), where C gives week 0 and a negative time of
-    /// week; [`SbasNav::push`] then takes a message that C drops for week 0.
+    /// A time before the GPS origin: [`Time::to_gps_week`] gives a week one lower and a
+    /// time of week 604800 s higher than C (`src/rtkcmn.c:1691`), except at the start of
+    /// a week. In the week before the origin C gives the week 0, and [`SbasNav::push`]
+    /// drops a message of week 0 (`src/sbas.c:432`); here that message has the week -1
+    /// and `push` takes it.
     pub fn from_words(time: Time, prn: u8, words: &[u32; MESSAGE_WORDS]) -> Option<SbasMessage> {
         let (week, tow) = time.to_gps_week();
         let mut msg = pack_words(words); // src/sbas.c:916-918
@@ -236,8 +238,9 @@ impl SbasNav {
     /// previous one. A message of week 0 (`src/sbas.c:432`), of another type (the
     /// corrections are not decoded here) or of a PRN with no satellite
     /// (`src/sbas.c:233-236`) gives `None`. A hand-built message with a time of week far
-    /// outside a week gives a defined value, where C overflows: the sum saturates, and a
-    /// time that is not valid gives `None`.
+    /// outside a week: the sum `tow + t` saturates where C overflows its `int`, and a time
+    /// of week above 1E9 in size gives `None` here, where C `gpst2time` sets it to 0 and
+    /// keeps a record at the start of the week (`src/rtkcmn.c:1676`).
     pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
         if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
             return None; // src/sbas.c:432, 434-451
