@@ -142,24 +142,29 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
     frames
 }
 
-/// The bytes that the compare uses: a 1020 frame without its CRC and with `ln` 0, the value
-/// that the port writes for the health of every record of the file (KD-RW8 of
-/// `Rtcm3Encoder`); another frame as it is. The frames of the port pass the CRC check in
-/// `eph_frames_equal_c_rnx2rtcm`.
-fn compared_bytes(number: u16, bytes: &[u8]) -> Vec<u8> {
+/// The bytes that the compare uses. A 1020 frame has no CRC (the CRC of the port frames is
+/// checked apart in `eph_frames_equal_c_rnx2rtcm`; the C CRC covers the C `ln`). For a C
+/// frame `ln` is set to the bit 3 of the health of the record that made it, which is 0 for
+/// every record of the file (KD-RW8 of `Rtcm3Encoder`); the port frame keeps the `ln` that
+/// the port wrote. Another frame is as it is.
+fn compared_bytes(number: u16, bytes: &[u8], from_c: bool) -> Vec<u8> {
     let mut bytes = bytes.to_vec();
     if number == GLONASS_NUMBER {
         bytes.truncate(bytes.len() - CRC_BYTES);
-        bytes[LN_FRAME_BIT / 8] &= !(0x80 >> (LN_FRAME_BIT % 8));
+        if from_c {
+            bytes[LN_FRAME_BIT / 8] &= !(0x80 >> (LN_FRAME_BIT % 8));
+        }
     }
     bytes
 }
 
 /// Each C frame equals one frame of the encoder, and the encoder has 7 more, all of message
-/// 1046. Every other bit equals C. For 1020 the compare leaves out the CRC and sets `ln` to
-/// 0 in the C frame: the port writes `ln` from the bit 3 of the health, which is 0 in every
-/// record of the file, and C writes `Cn_a` there (KD-RW8 of `Rtcm3Encoder`). The 1020
-/// frames of the port pass the CRC check, and 11 C frames have `ln` 1.
+/// 1046. Every other bit equals C. For 1020 the compare leaves out the CRC and, in the C
+/// frame only, sets `ln` to the bit 3 of the health of its record, which is 0 in every
+/// record of the file: the port writes `ln` from that bit, and C writes `Cn_a` (KD-RW8 of
+/// `Rtcm3Encoder`). The port frame is compared as written, so a port frame of a record with
+/// health 4 must hold `ln` 0 where the C frame holds 1. The 1020 frames of the port pass
+/// the CRC check, and 11 C frames have `ln` 1.
 #[test]
 fn eph_frames_equal_c_rnx2rtcm() {
     let text = std::fs::read_to_string(common::testdata(NAV_FILE)).expect("navigation file");
@@ -185,14 +190,14 @@ fn eph_frames_equal_c_rnx2rtcm() {
                 port_glonass.extend_from_slice(&frame);
             }
             *test_frames
-                .entry((number, compared_bytes(number, &frame)))
+                .entry((number, compared_bytes(number, &frame, false)))
                 .or_insert(0) += 1;
         }
     }
     for (index, frame) in c_frames.iter().enumerate() {
         let key = (
             frame.number(),
-            compared_bytes(frame.number(), &frame.to_bytes()),
+            compared_bytes(frame.number(), &frame.to_bytes(), true),
         );
         match test_frames.get_mut(&key) {
             Some(left) if *left > 0 => *left -= 1,
