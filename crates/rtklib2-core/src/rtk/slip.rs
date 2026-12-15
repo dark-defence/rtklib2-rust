@@ -71,9 +71,8 @@ const THIRD_SLOT: usize = 2;
 /// `src/rtkcmn.c:3768`.
 const DUAL_FREQUENCIES: usize = 2;
 
-/// The number of frequency slots in use: C `opt.nf`, at most `NFREQ`. The detectors, the
-/// clear of the slip bits in `udbias` (`src/rtkpos.c:815`) and [`iono_free_slot`] use it as C
-/// does. The C places of `NF(opt)` (`src/rtkpos.c:79`, for example 409, 809, 966, 1029 and
+/// The number of frequency slots in use: C `opt.nf`, at most `NFREQ`. [`slip_slots`] and
+/// [`iono_free_slot`] use it as C does. The C places of `NF(opt)` (`src/rtkpos.c:79`, for example 409, 809, 966, 1029 and
 /// 1221) use [`state_frequencies`].
 pub(super) fn used_frequencies(options: &RtkOptions) -> usize {
     options.frequencies.min(MAX_FREQUENCIES)
@@ -99,6 +98,22 @@ pub(super) fn iono_free_slot(frequencies: usize, system: System) -> usize {
     } else {
         THIRD_SLOT
     }
+}
+
+/// The slots that the slip tests read for a satellite of `system`, in ascending order: the
+/// used frequencies (C `opt.nf`; the loops of `src/rtkpos.c:659`, 682, 734-737, 757 and 815),
+/// and with the ionosphere-free combination also its second slot ([`iono_free_slot`]). With
+/// one frequency that slot is not below the used ones, and C never tests it. Known difference
+/// KD-RK5 of the module documentation of `rtklib2_core::rtk`.
+pub(super) fn slip_slots(
+    options: &RtkOptions,
+    system: System,
+) -> impl Iterator<Item = usize> + use<> {
+    let used = used_frequencies(options);
+    let second = (options.ionosphere == RtkIonosphere::IonoFree)
+        .then(|| iono_free_slot(used, system))
+        .filter(|slot| *slot >= used);
+    (0..used).chain(second)
 }
 
 /// The coefficients of the ionosphere-free combination of two slots and the frequencies
@@ -228,7 +243,8 @@ pub(super) fn slot_frequency(record: &ObsRecord, slot: usize, nav: &Navigation) 
 }
 
 /// Detects a slip by a change of the code of a signal. C: `detslp_code`,
-/// `src/rtkpos.c:655-673`. The first code of a slot is stored and gives no slip.
+/// `src/rtkpos.c:655-673`. The first code of a slot is stored and gives no slip. It tests the
+/// slots of [`slip_slots`]: with the ionosphere-free combination also its second slot.
 pub(super) fn detect_code_change(
     track: &mut SatTrack,
     record: &ObsRecord,
@@ -236,9 +252,8 @@ pub(super) fn detect_code_change(
     events: &mut Vec<RtkEvent>,
 ) {
     let rcv = receiver_index(record.receiver);
-    let nf = used_frequencies(options);
-    for (f, code) in record.code.iter().enumerate().take(nf) {
-        let Some(code) = *code else { continue }; // 660-661
+    for f in slip_slots(options, record.satellite.system()) {
+        let Some(code) = record.code[f] else { continue }; // 660-661
         let ccode = track.code[f][rcv];
         if ccode != Some(code) {
             track.code[f][rcv] = Some(code);
@@ -258,7 +273,8 @@ pub(super) fn detect_code_change(
 }
 
 /// Detects a slip by the loss of lock indicator. C: `detslp_ll`, `src/rtkpos.c:675-722`.
-/// `tt` is the time step of the epoch (C `rtk->tt`, 693): forward with `tt>=0`.
+/// `tt` is the time step of the epoch (C `rtk->tt`, 693): forward with `tt>=0`. It reads the
+/// slots of [`slip_slots`]: with the ionosphere-free combination also its second slot.
 pub(super) fn detect_loss_of_lock(
     track: &mut SatTrack,
     record: &ObsRecord,
@@ -268,9 +284,8 @@ pub(super) fn detect_loss_of_lock(
 ) {
     let receiver = record.receiver;
     let rcv = receiver_index(receiver);
-    let nf = used_frequencies(options);
-    for (f, observed) in record.lli.iter().enumerate().take(nf) {
-        let lli = *observed & LLI_READ_MASK; // known difference D14
+    for f in slip_slots(options, record.satellite.system()) {
+        let lli = record.lli[f] & LLI_READ_MASK; // known difference D14
         let no_phase = record.phase[f].unwrap_or(0.0) == 0.0;
         let same_time = track.phase_time[rcv][f].is_some_and(|pt| (record.time - pt).abs() < DTTOL);
         if (no_phase && lli == 0) || same_time {
@@ -337,7 +352,9 @@ fn geometry_free(rover: &ObsRecord, base: &ObsRecord, k: usize, nav: &Navigation
 }
 
 /// Detects a slip by a jump of the geometry-free phase. C: `detslp_gf`,
-/// `src/rtkpos.c:724-751`. The test is off without `slip_threshold_gf` or with 0.
+/// `src/rtkpos.c:724-751`. The test is off without `slip_threshold_gf` or with 0. It pairs
+/// the slot 0 with each other slot of [`slip_slots`]: with the ionosphere-free combination
+/// also its second slot.
 pub(super) fn detect_geometry_free(
     track: &mut SatTrack,
     rover: &ObsRecord,
@@ -349,12 +366,12 @@ pub(super) fn detect_geometry_free(
     let Some(threshold) = options.slip_threshold_gf.filter(|t| *t != 0.0) else {
         return; // 733
     };
-    let nf = used_frequencies(options);
+    let system = rover.satellite.system();
     // 734-735: a slip is already set
-    if track.slip.iter().take(nf).any(|s| s & LLI_SLIP != 0) {
+    if slip_slots(options, system).any(|f| track.slip[f] & LLI_SLIP != 0) {
         return;
     }
-    for k in 1..nf {
+    for k in slip_slots(options, system).filter(|k| *k > 0) {
         // 739: the single difference of the geometry-free phase
         let gf1 = geometry_free(rover, base, k, nav);
         if gf1 == 0.0 {
@@ -376,7 +393,8 @@ pub(super) fn detect_geometry_free(
 
 /// Detects a slip by the difference of the Doppler and the phase rate. C: `detslp_dop`,
 /// `src/rtkpos.c:753-803`, for the records `obs[index[i]]` of one receiver. The test is off
-/// without `slip_threshold_doppler` or with a value of 0 or less (762).
+/// without `slip_threshold_doppler` or with a value of 0 or less (762). It tests the slots of
+/// [`slip_slots`]: with the ionosphere-free combination also its second slot.
 pub(super) fn detect_doppler(
     tracks: &mut Tracks,
     obs: &[ObsRecord],
@@ -387,7 +405,6 @@ pub(super) fn detect_doppler(
     let Some(threshold) = options.slip_threshold_doppler.filter(|t| *t > 0.0) else {
         return;
     };
-    let nf = used_frequencies(options);
     // dopdif and tt of C, declared at 759 and set to 0 at 770; a value 0.0 is "no value"
     let mut dopdif = alloc::vec![[0.0_f64; MAX_FREQUENCIES]; index.len()];
     let mut interval = alloc::vec![[0.0_f64; MAX_FREQUENCIES]; index.len()];
@@ -400,10 +417,9 @@ pub(super) fn detect_doppler(
         let Some(track) = tracks.get(record.satellite) else {
             continue; // no saved phase: C `ph` is 0.0
         };
-        let observed = record.doppler.iter().zip(&record.phase).enumerate();
-        for (f, (doppler, phase)) in observed.take(nf) {
-            let doppler = doppler.map_or(0.0, f64::from); // C `float`
-            let phase = phase.unwrap_or(0.0);
+        for f in slip_slots(options, record.satellite.system()) {
+            let doppler = record.doppler[f].map_or(0.0, f64::from); // C `float`
+            let phase = record.phase[f].unwrap_or(0.0);
             let saved_phase = track.phase[rcv][f];
             if phase == 0.0 || doppler == 0.0 || saved_phase == 0.0 {
                 continue; // 771
@@ -436,17 +452,18 @@ pub(super) fn detect_doppler(
     for ((&ii, dif), tts) in index.iter().zip(&dopdif).zip(&interval) {
         let record = &obs[ii];
         let track = track_for(tracks, record.satellite, options);
-        for (f, d) in dif.iter().enumerate().take(nf) {
-            if *d == 0.0 {
+        for f in slip_slots(options, record.satellite.system()) {
+            let d = dif[f];
+            if d == 0.0 {
                 continue; // 795
             }
-            if (*d - mean_dop).abs() > threshold {
+            if (d - mean_dop).abs() > threshold {
                 track.slip[f] |= LLI_SLIP;
                 events.push(RtkEvent::SlipDoppler {
                     satellite: record.satellite,
                     receiver: record.receiver,
                     frequency: f,
-                    difference: *d - mean_dop,
+                    difference: d - mean_dop,
                     offset: mean_dop,
                     interval: tts[f],
                 });
@@ -1190,5 +1207,99 @@ pub(super) mod tests {
             }
             assert_eq!(track_for(&mut tracks, gps(5), &options).outage, outage);
         }
+    }
+
+    /// The slots of the slip tests: the loops of C run over `opt.nf` (`src/rtkpos.c:659`, 682,
+    /// 734-737, 757, 815), and `seliflc` (`src/rtkcmn.c:3768`) gives the second slot of the
+    /// combination: slot 1 with 2 frequencies and for GLONASS, else slot 2. Only with the
+    /// combination and a second slot above the used ones is there an extra slot.
+    #[test]
+    fn slip_slots_follow_the_frequencies_and_seliflc() {
+        let cases = [
+            (RtkIonosphere::IonoFree, 1, System::Gps, vec![0, 2]),
+            (RtkIonosphere::IonoFree, 1, System::Galileo, vec![0, 2]),
+            (RtkIonosphere::IonoFree, 1, System::Glonass, vec![0, 1]),
+            (RtkIonosphere::IonoFree, 2, System::Gps, vec![0, 1]),
+            (RtkIonosphere::IonoFree, 3, System::Gps, vec![0, 1, 2]),
+            (RtkIonosphere::Off, 2, System::Gps, vec![0, 1]),
+            (RtkIonosphere::Off, 1, System::Gps, vec![0]),
+            (RtkIonosphere::Estimate, 1, System::Gps, vec![0]),
+        ];
+        for (ionosphere, frequencies, system, slots) in cases {
+            let options = with_ionosphere(ionosphere, frequencies);
+            let found: Vec<usize> = slip_slots(&options, system).collect();
+            assert_eq!(found, slots, "{ionosphere:?} {frequencies} {system:?}");
+        }
+    }
+
+    /// 693-698, 715-720 on the slot of the combination: with one frequency and the
+    /// ionosphere-free combination the second slot of GPS is slot 2 (`seliflc`, 3768). The
+    /// LLI 1 of slot 2 gives the slip bit and the saved LLI 1 at bit 6 (0x41), and one event
+    /// with the frequency 2; slot 0 stays.
+    #[test]
+    fn with_one_frequency_and_the_combination_a_lost_lock_on_slot_2_is_found() {
+        let options = with_ionosphere(RtkIonosphere::IonoFree, 1);
+        let mut tracks = new_tracks();
+        let track = track_of(&mut tracks, 7);
+        let mut rover = record(7, Receiver::Rover, 100.0);
+        rover.phase[0] = Some(1000.5);
+        rover.phase[2] = Some(800.5);
+        rover.lli[2] = 1;
+        let mut events = Vec::new();
+        detect_loss_of_lock(track, &rover, 30.0, &options, &mut events);
+        assert_eq!(track.slip, [0, 0, 0x41, 0]);
+        assert_eq!(
+            events,
+            [RtkEvent::SlipLossOfLock {
+                satellite: gps(7),
+                receiver: Receiver::Rover,
+                frequency: 2,
+                lli: 1,
+                backward: false,
+            }]
+        );
+    }
+
+    /// 739-749 on the slot of the combination, GPS L1 and L5 with one frequency. The single
+    /// differences are 100.0 and 100.0 cycles at the first epoch and 100.0 and 100.5 at the
+    /// second: the geometry-free value `L1*CLIGHT/f1 - L5*CLIGHT/f5` (398) moves by
+    /// `0.5*CLIGHT/f5`, which is 0.1275 m, above the threshold 0.05 m. The first call stores
+    /// the value (no slip); the second sets the slip on the slots 0 and 2 with one event of
+    /// the frequency 2 and the jump `gf0-gf1`.
+    #[test]
+    fn with_one_frequency_and_the_combination_a_geometry_free_jump_on_slot_2_is_found() {
+        let nav = Navigation::new(Vec::new(), None);
+        let mut options = with_ionosphere(RtkIonosphere::IonoFree, 1);
+        options.slip_threshold_gf = Some(0.05);
+        let epoch = |l5: f64| {
+            let mut rover = record(3, Receiver::Rover, 100.0);
+            let mut base = record(3, Receiver::Base, 100.0);
+            rover.code[0] = Some(Code::L1C);
+            rover.code[2] = Some(Code::L5Q);
+            rover.phase = [Some(1000.0), None, Some(800.0 + l5), None];
+            base.phase = [Some(900.0), None, Some(700.0), None];
+            (rover, base)
+        };
+        let gf = |l5: f64| 100.0 * CLIGHT / FREQL1 - l5 * CLIGHT / FREQL5;
+        let (gf0, gf1) = (gf(100.0), gf(100.5));
+        assert!(((gf0 - gf1).abs() - 0.1275).abs() < 1e-4);
+        let mut tracks = new_tracks();
+        let track = track_of(&mut tracks, 3);
+        let mut events = Vec::new();
+        let (rover, base) = epoch(0.0);
+        detect_geometry_free(track, &rover, &base, &nav, &options, &mut events);
+        assert_eq!((track.gf[1], track.slip, events.len()), (gf0, [0; 4], 0));
+        let (rover, base) = epoch(0.5);
+        detect_geometry_free(track, &rover, &base, &nav, &options, &mut events);
+        assert_eq!(track.slip, [LLI_SLIP, 0, LLI_SLIP, 0]);
+        assert_eq!(track.gf[1], gf1);
+        assert_eq!(
+            events,
+            [RtkEvent::SlipGeometryFree {
+                satellite: gps(3),
+                frequency: 2,
+                jump: gf0 - gf1
+            }]
+        );
     }
 }
