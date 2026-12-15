@@ -1476,8 +1476,7 @@ pub struct NavText {
     pub ion: Vec<NavValue>,
     /// The whole records of 8 lines.
     pub records: Vec<RecordText>,
-    /// The body lines after the whole records: the number of body lines modulo 8, as the
-    /// record script counts N06.
+    /// The body lines after the whole records: the number of body lines modulo 8.
     pub lines_left: usize,
 }
 
