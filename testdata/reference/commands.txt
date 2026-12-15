@@ -2003,13 +2003,13 @@ of the engine comparison; the rest is information. The runs gps_static, multi_st
 gps_nodyn and the 14 other runs of list L are sound by (a) and (b). The tests in
 crates/rtklib2-formats/tests/rtk_reference.rs hold the six deviations within a bound in
 15 runs; in gps_baselen, gps_iflc, multi_kin and multi_l3, and in gps_kin after epoch 0,
-they are information. The doc of each test names its bound. For some runs (for example gps_iono,
-gps_baselen and multi_dop) the doc also gives how far the deviations moved when each
-diagonal value of the measurement variance R changed by one unit in the last place (a
-measure of the port, not of the C output). For gps_baselen the largest difference of a
-deviation from C is above the bound in the debug build, the release build gives the
-whole C text in all 115 lines, and its six deviations are information. On macOS on ARM64
-a release build of the tests holds more: rule RT of the test file
+they are information. The doc of each test names its bound. For some runs (for example
+gps_iono, gps_baselen and multi_dop) the doc also gives how far the deviations moved
+when each diagonal value of the measurement variance R changed by one unit in the last
+place (a measure of the port, not of the C output). For gps_baselen the largest
+difference of a deviation from C is above the bound in the debug build, the release
+build gives the whole C text in all 115 lines, and its six deviations are information.
+On macOS on ARM64 a release build of the tests holds more: rule RT of the test file
 crates/rtklib2-formats/tests/rtk_reference.rs asks that every solution line of the 18
 runs that no known difference reaches is the whole C text (2072 lines), so there the
 values that this paragraph calls information are held too. The run multi_dop is not held

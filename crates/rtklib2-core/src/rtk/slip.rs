@@ -207,9 +207,8 @@ impl IonoFreeCombination {
 
     /// The factor of the variance of the measurement of one satellite: `C1*C1+C2*C2`, the
     /// variance of the combination of two measurements with equal independent variance. C
-    /// multiplies by 9 for every satellite
-    /// (`src/rtkpos.c:445`): known difference KD-RK11 of the module documentation of
-    /// `rtklib2_core::rtk`.
+    /// multiplies by 9 for every satellite (`src/rtkpos.c:445`): known difference KD-RK11 of
+    /// the module documentation of `rtklib2_core::rtk`.
     pub(super) fn variance_factor(&self) -> f64 {
         self.c1 * self.c1 + self.c2 * self.c2
     }

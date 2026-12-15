@@ -1207,7 +1207,8 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `gps_iflc`, within `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the
 /// host of the stored C output, and of `%.3f` on another target), and information for
 /// `multi_kin` and `multi_l3` (`UNSOUND_RUNS`: their C covariance is not a covariance); every
-/// other field is a rule for all nineteen runs, except the fields of `STATUS_INFORMATION`. The test checks every run (helper `check_status_run`), prints the largest
+/// other field is a rule for all nineteen runs, except the fields of `STATUS_INFORMATION`. The
+/// test checks every run (helper `check_status_run`), prints the largest
 /// difference of each field with its epoch (information; for a run that fails, only up to its first
 /// failure), and then fails once with the list of the runs that failed; the message of each failure
 /// is printed before that list. For `multi_dop` the fields "$SAT resp" and "$SAT resc" are
