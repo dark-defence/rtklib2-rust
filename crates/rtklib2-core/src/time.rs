@@ -397,10 +397,12 @@ impl Time {
     ///
     /// C: `time2gpst`, `src/rtkcmn.c:1687`.
     ///
-    /// Known difference K4: C divides toward zero (`src/rtkcmn.c:1690-1694`), so a
-    /// time before the GPS origin gives a week 0 and a negative time of week there.
-    /// This function uses floor division: the week is negative and the time of week
-    /// is in `0..604800` (plus the fraction). The week saturates at the `i32` limits.
+    /// Known difference K4: C divides toward zero (`src/rtkcmn.c:1690-1694`). Before the
+    /// GPS origin, except at the start of a week, C gives a week one higher and a time of
+    /// week 604800 s lower, which is negative: the week 0 in the week before the origin, a
+    /// negative week before that. This function uses floor division: the week is negative
+    /// and the time of week is in `0..604800` (plus the fraction). The week saturates at
+    /// the `i32` limits.
     pub fn to_gps_week(self) -> (i32, f64) {
         let sec = self.secs.saturating_sub(GPS_EPOCH_SECS);
         let w = sec.div_euclid(SECS_PER_WEEK);
@@ -415,10 +417,11 @@ impl Time {
     /// C: `time2bdt`, `src/rtkcmn.c:1747-1755`.
     ///
     /// Known difference K4, as in [`Time::to_gps_week`]: C divides toward zero
-    /// (`src/rtkcmn.c:1751`), so a time before 2006-01-01 gives the week 0 and a negative
-    /// time of week there. This function uses floor division: the week is negative and the
-    /// time of week is in `0..604800` (plus the fraction). The week saturates at the `i32`
-    /// limits.
+    /// (`src/rtkcmn.c:1751`). Before 2006-01-01, except at the start of a week, C gives a
+    /// week one higher and a time of week 604800 s lower, which is negative: the week 0 in
+    /// the week before 2006-01-01, a negative week before that. This function uses floor
+    /// division: the week is negative and the time of week is in `0..604800` (plus the
+    /// fraction). The week saturates at the `i32` limits.
     pub fn to_bdt_week(self) -> (i32, f64) {
         let (week, tow) = self.to_gps_week();
         (week.saturating_sub(BDT_WEEK_OFFSET), tow)

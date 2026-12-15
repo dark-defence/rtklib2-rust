@@ -75,7 +75,9 @@ use crate::navmsg::beidou::{BeidouNav, WORDS_PER_SUBFRAME as WORDS_PER_BEIDOU_SU
 use crate::navmsg::galileo_inav::{GalileoInav, WORDS_PER_PAGE};
 use crate::navmsg::glonass::{GlonassNav, WORDS_PER_STRING};
 use crate::navmsg::gps_lnav::{GpsLnav, WORDS_PER_SUBFRAME};
-use crate::navmsg::sbas::{LAST_BYTE_MASK, MESSAGE_BYTES, MESSAGE_WORDS, SbasMessage, pack_words};
+use crate::navmsg::sbas::{
+    LAST_BYTE_MASK, MESSAGE_BYTES, MESSAGE_WORDS, QZSS_L1S_PRN_OFFSET, SbasMessage, pack_words,
+};
 
 use crate::navmsg::{GalileoIonosphere, NavEvent};
 
@@ -133,10 +135,6 @@ const BEIDOU_SIG_ID_B2A: u8 = 8;
 /// is 16 bytes plus 9 words (C: `raw->len==52`, `src/rcv/ublox.c:1212`; the length is the
 /// payload length plus 8, `src/rcv/ublox.c:1448`; the payload is 8 bytes plus the words).
 const QZSS_L1S_WORDS: usize = 9;
-
-/// Number that C takes from the PRN of a QZSS L1S message to get the SBAS PRN (C:
-/// `prn-=10`, `src/rcv/ublox.c:1214`).
-const QZSS_L1S_PRN_OFFSET: u8 = 10;
 
 /// Seconds that C takes from the receiver time for the time of an SBAS message (C:
 /// `timeadd(raw->time,-1.0)`, `src/rcv/ublox.c:1177`).

@@ -1,15 +1,16 @@
 //! Tests of pass 1 and pass 2 of the converter (`rtklib2_formats::convert::scan` and
 //! `rtklib2_formats::convert::write`).
 //!
-//! Source of expected values: the 8 files that the C program `convbin` wrote for the
-//! public UBX log, runs u1 to u4 (`testdata/reference/ubx_20080526_*`; the commands and
-//! the status lines with the counts are in section 19 of
+//! Source of expected values: the files that the C program `convbin` wrote for the public
+//! UBX log, runs u1 to u9 (`testdata/reference/ubx_20080526_*`; u9 is on the log from its
+//! byte 893; the commands and the status lines with the counts are in section 19 of
 //! `testdata/reference/commands.txt`). The tests give the library the options of each
 //! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
-//! whole files, and they are compared with the stored ones, except for the SBAS
-//! navigation records, which the library does not write. The unit tests of the single
-//! rules are in `src/convert/screen.rs`, `src/convert/options.rs`,
-//! `src/convert/write.rs` and `src/ubx/rawx.rs`; they are no check against C output.
+//! whole files and the SBAS message log, and they are compared with the stored ones. The
+//! unit tests of the single rules are in `src/convert/screen.rs`,
+//! `src/convert/options.rs`, `src/convert/write.rs`, `src/convert/sbas.rs`,
+//! `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the time of early messages)
+//! and `src/ubx/rawx.rs`; they are no check against C output.
 //!
 //! The local test reads files of the local data set and prints nothing. Its asserts have
 //! fixed texts; it compares headers with `header_difference`, which gives a line number
@@ -23,7 +24,7 @@ use std::path::Path;
 
 use convbin::{
     ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, header_difference, nav_file_difference,
-    obs_file_difference, stored_text, without_sbas_records,
+    obs_file_difference, stored_text,
 };
 use local_record::{
     LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
@@ -154,23 +155,42 @@ fn public_headers_equal_c() {
     }
 }
 
-/// Pass 1 and pass 2 for the public log: the text of the observation file and of the
-/// mixed navigation file, and the counts.
-fn written_files(options: &ConvertOptions) -> (String, String, WriteCounts) {
+/// What pass 2 wrote for the public log.
+struct Written {
+    observation: String,
+    /// The text of each navigation output, in the order of the kinds.
+    navigation: Vec<String>,
+    /// The text of the SBAS message log; `None` when no log was given.
+    log: Option<String>,
+    counts: WriteCounts,
+}
+
+/// Pass 1 and pass 2 for the public log, with one output for each navigation kind and the
+/// SBAS message log when `with_log` is set.
+fn written_files(options: &ConvertOptions, kinds: &[NavFileKind], with_log: bool) -> Written {
     let log = public_log();
     let inputs: [&dyn ConvertInput; 1] = [&log];
     let result = scan(&inputs, InputFormat::Ubx, options).expect("scan");
-    let (mut obs, mut nav) = (Vec::new(), Vec::new());
+    let mut obs = Vec::new();
+    let mut navs: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
+    let mut sbas_log = Vec::new();
     let mut outputs = RinexOutputs::new();
     outputs.observation = Some(&mut obs);
-    outputs.navigation.push((NavFileKind::Mixed, &mut nav));
+    for (kind, nav) in kinds.iter().zip(navs.iter_mut()) {
+        outputs.navigation.push((*kind, nav));
+    }
+    if with_log {
+        outputs.sbas_log = Some(&mut sbas_log);
+    }
     let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
     drop(outputs);
-    (
-        String::from_utf8(obs).expect("observation text"),
-        String::from_utf8(nav).expect("navigation text"),
+    let text = |bytes| String::from_utf8(bytes).expect("text");
+    Written {
+        observation: text(obs),
+        navigation: navs.into_iter().map(text).collect(),
+        log: with_log.then(|| text(sbas_log)),
         counts,
-    )
+    }
 }
 
 /// The line of a text, from 1, for a failure message of public data.
@@ -181,49 +201,201 @@ fn line_of(text: &str, number: usize) -> &str {
         .unwrap_or("")
 }
 
-/// Check against C: the whole observation and navigation files that pass 2 writes equal
-/// the 8 stored files of `convbin` for the public log, run date left out. The
-/// records of the observation file are equal line by line on every target and its header
-/// goes by `header_difference` (the line `APPROX POSITION XYZ` within a bound off the
-/// host of the stored output or in a debug build); the numbers of the navigation file are
-/// within one print step of C, and equal in a release build on the host of the stored
-/// output (see `nav_file_difference`). The C navigation text of u1 and u3 goes through
-/// `without_sbas_records`: the library writes no SBAS record. The counts are the ones of
-/// the status lines of the runs (section 19 of `commands.txt`): `O=` and `N=` less the
-/// SBAS records (u1 22 less 4, u3 18 less 2).
+/// u7: u4 with the SBAS satellite 129 excluded (`-x S29`; `satid2no` adds 100,
+/// `src/rtkcmn.c:497`) and the SBAS message log (`-s`).
+fn u7_options() -> ConvertOptions {
+    let mut options = u4_options();
+    options.excluded = vec![Satellite::new(System::Sbas, 129).unwrap()];
+    options
+}
+
+/// One run of `convbin` on the public log, to compare with its stored C files.
+struct PublicRun {
+    name: &'static str,
+    options: ConvertOptions,
+    /// The stem of the stored observation file.
+    observation: &'static str,
+    /// The kind of each navigation output and its stored C file.
+    navigation: Vec<(NavFileKind, &'static str)>,
+    /// The stored C log; `None`: no log output.
+    log: Option<&'static str>,
+    /// `O=` of the status line.
+    epochs: usize,
+    /// The counts of the navigation outputs, in the order of `navigation`.
+    records: Vec<usize>,
+    /// `S=` of the status line.
+    log_lines: usize,
+}
+
+/// Check against C: the whole observation, navigation and SBAS files and the SBAS message
+/// log that pass 2 writes equal the stored files of the runs u1 to u8 of `convbin` for
+/// the public log, run date left out (u5 and u8 are the log of u1 and the SBAS file of u1
+/// with `-h`, u6 is u2 with the SBAS file, u7 is u4 with the log). The records of the
+/// observation file are equal line by line on every target and its header goes by
+/// `header_difference` (the line `APPROX POSITION XYZ` within a bound off the host of the
+/// stored output or in a debug build); the numbers of the navigation files are within one
+/// print step of C, and equal in a release build on the host of the stored output (see
+/// `nav_file_difference`); the log is equal byte for byte. The counts are the ones of the
+/// status lines of the runs (section 19 of `commands.txt`): `O=`, `N=` and `H=` for the
+/// navigation outputs, `S=` for the log.
 #[test]
 fn public_files_equal_c() {
+    let mixed = |file| (NavFileKind::Mixed, file);
+    let sbas = |file| (NavFileKind::Sbas, file);
     let runs = [
-        ("u1", run_options(304), "ubx_20080526_304", 242, 18, true),
-        ("u2", run_options(211), "ubx_20080526_211", 242, 18, false),
-        ("u3", u3_options(), "ubx_20080526_u3", 115, 16, true),
-        ("u4", u4_options(), "ubx_20080526_u4", 180, 18, false),
+        PublicRun {
+            name: "u1",
+            options: run_options(304),
+            observation: "ubx_20080526_304.obs",
+            navigation: vec![mixed("ubx_20080526_304.nav"), sbas("ubx_20080526_304.hnav")],
+            log: Some("ubx_20080526.sbs"),
+            epochs: 242,
+            records: vec![22, 0],
+            log_lines: 482,
+        },
+        PublicRun {
+            name: "u2",
+            options: run_options(211),
+            observation: "ubx_20080526_211.obs",
+            navigation: vec![mixed("ubx_20080526_211.nav"), sbas("ubx_20080526_211.hnav")],
+            log: None,
+            epochs: 242,
+            records: vec![18, 4],
+            log_lines: 0,
+        },
+        PublicRun {
+            name: "u3",
+            options: u3_options(),
+            observation: "ubx_20080526_u3.obs",
+            navigation: vec![mixed("ubx_20080526_u3.nav")],
+            log: None,
+            epochs: 115,
+            records: vec![18],
+            log_lines: 0,
+        },
+        PublicRun {
+            name: "u4",
+            options: u4_options(),
+            observation: "ubx_20080526_u4.obs",
+            navigation: vec![mixed("ubx_20080526_u4.nav")],
+            log: None,
+            epochs: 180,
+            records: vec![18],
+            log_lines: 0,
+        },
+        PublicRun {
+            name: "u7",
+            options: u7_options(),
+            observation: "ubx_20080526_u4.obs",
+            navigation: vec![mixed("ubx_20080526_u4.nav")],
+            log: Some("ubx_20080526_u7.sbs"),
+            epochs: 180,
+            records: vec![18],
+            log_lines: 180,
+        },
     ];
-    for (run, options, stem, epochs, records, has_sbas) in runs {
-        let (obs, nav, counts) = written_files(&options);
-        let stored_obs = stored_text(&format!("{stem}.obs"));
-        if let Some((line, what)) = obs_file_difference(&obs, &stored_obs) {
+    for run in runs {
+        let name = run.name;
+        let kinds: Vec<NavFileKind> = run.navigation.iter().map(|(kind, _)| *kind).collect();
+        let written = written_files(&run.options, &kinds, run.log.is_some());
+        let stored_obs = stored_text(run.observation);
+        let obs = &written.observation;
+        if let Some((line, what)) = obs_file_difference(obs, &stored_obs) {
             panic!(
-                "{run} obs file: {what}, line {line}\nwritten: {}\nstored:  {}",
-                line_of(&obs, line),
+                "{name} obs file: {what}, line {line}\nwritten: {}\nstored:  {}",
+                line_of(obs, line),
                 line_of(&stored_obs, line)
             );
         }
-        let stored_nav = stored_text(&format!("{stem}.nav"));
-        let c_nav = if has_sbas {
-            without_sbas_records(&stored_nav)
-        } else {
-            stored_nav
-        };
-        if let Some((line, what)) = nav_file_difference(&nav, &c_nav) {
-            panic!(
-                "{run} nav file: {what}, line {line}\nwritten: {}\nC:       {}",
-                line_of(&nav, line),
-                line_of(&c_nav, line)
-            );
+        for ((_, file), nav) in run.navigation.iter().zip(&written.navigation) {
+            let c_nav = stored_text(file);
+            if let Some((line, what)) = nav_file_difference(nav, &c_nav) {
+                panic!(
+                    "{name} {file}: {what}, line {line}\nwritten: {}\nC:       {}",
+                    line_of(nav, line),
+                    line_of(&c_nav, line)
+                );
+            }
         }
-        assert_eq!(counts.observation, epochs, "{run} observation count");
-        assert_eq!(counts.navigation, [records], "{run} navigation count");
+        if let (Some(file), Some(log)) = (run.log, &written.log) {
+            let c_log = stored_text(file);
+            if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
+                .find(|line| line_of(log, *line) != line_of(&c_log, *line))
+            {
+                panic!(
+                    "{name} {file}: line {line}\nwritten: {}\nC:       {}",
+                    line_of(log, line),
+                    line_of(&c_log, line)
+                );
+            }
+            assert_eq!(log.len(), c_log.len(), "{name} {file} length");
+        }
+        assert_eq!(
+            written.counts.observation, run.epochs,
+            "{name} observation count"
+        );
+        assert_eq!(
+            written.counts.navigation, run.records,
+            "{name} navigation count"
+        );
+        assert_eq!(
+            written.counts.sbas_log, run.log_lines,
+            "{name} SBAS log count"
+        );
+    }
+}
+
+/// The byte of the public log where the input of run u9 starts: the first SBAS RXM-SFRB
+/// frame after the first RXM-RAW frame (`tail -c +893`, section 19 of `commands.txt`), so
+/// that 2 SBAS messages come before the first epoch.
+const U9_START: usize = 892;
+
+/// An input over bytes in memory.
+struct Bytes(Vec<u8>);
+
+impl ConvertInput for Bytes {
+    fn name(&self) -> &str {
+        "cut.ubx"
+    }
+
+    fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        Ok(Box::new(self.0.as_slice()))
+    }
+}
+
+/// Check against C, run u9: SBAS messages before the first epoch, with a start time. C
+/// gives them the time of the start minus 1 s (`src/convrnx.c:322`, `1325`, `1357`), and
+/// the screen of `convsbs` drops them (`1204`), so the log holds 28 lines and no line of
+/// the 2 early messages. Without the time given to the decoder at the file open the 2
+/// messages take the time of the first epoch and the log holds 30 lines.
+#[test]
+fn public_sbas_messages_before_the_first_epoch_equal_c() {
+    let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
+    let input = Bytes(bytes[U9_START..].to_vec());
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    let mut options = run_options(304);
+    options.kinds = ObsKinds::new(true, true, false, false);
+    options.ionosphere = false;
+    options.start = Some(at(5.0, 59.0, 0.0));
+    options.end = Some(at(5.0, 59.0, 40.0));
+    let result = scan(&inputs, InputFormat::Ubx, &options).expect("scan");
+    let (mut obs, mut log) = (Vec::new(), Vec::new());
+    let mut outputs = RinexOutputs::new();
+    outputs.observation = Some(&mut obs);
+    outputs.sbas_log = Some(&mut log);
+    let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
+    drop(outputs);
+    let log = String::from_utf8(log).expect("log text");
+    let c_log = stored_text("ubx_20080526_u9.sbs");
+    assert_eq!((counts.observation, counts.sbas_log), (14, 28));
+    if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
+        .find(|line| line_of(&log, *line) != line_of(&c_log, *line))
+    {
+        panic!(
+            "u9 log: line {line}\nwritten: {}\nC:       {}",
+            line_of(&log, line),
+            line_of(&c_log, line)
+        );
     }
 }
 
@@ -442,7 +614,7 @@ fn local_run_files_equal_c(
     };
     let mut nav_equal = Vec::new();
     for ((_, file), nav) in run.nav_files.iter().zip(navs) {
-        let c_text = without_sbas_records(&local_text(folder, file)?);
+        let c_text = local_text(folder, file)?;
         let written = String::from_utf8(nav).ok()?;
         nav_equal.push(nav_file_difference(&written, &c_text).is_none());
     }
@@ -451,10 +623,8 @@ fn local_run_files_equal_c(
 
 /// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
 /// 2, 6 and 9 (see `local_runs`): the observation file by `obs_file_difference`, the
-/// navigation files by `nav_file_difference` after `without_sbas_records` has taken the
-/// SBAS records out of the C text (the library writes none). The test prints nothing:
-/// each run and file has an assert with a fixed text, and no assert or helper shows a
-/// value.
+/// navigation files by `nav_file_difference`. The test prints nothing: each run and file
+/// has an assert with a fixed text, and no assert or helper shows a value.
 #[test]
 #[ignore = "local data"]
 fn local_convert_write() {

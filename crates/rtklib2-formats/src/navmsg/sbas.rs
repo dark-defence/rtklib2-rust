@@ -13,6 +13,8 @@
 //! give nothing. The module uses only `core` and `alloc` items.
 
 use super::bits;
+use crate::DTTOL;
+use core::ops::RangeInclusive;
 use rtklib2_core::ephemeris::SbasEphemeris;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -22,10 +24,6 @@ pub const MESSAGE_BYTES: usize = 29;
 
 /// Words of a receiver that make an SBAS message (`src/sbas.c:916-923`).
 pub const MESSAGE_WORDS: usize = 8;
-
-/// Tolerance that is added to the time of week before it is cut to whole seconds. C:
-/// `DTTOL`, `src/rtklib.h:260`.
-const DTTOL: f64 = 0.025;
 
 /// Mask of the CRC in the last word (`src/sbas.c:923`).
 const CRC_MASK: u32 = 0xFF_FFFF;
@@ -46,6 +44,16 @@ const TYPE_SHIFT: u32 = 2;
 
 /// PRN of the first SBAS satellite. C: `MINPRNSBS`, `src/rtklib.h:244`.
 const MIN_PRN: u8 = 120;
+
+/// PRN of the last SBAS satellite. C: `MAXPRNSBS`, `src/rtklib.h:245`.
+const MAX_PRN: u8 = 158;
+
+/// PRNs of a QZSS L1S message. C: `MINPRNQZS_S`, `MAXPRNQZS_S`, `src/rtklib.h:197-198`.
+const QZSS_L1S_PRNS: RangeInclusive<u8> = 183..=191;
+
+/// Number between the PRN of a QZSS L1S message and the QZSS PRN of its satellite (C:
+/// `prn-=10`, `src/rcv/ublox.c:1214`; `prn+=10`, `src/convrnx.c:1216`).
+pub(crate) const QZSS_L1S_PRN_OFFSET: u8 = 10;
 
 /// Number of SBAS satellites. C: `NSATSBS`, `src/rtklib.h:246`.
 const SATELLITES: usize = 39;
@@ -124,9 +132,11 @@ impl SbasMessage {
     /// message, most significant byte first, and in the last word the 2 last data bits
     /// (bits 24 and 25) and the CRC-24Q (the low 24 bits). Gives `None` when the CRC does
     /// not match (C returns 0). C also returns 0 for a time 0; here the caller gives a time.
-    /// A time before the GPS origin gives a negative week and a time of week from 0 up
-    /// (floor division, `Time::to_gps_week`), where C gives week 0 and a negative time of
-    /// week; [`SbasNav::push`] then takes a message that C drops for week 0.
+    /// A time before the GPS origin: [`Time::to_gps_week`] gives a week one lower and a
+    /// time of week 604800 s higher than C (`src/rtkcmn.c:1691`), except at the start of
+    /// a week. In the week before the origin C gives the week 0, and [`SbasNav::push`]
+    /// drops a message of week 0 (`src/sbas.c:432`); here that message has the week -1
+    /// and `push` takes it.
     pub fn from_words(time: Time, prn: u8, words: &[u32; MESSAGE_WORDS]) -> Option<SbasMessage> {
         let (week, tow) = time.to_gps_week();
         let mut msg = pack_words(words); // src/sbas.c:916-918
@@ -149,6 +159,35 @@ impl SbasMessage {
     /// `src/sbas.c:595`; the same bits as `getbitu(msg,8,6)` in `src/sbas.c:428`).
     pub fn message_type(&self) -> u8 {
         self.msg[1] >> TYPE_SHIFT
+    }
+
+    /// Writes the line of the message in the SBAS message log: week, time of week, PRN and
+    /// message type, then the 29 bytes in hex, and a line end. C: `sbsoutmsg`,
+    /// `src/sbas.c:593-602`.
+    ///
+    /// # Errors
+    ///
+    /// The error of `out`.
+    pub fn write_log_line(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        let (week, tow, prn, kind) = (self.week, self.tow, self.prn, self.message_type());
+        write!(out, "{week:4} {tow:6} {prn:3} {kind:2} : ")?; // src/sbas.c:599
+        for byte in self.msg {
+            write!(out, "{byte:02X}")?; // src/sbas.c:600
+        }
+        writeln!(out) // src/sbas.c:601
+    }
+
+    /// The satellite of the message, as C `convsbs` finds it (`src/convrnx.c:1210-1222`):
+    /// PRN 120 to 158 is SBAS, PRN 183 to 191 (QZSS L1S) is the QZSS satellite of the PRN
+    /// plus 10; any other PRN gives `None`.
+    pub(crate) fn satellite(&self) -> Option<Satellite> {
+        if (MIN_PRN..=MAX_PRN).contains(&self.prn) {
+            Satellite::new(System::Sbas, self.prn).ok()
+        } else if QZSS_L1S_PRNS.contains(&self.prn) {
+            Satellite::new(System::Qzss, self.prn + QZSS_L1S_PRN_OFFSET).ok()
+        } else {
+            None
+        }
     }
 }
 
@@ -199,8 +238,9 @@ impl SbasNav {
     /// previous one. A message of week 0 (`src/sbas.c:432`), of another type (the
     /// corrections are not decoded here) or of a PRN with no satellite
     /// (`src/sbas.c:233-236`) gives `None`. A hand-built message with a time of week far
-    /// outside a week gives a defined value, where C overflows: the sum saturates, and a
-    /// time that is not valid gives `None`.
+    /// outside a week: the sum `tow + t` saturates where C overflows its `int`, and a time
+    /// of week above 1E9 in size gives `None` here, where C `gpst2time` sets it to 0 and
+    /// keeps a record at the start of the week (`src/rtkcmn.c:1676`).
     pub fn push(&mut self, message: &SbasMessage) -> Option<SbasEphemeris> {
         if message.week == 0 || message.message_type() != TYPE_GEO_NAV {
             return None; // src/sbas.c:432, 434-451
@@ -264,7 +304,7 @@ fn geo_nav_record(message: &SbasMessage) -> Option<SbasEphemeris> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // Source: the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and
@@ -293,6 +333,51 @@ mod tests {
 
     fn time(tow: f64) -> Time {
         Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    /// Line 1 of the stored C log `ubx_20080526.sbs` (`sbsoutmsg`, `src/sbas.c:593-602`).
+    #[test]
+    fn log_line_of_c_line_1() {
+        let m = SbasMessage::from_words(time(107_964.999), 129, &WORDS).unwrap();
+        let mut text = String::new();
+        m.write_log_line(&mut text).unwrap();
+        assert_eq!(text, format!("1481 107965 129  2 : {C_LINE_HEX}\n"));
+    }
+
+    /// Field widths by hand from `src/sbas.c:599-601`: `%4d %6d %3d %2d : `, `%02X`.
+    #[test]
+    fn log_line_widths_follow_the_c_format() {
+        let m = SbasMessage {
+            week: 5,
+            tow: 7,
+            prn: 120,
+            msg: [0; MESSAGE_BYTES],
+        };
+        let mut text = String::new();
+        m.write_log_line(&mut text).unwrap();
+        assert_eq!(text, format!("   5      7 120  0 : {}\n", "0".repeat(58)));
+    }
+
+    /// The PRN ranges of `convsbs`, by hand from `src/convrnx.c:1210-1222`.
+    #[test]
+    fn satellite_follows_the_prn_ranges_of_c() {
+        let of = |prn: u8| {
+            let message = SbasMessage {
+                week: 1481,
+                tow: 0,
+                prn,
+                msg: [0; MESSAGE_BYTES],
+            };
+            message.satellite().map(|sat| (sat.system(), sat.prn()))
+        };
+        assert_eq!(of(119), None);
+        assert_eq!(of(120), Some((System::Sbas, 120)));
+        assert_eq!(of(158), Some((System::Sbas, 158)));
+        assert_eq!(of(159), None);
+        assert_eq!(of(182), None);
+        assert_eq!(of(183), Some((System::Qzss, 193)));
+        assert_eq!(of(191), Some((System::Qzss, 201)));
+        assert_eq!(of(192), None);
     }
 
     /// The words of the first frame of the public log give the bytes of C log line 1.
@@ -328,7 +413,7 @@ mod tests {
     // in file order, as `(week, tow, prn, hex)`. The expected records are the `S` records
     // of `testdata/reference/ubx_20080526_304.nav` (`outrnxhnavb`, `src/rinex.c:3058-3086`),
     // printed with 12 digits, so each value is checked within half a print step.
-    const TYPE_9: [(i32, i32, u8, &str); 6] = [
+    pub(crate) const TYPE_9: [(i32, i32, u8, &str); 6] = [
         (
             1481,
             108_024,
@@ -367,7 +452,7 @@ mod tests {
         ),
     ];
 
-    fn message((week, tow, prn, hex): (i32, i32, u8, &str)) -> SbasMessage {
+    pub(crate) fn message((week, tow, prn, hex): (i32, i32, u8, &str)) -> SbasMessage {
         SbasMessage {
             week,
             tow,
