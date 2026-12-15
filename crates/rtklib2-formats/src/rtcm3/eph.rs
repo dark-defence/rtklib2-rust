@@ -16,11 +16,9 @@
 //! `galileo_inav_only` (`-GALINAV`) makes 1045 give no data and `galileo_fnav_only`
 //! (`-GALFNAV`) makes 1046 give no data, before any other check.
 //!
-//! Two fields of a frame do not reach the record, as in C. In 1020 the 2 bits after the
-//! accuracy index `FT` are the top bits of the day number `NT`; C reads them as `M`
-//! (`src/rtcm3.c:924`), so the bits 7 and 8 of `flags` hold them and the `M` of the frame
-//! is not read. In 1042 the field AODE is read over (`src/rtcm3.c:1473`), and `iode` is
-//! made from the time of clock (`src/rtcm3.c:1515`).
+//! One field of a frame does not reach the record, as in C: in 1042 the field AODE is read
+//! over (`src/rtcm3.c:1473`), and `iode` is made from the time of clock
+//! (`src/rtcm3.c:1515`).
 //!
 //! The field `ttr` of a record is the time of the decoder at the frame, as C sets
 //! `eph.ttr=rtcm->time` (`src/rtcm3.c:873`, `1288`, `1366`, `1447`, `1522`). These decoders
@@ -42,6 +40,13 @@
 //!   health 0 (`geph0={0,-1}`, `src/rtcm.c:128-129`), so it drops a first record with the
 //!   health 0 whose `toe` is less than 1 s from that time. Only a time of the decoder near
 //!   1970-01-01 gives such a `toe`.
+//! - Known difference KD-RE6: in 1020 the 2 bits `M` (bits 7 and 8 of `flags`) are read from
+//!   their own field, after the 11 bits of the day number `NT`, in the field order of RTCM
+//!   10403 (`FT`, `NT`, `M`), the order that the C encoder also writes
+//!   (`src/rtcm3e.c:967-969`). C reads the 2 bits right after `FT` (`src/rtcm3.c:924`): the
+//!   top bits of `NT`, so its `M` is `NT` divided by 512 (0, 1 or 2). The status flags of a
+//!   GLONASS record in a RINEX 3.05 or later navigation file and the `M` of a 1020 frame
+//!   written from a decoded record show the difference.
 //! - A message that needs the time gives [`Error::Rtcm3`] when the decoder has none (see
 //!   [`Rtcm3Decoder`]).
 //!
@@ -152,6 +157,10 @@ const BDT_WEEK_MIN: i64 = 1;
 /// Bits of a 1020 body after the number (`i+348 > rtcm->len*8` is an error,
 /// `src/rtcm3.c:891`).
 pub(super) const BODY_1020_BITS: usize = 348;
+
+/// Bits of the day number `NT` of 1020, between `FT` and `M` (RTCM 10403 DF129;
+/// `getbitu(...,11)` of the C encoder, `src/rtcm3e.c:968`).
+const NT_BITS: usize = 11;
 
 /// Metres in a kilometre: the GLONASS position, velocity and acceleration fields are in km,
 /// km/s and km/s^2 (`*1E3`, `src/rtcm3.c:906-914`).
@@ -822,7 +831,8 @@ impl Rtcm3Decoder {
         let age = f.unsigned(5)?;
         let p4 = f.unsigned(1)?;
         let sva = f.unsigned(4)?;
-        // C reads M at the bit after FT; the standard has the 11 bits NT there.
+        // KD-RE6: M follows the 11 bits NT; C reads it right after FT.
+        f.skip(NT_BITS);
         let m = f.unsigned(2)?;
         let satellite = satellite(System::Glonass, prn, number)?;
         let svh = (ln << 3) | (cn_a << 2) | (cn << 1) | bn;
@@ -1703,7 +1713,8 @@ mod tests {
             (5, 9),
             (1, 1),
             (4, 6),
-            // C reads M here; the standard has the 11 bits NT.
+            // NT, then M
+            (11, 1400),
             (2, 2),
         ]
     }
@@ -1809,11 +1820,11 @@ mod tests {
 
     /// The health and the status flags of 1020 take the bits of `src/rtcm3.c:938-939`, and
     /// `tk` hours of 16 or more have no sign (`getbitu`, `src/rtcm3.c:900`). Frame B:
-    /// `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give the health 6; `M` 1, `P4` 0, `P3` 1,
-    /// `P2` 0, `P1` 1 and `P` 0 give the flags 164; `tk` 16:46:00 of Moscow time is 49560 s
-    /// of the UTC day (`src/rtcm3.c:944`), GPS time of week 86400 + 49560 + 18 = 135978 s.
-    /// Frame C: `Bn` 1 alone gives the health 1; `M` 0, `P4` 1, `P3` 0, `P2` 0, `P1` 3 and
-    /// `P` 1 give the flags 77; `tk` 6:46:00 gives 99978 s.
+    /// `ln` 0, `Cn_a` 1, `Cn` 1 and `Bn` 0 give the health 6; `M` 1 from its own field
+    /// (KD-RE6), `P4` 0, `P3` 1, `P2` 0, `P1` 1 and `P` 0 give the flags 164; `tk` 16:46:00
+    /// of Moscow time is 49560 s of the UTC day (`src/rtcm3.c:944`), GPS time of week
+    /// 86400 + 49560 + 18 = 135978 s. Frame C: `Bn` 1 alone gives the health 1; `M` 0, `P4`
+    /// 1, `P3` 0, `P2` 0, `P1` 3 and `P` 1 give the flags 77; `tk` 6:46:00 gives 99978 s.
     #[test]
     fn health_and_flags_of_1020_take_their_c_bits() {
         let mut b = fields_1020(8, 27, 0);
@@ -1826,7 +1837,7 @@ mod tests {
             (22, 0),
             (23, 0),
             (27, 0),
-            (29, 1),
+            (30, 1),
         ] {
             b[index].1 = value;
         }
@@ -1839,7 +1850,7 @@ mod tests {
             (20, 0),
             (22, 1),
             (23, 0),
-            (29, 0),
+            (30, 0),
         ] {
             c[index].1 = value;
         }
@@ -1847,6 +1858,20 @@ mod tests {
         for (fields, svh, flags, tow) in [(b, 6, 164, 135_978.0), (c, 1, 77, 99_978.0)] {
             let eph = glonass(decoder().decode_frame(&frame(1020, &fields, BODY_1020_BITS)));
             assert_eq!((eph.svh, eph.flags, eph.tof), (svh, Some(flags), tof(tow)));
+        }
+    }
+
+    /// `M` of 1020 comes from its own field after the 11 bits `NT` (KD-RE6). `NT` 1400 has
+    /// the top 2 bits 2 (1400 >> 9), and `M` 1 gives the flags bits 7 and 8 equal to 1; C
+    /// reads 2. `NT` 100 has the top bits 0, and `M` 3 gives 3; C reads 0.
+    #[test]
+    fn m_of_1020_comes_from_its_own_field() {
+        for (nt, m) in [(1400, 1), (100, 3)] {
+            let mut fields = fields_1020(8, 27, 1);
+            fields[29].1 = nt;
+            fields[30].1 = m;
+            let eph = glonass(decoder().decode_frame(&frame(1020, &fields, BODY_1020_BITS)));
+            assert_eq!((eph.flags.unwrap() >> 7) & 3, m as i32);
         }
     }
 
