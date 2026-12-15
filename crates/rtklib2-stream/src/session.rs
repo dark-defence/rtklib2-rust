@@ -144,8 +144,8 @@ pub struct SessionStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
     /// RAWX, SFRBX, RXM-RAW or RXM-SFRB messages whose payload does not decode, RXM-SFRB
-    /// messages of a PRN with no satellite, and subframes that the navigation decoder
-    /// rejects.
+    /// messages of a PRN with no satellite, SBAS RXM-SFRB messages whose CRC does not
+    /// match, and subframes that the navigation decoder rejects.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
@@ -556,10 +556,11 @@ mod tests {
 
     /// The session copies the two counters of RXM-RAW and RXM-SFRB from the decoder. By hand
     /// from C: a RXM-RAW payload of 8 zero bytes is week 0 and `nsat` 0, so no epoch
-    /// (`src/rcv/ublox.c:319-331`); an RXM-SFRB payload of 41 bytes is below the 42 bytes of
-    /// C (`raw->len<42`, `src/rcv/ublox.c:1286`; KD-U6-2 of `rtklib2_formats::ubx::rxm_sfrb`)
-    /// and counts as a bad message. The short frame is pushed twice, so the counts differ
-    /// (1, 2) and a swap of the two fields fails.
+    /// (`src/rcv/ublox.c:319-331`). An RXM-SFRB payload of 41 bytes is below the 42 bytes of
+    /// `chn`, `svid` and 10 words and counts as a bad message (KD-U6-2 of
+    /// `rtklib2_formats::ubx::rxm_sfrb`; C tests `raw->len<42`, `src/rcv/ublox.c:1286`,
+    /// with `raw->len` the payload plus 8, and takes it). The short frame is pushed twice,
+    /// so the counts differ (1, 2) and a swap of the two fields fails.
     #[test]
     fn rxm_counters_are_copied() {
         let mut session = UbxSppSession::new(SppOptions::default());
