@@ -602,6 +602,11 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// [`Navigation::glonass_ephemerides`], [`Navigation::select_glonass`] and
 /// [`Navigation::glonass_channel`].
 ///
+/// SBAS records are a third list, [`SbasEphemeris`], with the order of C `cmpseph` and the
+/// duplicate key of C `uniqseph`: [`Navigation::insert_sbas`] and
+/// [`Navigation::sbas_ephemerides`]. [`Navigation::select`] and
+/// [`Navigation::satellite_state`] use no SBAS record.
+///
 /// The example builds the record of GPS satellite 3 from the navigation file
 /// `testdata/rinex/07590920.05n` (lines 21 to 28) and gets the satellite state for
 /// the epoch 2005/04/02 00:00:00 with a pseudorange of 24767686.375 m. The expected
@@ -3453,9 +3458,11 @@ mod tests {
     /// seconds of `tof`, then of `t0`, then the satellite; a record with the satellite and the
     /// whole seconds of `t0` of a record before it is a duplicate. Record 1 has the smaller
     /// `t0` and the larger `tof` than record 2. Records 3 and 4 have an equal `tof` and `t0`.
-    /// Record 5 is a duplicate of 3 (`t0` 0.5 s later) with a later `tof`; record 6 is a
-    /// duplicate of 2 with an earlier `tof`. Each order of the input and a merge of two
-    /// halves give the same list. Expected values by hand from these C lines.
+    /// Record 7 has the `tof` of records 3 and 4, a smaller `t0` and a larger satellite, so
+    /// only `t0` puts it before them. Record 5 is a duplicate of 3 (`t0` 0.5 s later) with a
+    /// later `tof`; record 6 is a duplicate of 2 with an earlier `tof`. Each order of the
+    /// input and a merge of two parts give the same list. Expected values by hand from
+    /// these C lines.
     #[test]
     fn sbas_sort_and_duplicates_follow_cmpseph_and_uniqseph() {
         let records = [
@@ -3465,6 +3472,7 @@ mod tests {
             sbas_plain(133, 4, week_time(300.0), week_time(1100.0)),
             sbas_plain(137, 5, week_time(300.5), week_time(1200.0)),
             sbas_plain(129, 6, week_time(200.0), week_time(800.0)),
+            sbas_plain(158, 7, week_time(250.0), week_time(1100.0)),
         ];
         let by_insert = |records: &[SbasEphemeris]| {
             let mut nav = Navigation::new(Vec::new(), None);
@@ -3473,7 +3481,7 @@ mod tests {
             }
             nav
         };
-        let expected = Vec::from([6.0, 1.0, 4.0, 3.0]);
+        let expected = Vec::from([6.0, 1.0, 7.0, 4.0, 3.0]);
         assert_eq!(sbas_ids(&by_insert(&records)), expected);
         let mut reversed = records.clone();
         reversed.reverse();
