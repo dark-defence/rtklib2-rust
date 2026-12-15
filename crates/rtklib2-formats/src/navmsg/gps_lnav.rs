@@ -49,9 +49,6 @@
 //!   (C `ion_qzs`, `src/rcv/ublox.c:881-882`); slot of the subframe that came in is cleared
 //!   after the try, as C (`src/rcv/ublox.c:918-921`). C SPP reads `ion_qzs` only with
 //!   option `IONOOPT_QZS` (`src/pntpos.c:225-229`); library has no such option.
-//! - KQ2: a QZSS message of exactly 9 words (the length 52 of the frame, L1S) is not decoded
-//!   here: `SfrbxDecoder` gives `Ok(None)`. C sends it to the SBAS decoder
-//!   (`src/rcv/ublox.c:1212-1215`, out of scope).
 //! - KQ3: the week of a QZSS record is made with the `time` argument, as for GPS; C uses the
 //!   computer clock (`src/rcvraw.c:1084`).
 //!

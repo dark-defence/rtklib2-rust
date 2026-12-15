@@ -20,8 +20,7 @@
 //!   bits. The one owner of the subframe rules is
 //!   [`SfrbxDecoder`](super::sfrbx::SfrbxDecoder); this module has none.
 //! - An SBAS satellite (PRN 120 and above, `src/rcv/ublox.c:1291`): C decodes the message
-//!   (`sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`). This library does not decode SBAS
-//!   messages.
+//!   (`sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`); [`RxmSfrb::sbas_message`] gives it.
 //! - A PRN with no satellite is an error in C (`src/rcv/ublox.c:1293-1296`).
 //!   [`RxmSfrb::satellite`] gives `None`.
 //!
@@ -53,6 +52,8 @@ use super::frame::Fields;
 use super::rxm_raw::rxm_satellite;
 use super::sfrbx::Sfrbx;
 use crate::Error;
+use crate::navmsg::sbas::{MESSAGE_WORDS, SbasMessage};
+use rtklib2_core::time::Time;
 
 /// Class of UBX-RXM (3.17).
 const CLASS_RXM: u8 = 0x02;
@@ -116,6 +117,15 @@ impl RxmSfrb {
     /// `None` when C finds no satellite number (`src/rcv/ublox.c:1293-1296`).
     pub fn satellite(&self) -> Option<Satellite> {
         rxm_satellite(self.prn)
+    }
+
+    /// The SBAS message of an SBAS PRN with the time of reception `time` (C `raw->time`):
+    /// C `sbsdecodemsg(raw->time,prn,words,&raw->sbsmsg)` (`src/rcv/ublox.c:1307-1309`). C
+    /// reads 10 words; the message uses the first 8 (`src/sbas.c:916-923`). `None` when
+    /// the CRC does not match (C returns 0). The caller checks [`RxmSfrb::satellite`].
+    pub fn sbas_message(&self, time: Time) -> Option<SbasMessage> {
+        let words: &[u32; MESSAGE_WORDS] = self.words.first_chunk()?;
+        SbasMessage::from_words(time, self.prn, words)
     }
 
     /// The message as an RXM-SFRBX message of a GPS satellite (`gnssId` 0, `sigId` 0): the
@@ -223,6 +233,38 @@ pub(crate) mod tests {
                 ],
             }
         );
+    }
+
+    /// The 10 words of the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx`
+    /// (PRN 129); line 1 of the C log `testdata/reference/ubx_20080526.sbs` is its message.
+    pub(crate) const SBAS_FRAME_WORDS: [u32; WORD_COUNT] = [
+        0x5309_9FFD,
+        0xFFDF_FDFF,
+        0xC005_FFDF,
+        0xFDFF_FFF5,
+        0xFFDF_FC00,
+        0x5FFF_FBB9,
+        0xFBB9_BB9B,
+        0x6ED5_5323,
+        0x0000_022D,
+        0x0010_1177,
+    ];
+
+    /// An SBAS frame gives the message (`src/rcv/ublox.c:1306-1309`). Source of the words:
+    /// the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and line 1 of
+    /// the C log `testdata/reference/ubx_20080526.sbs`: week 1481, time of week 107965,
+    /// PRN 129, the bytes start with 0x53.
+    #[test]
+    fn sbas_words_give_the_message() {
+        let words = SBAS_FRAME_WORDS;
+        let message = RxmSfrb::from_payload(&payload(4, 129, words)).unwrap();
+        let time = Time::from_gps_week(1481, 107_964.999).unwrap();
+        let m = message.sbas_message(time).unwrap();
+        assert_eq!((m.week, m.tow, m.prn, m.msg[0]), (1481, 107_965, 129, 0x53));
+        let mut bad = words;
+        bad[7] ^= 1;
+        let message = RxmSfrb::from_payload(&payload(4, 129, bad)).unwrap();
+        assert_eq!(message.sbas_message(time), None);
     }
 
     /// PRN rule of `src/rcv/ublox.c:1291-1296`: SBAS from 120 (PRN 120 to 158), else GPS
