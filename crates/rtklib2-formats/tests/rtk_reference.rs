@@ -555,8 +555,10 @@ const WHOLE_C_TEXT_EXCEPTIONS: [(&str, &str); 1] = [("multi_dop", "KD-RK8")];
 /// solutions, in order (helper `pos_solution_lines`); the header lines (`%`) are not compared.
 /// Rule RT when `WHOLE_C_TEXT_RULE` is true: the number of lines is equal (the panic names the run
 /// and both numbers) and every line is equal (the panic names the run, the first line that
-/// differs, both texts and the printed number). A debug build does not give the C text (every line
-/// in only 3 of the 20 runs, macOS ARM64), so there the number is not a rule.
+/// differs, both texts and the printed number). A run of `WHOLE_C_TEXT_EXCEPTIONS` gets a line
+/// with the label of its known difference instead, and nothing is asserted. A debug build does
+/// not give the C text (every line in only 3 of the 20 runs, macOS ARM64), so there the number
+/// is not a rule.
 fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
     let text = read_rtk_run_file(name, ".pos");
     let stored = pos_solution_text_lines(&text);
@@ -896,12 +898,15 @@ fn rtk_multi_static_agrees_with_the_c_program() {
 /// within `RTK_KINEMATIC_DEVIATION_BOUND`: the run is sound (the counts (a) and (b) of
 /// `commands.txt`, paragraph "Soundness", are 0 and 0), and a change of each diagonal value of
 /// `R` by one unit in the last place moved the deviations by at most 7.1e-4 (sdne), less than the
-/// bound. Rule RT is not applied to this run: known difference KD-RK8 of the module documentation
-/// of `rtklib2_core::rtk` (the reference satellite) changes some deviation digits. The week,
-/// Q, ns, age text and ratio stay rules, as does the position within its bound: the float
-/// position does not depend on the choice of the reference satellite (a change of it is a linear
-/// map of the same single differences with their covariance); only the residuals, the outlier
-/// tests of single rows and the last bits can change. The deviations stay within the bound.
+/// bound. With the reference rule of KD-RK8 the largest deviation difference from C is 4.4e-4 (sdne,
+/// epoch 67; macOS ARM64, release build). Rule RT is not applied to this run: known difference
+/// KD-RK8 of the module documentation of `rtklib2_core::rtk` (the reference satellite) changes
+/// some deviation digits. The week, Q, ns, age text and ratio stay rules, as does the position
+/// within its bound: while the outlier test keeps the same rows (this run has no outlier and no
+/// large residual, as C), the float position does not depend on the choice of the reference
+/// satellite (a change of it is a linear map of the same single differences with their
+/// covariance); the residuals, the outlier and post-fit tests of single rows and the last bits
+/// can change. The deviations stay within the bound.
 /// Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its
 /// option file (`commands.txt`, section 14).
 #[test]

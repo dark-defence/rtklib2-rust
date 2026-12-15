@@ -2010,9 +2010,13 @@ measure of the port, not of the C output). For gps_baselen the largest differenc
 deviation from C is above the bound in the debug build, the release build gives the
 whole C text in all 115 lines, and its six deviations are information. On macOS on ARM64
 a release build of the tests holds more: rule RT of the test file
-crates/rtklib2-formats/tests/rtk_reference.rs asks that every solution line of the 20
-runs is the whole C text, so there the values that this paragraph calls information are
-held too.
+crates/rtklib2-formats/tests/rtk_reference.rs asks that every solution line of the 19
+runs that no known difference reaches is the whole C text (2187 lines), so there the
+values that this paragraph calls information are held too. The run multi_dop is not held
+to the whole text: the port picks the highest satellite without a slip flag as the
+reference satellite, C can keep a satellite with a slip flag, so some deviation digits
+differ (the largest difference of a deviation is 4.4e-4 m); position, status, number of
+satellites, age and ratio are equal to C in every line.
 
 Size of the data files of sections 13 and 14 as first stored (bytes, without
 commands.txt):
