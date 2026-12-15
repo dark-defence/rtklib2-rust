@@ -313,4 +313,139 @@ mod tests {
         assert_eq!(tow(99.98), 100);
         assert_eq!(tow(99.97), 99);
     }
+
+    // Source: the messages of type 9 of the C log `testdata/reference/ubx_20080526.sbs`,
+    // in file order, as `(week, tow, prn, hex)`. The expected records are the `S` records
+    // of `testdata/reference/ubx_20080526_304.nav` (`outrnxhnavb`, `src/rinex.c:3058-3086`),
+    // printed with 12 digits, so each value is checked within half a print step.
+    const TYPE_9: [(i32, i32, u8, &str); 6] = [
+        (
+            1481,
+            108_024,
+            137,
+            "C626CCA88D3219858A4019DD9FFF4CDFBEF7F393FE1B00809003F78280",
+        ),
+        (
+            1481,
+            108_028,
+            129,
+            "5326A0A88D3F36BCF2848B507FDA7DCFBC5FEB97FFFC00008017E1FD00",
+        ),
+        (
+            1481,
+            108_102,
+            129,
+            "C626A0A88D3F36BCF2848B507FDA7DCFBC5FEB97FFFC00008017E1FD00",
+        ),
+        (
+            1481,
+            108_107,
+            137,
+            "9A26CCA88D3219858A4019DD9FFF4CDFBEF7F393FE1B00809003F78280",
+        ),
+        (
+            1481,
+            108_203,
+            129,
+            "9A26A4AA8D3F3635A2848A0EDFDA7EBFBC67EC20001100408017E07C80",
+        ),
+        (
+            1481,
+            108_203,
+            137,
+            "9A26D0AA8D321903BA40191C5FFEFF3FBF5FF44FFE1C00C0A003F8C280",
+        ),
+    ];
+
+    fn message((week, tow, prn, hex): (i32, i32, u8, &str)) -> SbasMessage {
+        SbasMessage {
+            week,
+            tow,
+            prn,
+            msg: bytes_of(hex),
+        }
+    }
+
+    fn tow_of(time: Time) -> f64 {
+        time - Time::from_gps_week(1481, 0.0).unwrap()
+    }
+
+    /// The six type 9 messages of the C log: the first and the third of each PRN give
+    /// records, the second of each PRN has the `t0` of the first and gives none. The
+    /// first record equals the first `S` record of the file; the order of `records()` is
+    /// the C array order.
+    #[test]
+    fn c_log_type_9_messages_give_the_c_records() {
+        let mut nav = SbasNav::new();
+        let got: Vec<Option<SbasEphemeris>> =
+            TYPE_9.iter().map(|m| nav.push(&message(*m))).collect();
+        let some: Vec<bool> = got.iter().map(Option::is_some).collect();
+        assert_eq!(some, [true, true, false, false, true, true]);
+        let first = got[0].as_ref().unwrap();
+        assert_eq!(first.satellite, Satellite::new(System::Sbas, 137).unwrap());
+        assert_eq!(tow_of(first.t0), 107_968.0);
+        assert_eq!(tow_of(first.tof), 108_024.0);
+        assert_eq!((first.sva, first.svh), (6, 0));
+        assert!((first.af0 - -0.158324837685e-7).abs() < 0.51e-19);
+        assert!((first.af1 - 0.909494701773e-11).abs() < 0.51e-23);
+        assert!((first.position[0] / 1E3 - -0.345443391200e5).abs() < 0.51e-7);
+        assert!((first.velocity[0] / 1E3 - -0.130125000000e-2).abs() < 0.51e-14);
+        assert!((first.acceleration[0] / 1E3 - 0.250000000000e-7).abs() < 0.51e-19);
+        let order: Vec<(u8, f64)> = nav
+            .records()
+            .map(|r| (r.satellite.prn(), tow_of(r.t0)))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (129, 108_224.0),
+                (137, 108_224.0),
+                (129, 107_968.0),
+                (137, 107_968.0)
+            ]
+        );
+    }
+
+    /// A message of week 0 (`src/sbas.c:432`) and a message of another type give no
+    /// record.
+    #[test]
+    fn week_0_and_other_types_give_none() {
+        let mut nav = SbasNav::new();
+        let mut week_0 = message(TYPE_9[0]);
+        week_0.week = 0;
+        assert_eq!(nav.push(&week_0), None);
+        let type_2 = SbasMessage::from_words(time(107_964.999), 129, &WORDS).unwrap();
+        assert_eq!(nav.push(&type_2), None);
+        assert_eq!(nav.records().count(), 0);
+    }
+
+    /// A PRN with no satellite (`src/sbas.c:233-236`) gives no record.
+    #[test]
+    fn prn_without_satellite_gives_none() {
+        let mut nav = SbasNav::new();
+        for prn in [119, 159] {
+            let mut m = message(TYPE_9[0]);
+            m.prn = prn;
+            assert_eq!(nav.push(&m), None, "prn {prn}");
+        }
+    }
+
+    /// The wrap of `t` at half a day (`src/sbas.c:237-239`), by hand with made-up
+    /// messages: `(tow, field, t0 - week start)`.
+    #[test]
+    fn t_wraps_at_half_a_day() {
+        for (tow, field, expected) in [
+            (100, 5399, -16.0),
+            (86_300, 0, 86_400.0),
+            (0, 2700, 43_200.0),
+            (43_200, 0, 86_400.0),
+        ] {
+            let mut m = message(TYPE_9[0]);
+            m.tow = tow;
+            bits::set_bitu(&mut m.msg, 8, 6, 9).unwrap();
+            bits::set_bitu(&mut m.msg, 22, 13, field).unwrap();
+            let record = SbasNav::new().push(&m).unwrap();
+            assert_eq!(tow_of(record.t0), expected, "tow {tow} field {field}");
+        }
+    }
 }
