@@ -36,7 +36,7 @@ use super::{
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
 use crate::geometry::sqrt_or_zero;
-use crate::obs::{ObsEpoch, SatObs};
+use crate::obs::{CodeSelection, ObsEpoch, SatObs};
 use crate::sat::{Satellite, System};
 use crate::spp::{Solution, SolutionStatus, TimeOffset, Velocity};
 use crate::time::Time;
@@ -234,6 +234,11 @@ pub(super) fn satellite_states(
         })
         .collect()
 }
+
+// The record check reads every pseudorange slot below `MAX_FREQUENCIES`, and the transmission
+// pseudorange is one of the slots below `CodeSelection::FREQUENCY_INDEXES`, so the first must
+// not be smaller than the second (C has one `NFREQ` for both).
+const _: () = assert!(MAX_FREQUENCIES >= CodeSelection::FREQUENCY_INDEXES);
 
 /// One epoch. C: `rtkpos`, `src/rtkpos.c:2346-2457`. See [`Rtk::solve`] for the rules of the
 /// result.
