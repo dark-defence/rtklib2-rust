@@ -63,9 +63,7 @@ use std::time::{Duration, Instant};
 
 use crate::Error;
 use crate::read_result::map_read_result;
-use crate::stream::{
-    Activity, ByteStream, DEFAULT_TIMEOUT, Failure, POLL_TIME, StreamOptions, StreamState,
-};
+use crate::stream::{Activity, ByteStream, Failure, POLL_TIME, StreamOptions, StreamState};
 
 /// An interval above this grows after a source table answer (C `src/stream.c` line
 /// 1710: `tirecon>300000`).
@@ -459,7 +457,7 @@ impl TcpServerStream {
             error,
         })?;
         listener.set_nonblocking(true)?;
-        let timeout = options.nonzero_timeout().unwrap_or(DEFAULT_TIMEOUT);
+        let timeout = options.wait_limit();
         deadline_after(timeout)?;
         let mut slots = Vec::with_capacity(MAX_CLIENTS);
         slots.resize_with(MAX_CLIENTS, || None);
@@ -644,7 +642,7 @@ impl TcpClientStream {
     ///
     /// [`Error::Io`] when the timeout of `options` is too large for an `Instant`.
     pub fn new(host: &str, port: u16, options: &StreamOptions) -> Result<Self, Error> {
-        let connect_timeout = options.nonzero_timeout().unwrap_or(DEFAULT_TIMEOUT);
+        let connect_timeout = options.wait_limit();
         deadline_after(connect_timeout)?;
         Ok(TcpClientStream {
             host: host.to_owned(),
@@ -829,6 +827,7 @@ fn send_nowait<S: NoWait>(socket: &mut S, bytes: &[u8]) -> std::io::Result<usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream::DEFAULT_TIMEOUT;
     use std::collections::VecDeque;
     use std::io::{Read, Write};
     use std::sync::mpsc;
