@@ -84,3 +84,151 @@ pub(crate) fn convert_sbas(
     target.count += 1; // src/convrnx.c:1234, 1238
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmsg::sbas::tests::{TYPE_9, message};
+    use crate::rinex::NavFileKind;
+    use rtklib2_core::sat::Satellite;
+
+    /// What `convert_sbas` gave for a list of messages.
+    struct Run {
+        log: String,
+        /// The text and the count of each navigation output, in the order of the kinds.
+        navigation: Vec<(String, usize)>,
+        log_count: usize,
+    }
+
+    /// Runs the messages through one `SbasState`, with one output for each kind. The
+    /// headers take the systems of the options.
+    fn run(
+        options: &ConvertOptions,
+        kinds: &[NavFileKind],
+        with_log: bool,
+        messages: &[SbasMessage],
+    ) -> Run {
+        let mut buffers: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
+        let mut targets: Vec<NavTarget<'_>> = kinds
+            .iter()
+            .zip(buffers.iter_mut())
+            .map(|(&kind, buffer)| {
+                let mut header = crate::rinex::NavHeader::new(options.version, kind);
+                header.systems = options.systems.clone();
+                NavTarget {
+                    kind,
+                    header,
+                    sink: buffer,
+                    count: 0,
+                }
+            })
+            .collect();
+        let mut log = Vec::new();
+        let mut state = SbasState::default();
+        for message in messages {
+            let sink = with_log.then_some(&mut log as &mut dyn io::Write);
+            convert_sbas(options, &mut targets, sink, &mut state, message).unwrap();
+        }
+        let counts: Vec<usize> = targets.iter().map(|target| target.count).collect();
+        drop(targets);
+        Run {
+            log: String::from_utf8(log).unwrap(),
+            navigation: buffers
+                .into_iter()
+                .zip(counts)
+                .map(|(buffer, count)| (String::from_utf8(buffer).unwrap(), count))
+                .collect(),
+            log_count: state.log_count,
+        }
+    }
+
+    /// The message of type 9 of PRN 137 with a time of week and a PRN.
+    fn sent(tow: i32, prn: u8) -> SbasMessage {
+        SbasMessage {
+            tow,
+            prn,
+            ..message(TYPE_9[0])
+        }
+    }
+
+    fn at(tow: f64) -> Time {
+        Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    fn options(version: u16) -> ConvertOptions {
+        ConvertOptions {
+            version,
+            ..ConvertOptions::default()
+        }
+    }
+
+    /// The times of week of the lines of a log.
+    fn log_tows(log: &str) -> Vec<i32> {
+        log.lines()
+            .map(|line| line[5..11].trim().parse().unwrap())
+            .collect()
+    }
+
+    // Expected values below are worked by hand from the C lines of `convsbs`
+    // (`src/convrnx.c:1194-1241`); there is no C check of these single rules.
+
+    #[test]
+    fn the_screen_has_dttol_and_no_interval() {
+        // `screent` (`src/convrnx.c:1204`): tolerance 0.025 s whatever the option
+        // tolerance, and no interval.
+        let mut options = options(304);
+        options.start = Some(at(108_000.02));
+        options.end = Some(at(108_010.0));
+        options.interval = Some(2.0);
+        options.tolerance = 0.005;
+        let messages = [108_000, 108_001, 108_010, 108_011].map(|tow| sent(tow, 137));
+        let found = run(&options, &[], true, &messages);
+        assert_eq!(log_tows(&found.log), [108_000, 108_001, 108_010]);
+        options.start = Some(at(108_000.03));
+        let found = run(&options, &[], true, &messages[..1]);
+        assert!(found.log.is_empty());
+    }
+
+    #[test]
+    fn the_screen_comes_before_the_guard() {
+        // The screen returns first (`1204`); only a message that passes it sets the guard
+        // (`1207-1208`).
+        let mut options = options(304);
+        options.end = Some(at(108_050.0));
+        let found = run(
+            &options,
+            &[],
+            true,
+            &[sent(108_060, 137), sent(108_040, 137)],
+        );
+        assert_eq!(log_tows(&found.log), [108_040]);
+    }
+
+    #[test]
+    fn the_guard_drops_an_earlier_message_also_after_an_excluded_one() {
+        // `1207-1208` come before the exclusion (`1222`). An equal time is no duplicate.
+        let mut options = options(304);
+        options.excluded = vec![Satellite::new(System::Sbas, 129).unwrap()];
+        let messages = [
+            sent(108_010, 137),
+            sent(108_000, 137),
+            sent(108_020, 129),
+            sent(108_015, 137),
+            sent(108_021, 137),
+            sent(108_021, 137),
+        ];
+        let found = run(&options, &[], true, &messages);
+        assert_eq!(log_tows(&found.log), [108_010, 108_021, 108_021]);
+    }
+
+    #[test]
+    fn a_prn_outside_both_ranges_gives_nothing() {
+        // `1210-1221`: PRN 120 to 158 and 183 to 191 only.
+        let options = options(304);
+        let prns = [119, 159, 182, 192, 120, 158];
+        let messages = prns.map(|prn| sent(108_024, prn));
+        let found = run(&options, &[], true, &messages);
+        let logged: Vec<&str> = found.log.lines().map(|line| &line[12..15]).collect();
+        assert_eq!(logged, ["120", "158"]);
+    }
+}
