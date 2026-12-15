@@ -518,10 +518,11 @@ pub(crate) struct DoubleDifferences {
 /// The systems form groups in the order GPS with SBAS, GLONASS, Galileo, BeiDou, QZSS,
 /// NavIC (1251, 1183-1195); in each group, the phase of the frequencies comes first, then
 /// the code of the frequencies (1254). The reference satellite of a group is the valid
-/// satellite with the highest rover elevation, not SBAS; a later satellite with the same
-/// elevation replaces it; a satellite with the slip bit is not taken once a reference
-/// exists, but is taken when it is the first valid one (1258-1266). A group without a
-/// reference makes no entry in `group_sizes`.
+/// satellite, not SBAS, with the highest rover elevation and no slip flag; when every valid
+/// satellite has a slip flag, the highest valid one; a later satellite with the same
+/// elevation replaces it (1258-1266; see [`reference_index`], known differences KD-RK7 and
+/// KD-RK8 of the module documentation of `rtklib2_core::rtk`). A group without a reference
+/// makes no entry in `group_sizes`.
 ///
 /// With [`RtkIonosphere::IonoFree`] there is one frequency (C `NF`, 1221): a phase group and
 /// a code group, both of slot 0, and the phase row has the biases in m (1326-1331).
@@ -556,8 +557,11 @@ pub(crate) struct DoubleDifferences {
 /// for all common satellites (1245-1248) with the time of the input, the solution time.
 ///
 /// `Ri` and `Rj` come from [`measurement_variance`] with the rover elevation (1384-1391);
-/// a phase row has 0.01 added to `Ri` when the rover record of the first satellite has the
-/// half-cycle flag in the slot, and the same for `Rj` and the second satellite (1393-1394).
+/// a phase row adds 0.01 to `Ri` for each receiver, rover and base, whose record of the first
+/// satellite has the half-cycle flag in the slot, with the ionosphere-free combination in slot
+/// 0 or in its second slot; the same for `Rj` and the second satellite. C reads only the rover
+/// record and the slot (1393-1394): known differences KD-RK9 and KD-RK10 of the module
+/// documentation of `rtklib2_core::rtk`.
 ///
 /// The record `input.records[iu]` is the one of the pair `(iu, ir)`; an index out of range
 /// is a bug of the caller and panics.
@@ -686,7 +690,7 @@ fn observed(input: &DoubleDifferenceInput, j: usize, frq: usize, code: bool) -> 
 /// It is the highest valid satellite without a slip flag ([`slot_flag`]); when every valid
 /// satellite has a slip flag, the highest valid one. A tie goes to the later satellite (C
 /// `>=`, 1264). C keeps a satellite with a slip flag when it is the first valid one and no
-/// later one is as high, against its comment of 1262. Known difference KD-RK8 of the module
+/// later satellite without a slip is as high, against its comment of 1262. Known difference KD-RK8 of the module
 /// documentation of `rtklib2_core::rtk`.
 fn reference_index(
     input: &DoubleDifferenceInput,
@@ -889,19 +893,27 @@ fn pair_row(
     let mut ri = measurement_variance(options, &terms(sat_i, iu_i, tracks));
     let mut rj = measurement_variance(options, &terms(sat_j, iu_j, tracks));
     if !code {
-        // 1393-1394: each receiver of a satellite with the half-cycle flag adds its variance
-        let half = |satellite: Satellite, rover: &ObsRecord, base: Option<&ObsRecord>| {
-            let flagged = |record: &ObsRecord| {
+        // 1393-1394 read only the rover record and the slot `frq`: here each receiver with
+        // the flag adds the variance, also for the second slot of the combination (KD-RK9 and
+        // KD-RK10 of the module documentation of `rtklib2_core::rtk`)
+        let flagged = |satellite: Satellite, record: Option<&ObsRecord>| {
+            record.is_some_and(|record| {
                 slot_flag(options, satellite.system(), frq, LLI_HALFC, |slot| {
                     record.lli[slot]
                 })
-            };
-            let count = usize::from(flagged(rover)) + usize::from(base.is_some_and(flagged));
-            HALF_CYCLE_VARIANCE * count as f64
+            })
         };
-        let (base_i, base_j) = (input.base_records.get(ir_i), input.base_records.get(ir_j));
-        ri += half(sat_i, rover_i, base_i);
-        rj += half(sat_j, rover_j, base_j);
+        for (variance, satellite, rover, base) in [
+            (&mut ri, sat_i, rover_i, input.base_records.get(ir_i)),
+            (&mut rj, sat_j, rover_j, input.base_records.get(ir_j)),
+        ] {
+            if flagged(satellite, Some(rover)) {
+                *variance += HALF_CYCLE_VARIANCE;
+            }
+            if flagged(satellite, base) {
+                *variance += HALF_CYCLE_VARIANCE;
+            }
+        }
     }
     if !code {
         // 1397-1400: valid only with phase data
@@ -1546,6 +1558,7 @@ mod tests {
     struct Case {
         records: Vec<ObsRecord>,
         base_records: Vec<ObsRecord>,
+        pairs: Vec<(usize, usize)>,
         rover: Vec<ZeroDifference>,
         base: Vec<ZeroDifference>,
         states: States,
@@ -1597,6 +1610,7 @@ mod tests {
             };
             Case {
                 base_records: records.clone(),
+                pairs: (0..records.len()).map(|k| (k, k)).collect(),
                 records,
                 rover,
                 base,
@@ -1625,13 +1639,12 @@ mod tests {
         }
 
         fn run_pass(&mut self, pass: DoubleDifferencePass) -> DoubleDifferences {
-            let pairs: Vec<_> = (0..self.records.len()).map(|k| (k, k)).collect();
             let input = DoubleDifferenceInput {
                 records: &self.records,
                 base_records: &self.base_records,
                 rover: &self.rover,
                 base: &self.base,
-                pairs: &pairs,
+                pairs: &self.pairs,
                 states: &self.states,
                 base_position: &self.base_position,
                 time: epoch(),
@@ -1721,8 +1734,9 @@ mod tests {
     /// it is the highest valid one. Only bit 0 of `slip` counts. Cases: a) G02 is higher
     /// but slipped; b) the first valid satellite G01 is slipped and a lower one is free;
     /// c) the first valid G01 is the highest and slipped, two others are free (C keeps G01);
-    /// d) the saved LLI bits 7-6 are no slip; e) all three slipped: the highest; f) a tie of
-    /// elevation: the later satellite, free or all slipped.
+    /// d) a saved base LLI bit (0x10, bits 5-4) is no slip; d2) the half-cycle bit 0x02 is no
+    /// slip; e) all three slipped: the highest; f) a tie of elevation: the later satellite,
+    /// free or all slipped.
     #[test]
     fn a_slipped_satellite_is_the_reference_only_when_all_have_a_slip() {
         let reference = |list: &[(Satellite, f64)], slipped: &[(Satellite, u8)]| {
@@ -1738,6 +1752,7 @@ mod tests {
         let c = [(g(1), 80.0), (g(2), 40.0), (g(3), 50.0)];
         assert_eq!(reference(&c, &[(g(1), 1)]), g(3)); // c
         assert_eq!(reference(&a, &[(g(2), 0x10)]), g(2)); // d
+        assert_eq!(reference(&a, &[(g(2), 0x02)]), g(2)); // d2
         let all = [(g(1), 1), (g(2), 1), (g(3), 1)];
         let e = [(g(1), 40.0), (g(2), 80.0), (g(3), 50.0)];
         assert_eq!(reference(&e, &all), g(2)); // e
@@ -1934,6 +1949,7 @@ mod tests {
         case.records[0].lli[2] = 0x02;
         assert_eq!(case.run(true).satellite_variances, plain);
         case.records[0].lli[0] = 0x02;
+        case.records[0].lli[1] = 0x02; // both slots of one record: 0.01 once
         assert_eq!(
             case.run(true).satellite_variances,
             [plain[0] + 0.01, plain[1]]
@@ -1941,24 +1957,47 @@ mod tests {
     }
 
     /// The half-cycle flag of the base record adds 0.01 to the phase variance of its
-    /// satellite too: base flag only: plus 0.01; rover and base flags: plus 0.01 and plus
-    /// 0.01, in this order. Satellite G02 is the reference i, G01 the other satellite j; the
-    /// code row stays.
+    /// satellite too, after the 0.01 of the rover record (two separate additions). The phase
+    /// error is 0.3, so the phase variance of both satellites is `2.0 * (0.3 * 0.3)` = 0.18
+    /// (rounded), the code variance 16200 (error ratio 300), and the sum `(0.18 + 0.01) + 0.01` differs in the last bit from
+    /// `0.18 + 0.02`. G02 is the reference i, G01 the other satellite j; the code row stays.
+    /// The base list has the other order of the rover list (pairs `(0, 1)` and `(1, 0)`), so
+    /// a read of the base record by the rover index reads the flag of the other satellite.
     #[test]
     fn the_half_cycle_flag_of_the_base_adds_its_variance() {
         let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
-        case.base_records[1].lli[0] = 0x02;
-        let out = case.run(true);
-        assert_eq!(out.reference_variances, [0.5 + 0.01, 45000.0]);
-        assert_eq!(out.satellite_variances, [0.5, 45000.0]);
-        case.records[1].lli[0] = 0x02;
-        let out = case.run(true);
-        assert_eq!(out.reference_variances, [0.5 + 0.01 + 0.01, 45000.0]);
-        case.base_records[1].lli[0] = 0;
-        case.base_records[0].lli[0] = 0x02;
-        let out = case.run(true);
-        assert_eq!(out.reference_variances, [0.5 + 0.01, 45000.0]);
-        assert_eq!(out.satellite_variances, [0.5 + 0.01, 45000.0]);
+        case.options.phase_error = 0.3;
+        case.base.reverse();
+        case.base_records.reverse();
+        case.pairs = vec![(0, 1), (1, 0)];
+        let plain = 2.0 * (0.3 * 0.3);
+        // the code variance: `2.0 * (300.0 * 0.3)^2`
+        let flag = |case: &mut Case, base_index: usize, rover_index: Option<usize>| {
+            for record in &mut case.base_records {
+                record.lli[0] = 0;
+            }
+            for record in &mut case.records {
+                record.lli[0] = 0;
+            }
+            case.base_records[base_index].lli[0] = 0x02;
+            if let Some(index) = rover_index {
+                case.records[index].lli[0] = 0x02;
+            }
+            let out = case.run(true);
+            (out.reference_variances, out.satellite_variances)
+        };
+        // the base record of G02 (base index 0): Ri only
+        let (ri, rj) = flag(&mut case, 0, None);
+        assert_eq!(ri, [plain + 0.01, 16200.0]);
+        assert_eq!(rj, [plain, 16200.0]);
+        // the base record of G01 (base index 1): Rj only
+        let (ri, rj) = flag(&mut case, 1, None);
+        assert_eq!(ri, [plain, 16200.0]);
+        assert_eq!(rj, [plain + 0.01, 16200.0]);
+        // the rover and the base record of G02: two additions, the rover first
+        let (ri, _) = flag(&mut case, 0, Some(1));
+        assert_eq!(ri, [plain + 0.01 + 0.01, 16200.0]);
+        assert_ne!(plain + 0.01 + 0.01, plain + 0.02);
     }
 
     /// C 2118: with no rows requested (the pass after the update) the trace, the
