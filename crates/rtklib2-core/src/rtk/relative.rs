@@ -1049,6 +1049,28 @@ mod tests {
         assert!(rtk.base_epochs.previous.is_none());
     }
 
+    /// C 2412-2416 and 2014-2020: a call that ends before the interpolation (an empty base
+    /// epoch; a base position that gives no zero differences) keeps the base epochs as they
+    /// were: none, here.
+    #[test]
+    fn a_call_that_ends_before_the_interpolation_does_not_move_the_base_epochs() {
+        let options = RtkOptions {
+            interpolate_base: true,
+            ..gps_only()
+        };
+        let mut rtk = Rtk::new(options).unwrap();
+        let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let base = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
+        let empty = epoch(start(), Vec::new());
+        let result = rtk.solve(&rover, &empty, &BASE, &empty_nav());
+        assert_eq!(result, Err(Error::NoBaseObservations));
+        assert!(rtk.base_epochs.latest.is_none());
+        let result = rtk.solve(&rover, &base, &[0.0; 3], &empty_nav());
+        assert_eq!(result, Err(Error::BasePositionUnknown));
+        assert!(rtk.base_epochs.latest.is_none());
+        assert!(rtk.base_epochs.previous.is_none());
+    }
+
     /// C 2022-2025 with `misc-timeinterp` off and on. One satellite, an empty navigation, a
     /// valid base position, `max_age` 15. Call 1: rover at 0 s, base at +20 s, so `tt` is -20
     /// (1453 or 2025) and the age test fails (2031-2032) in both modes. With the option the
