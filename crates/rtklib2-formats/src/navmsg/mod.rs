@@ -14,7 +14,9 @@
 //! - [`galileo_inav`] decodes the Galileo I/NAV pages into an [`Ephemeris`] and keeps
 //!   the [`GalileoIonosphere`] values;
 //! - [`beidou`] decodes the BeiDou D1 and D2 subframes into an [`Ephemeris`] and the
-//!   D1 ionosphere parameters ([`Klobuchar`] form).
+//!   D1 ionosphere parameters ([`Klobuchar`] form);
+//! - [`sbas`] reads SBAS messages ([`sbas::SbasMessage`]) and makes the SBAS ephemeris of
+//!   message type 9 with [`sbas::SbasNav`].
 
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris};
@@ -24,6 +26,7 @@ pub(crate) mod bits;
 pub mod galileo_inav;
 pub mod glonass;
 pub mod gps_lnav;
+pub mod sbas;
 
 /// A result of a navigation message decoder.
 ///
@@ -48,6 +51,10 @@ pub enum NavEvent {
     BeiDouKlobuchar(Klobuchar),
     /// A new broadcast ephemeris of one GLONASS satellite.
     GlonassEphemeris(GlonassEphemeris),
+    /// An SBAS message: UBX RXM-SFRB of an SBAS PRN, RXM-SFRBX of SBAS and of QZSS L1S (C
+    /// return value 3, `src/rcv/ublox.c:1309` and `1186`). [`sbas::SbasNav`] makes the
+    /// ephemeris of message type 9 from it.
+    SbasMessage(sbas::SbasMessage),
 }
 
 /// The ionosphere values of the Galileo I/NAV word type 5 (C `ion_gal`, `ion[0-3]`).
