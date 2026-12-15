@@ -57,8 +57,8 @@ use rtklib2_core::time::Time;
 
 /// A deviation bound that no finite difference is above: the six deviations of a run are
 /// information (S-R21), printed by `print_largest`. The doc of each test that uses it names the
-/// reason: a change in the last bit of an input moves the deviations by more than the bound, or
-/// the run is not sound.
+/// reason: a change in the last bit of an input moves the deviations by more than the bound, the
+/// run is not sound, or a known difference changes them (`KNOWN_DIFFERENCE_RUNS`).
 const DEVIATIONS_AS_INFORMATION: f64 = f64::INFINITY;
 
 /// Number of epochs of every run and of every trace extract (`commands.txt`,
