@@ -2002,8 +2002,8 @@ six deviations only as information. gps_kin (with dynamics): only its epoch 0 is
 of the engine comparison; the rest is information. The runs gps_static, multi_static,
 gps_nodyn and the 14 other runs of list L are sound by (a) and (b). The tests in
 crates/rtklib2-formats/tests/rtk_reference.rs hold the six deviations within a bound in
-16 runs; in gps_baselen, multi_kin and multi_l3, and in gps_kin after epoch 0, they are
-information. The doc of each test names its bound. For some runs (for example gps_iono,
+15 runs; in gps_baselen, gps_iflc, multi_kin and multi_l3, and in gps_kin after epoch 0,
+they are information. The doc of each test names its bound. For some runs (for example gps_iono,
 gps_baselen and multi_dop) the doc also gives how far the deviations moved when each
 diagonal value of the measurement variance R changed by one unit in the last place (a
 measure of the port, not of the C output). For gps_baselen the largest difference of a

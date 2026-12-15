@@ -866,7 +866,7 @@ fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
 /// the C epochs, Q, ns, age and ratio and a position within 1 mm of C; it proves no accuracy.
 #[test]
 fn rtk_gps_iflc_has_the_c_epochs_and_a_bounded_difference() {
-    check_pair_run("gps_iflc", RTK_KINEMATIC_DEVIATION_BOUND);
+    check_pair_run("gps_iflc", DEVIATIONS_AS_INFORMATION);
 }
 
 /// The run `gps_intp` (kinematic, no dynamics, `misc-timeinterp` on, `pos2-maxage` 60, base file
@@ -1203,17 +1203,20 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `assert_status_pairing` and `assert_status_views`. The test also asserts the counts of
 /// [`STATUS_RUNS`], so that the comparison is not empty for the target cases: `gps_age` has 42
 /// `Single` solutions and `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject
-/// count of 2 or more. The field "$SAT variance" is a rule for the seventeen sound runs, within
-/// `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the host of the stored C
-/// output, and of `%.3f` on another target), and information for `multi_kin` and `multi_l3`
-/// (`UNSOUND_RUNS`: their C covariance is not a covariance); every other field is a rule for all
-/// nineteen runs. The test checks every run (helper `check_status_run`), prints the largest
+/// count of 2 or more. The field "$SAT variance" is a rule for the sixteen sound runs other than
+/// `gps_iflc`, within `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the
+/// host of the stored C output, and of `%.3f` on another target), and information for
+/// `multi_kin` and `multi_l3` (`UNSOUND_RUNS`: their C covariance is not a covariance); every
+/// other field is a rule for all nineteen runs, except the fields of `STATUS_INFORMATION`. The test checks every run (helper `check_status_run`), prints the largest
 /// difference of each field with its epoch (information; for a run that fails, only up to its first
 /// failure), and then fails once with the list of the runs that failed; the message of each failure
 /// is printed before that list. For `multi_dop` the fields "$SAT resp" and "$SAT resc" are
 /// information (`STATUS_INFORMATION`): they are residuals against the reference satellite, and
 /// known difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes that
-/// satellite; the other fields stay rules.
+/// satellite; the other fields stay rules. For `gps_iflc` the fields "$POS", "$SAT resp",
+/// "$SAT resc", "$SAT bias" and "$SAT variance" are information (`STATUS_INFORMATION`): they
+/// depend on the weights, which known difference KD-RK11 of the module documentation of
+/// `rtklib2_core::rtk` changes; the other fields stay rules.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
@@ -1309,7 +1312,8 @@ fn check_status_run(
 /// 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The
 /// field "P" is information for `multi_kin` (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and
 /// "x" are rules for every run, except `gps_iflc`, where those four and "P" are information
-/// (`TRACE_INFORMATION`). Information: the largest difference of each field.
+/// (`TRACE_INFORMATION`: known difference KD-RK11 of the module documentation of
+/// `rtklib2_core::rtk` changes the weights). Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [

@@ -163,12 +163,13 @@
 //! KD-RK10: the half-cycle variance is also added for a flag of the base record, once for
 //! each receiver with the flag. C reads only the rover record (`src/rtkpos.c:1393-1394`).
 //!
-//! KD-RK11: with the ionosphere-free combination, the variance of a row is multiplied by
-//! C1^2+C2^2 of the two frequencies of the satellite, the variance of a combination of two
-//! measurements with equal independent variance: 8.870 for GPS L1/L2, 6.699 for L1/L5 and
-//! E1/E5a, 8.752 for GLONASS G1/G2 at channel 0. C multiplies by 9 for every pair
-//! (`src/rtkpos.c:445`). In the stored run with the combination (GPS L1/L2) the positions
-//! move by at most 0.6 mm from C and the deviations by at most 0.08 m.
+//! KD-RK11: with the ionosphere-free combination, the variance of each satellite of a row (C
+//! `Ri`, `Rj`) is multiplied by C1^2+C2^2 of the two frequencies of that satellite, the
+//! variance factor of a combination of two measurements with equal independent variance:
+//! 8.870 for GPS L1/L2, 6.699 for L1/L5 and E1/E5a, 8.752 for GLONASS G1/G2 (every channel:
+//! G1/G2 is 9/7). C multiplies by 9 for every pair (`src/rtkpos.c:445`). In the stored run
+//! with the combination (GPS L1/L2) each position axis moves by at most 0.6 mm from C and
+//! the deviations by at most 0.08 m.
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;

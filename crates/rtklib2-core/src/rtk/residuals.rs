@@ -5,8 +5,9 @@
 //! variances, and the covariance of the double differences. C: `zdres`, `zdres_sat`,
 //! `selsat`, `validobs`, `ddres`, `varerr` and `ddcov` of `src/rtkpos.c`, for the float
 //! solution with the model or the estimated troposphere, and with or without the estimated
-//! ionosphere, or with the ionosphere-free combination (`zdres_sat` 968-989, `varerr` 445 and
-//! the bias term of `ddres` 1326-1331).
+//! ionosphere, or with the ionosphere-free combination (`zdres_sat` 968-989, `varerr` 445 with
+//! known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`, and the bias
+//! term of `ddres` 1326-1331).
 //!
 //! The baseline length constraint (`constbl`, 1118-1156, called at the end of `ddres`,
 //! 1430-1434) is a row and a group of its own after the double differences: see
@@ -562,7 +563,9 @@ pub(crate) struct DoubleDifferences {
 /// position coefficients (1304-1312): see [`add_troposphere_terms`]. The factors are made once
 /// for all common satellites (1245-1248) with the time of the input, the solution time.
 ///
-/// `Ri` and `Rj` come from [`measurement_variance`] with the rover elevation (1384-1391);
+/// `Ri` and `Rj` come from [`measurement_variance`] with the rover elevation (1384-1391) and,
+/// with the ionosphere-free combination, the variance factor of the rover record of each
+/// satellite (known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`);
 /// a phase row adds 0.01 to `Ri` for each receiver, rover and base, whose record of the first
 /// satellite has the half-cycle flag in the slot, with the ionosphere-free combination in slot
 /// 0 or in its second slot; the same for `Rj` and the second satellite. C reads only the rover
@@ -793,8 +796,8 @@ fn pair_row(
         return None; // 1276
     }
     // The variance factor of each satellite comes from the two frequencies of its rover
-    // record (`varerr` gets the rover record, 1392). A satellite with a frequency here has a
-    // combination (`zdres_sat` sets the frequency 1.0 only with one, 973-988).
+    // record (`varerr` gets the rover record, 1387 and 1391). A satellite with a frequency here
+    // has a combination (`zdres_sat` sets the frequency 1.0 only with one, 973-988).
     let iono_free_factor = |index: usize| {
         if options.ionosphere == RtkIonosphere::IonoFree {
             IonoFreeCombination::for_record(&input.records[index], options, input.nav)
@@ -1497,7 +1500,7 @@ mod tests {
 
     /// With `IonoFree` the variance is exactly `iono_free_factor` times the one without it,
     /// for phase and code, with and without the SNR term (the factor comes after it); with
-    /// `Estimate` it does not change. The factor 9 of C 445 is not read.
+    /// `Estimate` it does not change. The port does not use the factor 9 of C (445).
     #[test]
     fn measurement_variance_has_the_ionosphere_free_factor() {
         let factor = 8.87;
