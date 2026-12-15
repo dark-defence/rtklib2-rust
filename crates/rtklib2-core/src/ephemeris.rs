@@ -4,15 +4,18 @@
 //!
 //! [`Ephemeris`] serves the systems with a Kepler orbit: GPS, Galileo, BeiDou, QZSS and
 //! NavIC. [`GlonassEphemeris`] serves GLONASS, whose orbit is found by numerical
-//! integration. The container keeps the C rules for sorting, choosing a record
-//! (`cmpeph`, `seleph`, `cmpgeph`, `selgeph`) and for the group delay and the channel
-//! of a satellite (`gettgd`, `sat2freq`). It removes duplicates by one key rule for each
-//! kind of record (known difference D11, see [`Navigation::new`] and
+//! integration. [`SbasEphemeris`] is the SBAS record of message type 9; the container
+//! and the orbit functions do not take it. The container keeps the C rules for sorting,
+//! choosing a record (`cmpeph`, `seleph`, `cmpgeph`, `selgeph`) and for the group delay
+//! and the channel of a satellite (`gettgd`, `sat2freq`). It removes duplicates by one
+//! key rule for each kind of record (known difference D11, see [`Navigation::new`] and
 //! [`Navigation::insert_glonass`]). For SBAS the functions give `None`.
 
 mod glonass;
+mod sbas;
 
 pub use glonass::GlonassEphemeris;
+pub use sbas::SbasEphemeris;
 
 use crate::atmos::Klobuchar;
 use crate::consts::{CLIGHT, OMGE};
