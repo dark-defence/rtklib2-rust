@@ -32,6 +32,7 @@ use rtklib2_core::time::Time;
 
 use super::input::{InputStream, slot};
 use super::options::{ConvertInput, ConvertOptions, InputFormat};
+use super::sbas::{SbasState, convert_sbas};
 use super::scan::ScanResult;
 use super::screen::{is_handover_duplicate, reached_end, screen_time, screent};
 use crate::Error;
@@ -97,8 +98,8 @@ pub(crate) fn sort_satellites(epoch: &mut ObsEpoch) {
 
 /// The outputs of pass 2. Build it with [`RinexOutputs::new`] and set the fields.
 ///
-/// C: `ofp[0]` (observation) and `ofp[1]` to `ofp[7]` (navigation) of `convrnx_s`. The
-/// program opens the files (and names them; that is not the work of this module); an
+/// C: `ofp[0]` (observation), `ofp[1]` to `ofp[7]` (navigation) and `ofp[8]` (SBAS message
+/// log) of `convrnx_s`. The program opens the files (and names them; that is not the work of this module); an
 /// output that is not given is not written, as C does for a file name that is empty.
 #[non_exhaustive]
 #[derive(Default)]
@@ -107,6 +108,9 @@ pub struct RinexOutputs<'a> {
     pub observation: Option<&'a mut dyn io::Write>,
     /// The navigation files with their kind. A kind occurs at most once.
     pub navigation: Vec<(NavFileKind, &'a mut dyn io::Write)>,
+    /// The SBAS message log (C `ofp[8]`, `-s`): one line for each SBAS message that passes
+    /// the screen (`sbsoutmsg`, `src/sbas.c:593-602`); `None`: none.
+    pub sbas_log: Option<&'a mut dyn io::Write>,
 }
 
 impl<'a> RinexOutputs<'a> {
@@ -116,7 +120,7 @@ impl<'a> RinexOutputs<'a> {
     }
 }
 
-/// The counts of the records that pass 2 wrote. C: `n[0]` to `n[7]` of `convrnx_s`.
+/// The counts of the records that pass 2 wrote. C: `n[0]` to `n[8]` of `convrnx_s`.
 ///
 /// A count of 0 is a file that C removes (`src/convrnx.c:1429-1431`); the removal is the
 /// work of the program.
@@ -129,6 +133,8 @@ pub struct WriteCounts {
     /// C `n[1]` to `n[7]`, in the order of [`RinexOutputs::navigation`]: the records that
     /// went to the writer, also one that the writer left out.
     pub navigation: Vec<usize>,
+    /// C `n[8]`: the lines of the SBAS message log; 0 when there is no log.
+    pub sbas_log: usize,
 }
 
 /// The state of the observation output: the slips that wait, the time of the last epoch
@@ -212,7 +218,9 @@ fn write_headers(
 /// read (`src/convrnx.c:1399`). The decoder starts with the first time of pass 1
 /// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
 /// each input to its end or to the end time (`src/convrnx.c:1408`); the next input goes on
-/// with the state of the decoder. After a write error the outputs hold the text written
+/// with the state of the decoder. SBAS messages give a line in [`RinexOutputs::sbas_log`]
+/// and, for a new ephemeris of message type 9, a record in the navigation file of the
+/// version (C `convsbs`, `src/convrnx.c:1194-1241`). After a write error the outputs hold the text written
 /// so far; at the end they are flushed. The counts say which files C removes (see
 /// [`WriteCounts`]).
 ///
@@ -253,9 +261,14 @@ pub fn write_rinex(
         .observation
         .as_mut()
         .map(|sink| &mut **sink as &mut dyn io::Write);
+    let mut sbas_log: Option<&mut dyn io::Write> = outputs
+        .sbas_log
+        .as_mut()
+        .map(|sink| &mut **sink as &mut dyn io::Write);
     write_headers(scan, observation.as_deref_mut(), &mut targets)?;
 
     let mut state = ObsState::default();
+    let mut sbas = SbasState::default();
     let mut stream = InputStream::new(format, options);
     stream.set_time(scan.first_time()); // src/convrnx.c:1357
     for (index, input) in inputs.iter().enumerate() {
@@ -290,6 +303,15 @@ pub fn write_rinex(
                             )?;
                         }
                     }
+                    RawEvent::Navigation(NavEvent::SbasMessage(message)) => {
+                        convert_sbas(
+                            options,
+                            &mut targets,
+                            sbas_log.as_deref_mut(),
+                            &mut sbas,
+                            &message,
+                        )?;
+                    }
                     RawEvent::Navigation(event) => {
                         convert_navigation(options, &mut targets, current, &event)?;
                     }
@@ -301,24 +323,25 @@ pub fn write_rinex(
     if let Some(sink) = observation {
         sink.flush()?;
     }
+    if let Some(sink) = sbas_log {
+        sink.flush()?;
+    }
     for target in &mut targets {
         target.sink.flush()?;
     }
     Ok(WriteCounts {
         observation: state.count,
         navigation: targets.iter().map(|target| target.count).collect(),
+        sbas_log: sbas.log_count,
     })
 }
 
 /// The kind of navigation file that takes the records of a system, for a RINEX version.
 /// C: the branches of `convnav`, `src/convrnx.c:1126-1191`, with `sep_nav` true for
 /// version 2 (`src/convrnx.c:1104`) and false for version 3 (`convbin` never sets
-/// `sep_nav`): one file for every system, or one file for each system. No SBAS file:
-/// KD-CW1.
-fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
-    if system == System::Sbas {
-        return None;
-    }
+/// `sep_nav`): one file for every system, or one file for each system. `convsbs` picks the
+/// file of an SBAS record the same way (`src/convrnx.c:1198`, `1232-1239`).
+pub(super) fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
     if version > VERSION_2_LAST {
         return Some(NavFileKind::Mixed);
     }
@@ -329,6 +352,7 @@ fn navigation_kind(version: u16, system: System) -> Option<NavFileKind> {
         System::Qzss => NavFileKind::Qzss,
         System::BeiDou => NavFileKind::BeiDou,
         System::Navic => NavFileKind::NavIc,
+        System::Sbas => NavFileKind::Sbas,
         _ => return None,
     })
 }
@@ -366,6 +390,12 @@ pub(crate) fn convert_navigation(
         _ => return Ok(()),
     };
     let system = satellite.system();
+    // C writes the SBAS record of `nav->seph` here (`src/convrnx.c:1142-1151`). No decoder
+    // of the converter gives an SBAS record as an `Ephemeris` (SBAS comes as
+    // `NavEvent::SbasMessage`), so the branch has no input.
+    if system == System::Sbas {
+        return Ok(());
+    }
     if !options.systems.contains(&system) || options.excluded.contains(&satellite) {
         return Ok(());
     }
