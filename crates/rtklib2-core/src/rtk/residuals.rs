@@ -690,8 +690,8 @@ fn observed(input: &DoubleDifferenceInput, j: usize, frq: usize, code: bool) -> 
 /// It is the highest valid satellite without a slip flag ([`slot_flag`]); when every valid
 /// satellite has a slip flag, the highest valid one. A tie goes to the later satellite (C
 /// `>=`, 1264). C keeps a satellite with a slip flag when it is the first valid one and no
-/// later satellite without a slip is as high, against its comment of 1262. Known difference KD-RK8 of the module
-/// documentation of `rtklib2_core::rtk`.
+/// later satellite without a slip is as high, against its comment of 1262. Known difference
+/// KD-RK8 of the module documentation of `rtklib2_core::rtk`.
 fn reference_index(
     input: &DoubleDifferenceInput,
     tracks: &Tracks,

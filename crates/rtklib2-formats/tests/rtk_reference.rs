@@ -906,9 +906,8 @@ fn rtk_multi_static_agrees_with_the_c_program() {
 /// and no large residual, as C), the float position does not depend on the choice of the
 /// reference satellite (a change of it is a linear map of the same single differences with their
 /// covariance); the residuals, the outlier and post-fit tests of single rows and the last bits
-/// can change. The deviations stay within the bound.
-/// Source: the stored `rtk_multi_dop.pos` (120 lines, all Q2), its trace extract and its
-/// option file (`commands.txt`, section 14).
+/// can change. The deviations stay within the bound. Source: the stored `rtk_multi_dop.pos` (120
+/// lines, all Q2), its trace extract and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_dop_agrees_with_the_c_program() {
     check_pair_run("multi_dop", RTK_KINEMATIC_DEVIATION_BOUND);
