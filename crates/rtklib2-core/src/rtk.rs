@@ -57,16 +57,17 @@
 //! * `P`, `I - K H'`, the new `P` and the new `x`: `3n^2 + n`.
 //!
 //! These buffers take `8 * max` of these four numbers in bytes. The count leaves out: the
-//! store, the satellite tracks, the rows that [`Rtk::double_differences`] and
-//! [`Rtk::baseline_residuals`] keep (one row for each double difference or baseline row of
-//! each pass of the last call), the caller's rows and `R`, the list of the keys, the work
-//! memory of the inversion inside `geometry::invert` (the copy of `Q` and the inverse, each
-//! `m x m`, and the pivot and scale lists of `m` values), and the overhead of the allocator.
-//! Each call also keeps a copy of the engine from the input test to its end, to give back the
-//! state of a refused call (D20): one more store, the tracks, the solution and the saved base
-//! epoch. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
-//! number is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
-//! 144): the first is again the largest, 75114 values, 600912 bytes.
+//! store, the satellite tracks, the two base epochs that the interpolation keeps, the rows
+//! that [`Rtk::double_differences`] and [`Rtk::baseline_residuals`] keep (one row for each
+//! double difference or baseline row of each pass of the last call), the caller's rows and
+//! `R`, the list of the keys, the work memory of the inversion inside `geometry::invert` (the
+//! copy of `Q` and the inverse, each `m x m`, and the pivot and scale lists of `m` values),
+//! and the overhead of the allocator. Each call also keeps a copy of the engine from the input
+//! test to its end, to give back the state of a refused call (D20): one more store, the
+//! tracks, the solution and the two saved base epochs. GPS only with 10 satellites, L1 and
+//! L2, with dynamics (n = 29, m = 36): the first number is the largest, 5550 values, 44400
+//! bytes. 40 satellites of four systems (n = 89, m = 144): the first is again the largest,
+//! 75114 values, 600912 bytes.
 //!
 //! # Known differences from C
 //!
@@ -105,6 +106,30 @@
 //! finite the results are those of C. A refused value can also be one that C does not keep,
 //! for example a Doppler: C `estvel` then gives no velocity (`src/pntpos.c:608-630`) and the
 //! slip test by Doppler skips it (`src/rtkpos.c:780`, `796`), so C writes its usual solution line.
+//!
+//! KD-RK1: with the time interpolation of the base (`interpolate_base` option), the engine
+//! keeps the last two base epochs that it got and interpolates between the current one and the
+//! one before it. C replaces its saved base epoch only when a base epoch is less than 0.025 s
+//! from a rover epoch (`src/rtkpos.c:1457-1461`), so with base epochs off the rover time grid
+//! it interpolates against an ever older epoch. The results are those of C when the
+//! interpolation gets each base epoch at least once with a rover epoch less than 0.025 s from
+//! it (base epochs on the rover grid); a rover epoch at the time of a base epoch that is
+//! missing, or that ends before the relative step, can give other results.
+//!
+//! KD-RK2: with the time interpolation and the ionosphere-free combination, a slip flag on slot
+//! 0 or on the second slot of the combination, in the current or the saved base record, clears
+//! the interpolated phase. C reads only the flag of slot 0 (`LLI[k%nf]` with `nf` 1,
+//! `src/rtkpos.c:1494-1495`).
+//!
+//! KD-RK3: with the time interpolation, a slip flag clears only the phase; the code is still
+//! interpolated. C clears both (`src/rtkpos.c:1494-1496`). The flag belongs to the phase: the C
+//! RINEX reader takes it only from a phase field (`src/rinex.c:920-921`).
+//!
+//! KD-RK4: with the time interpolation, when the base residuals are interpolated, a base
+//! satellite with no record in the epoch before has no residual in the current epoch. C keeps
+//! its residual at the base time (`src/rtkpos.c:1486-1488`) while the other residuals move to
+//! the rover time and the age is that of the interpolation; for a value missing on one side C
+//! gives no value (1494).
 
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -162,11 +187,10 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 /// `src/rtkpos.c:2346` and `1977`, without ambiguity resolution), forward in time.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time order. The
-/// engine keeps the filter states, the satellite tracks, the last solution, the count of the calls
-/// that reached the relative step (C `rtk->epoch`, `src/rtkpos.c:2453`) and, with
-/// [`RtkOptions::interpolate_base`], one base epoch (C `intpres_nb` and `intpres_obsb`) between
-/// the calls, as the C `rtk_t` does. The crate `rtklib2-formats` reads the observation and
-/// navigation files; this crate does no input or output.
+/// engine keeps the filter states, the satellite tracks, the last solution and, with
+/// [`RtkOptions::interpolate_base`], the two latest base epochs (C `intpres_nb` and
+/// `intpres_obsb`, which keep one epoch) between the calls. The crate `rtklib2-formats` reads
+/// the observation and navigation files; this crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
@@ -220,13 +244,10 @@ pub struct Rtk {
     double_differences: Vec<DoubleDifference>,
     /// The baseline length rows of every pass of the last call.
     baseline_residuals: Vec<BaselineResidual>,
-    /// The base epoch that the interpolation keeps (C `rtk->intpres_obsb` and `intpres_nb`,
-    /// `src/rtklib.h:1243-1245`); `None` is `intpres_nb` 0 (`rtkinit`, 2272).
-    saved_base: Option<interpolation::SavedBase>,
-    /// The number of calls of the relative step so far (C `rtk->epoch`, 0 in `rtkinit` 2255,
-    /// one more after each call of `relpos`, 2453). Only the interpolation reads it, and only
-    /// to test for 0, so it stops at the largest value.
-    relative_calls: u32,
+    /// The base epochs that the interpolation keeps: the latest and the one before it (C
+    /// `rtk->intpres_obsb` and `intpres_nb`, `src/rtklib.h:1243-1245`, keeps one epoch; the
+    /// second one is KD-RK1 of the module documentation).
+    base_epochs: interpolation::BaseEpochs,
 }
 
 impl Rtk {
@@ -256,8 +277,7 @@ impl Rtk {
             events: Vec::new(),
             double_differences: Vec::new(),
             baseline_residuals: Vec::new(),
-            saved_base: None,
-            relative_calls: 0,
+            base_epochs: interpolation::BaseEpochs::default(),
         })
     }
 
@@ -664,18 +684,18 @@ pub struct RtkOptions {
     /// `src/rtkcmn.c:204-226`).
     pub output_single: bool,
     /// Interpolate the base residuals to the rover time (C `intpref`): the engine keeps the
-    /// base epoch of an earlier call and mixes the residuals of the two base epochs linearly
-    /// (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024). The caller pairs the
-    /// epochs as C does with this option (see [`Rtk::solve`]). The current base epoch becomes
-    /// the saved epoch only at the first call that reaches the interpolation, while no earlier
-    /// call reached the relative step (C `rtk->epoch` 0), or when it is less than 0.025 s from
-    /// the rover time (1457-1461). Else the saved epoch is used while its time difference is
-    /// not above twice [`RtkOptions::max_age`] and is not equal to the one of the current
-    /// epoch (1468), also when it is old; a slip flag or a missing value on either side gives
-    /// no value for the slot (1494-1496). When the saved epoch is used, the age of the
-    /// solution is its time difference when the absolute value is smaller, else the one of
-    /// the current epoch (1502); in the other cases it is the one of the current epoch.
-    /// C: option `misc-timeinterp` (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
+    /// last two base epochs that it got and mixes the residuals of the current one and the one
+    /// before it linearly (C `intpres`, `src/rtkpos.c:1450-1503`, called at 2022-2024; C keeps
+    /// one epoch, KD-RK1 of the module documentation). The caller pairs the epochs as C does
+    /// with this option (see [`Rtk::solve`]). The first base epoch, or a base epoch less than
+    /// 0.025 s from the rover time, is used as it is (1457-1461). Else the epoch before it is
+    /// used while its time difference is not above twice [`RtkOptions::max_age`] (1468); a
+    /// missing value on either side gives no value for the slot (1494), a slip flag clears only
+    /// the phase (KD-RK2, KD-RK3), and a satellite with no record in the epoch before has no
+    /// residual (KD-RK4). When the epoch before is used, the age of the solution is its time
+    /// difference when the absolute value is smaller, else the one of the current epoch (1502);
+    /// in the other cases it is the one of the current epoch. C: option `misc-timeinterp`
+    /// (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
     /// A length of 0 makes no constraint (`baseline[0]>0.0`, `src/rtkpos.c:1431`); a longer
