@@ -803,8 +803,8 @@ pub struct RtkOptions {
     pub clock_stability: f64,
     /// Initial standard deviation of a phase bias, in cycles in every mode. With `IonoFree` the
     /// bias state is in m, and the engine multiplies this value by the length of one cycle of
-    /// the combination of the satellite (KD-RK16) (C `std[0]`, `src/rtkpos.c:920`; the bias unit:
-    /// `889` and `904`; C uses the number as m with `IonoFree`).
+    /// the combination of the satellite (KD-RK16) (C `std[0]`, `src/rtkpos.c:920`; the bias
+    /// unit: `889` and `904`; C uses the number as m with `IonoFree`).
     /// C: option `stats-stdbias` (`src/options.c:153`), default 30 (`src/rtkcmn.c:215`).
     pub bias_std: f64,
     /// Initial standard deviation of an ionosphere delay per 10 km of baseline length (m) (C

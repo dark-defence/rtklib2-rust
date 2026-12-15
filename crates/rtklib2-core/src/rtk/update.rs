@@ -1518,10 +1518,10 @@ mod tests {
     }
 
     /// C 815 and 865-868 with one frequency and the combination: the second slot of GPS is
-    /// slot 2. An LLI flag on it resets the bias (the start variance: the square of 30 cycles times
-    /// the length of one cycle of the combination). The slip of call 2 is cleared before call 3,
-    /// which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no flag on
-    /// slot 2 with one frequency.
+    /// slot 2. An LLI flag on it resets the bias (the start variance: the square of 30 cycles
+    /// times the length of one cycle of the combination). The slip of call 2 is cleared before
+    /// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no
+    /// flag on slot 2 with one frequency.
     #[test]
     fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
         let std = 1e-4 * c_cycle_length(GPS_L1, GPS_L5);

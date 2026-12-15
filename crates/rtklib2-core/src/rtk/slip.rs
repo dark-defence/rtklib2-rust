@@ -216,9 +216,9 @@ impl IonoFreeCombination {
 
     /// The length of one cycle of the combination (m): the standard deviation of the
     /// combination of one cycle of error on each carrier, independent, `sqrt((C1*lambda1)^2 +
-    /// (C2*lambda2)^2)` with `lambda = CLIGHT/freq`. C has no such value: it uses the bias options
-    /// as m with the combination (`src/rtkpos.c:862`, 920). Known difference KD-RK16 of the
-    /// module documentation of `rtklib2_core::rtk`.
+    /// (C2*lambda2)^2)` with `lambda = CLIGHT/freq`. C has no such value: it uses the bias
+    /// options as m with the combination (`src/rtkpos.c:862`, 920). Known difference KD-RK16 of
+    /// the module documentation of `rtklib2_core::rtk`.
     pub(super) fn cycle_length(&self) -> f64 {
         let first = self.c1 * CLIGHT / self.freq1;
         let second = self.c2 * CLIGHT / self.freq2;

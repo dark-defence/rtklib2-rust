@@ -19,10 +19,10 @@
 //! held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known difference KD-RK8 of
 //! the module documentation of `rtklib2_core::rtk` changes digits of its deviations, and
 //! `gps_iflc`, where known differences KD-RK11 and KD-RK16 of the same documentation change
-//! the weights of the rows and the bias variances, and so every line. Rule RT does not hold, for example, the event counts, the
-//! fields of the status files and of the trace extracts that a doc below calls information, or
-//! the number of lines where the `f64` age text differs. In a debug build and on another target
-//! the number of lines with the whole C text is only printed.
+//! the weights of the rows and the bias variances, and so every line. Rule RT does not hold,
+//! for example, the event counts, the fields of the status files and of the trace extracts that
+//! a doc below calls information, or the number of lines where the `f64` age text differs. In a
+//! debug build and on another target the number of lines with the whole C text is only printed.
 
 mod common;
 
@@ -1174,8 +1174,8 @@ const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
 
 /// The fields of `rtk_double_differences_agree_with_the_c_trace` that are information for a run:
 /// the numbers of `gps_iflc` that depend on the weights (known differences KD-RK11 and KD-RK16 of
-/// the module documentation of `rtklib2_core::rtk`). The counts, the keys, the lock and the pass split stay
-/// rules.
+/// the module documentation of `rtklib2_core::rtk`). The counts, the keys, the lock and the pass
+/// split stay rules.
 const TRACE_INFORMATION: [(&str, &[&str]); 1] =
     [("gps_iflc", &["v", "R reference", "R satellite", "x", "P"])];
 

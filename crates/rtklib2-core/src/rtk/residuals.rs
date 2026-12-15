@@ -548,8 +548,9 @@ pub(crate) struct DoubleDifferences {
 /// `maxinno*threshadj`, with `threshadj` 10 when the variance of one of the two bias states is
 /// exactly the start variance of its satellite (1365-1373): the square of `bias_std`, computed
 /// as C does, `std*std`; with the ionosphere-free combination `bias_std` times the length of
-/// one cycle of the combination (`bias_start_variance`, KD-RK16 of the module documentation of
-/// `rtklib2_core::rtk`).
+/// one cycle of the combination (`bias_start_variance`, KD-RK16 of the module documentation
+/// of `rtklib2_core::rtk`).
+///
 /// Note: with a `bias_std` of 0 and a bias state with the variance 0.0 (also a state that is not
 /// held and has no kept variance), the variance is equal to the square, as in C.
 ///
