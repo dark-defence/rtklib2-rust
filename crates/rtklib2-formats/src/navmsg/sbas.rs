@@ -23,9 +23,6 @@ pub const MESSAGE_BYTES: usize = 29;
 /// Words of a receiver that make an SBAS message (`src/sbas.c:916-923`).
 pub const MESSAGE_WORDS: usize = 8;
 
-/// Bytes of a 32 bit word.
-const WORD_BYTES: usize = 4;
-
 /// Tolerance that is added to the time of week before it is cut to whole seconds. C:
 /// `DTTOL`, `src/rtklib.h:260`.
 const DTTOL: f64 = 0.025;
@@ -38,7 +35,7 @@ const LAST_WORD_SHIFT: u32 = 18;
 
 /// Mask of the last byte of the message: only its 2 high bits are data (`src/sbas.c:919`,
 /// `src/rcv/ublox.c:1185`).
-const LAST_BYTE_MASK: u8 = 0xC0;
+pub(crate) const LAST_BYTE_MASK: u8 = 0xC0;
 
 /// The CRC covers the message shifted by 6 bits: 24 bits of preamble and header and so
 /// on, then the data (`src/sbas.c:920-921`).
@@ -129,13 +126,7 @@ impl SbasMessage {
     /// not match (C returns 0). C also returns 0 for a time 0; here the caller gives a time.
     pub fn from_words(time: Time, prn: u8, words: &[u32; MESSAGE_WORDS]) -> Option<SbasMessage> {
         let (week, tow) = time.to_gps_week();
-        let mut msg = [0_u8; MESSAGE_BYTES];
-        for (bytes, word) in msg
-            .chunks_exact_mut(WORD_BYTES)
-            .zip(&words[..MESSAGE_WORDS - 1])
-        {
-            bytes.copy_from_slice(&word.to_be_bytes()); // src/sbas.c:916-918
-        }
+        let mut msg = pack_words(words); // src/sbas.c:916-918
         let last = words[MESSAGE_WORDS - 1];
         msg[MESSAGE_BYTES - 1] = (last >> LAST_WORD_SHIFT) as u8 & LAST_BYTE_MASK; // src/sbas.c:919
         let mut f = [0_u8; MESSAGE_BYTES];
@@ -156,6 +147,20 @@ impl SbasMessage {
     pub fn message_type(&self) -> u8 {
         self.msg[1] >> TYPE_SHIFT
     }
+}
+
+/// The first 29 bytes of the 8 words, each word most significant byte first. The last
+/// byte is the first byte of the last word: the callers set it by their own rule
+/// (`src/sbas.c:919`, `src/rcv/ublox.c:1185`).
+pub(crate) fn pack_words(words: &[u32; MESSAGE_WORDS]) -> [u8; MESSAGE_BYTES] {
+    let mut msg = [0_u8; MESSAGE_BYTES];
+    for (out, byte) in msg
+        .iter_mut()
+        .zip(words.iter().flat_map(|w| w.to_be_bytes()))
+    {
+        *out = byte;
+    }
+    msg
 }
 
 /// The SBAS ephemeris records that a decoder keeps, as C keeps them in `nav->seph`.
