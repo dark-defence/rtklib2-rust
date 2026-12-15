@@ -40,8 +40,8 @@
 use super::atmosphere::{update_ionosphere, update_troposphere};
 use super::slip::{
     IonoFreeCombination, LLI_HALFC, LLI_SLIP, detect_code_change, detect_doppler,
-    detect_geometry_free, detect_loss_of_lock, iono_free_slot, single_difference, slot_frequency,
-    state_frequencies, track_for, used_frequencies,
+    detect_geometry_free, detect_loss_of_lock, single_difference, slip_slots, slot_flag,
+    slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
@@ -301,9 +301,11 @@ pub(super) fn update_position(
 /// Time update of the phase biases and the cycle slip detection. C: `udbias`
 /// (`src/rtkpos.c:805`) without the ambiguity resolution.
 ///
-/// The cleared slip slots (815), the detectors and the slot of `seliflc` use the number of
-/// used frequencies (C `opt.nf`); the half-cycle flags (835) and the frequency loop (840)
-/// use [`state_frequencies`] (C `NF`), which is 1 with [`RtkIonosphere::IonoFree`].
+/// The cleared slip slots (815) and the detectors use [`slip_slots`]: the used frequencies
+/// (C `opt.nf`) and, with the ionosphere-free combination, also its second slot (KD-RK5 of
+/// the module documentation of `rtklib2_core::rtk`). The slot of `seliflc` uses the number
+/// of used frequencies. The half-cycle flags (835) and the frequency loop (840) use
+/// [`state_frequencies`] (C `NF`), which is 1 with [`RtkIonosphere::IonoFree`].
 ///
 /// For every common satellite the slip bits 0-1 are cleared (813-816) and the detectors run
 /// (819-838). Then, for each frequency: the outage counter of every satellite grows and a
@@ -323,7 +325,6 @@ pub(super) fn update_biases(
 ) {
     let options = input.options;
     // C uses `opt.nf` at 815, 866, 892 and in the detectors, and `NF(opt)` at 835 and 840
-    let used = used_frequencies(options);
     let nf = state_frequencies(options);
     let iono_free = options.ionosphere == RtkIonosphere::IonoFree;
     let tt = input.tt;
@@ -334,11 +335,12 @@ pub(super) fn update_biases(
         .map(|(u, r)| (&input.obs[*u], &input.obs[*r]))
         .collect();
     let satellites = input.satellites();
-    // clear the cycle slips, 813-816 (`opt.nf`, 815)
+    // clear the cycle slips, 813-816 (`opt.nf`, 815; with the combination also its second
+    // slot, KD-RK5 of the module documentation of `rtklib2_core::rtk`)
     for satellite in &satellites {
         let track = track_for(tracks, *satellite, options);
-        for slip in track.slip.iter_mut().take(used) {
-            *slip &= CLEAR_SLIP_MASK;
+        for f in slip_slots(options, satellite.system()) {
+            track.slip[f] &= CLEAR_SLIP_MASK;
         }
     }
     // detect a cycle slip by the Doppler and the phase difference, 819-820
@@ -385,12 +387,11 @@ pub(super) fn update_biases(
             // C order: prn[0]*prn[0]*fabs(tt), 862
             states.add_variance(key, options.bias_noise * options.bias_noise * tt.abs());
             let track = track_for(tracks, *satellite, options);
-            let mut slip = track.slip[k];
-            if iono_free {
-                // the slip of the second slot of the combination (865-868)
-                slip |= track.slip[iono_free_slot(used, satellite.system())];
-            }
-            if slip & LLI_SLIP == 0 && track.reject_count[k] < MAX_REJECTS {
+            // a slip of the second slot of the combination counts too (865-868)
+            let slip = slot_flag(options, satellite.system(), k, LLI_SLIP, |slot| {
+                track.slip[slot]
+            });
+            if !slip && track.reject_count[k] < MAX_REJECTS {
                 continue; // 869
             }
             // reset the bias after a slip or an outlier: the value is 0.0, the variance stays
@@ -1474,6 +1475,29 @@ mod tests {
         s.states.init(key, s.states.value(key), 4.0);
         s.call(30.0, &[pair(1)]);
         assert_eq!(s.states.variance(key), 4.0 + noise);
+    }
+
+    /// C 815 and 865-868 with one frequency and the combination: the second slot of GPS is
+    /// slot 2. An LLI flag on it resets the bias (variance `SQR(std[0])`: 900.0 for the
+    /// default 30, in m with the combination). The slip of call 2 is cleared before call 3,
+    /// which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no flag on
+    /// slot 2 with one frequency.
+    #[test]
+    fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
+        let noise = (1e-4 * 1e-4) * 30.0;
+        let mut s = iono_free_setup(1);
+        s.call(30.0, &[pair_with_l5(1)]);
+        let key = s.key(0, 1);
+        s.states.init(key, s.states.value(key), 4.0);
+        let (mut rover, base) = pair_with_l5(1);
+        rover.lli[2] = LLI_SLIP;
+        s.call(30.0, &[(rover, base)]);
+        assert_eq!(s.states.variance(key), 900.0);
+        assert_eq!(s.track(1).slip[2] & LLI_SLIP, LLI_SLIP);
+        s.states.init(key, s.states.value(key), 4.0);
+        s.call(30.0, &[pair_with_l5(1)]);
+        assert_eq!(s.states.variance(key), 4.0 + noise);
+        assert_eq!(s.track(1).slip[2] & LLI_SLIP, 0);
     }
 
     /// C 835-838 (`NF`): the half-cycle flag is set for slot 0 only with the ionosphere-free

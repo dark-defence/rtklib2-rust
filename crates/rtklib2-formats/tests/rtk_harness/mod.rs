@@ -242,13 +242,28 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
 }
 
 /// The largest absolute difference of each named field with its epoch, for the print of the
-/// information of a comparison.
+/// information of a comparison. A field named in `information` is recorded and printed like
+/// the others, but a comparison asserts nothing for it (`assert_within` and `assert_optional`
+/// skip the bound and the `None` check).
 #[derive(Default)]
 pub struct FieldLargest {
     fields: BTreeMap<&'static str, (f64, usize)>,
+    information: &'static [&'static str],
 }
 
 impl FieldLargest {
+    /// A record whose fields in `information` are information only.
+    pub fn with_information(information: &'static [&'static str]) -> Self {
+        FieldLargest {
+            fields: BTreeMap::new(),
+            information,
+        }
+    }
+
+    fn is_information(&self, field: &str) -> bool {
+        self.information.contains(&field)
+    }
+
     /// Adds one difference of `field` at the epoch `index`.
     pub fn add(&mut self, field: &'static str, index: usize, difference: f64) {
         let entry = self.fields.entry(field).or_insert((0.0, index));
@@ -274,6 +289,9 @@ fn assert_within(
     largest: &mut FieldLargest,
 ) {
     largest.add(field, index, difference);
+    if largest.is_information(field) {
+        return;
+    }
     assert!(
         difference <= bound,
         "{context}epoch {index}: {field} differs by {difference} (bound {bound})"
@@ -295,7 +313,7 @@ fn assert_optional(
     bound: f64,
     largest: &mut FieldLargest,
 ) {
-    if port.is_none() {
+    if port.is_none() && !largest.is_information(field) {
         assert_eq!(
             c, 0.0,
             "{}epoch {}: {field} is None, C has {c}",
