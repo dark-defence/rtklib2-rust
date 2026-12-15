@@ -14,6 +14,7 @@
 
 use super::bits;
 use crate::DTTOL;
+use core::ops::RangeInclusive;
 use rtklib2_core::ephemeris::SbasEphemeris;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -43,6 +44,16 @@ const TYPE_SHIFT: u32 = 2;
 
 /// PRN of the first SBAS satellite. C: `MINPRNSBS`, `src/rtklib.h:244`.
 const MIN_PRN: u8 = 120;
+
+/// PRN of the last SBAS satellite. C: `MAXPRNSBS`, `src/rtklib.h:245`.
+const MAX_PRN: u8 = 158;
+
+/// PRNs of a QZSS L1S message. C: `MINPRNQZS_S`, `MAXPRNQZS_S`, `src/rtklib.h:197-198`.
+const QZSS_L1S_PRNS: RangeInclusive<u8> = 183..=191;
+
+/// Number between the PRN of a QZSS L1S message and the QZSS PRN of its satellite (C:
+/// `prn-=10`, `src/rcv/ublox.c:1214`; `prn+=10`, `src/convrnx.c:1216`).
+pub(crate) const QZSS_L1S_PRN_OFFSET: u8 = 10;
 
 /// Number of SBAS satellites. C: `NSATSBS`, `src/rtklib.h:246`.
 const SATELLITES: usize = 39;
@@ -146,6 +157,19 @@ impl SbasMessage {
     /// `src/sbas.c:595`; the same bits as `getbitu(msg,8,6)` in `src/sbas.c:428`).
     pub fn message_type(&self) -> u8 {
         self.msg[1] >> TYPE_SHIFT
+    }
+
+    /// The satellite of the message, as C `convsbs` finds it (`src/convrnx.c:1210-1222`):
+    /// PRN 120 to 158 is SBAS, PRN 183 to 191 (QZSS L1S) is the QZSS satellite of the PRN
+    /// plus 10; any other PRN gives `None`.
+    pub(crate) fn satellite(&self) -> Option<Satellite> {
+        if (MIN_PRN..=MAX_PRN).contains(&self.prn) {
+            Satellite::new(System::Sbas, self.prn).ok()
+        } else if QZSS_L1S_PRNS.contains(&self.prn) {
+            Satellite::new(System::Qzss, self.prn + QZSS_L1S_PRN_OFFSET).ok()
+        } else {
+            None
+        }
     }
 }
 
@@ -290,6 +314,28 @@ mod tests {
 
     fn time(tow: f64) -> Time {
         Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    /// The PRN ranges of `convsbs`, by hand from `src/convrnx.c:1210-1222`.
+    #[test]
+    fn satellite_follows_the_prn_ranges_of_c() {
+        let of = |prn: u8| {
+            let message = SbasMessage {
+                week: 1481,
+                tow: 0,
+                prn,
+                msg: [0; MESSAGE_BYTES],
+            };
+            message.satellite().map(|sat| (sat.system(), sat.prn()))
+        };
+        assert_eq!(of(119), None);
+        assert_eq!(of(120), Some((System::Sbas, 120)));
+        assert_eq!(of(158), Some((System::Sbas, 158)));
+        assert_eq!(of(159), None);
+        assert_eq!(of(182), None);
+        assert_eq!(of(183), Some((System::Qzss, 193)));
+        assert_eq!(of(191), Some((System::Qzss, 201)));
+        assert_eq!(of(192), None);
     }
 
     /// The words of the first frame of the public log give the bytes of C log line 1.
