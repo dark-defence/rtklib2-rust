@@ -62,12 +62,12 @@
 //! double difference or baseline row of each pass of the last call), the caller's rows and
 //! `R`, the list of the keys, the work memory of the inversion inside `geometry::invert` (the
 //! copy of `Q` and the inverse, each `m x m`, and the pivot and scale lists of `m` values),
-//! and the overhead of the allocator.
-//! Each call also keeps a copy of the engine from the input test to its end, to give back the
-//! state of a refused call (D20): one more store, the tracks, the solution and the two saved base
-//! epochs. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
-//! number is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
-//! 144): the first is again the largest, 75114 values, 600912 bytes.
+//! and the overhead of the allocator. Each call also keeps a copy of the engine from the input
+//! test to its end, to give back the state of a refused call (D20): one more store, the
+//! tracks, the solution and the two saved base epochs. GPS only with 10 satellites, L1 and
+//! L2, with dynamics (n = 29, m = 36): the first number is the largest, 5550 values, 44400
+//! bytes. 40 satellites of four systems (n = 89, m = 144): the first is again the largest,
+//! 75114 values, 600912 bytes.
 //!
 //! # Known differences from C
 //!
@@ -694,8 +694,8 @@ pub struct RtkOptions {
     /// the phase (KD-RK2, KD-RK3), and a satellite with no record in the epoch before has no
     /// residual (KD-RK4). When the epoch before is used, the age of the solution is its time
     /// difference when the absolute value is smaller, else the one of the current epoch (1502);
-    /// in the other cases it is the one of the current epoch.
-    /// C: option `misc-timeinterp` (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
+    /// in the other cases it is the one of the current epoch. C: option `misc-timeinterp`
+    /// (`src/options.c:184`), default off (`src/rtkcmn.c:211`).
     pub interpolate_base: bool,
     /// The baseline length constraint, length (m) and standard deviation (m). `None` is C 0.
     /// A length of 0 makes no constraint (`baseline[0]>0.0`, `src/rtkpos.c:1431`); a longer
