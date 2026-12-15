@@ -103,8 +103,9 @@ pub(super) fn iono_free_slot(frequencies: usize, system: System) -> usize {
 
 /// Whether a bit of `mask` is set in the flags of the slot `slot`, or with the ionosphere-free
 /// combination in the flags of its second slot ([`iono_free_slot`]). `flags` gives the flags
-/// of a slot. C reads the slot only (`src/rtkpos.c:1263`, 1393-1394, 1494-1495); known
-/// differences KD-RK2, KD-RK7 and KD-RK9 of the module documentation of `rtklib2_core::rtk`.
+/// of a slot. C reads the second slot too in `udbias` (`src/rtkpos.c:865-868`), but only the
+/// slot at 1263, 1393-1394 and 1494-1495: known differences KD-RK7, KD-RK9 and KD-RK2 of the
+/// module documentation of `rtklib2_core::rtk`.
 pub(super) fn slot_flag(
     options: &RtkOptions,
     system: System,

@@ -1935,7 +1935,8 @@ mod tests {
     /// With the ionosphere-free combination a half-cycle flag in the second slot (slot 1
     /// with 2 frequencies) of the rover record adds 0.01 to the phase variance, as a flag
     /// in slot 0 does (C reads slot 0 only); the code rows stay. A flag in slot 2 adds
-    /// nothing. G01 is the other satellite j.
+    /// nothing. Flags in slot 0 and in the second slot of one record add 0.01 once. G01 is
+    /// the other satellite j.
     #[test]
     fn the_half_cycle_flag_of_the_second_slot_adds_its_variance() {
         let mut case = iono_free_case(0.0);
@@ -1948,7 +1949,12 @@ mod tests {
         case.records[0].lli[1] = 0;
         case.records[0].lli[2] = 0x02;
         assert_eq!(case.run(true).satellite_variances, plain);
-        case.records[0].lli[0] = 0x02;
+        case.records[0].lli[2] = 0;
+        case.records[0].lli[0] = 0x02; // slot 0 alone
+        assert_eq!(
+            case.run(true).satellite_variances,
+            [plain[0] + 0.01, plain[1]]
+        );
         case.records[0].lli[1] = 0x02; // both slots of one record: 0.01 once
         assert_eq!(
             case.run(true).satellite_variances,

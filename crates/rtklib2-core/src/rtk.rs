@@ -587,9 +587,9 @@ pub enum RtkIonosphere {
     /// [`FrequencyStatus`] for each satellite and every [`DoubleDifference`] has the
     /// frequency 0. The measurement variance is 9 times that of slot 0 (C 445). The cycle
     /// slip detectors look at every used slot and at the second slot of the combination
-    /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868). A slip or a
-    /// half-cycle flag of the second slot also counts for the choice of the reference
-    /// satellite and for the phase variance (KD-RK7, KD-RK9).
+    /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868). A slip flag of
+    /// the second slot also counts for the choice of the reference satellite (KD-RK7), and a
+    /// half-cycle flag of it for the phase variance (KD-RK9).
     IonoFree,
     /// One ionosphere delay state for each satellite. C: `IONOOPT_EST`.
     Estimate,
