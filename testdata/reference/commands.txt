@@ -4188,7 +4188,7 @@ GGA lines. The RMC and GST lines are kept as C wrote them.
 
 19. Public UBX log and convbin runs
 
-This section holds the public raw log and the C output of 8 runs of convbin on it, for
+This section holds the public raw log and the C output of 9 runs of convbin on it, for
 CI. Tool data only. The program, its build, the run time mask and the line templates
 are in section 10; this section says only what differs.
 
@@ -4287,6 +4287,21 @@ Runs u6 to u8 (SBAS navigation file and SBAS message log)
   file: the same header with "N: GNSS NAV DATA" and "S: SBAS Payload" (line 3020). u7
   log: as u5.
 
+Run u9 (SBAS messages before the first epoch, with -ts)
+  Date of the run: 2026-12-15. Platform, program, working folder, <bin> and <out>: as
+  for u1 to u4. The input is the public log from its byte 893 on: it starts at the first
+  SBAS RXM-SFRB frame after the first RXM-RAW frame, so 2 SBAS messages come before the
+  first epoch (05:59:25.999). Only the log is stored.
+
+  u9  tail -c +893 testdata/raw/ubx_20080526.ubx > <out>/cut.ubx
+      <bin>/convbin -r ubx -v 3.04 -ts 2008/05/26 05:59:00 -te 2008/05/26 05:59:40 -o <out>/u9.obs -n <out>/u9.nav -s <out>/ubx_20080526_u9.sbs <out>/cut.ubx
+
+  The 2 early messages take the time ts - 1 s: pass 1 starts at it (src/convrnx.c
+  line 1325) and keeps it as the first time (lines 298 to 300), pass 2 starts at that
+  time (line 1357) and gives it to the decoder at the file open (line 322). The screen
+  of convsbs drops them (line 1204). The same command without -ts gives 30 lines, the
+  2 early messages with the time of the first epoch first.
+
 Stored files (size in bytes, SHA-256 of the stored copy; the run time of each file is
 the time of the first run)
   ubx_20080526.sbs      38560  4f91e31a1db7cda2fa142bbeb1aa4d06944eeba6bbb2787074d829486f755958
@@ -4301,6 +4316,7 @@ the time of the first run)
   ubx_20080526_u4.nav   11385  a07ab807e8d582c3cd3438145c3e2d28825acaa3ee76b9702afda45a82ae39e0
   ubx_20080526_u4.obs   70119  e42ab91d2d2d106cfcd44bd12630a9b0c8a012dba05d180bddfaa2646a942c4f
   ubx_20080526_u7.sbs   14400  ffc1f9f2223e361e2568dc2309a7381a0e5a618e1b023fc8efaca0072f75f269
+  ubx_20080526_u9.sbs   2240   70305b288227e07a4614e462a9591e43440625323bc2998edc86be3e834fb2e1
   The logs of the runs hold only the epoch scan and the count of epochs; they are not
   stored.
 
@@ -4319,6 +4335,7 @@ lines 1260 to 1285). H is n[3], the count of records that went to the SBAS file 
   u6  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18 H=4
   u7  2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 S=180
   u8  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
+  u9  2008/05/26 05:59:26-05/26 05:59:39: O=14 S=28
 
 Run time. As "Run time in the RINEX files" in section 10: columns 41 to 60 of the
 header line "PGM / RUN BY / DATE" of every file. A second run of u1 to u4 gives files
