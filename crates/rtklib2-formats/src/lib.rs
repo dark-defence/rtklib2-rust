@@ -6,7 +6,7 @@
 //! solution file ([`pos::PosWriter`]).
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
-//! LNAV, GLONASS, Galileo I/NAV and BeiDou D1/D2); all receiver formats share it.
+//! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
 //! The module [`nmea`] writes the NMEA GGA sentence.
 //! The module [`rtcm3`] reads RTCM 3 frames and decodes the messages that its doc lists.
 //! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
@@ -14,15 +14,20 @@
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
 //! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
 //! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
-//! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`]); no file, no clock.
-//! Module [`rtcm3`] also writes RTCM 3 frames ([`rtcm3::Rtcm3Frame::to_bytes`]) and
-//! encodes the station and ephemeris messages ([`rtcm3::Rtcm3Encoder`]).
+//! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
+//! [`rinex::write_sbas_ephemeris`]); no file, no clock. Module [`rtcm3`] also writes the
+//! frames of RTCM 3 ([`rtcm3::Rtcm3Frame::to_bytes`]) and encodes the station and
+//! ephemeris messages ([`rtcm3::Rtcm3Encoder`]).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 // For the modules that use only core and alloc.
 extern crate alloc;
+
+/// Tolerance of a time difference (s). C: `DTTOL` of the build without `OBS_100HZ`,
+/// `src/rtklib.h:260`.
+pub(crate) const DTTOL: f64 = 0.025;
 
 mod error;
 

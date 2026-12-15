@@ -104,7 +104,7 @@ src/convrnx.c	126	convcode	RINEX writing, convbin	Done	crates/rtklib2-formats/sr
 src/convrnx.c	165	gen_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
 src/convrnx.c	230	free_strfile	RINEX writing, convbin	Out			replaced by Rust means: Drop frees the memory	
 src/convrnx.c	260	input_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
-src/convrnx.c	306	open_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
+src/convrnx.c	306	open_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_sbas_messages_before_the_first_epoch_equal_c	missing: input formats other than UBX	
 src/convrnx.c	340	close_strfile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/input.rs::InputStream	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	missing: input formats other than UBX	
 src/convrnx.c	355	setopt_file	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: the options comment, an input with no data	
 src/convrnx.c	367	unsetopt_file	RINEX writing, convbin	Out			replaced by Rust means: scan puts the comments into its result and does not change the options	
@@ -121,7 +121,7 @@ src/convrnx.c	667	update_halfc	RINEX writing, convbin	Planned
 src/convrnx.c	707	dump_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	730	resolve_halfc	RINEX writing, convbin	Planned				
 src/convrnx.c	756	scan_file	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	missing: half-cycle list, station list; no C check for: part of the branches	
-src/convrnx.c	871	write_header	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::write_headers	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: SBAS navigation file	
+src/convrnx.c	871	write_header	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::write_headers	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: the headers of the GLONASS, Galileo, QZSS, BeiDou and NavIC files	
 src/convrnx.c	886	openfile	RINEX writing, convbin	Planned				
 src/convrnx.c	917	closefile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no test checks it against C: flush at the end; the header has its final values at the first write (pass 1), so there is no rewrite	
 src/convrnx.c	935	outrnxevent	RINEX writing, convbin	Planned			dump_stas is not named; outrnxevent is ported as outrinexevent	
@@ -130,11 +130,11 @@ src/convrnx.c	1010	rest_slips	RINEX writing, convbin	Done	crates/rtklib2-formats
 src/convrnx.c	1022	screent_ttol	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/screen.rs::screen_time	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c	no C check for: tolerance 0	
 src/convrnx.c	1032	cmpobs	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::sort_satellites	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c		
 src/convrnx.c	1038	convobs	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::convert_epoch	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	missing: half-cycle correction, event of a new station, count of event epochs	
-src/convrnx.c	1100	convnav	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::convert_navigation	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	missing: SBAS records, known difference KD-CW1 (module doc of convert/write.rs); no C check for: part of the branches	
-src/convrnx.c	1194	convsbs	SBAS	New				
+src/convrnx.c	1100	convnav	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::convert_navigation	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	no C check for: part of the branches	
+src/convrnx.c	1194	convsbs	SBAS	Done	crates/rtklib2-formats/src/convert/sbas.rs::convert_sbas	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write crates/rtklib2-formats/tests/convert_scan.rs::public_sbas_messages_before_the_first_epoch_equal_c	no C check for: part of the branches	
 src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::approx_position	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan	no C check for: part of the branches	
 src/convrnx.c	1260	showstat	RINEX writing, convbin	Planned				
-src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: opening and removal of the output files, keywords and wildcards of the input path, SBAS messages, count of decoder errors; no C check for: more than one input	
+src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: opening and removal of the output files, keywords and wildcards of the input path, count of decoder errors; no C check for: more than one input	
 src/convrnx.c	1465	convrnx	RINEX writing, convbin	Planned				yes
 src/datum.c	22	cmpprm	Earth models, geoid, datums	New				
 src/datum.c	28	searchprm	Earth models, geoid, datums	New				
@@ -798,10 +798,10 @@ src/rcv/ublox.c	926	decode_inav	Receiver: u-blox	Partly	crates/rtklib2-formats/s
 src/rcv/ublox.c	996	decode_fnav	Receiver: u-blox	New				
 src/rcv/ublox.c	1047	decode_cnav	Receiver: u-blox	Partly	crates/rtklib2-formats/src/navmsg/beidou.rs::BeidouNav	crates/rtklib2-formats/tests/ubx_reference.rs::local_beidou_records crates/rtklib2-formats/tests/nav_ionosphere.rs::local_nav_ionosphere_304	ephemeris and D1 ionosphere done; missing: UTC values, options -EPHALL -GALINAV; no C check for: part of the branches	
 src/rcv/ublox.c	1110	decode_gnav	Receiver: u-blox	Partly	crates/rtklib2-formats/src/navmsg/glonass.rs::GlonassNav	crates/rtklib2-formats/tests/ubx_reference.rs::local_glonass_records	ephemeris done; missing: UTC values of string 5	
-src/rcv/ublox.c	1168	decode_snav	Receiver: u-blox	New				
-src/rcv/ublox.c	1189	decode_rxmsfrbx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/sfrbx.rs::SfrbxDecoder	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_glonass_records crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records crates/rtklib2-formats/tests/ubx_reference.rs::local_beidou_records	GPS, QZSS, Galileo I/NAV, BeiDou, GLONASS done; missing: SBAS frames, Galileo F/NAV	
+src/rcv/ublox.c	1168	decode_snav	Receiver: u-blox	Done	crates/rtklib2-formats/src/ubx/sfrbx.rs::snav_message	crates/rtklib2-formats/tests/ubx_reference.rs::local_sbas_records	no C check for: part of the branches	
+src/rcv/ublox.c	1189	decode_rxmsfrbx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/sfrbx.rs::SfrbxDecoder	crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation crates/rtklib2-formats/tests/ubx_reference.rs::local_glonass_records crates/rtklib2-formats/tests/ubx_reference.rs::local_galileo_records crates/rtklib2-formats/tests/ubx_reference.rs::local_beidou_records crates/rtklib2-formats/tests/ubx_reference.rs::local_sbas_records	GPS, QZSS, Galileo I/NAV, BeiDou, GLONASS, SBAS done; missing: Galileo F/NAV; no C check for: part of the branches	
 src/rcv/ublox.c	1248	decode_trksfrbx	Receiver: u-blox	New				
-src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rxm_sfrb.rs::RxmSfrb crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation	missing: SBAS messages (sbsdecodemsg); no C check for: the ionosphere values of subframe 4, a PRN with no satellite	
+src/rcv/ublox.c	1277	decode_rxmsfrb	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/rxm_sfrb.rs::RxmSfrb crates/rtklib2-formats/src/ubx/decoder.rs::UbxDecoder	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_navigation crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	missing: UTC values of subframe 4 (decode_ionutc); no C check for: the ionosphere values of subframe 4, a PRN with no satellite, an SBAS message whose CRC does not match, a payload below 42 bytes, a subframe id outside 1 to 5	
 src/rcv/ublox.c	1314	decode_timtm2	Receiver: u-blox	New				
 src/rcv/ublox.c	1367	decode_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::Frame crates/rtklib2-formats/src/ubx/frame.rs::Message crates/rtklib2-formats/src/ubx/rawx.rs::Rawx crates/rtklib2-formats/src/ubx/sfrbx.rs::Sfrbx	crates/rtklib2-formats/tests/ubx_reference.rs::local_observations crates/rtklib2-formats/tests/ubx_reference.rs::local_navigation	RXM-RAWX, RXM-SFRBX, RXM-RAW and RXM-SFRB done (UbxDecoder in ubx/decoder.rs); missing: TRK, NAV and TIM	
 src/rcv/ublox.c	1397	sync_ubx	Receiver: u-blox	Partly	crates/rtklib2-formats/src/ubx/frame.rs::FrameReader		no test checks it against C: the search for the sync bytes between frames	
@@ -939,8 +939,8 @@ src/rinex.c	2736	outrnxnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats
 src/rinex.c	2783	outrnxnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::round_trip_c_files crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: part of the branches, version 2.12, a system outside systems, a record that the version gates skip	yes
 src/rinex.c	2903	outrnxgnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	missing: time system correction and leap second lines (out_time, out_leaps); no C check for: the header of version 3	yes
 src/rinex.c	2939	outrnxgnavb	RINEX writing, convbin	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_glonass_ephemeris	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip	no C check for: a system outside systems	yes
-src/rinex.c	3005	outrnxhnavh	SBAS	New				yes
-src/rinex.c	3041	outrnxhnavb	SBAS	New				yes
+src/rinex.c	3005	outrnxhnavh	SBAS	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: time system correction and leap second lines (out_time, out_leaps)	yes
+src/rinex.c	3041	outrnxhnavb	SBAS	Done	crates/rtklib2-formats/src/rinex/write_nav.rs::write_sbas_ephemeris	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: a system outside systems	yes
 src/rinex.c	3095	outrnxlnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the Galileo file	yes
 src/rinex.c	3129	outrnxqnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the QZSS file	yes
 src/rinex.c	3163	outrnxcnavh	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/rinex/write_nav.rs::write_nav_header		missing: time system correction and leap second lines (out_time, out_leaps); no test checks it against C: the BeiDou file	yes
@@ -1075,7 +1075,7 @@ src/rtcm3e.c	705	encode_type1011	RTCM 3 encoding	Planned
 src/rtcm3e.c	747	encode_type1012	RTCM 3 encoding	Planned				
 src/rtcm3e.c	792	encode_type1013	RTCM 3 encoding	New				
 src/rtcm3e.c	817	encode_type1019	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1019	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: af2, the code, the L2 P data flag, the fit flag and the week (one value in every record), toc apart from toe (equal in every record), deln below 0, e, toe and toc with the top bit of the field set, an accuracy index of 8 or more, a value that is not finite or does not fit a 32-bit integer	
-src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1020	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: the health bit 0, the status flags, the accuracy index, dtaun and age (0 in every record), a frame time in 1970, 1971 or from 2100 on, a satellite of another system (no frame), a value that is not finite or does not fit a 32-bit integer	
+src/rtcm3e.c	887	encode_type1020	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1020	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: the bit ln, the health bit 0, the status flags, the accuracy index, dtaun and age (0 in every record), a frame time in 1970, 1971 or from 2100 on, a satellite of another system (no frame), a value that is not finite or does not fit a 32-bit integer	
 src/rtcm3e.c	981	encode_type1033	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/station_encode.rs::encode_1033	crates/rtklib2-formats/tests/rtcm3_encode_station.rs::options_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::decoded_station_equals_c_str2str crates/rtklib2-formats/tests/rtcm3_encode_station.rs::height_out_of_range_equals_c_str2str	no C check for: a text with a 0 byte, a text byte above 127	
 src/rtcm3e.c	1021	encode_type1041	RTCM 3 encoding	New				
 src/rtcm3e.c	1087	encode_type1044	RTCM 3 encoding	Done	crates/rtklib2-formats/src/rtcm3/eph_encode.rs::encode_1044	crates/rtklib2-formats/tests/rtcm3_encode_eph.rs::eph_frames_equal_c_rnx2rtcm	no C check for: af2, the accuracy index, the fit flag and the week (one value in every record), toc apart from toe (equal in every record), e, toe and toc with the top bit of the field set, a value that is not finite or does not fit a 32-bit integer	
@@ -1358,7 +1358,7 @@ src/sbas.c	128	decode_sbstype1	SBAS	New
 src/sbas.c	154	decode_sbstype2	SBAS	New				
 src/sbas.c	190	decode_sbstype6	SBAS	New				
 src/sbas.c	209	decode_sbstype7	SBAS	New				
-src/sbas.c	226	decode_sbstype9	SBAS	New				
+src/sbas.c	226	decode_sbstype9	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasNav	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	no C check for: the previous record, a PRN with no satellite, the wrap of t at half a day, the URA index 15 (health 1)	
 src/sbas.c	270	decode_sbstype18	SBAS	New				
 src/sbas.c	298	decode_longcorr0	SBAS	New				
 src/sbas.c	320	decode_longcorr1	SBAS	New				
@@ -1366,12 +1366,12 @@ src/sbas.c	345	decode_longcorrh	SBAS	New
 src/sbas.c	361	decode_sbstype24	SBAS	New				
 src/sbas.c	384	decode_sbstype25	SBAS	New				
 src/sbas.c	391	decode_sbstype26	SBAS	New				
-src/sbas.c	426	sbsupdatecorr	SBAS	New				yes
+src/sbas.c	426	sbsupdatecorr	SBAS	Partly	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasNav	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	type 9 done; missing: the correction types 0 to 7, 18, 24 to 26; no C check for: week 0	yes
 src/sbas.c	455	readmsgs	SBAS	New				
 src/sbas.c	526	cmpmsgs	SBAS	New				
 src/sbas.c	547	sbsreadmsgt	SBAS	New				yes
 src/sbas.c	579	sbsreadmsg	SBAS	New				yes
-src/sbas.c	593	sbsoutmsg	SBAS	New				yes
+src/sbas.c	593	sbsoutmsg	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasMessage	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: a week below 1000, a time of week below 100000 s	yes
 src/sbas.c	604	searchigp	SBAS	New				
 src/sbas.c	670	sbsioncorr	SBAS	New				yes
 src/sbas.c	729	getmet	SBAS	New				
@@ -1379,7 +1379,7 @@ src/sbas.c	756	sbstropcorr	SBAS	New				yes
 src/sbas.c	788	sbslongcorr	SBAS	New				
 src/sbas.c	822	sbsfastcorr	SBAS	New				
 src/sbas.c	870	sbssatcorr	SBAS	New				yes
-src/sbas.c	903	sbsdecodemsg	SBAS	New				yes
+src/sbas.c	903	sbsdecodemsg	SBAS	Done	crates/rtklib2-formats/src/navmsg/sbas.rs::SbasMessage	crates/rtklib2-formats/tests/ubx6_reference.rs::ubx6_sbas	no C check for: a message whose CRC does not match	yes
 src/sofa.c	45	epv00	Earth models, geoid, datums	Out			compiled in only with the macro SUNPOS_SOFA; no build of the reference sets it	
 src/sofa.c	2183	iauS2pv	Earth models, geoid, datums	Out			compiled in only with the macro SUNPOS_SOFA; no build of the reference sets it	
 src/sofa.c	2235	iauObl06	Earth models, geoid, datums	Out			compiled in only with the macro SUNPOS_SOFA; no build of the reference sets it	
