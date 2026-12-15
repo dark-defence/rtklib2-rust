@@ -738,7 +738,8 @@ pub fn assert_pos_line(
 /// The asserts for one RTK solution and its line of the `.pos` file: the values of
 /// [`assert_pos_values`] with the bounds `position_bound` of each position axis and
 /// `deviation_bound` of the six deviations; the age text (`%.2f`, the width of `%6.2f` left
-/// out) equals the text of the file; `ratio` is `None` and the line prints 0.0. It gives the difference of the line.
+/// out) equals the text of the file; `ratio` is `None` and the line prints 0.0. It gives the
+/// difference of the line.
 pub fn assert_rtk_pos_line(
     context: &str,
     index: usize,
