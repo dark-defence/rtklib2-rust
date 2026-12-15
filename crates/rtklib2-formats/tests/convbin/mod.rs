@@ -1931,7 +1931,7 @@ fn parse_nav_304_body(lines: &[&str], header_end: usize) -> Result<Nav304Text, S
         }
         parsed.letters.push(letter);
         // The list of the parsed records of the letter, the number of lines of its record
-        // and the text of rule F6.
+        // and the text of the F6 error.
         let target = match letter {
             GALILEO_LETTER => Some((
                 &mut parsed.galileo,
