@@ -49,9 +49,9 @@
 //! them from floating point sums: the time of week (`src/rtkcmn.c:3525`) and the seconds
 //! since January 1 (3526). A fraction so near 1 that such a sum rounds up to the next
 //! whole second (at most about 6e-11 s for the time of week and about 2e-9 s for the
-//! seconds of the year, less at an earlier day end) gives the next day in C at the end of
-//! a day: `%D` 7 at the end of a GPS week, `%n` 366 at the end of a year that is not a
-//! leap year, 367 at the end of a leap year. The first step of
+//! seconds of the year; the band can be smaller at an earlier day end) gives the next day
+//! in C at the end of a day: `%D` 7 at the end of a GPS week, `%n` 366 at the end of a
+//! year that is not a leap year, 367 at the end of a leap year. The first step of
 //! [`replace_keywords_span`] comes from the whole seconds of the start in the same way.
 //! C rounds the time of week of the start (`src/rtkcmn.c:3580-3581`), so a start in that
 //! band begins at the next step, and a span inside the step gives no path.
