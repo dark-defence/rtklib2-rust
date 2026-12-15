@@ -411,6 +411,18 @@ mod tests {
         );
     }
 
+    /// The URA index 15 gives the health 1, the index 14 the health 0 (`src/sbas.c:243-244`),
+    /// by hand with made-up messages.
+    #[test]
+    fn ura_index_15_is_unhealthy() {
+        for (ura, svh) in [(15, 1), (14, 0)] {
+            let mut m = message(TYPE_9[0]);
+            bits::set_bitu(&mut m.msg, 35, 4, ura).unwrap();
+            let record = SbasNav::new().push(&m).unwrap();
+            assert_eq!((u32::from(record.sva), record.svh), (ura, svh), "ura {ura}");
+        }
+    }
+
     /// A message of week 0 (`src/sbas.c:432`) and a message of another type give no
     /// record.
     #[test]
