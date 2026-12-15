@@ -71,9 +71,8 @@ const NO_ANTENNA_CORRECTION: f64 = 0.0;
 /// The frequency that C writes for the ionosphere-free combination. C: `freq[0]=1.0`,
 /// `src/rtkpos.c:988`.
 const IONO_FREE_FREQUENCY: f64 = 1.0;
-/// The factor of the variance with the ionosphere-free combination. C: `SQR(3.0)`,
-/// `src/rtkpos.c:445`.
-const IONO_FREE_VARIANCE_FACTOR: f64 = 3.0 * 3.0;
+/// The variance factor of a satellite without the ionosphere-free combination (not read).
+const UNIT_VARIANCE_FACTOR: f64 = 1.0;
 /// The coefficient of a phase bias in m. C: `Hi[ii]= 1.0`, `src/rtkpos.c:1329-1330`.
 const IONO_FREE_BIAS_COEFFICIENT: f64 = 1.0;
 /// Number of system groups of the double differences: GPS with SBAS, GLONASS, Galileo,
@@ -347,14 +346,18 @@ pub(crate) struct VarianceTerms {
     pub(crate) frequency: usize,
     /// A code measurement, else a phase one. C: `code=f<nf?0:1`, line 411.
     pub(crate) code: bool,
+    /// With [`RtkIonosphere::IonoFree`], `C1*C1+C2*C2` of the two frequencies of the
+    /// satellite ([`IonoFreeCombination::variance_factor`]); not read without it.
+    pub(crate) iono_free_factor: f64,
 }
 
 /// The variance of the single difference (rover minus base) of one satellite and one
 /// measurement (m^2). C: `varerr`, `src/rtkpos.c:401-447`: the factor 2.0 of line 434 and the
 /// two SNR terms of lines 437-438 (rover and base) count both receivers. It is without
 /// the receiver standard deviation term (440-443, `err[7]`). With [`RtkIonosphere::IonoFree`]
-/// the variance is multiplied by 9 as the last step (445); the factor is always 9, it is not
-/// taken from the coefficients of the combination.
+/// the variance is multiplied by `iono_free_factor` as the last step. C multiplies by 9 for
+/// every satellite (445): known difference KD-RK11 of the module documentation of
+/// `rtklib2_core::rtk`.
 ///
 /// The factor `fact` is the code error ratio of the frequency for code, and for phase the
 /// ratio of the frequency to the ratio of the first frequency (413-415). The options check
@@ -402,7 +405,7 @@ pub(crate) fn measurement_variance(options: &RtkOptions, terms: &VarianceTerms) 
         var += e * e * (term(terms.snr_rover) + term(terms.snr_base));
     }
     if options.ionosphere == RtkIonosphere::IonoFree {
-        var *= IONO_FREE_VARIANCE_FACTOR; // 445
+        var *= terms.iono_free_factor; // 445
     }
     var
 }
@@ -472,6 +475,9 @@ pub(crate) struct DoubleDifferenceInput<'a> {
     pub(crate) dt: f64,
     /// The options.
     pub(crate) options: &'a RtkOptions,
+    /// The navigation data: the frequencies of the codes (GLONASS channels) for the variance
+    /// factor of the ionosphere-free combination.
+    pub(crate) nav: &'a Navigation,
 }
 
 /// The result of [`double_differences`]. C: `v`, `H`, `R`, `Ri`, `Rj`, `nb` and `nv` of
@@ -786,6 +792,20 @@ fn pair_row(
     if system_group(sat_j.system()) != group {
         return None; // 1276
     }
+    // The variance factor of each satellite comes from the two frequencies of its rover
+    // record (`varerr` gets the rover record, 1392). A satellite with a frequency here has a
+    // combination (`zdres_sat` sets the frequency 1.0 only with one, 973-988).
+    let iono_free_factor = |index: usize| {
+        if options.ionosphere == RtkIonosphere::IonoFree {
+            IonoFreeCombination::for_record(&input.records[index], options, input.nav)
+                .map(|combination| combination.variance_factor())
+        } else {
+            Some(UNIT_VARIANCE_FACTOR)
+        }
+    };
+    let (Some(factor_i), Some(factor_j)) = (iono_free_factor(iu_i), iono_free_factor(iu_j)) else {
+        return None;
+    };
     let ((yu_i, yr_i), (yu_j, yr_j)) = (
         observed(input, i, frq, code)?,
         observed(input, j, frq, code)?, // 1277
@@ -877,7 +897,7 @@ fn pair_row(
         return None;
     }
     let (rover_i, rover_j) = (&input.records[iu_i], &input.records[iu_j]);
-    let terms = |satellite: Satellite, index: usize, tracks: &Tracks| {
+    let terms = |satellite: Satellite, index: usize, factor: f64, tracks: &Tracks| {
         let track = tracks.get(satellite);
         VarianceTerms {
             system: satellite.system(),
@@ -888,10 +908,11 @@ fn pair_row(
             dt: input.dt,
             frequency: frq,
             code,
+            iono_free_factor: factor,
         }
     };
-    let mut ri = measurement_variance(options, &terms(sat_i, iu_i, tracks));
-    let mut rj = measurement_variance(options, &terms(sat_j, iu_j, tracks));
+    let mut ri = measurement_variance(options, &terms(sat_i, iu_i, factor_i, tracks));
+    let mut rj = measurement_variance(options, &terms(sat_j, iu_j, factor_j, tracks));
     if !code {
         // 1393-1394 read only the rover record and the slot `frq`: here each receiver with
         // the flag adds the variance, also for the second slot of the combination (KD-RK9 and
@@ -1372,6 +1393,7 @@ mod tests {
             dt: 0.0,
             frequency,
             code,
+            iono_free_factor: 1.0,
         }
     }
 
@@ -1473,17 +1495,19 @@ mod tests {
         assert_eq!(measurement_variance(&off, &with(40.3, 45.7)), 0.625);
     }
 
-    /// C 445: with `IonoFree` the variance is exactly 9 times the one without it, for
-    /// phase and code, with and without the SNR term (the factor comes after it); with
-    /// `Estimate` it does not change.
+    /// With `IonoFree` the variance is exactly `iono_free_factor` times the one without it,
+    /// for phase and code, with and without the SNR term (the factor comes after it); with
+    /// `Estimate` it does not change. The factor 9 of C 445 is not read.
     #[test]
     fn measurement_variance_has_the_ionosphere_free_factor() {
+        let factor = 8.87;
         for code in [false, true] {
             let mut plain = None;
             for snr_error in [0.0, 100.0] {
                 let mut terms = terms(System::Gps, 1, code);
                 terms.snr_rover = 40.0;
                 terms.snr_base = 45.0;
+                terms.iono_free_factor = factor;
                 let with = |ionosphere| {
                     let options = RtkOptions {
                         ionosphere,
@@ -1494,7 +1518,7 @@ mod tests {
                 };
                 let off = with(RtkIonosphere::Off);
                 assert!(off.is_finite() && off > 0.0);
-                assert_eq!(with(RtkIonosphere::IonoFree), off * (3.0 * 3.0));
+                assert_eq!(with(RtkIonosphere::IonoFree), off * factor);
                 assert_eq!(with(RtkIonosphere::Estimate), off);
                 // the SNR term is in the value that is multiplied
                 assert_ne!(plain.replace(off), Some(off));
@@ -1567,6 +1591,7 @@ mod tests {
         events: Vec<RtkEvent>,
         base_position: [f64; 3],
         dt: f64,
+        nav: Navigation,
     }
 
     fn unit(k: usize) -> [f64; 3] {
@@ -1620,6 +1645,7 @@ mod tests {
                 events: Vec::new(),
                 base_position: [0.0; 3],
                 dt: 0.0,
+                nav: Navigation::new(Vec::new(), None),
             }
         }
 
@@ -1650,6 +1676,7 @@ mod tests {
                 time: epoch(),
                 dt: self.dt,
                 options: &self.options,
+                nav: &self.nav,
             };
             double_differences(&input, &mut self.tracks, &mut self.events, pass)
         }
@@ -2661,6 +2688,36 @@ mod tests {
         case
     }
 
+    /// A row with the ionosphere-free combination has the variance of the plain row times
+    /// `C1*C1+C2*C2` of the two frequencies of its satellite. Made-up rows, worked out by
+    /// hand: GPS L1 1575.42 MHz and L2 1227.60 MHz (IS-GPS-200). With `a=f1*f1` and
+    /// `b=f2*f2` the coefficients are `a/(a-b)` and `-b/(a-b)`, so the factor is
+    /// `(a*a+b*b)/((a-b)*(a-b))`, 8.8700 at 4 decimals. Phase rows: G01 and the reference
+    /// G02 have `2*0.5^2` = 0.5 plain, so 0.5 times the factor (each); code rows have
+    /// 45000 plain, so 45000 times the factor. A satellite without a second frequency gives no row.
+    #[test]
+    fn an_ionosphere_free_row_has_the_factor_of_its_satellite() {
+        let (a, b) = (FREQL1 * FREQL1, FREQL2 * FREQL2);
+        let factor = (a * a + b * b) / ((a - b) * (a - b));
+        assert!((factor - 8.8700).abs() < 5e-5);
+        let mut case = iono_free_case(7.75);
+        let out = case.run(true);
+        assert_eq!(out.rows.len(), 2);
+        for (got, plain) in [
+            (&out.reference_variances, [0.5, 45000.0]),
+            (&out.satellite_variances, [0.5, 45000.0]),
+        ]
+        .into_iter()
+        .flat_map(|(got, plain)| got.iter().copied().zip(plain))
+        {
+            assert!((got - plain * factor).abs() <= 1e-12 * plain * factor);
+        }
+        // no second frequency: no row
+        let mut case = iono_free_case(7.75);
+        case.records[0].code[1] = None;
+        assert!(case.run(true).rows.is_empty());
+    }
+
     /// C 1326-1331 and 1370-1371: the phase row has `v` of the double difference of the
     /// residuals minus `x[ii]-x[jj]` (m), the coefficients 1.0 and -1.0 of the two biases
     /// (reference first); the code row has no bias key; the variance 900 of a bias state
@@ -2758,6 +2815,7 @@ mod tests {
         let build = |troposphere, biases: Option<(f64, f64)>| {
             let mut case = troposphere_case(troposphere);
             case.options.ionosphere = RtkIonosphere::IonoFree;
+            case.options.frequencies = 2; // the second slot of the combination is L2
             for zero_difference in &mut case.rover {
                 zero_difference.frequency[0] = Some(1.0);
             }
