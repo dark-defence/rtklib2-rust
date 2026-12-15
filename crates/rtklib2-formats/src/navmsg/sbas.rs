@@ -159,6 +159,22 @@ impl SbasMessage {
         self.msg[1] >> TYPE_SHIFT
     }
 
+    /// Writes the line of the message in the SBAS message log: week, time of week, PRN and
+    /// message type, then the 29 bytes in hex, and a line end. C: `sbsoutmsg`,
+    /// `src/sbas.c:593-602`.
+    ///
+    /// # Errors
+    ///
+    /// The error of `out`.
+    pub fn write_log_line(&self, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+        let (week, tow, prn, kind) = (self.week, self.tow, self.prn, self.message_type());
+        write!(out, "{week:4} {tow:6} {prn:3} {kind:2} : ")?; // src/sbas.c:599
+        for byte in self.msg {
+            write!(out, "{byte:02X}")?; // src/sbas.c:600
+        }
+        writeln!(out) // src/sbas.c:601
+    }
+
     /// The satellite of the message, as C `convsbs` finds it (`src/convrnx.c:1210-1222`):
     /// PRN 120 to 158 is SBAS, PRN 183 to 191 (QZSS L1S) is the QZSS satellite of the PRN
     /// plus 10; any other PRN gives `None`.
@@ -285,7 +301,7 @@ fn geo_nav_record(message: &SbasMessage) -> Option<SbasEphemeris> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // Source: the first SBAS frame of the public log `testdata/raw/ubx_20080526.ubx` and
@@ -314,6 +330,29 @@ mod tests {
 
     fn time(tow: f64) -> Time {
         Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    /// Line 1 of the stored C log `ubx_20080526.sbs` (`sbsoutmsg`, `src/sbas.c:593-602`).
+    #[test]
+    fn log_line_of_c_line_1() {
+        let m = SbasMessage::from_words(time(107_964.999), 129, &WORDS).unwrap();
+        let mut text = String::new();
+        m.write_log_line(&mut text).unwrap();
+        assert_eq!(text, format!("1481 107965 129  2 : {C_LINE_HEX}\n"));
+    }
+
+    /// Field widths by hand from `src/sbas.c:599-601`: `%4d %6d %3d %2d : `, `%02X`.
+    #[test]
+    fn log_line_widths_follow_the_c_format() {
+        let m = SbasMessage {
+            week: 5,
+            tow: 7,
+            prn: 120,
+            msg: [0; MESSAGE_BYTES],
+        };
+        let mut text = String::new();
+        m.write_log_line(&mut text).unwrap();
+        assert_eq!(text, format!("   5      7 120  0 : {}\n", "0".repeat(58)));
     }
 
     /// The PRN ranges of `convsbs`, by hand from `src/convrnx.c:1210-1222`.
@@ -371,7 +410,7 @@ mod tests {
     // in file order, as `(week, tow, prn, hex)`. The expected records are the `S` records
     // of `testdata/reference/ubx_20080526_304.nav` (`outrnxhnavb`, `src/rinex.c:3058-3086`),
     // printed with 12 digits, so each value is checked within half a print step.
-    const TYPE_9: [(i32, i32, u8, &str); 6] = [
+    pub(crate) const TYPE_9: [(i32, i32, u8, &str); 6] = [
         (
             1481,
             108_024,
@@ -410,7 +449,7 @@ mod tests {
         ),
     ];
 
-    fn message((week, tow, prn, hex): (i32, i32, u8, &str)) -> SbasMessage {
+    pub(crate) fn message((week, tow, prn, hex): (i32, i32, u8, &str)) -> SbasMessage {
         SbasMessage {
             week,
             tow,
