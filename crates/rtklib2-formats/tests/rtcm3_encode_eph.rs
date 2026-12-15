@@ -51,6 +51,16 @@ const LEFT_OVER: usize = 7;
 /// The message of the left-over frames.
 const LEFT_OVER_NUMBER: u16 = 1046;
 
+/// Bit of a frame (header of 24 bits, then the message) that holds `ln` of 1020: the
+/// message bit 230 (RTCM 10403 field order, `src/rtcm3e.c:938-962`).
+const LN_FRAME_BIT: usize = 24 + 230;
+
+/// Bytes of the CRC at the end of a frame.
+const CRC_BYTES: usize = 3;
+
+/// C frames of 1020 that have `ln` 1, as measured: the 11 records with the health 4.
+const C_LN_FRAMES: usize = 11;
+
 /// The header text and the text of each record of the navigation file.
 fn split_nav(text: &str) -> (String, Vec<String>) {
     let mut header = String::new();
@@ -97,6 +107,8 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
             glonass.svh & 1 == 0 && glonass.age == 0,
             "record {index}: health bit 0 and age 0"
         );
+        // The bit 3 of the health is `ln`: with it 0 the port writes `ln` 0.
+        assert!(glonass.svh < 8, "record {index}: health below 8");
         encoder.set_glonass_ephemeris(glonass.clone());
         &[GLONASS_NUMBER]
     };
@@ -111,8 +123,24 @@ fn frames_of_record(index: usize, header: &str, text: &str) -> Vec<(u16, Vec<u8>
     frames
 }
 
-/// Each frame that C wrote equals one frame of the encoder, and the encoder has 7 more, all
-/// of message 1046.
+/// The bytes that the compare uses: a 1020 frame without its CRC and with `ln` 0, the value
+/// that the port writes for the health of every record of the file (KD-RW8 of
+/// `Rtcm3Encoder`); another frame as it is. The frames of the port pass the CRC check in
+/// `eph_frames_equal_c_rnx2rtcm`.
+fn compared_bytes(number: u16, bytes: &[u8]) -> Vec<u8> {
+    let mut bytes = bytes.to_vec();
+    if number == GLONASS_NUMBER {
+        bytes.truncate(bytes.len() - CRC_BYTES);
+        bytes[LN_FRAME_BIT / 8] &= !(0x80 >> (LN_FRAME_BIT % 8));
+    }
+    bytes
+}
+
+/// Each C frame equals one frame of the encoder, and the encoder has 7 more, all of message
+/// 1046. Every other bit equals C. For 1020 the compare leaves out the CRC and sets `ln` to 0
+/// in the C frame: the port writes `ln` from the bit 3 of the health, which is 0 in every
+/// record of the file, and C writes `Cn_a` there (KD-RW8 of `Rtcm3Encoder`). The 1020
+/// frames of the port pass the CRC check, and 11 C frames have `ln` 1.
 #[test]
 fn eph_frames_equal_c_rnx2rtcm() {
     let text = std::fs::read_to_string(common::testdata(NAV_FILE)).expect("navigation file");
@@ -130,14 +158,23 @@ fn eph_frames_equal_c_rnx2rtcm() {
     }
     let mut test_frames: BTreeMap<(u16, Vec<u8>), usize> = BTreeMap::new();
     let mut test_count = BTreeMap::new();
+    let mut port_glonass: Vec<u8> = Vec::new();
     for (index, record) in records.iter().enumerate() {
         for (number, frame) in frames_of_record(index, &header, record) {
             *test_count.entry(number).or_insert(0_usize) += 1;
-            *test_frames.entry((number, frame)).or_insert(0) += 1;
+            if number == GLONASS_NUMBER {
+                port_glonass.extend_from_slice(&frame);
+            }
+            *test_frames
+                .entry((number, compared_bytes(number, &frame)))
+                .or_insert(0) += 1;
         }
     }
     for (index, frame) in c_frames.iter().enumerate() {
-        let key = (frame.number(), frame.to_bytes());
+        let key = (
+            frame.number(),
+            compared_bytes(frame.number(), &frame.to_bytes()),
+        );
         match test_frames.get_mut(&key) {
             Some(left) if *left > 0 => *left -= 1,
             _ => panic!(
@@ -152,6 +189,21 @@ fn eph_frames_equal_c_rnx2rtcm() {
             test_count.get(&number).copied().unwrap_or(0)
         );
     }
+    let (port_frames, port_reader) = common::read_rtcm3_frames(&port_glonass, port_glonass.len());
+    assert_eq!(
+        port_reader.stats().bad_crc,
+        0,
+        "port 1020 frames pass the CRC"
+    );
+    assert_eq!(port_frames.len(), 450, "port 1020 frames");
+    let c_ln = c_frames
+        .iter()
+        .filter(|frame| {
+            frame.number() == GLONASS_NUMBER && common::bit_of(&frame.to_bytes(), LN_FRAME_BIT) == 1
+        })
+        .count();
+    println!("C 1020 frames with ln 1: {c_ln}");
+    assert_eq!(c_ln, C_LN_FRAMES, "C 1020 frames with ln 1");
     let left: Vec<u16> = test_frames
         .iter()
         .flat_map(|((number, _), count)| std::iter::repeat_n(*number, *count))
