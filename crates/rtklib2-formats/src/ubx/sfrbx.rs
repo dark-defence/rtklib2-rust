@@ -28,12 +28,12 @@
 //! `975-978`, KE1 of [`navmsg::galileo_inav`]). An error is given only for a malformed
 //! message: a wrong payload size, fewer than 10 words for a GPS satellite (C: -1 too,
 //! `src/rcv/ublox.c:897-900`), fewer than 4 words for a GLONASS satellite (C: -1 too,
-//! `src/rcv/ublox.c:1119-1122`), fewer than 8 words for an SBAS satellite or a QZSS L1S
-//! message (C: -1 too, `src/rcv/ublox.c:1173-1176`), or fewer than 8 words for a Galileo
-//! satellite (C: -1 too, `src/rcv/ublox.c:934-937`, and for F/NAV
-//! `src/rcv/ublox.c:1000-1003`), fewer than 10 words for a BeiDou satellite (C: -1 too,
-//! `src/rcv/ublox.c:1054-1057`), or fewer than 9 words for a QZSS satellite that is not
-//! L1S (the GPS length test, `src/rcv/ublox.c:897-900`). GLONASS goes to `decode_gnav`
+//! `src/rcv/ublox.c:1119-1122`), fewer than 8 words for an SBAS satellite (C: -1 too,
+//! `src/rcv/ublox.c:1173-1176`), or fewer than 8 words for a Galileo satellite (C: -1 too,
+//! `src/rcv/ublox.c:934-937`, and for F/NAV `src/rcv/ublox.c:1000-1003`), fewer than 10
+//! words for a BeiDou satellite (C: -1 too, `src/rcv/ublox.c:1054-1057`), or fewer than 9
+//! words for a QZSS satellite that is not L1S (the GPS length test,
+//! `src/rcv/ublox.c:897-900`). GLONASS goes to `decode_gnav`
 //! with `freqId` (`src/rcv/ublox.c:1242`); the channel number is `freqId - 7`
 //! (`src/rcv/ublox.c:1150`).
 //!
@@ -243,7 +243,7 @@ impl SfrbxDecoder {
     /// `src/rcv/ublox.c:1212-1215`) give [`NavEvent::SbasMessage`], with the rule of C
     /// `decode_snav` (`src/rcv/ublox.c:1168-1187`): the first 8 words, the week and the
     /// time of week (whole seconds, cut) of `time` minus 1 s, no CRC test. Gives
-    /// [`Error::Ubx`] for an SBAS satellite or a QZSS L1S message with fewer than 8 words
+    /// [`Error::Ubx`] for an SBAS satellite with fewer than 8 words
     /// (C: `raw->len<40+off`, `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer
     /// than 10 words (C: `raw->len<48+off`, `src/rcv/ublox.c:897-900`), for a GLONASS
     /// satellite with fewer than 4 words (C: `raw->len<24+off`,
