@@ -19,6 +19,7 @@
 //! (`src/rtkpos.c:82`); the value of a gradient that is not held is 0.0, as in C.
 
 use super::residuals::{BASELINE_UNIT, DoubleDifferenceInput};
+use super::slip::state_frequencies;
 use super::state::{StateKey, States, Tracks};
 use super::{Receiver, RtkIonosphere, RtkOptions, RtkTroposphere};
 use crate::atmos::{ionospheric_mapping, niell_mapping};
@@ -38,7 +39,7 @@ const INITIAL_GRADIENT: f64 = 1E-6;
 /// Factor of the process noise of a gradient to that of the zenith wet delay. C: `0.3` in
 /// `SQR(rtk->opt.prn[2]*0.3)`, `src/rtkpos.c:623`.
 const GRADIENT_NOISE_FACTOR: f64 = 0.3;
-/// An ionosphere state is reset when both outage counters are above this value. C:
+/// An ionosphere state is reset when the outage counters are above this value. C:
 /// `GAP_RESION`, `src/rtkpos.c:73`.
 const GAP_RESION: u32 = 120;
 /// Initial value of an ionosphere state (m). C: `initx(rtk,1E-6,...)`, `src/rtkpos.c:590`.
@@ -55,18 +56,26 @@ const RECEIVERS: [Receiver; 2] = [Receiver::Rover, Receiver::Base];
 /// `udstate`, 943-945). `tt` is the time since the last epoch (s), `baseline` the baseline
 /// length (m) and `satellites` the common satellites.
 ///
-/// First, a held state whose satellite has both outage counters above 120 gets the value 0.0
-/// and keeps its variance (579-584). With 1 frequency the second counter stays 0, so no
-/// state is reset then, as in C. Then for each common satellite: a state with the value 0.0
-/// is started with 1E-6 and the variance `(std*bl/1E4)^2` (588-590), else the process noise
-/// `(prn*bl/1E4*cos(el))^2*|tt|` is added to its variance (592-596). `el` is the elevation
-/// of the single point position of the satellite, 0.0 when it has none (594). The loop is
-/// over the held states, not over all satellites as in C (579-584), with the same result: a
-/// satellite without a state is skipped by C too, as its value is 0.0 (581); and each held
-/// state has a track, as a state starts only for a common satellite, whose track exists from
-/// that call on (`single_point` makes it before the time update when it is missing, or
-/// `update_biases` after it when the single point step is skipped, C 2373) and is never
-/// removed.
+/// First, a held state whose satellite has the outage counter above 120 on slot 0 and, with 2
+/// or more state frequencies, on slot 1 too gets the value 0.0 and keeps its variance
+/// (579-584). Known difference KD-RK14 of the module documentation of `rtklib2_core::rtk`: C
+/// reads both counters also with 1 frequency, where the second stays 0, so it never resets.
+/// Then for each common satellite: a state with the value 0.0 is started with 1E-6 and the
+/// variance `(std*bl/1E4)^2` (588-590), else the process noise `(prn*bl/1E4*cos(el))^2*|tt|`
+/// is added to its variance (592-596). Known difference KD-RK15 of the same documentation:
+/// with a baseline length of 0.0 no state is started. `el` is the elevation of the single
+/// point position of the satellite (the rover one, as in C: the base elevation differs by at
+/// most about the baseline length over the earth radius, 5.2e-4 rad at 3.3 km, which changes
+/// the factor by 1.4e-4 of its value at 15 degrees), 0.0 when it has none (594).
+///
+/// A state value of exactly 0.0 is the mark of a state that is not held, as in C (the filter
+/// leaves out such a state, `src/rtkcmn.c:1485`); a filter result of exactly 0.0 does not
+/// occur on real data, and the state then starts again, a defined result. The loop is over the
+/// held states, not over all satellites as in C (579-584), with the same result: a satellite
+/// without a state is skipped by C too, as its value is 0.0 (581); and each held state has a
+/// track, as a state starts only for a common satellite, whose track exists from that call on
+/// (`single_point` makes it before the time update when it is missing, or `update_biases`
+/// after it when the single point step is skipped, C 2373) and is never removed.
 pub(super) fn update_ionosphere(
     states: &mut States,
     tracks: &Tracks,
@@ -75,6 +84,7 @@ pub(super) fn update_ionosphere(
     baseline: f64,
     options: &RtkOptions,
 ) {
+    let both_slots = state_frequencies(options) >= 2;
     let held: Vec<Satellite> = states
         .keys()
         .iter()
@@ -87,7 +97,7 @@ pub(super) fn update_ionosphere(
         let key = StateKey::Ionosphere(satellite);
         let long_outage = tracks
             .get(satellite)
-            .is_some_and(|t| t.outage[0] > GAP_RESION && t.outage[1] > GAP_RESION);
+            .is_some_and(|t| t.outage[0] > GAP_RESION && (!both_slots || t.outage[1] > GAP_RESION));
         if states.value(key) != 0.0 && long_outage {
             states.set_zero(key); // 583
         }
@@ -95,6 +105,9 @@ pub(super) fn update_ionosphere(
     for &satellite in satellites {
         let key = StateKey::Ionosphere(satellite);
         if states.value(key) == 0.0 {
+            if baseline == 0.0 {
+                continue; // KD-RK15
+            }
             // 590: SQR(std[1]*bl/1E4)
             let std = options.ionosphere_std * baseline / BASELINE_UNIT;
             states.init(key, INITIAL_IONOSPHERE, std * std);
@@ -695,9 +708,13 @@ pub(super) mod tests {
         let states = reset([121, 121, 0, 0], &[]);
         assert_eq!(states.value(ion(g(1))), 0.0);
         assert_eq!(states.variance(ion(g(1))), 0.25);
-        // 120 is not above 120; one counter alone and 1 frequency (second counter 0) do not
-        // reset
-        for outage in [[121, 120, 0, 0], [120, 121, 0, 0], [500, 0, 0, 0]] {
+        // 120 is not above 120; one counter alone does not reset with 2 frequencies
+        for outage in [
+            [121, 120, 0, 0],
+            [120, 121, 0, 0],
+            [500, 0, 0, 0],
+            [0, 500, 0, 0],
+        ] {
             let states = reset(outage, &[]);
             assert_eq!(states.value(ion(g(1))), 0.5, "{outage:?}");
             assert_eq!(states.variance(ion(g(1))), 0.25, "{outage:?}");
@@ -705,5 +722,45 @@ pub(super) mod tests {
         let states = reset([121, 121, 0, 0], &[g(1)]);
         assert_eq!(states.value(ion(g(1))), 1E-6);
         assert_eq!(states.variance(ion(g(1))), c_start_variance(0.03, BASELINE));
+    }
+
+    /// With 1 frequency only the counter of slot 0 decides (KD-RK14): a held state with the
+    /// counter above 120 on slot 0 and 0 on slot 1 starts again (C 590: 1E-6 and the start
+    /// variance); with 120 on slot 0 it stays. C would keep the state of 0.5.
+    #[test]
+    fn udion_with_one_frequency_resets_after_the_outage_of_slot_0() {
+        let one = RtkOptions {
+            frequencies: 1,
+            ionosphere: RtkIonosphere::Estimate,
+            ..RtkOptions::default()
+        };
+        let update = |slot_0: u32| {
+            let mut states = States::new();
+            let mut tracks = Tracks::new();
+            states.init(ion(g(1)), 0.5, 0.25);
+            tracks.track_mut(g(1), 2, 20, 0).outage = [slot_0, 0, 0, 0];
+            update_ionosphere(&mut states, &tracks, &[g(1)], 30.0, BASELINE, &one);
+            states
+        };
+        let states = update(121);
+        assert_eq!(states.value(ion(g(1))), 1E-6);
+        assert_eq!(states.variance(ion(g(1))), c_start_variance(0.03, BASELINE));
+        let states = update(120);
+        assert_eq!(states.value(ion(g(1))), 0.5);
+    }
+
+    /// With a baseline length of 0.0 no state starts (KD-RK15); the next call with a length
+    /// above 0 starts it with 1E-6 and `SQR(std[1]*bl/1E4)` (C 590): here 0.03 with 1e4 m.
+    #[test]
+    fn udion_with_a_baseline_of_length_zero_starts_no_state() {
+        let mut states = States::new();
+        let options = RtkOptions::default();
+        let tracks = Tracks::new();
+        update_ionosphere(&mut states, &tracks, &[g(1)], 30.0, 0.0, &options);
+        assert!(!states.contains(ion(g(1))));
+        assert!(states.keys().is_empty());
+        update_ionosphere(&mut states, &tracks, &[g(1)], 30.0, 1e4, &options);
+        assert_eq!(states.value(ion(g(1))), 1E-6);
+        assert_eq!(states.variance(ion(g(1))), c_start_variance(0.03, 1e4));
     }
 }

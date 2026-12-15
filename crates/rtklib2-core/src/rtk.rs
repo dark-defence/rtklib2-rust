@@ -788,7 +788,8 @@ pub struct RtkOptions {
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
     /// length): the variance grows by `(noise * bl/1E4 * cos(elevation))^2` times the time
-    /// step (C `prn[1]`, `src/rtkpos.c:596`).
+    /// step (C `prn[1]`, `src/rtkpos.c:596`). The elevation is the one of the rover, as in C;
+    /// the one of the base differs by less than the baseline length over the earth radius.
     /// C: option `stats-prniono` (`src/options.c:159`), default 1e-3 (`src/rtkcmn.c:216`).
     pub ionosphere_noise: f64,
     /// Process noise of a troposphere delay (m per square root of s): the variance grows by its
