@@ -18,8 +18,8 @@
 //! `gps_baselen`, `multi_kin` and `multi_l3`) are held too, through the text. Two runs are not
 //! held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known difference KD-RK8 of
 //! the module documentation of `rtklib2_core::rtk` changes digits of its deviations, and
-//! `gps_iflc`, where known difference KD-RK11 of the same documentation changes the weights
-//! of the rows and so every line. Rule RT does not hold, for example, the event counts, the
+//! `gps_iflc`, where known differences KD-RK11 and KD-RK16 of the same documentation change
+//! the weights of the rows and the bias variances, and so every line. Rule RT does not hold, for example, the event counts, the
 //! fields of the status files and of the trace extracts that a doc below calls information, or
 //! the number of lines where the `f64` age text differs. In a debug build and on another target
 //! the number of lines with the whole C text is only printed.
@@ -561,13 +561,19 @@ struct KnownDifferenceRun {
     deviations_are_a_rule: bool,
 }
 
+/// The bound of each position axis of `gps_iflc` (m): 0.15 m, 1.6 times the largest axis
+/// difference from C, 0.0934 m (north, first epoch; measured, debug and release build on macOS
+/// ARM64, C as the base line). The bound leaves room for a small change of the filter. The
+/// other differences of this run: 0.0320 m east and 0.0364 m up at most, 0.00037 m at the last
+/// epoch, and at most 0.74 m in the deviations.
+const IONOSPHERE_FREE_POSITION_BOUND: f64 = 0.15;
+
 /// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the module
 /// documentation of `rtklib2_core::rtk` (the reference satellite) changes digits of the
-/// deviations, not the position. `gps_iflc`: known difference KD-RK11 of the same documentation
-/// (the variance factor of the ionosphere-free combination) changes the weights by 1.5 % for
-/// GPS L1 and L2, so the position moves from C by at most 0.00059 m on one axis (measured, macOS
-/// ARM64, C as the base line) and the deviations by at most 0.08 m. The bound of 1 mm is below
-/// twice that value.
+/// deviations, not the position. `gps_iflc`: known differences KD-RK11 (the variance factor of
+/// the ionosphere-free combination) and KD-RK16 (the unit of the bias options with it) of the
+/// same documentation change the weights and the bias variances, so the position moves from C
+/// by up to `IONOSPHERE_FREE_POSITION_BOUND` and the deviations are information.
 const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 2] = [
     KnownDifferenceRun {
         run: "multi_dop",
@@ -577,8 +583,8 @@ const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 2] = [
     },
     KnownDifferenceRun {
         run: "gps_iflc",
-        label: "KD-RK11",
-        position_bound: 1e-3,
+        label: "KD-RK11 and KD-RK16",
+        position_bound: IONOSPHERE_FREE_POSITION_BOUND,
         deviations_are_a_rule: false,
     },
 ];
@@ -715,6 +721,13 @@ fn check_pair_run(name: &str, deviation_bound: f64) {
     assert_eq!(next_line, lines.len(), "{name}: lines of the .pos file");
     print_information(name, &differences, outcome.counts, trace_counts(&trace));
     print_largest(&largest);
+    if let (Some(_), Some((index, last))) = (known, differences.last()) {
+        println!(
+            "{name}: position difference north, east, up at the last epoch (information), epoch \
+             {index}: {:.3e} {:.3e} {:.3e} m",
+            last.position[0], last.position[1], last.position[2]
+        );
+    }
     let oks: Vec<&Solution> = outcome.results.iter().flatten().collect();
     check_whole_c_text(name, &oks);
 }
@@ -856,14 +869,15 @@ fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
 /// trace extract has the `3 sat=` lines (filter B, the `Filter:` line of `rtk_gps_iflc` in
 /// `commands.txt`). Source: the stored `rtk_gps_iflc.pos` (115 lines), its trace extract (5
 /// "point pos error", 1 "3 udbias" line) and its option file (`commands.txt`, section 14, run
-/// `rtk_gps_iflc`). Known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`
-/// (the variance factor of the ionosphere-free combination) reaches this run, and the stored C
-/// files stay its base line. Rules: the epochs (`Ok` and `Err` as C), week, time, Q, ns, age text
-/// and ratio of C, and each position axis within 1 mm of the C line (`KNOWN_DIFFERENCE_RUNS`;
-/// measured, the largest axis difference is 0.00059 m). The six deviations are information, and
+/// `rtk_gps_iflc`). Known differences KD-RK11 and KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk` (the variance factor of the ionosphere-free combination and the unit of
+/// the bias options with it) reach this run, and the stored C files stay its base line. Rules:
+/// the epochs (`Ok` and `Err` as C), week, time, Q, ns, age text and ratio of C, and each
+/// position axis within `IONOSPHERE_FREE_POSITION_BOUND` of the C line (`KNOWN_DIFFERENCE_RUNS`;
+/// measured, the largest axis difference is 0.0934 m). The six deviations are information, and
 /// so is every number of the status and trace checks that depends on the weights (see
 /// `STATUS_INFORMATION` and `TRACE_INFORMATION`). Rule RT is not applied. The test proves
-/// the C epochs, Q, ns, age and ratio and a position within 1 mm of C; it proves no accuracy.
+/// the C epochs, Q, ns, age and ratio and a position within 0.15 m of C; it proves no accuracy.
 #[test]
 fn rtk_gps_iflc_has_the_c_epochs_and_a_bounded_difference() {
     check_pair_run("gps_iflc", DEVIATIONS_AS_INFORMATION);
@@ -1142,8 +1156,8 @@ const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 /// The fields of test T1 that are information for a run, not a rule: the residuals of
 /// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
 /// documentation of `rtklib2_core::rtk`), and the position, the residuals, the bias and its
-/// variance of `gps_iflc`, which depend on the weights (known difference KD-RK11 of the same
-/// documentation).
+/// variance of `gps_iflc`, which depend on the weights and the bias variances (known
+/// differences KD-RK11 and KD-RK16 of the same documentation).
 const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
     ("multi_dop", &["$SAT resp", "$SAT resc"]),
     (
@@ -1159,8 +1173,8 @@ const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
 ];
 
 /// The fields of `rtk_double_differences_agree_with_the_c_trace` that are information for a run:
-/// the numbers of `gps_iflc` that depend on the weights (known difference KD-RK11 of the module
-/// documentation of `rtklib2_core::rtk`). The counts, the keys, the lock and the pass split stay
+/// the numbers of `gps_iflc` that depend on the weights (known differences KD-RK11 and KD-RK16 of
+/// the module documentation of `rtklib2_core::rtk`). The counts, the keys, the lock and the pass split stay
 /// rules.
 const TRACE_INFORMATION: [(&str, &[&str]); 1] =
     [("gps_iflc", &["v", "R reference", "R satellite", "x", "P"])];
@@ -1216,8 +1230,8 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// known difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes that
 /// satellite; the other fields stay rules. For `gps_iflc` the fields "$POS", "$SAT resp",
 /// "$SAT resc", "$SAT bias" and "$SAT variance" are information (`STATUS_INFORMATION`): they
-/// depend on the weights, which known difference KD-RK11 of the module documentation of
-/// `rtklib2_core::rtk` changes; the other fields stay rules.
+/// depend on the weights, which known differences KD-RK11 and KD-RK16 of the module documentation
+/// of `rtklib2_core::rtk` change; the other fields stay rules.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
@@ -1313,8 +1327,8 @@ fn check_status_run(
 /// 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The
 /// field "P" is information for `multi_kin` (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and
 /// "x" are rules for every run, except `gps_iflc`, where those four and "P" are information
-/// (`TRACE_INFORMATION`: known difference KD-RK11 of the module documentation of
-/// `rtklib2_core::rtk` changes the weights). Information: the largest difference of each field.
+/// (`TRACE_INFORMATION`: known differences KD-RK11 and KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk` change the weights). Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [
