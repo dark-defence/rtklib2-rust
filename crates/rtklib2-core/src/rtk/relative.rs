@@ -616,7 +616,12 @@ fn relative_position(
         );
         trace.extend(dd.trace);
         baseline_residuals.extend(dd.baseline);
-        let count = dd.rows.len();
+        // KD-RK12 of the module documentation of `rtklib2_core::rtk`: the row of the baseline
+        // constraint is not a double difference
+        let count = dd
+            .rows
+            .len()
+            .saturating_sub(usize::from(dd.baseline.is_some()));
         if count < MIN_DOUBLE_DIFFERENCES {
             events.push(RtkEvent::TooFewDoubleDifferences { count }); // 2097
             failure = Some(Error::TooFewDoubleDifferences { count });

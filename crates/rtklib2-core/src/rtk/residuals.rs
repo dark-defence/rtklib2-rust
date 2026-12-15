@@ -659,9 +659,10 @@ fn makes_rows(pass: DoubleDifferencePass) -> bool {
 /// `H` is NULL in the post-fit pass).
 ///
 /// The check of the variance of the position (1135-1144) only writes a trace line in C (the
-/// `return 0` is commented out), so it is not ported: the row is always made. When the
-/// position states equal the base position (`bb` = 0.0) the coefficients are NaN, as in C
-/// (`b[i]/bb`).
+/// `return 0` is commented out), so it is not ported: the row is made at any variance. When
+/// the position states equal the base position (`bb` = 0.0) there is no row and no baseline
+/// residual: a zero vector has no direction for the coefficients. C divides by `bb` there
+/// and makes NaN (1146-1148). KD-RK13 of the module documentation of `rtklib2_core::rtk`.
 fn baseline_constraint(
     input: &DoubleDifferenceInput,
     pass: DoubleDifferencePass,
@@ -669,6 +670,9 @@ fn baseline_constraint(
     let constraint = input.options.baseline.filter(|c| c.length > 0.0)?; // 1431
     let b = baseline_vector(input.states, input.base_position); // 1128-1131
     let bb = norm(&b); // 1132
+    if bb == 0.0 {
+        return None;
+    }
     let residual = constraint.length - bb; // 1146
     let row = makes_rows(pass).then(|| Measurement {
         v: residual,
@@ -2985,18 +2989,22 @@ mod tests {
         assert_eq!(empty, DoubleDifferences::default());
     }
 
-    /// C 1146-1149: the rover position equals the base position, so `bb` is 0.0: `v` is
-    /// the length and the three coefficients are `0.0/0.0`, NaN. No panic.
+    /// The rover position equals the base position, so `bb` is 0.0: C 1146-1149 would give
+    /// `v` = the length and `0.0/0.0` coefficients (NaN); the port makes no row, no group and
+    /// no baseline residual, in the iteration pass and in the post-fit pass. With the
+    /// position one metre away the row exists.
     #[test]
-    fn a_baseline_of_length_zero_gives_nan_coefficients_as_c_does() {
+    fn a_baseline_of_length_zero_gives_no_constraint_row() {
         let mut case = baseline_case(&[], 5.5, 0.2);
         case.base_position = [3.0, 4.0, 0.0];
+        for rows in [true, false] {
+            let out = case.run(rows);
+            assert_eq!(out, DoubleDifferences::default());
+        }
+        case.base_position = [2.0, 4.0, 0.0];
         let out = case.run(true);
         assert_eq!(out.rows.len(), 1);
-        assert_eq!(out.rows[0].v, 5.5);
-        assert_eq!(out.rows[0].h.len(), 3);
-        assert!(out.rows[0].h.iter().all(|(_, value)| value.is_nan()));
-        assert_eq!(out.group_sizes, vec![1]);
+        assert!(out.baseline.is_some());
     }
 
     /// C 1146-1151 with NaN input: a NaN position state or a NaN base position gives a NaN
