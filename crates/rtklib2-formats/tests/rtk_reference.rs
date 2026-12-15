@@ -1,14 +1,14 @@
 //! The RTK reference tests: what the engine gets as input and what it gives, against the
 //! stored output of the C program `rnx2rtkp` built from the reference commit.
 //!
-//! Source of every expected value: the stored C output under `testdata/reference/` (`.pos` files,
+//! Source of the expected values: the stored C output under `testdata/reference/` (`.pos` files,
 //! status files and trace extracts), described in `testdata/reference/commands.txt`, sections 13 to
-//! 15, and the counts of those files, counted by hand; a property test takes its rule from the C
-//! source that its doc names. A test here is a rule (an assert) or information (a print); the
-//! comment of each test says which. The end-to-end tests of the engine compare the `.pos` files of
-//! the runs `rtk_gps_nodyn` and `rtk_gps_static` (all epochs) and `rtk_gps_kin` (epoch 0). The
-//! message of the assert in the test of the status views starts with the id `T1`; search the id in
-//! this file to find the check.
+//! 15, and the counts of those files, counted by hand; for the other tests, the C source lines or
+//! the property that the doc of the test names. A test here is a rule (an assert) or information
+//! (a print); the comment of each test says which. The end-to-end tests of the engine compare the
+//! `.pos` files of the runs `rtk_gps_nodyn` and `rtk_gps_static` (all epochs) and `rtk_gps_kin`
+//! (epoch 0). The message of the assert in the test of the status views starts with the id `T1`;
+//! search the id in this file to find the check.
 //!
 //! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
 //! a build without debug assertions (`cargo test --release`), every solution line that the engine
