@@ -825,7 +825,7 @@ pub struct RtkOptions {
     /// satellite (KD-RK16); in a call where the record of the satellite has no combination, by
     /// the length of its last record that had one. C uses the number as m with `IonoFree` (C
     /// `prn[0]`, `src/rtkpos.c:862`; the same number is used in every mode, only the unit
-    /// differs, and a user of the options always gives cycles).
+    /// differs, and the value of this option is always given in cycles).
     /// C: option `stats-prnbias` (`src/options.c:158`), default 1e-4 (`src/rtkcmn.c:216`).
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
