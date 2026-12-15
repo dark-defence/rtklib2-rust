@@ -823,9 +823,8 @@ pub struct RtkOptions {
     /// grows by its square times the time step. With `IonoFree` the bias state is in m, and the
     /// engine multiplies this value by the length of one cycle of the combination of the
     /// satellite (KD-RK16); in a call where the record of the satellite has no combination, by
-    /// the length of its last record that had one. C uses the number as m with `IonoFree` (C
-    /// `prn[0]`, `src/rtkpos.c:862`; the same number is used in every mode, only the unit
-    /// differs, and the value of this option is always given in cycles by the user).
+    /// the length of its last record that had one. C uses the same number in every mode, as m
+    /// with `IonoFree` (`prn[0]`, `src/rtkpos.c:862`; the bias unit is in `889` and `904`).
     /// C: option `stats-prnbias` (`src/options.c:158`), default 1e-4 (`src/rtkcmn.c:216`).
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
