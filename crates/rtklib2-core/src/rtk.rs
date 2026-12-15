@@ -765,9 +765,8 @@ pub struct RtkOptions {
     /// A length of 0 makes no constraint (`baseline[0]>0.0`, `src/rtkpos.c:1431`); a longer
     /// one adds a row to each pass of the double differences (see [`Rtk::baseline_residuals`]),
     /// except a pass whose position states equal the base position (KD-RK13). The row does not
-    /// count for the least number of double differences (KD-RK12).
-    /// C: options `pos2-baselen` and `pos2-basesig` (`src/options.c:122-123`), default none (0)
-    /// (`src/rtkcmn.c:222`).
+    /// count for the least number of double differences (KD-RK12). C: options `pos2-baselen`
+    /// and `pos2-basesig` (`src/options.c:122-123`), default none (0) (`src/rtkcmn.c:222`).
     pub baseline: Option<BaselineConstraint>,
     /// Code to phase error ratio of each frequency (C `eratio`); the keys are `stats-eratio1`,
     /// `-eratio2`, `-eratio5`, `-eratio6` (lines 142 to 145).
