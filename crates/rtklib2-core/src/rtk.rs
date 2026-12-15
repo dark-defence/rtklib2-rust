@@ -63,8 +63,8 @@
 //! memory of the inversion inside `geometry::invert` (the copy of `Q` and the inverse, each
 //! `m x m`, and the pivot and scale lists of `m` values), and the overhead of the allocator.
 //! Each call also keeps a copy of the engine from the input test to its end, to give back the
-//! state of a refused call (D20): one more store, the tracks, the solution and the saved base
-//! epoch. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
+//! state of a refused call (D20): one more store, the tracks, the solution and the two saved base
+//! epochs. GPS only with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first
 //! number is the largest, 5550 values, 44400 bytes. 40 satellites of four systems (n = 89, m =
 //! 144): the first is again the largest, 75114 values, 600912 bytes.
 //!
@@ -162,11 +162,10 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 /// `src/rtkpos.c:2346` and `1977`, without ambiguity resolution), forward in time.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time order. The
-/// engine keeps the filter states, the satellite tracks, the last solution, the count of the calls
-/// that reached the relative step (C `rtk->epoch`, `src/rtkpos.c:2453`) and, with
-/// [`RtkOptions::interpolate_base`], one base epoch (C `intpres_nb` and `intpres_obsb`) between
-/// the calls, as the C `rtk_t` does. The crate `rtklib2-formats` reads the observation and
-/// navigation files; this crate does no input or output.
+/// engine keeps the filter states, the satellite tracks, the last solution and, with
+/// [`RtkOptions::interpolate_base`], the two latest base epochs (C `intpres_nb` and
+/// `intpres_obsb`, which keep one epoch) between the calls. The crate `rtklib2-formats` reads
+/// the observation and navigation files; this crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
@@ -220,13 +219,10 @@ pub struct Rtk {
     double_differences: Vec<DoubleDifference>,
     /// The baseline length rows of every pass of the last call.
     baseline_residuals: Vec<BaselineResidual>,
-    /// The base epoch that the interpolation keeps (C `rtk->intpres_obsb` and `intpres_nb`,
-    /// `src/rtklib.h:1243-1245`); `None` is `intpres_nb` 0 (`rtkinit`, 2272).
-    saved_base: Option<interpolation::SavedBase>,
-    /// The number of calls of the relative step so far (C `rtk->epoch`, 0 in `rtkinit` 2255,
-    /// one more after each call of `relpos`, 2453). Only the interpolation reads it, and only
-    /// to test for 0, so it stops at the largest value.
-    relative_calls: u32,
+    /// The base epochs that the interpolation keeps: the latest and the one before it (C
+    /// `rtk->intpres_obsb` and `intpres_nb`, `src/rtklib.h:1243-1245`, keeps one epoch; the
+    /// second one is KD-RK1 of the module documentation).
+    base_epochs: interpolation::BaseEpochs,
 }
 
 impl Rtk {
@@ -256,8 +252,7 @@ impl Rtk {
             events: Vec::new(),
             double_differences: Vec::new(),
             baseline_residuals: Vec::new(),
-            saved_base: None,
-            relative_calls: 0,
+            base_epochs: interpolation::BaseEpochs::default(),
         })
     }
 

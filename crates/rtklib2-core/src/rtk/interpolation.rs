@@ -49,8 +49,8 @@ use alloc::vec::Vec;
 /// `src/rtkpos.c:1468`.
 const BASE_AGE_FACTOR: f64 = 2.0;
 
-/// The base epoch that [`interpolate_base`] keeps between the calls. C: `rtk->intpres_obsb` and
-/// `rtk->intpres_nb` (`src/rtklib.h:1243-1245`); a missing value is `intpres_nb` 0.
+/// A base epoch that [`interpolate_base`] keeps between the calls. C: `rtk->intpres_obsb` and
+/// `rtk->intpres_nb` (`src/rtklib.h:1243-1245`).
 #[derive(Clone, Debug)]
 pub(super) struct SavedBase {
     /// The epoch of the saved records: the time (C `intpres_obsb[0].time`) and the records in
@@ -58,6 +58,16 @@ pub(super) struct SavedBase {
     pub(super) epoch: ObsEpoch,
     /// The saved records (C `intpres_obsb`).
     pub(super) records: Vec<ObsRecord>,
+}
+
+/// The two latest base epochs that [`interpolate_base`] got. C keeps one epoch; the second
+/// one is known difference KD-RK1 of the module documentation of `rtklib2_core::rtk`.
+#[derive(Clone, Debug, Default)]
+pub(super) struct BaseEpochs {
+    /// The last base epoch that a call got; `None` before the first call.
+    pub(super) latest: Option<SavedBase>,
+    /// The base epoch that came before `latest`; `None` until a second base epoch came.
+    pub(super) previous: Option<SavedBase>,
 }
 
 /// The inputs of [`interpolate_base`] that it only reads. C: the arguments of `intpres` and
@@ -80,44 +90,51 @@ pub(super) struct BaseInterpolation<'a> {
 /// Interpolates the base residuals to the rover time. C: `intpres`, `src/rtkpos.c:1450-1503`.
 ///
 /// `base_differences` are the zero differences of the current base records (C `y` of the base);
-/// they change in place. `saved` is the base epoch of an earlier call (C `intpres_obsb`);
-/// `relative_calls` is the number of earlier calls of the relative step (C `rtk->epoch`). The
-/// steps are in the C order:
+/// they change in place. `bases` are the base epochs of the earlier calls (C `intpres_obsb`).
+/// The steps are in the C order:
 ///
 /// 1. `tt` is the rover time minus the base time (1453).
-/// 2. When nothing is saved, or `relative_calls` is 0, or `|tt|` is below 0.025 s, the current
-///    base epoch is saved, nothing else changes, and `tt` is the result (1457-1461).
-/// 3. `ttb` is the rover time minus the time of the saved epoch (1466). When `|ttb|` is above
-///    twice the maximum age, or `ttb` equals `tt`, the result is `tt` and nothing changes
-///    (1468).
-/// 4. The satellite states of the saved records are taken with the rover time (1473), and
+/// 2. The current base epoch becomes the latest one; a new latest epoch (another time) moves
+///    the old one to the previous one (KD-RK1; C saves the epoch in step 3 only).
+/// 3. When there is no previous epoch, or `|tt|` is below 0.025 s, nothing else changes, and
+///    `tt` is the result (1457-1461).
+/// 4. `ttb` is the rover time minus the time of the previous epoch (1466). When `|ttb|` is
+///    above twice the maximum age, or `ttb` equals `tt`, the result is `tt` and nothing
+///    changes (1468).
+/// 5. The satellite states of the previous records are taken with the rover time (1473), and
 ///    their residuals with the base position (1477-1480). When the residuals fail (a base
 ///    position that is not valid), the result is `tt` and nothing changes.
-/// 5. For each current record that has a saved record of the same satellite, each slot of the
-///    phase and of the code becomes `(ttb*current - tt*saved)/(ttb - tt)`, or no value when
-///    either residual is missing or the slip flag is set in either record (1482-1501).
-/// 6. The result is `ttb` when `|ttb| < |tt|`, else `tt` (1502).
+/// 6. For each current record, each slot of the phase and of the code becomes `(ttb*current -
+///    tt*previous)/(ttb - tt)`, or no value when either residual is missing, or (phase only)
+///    a slip flag is set in either record (1482-1501, see [`combine`]).
+/// 7. The result is `ttb` when `|ttb| < |tt|`, else `tt` (1502).
 ///
 /// The result is the time difference that the caller uses as the age of the solution and in the
 /// clock term of the variance (2030, 1384-1391). A NaN residual is not "no value" (see the
 /// module doc); the other arguments cannot make the function panic.
 pub(super) fn interpolate_base(
-    saved: &mut Option<SavedBase>,
-    relative_calls: u32,
+    bases: &mut BaseEpochs,
     input: &BaseInterpolation,
     base_differences: &mut [ZeroDifference],
 ) -> f64 {
     let tt = input.rover_time - input.base.time; // 1453
-    if saved.is_none() || relative_calls == 0 || tt.abs() < DTTOL {
-        *saved = Some(SavedBase {
+    let is_new = bases
+        .latest
+        .as_ref()
+        .is_none_or(|latest| latest.epoch.time != input.base.time);
+    if is_new {
+        bases.previous = bases.latest.take();
+        bases.latest = Some(SavedBase {
             epoch: input.base.clone(),
             records: input.base_records.to_vec(),
-        }); // 1458-1460
-        return tt; // 1461
+        });
     }
-    let Some(previous) = saved.as_ref() else {
-        return tt; // not reachable: the test above saves when nothing is saved
+    let Some(previous) = bases.previous.as_ref() else {
+        return tt; // 1457, 1461
     };
+    if tt.abs() < DTTOL {
+        return tt; // 1457, 1461
+    }
     let ttb = input.rover_time - previous.epoch.time; // 1466
     if ttb.abs() > input.options.max_age * BASE_AGE_FACTOR || ttb == tt {
         return tt; // 1468
@@ -265,7 +282,6 @@ mod tests {
     struct Call {
         base: f64,
         saved: Option<f64>,
-        calls: u32,
         position: [f64; 3],
         options: RtkOptions,
         /// The current residuals of the base.
@@ -274,18 +290,17 @@ mod tests {
 
     struct Outcome {
         result: f64,
-        saved: Option<SavedBase>,
+        bases: BaseEpochs,
         residuals: ZeroDifference,
     }
 
     impl Call {
-        /// The call of the tests: the current base at `base` s and the saved one at `saved` s
-        /// after the rover time, one earlier call, a valid base position.
+        /// The call of the tests: the current base at `base` s and the one of the earlier call
+        /// at `saved` s after the rover time, a valid base position.
         fn new(base: f64, saved: Option<f64>) -> Call {
             Call {
                 base,
                 saved,
-                calls: 1,
                 position: BASE,
                 options: RtkOptions::default(),
                 current: difference([1.0, 3.0], [2.0, 4.0]),
@@ -296,14 +311,18 @@ mod tests {
             let base = epoch(at(self.base));
             let records = [record(g(1), at(self.base), [0; 4])];
             let nav = Navigation::new(Vec::new(), None);
-            let mut saved = self.saved.map(|offset| SavedBase {
+            // the earlier call got the epoch at `saved`: it is the latest and the previous one
+            let saved = self.saved.map(|offset| SavedBase {
                 epoch: epoch(at(offset)),
                 records: alloc::vec![record(g(1), at(offset), [0; 4])],
             });
+            let mut bases = BaseEpochs {
+                latest: saved.clone(),
+                previous: saved,
+            };
             let mut residuals = [self.current.clone()];
             let result = interpolate_base(
-                &mut saved,
-                self.calls,
+                &mut bases,
                 &BaseInterpolation {
                     rover_time: at(0.0),
                     base: &base,
@@ -317,7 +336,7 @@ mod tests {
             let [residuals] = residuals;
             Outcome {
                 result,
-                saved,
+                bases,
                 residuals,
             }
         }
@@ -346,38 +365,68 @@ mod tests {
     fn the_first_call_saves_the_epoch_and_returns_tt() {
         let out = Call::new(30.0, None).run();
         assert_eq!(out.result, -30.0);
-        let saved = out.saved.expect("saved");
-        assert_eq!(saved.epoch.time, at(30.0));
-        assert_eq!(saved.records, [record(g(1), at(30.0), [0; 4])]);
+        let latest = out.bases.latest.expect("latest");
+        assert_eq!(latest.epoch.time, at(30.0));
+        assert_eq!(latest.records, [record(g(1), at(30.0), [0; 4])]);
+        assert!(out.bases.previous.is_none());
         assert_eq!(out.residuals, unchanged());
     }
 
-    /// C 1457: a counter of 0 saves the current epoch again, also when an epoch is saved; the
-    /// result is `tt`, nothing else changes.
+    /// C 1457: `fabs(tt) < DTTOL` stops with `tt`: 0.02 stops, 0.025 (equal to `DTTOL`) goes
+    /// on, so the residuals become missing (the saved residuals are). The current epoch is
+    /// the latest one in both cases, the epoch before it is the previous one.
     #[test]
-    fn a_counter_of_zero_replaces_the_saved_epoch() {
-        let call = Call {
-            calls: 0,
-            ..Call::new(30.0, Some(-20.0))
-        };
-        let out = call.run();
-        assert_eq!(out.result, -30.0);
-        assert_eq!(out.saved.expect("saved").epoch.time, at(30.0));
-        assert_eq!(out.residuals, unchanged());
-    }
-
-    /// C 1457: `fabs(tt) < DTTOL` saves; 0.02 saves and stops, 0.025 (equal to `DTTOL`) does
-    /// not save and goes on, so the residuals become missing (the saved residuals are).
-    #[test]
-    fn a_base_within_the_tolerance_replaces_the_saved_epoch() {
+    fn a_base_within_the_tolerance_is_used_as_it_is() {
         let near = Call::new(0.02, Some(-20.0)).run();
         assert_eq!(near.result, -0.02);
-        assert_eq!(near.saved.expect("saved").epoch.time, at(0.02));
+        assert_eq!(near.bases.latest.expect("latest").epoch.time, at(0.02));
+        assert_eq!(near.bases.previous.expect("previous").epoch.time, at(-20.0));
         assert_eq!(near.residuals, unchanged());
         let edge = Call::new(0.025, Some(-20.0)).run();
-        assert_eq!(edge.saved.expect("saved").epoch.time, at(-20.0));
+        assert_eq!(edge.bases.latest.expect("latest").epoch.time, at(0.025));
+        assert_eq!(edge.bases.previous.expect("previous").epoch.time, at(-20.0));
         assert_eq!(edge.residuals, missing());
         assert_eq!(edge.result, -0.025);
+    }
+
+    /// The epochs of the rover grid 0, 30, 60, 90 s with the base epochs that the caller pairs
+    /// (the first base epoch after the rover time minus 0.025 s): 15, 75, 75, 135 s. At the
+    /// last call the epoch before the current one is the one at 75 s, `ttb` is 15 and `tt` is
+    /// -45, so the result is 15. C keeps the epoch at 15 s (no base epoch is within 0.025 s of
+    /// a rover epoch) and gives `ttb` 75 and `tt` -45: the result -45. All numbers are exact
+    /// in `f64`.
+    #[test]
+    fn base_epochs_off_the_rover_grid_use_the_epoch_before() {
+        let nav = Navigation::new(Vec::new(), None);
+        let options = RtkOptions {
+            max_age: 60.0,
+            ..RtkOptions::default()
+        };
+        let mut bases = BaseEpochs::default();
+        let mut results = Vec::new();
+        for (rover, base) in [(0.0, 15.0), (30.0, 75.0), (60.0, 75.0), (90.0, 135.0)] {
+            let epoch = epoch(at(base));
+            let records = [record(g(1), at(base), [0; 4])];
+            let mut residuals = [difference([1.0, 3.0], [2.0, 4.0])];
+            let result = interpolate_base(
+                &mut bases,
+                &BaseInterpolation {
+                    rover_time: at(rover),
+                    base: &epoch,
+                    base_records: &records,
+                    base_position: &BASE,
+                    options: &options,
+                    nav: &nav,
+                },
+                &mut residuals,
+            );
+            results.push(result);
+        }
+        // call 1: nothing before; call 2: tt -45, ttb 15; call 3: the same base epoch, ttb
+        // 15 and tt -15 (previous 15 s still); call 4: tt -45, ttb 15
+        assert_eq!(results, [-15.0, 15.0, -15.0, 15.0]);
+        assert_eq!(bases.previous.expect("previous").epoch.time, at(75.0));
+        assert_eq!(bases.latest.expect("latest").epoch.time, at(135.0));
     }
 
     /// C 1468: a saved epoch with `|ttb|` above twice the maximum age (30 s) gives `tt` and
@@ -387,7 +436,7 @@ mod tests {
         let old = Call::new(30.0, Some(-61.0)).run();
         assert_eq!(old.result, -30.0);
         assert_eq!(old.residuals, unchanged());
-        assert_eq!(old.saved.expect("saved").epoch.time, at(-61.0));
+        assert_eq!(old.bases.previous.expect("previous").epoch.time, at(-61.0));
         let edge = Call::new(30.0, Some(-60.0)).run();
         assert_eq!(edge.residuals, missing());
         assert_eq!(edge.result, -30.0);
@@ -426,14 +475,14 @@ mod tests {
 
     /// C 1502: the result is `ttb` when `|ttb| < |tt|` (`tt` -40, `ttb` 20 gives 20); `tt`
     /// when `|ttb|` is larger (`tt` -20, `ttb` 40 gives -20); `tt` on a tie (`tt` -30, `ttb`
-    /// 30 gives -30). The stored epoch is kept in all three.
+    /// 30 gives -30). The previous epoch is kept in all three.
     #[test]
     fn the_result_is_the_smaller_time_difference_and_tt_on_a_tie() {
         assert_eq!(Call::new(40.0, Some(-20.0)).run().result, 20.0);
         assert_eq!(Call::new(20.0, Some(-40.0)).run().result, -20.0);
         let tie = Call::new(30.0, Some(-30.0)).run();
         assert_eq!(tie.result, -30.0);
-        assert_eq!(tie.saved.expect("saved").epoch.time, at(-30.0));
+        assert_eq!(tie.bases.previous.expect("previous").epoch.time, at(-30.0));
     }
 
     /// C 1482 and the loop `k<nf*2` of 1493: the number of slots is `NF(opt)`, so with 3
