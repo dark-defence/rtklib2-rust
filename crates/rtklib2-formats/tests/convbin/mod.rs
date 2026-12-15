@@ -1,9 +1,9 @@
-//! The C rules of `convbin` for the observation file and for the GPS navigation file,
-//! the parsers of its RINEX 2.11 observation and navigation files, the parser of its 3.04
-//! navigation file for the Galileo, BeiDou, QZSS and SBAS records, the parser of its 3.04
-//! observation file for every system (rules W1 to W7), and the inputs and the comparison of
-//! the SPP run of `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit
-//! 62d4677). A C line is cited as `<path>.c:<n>`.
+//! The C rules of `convbin` for the observation file and for the GPS navigation file, the parsers
+//! of its RINEX 2.11 observation and navigation files, the parser of its 3.04 navigation file for
+//! the Galileo, BeiDou, QZSS and SBAS records, the parser of its 3.04 observation file for every
+//! system (rules W1 to W7), and the inputs and the comparison of the SPP run of `rnx2rtkp`. The C
+//! source is RTKLIB-EX at the reference commit (`reference/RTKLIB-EX`, commit 62d4677). A C line
+//! is cited as `<path>.c:<n>`.
 //!
 //! The blocks "The stored C files and the run date", "The ionosphere lines of a 3.xx
 //! navigation header" and "The default systems of convbin and the header line form" hold

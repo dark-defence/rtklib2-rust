@@ -227,30 +227,31 @@ impl SfrbxDecoder {
     ///
     /// Gives `Ok(None)` for a system other than GPS, QZSS, GLONASS, Galileo, BeiDou and
     /// SBAS, for a satellite that the library has no number for (for example GLONASS `svId`
-    /// 255), and when the subframe, string or page gives no new result. This includes a GLONASS string with a
-    /// wrong Hamming code or a string number outside 1 to 15 (`src/rcv/ublox.c:1127-1135`,
-    /// where C returns -1; KG2 of [`navmsg::glonass`](crate::navmsg::glonass)), a Galileo
-    /// page with wrong even/odd bits, a wrong CRC or an SVID that is not the satellite of the
-    /// message (C returns -1; KE1 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)),
-    /// a Galileo message of E6 (`sigId` 8, before the length is checked,
-    /// `src/rcv/ublox.c:1220-1224`) and a Galileo message of E5a (`sigId` 3, F/NAV, which is
-    /// not decoded: KE2 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)), a BeiDou
-    /// message of B1C or B2a (`sigId` 6 and 8, before the length is checked,
-    /// `src/rcv/ublox.c:1231-1240`), a BeiDou subframe with an id outside 1 to 5 and the other
-    /// cases of KB3 and KB4 of [`navmsg::beidou`](crate::navmsg::beidou). An SBAS message
-    /// (`gnssId` 1) and a QZSS message of exactly 9 words (the frame length 52, L1S, the PRN
-    /// of QZSS minus 10, `src/rcv/ublox.c:1212-1215`) give
-    /// [`NavEvent::SbasMessage`], with the rule of C `decode_snav`
-    /// (`src/rcv/ublox.c:1168-1187`): the first 8 words, the week and the time of week (whole
-    /// seconds, cut) of `time` minus 1 s, no CRC test. Gives [`Error::Ubx`]
-    /// for an SBAS satellite or a QZSS L1S message with fewer than 8 words (C:
-    /// `raw->len<40+off`, `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer than
-    /// 10 words (C: `raw->len<48+off`, `src/rcv/ublox.c:897-900`), for a GLONASS satellite with fewer than 4 words (C:
-    /// `raw->len<24+off`, `src/rcv/ublox.c:1119-1122`) and for a Galileo satellite with fewer
-    /// than 8 words (C: `raw->len<40+off`, `src/rcv/ublox.c:934-937`; for E5a
-    /// `src/rcv/ublox.c:1000-1003`), for a BeiDou satellite with fewer than 10 words (C:
-    /// `raw->len<48+off`, `src/rcv/ublox.c:1054-1057`) and for a QZSS satellite with fewer than
-    /// 9 words (the GPS length test, `src/rcv/ublox.c:897-900`); more words are ignored.
+    /// 255), and when the subframe, string or page gives no new result. This includes a
+    /// GLONASS string with a wrong Hamming code or a string number outside 1 to 15
+    /// (`src/rcv/ublox.c:1127-1135`, where C returns -1; KG2 of
+    /// [`navmsg::glonass`](crate::navmsg::glonass)), a Galileo page with wrong even/odd
+    /// bits, a wrong CRC or an SVID that is not the satellite of the message (C returns -1;
+    /// KE1 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)), a Galileo message of
+    /// E6 (`sigId` 8, before the length is checked, `src/rcv/ublox.c:1220-1224`) and a
+    /// Galileo message of E5a (`sigId` 3, F/NAV, which is not decoded: KE2 of
+    /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)), a BeiDou message of B1C or
+    /// B2a (`sigId` 6 and 8, before the length is checked, `src/rcv/ublox.c:1231-1240`), a
+    /// BeiDou subframe with an id outside 1 to 5 and the other cases of KB3 and KB4 of
+    /// [`navmsg::beidou`](crate::navmsg::beidou). An SBAS message (`gnssId` 1) and a QZSS
+    /// message of exactly 9 words (the frame length 52, L1S, the PRN of QZSS minus 10,
+    /// `src/rcv/ublox.c:1212-1215`) give [`NavEvent::SbasMessage`], with the rule of C
+    /// `decode_snav` (`src/rcv/ublox.c:1168-1187`): the first 8 words, the week and the
+    /// time of week (whole seconds, cut) of `time` minus 1 s, no CRC test. Gives
+    /// [`Error::Ubx`] for an SBAS satellite or a QZSS L1S message with fewer than 8 words
+    /// (C: `raw->len<40+off`, `src/rcv/ublox.c:1173-1176`), for a GPS satellite with fewer
+    /// than 10 words (C: `raw->len<48+off`, `src/rcv/ublox.c:897-900`), for a GLONASS
+    /// satellite with fewer than 4 words (C: `raw->len<24+off`,
+    /// `src/rcv/ublox.c:1119-1122`) and for a Galileo satellite with fewer than 8 words (C:
+    /// `raw->len<40+off`, `src/rcv/ublox.c:934-937`; for E5a `src/rcv/ublox.c:1000-1003`),
+    /// for a BeiDou satellite with fewer than 10 words (C: `raw->len<48+off`,
+    /// `src/rcv/ublox.c:1054-1057`) and for a QZSS satellite with fewer than 9 words (the
+    /// GPS length test, `src/rcv/ublox.c:897-900`); more words are ignored.
     pub fn decode(&mut self, sfrbx: &Sfrbx, time: Time) -> Result<Option<NavEvent>, Error> {
         let Some(system) = ids::system(sfrbx.gnss_id) else {
             return Ok(None);
@@ -487,14 +488,14 @@ pub(crate) mod tests {
         assert_eq!(decoder.decode(&message(0, 5, &long), now()).unwrap(), None);
     }
 
-    /// Systems that have no decoder here and satellites without a number give
-    /// `Ok(None)`: GLONASS `svId` 255 (`src/rcv/ublox.c:1206-1208`) and 28 (C `satno` gives
-    /// 0, `src/rcv/ublox.c:1205`), SBAS `svId` 119 and 159 (`satno` 0), an unknown `gnssId` 9, a
-    /// GPS `svId` 0 or 33, a
-    /// Galileo `svId` 0 or 37, a QZSS `svId` 0 (the PRN 192) or 11 (the PRN 203) and a BeiDou
-    /// `svId` 0 or 51 (also `satno` 0). No error even for 2 words: the satellite check comes
-    /// before the length check (`src/rcv/ublox.c:1205-1211` before `src/rcv/ublox.c:1119`,
-    /// `src/rcv/ublox.c:934`, `src/rcv/ublox.c:1054` and `src/rcv/ublox.c:897`).
+    /// Systems that have no decoder here and satellites without a number give `Ok(None)`:
+    /// GLONASS `svId` 255 (`src/rcv/ublox.c:1206-1208`) and 28 (C `satno` gives 0,
+    /// `src/rcv/ublox.c:1205`), SBAS `svId` 119 and 159 (`satno` 0), an unknown `gnssId` 9,
+    /// a GPS `svId` 0 or 33, a Galileo `svId` 0 or 37, a QZSS `svId` 0 (the PRN 192) or 11
+    /// (the PRN 203) and a BeiDou `svId` 0 or 51 (also `satno` 0). No error even for 2
+    /// words: the satellite check comes before the length check
+    /// (`src/rcv/ublox.c:1205-1211` before `src/rcv/ublox.c:1119`, `src/rcv/ublox.c:934`,
+    /// `src/rcv/ublox.c:1054` and `src/rcv/ublox.c:897`).
     #[test]
     fn other_systems_and_bad_satellites_give_none() {
         let (sf1, sf2, sf3, _) = sample_words();
