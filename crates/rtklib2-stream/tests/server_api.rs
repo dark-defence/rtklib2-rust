@@ -129,10 +129,10 @@ fn one_mib_goes_to_two_files() {
 const STOP_BLOCK: usize = 4096;
 
 /// A stop that comes while a 4 MiB file is relayed to two files: each output holds the
-/// start of the input, with every byte that the input read written, except the one
-/// block that it read after the stop (C `src/streamsvr.c` line 507 writes no block that
-/// it reads after the stop). The write-out time is 60 s, far above the time of the
-/// writes, so no block is left at its end.
+/// start of the input, with every byte that the input read written, except a block
+/// that it read after the stop, if there is one (C `src/streamsvr.c` line 507 writes no
+/// block that it reads after the stop). The write-out time is 60 s, far above the time
+/// of the writes, so no block is left at its end.
 #[test]
 fn stop_writes_every_block_read_before_it() {
     let dir = TempDir::new("stop");

@@ -60,14 +60,18 @@
 //!   log, and the input thread for the relay back, writes the blocks that wait in its
 //!   queue, for at most the write-out time: the timeout of the options (10 s when it
 //!   is `None` or 0), counted from the call of `stop` or from the drop. The time is
-//!   checked before each block, so a block is written whole or not at all; the blocks
-//!   that still wait at the end of that time are not written, and their length is
-//!   added to `dropped`. A call that runs at the stop or at the end of that time ends
-//!   with the time limit of its stream, so the stop can take longer: a TCP server
-//!   `write` waits up to the timeout for each client that took a part of the block
-//!   (KD-TC4 of [`crate::tcp`]), so up to 32 times the timeout; a TCP or NTRIP client
-//!   may connect first, up to the timeout; a serial port waits up to 3 s (KD-S2 of
-//!   [`crate::stream`]); a file and standard output have no limit. A block that a
+//!   checked before each block, so its end cuts no block: each block goes to `write`
+//!   whole or not at all, and the part that `write` does not take is added to
+//!   `dropped`, as at any other time. The blocks that still wait at the end of that
+//!   time are not written, and their length is added to `dropped`. A call that runs
+//!   at the stop or at the end of that time ends with the time limit of its stream,
+//!   so the stop can take longer: a TCP server `write` waits up to the timeout for
+//!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
+//!   32 times the timeout; a TCP or NTRIP client may first look up the host name,
+//!   with no time limit, and connect, up to the timeout (KD-TC2 of [`crate::tcp`]); a
+//!   serial port writes while the device takes bytes and gives up after 3 s in which
+//!   it takes none (KD-S2 of [`crate::stream`]), so one block at a low rate can take
+//!   far longer than 3 s; a file and standard output have no limit. A block that a
 //!   thread reads after it has seen the stop is not written, and its length is added
 //!   to `dropped`; no output is read back after the stop. C writes each block that it
 //!   reads to every output and to the log before it reads the next one
@@ -452,9 +456,10 @@ impl Queue {
 }
 
 /// Gives the `bytes` that a thread read to each of `queues`. A thread that has seen the
-/// stop gives nothing and adds the length to `dropped` of each queue: C writes no block
-/// that it reads after the stop (`src/streamsvr.c` line 507), and the sums of
-/// [`StreamServer::stop`] hold (KD-SV4). Gives false after the stop.
+/// stop gives nothing and adds the length to `dropped` of each queue, so the sums of
+/// [`StreamServer::stop`] hold. C writes no input block that it reads after the stop
+/// (`src/streamsvr.c` line 507), but it writes the bytes that it reads back in that
+/// last pass (lines 527-539); the port does not (KD-SV4). Gives false after the stop.
 fn hand_out<'a>(queues: impl IntoIterator<Item = &'a Queue>, bytes: &[u8], stopped: bool) -> bool {
     if stopped {
         for queue in queues {
@@ -1285,8 +1290,8 @@ mod tests {
         }
 
         /// Gives all `blocks` under one lock, and gives the count of empty reads at
-        /// that moment. The input has taken them all when `empty_reads` is above it:
-        /// the input thread reads until 0 and gives each block to the queues first.
+        /// that moment. The reading thread has taken them all when `empty_reads` is
+        /// above it: it reads until 0 and gives each block on first.
         fn give_all(&self, blocks: impl IntoIterator<Item = Vec<u8>>) -> usize {
             let mut queue = self.to_read.lock().unwrap();
             queue.extend(blocks);
@@ -1520,7 +1525,7 @@ mod tests {
     }
 
     // The rule of the write-out time of `stop`; C has no such time. The instants are
-    // handed in, so no clock is read.
+    // handed in, so the result does not depend on the clock.
     #[test]
     fn stop_signal_ends_the_write_out_at_its_time() {
         let now = Instant::now();
@@ -1830,9 +1835,10 @@ mod tests {
         (list, bytes)
     }
 
-    /// Waits until the input has taken every block given at `mark` (see `give_all`).
-    fn wait_input_took_all(probe: &Probe, mark: usize) {
-        wait_until("the input took all blocks", || {
+    /// Waits until the thread that reads `probe` (the input, or the read back of an
+    /// output) has taken every block given at `mark` (see `give_all`).
+    fn wait_took_all(probe: &Probe, mark: usize) {
+        wait_until("the thread took all blocks", || {
             probe.empty_reads.load(Ordering::SeqCst) > mark
         });
     }
@@ -1857,11 +1863,11 @@ mod tests {
         wait_until("read 1", || probe.read_calls.load(Ordering::SeqCst) == 1);
         let (list, _) = blocks(2, QUEUE_BLOCKS + 1);
         let mark = input_probe.give_all(list);
-        wait_input_took_all(&input_probe, mark);
+        wait_took_all(&input_probe, mark);
         read_gate.open();
         wait_until("write 2", || probe.write_calls.load(Ordering::SeqCst) == 2);
         let mark = input_probe.give_all([block(QUEUE_BLOCKS + 2)]);
-        wait_input_took_all(&input_probe, mark);
+        wait_took_all(&input_probe, mark);
         write_gate.open();
         let total = (QUEUE_BLOCKS + 2) * TEST_BLOCK;
         let events_len = QUEUE_BLOCKS + 5;
@@ -1937,7 +1943,7 @@ mod tests {
         });
         let (list, _) = blocks(2, count + 1);
         let mark = input_probe.give_all(list);
-        wait_input_took_all(&input_probe, mark);
+        wait_took_all(&input_probe, mark);
         let dropped = (count - QUEUE_BLOCKS) * TEST_BLOCK;
         assert_eq!(server.status().streams[1].dropped, dropped as u64);
         gate.open();
@@ -2054,8 +2060,9 @@ mod tests {
         let (mut slow, slow_probe) = test_stream();
         let gate = Gate::closed();
         slow.gate = Some((1, Arc::clone(&gate)));
+        let limit = Duration::from_secs(1);
         let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
-        config.options.timeout = Some(Duration::from_secs(1));
+        config.options.timeout = Some(limit);
         let server = start_plain(config, input, vec![slow]);
         input_probe.give(&block(1));
         wait_until("write 1", || {
@@ -2063,11 +2070,15 @@ mod tests {
         });
         let (list, _) = blocks(2, 9);
         let mark = input_probe.give_all(list);
-        wait_input_took_all(&input_probe, mark);
+        wait_took_all(&input_probe, mark);
         let signal = Arc::clone(&server.stop);
+        let before = Instant::now();
         let stopper = std::thread::spawn(move || server.stop());
         wait_until("stop flag", || signal.is_set());
+        let seen = Instant::now();
         let end = signal.end.get().copied().flatten().expect("an end");
+        // `stop` sets its end between `before` and `seen`, one write-out time on.
+        assert!(before + limit <= end && end <= seen + limit);
         // Sleep to the end: a sleep is never shorter, so the end has passed after it.
         while Instant::now() < end {
             std::thread::sleep(end.saturating_duration_since(Instant::now()));
@@ -2105,10 +2116,10 @@ mod tests {
         });
         let (list, _) = blocks(2, 5);
         let mark = input_probe.give_all(list);
-        wait_input_took_all(&input_probe, mark);
+        wait_took_all(&input_probe, mark);
         let (list, _) = blocks(12, 15);
         let mark = output_probe.give_all(list);
-        wait_input_took_all(&output_probe, mark);
+        wait_took_all(&output_probe, mark);
         let stop_flag = Arc::clone(&server.stop);
         let stopper = std::thread::spawn(move || server.stop());
         wait_until("stop flag", || stop_flag.is_set());
@@ -2140,7 +2151,7 @@ mod tests {
         });
         let (list, _) = blocks(2, QUEUE_BLOCKS + 1);
         let mark = input_probe.give_all(list);
-        wait_input_took_all(&input_probe, mark);
+        wait_took_all(&input_probe, mark);
         let stop_flag = Arc::clone(&server.stop);
         let stopper = std::thread::spawn(move || server.stop());
         wait_until("stop flag", || stop_flag.is_set());
@@ -2337,9 +2348,7 @@ mod tests {
         let extra = 8;
         let (list, _) = blocks(2, QUEUE_BLOCKS + extra + 1);
         let mark = output_probe.give_all(list);
-        wait_until("output 1 read back all", || {
-            output_probe.empty_reads.load(Ordering::SeqCst) > mark
-        });
+        wait_took_all(&output_probe, mark);
         let dropped = (extra * TEST_BLOCK) as u64;
         let status = server.status();
         assert_eq!(
