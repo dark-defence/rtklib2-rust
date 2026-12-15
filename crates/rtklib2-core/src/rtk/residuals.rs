@@ -2676,7 +2676,7 @@ mod tests {
 
     // ---- the ionosphere-free combination ----
 
-    /// The bias states of the ionosphere-free case (m, exact in binary) and their variance.
+    /// The bias states of the ionosphere-free case (m, exact in binary).
     const BIAS_G01: f64 = 1734651.875;
     const BIAS_G02: f64 = 8716013.375;
     /// The variance of a new bias with the combination (1370): the square of `bias_std` (30
@@ -2777,10 +2777,10 @@ mod tests {
 
     /// C 1326-1331 and 1370-1371: the phase row has `v` of the double difference of the
     /// residuals minus `x[ii]-x[jj]` (m), the coefficients 1.0 and -1.0 of the two biases
-    /// (reference first); the code row has no bias key; the variance 900 of a bias state
-    /// is exactly `bias_std` squared, so the limit of the test is 10 times the limit 5.0
-    /// and a `v` of 7.75 stays; with another variance it is rejected. The trace row has
-    /// the bias of the second satellite.
+    /// (reference first); the code row has no bias key; the variance of each bias state is
+    /// exactly the start variance of its satellite (`new_bias_variance`), so the limit of the
+    /// test is 10 times the limit 5.0 and a `v` of 7.75 stays; with another variance it is
+    /// rejected. The trace row has the bias of the second satellite.
     #[test]
     fn the_ionosphere_free_phase_row_has_the_bias_coefficients_one() {
         let mut case = iono_free_case(7.75);

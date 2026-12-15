@@ -194,7 +194,10 @@
 //! ionosphere-free combination the bias state is in m, and the engine multiplies the options
 //! by the length of one cycle of the combination of the satellite, sqrt((C1 lambda1)^2 +
 //! (C2 lambda2)^2) (0.614 m for GPS L1/L2); the test for a new bias uses the same start
-//! variance. C uses the numbers as m with the combination (`src/rtkpos.c:862`, 920,
+//! variance. In a call where the rover record of a satellite has no combination (a slot of the
+//! combination without a code or a frequency), the noise uses the length of the last record of
+//! that satellite that had one; a satellite that has had none yet holds no bias, and its noise
+//! is the C number. C uses the numbers as m with the combination (`src/rtkpos.c:862`, 920,
 //! 1370-1371). In the stored run with the combination (GPS L1/L2), with KD-RK11 and this
 //! difference together, each position axis differs from C by at most 0.094 m (north, first
 //! epoch; 0.032 m east, 0.037 m up) and by at most 0.4 mm at the last epoch, and the
@@ -629,7 +632,9 @@ pub enum RtkIonosphere {
     /// slip detectors look at every used slot and at the second slot of the combination
     /// (KD-RK5), and a slip of the second slot resets the bias (C 865-868). A slip flag of
     /// the second slot also counts for the choice of the reference satellite (KD-RK7), and a
-    /// half-cycle flag of it for the phase variance (KD-RK9).
+    /// half-cycle flag of it for the phase variance (KD-RK9). The bias options `bias_std` and
+    /// `bias_noise` stay in cycles; the engine multiplies them by the length of one cycle of
+    /// the combination of the satellite (KD-RK16).
     IonoFree,
     /// One ionosphere delay state for each satellite. C: `IONOOPT_EST`.
     Estimate,
@@ -817,8 +822,10 @@ pub struct RtkOptions {
     /// Process noise of a phase bias (cycles per square root of s in every mode): the variance
     /// grows by its square times the time step. With `IonoFree` the bias state is in m, and the
     /// engine multiplies this value by the length of one cycle of the combination of the
-    /// satellite (KD-RK16). C uses the number as m with `IonoFree` (C `prn[0]`,
-    /// `src/rtkpos.c:862`; the same number is used in every mode, only its unit changes).
+    /// satellite (KD-RK16); in a call where the record of the satellite has no combination, by
+    /// the length of its last record that had one. C uses the number as m with `IonoFree` (C
+    /// `prn[0]`, `src/rtkpos.c:862`; the same number is used in every mode, only its unit
+    /// changes).
     /// C: option `stats-prnbias` (`src/options.c:158`), default 1e-4 (`src/rtkcmn.c:216`).
     pub bias_noise: f64,
     /// Process noise of an ionosphere delay (m per square root of s per 10 km of baseline
