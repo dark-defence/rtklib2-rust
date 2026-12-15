@@ -345,7 +345,8 @@ pub(crate) struct NavTarget<'a> {
 /// `src/convrnx.c:1100-1192`.
 ///
 /// `time` is the time of the input (C `str->time`, `None` is time 0). Other events than
-/// an ephemeris write nothing (C `convrnx_s` dispatches no type 9, `src/convrnx.c:1411-1416`). A system
+/// an ephemeris write nothing (C `convrnx_s` dispatches no type 9,
+/// `src/convrnx.c:1411-1416`). A system
 /// that is not in the options, an excluded satellite and a record that the time window
 /// refuses write nothing (`src/convrnx.c:1111-1124`). The window starts at the start
 /// time minus the largest `toe` difference of the system (`src/convrnx.c:1113-1124`)

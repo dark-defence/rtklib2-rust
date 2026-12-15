@@ -184,13 +184,13 @@ fn line_of(text: &str, number: usize) -> &str {
 /// Check against C: the whole observation and navigation files that pass 2 writes equal
 /// the 8 stored files of `convbin` for the public log, run date left out. The
 /// records of the observation file are equal line by line on every target and its header
-/// goes by `header_difference` (the line `APPROX POSITION XYZ` within a bound off the host
-/// of the stored output or in a debug build); the numbers of the
-/// navigation file are within one print step of C, and equal in a release build on the
-/// host of the stored output (see `nav_file_difference`). The C navigation text of u1
-/// and u3 goes through `without_sbas_records`: the library writes no SBAS record. The
-/// counts are the ones of the status lines of the runs (section 19 of `commands.txt`):
-/// `O=` and `N=` less the SBAS records (u1 22 less 4, u3 18 less 2).
+/// goes by `header_difference` (the line `APPROX POSITION XYZ` within a bound off the
+/// host of the stored output or in a debug build); the numbers of the navigation file are
+/// within one print step of C, and equal in a release build on the host of the stored
+/// output (see `nav_file_difference`). The C navigation text of u1 and u3 goes through
+/// `without_sbas_records`: the library writes no SBAS record. The counts are the ones of
+/// the status lines of the runs (section 19 of `commands.txt`): `O=` and `N=` less the
+/// SBAS records (u1 22 less 4, u3 18 less 2).
 #[test]
 fn public_files_equal_c() {
     let runs = [
@@ -450,10 +450,11 @@ fn local_run_files_equal_c(
 }
 
 /// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
-/// 2, 6 and 9 (see `local_runs`): the observation file by `obs_file_difference`, the navigation files
-/// by `nav_file_difference` after `without_sbas_records` has taken the SBAS records out
-/// of the C text (the library writes none). The test prints nothing: each run and file
-/// has an assert with a fixed text, and no assert or helper shows a value.
+/// 2, 6 and 9 (see `local_runs`): the observation file by `obs_file_difference`, the
+/// navigation files by `nav_file_difference` after `without_sbas_records` has taken the
+/// SBAS records out of the C text (the library writes none). The test prints nothing:
+/// each run and file has an assert with a fixed text, and no assert or helper shows a
+/// value.
 #[test]
 #[ignore = "local data"]
 fn local_convert_write() {

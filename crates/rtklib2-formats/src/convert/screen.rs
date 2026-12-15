@@ -6,8 +6,9 @@
 //!
 //! C: `scan_file` (`src/convrnx.c:775-776`), `convrnx_s` (`src/convrnx.c:1408`),
 //! `screent_ttol` (`src/convrnx.c:1022-1030`), `screent` (`src/rtkcmn.c:3145-3150`) and
-//! the first lines of `convobs` (`src/convrnx.c:1050-1052`). Pass 1 and pass 2 use the same functions, so the first and
-//! the last time of the header are the times of the epochs that pass 2 writes.
+//! the first lines of `convobs` (`src/convrnx.c:1050-1052`). Pass 1 and pass 2 use the
+//! same functions, so the first and the last time of the header are the times of the
+//! epochs that pass 2 writes.
 
 use rtklib2_core::time::Time;
 
