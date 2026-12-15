@@ -116,6 +116,24 @@ pub(super) fn slip_slots(
     (0..used).chain(second)
 }
 
+/// Saves the phase and its time of every record in the slots that the slip tests read. C:
+/// `src/rtkpos.c:2214-2218`, which saves the slots below `NF(opt)`, only slot 0 with the
+/// ionosphere-free combination. The port saves [`slip_slots`], so the Doppler test and the
+/// time skip of the loss of lock test also work on the second slot. Known difference KD-RK6
+/// of the module documentation of `rtklib2_core::rtk`.
+pub(super) fn save_phases(tracks: &mut Tracks, obs: &[ObsRecord], options: &RtkOptions) {
+    for record in obs {
+        let track = track_for(tracks, record.satellite, options);
+        let receiver = receiver_index(record.receiver);
+        for f in slip_slots(options, record.satellite.system()) {
+            if let Some(phase) = record.phase[f].filter(|phase| *phase != 0.0) {
+                track.phase_time[receiver][f] = Some(record.time);
+                track.phase[receiver][f] = phase;
+            }
+        }
+    }
+}
+
 /// The coefficients of the ionosphere-free combination of two slots and the frequencies
 /// that make them. C: `zdres_sat`, `src/rtkpos.c:968-989`, and `udbias`, `891-905`; C writes
 /// the formulas twice.
@@ -1301,5 +1319,59 @@ pub(super) mod tests {
                 jump: gf0 - gf1
             }]
         );
+    }
+
+    /// 2214-2218 and 685: the saved phase and its time are the C values for the slots of the
+    /// states: with 2 frequencies and the combination, slots 0 and 1 (C saves slot 0 only);
+    /// with 1 frequency and no combination, slot 0; with 1 frequency and the combination, slots
+    /// 0 and 2, as the slip tests read them. A phase of 0.0 is not saved.
+    #[test]
+    fn with_the_combination_the_phase_of_slot_1_is_saved() {
+        let mut rover = record(7, Receiver::Rover, 100.0);
+        rover.phase = [Some(1000.5), Some(800.5), Some(600.5), Some(0.0)];
+        let cases = [
+            (RtkIonosphere::IonoFree, 2, [true, true, false, false]),
+            (RtkIonosphere::Off, 1, [true, false, false, false]),
+            (RtkIonosphere::IonoFree, 1, [true, false, true, false]),
+            (RtkIonosphere::Off, 3, [true, true, true, false]),
+        ];
+        for (ionosphere, frequencies, saved) in cases {
+            let options = with_ionosphere(ionosphere, frequencies);
+            let mut tracks = new_tracks();
+            save_phases(&mut tracks, std::slice::from_ref(&rover), &options);
+            let track = track_of(&mut tracks, 7);
+            for (f, expected) in saved.into_iter().enumerate() {
+                let (phase, time) = (track.phase[0][f], track.phase_time[0][f]);
+                let want = (rover.phase[f].unwrap(), Some(at(100.0)));
+                let got = if expected { want } else { (0.0, None) };
+                assert_eq!((phase, time), got, "{ionosphere:?} {frequencies} slot {f}");
+            }
+            // the base arrays are not written by a record of the rover
+            assert_eq!(track.phase_time[1], [None; MAX_FREQUENCIES]);
+        }
+    }
+
+    /// 684-685: a record at the saved time of its slot is skipped. With 2 frequencies and the
+    /// combination, a base record with the LLI 1 on slot 1 gives the slip once: after
+    /// `save_phases` the second read of the same record (a base epoch that pairs with another
+    /// rover epoch) is skipped, and the slip bits of the first read stay as saved.
+    #[test]
+    fn a_repeated_base_epoch_reads_its_lost_lock_once() {
+        let options = with_ionosphere(RtkIonosphere::IonoFree, 2);
+        let mut tracks = new_tracks();
+        let mut base = record(7, Receiver::Base, 100.0);
+        base.phase = [Some(900.5), Some(700.5), None, None];
+        base.lli[1] = 1;
+        let mut events = Vec::new();
+        detect_loss_of_lock(track_of(&mut tracks, 7), &base, 30.0, &options, &mut events);
+        // the slip bit and the base LLI 1 saved at bit 4
+        assert_eq!(track_of(&mut tracks, 7).slip, [0, 0x11, 0, 0]);
+        assert_eq!(events.len(), 1);
+        save_phases(&mut tracks, std::slice::from_ref(&base), &options);
+        // the clear of `udbias` (815) before the next rover epoch
+        track_of(&mut tracks, 7).slip[1] &= 0xFC;
+        detect_loss_of_lock(track_of(&mut tracks, 7), &base, 30.0, &options, &mut events);
+        assert_eq!(track_of(&mut tracks, 7).slip, [0, 0x10, 0, 0]);
+        assert_eq!(events.len(), 1);
     }
 }
