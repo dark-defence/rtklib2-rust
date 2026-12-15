@@ -231,4 +231,71 @@ mod tests {
         let logged: Vec<&str> = found.log.lines().map(|line| &line[12..15]).collect();
         assert_eq!(logged, ["120", "158"]);
     }
+
+    #[test]
+    fn a_qzss_l1s_message_has_a_log_line_and_no_record() {
+        // `1214-1216`: the log keeps the PRN of the message; the satellite is QZSS, so
+        // `sbsupdatecorr` gives no record (`decode_sbstype9`, `src/sbas.c:233-236`).
+        let options = options(304);
+        let found = run(&options, &[NavFileKind::Mixed], true, &[sent(108_024, 183)]);
+        assert!(found.log.starts_with("1481 108024 183  9 : "));
+        assert_eq!(found.navigation[0].1, 0);
+        // The QZSS satellite of PRN 183 is 193: excluded, no line (`1222`).
+        let mut excluded = options.clone();
+        excluded.excluded = vec![Satellite::new(System::Qzss, 193).unwrap()];
+        let found = run(
+            &excluded,
+            &[NavFileKind::Mixed],
+            true,
+            &[sent(108_024, 183)],
+        );
+        assert!(found.log.is_empty());
+    }
+
+    #[test]
+    fn the_log_needs_no_sbas_system() {
+        // The log line is written before the system test (`1225-1230`).
+        let message = sent(108_024, 137);
+        let mut options = options(304);
+        options.systems = vec![System::Gps];
+        let found = run(&options, &[NavFileKind::Mixed], true, &[message]);
+        assert_eq!((found.log_count, found.navigation[0].1), (1, 0));
+        options.systems = vec![System::Gps, System::Sbas];
+        let found = run(&options, &[NavFileKind::Mixed], true, &[message]);
+        assert_eq!((found.log_count, found.navigation[0].1), (1, 1));
+    }
+
+    #[test]
+    fn records_go_to_the_file_of_the_version() {
+        // `sep_nav` is true up to version 2.99 (`1198`): the SBAS file `ofp[3]`
+        // (`1236-1239`); version 3 takes the record into `ofp[1]` (`1232-1235`).
+        let message = sent(108_024, 137);
+        let both = [NavFileKind::Mixed, NavFileKind::Sbas];
+        let found = run(&options(211), &both, false, &[message]);
+        assert_eq!(found.navigation[0].1, 0);
+        assert_eq!(found.navigation[1].1, 1);
+        assert!(found.navigation[1].0.starts_with("37 "));
+        let found = run(&options(304), &both, false, &[message]);
+        assert_eq!(found.navigation[0].1, 1);
+        assert_eq!(found.navigation[1].1, 0);
+        assert!(found.navigation[0].0.starts_with("S37 "));
+        // No output of the kind: no text and no count.
+        let found = run(&options(304), &[NavFileKind::Sbas], false, &[message]);
+        assert_eq!(found.navigation[0].1, 0);
+        let found = run(&options(211), &[NavFileKind::Mixed], false, &[message]);
+        assert_eq!(found.navigation[0].1, 0);
+    }
+
+    #[test]
+    fn the_log_count_needs_an_open_log() {
+        // `ofp[NOUTFILE-1]` open: line and `n[8]++` (`1225-1228`); the record does not
+        // depend on it.
+        let found = run(
+            &options(304),
+            &[NavFileKind::Mixed],
+            false,
+            &[sent(108_024, 137)],
+        );
+        assert_eq!((found.log_count, found.navigation[0].1), (0, 1));
+    }
 }

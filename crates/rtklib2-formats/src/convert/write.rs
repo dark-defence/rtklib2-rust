@@ -561,7 +561,7 @@ mod tests {
     /// The GPS record of the sample words for a satellite of another system too: the
     /// writer takes the system from the satellite.
     fn kepler_record(system: System, prn: u8) -> Ephemeris {
-        let gps = sat(System::Gps, prn);
+        let gps = sat(System::Gps, 1);
         let (sf1, sf2, sf3, _) = sample_words();
         let mut decoder = GpsLnav::new();
         decoder.push(gps, &sf1, now());
@@ -698,6 +698,22 @@ mod tests {
         only_glonass.systems = vec![System::Glonass];
         assert_eq!(counts(&only_glonass, &[NavFileKind::Mixed], &gps), [0]);
         assert_eq!(counts(&only_glonass, &[NavFileKind::Mixed], &glonass), [1]);
+    }
+
+    #[test]
+    fn an_sbas_kepler_record_writes_nothing() {
+        // The SBAS branch of `convnav` (`src/convrnx.c:1142-1151`) has no input: an
+        // `Ephemeris` of an SBAS satellite gives no error and no text.
+        let event = NavEvent::Ephemeris(kepler_record(System::Sbas, 120));
+        let cases = [
+            (211, vec![NavFileKind::Mixed, NavFileKind::Sbas]),
+            (304, vec![NavFileKind::Mixed]),
+        ];
+        for (version, kinds) in cases {
+            for row in run(&options(version), &kinds, Some(now()), &event) {
+                assert_eq!((row.1, row.2), (0, 0), "{version} {:?}", row.0);
+            }
+        }
     }
 
     #[test]
