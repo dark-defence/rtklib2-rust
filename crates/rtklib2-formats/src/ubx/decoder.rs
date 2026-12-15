@@ -433,6 +433,55 @@ mod tests {
         assert_eq!((stats.bad_messages, stats.dropped_subframes), (5, 0));
     }
 
+    /// An SBAS RXM-SFRB frame before the first epoch waits (KD-UD1). The epoch frame then
+    /// gives two events: the SBAS message, then the epoch. A frame whose CRC does not match
+    /// gives no event and counts in `bad_messages`. Source of the words: the first SBAS frame
+    /// of the public log `testdata/raw/ubx_20080526.ubx` (week 1481, iTOW 107964999 ms) and
+    /// line 1 of the C log `testdata/reference/ubx_20080526.sbs`; the bad frame has word 7
+    /// with the CRC bit 0 flipped.
+    #[test]
+    fn sbas_rxm_sfrb_waits_and_gives_the_message() {
+        let words = [
+            0x5309_9FFD,
+            0xFFDF_FDFF,
+            0xC005_FFDF,
+            0xFDFF_FFF5,
+            0xFFDF_FC00,
+            0x5FFF_FBB9,
+            0xFBB9_BB9B,
+            0x6ED5_5323,
+            0x0000_022D,
+            0x0010_1177,
+        ];
+        let sbas_frame =
+            |words| Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(4, 129, words));
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&sbas_frame(words).unwrap(), &mut events);
+        assert!(events.is_empty(), "the message waits for the first epoch");
+        let epoch = Frame::new(
+            RxmRaw::CLASS,
+            RxmRaw::ID,
+            raw_payload(107_964_999, 1481, &[rec(5)]),
+        )
+        .unwrap();
+        decoder.push_frame(&epoch, &mut events);
+        let [
+            RawEvent::Navigation(NavEvent::SbasMessage(m)),
+            RawEvent::Epoch(_),
+        ] = events.as_slice()
+        else {
+            panic!("expected the message and the epoch, got {events:?}");
+        };
+        assert_eq!((m.week, m.tow, m.prn, m.msg[0]), (1481, 107_965, 129, 0x53));
+        events.clear();
+        let mut bad = words;
+        bad[7] ^= 1;
+        decoder.push_frame(&sbas_frame(bad).unwrap(), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 1);
+    }
+
     /// The forwarder gives the value of the SFRBX decoder, after the first epoch only
     /// (KD-UD1). Pages: Galileo satellite 5, six pages of the test encoder, `sigId` 0 (C
     /// decodes every `sigId` other than 3 and 8 as I/NAV). The test proves the forwarding
