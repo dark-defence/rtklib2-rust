@@ -200,6 +200,29 @@ mod tests {
     }
 
     #[test]
+    fn the_guard_uses_the_option_tolerance() {
+        // `tend->time&&timediff(time,*tend)<-opt->ttol` (`1207`): with a tolerance of 1.5 s a
+        // message 1 s before the last one is no duplicate.
+        let mut options = options(304);
+        options.tolerance = 1.5;
+        let found = run(
+            &options,
+            &[],
+            true,
+            &[sent(108_010, 137), sent(108_009, 137)],
+        );
+        assert_eq!(log_tows(&found.log), [108_010, 108_009]);
+        options.tolerance = 0.005;
+        let found = run(
+            &options,
+            &[],
+            true,
+            &[sent(108_010, 137), sent(108_009, 137)],
+        );
+        assert_eq!(log_tows(&found.log), [108_010]);
+    }
+
+    #[test]
     fn a_prn_outside_both_ranges_gives_nothing() {
         // `1210-1221`: PRN 120 to 158 and 183 to 191 only.
         let options = options(304);

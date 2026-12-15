@@ -1223,13 +1223,13 @@ fn glonass_record_gates_and_kinds() {
     ));
 }
 
-/// A made-up SBAS record: `t0` and `tof` 06:00:00 (time of week 108000), URA index 15
-/// (8192 m), unhealthy.
+/// A made-up SBAS record: `t0` 06:00:00 (time of week 108000), `tof` 24 s later (time of
+/// week 108024), URA index 15 (8192 m), unhealthy.
 fn made_up_sbas() -> SbasEphemeris {
     SbasEphemeris {
         satellite: convbin::satellite(System::Sbas, 137),
         t0: toc(),
-        tof: toc(),
+        tof: toc() + 24.0,
         sva: 15,
         svh: 1,
         position: [2000.0, -1000.0, 500.0],
@@ -1247,10 +1247,12 @@ fn sbas_text(header: &NavHeader, eph: &SbasEphemeris) -> (bool, String) {
 }
 
 // Text of the values of the SBAS tests, from the formula of `outnavf_n` and the lines of
-// `outrnxhnavb` (`src/rinex.c:3064-3084`): af0 0.5 (HALF), af1 (F1), time of week 108000
-// (TOES); position / 1E3: 2 (TWO), -1 (NEG_ONE), 0.5 (HALF); velocity / 1E3: 1 (ONE),
-// -0.5 (NEG_HALF), 0.25 (QUARTER); acceleration 0 (ZERO); health 1 (ONE); URA index 15
-// gives 8192 (`uravalue`, `src/rinex.c:204-207`): e = 4, digits 8.192e11.
+// `outrnxhnavb` (`src/rinex.c:3064-3084`): af0 0.5 (HALF), af1 (F1), time of week of
+// `tof` 108024 (TOF_SBAS: e = 6, digits 1.08024e11); position / 1E3: 2 (TWO), -1
+// (NEG_ONE), 0.5 (HALF); velocity / 1E3: 1 (ONE), -0.5 (NEG_HALF), 0.25 (QUARTER);
+// acceleration 0 (ZERO); health 1 (ONE); URA index 15 gives 8192 (`uravalue`,
+// `src/rinex.c:204-207`): e = 4, digits 8.192e11.
+const TOF_SBAS: &str = "  .108024000000D+06";
 const URA_8192: &str = "  .819200000000D+04";
 
 #[test]
@@ -1283,7 +1285,7 @@ fn header_of_the_sbas_file() {
 fn sbas_record_text() {
     // By hand from `src/rinex.c:3051-3086`.
     let v3 = lines(&[
-        join(&["S37 2008 05 26 06 00 00", HALF, F1, TOES]),
+        join(&["S37 2008 05 26 06 00 00", HALF, F1, TOF_SBAS]),
         join(&[SEP4, TWO, ONE, ZERO, ONE]),
         join(&[SEP4, NEG_ONE, NEG_HALF, ZERO, URA_8192]),
         join(&[SEP4, HALF, QUARTER, ZERO, ZERO]),
@@ -1299,7 +1301,7 @@ fn sbas_record_text() {
     // Version 2 form: PRN less 100, year of 2 digits, second with 1 decimal, 3 blanks.
     let h = header(211, NavFileKind::Sbas, &ALL_SYSTEMS);
     let v2 = lines(&[
-        join(&["37 08 05 26 06 00 00.0", HALF, F1, TOES]),
+        join(&["37 08 05 26 06 00 00.0", HALF, F1, TOF_SBAS]),
         join(&[SEP3, TWO, ONE, ZERO, ONE]),
         join(&[SEP3, NEG_ONE, NEG_HALF, ZERO, URA_8192]),
         join(&[SEP3, HALF, QUARTER, ZERO, ZERO]),
@@ -1351,8 +1353,9 @@ fn sbas_record_gates_and_kinds() {
     // `(satsys&navsys)!=SYS_SBS` (`src/rinex.c:3049`): SBAS not in the systems.
     let h = header(304, NavFileKind::Sbas, &[System::Gps]);
     assert_eq!(sbas_text(&h, &eph), (false, String::new()));
-    // KD-NW1 of `rinex::write_nav`: the version check comes first.
-    let h = header(400, NavFileKind::Mixed, &ALL_SYSTEMS);
+    // KD-NW1 of `rinex::write_nav`: the version check comes first, before the kind check
+    // (a GLONASS file takes no SBAS record).
+    let h = header(400, NavFileKind::Glonass, &ALL_SYSTEMS);
     assert!(matches!(
         write_sbas_ephemeris(&mut out, &h, &eph),
         Err(Error::UnsupportedVersion { .. })
