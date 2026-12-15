@@ -108,7 +108,9 @@ pub struct RinexOutputs<'a> {
     /// The navigation files with their kind. A kind occurs at most once.
     pub navigation: Vec<(NavFileKind, &'a mut dyn io::Write)>,
     /// The SBAS message log (C `ofp[8]`, `-s`): one line for each SBAS message that passes
-    /// the screen (`sbsoutmsg`, `src/sbas.c:593-602`); `None`: none.
+    /// the screen, the hand-over guard, the PRN test and the exclusion of `convsbs`
+    /// (`src/convrnx.c:1204-1228`); line of `sbsoutmsg` (`src/sbas.c:593-602`). `None`:
+    /// none.
     pub sbas_log: Option<&'a mut dyn io::Write>,
 }
 
@@ -217,11 +219,11 @@ fn write_headers(
 /// read (`src/convrnx.c:1399`). The decoder starts with the first time of pass 1
 /// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
 /// each input to its end or to the end time (`src/convrnx.c:1408`); the next input goes on
-/// with the state of the decoder. SBAS messages give a line in [`RinexOutputs::sbas_log`]
-/// and, for a new ephemeris of message type 9, a record in the navigation file of the version
-/// (C `convsbs`, `src/convrnx.c:1194-1241`). After a write error the outputs hold the text
-/// written so far; at the end they are flushed. The counts say which files C removes (see
-/// [`WriteCounts`]).
+/// with the state of the decoder. SBAS messages that pass these tests give a line in
+/// [`RinexOutputs::sbas_log`] and, for a new ephemeris of message type 9, a record in the
+/// navigation file of the version (C `convsbs`, `src/convrnx.c:1194-1241`). After a write
+/// error the outputs hold the text written so far; at the end they are flushed. The counts
+/// say which files C removes (see [`WriteCounts`]).
 ///
 /// # Errors
 ///

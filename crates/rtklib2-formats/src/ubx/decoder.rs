@@ -218,8 +218,8 @@ impl UbxDecoder {
         self.sfrbx.galileo_ionosphere()
     }
 
-    /// Sets the time that the next SFRBX and RXM-SFRB messages take until the next epoch, as
-    /// C `open_strfile` does for the converter (`str->raw.time=str->time`,
+    /// Sets the time that the next SFRBX and RXM-SFRB messages take until the next epoch,
+    /// as C `open_strfile` does for the converter (`str->raw.time=str->time`,
     /// `src/convrnx.c:322`). With messages in the waiting queue it does nothing: they keep
     /// the time of the first epoch (KD-UD1).
     pub(crate) fn set_time(&mut self, time: Time) {
