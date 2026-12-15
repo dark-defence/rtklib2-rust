@@ -2101,6 +2101,7 @@ fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
             Some(&RtkEvent::TooFewDoubleDifferences { count: 3 })
         );
         assert_eq!(rtk.double_differences().len(), 3);
-        assert_eq!(rtk.baseline_residuals().len(), rows); // 1 row with the constraint (C counts it, the port does not), 0 without
+        // 1 row with the constraint (C counts it, the port does not), 0 without
+        assert_eq!(rtk.baseline_residuals().len(), rows);
     }
 }
