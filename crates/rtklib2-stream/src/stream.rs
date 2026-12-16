@@ -855,6 +855,76 @@ mod tests {
         }
     }
 
+    // The file options of an output through `open_stream` (C `openfile_`,
+    // `src/stream.c` lines 628-674; `writefile` lines 921-942): with `::T` a write of 0
+    // bytes adds the record (tick 0, position 0) to a tag file of 76 + 8 bytes; with
+    // `::T::P=8` a write of 2 bytes adds a record of 12 bytes with the position 2.
+    // `::+` and `::x` act only in the replay of an input (lines 841 and 848): such an
+    // output is a plain file.
+    #[test]
+    fn file_options_of_an_output_open() {
+        use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, PositionSize, decode_record};
+        use test_support::Temp;
+        // The tag file: position size, file length, position of the record.
+        type TagFile = Option<(PositionSize, usize, u64)>;
+        let folder = Temp::new("output-options");
+        let base = folder.text().to_owned();
+        let utc = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 10.0]).expect("time");
+        let options = StreamOptions {
+            clock: Clock::manual(utc, 0),
+            ..StreamOptions::default()
+        };
+        let cases: [(&str, &[u8], TagFile); 4] = [
+            ("t4.ubx::T", &[], Some((PositionSize::Four, 84, 0))),
+            (
+                "t8.ubx::T::P=8",
+                &[1, 2],
+                Some((PositionSize::Eight, 88, 2)),
+            ),
+            ("s.ubx::+5", &[1, 2], None),
+            ("x.ubx::x2", &[1, 2], None),
+        ];
+        for (name, data, tag) in cases {
+            let text = format!("{base}/{name}");
+            let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+            let mut stream = open_stream(&path, Direction::Output, &options).expect(&text);
+            assert_eq!(stream.write(data).unwrap(), data.len(), "{text}");
+            let file = name.split("::").next().unwrap();
+            assert_eq!(std::fs::read(folder.0.join(file)).unwrap(), data, "{text}");
+            let tag_file = folder.0.join(format!("{file}.tag"));
+            match tag {
+                Some((size, len, position)) => {
+                    let bytes = std::fs::read(&tag_file).unwrap();
+                    assert_eq!(bytes.len(), len, "{text}");
+                    let record = decode_record(&bytes[ENCODED_HEADER_LEN..], size).unwrap();
+                    assert_eq!((record.tick, record.position), (0, position), "{text}");
+                }
+                None => assert!(!tag_file.exists(), "{text}"),
+            }
+        }
+    }
+
+    // `::+`, `::x` and `::P` of an input act only with its time tag file (C `readfile`,
+    // `src/stream.c` lines 841, 848 and 855): without `::T` the file reads as a plain
+    // file.
+    #[test]
+    fn file_options_of_an_input_without_tag_open() {
+        use test_support::Temp;
+        let folder = Temp::new("input-options");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        std::fs::write(folder.0.join("in.ubx"), [9u8, 8, 7]).unwrap();
+        let base = folder.text().to_owned();
+        for option in ["::+5", "::x2", "::P=8"] {
+            let text = format!("{base}/in.ubx{option}");
+            let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
+            let mut stream =
+                open_stream(&path, Direction::Input, &StreamOptions::default()).expect(&text);
+            let mut buffer = [0u8; 8];
+            assert_eq!(stream.read(&mut buffer).unwrap(), 3, "{text}");
+            assert_eq!(buffer[..3], [9, 8, 7], "{text}");
+        }
+    }
+
     // KD-S7 to KD-S9: the kept failure gives the kind and the text of the first
     // error each time, and the display of a later error equals the display of the
     // first one.
