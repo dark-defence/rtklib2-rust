@@ -603,7 +603,7 @@ fn b_block_name_adds_the_suffix() {
 #[test]
 fn premise_keeps_the_place_and_text_of_the_caller() {
     let (line, result) = (line!(), local_record::premise(false, "made up text"));
-    let skip = result.err().expect("the premise does not hold");
+    let skip = result.expect_err("the premise does not hold");
     assert_eq!(skip.line(), line);
     assert!(skip.file().ends_with("local_testdata.rs"));
     assert_eq!(skip.why(), "made up text");
