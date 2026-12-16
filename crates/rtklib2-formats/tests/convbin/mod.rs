@@ -78,9 +78,13 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
-use rtklib2_formats::convert::options::ConvertInput;
+use rtklib2_formats::convert::obstypes::ObsKinds;
+use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
+use rtklib2_formats::convert::scan::scan;
+use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::navmsg::sbas::SbasMessage;
+use rtklib2_formats::rinex::NavFileKind;
 use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
 use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
@@ -3465,6 +3469,86 @@ impl ConvertInput for FileInput {
 
     fn open(&self) -> io::Result<Box<dyn Read + '_>> {
         Ok(Box::new(File::open(&self.path)?))
+    }
+}
+
+/// The program text of the stored C files (`PRGNAME`, `VER_RTKLIB`, `PATCH_LEVEL`).
+pub const PROGRAM: &str = "CONVBIN EX 2.5.1";
+
+/// A time of the public log, GPS time (`-ts` and `-te` are read as GPS time).
+pub fn at(hour: f64, minute: f64, second: f64) -> Time {
+    Time::from_calendar([2008.0, 5.0, 26.0, hour, minute, second]).unwrap()
+}
+
+/// The options of every run: `-od -os -oi`, the program text of `convbin`.
+pub fn run_options(version: u16) -> ConvertOptions {
+    let mut options = ConvertOptions::default();
+    options.version = version;
+    options.program = PROGRAM.to_string();
+    options.kinds = ObsKinds::new(true, true, true, true);
+    options.ionosphere = true;
+    options
+}
+
+/// What pass 2 wrote.
+pub struct Written {
+    pub observation: String,
+    /// The text of each navigation output, in the order of the kinds.
+    pub navigation: Vec<String>,
+    /// The text of the SBAS message log; `None` when no log was given.
+    pub log: Option<String>,
+    pub counts: WriteCounts,
+}
+
+/// Pass 1 and pass 2 for the inputs, with one output for each navigation kind and the
+/// SBAS message log when `with_log` is set.
+pub fn written_files_of(
+    inputs: &[&dyn ConvertInput],
+    options: &ConvertOptions,
+    kinds: &[NavFileKind],
+    with_log: bool,
+) -> Written {
+    let result = scan(inputs, InputFormat::Ubx, options).expect("scan");
+    let mut obs = Vec::new();
+    let mut navs: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
+    let mut sbas_log = Vec::new();
+    let mut outputs = RinexOutputs::new();
+    outputs.observation = Some(&mut obs);
+    for (kind, nav) in kinds.iter().zip(navs.iter_mut()) {
+        outputs.navigation.push((*kind, nav));
+    }
+    if with_log {
+        outputs.sbas_log = Some(&mut sbas_log);
+    }
+    let counts = write_rinex(inputs, &result, &mut outputs).expect("write");
+    drop(outputs);
+    let text = |bytes| String::from_utf8(bytes).expect("text");
+    Written {
+        observation: text(obs),
+        navigation: navs.into_iter().map(text).collect(),
+        log: with_log.then(|| text(sbas_log)),
+        counts,
+    }
+}
+
+/// The line of a text, from 1, for a failure message of public data.
+pub fn line_of(text: &str, number: usize) -> &str {
+    number
+        .checked_sub(1)
+        .and_then(|index| text.split('\n').nth(index))
+        .unwrap_or("")
+}
+
+/// An input over bytes in memory.
+pub struct Bytes(pub Vec<u8>);
+
+impl ConvertInput for Bytes {
+    fn name(&self) -> &str {
+        "cut.ubx"
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(self.0.as_slice()))
     }
 }
 
