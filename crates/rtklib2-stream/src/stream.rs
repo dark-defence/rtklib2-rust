@@ -53,22 +53,22 @@
 //!   bytes may be written before the `Err`.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP server and caster, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and
-//! a file path with a time keyword (`%Y`, `%h` and the others of
-//! `rtklib2_formats::keywords::has_time_keyword`).
+//! NTRIP server and caster, UDP, the swap of output files (`::S`) and the replay of an
+//! input file by its time tag file (`::T` of an input).
 
 use std::io;
 use std::time::{Duration, Instant};
+
+use rtklib2_core::time::Time;
 
 use crate::Error;
 use crate::clock::Clock;
 use crate::file::FileStream;
 use crate::ntrip::NtripClientStream;
-use crate::path::{Direction, StreamPath, parse_file_path, without_user_part};
+use crate::path::{Direction, StreamPath, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
-use rtklib2_formats::keywords::has_time_keyword;
 
 /// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
 const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
@@ -178,9 +178,8 @@ pub trait ByteStream: Send {
 /// Options of the streams (C `strsetopt`, `src/stream.c` lines 3099-3122).
 ///
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
-/// that is under its limit. The file kinds of this crate version use no option yet; the
-/// TCP kinds use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of
-/// [`tcp`](crate::tcp)).
+/// that is under its limit. The file kinds use `clock`; the TCP kinds use `timeout`
+/// and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
@@ -199,9 +198,10 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin.
     pub swap_margin: Duration,
-    /// Clock of the streams that share this value: clones share it. C has one clock for
-    /// the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when
-    /// they share one clock.
+    /// Clock of the streams that share this value: clones share it. File streams take
+    /// the time of file names and of time tag files from it. C has one clock for the
+    /// program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when they
+    /// share one clock.
     pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
@@ -295,11 +295,11 @@ impl StreamOptions {
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file has
-///   an option other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file
-///   path has a time keyword.
-/// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
-///   the serial port cannot be opened, or the TCP server address cannot be bound.
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file
+///   path has the swap option `::S`, or an input file path has `::T`.
+/// - [`Error::Open`]: an input file is missing, a folder, a file or a time tag file
+///   cannot be made, or the serial port cannot be opened, or the TCP server address
+///   cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
@@ -327,22 +327,32 @@ pub fn open_stream(
     direction: Direction,
     options: &StreamOptions,
 ) -> Result<Box<dyn ByteStream>, Error> {
+    // C replaces the time keywords of a file path with the time of the open (`reppath`,
+    // `src/stream.c` lines 613 and 733), in GPS time.
+    open_stream_at(path, direction, options, options.clock.now().utc_to_gps())
+}
+
+/// [`open_stream`] with the time that the keywords of a file path take.
+pub(crate) fn open_stream_at(
+    path: &StreamPath,
+    direction: Direction,
+    options: &StreamOptions,
+    keyword_time: Time,
+) -> Result<Box<dyn ByteStream>, Error> {
     match path {
         StreamPath::File(file) => {
-            // `file.path` holds no `::` (the parser cuts the text at the first `::`, as
-            // C `openfile` line 719), so `parse_file_path` of it gives the defaults. A
-            // field off its default is a file option.
-            if *file != parse_file_path(&file.path)? {
-                return Err(Error::Unsupported("file options"));
+            if file.swap_hours.is_some() {
+                return Err(Error::Unsupported("file swap"));
             }
-            // C replaces the time keywords with the time of the open (`reppath`,
-            // `src/stream.c` line 613); that needs the clock. `%r` and `%b` stay as
-            // they are, as in C (empty rover and base, `src/rtkcmn.c` lines
-            // 3520-3521).
-            if has_time_keyword(&file.path) {
-                return Err(Error::Unsupported("path keywords"));
+            if direction == Direction::Input && file.time_tag {
+                return Err(Error::Unsupported("file replay"));
             }
-            Ok(Box::new(FileStream::open(&file.path, direction)?))
+            Ok(Box::new(FileStream::open_with(
+                file,
+                direction,
+                options,
+                keyword_time,
+            )?))
         }
         StreamPath::Stdio => match direction {
             Direction::Input => Ok(Box::new(StdinStream::new()?)),
@@ -824,11 +834,8 @@ mod tests {
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
             ("udpsvr://:5000", Direction::Input, "udpsvr"),
             ("udpcli://host:5000", Direction::Output, "udpcli"),
-            ("file://a::T", Direction::Input, "file options"),
-            ("file://a::S=1", Direction::Output, "file options"),
-            ("a::+5", Direction::Input, "file options"),
-            ("a::x2", Direction::Input, "file options"),
-            ("a::P=8", Direction::Input, "file options"),
+            ("file://a::T", Direction::Input, "file replay"),
+            ("file://a::S=1", Direction::Output, "file swap"),
         ];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);
@@ -873,24 +880,31 @@ mod tests {
         assert_eq!(other.text(), Some("stream not supported yet: x"));
     }
 
-    // A time keyword in a file path is refused; no file is made. `%r` is no time
-    // keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521).
+    // A time keyword in a file path takes the time of the clock at the open (C `reppath`,
+    // `src/stream.c` line 613; the open time is GPS time, line 733). `%r` is no time
+    // keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521). Expected name: the
+    // GPS time 2008/05/26 05:59:24 written out by hand.
     #[test]
-    fn file_path_with_time_keyword_is_refused() {
+    fn file_path_with_time_keyword_opens() {
         use test_support::Temp;
         let folder = Temp::new("keywords");
-        let options = StreamOptions::default();
+        let gps = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 24.0]).expect("time");
+        let options = StreamOptions {
+            clock: Clock::manual(gps.gps_to_utc(), 0),
+            ..StreamOptions::default()
+        };
         let base = folder.text().to_owned();
-        for direction in [Direction::Input, Direction::Output] {
-            let text = format!("{base}/a_%Y.bin");
-            let (path, _) = crate::path::parse_stream(&text, direction).expect(&text);
-            match open_stream(&path, direction, &options) {
-                Err(Error::Unsupported(name)) => assert_eq!(name, "path keywords"),
-                Err(other) => panic!("unexpected {other:?}"),
-                Ok(_) => panic!("opened"),
-            }
-        }
-        assert!(!folder.0.exists(), "a folder or file was made");
+        let text = format!("{base}/a_%Y%m%d_%h%M%S.bin");
+        let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+        let mut stream = open_stream(&path, Direction::Output, &options).expect("open");
+        stream.write(&[1, 2]).unwrap();
+        let name = folder.0.join("a_20080526_055924.bin");
+        assert_eq!(std::fs::read(&name).unwrap(), [1, 2]);
+        let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
+        let mut stream = open_stream(&path, Direction::Input, &options).expect("open");
+        let mut buffer = [0u8; 4];
+        assert_eq!(stream.read(&mut buffer).unwrap(), 2);
+        assert_eq!(buffer[..2], [1, 2]);
         let text = format!("{base}/b_%r.bin");
         let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
         let mut stream = open_stream(&path, Direction::Output, &options).expect("open");

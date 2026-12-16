@@ -10,7 +10,8 @@
 //! or output, a serial port, a TCP server, a TCP client or an NTRIP client.
 //! [`ntrip`] has the NTRIP 1.0 client, also as a stream. [`tcp`] has the TCP server and
 //! client streams. [`server`] has the stream server: one input, up to four outputs,
-//! logs and relay back. [`clock`] reads the system clock as a time in UTC.
+//! logs and relay back. [`clock`] has the clock of the streams: the time in UTC with
+//! an offset, and a tick in milliseconds.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of

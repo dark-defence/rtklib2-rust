@@ -1,11 +1,11 @@
-//! A plain file as a byte stream.
+//! A file as a byte stream.
 //!
-//! Port of the plain-file part of C `openfile_`, `readfile`, `writefile` and
-//! `statefile` (`src/stream.c` lines 591-676, 817-886, 888-960 and 786). The file
-//! options (time tag file, start, speed, swap) and path keywords are not ported yet:
-//! C also removes an old `<path>.tag` file when it opens a file for output without
-//! `::T` (lines 669-674), and the port does not yet. Known differences from C: KD-S4
-//! and KD-S9 in the [module documentation of `stream`](crate::stream).
+//! Port of C `openfile_`, `readfile`, `writefile` and `statefile` (`src/stream.c`
+//! lines 591-676, 817-886, 888-960 and 786). A path of a stream has the keywords of
+//! the time of its open (line 613). An output file made from a parsed path has the file
+//! options of its output side: the time tag file (`::T`, `::P=`) and the removal of an
+//! old tag file; that code is in the module `file_write`. Known differences from C:
+//! KD-S4 and KD-S9 in the [module documentation of `stream`](crate::stream).
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
@@ -16,9 +16,10 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 
 use crate::Error;
-use crate::path::Direction;
+use crate::file_write::OutputFile;
+use crate::path::{Direction, FilePath};
 use crate::read_result::map_read_result;
-use crate::stream::{Activity, ByteStream, Failure, StreamState};
+use crate::stream::{Activity, ByteStream, Failure, StreamOptions, StreamState};
 
 /// Message at the end of a file (C `readfile` line 882 sets `end`; KD-S4).
 const END_TEXT: &str = "end of file";
@@ -33,11 +34,20 @@ const END_TEXT: &str = "end of file";
 /// holds them.
 #[derive(Debug)]
 pub struct FileStream {
-    file: File,
+    handle: Handle,
     direction: Direction,
     activity: Activity,
     failure: Failure,
     at_end: bool,
+}
+
+/// The open file of a stream.
+#[derive(Debug)]
+enum Handle {
+    /// A file with no file option.
+    Plain(File),
+    /// An output file with path keywords and file options.
+    Output(OutputFile),
 }
 
 /// The name of a file at its open: `path` with the time keywords of `keyword_time` (C
@@ -73,8 +83,8 @@ impl FileStream {
     /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),
     /// then makes the file or empties an old one (C `fopen` mode `wb`, line 619).
     ///
-    /// Path keywords are not replaced and an old `.tag` file is not removed yet (C
-    /// lines 613, 669-674).
+    /// Path keywords are not replaced and no `.tag` file is touched: this is the open
+    /// of a path with no keyword and no file option.
     ///
     /// # Errors
     ///
@@ -89,13 +99,45 @@ impl FileStream {
             Direction::Input => File::open(path).map_err(open_error)?,
             Direction::Output => create_with_folder(path).map_err(open_error)?,
         };
-        Ok(FileStream {
-            file,
+        Ok(FileStream::new(Handle::Plain(file), direction))
+    }
+
+    /// Opens the file of a parsed path with its file options (C `openfile_`,
+    /// `src/stream.c` lines 591-676). The name has the keywords of `keyword_time` (GPS
+    /// time). An output gets its time tag file and removes an old one (see
+    /// `OutputFile::open`); its tick and time come from `options.clock`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Open`] with the file name when the name cannot be made, the file cannot
+    /// be opened, or the tag file cannot be made.
+    pub(crate) fn open_with(
+        file: &FilePath,
+        direction: Direction,
+        options: &StreamOptions,
+        keyword_time: Time,
+    ) -> Result<FileStream, Error> {
+        let handle = match direction {
+            Direction::Input => {
+                let name = open_name(&file.path, keyword_time)?;
+                let input = File::open(&name).map_err(|error| Error::Open { path: name, error })?;
+                Handle::Plain(input)
+            }
+            Direction::Output => {
+                Handle::Output(OutputFile::open(file, &options.clock, keyword_time)?)
+            }
+        };
+        Ok(FileStream::new(handle, direction))
+    }
+
+    fn new(handle: Handle, direction: Direction) -> FileStream {
+        FileStream {
+            handle,
             direction,
             activity: Activity::default(),
             failure: Failure::default(),
             at_end: false,
-        })
+        }
     }
 }
 
@@ -225,7 +267,10 @@ impl ByteStream for FileStream {
         if self.at_end {
             return Ok(0);
         }
-        match map_read_result(buffer.len(), self.file.read(buffer), END_TEXT) {
+        let Handle::Plain(file) = &mut self.handle else {
+            return Ok(0);
+        };
+        match map_read_result(buffer.len(), file.read(buffer), END_TEXT) {
             Ok(count) => {
                 self.activity.moved(count);
                 Ok(count)
@@ -245,10 +290,14 @@ impl ByteStream for FileStream {
             return Ok(0);
         }
         self.failure.check()?;
-        match self.file.write_all(bytes) {
-            Ok(()) => {
-                self.activity.moved(bytes.len());
-                Ok(bytes.len())
+        let written = match &mut self.handle {
+            Handle::Plain(file) => file.write_all(bytes).map(|()| bytes.len()),
+            Handle::Output(output) => output.write(bytes),
+        };
+        match written {
+            Ok(count) => {
+                self.activity.moved(count);
+                Ok(count)
             }
             Err(error) => Err(self.failure.keep(Error::Io(error))),
         }
