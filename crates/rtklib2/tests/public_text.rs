@@ -23,6 +23,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod common;
+
+use common::{CRATES_DIR, is_rust_source, root, walk};
+
 /// This file. Its tables hold the words of rules G1 to G9, so their walk leaves it out.
 /// The wide walk reads it: its made-up hits of G10 to G12 are built at run time.
 const GUARD_FILE: &str = "crates/rtklib2/tests/public_text.rs";
@@ -39,12 +43,6 @@ const FIXED_FILES: [&str; 5] = [
 /// Folder that is scanned whole (every file).
 const ALL_FILES_DIR: &str = ".github";
 
-/// Folder that is scanned for Rust sources and `Cargo.toml` files.
-const CRATES_DIR: &str = "crates";
-
-/// Folder name that the walk never enters (build output).
-const SKIPPED_DIR: &str = "target";
-
 /// Root files that the wide walk always reads. A missing one fails the test.
 const WIDE_FIXED_FILES: [&str; 6] = [
     "README.md",
@@ -56,14 +54,7 @@ const WIDE_FIXED_FILES: [&str; 6] = [
 ];
 
 /// Folders that the wide walk reads whole.
-const WIDE_DIRS: [&str; 3] = [".github", "crates", "testdata"];
-
-/// Output folders of the fuzz tool, skipped by exact path (not in Git).
-const SKIPPED_PATHS: [&str; 3] = [
-    "crates/rtklib2-fuzz/corpus",
-    "crates/rtklib2-fuzz/artifacts",
-    "crates/rtklib2-fuzz/coverage",
-];
+const WIDE_DIRS: [&str; 3] = [ALL_FILES_DIR, CRATES_DIR, "testdata"];
 
 /// Folder of fuzzer inputs: bytes made by a tool, never read for text.
 const FUZZ_INPUT_DIR: &str = "testdata/fuzz";
@@ -74,39 +65,6 @@ const MADE_UP_CREDENTIAL: &str = "dXNlcjpwdw==";
 /// Name of a manifest file.
 const MANIFEST: &str = "Cargo.toml";
 
-/// Workspace root, as in the other tests of this crate.
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-}
-
-/// Adds the files below `rel` (a path with `/`) that `keep` accepts; it does not enter a
-/// folder named `target` or a path of `SKIPPED_PATHS`. A folder that cannot be read fails
-/// the test. The order of `out` is not fixed; the caller sorts it.
-fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
-    let dir = root.join(rel);
-    let names: Vec<(String, bool)> = fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("cannot read folder {}: {e}", dir.display()))
-        .map(|entry| {
-            let entry = entry.expect("folder entry");
-            let kind = entry.file_type().expect("file type");
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (name, kind.is_dir())
-        })
-        .collect();
-    for (name, is_dir) in names {
-        let child = format!("{rel}/{name}");
-        if is_dir {
-            if name != SKIPPED_DIR && !SKIPPED_PATHS.contains(&child.as_str()) {
-                walk(root, &child, keep, out);
-            }
-        } else if keep(&name) {
-            out.push(child);
-        }
-    }
-}
-
 /// Every name is kept.
 fn keep_all(_name: &str) -> bool {
     true
@@ -114,7 +72,7 @@ fn keep_all(_name: &str) -> bool {
 
 /// Rust sources and manifests.
 fn keep_sources(name: &str) -> bool {
-    name.ends_with(".rs") || name == MANIFEST
+    is_rust_source(name) || name == MANIFEST
 }
 
 /// A folder to walk, with the filter of its file names.
@@ -196,7 +154,7 @@ const LOCAL_NAMES: [&str; 6] = [
 ];
 
 /// Start byte of a comment line in `.gitignore`.
-const COMMENT_START: u8 = b'#';
+const GITIGNORE_COMMENT_START: u8 = b'#';
 
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -369,7 +327,7 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     for (index, raw) in text.split('\n').enumerate() {
         // Same line text for LF and CR LF files. No hit changes: a CR is no word byte.
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if path == ".gitignore" && line.as_bytes().first() != Some(&COMMENT_START) {
+        if path == ".gitignore" && line.as_bytes().first() != Some(&GITIGNORE_COMMENT_START) {
             continue;
         }
         let low = line.to_ascii_lowercase();
