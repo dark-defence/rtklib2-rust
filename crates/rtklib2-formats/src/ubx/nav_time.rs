@@ -28,6 +28,9 @@
 //!   in `bad_messages`). C has no length test and reads the bytes of its buffer after
 //!   the payload (`src/rcv/ublox.c:559-562`, `578-581`). A longer payload is accepted;
 //!   the bytes after byte 11 are ignored.
+//! - KD-NT2. `iTOW` stays an unsigned value. C keeps it in an `int`
+//!   (`src/rcv/ublox.c:552`, `570`), so a value of 2^31 ms or more, far above one week,
+//!   gives a negative time in C.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;

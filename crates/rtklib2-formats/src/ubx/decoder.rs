@@ -55,16 +55,17 @@
 //!   RAWX sets it, `src/rcv/ublox.c:544`; RXM-RAW, `src/rcv/ublox.c:373`; NAV-SOL and
 //!   NAV-TIMEGPS, `563`, `582`); while it is 0, C gives no SBAS message of RXM-SFRB
 //!   (`src/sbas.c:912`). C also moves `raw->time` in the TRK frames (`decode_trkmeas`,
-//!   `decode_trkd5`; `722`, `837`); this decoder reads none of them, so a later message
-//!   keeps the last time. C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer
-//!   clock, `src/rcvraw.c:1084`). Values that C takes from `raw->time` can differ in
-//!   `rtksvr` and after such a TRK frame, also between two epochs: GLONASS `tof`
-//!   (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`, `src/rcv/ublox.c:880`), SBAS week
-//!   and time of week (`src/sbas.c:913-914`, `src/rcv/ublox.c:1177`, `1308`). C cuts the
-//!   SBAS time to whole seconds (RXM-SFRB: `(int)(t+0.025)`, `src/sbas.c:914`; SFRBX:
-//!   `(int)(t-1)`, `src/rcv/ublox.c:1177`), so a TRK time that cuts to another second than
-//!   the last time moves the time of week by 1 s; in the converter that is the time of
-//!   week of the SBAS log line and the `tof` of the SBAS record.
+//!   `decode_trkd5`; `src/rcv/ublox.c:722`, `837`); this decoder reads none of them, so
+//!   a later message keeps the last time. C GPS LNAV week reads no `raw->time`
+//!   (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`). Values that C takes from
+//!   `raw->time` can differ in `rtksvr` and after such a TRK frame, also between two
+//!   epochs: GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`,
+//!   `src/rcv/ublox.c:880`), SBAS week and time of week (`src/sbas.c:913-914`,
+//!   `src/rcv/ublox.c:1177`, `1308`). C cuts the SBAS time to whole seconds (RXM-SFRB:
+//!   `(int)(t+0.025)`, `src/sbas.c:914`; SFRBX: `(int)(t-1)`, `src/rcv/ublox.c:1177`),
+//!   so a TRK time that cuts to another second than the last time moves the time of
+//!   week by 1 s; in the converter that is the time of week of the SBAS log line and
+//!   the `tof` of the SBAS record.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
@@ -124,8 +125,9 @@ pub struct UbxDecoder {
     reader: FrameReader,
     rawx: RawxDecoder,
     sfrbx: SfrbxDecoder,
-    /// The last time: of the last epoch or NAV-SOL or NAV-TIMEGPS message, or of
-    /// `set_time`; `None`: no time yet, so SFRBX and RXM-SFRB messages wait.
+    /// The last time: of the last epoch, of the last NAV-SOL or NAV-TIMEGPS message
+    /// with a valid time, or of `set_time`; `None`: no time yet, so SFRBX and RXM-SFRB
+    /// messages wait.
     last_time: Option<Time>,
     /// The SFRBX and RXM-SFRB messages that wait for the first time.
     waiting: VecDeque<Waiting>,
@@ -233,9 +235,9 @@ impl UbxDecoder {
     }
 
     /// Sets the time that the next SFRBX and RXM-SFRB messages take until the next epoch
-    /// or NAV-SOL or NAV-TIMEGPS message, as C `open_strfile` does for the converter
-    /// (`str->raw.time=str->time`, `src/convrnx.c:322`). With messages in the waiting queue
-    /// it does nothing: they keep the first time (KD-UD1).
+    /// or NAV-SOL or NAV-TIMEGPS message with a valid time, as C `open_strfile` does for
+    /// the converter (`str->raw.time=str->time`, `src/convrnx.c:322`). With messages in
+    /// the waiting queue it does nothing: they keep the first time (KD-UD1).
     pub(crate) fn set_time(&mut self, time: Time) {
         if self.waiting.is_empty() {
             self.last_time = Some(time);
