@@ -54,7 +54,24 @@
 //!   933-941) or, in the margin of a swap, to the old file and its time tag file (lines
 //!   927 and 945-953), and adds the record of a short write. The port gives `Err` when
 //!   such a write fails, also after the data were written, and a failed write of the
-//!   tag header is an open error with the name of the tag file.
+//!   tag header is an open error with the name of the tag file. In a replay (`::T`) C
+//!   takes a failed read of the time tag file as its end (lines 854-857) and does not
+//!   check the size of the data file that it then takes (lines 858-861); the port gives
+//!   `Err` for both, as for a failed read.
+//! - KD-S10: the limits of a replay (`::T`). C casts the target tick, `(tick - tick of
+//!   the open) * speed + start * 1000`, from `double` to `uint32_t` (`src/stream.c`
+//!   line 848): undefined for a value below 0, as with a negative speed `::x`, and for
+//!   a value past 4294967295. The port cuts it to 0 or to 4294967295, as the conversion
+//!   instruction of ARM64 does (read, not run). For a record position before the read
+//!   position C reads no byte, but it converts that difference from `long` to `int`
+//!   (lines 874-875), and more than 2 GiB before the read position the result depends
+//!   on the compiler; the port reads no byte for every such position.
+//! - KD-S11: a bad time tag file of a replay (`::T`): shorter than its header of 76
+//!   bytes, a header that does not start with `TIMETAG RTKLIB`, or a fraction of a
+//!   second that is not finite or not in 0 to 1 (KD-T3 of `rtklib2_formats::timetag`).
+//!   The open gives [`Error::Open`] with the name of the time tag file. C reads such a
+//!   header and goes on (`src/stream.c` lines 641-651); after a short header it keeps
+//!   the time of the clock and gives all bytes of the data file at once.
 //! - KD-S12: a failed open at a swap of an output file (`::S`): its data file, its time
 //!   tag file or its folder cannot be made. When the data file cannot be made, C writes
 //!   nothing at that write and at each later write (`src/stream.c` line 919) until a
@@ -69,14 +86,28 @@
 //!   `message()`, and each later `write` gives `Err`, as for KD-S9.
 //! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
 //!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
-//!   Linux, 32-bit Android) `ftell` fails past 2 GiB, and each later tag record gets
-//!   the position -1, all bits set in its 4 or 8 bytes (lines 934-941). On every system
-//!   the port writes the position that C writes where `long` has 64 bits: the true
-//!   position, cut to its low 32 bits in a record of 4 bytes (line 935).
+//!   Linux, 32-bit Android) `ftell` fails past 2 GiB: each later tag record gets the
+//!   position -1, all bits set in its 4 or 8 bytes (lines 934-941), and a replay reads
+//!   no byte past 2 GiB (lines 864 and 874). On 32-bit Linux a C build without large
+//!   file support cannot write the data file past 2 GiB at all, and the C makefile of
+//!   `str2str` asks for none (it sets no `_FILE_OFFSET_BITS=64`). On every system the
+//!   port writes and reads data past 2 GiB, with the positions that C has where `long`
+//!   has 64 bits: the true position, cut to its low 32 bits in a record of 4 bytes
+//!   (line 935).
+//! - KD-S14: the end of a replay (`::T`). After the end of its time tag file a replay
+//!   reads no record that is added to that file later, and at each read it takes the
+//!   size of the data file again as its limit, so it reads the bytes that are added to
+//!   the data file (`src/stream.c` lines 857-861). A read of the data file that ends
+//!   before the position of its record gives the bytes up to that end and the message
+//!   `end of file`, and no more byte is read until the end of the time tag file (lines
+//!   879-883). C reads both files with `fread` and keeps their end-of-file indicators:
+//!   by the C standard (C11 7.21.7.1, 7.21.8.1) a read with the indicator set gives no
+//!   byte, and only the `fseek` of lines 859-861 clears it for the data file
+//!   (7.21.9.2). Not checked by a run of C: a C library that does not keep the
+//!   indicator reads the added records and bytes.
 //!
-//! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP server and caster, UDP, and an input file path with `::T` (the replay by its
-//! time tag file).
+//! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]: NTRIP
+//! server and caster, and UDP.
 
 use std::io;
 use std::time::{Duration, Instant};

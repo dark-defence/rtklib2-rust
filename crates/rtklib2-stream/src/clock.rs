@@ -23,7 +23,9 @@
 //! monotonic clock of the Rust standard library is `CLOCK_MONOTONIC` on Linux in the
 //! Rust versions 1.89 to 1.100; the standard library does not promise it for later
 //! versions); on Windows the clock here counts a sleep of the system, and Microsoft
-//! does not say whether `timeGetTime` counts it.
+//! does not say whether `timeGetTime` counts it. A replay of a file with a time tag
+//! file paces its reads by differences of this tick (`src/stream.c` line 848), so on
+//! Windows a sleep of the system counts as replay time here.
 //!
 //! Known difference KD-CK3: C has one time offset for the whole program, and the
 //! close of each file stream resets it (`timereset` in `closefile_`, `src/stream.c`
