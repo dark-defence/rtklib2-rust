@@ -4918,16 +4918,25 @@ Run spp_sbas_ubx and spp_sbas_ubx_trace
               file gives ns 8 in every epoch.
   Not stored: <out>/spp_sbas_ubx_events.pos (header lines only, as in section 6).
 
-  Trace run:  the same command with -x 4 after the option file and -o <out>/t/spp_sbas_ubx.pos;
-              its .pos file equals the stored one (cmp status 0).
+  Trace run:  make the folder first: mkdir <out>/t. rnx2rtkp opens the trace file of the
+              output (src/postpos.c line 1065) before outhead makes the folder of the
+              output (createdir, line 1004, called at line 1145); without the folder
+              the trace goes to stderr (src/trace.c line 43). Then the same command with
+              -x 4 after the option file and -o <out>/t/spp_sbas_ubx.pos; its .pos file
+              equals the stored one (cmp status 0).
   Filter:     grep -E '^(4 readrnxobs: nobs=|4 uniqeph: n=|3 satposs : teph=)|^4 satposs: (179|187),' <out>/t/spp_sbas_ubx.pos.trace > testdata/reference/spp_sbas_ubx_trace.txt
   Stored:     testdata/reference/spp_sbas_ubx_trace.txt, the exact output of the filter,
               728 lines, 80149 bytes, SHA-256
               bcd9eb148591c9ef165d9950d1fdf0637470629e0c5ced162761bf059e12cf2a.
+  Not stored: the full trace <out>/t/spp_sbas_ubx.pos.trace (it holds run times),
+              <out>/t/spp_sbas_ubx_events.pos, and rnx2rtkp.trace in the working folder
+              (delete it after the run).
   Order and kept line kinds: as spp_gps_0759_trace of section 6, (a) to (d), with these
-  notes. (b) counts the GPS records only. The "4 satposs" lines are those of the RTKLIB
-  satellite numbers 179 and 187 (the SBAS satellites with PRN 129 and 137; satno,
-  src/rtkcmn.c lines 424 to 427): 242 blocks, each with n=11 and 2 such lines; var is
-  576.000 in each (URA index 6). The trace also holds "3 uniqseph: ns=4" and
-  "4 uniqseph: ns=4" (src/rtkcmn.c lines 3058 and 3080: the 4 SBAS records stay after
-  the sort and the removal of duplicates); the filter leaves them out.
+  notes. (b) counts the GPS records only. In (d) dts of an SBAS line has no relativity
+  correction: it is af0+af1*t of seph2pos (src/ephemeris.c line 427). The "4 satposs"
+  lines are those of the RTKLIB satellite numbers 179 and 187 (the SBAS satellites with
+  PRN 129 and 137; satno, src/rtkcmn.c lines 424 to 427): 242 blocks, each with n=11 and
+  2 such lines; var is 576.000 in each (URA index 6). The trace also holds
+  "3 uniqseph: ns=4" and "4 uniqseph: ns=4" (src/rtkcmn.c lines 3058 and 3080: the 4
+  SBAS records stay after the sort and the removal of duplicates); the filter leaves
+  them out.
