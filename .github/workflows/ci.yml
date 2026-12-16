@@ -195,8 +195,9 @@ jobs:
   # Why: coverage-guided fuzzing of the decoders that read bytes from outside
   # (crate rtklib2-fuzz). Weekly on main, 600 s per target; by hand:
   # gh workflow run CI --ref <branch> -f fuzz_seconds=<n>. A panic, an input
-  # over 5 s or over 2048 MB fails the job; the input, minimized, is in the
-  # artifact fuzz-<target>. Corpus of each target: Actions cache, not Git.
+  # over 5 s or over 2048 MB fails the job; the input and its smaller forms
+  # (when it can shrink) are in the artifact fuzz-<target>. Corpus of each
+  # target: Actions cache, not Git.
   fuzz:
     name: fuzz (${{ matrix.target }})
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.fuzz_seconds != '0')
@@ -216,7 +217,9 @@ jobs:
           - { target: ubx_messages, seeds: "" }
           - { target: ubx_stream, seeds: "testdata/raw/*" }
     env:
-      FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '600' }}
+      # Why: weekly 600 s; by hand the value as given, so an empty or wrong
+      # value fails the step "Check the run length".
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || inputs.fuzz_seconds }}
       NIGHTLY: nightly-2026-12-01
       CORPUS: crates/rtklib2-fuzz/corpus/${{ matrix.target }}
     steps:
@@ -226,7 +229,7 @@ jobs:
       - name: Check the run length
         run: |
           case "$FUZZ_SECONDS" in ''|*[^0-9]*) echo "fuzz_seconds is not a number"; exit 1;; esac
-          test "$FUZZ_SECONDS" -ge 1 && test "$FUZZ_SECONDS" -le 2400
+          test "$FUZZ_SECONDS" -ge 1 && test "$FUZZ_SECONDS" -le 2400 || { echo "fuzz_seconds is not in 1 to 2400"; exit 1; }
       - run: rustup toolchain install stable --profile minimal
       - run: rustup toolchain install "$NIGHTLY" --profile minimal
       - run: rustc +"$NIGHTLY" -vV
@@ -236,7 +239,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.CORPUS }}
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Put the seeds into the corpus
         env:
@@ -264,7 +267,7 @@ jobs:
         run: |
           for f in crates/rtklib2-fuzz/artifacts/${{ matrix.target }}/*; do
             test -f "$f" || continue
-            timeout 600 cargo +"$NIGHTLY" fuzz tmin --fuzz-dir crates/rtklib2-fuzz -s none -a ${{ matrix.target }} "$f" || true
+            timeout 600 cargo +"$NIGHTLY" fuzz tmin --fuzz-dir crates/rtklib2-fuzz -s none -a ${{ matrix.target }} "$f" -- -timeout=5 -rss_limit_mb=2048 || true
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: failure()
@@ -273,8 +276,9 @@ jobs:
           path: crates/rtklib2-fuzz/artifacts/${{ matrix.target }}
           retention-days: 30
           if-no-files-found: ignore
+          overwrite: true
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         if: always()
         with:
           path: ${{ env.CORPUS }}
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
