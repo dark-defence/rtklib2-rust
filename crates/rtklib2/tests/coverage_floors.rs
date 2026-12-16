@@ -193,3 +193,121 @@ fn check_form(text: &str) -> Vec<String> {
     }
     hits
 }
+
+/// True for a source file that cargo-llvm-cov leaves out by default: a path with a folder
+/// named `tests`, a file `tests.rs`, `*_tests.rs` or `*-tests.rs`.
+fn left_out_by_the_tool(path: &str) -> bool {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let name = parts.pop().unwrap_or_default();
+    parts.contains(&"tests")
+        || name == "tests.rs"
+        || name.ends_with("_tests.rs")
+        || name.ends_with("-tests.rs")
+}
+
+/// The source files that need a row: the `.rs` files below `crates/<crate>/src` of the
+/// crates, sorted, without the files that the tool leaves out.
+fn source_files(root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    for name in CRATES {
+        walk(
+            root,
+            &format!("{CRATES_DIR}/{name}/{SRC_DIR}"),
+            is_rust_source,
+            &mut files,
+        );
+    }
+    files.retain(|path| !left_out_by_the_tool(path));
+    files.sort();
+    files
+}
+
+/// Rule C4: the row paths are exactly `files`.
+fn check_files(rows: &[Row], files: &[String]) -> Vec<String> {
+    let mut hits = Vec::new();
+    for row in rows {
+        if !files.contains(&row.path) {
+            hits.push(hit(row.line, "C4", &format!("no source file {}", row.path)));
+        }
+    }
+    for path in files {
+        if !rows.iter().any(|row| &row.path == path) {
+            hits.push(hit(0, "C4", &format!("no row for {path}")));
+        }
+    }
+    hits
+}
+
+/// One record of an lcov file: a source file with its counts of lines and hit lines.
+#[derive(Debug, PartialEq)]
+struct Record {
+    /// The `SF:` path.
+    file: String,
+    /// The `LF:` value.
+    lines: u64,
+    /// The `LH:` value.
+    hit: u64,
+}
+
+/// The records of an lcov text; other lines are skipped.
+fn parse_lcov(text: &str) -> Vec<Record> {
+    let mut records = Vec::new();
+    let mut current = Record {
+        file: String::new(),
+        lines: 0,
+        hit: 0,
+    };
+    for line in text.lines() {
+        if let Some(file) = line.strip_prefix("SF:") {
+            current.file = file.to_string();
+        } else if let Some(value) = line.strip_prefix("LF:") {
+            current.lines = value.trim().parse().unwrap_or(0);
+        } else if let Some(value) = line.strip_prefix("LH:") {
+            current.hit = value.trim().parse().unwrap_or(0);
+        } else if line == "end_of_record" {
+            records.push(std::mem::replace(
+                &mut current,
+                Record {
+                    file: String::new(),
+                    lines: 0,
+                    hit: 0,
+                },
+            ));
+        }
+    }
+    records
+}
+
+/// The measured percent of the file `path` in one lcov file: the record whose `SF:` path
+/// ends with `/` and `path`. `None` when there is no record or it has no lines.
+fn measured(records: &[Record], path: &str) -> Option<f64> {
+    let tail = format!("/{path}");
+    let record = records.iter().find(|r| r.file.ends_with(&tail))?;
+    (record.lines > 0).then(|| 100.0 * record.hit as f64 / record.lines as f64)
+}
+
+/// Rules C5 and C6 for every row with a number, over the lcov files `runs`.
+fn check_lcov(rows: &[Row], runs: &[Vec<Record>]) -> Vec<String> {
+    let mut hits = Vec::new();
+    for row in rows {
+        let Some(floor) = row.floor else { continue };
+        let values: Vec<Option<f64>> = runs.iter().map(|r| measured(r, &row.path)).collect();
+        if values.contains(&None) {
+            hits.push(hit(
+                row.line,
+                "C5",
+                &format!("no lines measured for {}", row.path),
+            ));
+            continue;
+        }
+        let lowest = values
+            .iter()
+            .flatten()
+            .fold(f64::INFINITY, |a, b| a.min(*b));
+        if lowest < f64::from(floor) {
+            let text = format!("{} measured {lowest:.1} below floor {floor}", row.path);
+            hits.push(hit(row.line, "C6", &text));
+        }
+    }
+    hits
+}
