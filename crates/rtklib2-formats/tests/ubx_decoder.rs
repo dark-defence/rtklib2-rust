@@ -280,15 +280,17 @@ fn a_nav_time_frame_ends_the_wait_like_the_oracle() {
         "premise: two early events"
     );
 
+    let first = ion_frame(5, 11, 0).len() + nav_timegps_frame().len();
     let mut decoder = UbxDecoder::new();
     let mut events = Vec::new();
-    decoder.push_bytes(&bytes, &mut events);
+    decoder.push_bytes(&bytes[..first], &mut events);
+    // The first event comes out with the NAV frame, before the second SFRBX frame.
+    assert!(matches!(events.as_slice(), [RawEvent::Navigation(_)]));
+    decoder.push_bytes(&bytes[first..], &mut events);
     let (epochs, nav) = split(&events);
     assert_eq!(epochs, oracle.epochs);
     assert_eq!(nav, oracle.nav);
     assert_eq!(early_nav_count(&events), oracle.nav_before_first_epoch);
-    // The first event comes out with the NAV frame, before the second SFRBX frame.
-    assert!(matches!(events[0], RawEvent::Navigation(_)));
 }
 
 /// The order of the events of one decoder: the early navigation event comes before the
