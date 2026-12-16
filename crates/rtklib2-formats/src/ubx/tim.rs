@@ -19,7 +19,8 @@
 //!
 //! - Bit 2 of `flags`, a new falling edge (`src/rcv/ublox.c:1341`): the mark time is
 //!   `gpst2time(wnF,towMsF*1E-3+towSubMsF*1E-9)` (`1348`); with the time base (bits 3
-//!   and 4, `1342`) 2, UTC, it goes to GPS time ([`Time::utc_to_gps`], C `utc2gpst`,
+//!   and 4, `1342`) 2, UTC, it goes to GPS time
+//!   ([`Time::utc_to_gps`](rtklib2_core::time::Time::utc_to_gps), C `utc2gpst`,
 //!   `1349-1350`). Bit 6 (`1343`) says that the time is valid.
 //! - Without bit 2 the message has no mark: C sets the event flag to 0 (`1357`).
 //!
