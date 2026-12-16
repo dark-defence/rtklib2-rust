@@ -596,9 +596,9 @@ impl Time {
     /// fraction that `printf` rounds up, for example 0.5 with 0 decimals. The time lines of
     /// the RINEX observation header and the record time of the RINEX navigation file have no
     /// carry (`src/rinex.c:2339-2345`, `2794-2810`, `2954-2964`); the time mark line of the
-    /// RINEX observation file has none either (`src/rinex.c:2449`). This function rounds first
-    /// and carries then, so a printed second is always below 60. A second that does not
-    /// print as 60 gives the calendar time of C. C time has no leap second: a day has
+    /// RINEX observation file has none either (`src/rinex.c:2449`). This function rounds
+    /// first and carries then, so a printed second is always below 60. A second that does
+    /// not print as 60 gives the calendar time of C. C time has no leap second: a day has
     /// 86400 s (`src/rtkcmn.c:1651-1657`), so second 60 is never a leap second.
     ///
     /// A NaN fraction gives a NaN second and no carry.
