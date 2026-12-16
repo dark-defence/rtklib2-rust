@@ -70,8 +70,10 @@ pub(crate) struct Replay {
     /// The tick of the next record (C `file->tick_n`); [`END_TICK`] after the end of the
     /// time tag file.
     tick_n: u32,
-    /// The position of the next record: the limit of a read (C `file->fpos_n`).
-    fpos_n: u64,
+    /// The position of the next record: the limit of a read (C `file->fpos_n`, a
+    /// `long`). A position of 8 bytes is taken as a `long` of 64 bits, so 2^63 or more
+    /// is negative (line 864; KD-S13).
+    fpos_n: i64,
     /// The bytes read from the data file (C `ftell(file->fp)`).
     position: u64,
     /// The end-of-file indicator of the data file (C `feof(file->fp)`).
@@ -160,7 +162,8 @@ impl Replay {
             match record {
                 Some(record) => {
                     self.tick_n = record.tick;
-                    self.fpos_n = record.position;
+                    // Line 864: C `(long)`, here of 64 bits (KD-S13).
+                    self.fpos_n = record.position.cast_signed();
                 }
                 None => {
                     ended = true;
@@ -173,7 +176,7 @@ impl Replay {
             // clears the end-of-file indicator of the data file.
             self.tag_end = true;
             self.tick_n = END_TICK;
-            self.fpos_n = self.data.metadata()?.len();
+            self.fpos_n = i64::try_from(self.data.metadata()?.len()).unwrap_or(i64::MAX);
             self.data_end = false;
         }
         if self.tick_n == END_TICK {
@@ -186,9 +189,12 @@ impl Replay {
             let record_seconds = f64::from(self.tick_n as i32) * SECONDS_PER_MS;
             self.clock.set(self.start_utc + record_seconds);
         }
-        // Lines 874-879: a position before the read position gives no byte (KD-S10).
-        let want = self.fpos_n.saturating_sub(self.position);
-        let want = usize::try_from(want).map_or(buffer.len(), |want| want.min(buffer.len()));
+        // Lines 874-879: a limit before the read position gives no byte (KD-S10).
+        let position = i64::try_from(self.position).unwrap_or(i64::MAX);
+        let want = match u64::try_from(self.fpos_n.saturating_sub(position)) {
+            Ok(want) => usize::try_from(want).map_or(buffer.len(), |want| want.min(buffer.len())),
+            Err(_) => 0,
+        };
         let mut count = 0;
         if want > 0 && !self.data_end {
             count = self.read_data(&mut buffer[..want])?;
