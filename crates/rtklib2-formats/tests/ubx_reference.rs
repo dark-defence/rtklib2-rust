@@ -103,7 +103,11 @@ fn check_record(set: &LocalSet) -> Checked {
         rinex3_obs_no_sbas_relative(set.name()),
         rinex3_nav_no_sbas_relative(set.name()),
     ] {
-        record_b.file_size(&format!("{LOCAL_FOLDER_PREFIX}{relative}"));
+        let path = format!("{LOCAL_FOLDER_PREFIX}{relative}");
+        assert!(
+            record_b.files().any(|(listed, _)| listed == path),
+            "R4B the second block lists the run 9 and run 11 files"
+        );
     }
     check_listed_files(set, &record_b);
     Ok(())
