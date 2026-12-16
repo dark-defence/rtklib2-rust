@@ -119,9 +119,10 @@
 //!   check of `::S` starts with it, and a time tag file gets its first record, at
 //!   position 0. C waits 100 ms after the write of each stream (`src/streamsvr.c` line
 //!   706), so its write to an output comes 100 to 400 ms later; when the time of a
-//!   swap falls in that time, the first data of C and of the port can go to different
-//!   files. C also writes 0 bytes to the input and to the outputs of the other kinds,
-//!   where the write at most starts a connection; here they get no such write.
+//!   swap falls in that time, the port swaps at its first write after it and C only at
+//!   the next swap time, so the data up to then go to different files. C also writes 0
+//!   bytes to the input and to the outputs of the other kinds, where the write at most
+//!   starts a connection; here they get no such write.
 
 use std::fmt;
 use std::fs::File;
