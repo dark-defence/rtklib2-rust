@@ -20,14 +20,14 @@
 //!   file, and has emptied the earlier outputs when a later output fails its check.
 //!   The port refuses each of these before any open: [`Error::OutputPath`] for an
 //!   output that names the input, [`Error::SameFile`] for two other streams or logs.
-//!   A file path is compared by the name of its open: its time keywords take the time
-//!   of the start, and in the outputs and logs of an input with `::T` the start time in
-//!   the header of the time tag file of that input (C sets its time to it at the input
-//!   open: `src/stream.c` lines 613, 653 and 733). The file `<name>.tag` is compared
-//!   too: of an input with `::T`, which reads it, and of an output or log, which makes
-//!   it with `::T` and removes it without (lines 628-674). A removal clashes only with
-//!   the files opened before it: a later stream or log that names the removed file
-//!   makes it again, as in C.
+//!   A file path is compared by the name of its open: its time keywords take the
+//!   time of the start, and in the outputs and logs of an input with `::T` the
+//!   start time in the header of the time tag file of that input (C sets its time
+//!   to it at the input open: `src/stream.c` lines 613, 653 and 733). The file
+//!   `<name>.tag` is compared too: of an input with `::T`, which reads it, and of
+//!   an output or log, which makes it with `::T` and removes it without (lines
+//!   628-674). A removal clashes only with the files opened before it: a later
+//!   stream or log that names the removed file makes it again, as in C.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits
@@ -43,9 +43,9 @@
 //!   symbolic link whose target does not exist yet by its target text: the open
 //!   follows that link once an earlier open has made a folder on the way. Two names
 //!   of one new file that differ only in letter case or Unicode form on a file system
-//!   that ignores these are not found, and both streams write the one new file, or the later one removes it. A
-//!   file that another program makes, moves or links between the check and the open
-//!   is not seen.
+//!   that ignores these are not found, and both streams write the one new file, or
+//!   the later one removes it. A file that another program makes, moves or links
+//!   between the check and the open is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
 //!   that is not a file, and a log that cannot open are start errors. C opens no log
 //!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file

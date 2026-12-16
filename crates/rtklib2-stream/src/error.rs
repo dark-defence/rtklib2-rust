@@ -81,9 +81,9 @@ pub enum Error {
     OutputPath(usize),
     /// Two streams or logs of the server, or their time tag files, name one file
     /// (KD-SV1 of [`crate::server`]); an output that names the input file is
-    /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs, input
-    /// log, output logs, and the name of the file of the second (time keywords
-    /// replaced; `<name>.tag` for a time tag file).
+    /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs,
+    /// input log, output logs, and the name of the file of the second (time
+    /// keywords replaced; `<name>.tag` for a time tag file).
     SameFile {
         /// The first of the two.
         first: FileRole,
