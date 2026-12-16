@@ -4621,13 +4621,16 @@ Line templates. Section 10 "Parse templates" holds them; they apply as written:
     ANTENNA: DELTA H/E/N 3 numbers; with delta 0 the height is H, E and N are 0
 
 
-21. Build of str2str and runs for the RTCM 3 station encoder, the NTRIP client and the file options
+21. Build of str2str and runs for the RTCM 3 station encoder, NTRIP client, file options
 
 This section holds the build of the C program str2str, two input files made for these
 runs and the C output of 3 runs, for CI. The output holds the RTCM 3 station messages
 1005, 1006, 1007, 1008, 1033 and 1230 as the C encoder writes them (src/rtcm3e.c,
 encode_type1005 to encode_type1230; frame: gen_rtcm3, src/rtcm.c). It also holds 4 runs
-n1 to n4 that store the request of the NTRIP client (src/stream.c, reqntrip_c).
+n1 to n4 that store the request of the NTRIP client (src/stream.c, reqntrip_c), and 5
+runs f1 to f5 of the file options of the file stream, with their 4 input files in
+testdata/stream/. The output of f1 to f5 is not stored: their text gives the names,
+sizes and byte ranges of the files and the positions of the records.
 
 Build of str2str
   The working folder is the repository root. <ref> and <bin> are as in section 2.
@@ -4740,12 +4743,17 @@ Runs f1 to f5: file options of the file stream
   the time tag file (::T, ::P=8), the replay by time tag (::+start, ::xspeed), the
   swap of output files (::S=hours, -f margin), the keywords of file names and the
   removal of an old time tag file (src/stream.c, openfile_, readfile, writefile,
-  swapfile, swapclose). Program: str2str of this section. The working folder is the
-  repository root; <out> is a new empty folder outside the repository. Each run is
-  stopped with kill -INT after the time given. Ticks in time tag files, start ticks
-  and times of the runs f1 and f4 come from the clock of the computer: they change
-  in each run and are not stored. A second run of f2, f3 and f5 gave equal file
-  names, sizes, bytes and record positions.
+  swapfile, swapclose). Date of the runs: 2026-12-16. Platform: as section 3. Program:
+  the build above. The working folder is the repository root. <out> is a new empty
+  folder outside the repository, one for the scripts and one for each run: C opens an
+  output file with "wb" (src/stream.c lines 619-621), and f2 and f3 write files of the
+  same names (tag_5924.ubx and others), so a later run in the same folder writes over
+  the files of an earlier one. Start each run in the background with stderr to
+  <out>.log (a file next to the folder), wait for the time given, then stop it with
+  kill -INT and wait for it. Ticks in time tag files, start ticks and times of the
+  runs f1 and f4 come from the clock of the computer: they change in each run and are
+  not stored. A second run of f2, f3 and f5 gave equal file names, sizes, bytes and
+  record positions.
 
   Input
     testdata/stream/ubx_20080526.ubx      262144 bytes
@@ -4764,9 +4772,10 @@ Runs f1 to f5: file options of the file stream
     repository), not recordings: no public time tag file was found. Header text
     "TIMETAG RTKLIB EX", start tick 0, records of 4 bytes tick and 4 bytes position.
     ubx_20080526.ubx.tag: start time 2008/05/26 05:59:24.599 GPST (1211781564 s and
-    0.599 since 1970); 242 records, one for each UBX-RXM-RAW frame (class 02, id 10):
-    tick 650 + 1000 k ms, position the start of the next RXM-RAW frame (the last:
-    262144). So each block time is 0.249 s after a whole GPS second.
+    0.599 since 1970); 242 records, one for each UBX-RXM-RAW frame (class 02, id 10).
+    Record k (k from 0 to 241) has the tick 650 + 1000 k ms and the position of the
+    start of RXM-RAW frame k + 1 (record 241: 262144, the size of the log). So each
+    block time is 0.249 s after a whole GPS second.
     ubx_head.ubx.tag: start time 2008/05/26 06:00:00.0 GPST (1211781600 s); records
     (tick ms, position): (1500, 100), (3000, 200), (7000, 300), (8000, 400).
     Scripts: Python 3 of the system (a tool, not a dependency; no file of them in
@@ -4827,7 +4836,12 @@ Runs f1 to f5: file options of the file stream
     records of 8 bytes (::T) or 12 bytes (::T::P=8).
     Header bytes 0 to 59: the text "TIMETAG RTKLIB EX", then zero bytes. Bytes 60 to
     63: the start tick. Bytes 64 to 75: the start time, GPS time of the open (4 bytes
-    seconds, 8 bytes fraction).
+    seconds, 8 bytes fraction). This build reads the tick from gettimeofday
+    (src/rtkcmn.c lines 2059-2060): on macOS the define of _POSIX_C_SOURCE (line 146)
+    hides the name CLOCK_MONOTONIC_RAW (line 2049). So the start tick is the start
+    time less 18 s (GPS time - UTC) in whole milliseconds since 1970, cut to 32 bits;
+    in both files it is equal to that value or 1 ms above it (C reads the time, then
+    the tick: lines 602-603).
     Record positions: 0, 32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144.
     The first record comes from the write of 0 bytes that the server makes to each
     stream at its start (src/streamsvr.c lines 703-708), about 100 ms after the open
@@ -4836,8 +4850,9 @@ Runs f1 to f5: file options of the file stream
 
   Run f2: replay at 10 times the speed, swap each 36 s, margin 3 s (stop after 31 s)
     <bin>/str2str -in file://testdata/stream/ubx_20080526.ubx::T::x10 -out file://<out>/swap_%h%M%S.ubx::S=0.01 -out file://<out>/same_%h.ubx::S=0.01 -out file://<out>/tag_%M%S.ubx::T::S=0.01 -f 3
-    Status lines show the replay time: "2008/05/26 05:59:25" at the start, then the
-    messages "T+55.3s" and later ones, last "2008/05/26 06:03:28" with "end".
+    Status lines (in <out>.log) show the replay time: "2008/05/26 05:59:25" at the
+    start, then messages of the form "T+55.3s" (the values change by some 0.1 s from
+    run to run), last "2008/05/26 06:03:28" with "end".
     Files (size; first byte and end of their bytes in the input):
       swap_055924.ubx   40387        0   40387
       swap_060000.ubx   44811    33985   78796
@@ -4862,11 +4877,12 @@ Runs f1 to f5: file options of the file stream
     second ends the first read, which took the records up to tick 5650 (so the first
     read came 465 to 565 ms after the open). Each other position is the end of a
     record of the input tag file, less the first byte of the file: one block for each
-    record. The last six ticks of tag_5924.ubx.tag (0, 105, 195, 302, 401, 503) are the
-    first six of tag_0000.ubx.tag: in the margin C writes the tick of the new file to
-    the old tag file (src/stream.c lines 932 and 945). The start time of a new tag
-    file is the time of the block that made the swap (tag_0000.ubx.tag: 1211781597 s
-    and 0.2509, the block time 05:59:57.249 GPST and some ms).
+    record. The last six ticks of tag_5924.ubx.tag are the first six of
+    tag_0000.ubx.tag: in the margin C writes the tick of the new file to the old tag
+    file (src/stream.c lines 932 and 945). The start time of a new tag file is the
+    time of the block that made the swap (tag_0000.ubx.tag: 1211781597 s and a
+    fraction from 0.249 to 0.251 in three runs: the block time 05:59:57.249 GPST plus
+    the time from the read to the open).
 
   Run f3: replay from 100 s, 10 times the speed, margin 0 (stop after 17 s)
     <bin>/str2str -in file://testdata/stream/ubx_20080526.ubx::T::+100::x10 -out file://<out>/start_%h%M%S.ubx::S=0.01 -out file://<out>/tag_%M%S.ubx::T::S=0.01::P=8 -f 0
@@ -4891,10 +4907,10 @@ Runs f1 to f5: file options of the file stream
     the start time stays empty: margin 0 closes it at the first data write.
 
   Run f4: old time tag file and folders (stop after 2 s)
-    A file <out>/x.ubx.tag (3 bytes) and a file <out>/y.ubx.tag exist before the run.
+    Before the run: printf abc > <out>/x.ubx.tag; printf abc > <out>/y.ubx.tag
     <bin>/str2str -in file://testdata/raw/ubx_20080526.ubx -out file://<out>/x.ubx -out file://<out>/sub/dir/y_%Y%m%d.ubx
-    After the run x.ubx.tag is gone (src/stream.c lines 669-674), y.ubx.tag stays,
-    and sub/dir/y_<GPS date of the run>.ubx (262144 bytes) exists.
+    After the run x.ubx.tag is gone (src/stream.c lines 669-674), y.ubx.tag (3 bytes)
+    stays, and sub/dir/y_<GPS date of the run>.ubx (262144 bytes) exists.
 
   Run f5: a swap that waits for the old file (stop after 11 s)
     <bin>/str2str -in file://testdata/stream/ubx_head.ubx::T -out file://<out>/b_%M%S.ubx::S=0.001 -out file://<out>/t_%M%S.ubx::T::S=0.001 -f 1
