@@ -3,15 +3,28 @@
 //! The test walks fixed places of the workspace, reads each file and looks for words and
 //! ids that a user of the library has no use for, such as task keys, plan ids, role words
 //! and names of local rule files. Each hit prints as `path:line: rule match`. The words
-//! that the test searches for are data of the test; this file is left out of the walk.
+//! that the test searches for are data of the test, so this test leaves this file out.
 //!
 //! No `git` call and no child process: the walk reads folders by `std::fs`; the file
 //! list is sorted by path. A missing fixed file fails the test.
+//!
+//! A second test has its own, wider file set (the root files, `.github`, `crates` and
+//! `testdata`, this file too) and three more rules. G10: no Cyrillic letter (U+0400 to
+//! U+052F) in a path or in the text of a file; a file is text when it is valid UTF-8,
+//! so binary logs are not read for this rule. G11: the word `Basic`, one or more spaces
+//! or tabs, then a run of 4 or more characters of A to Z, a to z, 0 to 9, `+`, `/`, `=`,
+//! is a hit, unless the run is the made-up user and password of the tests. G12: a
+//! password in the user part of a URL (after `://`, before the last `@`) is a hit,
+//! unless it is one of the made-up passwords of the tests. G11 and G12 also read a file
+//! that is not valid UTF-8. A G11 or G12 hit prints the length of the value, never the
+//! value. No rule reads the text of the fuzzer inputs under `testdata/fuzz`. The folders
+//! where the fuzz tool writes its output are not in Git and are skipped.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// This file. Its rule tables hold the searched words, so it is not scanned.
+/// This file. Its tables hold the words of rules G1 to G9, so their walk leaves it out.
+/// The wide walk reads it: its made-up hits of G10 to G12 are built at run time.
 const GUARD_FILE: &str = "crates/rtklib2/tests/public_text.rs";
 
 /// Files of the root that are always scanned. A missing one fails the test.
@@ -32,6 +45,32 @@ const CRATES_DIR: &str = "crates";
 /// Folder name that the walk never enters (build output).
 const SKIPPED_DIR: &str = "target";
 
+/// Root files that the wide walk always reads. A missing one fails the test.
+const WIDE_FIXED_FILES: [&str; 6] = [
+    "README.md",
+    "LICENSE",
+    "Cargo.toml",
+    "Cargo.lock",
+    ".gitignore",
+    ".gitattributes",
+];
+
+/// Folders that the wide walk reads whole.
+const WIDE_DIRS: [&str; 3] = [".github", "crates", "testdata"];
+
+/// Output folders of the fuzz tool, skipped by exact path (not in Git).
+const SKIPPED_PATHS: [&str; 3] = [
+    "crates/rtklib2-fuzz/corpus",
+    "crates/rtklib2-fuzz/artifacts",
+    "crates/rtklib2-fuzz/coverage",
+];
+
+/// Folder of fuzzer inputs: bytes made by a tool, never read for text.
+const FUZZ_INPUT_DIR: &str = "testdata/fuzz";
+
+/// The made-up user and password (`user:pw`, base 64) that tests may send.
+const MADE_UP_CREDENTIAL: &str = "dXNlcjpwdw==";
+
 /// Name of a manifest file.
 const MANIFEST: &str = "Cargo.toml";
 
@@ -42,8 +81,9 @@ fn root() -> PathBuf {
         .join("..")
 }
 
-/// Adds the files below `rel` (a path with `/`) that `keep` accepts. A folder that cannot
-/// be read fails the test. The order of `out` is not fixed; `file_set` sorts it.
+/// Adds the files below `rel` (a path with `/`) that `keep` accepts; it does not enter a
+/// folder named `target` or a path of `SKIPPED_PATHS`. A folder that cannot be read fails
+/// the test. The order of `out` is not fixed; the caller sorts it.
 fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
     let dir = root.join(rel);
     let names: Vec<(String, bool)> = fs::read_dir(&dir)
@@ -58,7 +98,7 @@ fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
     for (name, is_dir) in names {
         let child = format!("{rel}/{name}");
         if is_dir {
-            if name != SKIPPED_DIR {
+            if name != SKIPPED_DIR && !SKIPPED_PATHS.contains(&child.as_str()) {
                 walk(root, &child, keep, out);
             }
         } else if keep(&name) {
@@ -77,21 +117,40 @@ fn keep_sources(name: &str) -> bool {
     name.ends_with(".rs") || name == MANIFEST
 }
 
-/// The sorted list of files to scan, as paths with `/` relative to the root.
-fn file_set(root: &Path) -> Vec<String> {
-    let mut out: Vec<String> = FIXED_FILES.iter().map(|f| f.to_string()).collect();
+/// A folder to walk, with the filter of its file names.
+type Place<'a> = (&'a str, fn(&str) -> bool);
+
+/// The sorted list of the fixed files and of the files below the folders `dirs` (each
+/// with its filter), as paths with `/` relative to the root. A missing fixed file fails.
+fn listed_files(root: &Path, fixed: &[&str], dirs: &[Place]) -> Vec<String> {
+    let mut out: Vec<String> = fixed.iter().map(|f| f.to_string()).collect();
     for rel in &out {
         let path = root.join(rel);
         assert!(path.is_file(), "missing fixed file {}", path.display());
     }
-    walk(root, ALL_FILES_DIR, keep_all, &mut out);
-    walk(root, CRATES_DIR, keep_sources, &mut out);
-    out.retain(|rel| rel != GUARD_FILE);
+    for (rel, keep) in dirs {
+        walk(root, rel, *keep, &mut out);
+    }
     out.sort();
     out
 }
 
-/// One finding: file, line number (from 1), rule id and the matched text.
+/// The files of rules G1 to G9. This file is left out.
+fn file_set(root: &Path) -> Vec<String> {
+    let dirs: [Place; 2] = [(ALL_FILES_DIR, keep_all), (CRATES_DIR, keep_sources)];
+    let mut out = listed_files(root, &FIXED_FILES, &dirs);
+    out.retain(|rel| rel != GUARD_FILE);
+    out
+}
+
+/// The files of rules G10 to G12. This file is read too.
+fn wide_file_set(root: &Path) -> Vec<String> {
+    let dirs = WIDE_DIRS.map(|rel| (rel, keep_all as fn(&str) -> bool));
+    listed_files(root, &WIDE_FIXED_FILES, &dirs)
+}
+
+/// One finding: file, line number (from 1; 0 for a hit in the path), rule id and text
+/// (the match; for G11 and G12 the length of the value).
 #[derive(Debug, PartialEq)]
 struct Hit {
     path: String,
@@ -371,6 +430,148 @@ fn report(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> Vec<String> {
     lines
 }
 
+/// Cyrillic letters (U+0400 to U+052F).
+const CYRILLIC: std::ops::RangeInclusive<char> = '\u{0400}'..='\u{052F}';
+
+/// The word of rule G11.
+const CREDENTIAL_WORD: &str = "Basic";
+
+/// Least length of a credential run.
+const CREDENTIAL_MIN: usize = 4;
+
+/// End of the scheme of a URL (rule G12).
+const URL_SCHEME_END: &str = "://";
+
+/// Characters that end the user and host part of a URL in text (rule G12), with white
+/// space.
+const URL_STOPS: &str = "/\"'`[]{}<>\\,;()";
+
+/// Made-up passwords in the user part of a URL in files in Git (rule G12). A change that
+/// adds another made-up one adds it here.
+const MADE_UP_PASSWORDS: [&str; 7] = ["p", "pw", "pass", "pw#1", "p:q", "p@ss:w@rd", "s3cr#3tPW"];
+
+/// Byte between the word of rule G11 and its run: a space or a tab.
+fn is_gap(b: u8) -> bool {
+    matches!(b, b' ' | b'\t')
+}
+
+/// Character that ends the user and host part of a URL (rule G12).
+fn is_url_stop(c: char) -> bool {
+    c.is_whitespace() || URL_STOPS.contains(c)
+}
+
+/// Text of a G11 or G12 hit: the length of the value, never the value.
+fn hidden(length: usize) -> String {
+    format!("value not printed, {length} characters")
+}
+
+/// Byte of a base 64 run.
+fn is_base64(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
+}
+
+/// What one file gave: hits, runs of the made-up credential, made-up URL passwords, and
+/// whether it was read as text (valid UTF-8 and not a fuzzer input).
+#[derive(Debug, Default)]
+struct FileCheck {
+    hits: Vec<Hit>,
+    made_up_runs: usize,
+    made_up_passwords: usize,
+    text: bool,
+}
+
+/// Rules G10 to G12 on one file. G10 reads the path of every file, and the text of a
+/// file that is valid UTF-8. G11 and G12 read every file outside the fuzzer inputs, a
+/// file that is not valid UTF-8 through a lossy read. No rule reads the text of a fuzzer
+/// input. A name hit has line 0.
+fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
+    let mut check = FileCheck::default();
+    let hit = |line: usize, rule: &'static str, text: String| Hit {
+        path: path.to_string(),
+        line,
+        rule,
+        text,
+    };
+    if let Some(letter) = path.chars().find(|c| CYRILLIC.contains(c)) {
+        check.hits.push(hit(0, "G10", letter.to_string()));
+    }
+    if path.starts_with(&format!("{FUZZ_INPUT_DIR}/")) {
+        return check;
+    }
+    check.text = std::str::from_utf8(bytes).is_ok();
+    let text = String::from_utf8_lossy(bytes);
+    for (index, line) in text.split('\n').enumerate() {
+        let number = index + 1;
+        if check.text
+            && let Some(letter) = line.chars().find(|c| CYRILLIC.contains(c))
+        {
+            check.hits.push(hit(number, "G10", letter.to_string()));
+        }
+        for (at, _) in line.match_indices(CREDENTIAL_WORD) {
+            let tail = &line.as_bytes()[at + CREDENTIAL_WORD.len()..];
+            let gap = tail.iter().take_while(|&&b| is_gap(b)).count();
+            if gap == 0 {
+                continue;
+            }
+            let value = &tail[gap..];
+            let run = value.iter().take_while(|&&b| is_base64(b)).count();
+            if value[..run] == *MADE_UP_CREDENTIAL.as_bytes() {
+                check.made_up_runs += 1;
+            } else if run >= CREDENTIAL_MIN {
+                check.hits.push(hit(number, "G11", hidden(run)));
+            }
+        }
+        for (at, _) in line.match_indices(URL_SCHEME_END) {
+            let tail = &line[at + URL_SCHEME_END.len()..];
+            let part = &tail[..tail.find(is_url_stop).unwrap_or(tail.len())];
+            let Some((user_part, _)) = part.rsplit_once('@') else {
+                continue;
+            };
+            let Some((_, password)) = user_part.split_once(':') else {
+                continue;
+            };
+            if password.is_empty() {
+                continue;
+            }
+            if MADE_UP_PASSWORDS.contains(&password) {
+                check.made_up_passwords += 1;
+            } else {
+                let length = password.chars().count();
+                check.hits.push(hit(number, "G12", hidden(length)));
+            }
+        }
+    }
+    check
+}
+
+#[test]
+fn tracked_files_hold_no_cyrillic_and_no_other_credential() {
+    let root = root();
+    let files = wide_file_set(&root);
+    let (mut texts, mut runs, mut passwords) = (0, 0, 0);
+    let mut hits = Vec::new();
+    for rel in &files {
+        let bytes = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"));
+        let check = check_file(rel, &bytes);
+        texts += usize::from(check.text);
+        runs += check.made_up_runs;
+        passwords += check.made_up_passwords;
+        hits.extend(check.hits);
+    }
+    println!(
+        "public_text: {} files, {texts} read as text, {runs} made-up credential runs, \
+         {passwords} made-up URL passwords",
+        files.len()
+    );
+    let lines = report(hits, &[]);
+    assert!(
+        lines.is_empty(),
+        "Cyrillic, credential or URL password in {} places:\n{}",
+        lines.len(),
+        lines.join("\n")
+    );
+}
+
 #[test]
 fn files_of_the_repository_hold_no_internal_text() {
     let root = root();
@@ -566,4 +767,232 @@ fn walk_skips_build_output_folders() {
     walk(&base, "part", keep_sources, &mut out);
     out.sort();
     assert_eq!(out, ["part/src/c.rs", "part/targets/e.rs"]);
+}
+
+/// A Cyrillic letter made at run time, so this file holds none.
+fn cyrillic() -> char {
+    char::from_u32(0x0416).expect("valid scalar value")
+}
+
+/// The word of rule G11, joined from two parts so this file holds no such text.
+fn credential_word() -> String {
+    format!("{}{}", "Bas", "ic ")
+}
+
+/// A made-up header value: the word, then `token`.
+fn credential_line(token: &str) -> String {
+    format!("Authorization: {}{token}", credential_word())
+}
+
+/// A made-up URL with `password` in its user part. The scheme end is joined at run
+/// time, so this file holds no such URL.
+fn url_line(password: &str) -> String {
+    format!("ntrip:/{}user:{password}@host:2101/MNT", "/")
+}
+
+/// Line and rule id of each hit of `check_file` on one made-up file.
+fn rules_of_file(path: &str, bytes: &[u8]) -> Vec<(usize, &'static str)> {
+    check_file(path, bytes)
+        .hits
+        .iter()
+        .map(|h| (h.line, h.rule))
+        .collect()
+}
+
+#[test]
+fn cyrillic_letter_in_text_is_a_hit() {
+    let text = format!("ok\nword {}\n", cyrillic());
+    assert_eq!(rules_of_file("a.txt", text.as_bytes()), [(2, "G10")]);
+    for code in [0x0400, 0x052F] {
+        let letter = char::from_u32(code).expect("valid scalar value");
+        let text = format!("{letter}\n");
+        assert_eq!(
+            rules_of_file("a.txt", text.as_bytes()),
+            [(1, "G10")],
+            "{code:#X}"
+        );
+    }
+    for code in [0x03FF, 0x0530] {
+        let letter = char::from_u32(code).expect("valid scalar value");
+        let text = format!("{letter}\n");
+        assert!(
+            rules_of_file("a.txt", text.as_bytes()).is_empty(),
+            "{code:#X}"
+        );
+    }
+}
+
+#[test]
+fn cyrillic_in_file_name_is_a_hit() {
+    let path = format!("crates/x/{}.rs", cyrillic());
+    assert_eq!(rules_of_file(&path, b"fn a() {}"), [(0, "G10")]);
+    let folder = format!("crates/{}/a.rs", cyrillic());
+    assert_eq!(rules_of_file(&folder, b"fn a() {}"), [(0, "G10")]);
+    let fuzz = format!("{FUZZ_INPUT_DIR}/{}.bin", cyrillic());
+    assert_eq!(rules_of_file(&fuzz, b"x"), [(0, "G10")]);
+    let binary = format!("testdata/{}.ubx", cyrillic());
+    assert_eq!(rules_of_file(&binary, &[0xFF]), [(0, "G10")]);
+}
+
+#[test]
+fn other_credential_is_a_hit() {
+    let text = credential_line("QUJDRA==");
+    let check = check_file("a.txt", text.as_bytes());
+    assert_eq!(check.hits.len(), 1);
+    assert_eq!((check.hits[0].line, check.hits[0].rule), (1, "G11"));
+    assert_eq!(check.hits[0].text, "value not printed, 8 characters");
+    assert_eq!(check.made_up_runs, 0);
+    let spaced = format!("{}\t \tQUJDRA==", CREDENTIAL_WORD);
+    assert_eq!(rules_of_file("a.txt", spaced.as_bytes()), [(1, "G11")]);
+    let joined = format!("{CREDENTIAL_WORD}QUJDRA==");
+    assert!(rules_of_file("a.txt", joined.as_bytes()).is_empty());
+    let four = credential_line("abcd");
+    assert_eq!(rules_of_file("a.txt", four.as_bytes()), [(1, "G11")]);
+    let short = credential_line("abc");
+    assert!(rules_of_file("a.txt", short.as_bytes()).is_empty());
+}
+
+#[test]
+fn made_up_credential_is_no_hit() {
+    let text = credential_line(MADE_UP_CREDENTIAL);
+    let check = check_file("a.txt", text.as_bytes());
+    assert!(check.hits.is_empty());
+    assert_eq!(check.made_up_runs, 1);
+    let longer = credential_line(&format!("{MADE_UP_CREDENTIAL}x"));
+    assert_eq!(rules_of_file("a.txt", longer.as_bytes()), [(1, "G11")]);
+}
+
+#[test]
+fn text_that_is_not_utf8_is_read_for_credentials_only() {
+    let mut bytes = vec![0x00];
+    bytes.extend(cyrillic().to_string().as_bytes());
+    bytes.extend(credential_line("QUJDRA==").as_bytes());
+    bytes.extend(format!(" {}", url_line("abcd")).as_bytes());
+    bytes.push(0xFF);
+    let check = check_file("a.bin", &bytes);
+    let seen: Vec<_> = check.hits.iter().map(|h| (h.line, h.rule)).collect();
+    assert_eq!(seen, [(1, "G11"), (1, "G12")]);
+    assert!(!check.text);
+}
+
+#[test]
+fn credential_hit_prints_no_value() {
+    let text = format!("{}\n{}", credential_line("QUJDRA=="), url_line("Zq9w"));
+    let hits = check_file("a.txt", text.as_bytes()).hits;
+    let lines = report(hits, &[]);
+    assert_eq!(
+        lines,
+        [
+            "a.txt:1: G11 value not printed, 8 characters",
+            "a.txt:2: G12 value not printed, 4 characters"
+        ]
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains("QUJDRA==") && !l.contains("Zq9w"))
+    );
+}
+
+#[test]
+fn fuzz_input_text_is_skipped() {
+    let text = format!(
+        "{}{} {}",
+        cyrillic(),
+        credential_line("QUJDRA=="),
+        url_line("abcd")
+    );
+    let inside = format!("{FUZZ_INPUT_DIR}/a.txt");
+    assert!(check_file(&inside, text.as_bytes()).hits.is_empty());
+    let outside = format!("{FUZZ_INPUT_DIR}x/a.txt");
+    assert_eq!(check_file(&outside, text.as_bytes()).hits.len(), 3);
+}
+
+#[test]
+fn wide_file_set_reads_each_source() {
+    let files = wide_file_set(&root());
+    assert!(files.windows(2).all(|w| w[0] < w[1]));
+    for wanted in [
+        "README.md",
+        "LICENSE",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        "crates/rtklib2/Cargo.toml",
+        "crates/rtklib2/tests/pipeline.rs",
+        "crates/rtklib2/tests/public_text.rs",
+        "testdata/reference/commands.txt",
+        "testdata/raw/ubx_20080526.ubx",
+    ] {
+        assert!(files.iter().any(|f| f == wanted), "{wanted}");
+    }
+}
+
+#[test]
+fn walk_skips_fuzz_output_folders_by_exact_path() {
+    let name = format!("public_text_fuzz_{}", std::process::id());
+    let base = std::env::temp_dir().join(name);
+    let _ = fs::remove_dir_all(&base);
+    let _cleanup = RemoveOnDrop(base.clone());
+    for file in [
+        "crates/rtklib2-fuzz/corpus/a.rs",
+        "crates/rtklib2-fuzz/artifacts/b.rs",
+        "crates/rtklib2-fuzz/coverage/c.rs",
+        "crates/rtklib2-fuzz/src/d.rs",
+        "crates/other/corpus/e.rs",
+    ] {
+        let path = base.join(file);
+        fs::create_dir_all(path.parent().expect("parent")).expect("make folder");
+        fs::write(path, "x").expect("make file");
+    }
+    let mut out = Vec::new();
+    walk(&base, CRATES_DIR, keep_sources, &mut out);
+    out.sort();
+    assert_eq!(
+        out,
+        ["crates/other/corpus/e.rs", "crates/rtklib2-fuzz/src/d.rs"]
+    );
+}
+
+#[test]
+fn url_password_is_a_hit() {
+    let text = url_line("abcd");
+    let check = check_file("a.txt", text.as_bytes());
+    assert_eq!(check.hits.len(), 1);
+    assert_eq!((check.hits[0].line, check.hits[0].rule), (1, "G12"));
+    assert_eq!(check.hits[0].text, "value not printed, 4 characters");
+    assert_eq!(check.made_up_passwords, 0);
+    let text = url_line("ab:c@d");
+    let check = check_file("a.txt", text.as_bytes());
+    assert_eq!(check.hits.len(), 1);
+    assert_eq!(check.hits[0].text, "value not printed, 6 characters");
+}
+
+#[test]
+fn made_up_url_password_is_no_hit() {
+    for password in MADE_UP_PASSWORDS {
+        let text = url_line(password);
+        let check = check_file("a.txt", text.as_bytes());
+        assert!(check.hits.is_empty(), "{password}");
+        assert_eq!(check.made_up_passwords, 1, "{password}");
+    }
+}
+
+#[test]
+fn url_without_password_is_no_hit() {
+    let end = format!(":/{}", "/");
+    let texts = [
+        format!("ntrip{end}user@host/MNT"),
+        format!("ntrip{end}user:@host/MNT"),
+        url_line("{PASSWORD}"),
+        format!("ntrip{end} user:abcd@host/MNT"),
+        format!("ntrip{end}host/user:abcd@x"),
+    ];
+    for text in texts {
+        let check = check_file("a.txt", text.as_bytes());
+        assert!(check.hits.is_empty(), "{text}");
+        assert_eq!(check.made_up_passwords, 0, "{text}");
+    }
 }
