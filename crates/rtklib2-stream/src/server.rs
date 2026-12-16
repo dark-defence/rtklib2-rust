@@ -2737,9 +2737,10 @@ mod tests {
         }
     }
 
-    // C lines 703-708, `src/stream.c` lines 726, 904, 911-917 and 924: the start write
-    // is the first write of the file, so the first data, 5 s later and in the next step
-    // of 3.6 s, makes the swap: `s_0000.ubx` stays empty and `s_0005.ubx` has the data.
+    // C `src/streamsvr.c` lines 703-708 and `src/stream.c` lines 726, 904, 911-917 and
+    // 924: the start write is the first write of the file, so the first data, 5 s later
+    // and in the next step of 3.6 s, makes the swap: `s_0000.ubx` stays empty and
+    // `s_0005.ubx` has the data.
     #[test]
     fn start_write_starts_the_swap_check() {
         let dir = fresh("start-write-swap");
@@ -2783,13 +2784,14 @@ mod tests {
                 .expect("open the log");
         let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
         config.outputs[0].log = Some(path(&log_text));
-        let (input, _) = test_stream();
+        let (input, input_probe) = test_stream();
         let (output, output_probe) = test_stream();
         let logs = vec![None, Some(log)];
         let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
             .expect("start");
         let _ = server.stop();
         assert_eq!(output_probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 0);
         let tag = std::fs::read(dir.0.join("l.ubx.tag")).unwrap();
         assert_eq!(tag.len(), ENCODED_HEADER_LEN);
     }
