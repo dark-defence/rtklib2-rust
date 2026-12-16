@@ -127,7 +127,8 @@ impl FileStream {
     ///
     /// [`Error::Open`] with the file name when the folder or the file cannot be made or
     /// opened, and with the name of the tag file when that cannot be made or written,
-    /// or, for a replay, cannot be opened or has a short or bad header (KD-S11).
+    /// or, for a replay, cannot be opened or has a short or bad header (KD-S11 of
+    /// [`stream`](crate::stream)).
     pub(crate) fn open_with(
         file: &FilePath,
         direction: Direction,
