@@ -77,8 +77,11 @@ const UBX_ROWS: [(u8, u8); UBX_TYPES] = [
     (NavTimeGps::CLASS, NavTimeGps::ID),
 ];
 
+/// A harness function: takes the bytes of one fuzzer input.
+pub type Target = fn(&[u8]);
+
 /// Name and function of every target, sorted by name.
-pub const TARGETS: [(&str, fn(&[u8])); 8] = [
+pub const TARGETS: [(&str, Target); 8] = [
     ("ntrip", ntrip),
     ("rinex_nav", rinex_nav),
     ("rinex_obs", rinex_obs),
