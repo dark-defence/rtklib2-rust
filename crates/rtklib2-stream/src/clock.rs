@@ -35,12 +35,11 @@ const MS_PER_SECOND: f64 = 1000.0;
 /// Clones share one clock: `set` on a clone moves `now` of every clone. Two values
 /// are equal only when they share one clock. See the module doc for the known
 /// differences KD-CK2 and KD-CK3.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Clock {
     inner: Arc<ClockInner>,
 }
 
-#[derive(Debug)]
 struct ClockInner {
     source: Source,
     /// The time offset in seconds as `f64` bits (C `timeoffset_`, `src/rtkcmn.c`
@@ -48,7 +47,6 @@ struct ClockInner {
     offset_bits: AtomicU64,
 }
 
-#[derive(Debug)]
 enum Source {
     System {
         start: Instant,
@@ -157,8 +155,23 @@ impl Clock {
             #[cfg(test)]
             Source::Manual {
                 utc, elapsed_ms, ..
-            } => *utc + elapsed_ms.load(Ordering::Relaxed) as f64 * 0.001,
+            } => *utc + Duration::from_millis(elapsed_ms.load(Ordering::Relaxed)).as_secs_f64(),
         }
+    }
+}
+
+impl std::fmt::Debug for Clock {
+    /// The kind of the source and the offset in seconds.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let source = match &self.inner.source {
+            Source::System { .. } => "system",
+            #[cfg(test)]
+            Source::Manual { .. } => "manual",
+        };
+        f.debug_struct("Clock")
+            .field("source", &source)
+            .field("offset", &self.offset())
+            .finish()
     }
 }
 
@@ -316,6 +329,14 @@ mod tests {
         assert!((clock.now() - t1).abs() < 1e-9);
         assert_eq!(clock, clone);
         assert_ne!(Clock::system(), Clock::system());
+    }
+
+    #[test]
+    fn debug_shows_the_source_and_the_offset() {
+        let clock = Clock::manual(t0(), 0);
+        clock.set(Time::from_parts(1_300_000_000, 0.5).unwrap());
+        let text = format!("{clock:?}");
+        assert_eq!(text, r#"Clock { source: "manual", offset: 88218450.25 }"#);
     }
 
     #[test]
