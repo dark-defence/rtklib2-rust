@@ -17,6 +17,7 @@
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
 
+use std::panic::Location;
 use std::path::{Path, PathBuf};
 
 use rtklib2_core::sat::System;
@@ -513,4 +514,81 @@ pub fn set_names(text: &str) -> Result<Vec<String>, String> {
         .filter(|name| is_numbered_set(name))
         .map(str::to_string)
         .collect())
+}
+
+/// One data set as a check sees it. It has no `Debug`.
+pub struct LocalSet {
+    folder: PathBuf,
+    name: String,
+}
+
+impl LocalSet {
+    /// The name of the data set.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The local test data folder.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The path of a file in the local folder; panics when it does not exist.
+    #[track_caller]
+    pub fn file(&self, relative: &str) -> PathBuf {
+        local_file(&self.folder, relative)
+    }
+
+    /// The main block of the record for this set.
+    #[track_caller]
+    pub fn record(&self) -> LocalRecord {
+        read_local_record(&self.file(LOCAL_RECORD), &self.name, &DATA_SET_COUNTS)
+    }
+
+    /// The second block of the record for this set.
+    #[track_caller]
+    pub fn record_b(&self) -> LocalRecord {
+        let name = b_block_name(&self.name);
+        read_local_record(&self.file(LOCAL_RECORD), &name, &DATA_SET_B_COUNTS)
+    }
+}
+
+/// A check stopped because a premise does not hold on the set. It has no `Debug`.
+pub struct Skip {
+    at: &'static Location<'static>,
+    why: &'static str,
+}
+
+impl Skip {
+    /// The source file of the premise.
+    pub fn file(&self) -> &'static str {
+        self.at.file()
+    }
+
+    /// The source line of the premise.
+    pub fn line(&self) -> u32 {
+        self.at.line()
+    }
+
+    /// The fixed text of the premise.
+    pub fn why(&self) -> &'static str {
+        self.why
+    }
+}
+
+/// The result of a check on one set: `Err` is a skip, a failure is a panic.
+pub type Checked = Result<(), Skip>;
+
+/// Stops the check on this set with a skip when `holds` is false. Use it only for a set
+/// that has nothing to compare or that reaches a named known difference.
+#[track_caller]
+pub fn premise(holds: bool, why: &'static str) -> Checked {
+    if holds {
+        Ok(())
+    } else {
+        Err(Skip {
+            at: Location::caller(),
+            why,
+        })
+    }
 }
