@@ -24,7 +24,8 @@ use std::path::Path;
 
 use convbin::{
     ALL_SYSTEMS, Bytes, FileInput, LABEL_AT, assert_c_header, at, header_difference, line_of,
-    nav_file_difference, obs_file_difference, run_options, stored_text, written_files_of,
+    log_difference, nav_file_difference, obs_file_difference, run_options, stored_text,
+    written_files_of,
 };
 use local_record::{
     LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
@@ -266,16 +267,13 @@ fn public_files_equal_c() {
         }
         if let (Some(file), Some(log)) = (run.log, &written.log) {
             let c_log = stored_text(file);
-            if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
-                .find(|line| line_of(log, *line) != line_of(&c_log, *line))
-            {
+            if let Some(line) = log_difference(log, &c_log) {
                 panic!(
-                    "{name} {file}: line {line}\nwritten: {}\nC:       {}",
+                    "{name} {file}: line {line} (0: length)\nwritten: {}\nC:       {}",
                     line_of(log, line),
                     line_of(&c_log, line)
                 );
             }
-            assert_eq!(log.len(), c_log.len(), "{name} {file} length");
         }
         assert_eq!(
             written.counts.observation, run.epochs,
@@ -322,11 +320,9 @@ fn public_sbas_messages_before_the_first_epoch_equal_c() {
     let log = String::from_utf8(log).expect("log text");
     let c_log = stored_text("ubx_20080526_u9.sbs");
     assert_eq!((counts.observation, counts.sbas_log), (14, 28));
-    if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
-        .find(|line| line_of(&log, *line) != line_of(&c_log, *line))
-    {
+    if let Some(line) = log_difference(&log, &c_log) {
         panic!(
-            "u9 log: line {line}\nwritten: {}\nC:       {}",
+            "u9 log: line {line} (0: length)\nwritten: {}\nC:       {}",
             line_of(&log, line),
             line_of(&c_log, line)
         );

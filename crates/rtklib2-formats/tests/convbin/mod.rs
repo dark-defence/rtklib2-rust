@@ -295,7 +295,6 @@ fn decode_waiting(
             log.nav.push(event);
         }
     }
-    log.nav_before_first_epoch = log.nav.len();
 }
 
 /// The same as `decode_ubx_log`, and the `SfrbxDecoder` at the end of the log, for the
@@ -318,6 +317,9 @@ pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
             if let Some(epoch) = rawx_decoder.decode(&rawx) {
                 if last_time.is_none() {
                     decode_waiting(&mut log, &mut waiting, &mut sfrbx_decoder, epoch.time);
+                }
+                if log.epochs.is_empty() {
+                    log.nav_before_first_epoch = log.nav.len();
                 }
                 last_time = Some(epoch.time);
                 log.epochs.push(epoch);
@@ -3541,7 +3543,7 @@ pub fn line_of(text: &str, number: usize) -> &str {
 
 /// The number of the first line where two texts differ, from 1, or `None` when they are
 /// equal line by line and in length (the SBAS message log has no run date, so it is equal
-/// byte for byte).
+/// byte for byte). `Some(0)` when the lines are equal and the lengths differ.
 pub fn log_difference(log: &str, c_log: &str) -> Option<usize> {
     let lines = log.lines().count().max(c_log.lines().count());
     (1..=lines)
