@@ -217,8 +217,9 @@ jobs:
           - { target: ubx_messages, seeds: "" }
           - { target: ubx_stream, seeds: "testdata/raw/*" }
     env:
-      # Why: weekly 600 s; by hand the value as given, so an empty or wrong
-      # value fails the step "Check the run length".
+      # Why: weekly 600 s; by hand the value as given. GitHub turns an empty
+      # value into the default 0 (usual checks, no fuzz job); a wrong value
+      # fails the step "Check the run length".
       FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || inputs.fuzz_seconds }}
       NIGHTLY: nightly-2026-12-01
       CORPUS: crates/rtklib2-fuzz/corpus/${{ matrix.target }}
