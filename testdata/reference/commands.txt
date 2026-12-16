@@ -5229,10 +5229,10 @@ Facts of the runs (src/rcv/ublox.c, src/convrnx.c and src/sbas.c at the referenc
      nothing. A mark with the bit "time" not set has the count 1 and the comment line
      " Time mark is not valid" (line 2461). The mark 100 s before its epoch gives no
      record (line 2445) and is counted. The mark line prints the second blank padded
-     (%11.7f, line 2458), the epoch line zero padded (%010.7f, line 2521): "06 00
-     0.5000000". T=8: the 7 marks and 1 count with no record. Pass 1 ends with the
-     event flag of the last TIM-TM2 message (5), pass 2 keeps it (init_raw resets the
-     count and the data of raw->obs, not its flag: src/rcvraw.c lines 1351 and 1356;
+     (%11.7f, line 2458), the epoch line zero padded (%010.7f, line 2521):
+     "06 00  0.5000000". T=8: the 7 marks and 1 count with no record. Pass 1 ends with
+     the event flag of the last TIM-TM2 message (5), pass 2 keeps it (init_raw resets
+     the count and the data of raw->obs, not its flag: src/rcvraw.c lines 1351 and 1356;
      src/convrnx.c lines 1371 to 1372), and its event time is 0, so the first epoch of
      pass 2 counts a mark and writes no record.
   t2 RINEX 2.11. The last mark comes after the last epoch and has the count 1: the
