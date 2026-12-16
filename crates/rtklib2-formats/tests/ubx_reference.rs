@@ -1063,16 +1063,33 @@ fn run_gps_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
 /// record.
 ///
 /// S0 premises: P-S1 (the only GPS signal of index 0 is `L1C`), P-S2 (the epochs are
-/// more than `DTTOL` apart), P-S3 (no two GPS records with the same `toe`), and the
-/// store holds every record. The pairing of the results with the lines is by order.
+/// more than `DTTOL` apart), P-S3 (no two GPS records with the same `toe`), P-S4
+/// (`rnx2rtkp` reads every epoch after a time mark record), and the store holds every
+/// record. The pairing of the results with the lines is by order.
 #[test]
 #[ignore = "local data"]
 fn local_spp() {
     run_sets(&common::local_testdata_dir(), check_spp);
 }
 
+/// Premise P-S4 on the C observation files of run 1 (2.11) and run 2 (3.04), from which
+/// `rnx2rtkp` made the `.pos` files: it reads every epoch of both
+/// (`convbin::reads_every_epoch`). The decoders and the reader of this library keep every
+/// epoch, so the pairing of the results with the `.pos` lines by order, and the count
+/// N11, hold only then.
+fn rnx2rtkp_reads_every_epoch(set: &LocalSet) -> bool {
+    let run_1 = convbin::read_obs_211(&set.file(&rinex2_obs_relative(set.name())));
+    let run_2 = convbin::read_obs_304(&set.file(&rinex3_obs_relative(set.name())));
+    convbin::reads_every_epoch(&run_1.epochs, &run_1.marks)
+        && convbin::reads_every_epoch(&run_2.epochs, &run_2.marks)
+}
+
 /// The check of `local_spp` on one data set.
 fn check_spp(set: &LocalSet) -> Checked {
+    premise(
+        rnx2rtkp_reads_every_epoch(set),
+        "S0 P-S4 rnx2rtkp drops an epoch after a time mark record",
+    )?;
     let record = set.record();
     let log_file = set.file(&ubx_log_relative(set.name()));
     let obs_file = set.file(&rinex2_obs_relative(set.name()));
@@ -1138,6 +1155,10 @@ fn local_spp_rinex() {
 
 /// The check of `local_spp_rinex` on one data set.
 fn check_spp_rinex(set: &LocalSet) -> Checked {
+    premise(
+        rnx2rtkp_reads_every_epoch(set),
+        "S4 P-S4 rnx2rtkp drops an epoch after a time mark record",
+    )?;
     let record = set.record();
     let obs_file = set.file(&rinex2_obs_relative(set.name()));
     let nav_file = set.file(&rinex2_nav_relative(set.name()));
@@ -1254,6 +1275,10 @@ fn check_spp_304(
     systems: &[System],
     shown: &[System],
 ) -> Checked {
+    premise(
+        rnx2rtkp_reads_every_epoch(set),
+        "M0A P-S4 rnx2rtkp drops an epoch after a time mark record",
+    )?;
     let record = set.record();
     let obs_file = set.file(&rinex3_obs_relative(set.name()));
     let nav_file = set.file(&(nav_run.relative)(set.name()));
@@ -1697,7 +1722,8 @@ type SppFunction = fn(&[ObsEpoch], &Navigation) -> Vec<Result<Solution, Error>>;
 /// writes the line of band counts (`site::site_line`) before the rules, so a failing run
 /// also shows the counts. Rule ST2A: the number of solved epochs is N11 of the run in the
 /// record. Rules ST2B to ST6 are `site::check_site_bands` (the constants
-/// `HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`, `SHARE_PERCENT`).
+/// `HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`, `SHARE_PERCENT`). Premise P-S4
+/// first.
 fn check_site(
     set: &LocalSet,
     name: &str,
@@ -1706,6 +1732,10 @@ fn check_site(
     nav_relative: fn(&str) -> String,
     spp: SppFunction,
 ) -> Checked {
+    premise(
+        rnx2rtkp_reads_every_epoch(set),
+        "ST1 P-S4 rnx2rtkp drops an epoch after a time mark record",
+    )?;
     let record = set.record();
     let point = read_site_point(set);
     let obs_file = set.file(&obs_relative(set.name()));
