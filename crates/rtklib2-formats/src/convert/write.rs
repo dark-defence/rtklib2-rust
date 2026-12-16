@@ -277,16 +277,10 @@ pub fn write_rinex(
             continue; // src/convrnx.c:1399
         }
         stream.open(*input)?;
-        'frames: loop {
-            // a message that is not an epoch has the time of the last epoch
-            let mut current = stream.time();
-            let Some(events) = stream.next()? else {
-                break;
-            };
+        'frames: while let Some(events) = stream.next()? {
+            // C reads `str->time` after the message (`src/convrnx.c:1408`, `1124`).
+            let current = stream.time();
             for event in events {
-                if let RawEvent::Epoch(epoch) = &event {
-                    current = Some(epoch.time);
-                }
                 if reached_end(current, options.end, options.tolerance) {
                     stream.stop(); // src/convrnx.c:1408
                     break 'frames;
