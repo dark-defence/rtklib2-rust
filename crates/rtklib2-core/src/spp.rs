@@ -18,7 +18,7 @@
 //! ([`Solution::time_offsets`]).
 //!
 //! The group delay of a satellite is the one of the first record of the satellite in
-//! the navigation data, as in C (see
+//! the navigation data, as in C; an SBAS satellite has none (see
 //! [`SatState::group_delay`](crate::ephemeris::SatState::group_delay)).
 //!
 //! The pseudorange of a satellite is the one of the code selection of the epoch

@@ -188,7 +188,8 @@ const URA_MAX_VALUE: f64 = 6144.0;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GroupDelay {
-    /// TGD (s) of GPS, QZSS and NavIC. C: `tgd[0]`.
+    /// TGD (s) of GPS, QZSS and NavIC. C: `tgd[0]`. The state of an SBAS satellite has
+    /// `Tgd(0.0)`: no group delay.
     Tgd(f64),
     /// Galileo broadcast group delays (s).
     Galileo {
@@ -344,8 +345,8 @@ pub struct SatPosition {
     /// Satellite position in ECEF (m).
     pub position: [f64; 3],
     /// Satellite clock bias without the group delay (s). A Kepler record includes the
-    /// relativity correction; a GLONASS record has none (C `geph2pos`,
-    /// `src/ephemeris.c:369`).
+    /// relativity correction; a GLONASS or an SBAS record has none (C `geph2pos`,
+    /// `src/ephemeris.c:369`; `seph2pos`, `:427`).
     pub clock_bias: f64,
     /// Variance of the position and clock error (m^2).
     pub variance: f64,
@@ -507,8 +508,8 @@ pub fn ura_index(ura: f64) -> u8 {
         .unwrap_or(URA_UNKNOWN)
 }
 
-/// Variance (m^2) of the URA index `sva` of GPS, QZSS, BeiDou and NavIC: the square of
-/// the table value for 0 to 14 and the square of 6144 for a larger index.
+/// Variance (m^2) of the URA index `sva` of GPS, QZSS, BeiDou, NavIC and SBAS: the square
+/// of the table value for 0 to 14 and the square of 6144 for a larger index.
 ///
 /// C: `var_uraeph`, `src/ephemeris.c:114`, for every system but Galileo
 /// (`src/ephemeris.c:127-128`).
@@ -689,8 +690,8 @@ pub struct SatState {
     /// (`src/ephemeris.c:587-588`).
     pub velocity: [f64; 3],
     /// Satellite clock bias without the group delay (s). A Kepler record includes the
-    /// relativity correction; a GLONASS record has none (C `geph2pos`,
-    /// `src/ephemeris.c:369`).
+    /// relativity correction; a GLONASS or an SBAS record has none (C `geph2pos`,
+    /// `src/ephemeris.c:369`; `seph2pos`, `:427`).
     pub clock_bias: f64,
     /// Satellite clock drift (s/s). It is the difference of the clock biases at the
     /// transmission time and 1 ms later, divided by 1 ms, as in C `ephpos`
@@ -988,8 +989,8 @@ impl Navigation {
     ///
     /// [`Navigation::select_sbas`] reads the list in this order: of two records at the same
     /// distance from the time, the later one wins. So D11 can change the record of a time:
-    /// when two duplicates differ in other values, C keeps both and `selseph` takes the later
-    /// one.
+    /// when C keeps two duplicates (see above) with the same `t0` that differ in other
+    /// values, `selseph` takes the later one, and only the earlier one stays here.
     pub fn insert_sbas(&mut self, ephemeris: SbasEphemeris) {
         insert_unique(&mut self.sbas, ephemeris, compare_sbas, sbas_duplicate_key);
     }
@@ -1177,7 +1178,7 @@ impl Navigation {
     /// several times with the same arguments and gets the same record.
     ///
     /// The group delay is the one of the first record of the satellite in the order of
-    /// the store, as C `gettgd` takes it; see [`SatState::group_delay`].
+    /// the store, as C `gettgd` takes it, and none for SBAS; see [`SatState::group_delay`].
     ///
     /// A GLONASS satellite uses [`Navigation::select_glonass`], the clock
     /// [`GlonassEphemeris::clock_bias`] for the transmission time and
