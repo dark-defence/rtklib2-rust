@@ -6,10 +6,13 @@
 //! in `testdata-local/reference/data-sets.txt`.
 //!
 //! This module prints nothing except the location line that the panic hook of
-//! `quiet_panics` writes, and it never puts the text of a line, a size, a hash
-//! or a count into an error text: an error names a rule id (P1, P2 or P4 to P11)
-//! and a line number, so a failing local test cannot leak a value of the record.
-//! The types of this module derive no `Debug` for the same reason.
+//! `quiet_panics` writes and the status lines of `run_each_set`, and it never puts the
+//! text of a line, a size, a hash or a count into an error text: an error names a rule
+//! id (P1, P2 or P4 to P11) and a line number, so a failing local test cannot leak a
+//! value of the record. The types of this module derive no `Debug` for the same reason.
+//!
+//! The data sets come from the record: `set_names` lists the blocks named `local_set_`
+//! and one or more digits, and `run_sets` runs a check on each of them.
 //!
 //! It also owns the order of the systems in the counts of the record
 //! (`RECORD_SYSTEM_ORDER`).
@@ -17,7 +20,8 @@
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
 
-use std::panic::Location;
+use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, Location, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use rtklib2_core::sat::System;
@@ -484,17 +488,27 @@ impl LocalRecord {
     }
 }
 
-/// Sets a panic hook that writes only the location of the panic. So no text of an
-/// `assert!` and no value of a panic of a slice or of a parser reaches the output.
+/// Sets a panic hook that writes only the location of the panic, and the check and the
+/// set when the runner works on one. So no text of an `assert!` and no value of a panic
+/// of a slice or of a parser reaches the output.
 ///
-/// This is the one print of this module (the module documentation says that it prints
-/// nothing otherwise). Every local test calls it first.
+/// This is one of the two prints of this module (the other is the status lines of
+/// `run_each_set`). Every local test calls it first (`run_sets` does).
 pub fn quiet_panics() {
     std::panic::set_hook(Box::new(|info| {
         let (file, line) = info
             .location()
             .map_or(("unknown", 0), |at| (at.file(), at.line()));
-        eprintln!("local test failed at {file}:{line}");
+        let running = RUNNING
+            .try_with(|running| running.try_borrow().ok().and_then(|held| held.clone()))
+            .ok()
+            .flatten();
+        match running {
+            Some((check, set)) => {
+                eprintln!("local test failed at {file}:{line} check {check} set {set}")
+            }
+            None => eprintln!("local test failed at {file}:{line}"),
+        }
     }));
 }
 
@@ -591,4 +605,75 @@ pub fn premise(holds: bool, why: &'static str) -> Checked {
             why,
         })
     }
+}
+
+thread_local! {
+    /// The check and the set that the runner works on, for the panic hook.
+    static RUNNING: RefCell<Option<(&'static str, String)>> = const { RefCell::new(None) };
+}
+
+/// How many sets passed, were skipped and failed.
+pub struct SetsOutcome {
+    pub passed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+}
+
+/// Runs `check` on every data set of the record, in file order. A failed set does not
+/// stop the next. It prints one status line per set.
+pub fn run_each_set<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) -> SetsOutcome {
+    let check_name = std::any::type_name::<F>();
+    let bytes = std::fs::read(local_file(folder, LOCAL_RECORD))
+        .unwrap_or_else(|_| panic!("cannot read the local record"));
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|_| panic!("P1 the bytes of the local record are not ASCII"));
+    let names = set_names(&text).unwrap_or_else(|error| panic!("{error}"));
+    let mut outcome = SetsOutcome {
+        passed: 0,
+        skipped: 0,
+        failed: 0,
+    };
+    for name in names {
+        RUNNING.with(|running| *running.borrow_mut() = Some((check_name, name.clone())));
+        let set = LocalSet {
+            folder: folder.to_path_buf(),
+            name,
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| check(&set)));
+        RUNNING.with(|running| *running.borrow_mut() = None);
+        let name = set.name();
+        match result {
+            Ok(Ok(())) => {
+                outcome.passed += 1;
+                println!("local check {check_name} set {name}: passed");
+            }
+            Ok(Err(skip)) => {
+                outcome.skipped += 1;
+                println!(
+                    "local check {check_name} set {name}: skipped at {}:{}: {}",
+                    skip.file(),
+                    skip.line(),
+                    skip.why()
+                );
+            }
+            Err(_) => {
+                outcome.failed += 1;
+                println!("local check {check_name} set {name}: failed");
+            }
+        }
+    }
+    outcome
+}
+
+/// Fails when a set failed or when no set ran the check to its end.
+pub fn assert_outcome(outcome: &SetsOutcome) {
+    assert!(outcome.failed == 0, "a data set failed the check");
+    assert!(outcome.passed > 0, "no data set ran the check to its end");
+}
+
+/// The body of a local test: quiet panics, the check on every set, then the verdict.
+pub fn run_sets<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) {
+    quiet_panics();
+    let outcome = run_each_set(folder, check);
+    assert_outcome(&outcome);
 }
