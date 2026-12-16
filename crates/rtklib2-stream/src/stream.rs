@@ -54,6 +54,14 @@
 //!   933-941) and adds the record of a short write. The port gives `Err` when a write
 //!   to the tag file fails, also after the data were written, and a failed write of
 //!   the tag header is an open error with the name of the tag file.
+//! - KD-S12: a failed open at a swap of an output file (`::S`): its data file, its time
+//!   tag file or its folder cannot be made. When the data file cannot be made, C writes
+//!   nothing at that write and at each later write (`src/stream.c` line 919) until a
+//!   write after the margin of the old file gives a swap name other than the failed one
+//!   (lines 760-768 and 911-917). When the time tag file cannot be made, C closes the
+//!   new data file but keeps its pointer (line 635), and the writes from then on use it
+//!   (undefined). The port gives `Err` at that write, the state `Error` and the error
+//!   text in `message()`, and each later `write` gives `Err`, as for KD-S9.
 //! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
 //!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
 //!   Linux, 32-bit Android) `ftell` fails past 2 GiB, and each later tag record gets
@@ -62,8 +70,8 @@
 //!   position, cut to its low 32 bits in a record of 4 bytes (line 935).
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP server and caster, UDP, a file path with the swap option `::S`, and an input
-//! file path with `::T` (the replay by its time tag file).
+//! NTRIP server and caster, UDP, and an input file path with `::T` (the replay by its
+//! time tag file).
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -187,8 +195,8 @@ pub trait ByteStream: Send {
 /// Options of the streams (C `strsetopt`, `src/stream.c` lines 3099-3122).
 ///
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
-/// that is under its limit. The file kinds use `clock`; the TCP kinds use `timeout`
-/// and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
+/// that is under its limit. The file kinds use `clock` and `swap_margin`; the TCP kinds
+/// use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
@@ -205,12 +213,17 @@ pub struct StreamOptions {
     pub rate_window: Duration,
     /// Receive and send buffer size in bytes.
     pub buffer_size: usize,
-    /// File swap margin.
+    /// File swap margin: an output file with `::S` opens its next file this long before
+    /// the time of the swap and closes the old one this long after it, and each write
+    /// in between goes to both files (C `fswapmargin`, `src/stream.c` line 279;
+    /// `writefile`, lines 904-930). C keeps one value in whole seconds for all streams
+    /// (`strsetopt`, line 3121); each options value here has its own, and a part of a
+    /// second counts.
     pub swap_margin: Duration,
     /// Clock of the streams that share this value: clones share it. File streams take
-    /// the time of file names and of time tag files from it. C has one clock for the
-    /// program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when they
-    /// share one clock.
+    /// the time of file names, time tag files and file swaps from it. C has one clock
+    /// for the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only
+    /// when they share one clock.
     pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
@@ -301,13 +314,13 @@ impl StreamOptions {
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
 /// TCP client; it also uses `options.proxy`. A file takes the time of its keywords and
-/// the time and ticks of its time tag file from `options.clock`; the serial kind uses
-/// no option.
+/// the time and ticks of its time tag file from `options.clock`, and the margin of its
+/// swap from `options.swap_margin`; the serial kind uses no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file
-///   path has the swap option `::S`, or an input file path has `::T`.
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, or an
+///   input file path has `::T`.
 /// - [`Error::Open`]: an input file is missing, a folder, a file or a time tag file
 ///   cannot be made, or the serial port cannot be opened, or the TCP server address
 ///   cannot be bound.
@@ -350,9 +363,6 @@ pub(crate) fn open_stream_at(
 ) -> Result<Box<dyn ByteStream>, Error> {
     match path {
         StreamPath::File(file) => {
-            if file.swap_hours.is_some() {
-                return Err(Error::Unsupported("file swap"));
-            }
             if direction == Direction::Input && file.time_tag {
                 return Err(Error::Unsupported("file replay"));
             }
@@ -844,7 +854,6 @@ mod tests {
             ("udpsvr://:5000", Direction::Input, "udpsvr"),
             ("udpcli://host:5000", Direction::Output, "udpcli"),
             ("file://a::T", Direction::Input, "file replay"),
-            ("file://a::S=1", Direction::Output, "file swap"),
         ];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);
@@ -875,7 +884,7 @@ mod tests {
             clock: Clock::manual(utc, 0),
             ..StreamOptions::default()
         };
-        let cases: [(&str, &[u8], TagFile); 4] = [
+        let cases: [(&str, &[u8], TagFile); 5] = [
             ("t4.ubx::T", &[], Some((PositionSize::Four, 84, 0))),
             (
                 "t8.ubx::T::P=8",
@@ -884,6 +893,8 @@ mod tests {
             ),
             ("s.ubx::+5", &[1, 2], None),
             ("x.ubx::x2", &[1, 2], None),
+            // `::S`: no swap before a first write (C line 904); it goes to `w.ubx`.
+            ("w.ubx::S=1", &[1, 2], None),
         ];
         for (name, data, tag) in cases {
             let text = format!("{base}/{name}");
@@ -907,7 +918,7 @@ mod tests {
 
     // `::+`, `::x` and `::P` of an input act only with its time tag file (C `readfile`,
     // `src/stream.c` lines 841, 848 and 855): without `::T` the file reads as a plain
-    // file.
+    // file. C uses `::S` only in `writefile` (line 904).
     #[test]
     fn file_options_of_an_input_without_tag_open() {
         use test_support::Temp;
@@ -915,7 +926,7 @@ mod tests {
         std::fs::create_dir_all(&folder.0).unwrap();
         std::fs::write(folder.0.join("in.ubx"), [9u8, 8, 7]).unwrap();
         let base = folder.text().to_owned();
-        for option in ["::+5", "::x2", "::P=8"] {
+        for option in ["::+5", "::x2", "::P=8", "::S=1"] {
             let text = format!("{base}/in.ubx{option}");
             let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
             let mut stream =
@@ -924,6 +935,37 @@ mod tests {
             assert_eq!(stream.read(&mut buffer).unwrap(), 3, "{text}");
             assert_eq!(buffer[..3], [9, 8, 7], "{text}");
         }
+    }
+
+    // KD-S12 (C lines 919 and 621-624): the swap at the third second needs the file
+    // `k_0004.ubx`, but a folder has that name. The write gives `Error::Open`, the state
+    // is `Error`, each later write gives `Err`, and the old file keeps its bytes.
+    #[test]
+    fn failed_swap_open_fails_the_stream() {
+        use test_support::Temp;
+        let folder = Temp::new("failed-swap");
+        std::fs::create_dir_all(folder.0.join("k_0004.ubx")).unwrap();
+        let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
+        let clock = Clock::manual(start.gps_to_utc(), 0);
+        let options = StreamOptions {
+            clock: clock.clone(),
+            swap_margin: Duration::from_secs(1),
+            ..StreamOptions::default()
+        };
+        let text = format!("{}/k_%M%S.ubx::S=0.001", folder.text());
+        let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+        let mut stream = open_stream(&path, Direction::Output, &options).expect(&text);
+        clock.advance(100);
+        assert_eq!(stream.write(&[1]).unwrap(), 1);
+        clock.set((start + 3.0).gps_to_utc());
+        match stream.write(&[2]) {
+            Err(Error::Open { path, .. }) => assert!(path.ends_with("k_0004.ubx"), "{path}"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(stream.state(), StreamState::Error);
+        assert!(stream.message().unwrap().contains("k_0004.ubx"));
+        assert!(stream.write(&[3]).is_err());
+        assert_eq!(std::fs::read(folder.0.join("k_0000.ubx")).unwrap(), [1]);
     }
 
     // KD-S7 to KD-S9: the kept failure gives the kind and the text of the first
