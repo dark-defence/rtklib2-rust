@@ -3,8 +3,10 @@
 //! read gives the bytes of the data file up to the position of the first record whose
 //! tick is above the target tick, `(tick - tick of the open) * speed + start * 1000` in
 //! ms (compared as C does, with the wrap of 32 bits), and sets the clock to the time of
-//! that record. Known differences from C: KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14 in
-//! the [module documentation of `stream`](crate::stream).
+//! that record. It sets no time at the end tick 4294967295: at the end of the time tag
+//! file and at a record with that tick (lines 866-872). Known differences from C:
+//! KD-S9, KD-S10, KD-S11, KD-S13 and KD-S14 in the [module documentation of
+//! `stream`](crate::stream).
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read};
@@ -96,7 +98,7 @@ impl Replay {
     ///
     /// [`Error::Open`] with `name` when the data file cannot be opened (checked first,
     /// line 621), and with the name of the time tag file when that cannot be opened or
-    /// has a short or bad header (KD-S11).
+    /// read, or has a short or bad header (KD-S11).
     pub(crate) fn open(name: &str, file: &FilePath, clock: &Clock) -> Result<Replay, Error> {
         let open_tick = clock.tick();
         let data = File::open(name).map_err(|error| Error::Open {
@@ -131,7 +133,8 @@ impl Replay {
     }
 
     /// The status text of the last read: `T<seconds>s` while records are due, `end of
-    /// file` at the end of the time tag file or of the data file.
+    /// file` at the end of the time tag file or of the data file and at a record with
+    /// the end tick 4294967295 (C lines 866-867 and 881-882).
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()
     }

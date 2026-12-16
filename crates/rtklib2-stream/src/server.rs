@@ -113,14 +113,14 @@
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
 //! - KD-SV7: the time of a block of a replay at an output. An input file with `::T`
-//!   sets the clock to the time of each record that it reaches (`src/stream.c` line
-//!   872), and an output with `::S` swaps by the time of the clock at its write. C
-//!   writes each block to the outputs right after the read, in one thread
-//!   (`src/streamsvr.c` lines 507-517). Here each output writes in its own thread, a
-//!   little later: when the input has read the next block by then and so moved the
-//!   clock, a block close to a swap time can go to the next file, and its tag record
-//!   gets a later tick. With a live input the clock is the system clock, and the same
-//!   holds.
+//!   sets the clock to the time of the record that limits each read, except at the end
+//!   tick 4294967295 (`src/stream.c` lines 866-872), and an output with `::S` swaps by
+//!   the time of the clock at its write. C writes each block to the outputs right
+//!   after the read, in one thread (`src/streamsvr.c` lines 507-517). Here each output
+//!   writes in its own thread, a little later: when the input has read the next block
+//!   by then and so moved the clock, a block close to a swap time can go to the next
+//!   file, and its tag record gets a later tick. With a live input the clock is the
+//!   system clock, and the same holds.
 //! - KD-SV8: the start of the threads. Before the threads start, each output whose
 //!   path is a file gets a write of 0 bytes, as in C (`src/streamsvr.c` lines 703-708;
 //!   `str2str` gives every stream a command text, `app/consapp/str2str/str2str.c`

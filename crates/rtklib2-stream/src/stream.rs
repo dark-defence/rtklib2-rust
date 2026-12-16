@@ -99,8 +99,10 @@
 //!   (line 935). A replay takes the position of a record as such a `long` (line 864): a
 //!   position of 8 bytes of 2^63 or more is negative, as the position -1 of 8 bytes
 //!   that C writes where `long` has 32 bits, and its record gives no byte (lines
-//!   874-878); a position of 4 bytes stays positive, so -1 of 4 bytes is 4294967295 and
-//!   the replay reads up to the end of the data file.
+//!   874-878); a position of 4 bytes stays positive, so -1 of 4 bytes is the limit
+//!   4294967295, and the replay reads up to the end of the data file. In a data file of
+//!   more than 4 GiB it stops at the position 4294967295 until a later record or the
+//!   end of the time tag file gives a new limit, as C does where `long` has 64 bits.
 //! - KD-S14: the end of a replay (`::T`). After the end of its time tag file a replay
 //!   reads no record that is added to that file later. The end tick is 4294967295
 //!   (`src/stream.c` line 857), and the compare of line 852 holds for it while the
@@ -364,18 +366,19 @@ impl StreamOptions {
 /// the time and ticks of its time tag file from `options.clock`, and the margin of its
 /// swap from `options.swap_margin`. An input file with `::T` is a replay: it gives the
 /// bytes of the file at the pace of the records of its time tag file, from the start
-/// offset `::+` and at the speed `::x`, and it sets `options.clock` to the start time of
-/// the time tag file at the open and to the time of the record that limits each read (C
-/// `readfile` and `timeset`, `src/stream.c` lines 653 and 841-883). The serial kind uses
-/// no option.
+/// offset `::+` and at the speed `::x`, and it sets `options.clock` to the start time
+/// of the time tag file at the open and to the time of the record that limits each
+/// read. It sets no time at the end tick 4294967295: at the end of the time tag file
+/// and at a record with that tick (C `readfile` and `timeset`, `src/stream.c` lines 653
+/// and 841-883). The serial kind uses no option.
 ///
 /// # Errors
 ///
 /// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP.
 /// - [`Error::Open`]: an input file is missing; the time tag file of a replay is
-///   missing, or its header is short or bad (KD-S11); a folder, a file or a time tag
-///   file cannot be made; the serial port cannot be opened; or the TCP server address
-///   cannot be bound.
+///   missing or cannot be read, or its header is short or bad (KD-S11); a folder, a
+///   file or a time tag file cannot be made; the serial port cannot be opened; or the
+///   TCP server address cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
