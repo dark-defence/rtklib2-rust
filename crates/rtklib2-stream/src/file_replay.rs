@@ -146,15 +146,26 @@ impl Replay {
         // Line 848: the cast cuts a value outside 0 to `u32::MAX` (KD-S10).
         let elapsed = self.clock.tick().wrapping_sub(self.open_tick);
         let target = (f64::from(elapsed) * self.speed + self.start_ms) as u32;
-        // Lines 852-864; the compare is the one of C, with the wrap of 32 bits.
-        let mut ended = self.tag_end;
-        while !ended && (self.tick_n.wrapping_sub(target) as i32) <= 0 {
-            match self.next_record()? {
+        // Lines 852-864: the compare of C, with the wrap of 32 bits. After the end of
+        // the time tag file it holds for the end tick while the target tick is below
+        // 2^31 or is `u32::MAX` (KD-S14).
+        let mut ended = false;
+        while (self.tick_n.wrapping_sub(target) as i32) <= 0 {
+            // No record is read after the end of the time tag file (KD-S14).
+            let record = if self.tag_end {
+                None
+            } else {
+                self.next_record()?
+            };
+            match record {
                 Some(record) => {
                     self.tick_n = record.tick;
                     self.fpos_n = record.position;
                 }
-                None => ended = true,
+                None => {
+                    ended = true;
+                    break;
+                }
             }
         }
         if ended {
@@ -164,6 +175,9 @@ impl Replay {
             self.tick_n = END_TICK;
             self.fpos_n = self.data.metadata()?.len();
             self.data_end = false;
+        }
+        if self.tick_n == END_TICK {
+            // Lines 866-867: also for a record with the end tick.
             self.message = Some(END_TEXT.to_owned());
         } else {
             // Lines 870 and 872: `(int)t*0.001` and `(int)tick_n*0.001`.
