@@ -880,10 +880,10 @@ mod tests {
         assert_eq!(other.text(), Some("stream not supported yet: x"));
     }
 
-    // A time keyword in a file path takes the time of the clock at the open (C `reppath`,
-    // `src/stream.c` line 613; the open time is GPS time, line 733). `%r` is no time
-    // keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521). Expected name: the
-    // GPS time 2008/05/26 05:59:24 written out by hand.
+    // A time keyword in a file path takes the time of the clock at the open (C
+    // `reppath`, `src/stream.c` line 613; the open time is GPS time, line 733). `%r` is
+    // no time keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521). Expected
+    // name: the GPS time 2008/05/26 05:59:24 written out by hand.
     #[test]
     fn file_path_with_time_keyword_opens() {
         use test_support::Temp;
