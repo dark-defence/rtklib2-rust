@@ -18,6 +18,17 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+// Library code outside tests does not unwrap, expect, panic or print: callers give it bytes from outside.
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr
+    )
+)]
 
 mod error;
 mod read_result;

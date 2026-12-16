@@ -10,8 +10,7 @@
 //! multi-system runs in `assert_events`. A test file uses it as
 //! `mod common; mod rtk_harness;` and reaches the shared helpers as `crate::common`.
 
-// Each test crate uses a part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test crate uses a part of this module")]
 
 use std::collections::BTreeMap;
 

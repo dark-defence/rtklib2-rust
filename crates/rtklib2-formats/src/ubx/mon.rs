@@ -483,7 +483,10 @@ mod tests {
     // U2, 18 agcCnt U2, 20 cwSuppression U1, 21 ofsI I1, 22 magI U1, 23 ofsQ I1,
     // 24 magQ U1). The values are chosen by hand, each field differs.
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the entry"
+    )]
     fn block(
         id: u8,
         flags: u8,
