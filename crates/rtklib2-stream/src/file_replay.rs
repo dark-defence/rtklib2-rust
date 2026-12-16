@@ -681,4 +681,100 @@ mod tests {
         assert_eq!(stream.message().as_deref(), Some("T-2147483.6s"));
         assert_clock(&clock, -1_294_967.296);
     }
+
+    // Line 864: C takes the position as a `long`; where it has 64 bits a position of 8
+    // bytes of 2^63 or more is negative, as the all-bits position -1 of a C writer
+    // where `long` has 32 bits (KD-S13), and lines 874-878 read no byte for it. The
+    // next record gives its bytes.
+    #[test]
+    fn eight_byte_position_with_the_top_bit_gives_no_byte() {
+        let dir = Temp::new("replay-top-bit");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("e.ubx"), log()).unwrap();
+        let records = [(650, u64::MAX), (1650, 1984)];
+        std::fs::write(
+            dir.0.join("e.ubx.tag"),
+            tag_bytes(&records, PositionSize::Eight),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "e.ubx", "::T::P=8"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
+        assert_clock(&clock, 0.650);
+        clock.advance(1000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1984]);
+        assert_eq!(bytes, log()[..1984]);
+        assert_eq!(stream.message().as_deref(), Some("T+1.0s"));
+    }
+
+    // Line 864: a position of 4 bytes is positive in a `long` of 64 bits, so the
+    // all-bits position -1 of 4 bytes is 4294967295 (KD-S13), and the read goes to the
+    // end of the data file (lines 874-883).
+    #[test]
+    fn four_byte_position_of_all_bits_reads_to_the_data_end() {
+        let dir = Temp::new("replay-all-bits");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("f.ubx"), &log()[..1984]).unwrap();
+        let records = [(650, 4_294_967_295)];
+        std::fs::write(
+            dir.0.join("f.ubx.tag"),
+            tag_bytes(&records, PositionSize::Four),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "f.ubx", "::T"), &clock);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1984]);
+        assert_eq!(bytes, log()[..1984]);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+    }
+
+    // Lines 874-878: a record position below the read position gives no byte, and the
+    // next record above it gives the bytes from the read position.
+    #[test]
+    fn falling_position_gives_no_byte() {
+        let dir = Temp::new("replay-falling");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("g.ubx"), &log()[..1984]).unwrap();
+        let records = [(650, 992), (1650, 500), (2650, 1984)];
+        std::fs::write(
+            dir.0.join("g.ubx.tag"),
+            tag_bytes(&records, PositionSize::Four),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "g.ubx", "::T"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        clock.advance(1000);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("T+1.0s"));
+        assert_clock(&clock, 1.650);
+        clock.advance(1000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(bytes, log()[992..1984]);
+        assert_eq!(stream.message().as_deref(), Some("T+2.0s"));
+    }
+
+    // Line 841: without `::T` a file has no time tag file, and `::x` and `::+` are not
+    // used: the reads give the whole file at once and do not move the clock.
+    #[test]
+    fn options_without_time_tag_read_a_plain_file() {
+        for options in ["::x10", "::+5"] {
+            let clock = manual_clock(0);
+            let mut stream = open(&log_text(options), &clock);
+            let (_, bytes) = read_blocks(stream.as_mut());
+            assert_eq!(bytes, log(), "{options}");
+            let start = Time::from_parts(1_700_000_000, 0.0).expect("time");
+            assert!((clock.now() - start).abs() < 1e-6, "{options}");
+        }
+    }
 }
