@@ -721,6 +721,7 @@ fn credential_line(token: &str) -> String {
     format!("Authorization: {}{token}", credential_word())
 }
 
+/// Line and rule id of each hit of `check_file` on one made-up file.
 fn rules_of_file(path: &str, bytes: &[u8]) -> Vec<(usize, &'static str)> {
     check_file(path, bytes)
         .hits
@@ -739,6 +740,12 @@ fn cyrillic_letter_in_text_is_a_hit() {
 fn cyrillic_in_file_name_is_a_hit() {
     let path = format!("crates/x/{}.rs", cyrillic());
     assert_eq!(rules_of_file(&path, b"fn a() {}"), [(0, "G10")]);
+    let folder = format!("crates/{}/a.rs", cyrillic());
+    assert_eq!(rules_of_file(&folder, b"fn a() {}"), [(0, "G10")]);
+    let fuzz = format!("{FUZZ_INPUT_DIR}/{}.bin", cyrillic());
+    assert_eq!(rules_of_file(&fuzz, b"x"), [(0, "G10")]);
+    let binary = format!("testdata/{}.ubx", cyrillic());
+    assert_eq!(rules_of_file(&binary, &[0xFF]), [(0, "G10")]);
 }
 
 #[test]
@@ -749,6 +756,8 @@ fn other_credential_is_a_hit() {
     assert_eq!((check.hits[0].line, check.hits[0].rule), (1, "G11"));
     assert_eq!(check.hits[0].text, "QUJDRA==");
     assert_eq!(check.made_up_runs, 0);
+    let four = credential_line("abcd");
+    assert_eq!(rules_of_file("a.txt", four.as_bytes()), [(1, "G11")]);
     let short = credential_line("abc");
     assert!(rules_of_file("a.txt", short.as_bytes()).is_empty());
 }
@@ -803,4 +812,30 @@ fn wide_file_set_reads_each_source() {
     ] {
         assert!(files.iter().any(|f| f == wanted), "{wanted}");
     }
+}
+
+#[test]
+fn walk_skips_fuzz_output_folders_by_exact_path() {
+    let name = format!("public_text_fuzz_{}", std::process::id());
+    let base = std::env::temp_dir().join(name);
+    let _ = fs::remove_dir_all(&base);
+    let _cleanup = RemoveOnDrop(base.clone());
+    for file in [
+        "crates/rtklib2-fuzz/corpus/a.rs",
+        "crates/rtklib2-fuzz/artifacts/b.rs",
+        "crates/rtklib2-fuzz/coverage/c.rs",
+        "crates/rtklib2-fuzz/src/d.rs",
+        "crates/other/corpus/e.rs",
+    ] {
+        let path = base.join(file);
+        fs::create_dir_all(path.parent().expect("parent")).expect("make folder");
+        fs::write(path, "x").expect("make file");
+    }
+    let mut out = Vec::new();
+    walk(&base, CRATES_DIR, keep_sources, &mut out);
+    out.sort();
+    assert_eq!(
+        out,
+        ["crates/other/corpus/e.rs", "crates/rtklib2-fuzz/src/d.rs"]
+    );
 }
