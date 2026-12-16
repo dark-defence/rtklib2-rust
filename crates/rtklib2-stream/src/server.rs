@@ -20,6 +20,14 @@
 //!   file, and has emptied the earlier outputs when a later output fails its check.
 //!   The port refuses each of these before any open: [`Error::OutputPath`] for an
 //!   output that names the input, [`Error::SameFile`] for two other streams or logs.
+//!   A file path is compared by the name of its open: its time keywords take the time
+//!   of the start, and in the outputs and logs of an input with `::T` the start time in
+//!   the header of the time tag file of that input (C sets its time to it at the input
+//!   open: `src/stream.c` lines 613, 653 and 733). The file `<name>.tag` is compared
+//!   too: of an input with `::T`, which reads it, and of an output or log, which makes
+//!   it with `::T` and removes it without (lines 628-674). A removal clashes only with
+//!   the files opened before it: a later stream or log that names the removed file
+//!   makes it again, as in C.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits
@@ -35,7 +43,7 @@
 //!   symbolic link whose target does not exist yet by its target text: the open
 //!   follows that link once an earlier open has made a folder on the way. Two names
 //!   of one new file that differ only in letter case or Unicode form on a file system
-//!   that ignores these are not found, and both streams write the one new file. A
+//!   that ignores these are not found, and both streams write the one new file, or the later one removes it. A
 //!   file that another program makes, moves or links between the check and the open
 //!   is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
@@ -222,7 +230,7 @@ impl ServerStatus {
     }
 }
 
-/// A stream or a log of the server, in [`Error::SameFile`].
+/// A stream or a log of the server, or its time tag file, in [`Error::SameFile`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileRole {
@@ -230,6 +238,11 @@ pub enum FileRole {
     Stream(usize),
     /// The log of a stream: 0 is the input, 1 to 4 the outputs.
     Log(usize),
+    /// The time tag file `<name>.tag` of a stream: 0 is the input, 1 to 4 the outputs.
+    StreamTag(usize),
+    /// The time tag file `<name>.tag` of the log of a stream: 0 is the input, 1 to 4
+    /// the outputs.
+    LogTag(usize),
 }
 
 impl fmt::Display for FileRole {
@@ -239,6 +252,10 @@ impl fmt::Display for FileRole {
             FileRole::Stream(number) => write!(f, "output {number}"),
             FileRole::Log(0) => write!(f, "input log"),
             FileRole::Log(number) => write!(f, "output {number} log"),
+            FileRole::StreamTag(0) => write!(f, "time tag file of input"),
+            FileRole::StreamTag(number) => write!(f, "time tag file of output {number}"),
+            FileRole::LogTag(0) => write!(f, "time tag file of input log"),
+            FileRole::LogTag(number) => write!(f, "time tag file of output {number} log"),
         }
     }
 }
@@ -324,11 +341,14 @@ fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
 }
 
 /// The file check of the start (KD-SV1): an output that is the input path by the typed
-/// compare of C, then every pair of file paths that name one file. A file path gives
-/// the name of its open (`open_name` with `input_time` for the input and `output_time`
-/// for the rest). The entries go in the order input, outputs, input log, output logs;
-/// the first entry that names a file of an earlier entry gives the error. Nothing is
-/// opened, made or changed.
+/// compare of C, then every pair of files that the opens read, make, empty or remove. A
+/// file path gives the name of its open (`open_name` with the time of its role), then
+/// its `<name>.tag`: read for an input with `::T`, made for an output or log with
+/// `::T`, removed for one without. The entries go in the order of the opens (input,
+/// outputs, input log, output logs); the first entry that names a file of an earlier
+/// entry gives the error, and a removed `.tag` is not compared with the entries after
+/// it. Nothing is opened for writing, made or changed: only the header of the time tag
+/// file of an input with `::T` is read, for the time of the other names.
 fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Result<(), Error> {
     for (index, spec) in config.outputs.iter().enumerate() {
         if output_is_input(&config.input.path, &spec.path) {
@@ -353,22 +373,42 @@ fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Re
             output_time
         };
         let name = open_name(&file.path, time);
-        let Some(id) = file_id(&name) else {
-            continue;
+        // The time tag file: an input reads it only with `::T`; an output or log makes
+        // it with `::T` and removes it without (`src/stream.c` lines 628-674). A removed
+        // file is compared here and not kept: a later entry makes it again (C opens in
+        // this order).
+        let tag = match (role, file.time_tag) {
+            (FileRole::Stream(0), false) => None,
+            (role, time_tag) => Some((tag_role(role), format!("{name}.tag"), time_tag)),
         };
-        if let Some((first, _)) = seen.iter().find(|(_, earlier)| *earlier == id) {
-            return Err(match (*first, role) {
-                (FileRole::Stream(0), FileRole::Stream(number)) => Error::OutputPath(number),
-                (first, second) => Error::SameFile {
-                    first,
-                    second,
-                    path: name,
-                },
-            });
+        for (role, name, keep) in std::iter::once((role, name, true)).chain(tag) {
+            let Some(id) = file_id(&name) else {
+                continue;
+            };
+            if let Some((first, _)) = seen.iter().find(|(_, earlier)| *earlier == id) {
+                return Err(match (*first, role) {
+                    (FileRole::Stream(0), FileRole::Stream(number)) => Error::OutputPath(number),
+                    (first, second) => Error::SameFile {
+                        first,
+                        second,
+                        path: name,
+                    },
+                });
+            }
+            if keep {
+                seen.push((role, id));
+            }
         }
-        seen.push((role, id));
     }
     Ok(())
+}
+
+/// The role of the time tag file of a stream or a log.
+fn tag_role(role: FileRole) -> FileRole {
+    match role {
+        FileRole::Stream(index) | FileRole::StreamTag(index) => FileRole::StreamTag(index),
+        FileRole::Log(index) | FileRole::LogTag(index) => FileRole::LogTag(index),
+    }
 }
 
 /// Byte counts and rates of one stream (C `stream_t` fields `inb`, `inr`, `outb`, `outr`
@@ -858,22 +898,27 @@ impl StreamServer {
     ///
     /// 1. [`ServerConfig::check`].
     /// 2. The file check (KD-SV1): an output whose path is the input path or names the
-    ///    input file, and any two streams or logs that name one file, are refused.
-    ///    Nothing is opened, made or emptied before this check passes.
+    ///    input file, and any two streams, logs or time tag files of them that name one
+    ///    file, are refused (a removed time tag file only with the files opened before
+    ///    it). Names take their time keywords as the opens do. Nothing is made, emptied
+    ///    or removed before this check passes; it reads only the header of the time tag
+    ///    file of an input with `::T`.
     /// 3. The opens: the input, then each output in order, then the logs (KD-SV2). The
     ///    input opens for [`Direction::Input`], an output and a log for
     ///    [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
     ///    connects at its first read or write. A stream or a log that cannot open is an
     ///    error, and the streams opened before it are closed; a file of an output or log
-    ///    opened before it is made or emptied already, as in C (`src/streamsvr.c` lines
-    ///    691-695).
+    ///    opened before it, and its time tag file, is made or emptied already, and an
+    ///    old `.tag` file of such a file without `::T` is removed, as in C
+    ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
     ///
     /// # Errors
     ///
     /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
     /// is the input path or names the input file; [`Error::SameFile`] for two other
-    /// streams or logs that name one file; the errors of [`open_stream`](crate::stream::open_stream), also for a
-    /// log; [`Error::Io`] when a thread cannot start.
+    /// streams, logs or time tag files that name one file; the errors of
+    /// [`open_stream`](crate::stream::open_stream), also for a log; [`Error::Io`] when
+    /// a thread cannot start.
     pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
         config.check()?;
         let options = config.options.clone().checked();
