@@ -1,7 +1,7 @@
 //! The C rules of `convbin` for the observation file and for the GPS navigation file, the
 //! parsers of its RINEX 2.11 observation and navigation files, the parser of its 3.04
 //! navigation file for the Galileo, BeiDou, QZSS and SBAS records, the parser of its 3.04
-//! observation file for every system (rules W1 to W7), and the inputs and the comparison of
+//! observation file for every system (rules W1 to W8), and the inputs and the comparison of
 //! the SPP run of `rnx2rtkp`. The C source is RTKLIB-EX at the reference commit
 //! (`reference/RTKLIB-EX`, commit 62d4677). A C line is cited as `<path>.c:<n>`.
 //!
@@ -20,11 +20,10 @@
 //! codes, so it loses which field is blank).
 //!
 //! This module never prints anything. The types of this module derive no `Debug`, and
-//! an error text names a rule id (V1 to V7 for the observation file, V1 and F2 to F5 for
+//! an error text names a rule id (V1 to V8 for the observation file, V1 and F2 to F5 for
 //! the 2.11 navigation files, V1, F2, F3 and F6 to F8 for the 3.04 navigation file, V1 and
-//! W1 to W7 for the 3.04 observation file), a
-//! line number and a fixed reason, never the text of a line, so a failing local test cannot
-//! leak a value of a local file.
+//! W1 to W8 for the 3.04 observation file), a line number and a fixed reason, never the
+//! text of a line, so a failing local test cannot leak a value of a local file.
 //!
 //! # What the writer does that is not ported, and why it has no effect on run 1
 //!
@@ -38,13 +37,12 @@
 //!   `convrnx` starts at -1 (`src/convrnx.c:1293`), so the test at `src/convrnx.c:1062`
 //!   is true at the first epoch, where it only sets the number to 0 (`src/convrnx.c:287`
 //!   for receiver data). C writes no event and sets no slip there only because of
-//!   `*staid>=0` (`src/convrnx.c:1064`). Later the number stays 0, so it never changes;
-//! * the time mark records (`src/rinex.c:2509-2511` and `src/rinex.c:2588-2590`): they
-//!   need an event flag of 5, which only a UBX-TIM-TM2 frame gives; the local log must
-//!   have none.
+//!   `*staid>=0` (`src/convrnx.c:1064`). Later the number stays 0, so it never changes.
 //!
-//! A time mark record in the file would fail the rules V4 or V5 of the parser, so it
-//! cannot pass unseen.
+//! The time mark records (`src/rinex.c:2438-2462`, written at `2509-2511` and
+//! `2588-2590`) need an event flag of 5, which only a UBX-TIM-TM2 frame gives. They are no
+//! epoch: `parse_obs_211` and `parse_obs_304` check their form (rules V8 and W8), skip
+//! them and keep their places in `marks`. Their text is checked by `obs_file_difference`.
 //!
 //! # The navigation file: what is not ported or differs
 //!
@@ -788,6 +786,10 @@ pub struct ObsText {
     /// The types of the header line `# / TYPES OF OBSERV`, in order.
     pub types: Vec<String>,
     pub epochs: Vec<EpochText>,
+    /// The time mark records (rule V8, or W8 for 3.04): for each, in the order of the
+    /// file, the number of epochs before it. They are checked and skipped; they are no
+    /// epoch.
+    pub marks: Vec<usize>,
 }
 
 /// An error text: the rule id, the line number, a fixed reason.
@@ -918,6 +920,52 @@ fn is_calendar_time(month: f64, day: f64, hour: f64, minute: f64, second: f64) -
         && second < 60.0
 }
 
+/// The label of the comment line of a time mark that is not valid (`src/rinex.c:2461`).
+const MARK_COMMENT_LABEL: &str = "COMMENT";
+/// The text of that comment line (`src/rinex.c:2461`).
+const MARK_COMMENT_TEXT: &str = " Time mark is not valid";
+/// The event flag of a time mark record (`src/rinex.c:2454`, `2458`).
+const MARK_FLAG: u8 = b'5';
+/// The most that a second of a time mark line may print: `time2epoch` has no carry, so
+/// the second can be 60.0000000 (`src/rinex.c:2449`).
+const MARK_SECOND_MAX: f64 = 60.0;
+/// Decimals of the second of a time mark line: `%11.7f` (`src/rinex.c:2454`, `2458`).
+const MARK_SECOND_DECIMALS: usize = 7;
+
+/// The comment line of a time mark that is not valid, 80 columns: `%-60.60s%-20s`
+/// (`src/rinex.c:2461`). The one owner of its text in this module.
+fn mark_comment_line() -> String {
+    format!("{MARK_COMMENT_TEXT:<60.60}{MARK_COMMENT_LABEL:<20}")
+}
+
+/// The second of a time mark line: blanks, then 1 or 2 digits, a point and 7 digits
+/// (`%11.7f`, `src/rinex.c:2454`, `2458`). The field is blank padded: a whole part of 2
+/// digits does not start with 0.
+fn mark_second(field: &str) -> Option<f64> {
+    let (whole, fraction) = field.trim_start_matches(' ').split_once('.')?;
+    if !(1..=2).contains(&whole.len())
+        || whole.len() == 2 && whole.starts_with('0')
+        || fraction.len() != MARK_SECOND_DECIMALS
+    {
+        return None;
+    }
+    digits(whole)?;
+    digits(fraction)?;
+    field.trim().parse().ok()
+}
+
+/// Whether the fields of a time mark line make a calendar time: the second may be 60
+/// (`MARK_SECOND_MAX`), the other fields as `is_calendar_time`.
+fn is_mark_time(month: f64, day: f64, hour: f64, minute: f64, second: f64) -> bool {
+    is_calendar_time(month, day, hour, minute, 0.0) && (0.0..=MARK_SECOND_MAX).contains(&second)
+}
+
+/// The count of a time mark line: 0 for a valid time, 1 for a time that is not valid
+/// (`src/rinex.c:2450`).
+fn mark_count(field: &str) -> Option<usize> {
+    padded_count(field).filter(|count| *count <= 1)
+}
+
 /// The values of an epoch line before the satellite codes.
 struct EpochHead {
     calendar: [f64; 6],
@@ -963,6 +1011,87 @@ fn parse_epoch_head(line: &str, number: usize) -> Result<EpochHead, String> {
         calendar: values,
         count,
     })
+}
+
+/// The width of a time mark line of 2.11: `" %02d %02.0f %02.0f %02.0f %02.0f%11.7f  %d%3d"`
+/// (`src/rinex.c:2454`).
+const MARK_211_WIDTH: usize = 32;
+/// The width of that line with the comment line joined to it (`src/rinex.c:2453`, `2461`).
+const MARK_211_JOINED_WIDTH: usize = MARK_211_WIDTH + 80;
+/// The blank columns of the time mark line of 2.11: the first, the 4 blanks between the
+/// date and time fields and the 2 blanks after the second.
+const MARK_211_BLANK_AT: [usize; 7] = [0, 3, 6, 9, 12, 26, 27];
+/// The columns (counted from 0) of the second and of the count of that line.
+const MARK_211_SECOND: std::ops::Range<usize> = 15..26;
+const MARK_211_COUNT: std::ops::Range<usize> = 29..32;
+
+/// Rule V8: a time mark record of 2.11 at `index` (`src/rinex.c:2438-2462`): the mark line
+/// of 32 columns, or of 112 with the comment line joined (a count of 1 after the records
+/// of an epoch, then an empty line follows: `2453`, `2593`), and the comment line of a
+/// count of 1. Returns the index of the next line.
+fn parse_time_mark_211(lines: &[&str], index: usize) -> Result<usize, String> {
+    let number = index + 1;
+    let line = lines[index];
+    let bytes = line.as_bytes();
+    let joined = bytes.len() == MARK_211_JOINED_WIDTH;
+    if bytes.len() != MARK_211_WIDTH && !joined {
+        return Err(fail(
+            "V8",
+            number,
+            "the time mark line is not 32 or 112 columns",
+        ));
+    }
+    if MARK_211_BLANK_AT.iter().any(|&at| bytes[at] != b' ') {
+        return Err(fail("V8", number, "a separator column is not blank"));
+    }
+    let mut values = [0.0; 5];
+    for (value, start) in values.iter_mut().zip(EPOCH_PAIR_AT) {
+        let Some(parsed) = digits(&line[start..start + EPOCH_PAIR_WIDTH]) else {
+            return Err(fail("V8", number, "a date or time field is not 2 digits"));
+        };
+        *value = parsed as f64;
+    }
+    let Some(second) = mark_second(&line[MARK_211_SECOND]) else {
+        return Err(fail(
+            "V8",
+            number,
+            "the second is not d.ddddddd or dd.ddddddd",
+        ));
+    };
+    let [_, month, day, hour, minute] = values;
+    if !is_mark_time(month, day, hour, minute, second) {
+        return Err(fail("V8", number, "the time is not a calendar time"));
+    }
+    let Some(count) = mark_count(&line[MARK_211_COUNT]) else {
+        return Err(fail("V8", number, "the count is not 0 or 1"));
+    };
+    match (count, joined) {
+        (0, false) => Ok(index + 1),
+        (1, false) if lines.get(index + 1).copied() == Some(mark_comment_line().as_str()) => {
+            Ok(index + 2)
+        }
+        (1, false) => Err(fail(
+            "V8",
+            number,
+            "the comment line of the mark is missing",
+        )),
+        (1, true) if line[MARK_211_WIDTH..] == mark_comment_line() => {
+            if lines.get(index + 1).is_some_and(|next| next.is_empty()) {
+                Ok(index + 2)
+            } else {
+                Err(fail(
+                    "V8",
+                    number,
+                    "the empty line after the joined comment is missing",
+                ))
+            }
+        }
+        _ => Err(fail(
+            "V8",
+            number,
+            "the comment of the mark does not fit its count",
+        )),
+    }
 }
 
 /// Rule V6: the satellite codes of an epoch: the codes of the first line (after `head`)
@@ -1102,14 +1231,21 @@ fn parse_satellite_data(
 /// `src/rinex.c:2512-2518` and `src/rinex.c:2538-2546`).
 ///
 /// * V1 bytes and line ends; V2 the type list; V3 the end of the header;
-/// * V4 the epoch line; V5 the event flag; V6 the satellite codes; V7 the data lines.
+/// * V4 the epoch line; V5 the event flag; V6 the satellite codes; V7 the data lines;
+///   V8 a time mark record.
 ///
 /// The error text starts with the rule id and names the line number.
 pub fn parse_obs_211(text: &str) -> Result<ObsText, String> {
     let lines = split_lines(text)?;
     let (types, mut index) = parse_header(&lines)?;
     let mut epochs = Vec::new();
+    let mut marks = Vec::new();
     while index < lines.len() {
+        if lines[index].as_bytes().get(FLAG_AT) == Some(&MARK_FLAG) {
+            index = parse_time_mark_211(&lines, index)?;
+            marks.push(epochs.len());
+            continue;
+        }
         let head = parse_epoch_head(lines[index], index + 1)?;
         let (satellites, next) = parse_epoch_codes(&lines, index, head.count)?;
         index = next;
@@ -1125,7 +1261,11 @@ pub fn parse_obs_211(text: &str) -> Result<ObsText, String> {
             fields,
         });
     }
-    Ok(ObsText { types, epochs })
+    Ok(ObsText {
+        types,
+        epochs,
+        marks,
+    })
 }
 
 // ---------------------------------------------------------------------------------
@@ -2087,7 +2227,7 @@ fn rule_panic(what: &str, path: &Path, error: &str) -> ! {
 }
 
 /// Reads and parses a 2.11 observation file. Panics with a text that names the path
-/// and the error text. Each rule id (V1 to V7) panics on a line of its own below, and a
+/// and the error text. Each rule id (V1 to V8) panics on a line of its own below, and a
 /// read error and a byte error have lines of their own, so the location names the cause.
 pub fn read_obs_211(path: &Path) -> ObsText {
     let bytes = read_bytes(path, "observation file");
@@ -2103,6 +2243,7 @@ pub fn read_obs_211(path: &Path) -> ObsText {
             "V5" => rule_panic("observation file", path, &error),
             "V6" => rule_panic("observation file", path, &error),
             "V7" => rule_panic("observation file", path, &error),
+            "V8" => rule_panic("observation file", path, &error),
             _ => rule_panic("observation file", path, &error),
         },
     }
@@ -2392,6 +2533,39 @@ pub fn epochs_apart(epochs: &[ObsEpoch]) -> bool {
     epochs
         .windows(2)
         .all(|pair| pair[1].time - pair[0].time > DTTOL)
+}
+
+/// Premise P-S4: `rnx2rtkp` reads every epoch of a C observation file with time mark
+/// records. After a time mark record C reads the next epoch, and reads one more over it
+/// when its interval to the epoch before differs from the interval before by `DTTOL` or
+/// more (`readrnxobs`, `src/rinex.c:1149-1153`). The last time and interval start at 0
+/// (`1134`, `1138`) and follow each epoch that passes the time screen (`1176`, `1188`;
+/// the rule holds for a run with no time limit and no interval), so a mark before the
+/// first or the second epoch always drops one. A mark after the last epoch drops nothing.
+/// `marks` as in `ObsText::marks`. The rule is read from the C source, not run; two marks
+/// between the same two epochs give false here although C drops nothing, so the premise
+/// can skip a set that C reads in full, never the other way. A time that does not convert
+/// gives false. The reader of this library keeps every epoch (point 4 of K8 in
+/// `rtklib2_formats::rinex::obs`).
+pub fn reads_every_epoch(epochs: &[EpochText], marks: &[usize]) -> bool {
+    let Some(times) = epochs
+        .iter()
+        .map(|epoch| Time::from_calendar(epoch.calendar).ok())
+        .collect::<Option<Vec<Time>>>()
+    else {
+        return false;
+    };
+    marks.iter().enumerate().all(|(index, &place)| {
+        if place >= times.len() {
+            return true;
+        }
+        if place < 2 || marks[..index].contains(&place) {
+            return false;
+        }
+        let interval = times[place] - times[place - 1];
+        let before = times[place - 1] - times[place - 2];
+        (interval - before).abs() < DTTOL
+    })
 }
 
 /// Premise P-S3: no two records have the same satellite and the same whole seconds of
@@ -3042,6 +3216,9 @@ pub struct Obs304Text {
     /// The type lists of the header lines `SYS / # / OBS TYPES`, in the order of the file.
     pub types: Vec<(System, Vec<String>)>,
     pub epochs: Vec<EpochText>,
+    /// The time mark records (rule W8): for each, in the order of the file, the number of
+    /// epochs before it. They are checked and skipped; they are no epoch.
+    pub marks: Vec<usize>,
 }
 
 impl Obs304Text {
@@ -3290,6 +3467,58 @@ fn parse_epoch_head_304(line: &str, number: usize) -> Result<EpochHead, String> 
     })
 }
 
+/// The blank columns of the time mark line of 3.04, `"> %04.0f %02.0f %02.0f %02.0f
+/// %02.0f%11.7f  %d%3d"` (`src/rinex.c:2458`): the one after `>`, the 3 blanks between the
+/// date and time fields (the second has its own blank padding) and the 2 after the second.
+const MARK_304_BLANK_AT: [usize; 7] = [1, 6, 9, 12, 15, 29, 30];
+/// The columns (counted from 0) of the second of that line, and its width in all.
+const MARK_304_SECOND: std::ops::Range<usize> = 18..29;
+const MARK_304_WIDTH: usize = 35;
+
+/// Rule W8: a time mark record of 3.04 at `index` (`src/rinex.c:2438-2462`): the mark line
+/// of 35 columns, then the comment line for a count of 1. Returns the next line index.
+fn parse_time_mark_304(lines: &[&str], index: usize) -> Result<usize, String> {
+    let number = index + 1;
+    let line = lines[index];
+    let bytes = line.as_bytes();
+    if bytes.len() != MARK_304_WIDTH {
+        return Err(fail("W8", number, "the time mark line is not 35 columns"));
+    }
+    if MARK_304_BLANK_AT.iter().any(|&at| bytes[at] != b' ') {
+        return Err(fail("W8", number, "a separator column is not blank"));
+    }
+    let mut values = [0.0; 5];
+    for (value, (start, width)) in values.iter_mut().zip(EPOCH_304_FIELDS_AT) {
+        let Some(parsed) = digits(&line[start..start + width]) else {
+            return Err(fail("W8", number, "a date or time field is not all digits"));
+        };
+        *value = parsed as f64;
+    }
+    let Some(second) = mark_second(&line[MARK_304_SECOND]) else {
+        return Err(fail(
+            "W8",
+            number,
+            "the second is not d.ddddddd or dd.ddddddd",
+        ));
+    };
+    let [_, month, day, hour, minute] = values;
+    if !is_mark_time(month, day, hour, minute, second) {
+        return Err(fail("W8", number, "the time is not a calendar time"));
+    }
+    match mark_count(&line[EPOCH_304_COUNT]) {
+        Some(0) => Ok(index + 1),
+        Some(_) if lines.get(index + 1).copied() == Some(mark_comment_line().as_str()) => {
+            Ok(index + 2)
+        }
+        Some(_) => Err(fail(
+            "W8",
+            number,
+            "the comment line of the mark is missing",
+        )),
+        None => Err(fail("W8", number, "the count is not 0 or 1")),
+    }
+}
+
 /// Rules W6 and W7: the record lines of one epoch (template (d), `src/rinex.c:2534`,
 /// `src/rinex.c:2585`). Returns the epoch and the next line index.
 fn parse_records_304(
@@ -3357,7 +3586,8 @@ fn parse_records_304(
 ///
 /// * V1 bytes and line ends (the same rule as `parse_obs_211`); W1 the version line;
 ///   W2 the type lists; W3 the end of the header;
-/// * W4 the epoch line; W5 the event flag; W6 the record lines; W7 the fields.
+/// * W4 the epoch line; W5 the event flag; W6 the record lines; W7 the fields; W8 a time
+///   mark record.
 ///
 /// The error text starts with the rule id and names the line number.
 pub fn parse_obs_304(text: &str) -> Result<Obs304Text, String> {
@@ -3365,17 +3595,28 @@ pub fn parse_obs_304(text: &str) -> Result<Obs304Text, String> {
     parse_version_304(&lines)?;
     let (types, mut index) = parse_header_304(&lines)?;
     let mut epochs = Vec::new();
+    let mut marks = Vec::new();
     while index < lines.len() {
+        let bytes = lines[index].as_bytes();
+        if bytes.first() == Some(&b'>') && bytes.get(EPOCH_304_FLAG_AT) == Some(&MARK_FLAG) {
+            index = parse_time_mark_304(&lines, index)?;
+            marks.push(epochs.len());
+            continue;
+        }
         let head = parse_epoch_head_304(lines[index], index + 1)?;
         let (epoch, next) = parse_records_304(&lines, index + 1, head, &types)?;
         index = next;
         epochs.push(epoch);
     }
-    Ok(Obs304Text { types, epochs })
+    Ok(Obs304Text {
+        types,
+        epochs,
+        marks,
+    })
 }
 
 /// Reads and parses a 3.04 observation file. Panics as `read_obs_211` does, with the rule
-/// ids V1 and W1 to W7 on lines of their own.
+/// ids V1 and W1 to W8 on lines of their own.
 pub fn read_obs_304(path: &Path) -> Obs304Text {
     let bytes = read_bytes(path, "3.04 observation file");
     let text = ascii_text(bytes, path, "3.04 observation file");
@@ -3391,6 +3632,7 @@ pub fn read_obs_304(path: &Path) -> Obs304Text {
             "W5" => rule_panic("3.04 observation file", path, &error),
             "W6" => rule_panic("3.04 observation file", path, &error),
             "W7" => rule_panic("3.04 observation file", path, &error),
+            "W8" => rule_panic("3.04 observation file", path, &error),
             _ => rule_panic("3.04 observation file", path, &error),
         },
     }
@@ -3666,6 +3908,77 @@ fn record_lines(lines: &[String]) -> (usize, &[String]) {
         })
         .map_or(lines.len(), |index| index + 1);
     (end, &lines[end..])
+}
+
+/// The records of the lines after the header of a 3.04 observation file: each starts with
+/// a line that begins with `>`, followed by as many lines as its count (columns 32 to 34;
+/// the satellites of an epoch, the comment line of a time mark). A flag 5 at column 31
+/// marks a time mark record. `None` for a line that is no record start or a count that is
+/// not a number or runs past the end.
+fn records_304<'a>(lines: &[&'a str]) -> Option<Vec<(bool, Vec<&'a str>)>> {
+    let mut records = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let bytes = line.as_bytes();
+        if bytes.first() != Some(&b'>') {
+            return None;
+        }
+        let count = padded_count(line.get(EPOCH_304_COUNT)?)?;
+        let record = lines.get(index..index + 1 + count)?;
+        records.push((
+            bytes.get(EPOCH_304_FLAG_AT) == Some(&MARK_FLAG),
+            record.to_vec(),
+        ));
+        index += 1 + count;
+    }
+    Some(records)
+}
+
+/// The lines of a 3.04 text, without the empty piece after the last LF, split at the end
+/// of the header: the header lines (with `END OF HEADER`) and the rest.
+fn header_and_records(text: &str) -> Option<(Vec<&str>, Vec<&str>)> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    lines.pop();
+    let end = lines.iter().position(|line| {
+        line.get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(END_LABEL))
+    })? + 1;
+    let records = lines.split_off(end);
+    Some((lines, records))
+}
+
+/// The 3.04 text `epochs` with the time mark records of the 3.04 text `marks` in their
+/// place: the header and the epoch records of `epochs`, and each time mark record of
+/// `marks` (the mark line and its comment line, rule W8) before or after the same epoch as
+/// in `marks`. `None` when the two texts do not have the same epoch lines in the same
+/// order, or a text has no `END OF HEADER`. It is the expected text of a run with
+/// `-sortsats`: C moves the mark with the first satellite at the sort, the library does
+/// not (known difference KD-CW3 of `rtklib2_formats::convert::write`).
+pub fn with_marks_of(epochs: &str, marks: &str) -> Option<String> {
+    let (header, own) = header_and_records(epochs)?;
+    let (_, other) = header_and_records(marks)?;
+    let mut own = records_304(&own)?
+        .into_iter()
+        .filter(|(is_mark, _)| !is_mark);
+    let mut text: Vec<&str> = header;
+    for (is_mark, record) in records_304(&other)? {
+        if is_mark {
+            text.extend(record);
+        } else {
+            let (_, epoch) = own.next()?;
+            if epoch.first() != record.first() {
+                return None;
+            }
+            text.extend(epoch);
+        }
+    }
+    if own.next().is_some() {
+        return None;
+    }
+    let mut joined = text.join("\n");
+    joined.push('\n');
+    Some(joined)
 }
 
 /// The first difference of a written observation file from a stored C file: the number
