@@ -219,3 +219,189 @@ impl Replay {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::path::{Direction, StreamPath, parse_file_path};
+    use crate::stream::{ByteStream, StreamOptions, open_stream};
+
+    // The expected values are those of the made-up time tag file of the public log
+    // `testdata/stream/ubx_20080526.ubx` (`testdata/reference/commands.txt`, section
+    // 21; runs f2 and f3 replay it) and the C rules of `readfile` (`src/stream.c` lines
+    // 841-883), worked by hand. The source is marked in each test: C stored run, hand
+    // value from the C lines.
+
+    /// The start time of the time tag file: GPS time 2008/05/26 05:59:24.599.
+    const GPS_SECS: i64 = 1_211_781_564;
+    const GPS_FRAC: f64 = 0.599;
+
+    /// The buffer of `str2str` (C `opts[3]`, `src/streamsvr.c` line 585).
+    const BUFFER: usize = 32768;
+
+    fn testdata(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream")
+            .join(name)
+    }
+
+    fn log() -> Vec<u8> {
+        std::fs::read(testdata("ubx_20080526.ubx")).expect("log")
+    }
+
+    /// The start time of the header in UTC, which a replay gives to the clock.
+    fn header_utc() -> Time {
+        Time::from_parts(GPS_SECS, GPS_FRAC)
+            .expect("time")
+            .gps_to_utc()
+    }
+
+    /// A manual clock at any time and the tick `tick`.
+    fn manual_clock(tick: u32) -> Clock {
+        Clock::manual(Time::from_parts(1_700_000_000, 0.0).expect("time"), tick)
+    }
+
+    /// Opens an input file path with its `::` options through `open_stream`.
+    fn open(text: &str, clock: &Clock) -> Box<dyn ByteStream> {
+        let file = parse_file_path(text).expect(text);
+        let options = StreamOptions {
+            clock: clock.clone(),
+            ..StreamOptions::default()
+        };
+        open_stream(&StreamPath::File(file), Direction::Input, &options).expect(text)
+    }
+
+    /// The log path with the options, for example `::T::x10`.
+    fn log_text(options: &str) -> String {
+        format!("{}{options}", testdata("ubx_20080526.ubx").display())
+    }
+
+    /// Reads blocks of 32768 bytes until `Ok(0)`: the sizes of the blocks and the bytes.
+    fn read_blocks(stream: &mut dyn ByteStream) -> (Vec<usize>, Vec<u8>) {
+        let mut sizes = Vec::new();
+        let mut bytes = Vec::new();
+        let mut buffer = vec![0u8; BUFFER];
+        loop {
+            match stream.read(&mut buffer).expect("read") {
+                0 => return (sizes, bytes),
+                count => {
+                    sizes.push(count);
+                    bytes.extend_from_slice(&buffer[..count]);
+                }
+            }
+        }
+    }
+
+    /// Asserts that the clock is `seconds` after the start time of the header.
+    fn assert_clock(clock: &Clock, seconds: f64) {
+        let error = clock.now() - (header_utc() + seconds);
+        assert!(error.abs() < 1e-6, "clock {error} s from {seconds} s");
+    }
+
+    // The first read at tick 0: the first record (tick 650, position 992) is above the
+    // target tick 0, so its position is the limit (C lines 852-865).
+    #[test]
+    fn first_read_gives_the_next_record() {
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T"), &clock);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(bytes, log()[..992]);
+    }
+
+    // Lines 870 and 872: the message from the target tick, the clock from the tick of
+    // the record that limits the read.
+    #[test]
+    fn read_sets_the_clock_to_the_record_time() {
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T"), &clock);
+        // The open set the clock to the start time of the header.
+        assert_clock(&clock, 0.0);
+        read_blocks(stream.as_mut());
+        assert_clock(&clock, 0.650);
+        assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
+    }
+
+    // Line 852: a record whose tick equals the target is read (`<= 0`), so the limit is
+    // the next record. Speed 10: 65 ms are 650 ticks, the tick of the first record.
+    #[test]
+    fn read_at_a_record_tick_takes_the_next() {
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T::x10"), &clock);
+        clock.advance(65);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1984]);
+        assert_eq!(bytes, log()[..1984]);
+        assert_eq!(stream.message().as_deref(), Some("T+0.7s"));
+        assert_clock(&clock, 1.650);
+    }
+
+    // C run f3, file `tag_0109.ubx.tag` (line 848): the target tick is
+    // `elapsed * speed + start * 1000`. At 400 ms with `::+100::x10` it is 104000, the
+    // first record above it is (104650, 111995), and 70 ms later (105650, 113016).
+    #[test]
+    fn start_offset_reads_from_the_file_start() {
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T::+100::x10"), &clock);
+        clock.advance(400);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [32768, 32768, 32768, 13691]);
+        assert_eq!(bytes, log()[..111_995]);
+        assert_eq!(stream.message().as_deref(), Some("T+104.0s"));
+        assert_clock(&clock, 104.650);
+        clock.advance(70);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1021]);
+        assert_eq!(bytes, log()[111_995..113_016]);
+    }
+
+    // Lines 848 and 852: ticks are 32 bits and wrap. The tick of the open is 300 below
+    // the largest value, and 1000 ms later the elapsed time is 1000, as from tick 0.
+    #[test]
+    fn tick_compare_wraps() {
+        let clock = manual_clock(u32::MAX - 300);
+        let mut stream = open(&log_text("::T"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        clock.advance(1000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(bytes, log()[992..1984]);
+        assert_eq!(stream.message().as_deref(), Some("T+1.0s"));
+    }
+
+    // A negative speed gives a target below 0: the port cuts it to 0 (KD-S10), so the
+    // replay stays at the start.
+    #[test]
+    fn negative_speed_stays_at_the_start() {
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T::x-1"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        clock.advance(5000);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
+    }
+
+    // Line 870, `sprintf("T%+.1fs",(int)t*0.001)`: 250 ms is 0.25 s, which `printf` and
+    // Rust both round to even, `0.2`. The start offset 3000000 s gives the target tick
+    // 3000000000, which `(int)` makes -1294967296: the message is `T-1294967.3s`, no
+    // record is due (0 - target is positive as `int`) and the clock stays at the start.
+    #[test]
+    fn message_follows_the_c_format() {
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T"), &clock);
+        clock.advance(250);
+        read_blocks(stream.as_mut());
+        assert_eq!(stream.message().as_deref(), Some("T+0.2s"));
+        let clock = manual_clock(0);
+        let mut stream = open(&log_text("::T::+3000000"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("T-1294967.3s"));
+        assert_clock(&clock, 0.0);
+    }
+}
