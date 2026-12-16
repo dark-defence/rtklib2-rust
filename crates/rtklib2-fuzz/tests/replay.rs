@@ -1,7 +1,8 @@
 //! Replay test: runs the harness functions on a stable compiler, with no
 //! libFuzzer. It holds the list of targets together, runs the short inputs
 //! through every target and each stored fuzzer input through its own target,
-//! and holds the `-max_len` of the commands equal to `MAX_INPUT_LEN`.
+//! and holds the `-max_len` of the commands equal to `MAX_INPUT_LEN`. The unit
+//! tests in `src/tests.rs` check that each target reaches its decoder.
 //!
 //! Stored inputs are in `testdata/fuzz/<target>/` of the repository. A missing
 //! folder holds no input. Names that start with a dot (files of the system, for

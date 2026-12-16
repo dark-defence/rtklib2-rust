@@ -1,10 +1,13 @@
 //! Tests of the harness functions on stored public files.
 //!
-//! Expected values: the stored files and their records in
-//! `testdata/reference/commands.txt` (C programs read or wrote them), the list of
-//! UBX types of `rtklib2_formats::ubx::message_name`, and the C rules that a test
-//! cites. A count above 0 shows that a target reaches its decoder; exact counts
-//! come from the file records.
+//! Expected values come from outside the harness: the stored files and their
+//! records in `testdata/reference/commands.txt` (C programs read or wrote them),
+//! the C rules that a test cites, and the list of UBX types of
+//! `rtklib2_formats::ubx::message_name`. A count above 0 shows that a target
+//! reaches its decoder. Frame and epoch counts come from the file records; the
+//! count 1 of `ntrip` and of the RINEX targets comes from the cited C rules. The
+//! input of `timetag` is made by the library encoder; its count 3 comes from the
+//! docs of the time-tag decoders.
 
 use std::fs;
 use std::path::Path;

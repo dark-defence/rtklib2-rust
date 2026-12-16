@@ -18,10 +18,10 @@
 //! | `rinex_nav` | A RINEX navigation file. |
 //! | `timetag` | The same bytes as a time-tag header and as one record (both position sizes). |
 //!
-//! The targets `convbin`, `rtcm3_messages`, `rtcm3_stream` and `ubx_stream` take
-//! their options from control bytes after the mark [`CONTROL_MARK`] at the start of
-//! the input ([`CONTROL_LEN`]). An input with no mark takes the defaults, so a
-//! stored log is a good input as it is.
+//! The targets `convbin`, `rtcm3_messages`, `rtcm3_stream` and `ubx_stream`
+//! take their options from control bytes after the mark [`CONTROL_MARK`] at the
+//! start of the input ([`CONTROL_LEN`]). An input with no mark takes the
+//! defaults, so a stored log is a good input as it is.
 //!
 //! The functions live in this library so that the replay test can call them on a
 //! stable compiler without libFuzzer (build with `--no-default-features`). The
@@ -204,7 +204,10 @@ macro_rules! ubx_types {
         /// Decodes `frame` as each type of `UBX_ROWS`. Gives the number of types
         /// that decoded it.
         fn decode_types(frame: &Frame) -> usize {
-            [$(matches!(frame.decode::<$kind>(), Some(Ok(_)))),*].into_iter().filter(|ok| *ok).count()
+            [$(matches!(frame.decode::<$kind>(), Some(Ok(_)))),*]
+                .into_iter()
+                .filter(|ok| *ok)
+                .count()
         }
     };
 }
