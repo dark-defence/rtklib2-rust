@@ -6,7 +6,8 @@
 //!
 //! Modules `rxm_raw` and `rxm_sfrb` decode two u-blox 6 messages that this document
 //! does not have, with the layout that C reads (`src/rcv/ublox.c:302-376`,
-//! `1277-1312`).
+//! `1277-1312`). Module `nav_time` reads UBX-NAV-SOL and UBX-NAV-TIMEGPS only as far as C
+//! reads them (`src/rcv/ublox.c:549-585`).
 //!
 //! This module is the one owner of the UBX frame:
 //!
@@ -21,7 +22,7 @@
 //!
 //! The decoders take byte slices and use only `core` and `alloc` items. The message
 //! decoders live in the modules `nav`, `nav_sat`, `mon`, `cfg`, `rawx`, `sfrbx`,
-//! `rxm_raw` and `rxm_sfrb`; each module documents the messages that it decodes.
+//! `rxm_raw`, `rxm_sfrb` and `nav_time`; each module documents the messages that it decodes.
 //!
 //! ```
 //! use rtklib2_formats::ubx::{Frame, FrameReader};
@@ -49,6 +50,7 @@ pub mod nav_sat;
 pub mod rawx;
 pub mod sfrbx;
 
+pub mod nav_time;
 pub mod rxm_raw;
 pub mod rxm_sfrb;
 
@@ -66,6 +68,7 @@ pub fn message_name(class: u8, id: u8) -> Option<&'static str> {
     use mon::{MonRf, MonVer};
     use nav::{NavDop, NavHpPosLlh, NavPvt};
     use nav_sat::{NavSat, NavSig};
+    use nav_time::{NavSol, NavTimeGps};
     use rawx::Rawx;
     use rxm_raw::RxmRaw;
     use rxm_sfrb::RxmSfrb;
@@ -88,6 +91,8 @@ pub fn message_name(class: u8, id: u8) -> Option<&'static str> {
         (Sfrbx::CLASS, Sfrbx::ID, Sfrbx::NAME),
         (RxmRaw::CLASS, RxmRaw::ID, RxmRaw::NAME),
         (RxmSfrb::CLASS, RxmSfrb::ID, RxmSfrb::NAME),
+        (NavSol::CLASS, NavSol::ID, NavSol::NAME),
+        (NavTimeGps::CLASS, NavTimeGps::ID, NavTimeGps::NAME),
     ];
     names
         .iter()
@@ -105,10 +110,11 @@ mod tests {
     // NAV-HPPOSLLH 01 14 (3.15.7), NAV-PVT 01 07 (3.15.13), NAV-SAT 01 35 (3.15.16),
     // NAV-SIG 01 43 (3.15.18), RXM-RAWX 02 15 (3.17.6), RXM-SFRBX 02 13 (3.17.9).
     // RXM-RAW 02 10, RXM-SFRB 02 11: ids C src/rcv/ublox.c:90-91, names C comments
-    // 301, 1276.
+    // 301, 1276. NAV-SOL 01 06, NAV-TIMEGPS 01 20: ids C src/rcv/ublox.c:88-89, names C
+    // comments 548, 567.
     #[test]
     fn names_of_decoded_messages() {
-        let expected: [(u8, u8, &str); 14] = [
+        let expected: [(u8, u8, &str); 16] = [
             (0x05, 0x01, "ACK-ACK"),
             (0x05, 0x00, "ACK-NAK"),
             (0x06, 0x8b, "CFG-VALGET"),
@@ -123,6 +129,8 @@ mod tests {
             (0x02, 0x13, "RXM-SFRBX"),
             (0x02, 0x10, "RXM-RAW"),
             (0x02, 0x11, "RXM-SFRB"),
+            (0x01, 0x06, "NAV-SOL"),
+            (0x01, 0x20, "NAV-TIMEGPS"),
         ];
         for (class, id, name) in expected {
             assert_eq!(message_name(class, id), Some(name));
