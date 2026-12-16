@@ -659,8 +659,8 @@ mod tests {
         .unwrap()
     }
 
-    /// A valid NAV time ends the wait: the events equal those of a decoder that got the same
-    /// time from `set_time` (`src/rcv/ublox.c:563`, `582`; `src/sbas.c:912-914`).
+    /// A valid NAV time ends the wait: the events equal those of a decoder that got the
+    /// same time from `set_time` (`src/rcv/ublox.c:563`, `582`; `src/sbas.c:912-914`).
     #[test]
     fn nav_time_ends_the_wait() {
         let time = Time::from_gps_week(1481, 107_964_999.0 * 1e-3).unwrap();
