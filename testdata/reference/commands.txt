@@ -4944,3 +4944,29 @@ Run spp_sbas_ubx and spp_sbas_ubx_trace
   "3 uniqseph: ns=4" and "4 uniqseph: ns=4" (src/rtkcmn.c lines 3058 and 3080: the 4
   SBAS records stay after the sort and the removal of duplicates); the filter leaves
   them out.
+
+Runs u12 and u13 (approximate position with and without SBAS satellites)
+  Date of the runs: 2026-12-16. Platform: as section 3. Program: build of section 10
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. <bin> is as in
+  section 2, <out> as in section 4. The input is the public log of section 19 from its
+  byte 58591 on: it starts at the RXM-RAW frame of 06:00:19.999 (GPS time of week
+  108019.999 s), so the decoder starts with no ephemeris, and the SBAS messages of type
+  9 of PRN 137 and 129 (times of week 108024 and 108028) come before the first single
+  point solution of setopt_apppos (src/convrnx.c lines 1243 to 1258). The runs work in
+  <out> with the relative name of the input, so the header line is "log: cut.ubx". Only
+  the headers of the observation files are stored.
+
+  tail -c +58591 testdata/raw/ubx_20080526.ubx > <out>/cut.ubx
+  u12 (cd <out> && <bin>/convbin -r ubx -v 3.04 -o u12.obs -n u12.nav cut.ubx)
+  u13 (cd <out> && <bin>/convbin -r ubx -v 3.04 -y S -o u13.obs -n u13.nav cut.ubx)
+      sed -n '1,/END OF HEADER/p' <out>/u12.obs > testdata/reference/ubx_20080526_u12.obs
+      sed -n '1,/END OF HEADER/p' <out>/u13.obs > testdata/reference/ubx_20080526_u13.obs
+
+  cut.ubx: SHA-256 55f6ea491e8ef9a3f69a71f307dea299db4cd7755a6989bc7d20a576575d583e.
+  ubx_20080526_u12.obs: 21 lines, 1701 bytes, SHA-256
+  82e42003cdd823a1ffdb4d36dd384af72db97a2eb36b33818735ef684f199c3f.
+  ubx_20080526_u13.obs: 19 lines, 1539 bytes, SHA-256
+  476c2861258bf3b25d645a75e5ebfb0fcfcad0b80093266b6eeee190f604b9f2.
+  The two headers differ in the line APPROX POSITION XYZ (by up to 0.04 m) and in the
+  SBAS lines of SYS / # / OBS TYPES and SYS / PHASE SHIFT. Run time: as "Run time in the
+  RINEX files" in section 10; a new run gives other bytes only there.
