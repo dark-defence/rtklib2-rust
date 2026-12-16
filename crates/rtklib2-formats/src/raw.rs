@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::Satellite;
+use rtklib2_core::time::Time;
 
 use crate::navmsg::NavEvent;
 
@@ -30,6 +31,30 @@ pub enum RawEvent {
     Epoch(ObsEpoch),
     /// One result of a navigation message decoder.
     Navigation(NavEvent),
+}
+
+/// A time mark of the receiver: one UBX-TIM-TM2 message. C keeps it in `raw->obs`:
+/// the event flag, the event time and the time valid bit of the first slot
+/// (`src/rcv/ublox.c:1346-1357`).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeMark {
+    /// GPS time of the new falling edge. `None`: the message has no new falling edge,
+    /// and a mark that waits for the next epoch is dropped (C event flag 0).
+    pub falling_edge: Option<Time>,
+    /// The receiver marks the time as valid (C `timevalid`).
+    pub time_valid: bool,
+}
+
+impl TimeMark {
+    /// A time mark with these values, for a caller that writes the marks of its own
+    /// source with [`write_obs_epoch_with_mark`](crate::rinex::write_obs_epoch_with_mark).
+    pub const fn new(falling_edge: Option<Time>, time_valid: bool) -> TimeMark {
+        TimeMark {
+            falling_edge,
+            time_valid,
+        }
+    }
 }
 
 /// A decoder from the bytes of one raw receiver format to [`RawEvent`] values.
