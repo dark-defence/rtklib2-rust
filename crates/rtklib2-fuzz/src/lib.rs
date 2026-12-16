@@ -17,6 +17,11 @@
 //! | `rinex_nav` | A RINEX navigation file. |
 //! | `timetag` | The same bytes as a time-tag header and as one record (both position sizes). |
 //!
+//! The targets `rtcm3_messages`, `rtcm3_stream` and `ubx_stream` take their
+//! options from control bytes after the mark [`CONTROL_MARK`] at the start of
+//! the input ([`CONTROL_LEN`]). An input with no mark takes the defaults, so a
+//! stored log is a good input as it is.
+//!
 //! The functions live in this library so that the replay test can call them on a
 //! stable compiler without libFuzzer (build with `--no-default-features`). The
 //! fuzz binaries in `fuzz_targets` only call one function each. To fuzz one
@@ -41,9 +46,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use rtklib2_core::sat::System;
+use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::ntrip::{Answer, CasterDecision};
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
 use rtklib2_formats::timetag::{self, PositionSize};
 use rtklib2_formats::ubx::ack::{AckAck, AckNak};
 use rtklib2_formats::ubx::cfg::ValGet;
@@ -63,6 +70,84 @@ use rtklib2_formats::{ntrip, rinex};
 /// stored input in `testdata/fuzz` is at most this long, and the commands of
 /// this crate give it to libFuzzer as `-max_len`, which cuts a longer input.
 pub const MAX_INPUT_LEN: usize = 65536;
+
+/// Mark at the start of an input of the targets `convbin`, `rtcm3_messages`,
+/// `rtcm3_stream` and `ubx_stream` that holds control bytes. A stored log does
+/// not start with it: RTCM 3 starts with 0xD3, UBX with 0xB5 0x62.
+pub const CONTROL_MARK: [u8; 2] = *b"FZ";
+
+/// Number of control bytes after [`CONTROL_MARK`]; the body follows them. An
+/// input with no mark is all body. A control byte that the input does not hold
+/// is 0. In order:
+///
+/// * byte 0: chunk size of `rtcm3_stream` and `ubx_stream`: the value modulo
+///   64, plus 1;
+/// * byte 1: flags, bit 0 the lowest. RTCM 3 targets (the options of C,
+///   `src/rtcm.c:219-229`): bit 0 `-EPHALL`, bit 1 `-GALINAV`, bit 2
+///   `-GALFNAV`, bit 3 `-INVPRR`, bit 4 `-STA=` with bytes 2 and 3, bit 5 no
+///   start time, bit 6 one chosen code from bytes 4 to 6;
+/// * bytes 2 and 3: the station id of `-STA=`, little endian;
+/// * byte 4: the system of the chosen code, the value modulo 7: GPS, GLONASS,
+///   Galileo, QZSS, SBAS, BeiDou, NavIC;
+/// * byte 5: the band of the chosen code, `1` plus the value modulo 9;
+/// * byte 6: the attribute of the chosen code, `A` plus the value modulo 26.
+pub const CONTROL_LEN: usize = 7;
+
+/// Place of the chunk size in the control bytes.
+const CHUNK_BYTE: usize = 0;
+
+/// Place of the flags in the control bytes.
+const FLAG_BYTE: usize = 1;
+
+/// Place of the station id (2 bytes) in the control bytes.
+const STATION_BYTE: usize = 2;
+
+/// Place of the system of the chosen code in the control bytes.
+const SYSTEM_BYTE: usize = 4;
+
+/// Place of the band of the chosen code in the control bytes.
+const BAND_BYTE: usize = 5;
+
+/// Place of the attribute of the chosen code in the control bytes.
+const ATTRIBUTE_BYTE: usize = 6;
+
+/// Number of band digits of a RINEX observation code, `1` to `9`.
+const BANDS: u8 = 9;
+
+/// Number of attribute letters of a RINEX observation code, `A` to `Z`.
+const ATTRIBUTES: u8 = 26;
+
+/// Flag of the RTCM 3 option `-EPHALL`.
+const RTCM_ALL_EPHEMERIDES: u8 = 1;
+
+/// Flag of the RTCM 3 option `-GALINAV`.
+const RTCM_GALILEO_INAV: u8 = 1 << 1;
+
+/// Flag of the RTCM 3 option `-GALFNAV`.
+const RTCM_GALILEO_FNAV: u8 = 1 << 2;
+
+/// Flag of the RTCM 3 option `-INVPRR`.
+const RTCM_INVERT_RATE: u8 = 1 << 3;
+
+/// Flag of the RTCM 3 option `-STA=`.
+const RTCM_STATION: u8 = 1 << 4;
+
+/// Flag of an RTCM 3 decoder with no start time.
+const RTCM_NO_TIME: u8 = 1 << 5;
+
+/// Flag of a chosen code of the RTCM 3 decoder.
+const RTCM_CODE: u8 = 1 << 6;
+
+/// The systems of a chosen code, in the order of control byte 4.
+const CODE_SYSTEMS: [System; 7] = [
+    System::Gps,
+    System::Glonass,
+    System::Galileo,
+    System::Qzss,
+    System::Sbas,
+    System::BeiDou,
+    System::Navic,
+];
 
 /// GPS week of `testdata/rtcm/GMSD7_20121014.rtcm3` (2012-10-14). The decoders
 /// need a time to place the messages of a week or a day.
@@ -127,6 +212,34 @@ pub const TARGETS: [(&str, Target); 8] = [
     ("ubx_stream", ubx_stream),
 ];
 
+/// An input split into its control bytes and its body (see [`CONTROL_LEN`]).
+struct Control<'a> {
+    body: &'a [u8],
+    bytes: [u8; CONTROL_LEN],
+}
+
+impl<'a> Control<'a> {
+    fn new(data: &'a [u8]) -> Control<'a> {
+        let mut bytes = [0; CONTROL_LEN];
+        let Some(rest) = data.strip_prefix(&CONTROL_MARK) else {
+            return Control { body: data, bytes };
+        };
+        let (head, body) = rest.split_at(rest.len().min(CONTROL_LEN));
+        bytes[..head.len()].copy_from_slice(head);
+        Control { body, bytes }
+    }
+
+    /// Chunk size of the stream targets: 1 to `CHUNK_SIZES`.
+    fn chunk(&self) -> usize {
+        usize::from(self.bytes[CHUNK_BYTE]) % CHUNK_SIZES + 1
+    }
+
+    /// True when the flag byte has every bit of `flag`.
+    fn has(&self, flag: u8) -> bool {
+        self.bytes[FLAG_BYTE] & flag == flag
+    }
+}
+
 /// Reads the bytes of an input one value at a time. A value that is cut by the
 /// end of the input is `None`.
 struct Cursor<'a> {
@@ -160,10 +273,30 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// An RTCM 3 decoder with a start time.
-fn rtcm_decoder() -> Rtcm3Decoder {
+/// An RTCM 3 decoder with the options and the start time of the control bytes.
+fn rtcm_decoder(control: &Control) -> Rtcm3Decoder {
+    let mut options = Rtcm3Options::default();
+    options.all_ephemerides = control.has(RTCM_ALL_EPHEMERIDES);
+    options.galileo_inav_only = control.has(RTCM_GALILEO_INAV);
+    options.galileo_fnav_only = control.has(RTCM_GALILEO_FNAV);
+    options.invert_phase_range_rate = control.has(RTCM_INVERT_RATE);
+    if control.has(RTCM_STATION) {
+        let id = [control.bytes[STATION_BYTE], control.bytes[STATION_BYTE + 1]];
+        options.station = Some(u16::from_le_bytes(id));
+    }
+    if control.has(RTCM_CODE) {
+        let system = CODE_SYSTEMS[usize::from(control.bytes[SYSTEM_BYTE]) % CODE_SYSTEMS.len()];
+        let band = char::from(b'1' + control.bytes[BAND_BYTE] % BANDS);
+        let attribute = char::from(b'A' + control.bytes[ATTRIBUTE_BYTE] % ATTRIBUTES);
+        if let Some(code) = Code::from_rinex(&format!("{band}{attribute}")) {
+            options.codes.choose(system, code);
+        }
+    }
     let mut decoder = Rtcm3Decoder::new();
-    if let Ok(time) = Time::from_gps_week(RTCM_START_WEEK, 0.0) {
+    decoder.set_options(options);
+    if !control.has(RTCM_NO_TIME)
+        && let Ok(time) = Time::from_gps_week(RTCM_START_WEEK, 0.0)
+    {
         decoder.set_time(time);
     }
     decoder
@@ -198,19 +331,16 @@ pub fn ntrip(data: &[u8]) -> usize {
     usize::from(matches!(decision, CasterDecision::Accept { .. })) + rows
 }
 
-/// RTCM 3 reader and decoder on a byte stream. The first byte sets the chunk
-/// size. Gives the number of frames that the decoder took with `Ok`.
+/// RTCM 3 reader and decoder on a byte stream, pushed in chunks. Options, start
+/// time and chunk size from the control bytes. Gives the number of frames that
+/// the decoder took with `Ok`.
 pub fn rtcm3_stream(data: &[u8]) -> usize {
-    let mut cursor = Cursor::new(data);
-    let Some(first) = cursor.byte() else {
-        return 0;
-    };
-    let chunk = usize::from(first) % CHUNK_SIZES + 1;
+    let control = Control::new(data);
     let mut reader = Rtcm3Reader::new();
-    let mut decoder = rtcm_decoder();
+    let mut decoder = rtcm_decoder(&control);
     let mut results = 0;
-    while !cursor.rest.is_empty() {
-        reader.push(cursor.take(chunk));
+    for piece in control.body.chunks(control.chunk()) {
+        reader.push(piece);
         while let Some(frame) = reader.next_frame() {
             results += usize::from(decoder.decode_frame(&frame).is_ok());
         }
@@ -220,10 +350,12 @@ pub fn rtcm3_stream(data: &[u8]) -> usize {
 
 /// RTCM 3 message decoders on payloads that are packed into valid frames. Each
 /// payload follows a 16 bit length (little endian; only its low 10 bits count).
-/// Gives the number of frames that the decoder took with `Ok`.
+/// Options and start time from the control bytes. Gives the number of frames that
+/// the decoder took with `Ok`.
 pub fn rtcm3_messages(data: &[u8]) -> usize {
-    let mut cursor = Cursor::new(data);
-    let mut decoder = rtcm_decoder();
+    let control = Control::new(data);
+    let mut cursor = Cursor::new(control.body);
+    let mut decoder = rtcm_decoder(&control);
     let mut results = 0;
     while let Some(length) = cursor.u16_le() {
         let payload = cursor.take(usize::from(length) % RTCM_PAYLOAD_LIMIT);
@@ -242,19 +374,15 @@ fn ubx_frame(decoder: &mut UbxDecoder, frame: &Frame) -> usize {
     decode_types(frame)
 }
 
-/// UBX reader and decoders on a byte stream. The first byte sets the chunk size.
-/// Gives the number of message types that decoded a frame.
+/// UBX reader and decoders on a byte stream, pushed in chunks. Chunk size from
+/// the control bytes. Gives the number of message types that decoded a frame.
 pub fn ubx_stream(data: &[u8]) -> usize {
-    let mut cursor = Cursor::new(data);
-    let Some(first) = cursor.byte() else {
-        return 0;
-    };
-    let chunk = usize::from(first) % CHUNK_SIZES + 1;
+    let control = Control::new(data);
     let mut reader = FrameReader::new();
     let mut decoder = UbxDecoder::new();
     let mut results = 0;
-    while !cursor.rest.is_empty() {
-        reader.push(cursor.take(chunk));
+    for piece in control.body.chunks(control.chunk()) {
+        reader.push(piece);
         while let Some(frame) = reader.next_frame() {
             results += ubx_frame(&mut decoder, &frame);
         }

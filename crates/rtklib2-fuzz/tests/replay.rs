@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rtklib2_fuzz::{MAX_INPUT_LEN, TARGETS};
+use rtklib2_fuzz::{CONTROL_MARK, MAX_INPUT_LEN, TARGETS};
 
 /// Flag of libFuzzer that sets the largest input.
 const MAX_LEN_FLAG: &str = "-max_len=";
@@ -100,6 +100,8 @@ fn short_inputs_give_no_panic() {
         for byte in 0..=u8::MAX {
             println!("target {name}, input byte {byte}");
             run(&[byte]);
+            println!("target {name}, mark and byte {byte}");
+            run(&[CONTROL_MARK[0], CONTROL_MARK[1], byte]);
         }
     }
 }
