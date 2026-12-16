@@ -1322,6 +1322,86 @@ mod tests {
         assert!(matches!(start_error(config), Error::Open { .. }));
     }
 
+    use crate::clock::Clock;
+
+    const TCP_INPUT: &str = "tcpcli://127.0.0.1:2101";
+
+    /// A test folder that exists and is empty.
+    fn fresh(name: &str) -> Temp {
+        let dir = Temp::new(name);
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        dir
+    }
+
+    fn file_count(dir: &Temp) -> usize {
+        std::fs::read_dir(&dir.0).expect("read the folder").count()
+    }
+
+    /// `config` with a manual clock at the UTC time `utc`.
+    fn with_clock(mut config: ServerConfig, utc: Time) -> ServerConfig {
+        config.options.clock = Clock::manual(utc, 0);
+        config
+    }
+
+    /// Asserts that `error` is `SameFile` with these roles and, when given, this name.
+    fn assert_same_file(error: Error, roles: (FileRole, FileRole), name: Option<&str>) {
+        match error {
+            Error::SameFile {
+                first,
+                second,
+                path,
+            } => {
+                assert_eq!((first, second), roles);
+                if let Some(name) = name {
+                    assert_eq!(path, name);
+                }
+            }
+            other => panic!("wrong error: {other}"),
+        }
+    }
+
+    // C replaces the time keywords of each name at its open (`src/stream.c` lines 613
+    // and 733). The names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30.
+    #[test]
+    fn keyword_names_that_meet_are_refused() {
+        let gps = Time::from_calendar([2008.0, 5.0, 26.0, 6.0, 30.0, 0.0]).expect("time");
+        let dir = fresh("keyword-names");
+        let (first, second) = (text(&dir, "o_%Y.ubx"), text(&dir, "o_2008.ubx"));
+        let two = with_clock(config(TCP_INPUT, &[&first, &second]), gps.gps_to_utc());
+        assert_same_file(
+            start_error(two),
+            (FileRole::Stream(1), FileRole::Stream(2)),
+            Some(&second),
+        );
+        assert_eq!(file_count(&dir), 0);
+        let input = text(&dir, "i_2008.ubx");
+        std::fs::write(&input, [1, 2, 3]).expect("make the input");
+        let replay = config(&text(&dir, "i_%Y.ubx"), &[&input]);
+        let replay = with_clock(replay, gps.gps_to_utc());
+        assert!(matches!(start_error(replay), Error::OutputPath(1)));
+        assert_eq!(std::fs::read(&input).expect("input"), [1, 2, 3]);
+    }
+
+    // C takes the start time of the tag header of an input with `::T` for the outputs
+    // (`src/stream.c` lines 653 and 733): the header of the stored file starts at GPST
+    // 2008/05/26 05:59:24.599. The clock time gives other names.
+    #[test]
+    fn replay_header_time_names_the_outputs() {
+        let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+        let dir = fresh("header-time");
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx");
+        let input = format!("{}::T", data.to_str().expect("path text"));
+        let (first, second) = (text(&dir, "s_%h%M%S.ubx"), text(&dir, "s_055924.ubx"));
+        let two = with_clock(config(&input, &[&first, &second]), utc);
+        assert_same_file(
+            start_error(two),
+            (FileRole::Stream(1), FileRole::Stream(2)),
+            None,
+        );
+        assert_eq!(file_count(&dir), 0);
+    }
+
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
