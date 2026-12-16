@@ -108,3 +108,88 @@ const STALE_GAP: f64 = 10.0;
 
 /// Highest floor.
 const MAX_FLOOR: u32 = 100;
+
+/// One row of the floors file.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    /// Line number in the file, from 1.
+    line: usize,
+    /// Path of the source file, with `/`.
+    path: String,
+    /// The floor in percent; `None` for `none`.
+    floor: Option<u32>,
+    /// The note.
+    note: String,
+}
+
+/// The floor field: `none` or an integer from 0 to 100.
+fn parse_floor(field: &str) -> Option<Option<u32>> {
+    if field == NONE {
+        return Some(None);
+    }
+    field
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n <= MAX_FLOOR)
+        .map(Some)
+}
+
+/// The rows that have 3 fields and a valid floor; other lines are left to `check_form`.
+fn parse_rows(text: &str) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (index, line) in text.lines().enumerate().skip(1) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if let [path, floor, note] = fields[..]
+            && let Some(floor) = parse_floor(floor)
+        {
+            rows.push(Row {
+                line: index + 1,
+                path: path.to_string(),
+                floor,
+                note: note.to_string(),
+            });
+        }
+    }
+    rows
+}
+
+/// A hit of the floors file at `line`.
+fn hit(line: usize, tag: &str, text: &str) -> String {
+    format!("{FLOORS_NAME}:{line}: {tag} {text}")
+}
+
+/// Rules C1 to C3.
+fn check_form(text: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    if text.lines().next() != Some(HEADER) {
+        hits.push(hit(1, "C1", "the first line is not the header"));
+    }
+    let mut previous: Option<&str> = None;
+    for (index, line) in text.lines().enumerate().skip(1) {
+        let number = index + 1;
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() != FIELD_COUNT {
+            hits.push(hit(number, "C2", "the row has not 3 fields"));
+            continue;
+        }
+        let path = fields[0];
+        match previous {
+            Some(last) if last == path => hits.push(hit(number, "C2", "path twice")),
+            Some(last) if last > path => hits.push(hit(number, "C2", "rows are not sorted")),
+            _ => {}
+        }
+        previous = Some(path);
+        match parse_floor(fields[1]) {
+            None => hits.push(hit(
+                number,
+                "C3",
+                "the floor is not an integer 0 to 100 or none",
+            )),
+            Some(None) if fields[2].is_empty() => {
+                hits.push(hit(number, "C3", "a none row has no note"));
+            }
+            Some(_) => {}
+        }
+    }
+    hits
+}
