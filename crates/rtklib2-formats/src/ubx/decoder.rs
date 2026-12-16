@@ -107,9 +107,10 @@ pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 pub struct DecoderStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// RAWX, SFRBX, RXM-RAW, RXM-SFRB, NAV-SOL, NAV-TIMEGPS or TIM-TM2 messages whose payload does
-    /// not decode, RXM-SFRB messages of a PRN with no satellite, SBAS RXM-SFRB messages
-    /// whose CRC does not match, and subframes that the navigation decoder rejects.
+    /// RAWX, SFRBX, RXM-RAW, RXM-SFRB, NAV-SOL, NAV-TIMEGPS or TIM-TM2 messages whose
+    /// payload does not decode, RXM-SFRB messages of a PRN with no satellite, SBAS
+    /// RXM-SFRB messages whose CRC does not match, and subframes that the navigation
+    /// decoder rejects.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,

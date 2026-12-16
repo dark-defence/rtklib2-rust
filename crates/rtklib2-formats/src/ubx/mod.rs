@@ -6,8 +6,9 @@
 //!
 //! Modules `rxm_raw` and `rxm_sfrb` decode two u-blox 6 messages that this document
 //! does not have, with the layout that C reads (`src/rcv/ublox.c:302-376`,
-//! `1277-1312`). Module `nav_time` reads UBX-NAV-SOL and UBX-NAV-TIMEGPS, module `tim`
-//! UBX-TIM-TM2, only as far as C reads them (`src/rcv/ublox.c:549-585`, `1314-1364`).
+//! `1277-1312`). Module `nav_time` reads UBX-NAV-SOL and UBX-NAV-TIMEGPS, module
+//! `tim` UBX-TIM-TM2, only as far as C reads them (`src/rcv/ublox.c:549-585`,
+//! `1314-1364`).
 //!
 //! This module is the one owner of the UBX frame:
 //!
@@ -22,8 +23,8 @@
 //!
 //! The decoders take byte slices and use only `core` and `alloc` items. The message
 //! decoders live in the modules `nav`, `nav_sat`, `mon`, `cfg`, `rawx`, `sfrbx`,
-//! `rxm_raw`, `rxm_sfrb`, `nav_time` and `tim`; each module documents the messages that it
-//! decodes.
+//! `rxm_raw`, `rxm_sfrb`, `nav_time` and `tim`; each module documents the messages
+//! that it decodes.
 //!
 //! ```
 //! use rtklib2_formats::ubx::{Frame, FrameReader};

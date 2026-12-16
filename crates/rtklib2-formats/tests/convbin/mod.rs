@@ -22,9 +22,8 @@
 //! This module never prints anything. The types of this module derive no `Debug`, and
 //! an error text names a rule id (V1 to V8 for the observation file, V1 and F2 to F5 for
 //! the 2.11 navigation files, V1, F2, F3 and F6 to F8 for the 3.04 navigation file, V1 and
-//! W1 to W8 for the 3.04 observation file), a
-//! line number and a fixed reason, never the text of a line, so a failing local test cannot
-//! leak a value of a local file.
+//! W1 to W8 for the 3.04 observation file), a line number and a fixed reason, never the
+//! text of a line, so a failing local test cannot leak a value of a local file.
 //!
 //! # What the writer does that is not ported, and why it has no effect on run 1
 //!
@@ -43,8 +42,7 @@
 //! The time mark records (`src/rinex.c:2438-2462`, written at `2509-2511` and
 //! `2588-2590`) need an event flag of 5, which only a UBX-TIM-TM2 frame gives. They are no
 //! epoch: `parse_obs_211` and `parse_obs_304` check their form (rules V8 and W8), skip
-//! them and keep their places in `marks`. Their text is checked by
-//! `obs_file_difference`.
+//! them and keep their places in `marks`. Their text is checked by `obs_file_difference`.
 //!
 //! # The navigation file: what is not ported or differs
 //!

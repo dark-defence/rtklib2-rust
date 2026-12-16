@@ -13,12 +13,11 @@
 //! of the single rules are in `src/ubx/nav_time.rs`, `src/ubx/tim.rs`,
 //! `src/ubx/decoder.rs` and `src/rinex/write_obs.rs`; they are no check against C output.
 //!
-//! The time mark tests use the second changed copy,
-//! `testdata/raw/ubx_20080526_tm2.ubx`: its first 24 epochs with UBX-TIM-TM2 frames put
-//! in (files `testdata/reference/ubx_20080526_tm2_304.obs`, `_211.obs`, `_ti.obs`,
-//! `_sort.obs`; runs t1 to t6 in section 25 of `testdata/reference/commands.txt`). The
-//! options are those of `convbin` with no option but `-v`: code and phase, no ionosphere
-//! lines.
+//! The time mark tests use the second changed copy, `testdata/raw/ubx_20080526_tm2.ubx`:
+//! its first 24 epochs with UBX-TIM-TM2 frames put in (files
+//! `testdata/reference/ubx_20080526_tm2_304.obs`, `_211.obs`, `_ti.obs`, `_sort.obs`; runs
+//! t1 to t6 in section 25 of `testdata/reference/commands.txt`). The options are those of
+//! `convbin` with no option but `-v`: code and phase, no ionosphere lines.
 
 mod common;
 mod convbin;
@@ -259,9 +258,9 @@ fn public_time_marks_equal_c() {
 /// C moves the time mark with the first satellite at the sort, so its file of t4 holds the
 /// mark of an older message (`src/rcv/ublox.c:1351-1355`, `src/convrnx.c:1083-1085`). The
 /// library writes the mark of the last UBX-TIM-TM2 message, as without the option (known
-/// difference KD-CW3 of `rtklib2_formats::convert::write`). Expected text: the C file of t4
-/// with the time mark records of the C file of t1 in their place (`with_marks_of`); the two
-/// runs differ only in the sort. The counts are those of the status line of t4.
+/// difference KD-CW3 of `rtklib2_formats::convert::write`). Expected text: the C file of
+/// t4 with the time mark records of the C file of t1 in their place (`with_marks_of`); the
+/// two runs differ only in the sort. The counts are those of the status line of t4.
 #[test]
 fn public_time_marks_with_sorted_satellites_keep_the_mark() {
     let c_t4 = stored_text("ubx_20080526_tm2_sort.obs");

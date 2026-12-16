@@ -525,8 +525,8 @@ fn difference_text_names_the_label_and_the_line_kind() {
 }
 
 /// The class of a difference in a 3.04 time mark record: the mark line has `>` and the
-/// flag 5 at column 31, its comment line starts with a blank; an epoch line has the flag 0.
-/// The text is made up.
+/// flag 5 at column 31, its comment line starts with a blank; an epoch line has the flag
+/// 0. The text is made up.
 #[test]
 fn difference_text_names_a_time_mark_record() {
     let text = [
@@ -843,9 +843,9 @@ fn check_convert_write(set: &LocalSet) -> Checked {
 /// with its options equals the C file of run 12 with the time mark records of the C file
 /// of run 2 in their place (`convbin::with_marks_of`): C moves the mark with the first
 /// satellite at the sort, the library writes the mark of the last UBX-TIM-TM2 message
-/// (known difference KD-CW3 of `rtklib2_formats::convert::write`). A data set whose C file
-/// of run 2 has no time mark record skips the check (premise TM0). One status line with a
-/// fixed class text; no assert or helper shows a value.
+/// (known difference KD-CW3 of `rtklib2_formats::convert::write`). A data set whose C
+/// file of run 2 has no time mark record skips the check (premise TM0). One status line
+/// with a fixed class text; no assert or helper shows a value.
 #[test]
 #[ignore = "local data"]
 fn local_time_marks() {
