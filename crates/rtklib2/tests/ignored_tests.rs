@@ -5,10 +5,11 @@
 //! has one owner, `common::LOCAL_TEST_NAME`.
 //!
 //! The test reads the sources like `public_text` does: a walk by `std::fs`, no `git` call
-//! and no child process. It reads every `.rs` file below `crates`, in sorted order, and
-//! leaves this file out. A line whose trimmed text starts with `#[ignore` is an ignore
-//! attribute; the test name is the first later line that starts with `fn `. Each hit
-//! prints as `path:line: tag text`. The rules:
+//! and no child process. It reads every `.rs` file below `crates` (folders named `target`
+//! are skipped), in sorted order, and leaves this file out. A line whose trimmed text
+//! starts with `#[ignore` is an ignore attribute. Later lines whose trimmed text starts
+//! with `#[` or `//` are skipped; the next line must start with `fn ` after trimming, and
+//! it gives the test name. Each hit prints as `path:line: tag text`. The rules:
 //!
 //! * I1: the attribute has the form `#[ignore = "<text>"]`; a bare attribute is a hit.
 //! * I2: `<text>` is the reason of a kind.
@@ -42,6 +43,12 @@ const IGNORE_WITH_REASON: &str = "#[ignore = \"";
 
 /// End of an ignore attribute that has a reason.
 const IGNORE_END: &str = "\"]";
+
+/// Start of an attribute, as a trimmed line.
+const ATTRIBUTE_START: &str = "#[";
+
+/// Start of a comment, as a trimmed line.
+const COMMENT_START: &str = "//";
 
 /// Start of a test function, as a trimmed line.
 const FN_START: &str = "fn ";
@@ -159,14 +166,18 @@ fn reason_of(attribute: &str) -> Option<&str> {
     (!inner.contains('"')).then_some(inner)
 }
 
-/// The name of the test after line `index` (0-based): the first later line that starts
-/// with `fn `, cut at the first `(` or `<`.
+/// The name of the test after line `index` (0-based). Later lines whose trimmed text
+/// starts with `#[` or `//` are skipped; the next line must start with `fn ` after
+/// trimming. The name is cut at the first `(` or `<`; another line or none gives `None`.
 fn test_name<'a>(lines: &[&'a str], index: usize) -> Option<&'a str> {
-    lines[index + 1..].iter().find_map(|line| {
-        let rest = line.trim().strip_prefix(FN_START)?;
-        let end = rest.find(['(', '<']).unwrap_or(rest.len());
-        Some(&rest[..end])
-    })
+    let line = lines[index + 1..]
+        .iter()
+        .copied()
+        .map(str::trim)
+        .find(|t| !t.starts_with(ATTRIBUTE_START) && !t.starts_with(COMMENT_START))?;
+    let rest = line.strip_prefix(FN_START)?;
+    let end = rest.find(['(', '<']).unwrap_or(rest.len());
+    Some(&rest[..end])
 }
 
 /// True when `path` lies in `place`: a folder prefix (ends with `/`) or the exact file.
@@ -253,7 +264,7 @@ fn good_sources() -> Vec<(String, String)> {
     let local = format!(
         "// RTKLIB2_LOCAL_TESTDATA names the folder.\n#[test]\n#[ignore = \"local data\"]\nfn {LOCAL_TEST_NAME}one() {{}}\n"
     );
-    let receiver = "// RTKLIB2_RECEIVER_PORT names the port.\n#[test]\n// A comment between.\n#[ignore = \"needs a receiver on a serial port\"]\nfn receiver_one() {}\n";
+    let receiver = "// RTKLIB2_RECEIVER_PORT names the port.\n#[ignore = \"needs a receiver on a serial port\"]\n// A comment between.\n#[test]\nfn receiver_one() {}\n";
     vec![
         (LOCAL_PATH.to_string(), local),
         (RECEIVER_PATH.to_string(), receiver.to_string()),
@@ -344,4 +355,15 @@ fn attribute_inside_a_string_is_not_read() {
     let (hits, counts) = check(&sources, &KINDS);
     assert_eq!(hits, Vec::new());
     assert_eq!(counts, vec![1, 1]);
+}
+
+#[test]
+fn name_is_read_only_after_attributes_and_comments() {
+    let mut sources = good_sources();
+    sources[0].1 = sources[0].1.replace(
+        "fn local_one() {}",
+        "pub fn site_one() {}\nfn local_two() {}",
+    );
+    let (hits, _) = check(&sources, &KINDS);
+    assert_eq!(hits, vec![Hit::new(LOCAL_PATH, 3, "I3", "")]);
 }
