@@ -1333,6 +1333,7 @@ mod tests {
     /// A test folder that exists and is empty.
     fn fresh(name: &str) -> Temp {
         let dir = Temp::new(name);
+        let _ = std::fs::remove_dir_all(&dir.0);
         std::fs::create_dir_all(&dir.0).expect("make the test folder");
         dir
     }
@@ -1388,7 +1389,9 @@ mod tests {
 
     // C takes the start time of the tag header of an input with `::T` for the outputs
     // (`src/stream.c` lines 653 and 733): the header of the stored file starts at GPST
-    // 2008/05/26 05:59:24.599. The clock time gives other names.
+    // 2008/05/26 05:59:24.599 (`testdata/reference/commands.txt`, section 21: the header
+    // start, and run f2, whose first output is `swap_055924.ubx`). The clock time gives
+    // other names.
     #[test]
     fn replay_header_time_names_the_outputs() {
         let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
@@ -1487,6 +1490,36 @@ mod tests {
         assert_same_file(error, (FileRole::Stream(0), FileRole::StreamTag(1)), None);
         assert_eq!(std::fs::read(name("c.ubx.tag")).expect("input"), [1, 2, 3]);
         assert!(!dir.0.join("c.ubx").exists());
+    }
+
+    // The input takes the clock time for its own name (`src/stream.c` lines 613 and
+    // 733), also with `::T`; a log takes the header time of an input with `::T` as the
+    // outputs do (lines 653 and 733). Names as in the replay test above.
+    #[test]
+    fn each_role_takes_its_time() {
+        let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+        let dir = fresh("role-times");
+        copy_replay_files(&dir, "r_2026.ubx");
+        let before = std::fs::read(text(&dir, "r_2026.ubx")).expect("log");
+        let input = format!("{}::T", text(&dir, "r_%Y.ubx"));
+        let own = with_clock(config(&input, &[&text(&dir, "r_2026.ubx")]), utc);
+        assert!(matches!(start_error(own), Error::OutputPath(1)));
+        assert_eq!(
+            std::fs::read(text(&dir, "r_2026.ubx")).expect("log"),
+            before
+        );
+        let empty = fresh("role-times-log");
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx");
+        let input = format!("{}::T", data.to_str().expect("path text"));
+        let mut logged = config(
+            &input,
+            &["tcpcli://127.0.0.1:2102", &text(&empty, "l_055924.log")],
+        );
+        logged.outputs[0].log = Some(path(&text(&empty, "l_%h%M%S.log")));
+        let error = start_error(with_clock(logged, utc));
+        assert_same_file(error, (FileRole::Stream(2), FileRole::Log(1)), None);
+        assert_eq!(file_count(&empty), 0);
     }
 
     use std::collections::VecDeque;
