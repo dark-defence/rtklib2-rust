@@ -4886,3 +4886,48 @@ Facts of the runs (src/rtcm3.c at the reference commit)
   s2 -STA=611. The output equals d1 except the line "options: -STA=611".
   p4 -GL2X -RL1P -JL1Z -CL7I with RINEX 3.04. The RINEX 3 writer finds a field by its
      code, so the output equals d1 except the line "options: ...".
+
+24. Runs with SBAS satellites in the single point solution
+
+Run spp_sbas_ubx and spp_sbas_ubx_trace
+  Date of the runs: 2026-12-16. Platform: as section 3. Program: reference/bin/rnx2rtkp,
+  the build of section 14 (SHA-256
+  97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The working folder
+  is the repository root; <bin> is as in section 2, <out> and the line ends are as in
+  section 4. The inputs are the observation and navigation files of run u1 of section
+  19. The navigation file holds 18 GPS records and 4 SBAS records of message type 9
+  (PRN 129 and 137, two of each). rnx2rtkp has no letter for SBAS in -sys
+  (app/consapp/rnx2rtkp/rnx2rtkp.c lines 141 to 154), so the option file turns it on:
+  pos1-navsys=3 is GPS and SBAS. -k loads the file after it sets all options to the
+  defaults of the library, whose time format is hms, so the file sets tow, as
+  spp_vel.conf (section 9). After -k the line "% program" says "RTKLIB ver.EX 2.5.1"
+  (section 9, run spp_vel_str1); the tests compare the solution lines only.
+
+  Option file testdata/reference/spp_sbas.conf, two lines (LF, the column of = as in
+  spp_vel.conf), 46 bytes, SHA-256
+  155c8b39c1d202dadfc737b2634b108649a8a2ea874148dfbb4b55394bd5e961:
+    printf 'pos1-navsys        =3\nout-timeform       =tow\n' > testdata/reference/spp_sbas.conf
+
+  Command:    <bin>/rnx2rtkp -k testdata/reference/spp_sbas.conf -p 0 -o <out>/spp_sbas_ubx.pos testdata/reference/ubx_20080526_304.obs testdata/reference/ubx_20080526_304.nav
+  Stored:     testdata/reference/spp_sbas_ubx.pos, 250 lines (8 header lines, then one
+              solution line for each of the 242 epochs, all with Q 5 and ns 10), 32932
+              bytes, SHA-256
+              5695f704a97f31e5973a96edf08749168a06d5ed8a18fcf61d8d5a722b434e1b. Line
+              template: as spp_gps_0759 of section 6, with the time as GPS week and
+              seconds of the week. The same command with -sys G in place of -k and its
+              file gives ns 8 in every epoch.
+  Not stored: <out>/spp_sbas_ubx_events.pos (header lines only, as in section 6).
+
+  Trace run:  the same command with -x 4 after the option file and -o <out>/t/spp_sbas_ubx.pos;
+              its .pos file equals the stored one (cmp status 0).
+  Filter:     grep -E '^(4 readrnxobs: nobs=|4 uniqeph: n=|3 satposs : teph=)|^4 satposs: (179|187),' <out>/t/spp_sbas_ubx.pos.trace > testdata/reference/spp_sbas_ubx_trace.txt
+  Stored:     testdata/reference/spp_sbas_ubx_trace.txt, the exact output of the filter,
+              728 lines, 80149 bytes, SHA-256
+              bcd9eb148591c9ef165d9950d1fdf0637470629e0c5ced162761bf059e12cf2a.
+  Order and kept line kinds: as spp_gps_0759_trace of section 6, (a) to (d), with these
+  notes. (b) counts the GPS records only. The "4 satposs" lines are those of the RTKLIB
+  satellite numbers 179 and 187 (the SBAS satellites with PRN 129 and 137; satno,
+  src/rtkcmn.c lines 424 to 427): 242 blocks, each with n=11 and 2 such lines; var is
+  576.000 in each (URA index 6). The trace also holds "3 uniqseph: ns=4" and
+  "4 uniqseph: ns=4" (src/rtkcmn.c lines 3058 and 3080: the 4 SBAS records stay after
+  the sort and the removal of duplicates); the filter leaves them out.
