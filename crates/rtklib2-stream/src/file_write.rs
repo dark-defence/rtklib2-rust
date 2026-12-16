@@ -170,15 +170,15 @@ mod tests {
         std::fs::read(path).expect("log")
     }
 
-    /// The GPS time 2008/05/26 05:59:24.599 as seconds since 1970 and a fraction (run f1
-    /// to f3: the start time of the time tag file of the log).
+    /// The GPS time 2008/05/26 05:59:24.599 as seconds since 1970 and a fraction: the
+    /// start time of the made-up time tag file `testdata/stream/ubx_20080526.ubx.tag`
+    /// (`testdata/reference/commands.txt`, section 21), which runs f2 and f3 replay.
     const GPS_SECS: i64 = 1_211_781_564;
     const GPS_FRAC: f64 = 0.599;
 
-    /// A manual clock whose GPS time is `GPS_SECS` and `GPS_FRAC`, and its tick.
+    /// A manual clock whose GPS time is `gps()`, and its tick.
     fn clock(tick: u32) -> Clock {
-        let gps = Time::from_parts(GPS_SECS, GPS_FRAC).expect("time");
-        Clock::manual(gps.gps_to_utc(), tick)
+        Clock::manual(gps().gps_to_utc(), tick)
     }
 
     fn gps() -> Time {
@@ -203,11 +203,12 @@ mod tests {
     }
 
     // Run f1 (`str2str` with two outputs `::T` and `::T::P=8`, input `ubx_20080526.ubx`):
-    // tag files of 148 and 184 bytes (76 and 9 records of 8 and 12 bytes), the header
-    // text and zero bytes up to byte 59, the positions 0, 32768 ... 262144 (the first
-    // record is the write of 0 bytes at the start, C `src/streamsvr.c` lines 703-708),
-    // the data equal to the log. The start tick and the start time are the tick and the
-    // GPS time of the clock at the open (C `src/stream.c` lines 602-603, 657-659).
+    // tag files of 148 and 184 bytes (a header of 76 bytes and 9 records of 8 or 12
+    // bytes), the header text and zero bytes up to byte 59, the positions 0, 32768 ...
+    // 262144 (the first record is the write of 0 bytes at the start, C
+    // `src/streamsvr.c` lines 703-708), the data equal to the log. The start tick and
+    // the start time are the tick and the GPS time of the clock at the open (C
+    // `src/stream.c` lines 602-603, 657-659).
     #[test]
     fn tag_header_and_records_equal_c_run_f1() {
         let log = log();
@@ -232,8 +233,14 @@ mod tests {
             text_bytes[..17].copy_from_slice(b"TIMETAG RTKLIB EX");
             assert_eq!(tag[..60], text_bytes, "{text}");
             assert_eq!(tag[60..64], 1000u32.to_le_bytes(), "{text}");
+            assert_eq!(
+                tag[64..68],
+                u32::try_from(GPS_SECS).unwrap().to_le_bytes(),
+                "{text}"
+            );
+            // The clock holds UTC: the fraction 0.599 goes through `gps_to_utc` and
+            // `utc_to_gps` (14 s in 2008), so its last bits may move.
             let header = decode_header(&tag).expect("header");
-            assert_eq!(header.start.secs(), GPS_SECS, "{text}");
             assert!((header.start.frac() - GPS_FRAC).abs() < 1e-9, "{text}");
             let positions: Vec<u64> = records(&tag, size).iter().map(|r| r.1).collect();
             let expected: Vec<u64> = (0..=8).map(|k| k * 32768).collect();
@@ -299,14 +306,21 @@ mod tests {
     }
 
     // Run f4: the keywords of the output name take the time of the open (lines 613,
-    // 616-618) and the folders are made. The time is GPS time 2008/05/26 05:59:24.599.
+    // 616-618) and the folders are made. C writes the time of the clock into the tag
+    // header (line 602), not the keyword time (line 613); the two differ at a swap
+    // (line 912). Here the keyword time is one hour after the clock (GPS time
+    // 2008/05/26 05:59:24.599): name 06:59:24, header 05:59:24.
     #[test]
     fn keyword_name_and_folders() {
         let folder = Temp::new("keywords");
-        let mut output = open(&folder.0, "sub/dir/y_%Y%m%d_%h%M%S.ubx", &clock(0));
+        let text = "sub/dir/y_%Y%m%d_%h%M%S.ubx::T";
+        let file = parse_file_path(&format!("{}/{text}", folder.0.display())).expect(text);
+        let mut output = OutputFile::open(&file, &clock(0), gps() + 3600.0).expect(text);
         output.write(&[7]).unwrap();
-        let name = folder.0.join("sub/dir/y_20080526_055924.ubx");
-        assert_eq!(std::fs::read(name).unwrap(), [7]);
+        let name = folder.0.join("sub/dir/y_20080526_065924.ubx");
+        assert_eq!(std::fs::read(&name).unwrap(), [7]);
+        let tag = std::fs::read(folder.0.join("sub/dir/y_20080526_065924.ubx.tag")).unwrap();
+        assert_eq!(tag[64..68], u32::try_from(GPS_SECS).unwrap().to_le_bytes());
     }
 
     // C `tag open error: <tagpath>` (line 633): a folder with the name of the tag file
