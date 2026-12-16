@@ -1115,4 +1115,16 @@ mod tests {
             assert_eq!(text, "           NaN  ");
         }
     }
+
+    /// Rule KD-TX1 (module doc), source 3 of the checks without a C result: a mark at
+    /// 05:59:59.99999996 prints as 06:00:00 with the second 0; C would print
+    /// `05 59 60.0000000` (`time2epoch` with no carry, `src/rinex.c:2449`). The rest of
+    /// the line is the C format `src/rinex.c:2458`: blank padded second, `  5`, count 0.
+    #[test]
+    fn mark_second_that_prints_as_60_goes_to_the_next_minute() {
+        let mark = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 59.999_999_96]).unwrap();
+        let mut text = String::new();
+        write_time_mark(&mut text, 304, true, mark, 0.5).unwrap();
+        assert_eq!(text, "> 2008 05 26 06 00  0.0000000  5  0\n");
+    }
 }
