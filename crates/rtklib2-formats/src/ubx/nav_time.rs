@@ -180,3 +180,80 @@ impl NavTimeGps {
         gps_time(self.week, self.itow, self.ftow)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    // Sources of the expected values: the C lines of `decode_navsol` and `decode_navtime`
+    // that each test names (`src/rcv/ublox.c:549-585` at the reference commit).
+
+    /// The 12 bytes that C reads, byte 10 zero, then zeros up to `len` bytes in all.
+    pub(crate) fn payload(itow: u32, ftow: i32, week: u16, flags: u8, len: usize) -> Vec<u8> {
+        let mut bytes = Vec::from(itow.to_le_bytes());
+        bytes.extend(ftow.to_le_bytes());
+        bytes.extend(week.to_le_bytes());
+        bytes.extend([0, flags]);
+        bytes.resize(len, 0);
+        bytes
+    }
+
+    fn sol(flags: u8) -> NavSol {
+        NavSol::from_payload(&payload(107_966_000, 0, 1481, flags, 52)).unwrap()
+    }
+
+    fn timegps(valid: u8) -> NavTimeGps {
+        NavTimeGps::from_payload(&payload(107_966_000, 0, 1481, valid, 16)).unwrap()
+    }
+
+    /// `(U1(p+11)&0x0C)==0x0C` (`src/rcv/ublox.c:562`).
+    #[test]
+    fn nav_sol_time_needs_both_bits() {
+        for flags in [0x0C, 0x0D, 0xFF] {
+            assert!(sol(flags).time().is_some(), "flags {flags:#04x}");
+        }
+        for flags in [0x04, 0x08, 0x00] {
+            assert!(sol(flags).time().is_none(), "flags {flags:#04x}");
+        }
+    }
+
+    /// `(U1(p+11)&0x03)==0x03` (`src/rcv/ublox.c:581`).
+    #[test]
+    fn nav_timegps_time_needs_both_bits() {
+        for valid in [0x03, 0x07] {
+            assert!(timegps(valid).time().is_some(), "valid {valid:#04x}");
+        }
+        for valid in [0x01, 0x02, 0x00] {
+            assert!(timegps(valid).time().is_none(), "valid {valid:#04x}");
+        }
+    }
+
+    /// `gpst2time(week,itow*1E-3+ftow*1E-9)` (`src/rcv/ublox.c:563`, `582`): 107966000 ms
+    /// less 400000 ns is 107965.9996 s.
+    #[test]
+    fn time_of_the_fields() {
+        let bytes = payload(107_966_000, -400_000, 1481, 0x0C, 52);
+        let expected = Time::from_gps_week(1481, 107_965.9996).unwrap();
+        let time = NavSol::from_payload(&bytes).unwrap().time().unwrap();
+        assert!((time - expected).abs() < 1e-9);
+        let bytes = payload(107_966_000, -400_000, 1481, 0x03, 16);
+        let time = NavTimeGps::from_payload(&bytes).unwrap().time().unwrap();
+        assert!((time - expected).abs() < 1e-9);
+    }
+
+    /// KD-NT1: C has no length test; this reader needs the 12 bytes it reads.
+    #[test]
+    fn short_payload_is_an_error() {
+        let bytes = payload(1, 2, 3, 0x0C, 12);
+        assert!(matches!(
+            NavSol::from_payload(&bytes[..11]),
+            Err(Error::Ubx { .. })
+        ));
+        assert!(matches!(
+            NavTimeGps::from_payload(&bytes[..11]),
+            Err(Error::Ubx { .. })
+        ));
+        assert!(NavSol::from_payload(&bytes).is_ok());
+        assert!(NavTimeGps::from_payload(&bytes).is_ok());
+    }
+}
