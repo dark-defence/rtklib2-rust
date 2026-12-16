@@ -2,9 +2,10 @@
 //! `rtklib2_formats::convert::write`).
 //!
 //! Source of expected values: the files that the C program `convbin` wrote for the public
-//! UBX log, runs u1 to u9 (`testdata/reference/ubx_20080526_*`; u9 is on the log from its
-//! byte 893; the commands and the status lines with the counts are in section 19 of
-//! `testdata/reference/commands.txt`). The tests give the library the options of each
+//! UBX log, runs u1 to u9, u12 and u13 (`testdata/reference/ubx_20080526_*`; u9 is on the
+//! log from its byte 893, u12 and u13 from its byte 58591; the commands and the status
+//! lines with the counts are in sections 19 and 24 of `testdata/reference/commands.txt`).
+//! The tests give the library the options of each
 //! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
 //! whole files and the SBAS message log, and they are compared with the stored ones. The
 //! unit tests of the single rules are in `src/convert/screen.rs`,
@@ -396,6 +397,35 @@ fn public_sbas_messages_before_the_first_epoch_equal_c() {
             line_of(&log, line),
             line_of(&c_log, line)
         );
+    }
+}
+
+/// The byte of the public log where the input of runs u12 and u13 starts: the RXM-RAW
+/// frame of 06:00:19.999 (`tail -c +58591`, section 24 of `commands.txt`). The decoder
+/// starts with no ephemeris, and the SBAS messages of type 9 of PRN 137 and 129 (times of
+/// week 108024 and 108028) come before the first single point solution.
+const U12_START: usize = 58_590;
+
+/// Check against C, runs u12 and u13: the approximate position with and without SBAS
+/// satellites. C gives the SBAS records to the store of the decoder (`sbsupdatecorr`,
+/// `src/convrnx.c:1230`) and the first single point solution uses them (`setopt_apppos`,
+/// `1243-1258`); u13 has `-y S`. The two headers differ in `APPROX POSITION XYZ` by up to
+/// 0.04 m.
+#[test]
+fn public_approx_position_with_sbas_equals_c() {
+    let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
+    let input = Bytes(bytes[U12_START..].to_vec());
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    for (run, with_sbas) in [("u12", true), ("u13", false)] {
+        let mut options = run_options(304);
+        options.kinds = ObsKinds::new(true, true, false, false);
+        options.ionosphere = false;
+        if !with_sbas {
+            options.systems.retain(|system| *system != System::Sbas);
+        }
+        let result = scan(&inputs, InputFormat::Ubx, &options).expect("scan");
+        let (obs, _) = header_texts(&result);
+        assert_c_header(run, &obs, &stored_text(&format!("ubx_20080526_{run}.obs")));
     }
 }
 
