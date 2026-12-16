@@ -893,7 +893,7 @@ mod tests {
             ),
             ("s.ubx::+5", &[1, 2], None),
             ("x.ubx::x2", &[1, 2], None),
-            // `::S`: no swap before a first write (C line 904); it goes to `w.ubx`.
+            // `::S`: an output with a swap interval opens and writes to its file.
             ("w.ubx::S=1", &[1, 2], None),
         ];
         for (name, data, tag) in cases {

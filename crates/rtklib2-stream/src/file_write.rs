@@ -762,6 +762,25 @@ mod tests {
         );
     }
 
+    // A write makes the swap check only after an earlier write (C `src/stream.c` lines
+    // 726, 904 and 924). The first write, 5 s after the open, is past a step of 3.6 s
+    // and goes to the file of the open; the next one, 0.1 s later, is in the same step.
+    #[test]
+    fn first_write_does_not_swap() {
+        let folder = Temp::new("swap-first");
+        let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
+        let clock = Clock::manual(start.gps_to_utc(), 0);
+        let text = format!("{}/f_%M%S.ubx::S=0.001", folder.0.display());
+        let file = parse_file_path(&text).unwrap();
+        let mut output = OutputFile::open(&file, &clock, Duration::ZERO, start).unwrap();
+        clock.advance(5000);
+        output.write(&[1]).unwrap();
+        clock.advance(100);
+        output.write(&[2]).unwrap();
+        assert_eq!(std::fs::read(folder.0.join("f_0000.ubx")).unwrap(), [1, 2]);
+        assert_eq!(count_files(&folder.0), 1);
+    }
+
     // C lines 906-908 and 911-916: the times of week count from the week of the last
     // write. A write at Saturday 23:59:59.5 GPST and one at Sunday 00:00:00.5 are 1 s
     // apart; with the week term the second time of week is 604800.5, the hour step
