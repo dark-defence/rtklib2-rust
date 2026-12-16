@@ -120,8 +120,8 @@ fn keep_sources(name: &str) -> bool {
 /// A folder to walk, with the filter of its file names.
 type Place<'a> = (&'a str, fn(&str) -> bool);
 
-/// The sorted list of files below the folders `dirs` (each with its filter), after the
-/// fixed files, as paths with `/` relative to the root. A missing fixed file fails.
+/// The sorted list of the fixed files and of the files below the folders `dirs` (each
+/// with its filter), as paths with `/` relative to the root. A missing fixed file fails.
 fn listed_files(root: &Path, fixed: &[&str], dirs: &[Place]) -> Vec<String> {
     let mut out: Vec<String> = fixed.iter().map(|f| f.to_string()).collect();
     for rel in &out {
@@ -149,8 +149,8 @@ fn wide_file_set(root: &Path) -> Vec<String> {
     listed_files(root, &WIDE_FIXED_FILES, &dirs)
 }
 
-/// One finding: file, line number (from 1; 0 for a hit in the path), rule id and the
-/// matched text.
+/// One finding: file, line number (from 1; 0 for a hit in the path), rule id and text
+/// (the match; for G11 and G12 the length of the value).
 #[derive(Debug, PartialEq)]
 struct Hit {
     path: String,
@@ -471,7 +471,7 @@ fn is_base64(b: u8) -> bool {
 }
 
 /// What one file gave: hits, runs of the made-up credential, made-up URL passwords, and
-/// whether it was valid UTF-8.
+/// whether it was read as text (valid UTF-8 and not a fuzzer input).
 #[derive(Debug, Default)]
 struct FileCheck {
     hits: Vec<Hit>,
@@ -803,6 +803,23 @@ fn rules_of_file(path: &str, bytes: &[u8]) -> Vec<(usize, &'static str)> {
 fn cyrillic_letter_in_text_is_a_hit() {
     let text = format!("ok\nword {}\n", cyrillic());
     assert_eq!(rules_of_file("a.txt", text.as_bytes()), [(2, "G10")]);
+    for code in [0x0400, 0x052F] {
+        let letter = char::from_u32(code).expect("valid scalar value");
+        let text = format!("{letter}\n");
+        assert_eq!(
+            rules_of_file("a.txt", text.as_bytes()),
+            [(1, "G10")],
+            "{code:#X}"
+        );
+    }
+    for code in [0x03FF, 0x0530] {
+        let letter = char::from_u32(code).expect("valid scalar value");
+        let text = format!("{letter}\n");
+        assert!(
+            rules_of_file("a.txt", text.as_bytes()).is_empty(),
+            "{code:#X}"
+        );
+    }
 }
 
 #[test]
