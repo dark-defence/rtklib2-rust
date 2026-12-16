@@ -9,17 +9,21 @@
 //!
 //! Known difference KD-CK2: the source of [`Clock::tick`]. C on macOS reads the tick
 //! from `gettimeofday` (`src/rtkcmn.c` lines 2059-2060), as the define of
-//! `_POSIX_C_SOURCE` (line 146) hides `CLOCK_MONOTONIC_RAW` there: the whole UTC
-//! milliseconds since 1970 of the system clock, cut to 32 bits. The tick here is the
-//! same on Apple systems. Elsewhere C reads `CLOCK_MONOTONIC_RAW`, the time since
-//! boot (lines 2051-2052; Linux), or `timeGetTime`, the time since the start of the
+//! `_POSIX_C_SOURCE` (line 146) hides `CLOCK_MONOTONIC_RAW` there. The define
+//! `_DARWIN_C_SOURCE` of `src/rtklib.h` comes only after `<time.h>` is included
+//! (line 152), so it does not show the name. The tick is the whole UTC milliseconds
+//! since 1970 of the system clock, cut to 32 bits. The tick here is the same on
+//! Apple systems. Elsewhere C reads `CLOCK_MONOTONIC_RAW`, the time since boot
+//! (lines 2051-2052; Linux), or `timeGetTime`, the time since the start of the
 //! system (line 2044; Windows). There the tick here is the whole UTC milliseconds
 //! since 1970 at the creation of the clock plus the monotonic time of the Rust
 //! standard library since then, cut to 32 bits, so the start tick in the header of a
 //! written time tag file has another value. The ticks of the records are differences
-//! of ticks, as in C: on Linux both clocks skip a suspend of the system; on Windows
-//! the clock here counts a sleep of the system, and Microsoft does not say whether
-//! `timeGetTime` counts it.
+//! of ticks, as in C: on Linux both clocks skip a suspend of the system (the
+//! monotonic clock of the Rust standard library is `CLOCK_MONOTONIC` on Linux in the
+//! Rust versions 1.89 to 1.100; the standard library does not promise it for later
+//! versions); on Windows the clock here counts a sleep of the system, and Microsoft
+//! does not say whether `timeGetTime` counts it.
 //!
 //! Known difference KD-CK3: C has one time offset for the whole program, and the
 //! close of each file stream resets it (`timereset` in `closefile_`, `src/stream.c`
@@ -94,7 +98,8 @@ impl Clock {
     /// Moves the time of this clock to `time`: the offset grows by `time - now()` (C
     /// `timeset`, `src/rtkcmn.c` line 1825). When two threads set the clock at the
     /// same time, it ends at the time of one of them; C keeps the offset in one
-    /// global value with no lock, and C `str2str` sets it from one thread only.
+    /// global value with no lock, and C `str2str` never sets it from two threads at
+    /// once.
     pub fn set(&self, time: Time) {
         let mut bits = self.inner.offset_bits.load(Ordering::Relaxed);
         loop {
@@ -200,8 +205,10 @@ fn since_unix_epoch() -> Option<Duration> {
 }
 
 /// The whole milliseconds of `since_unix`, a time since 1970 (C
-/// `tv_sec*1000u+tv_usec/1000u`, `src/rtkcmn.c` line 2060, before the cut to 32
-/// bits), or 0 for `None`. The only place that makes the origin of a tick (KD-CK2).
+/// `tv.tv_sec*1000u+tv.tv_usec/1000u`, `src/rtkcmn.c` line 2060, before the cut to
+/// 32 bits), or 0 for `None`. The only place that makes the origin of a tick
+/// (KD-CK2). A system clock before 1970 gives the tick 0 here; C would give the
+/// negative milliseconds cut to 32 bits.
 fn unix_ms(since_unix: Option<Duration>) -> u64 {
     since_unix.map_or(0, |duration| {
         u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
