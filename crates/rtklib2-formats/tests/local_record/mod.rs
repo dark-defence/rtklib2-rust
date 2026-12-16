@@ -6,10 +6,13 @@
 //! in `testdata-local/reference/data-sets.txt`.
 //!
 //! This module prints nothing except the location line that the panic hook of
-//! `quiet_panics` writes, and it never puts the text of a line, a size, a hash
-//! or a count into an error text: an error names a rule id (P1, P2 or P4 to P11)
-//! and a line number, so a failing local test cannot leak a value of the record.
-//! The types of this module derive no `Debug` for the same reason.
+//! `quiet_panics` writes and the status lines of `run_each_set`, and it never puts the
+//! text of a line, a size, a hash or a count into an error text: an error names a rule
+//! id (P1, P2 or P4 to P11) and a line number, so a failing local test cannot leak a
+//! value of the record. The types of this module derive no `Debug` for the same reason.
+//!
+//! The data sets come from the record: `set_names` lists the blocks named `local_set_`
+//! and one or more digits, and `run_sets` runs a check on each of them.
 //!
 //! It also owns the order of the systems in the counts of the record
 //! (`RECORD_SYSTEM_ORDER`).
@@ -17,6 +20,8 @@
 // Each test crate uses a part of this module.
 #![allow(dead_code)]
 
+use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, Location, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use rtklib2_core::sat::System;
@@ -24,13 +29,10 @@ use rtklib2_core::sat::System;
 /// Path of the record file inside the local test data folder.
 pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 
-/// Name of the local data set of the first recording.
-pub const LOCAL_SET_1: &str = "local_set_1";
-
-/// Ids of the counts of the data set `local_set_1` and the number of values of each
-/// (the ids and the record script are in `testdata-local/reference/data-sets.txt`; the
-/// number of values is the one that the script writes for each id).
-pub const LOCAL_SET_1_COUNTS: [(&str, usize); 19] = [
+/// Ids of the counts of each data set and the number of values of each (the ids and the
+/// record script are in `testdata-local/reference/data-sets.txt`; the number of values is
+/// the one that the script writes for each id).
+pub const DATA_SET_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
     ("N02", 7),
     ("N03", 7),
@@ -52,13 +54,10 @@ pub const LOCAL_SET_1_COUNTS: [(&str, usize); 19] = [
     ("N19", 7),
 ];
 
-/// Name of the block of runs 9 and 10 of the local data set.
-pub const LOCAL_SET_1_B: &str = "local_set_1_b";
-
-/// Ids of the counts of the data set `local_set_1_b` and the number of values of
-/// each (M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of that set
-/// in `testdata-local/reference/data-sets.txt`).
-pub const LOCAL_SET_1_B_COUNTS: [(&str, usize); 5] =
+/// Ids of the counts of each second block and the number of values of each (M01 with 2
+/// values, M02 to M05 with 7 values, the ids of the counts of that block in
+/// `testdata-local/reference/data-sets.txt`).
+pub const DATA_SET_B_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
 /// The number of systems in a count of the record that is given per system.
@@ -75,6 +74,17 @@ pub const RECORD_SYSTEM_ORDER: [System; RECORD_SYSTEMS] = [
     System::BeiDou,
     System::Navic,
 ];
+
+/// Start of the name of a data set block; one or more ASCII digits follow.
+pub const SET_PREFIX: &str = "local_set_";
+
+/// End of the name of the second block of a data set.
+pub const B_SUFFIX: &str = "_b";
+
+/// The name of the second block of the data set `set`.
+pub fn b_block_name(set: &str) -> String {
+    format!("{set}{B_SUFFIX}")
+}
 
 /// The folder name that every path of the record starts with.
 pub const LOCAL_FOLDER_PREFIX: &str = "testdata-local/";
@@ -325,6 +335,21 @@ pub fn rinex3_obs_combined_relative(set: &str) -> String {
     reference_relative(set, "_304c.obs")
 }
 
+/// The 3.04 navigation file of run 9 (combined codes), relative to the local folder.
+pub fn rinex3_nav_combined_relative(set: &str) -> String {
+    reference_relative(set, "_304c.nav")
+}
+
+/// The 3.04 navigation file of run 11 (without SBAS), relative to the local folder.
+pub fn rinex3_nav_no_sbas_relative(set: &str) -> String {
+    reference_relative(set, "_304s.nav")
+}
+
+/// The 3.04 observation file of run 11 (without SBAS), relative to the local folder.
+pub fn rinex3_obs_no_sbas_relative(set: &str) -> String {
+    reference_relative(set, "_304s.obs")
+}
+
 /// The 3.05 navigation file of run 6, relative to the local folder.
 pub fn rinex305_nav_relative(set: &str) -> String {
     reference_relative(set, "_305.nav")
@@ -457,16 +482,192 @@ impl LocalRecord {
     }
 }
 
-/// Sets a panic hook that writes only the location of the panic. So no text of an
-/// `assert!` and no value of a panic of a slice or of a parser reaches the output.
+/// Sets a panic hook that writes only the location of the panic, and the check and the
+/// set when the runner works on one. So no text of an `assert!` and no value of a panic
+/// of a slice or of a parser reaches the output.
 ///
-/// This is the one print of this module (the module documentation says that it prints
-/// nothing otherwise). Every local test calls it first.
+/// This is one of the two prints of this module (the other is the status lines of
+/// `run_each_set`). Every local test calls it first (`run_sets` does).
 pub fn quiet_panics() {
     std::panic::set_hook(Box::new(|info| {
         let (file, line) = info
             .location()
             .map_or(("unknown", 0), |at| (at.file(), at.line()));
-        eprintln!("local test failed at {file}:{line}");
+        let running = RUNNING
+            .try_with(|running| running.try_borrow().ok().and_then(|held| held.clone()))
+            .ok()
+            .flatten();
+        match running {
+            Some((check, set)) => {
+                eprintln!("local test failed at {file}:{line} check {check} set {set}")
+            }
+            None => eprintln!("local test failed at {file}:{line}"),
+        }
     }));
+}
+
+/// Is `name` the name of a data set block: `SET_PREFIX` and one or more ASCII digits.
+fn is_numbered_set(name: &str) -> bool {
+    name.strip_prefix(SET_PREFIX)
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The names of the `set` lines that `is_numbered_set` takes, in file order. Rule P1
+/// holds for the text; the other rules are checked when a block is read.
+pub fn set_names(text: &str) -> Result<Vec<String>, String> {
+    let lines = split_lines(text)?;
+    Ok(lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("set "))
+        .filter(|name| is_numbered_set(name))
+        .map(str::to_string)
+        .collect())
+}
+
+/// One data set as a check sees it. It has no `Debug`.
+pub struct LocalSet {
+    folder: PathBuf,
+    name: String,
+}
+
+impl LocalSet {
+    /// The name of the data set.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The local test data folder.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The path of a file in the local folder; panics when it does not exist.
+    #[track_caller]
+    pub fn file(&self, relative: &str) -> PathBuf {
+        local_file(&self.folder, relative)
+    }
+
+    /// The main block of the record for this set.
+    #[track_caller]
+    pub fn record(&self) -> LocalRecord {
+        read_local_record(&self.file(LOCAL_RECORD), &self.name, &DATA_SET_COUNTS)
+    }
+
+    /// The second block of the record for this set.
+    #[track_caller]
+    pub fn record_b(&self) -> LocalRecord {
+        let name = b_block_name(&self.name);
+        read_local_record(&self.file(LOCAL_RECORD), &name, &DATA_SET_B_COUNTS)
+    }
+}
+
+/// A check stopped because a premise does not hold on the set. It has no `Debug`.
+pub struct Skip {
+    at: &'static Location<'static>,
+    why: &'static str,
+}
+
+impl Skip {
+    /// The source file of the premise.
+    pub fn file(&self) -> &'static str {
+        self.at.file()
+    }
+
+    /// The source line of the premise.
+    pub fn line(&self) -> u32 {
+        self.at.line()
+    }
+
+    /// The fixed text of the premise.
+    pub fn why(&self) -> &'static str {
+        self.why
+    }
+}
+
+/// The result of a check on one set: `Err` is a skip, a failure is a panic.
+pub type Checked = Result<(), Skip>;
+
+/// Stops the check on this set with a skip when `holds` is false. Use it only for a set
+/// that has nothing to compare or that reaches a named known difference.
+#[track_caller]
+pub fn premise(holds: bool, why: &'static str) -> Checked {
+    if holds {
+        Ok(())
+    } else {
+        Err(Skip {
+            at: Location::caller(),
+            why,
+        })
+    }
+}
+
+thread_local! {
+    /// The check and the set that the runner works on, for the panic hook.
+    static RUNNING: RefCell<Option<(&'static str, String)>> = const { RefCell::new(None) };
+}
+
+/// How many sets passed, were skipped and failed.
+pub struct SetsOutcome {
+    pub passed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+}
+
+/// Runs `check` on every data set of the record, in file order. A failed set does not
+/// stop the next. It prints one status line per set.
+pub fn run_each_set<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) -> SetsOutcome {
+    let check_name = std::any::type_name::<F>();
+    let bytes = std::fs::read(local_file(folder, LOCAL_RECORD))
+        .unwrap_or_else(|_| panic!("cannot read the local record"));
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|_| panic!("P1 the bytes of the local record are not ASCII"));
+    let names = set_names(&text).unwrap_or_else(|error| panic!("{error}"));
+    let mut outcome = SetsOutcome {
+        passed: 0,
+        skipped: 0,
+        failed: 0,
+    };
+    for name in names {
+        RUNNING.with(|running| *running.borrow_mut() = Some((check_name, name.clone())));
+        let set = LocalSet {
+            folder: folder.to_path_buf(),
+            name,
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| check(&set)));
+        RUNNING.with(|running| *running.borrow_mut() = None);
+        let name = set.name();
+        match result {
+            Ok(Ok(())) => {
+                outcome.passed += 1;
+                println!("local check {check_name} set {name}: passed");
+            }
+            Ok(Err(skip)) => {
+                outcome.skipped += 1;
+                println!(
+                    "local check {check_name} set {name}: skipped at {}:{}: {}",
+                    skip.file(),
+                    skip.line(),
+                    skip.why()
+                );
+            }
+            Err(_) => {
+                outcome.failed += 1;
+                println!("local check {check_name} set {name}: failed");
+            }
+        }
+    }
+    outcome
+}
+
+/// Fails when a set failed or when no set ran the check to its end.
+pub fn assert_outcome(outcome: &SetsOutcome) {
+    assert!(outcome.failed == 0, "a data set failed the check");
+    assert!(outcome.passed > 0, "no data set ran the check to its end");
+}
+
+/// The body of a local test: quiet panics, the check on every set, then the verdict.
+pub fn run_sets<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) {
+    quiet_panics();
+    let outcome = run_each_set(folder, check);
+    assert_outcome(&outcome);
 }
