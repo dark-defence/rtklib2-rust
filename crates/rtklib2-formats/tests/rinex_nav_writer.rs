@@ -7,7 +7,7 @@
 //!   `round_trip_c_files`;
 //! - the C files of runs u10 and u11 of that section, where `convbin` reads a stored
 //!   navigation file: test `sbas_records_read_from_rinex_equal_c`;
-//! - the local C navigation files of runs 1, 2 and 6 of the local data set: ignored test
+//! - the local C navigation files of runs 1, 2 and 6 of each local data set: ignored test
 //!   `local_rinex_nav_writer_roundtrip`; it prints no value and no text, only ids;
 //! - C format strings of `src/rinex.c` at reference commit 62d4677, worked out by hand:
 //!   each such value says "By hand from <C lines>". These tests check branches that the
@@ -33,9 +33,8 @@ use convbin::{
     without_run_date,
 };
 use local_record::{
-    DATA_SET_COUNTS, LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, local_file, quiet_panics,
-    read_local_record, rinex2_gnav_relative, rinex2_nav_relative, rinex3_nav_relative,
-    rinex305_nav_relative,
+    Checked, LOCAL_FOLDER_PREFIX, LocalSet, local_file, premise, rinex2_gnav_relative,
+    rinex2_nav_relative, rinex3_nav_relative, rinex305_nav_relative, run_sets,
 };
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris};
@@ -415,27 +414,37 @@ fn local_round_trip(
 #[test]
 #[ignore = "local data"]
 fn local_rinex_nav_writer_roundtrip() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let set = LOCAL_SET_1;
+    run_sets(
+        &common::local_testdata_dir(),
+        check_rinex_nav_writer_roundtrip,
+    );
+}
+
+/// The check of `local_rinex_nav_writer_roundtrip` on one data set.
+fn check_rinex_nav_writer_roundtrip(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let name = set.name();
     let cases = [
-        (rinex2_nav_relative(set), NavFileKind::Mixed),
-        (rinex2_gnav_relative(set), NavFileKind::Glonass),
-        (rinex3_nav_relative(set), NavFileKind::Mixed),
-        (rinex305_nav_relative(set), NavFileKind::Mixed),
+        (rinex2_nav_relative(name), NavFileKind::Mixed),
+        (rinex2_gnav_relative(name), NavFileKind::Glonass),
+        (rinex3_nav_relative(name), NavFileKind::Mixed),
+        (rinex305_nav_relative(name), NavFileKind::Mixed),
     ];
+    let mut counts = Vec::new();
     for (index, (relative, kind)) in cases.into_iter().enumerate() {
-        let result = local_round_trip(&folder, &record, &relative, kind);
+        let result = local_round_trip(set.folder(), &record, &relative, kind);
         // The hook of `quiet_panics` prints the location only: print the case and the id
         // here. An id is a rule and a line number, never a value of a local file.
         if let Err(id) = &result {
-            eprintln!("local case {index}: {id}");
+            eprintln!("local case {index} set {name}: {id}");
         }
         assert!(result.is_ok(), "the round trip of a local file fails");
-        assert!(result.unwrap_or(0) > 0, "a local file has no record");
+        counts.push(result.unwrap_or(0));
     }
+    premise(
+        counts.iter().all(|count| *count > 0),
+        "a local file has no record",
+    )
 }
 
 // ---------------------------------------------------------------------------------

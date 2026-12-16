@@ -14,7 +14,7 @@ mod convbin;
 mod local_record;
 
 use convbin::{ION_DIGITS, ION_VALUES_PER_LINE, IonLine, ion_lines, nav_value_matches};
-use local_record::{LOCAL_SET_1, local_file, quiet_panics, rinex3_nav_relative, ubx_log_relative};
+use local_record::{Checked, LocalSet, premise, rinex3_nav_relative, run_sets, ubx_log_relative};
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_formats::navmsg::NavEvent;
 
@@ -137,10 +137,13 @@ GAL    .1500D+02  .2500D-01 -.1000D-02                  IONOSPHERIC CORR
 #[test]
 #[ignore = "local data"]
 fn local_nav_ionosphere_304() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_nav_ionosphere_304);
+}
+
+/// The check of `local_nav_ionosphere_304` on one data set.
+fn check_nav_ionosphere_304(set: &LocalSet) -> Checked {
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&rinex3_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "I0 the log can be read");
     let nav_text = std::fs::read_to_string(nav_file);
@@ -189,5 +192,6 @@ fn local_nav_ionosphere_304() {
         compared == lines.len(),
         "I6 a line of the file was not compared"
     );
-    assert!(compared > 0, "I7 no ION line was compared");
+    premise(compared > 0, "I7 no ION line was compared")?;
+    Ok(())
 }

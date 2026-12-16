@@ -9,11 +9,12 @@
 //! are unit tests in `src/convert/obstypes.rs` and `src/ubx/ids.rs`; they are no check
 //! against C output.
 //!
-//! The local test scans the local UBX log with `rtklib2_formats::convert::scan`, with the
-//! options of each run, and compares the types of the header that the scan gives.
+//! The local test scans the local UBX log of each data set with
+//! `rtklib2_formats::convert::scan`, with the options of each run, and compares the types
+//! of the header that the scan gives.
 //!
-//! The local test prints nothing. It compares with `assert!` and an id, never with a
-//! macro that shows a value.
+//! The local test prints only the status lines of `run_sets`. It compares with `assert!`
+//! and an id, never with a macro that shows a value.
 
 mod common;
 mod convbin;
@@ -21,9 +22,8 @@ mod local_record;
 
 use convbin::{ALL_SYSTEMS, FileInput};
 use local_record::{
-    DATA_SET_B_COUNTS, DATA_SET_COUNTS, LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1,
-    LOCAL_SET_1_B, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, local_file, quiet_panics,
-    read_local_record, rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
+    Checked, LOCAL_FOLDER_PREFIX, LocalSet, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, premise,
+    rinex2_obs_relative, rinex3_obs_combined_relative, rinex3_obs_relative, run_sets,
     ubx_log_relative,
 };
 use rtklib2_core::sat::System;
@@ -162,22 +162,24 @@ fn count_2(lines: &[String]) -> Option<u64> {
 
 /// The codes and kinds of the local RAWX log give type lines that equal the type lines
 /// of the C header of runs 1 (2.11), 2 (3.04) and 9 (3.04, combined codes), all with
-/// `-od -os`. Counts of the record are checked too. The test prints nothing; a failed
-/// check names its id by the location of the assert.
+/// `-od -os`. Counts of the record are checked too. A failed check names its id by the
+/// location of the assert.
 #[test]
 #[ignore = "local data"]
 fn local_convert_obstypes() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let record_9 = read_local_record(&record_file, LOCAL_SET_1_B, &DATA_SET_B_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let obs_2 = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
-    let obs_3 = local_file(&folder, &rinex3_obs_relative(LOCAL_SET_1));
-    let obs_9 = local_file(&folder, &rinex3_obs_combined_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_convert_obstypes);
+}
+
+/// The check of `local_convert_obstypes` on one data set.
+fn check_convert_obstypes(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let record_9 = set.record_b();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let obs_2 = set.file(&rinex2_obs_relative(set.name()));
+    let obs_3 = set.file(&rinex3_obs_relative(set.name()));
+    let obs_9 = set.file(&rinex3_obs_combined_relative(set.name()));
     let log = FileInput {
-        name: format!("{LOCAL_FOLDER_PREFIX}{}", ubx_log_relative(LOCAL_SET_1)),
+        name: format!("{LOCAL_FOLDER_PREFIX}{}", ubx_log_relative(set.name())),
         path: log_file,
     };
     let read_text = |path: &std::path::Path| {
@@ -201,7 +203,7 @@ fn local_convert_obstypes() {
     let run_1 = scan_log(&log, VERSION_2_11, "-MULTICODE");
     let run_2 = scan_log(&log, 304, "-MULTICODE");
     let run_9 = scan_log(&log, 304, "");
-    assert!(!run_2.seen_codes().is_empty(), "T1 the log has codes");
+    premise(!run_2.seen_codes().is_empty(), "T1 the log has codes")?;
     // Scan order is data order. C sorts the codes of each system (`sort_obstype`). For
     // distinct keys (frequency index, priority) the sorted order does not depend on the
     // input order, so the reverse scan order must give the C lines too: it makes the sort
@@ -252,10 +254,11 @@ fn local_convert_obstypes() {
         "T11 run 9 counts of types equal the record"
     );
     // The combined codes change the lists: run 9 differs from run 2.
-    assert!(
+    premise(
         type_lines(&text_9, LABEL_TYPES_3) != type_lines(&text_3, LABEL_TYPES_3),
-        "T12 premise: the combined codes change the type lines"
-    );
+        "T12 premise: the combined codes change the type lines",
+    )?;
+    Ok(())
 }
 
 /// The public API reports the three known differences with the C names of the values.
