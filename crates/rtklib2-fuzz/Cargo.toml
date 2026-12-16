@@ -1,0 +1,90 @@
+[package]
+name = "rtklib2-fuzz"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-2-Clause"
+publish = false
+description = "Fuzz targets for the decoders of rtklib2-formats. Not published."
+
+[package.metadata]
+cargo-fuzz = true
+
+[features]
+default = ["libfuzzer"]
+# The fuzz binaries need libFuzzer. The replay test runs with
+# --no-default-features: no C++ build, stable compiler.
+libfuzzer = ["dep:libfuzzer-sys"]
+
+[dependencies]
+libfuzzer-sys = { version = "0.4.13", optional = true }
+rtklib2-core = { path = "../rtklib2-core" }
+rtklib2-formats = { path = "../rtklib2-formats" }
+
+# One block per target; name = file name in fuzz_targets.
+[[bin]]
+name = "ntrip"
+path = "fuzz_targets/ntrip.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rinex_nav"
+path = "fuzz_targets/rinex_nav.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rinex_obs"
+path = "fuzz_targets/rinex_obs.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtcm3_messages"
+path = "fuzz_targets/rtcm3_messages.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtcm3_stream"
+path = "fuzz_targets/rtcm3_stream.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "timetag"
+path = "fuzz_targets/timetag.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ubx_messages"
+path = "fuzz_targets/ubx_messages.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ubx_stream"
+path = "fuzz_targets/ubx_stream.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+# The root workspace leaves this crate out (exclude).
+[workspace]
+members = ["."]
