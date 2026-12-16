@@ -1285,7 +1285,7 @@ mod tests {
         assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
     }
 
-    use crate::stream::test_support::Temp;
+    use crate::stream::test_support::{Temp, copy_replay_files};
 
     /// The text of `name` in the folder of `dir`.
     fn text(dir: &Temp, name: &str) -> String {
@@ -1451,15 +1451,6 @@ mod tests {
         assert_eq!(file_count(&dir), 0);
     }
 
-    /// Copies the stored tag test file and its `.tag` to `name` in `dir`.
-    fn copy_replay_files(dir: &Temp, name: &str) {
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream");
-        let from = data.join("ubx_20080526.ubx");
-        std::fs::copy(&from, dir.0.join(name)).expect("copy the log");
-        let tag = from.with_extension("ubx.tag");
-        std::fs::copy(tag, dir.0.join(format!("{name}.tag"))).expect("copy the tag file");
-    }
-
     // C makes `<name>.tag` of an output or log with `::T` and removes it without
     // (`src/stream.c` lines 628-674).
     #[test]
@@ -1485,7 +1476,7 @@ mod tests {
         ));
         assert_same_file(error, (FileRole::Stream(1), FileRole::StreamTag(2)), None);
         assert_eq!(file_count(&dir), 0);
-        copy_replay_files(&dir, "in.ubx");
+        copy_replay_files(&dir, "ubx_20080526.ubx", "in.ubx");
         let before = std::fs::read(tag("in.ubx.tag")).expect("tag file");
         let replay = format!("{}::T", tag("in.ubx"));
         let error = start_error(config(&replay, &[&tag("in.ubx.tag")]));
@@ -1541,7 +1532,7 @@ mod tests {
     fn each_role_takes_its_time() {
         let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
         let dir = fresh("role-times");
-        copy_replay_files(&dir, "r_2026.ubx");
+        copy_replay_files(&dir, "ubx_20080526.ubx", "r_2026.ubx");
         let before = std::fs::read(text(&dir, "r_2026.ubx")).expect("log");
         let input = format!("{}::T", text(&dir, "r_%Y.ubx"));
         let own = with_clock(config(&input, &[&text(&dir, "r_2026.ubx")]), utc);

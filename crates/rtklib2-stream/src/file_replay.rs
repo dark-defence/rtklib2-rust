@@ -222,11 +222,15 @@ impl Replay {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::path::PathBuf;
+
+    use rtklib2_formats::timetag::encode_record;
 
     use super::*;
     use crate::path::{Direction, StreamPath, parse_file_path};
-    use crate::stream::{ByteStream, StreamOptions, open_stream};
+    use crate::stream::test_support::{Temp, copy_replay_files};
+    use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
     // The expected values are those of the made-up time tag file of the public log
     // `testdata/stream/ubx_20080526.ubx` (`testdata/reference/commands.txt`, section
@@ -403,5 +407,194 @@ mod tests {
         assert!(sizes.is_empty());
         assert_eq!(stream.message().as_deref(), Some("T-1294967.3s"));
         assert_clock(&clock, 0.0);
+    }
+
+    /// A time tag file: the header of the stored file and the records.
+    fn tag_bytes(records: &[(u32, u64)], size: PositionSize) -> Vec<u8> {
+        let stored = std::fs::read(testdata("ubx_20080526.ubx.tag")).expect("tag file");
+        let mut bytes = stored[..ENCODED_HEADER_LEN].to_vec();
+        for &(tick, position) in records {
+            encode_record(TagRecord { tick, position }, size, &mut bytes).expect("record");
+        }
+        bytes
+    }
+
+    /// The text of the file `name` of the folder `dir` with the options `options`.
+    fn text_in(dir: &Temp, name: &str, options: &str) -> String {
+        format!("{}/{name}{options}", dir.text())
+    }
+
+    fn append(path: &std::path::Path, bytes: &[u8]) {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .expect("open to append");
+        file.write_all(bytes).expect("append");
+    }
+
+    // C lines 857-868: at the end of the time tag file the limit is the size of the
+    // data file and the message is `end`. No record is read after the end, so a record
+    // that is added to the tag file is not used, and the bytes that are added to the
+    // data file are read (KD-S14). The target tick 242000 is past the last record
+    // (241650, 262144). At the end no time is set: the clock only moved with its
+    // advance of 242 s.
+    #[test]
+    fn end_reads_data_that_grows() {
+        let dir = Temp::new("replay-grows");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        copy_replay_files(&dir, "ubx_20080526.ubx", "g.ubx");
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "g.ubx", "::T"), &clock);
+        clock.advance(242_000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [BUFFER; 8]);
+        assert_eq!(bytes, log());
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        assert_ne!(stream.state(), StreamState::Error);
+        assert_clock(&clock, 242.0);
+        let extra = vec![0xA5; 200];
+        append(&dir.0.join("g.ubx"), &extra);
+        append(
+            &dir.0.join("g.ubx.tag"),
+            &tag_bytes(&[(300_000, 262_244)], PositionSize::Four)[ENCODED_HEADER_LEN..],
+        );
+        clock.advance(10);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [200]);
+        assert_eq!(bytes, extra);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+    }
+
+    // The record (100, 0) is the write of 0 bytes of the start (C run f1, line 864): its
+    // position is 0, so the read gives no byte (lines 874-878), but the clock takes its
+    // time. The next read takes the record (1100, 992).
+    #[test]
+    fn record_at_position_zero_gives_no_byte() {
+        let dir = Temp::new("replay-zero");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("z.ubx"), &log()[..1984]).unwrap();
+        let records = [(100, 0), (1100, 992), (2100, 1984)];
+        std::fs::write(
+            dir.0.join("z.ubx.tag"),
+            tag_bytes(&records, PositionSize::Four),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "z.ubx", "::T"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
+        assert_clock(&clock, 0.100);
+        clock.advance(100);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(bytes, log()[..992]);
+    }
+
+    // Lines 857-861 and 879-883: the data file is shorter than the position of its
+    // record. The read gives what the file has and the message `end`; the indicator
+    // of the data file stays set, so no byte is read until the end of the time tag file
+    // clears it (`fseek`, line 861), when the bytes that were added are read. The first
+    // read has the limit 400 (record (8000, 400)), the file has 250 bytes.
+    #[test]
+    fn short_data_read_ends_until_the_tag_end() {
+        let dir = Temp::new("replay-short");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        copy_replay_files(&dir, "ubx_head.ubx", "s.ubx");
+        let head = std::fs::read(testdata("ubx_head.ubx")).unwrap();
+        std::fs::write(dir.0.join("s.ubx"), &head[..250]).unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "s.ubx", "::T"), &clock);
+        clock.advance(7000);
+        let (sizes, mut bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [250]);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        append(&dir.0.join("s.ubx"), &head[250..]);
+        clock.advance(500);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        clock.advance(1000);
+        let (sizes, more) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [150]);
+        bytes.extend_from_slice(&more);
+        assert_eq!(bytes, head);
+    }
+
+    // `::P=8` reads the records with positions of 8 bytes (lines 855 and 864).
+    #[test]
+    fn eight_byte_positions_read_the_same() {
+        let dir = Temp::new("replay-eight");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("e.ubx"), log()).unwrap();
+        let records = [(650, 992), (1650, 1984), (2650, 2976)];
+        std::fs::write(
+            dir.0.join("e.ubx.tag"),
+            tag_bytes(&records, PositionSize::Eight),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "e.ubx", "::T::P=8"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        clock.advance(1000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(bytes, log()[992..1984]);
+    }
+
+    /// The error of the open of `text`.
+    fn open_error(text: &str) -> Error {
+        let file = parse_file_path(text).expect(text);
+        let options = StreamOptions {
+            clock: manual_clock(0),
+            ..StreamOptions::default()
+        };
+        match open_stream(&StreamPath::File(file), Direction::Input, &options) {
+            Err(error) => error,
+            Ok(_) => panic!("{text}: opened"),
+        }
+    }
+
+    // Lines 621-636: a missing data file or time tag file is an open error with its own
+    // name; with both missing the data file is named, as C opens it first. A time tag
+    // file of 60 bytes, or with a changed first byte, is a bad header (KD-S11).
+    #[test]
+    fn bad_or_missing_tag_file_is_an_open_error() {
+        let dir = Temp::new("replay-open");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let text = text_in(&dir, "m.ubx", "::T");
+        let name = text_in(&dir, "m.ubx", "");
+        let tag_name = format!("{name}.tag");
+        let stored = tag_bytes(&[], PositionSize::Four);
+        let mut changed = stored.clone();
+        changed[0] = b'X';
+        let cases = [
+            (None, ErrorKind::NotFound),
+            (Some(stored[..60].to_vec()), ErrorKind::InvalidData),
+            (Some(changed), ErrorKind::InvalidData),
+        ];
+        std::fs::write(&name, log()).unwrap();
+        for (tag, kind) in cases {
+            if let Some(tag) = tag {
+                std::fs::write(&tag_name, tag).unwrap();
+            }
+            match open_error(&text) {
+                Error::Open { path, error } => {
+                    assert_eq!(path, tag_name);
+                    assert_eq!(error.kind(), kind);
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        std::fs::remove_file(&name).unwrap();
+        std::fs::remove_file(&tag_name).unwrap();
+        match open_error(&text) {
+            Error::Open { path, error } => {
+                assert_eq!(path, name);
+                assert_eq!(error.kind(), ErrorKind::NotFound);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

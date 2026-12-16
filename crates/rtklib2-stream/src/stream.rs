@@ -667,6 +667,18 @@ pub(crate) mod test_support {
         }
     }
 
+    /// Copies a log of `testdata/stream` and its `.tag` file to `name` and `name.tag`
+    /// in the folder `dir`, which must exist.
+    pub(crate) fn copy_replay_files(dir: &Temp, source: &str, name: &str) {
+        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream");
+        std::fs::copy(data.join(source), dir.0.join(name)).expect("copy the log");
+        std::fs::copy(
+            data.join(format!("{source}.tag")),
+            dir.0.join(format!("{name}.tag")),
+        )
+        .expect("copy the tag file");
+    }
+
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
