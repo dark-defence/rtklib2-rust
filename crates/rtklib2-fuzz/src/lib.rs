@@ -167,6 +167,19 @@ const RINEX_2_VERSION: u16 = 211;
 /// `src/rcv/ublox.c:432-433`).
 const MULTICODE_OPTION: &str = "-MULTICODE";
 
+/// The navigation outputs of `convbin` with no output names: one of each kind
+/// (C `app/consapp/convbin/convbin.c:211-294`). Version 3 writes every record to
+/// `Mixed`; version 2 writes the records of each system to its own kind.
+const NAV_KINDS: [NavFileKind; 7] = [
+    NavFileKind::Mixed,
+    NavFileKind::Glonass,
+    NavFileKind::Galileo,
+    NavFileKind::Qzss,
+    NavFileKind::BeiDou,
+    NavFileKind::NavIc,
+    NavFileKind::Sbas,
+];
+
 /// Name of the converter input in the header comment.
 const CONVERTER_INPUT_NAME: &str = "fuzz input";
 
@@ -352,10 +365,10 @@ impl ConvertInput for SliceInput<'_> {
     }
 }
 
-/// The UBX path of `convbin`: pass 1 and pass 2 of the converter, with one
-/// observation output, one navigation output (kind `Mixed`) and the SBAS log,
-/// all in memory. Options from the flags of the control bytes. Gives the number
-/// of epochs, records and log lines that pass 2 wrote.
+/// The UBX path of `convbin`: pass 1 and pass 2 of the converter, with the
+/// observation output, one navigation output of each kind (`NAV_KINDS`) and the
+/// SBAS log, all in memory. Options from the flags of the control bytes. Gives
+/// the number of epochs, records and log lines that pass 2 wrote.
 pub fn convbin(data: &[u8]) -> usize {
     let control = Control::new(data);
     let mut options = ConvertOptions::default();
@@ -372,12 +385,13 @@ pub fn convbin(data: &[u8]) -> usize {
     let Ok(scanned) = scan(&inputs, InputFormat::Ubx, &options) else {
         return 0;
     };
-    let (mut observation, mut navigation, mut log) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut observation, mut log) = (Vec::new(), Vec::new());
+    let mut navigation: [Vec<u8>; NAV_KINDS.len()] = Default::default();
     let mut outputs = RinexOutputs::new();
     outputs.observation = Some(&mut observation);
-    outputs
-        .navigation
-        .push((NavFileKind::Mixed, &mut navigation));
+    for (kind, sink) in NAV_KINDS.into_iter().zip(navigation.iter_mut()) {
+        outputs.navigation.push((kind, sink));
+    }
     outputs.sbas_log = Some(&mut log);
     write_rinex(&inputs, &scanned, &mut outputs).map_or(0, |counts| {
         counts.observation + counts.navigation.iter().sum::<usize>() + counts.sbas_log
