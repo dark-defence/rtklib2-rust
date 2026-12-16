@@ -175,7 +175,9 @@ fn start_position_does_not_change_the_multi_system_result() {
 ///
 /// * SB0 the file has 4 SBAS records and at most 2 of each satellite, so the store of 2
 ///   records for each PRN holds all of them after the log;
-/// * SB1 the session gives one `Ephemeris` event for each, in the order of the file;
+/// * SB1 the session gives one `Ephemeris` event for each, in the order of the file (the
+///   reader keeps the order of C `cmpseph`, which for this file is the order of its
+///   lines);
 /// * SB2 after the log the store holds them in the order of the C array: the current
 ///   record of each PRN, by PRN, then the previous ones (`src/sbas.c:263-264`);
 /// * SB3 each record of the store writes the RINEX 3.04 text of its record of the file

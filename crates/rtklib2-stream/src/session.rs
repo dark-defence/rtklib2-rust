@@ -64,7 +64,11 @@
 //!
 //! * LD1 The GPS week of a subframe comes from the receiver time. C gets it from the
 //!   computer clock (`adjgpsweek`, `src/rtkcmn.c:2029-2034`).
-//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case).
+//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case). For SBAS this reaches the
+//!   solution: a message of type 9 that waits for the first time gives a record here; C
+//!   decodes it with time 0 (`src/sbas.c:912`, `src/rcv/ublox.c:1177`) and gets no record
+//!   that `selseph` takes, so with SBAS in the systems an epoch here can use that
+//!   satellite before the next message of type 9 of its PRN, and C cannot.
 //! * LD3 The store keeps every Kepler and GLONASS record, except a duplicate of a held
 //!   record. C keeps a current and a previous record of each satellite
 //!   (`src/rtksvr.c:188-199`). So `select` can find an older record that C has dropped.

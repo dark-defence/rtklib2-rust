@@ -37,8 +37,9 @@
 //!   Output bytes can differ in two cases. First, an input ends while the times differ:
 //!   the next input starts the decoder with another time (`src/convrnx.c:322`), so its
 //!   SBAS messages and GLONASS records before its first epoch or NAV message get other
-//!   times (time of week of the SBAS log line, `tof` of the SBAS and GLONASS records);
-//!   with `-ts` or `-te`, whether an input is read at all can differ too (C `mask`,
+//!   times (time of week of the SBAS log line, `tof` of the SBAS and GLONASS records,
+//!   and, through the screen of `convsbs` (`src/convrnx.c:1204`), the SBAS records that
+//!   the approximate position uses); with `-ts` or `-te`, whether an input is read at all can differ too (C `mask`,
 //!   `src/convrnx.c:777`, `1399`: its data and its `log:` comment line). Second, the
 //!   first time of the stream (`str->tstart`, `src/convrnx.c:298-300`) differs, because
 //!   its frame on one side is such a frame: pass 2 starts the decoder with it
