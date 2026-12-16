@@ -3433,6 +3433,58 @@ fn parse_epoch_head_304(line: &str, number: usize) -> Result<EpochHead, String> 
     })
 }
 
+/// The blank columns of the time mark line of 3.04, `"> %04.0f %02.0f %02.0f %02.0f
+/// %02.0f%11.7f  %d%3d"` (`src/rinex.c:2458`): the one after `>`, the 3 blanks between the
+/// date and time fields (the second has its own blank padding) and the 2 after the second.
+const MARK_304_BLANK_AT: [usize; 7] = [1, 6, 9, 12, 15, 29, 30];
+/// The columns (counted from 0) of the second of that line, and its width in all.
+const MARK_304_SECOND: std::ops::Range<usize> = 18..29;
+const MARK_304_WIDTH: usize = 35;
+
+/// Rule W8: a time mark record of 3.04 at `index` (`src/rinex.c:2438-2462`): the mark line
+/// of 35 columns, then the comment line for a count of 1. Returns the next line index.
+fn parse_time_mark_304(lines: &[&str], index: usize) -> Result<usize, String> {
+    let number = index + 1;
+    let line = lines[index];
+    let bytes = line.as_bytes();
+    if bytes.len() != MARK_304_WIDTH {
+        return Err(fail("W8", number, "the time mark line is not 35 columns"));
+    }
+    if MARK_304_BLANK_AT.iter().any(|&at| bytes[at] != b' ') {
+        return Err(fail("W8", number, "a separator column is not blank"));
+    }
+    let mut values = [0.0; 5];
+    for (value, (start, width)) in values.iter_mut().zip(EPOCH_304_FIELDS_AT) {
+        let Some(parsed) = digits(&line[start..start + width]) else {
+            return Err(fail("W8", number, "a date or time field is not all digits"));
+        };
+        *value = parsed as f64;
+    }
+    let Some(second) = mark_second(&line[MARK_304_SECOND]) else {
+        return Err(fail(
+            "W8",
+            number,
+            "the second is not d.ddddddd or dd.ddddddd",
+        ));
+    };
+    let [_, month, day, hour, minute] = values;
+    if !is_mark_time(month, day, hour, minute, second) {
+        return Err(fail("W8", number, "the time is not a calendar time"));
+    }
+    match mark_count(&line[EPOCH_304_COUNT]) {
+        Some(0) => Ok(index + 1),
+        Some(_) if lines.get(index + 1).copied() == Some(mark_comment_line().as_str()) => {
+            Ok(index + 2)
+        }
+        Some(_) => Err(fail(
+            "W8",
+            number,
+            "the comment line of the mark is missing",
+        )),
+        None => Err(fail("W8", number, "the count is not 0 or 1")),
+    }
+}
+
 /// Rules W6 and W7: the record lines of one epoch (template (d), `src/rinex.c:2534`,
 /// `src/rinex.c:2585`). Returns the epoch and the next line index.
 fn parse_records_304(
@@ -3500,7 +3552,8 @@ fn parse_records_304(
 ///
 /// * V1 bytes and line ends (the same rule as `parse_obs_211`); W1 the version line;
 ///   W2 the type lists; W3 the end of the header;
-/// * W4 the epoch line; W5 the event flag; W6 the record lines; W7 the fields.
+/// * W4 the epoch line; W5 the event flag; W6 the record lines; W7 the fields; W8 a time
+///   mark record.
 ///
 /// The error text starts with the rule id and names the line number.
 pub fn parse_obs_304(text: &str) -> Result<Obs304Text, String> {
@@ -3508,7 +3561,14 @@ pub fn parse_obs_304(text: &str) -> Result<Obs304Text, String> {
     parse_version_304(&lines)?;
     let (types, mut index) = parse_header_304(&lines)?;
     let mut epochs = Vec::new();
+    let mut marks = Vec::new();
     while index < lines.len() {
+        let bytes = lines[index].as_bytes();
+        if bytes.first() == Some(&b'>') && bytes.get(EPOCH_304_FLAG_AT) == Some(&MARK_FLAG) {
+            index = parse_time_mark_304(&lines, index)?;
+            marks.push(epochs.len());
+            continue;
+        }
         let head = parse_epoch_head_304(lines[index], index + 1)?;
         let (epoch, next) = parse_records_304(&lines, index + 1, head, &types)?;
         index = next;
@@ -3517,12 +3577,12 @@ pub fn parse_obs_304(text: &str) -> Result<Obs304Text, String> {
     Ok(Obs304Text {
         types,
         epochs,
-        marks: Vec::new(),
+        marks,
     })
 }
 
 /// Reads and parses a 3.04 observation file. Panics as `read_obs_211` does, with the rule
-/// ids V1 and W1 to W7 on lines of their own.
+/// ids V1 and W1 to W8 on lines of their own.
 pub fn read_obs_304(path: &Path) -> Obs304Text {
     let bytes = read_bytes(path, "3.04 observation file");
     let text = ascii_text(bytes, path, "3.04 observation file");
@@ -3538,6 +3598,7 @@ pub fn read_obs_304(path: &Path) -> Obs304Text {
             "W5" => rule_panic("3.04 observation file", path, &error),
             "W6" => rule_panic("3.04 observation file", path, &error),
             "W7" => rule_panic("3.04 observation file", path, &error),
+            "W8" => rule_panic("3.04 observation file", path, &error),
             _ => rule_panic("3.04 observation file", path, &error),
         },
     }
