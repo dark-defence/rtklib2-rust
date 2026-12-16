@@ -832,6 +832,38 @@ fn difference_state(
     }
 }
 
+/// The record of `satellite` whose time (`key` gives the satellite and the time of a
+/// record) is nearest to `time`, at most `tmax` away. The search of C `selgeph` with
+/// `iode=-1` and of `selseph` (`src/ephemeris.c:481-487`, `505-509`): `tmin` starts at
+/// `tmax + 1.0` (`475`, `499`) and a record at a distance of at most `tmin` takes the
+/// place of the one before (`t<=tmin`), so on a tie the later record of the list wins. A
+/// NaN distance finds nothing.
+fn select_nearest<T>(
+    records: &[T],
+    satellite: Satellite,
+    time: Time,
+    tmax: f64,
+    key: impl Fn(&T) -> (Satellite, Time),
+) -> Option<&T> {
+    let mut tmin = tmax + 1.0;
+    let mut selected = None;
+    for record in records {
+        let (held, reference) = key(record);
+        if held != satellite {
+            continue;
+        }
+        let t = (reference - time).abs();
+        if t > tmax {
+            continue;
+        }
+        if t <= tmin {
+            selected = Some(record);
+            tmin = t;
+        }
+    }
+    selected
+}
+
 impl Navigation {
     /// Makes the container from the records and the ionosphere parameters.
     ///
@@ -959,7 +991,9 @@ impl Navigation {
     /// Adds all records of `other` with the rules of [`Navigation::new`]: the result is
     /// the list that `new` makes from the records of `self` followed by those of `other`.
     /// The GLONASS and the SBAS records are joined the same way, with the rules of
-    /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`].
+    /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]. When `other` has no
+    /// SBAS record, the SBAS list of `self` stays as it is, also in the order that
+    /// [`Navigation::replace_sbas`] gave.
     /// The Klobuchar parameters of `other` replace those of `self` when `other` has
     /// some; otherwise `self` keeps its own.
     ///
@@ -978,10 +1012,12 @@ impl Navigation {
         all.extend(other.glonass);
         sort_unique(&mut all, compare_glonass, glonass_duplicate_key);
         self.glonass = all;
-        let mut all = core::mem::take(&mut self.sbas);
-        all.extend(other.sbas);
-        sort_unique(&mut all, compare_sbas, sbas_duplicate_key);
-        self.sbas = all;
+        if !other.sbas.is_empty() {
+            let mut all = core::mem::take(&mut self.sbas);
+            all.extend(other.sbas);
+            sort_unique(&mut all, compare_sbas, sbas_duplicate_key);
+            self.sbas = all;
+        }
         if other.klobuchar.is_some() {
             self.klobuchar = other.klobuchar;
         }
@@ -1064,23 +1100,41 @@ impl Navigation {
         if satellite.system() != System::Glonass {
             return None;
         }
-        // C: `tmin=tmax+1.0`, `src/ephemeris.c:475`
-        let mut tmin = MAXDTOE_GLO + 1.0;
-        let mut selected = None;
-        for eph in &self.glonass {
-            if eph.satellite != satellite {
-                continue;
-            }
-            let t = (eph.toe - time).abs();
-            if t > MAXDTOE_GLO {
-                continue;
-            }
-            if t <= tmin {
-                selected = Some(eph);
-                tmin = t;
-            }
+        select_nearest(&self.glonass, satellite, time, MAXDTOE_GLO, |eph| {
+            (eph.satellite, eph.toe)
+        })
+    }
+
+    /// Selects the SBAS record of `satellite` for `time`.
+    ///
+    /// C: `selseph`, `src/ephemeris.c:497-515`. A record is a candidate when `|t0 - time|`
+    /// is at most 360 s (`MAXDTOE_SBS`, `src/rtklib.h:268`, no `+1.0`). The candidate with
+    /// the smallest difference wins; on a tie the later record of the list wins
+    /// (`t<=tmin`, `src/ephemeris.c:508`), so the order of the list decides a tie: the
+    /// order of C `cmpseph` for [`Navigation::insert_sbas`], the given order for
+    /// [`Navigation::replace_sbas`]. Gives `None` when there is no candidate, when `time`
+    /// is NaN, and for a satellite that is not an SBAS satellite.
+    pub fn select_sbas(&self, satellite: Satellite, time: Time) -> Option<&SbasEphemeris> {
+        if satellite.system() != System::Sbas {
+            return None;
         }
-        selected
+        select_nearest(&self.sbas, satellite, time, MAXDTOE_SBS, |eph| {
+            (eph.satellite, eph.t0)
+        })
+    }
+
+    /// Replaces the SBAS list with `records`, in the given order, with no sort and no
+    /// removal of duplicates.
+    ///
+    /// For the store of a decoder that keeps the SBAS records as C keeps them in
+    /// `nav->seph`: the current record of each PRN 120 to 158, then the previous ones
+    /// (`src/rcvraw.c:1347-1360`, `src/sbas.c:263-264`). C selects from that array with
+    /// `selseph`, where on a tie the later record of the array wins (see
+    /// [`Navigation::select_sbas`]); [`Navigation::insert_sbas`] sorts by `cmpseph` and can
+    /// give the other record on a tie. [`Navigation::merge`] with a store that has SBAS
+    /// records sorts the list again; a merge with a store that has none keeps it.
+    pub fn replace_sbas(&mut self, records: Vec<SbasEphemeris>) {
+        self.sbas = records;
     }
 
     /// The frequency channel number of a GLONASS satellite: the channel of the first

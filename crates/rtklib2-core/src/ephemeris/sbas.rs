@@ -83,6 +83,7 @@ impl SbasEphemeris {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ephemeris::Navigation;
     use crate::sat::System;
 
     fn sbas(prn: u8) -> Satellite {
@@ -108,6 +109,13 @@ mod tests {
             af0: 0.0,
             af1: 0.0,
         }
+    }
+
+    /// A store whose SBAS list is `records` in this order.
+    fn store(records: Vec<SbasEphemeris>) -> Navigation {
+        let mut nav = Navigation::new(Vec::new(), None);
+        nav.replace_sbas(records);
+        nav
     }
 
     /// Source: `seph2clk`, `src/ephemeris.c:396-401`, by hand: ts = 10, t = 10 - (0.5 +
@@ -138,5 +146,64 @@ mod tests {
         assert_eq!(found.position, [18.5, 52.0, -7.0]);
         assert_eq!(found.variance, 576.0);
         assert_eq!(eph.position(t0 + (-10.0)).position, [8.5, 52.0, 13.0]);
+    }
+
+    /// Source: `selseph`, `src/ephemeris.c:505-509`: the nearer record wins in either
+    /// order; of two records at the same distance the later one of the list wins; 360 s
+    /// away is a candidate, 360.5 s is not; another satellite or a record that holds a
+    /// satellite of another system gives nothing.
+    #[test]
+    fn selection_follows_selseph() {
+        let t0 = at(100_000.0);
+        let early = record(120, t0, t0);
+        let late = record(120, t0 + 256.0, t0 + 256.0);
+        let both = Vec::from([early.clone(), late.clone()]);
+        let reversed = Vec::from([late.clone(), early.clone()]);
+        assert_eq!(
+            store(both.clone()).select_sbas(sbas(120), t0 + 100.0),
+            Some(&early)
+        );
+        assert_eq!(
+            store(reversed.clone()).select_sbas(sbas(120), t0 + 100.0),
+            Some(&early)
+        );
+        assert_eq!(store(both).select_sbas(sbas(120), t0 + 128.0), Some(&late));
+        assert_eq!(
+            store(reversed).select_sbas(sbas(120), t0 + 128.0),
+            Some(&early)
+        );
+        let nav = store(Vec::from([early.clone()]));
+        assert_eq!(nav.select_sbas(sbas(120), t0 + 360.0), Some(&early));
+        assert_eq!(nav.select_sbas(sbas(120), t0 + (-360.0)), Some(&early));
+        assert_eq!(nav.select_sbas(sbas(120), t0 + 360.5), None);
+        assert_eq!(nav.select_sbas(sbas(121), t0), None);
+        let mut gps = early;
+        gps.satellite = Satellite::new(System::Gps, 1).unwrap();
+        let satellite = gps.satellite;
+        assert_eq!(store(Vec::from([gps])).select_sbas(satellite, t0), None);
+    }
+
+    /// A merge with a store that has no SBAS record keeps the order of `replace_sbas`; a
+    /// merge with SBAS records sorts as C `cmpseph` (`src/rtkcmn.c:3046-3051`: `tof`,
+    /// `t0`, satellite).
+    #[test]
+    fn merge_without_sbas_keeps_the_order_of_replace_sbas() {
+        let t0 = at(100_000.0);
+        let early = record(120, t0, t0);
+        let late = record(120, t0 + 256.0, t0 + 256.0);
+        let mut nav = store(Vec::from([late.clone(), early.clone()]));
+        nav.merge(Navigation::new(Vec::new(), None));
+        assert_eq!(
+            nav.sbas_ephemerides().to_vec(),
+            Vec::from([late.clone(), early.clone()])
+        );
+        let other_record = record(121, t0, t0);
+        let mut other = Navigation::new(Vec::new(), None);
+        other.insert_sbas(other_record.clone());
+        nav.merge(other);
+        assert_eq!(
+            nav.sbas_ephemerides().to_vec(),
+            Vec::from([early, other_record, late])
+        );
     }
 }
