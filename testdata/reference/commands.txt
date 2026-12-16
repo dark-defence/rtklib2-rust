@@ -5587,13 +5587,13 @@ Runs
   c2  <bin>/convbin -r ubx -v 3.04 -od -os -oi -halfc -te 2008/05/26 06:00:54.999 -o <out>/ubx_20080526_halfc_te.obs -n <out>/c2.nav testdata/raw/ubx_20080526_halfc.ubx
   c3  <bin>/convbin -r ubx -v 3.04 -od -os -oi -halfc -ti 2 -o <out>/ubx_20080526_halfc_ti.obs -n <out>/c3.nav testdata/raw/ubx_20080526_halfc.ubx
 
-Stored files (size in bytes; the run time of each RINEX file is the time of the first
-run)
-  ubx_20080526_304_halfc.obs  196511
-  ubx_20080526_halfc_base.obs  22631
-  ubx_20080526_halfc_304.obs   22631
-  ubx_20080526_halfc_te.obs    17801
-  ubx_20080526_halfc_ti.obs    12247
+Stored files (size in bytes, SHA-256 of the stored copy; the run time of each RINEX
+file is the time of the first run)
+  ubx_20080526_304_halfc.obs  196511  63c28c8624eecaef0750bbf0cff178fd211da34a69fa8a083e28bc197c762fd7
+  ubx_20080526_halfc_base.obs  22631  94c6572c2cf3ae8d31b0a4bff909d949b42e77b12736dd419a085ca53e2a4e8a
+  ubx_20080526_halfc_304.obs   22631  b5a7e893fab6c905df3685fef6daa10761f8ebd0d42a64e7cec339d40d2313b4
+  ubx_20080526_halfc_te.obs    17801  48f1a105f33f6792b572ce3a726c2144fbc0c807e91c5bad9564ef015d0a8b9f
+  ubx_20080526_halfc_ti.obs    12247  749457dd92da1968796663525377faf48762705e64dd41543590b922de5b8c2e
   Not stored: the navigation files and the logs.
 
 Status lines. As in section 19 (O, N):
