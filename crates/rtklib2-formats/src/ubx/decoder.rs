@@ -45,27 +45,33 @@
 //!   RXM-RAW, or a NAV-SOL or NAV-TIMEGPS message with a valid time) waits (KD-UD2),
 //!   then is decoded in order with that time; its events come out with the frame that
 //!   gives it. C decodes at once with `raw->time`. The converter gives the decoder the
-//!   time of its stream at each file open when the stream has one, as C
-//!   `open_strfile` does (`str->raw.time=str->time`, `src/convrnx.c:322`); in the
-//!   conversion pass that is `str->tstart` (`:1357`), the time of the stream after the
-//!   first message of the scan pass that has a time (`:298-300`); with `-ts` the stream
-//!   starts at `ts` - 1 s (`:1325`), so `tstart` is `ts` - 1 s unless that first message
-//!   is an epoch. So there no message waits and the time is the one of C. `rtksvr`: 0
-//!   until first message with time (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`;
-//!   RAWX sets it, `src/rcv/ublox.c:544`; RXM-RAW, `src/rcv/ublox.c:373`; NAV-SOL and
-//!   NAV-TIMEGPS, `563`, `582`); while it is 0, C gives no SBAS message of RXM-SFRB
-//!   (`src/sbas.c:912`). C also moves `raw->time` in the TRK frames (`decode_trkmeas`,
-//!   `decode_trkd5`; `src/rcv/ublox.c:722`, `837`); this decoder reads none of them, so
-//!   a later message keeps the last time. C GPS LNAV week reads no `raw->time`
-//!   (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`). Values that C takes from
-//!   `raw->time` can differ in `rtksvr` and after such a TRK frame, also between two
-//!   epochs: GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`,
-//!   `src/rcv/ublox.c:880`), SBAS week and time of week (`src/sbas.c:913-914`,
-//!   `src/rcv/ublox.c:1177`, `1308`). C cuts the SBAS time to whole seconds (RXM-SFRB:
-//!   `(int)(t+0.025)`, `src/sbas.c:914`; SFRBX: `(int)(t-1)`, `src/rcv/ublox.c:1177`),
-//!   so a TRK time that cuts to another second than the last time moves the time of
-//!   week by 1 s; in the converter that is the time of week of the SBAS log line and
-//!   the `tof` of the SBAS record.
+//!   time of its stream at each file open when the stream has one, as C `open_strfile`
+//!   does (`str->raw.time=str->time`, `src/convrnx.c:322`); in the conversion pass that
+//!   is `str->tstart` (`:1357`), the time of the stream after the first message of the
+//!   scan pass that has a time (`:298-300`); with `-ts` the stream starts at `ts` - 1 s
+//!   (`:1325`), so `tstart` is `ts` - 1 s unless that first message is an epoch. So
+//!   there no message waits and the time is the one of C, when the scan pass gives the
+//!   stream a time. When it gives none (no `-ts`, no epoch, and no navigation data after
+//!   the first NAV-SOL or NAV-TIMEGPS message with a valid time), the messages wait in
+//!   the conversion pass too and come out only at such a NAV message, with its time;
+//!   with none they never come out. C decodes them at once with its stream time (0 here,
+//!   or the NAV time after a frame of KD-CI1 of `convert/input.rs`): it writes their
+//!   records, with other GLONASS `tof` and SFRBX SBAS times, and at the time 0 gives no
+//!   SBAS message of RXM-SFRB. `rtksvr`: 0 until first message with time (`init_raw`,
+//!   `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it, `src/rcv/ublox.c:544`;
+//!   RXM-RAW, `src/rcv/ublox.c:373`; NAV-SOL and NAV-TIMEGPS, `563`, `582`); while it is
+//!   0, C gives no SBAS message of RXM-SFRB (`src/sbas.c:912`). C also moves `raw->time`
+//!   in the TRK frames (`decode_trkmeas`, `decode_trkd5`; `src/rcv/ublox.c:722`, `837`);
+//!   this decoder reads none of them, so a later message keeps the last time. C GPS LNAV
+//!   week reads no `raw->time` (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`).
+//!   Values that C takes from `raw->time` can differ in `rtksvr` and after such a TRK
+//!   frame, also between two epochs: GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week
+//!   (`adj_utcweek`, `src/rcv/ublox.c:880`), SBAS week and time of week
+//!   (`src/sbas.c:913-914`, `src/rcv/ublox.c:1177`, `1308`). C cuts the SBAS time to
+//!   whole seconds (RXM-SFRB: `(int)(t+0.025)`, `src/sbas.c:914`; SFRBX: `(int)(t-1)`,
+//!   `src/rcv/ublox.c:1177`), so a TRK time that cuts to another second than the last
+//!   time moves the time of week by 1 s; in the converter that is the time of week of
+//!   the SBAS log line and the `tof` of the SBAS record.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
