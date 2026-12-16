@@ -428,11 +428,21 @@ fn report(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> Vec<String> {
 /// Cyrillic letters (U+0400 to U+052F).
 const CYRILLIC: std::ops::RangeInclusive<char> = '\u{0400}'..='\u{052F}';
 
-/// The word of rule G11, with one space.
-const CREDENTIAL_WORD: &str = "Basic ";
+/// The word of rule G11.
+const CREDENTIAL_WORD: &str = "Basic";
 
 /// Least length of a credential run.
 const CREDENTIAL_MIN: usize = 4;
+
+/// Byte between the word of rule G11 and its run: a space or a tab.
+fn is_gap(b: u8) -> bool {
+    matches!(b, b' ' | b'\t')
+}
+
+/// Text of a G11 or G12 hit: the length of the value, never the value.
+fn hidden(length: usize) -> String {
+    format!("value not printed, {length} characters")
+}
 
 /// Byte of a base 64 run.
 fn is_base64(b: u8) -> bool {
@@ -447,8 +457,10 @@ struct FileCheck {
     text: bool,
 }
 
-/// Rules G10 and G11 on one file. G10 reads the path of every file; the text rules read
-/// a file only when it is valid UTF-8 and not a fuzzer input. A name hit has line 0.
+/// Rules G10 and G11 on one file. G10 reads the path of every file, and the text of a
+/// file that is valid UTF-8. G11 reads every file outside the fuzzer inputs, a file that
+/// is not valid UTF-8 through a lossy read. No rule reads the text of a fuzzer input. A
+/// name hit has line 0.
 fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
     let mut check = FileCheck::default();
     let hit = |line: usize, rule: &'static str, text: String| Hit {
@@ -460,23 +472,30 @@ fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
     if let Some(letter) = path.chars().find(|c| CYRILLIC.contains(c)) {
         check.hits.push(hit(0, "G10", letter.to_string()));
     }
-    let fuzz = path.starts_with(&format!("{FUZZ_INPUT_DIR}/"));
-    let Some(text) = std::str::from_utf8(bytes).ok().filter(|_| !fuzz) else {
+    if path.starts_with(&format!("{FUZZ_INPUT_DIR}/")) {
         return check;
-    };
-    check.text = true;
+    }
+    check.text = std::str::from_utf8(bytes).is_ok();
+    let text = String::from_utf8_lossy(bytes);
     for (index, line) in text.split('\n').enumerate() {
-        if let Some(letter) = line.chars().find(|c| CYRILLIC.contains(c)) {
-            check.hits.push(hit(index + 1, "G10", letter.to_string()));
+        let number = index + 1;
+        if check.text {
+            if let Some(letter) = line.chars().find(|c| CYRILLIC.contains(c)) {
+                check.hits.push(hit(number, "G10", letter.to_string()));
+            }
         }
         for (at, _) in line.match_indices(CREDENTIAL_WORD) {
             let tail = &line.as_bytes()[at + CREDENTIAL_WORD.len()..];
-            let run = tail.iter().take_while(|&&b| is_base64(b)).count();
-            if tail[..run] == *MADE_UP_CREDENTIAL.as_bytes() {
+            let gap = tail.iter().take_while(|&&b| is_gap(b)).count();
+            if gap == 0 {
+                continue;
+            }
+            let value = &tail[gap..];
+            let run = value.iter().take_while(|&&b| is_base64(b)).count();
+            if value[..run] == *MADE_UP_CREDENTIAL.as_bytes() {
                 check.made_up_runs += 1;
             } else if run >= CREDENTIAL_MIN {
-                let seen = String::from_utf8_lossy(&tail[..run]).into_owned();
-                check.hits.push(hit(index + 1, "G11", seen));
+                check.hits.push(hit(number, "G11", hidden(run)));
             }
         }
     }
@@ -754,8 +773,12 @@ fn other_credential_is_a_hit() {
     let check = check_file("a.txt", text.as_bytes());
     assert_eq!(check.hits.len(), 1);
     assert_eq!((check.hits[0].line, check.hits[0].rule), (1, "G11"));
-    assert_eq!(check.hits[0].text, "QUJDRA==");
+    assert_eq!(check.hits[0].text, "value not printed, 8 characters");
     assert_eq!(check.made_up_runs, 0);
+    let spaced = format!("{}\t \tQUJDRA==", CREDENTIAL_WORD);
+    assert_eq!(rules_of_file("a.txt", spaced.as_bytes()), [(1, "G11")]);
+    let joined = format!("{CREDENTIAL_WORD}QUJDRA==");
+    assert!(rules_of_file("a.txt", joined.as_bytes()).is_empty());
     let four = credential_line("abcd");
     assert_eq!(rules_of_file("a.txt", four.as_bytes()), [(1, "G11")]);
     let short = credential_line("abc");
@@ -773,14 +796,24 @@ fn made_up_credential_is_no_hit() {
 }
 
 #[test]
-fn text_that_is_not_utf8_is_skipped() {
+fn text_that_is_not_utf8_is_read_for_credentials_only() {
     let mut bytes = vec![0x00];
     bytes.extend(cyrillic().to_string().as_bytes());
     bytes.extend(credential_line("QUJDRA==").as_bytes());
     bytes.push(0xFF);
     let check = check_file("a.bin", &bytes);
-    assert!(check.hits.is_empty());
+    let seen: Vec<_> = check.hits.iter().map(|h| (h.line, h.rule)).collect();
+    assert_eq!(seen, [(1, "G11")]);
     assert!(!check.text);
+}
+
+#[test]
+fn credential_hit_prints_no_value() {
+    let text = credential_line("QUJDRA==");
+    let hits = check_file("a.txt", text.as_bytes()).hits;
+    let lines = report(hits, &[]);
+    assert_eq!(lines, ["a.txt:1: G11 value not printed, 8 characters"]);
+    assert!(lines.iter().all(|l| !l.contains("QUJDRA==")));
 }
 
 #[test]
