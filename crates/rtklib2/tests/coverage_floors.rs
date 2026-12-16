@@ -406,3 +406,82 @@ fn render(rows: &[Row]) -> String {
     }
     text
 }
+
+/// The lcov files named by the variable, read; `None` when it is not set.
+fn read_runs() -> Option<Vec<Vec<Record>>> {
+    let value = env::var_os(LCOV_VARIABLE)?;
+    let runs = env::split_paths(&value)
+        .map(|path: PathBuf| {
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("cannot read lcov file {}: {e}", path.display()));
+            parse_lcov(&text)
+        })
+        .collect();
+    Some(runs)
+}
+
+/// Update mode: rewrites the floors file for `files` and `runs`.
+fn update_file(path: &Path, files: &[String], runs: Option<&[Vec<Record>]>) {
+    let old = fs::read_to_string(path)
+        .map(|text| parse_rows(&text))
+        .unwrap_or_default();
+    let mut log = Vec::new();
+    let rows = update_rows(&old, files, runs, &mut log);
+    for line in &log {
+        println!("{line}");
+    }
+    let folder = path.parent().expect("folder of the floors file");
+    fs::create_dir_all(folder).unwrap_or_else(|e| panic!("create {}: {e}", folder.display()));
+    fs::write(path, render(&rows)).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+}
+
+/// Prints the counts, the measured value of each row with lines and the stale rows.
+fn print_report(rows: &[Row], runs: Option<&[Vec<Record>]>) {
+    let numbered = rows.iter().filter(|row| row.floor.is_some()).count();
+    println!("rows {}, with a number {numbered}", rows.len());
+    let Some(runs) = runs else { return };
+    for row in rows {
+        let values: Vec<f64> = runs
+            .iter()
+            .filter_map(|run| measured(run, &row.path))
+            .collect();
+        if values.len() != runs.len() {
+            continue;
+        }
+        let lowest = values.iter().fold(f64::INFINITY, |a, b| a.min(*b));
+        println!(
+            "{} measured {lowest:.1} floor {}",
+            row.path,
+            row.floor.map_or(NONE.to_string(), |n| n.to_string())
+        );
+        if let Some(floor) = row.floor
+            && lowest > f64::from(floor) + STALE_GAP
+        {
+            println!(
+                "{}: stale, measured {lowest:.1} above floor {floor}",
+                row.path
+            );
+        }
+    }
+}
+
+#[test]
+fn coverage_floors_hold() {
+    let root = root();
+    let path = root.join(FLOORS_FILE);
+    let runs = read_runs();
+    let files = source_files(&root);
+    if env::var(UPDATE_VARIABLE).as_deref() == Ok(UPDATE_ON) {
+        update_file(&path, &files, runs.as_deref());
+    }
+    let text =
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let rows = parse_rows(&text);
+    let mut hits = check_form(&text);
+    hits.extend(check_files(&rows, &files));
+    if let Some(runs) = &runs {
+        hits.extend(check_lcov(&rows, runs));
+    }
+    print_report(&rows, runs.as_deref());
+    assert!(hits.is_empty(), "{} hits:\n{}", hits.len(), hits.join("\n"));
+}
