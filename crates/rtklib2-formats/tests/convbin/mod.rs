@@ -81,9 +81,10 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::navmsg::sbas::SbasMessage;
-use rtklib2_formats::ubx::FrameReader;
+use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
 use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 use rtklib2_formats::ubx::sfrbx::{Sfrbx, SfrbxDecoder};
+use rtklib2_formats::ubx::{Frame, FrameReader};
 
 use crate::common::{
     DEVIATION_BOUND, POSITION_BOUND, PosLine, STORED_OUTPUT_HOST, TIME_BOUND, compare_pos_line,
@@ -161,7 +162,7 @@ pub struct UbxLog {
     /// that is `str->tstart` (`src/convrnx.c:1357`, `:1402`, `:322`), the time of the first
     /// message with time in the scan pass (`:298-300`): without `-ts` the first epoch when
     /// no NAV-SOL, NAV-TIME or TRK message comes first. `decode_ubx_log` takes the time of
-    /// the first epoch. A system whose C path reads `raw->time` (GLONASS,
+    /// the first epoch, or of a NAV-SOL or NAV-TIMEGPS frame before it. A system whose C path reads `raw->time` (GLONASS,
     /// `src/rcvraw.c:961`; SBAS, `src/rcv/ublox.c:1177` and `:1308`) needs a check that no
     /// event of it is among these.
     pub nav_before_first_epoch: usize,
@@ -229,14 +230,68 @@ impl UbxLog {
 }
 
 /// Decodes a UBX log the way convbin reads it: one `FrameReader`, RAWX to one
-/// `RawxDecoder`, SFRBX to one `SfrbxDecoder` with the time of the last epoch that the
-/// RAWX decoder gave (also an epoch with no satellite). SFRBX frames before the first
-/// epoch are kept and decoded, in their order, with the time of the first epoch. A
+/// `RawxDecoder`, SFRBX to one `SfrbxDecoder` with the last time: of the last epoch that
+/// the RAWX decoder gave (also an epoch with no satellite), or of a NAV-SOL or NAV-TIMEGPS
+/// frame with the flags of C (`src/rcv/ublox.c:562-563`, `581-582`). SFRBX frames before
+/// the first time are kept and decoded, in their order, with that time. A
 /// frame that does not decode and a decoder error are skipped, as C skips a message
 /// with a negative return (`src/convrnx.c:1405`, `src/convrnx.c:1415`). Other messages
 /// are skipped.
 pub fn decode_ubx_log(bytes: &[u8]) -> UbxLog {
     decode_ubx_log_with_state(bytes).0
+}
+
+/// The bits of `flags` of NAV-SOL that give a time: `(U1(p+11)&0x0C)==0x0C`
+/// (`src/rcv/ublox.c:562`).
+const NAV_SOL_TIME_MASK: u8 = 0x0C;
+
+/// The bits of `valid` of NAV-TIMEGPS that give a time: `(U1(p+11)&0x03)==0x03`
+/// (`src/rcv/ublox.c:581`).
+const NAV_TIMEGPS_TIME_MASK: u8 = 0x03;
+
+/// The time of a NAV-SOL or NAV-TIMEGPS frame whose flags pass the test of C:
+/// `gpst2time(week,itow*1E-3+ftow*1E-9)` (`src/rcv/ublox.c:563`, `582`). The decoders of
+/// the library are not called for the time or the mask.
+fn c_nav_time(frame: &Frame) -> Option<Time> {
+    let (itow, ftow, week, flags, mask) = if let Some(Ok(message)) = frame.decode::<NavSol>() {
+        (
+            message.itow,
+            message.ftow,
+            message.week,
+            message.flags,
+            NAV_SOL_TIME_MASK,
+        )
+    } else if let Some(Ok(message)) = frame.decode::<NavTimeGps>() {
+        (
+            message.itow,
+            message.ftow,
+            message.week,
+            message.valid,
+            NAV_TIMEGPS_TIME_MASK,
+        )
+    } else {
+        return None;
+    };
+    if flags & mask != mask {
+        return None;
+    }
+    let tow = f64::from(itow) * 1e-3 + f64::from(ftow) * 1e-9;
+    Time::from_gps_week(i32::from(week), tow).ok()
+}
+
+/// Decodes the SFRBX frames that waited for the first time, in order, with `time`.
+fn decode_waiting(
+    log: &mut UbxLog,
+    waiting: &mut Vec<Sfrbx>,
+    sfrbx_decoder: &mut SfrbxDecoder,
+    time: Time,
+) {
+    for sfrbx in waiting.drain(..) {
+        if let Ok(Some(event)) = sfrbx_decoder.decode(&sfrbx, time) {
+            log.nav.push(event);
+        }
+    }
+    log.nav_before_first_epoch = log.nav.len();
 }
 
 /// The same as `decode_ubx_log`, and the `SfrbxDecoder` at the end of the log, for the
@@ -258,12 +313,7 @@ pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
         if let Some(Ok(rawx)) = frame.decode::<Rawx>() {
             if let Some(epoch) = rawx_decoder.decode(&rawx) {
                 if last_time.is_none() {
-                    for sfrbx in waiting.drain(..) {
-                        if let Ok(Some(event)) = sfrbx_decoder.decode(&sfrbx, epoch.time) {
-                            log.nav.push(event);
-                        }
-                    }
-                    log.nav_before_first_epoch = log.nav.len();
+                    decode_waiting(&mut log, &mut waiting, &mut sfrbx_decoder, epoch.time);
                 }
                 last_time = Some(epoch.time);
                 log.epochs.push(epoch);
@@ -277,6 +327,11 @@ pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
                 }
                 None => waiting.push(sfrbx),
             }
+        } else if let Some(time) = c_nav_time(&frame) {
+            if last_time.is_none() {
+                decode_waiting(&mut log, &mut waiting, &mut sfrbx_decoder, time);
+            }
+            last_time = Some(time);
         }
     }
     (log, sfrbx_decoder)
