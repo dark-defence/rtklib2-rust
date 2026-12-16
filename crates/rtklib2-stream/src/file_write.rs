@@ -295,6 +295,13 @@ mod tests {
     const GPS_SECS: i64 = 1_211_781_564;
     const GPS_FRAC: f64 = 0.599;
 
+    /// The made-up time tag file of the log (4 byte positions).
+    fn log_tags() -> Vec<u8> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx.tag");
+        std::fs::read(path).expect("log tags")
+    }
+
     /// A manual clock whose GPS time is `gps()`, and its tick.
     fn clock(tick: u32) -> Clock {
         Clock::manual(gps().gps_to_utc(), tick)
@@ -456,5 +463,73 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    /// Writes the log as the C server of runs f2 and f3 does (`src/streamsvr.c` lines
+    /// 703-708; `src/stream.c` lines 852-872). The clock starts at the start time of
+    /// the log tag file. Each output gets a write of 0 bytes, 100 ms apart. Then, at the
+    /// time of the record with the tick `first`, every output gets the bytes of the log
+    /// up to that record, in writes of at most 32768 bytes (the buffer of `str2str`).
+    /// Each later record sets the clock to its time (`* 0.001`, line 872), 100 ms after
+    /// the last write, and gives its bytes to every output in one write.
+    fn replay_writes(outputs: &mut [OutputFile], clock: &Clock, first: u32) {
+        let log = log();
+        let tags = log_tags();
+        let start = decode_header(&tags).expect("header").start;
+        let mut end = 0;
+        for output in outputs.iter_mut() {
+            clock.advance(100);
+            output.write(&[]).unwrap();
+        }
+        let mut chunks_done = false;
+        for (tick, position) in records(&tags, PositionSize::Four) {
+            if tick < first {
+                continue;
+            }
+            clock.advance(100);
+            clock.set((start + f64::from(tick) * 0.001).gps_to_utc());
+            let position = position as usize;
+            let step = if chunks_done { usize::MAX } else { 32768 };
+            chunks_done = true;
+            for block in log[end..position].chunks(step) {
+                for output in outputs.iter_mut() {
+                    output.write(block).unwrap();
+                }
+            }
+            end = position;
+        }
+    }
+
+    /// Opens the outputs of `texts` in `folder` at the start time of the log tag file.
+    fn open_all(folder: &Path, texts: &[&str], clock: &Clock, margin: u64) -> Vec<OutputFile> {
+        texts
+            .iter()
+            .map(|text| {
+                let file = parse_file_path(&format!("{}/{text}", folder.display())).expect(text);
+                OutputFile::open(&file, clock, Duration::from_secs(margin), gps()).expect(text)
+            })
+            .collect()
+    }
+
+    // C lines 892, 603, 932 and 945: the old tag file gets the tick of the new file, so
+    // the last six ticks of `tag_5924.ubx.tag` are the first six of `tag_0000.ubx.tag`
+    // (run f2). The blocks here are 100 ms apart.
+    #[test]
+    fn old_tag_gets_ticks_of_the_new_file() {
+        let folder = Temp::new("swap-ticks");
+        let clock = clock(0);
+        let mut outputs = open_all(&folder.0, &["tag_%M%S.ubx::T::S=0.01"], &clock, 3);
+        replay_writes(&mut outputs, &clock, 5650);
+        let ticks = |name: &str| -> Vec<u32> {
+            let bytes = std::fs::read(folder.0.join(name)).unwrap();
+            records(&bytes, PositionSize::Four)
+                .iter()
+                .map(|r| r.0)
+                .collect()
+        };
+        let old = ticks("tag_5924.ubx.tag");
+        let new = ticks("tag_0000.ubx.tag");
+        assert_eq!(old[old.len() - 6..], new[..6]);
+        assert_eq!(new[..6], [0, 100, 200, 300, 400, 500]);
     }
 }
