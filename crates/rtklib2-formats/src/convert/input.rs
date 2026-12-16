@@ -12,6 +12,18 @@
 //! One call of [`InputStream::next`] reads one frame and gives the events that it makes,
 //! as one call of C `input_strfile` decodes one message. The caller can stop after a frame
 //! and the decoder holds no later one.
+//!
+//! Known difference from C:
+//!
+//! - KD-CI1. C sets the stream time after each message of type 1 or more
+//!   (`src/convrnx.c:283-284`). This stream sets it after a frame that gives an epoch
+//!   event, or a navigation event while the decoder had a time. A frame that C decodes
+//!   to UTC values (type 9) gives no event here when the library does not read them:
+//!   the UTC values of GLONASS (KG3 of [`crate::navmsg::glonass`]) and of BeiDou (KB3 of
+//!   [`crate::navmsg::beidou`]). The time differs only when a NAV-SOL or NAV-TIMEGPS
+//!   message moved the decoder time and such a frame is the next message of type 1 or
+//!   more: the end time (`-te`) can stop the stream one message later than C, and the
+//!   first time (`str->tstart`) can be a later one.
 
 use std::io::{self, Read};
 
@@ -43,7 +55,7 @@ pub(crate) struct InputStream<'a> {
     reader: FrameReader,
     decoder: UbxDecoder,
     source: Option<Box<dyn Read + 'a>>,
-    /// The time of the last epoch (C `str->time`); `None` is C time 0.
+    /// The time of the stream (C `str->time`): see [`InputStream::next`]; `None` is C time 0.
     time: Option<Time>,
     /// The first time that the stream had after a read (C `str->tstart`).
     first_time: Option<Time>,
@@ -74,7 +86,7 @@ impl<'a> InputStream<'a> {
         self.time = time;
     }
 
-    /// The time of the last epoch that the stream gave, or the time that was set.
+    /// The time of the stream (see [`InputStream::next`]), or the time that was set.
     pub(crate) fn time(&self) -> Option<Time> {
         self.time
     }
@@ -119,10 +131,15 @@ impl<'a> InputStream<'a> {
     }
 
     /// Reads the next frame and gives the events that its decoding makes (no event for a
-    /// message that gives none), or `None` at the end of the input. An epoch event sets
-    /// the time of the stream. A read error is an error (KD-CS1 of
+    /// message that gives none), or `None` at the end of the input. After a frame that
+    /// gives an epoch event, or a navigation event while the decoder had a time before the
+    /// frame, the time of the stream is the time of the decoder: C sets `str->time` to
+    /// `raw->time` after each message of type 1 or more (`src/convrnx.c:283-284`); a
+    /// message that waits for the first time has the C time 0 there, so it sets none
+    /// (KD-CI1, module doc). A read error is an error (KD-CS1 of
     /// [`crate::convert::scan::scan`]).
     pub(crate) fn next(&mut self) -> io::Result<Option<Vec<RawEvent>>> {
+        let had_time = self.decoder.time().is_some();
         let frame = loop {
             if let Some(frame) = self.reader.next_frame() {
                 break Some(frame);
@@ -136,10 +153,12 @@ impl<'a> InputStream<'a> {
             self.decoder.push_frame(&frame, &mut events);
             events
         });
-        for event in events.iter().flatten() {
-            if let RawEvent::Epoch(epoch) = event {
-                self.time = Some(epoch.time);
-            }
+        let sets_time = |event: &RawEvent| match event {
+            RawEvent::Epoch(_) => true,
+            RawEvent::Navigation(_) => had_time,
+        };
+        if events.iter().flatten().any(sets_time) {
+            self.time = self.decoder.time();
         }
         if self.first_time.is_none() {
             self.first_time = self.time;
