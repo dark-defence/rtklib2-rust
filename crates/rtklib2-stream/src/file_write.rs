@@ -105,7 +105,7 @@ fn tag_position(position: u64, size: PositionSize) -> u64 {
 }
 
 /// The size of a tag position for `::P=bytes`: 4 or 8 bytes.
-fn position_size(bytes: u8) -> PositionSize {
+pub(crate) fn position_size(bytes: u8) -> PositionSize {
     if bytes == FOUR_BYTE_POSITION {
         PositionSize::Four
     } else {

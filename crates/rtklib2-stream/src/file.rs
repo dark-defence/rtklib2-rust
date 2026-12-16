@@ -23,7 +23,7 @@ use crate::read_result::map_read_result;
 use crate::stream::{Activity, ByteStream, Failure, StreamOptions, StreamState};
 
 /// Message at the end of a file (C `readfile` line 882 sets `end`; KD-S4).
-const END_TEXT: &str = "end of file";
+pub(crate) const END_TEXT: &str = "end of file";
 
 /// A file, open for reading or for writing.
 ///
