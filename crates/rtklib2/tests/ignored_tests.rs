@@ -11,12 +11,15 @@
 //! with `#[` or `//` are skipped; the next line must start with `fn ` after trimming, and
 //! it gives the test name. Each hit prints as `path:line: tag text`. The rules:
 //!
-//! * I1: the attribute has the form `#[ignore = "<text>"]`; a bare attribute is a hit.
+//! * I1: the attribute has the form `#[ignore = "<text>"]`; a bare attribute is a hit,
+//!   and so is an ignore inside `cfg_attr` (the word `ignore` in an attribute that
+//!   starts with `#[cfg_attr(`, also over several lines).
 //! * I2: `<text>` is the reason of a kind.
 //! * I3: the test name starts with the name start of that kind.
 //! * I4: the path lies in a place of that kind (a folder prefix or the exact file).
 //! * I5: every kind is used by at least one test.
-//! * I6: the variable of a kind appears in at least one `.rs` file in its places.
+//! * I6: the variable of a kind stands as a string literal (`"NAME"`) in at least one
+//!   `.rs` file in its places; a mention in a comment is not enough.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,6 +46,15 @@ const IGNORE_WITH_REASON: &str = "#[ignore = \"";
 
 /// End of an ignore attribute that has a reason.
 const IGNORE_END: &str = "\"]";
+
+/// Start of an attribute that applies other attributes under a condition.
+const CFG_ATTR_START: &str = "#[cfg_attr(";
+
+/// The word that marks an ignore inside such an attribute.
+const IGNORE_WORD: &str = "ignore";
+
+/// End of an attribute, as the end of a trimmed line.
+const ATTRIBUTE_END: &str = "]";
 
 /// Start of an attribute, as a trimmed line.
 const ATTRIBUTE_START: &str = "#[";
@@ -180,6 +192,26 @@ fn test_name<'a>(lines: &[&'a str], index: usize) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
+/// The text of the attribute that starts at line `index` (0-based): its trimmed lines
+/// up to the first one that ends with `]`, joined by a space.
+fn attribute_text(lines: &[&str], index: usize) -> String {
+    let mut parts = Vec::new();
+    for line in &lines[index..] {
+        let t = line.trim();
+        parts.push(t);
+        if t.ends_with(ATTRIBUTE_END) {
+            break;
+        }
+    }
+    parts.join(" ")
+}
+
+/// True when `text` holds the word `ignore` (letters, digits and `_` make a word).
+fn has_ignore_word(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| word == IGNORE_WORD)
+}
+
 /// True when `path` lies in `place`: a folder prefix (ends with `/`) or the exact file.
 fn in_place(path: &str, place: &str) -> bool {
     if place.ends_with('/') {
@@ -198,10 +230,16 @@ fn check(sources: &[(String, String)], kinds: &[Kind]) -> (Vec<Hit>, Vec<usize>)
         let lines: Vec<&str> = text.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let attribute = line.trim();
+            let number = index + 1;
+            if attribute.starts_with(CFG_ATTR_START) {
+                if has_ignore_word(&attribute_text(&lines, index)) {
+                    hits.push(Hit::new(path, number, "I1", attribute));
+                }
+                continue;
+            }
             if !attribute.starts_with(IGNORE_START) {
                 continue;
             }
-            let number = index + 1;
             let Some(reason) = reason_of(attribute) else {
                 hits.push(Hit::new(path, number, "I1", attribute));
                 continue;
@@ -222,11 +260,12 @@ fn check(sources: &[(String, String)], kinds: &[Kind]) -> (Vec<Hit>, Vec<usize>)
         }
     }
     for (kind, count) in kinds.iter().zip(&counts) {
+        let literal = format!("\"{}\"", kind.variable);
         if *count == 0 {
             hits.push(Hit::new("", 0, "I5", kind.reason));
         }
         let named = sources.iter().any(|(path, text)| {
-            kind.places.iter().any(|place| in_place(path, place)) && text.contains(kind.variable)
+            kind.places.iter().any(|place| in_place(path, place)) && text.contains(&literal)
         });
         if !named {
             hits.push(Hit::new("", 0, "I6", kind.variable));
@@ -262,9 +301,9 @@ const RECEIVER_PATH: &str = "crates/rtklib2-stream/tests/receiver.rs";
 /// Made-up sources that follow the registry: one test of each kind, and both variables.
 fn good_sources() -> Vec<(String, String)> {
     let local = format!(
-        "// RTKLIB2_LOCAL_TESTDATA names the folder.\n#[test]\n#[ignore = \"local data\"]\nfn {LOCAL_TEST_NAME}one() {{}}\n"
+        "const VARIABLE: &str = \"RTKLIB2_LOCAL_TESTDATA\";\n#[test]\n#[ignore = \"local data\"]\nfn {LOCAL_TEST_NAME}one() {{}}\n"
     );
-    let receiver = "// RTKLIB2_RECEIVER_PORT names the port.\n#[ignore = \"needs a receiver on a serial port\"]\n// A comment between.\n#[test]\nfn receiver_one() {}\n";
+    let receiver = "const PORT: &str = \"RTKLIB2_RECEIVER_PORT\";\n#[ignore = \"needs a receiver on a serial port\"]\n// A comment between.\n#[test]\nfn receiver_one() {}\n";
     vec![
         (LOCAL_PATH.to_string(), local),
         (RECEIVER_PATH.to_string(), receiver.to_string()),
@@ -366,4 +405,46 @@ fn name_is_read_only_after_attributes_and_comments() {
     );
     let (hits, _) = check(&sources, &KINDS);
     assert_eq!(hits, vec![Hit::new(LOCAL_PATH, 3, "I3", "")]);
+}
+
+/// The two forms of an ignore inside `cfg_attr`: one line, and split over lines.
+const CFG_ATTR_FORMS: [&str; 2] = [
+    "#[cfg_attr(unix, ignore = \"local data\")]",
+    "#[cfg_attr(\n    unix,\n    ignore\n)]",
+];
+
+#[test]
+fn ignore_inside_cfg_attr_is_refused() {
+    for form in CFG_ATTR_FORMS {
+        let mut sources = good_sources();
+        sources[0].1 = sources[0].1.replace("#[ignore = \"local data\"]", form);
+        let (hits, counts) = check(&sources, &KINDS);
+        let first = form.lines().next().expect("first line");
+        assert_eq!(hits[0], Hit::new(LOCAL_PATH, 3, "I1", first), "{form}");
+        assert_eq!(tags(&hits), ["I1", "I5"], "{form}");
+        assert_eq!(counts, vec![0, 1], "{form}");
+    }
+}
+
+#[test]
+fn cfg_attr_without_ignore_gives_no_hit() {
+    let mut sources = good_sources();
+    sources[0].1 = sources[0].1.replace(
+        "#[test]\n",
+        "#[test]\n#[cfg_attr(unix, allow(clippy::ignored_unit_patterns, reason = \"x\"))]\n",
+    );
+    let (hits, counts) = check(&sources, &KINDS);
+    assert_eq!(hits, Vec::new());
+    assert_eq!(counts, vec![1, 1]);
+}
+
+#[test]
+fn variable_only_in_a_comment_is_reported() {
+    let mut sources = good_sources();
+    sources[1].1 = sources[1].1.replace(
+        "const PORT: &str = \"RTKLIB2_RECEIVER_PORT\";",
+        "// RTKLIB2_RECEIVER_PORT names the port.",
+    );
+    let (hits, _) = check(&sources, &KINDS);
+    assert_eq!(hits, vec![Hit::new("", 0, "I6", "RTKLIB2_RECEIVER_PORT")]);
 }
