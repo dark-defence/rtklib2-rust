@@ -26,13 +26,14 @@ use std::path::Path;
 use convbin::{
     ALL_SYSTEMS, APPROX_POSITION_LABEL, Bytes, END_LABEL, FileInput, LABEL_AT, assert_c_header, at,
     header_difference, line_of, log_difference, nav_file_difference, obs_file_difference,
-    run_options, stored_text, written_files_of,
+    parse_obs_304, run_options, stored_text, with_marks_of, written_files_of,
 };
 use local_record::{
-    Checked, LocalSet, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
-    rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative, rinex3_nav_relative,
-    rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative, rinex3_obs_relative,
-    rinex305_nav_relative, run_sets, ubx_log_relative,
+    Checked, LOCAL_FOLDER_PREFIX, LocalSet, premise, rinex2_gnav_relative, rinex2_nav_relative,
+    rinex2_obs_relative, rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative,
+    rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative,
+    rinex3_obs_relative, rinex3_obs_sorted_relative, rinex305_nav_relative, run_sets,
+    ubx_log_relative,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -447,6 +448,17 @@ fn difference_text(c_text: &str, line: usize) -> &'static str {
         .rev()
         .find(|text| !text.starts_with(' '))
         .and_then(|text| text.chars().next());
+    let first_line = lines
+        .iter()
+        .take(line)
+        .rev()
+        .find(|text| !text.starts_with(' '));
+    // A 3.04 time mark line: `>` and the event flag 5 at column 31.
+    if first_line
+        .is_some_and(|text| text.starts_with('>') && text.as_bytes().get(31) == Some(&b'5'))
+    {
+        return "differs in a time mark record";
+    }
     match first {
         Some('>') => "differs in an epoch line",
         Some('G') => "differs in a line of system G",
@@ -512,6 +524,29 @@ fn difference_text_names_the_label_and_the_line_kind() {
     }
 }
 
+/// The class of a difference in a 3.04 time mark record: the mark line has `>` and the
+/// flag 5 at column 31, its comment line starts with a blank; an epoch line has the flag 0.
+/// The text is made up.
+#[test]
+fn difference_text_names_a_time_mark_record() {
+    let text = [
+        labelled("", "END OF HEADER"),
+        "> 2008 05 26 06 00  0.0000000  5  1".to_string(),
+        labelled(" Time mark is not valid", "COMMENT"),
+        "> 2008 05 26 06 00 00.0000000  0  1".to_string(),
+        "G01  20000000.000".to_string(),
+    ]
+    .join("\n");
+    for (line, want) in [
+        (2, "differs in a time mark record"),
+        (3, "differs in a time mark record"),
+        (4, "differs in an epoch line"),
+        (5, "differs in a line of system G"),
+    ] {
+        assert!(difference_text(&text, line) == want, "line {line}");
+    }
+}
+
 #[test]
 fn file_match_tells_equal_and_names_the_first_difference() {
     let stored = made_up_file(1000.0);
@@ -535,6 +570,8 @@ struct LocalRun {
     version: u16,
     receiver_options: &'static str,
     without_sbas: bool,
+    /// `-sortsats`: the satellites of each epoch are sorted.
+    sort_satellites: bool,
     obs_file: Option<String>,
     nav_files: Vec<(NavFileKind, String)>,
 }
@@ -553,6 +590,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             version: 211,
             receiver_options: "-MULTICODE",
             without_sbas: false,
+            sort_satellites: false,
             obs_file: Some(rinex2_obs_relative(set)),
             nav_files: vec![
                 (NavFileKind::Mixed, rinex2_nav_relative(set)),
@@ -564,6 +602,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             version: 304,
             receiver_options: "-MULTICODE",
             without_sbas: false,
+            sort_satellites: false,
             obs_file: Some(rinex3_obs_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_relative(set))],
         },
@@ -572,6 +611,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             version: 305,
             receiver_options: "-MULTICODE",
             without_sbas: false,
+            sort_satellites: false,
             obs_file: None,
             nav_files: vec![(NavFileKind::Mixed, rinex305_nav_relative(set))],
         },
@@ -580,6 +620,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             version: 304,
             receiver_options: "",
             without_sbas: false,
+            sort_satellites: false,
             obs_file: Some(rinex3_obs_combined_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_combined_relative(set))],
         },
@@ -588,6 +629,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             version: 304,
             receiver_options: "-MULTICODE",
             without_sbas: true,
+            sort_satellites: false,
             obs_file: Some(rinex3_obs_no_sbas_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_no_sbas_relative(set))],
         },
@@ -634,6 +676,7 @@ fn local_scan(set: &LocalSet, log_path: &Path, run: &LocalRun) -> Option<(FileIn
     };
     let mut options = run_options(run.version);
     options.receiver_options = run.receiver_options.to_string();
+    options.sort_satellites = run.sort_satellites;
     if run.without_sbas {
         options.systems.retain(|system| *system != System::Sbas);
     }
@@ -794,4 +837,74 @@ fn local_convert_write() {
 /// The check of `local_convert_write` on one data set.
 fn check_convert_write(set: &LocalSet) -> Checked {
     check_local_runs(set, true)
+}
+
+/// Run 12 of the local data set is run 2 with `-sortsats`. The file that pass 2 writes
+/// with its options equals the C file of run 12 with the time mark records of the C file
+/// of run 2 in their place (`convbin::with_marks_of`): C moves the mark with the first
+/// satellite at the sort, the library writes the mark of the last UBX-TIM-TM2 message
+/// (known difference KD-CW3 of `rtklib2_formats::convert::write`). A data set whose C file
+/// of run 2 has no time mark record skips the check (premise TM0). One status line with a
+/// fixed class text; no assert or helper shows a value.
+#[test]
+#[ignore = "local data"]
+fn local_time_marks() {
+    run_sets(&common::local_testdata_dir(), check_time_marks);
+}
+
+/// The check of `local_time_marks` on one data set.
+fn check_time_marks(set: &LocalSet) -> Checked {
+    let run_2 = local_text(set, &rinex3_obs_relative(set.name()));
+    assert!(run_2.is_some(), "TM0 the C file of run 2 can be read");
+    let run_2 = run_2.unwrap_or_default();
+    let parsed = parse_obs_304(&run_2);
+    assert!(parsed.is_ok(), "TM0 the C file of run 2 parses");
+    premise(
+        parsed.is_ok_and(|text| !text.marks.is_empty()),
+        "TM0 the C file of run 2 has no time mark record",
+    )?;
+
+    let relative = rinex3_obs_sorted_relative(set.name());
+    let listed = format!("{LOCAL_FOLDER_PREFIX}{relative}");
+    assert!(
+        set.record_b().files().any(|(path, _)| path == listed),
+        "TM1 the second block lists the run 12 file"
+    );
+    let run_12 = local_text(set, &relative);
+    assert!(run_12.is_some(), "TM1 the C file of run 12 can be read");
+    let expected = with_marks_of(&run_12.unwrap_or_default(), &run_2);
+    assert!(
+        expected.is_some(),
+        "TM1 the C files of runs 2 and 12 have other epoch lines"
+    );
+    let expected = expected.unwrap_or_default();
+
+    let run = LocalRun {
+        name: "run 12",
+        version: 304,
+        receiver_options: "-MULTICODE",
+        without_sbas: false,
+        sort_satellites: true,
+        obs_file: Some(relative),
+        nav_files: Vec::new(),
+    };
+    let log_path = set.file(&ubx_log_relative(set.name()));
+    let written = local_written(set, &log_path, &run, true);
+    let matched = written
+        .as_ref()
+        .and_then(|texts| texts.first())
+        .map_or(FileMatch::StepFailed, |text| {
+            file_match(text, &expected, obs_file_difference)
+        });
+    println!(
+        "local run {} observation file set {}: {}",
+        run.name,
+        set.name(),
+        class_text(matched)
+    );
+    assert!(
+        matched == FileMatch::Equal,
+        "TM2 the file of run 12 differs from the C epochs with the marks of run 2"
+    );
+    Ok(())
 }
