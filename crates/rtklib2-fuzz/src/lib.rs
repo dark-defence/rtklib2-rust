@@ -8,6 +8,7 @@
 //!
 //! | Target | Input form |
 //! | --- | --- |
+//! | `convbin` | A UBX log, through both passes of the converter to RINEX, in memory. |
 //! | `ntrip` | A request or an answer; after a 0 byte, the caster's mountpoint and login. |
 //! | `rtcm3_stream` | A byte stream, pushed in chunks into the RTCM 3 reader and decoder. |
 //! | `rtcm3_messages` | Payloads packed into valid RTCM 3 frames (CRC passes). |
@@ -17,8 +18,8 @@
 //! | `rinex_nav` | A RINEX navigation file. |
 //! | `timetag` | The same bytes as a time-tag header and as one record (both position sizes). |
 //!
-//! The targets `rtcm3_messages`, `rtcm3_stream` and `ubx_stream` take their
-//! options from control bytes after the mark [`CONTROL_MARK`] at the start of
+//! The targets `convbin`, `rtcm3_messages`, `rtcm3_stream` and `ubx_stream` take
+//! their options from control bytes after the mark [`CONTROL_MARK`] at the start of
 //! the input ([`CONTROL_LEN`]). An input with no mark takes the defaults, so a
 //! stored log is a good input as it is.
 //!
@@ -46,10 +47,16 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::io::Read;
+
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
+use rtklib2_formats::convert::scan::scan;
+use rtklib2_formats::convert::write::{RinexOutputs, write_rinex};
 use rtklib2_formats::ntrip::{Answer, CasterDecision};
+use rtklib2_formats::rinex::NavFileKind;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
 use rtklib2_formats::timetag::{self, PositionSize};
 use rtklib2_formats::ubx::ack::{AckAck, AckNak};
@@ -85,7 +92,9 @@ pub const CONTROL_MARK: [u8; 2] = *b"FZ";
 /// * byte 1: flags, bit 0 the lowest. RTCM 3 targets (the options of C,
 ///   `src/rtcm.c:219-229`): bit 0 `-EPHALL`, bit 1 `-GALINAV`, bit 2
 ///   `-GALFNAV`, bit 3 `-INVPRR`, bit 4 `-STA=` with bytes 2 and 3, bit 5 no
-///   start time, bit 6 one chosen code from bytes 4 to 6;
+///   start time, bit 6 one chosen code from bytes 4 to 6. `convbin`: bit 0
+///   RINEX 2.11 (else 3.04), bit 1 receiver option `-MULTICODE`, bit 2 sorted
+///   satellites, bit 3 ionosphere in the navigation header;
 /// * bytes 2 and 3: the station id of `-STA=`, little endian;
 /// * byte 4: the system of the chosen code, the value modulo 7: GPS, GLONASS,
 ///   Galileo, QZSS, SBAS, BeiDou, NavIC;
@@ -137,6 +146,28 @@ const RTCM_NO_TIME: u8 = 1 << 5;
 
 /// Flag of a chosen code of the RTCM 3 decoder.
 const RTCM_CODE: u8 = 1 << 6;
+
+/// Flag of RINEX 2.11 output of `convbin`.
+const CONVBIN_RINEX_2: u8 = 1;
+
+/// Flag of the receiver option `-MULTICODE` of `convbin`.
+const CONVBIN_MULTICODE: u8 = 1 << 1;
+
+/// Flag of sorted satellites of `convbin`.
+const CONVBIN_SORT: u8 = 1 << 2;
+
+/// Flag of the ionosphere in the navigation header of `convbin`.
+const CONVBIN_IONOSPHERE: u8 = 1 << 3;
+
+/// RINEX version of `convbin -v 2.11`.
+const RINEX_2_VERSION: u16 = 211;
+
+/// The receiver option that keeps every code of a band (C
+/// `src/rcv/ublox.c:432-433`).
+const MULTICODE_OPTION: &str = "-MULTICODE";
+
+/// Name of the converter input in the header comment.
+const CONVERTER_INPUT_NAME: &str = "fuzz input";
 
 /// The systems of a chosen code, in the order of control byte 4.
 const CODE_SYSTEMS: [System; 7] = [
@@ -201,7 +232,8 @@ ubx_types!(
 pub type Target = fn(&[u8]) -> usize;
 
 /// Name and function of every target, sorted by name.
-pub const TARGETS: [(&str, Target); 8] = [
+pub const TARGETS: [(&str, Target); 9] = [
+    ("convbin", convbin),
     ("ntrip", ntrip),
     ("rinex_nav", rinex_nav),
     ("rinex_obs", rinex_obs),
@@ -300,6 +332,51 @@ fn rtcm_decoder(control: &Control) -> Rtcm3Decoder {
         decoder.set_time(time);
     }
     decoder
+}
+
+/// A converter input that is a byte slice.
+struct SliceInput<'a>(&'a [u8]);
+
+impl ConvertInput for SliceInput<'_> {
+    fn name(&self) -> &str {
+        CONVERTER_INPUT_NAME
+    }
+
+    fn open(&self) -> std::io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(self.0))
+    }
+}
+
+/// The UBX path of `convbin`: pass 1 and pass 2 of the converter, with one
+/// observation output, one navigation output (kind `Mixed`) and the SBAS log,
+/// all in memory. Options from the flags of the control bytes. Gives the number
+/// of epochs, records and log lines that pass 2 wrote.
+pub fn convbin(data: &[u8]) -> usize {
+    let control = Control::new(data);
+    let mut options = ConvertOptions::default();
+    if control.has(CONVBIN_RINEX_2) {
+        options.version = RINEX_2_VERSION;
+    }
+    if control.has(CONVBIN_MULTICODE) {
+        options.receiver_options = MULTICODE_OPTION.to_string();
+    }
+    options.sort_satellites = control.has(CONVBIN_SORT);
+    options.ionosphere = control.has(CONVBIN_IONOSPHERE);
+    let input = SliceInput(control.body);
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    let Ok(scanned) = scan(&inputs, InputFormat::Ubx, &options) else {
+        return 0;
+    };
+    let (mut observation, mut navigation, mut log) = (Vec::new(), Vec::new(), Vec::new());
+    let mut outputs = RinexOutputs::new();
+    outputs.observation = Some(&mut observation);
+    outputs
+        .navigation
+        .push((NavFileKind::Mixed, &mut navigation));
+    outputs.sbas_log = Some(&mut log);
+    write_rinex(&inputs, &scanned, &mut outputs).map_or(0, |counts| {
+        counts.observation + counts.navigation.iter().sum::<usize>() + counts.sbas_log
+    })
 }
 
 /// Request and answer parsing of the NTRIP caster and client. The input is a

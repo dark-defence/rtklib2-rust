@@ -32,6 +32,14 @@ unimplemented = "warn"
 
 # One block per target; name = file name in fuzz_targets.
 [[bin]]
+name = "convbin"
+path = "fuzz_targets/convbin.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ntrip"
 path = "fuzz_targets/ntrip.rs"
 required-features = ["libfuzzer"]
