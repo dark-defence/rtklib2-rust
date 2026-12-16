@@ -149,3 +149,132 @@ impl OutputFile {
         Ok(bytes.len())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header, decode_record};
+
+    use super::*;
+    use crate::path::parse_file_path;
+    use crate::stream::test_support::Temp;
+
+    /// The public UBX log of the C runs of `str2str` (`testdata/reference/commands.txt`,
+    /// section 21, run f1).
+    fn log() -> Vec<u8> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx");
+        std::fs::read(path).expect("log")
+    }
+
+    /// The GPS time 2008/05/26 05:59:24.599 as seconds since 1970 and a fraction (run f1
+    /// to f3: the start time of the time tag file of the log).
+    const GPS_SECS: i64 = 1_211_781_564;
+    const GPS_FRAC: f64 = 0.599;
+
+    /// A manual clock whose GPS time is `GPS_SECS` and `GPS_FRAC`, and its tick.
+    fn clock(tick: u32) -> Clock {
+        let gps = Time::from_parts(GPS_SECS, GPS_FRAC).expect("time");
+        Clock::manual(gps.gps_to_utc(), tick)
+    }
+
+    fn gps() -> Time {
+        Time::from_parts(GPS_SECS, GPS_FRAC).expect("time")
+    }
+
+    /// Opens `<folder>/<text>`, a file path with its `::` options.
+    fn open(folder: &Path, text: &str, clock: &Clock) -> OutputFile {
+        let file = parse_file_path(&format!("{}/{text}", folder.display())).expect(text);
+        OutputFile::open(&file, clock, gps()).expect(text)
+    }
+
+    /// The records of a time tag file after its header: tick and position.
+    fn records(tag: &[u8], size: PositionSize) -> Vec<(u32, u64)> {
+        tag[ENCODED_HEADER_LEN..]
+            .chunks(size.record_len())
+            .map(|bytes| {
+                let record = decode_record(bytes, size).expect("record");
+                (record.tick, record.position)
+            })
+            .collect()
+    }
+
+    // Run f1 (`str2str` with two outputs `::T` and `::T::P=8`, input `ubx_20080526.ubx`):
+    // tag files of 148 and 184 bytes (76 and 9 records of 8 and 12 bytes), the header
+    // text and zero bytes up to byte 59, the positions 0, 32768 ... 262144 (the first
+    // record is the write of 0 bytes at the start, C `src/streamsvr.c` lines 703-708),
+    // the data equal to the log. The start tick and the start time are the tick and the
+    // GPS time of the clock at the open (C `src/stream.c` lines 602-603, 657-659).
+    #[test]
+    fn tag_header_and_records_equal_c_run_f1() {
+        let log = log();
+        let folder = Temp::new("f1");
+        let cases = [
+            ("out4.ubx::T", PositionSize::Four, 148),
+            ("out8.ubx::T::P=8", PositionSize::Eight, 184),
+        ];
+        for (text, size, tag_len) in cases {
+            let clock = clock(1000);
+            let mut output = open(&folder.0, text, &clock);
+            assert_eq!(output.write(&[]).unwrap(), 0);
+            clock.advance(100);
+            for block in log.chunks(32768) {
+                assert_eq!(output.write(block).unwrap(), block.len());
+            }
+            let name = text.split("::").next().unwrap();
+            assert_eq!(std::fs::read(folder.0.join(name)).unwrap(), log, "{text}");
+            let tag = std::fs::read(folder.0.join(format!("{name}.tag"))).unwrap();
+            assert_eq!(tag.len(), tag_len, "{text}");
+            let mut text_bytes = [0u8; 60];
+            text_bytes[..17].copy_from_slice(b"TIMETAG RTKLIB EX");
+            assert_eq!(tag[..60], text_bytes, "{text}");
+            assert_eq!(tag[60..64], 1000u32.to_le_bytes(), "{text}");
+            let header = decode_header(&tag).expect("header");
+            assert_eq!(header.start.secs(), GPS_SECS, "{text}");
+            assert!((header.start.frac() - GPS_FRAC).abs() < 1e-9, "{text}");
+            let positions: Vec<u64> = records(&tag, size).iter().map(|r| r.1).collect();
+            let expected: Vec<u64> = (0..=8).map(|k| k * 32768).collect();
+            assert_eq!(positions, expected, "{text}");
+            // Ticks count from the open: 0 at the first write, 100 after the advance.
+            assert_eq!(records(&tag, size)[0].0, 0, "{text}");
+            assert_eq!(records(&tag, size)[8].0, 100, "{text}");
+        }
+    }
+
+    // C `writefile` lines 921-942: a write of 0 bytes writes no byte and adds a record.
+    #[test]
+    fn zero_byte_write_adds_a_record() {
+        let folder = Temp::new("zero");
+        let mut output = open(&folder.0, "z.ubx::T", &clock(0));
+        assert_eq!(output.write(&[]).unwrap(), 0);
+        assert_eq!(std::fs::metadata(folder.0.join("z.ubx")).unwrap().len(), 0);
+        let tag = std::fs::read(folder.0.join("z.ubx.tag")).unwrap();
+        assert_eq!(records(&tag, PositionSize::Four), [(0, 0)]);
+    }
+
+    // C `tick-=file->tick` with `uint32_t` ticks (lines 892, 932): the difference wraps.
+    // The tick of the open is 10 below the largest value; 20 ms later the clock has
+    // wrapped to 9, and the record holds 9 - (2^32 - 11) mod 2^32 = 20.
+    #[test]
+    fn record_tick_wraps() {
+        let folder = Temp::new("wrap");
+        let clock = clock(u32::MAX - 10);
+        let mut output = open(&folder.0, "w.ubx::T", &clock);
+        clock.advance(20);
+        output.write(&[1]).unwrap();
+        let tag = std::fs::read(folder.0.join("w.ubx.tag")).unwrap();
+        assert_eq!(records(&tag, PositionSize::Four), [(20, 1)]);
+    }
+
+    // C `fpos_4B=(uint32_t)fpos` (line 935): a position past 4 GiB is cut; 0x1_0000_0005
+    // keeps its low 32 bits, 5. A position of 8 bytes stays.
+    #[test]
+    fn position_cut_to_four_bytes() {
+        assert_eq!(tag_position(0x1_0000_0005, PositionSize::Four), 5);
+        assert_eq!(
+            tag_position(0x1_0000_0005, PositionSize::Eight),
+            0x1_0000_0005
+        );
+    }
+}
