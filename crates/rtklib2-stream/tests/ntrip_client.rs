@@ -17,8 +17,7 @@ use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::{MAX_SOURCE_TABLE, NtripClient, NtripSettings, source_table};
 
-// This file uses only the tolerant accept.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "this file uses only the tolerant accept")]
 mod loopback;
 
 use loopback::{TIMEOUT, try_accept_before};
