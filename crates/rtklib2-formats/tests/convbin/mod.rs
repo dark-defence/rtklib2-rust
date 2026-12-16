@@ -3539,6 +3539,16 @@ pub fn line_of(text: &str, number: usize) -> &str {
         .unwrap_or("")
 }
 
+/// The number of the first line where two texts differ, from 1, or `None` when they are
+/// equal line by line and in length (the SBAS message log has no run date, so it is equal
+/// byte for byte).
+pub fn log_difference(log: &str, c_log: &str) -> Option<usize> {
+    let lines = log.lines().count().max(c_log.lines().count());
+    (1..=lines)
+        .find(|line| line_of(log, *line) != line_of(c_log, *line))
+        .or_else(|| (log.len() != c_log.len()).then_some(0))
+}
+
 /// An input over bytes in memory.
 pub struct Bytes(pub Vec<u8>);
 
