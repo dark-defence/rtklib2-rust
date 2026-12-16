@@ -12,18 +12,14 @@ mod common;
 mod convbin;
 mod local_record;
 
-use std::path::Path;
-
 use common::PosLine;
 use convbin::{NavValue, Q_VALUES, RINEX_VERSION, SppCounts, SppRule, glonass_file_svh};
 use local_record::{
-    Checked, DATA_SET_COUNTS, LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LocalRecord,
-    LocalSet, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, data_set_files, local_file, premise,
-    quiet_panics, read_local_record, rinex2_gnav_relative, rinex2_nav_relative,
-    rinex2_obs_relative, rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative,
-    rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative,
-    rinex3_obs_relative, run_sets, spp_all_pos_relative, spp_gps_pos_relative,
-    spp_gre_pos_relative, ubx_log_relative,
+    Checked, LOCAL_FOLDER_PREFIX, LocalRecord, LocalSet, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS,
+    data_set_files, premise, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
+    rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative, rinex3_nav_relative,
+    rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative, rinex3_obs_relative, run_sets,
+    spp_all_pos_relative, spp_gps_pos_relative, spp_gre_pos_relative, ubx_log_relative,
 };
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris, ura_index};
@@ -1568,12 +1564,14 @@ fn local_spp_305nav_all() {
 #[test]
 #[ignore = "local data"]
 fn local_glonass_305() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &local_record::rinex305_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_glonass_305);
+}
+
+/// The check of `local_glonass_305` on one data set.
+fn check_glonass_305(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&local_record::rinex305_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "GF0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -1587,7 +1585,7 @@ fn local_glonass_305() {
     );
 
     let events = log.glonass_ephemerides();
-    assert!(!events.is_empty(), "GF1 the log has no GLONASS event");
+    premise(!events.is_empty(), "GF1 the log has no GLONASS event")?;
     let place = RECORD_SYSTEM_ORDER
         .iter()
         .position(|listed| *listed == System::Glonass);
@@ -1601,14 +1599,14 @@ fn local_glonass_305() {
         "GF1B the reader does not keep every GLONASS record"
     );
     let owned: Vec<GlonassEphemeris> = events.iter().map(|eph| (*eph).clone()).collect();
-    assert!(
+    premise(
         convbin::unique_glonass_toe(&owned),
-        "GF1C two GLONASS events have the same satellite and the same toe"
-    );
-    assert!(
+        "GF1C two GLONASS events have the same satellite and the same toe",
+    )?;
+    premise(
         convbin::unique_glonass_toe(nav.glonass_ephemerides()),
-        "GF1D two GLONASS records of the file have the same satellite and the same toe"
-    );
+        "GF1D two GLONASS records of the file have the same satellite and the same toe",
+    )?;
 
     for eph in &events {
         let found = nav
@@ -1637,6 +1635,7 @@ fn local_glonass_305() {
         assert!(rec.sva == eph.sva, "GF4A the accuracy index sva");
         assert!(rec.flags == eph.flags, "GF4B the status flags");
     }
+    Ok(())
 }
 
 // The site point check; the module is declared here so that no older line of this file
@@ -1652,8 +1651,8 @@ fn run_all_spp(epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Result<Solution, Er
 /// Reads the site point of the data set from the local folder. Rules ST0 (the file cannot
 /// be read as text) and ST0A to ST0G (one per `SiteFormat`); a missing file is reported
 /// by `local_file`. No text holds a value of the file.
-fn read_site_point(folder: &Path) -> site::SitePoint {
-    let file = local_file(folder, &site::site_point_relative(LOCAL_SET_1));
+fn read_site_point(set: &LocalSet) -> site::SitePoint {
+    let file = set.file(&site::site_point_relative(set.name()));
     let Ok(text) = std::fs::read_to_string(file) else {
         panic!("ST0 the site file cannot be read as text");
     };
@@ -1695,19 +1694,17 @@ type SppFunction = fn(&[ObsEpoch], &Navigation) -> Vec<Result<Solution, Error>>;
 /// record. Rules ST2B to ST6 are `site::check_site_bands` (the constants
 /// `HORIZONTAL_BOUND_M`, `VERTICAL_BOUND_M`, `MAX_ERROR_M`, `SHARE_PERCENT`).
 fn check_site(
+    set: &LocalSet,
     name: &str,
     run: &SppRunRecord,
     obs_relative: fn(&str) -> String,
     nav_relative: fn(&str) -> String,
     spp: SppFunction,
-) {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let point = read_site_point(&folder);
-    let obs_file = local_file(&folder, &obs_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &nav_relative(LOCAL_SET_1));
+) -> Checked {
+    let record = set.record();
+    let point = read_site_point(set);
+    let obs_file = set.file(&obs_relative(set.name()));
+    let nav_file = set.file(&nav_relative(set.name()));
     let obs = read_obs_file(obs_file);
     let Ok(obs) = obs else {
         panic!("ST1A the observation file cannot be read");
@@ -1727,15 +1724,18 @@ fn check_site(
     let vertical: Vec<f64> = errors.iter().map(|error| error.vertical_m).collect();
     let horizontal = site::band_counts(&horizontal);
     let vertical = site::band_counts(&vertical);
-    println!("{}", site::site_line(name, &horizontal, &vertical));
+    println!(
+        "{}",
+        site::site_line(&format!("{}:{name}", set.name()), &horizontal, &vertical)
+    );
 
     assert!(
         as_record_count(errors.len()) == record.count("N11")[run.run_at],
         "ST2A the number of solved epochs is not N11 of the run"
     );
     match site::check_site_bands(&horizontal, &vertical) {
-        Ok(()) => {}
-        Err(site::SiteRule::Empty) => panic!("ST2B Empty: no solved epoch"),
+        Ok(()) => Ok(()),
+        Err(site::SiteRule::Empty) => premise(false, "ST2B Empty: no solved epoch"),
         Err(site::SiteRule::Counts) => panic!("ST2C Counts: the two axes count other epochs"),
         Err(site::SiteRule::Horizontal95) => {
             panic!("ST3 Horizontal95: too few solved epochs within the horizontal bound")
@@ -1760,13 +1760,16 @@ fn check_site(
 #[test]
 #[ignore = "local data"]
 fn local_site_gps() {
-    check_site(
-        "gps",
-        &RUN_3,
-        rinex2_obs_relative,
-        rinex2_nav_relative,
-        run_gps_spp,
-    );
+    run_sets(&common::local_testdata_dir(), |set| {
+        check_site(
+            set,
+            "gps",
+            &RUN_3,
+            rinex2_obs_relative,
+            rinex2_nav_relative,
+            run_gps_spp,
+        )
+    });
 }
 
 /// Rules ST0 to ST6 for the run of five systems (run 8: the 3.04 observation file and the
@@ -1778,11 +1781,14 @@ fn local_site_gps() {
 #[test]
 #[ignore = "local data"]
 fn local_site_all() {
-    check_site(
-        "all",
-        &RUN_8,
-        rinex3_obs_relative,
-        NAV_RUN_6.relative,
-        run_all_spp,
-    );
+    run_sets(&common::local_testdata_dir(), |set| {
+        check_site(
+            set,
+            "all",
+            &RUN_8,
+            rinex3_obs_relative,
+            NAV_RUN_6.relative,
+            run_all_spp,
+        )
+    });
 }
