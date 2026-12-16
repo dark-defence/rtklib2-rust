@@ -6,8 +6,7 @@
 //! section "Run spp_gps_0759_trace", "Kept line kinds"). This file is the one parser
 //! of it; tests of other files use it and extend it.
 
-// Each test crate uses a part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test crate uses a part of this module")]
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
