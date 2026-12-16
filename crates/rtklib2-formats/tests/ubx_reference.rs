@@ -1211,8 +1211,7 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
         "M0A P-S2 two epochs are not more than DTTOL apart"
     );
 
-    // The records of the file per system, in the order of the record (N08 or N19). The reader
-    // keeps no SBAS record (doc of `SppOptions::systems`).
+    // The records of the file per system, in the order of the record (N08 or N19).
     let in_record = |system: System| {
         let place = RECORD_SYSTEM_ORDER
             .iter()
@@ -1231,6 +1230,10 @@ fn check_spp_304(run: &SppRunRecord, nav_run: &NavRun, systems: &[System], shown
     assert!(
         as_record_count(nav.glonass_ephemerides().len()) == in_record(System::Glonass),
         "M0C the reader does not keep every GLONASS record"
+    );
+    assert!(
+        as_record_count(nav.sbas_ephemerides().len()) == in_record(System::Sbas),
+        "M0H the reader does not keep every SBAS record"
     );
     assert!(
         convbin::unique_gps_toe(nav.ephemerides()),
@@ -1434,9 +1437,9 @@ const RUN_8: SppRunRecord = SppRunRecord {
     pos_relative: local_record::spp_all_305nav_pos_relative,
 };
 
-/// A copy of the store of the reader, made with `Navigation::new` and `insert_glonass`; with
-/// `keep_dtaun` false every GLONASS record has `dtaun` `None`, as in a file below 3.05 (C
-/// then takes 0 as the group delay, `src/pntpos.c:86`).
+/// A copy of the store of the reader, made with `Navigation::new`, `insert_glonass` and
+/// `insert_sbas`; with `keep_dtaun` false every GLONASS record has `dtaun` `None`, as in a
+/// file below 3.05 (C then takes 0 as the group delay, `src/pntpos.c:86`).
 fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
     let mut rebuilt = Navigation::new(nav.ephemerides().to_vec(), nav.klobuchar().copied());
     for record in nav.glonass_ephemerides() {
@@ -1445,6 +1448,9 @@ fn rebuilt_store(nav: &Navigation, keep_dtaun: bool) -> Navigation {
             record.dtaun = None;
         }
         rebuilt.insert_glonass(record);
+    }
+    for record in nav.sbas_ephemerides() {
+        rebuilt.insert_sbas(record.clone());
     }
     rebuilt
 }

@@ -888,8 +888,10 @@ fn g13_record(id: &str) -> String {
 // Unknown satellites. C `readrnxnavb` gives the id `C57` and `R28` the number 0 and takes
 // the length of the letter (`src/rinex.c:1425-1430`): `R` the GLONASS length, `C` the
 // Kepler length. The record is read over and the next one is read (and not the next line).
-// The BeiDou numbers of C are 1 to 50 and the GLONASS ones 1 to 27. A record of an SBAS
-// satellite (the letter `S`, 15 values) and of a LEO letter is read over the same way.
+// The BeiDou numbers of C are 1 to 50 and the GLONASS ones 1 to 27. The id `S59` is read
+// over the same way: C `satid2no` gives SBAS 159 (`prn+=100`, `src/rtkcmn.c:497`), which is
+// not a satellite (SBAS 120 to 158), so the letter `S` gives 15 values (`src/rinex.c:1428`)
+// and `decode_seph` drops the record (`src/rinex.c:1375-1378`). A LEO letter too.
 #[test]
 fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
     let glonass = glonass_values(172800.0, 0.0, 1.0);
@@ -898,7 +900,7 @@ fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
         g13_record("C57"),
         record3("R28", "2026 10 27 00 15 00", &glonass),
         g13_record("L01"),
-        record3("S20", "2026 10 27 00 15 00", &glonass[..15]),
+        record3("S59", "2026 10 27 00 15 00", &glonass[..15]),
         g13_record("G13"),
         record3("R05", "2026 10 27 00 15 00", &glonass),
     ]
@@ -911,6 +913,7 @@ fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
         nav.glonass_ephemerides()[0].satellite,
         sat(System::Glonass, 5)
     );
+    assert!(nav.sbas_ephemerides().is_empty());
 
     // A record that is cut off is an error with the line of its first line, also when its
     // satellite is not known.
@@ -920,13 +923,16 @@ fn unknown_satellites_are_read_over_and_the_next_record_is_read() {
 }
 
 // SBAS. C reads an SBAS record of RINEX 3 (the letter `S`, 15 values, 3 lines after the
-// first) into `seph` (`src/rinex.c:1467-1471`); this reader reads it over (known difference
-// D10 of `rtklib2_formats::rinex::read_nav`). The file type `H` of RINEX 2 (`readrnxfp`,
-// `src/rinex.c:1669`) has the same records with the PRN of 2 digits. Both are followed by a
-// good record.
+// first) with `decode_seph` into `seph` (`src/rinex.c:1367-1398`, `:1467-1471`). The file
+// type `H` of RINEX 2 (`readrnxfp`, `src/rinex.c:1669`) has the same records with the PRN
+// of 2 digits; the satellite is that PRN plus 100 (`src/rinex.c:1436`). Both are followed
+// by a good record. The SBAS values have the places of the GLONASS ones: time of the frame
+// 2, health 6, URA 10 (`src/rinex.c:1385`, `:1394-1395`). Expected values by hand from
+// these C lines.
 #[test]
-fn sbas_records_are_read_over() {
-    let sbas = glonass_values(0.0, 0.0, 0.0);
+fn sbas_records_are_kept() {
+    // Time of the frame: Tuesday 00:14:00 of the GPS week of the time of clock.
+    let sbas = glonass_values(173640.0, 2.0, 3.0);
     let text = [
         header3("3.04"),
         record3("S20", "2026 10 27 00 15 00", &sbas[..15]),
@@ -936,6 +942,18 @@ fn sbas_records_are_read_over() {
     let nav = parse(&text).expect("file reads");
     assert_eq!(nav.ephemerides().len(), 1);
     assert!(nav.glonass_ephemerides().is_empty());
+    assert_eq!(nav.sbas_ephemerides().len(), 1);
+    let seph = &nav.sbas_ephemerides()[0];
+    assert_eq!(seph.satellite, sat(System::Sbas, 120));
+    assert_eq!(seph.t0, calendar([2026.0, 10.0, 27.0, 0.0, 15.0, 0.0]));
+    assert_eq!(seph.tof, calendar([2026.0, 10.0, 27.0, 0.0, 14.0, 0.0]));
+    assert_eq!((seph.af0, seph.af1), (1.0e-4, 2.0e-12));
+    assert_eq!(seph.position, [1.0e7, 2.0e7, 3.0e6]);
+    assert_eq!(seph.velocity, [1.0e3, -1.0e3, 5.0e2]);
+    assert_eq!(seph.acceleration, [0.0; 3]);
+    // `uraindex` of 3.0: the first value of `ura_eph` at or above it is 3.4, index 1
+    // (`src/rinex.c:141`, `:209-213`).
+    assert_eq!((seph.svh, seph.sva), (2, 1));
 
     let text = [
         version_line("2.10", "H: SBAS NAV DATA"),
@@ -946,6 +964,33 @@ fn sbas_records_are_read_over() {
     .concat();
     let nav = parse(&text).expect("H file reads");
     assert!(nav.ephemerides().is_empty() && nav.glonass_ephemerides().is_empty());
+    let satellites: Vec<Satellite> = nav.sbas_ephemerides().iter().map(|e| e.satellite).collect();
+    assert_eq!(
+        satellites,
+        Vec::from([sat(System::Sbas, 120), sat(System::Sbas, 121)])
+    );
+}
+
+// K7 for an SBAS record: a negative health (value 6, line 2 of the record) and a time of
+// the frame above 1e9 s (value 2, line 1) give an error with the line. C stores a negative
+// `svh` as it is (`src/rinex.c:1394`), and `gpst2time` replaces such a time by 0.0
+// (`src/rtkcmn.c:1676`).
+#[test]
+fn sbas_record_errors_follow_k7() {
+    for (values, line) in [
+        (glonass_values(0.0, -1.0, 0.0), 4),
+        (glonass_values(2.0e9, 0.0, 0.0), 3),
+    ] {
+        let text = [
+            header3("3.04"),
+            record3("S20", "2026 10 27 00 15 00", &values[..15]),
+        ]
+        .concat();
+        assert!(
+            matches!(parse(&text), Err(Error::Record { line: l, .. }) if l == line),
+            "line {line}"
+        );
+    }
 }
 
 // RINEX 2 `N` PRN 95 is the QZSS satellite with the PRN 195 (`93<=prn&&prn<=97`,
@@ -1466,22 +1511,31 @@ fn file_types_and_the_system_letter() {
         assert_eq!(nav.ephemerides()[0].satellite, expected, "letter {letter}");
     }
     // A RINEX 2 `N` file with the system letter S (SBAS) has the PRN and records of 15
-    // values. The PRN is 20: C `satno(SYS_SBS,prn+100)` (`src/rinex.c:1436`) gives SBAS 120,
-    // which is valid (`MINPRNSBS` is 120, `src/rtklib.h:244`), so C keeps the record in
-    // `seph` (`src/rinex.c:1467-1471`) and this reader keeps none (known difference D10).
-    // With the PRN 1 C would drop it too (`satno` gives 0 and `decode_seph` returns 0,
-    // `src/rinex.c:1375`), and the case would not show the difference. The same holds for
-    // `S20` and the PRNs 20 and 21 of the `H` file in `sbas_records_are_read_over`: all
-    // three are valid SBAS satellites in C, so those cases show the difference. No error
-    // follows.
-    let sbas = record_text(
-        "20 05  4  2  0  0  0.0",
-        3,
-        &glonass_values(900.0, 0.0, 1.0),
-    );
-    let text = [header("2.11", "N: SBAS NAV DATA    S"), sbas].concat();
-    let nav = parse(&text).expect("SBAS file reads");
-    assert!(nav.ephemerides().is_empty() && nav.glonass_ephemerides().is_empty());
+    // values. C `satno(SYS_SBS,prn+100)` (`src/rinex.c:1436`) gives SBAS 120 for the PRN 20
+    // (`MINPRNSBS` is 120, `src/rtklib.h:244`), and C keeps the record in `seph`
+    // (`src/rinex.c:1467-1471`). The PRN 1 gives 101, not a satellite: `satno` gives 0 and
+    // `decode_seph` drops the record (`src/rinex.c:1375-1378`). No error follows.
+    for (prn, kept) in [
+        ("20", Vec::from([sat(System::Sbas, 120)])),
+        (" 1", Vec::new()),
+    ] {
+        let sbas = record_text(
+            &format!("{prn} 05  4  2  0  0  0.0"),
+            3,
+            &glonass_values(900.0, 0.0, 1.0),
+        );
+        let text = [header("2.11", "N: SBAS NAV DATA    S"), sbas].concat();
+        let nav = parse(&text).expect("SBAS file reads");
+        assert!(nav.ephemerides().is_empty() && nav.glonass_ephemerides().is_empty());
+        let satellites: Vec<Satellite> =
+            nav.sbas_ephemerides().iter().map(|e| e.satellite).collect();
+        assert_eq!(satellites, kept, "PRN {prn}");
+        // `adjweek` (`src/rinex.c:161-167`): 900 s in the week of the Saturday `toc` is more
+        // than half a week before it, so `tof` is one week later.
+        let tofs: Vec<Time> = nav.sbas_ephemerides().iter().map(|e| e.tof).collect();
+        let tof = calendar([2005.0, 4.0, 3.0, 0.0, 15.0, 0.0]);
+        assert_eq!(tofs, vec![tof; kept.len()], "PRN {prn}");
+    }
     // RINEX 2 N file with the system letter M: records are read and not kept.
     let mixed = [header("2.11", "N: GPS NAV DATA     M"), gps.clone()].concat();
     let nav = parse(&mixed).expect("file reads");

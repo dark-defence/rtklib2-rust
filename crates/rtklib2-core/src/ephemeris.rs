@@ -5,11 +5,13 @@
 //! [`Ephemeris`] serves the systems with a Kepler orbit: GPS, Galileo, BeiDou, QZSS and
 //! NavIC. [`GlonassEphemeris`] serves GLONASS, whose orbit is found by numerical
 //! integration. [`SbasEphemeris`] is the SBAS record of message type 9; the container
-//! and the orbit functions do not take it. The container keeps the C rules for sorting,
-//! choosing a record (`cmpeph`, `seleph`, `cmpgeph`, `selgeph`) and for the group delay
-//! and the channel of a satellite (`gettgd`, `sat2freq`). It removes duplicates by one
-//! key rule for each kind of record (known difference D11, see [`Navigation::new`] and
-//! [`Navigation::insert_glonass`]). For SBAS the functions give `None`.
+//! keeps it ([`Navigation::insert_sbas`]), the orbit functions do not take it. The
+//! container keeps the C rules for sorting, choosing a record (`cmpeph`, `seleph`,
+//! `cmpgeph`, `selgeph`, `cmpseph`) and for the group delay and the channel of a
+//! satellite (`gettgd`, `sat2freq`). It removes duplicates by one key rule for each kind
+//! of record (known difference D11, see [`Navigation::new`],
+//! [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]). For SBAS the functions
+//! give `None`.
 
 mod glonass;
 mod sbas;
@@ -600,6 +602,11 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// [`Navigation::glonass_ephemerides`], [`Navigation::select_glonass`] and
 /// [`Navigation::glonass_channel`].
 ///
+/// SBAS records are a third list, [`SbasEphemeris`], with the order of C `cmpseph` and the
+/// duplicate key of C `uniqseph`: [`Navigation::insert_sbas`] and
+/// [`Navigation::sbas_ephemerides`]. [`Navigation::select`] and
+/// [`Navigation::satellite_state`] use no SBAS record.
+///
 /// The example builds the record of GPS satellite 3 from the navigation file
 /// `testdata/rinex/07590920.05n` (lines 21 to 28) and gets the satellite state for
 /// the epoch 2005/04/02 00:00:00 with a pseudorange of 24767686.375 m. The expected
@@ -665,6 +672,7 @@ pub fn sisa_variance(index: u8) -> f64 {
 pub struct Navigation {
     ephemerides: Vec<Ephemeris>,
     glonass: Vec<GlonassEphemeris>,
+    sbas: Vec<SbasEphemeris>,
     klobuchar: Option<Klobuchar>,
 }
 
@@ -746,8 +754,24 @@ fn glonass_duplicate_key(eph: &GlonassEphemeris) -> (Satellite, i64, u32) {
     (eph.satellite, eph.toe.secs(), eph.svh)
 }
 
+/// Order of two SBAS records as C `cmpseph` (`src/rtkcmn.c:3046-3051`): whole seconds
+/// of `tof`, then of `t0`, then the satellite.
+fn compare_sbas(a: &SbasEphemeris, b: &SbasEphemeris) -> Ordering {
+    a.tof
+        .secs()
+        .cmp(&b.tof.secs())
+        .then_with(|| a.t0.secs().cmp(&b.t0.secs()))
+        .then_with(|| a.satellite.cmp(&b.satellite))
+}
+
+/// The key that makes two SBAS records duplicates (known difference D11): the satellite
+/// and the whole seconds of `t0`. C: `src/rtkcmn.c:3065-3066`.
+fn sbas_duplicate_key(eph: &SbasEphemeris) -> (Satellite, i64) {
+    (eph.satellite, eph.t0.secs())
+}
+
 /// Sorts `records` with `compare` (a stable sort) and removes every record whose `key`
-/// a record before it has. Used for both kinds of records.
+/// a record before it has. Used for every kind of record.
 fn sort_unique<T, K: Ord>(
     records: &mut Vec<T>,
     compare: impl Fn(&T, &T) -> Ordering,
@@ -819,8 +843,9 @@ impl Navigation {
     /// Galileo, the same set. Of two duplicates the one that sorts first stays: the one
     /// with the earlier `ttr`.
     ///
-    /// An empty list is allowed. The container made here holds no GLONASS record; they
-    /// are added with [`Navigation::insert_glonass`].
+    /// An empty list is allowed. The container made here holds no GLONASS and no SBAS
+    /// record; they are added with [`Navigation::insert_glonass`] and
+    /// [`Navigation::insert_sbas`].
     ///
     /// Known difference D11 from C. C `uniqeph` sorts all records of all satellites in
     /// one list and compares each record only with the last record that it kept
@@ -850,6 +875,7 @@ impl Navigation {
         Navigation {
             ephemerides,
             glonass: Vec::new(),
+            sbas: Vec::new(),
             klobuchar,
         }
     }
@@ -907,10 +933,33 @@ impl Navigation {
         );
     }
 
+    /// Adds one SBAS record. It goes to its place in the order of C `cmpseph`
+    /// (`src/rtkcmn.c:3046-3051`): whole seconds of `tof`, then of `t0`, then the
+    /// satellite. A record goes after the records with an equal sort key.
+    ///
+    /// Known difference K9 from C. C `cmpseph` casts the difference of the seconds of `tof`
+    /// (and of `t0`) to `int` (`src/rtkcmn.c:3048-3049`), which wraps for a difference of
+    /// 2^31 s or more, and C sorts with `qsort`, which is not stable
+    /// (`src/rtkcmn.c:3062`). This code compares the seconds exactly and keeps the order of
+    /// the input for equal sort keys.
+    ///
+    /// A record is a duplicate of a held record when both have the same satellite and the
+    /// same whole seconds of `t0`; of the two, the one that sorts first stays (the one with
+    /// the earlier `tof`), and for equal sort keys the one that was added first. This is
+    /// known difference D11 of [`Navigation::new`] with the key of C `uniqseph`. C
+    /// `uniqseph` compares each record only with the last record that it kept
+    /// (`src/rtkcmn.c:3064-3069`); two duplicates with any record between them that C kept
+    /// both stay in C, and only the earlier one stays here.
+    ///
+    /// [`Navigation::satellite_state`] uses no SBAS record.
+    pub fn insert_sbas(&mut self, ephemeris: SbasEphemeris) {
+        insert_unique(&mut self.sbas, ephemeris, compare_sbas, sbas_duplicate_key);
+    }
+
     /// Adds all records of `other` with the rules of [`Navigation::new`]: the result is
     /// the list that `new` makes from the records of `self` followed by those of `other`.
-    /// The GLONASS records are joined the same way, with the rule of
-    /// [`Navigation::insert_glonass`].
+    /// The GLONASS and the SBAS records are joined the same way, with the rules of
+    /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`].
     /// The Klobuchar parameters of `other` replace those of `self` when `other` has
     /// some; otherwise `self` keeps its own.
     ///
@@ -929,6 +978,10 @@ impl Navigation {
         all.extend(other.glonass);
         sort_unique(&mut all, compare_glonass, glonass_duplicate_key);
         self.glonass = all;
+        let mut all = core::mem::take(&mut self.sbas);
+        all.extend(other.sbas);
+        sort_unique(&mut all, compare_sbas, sbas_duplicate_key);
+        self.sbas = all;
         if other.klobuchar.is_some() {
             self.klobuchar = other.klobuchar;
         }
@@ -942,6 +995,11 @@ impl Navigation {
     /// The GLONASS records after sorting and removal of duplicates.
     pub fn glonass_ephemerides(&self) -> &[GlonassEphemeris] {
         &self.glonass
+    }
+
+    /// The SBAS records after sorting and removal of duplicates.
+    pub fn sbas_ephemerides(&self) -> &[SbasEphemeris] {
+        &self.sbas
     }
 
     /// The Klobuchar ionosphere parameters, when known.
@@ -3374,6 +3432,64 @@ mod tests {
                 "{taun}"
             );
         }
+    }
+
+    /// An SBAS record of the SBAS satellite `prn` with `af0` as its id.
+    fn sbas_plain(prn: u8, id: u8, t0: Time, tof: Time) -> SbasEphemeris {
+        SbasEphemeris {
+            satellite: Satellite::new(System::Sbas, prn).unwrap(),
+            t0,
+            tof,
+            sva: 0,
+            svh: 0,
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            acceleration: [0.0; 3],
+            af0: f64::from(id),
+            af1: 0.0,
+        }
+    }
+
+    fn sbas_ids(nav: &Navigation) -> Vec<f64> {
+        nav.sbas_ephemerides().iter().map(|e| e.af0).collect()
+    }
+
+    /// Source `cmpseph` and `uniqseph`, `src/rtkcmn.c:3046-3081`: the sort is by whole
+    /// seconds of `tof`, then of `t0`, then the satellite; a record with the satellite and the
+    /// whole seconds of `t0` of a record before it is a duplicate. Record 1 has the smaller
+    /// `t0` and the larger `tof` than record 2. Records 3 and 4 have an equal `tof` and `t0`.
+    /// Record 7 has the `tof` of records 3 and 4, a smaller `t0` and a larger satellite, so
+    /// only `t0` puts it before them. Record 5 is a duplicate of 3 (`t0` 0.5 s later) with a
+    /// later `tof`; record 6 is a duplicate of 2 with an earlier `tof`. Each order of the
+    /// input and a merge of two parts give the same list. Expected values by hand from
+    /// these C lines.
+    #[test]
+    fn sbas_sort_and_duplicates_follow_cmpseph_and_uniqseph() {
+        let records = [
+            sbas_plain(129, 1, week_time(100.0), week_time(1000.0)),
+            sbas_plain(129, 2, week_time(200.0), week_time(900.0)),
+            sbas_plain(137, 3, week_time(300.0), week_time(1100.0)),
+            sbas_plain(133, 4, week_time(300.0), week_time(1100.0)),
+            sbas_plain(137, 5, week_time(300.5), week_time(1200.0)),
+            sbas_plain(129, 6, week_time(200.0), week_time(800.0)),
+            sbas_plain(158, 7, week_time(250.0), week_time(1100.0)),
+        ];
+        let by_insert = |records: &[SbasEphemeris]| {
+            let mut nav = Navigation::new(Vec::new(), None);
+            for record in records {
+                nav.insert_sbas(record.clone());
+            }
+            nav
+        };
+        let expected = Vec::from([6.0, 1.0, 7.0, 4.0, 3.0]);
+        assert_eq!(sbas_ids(&by_insert(&records)), expected);
+        let mut reversed = records.clone();
+        reversed.reverse();
+        assert_eq!(sbas_ids(&by_insert(&reversed)), expected);
+        let (first, second) = records.split_at(3);
+        let mut joined = by_insert(first);
+        joined.merge(by_insert(second));
+        assert_eq!(sbas_ids(&joined), expected);
     }
 
     /// Source `cmpgeph` and `uniqgeph`, `src/rtkcmn.c:3008-3033`: the sort is by whole
