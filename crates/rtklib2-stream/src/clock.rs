@@ -10,11 +10,11 @@
 //! Known difference KD-CK2: the source of [`Clock::tick`]. C on macOS reads the tick
 //! from `gettimeofday` (`src/rtkcmn.c` lines 2059-2060), as the define of
 //! `_POSIX_C_SOURCE` (line 146) hides `CLOCK_MONOTONIC_RAW` there. The define
-//! `_DARWIN_C_SOURCE` of `src/rtklib.h` comes only after `<time.h>` is included
-//! (line 152), so it does not show the name. The tick is the whole UTC milliseconds
-//! since 1970 of the system clock, cut to 32 bits. The tick here is the same on
-//! Apple systems. Elsewhere C reads `CLOCK_MONOTONIC_RAW`, the time since boot
-//! (lines 2051-2052; Linux), or `timeGetTime`, the time since the start of the
+//! `_DARWIN_C_SOURCE` of `src/rtklib.h` comes only after `src/rtkcmn.c` includes
+//! `<time.h>` (line 152), so it does not show the name. The tick is the whole UTC
+//! milliseconds since 1970 of the system clock, cut to 32 bits. The tick here is the
+//! same on Apple systems. Elsewhere C reads `CLOCK_MONOTONIC_RAW`, the time since
+//! boot (lines 2051-2052; Linux), or `timeGetTime`, the time since the start of the
 //! system (line 2044; Windows). There the tick here is the whole UTC milliseconds
 //! since 1970 at the creation of the clock plus the monotonic time of the Rust
 //! standard library since then, cut to 32 bits, so the start tick in the header of a
@@ -207,8 +207,9 @@ fn since_unix_epoch() -> Option<Duration> {
 /// The whole milliseconds of `since_unix`, a time since 1970 (C
 /// `tv.tv_sec*1000u+tv.tv_usec/1000u`, `src/rtkcmn.c` line 2060, before the cut to
 /// 32 bits), or 0 for `None`. The only place that makes the origin of a tick
-/// (KD-CK2). A system clock before 1970 gives the tick 0 here; C would give the
-/// negative milliseconds cut to 32 bits.
+/// (KD-CK2). A system clock before 1970 gives 0 here: on Apple systems the tick then
+/// stays 0, where C on macOS gives the negative milliseconds cut to 32 bits;
+/// elsewhere the tick counts from 0.
 fn unix_ms(since_unix: Option<Duration>) -> u64 {
     since_unix.map_or(0, |duration| {
         u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
