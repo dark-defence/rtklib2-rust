@@ -130,6 +130,9 @@ struct Collected {
     galileo: Option<[f64; 3]>,
     /// The first time of the stream (C `str->tstart`), where pass 2 starts.
     first_time: Option<Time>,
+    /// C `obs.flag` 5 at the end of pass 1: the last time mark message had a new falling
+    /// edge.
+    time_mark_pending: bool,
 }
 
 impl Collected {
@@ -222,6 +225,7 @@ fn collect(
         klobuchars: Klobuchars::default(),
         galileo: None,
         first_time: None,
+        time_mark_pending: false,
     };
     for &(slot_number, channel) in &options.glonass_channels {
         let slot = usize::from(slot_number).checked_sub(1);
@@ -234,8 +238,14 @@ fn collect(
         while let Some(events) = stream.next()? {
             let time = stream.time();
             for event in &events {
-                if let RawEvent::Navigation(navigation) = event {
-                    collected.take_navigation(navigation);
+                match event {
+                    RawEvent::Navigation(navigation) => collected.take_navigation(navigation),
+                    // C decodes the message before the tests of the start and end time
+                    // (src/convrnx.c:774-776); pass 1 never clears the flag.
+                    RawEvent::TimeMark(mark) => {
+                        collected.time_mark_pending = mark.falling_edge.is_some();
+                    }
+                    RawEvent::Epoch(_) => {}
                 }
             }
             let stop = reached_end(time, options.end, options.tolerance);
@@ -576,6 +586,10 @@ pub struct ScanResult {
     first_time: Option<Time>,
     /// For each input: whether pass 1 found data in it (C `mask`).
     pub(super) with_data: Vec<bool>,
+    /// C `obs.flag` 5 at the end of pass 1: the last UBX-TIM-TM2 message had a new falling
+    /// edge. Pass 2 starts with it, as `init_raw` does not reset the flag
+    /// (`src/rcvraw.c:1351-1356`, `src/convrnx.c:1371-1372`).
+    pub(super) time_mark_pending: bool,
 }
 
 impl ScanResult {
@@ -694,6 +708,7 @@ pub fn scan(
         format,
         first_time: collected.first_time,
         with_data: collected.with_data,
+        time_mark_pending: collected.time_mark_pending,
     })
 }
 

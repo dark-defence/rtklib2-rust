@@ -13,6 +13,11 @@
 //!
 //! - KD-CW2. A write error of an output, also of the SBAS log, stops pass 2 with
 //!   [`crate::Error::Io`]. C ignores the errors of `fprintf` and goes on.
+//! - KD-CW3. With [`ConvertOptions::sort_satellites`] the time mark record holds the mark
+//!   of the last UBX-TIM-TM2 message, as without the option. C keeps the mark in the first
+//!   slot of the observation data and the sort moves it with its satellite
+//!   (`src/rcv/ublox.c:1351-1355`, `src/convrnx.c:1083-1085`), so C writes the mark of an
+//!   older message or none.
 //!
 //! The time of an SBAS message, so the time of week of its log line and the `tof` of its
 //! record, comes from the decoder: KD-UD1 of [`crate::ubx::decoder`].
@@ -35,11 +40,11 @@ use super::scan::ScanResult;
 use super::screen::{is_handover_duplicate, reached_end, screen_time, screent};
 use crate::Error;
 use crate::navmsg::NavEvent;
-use crate::raw::RawEvent;
+use crate::raw::{RawEvent, TimeMark};
 use crate::rinex::header_text::VERSION_2_LAST;
 use crate::rinex::{
     NavFileKind, NavHeader, ObsHeader, write_ephemeris, write_glonass_ephemeris, write_nav_header,
-    write_obs_epoch, write_obs_header,
+    write_obs_epoch_with_mark, write_obs_header,
 };
 use crate::ubx::rawx::LLI_SLIP;
 
@@ -136,15 +141,34 @@ pub struct WriteCounts {
     pub navigation: Vec<usize>,
     /// C `n[8]`: the lines of the SBAS message log; 0 when there is no log.
     pub sbas_log: usize,
+    /// C `n[10]` (status letter `T`, `src/convrnx.c:1088-1090`): the epochs that went to
+    /// the writer with the event flag 5, also when the writer wrote no record (mark more
+    /// than 60 s from the epoch, no satellite written, or the flag that pass 1 left).
+    pub time_marks: usize,
+}
+
+/// The time mark that waits for the next epoch. C keeps it in `raw->obs`: the event
+/// flag, and the event time and the time valid bit of the first slot
+/// (`src/rcv/ublox.c:1351-1357`).
+#[derive(Default)]
+struct MarkState {
+    /// C `obs.flag` 5.
+    flag: bool,
+    /// The last mark with a falling edge; `None` is the event time 0 of `init_raw`
+    /// (`src/rcvraw.c:1356`).
+    mark: Option<TimeMark>,
+    /// C count of event epochs, status letter `T` (`src/convrnx.c:1088-1090`).
+    count: usize,
 }
 
 /// The state of the observation output: the slips that wait, the time of the last epoch
-/// for the guard of a hand-over (`tend`) and the count.
+/// for the guard of a hand-over (`tend`), the count and the time mark that waits.
 #[derive(Default)]
 struct ObsState {
     slips: Slips,
     guard: Option<Time>,
     count: usize,
+    marks: MarkState,
 }
 
 /// Writes one epoch to the observation file. C: `convobs`, `src/convrnx.c:1038-1098`:
@@ -152,7 +176,9 @@ struct ObsState {
 /// it moves the guard time (`1051-1052`), the guard time is set before the screen
 /// (`1052`), the slips are saved before the screen and restored after it (`1055-1060`),
 /// the satellites are sorted with the option (`1083-1085`) and the count grows for every
-/// epoch that is written (`1097`).
+/// epoch that is written (`1097`). With the event flag set, the epoch goes to the writer
+/// with the time mark, and the count of event epochs grows, also when the writer writes no
+/// record (`1087-1092`).
 fn convert_epoch(
     options: &ConvertOptions,
     format: InputFormat,
@@ -183,8 +209,13 @@ fn convert_epoch(
         sort_satellites(&mut epoch);
     }
     let mut text = String::new();
-    write_obs_epoch(&mut text, header, &epoch)?;
+    let mark = state.marks.mark.filter(|_| state.marks.flag);
+    write_obs_epoch_with_mark(&mut text, header, &epoch, mark.as_ref())?;
     sink.write_all(text.as_bytes())?;
+    if state.marks.flag {
+        state.marks.count += 1;
+        state.marks.flag = false;
+    }
     state.count += 1;
     Ok(())
 }
@@ -225,6 +256,10 @@ fn write_headers(
 /// navigation file of the version (C `convsbs`, `src/convrnx.c:1194-1241`). After a write
 /// error the outputs hold the text written so far; at the end they are flushed. The
 /// counts say which files C removes (see [`WriteCounts`]).
+///
+/// A UBX-TIM-TM2 time mark goes to the writer with the next epoch that passes the guard
+/// and the screen (C `obs.flag`, `src/rcv/ublox.c:1351-1357`, `src/convrnx.c:1087-1092`);
+/// pass 2 starts with the flag that pass 1 left (`src/convrnx.c:1371-1372`).
 ///
 /// # Errors
 ///
@@ -270,6 +305,8 @@ pub fn write_rinex(
     write_headers(scan, observation.as_deref_mut(), &mut targets)?;
 
     let mut state = ObsState::default();
+    // The flag of pass 1 stays (src/rcvraw.c:1351-1356, src/convrnx.c:1371-1372).
+    state.marks.flag = scan.time_mark_pending;
     let mut sbas = SbasState::default();
     let mut stream = InputStream::new(format, options);
     stream.set_time(scan.first_time()); // src/convrnx.c:1357
@@ -311,7 +348,16 @@ pub fn write_rinex(
                     RawEvent::Navigation(event) => {
                         convert_navigation(options, &mut targets, current, &event)?;
                     }
-                    RawEvent::TimeMark(_) => {}
+                    RawEvent::TimeMark(mark) => {
+                        // C `decode_timtm2`, `src/rcv/ublox.c:1346-1357`; also with no
+                        // observation output, as `convobs` returns at `1046` and keeps it.
+                        if mark.falling_edge.is_some() {
+                            state.marks.flag = true;
+                            state.marks.mark = Some(mark);
+                        } else {
+                            state.marks.flag = false;
+                        }
+                    }
                 }
             }
         }
@@ -330,6 +376,7 @@ pub fn write_rinex(
         observation: state.count,
         navigation: targets.iter().map(|target| target.count).collect(),
         sbas_log: sbas.log_count,
+        time_marks: state.marks.count,
     })
 }
 
