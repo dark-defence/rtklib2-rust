@@ -28,6 +28,10 @@
 //!   an output or log, which makes it with `::T` and removes it without (lines
 //!   628-674). A removal clashes only with the files opened before it: a later
 //!   stream or log that names the removed file makes it again, as in C.
+//!   The port refuses such a clash on every system. Where the system lets a program
+//!   remove a file that is open (POSIX systems such as Linux and macOS), C removes the
+//!   file of the earlier stream or log at the open of the later one (line 672) while
+//!   the earlier stream still writes or reads it, and the file is gone after the run.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits
