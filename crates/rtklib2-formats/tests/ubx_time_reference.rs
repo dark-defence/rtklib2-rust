@@ -16,14 +16,25 @@ mod common;
 mod convbin;
 
 use convbin::{
-    FileInput, at, line_of, log_difference, nav_file_difference, obs_file_difference, run_options,
-    stored_text, written_files_of,
+    Bytes, FileInput, at, line_of, log_difference, nav_file_difference, obs_file_difference,
+    run_options, stored_text, written_files_of,
 };
 use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
 use rtklib2_formats::rinex::NavFileKind;
 
 /// The path text of the input of the C runs, as the header comment `log:` has it.
 const LOG_NAME: &str = "testdata/raw/ubx_20080526_nav.ubx";
+
+/// The byte of the copy where the input of run n3 starts: the first UBX-RXM-SFRB frame
+/// (SBAS PRN 129), followed by a NAV-TIMEGPS frame and then by the second SBAS frame
+/// (`tail -c +917`, section 25 of `commands.txt`, counted from 1), so that two SBAS
+/// messages come before the first epoch, with a NAV-TIMEGPS frame between them.
+const N3_START: usize = 916;
+
+/// The byte of the copy where the input of run n4 starts: the second UBX-RXM-SFRB frame
+/// (SBAS PRN 137), followed by a NAV-SOL frame and then by no message of type 1 or more
+/// before the next epoch (`tail -c +991`, section 25 of `commands.txt`, counted from 1).
+const N4_START: usize = 990;
 
 /// The changed copy of the public log as the input of the C runs.
 fn nav_copy() -> FileInput {
@@ -111,4 +122,33 @@ fn public_nav_time_files_equal_c() {
         written.log.as_deref().unwrap(),
     );
     assert_counts("n2", &written, (24, 0, 44));
+}
+
+/// Check against C, runs n3 and n4: the input starts at an SBAS RXM-SFRB frame, before the
+/// first epoch.
+///
+/// n3 starts at the first RXM-SFRB frame. C has no time yet and gives no SBAS message
+/// (`src/sbas.c:912`). The next frame, a NAV-TIMEGPS frame, gives the time 05:59:27.000;
+/// the next SBAS message has it, sets the stream time and so the start time of pass 2
+/// (`src/convrnx.c:283-284`, `298-300`), which gives it to the first SBAS frame at the
+/// file open (`src/convrnx.c:322`): the log has 156 lines, the first two of second
+/// 107967.
+///
+/// n4 starts at the second RXM-SFRB frame. The NAV-SOL frame after it sets the decoder
+/// time, but no message of type 1 or more follows before the next epoch, so the start
+/// time of pass 2 is that epoch: the log has 157 lines, the first of second 107966.
+#[test]
+fn public_nav_time_before_the_first_epoch_equals_c() {
+    let bytes = std::fs::read(common::testdata("raw/ubx_20080526_nav.ubx")).expect("the copy");
+    let mixed = [NavFileKind::Mixed];
+    for (run, start, file, log_lines) in [
+        ("n3", N3_START, "ubx_20080526_nav_n3.sbs", 156),
+        ("n4", N4_START, "ubx_20080526_nav_n4.sbs", 157),
+    ] {
+        let input = Bytes(bytes[start..].to_vec());
+        let inputs: [&dyn ConvertInput; 1] = [&input];
+        let written = written_files_of(&inputs, &run_options(304), &mixed, true);
+        assert_log_equal(run, file, written.log.as_deref().unwrap());
+        assert_counts(run, &written, (79, 20, log_lines));
+    }
 }
