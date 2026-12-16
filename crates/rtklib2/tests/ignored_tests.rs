@@ -243,3 +243,105 @@ fn ignored_tests_follow_the_registry() {
         lines.join("\n")
     );
 }
+
+/// Path of a made-up local data test and of a made-up receiver test.
+const LOCAL_PATH: &str = "crates/rtklib2-formats/tests/a.rs";
+const RECEIVER_PATH: &str = "crates/rtklib2-stream/tests/receiver.rs";
+
+/// Made-up sources that follow the registry: one test of each kind, and both variables.
+fn good_sources() -> Vec<(String, String)> {
+    let local = format!(
+        "// RTKLIB2_LOCAL_TESTDATA names the folder.\n#[test]\n#[ignore = \"local data\"]\nfn {LOCAL_TEST_NAME}one() {{}}\n"
+    );
+    let receiver = "// RTKLIB2_RECEIVER_PORT names the port.\n#[test]\n// A comment between.\n#[ignore = \"needs a receiver on a serial port\"]\nfn receiver_one() {}\n";
+    vec![
+        (LOCAL_PATH.to_string(), local),
+        (RECEIVER_PATH.to_string(), receiver.to_string()),
+    ]
+}
+
+/// The tags of the hits, in order.
+fn tags(hits: &[Hit]) -> Vec<&'static str> {
+    hits.iter().map(|h| h.tag).collect()
+}
+
+#[test]
+fn good_test_gives_no_hit() {
+    let (hits, counts) = check(&good_sources(), &KINDS);
+    assert_eq!(hits, Vec::new());
+    assert_eq!(counts, vec![1, 1]);
+}
+
+#[test]
+fn bare_ignore_is_refused() {
+    let mut sources = good_sources();
+    sources[0].1 = sources[0]
+        .1
+        .replace("#[ignore = \"local data\"]", "#[ignore]");
+    let (hits, _) = check(&sources, &KINDS);
+    assert_eq!(hits[0], Hit::new(LOCAL_PATH, 3, "I1", "#[ignore]"));
+    assert_eq!(tags(&hits), ["I1", "I5"]);
+}
+
+#[test]
+fn unknown_reason_is_refused() {
+    let mut sources = good_sources();
+    sources[0].1 = sources[0].1.replace("local data\"]", "slow\"]");
+    let (hits, _) = check(&sources, &KINDS);
+    assert_eq!(
+        hits[0],
+        Hit::new(LOCAL_PATH, 3, "I2", "#[ignore = \"slow\"]")
+    );
+    assert_eq!(tags(&hits), ["I2", "I5"]);
+}
+
+#[test]
+fn wrong_name_start_is_refused() {
+    let mut sources = good_sources();
+    sources[0].1 = sources[0].1.replace("local_one", "site_one");
+    let (hits, _) = check(&sources, &KINDS);
+    assert_eq!(hits, vec![Hit::new(LOCAL_PATH, 3, "I3", "site_one")]);
+}
+
+#[test]
+fn wrong_place_is_refused() {
+    let mut sources = good_sources();
+    sources[0].0 = "crates/rtklib2-core/tests/a.rs".to_string();
+    let (hits, _) = check(&sources, &KINDS);
+    let place = "crates/rtklib2-core/tests/a.rs";
+    assert_eq!(hits[0], Hit::new(place, 3, "I4", place));
+    assert_eq!(tags(&hits), ["I4", "I6"]);
+}
+
+#[test]
+fn unused_kind_is_reported() {
+    let mut sources = good_sources();
+    sources.truncate(1);
+    let (hits, counts) = check(&sources, &KINDS);
+    assert_eq!(counts, vec![1, 0]);
+    assert_eq!(
+        hits[0],
+        Hit::new("", 0, "I5", "needs a receiver on a serial port")
+    );
+}
+
+#[test]
+fn missing_variable_is_reported() {
+    let mut sources = good_sources();
+    sources[1].1 = sources[1]
+        .1
+        .replace("RTKLIB2_RECEIVER_PORT", "RTKLIB2_PORT");
+    let (hits, _) = check(&sources, &KINDS);
+    assert_eq!(hits, vec![Hit::new("", 0, "I6", "RTKLIB2_RECEIVER_PORT")]);
+}
+
+#[test]
+fn attribute_inside_a_string_is_not_read() {
+    let mut sources = good_sources();
+    sources[0]
+        .1
+        .push_str("let text = \"#[ignore] and #[ignore = \\\"slow\\\"]\";\n");
+    let (hits, counts) = check(&sources, &KINDS);
+    assert_eq!(hits, Vec::new());
+    assert_eq!(counts, vec![1, 1]);
+}
