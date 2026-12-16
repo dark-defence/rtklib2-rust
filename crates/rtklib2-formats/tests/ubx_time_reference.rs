@@ -18,6 +18,8 @@
 //! `testdata/reference/ubx_20080526_tm2_304.obs`, `_211.obs`, `_ti.obs`, `_sort.obs`; runs
 //! t1 to t6 in section 25 of `testdata/reference/commands.txt`). The options are those of
 //! `convbin` with no option but `-v`: code and phase, no ionosphere lines.
+//! One test reads the stored C files with time mark records through the RINEX observation
+//! reader of the library.
 
 mod common;
 mod convbin;
