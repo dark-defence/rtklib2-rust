@@ -5570,3 +5570,57 @@ Input
         sys.exit('a change has no record')
     open(dst, 'wb').write(bytes(out))
     # script ubx_halfc end
+
+Runs
+  Date of the runs: 2026-12-16. Platform: as section 3. Program: build of
+  section 10 ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The
+  working folder is the repository root. The program is called by absolute path.
+  <bin> and <out> are as in section 10. The input path is exactly the path written
+  below: convbin writes it into the header line "log:". A path of 61 or more
+  characters wraps that line and adds 81 bytes to a file, so the sizes below hold
+  for this path. With -o and -n given, convbin makes no other output name. h1 is
+  run u1 of section 19 plus -halfc.
+
+  h1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -halfc -o <out>/ubx_20080526_304_halfc.obs -n <out>/h1.nav testdata/raw/ubx_20080526.ubx
+  c0  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/ubx_20080526_halfc_base.obs -n <out>/c0.nav testdata/raw/ubx_20080526_halfc.ubx
+  c1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -halfc -o <out>/ubx_20080526_halfc_304.obs -n <out>/c1.nav testdata/raw/ubx_20080526_halfc.ubx
+  c2  <bin>/convbin -r ubx -v 3.04 -od -os -oi -halfc -te 2008/05/26 06:00:54.999 -o <out>/ubx_20080526_halfc_te.obs -n <out>/c2.nav testdata/raw/ubx_20080526_halfc.ubx
+  c3  <bin>/convbin -r ubx -v 3.04 -od -os -oi -halfc -ti 2 -o <out>/ubx_20080526_halfc_ti.obs -n <out>/c3.nav testdata/raw/ubx_20080526_halfc.ubx
+
+Stored files (size in bytes; the run time of each RINEX file is the time of the first
+run)
+  ubx_20080526_304_halfc.obs  196511
+  ubx_20080526_halfc_base.obs  22631
+  ubx_20080526_halfc_304.obs   22631
+  ubx_20080526_halfc_te.obs    17801
+  ubx_20080526_halfc_ti.obs    12247
+  Not stored: the navigation files and the logs.
+
+Status lines. As in section 19 (O, N):
+  h1  2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22
+  c0  2008/05/26 06:00:35-05/26 06:01:00: O=26 N=9
+  c1  2008/05/26 06:00:35-05/26 06:01:00: O=26 N=9
+  c2  2008/05/26 06:00:35-05/26 06:00:54: O=20 N=9
+  c3  2008/05/26 06:00:36-05/26 06:01:00: O=13 N=9
+
+Run time and GPS week. As in section 19: a second run gives RINEX files equal to the
+stored ones after the sed command of section 10 (cmp status 0). The files have only LF
+line ends. The week is 1481 while the clock of the computer is before GPS week 2504.
+
+Line templates. As u1 (version 3.04) in section 19, with the observation types C1C L1C.
+
+Facts of the runs (src/convrnx.c at the reference commit). The headers of runs with
+and without -halfc are equal except the run time.
+  h1 It differs from u1 in 11 lines (run time not counted): the LLI digit of L1C of
+     G26 at 06:00:43.999 to 06:00:53.999 (2 to blank, 3 to 1). This span ends with no
+     flag (stat 4, line 699), so no value changes. The later flags of G26 end with a
+     slip (line 679) or at the end of the file.
+  c1 It differs from c0 in 23 lines: 20 phases by +0.5 or -0.5 cycle, 2 lines of G15
+     with only the flag gone, and the field L1C of G26 at 06:00:49.999. There c0 has
+     no phase (the record has phase 0.0) and c1 has 0.500, because line 744 adds 0.5
+     with no test of a phase.
+  c2 The end time stops pass 1 before k 20 (line 776), so the span of G26 stays open.
+     It differs in 12 lines from the run with the same options and no -halfc.
+  c3 Pass 1 has no interval screen (lines 775 to 808), so the flag at k 20, which is
+     not written, still ends the span of G26. It differs in 11 lines from the run
+     with the same options and no -halfc, and has the field of G26 with 0.500.
