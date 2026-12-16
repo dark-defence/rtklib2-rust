@@ -229,12 +229,13 @@ mod tests {
     }
 
     /// Source: `satposs`, `src/ephemeris.c:818` and `825`: `ephclk` and `satpos` select the
-    /// record with `teph`, the selection time, not with the time of the observation. By hand:
-    /// the selection time t0 + 10 is 10 s from the early record (t0) and 246 s from the late
-    /// one (t0 + 256), so the early record wins; the observation time t0 + 250 is 250 s from
-    /// the early one and 6 s from the late one, so a selection with it would give the late
-    /// record. The records differ in the x position (1 and 2 m), which has no velocity and
-    /// no clock, so the state holds the position of the record that was chosen.
+    /// record with `teph`, the selection time, not with the time of the observation. By
+    /// hand: the selection time t0 + 10 is 10 s from the early record (t0) and 246 s from
+    /// the late one (t0 + 256), so the early record wins; the observation time t0 + 250 is
+    /// 250 s from the early one and 6 s from the late one, so a selection with it would
+    /// give the late record. The records differ in the x position (1 and 2 m), which has no
+    /// velocity and no clock, so the state holds the position of the record that was
+    /// chosen.
     #[test]
     fn state_selects_with_the_selection_time() {
         let t0 = at(100_000.0);
