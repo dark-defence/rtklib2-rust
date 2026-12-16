@@ -2695,4 +2695,100 @@ mod tests {
         let status = server.stop();
         assert_sums(&status, Some(1));
     }
+
+    // C run f1 (`commands.txt` section 21; `src/streamsvr.c` lines 703-708): the write of
+    // 0 bytes at the start is the first record of a time tag file, at position 0. Then
+    // come the 8 reads of 32768 bytes of the log (the buffer of `str2str`): 9 records.
+    #[test]
+    fn start_write_gives_the_tag_records_of_c_run_f1() {
+        use rtklib2_formats::timetag::{PositionSize, decode_record};
+        let dir = fresh("start-write-f1");
+        let log_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx");
+        let log = std::fs::read(&log_path).expect("log");
+        let input = log_path.to_str().expect("path text");
+        let (out4, out8) = (text(&dir, "out4.ubx::T"), text(&dir, "out8.ubx::T::P=8"));
+        let server = StreamServer::start(config(input, &[&out4, &out8])).expect("start");
+        wait_until("the log is read and written", || {
+            let status = server.status();
+            status.streams[0].message.as_deref() == Some("end of file")
+                && status.streams[1..]
+                    .iter()
+                    .all(|s| s.bytes_written == 262_144)
+        });
+        let _ = server.stop();
+        let positions = [
+            0, 32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144,
+        ];
+        for (name, size, len) in [
+            ("out4.ubx", PositionSize::Four, 148),
+            ("out8.ubx", PositionSize::Eight, 184),
+        ] {
+            assert_eq!(std::fs::read(dir.0.join(name)).unwrap(), log, "{name}");
+            let tag = std::fs::read(dir.0.join(format!("{name}.tag"))).unwrap();
+            assert_eq!(tag.len(), len, "{name}");
+            let found: Vec<u64> = tag[ENCODED_HEADER_LEN..]
+                .chunks(size.record_len())
+                .map(|bytes| decode_record(bytes, size).expect("record").position)
+                .collect();
+            assert_eq!(found, positions, "{name}");
+        }
+    }
+
+    // C lines 703-708, `src/stream.c` lines 726, 904, 911-917 and 924: the start write
+    // is the first write of the file, so the first data, 5 s later and in the next step
+    // of 3.6 s, makes the swap: `s_0000.ubx` stays empty and `s_0005.ubx` has the data.
+    #[test]
+    fn start_write_starts_the_swap_check() {
+        let dir = fresh("start-write-swap");
+        let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
+        let clock = Clock::manual(start.gps_to_utc(), 0);
+        let options = StreamOptions {
+            clock: clock.clone(),
+            swap_margin: Duration::ZERO,
+            ..StreamOptions::default()
+        };
+        let output_text = text(&dir, "s_%M%S.ubx::S=0.001");
+        let (output_path, _) = parse_stream(&output_text, Direction::Output).expect("path");
+        let output =
+            crate::stream::open_stream(&output_path, Direction::Output, &options).expect("open");
+        let (input, input_probe) = test_stream();
+        let config = config(INPUT_TEXT, &[&output_text]);
+        let server =
+            StreamServer::start_streams(config, boxed(input), vec![output], vec![None, None])
+                .expect("start");
+        clock.advance(5000);
+        input_probe.give(&[1, 2, 3]);
+        wait_until("the data is written", || {
+            server.status().streams[1].bytes_written == 3
+        });
+        let _ = server.stop();
+        assert_eq!(std::fs::read(dir.0.join("s_0000.ubx")).unwrap(), b"");
+        assert_eq!(std::fs::read(dir.0.join("s_0005.ubx")).unwrap(), [1, 2, 3]);
+        assert_eq!(file_count(&dir), 2);
+    }
+
+    // C writes the start bytes to `svr->stream+i`, not to a log (`src/streamsvr.c` lines
+    // 703-708), and the port only to outputs that are files: an output of another kind
+    // gets no write, and a log gets none (its time tag file has no record).
+    #[test]
+    fn start_write_skips_logs_and_other_kinds() {
+        let dir = fresh("start-write-skip");
+        let log_text = text(&dir, "l.ubx::T");
+        let (log_path, _) = parse_stream(&log_text, Direction::Output).expect("path");
+        let log =
+            crate::stream::open_stream(&log_path, Direction::Output, &StreamOptions::default())
+                .expect("open the log");
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.outputs[0].log = Some(path(&log_text));
+        let (input, _) = test_stream();
+        let (output, output_probe) = test_stream();
+        let logs = vec![None, Some(log)];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        let _ = server.stop();
+        assert_eq!(output_probe.write_calls.load(Ordering::SeqCst), 0);
+        let tag = std::fs::read(dir.0.join("l.ubx.tag")).unwrap();
+        assert_eq!(tag.len(), ENCODED_HEADER_LEN);
+    }
 }
