@@ -32,6 +32,7 @@
 )]
 
 mod error;
+mod file_write;
 mod read_result;
 
 pub mod serial;

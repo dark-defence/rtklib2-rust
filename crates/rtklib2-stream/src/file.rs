@@ -9,8 +9,11 @@
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
+
+use rtklib2_core::time::Time;
+use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 
 use crate::Error;
 use crate::path::Direction;
@@ -37,6 +40,34 @@ pub struct FileStream {
     at_end: bool,
 }
 
+/// The name of a file at its open: `path` with the time keywords of `keyword_time` (C
+/// `reppath`, `src/stream.c` line 613). `%r` and `%b` stay as they are (empty rover and
+/// base, `src/rtkcmn.c` lines 3520-3521).
+///
+/// # Errors
+///
+/// [`Error::Open`] with `path` when `keyword_time` is out of the range of the keywords.
+pub(crate) fn open_name(path: &str, keyword_time: Time) -> Result<String, Error> {
+    let mut values = KeywordValues::default();
+    values.time = Some(keyword_time);
+    replace_keywords(path, &values).map_err(|error| Error::Open {
+        path: path.to_owned(),
+        error: io::Error::new(ErrorKind::InvalidInput, error.to_string()),
+    })
+}
+
+/// Makes the folder of `path` when it is missing, then makes the file or empties an old
+/// one (C `createdir` and `fopen` with mode `wb`, `src/stream.c` lines 616-619).
+pub(crate) fn create_with_folder(path: &str) -> io::Result<File> {
+    if let Some(folder) = Path::new(path).parent() {
+        // The parent of a bare file name is empty: nothing to make.
+        if !folder.as_os_str().is_empty() {
+            std::fs::create_dir_all(folder)?;
+        }
+    }
+    File::create(path)
+}
+
 impl FileStream {
     /// Opens `path`. [`Direction::Input`] opens it read only. [`Direction::Output`]
     /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),
@@ -56,15 +87,7 @@ impl FileStream {
         };
         let file = match direction {
             Direction::Input => File::open(path).map_err(open_error)?,
-            Direction::Output => {
-                if let Some(folder) = Path::new(path).parent() {
-                    // The parent of a bare file name is empty: nothing to make.
-                    if !folder.as_os_str().is_empty() {
-                        std::fs::create_dir_all(folder).map_err(open_error)?;
-                    }
-                }
-                File::create(path).map_err(open_error)?
-            }
+            Direction::Output => create_with_folder(path).map_err(open_error)?,
         };
         Ok(FileStream {
             file,
