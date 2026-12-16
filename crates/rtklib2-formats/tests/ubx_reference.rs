@@ -17,10 +17,12 @@ use std::path::Path;
 use common::PosLine;
 use convbin::{NavValue, Q_VALUES, RINEX_VERSION, SppCounts, SppRule, glonass_file_svh};
 use local_record::{
-    DATA_SET_COUNTS, LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LocalRecord,
-    RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, data_set_files, local_file, quiet_panics,
-    read_local_record, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
-    rinex3_nav_relative, rinex3_obs_relative, spp_all_pos_relative, spp_gps_pos_relative,
+    Checked, DATA_SET_COUNTS, LOCAL_FOLDER_PREFIX, LOCAL_RECORD, LOCAL_SET_1, LocalRecord,
+    LocalSet, RECORD_SYSTEM_ORDER, RECORD_SYSTEMS, data_set_files, local_file, premise,
+    quiet_panics, read_local_record, rinex2_gnav_relative, rinex2_nav_relative,
+    rinex2_obs_relative, rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative,
+    rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative,
+    rinex3_obs_relative, run_sets, spp_all_pos_relative, spp_gps_pos_relative,
     spp_gre_pos_relative, ubx_log_relative,
 };
 use rtklib2_core::Error;
@@ -57,30 +59,27 @@ fn counts_per_system(
 
 /// Rule R4: the block of the data set passes the rules P1, P2 and P4 to P11 with the table, it
 /// lists the 12 files of the record script in `testdata-local/reference/data-sets.txt`, and each
-/// file is in the local folder with the size of its line. The SHA-256 values are checked by
-/// hand, not by a test.
+/// file is in the local folder with the size of its line. Rule R4B: the second block lists the
+/// files of runs 9 and 11, and each listed file is in the local folder with the size of its
+/// line. The SHA-256 values are checked by hand, not by a test.
 ///
 /// The existence of each file is checked by `local_file`, which is `#[track_caller]`, so
 /// the location of a failure names the line of the call.
 #[test]
 #[ignore = "local data"]
 fn local_record() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let listed: Vec<String> = record.files().map(|(path, _)| path.to_string()).collect();
-    assert!(
-        listed == data_set_files(LOCAL_SET_1),
-        "R4 the block lists the files of the data set"
-    );
+    run_sets(&common::local_testdata_dir(), check_record);
+}
+
+/// Each file of the block is in the local folder with the size of its line (R4 and R4B).
+fn check_listed_files(set: &LocalSet, record: &LocalRecord) {
     for (path, size) in record.files() {
         let relative = path.strip_prefix(LOCAL_FOLDER_PREFIX);
         assert!(
             relative.is_some(),
             "R4 the path starts with the local folder"
         );
-        let on_disk = local_file(&folder, relative.unwrap_or_default());
+        let on_disk = set.file(relative.unwrap_or_default());
         let metadata = std::fs::metadata(on_disk);
         assert!(metadata.is_ok(), "R4 the file has metadata");
         let on_disk_size = metadata.map_or(0, |m| m.len());
@@ -91,6 +90,28 @@ fn local_record() {
     }
 }
 
+/// The check of `local_record` on one data set.
+fn check_record(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let listed: Vec<String> = record.files().map(|(path, _)| path.to_string()).collect();
+    assert!(
+        listed == data_set_files(set.name()),
+        "R4 the block lists the files of the data set"
+    );
+    check_listed_files(set, &record);
+    let record_b = set.record_b();
+    for relative in [
+        rinex3_obs_combined_relative(set.name()),
+        rinex3_nav_combined_relative(set.name()),
+        rinex3_obs_no_sbas_relative(set.name()),
+        rinex3_nav_no_sbas_relative(set.name()),
+    ] {
+        record_b.file_size(&format!("{LOCAL_FOLDER_PREFIX}{relative}"));
+    }
+    check_listed_files(set, &record_b);
+    Ok(())
+}
+
 /// Rules O0 to O5: the observations that the RAWX decoder gives, after the rules that
 /// convbin applies (`convbin::written_epochs`), against the 2.11 observation file of
 /// run 1 and against the record. The counts come from the record (`count`), never from
@@ -98,12 +119,14 @@ fn local_record() {
 #[test]
 #[ignore = "local data"]
 fn local_observations() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let obs_file = local_file(&folder, &rinex2_obs_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_observations);
+}
+
+/// The check of `local_observations` on one data set.
+fn check_observations(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let obs_file = set.file(&rinex2_obs_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "O0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -114,17 +137,17 @@ fn local_observations() {
     // `n<MAXOBS` (`src/rcv/ublox.c:443`) and `n` grows at `src/rcv/ublox.c:532`, so an epoch
     // with exactly MAXOBS satellites already loses the later signals. The premise is fewer than
     // MAXOBS satellites.
-    assert!(
+    premise(
         log.epochs
             .iter()
             .all(|epoch| epoch.satellites.len() < convbin::MAXOBS),
-        "O0 an epoch has MAXOBS satellites or more (K2)"
-    );
-    assert!(shared == 0, "O0 a slot has two signals (K1)");
+        "O0 an epoch has MAXOBS satellites or more (K2)",
+    )?;
+    premise(shared == 0, "O0 a slot has two signals (K1)")?;
 
     // O1 the number of types and of epochs. The set must have epochs, so the comparison
     // below cannot pass on an empty set.
-    assert!(record.count("N01")[0] > 0, "O1 the file has epochs");
+    premise(record.count("N01")[0] > 0, "O1 the file has epochs")?;
     assert!(
         as_record_count(obs.types.len()) == record.count("N04")[0],
         "O1 the number of types"
@@ -215,6 +238,7 @@ fn local_observations() {
             }
         }
     }
+    Ok(())
 }
 
 /// Checks one ION value: `|x - p| <= 0.51 * 10^(E-4)` and for a printed zero
@@ -245,12 +269,14 @@ fn same_ion_value(x: f64, p: &NavValue) {
 #[test]
 #[ignore = "local data"]
 fn local_navigation() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &rinex2_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_navigation);
+}
+
+/// The check of `local_navigation` on one data set.
+fn check_navigation(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&rinex2_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "N0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -258,11 +284,11 @@ fn local_navigation() {
     let events = log.gps_ephemerides();
 
     // N0 premise: the log has an epoch.
-    assert!(!log.epochs.is_empty(), "N0 the log has an epoch");
+    premise(!log.epochs.is_empty(), "N0 the log has an epoch")?;
 
     // N1 the number of records and of lines left, against the record and the log. The
     // set must have records, so the loop below cannot pass on an empty set.
-    assert!(record.count("N06")[0] > 0, "N1 the file has records");
+    premise(record.count("N06")[0] > 0, "N1 the file has records")?;
     assert!(
         as_record_count(nav.records.len()) == record.count("N06")[0],
         "N1 the number of records"
@@ -305,7 +331,7 @@ fn local_navigation() {
         "N3 the ION BETA lines"
     );
     let klobuchar = log.last_klobuchar();
-    assert!(klobuchar.is_some(), "N3 the log has a Klobuchar event");
+    premise(klobuchar.is_some(), "N3 the log has a Klobuchar event")?;
     if let Some(klobuchar) = klobuchar {
         let [a0, a1, a2, a3] = klobuchar.alpha;
         let [b0, b1, b2, b3] = klobuchar.beta;
@@ -332,6 +358,7 @@ fn local_navigation() {
             same_ion_value(b3, p7);
         }
     }
+    Ok(())
 }
 
 /// Factor from m to km of a position, velocity and acceleration: C writes them with `/1E3`
@@ -364,12 +391,14 @@ fn same_gnav_value(x: f64, p: &NavValue) {
 #[test]
 #[ignore = "local data"]
 fn local_glonass_records() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let gnav_file = local_file(&folder, &rinex2_gnav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_glonass_records);
+}
+
+/// The check of `local_glonass_records` on one data set.
+fn check_glonass_records(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let gnav_file = set.file(&rinex2_gnav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "G0 the log can be read");
     let log = convbin::decode_ubx_log(&log_bytes.unwrap_or_default());
@@ -377,13 +406,13 @@ fn local_glonass_records() {
     let events = log.glonass_ephemerides();
 
     // G0 premise: the log has an epoch, and no GLONASS event comes from a frame before it.
-    assert!(!log.epochs.is_empty(), "G0 the log has no epoch");
+    premise(!log.epochs.is_empty(), "G0 the log has no epoch")?;
     let early_glonass = log
         .nav
         .iter()
         .take(log.nav_before_first_epoch)
         .any(|event| matches!(event, NavEvent::GlonassEphemeris(_)));
-    assert!(!early_glonass, "G0 a GLONASS event before the first epoch");
+    premise(!early_glonass, "G0 a GLONASS event before the first epoch")?;
 
     // G1 the number of records and of lines left, against the record and the log. The
     // set must have records, so the loop below cannot pass on an empty set. The number
@@ -391,7 +420,7 @@ fn local_glonass_records() {
     // script, which takes both counts from the same body lines
     // (`testdata-local/reference/data-sets.txt`, N07: lines divided by 4 and lines modulo 4);
     // the number of ephemeris events is the check of the decoder.
-    assert!(record.count("N07")[0] > 0, "G1 the file has no records");
+    premise(record.count("N07")[0] > 0, "G1 the file has no records")?;
     assert!(
         as_record_count(gnav.records.len()) == record.count("N07")[0],
         "G1 the number of records"
@@ -454,6 +483,7 @@ fn local_glonass_records() {
         same_gnav_value(eph.acceleration[2] / M_TO_KM, acc_z);
         same_gnav_value(f64::from(eph.age), age);
     }
+    Ok(())
 }
 
 /// Checks one value of a Galileo record: `|x - p| <= 0.51 * 10^(E-12)` as
@@ -482,12 +512,14 @@ fn same_galileo_value(x: f64, p: &NavValue) {
 #[test]
 #[ignore = "local data"]
 fn local_galileo_records() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_galileo_records);
+}
+
+/// The check of `local_galileo_records` on one data set.
+fn check_galileo_records(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&rinex3_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "E0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -497,16 +529,16 @@ fn local_galileo_records() {
     let events = log.galileo_ephemerides();
 
     // E0 premises.
-    assert!(!log.epochs.is_empty(), "E0A the log has no epoch");
-    assert!(premises.fnav_pages == 0, "E0B the log has an F/NAV page");
-    assert!(
+    premise(!log.epochs.is_empty(), "E0A the log has no epoch")?;
+    premise(premises.fnav_pages == 0, "E0B the log has an F/NAV page")?;
+    premise(
         premises.trk_sfrbx_frames == 0,
-        "E0C the log has a TRK-SFRBX frame"
-    );
+        "E0C the log has a TRK-SFRBX frame",
+    )?;
 
     // E1B to E1D check the parser and the file against the record script (both count the
     // same body lines); E1E and E2 check the decoder.
-    assert!(record.count("N08")[2] > 0, "E1A the file has no E record");
+    premise(record.count("N08")[2] > 0, "E1A the file has no E record")?;
     assert!(
         as_record_count(nav.galileo.len()) == record.count("N08")[2],
         "E1B the number of E records"
@@ -609,6 +641,7 @@ fn local_galileo_records() {
         same_galileo_value(convbin::ttr_value(eph.ttr, eph.week), ttr);
         same_galileo_value(0.0, spare_2);
     }
+    Ok(())
 }
 
 /// The half of a week in seconds: the BDT time of week of the transmission time `ttr` is
@@ -640,12 +673,14 @@ fn same_beidou_value(x: f64, p: &NavValue) {
 #[test]
 #[ignore = "local data"]
 fn local_beidou_records() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_beidou_records);
+}
+
+/// The check of `local_beidou_records` on one data set.
+fn check_beidou_records(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&rinex3_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "B0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -655,21 +690,21 @@ fn local_beidou_records() {
     let events = log.ephemerides_of(System::BeiDou);
 
     // B0 premises.
-    assert!(!log.epochs.is_empty(), "B0A the log has no epoch");
-    assert!(
+    premise(!log.epochs.is_empty(), "B0A the log has no epoch")?;
+    premise(
         premises.trk_sfrbx_frames == 0,
-        "B0B the log has a TRK-SFRBX frame"
-    );
-    assert!(
+        "B0B the log has a TRK-SFRBX frame",
+    )?;
+    premise(
         premises.beidou_geo_utc_pages == 0,
-        "B0C the log has a BeiDou GEO UTC page"
-    );
+        "B0C the log has a BeiDou GEO UTC page",
+    )?;
     for eph in &events {
         let (_, tow) = eph.ttr.gps_to_bdt().to_gps_week();
-        assert!(
+        premise(
             (tow - eph.toes).abs() <= HALF_WEEK_S,
-            "B0D the transmission time is not within half a week of the toe"
-        );
+            "B0D the transmission time is not within half a week of the toe",
+        )?;
     }
 
     // B1: the file against the record, and the events against the file.
@@ -678,10 +713,10 @@ fn local_beidou_records() {
         .position(|letter| *letter == 'C');
     assert!(c_index.is_some(), "B1 the letter C is in the list");
     let c_index = c_index.unwrap_or_default();
-    assert!(
+    premise(
         record.count("N08")[c_index] > 0,
-        "B1A the file has no C record"
-    );
+        "B1A the file has no C record",
+    )?;
     assert!(
         as_record_count(nav.beidou.len()) == record.count("N08")[c_index],
         "B1B the number of C records"
@@ -774,6 +809,7 @@ fn local_beidou_records() {
         same_beidou_value(convbin::bdt_ttr_value(eph.ttr, eph.week), ttr);
         same_beidou_value(f64::from(eph.iodc), iodc);
     }
+    Ok(())
 }
 
 /// Rules J0 to J2: the QZSS ephemerides that the SFRBX decoder gives, against the `J` records
@@ -788,12 +824,14 @@ fn local_beidou_records() {
 #[test]
 #[ignore = "local data"]
 fn local_qzss_records() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_qzss_records);
+}
+
+/// The check of `local_qzss_records` on one data set.
+fn check_qzss_records(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&rinex3_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "J0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -803,11 +841,11 @@ fn local_qzss_records() {
     let events = log.ephemerides_of(System::Qzss);
 
     // J0 premises.
-    assert!(!log.epochs.is_empty(), "J0A the log has no epoch");
-    assert!(
+    premise(!log.epochs.is_empty(), "J0A the log has no epoch")?;
+    premise(
         premises.trk_sfrbx_frames == 0,
-        "J0B the log has a TRK-SFRBX frame"
-    );
+        "J0B the log has a TRK-SFRBX frame",
+    )?;
 
     // J1: the file against the record, and the events against the file.
     let j_index = convbin::NAV_304_LETTERS
@@ -841,6 +879,7 @@ fn local_qzss_records() {
 
         convbin::assert_gps_record(eph, &rec.values, convbin::qzss_fit_value(eph.fit), "J2");
     }
+    Ok(())
 }
 
 /// Rules SB0 to SB2: the SBAS messages that the SFRBX decoder gives, through `SbasNav`,
@@ -857,12 +896,14 @@ fn local_qzss_records() {
 #[test]
 #[ignore = "local data"]
 fn local_sbas_records() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let record = read_local_record(&record_file, LOCAL_SET_1, &DATA_SET_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let nav_file = local_file(&folder, &rinex3_nav_relative(LOCAL_SET_1));
+    run_sets(&common::local_testdata_dir(), check_sbas_records);
+}
+
+/// The check of `local_sbas_records` on one data set.
+fn check_sbas_records(set: &LocalSet) -> Checked {
+    let record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
+    let nav_file = set.file(&rinex3_nav_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "SB0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
@@ -871,18 +912,18 @@ fn local_sbas_records() {
     let nav = convbin::read_nav_304(&nav_file);
 
     // SB0 premises.
-    assert!(!log.epochs.is_empty(), "SB0A the log has no epoch");
+    premise(!log.epochs.is_empty(), "SB0A the log has no epoch")?;
     let early = &log.nav[..log.nav_before_first_epoch];
-    assert!(
+    premise(
         !early
             .iter()
             .any(|event| matches!(event, NavEvent::SbasMessage(_))),
-        "SB0B an SBAS message comes before the first epoch"
-    );
-    assert!(
+        "SB0B an SBAS message comes before the first epoch",
+    )?;
+    premise(
         premises.trk_sfrbx_frames == 0,
-        "SB0C the log has a TRK-SFRBX frame"
-    );
+        "SB0C the log has a TRK-SFRBX frame",
+    )?;
 
     // SB1: the file against the record, and the records against the file.
     let s_index = convbin::NAV_304_LETTERS
@@ -890,10 +931,10 @@ fn local_sbas_records() {
         .position(|letter| *letter == 'S');
     assert!(s_index.is_some(), "SB1 the letter S is in the list");
     let s_index = s_index.unwrap_or_default();
-    assert!(
+    premise(
         record.count("N08")[s_index] > 0,
-        "SB1A the file has no S record"
-    );
+        "SB1A the file has no S record",
+    )?;
     assert!(
         as_record_count(nav.sbas.len()) == record.count("N08")[s_index],
         "SB1B the number of S records"
@@ -912,6 +953,7 @@ fn local_sbas_records() {
     for (found, text) in records.iter().zip(&nav.sbas) {
         convbin::assert_sbas_record(found, text, "SB2");
     }
+    Ok(())
 }
 
 /// What differs between the runs 3, 4, 5, 7 and 8 of the local data set in the record and in the
