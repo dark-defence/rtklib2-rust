@@ -696,6 +696,11 @@ pub(crate) mod test_support {
         Time::from_parts(1_211_781_564, 0.599).expect("time")
     }
 
+    /// The time of a manual clock in tests: a fixed time with no meaning of its own.
+    pub(crate) fn manual_start() -> Time {
+        Time::from_parts(1_700_000_000, 0.0).expect("time")
+    }
+
     /// Copies a log of `testdata/stream` and its `.tag` file to `name` and `name.tag`
     /// in the folder `dir`, which must exist.
     pub(crate) fn copy_replay_files(dir: &Temp, source: &str, name: &str) {

@@ -1313,7 +1313,7 @@ mod tests {
         assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
     }
 
-    use crate::stream::test_support::{Temp, copy_replay_files, stream_testdata};
+    use crate::stream::test_support::{Temp, copy_replay_files, manual_start, stream_testdata};
 
     /// The text of `name` in the folder of `dir`.
     fn text(dir: &Temp, name: &str) -> String {
@@ -2777,7 +2777,7 @@ mod tests {
     fn replay_run_relays_the_log() {
         let dir = fresh("replay-run");
         let log = std::fs::read(stream_testdata("ubx_20080526.ubx")).expect("log");
-        let clock = Clock::manual(Time::from_parts(1_700_000_000, 0.0).expect("time"), 0);
+        let clock = Clock::manual(manual_start(), 0);
         let mut config = config(&replay_input(), &[&text(&dir, "out.ubx")]);
         config.options.clock = clock.clone();
         let server = StreamServer::start(config).expect("start");

@@ -251,7 +251,9 @@ mod tests {
 
     use super::*;
     use crate::path::{Direction, StreamPath, parse_file_path};
-    use crate::stream::test_support::{Temp, copy_replay_files, log_tag_start, stream_testdata};
+    use crate::stream::test_support::{
+        Temp, copy_replay_files, log_tag_start, manual_start, stream_testdata,
+    };
     use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
     // The expected values are those of the made-up time tag file of the public log
@@ -274,7 +276,7 @@ mod tests {
 
     /// A manual clock at any time and the tick `tick`.
     fn manual_clock(tick: u32) -> Clock {
-        Clock::manual(Time::from_parts(1_700_000_000, 0.0).expect("time"), tick)
+        Clock::manual(manual_start(), tick)
     }
 
     /// Opens an input file path with its `::` options through `open_stream`.
@@ -776,8 +778,7 @@ mod tests {
             let mut stream = open(&log_text(options), &clock);
             let (_, bytes) = read_blocks(stream.as_mut());
             assert_eq!(bytes, log(), "{options}");
-            let start = Time::from_parts(1_700_000_000, 0.0).expect("time");
-            assert!((clock.now() - start).abs() < 1e-6, "{options}");
+            assert!((clock.now() - manual_start()).abs() < 1e-6, "{options}");
         }
     }
 }
