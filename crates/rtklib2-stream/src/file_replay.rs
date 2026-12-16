@@ -606,4 +606,79 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
     }
+
+    // Lines 852 and 857-861: after the end of the time tag file the next tick is the
+    // end tick 4294967295. At the target tick 2147483648 the compare of line 852 does
+    // not hold, so the limit stays and bytes added to the data file are not read; at
+    // the target tick 4294967295 it holds, and the limit is the new size (KD-S14).
+    #[test]
+    fn after_the_end_the_size_is_taken_only_when_the_compare_holds() {
+        let dir = Temp::new("replay-compare");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        copy_replay_files(&dir, "ubx_20080526.ubx", "e.ubx");
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "e.ubx", "::T"), &clock);
+        clock.advance(242_000);
+        let (_, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(bytes.len(), 262_144);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        let extra = vec![0u8; 200];
+        append(&dir.0.join("e.ubx"), &extra);
+        clock.advance(2_147_241_648);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert!(sizes.is_empty());
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        clock.advance(2_147_483_647);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [200]);
+        assert_eq!(bytes, extra);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+    }
+
+    // Lines 852 and 866-867: at the target tick 2147483648 the loop stops at a record
+    // with the tick 4294967295, the end tick, so the message is `end` and the clock is
+    // not set; the bytes up to its position are read.
+    #[test]
+    fn record_with_the_end_tick_gives_end() {
+        let dir = Temp::new("replay-end-tick");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("h.ubx"), &log()[..1984]).unwrap();
+        let records = [(650, 992), (4_294_967_295, 1984)];
+        std::fs::write(
+            dir.0.join("h.ubx.tag"),
+            tag_bytes(&records, PositionSize::Four),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "h.ubx", "::T"), &clock);
+        clock.advance(2_147_483_648);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1984]);
+        assert_eq!(bytes, log()[..1984]);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        assert_clock(&clock, 2_147_483.648);
+    }
+
+    // Lines 870 and 872: at the target tick 2147483648 the loop stops at the record
+    // with the tick 3000000000. Both are 2^31 or more, so `(int)` makes them negative:
+    // the message is `T-2147483.6s` and the clock goes back by 1294967.296 s.
+    #[test]
+    fn big_record_tick_moves_the_clock_back() {
+        let dir = Temp::new("replay-big-tick");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("k.ubx"), &log()[..1984]).unwrap();
+        let records = [(650, 992), (3_000_000_000, 1984)];
+        std::fs::write(
+            dir.0.join("k.ubx.tag"),
+            tag_bytes(&records, PositionSize::Four),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "k.ubx", "::T"), &clock);
+        clock.advance(2_147_483_648);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1984]);
+        assert_eq!(stream.message().as_deref(), Some("T-2147483.6s"));
+        assert_clock(&clock, -1_294_967.296);
+    }
 }
