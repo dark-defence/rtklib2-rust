@@ -12,11 +12,11 @@
 //! GLONASS slots, the comments, the ionosphere and the approximate position.
 //!
 //! The scan decodes the inputs as C does: one decoder, one message at a time, and the
-//! time of the stream as the time of the input: the time of the decoder after a message
-//! that gives an epoch, or navigation data while the decoder had a time (C `str->time`,
-//! `src/convrnx.c:283-284`; known difference KD-CI1 of `convert/input.rs`). It skips the
-//! messages before the start time and stops at the end time, with the time tolerance of
-//! the options.
+//! time of the decoder after a frame that gives an epoch, or navigation data while the
+//! decoder had a time, as the time of the input (C `str->time`, `src/convrnx.c:283-284`;
+//! at some frames this differs from C: known difference KD-CI1 of `convert/input.rs`). It
+//! skips the messages before the start time and stops at the end time, with the time
+//! tolerance of the options.
 
 use std::collections::{BTreeMap, BTreeSet};
 

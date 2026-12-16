@@ -17,13 +17,35 @@
 //!
 //! - KD-CI1. C sets the stream time after each message of type 1 or more
 //!   (`src/convrnx.c:283-284`). This stream sets it after a frame that gives an epoch
-//!   event, or a navigation event while the decoder had a time. A frame that C decodes
-//!   to UTC values (type 9) gives no event here when the library does not read them:
-//!   the UTC values of GLONASS (KG3 of [`crate::navmsg::glonass`]) and of BeiDou (KB3 of
-//!   [`crate::navmsg::beidou`]). The time differs only when a NAV-SOL or NAV-TIMEGPS
-//!   message moved the decoder time and such a frame is the next message of type 1 or
-//!   more: the end time (`-te`) can stop the stream one message later than C, and the
-//!   first time (`str->tstart`) can be a later one.
+//!   event, or a navigation event while the decoder had a time. The TRK frames aside,
+//!   which this library does not read (C takes epochs, navigation data and the time from
+//!   them, `src/rcv/ublox.c:722`, `837`, `1385-1387`), the two rules differ only at these
+//!   frames. C counts them and they give no event here: the UTC values of GLONASS
+//!   string 5 (KG3 of [`crate::navmsg::glonass`]); the UTC page 102 of a BeiDou
+//!   GEO satellite (KB3 of [`crate::navmsg::beidou`]); a new F/NAV ephemeris of Galileo
+//!   (KE2 of [`crate::navmsg::galileo_inav`]); an ephemeris that C gives again with the
+//!   receiver option `-EPHALL` (`src/rcv/ublox.c:861`, `985`, `1100`, `1152`), which the
+//!   UBX decoder does not read; a malformed RAWX or RXM-RAW frame that C still takes (K3
+//!   of [`crate::ubx::rawx`], KD-U6-1 of [`crate::ubx::rxm_raw`]). They give an event
+//!   here and C does not count them: an I/NAV ephemeris of Galileo with the receiver
+//!   option `-GALFNAV` (`src/rcv/ublox.c:928`); a BeiDou record that C loses after the
+//!   page 102 of a GEO satellite (KB3). The two times differ only from such a frame to
+//!   the next frame that sets the time on both sides, and only when a NAV-SOL or
+//!   NAV-TIMEGPS message moved the decoder time after the last such frame. A frame that
+//!   gives data on both sides sets the time on both sides, so inside one input the time
+//!   screens (`-ts`, `-te`) take the same data, for times that only go forward. Output
+//!   bytes can differ in two cases. First, an input ends while the times differ: the next
+//!   input starts the decoder with another time (`src/convrnx.c:322`), so its SBAS
+//!   messages and GLONASS records before its first epoch or NAV message get other times
+//!   (time of week of the SBAS log line, `tof` of the SBAS and GLONASS records); with
+//!   `-ts` or `-te`, whether an input is read at all can differ too (C `mask`,
+//!   `src/convrnx.c:777`, `1399`: its data and its `log:` comment line). Second, the
+//!   first time of the stream (`str->tstart`, `src/convrnx.c:298-300`) differs, because
+//!   its frame on one side is such a frame: pass 2 starts the decoder with it
+//!   (`src/convrnx.c:1357`), with the same effect on the messages before the first epoch
+//!   or NAV message, and the time keywords of the output paths take it
+//!   (`src/convrnx.c:1343`). With `-ts` the first time is `ts` - 1 s on both sides
+//!   (`src/convrnx.c:1325`), so the second case needs no `-ts`.
 
 use std::io::{self, Read};
 
