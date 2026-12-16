@@ -1402,6 +1402,89 @@ mod tests {
         assert_eq!(file_count(&dir), 0);
     }
 
+    /// Copies the stored tag test file and its `.tag` to `name` in `dir`.
+    fn copy_replay_files(dir: &Temp, name: &str) {
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream");
+        let from = data.join("ubx_20080526.ubx");
+        std::fs::copy(&from, dir.0.join(name)).expect("copy the log");
+        let tag = from.with_extension("ubx.tag");
+        std::fs::copy(tag, dir.0.join(format!("{name}.tag"))).expect("copy the tag file");
+    }
+
+    // C makes `<name>.tag` of an output or log with `::T` and removes it without
+    // (`src/stream.c` lines 628-674).
+    #[test]
+    fn tag_file_names_are_checked() {
+        let dir = fresh("tag-names");
+        let tag = |name: &str| text(&dir, name);
+        let streams = (FileRole::StreamTag(1), FileRole::Stream(2));
+        let error = start_error(config(
+            TCP_INPUT,
+            &[&format!("{}::T", tag("a.ubx")), &tag("a.ubx.tag")],
+        ));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "same file for time tag file of output 1 and output 2: {}",
+                tag("a.ubx.tag")
+            )
+        );
+        assert_same_file(error, streams, Some(&tag("a.ubx.tag")));
+        let error = start_error(config(
+            TCP_INPUT,
+            &[&tag("e.ubx.tag"), &format!("{}::T", tag("e.ubx"))],
+        ));
+        assert_same_file(error, (FileRole::Stream(1), FileRole::StreamTag(2)), None);
+        assert_eq!(file_count(&dir), 0);
+        copy_replay_files(&dir, "in.ubx");
+        let before = std::fs::read(tag("in.ubx.tag")).expect("tag file");
+        let replay = format!("{}::T", tag("in.ubx"));
+        let error = start_error(config(&replay, &[&tag("in.ubx.tag")]));
+        assert_same_file(error, (FileRole::StreamTag(0), FileRole::Stream(1)), None);
+        assert_eq!(std::fs::read(tag("in.ubx.tag")).expect("tag file"), before);
+        let mut logged = config(TCP_INPUT, &[&tag("l.log.tag"), "tcpcli://127.0.0.1:2102"]);
+        logged.outputs[1].log = Some(path(&tag("l.log")));
+        let error = start_error(logged);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "same file for output 1 and time tag file of output 2 log: {}",
+                tag("l.log.tag")
+            )
+        );
+        assert_same_file(error, (FileRole::Stream(1), FileRole::LogTag(2)), None);
+    }
+
+    // The old `.tag` file of an output without `::T` is removed at its open, so it
+    // clashes only with files opened before it (`src/stream.c` lines 619-621 and
+    // 669-674; `src/streamsvr.c` lines 675-701).
+    #[test]
+    fn removal_clashes_only_with_files_opened_before() {
+        let dir = fresh("removal");
+        let name = |name: &str| text(&dir, name);
+        std::fs::write(name("in.bin"), [1, 2, 3]).expect("make the input");
+        let ok = config(&name("in.bin"), &[&name("b.ubx"), &name("b.ubx.tag")]);
+        let server = StreamServer::start(ok).expect("start");
+        let held = |file: &str| std::fs::read(name(file)).is_ok_and(|bytes| bytes.len() == 3);
+        wait_until("both outputs hold the input", || {
+            held("b.ubx") && held("b.ubx.tag")
+        });
+        let _ = server.stop();
+        for file in ["b.ubx", "b.ubx.tag"] {
+            assert_eq!(std::fs::read(name(file)).expect("output"), [1, 2, 3]);
+        }
+        let reverse = config(&name("in.bin"), &[&name("d.ubx.tag"), &name("d.ubx")]);
+        let error = start_error(reverse);
+        assert_same_file(error, (FileRole::Stream(1), FileRole::StreamTag(2)), None);
+        assert!(!dir.0.join("d.ubx").exists() && !dir.0.join("d.ubx.tag").exists());
+        std::fs::write(name("c.ubx.tag"), [1, 2, 3]).expect("make the input");
+        let input_case = config(&name("c.ubx.tag"), &[&name("c.ubx")]);
+        let error = start_error(input_case);
+        assert_same_file(error, (FileRole::Stream(0), FileRole::StreamTag(1)), None);
+        assert_eq!(std::fs::read(name("c.ubx.tag")).expect("input"), [1, 2, 3]);
+        assert!(!dir.0.join("c.ubx").exists());
+    }
+
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
