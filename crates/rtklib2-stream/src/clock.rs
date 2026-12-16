@@ -91,12 +91,15 @@ impl Clock {
     }
 
     /// Moves the time of this clock to `time`: the offset grows by `time - now()` (C
-    /// `timeset`, `src/rtkcmn.c` line 1825).
+    /// `timeset`, `src/rtkcmn.c` line 1825). When two threads set the clock at the
+    /// same time, it ends at the time of one of them; C keeps the offset in one
+    /// global value with no lock, and C `str2str` sets it from one thread only.
     pub fn set(&self, time: Time) {
-        let delta = time - self.now();
         let mut bits = self.inner.offset_bits.load(Ordering::Relaxed);
         loop {
-            let next = (f64::from_bits(bits) + delta).to_bits();
+            let offset = f64::from_bits(bits);
+            // C `timeoffset_+=timediff(t,timeget())`, with the offset of this pass.
+            let next = (offset + (time - (self.source_now() + offset))).to_bits();
             match self.inner.offset_bits.compare_exchange_weak(
                 bits,
                 next,
@@ -256,6 +259,44 @@ mod tests {
         assert!((clock.now() - t1).abs() < 1e-9);
         clock.advance(250);
         assert!((clock.now() - t1 - 0.25).abs() < 1e-9);
+    }
+
+    // C `timeset` (`src/rtkcmn.c` line 1825) adds to the offset: a second set starts
+    // from the offset of the first one.
+    #[test]
+    fn second_set_grows_the_offset() {
+        let clock = Clock::manual(t0(), 0);
+        clock.set(Time::from_parts(1_300_000_000, 0.5).unwrap());
+        clock.advance(250);
+        let t2 = Time::from_parts(1_100_000_000, 0.75).unwrap();
+        clock.set(t2);
+        assert!((clock.now() - t2).abs() < 1e-9);
+        clock.advance(1000);
+        assert!((clock.now() - t2 - 1.0).abs() < 1e-9);
+    }
+
+    // Two threads set one clock at once: it ends at the time of one of them.
+    #[test]
+    fn sets_from_two_threads_end_at_one_time() {
+        let clock = Clock::manual(t0(), 0);
+        let ta = Time::from_parts(1_300_000_000, 0.5).unwrap();
+        let tb = Time::from_parts(1_100_000_000, 0.75).unwrap();
+        std::thread::scope(|scope| {
+            for time in [ta, tb] {
+                let clock = clock.clone();
+                scope.spawn(move || {
+                    for _ in 0..1000 {
+                        clock.set(time);
+                    }
+                });
+            }
+        });
+        let now = clock.now();
+        assert!(
+            (now - ta).abs() < 1e-9 || (now - tb).abs() < 1e-9,
+            "{}",
+            now.format(3)
+        );
     }
 
     // C `tickget` (line 2052) is a `uint32_t`: the sum wraps.
