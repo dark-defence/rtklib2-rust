@@ -289,8 +289,11 @@ mod tests {
     use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header, decode_record};
 
     use super::*;
-    use crate::path::parse_file_path;
+    use crate::file::{END_TEXT, FileStream};
+    use crate::path::{Direction, parse_file_path};
+    use crate::server::{DEFAULT_CYCLE, START_WAIT};
     use crate::stream::test_support::Temp;
+    use crate::stream::{ByteStream, StreamOptions};
 
     /// The public UBX log of the C runs of `str2str` (`testdata/reference/commands.txt`,
     /// section 21, run f1).
@@ -305,13 +308,6 @@ mod tests {
     /// (`testdata/reference/commands.txt`, section 21), which runs f2 and f3 replay.
     const GPS_SECS: i64 = 1_211_781_564;
     const GPS_FRAC: f64 = 0.599;
-
-    /// The made-up time tag file of the log (4 byte positions).
-    fn log_tags() -> Vec<u8> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream/ubx_20080526.ubx.tag");
-        std::fs::read(path).expect("log tags")
-    }
 
     /// A manual clock whose GPS time is `gps()`, and its tick.
     fn clock(tick: u32) -> Clock {
@@ -476,38 +472,50 @@ mod tests {
         }
     }
 
-    /// Writes the log as the C server of runs f2 and f3 does (`src/streamsvr.c` lines
-    /// 703-708; `src/stream.c` lines 852-872). The clock starts at the start time of
-    /// the log tag file. Each output gets a write of 0 bytes, 100 ms apart. Then, at the
-    /// time of the record with the tick `first`, every output gets the bytes of the log
-    /// up to that record, in writes of at most 32768 bytes (the buffer of `str2str`).
-    /// Each later record sets the clock to its time (`* 0.001`, line 872), 100 ms after
-    /// the last write, and gives its bytes to every output in one write.
-    fn replay_writes(outputs: &mut [OutputFile], clock: &Clock, first: u32) {
-        let log = log();
-        let tags = log_tags();
-        let start = decode_header(&tags).expect("header").start;
-        let mut end = 0;
+    /// Runs the C server of runs f2, f3 and f5 on the manual clock (`src/streamsvr.c`
+    /// lines 500-553 and 703-708; `app/consapp/str2str/str2str.c` lines 295 and 416): the
+    /// input `input`, a file of `testdata/stream` with its options, is opened as a
+    /// replay and shares `clock`. The server waits 100 ms after the input, after each
+    /// output, which gets a write of 0 bytes, and once more. Then each cycle of 10 ms
+    /// reads blocks of at most 32768 bytes (the buffer of `str2str`) from the replay
+    /// and writes each to every output. The run ends when the replay is at its end and
+    /// has no more bytes.
+    fn replay_writes(outputs: &mut [OutputFile], clock: &Clock, input: &str) {
+        let wait = u64::try_from(START_WAIT.as_millis()).expect("wait");
+        let cycle = u64::try_from(DEFAULT_CYCLE.as_millis()).expect("cycle");
+        let text = format!(
+            "{}/../../testdata/stream/{input}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = parse_file_path(&text).expect(input);
+        let options = StreamOptions {
+            clock: clock.clone(),
+            ..StreamOptions::default()
+        };
+        let time = clock.now().utc_to_gps();
+        let mut stream =
+            FileStream::open_with(&file, Direction::Input, &options, time).expect(input);
+        clock.advance(wait);
         for output in outputs.iter_mut() {
-            clock.advance(100);
             output.write(&[]).unwrap();
+            clock.advance(wait);
         }
-        let mut chunks_done = false;
-        for (tick, position) in records(&tags, PositionSize::Four) {
-            if tick < first {
-                continue;
-            }
-            clock.advance(100);
-            clock.set((start + f64::from(tick) * 0.001).gps_to_utc());
-            let position = position as usize;
-            let step = if chunks_done { usize::MAX } else { 32768 };
-            chunks_done = true;
-            for block in log[end..position].chunks(step) {
+        clock.advance(wait);
+        let mut buffer = vec![0u8; options.buffer_size];
+        loop {
+            loop {
+                let count = stream.read(&mut buffer).unwrap();
+                if count == 0 {
+                    break;
+                }
                 for output in outputs.iter_mut() {
-                    output.write(block).unwrap();
+                    output.write(&buffer[..count]).unwrap();
                 }
             }
-            end = position;
+            if stream.message().as_deref() == Some(END_TEXT) {
+                break;
+            }
+            clock.advance(cycle);
         }
     }
 
@@ -544,7 +552,7 @@ mod tests {
             "tag_%M%S.ubx::T::S=0.01",
         ];
         let mut outputs = open_all(&folder.0, &texts, &clock, 3);
-        replay_writes(&mut outputs, &clock, 5650);
+        replay_writes(&mut outputs, &clock, "ubx_20080526.ubx::T::x10");
         let files = [
             (
                 "swap_055924.ubx",
@@ -642,7 +650,7 @@ mod tests {
         let folder = Temp::new("swap-ticks");
         let clock = clock(0);
         let mut outputs = open_all(&folder.0, &["tag_%M%S.ubx::T::S=0.01"], &clock, 3);
-        replay_writes(&mut outputs, &clock, 5650);
+        replay_writes(&mut outputs, &clock, "ubx_20080526.ubx::T::x10");
         let ticks = |name: &str| -> Vec<u32> {
             let bytes = std::fs::read(folder.0.join(name)).unwrap();
             records(&bytes, PositionSize::Four)
@@ -675,7 +683,7 @@ mod tests {
         let clock = clock(0);
         let texts = ["start_%h%M%S.ubx::S=0.01", "tag_%M%S.ubx::T::S=0.01::P=8"];
         let mut outputs = open_all(&folder.0, &texts, &clock, 0);
-        replay_writes(&mut outputs, &clock, 104650);
+        replay_writes(&mut outputs, &clock, "ubx_20080526.ubx::T::+100::x10");
         let files = [
             ("start_055924.ubx", "tag_5924", 0, 0),
             ("start_060109.ubx", "tag_0109", 0, 114037),
@@ -732,23 +740,7 @@ mod tests {
             .iter()
             .map(|text| OutputFile::open(&file(text), &clock, margin, start).unwrap())
             .collect();
-        for output in &mut outputs {
-            clock.advance(100);
-            output.write(&[]).unwrap();
-        }
-        let mut now = 200;
-        for (tick, first, end) in [
-            (1500, 0, 100),
-            (3000, 100, 200),
-            (7000, 200, 300),
-            (8000, 300, 400),
-        ] {
-            clock.advance(tick - now);
-            now = tick;
-            for output in &mut outputs {
-                output.write(&data[first..end]).unwrap();
-            }
-        }
+        replay_writes(&mut outputs, &clock, "ubx_head.ubx::T");
         let read = |name: &str| std::fs::read(folder.0.join(name)).unwrap();
         for prefix in ["b", "t"] {
             assert_eq!(read(&format!("{prefix}_0000.ubx")), data[..200], "{prefix}");
