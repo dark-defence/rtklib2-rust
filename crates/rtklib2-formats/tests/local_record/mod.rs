@@ -27,10 +27,10 @@ pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 /// Name of the local data set of the first recording.
 pub const LOCAL_SET_1: &str = "local_set_1";
 
-/// Ids of the counts of the data set `local_set_1` and the number of values of each
-/// (the ids and the record script are in `testdata-local/reference/data-sets.txt`; the
-/// number of values is the one that the script writes for each id).
-pub const LOCAL_SET_1_COUNTS: [(&str, usize); 19] = [
+/// Ids of the counts of each data set and the number of values of each (the ids and the
+/// record script are in `testdata-local/reference/data-sets.txt`; the number of values is
+/// the one that the script writes for each id).
+pub const DATA_SET_COUNTS: [(&str, usize); 19] = [
     ("N01", 2),
     ("N02", 7),
     ("N03", 7),
@@ -55,10 +55,10 @@ pub const LOCAL_SET_1_COUNTS: [(&str, usize); 19] = [
 /// Name of the block of runs 9 and 10 of the local data set.
 pub const LOCAL_SET_1_B: &str = "local_set_1_b";
 
-/// Ids of the counts of the data set `local_set_1_b` and the number of values of
-/// each (M01 with 2 values, M02 to M05 with 7 values, the ids of the counts of that set
-/// in `testdata-local/reference/data-sets.txt`).
-pub const LOCAL_SET_1_B_COUNTS: [(&str, usize); 5] =
+/// Ids of the counts of each second block and the number of values of each (M01 with 2
+/// values, M02 to M05 with 7 values, the ids of the counts of that block in
+/// `testdata-local/reference/data-sets.txt`).
+pub const DATA_SET_B_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
 /// The number of systems in a count of the record that is given per system.

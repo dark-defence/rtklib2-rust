@@ -460,14 +460,14 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
     );
 }
 
-/// The table of the data set `local_set_1` has the 19 ids with the number of values
-/// that the record script in `testdata-local/reference/data-sets.txt` writes for
-/// each id (a fixed table, not a number read from a local file).
+/// The tables of each data set and of each second block have the ids with the number of
+/// values that the record script in `testdata-local/reference/data-sets.txt` writes for
+/// each id (fixed tables, not numbers read from a local file).
 #[test]
-fn record_reader_table_of_the_first_data_set() {
+fn record_reader_table_of_every_data_set() {
     assert_eq!(local_record::LOCAL_SET_1, "local_set_1");
     assert_eq!(local_record::LOCAL_RECORD, "reference/local-record.txt");
-    let table = local_record::LOCAL_SET_1_COUNTS;
+    let table = local_record::DATA_SET_COUNTS;
     for (index, (id, _)) in table.iter().enumerate() {
         assert_eq!(*id, format!("N{:02}", index + 1));
     }
@@ -476,6 +476,12 @@ fn record_reader_table_of_the_first_data_set() {
         sizes,
         [2, 7, 7, 1, 7, 2, 2, 7, 2, 9, 5, 5, 7, 7, 7, 3, 7, 7, 7]
     );
+    let table_b = local_record::DATA_SET_B_COUNTS;
+    for (index, (id, _)) in table_b.iter().enumerate() {
+        assert_eq!(*id, format!("M{:02}", index + 1));
+    }
+    let sizes_b: Vec<usize> = table_b.iter().map(|(_, n)| *n).collect();
+    assert_eq!(sizes_b, [2, 7, 7, 7, 7]);
 }
 
 /// The named path helpers of a data set give the file names of the record script in
