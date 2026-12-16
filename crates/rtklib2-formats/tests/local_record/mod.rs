@@ -349,6 +349,12 @@ pub fn rinex3_obs_no_sbas_relative(set: &str) -> String {
     reference_relative(set, "_304s.obs")
 }
 
+/// The 3.04 observation file of run 12 (run 2 with `-sortsats`), relative to the local
+/// folder.
+pub fn rinex3_obs_sorted_relative(set: &str) -> String {
+    reference_relative(set, "_304o.obs")
+}
+
 /// The 3.05 navigation file of run 6, relative to the local folder.
 pub fn rinex305_nav_relative(set: &str) -> String {
     reference_relative(set, "_305.nav")
