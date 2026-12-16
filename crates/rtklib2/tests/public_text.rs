@@ -20,7 +20,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// This file. Its rule tables hold the searched words, so it is not scanned.
+/// This file. Its tables hold the words of rules G1 to G9, so their walk leaves it out.
+/// The wide walk reads it: its made-up hits of G10 to G12 are built at run time.
 const GUARD_FILE: &str = "crates/rtklib2/tests/public_text.rs";
 
 /// Files of the root that are always scanned. A missing one fails the test.
@@ -77,8 +78,9 @@ fn root() -> PathBuf {
         .join("..")
 }
 
-/// Adds the files below `rel` (a path with `/`) that `keep` accepts. A folder that cannot
-/// be read fails the test. The order of `out` is not fixed; `file_set` sorts it.
+/// Adds the files below `rel` (a path with `/`) that `keep` accepts; it does not enter a
+/// folder named `target` or a path of `SKIPPED_PATHS`. A folder that cannot be read fails
+/// the test. The order of `out` is not fixed; the caller sorts it.
 fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
     let dir = root.join(rel);
     let names: Vec<(String, bool)> = fs::read_dir(&dir)
@@ -112,36 +114,38 @@ fn keep_sources(name: &str) -> bool {
     name.ends_with(".rs") || name == MANIFEST
 }
 
-/// The sorted list of files to scan, as paths with `/` relative to the root.
+/// The sorted list of files below the folders `dirs` (each with its filter), after the
+/// fixed files, as paths with `/` relative to the root. A missing fixed file fails.
+fn listed_files(root: &Path, fixed: &[&str], dirs: &[(&str, fn(&str) -> bool)]) -> Vec<String> {
+    let mut out: Vec<String> = fixed.iter().map(|f| f.to_string()).collect();
+    for rel in &out {
+        let path = root.join(rel);
+        assert!(path.is_file(), "missing fixed file {}", path.display());
+    }
+    for (rel, keep) in dirs {
+        walk(root, rel, *keep, &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// The files of rules G1 to G9. This file is left out.
 fn file_set(root: &Path) -> Vec<String> {
-    let mut out: Vec<String> = FIXED_FILES.iter().map(|f| f.to_string()).collect();
-    for rel in &out {
-        let path = root.join(rel);
-        assert!(path.is_file(), "missing fixed file {}", path.display());
-    }
-    walk(root, ALL_FILES_DIR, keep_all, &mut out);
-    walk(root, CRATES_DIR, keep_sources, &mut out);
+    let dirs: [(&str, fn(&str) -> bool); 2] =
+        [(ALL_FILES_DIR, keep_all), (CRATES_DIR, keep_sources)];
+    let mut out = listed_files(root, &FIXED_FILES, &dirs);
     out.retain(|rel| rel != GUARD_FILE);
-    out.sort();
     out
 }
 
-/// The sorted list of files of the wide walk, as paths with `/` relative to the root.
+/// The files of rules G10 to G12. This file is read too.
 fn wide_file_set(root: &Path) -> Vec<String> {
-    let mut out: Vec<String> = WIDE_FIXED_FILES.iter().map(|f| f.to_string()).collect();
-    for rel in &out {
-        let path = root.join(rel);
-        assert!(path.is_file(), "missing fixed file {}", path.display());
-    }
-    for rel in WIDE_DIRS {
-        walk(root, rel, keep_all, &mut out);
-    }
-    out.retain(|rel| rel != GUARD_FILE);
-    out.sort();
-    out
+    let dirs = WIDE_DIRS.map(|rel| (rel, keep_all as fn(&str) -> bool));
+    listed_files(root, &WIDE_FIXED_FILES, &dirs)
 }
 
-/// One finding: file, line number (from 1), rule id and the matched text.
+/// One finding: file, line number (from 1; 0 for a hit in the path), rule id and the
+/// matched text.
 #[derive(Debug, PartialEq)]
 struct Hit {
     path: String,
@@ -777,4 +781,26 @@ fn fuzz_input_text_is_skipped() {
     assert!(check_file(&inside, text.as_bytes()).hits.is_empty());
     let outside = format!("{FUZZ_INPUT_DIR}x/a.txt");
     assert_eq!(check_file(&outside, text.as_bytes()).hits.len(), 2);
+}
+
+#[test]
+fn wide_file_set_reads_each_source() {
+    let files = wide_file_set(&root());
+    assert!(files.windows(2).all(|w| w[0] < w[1]));
+    for wanted in [
+        "README.md",
+        "LICENSE",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        "crates/rtklib2/Cargo.toml",
+        "crates/rtklib2/tests/pipeline.rs",
+        "crates/rtklib2/tests/public_text.rs",
+        "testdata/reference/commands.txt",
+        "testdata/raw/ubx_20080526.ubx",
+    ] {
+        assert!(files.iter().any(|f| f == wanted), "{wanted}");
+    }
 }
