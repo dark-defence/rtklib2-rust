@@ -17,8 +17,7 @@
 //! It also owns the order of the systems in the counts of the record
 //! (`RECORD_SYSTEM_ORDER`).
 
-// Each test crate uses a part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test crate uses a part of this module")]
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, Location, catch_unwind};

@@ -26,8 +26,7 @@
 //! The check finds only gross errors. It gives no accuracy figure: the error of the site
 //! point is not verified.
 
-// Each test crate uses a part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test crate uses a part of this module")]
 
 use rtklib2_core::coord::{ecef_to_enu, geodetic_to_ecef};
 

@@ -353,6 +353,7 @@ fn glonass_slots(table: &[i32; GLONASS_SLOTS], systems: &[System]) -> Vec<(u8, i
 }
 
 /// The time zero of C, for a header with no epoch (`gtime_t` with `time` 0).
+#[allow(clippy::expect_used, reason = "the fraction 0.0 is always valid")]
 fn time_zero() -> Time {
     Time::from_parts(0, 0.0).expect("a fraction of 0 is valid")
 }
