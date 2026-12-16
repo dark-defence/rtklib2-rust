@@ -9,12 +9,18 @@ on:
   pull_request:
     branches: [main]
   # Why: new advisory can come with no code change. Weekly run on main (time
-  # in UTC); only job "audit" runs on this event.
+  # in UTC); only jobs "audit" and "fuzz" run on this event.
   schedule:
     - cron: '17 4 * * 1'
   # Why: run on a branch with no pull request: gh workflow run CI --ref <branch>
-  # (for example code that only Linux or Windows compiles).
+  # (for example code that only Linux or Windows compiles). With fuzz_seconds
+  # above 0 only jobs "audit" and "fuzz" run.
   workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: "Seconds of fuzzing per target, 1 to 2400. 0: the usual checks, no fuzzing."
+        type: string
+        default: '0'
 
 # Why: newer push to a pull request cancels its older run. Every other run
 # (push to main, weekly, by hand) gets its own group (run id): never waits,
@@ -34,8 +40,9 @@ defaults:
 jobs:
   check:
     name: check (${{ matrix.os }}, ${{ matrix.toolchain }})
-    # Why: weekly run is for job "audit" only.
-    if: github.event_name != 'schedule'
+    # Why: weekly run is for jobs "audit" and "fuzz" only; a by-hand run with
+    # fuzz_seconds above 0 is for them too.
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -171,7 +178,7 @@ jobs:
   # request: format, lints, replay of the stored inputs. It does not fuzz.
   fuzz-harness:
     name: fuzz harness (stable, no fuzzing)
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
