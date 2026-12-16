@@ -460,14 +460,14 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
     );
 }
 
-/// The table of the data set `local_set_1` has the 19 ids with the number of values
-/// that the record script in `testdata-local/reference/data-sets.txt` writes for
-/// each id (a fixed table, not a number read from a local file).
+/// The tables of each data set and of each second block have the ids with the number of
+/// values that the record script in `testdata-local/reference/data-sets.txt` writes for
+/// each id (fixed tables, not numbers read from a local file).
 #[test]
-fn record_reader_table_of_the_first_data_set() {
-    assert_eq!(local_record::LOCAL_SET_1, "local_set_1");
+fn record_reader_table_of_every_data_set() {
+    assert_eq!(local_record::SET_PREFIX, "local_set_");
     assert_eq!(local_record::LOCAL_RECORD, "reference/local-record.txt");
-    let table = local_record::LOCAL_SET_1_COUNTS;
+    let table = local_record::DATA_SET_COUNTS;
     for (index, (id, _)) in table.iter().enumerate() {
         assert_eq!(*id, format!("N{:02}", index + 1));
     }
@@ -476,6 +476,12 @@ fn record_reader_table_of_the_first_data_set() {
         sizes,
         [2, 7, 7, 1, 7, 2, 2, 7, 2, 9, 5, 5, 7, 7, 7, 3, 7, 7, 7]
     );
+    let table_b = local_record::DATA_SET_B_COUNTS;
+    for (index, (id, _)) in table_b.iter().enumerate() {
+        assert_eq!(*id, format!("M{:02}", index + 1));
+    }
+    let sizes_b: Vec<usize> = table_b.iter().map(|(_, n)| *n).collect();
+    assert_eq!(sizes_b, [2, 7, 7, 7, 7]);
 }
 
 /// The named path helpers of a data set give the file names of the record script in
@@ -523,6 +529,18 @@ fn record_reader_path_helpers_name_the_files_of_the_record_script() {
         local_record::spp_all_305nav_pos_relative("s1"),
         "reference/s1_305nav_spp_all.pos"
     );
+    assert_eq!(
+        local_record::rinex3_nav_combined_relative("s1"),
+        "reference/s1_304c.nav"
+    );
+    assert_eq!(
+        local_record::rinex3_nav_no_sbas_relative("s1"),
+        "reference/s1_304s.nav"
+    );
+    assert_eq!(
+        local_record::rinex3_obs_no_sbas_relative("s1"),
+        "reference/s1_304s.obs"
+    );
 }
 
 /// `local_file` gives the path of an existing file, and panics with a fixed text for a
@@ -541,4 +559,119 @@ fn record_reader_local_file_checks_that_the_file_exists() {
     assert!(text.contains("does not exist"), "{text}");
     assert!(!text.contains(&missing), "{text}");
     assert!(!text.contains(&*folder.to_string_lossy()), "{text}");
+}
+
+// Tests of the runner of the local checks. The record texts are made up: they test the
+// test code and say nothing of a recording.
+
+/// The data set names that `set_names` takes: `local_set_` and digits only, in file order.
+#[test]
+fn set_names_lists_only_numbered_sets_in_record_order() {
+    let text = record_text(&[
+        "set local_set_2",
+        "end",
+        "set local_set_2_b",
+        "end",
+        "set local_set_10",
+        "end",
+        "set local_set_x",
+        "end",
+        "set local_set_",
+        "end",
+        "set other_1",
+        "end",
+        "set local_set_1",
+        "end",
+    ]);
+    let names = local_record::set_names(&text).expect("the text is valid");
+    assert!(names == ["local_set_2", "local_set_10", "local_set_1"]);
+}
+
+/// A text without the final LF is an error of rule P1.
+#[test]
+fn set_names_keeps_rule_p1() {
+    let error = local_record::set_names("set local_set_1\nend").expect_err("no final LF");
+    assert!(error.starts_with("P1"), "{error}");
+}
+
+#[test]
+fn b_block_name_adds_the_suffix() {
+    assert_eq!(local_record::b_block_name("local_set_3"), "local_set_3_b");
+}
+
+/// A premise that does not hold keeps the line of the call, this file and the text.
+#[test]
+fn premise_keeps_the_place_and_text_of_the_caller() {
+    let (line, result) = (line!(), local_record::premise(false, "made up text"));
+    let skip = result.expect_err("the premise does not hold");
+    assert_eq!(skip.line(), line);
+    assert!(skip.file().ends_with("local_testdata.rs"));
+    assert_eq!(skip.why(), "made up text");
+    assert!(local_record::premise(true, "made up text").is_ok());
+}
+
+/// A folder with a made-up record file `reference/local-record.txt`.
+fn made_up_local_folder(tag: &str, lines: &[&str]) -> std::path::PathBuf {
+    let folder =
+        std::env::temp_dir().join(format!("rtklib2-made-up-sets-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("reference")).expect("make a temp folder");
+    std::fs::write(folder.join(local_record::LOCAL_RECORD), record_text(lines))
+        .expect("write a temp file");
+    folder
+}
+
+/// One set passes, one stops on a premise: 1 passed, 1 skipped, 0 failed.
+#[test]
+fn run_each_set_counts_passed_and_skipped_sets() {
+    let folder = made_up_local_folder(
+        "count",
+        &["set local_set_1", "end", "set local_set_2", "end"],
+    );
+    let outcome = local_record::run_each_set(&folder, |set: &local_record::LocalSet| {
+        local_record::premise(set.name() == "local_set_1", "made up text")
+    });
+    std::fs::remove_dir_all(&folder).expect("remove the temp folder");
+    assert!(outcome.passed == 1 && outcome.skipped == 1 && outcome.failed == 0);
+}
+
+/// A set that panics does not stop the next set.
+#[test]
+fn run_each_set_runs_every_set_after_a_failed_one() {
+    let folder = made_up_local_folder(
+        "after",
+        &["set local_set_1", "end", "set local_set_2", "end"],
+    );
+    let outcome = local_record::run_each_set(&folder, |set: &local_record::LocalSet| {
+        assert!(set.name() != "local_set_1", "made up failure");
+        Ok(())
+    });
+    std::fs::remove_dir_all(&folder).expect("remove the temp folder");
+    assert!(outcome.passed == 1 && outcome.skipped == 0 && outcome.failed == 1);
+}
+
+/// The verdict fails when a set failed.
+#[test]
+fn assert_outcome_fails_when_a_set_failed() {
+    let outcome = local_record::SetsOutcome {
+        passed: 1,
+        skipped: 0,
+        failed: 1,
+    };
+    let text = any_panic_text(catch_unwind(|| local_record::assert_outcome(&outcome)));
+    assert!(text.contains("a data set failed the check"), "{text}");
+}
+
+/// The verdict fails when every set skipped.
+#[test]
+fn assert_outcome_fails_when_no_set_ran_to_the_end() {
+    let outcome = local_record::SetsOutcome {
+        passed: 0,
+        skipped: 2,
+        failed: 0,
+    };
+    let text = any_panic_text(catch_unwind(|| local_record::assert_outcome(&outcome)));
+    assert!(
+        text.contains("no data set ran the check to its end"),
+        "{text}"
+    );
 }
