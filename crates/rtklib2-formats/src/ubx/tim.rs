@@ -61,20 +61,21 @@ const ID_TIM_TM2: u8 = 0x03;
 /// (`src/rcv/ublox.c:1329-1338`).
 const PAYLOAD_LEN: usize = 28;
 
-/// Byte offset of `flags`: C `U1(p+1)` (`src/rcv/ublox.c:1330`).
+/// Byte offset of `flags`: C `*(p+1)` (`src/rcv/ublox.c:1330`).
 const FLAGS_AT: usize = 1;
 
-/// Byte offset of `wnF`, the week of the falling edge: C `U2(p+6)` (`1332`).
+/// Byte offset of `wnF`, the week of the falling edge: C `U2(p+6)` (`1333`).
 const WEEK_FALLING_AT: usize = 6;
 
 /// Byte offset of `towMsF`, the time of week of the falling edge (ms): C `U4(p+16)`
-/// (`src/rcv/ublox.c:1334`).
+/// (`src/rcv/ublox.c:1336`).
 const TOW_MS_FALLING_AT: usize = 16;
 
-/// Byte offset of `towSubMsF`, the sub-millisecond part (ns): C `U4(p+20)` (`1335`).
+/// Byte offset of `towSubMsF`, the sub-millisecond part (ns): C `U4(p+20)` (`1337`).
 const TOW_SUB_MS_FALLING_AT: usize = 20;
 
-/// Bit of `flags`: a new falling edge. C `flags&0x04` (`src/rcv/ublox.c:1341`).
+/// Bit of `flags`: a new falling edge. C `(flags >> 2) & 0x01`
+/// (`src/rcv/ublox.c:1341`).
 const FLAG_NEW_FALLING_EDGE: u8 = 0x04;
 
 /// Shift of the time base in `flags` (bits 3 and 4): C `(flags>>3)&0x03` (`1342`).
@@ -86,7 +87,8 @@ const TIME_BASE_MASK: u8 = 0x03;
 /// Time base 2, UTC: C converts it to GPS time (`src/rcv/ublox.c:1349-1350`).
 const TIME_BASE_UTC: u8 = 2;
 
-/// Bit of `flags`: the time is valid. C `flags&0x40` (`src/rcv/ublox.c:1343`).
+/// Bit of `flags`: the time is valid. C `(flags >> 6) & 0x01`
+/// (`src/rcv/ublox.c:1343`).
 const FLAG_TIME_VALID: u8 = 0x40;
 
 /// UBX-TIM-TM2: the fields that C reads.
@@ -175,7 +177,8 @@ mod tests {
         Time::from_gps_week(1481, tow).unwrap()
     }
 
-    /// `if (flags&0x04)` (`src/rcv/ublox.c:1341`): without bit 2 there is no mark.
+    /// `newFallingEdge = ((flags >> 2) & 0x01)` (`src/rcv/ublox.c:1341`) and
+    /// `if (newFallingEdge)` (`1346`): without bit 2 there is no mark.
     #[test]
     fn no_new_falling_edge_gives_no_mark() {
         for flags in [0x00, 0x40, 0xC8, 0xFB] {
@@ -184,8 +187,8 @@ mod tests {
         assert!(mark(0x04, 0).falling_edge.is_some());
     }
 
-    /// `if (timebase==2) utc2gpst` (`src/rcv/ublox.c:1349-1350`): the time base 2 goes to
-    /// GPS time (a 14 s step in 2008).
+    /// `if (timeBase==2)` and `utc2gpst` (`src/rcv/ublox.c:1349-1350`): the time base 2
+    /// goes to GPS time (a 14 s step in 2008).
     #[test]
     fn time_base_utc_goes_to_gps_time() {
         let time = time_of_week(107_966.0);
@@ -209,7 +212,8 @@ mod tests {
         }
     }
 
-    /// `timevalid=(flags>>6)&1` (`src/rcv/ublox.c:1343`).
+    /// `time = ((flags >> 6) & 0x01)` (`src/rcv/ublox.c:1343`), kept as `timevalid`
+    /// (`1355`).
     #[test]
     fn bit_6_says_the_time_is_valid() {
         assert!(mark(0x44, 0).time_valid);
