@@ -212,21 +212,110 @@ struct Handshake {
     deadline: Instant,
 }
 
+/// A socket whose reads wait at most a set time, and the clock of its deadlines: a TCP
+/// socket with the system clock, or a fake with its own clock in the unit tests.
+trait TimedRead: Read {
+    /// Sets the longest wait of one read.
+    fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()>;
+
+    /// The time now: [`Instant::now`] for a socket.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+impl TimedRead for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(timeout))
+    }
+}
+
 /// One read that waits at most the time left to `deadline`, but at least
-/// [`MIN_READ_TIMEOUT`] (a std socket refuses zero). No time left gives `TimedOut`.
-/// Maps the result as the read contract does: `Ok(0)` is no data in this call.
-fn read_before(
-    stream: &mut TcpStream,
+/// [`MIN_READ_TIMEOUT`] (a std socket refuses zero). No time left gives `TimedOut` with
+/// `timeout_text`, and no read. The time is `stream.now()`. Maps the result as the
+/// read contract does: `Ok(0)` is no data in this call.
+fn read_before<S: TimedRead>(
+    stream: &mut S,
     buffer: &mut [u8],
     deadline: Instant,
     timeout_text: &str,
 ) -> Result<usize, Error> {
-    let left = deadline.saturating_duration_since(Instant::now());
+    let left = deadline.saturating_duration_since(stream.now());
     if left.is_zero() {
         return Err(io_error(std::io::ErrorKind::TimedOut, timeout_text));
     }
-    stream.set_read_timeout(Some(left.max(MIN_READ_TIMEOUT)))?;
+    stream.set_timeout(left.max(MIN_READ_TIMEOUT))?;
     map_read_result(buffer.len(), stream.read(buffer), DISCONNECTED)
+}
+
+/// Reads until the answer is decided, with one `deadline` for all reads (KD-NC1; C
+/// `waitntrip` reads the answer with no wait, `src/stream.c` lines 1753-1762 and
+/// `recv_nb` lines 1103-1104). Gives every byte since the request and the answer. A
+/// refusal is [`Error::NtripRefused`], a close before the answer is complete `Err` of
+/// kind `UnexpectedEof`, and no answer by `deadline` `Err` of kind `TimedOut`.
+fn read_answer<S: TimedRead>(
+    stream: &mut S,
+    has_mountpoint: bool,
+    deadline: Instant,
+) -> Result<(Vec<u8>, Answer), Error> {
+    let mut received = Vec::new();
+    let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
+    loop {
+        match client_answer(&received, has_mountpoint) {
+            Answer::NeedMore => {}
+            Answer::Refused(refusal) => return Err(Error::NtripRefused(refusal)),
+            answer => return Ok((received, answer)),
+        }
+        let count = read_before(stream, &mut chunk, deadline, "no answer from the caster")?;
+        received.extend_from_slice(&chunk[..count]);
+    }
+}
+
+/// Reads the source table until the line `ENDSOURCETABLE`, with the `deadline` of the
+/// whole call for all reads (KD-NC3). `received` holds every byte since the request;
+/// the scan for that line starts at `header_len`, the end of the answer line. Gives
+/// `Ok` at that line and at a close by the caster (the parse then finds a cut table),
+/// `Err` of kind `TimedOut` at `deadline`, and `Err` of kind `InvalidData` when
+/// [`MAX_SOURCE_TABLE`] bytes came with no such line; no read goes past that limit.
+fn read_table<S: TimedRead>(
+    stream: &mut S,
+    received: &mut Vec<u8>,
+    header_len: usize,
+    deadline: Instant,
+) -> Result<(), Error> {
+    let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
+    // Start of the last line that has no LF yet: lines before it were checked.
+    let mut scanned = header_len;
+    loop {
+        if source_table_complete(&received[scanned..]) {
+            return Ok(());
+        }
+        if let Some(position) = received[scanned..].iter().rposition(|byte| *byte == b'\n') {
+            scanned += position + 1;
+        }
+        // Cap each read, so that the error at the limit is the same for every read size.
+        let room = MAX_SOURCE_TABLE.saturating_sub(received.len());
+        if room == 0 {
+            return Err(io_error(
+                std::io::ErrorKind::InvalidData,
+                "source table is too long",
+            ));
+        }
+        let want = room.min(chunk.len());
+        match read_before(
+            stream,
+            &mut chunk[..want],
+            deadline,
+            "no end of source table",
+        ) {
+            Ok(count) => received.extend_from_slice(&chunk[..count]),
+            // The caster closed: parse what came; a cut table is an error there.
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// TCP target and request of a client (C `openntrip`, `src/stream.c` lines 1788-1798,
@@ -277,32 +366,15 @@ fn handshake(
     )?;
     let mut stream = tcp_connect(&host, port, deadline)?;
     write_before(&mut stream, deadline, &request)?;
-    let has_mountpoint = !mountpoint.is_empty();
-    let mut received = Vec::new();
-    let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
-    loop {
-        match client_answer(&received, has_mountpoint) {
-            Answer::NeedMore => {}
-            Answer::Refused(refusal) => return Err(Error::NtripRefused(refusal)),
-            answer => {
-                // From now on `NtripClient::read` waits this long.
-                stream.set_read_timeout(Some(settings.read_timeout.max(MIN_READ_TIMEOUT)))?;
-                return Ok(Handshake {
-                    stream,
-                    received,
-                    answer,
-                    deadline,
-                });
-            }
-        }
-        let count = read_before(
-            &mut stream,
-            &mut chunk,
-            deadline,
-            "no answer from the caster",
-        )?;
-        received.extend_from_slice(&chunk[..count]);
-    }
+    let (received, answer) = read_answer(&mut stream, !mountpoint.is_empty(), deadline)?;
+    // From now on `NtripClient::read` waits this long.
+    stream.set_read_timeout(Some(settings.read_timeout.max(MIN_READ_TIMEOUT)))?;
+    Ok(Handshake {
+        stream,
+        received,
+        answer,
+        deadline,
+    })
 }
 
 /// One NTRIP 1.0 client connection, after the answer of the caster.
@@ -419,37 +491,7 @@ pub fn source_table(
         Answer::SourceTable { header_len } | Answer::Stream { header_len } => header_len,
         _ => 0,
     };
-    let mut chunk = [0u8; HANDSHAKE_READ_SIZE];
-    // Start of the last line that has no LF yet: lines before it were checked.
-    let mut scanned = header_len;
-    loop {
-        if source_table_complete(&received[scanned..]) {
-            break;
-        }
-        if let Some(position) = received[scanned..].iter().rposition(|byte| *byte == b'\n') {
-            scanned += position + 1;
-        }
-        // Cap each read, so that the error at the limit is the same for every read size.
-        let room = MAX_SOURCE_TABLE.saturating_sub(received.len());
-        if room == 0 {
-            return Err(io_error(
-                std::io::ErrorKind::InvalidData,
-                "source table is too long",
-            ));
-        }
-        let want = room.min(chunk.len());
-        match read_before(
-            &mut stream,
-            &mut chunk[..want],
-            deadline,
-            "no end of source table",
-        ) {
-            Ok(count) => received.extend_from_slice(&chunk[..count]),
-            // The caster closed: parse what came; a cut table is an error there.
-            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(error) => return Err(error),
-        }
-    }
+    read_table(&mut stream, &mut received, header_len, deadline)?;
     // The table text is the body (KD-NC3).
     let text = String::from_utf8_lossy(source_table_body(&received[header_len..]));
     parse_source_table(&text).map_err(Error::SourceTable)
