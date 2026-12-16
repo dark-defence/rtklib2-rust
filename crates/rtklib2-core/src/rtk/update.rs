@@ -18,7 +18,9 @@
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) `udbias` has one
 //! frequency (C `NF`), a slip of the second slot of the combination resets the bias
 //! (`src/rtkpos.c:865-868`), and the approximate bias is made from both slots, in m
-//! (891-905).
+//! (891-905); the noise and the start variance of a bias are the options in cycles times the
+//! length of one cycle of the combination (KD-RK16 of the module documentation of
+//! `rtklib2_core::rtk`).
 //!
 //! # Structural changes with equal results
 //!
@@ -39,9 +41,9 @@
 
 use super::atmosphere::{update_ionosphere, update_troposphere};
 use super::slip::{
-    IonoFreeCombination, LLI_HALFC, LLI_SLIP, detect_code_change, detect_doppler,
-    detect_geometry_free, detect_loss_of_lock, single_difference, slip_slots, slot_flag,
-    slot_frequency, state_frequencies, track_for,
+    IonoFreeCombination, LLI_HALFC, LLI_SLIP, bias_noise_scale, bias_start_variance,
+    detect_code_change, detect_doppler, detect_geometry_free, detect_loss_of_lock,
+    single_difference, slip_slots, slot_flag, slot_frequency, state_frequencies, track_for,
 };
 use super::state::{ObsRecord, StateKey, States, Tracks};
 use super::{RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere};
@@ -317,6 +319,13 @@ pub(super) fn update_position(
 /// ionosphere-free combination from both slots, with the frequencies of the rover record
 /// (891-905); the held biases are moved by the mean offset (906-916); a new bias is started
 /// where there is none (918-925). At its end the call counter of the tracks grows by 1.
+///
+/// The noise and the start variance of a bias (862, 920) use the options `bias_noise` and
+/// `bias_std` in cycles; with the ionosphere-free combination they are multiplied by the
+/// length of one cycle of the combination (`bias_noise_scale`, `bias_start_variance`). For the
+/// noise of a satellite whose rover record has no combination, the length is the one that its
+/// track kept from the last record with one. Known difference KD-RK16 of the module
+/// documentation of `rtklib2_core::rtk`.
 pub(super) fn update_biases(
     states: &mut States,
     tracks: &mut Tracks,
@@ -382,11 +391,14 @@ pub(super) fn update_biases(
             }
         }
         // update the phase bias noise and check for cycle slips, 860-877
-        for satellite in &satellites {
+        for (satellite, (rover, _)) in satellites.iter().zip(&pairs) {
             let key = bias_key(k, *satellite);
-            // C order: prn[0]*prn[0]*fabs(tt), 862
-            states.add_variance(key, options.bias_noise * options.bias_noise * tt.abs());
             let track = track_for(tracks, *satellite, options);
+            // C order: prn[0]*prn[0]*fabs(tt), 862; the option is in cycles, times the length
+            // of one cycle with the combination, kept by the track for a record without one
+            // (KD-RK16 of the module documentation of `rtklib2_core::rtk`)
+            let noise = options.bias_noise * bias_noise_scale(track, rover, options, input.nav);
+            states.add_variance(key, noise * noise * tt.abs());
             // a slip of the second slot of the combination counts too (865-868)
             let slip = slot_flag(options, satellite.system(), k, LLI_SLIP, |slot| {
                 track.slip[slot]
@@ -462,7 +474,7 @@ pub(super) fn update_biases(
             if *b == 0.0 || states.value(key) != 0.0 {
                 continue; // 919
             }
-            states.init(key, *b, options.bias_std * options.bias_std); // 920: SQR(std[0])
+            states.init(key, *b, bias_start_variance(rover, options, input.nav)); // 920
             track_for(tracks, rover.satellite, options).lock[k] = options.min_lock.saturating_neg();
         }
     }
@@ -507,7 +519,7 @@ mod tests {
     use super::*;
     use crate::rtk::Receiver;
     use crate::rtk::atmosphere::tests::c_start_variance;
-    use crate::rtk::slip::tests::c_iono_free;
+    use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
     use crate::rtk::state::SatTrack;
     use crate::sat::System;
     use crate::signal::Code;
@@ -1409,9 +1421,18 @@ mod tests {
         c_iono_free(GPS_L1, freq2, cp, true) - c_iono_free(GPS_L1, freq2, pr, false)
     }
 
+    /// The expected variance of a new bias with the combination: `(30 * length)^2`, with
+    /// `bias_std` 30 cycles and the second carrier `freq2`; equal to the engine value within
+    /// the rounding of the two forms of the length.
+    fn close_to_start_variance(got: f64, freq2: f64) -> bool {
+        let std = 30.0 * c_cycle_length(GPS_L1, freq2);
+        (got - std * std).abs() <= 1e-12 * got
+    }
+
     /// C 891-905 and 918-925: with the ionosphere-free combination one call starts one bias
     /// per satellite, in slot 0, with the bias in m of both slots and the variance
-    /// `SQR(std[0])`; only the outage counter of slot 0 grows.
+    /// `SQR(std[0])` with `std[0]` in m (30 cycles times the length of one cycle); only the
+    /// outage counter of slot 0 grows.
     #[test]
     fn update_biases_starts_the_ionosphere_free_bias_in_metres() {
         let mut s = iono_free_setup(2);
@@ -1424,7 +1445,7 @@ mod tests {
                 s.states.value(key),
                 iono_free_bias(rover, base, (1, GPS_L2))
             );
-            assert_eq!(s.states.variance(key), 900.0);
+            assert!(close_to_start_variance(s.states.variance(key), GPS_L2));
         }
         assert_eq!(s.track(1).outage, [1, 0, 0, 0]);
         // with 3 frequencies the second slot is 2 (`seliflc`)
@@ -1435,20 +1456,72 @@ mod tests {
             s.states.value(s.key(0, 1)),
             iono_free_bias(&rover, &base, (2, GPS_L5))
         );
+        assert!(close_to_start_variance(
+            s.states.variance(s.key(0, 1)),
+            GPS_L5
+        ));
+    }
+
+    /// Without the combination the options are used as they are, also for a record whose slots
+    /// 0 and 1 would make one (2 frequencies): the start variance is 900 (30 squared) and the
+    /// noise of a held bias is `1e-4 * 1e-4 * abs(tt)`, the C numbers.
+    #[test]
+    fn update_biases_without_the_combination_keeps_the_option_values() {
+        let mut s = Setup::new();
+        s.options.frequencies = 2;
+        s.call(30.0, &[pair(1)]);
+        let key = s.key(0, 1);
+        assert_eq!(s.states.variance(key), 900.0);
+        s.call(30.0, &[pair(1)]);
+        assert_eq!(s.states.variance(key), 900.0 + (1e-4 * 1e-4) * 30.0);
+    }
+
+    /// C 862 with known difference KD-RK16 of the module documentation of
+    /// `rtklib2_core::rtk`: in a call where the rover record of a satellite has no combination
+    /// (slot 1 without a code and a pseudorange, as the C RINEX reader gives a slot without a
+    /// pseudorange, `src/rinex.c:916-917`), the noise of its held bias uses the length of the
+    /// combination of its last record with one: `(1e-4 * length)^2 * 30` on the variance 4.0,
+    /// with the closed form of the length for GPS L1/L2. A satellite that has had no
+    /// combination holds no bias, and its variance gets the C noise `1e-4 * 1e-4 * 30`.
+    #[test]
+    fn update_biases_keeps_the_cycle_length_for_a_record_without_the_combination() {
+        let mut s = iono_free_setup(2);
+        s.call(30.0, &[pair(1)]);
+        let key = s.key(0, 1);
+        s.states.init(key, s.states.value(key), 4.0);
+        let without = |prn: u8| {
+            let (mut rover, base) = pair(prn);
+            rover.code[1] = None;
+            rover.pseudorange[1] = None;
+            (rover, base)
+        };
+        s.call(30.0, &[without(1), without(2)]);
+        let std = 1e-4 * c_cycle_length(GPS_L1, GPS_L2);
+        let wanted = 4.0 + std * std * 30.0;
+        let got = s.states.variance(key);
+        assert!((got - wanted).abs() <= 1e-12 * wanted, "{got} {wanted}");
+        assert!(!s.states.contains(s.key(0, 2)));
+        assert_eq!(s.states.variance(s.key(0, 2)), (1e-4 * 1e-4) * 30.0);
     }
 
     /// C 865-868 and 815: a slip of the second slot resets the bias with 2 frequencies (slot
     /// 1); with 3 frequencies the second slot is 2, so a slip in slot 1 does not reset and a
-    /// slip in slot 2 does. A reset bias starts again with the variance `SQR(std[0])`; a bias
-    /// that is not reset keeps its variance plus the noise. Call 3, without a slip after the
-    /// variance is set to 4.0 again, never resets: the clear of the slip bits (815,
-    /// `rtk->opt.nf` slots, also with the combination, where `NF` is 1) removed the bit of the
-    /// slot of call 2, so that bit does not stay for call 3.
+    /// slip in slot 2 does. A reset bias starts again with the start variance (30 cycles times
+    /// the length of one cycle, squared); a bias that is not reset keeps its variance plus the
+    /// noise. Call 3, without a slip after the variance is set to 4.0 again, never resets: the
+    /// clear of the slip bits (815, `rtk->opt.nf` slots, also with the combination, where `NF`
+    /// is 1) removed the bit of the slot of call 2, so that bit does not stay for call 3.
     #[test]
     fn update_biases_resets_the_ionosphere_free_bias_after_a_slip_of_the_second_slot() {
-        let noise = (1e-4 * 1e-4) * 30.0;
+        // the bias noise of one call in m2: (1e-4 cycles * length)^2 * 30 s
+        let noise = |freq2: f64| {
+            let std = 1e-4 * c_cycle_length(GPS_L1, freq2);
+            std * std * 30.0
+        };
+        let close = |got: f64, wanted: f64| (got - wanted).abs() <= 1e-12 * wanted;
         let cases = [(2, 1, true), (3, 1, false), (3, 2, true), (2, 0, true)];
         for (frequencies, slot, reset) in cases {
+            let freq2 = if frequencies == 3 { GPS_L5 } else { GPS_L2 };
             let mut s = iono_free_setup(frequencies);
             let make = if frequencies == 3 { pair_with_l5 } else { pair };
             s.call(30.0, &[make(1)]);
@@ -1457,14 +1530,17 @@ mod tests {
             let (mut rover, base) = make(1);
             rover.lli[slot] = LLI_SLIP;
             s.call(30.0, &[(rover, base)]);
-            let expected = if reset { 900.0 } else { 4.0 + noise };
-            assert_eq!(s.states.variance(key), expected, "{frequencies} {slot}");
+            let got = s.states.variance(key);
+            if reset {
+                assert!(close_to_start_variance(got, freq2), "{frequencies} {slot}");
+            } else {
+                assert!(close(got, 4.0 + noise(freq2)), "{frequencies} {slot}");
+            }
             // call 3 without a slip: no reset, the variance is 4.0 plus the noise
             s.states.init(key, s.states.value(key), 4.0);
             s.call(30.0, &[make(1)]);
-            assert_eq!(
-                s.states.variance(key),
-                4.0 + noise,
+            assert!(
+                close(s.states.variance(key), 4.0 + noise(freq2)),
                 "call 3: {frequencies} {slot}"
             );
         }
@@ -1474,17 +1550,19 @@ mod tests {
         let key = s.key(0, 1);
         s.states.init(key, s.states.value(key), 4.0);
         s.call(30.0, &[pair(1)]);
-        assert_eq!(s.states.variance(key), 4.0 + noise);
+        assert!(close(s.states.variance(key), 4.0 + noise(GPS_L2)));
     }
 
     /// C 815 and 865-868 with one frequency and the combination: the second slot of GPS is
-    /// slot 2. An LLI flag on it resets the bias (variance `SQR(std[0])`: 900.0 for the
-    /// default 30, in m with the combination). The slip of call 2 is cleared before call 3,
-    /// which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no flag on
-    /// slot 2 with one frequency.
+    /// slot 2. An LLI flag on it resets the bias (the start variance: the square of 30 cycles
+    /// times the length of one cycle of the combination). The slip of call 2 is cleared before
+    /// call 3, which has no flag: the bias keeps its variance 4.0 plus the noise. C reads no
+    /// flag on slot 2 with one frequency.
     #[test]
     fn update_biases_clears_the_slip_of_slot_2_with_one_frequency() {
-        let noise = (1e-4 * 1e-4) * 30.0;
+        let std = 1e-4 * c_cycle_length(GPS_L1, GPS_L5);
+        let noise = std * std * 30.0;
+        let close = |got: f64, wanted: f64| (got - wanted).abs() <= 1e-12 * wanted;
         let mut s = iono_free_setup(1);
         s.call(30.0, &[pair_with_l5(1)]);
         let key = s.key(0, 1);
@@ -1492,11 +1570,11 @@ mod tests {
         let (mut rover, base) = pair_with_l5(1);
         rover.lli[2] = LLI_SLIP;
         s.call(30.0, &[(rover, base)]);
-        assert_eq!(s.states.variance(key), 900.0);
+        assert!(close_to_start_variance(s.states.variance(key), GPS_L5));
         assert_eq!(s.track(1).slip[2] & LLI_SLIP, LLI_SLIP);
         s.states.init(key, s.states.value(key), 4.0);
         s.call(30.0, &[pair_with_l5(1)]);
-        assert_eq!(s.states.variance(key), 4.0 + noise);
+        assert!(close(s.states.variance(key), 4.0 + noise));
         assert_eq!(s.track(1).slip[2] & LLI_SLIP, 0);
     }
 
