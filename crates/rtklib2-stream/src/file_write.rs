@@ -5,7 +5,8 @@
 //! 591-676 and 888-960). C also swaps the output file at an interval; the port does
 //! not (the path option `::S` is refused by [`open_stream`](crate::stream::open_stream)).
 //! A failed write gives `Err` and the stream keeps it, and a position past 2 GiB is
-//! true on every system (KD-S9 and KD-S13 of [`stream`](crate::stream)).
+//! written on every system as C writes it where `long` has 64 bits (KD-S9 and KD-S13 of
+//! [`stream`](crate::stream)).
 
 use std::fs::File;
 use std::io::{self, Write};

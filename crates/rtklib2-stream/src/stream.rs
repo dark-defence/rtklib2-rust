@@ -56,9 +56,10 @@
 //!   the tag header is an open error with the name of the tag file.
 //! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
 //!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
-//!   Linux and Android) `ftell` fails past 2 GiB, and each later tag record gets the
-//!   position -1, all bits set in its 4 or 8 bytes (lines 934-941). The port writes
-//!   true positions on every system, as C where `long` has 64 bits.
+//!   Linux, 32-bit Android) `ftell` fails past 2 GiB, and each later tag record gets
+//!   the position -1, all bits set in its 4 or 8 bytes (lines 934-941). On every system
+//!   the port writes the position that C writes where `long` has 64 bits: the true
+//!   position, cut to its low 32 bits in a record of 4 bytes (line 935).
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
 //! NTRIP server and caster, UDP, a file path with the swap option `::S`, and an input

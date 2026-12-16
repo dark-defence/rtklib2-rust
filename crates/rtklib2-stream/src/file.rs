@@ -5,7 +5,7 @@
 //! the time of its open (line 613). An output file made from a parsed path has the file
 //! options of its output side: the time tag file (`::T`, `::P=`) and the removal of an
 //! old tag file; that code is in the module `file_write`. Known differences from C:
-//! KD-S4 and KD-S9 in the [module documentation of `stream`](crate::stream).
+//! KD-S4, KD-S9 and KD-S13 in the [module documentation of `stream`](crate::stream).
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
