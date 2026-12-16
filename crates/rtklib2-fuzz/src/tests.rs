@@ -1,11 +1,65 @@
-//! Tests of the harness functions.
+//! Tests of the harness functions on stored public files.
 //!
-//! The expected values are the list of UBX types of
-//! `rtklib2_formats::ubx::message_name`, not the list of the harness.
+//! Expected values: the stored files and their records in
+//! `testdata/reference/commands.txt` (C programs read or wrote them), the list of
+//! UBX types of `rtklib2_formats::ubx::message_name`, and the C rules that a test
+//! cites. A count above 0 shows that a target reaches its decoder; exact counts
+//! come from the file records.
 
+use std::fs;
+use std::path::Path;
+
+use rtklib2_formats::timetag::TagHeader;
 use rtklib2_formats::ubx::message_name;
 
 use super::*;
+
+/// Station id of `testdata/rtcm/str2str_station_a.rtcm3` (`-sta 1234` of its
+/// command in `testdata/reference/commands.txt`).
+const STATION_A_ID: u16 = 1234;
+
+/// Number of frames of `testdata/rtcm/str2str_station_a.rtcm3`: 1005, 1006,
+/// 1007, 1008 and 1033 (`testdata/reference/commands.txt`).
+const STATION_A_FRAMES: usize = 5;
+
+/// Mountpoint of the request of `testdata/reference/str2str_ntrip_request_a.txt`.
+const MOUNTPOINT_A: &[u8] = b"MOUNT";
+
+/// A file of `testdata` of the repository.
+fn testdata(path: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata")
+        .join(path);
+    fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// The payloads of the RTCM 3 frames of `bytes`, packed for `rtcm3_messages`.
+fn packed_rtcm(bytes: &[u8]) -> Vec<u8> {
+    let mut reader = Rtcm3Reader::new();
+    reader.push(bytes);
+    let mut packed = Vec::new();
+    while let Some(frame) = reader.next_frame() {
+        let length = u16::try_from(frame.payload().len()).unwrap_or(u16::MAX);
+        packed.extend(length.to_le_bytes());
+        packed.extend(frame.payload());
+    }
+    packed
+}
+
+/// The UBX frames of `bytes`, packed for `ubx_messages` with the selector that
+/// takes class and id from the next two bytes.
+fn packed_ubx(bytes: &[u8]) -> Vec<u8> {
+    let mut reader = FrameReader::new();
+    reader.push(bytes);
+    let mut packed = Vec::new();
+    while let Some(frame) = reader.next_frame() {
+        let length = u16::try_from(frame.payload().len()).unwrap_or(u16::MAX);
+        packed.extend([UBX_TYPES as u8, frame.class(), frame.id()]);
+        packed.extend(length.to_le_bytes());
+        packed.extend(frame.payload());
+    }
+    packed
+}
 
 #[test]
 fn ubx_rows_are_the_types_of_the_library() {
@@ -17,5 +71,55 @@ fn ubx_rows_are_the_types_of_the_library() {
                 "class {class:#04x}, id {id:#04x}"
             );
         }
+    }
+}
+
+#[test]
+fn each_target_reaches_its_decoder() {
+    let station = testdata("rtcm/str2str_station_a.rtcm3");
+    let ubx = testdata("raw/ubx_20080526.ubx");
+    // C rsp_ntripc (src/stream.c:1952): a caster with no password accepts a
+    // request for its mountpoint. The request is the one of C str2str.
+    let mut request = testdata("reference/str2str_ntrip_request_a.txt");
+    request.push(0);
+    request.extend(MOUNTPOINT_A);
+    let week = Time::from_gps_week(RTCM_START_WEEK, 0.0);
+    let start = week.unwrap_or_else(|e| panic!("time: {e}"));
+    let header = timetag::encode_header(&TagHeader::new(String::new(), 0, start));
+    for (name, run) in TARGETS {
+        let (input, expected) = match name {
+            // Run u1 of commands.txt: C convbin writes RINEX from this log.
+            "convbin" => (ubx.clone(), None),
+            "ntrip" => (request.clone(), Some(1)),
+            // C rnx2rtkp reads these files (commands.txt).
+            "rinex_nav" => (testdata("rinex/07590920.05n"), Some(1)),
+            "rinex_obs" => (testdata("rinex/30400920_60s.05o"), Some(1)),
+            "rtcm3_messages" => (packed_rtcm(&station), Some(STATION_A_FRAMES)),
+            "rtcm3_stream" => (station.clone(), Some(STATION_A_FRAMES)),
+            // A header and two records, read from the same 76 bytes.
+            "timetag" => (header.to_vec(), Some(3)),
+            "ubx_messages" => (packed_ubx(&ubx), None),
+            "ubx_stream" => (ubx.clone(), None),
+            _ => panic!("no input for target {name}"),
+        };
+        let results = run(&input);
+        match expected {
+            Some(count) => assert_eq!(results, count, "target {name}"),
+            None => assert!(results > 0, "target {name} reached no decoder"),
+        }
+    }
+}
+
+// C test_staid (src/rtcm3.c:283-285) drops the messages of a station other than
+// the one of -STA=.
+#[test]
+fn control_bytes_set_the_station_option() {
+    let station = testdata("rtcm/str2str_station_a.rtcm3");
+    for (id, expected) in [(STATION_A_ID, STATION_A_FRAMES), (STATION_A_ID + 1, 0)] {
+        let mut control = [0; CONTROL_LEN];
+        control[FLAG_BYTE] = RTCM_STATION;
+        control[STATION_BYTE..STATION_BYTE + 2].copy_from_slice(&id.to_le_bytes());
+        let input = [&CONTROL_MARK[..], &control, &station].concat();
+        assert_eq!(rtcm3_stream(&input), expected, "-STA={id}");
     }
 }
