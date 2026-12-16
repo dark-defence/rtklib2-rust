@@ -27,8 +27,62 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use rtklib2_core::time::Time;
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::timetag::{self, PositionSize};
 use rtklib2_formats::{ntrip, rinex};
+
+/// GPS week of the stored RTCM 3 test stream (2012-10-14). The decoders need a
+/// time to place the messages of a week or a day.
+const RTCM_START_WEEK: i32 = 1710;
+
+/// Chunk sizes of the stream targets are 1 to this number of bytes.
+const CHUNK_SIZES: usize = 64;
+
+/// A payload of a packed RTCM 3 frame is shorter than this number of bytes.
+const RTCM_PAYLOAD_LIMIT: usize = 1024;
+
+/// Reads the bytes of an input one value at a time. A value that is cut by the
+/// end of the input is `None`.
+struct Cursor<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Cursor<'a> {
+    fn new(data: &'a [u8]) -> Cursor<'a> {
+        Cursor { rest: data }
+    }
+
+    /// The next byte.
+    fn byte(&mut self) -> Option<u8> {
+        let (first, rest) = self.rest.split_first()?;
+        self.rest = rest;
+        Some(*first)
+    }
+
+    /// The next two bytes as a little endian number.
+    fn u16_le(&mut self) -> Option<u16> {
+        let low = self.byte()?;
+        let high = self.byte()?;
+        Some(u16::from_le_bytes([low, high]))
+    }
+
+    /// The next `n` bytes, or all that is left when fewer remain.
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let (head, rest) = self.rest.split_at(n.min(self.rest.len()));
+        self.rest = rest;
+        head
+    }
+}
+
+/// An RTCM 3 decoder with a start time.
+fn rtcm_decoder() -> Rtcm3Decoder {
+    let mut decoder = Rtcm3Decoder::new();
+    if let Ok(time) = Time::from_gps_week(RTCM_START_WEEK, 0.0) {
+        decoder.set_time(time);
+    }
+    decoder
+}
 
 /// Request and answer parsing of the NTRIP caster and client.
 pub fn ntrip(data: &[u8]) {
@@ -41,6 +95,36 @@ pub fn ntrip(data: &[u8]) {
     if let Ok(text) = std::str::from_utf8(data) {
         let _ = ntrip::parse_source_table(text);
         let _ = ntrip::source_table_skipped(text);
+    }
+}
+
+/// RTCM 3 reader and decoder on a byte stream. The first byte sets the chunk size.
+pub fn rtcm3_stream(data: &[u8]) {
+    let mut cursor = Cursor::new(data);
+    let Some(first) = cursor.byte() else {
+        return;
+    };
+    let chunk = usize::from(first) % CHUNK_SIZES + 1;
+    let mut reader = Rtcm3Reader::new();
+    let mut decoder = rtcm_decoder();
+    while !cursor.rest.is_empty() {
+        reader.push(cursor.take(chunk));
+        while let Some(frame) = reader.next_frame() {
+            let _ = decoder.decode_frame(&frame);
+        }
+    }
+}
+
+/// RTCM 3 message decoders on payloads that are packed into valid frames. Each
+/// payload follows a 16 bit length (little endian, below 1024).
+pub fn rtcm3_messages(data: &[u8]) {
+    let mut cursor = Cursor::new(data);
+    let mut decoder = rtcm_decoder();
+    while let Some(length) = cursor.u16_le() {
+        let payload = cursor.take(usize::from(length) % RTCM_PAYLOAD_LIMIT);
+        if let Ok(frame) = Rtcm3Frame::from_payload(payload) {
+            let _ = decoder.decode_frame(&frame);
+        }
     }
 }
 
