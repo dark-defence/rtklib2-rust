@@ -16,7 +16,7 @@ use convbin::{
     DTTOL, GNAV_RECORD_VALUES, SppCounts, SppRule, WrittenSat, bdt_ttr_value, compare_spp_run,
     epochs_apart, glonass_health_kept, gps_index0_is_l1c, options_of, parse_nav_304,
     qzss_fit_value, round_ephemeris, round_epoch_time, round_klobuchar, round_obs_value, run_spp,
-    same_code_choice, same_solution_time, sfrbx_premises, sisa_value, spp_epoch,
+    same_code_choice, same_solution_time, sfrbx_premises, sisa_value, spp_epoch, stored_text,
     unique_glonass_toe, unique_gps_toe,
 };
 use convbin::{
@@ -1109,6 +1109,32 @@ fn parse_obs_211_v5_event_flag() {
         &changed("5000000  0 13", "5000000  1 13"),
         "V5",
         "the event flag is not 0",
+    );
+}
+
+/// Rule V8: the time mark records of the C file of run t2, 2.11, 24 epochs
+/// (`testdata/reference/ubx_20080526_tm2_211.obs`; section 25 of
+/// `testdata/reference/commands.txt`). The marks stand before the epochs 3, 6, 10, 12
+/// (after the record of the mark of count 1 comes its comment line) and 22, and after the
+/// last epoch with the comment joined and an empty line (`src/rinex.c:2453`, `2461`,
+/// `2593`): the source is the C file. The made-up cases (`changed`): a count of 2, and a
+/// count of 1 with no comment line.
+#[test]
+fn parse_obs_211_v8_time_marks() {
+    let parsed = text_of(&stored_text("ubx_20080526_tm2_211.obs"));
+    assert_eq!(parsed.epochs.len(), 24);
+    assert_eq!(parsed.marks, Vec::from([3, 6, 10, 12, 22, 24]));
+    let epoch = " 21 03 04 05 06 07.5000000  0 13G01";
+    let mark = |count: &str| format!(" 21 03 04 05 06 07.0000000  5{count}\n{epoch}");
+    assert_rule(
+        &changed(epoch, &mark("  2")),
+        "V8",
+        "the count is not 0 or 1",
+    );
+    assert_rule(
+        &changed(epoch, &mark("  1")),
+        "V8",
+        "the comment line of the mark is missing",
     );
 }
 
@@ -3925,6 +3951,26 @@ fn parse_obs_304_w5_event_flag() {
         "W5",
         "the event flag is not 0",
     );
+}
+
+/// Rule W8: the time mark records of the C files of the runs t1 (24 epochs), t4 (24
+/// epochs) and t3 (12 epochs), 3.04 (`testdata/reference/ubx_20080526_tm2_304.obs`,
+/// `_sort.obs`, `_ti.obs`; section 25 of `testdata/reference/commands.txt`): the source is
+/// the C files. The made-up case (`changed_304`): a count of 2.
+#[test]
+fn parse_obs_304_w8_time_marks() {
+    let t1 = text_304(&stored_text("ubx_20080526_tm2_304.obs"));
+    assert_eq!(t1.epochs.len(), 24);
+    assert_eq!(t1.marks, Vec::from([3, 6, 10, 12, 22, 24]));
+    let t4 = text_304(&stored_text("ubx_20080526_tm2_sort.obs"));
+    assert_eq!(t4.epochs.len(), 24);
+    assert_eq!(t4.marks, Vec::from([23]));
+    let t3 = text_304(&stored_text("ubx_20080526_tm2_ti.obs"));
+    assert_eq!(t3.epochs.len(), 12);
+    assert_eq!(t3.marks, Vec::from([1, 3, 5, 6, 11, 12]));
+    let epoch = "> 2021 03 04 05 06 07.5000000  0  3";
+    let mark = format!("> 2021 03 04 05 06 07.0000000  5  2\n{epoch}");
+    assert_rule_304(&changed_304(epoch, &mark), "W8", "the count is not 0 or 1");
 }
 
 /// Rule W6: the record lines (template (d)), one case for each check.
