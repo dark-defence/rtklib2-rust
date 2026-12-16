@@ -12,9 +12,10 @@
 //! `src/convert/sbas.rs`, `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the
 //! time of early messages) and `src/ubx/rawx.rs`; they are no check against C output.
 //!
-//! The local test reads files of the local data set and prints nothing. Its asserts have
-//! fixed texts; it compares headers with `header_difference`, which gives a line number
-//! and a fixed text, never a line of a file.
+//! The local tests read the files of every local data set and print only status lines
+//! with fixed class texts. Their asserts have fixed texts; they compare headers with
+//! `header_difference`, which gives a line number and a fixed text, never a line of a
+//! file.
 
 mod common;
 mod convbin;
@@ -23,14 +24,15 @@ mod local_record;
 use std::path::Path;
 
 use convbin::{
-    ALL_SYSTEMS, Bytes, FileInput, LABEL_AT, assert_c_header, at, header_difference, line_of,
-    log_difference, nav_file_difference, obs_file_difference, run_options, stored_text,
-    written_files_of,
+    ALL_SYSTEMS, APPROX_POSITION_LABEL, Bytes, END_LABEL, FileInput, LABEL_AT, assert_c_header, at,
+    header_difference, line_of, log_difference, nav_file_difference, obs_file_difference,
+    run_options, stored_text, written_files_of,
 };
 use local_record::{
-    LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
-    rinex2_obs_relative, rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_relative,
-    rinex305_nav_relative, ubx_log_relative,
+    Checked, LocalSet, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
+    rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative, rinex3_nav_relative,
+    rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative, rinex3_obs_relative,
+    rinex305_nav_relative, run_sets, ubx_log_relative,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -387,26 +389,170 @@ fn default_options_are_the_defaults_of_convbin() {
     assert!(options.header.comments.is_empty());
 }
 
-/// One local run: the RINEX version, the receiver options, and the C files with the kind
-/// of navigation file that each one is.
+/// How a written file compares with its C file. It has no `Debug`.
+#[derive(Clone, Copy, PartialEq)]
+enum FileMatch {
+    Equal,
+    /// The first difference, a fixed text of `difference_text`.
+    Differs(&'static str),
+    /// Pass 1 or pass 2 failed, or a C file cannot be read.
+    StepFailed,
+}
+
+/// A comparison of a written text with a C text: the first difference or `None`
+/// (`header_difference`, `obs_file_difference` and `nav_file_difference`).
+type Compare = fn(&str, &str) -> Option<(usize, &'static str)>;
+
+/// Compares `written` with `stored` by `compare`: `Equal`, or the first difference,
+/// named by `difference_text`.
+fn file_match(written: &str, stored: &str, compare: Compare) -> FileMatch {
+    match compare(written, stored) {
+        None => FileMatch::Equal,
+        Some((line, _)) => FileMatch::Differs(difference_text(stored, line)),
+    }
+}
+
+/// A fixed text for the first difference at `line` (from 1; 0 is the number of lines) of
+/// the C text: the label of a header line, or the kind of a record line. It holds no text
+/// of a file.
+fn difference_text(c_text: &str, line: usize) -> &'static str {
+    if line == 0 {
+        return "differs in the number of lines";
+    }
+    let lines: Vec<&str> = c_text.split('\n').collect();
+    let header_end = lines
+        .iter()
+        .position(|text| {
+            text.get(LABEL_AT..)
+                .is_some_and(|label| label.starts_with(END_LABEL))
+        })
+        .map(|index| index + 1);
+    if header_end.is_some_and(|end| line <= end) {
+        let label = lines[line - 1].get(LABEL_AT..).unwrap_or("");
+        return if label.starts_with(APPROX_POSITION_LABEL) {
+            "differs in the header line APPROX POSITION XYZ"
+        } else if label.starts_with("TIME OF FIRST OBS") {
+            "differs in the header line TIME OF FIRST OBS"
+        } else if label.starts_with("TIME OF LAST OBS") {
+            "differs in the header line TIME OF LAST OBS"
+        } else {
+            "differs in another header line"
+        };
+    }
+    // A record line: the first line of its record is the nearest line that does not
+    // start with a blank.
+    let first = lines
+        .iter()
+        .take(line)
+        .rev()
+        .find(|text| !text.starts_with(' '))
+        .and_then(|text| text.chars().next());
+    match first {
+        Some('>') => "differs in an epoch line",
+        Some('G') => "differs in a line of system G",
+        Some('R') => "differs in a line of system R",
+        Some('E') => "differs in a line of system E",
+        Some('S') => "differs in a line of system S",
+        Some('J') => "differs in a line of system J",
+        Some('C') => "differs in a line of system C",
+        Some('I') => "differs in a line of system I",
+        _ => "differs in another record line",
+    }
+}
+
+// Tests of the classifier of the local file comparisons. The texts are made up for the
+// test of the test code: they follow the layout of a 3.04 file (label at `LABEL_AT`) and
+// no run of the converter is involved.
+
+/// A header line: `text` in the data columns and `label` at `LABEL_AT`.
+fn labelled(text: &str, label: &str) -> String {
+    format!("{text:<width$}{label}", width = LABEL_AT)
+}
+
+/// A made-up file: a header of 6 lines, an epoch line, a record of system G, a record of
+/// system S with 4 lines, and a record of an unknown letter.
+fn made_up_file(x: f64) -> String {
+    let position = format!("{x:14.4}{:14.4}{:14.4}", 2000.0, 3000.0);
+    [
+        labelled("     3.04", "RINEX VERSION / TYPE"),
+        labelled(&position, "APPROX POSITION XYZ"),
+        labelled("  2008", "TIME OF FIRST OBS"),
+        labelled("  2008", "TIME OF LAST OBS"),
+        labelled("MARK", "MARKER NAME"),
+        labelled("", "END OF HEADER"),
+        "> 2008 05 26 06 00 00.0000000  0  1".to_string(),
+        "G01  20000000.000".to_string(),
+        "S120 2008 05 26 06 00 00 0.1D+00".to_string(),
+        "    0.1D+00 0.2D+00 0.3D+00".to_string(),
+        "    0.1D+00 0.2D+00 0.3D+00".to_string(),
+        "    0.1D+00 0.2D+00 0.3D+00".to_string(),
+        "X77 made up".to_string(),
+    ]
+    .join("\n")
+}
+
+#[test]
+fn difference_text_names_the_label_and_the_line_kind() {
+    let text = made_up_file(1000.0);
+    let cases = [
+        (0, "differs in the number of lines"),
+        (2, "differs in the header line APPROX POSITION XYZ"),
+        (3, "differs in the header line TIME OF FIRST OBS"),
+        (4, "differs in the header line TIME OF LAST OBS"),
+        (5, "differs in another header line"),
+        (6, "differs in another header line"),
+        (7, "differs in an epoch line"),
+        (8, "differs in a line of system G"),
+        (9, "differs in a line of system S"),
+        (11, "differs in a line of system S"),
+        (13, "differs in another record line"),
+    ];
+    for (line, want) in cases {
+        assert!(difference_text(&text, line) == want, "line {line}");
+    }
+}
+
+#[test]
+fn file_match_tells_equal_and_names_the_first_difference() {
+    let stored = made_up_file(1000.0);
+    let far = made_up_file(900_000_000.0);
+    assert!(file_match(&stored, &stored, header_difference) == FileMatch::Equal);
+    assert!(
+        file_match(&far, &stored, header_difference)
+            == FileMatch::Differs("differs in the header line APPROX POSITION XYZ")
+    );
+    let other = stored.replace("MARK ", "MARX ");
+    assert!(
+        file_match(&other, &stored, header_difference)
+            == FileMatch::Differs("differs in another header line")
+    );
+}
+
+/// One local run: its name, the RINEX version, the receiver options, whether SBAS is out
+/// of the run, and the C files with the kind of navigation file that each one is.
 struct LocalRun {
+    name: &'static str,
     version: u16,
     receiver_options: &'static str,
+    without_sbas: bool,
     obs_file: Option<String>,
     nav_files: Vec<(NavFileKind, String)>,
 }
 
-/// The local runs of `convbin` on the local UBX log, all with `-od -os -oi`:
+/// The local runs of `convbin` on the local UBX log of the data set `set`, all with
+/// `-od -os -oi`:
 /// - run 1: 2.11, `-ro -MULTICODE`, a GPS and a GLONASS navigation file;
 /// - run 2: 3.04, `-ro -MULTICODE`;
 /// - run 6: 3.05, `-ro -MULTICODE`, navigation file only;
-/// - run 9: 3.04, no receiver option, so the combined codes of C.
-fn local_runs() -> Vec<LocalRun> {
-    let set = LOCAL_SET_1;
+/// - run 9: 3.04, no receiver option, so the combined codes of C;
+/// - run 11: run 2 with `-y S`, so no SBAS satellite is in the run.
+fn local_runs(set: &str) -> Vec<LocalRun> {
     vec![
         LocalRun {
+            name: "run 1",
             version: 211,
             receiver_options: "-MULTICODE",
+            without_sbas: false,
             obs_file: Some(rinex2_obs_relative(set)),
             nav_files: vec![
                 (NavFileKind::Mixed, rinex2_nav_relative(set)),
@@ -414,25 +560,36 @@ fn local_runs() -> Vec<LocalRun> {
             ],
         },
         LocalRun {
+            name: "run 2",
             version: 304,
             receiver_options: "-MULTICODE",
+            without_sbas: false,
             obs_file: Some(rinex3_obs_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_relative(set))],
         },
         LocalRun {
+            name: "run 6",
             version: 305,
             receiver_options: "-MULTICODE",
+            without_sbas: false,
             obs_file: None,
             nav_files: vec![(NavFileKind::Mixed, rinex305_nav_relative(set))],
         },
         LocalRun {
+            name: "run 9",
             version: 304,
             receiver_options: "",
+            without_sbas: false,
             obs_file: Some(rinex3_obs_combined_relative(set)),
-            nav_files: vec![(
-                NavFileKind::Mixed,
-                rinex3_obs_combined_relative(set).replace(".obs", ".nav"),
-            )],
+            nav_files: vec![(NavFileKind::Mixed, rinex3_nav_combined_relative(set))],
+        },
+        LocalRun {
+            name: "run 11",
+            version: 304,
+            receiver_options: "-MULTICODE",
+            without_sbas: true,
+            obs_file: Some(rinex3_obs_no_sbas_relative(set)),
+            nav_files: vec![(NavFileKind::Mixed, rinex3_nav_no_sbas_relative(set))],
         },
     ]
 }
@@ -454,21 +611,22 @@ fn log_name(text: &str) -> Option<String> {
 }
 
 /// The text of a local C file; `None` when it cannot be read.
-fn local_text(folder: &Path, relative: &str) -> Option<String> {
-    let bytes = std::fs::read(local_file(folder, relative)).ok()?;
+fn local_text(set: &LocalSet, relative: &str) -> Option<String> {
+    let bytes = std::fs::read(set.file(relative)).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The input and the pass 1 result of one local run. The C files hold the text of the
 /// path that the C run was given for the log, in the comment `log: ...`; the input gets
-/// that text as its name. `None` when a step fails.
-fn local_scan(folder: &Path, log_path: &Path, run: &LocalRun) -> Option<(FileInput, ScanResult)> {
+/// that text as its name. A run without SBAS leaves SBAS out of the systems. `None` when
+/// a step fails.
+fn local_scan(set: &LocalSet, log_path: &Path, run: &LocalRun) -> Option<(FileInput, ScanResult)> {
     let first_file = run
         .obs_file
         .as_ref()
         .or(run.nav_files.first().map(|(_, file)| file));
     let name = first_file
-        .and_then(|file| local_text(folder, file))
+        .and_then(|file| local_text(set, file))
         .and_then(|text| log_name(&text))?;
     let log = FileInput {
         name,
@@ -476,81 +634,38 @@ fn local_scan(folder: &Path, log_path: &Path, run: &LocalRun) -> Option<(FileInp
     };
     let mut options = run_options(run.version);
     options.receiver_options = run.receiver_options.to_string();
+    if run.without_sbas {
+        options.systems.retain(|system| *system != System::Sbas);
+    }
     let inputs: [&dyn ConvertInput; 1] = [&log];
     let result = scan(&inputs, InputFormat::Ubx, &options).ok()?;
     Some((log, result))
 }
 
-/// The headers that pass 1 gives for one local run equal the headers of its C files
-/// (`header_difference`). A step that fails gives `false`; nothing shows a value.
-fn local_run_equals_c(folder: &Path, log_path: &Path, run: &LocalRun) -> bool {
-    let Some((_, result)) = local_scan(folder, log_path, run) else {
-        return false;
-    };
-    let mut written = Vec::new();
-    if let Some(file) = &run.obs_file {
-        let mut text = String::new();
-        if write_obs_header(&mut text, &result.obs_header).is_err() {
-            return false;
-        }
-        written.push((text, file));
-    }
-    for (kind, file) in &run.nav_files {
-        let mut text = String::new();
-        if write_nav_header(&mut text, &result.nav_header(*kind)).is_err() {
-            return false;
-        }
-        written.push((text, file));
-    }
-    written.iter().all(|(text, file)| {
-        local_text(folder, file).is_some_and(|stored| header_difference(text, &stored).is_none())
-    })
-}
-
-/// The headers that pass 1 gives for the local UBX log equal the headers of the local C
-/// files of runs 1, 2, 6 and 9 (see `local_runs`), up to `END OF HEADER` and without the
-/// run date. This holds the comment lines (`format:`, `options:`, `log:`), the types, the
-/// first and last time, the GLONASS slots, the ionosphere lines and the approximate
-/// position (exact on the host of the stored output in a release build, else within the
-/// bound of `header_difference`). The test prints nothing: each run has its own assert
-/// with a fixed text, so the line of a failed assert names the run, and no assert or
-/// helper shows a value.
-#[test]
-#[ignore = "local data"]
-fn local_convert_scan() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let log_path = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let runs = local_runs();
-    assert!(runs.len() == 4, "four local runs");
-    assert!(
-        local_run_equals_c(&folder, &log_path, &runs[0]),
-        "run 1: headers equal C"
-    );
-    assert!(
-        local_run_equals_c(&folder, &log_path, &runs[1]),
-        "run 2: headers equal C"
-    );
-    assert!(
-        local_run_equals_c(&folder, &log_path, &runs[2]),
-        "run 6: headers equal C"
-    );
-    assert!(
-        local_run_equals_c(&folder, &log_path, &runs[3]),
-        "run 9: headers equal C"
-    );
-}
-
-/// What pass 2 writes for one local run, compared with its C files: whether the
-/// observation file is equal (`None` when the run has none) and whether each navigation
-/// file is equal, in the order of `nav_files`. `None` when a step fails. Nothing shows a
-/// value of a file.
-fn local_run_files_equal_c(
-    folder: &Path,
+/// The written texts of one local run, in the order of its files (the observation file
+/// first): the headers that pass 1 gives, or with `full` the files that pass 2 writes.
+/// `None` when a step fails.
+fn local_written(
+    set: &LocalSet,
     log_path: &Path,
     run: &LocalRun,
-) -> Option<(Option<bool>, Vec<bool>)> {
-    let (log, result) = local_scan(folder, log_path, run)?;
+    full: bool,
+) -> Option<Vec<String>> {
+    let (log, result) = local_scan(set, log_path, run)?;
+    if !full {
+        let mut texts = Vec::new();
+        if run.obs_file.is_some() {
+            let mut text = String::new();
+            write_obs_header(&mut text, &result.obs_header).ok()?;
+            texts.push(text);
+        }
+        for (kind, _) in &run.nav_files {
+            let mut text = String::new();
+            write_nav_header(&mut text, &result.nav_header(*kind)).ok()?;
+            texts.push(text);
+        }
+        return Some(texts);
+    }
     let inputs: [&dyn ConvertInput; 1] = [&log];
     let mut obs = Vec::new();
     let mut navs: Vec<Vec<u8>> = run.nav_files.iter().map(|_| Vec::new()).collect();
@@ -563,53 +678,120 @@ fn local_run_files_equal_c(
     }
     write_rinex(&inputs, &result, &mut outputs).ok()?;
     drop(outputs);
-    let obs_equal = match &run.obs_file {
-        Some(file) => {
-            let stored = local_text(folder, file)?;
-            let written = String::from_utf8(obs).ok()?;
-            Some(obs_file_difference(&written, &stored).is_none())
-        }
-        None => None,
-    };
-    let mut nav_equal = Vec::new();
-    for ((_, file), nav) in run.nav_files.iter().zip(navs) {
-        let c_text = local_text(folder, file)?;
-        let written = String::from_utf8(nav).ok()?;
-        nav_equal.push(nav_file_difference(&written, &c_text).is_none());
+    let mut texts = Vec::new();
+    if run.obs_file.is_some() {
+        texts.push(String::from_utf8(obs).ok()?);
     }
-    Some((obs_equal, nav_equal))
+    for nav in navs {
+        texts.push(String::from_utf8(nav).ok()?);
+    }
+    Some(texts)
+}
+
+/// How each file of one local run compares with its C file, with the name of the file
+/// (`observation file`, `navigation file 1`, `navigation file 2`). The headers by
+/// `header_difference`, or with `full` the files by `obs_file_difference` and
+/// `nav_file_difference`. A step that fails gives `StepFailed`; nothing shows a value.
+fn local_run_matches(
+    set: &LocalSet,
+    log_path: &Path,
+    run: &LocalRun,
+    full: bool,
+) -> Vec<(&'static str, FileMatch)> {
+    let mut files: Vec<(&'static str, &String, Compare)> = Vec::new();
+    if let Some(file) = &run.obs_file {
+        let compare: Compare = if full {
+            obs_file_difference
+        } else {
+            header_difference
+        };
+        files.push(("observation file", file, compare));
+    }
+    let nav_compare: Compare = if full {
+        nav_file_difference
+    } else {
+        header_difference
+    };
+    let nav_labels = ["navigation file 1", "navigation file 2"];
+    for ((_, file), label) in run.nav_files.iter().zip(nav_labels) {
+        files.push((label, file, nav_compare));
+    }
+    let texts = local_written(set, log_path, run, full);
+    files
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, file, compare))| {
+            let matched = texts
+                .as_ref()
+                .and_then(|texts| texts.get(index))
+                .zip(local_text(set, file))
+                .map_or(FileMatch::StepFailed, |(written, stored)| {
+                    file_match(written, &stored, compare)
+                });
+            (label, matched)
+        })
+        .collect()
+}
+
+/// The class text of one comparison, for the status line.
+fn class_text(matched: FileMatch) -> &'static str {
+    match matched {
+        FileMatch::Equal => "equal",
+        FileMatch::Differs(text) => text,
+        FileMatch::StepFailed => "a step failed",
+    }
+}
+
+/// Compares every local run of the data set with its C files (`full` as in
+/// `local_run_matches`) and prints one `local run` line for each file. Every file must be
+/// equal.
+fn check_local_runs(set: &LocalSet, full: bool) -> Checked {
+    let log_path = set.file(&ubx_log_relative(set.name()));
+    let mut all_equal = true;
+    for run in local_runs(set.name()) {
+        for (label, matched) in local_run_matches(set, &log_path, &run, full) {
+            println!(
+                "local run {} {label} set {}: {}",
+                run.name,
+                set.name(),
+                class_text(matched)
+            );
+            all_equal &= matched == FileMatch::Equal;
+        }
+    }
+    assert!(all_equal, "a file of a local run differs from C");
+    Ok(())
+}
+
+/// The headers that pass 1 gives for the local UBX log equal the headers of the local C
+/// files of runs 1, 2, 6, 9 and 11 (see `local_runs`), up to `END OF HEADER` and without
+/// the run date. This holds the comment lines (`format:`, `options:`, `log:`), the types,
+/// the first and last time, the GLONASS slots, the ionosphere lines and the approximate
+/// position (exact on the host of the stored output in a release build, else within the
+/// bound of `header_difference`). Each run and file has a status line with a fixed class
+/// text, and no assert or helper shows a value.
+#[test]
+#[ignore = "local data"]
+fn local_convert_scan() {
+    run_sets(&common::local_testdata_dir(), check_convert_scan);
+}
+
+/// The check of `local_convert_scan` on one data set.
+fn check_convert_scan(set: &LocalSet) -> Checked {
+    check_local_runs(set, false)
 }
 
 /// The files that pass 2 writes for the local UBX log equal the local C files of runs 1,
-/// 2, 6 and 9 (see `local_runs`): the observation file by `obs_file_difference`, the
-/// navigation files by `nav_file_difference`. The test prints nothing: each run and file
-/// has an assert with a fixed text, and no assert or helper shows a value.
+/// 2, 6, 9 and 11 (see `local_runs`): the observation file by `obs_file_difference`, the
+/// navigation files by `nav_file_difference`. Each run and file has a status line with a
+/// fixed class text, and no assert or helper shows a value.
 #[test]
 #[ignore = "local data"]
 fn local_convert_write() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let log_path = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
-    let runs = local_runs();
-    assert!(runs.len() == 4, "four local runs");
-    let results = [
-        ("run 1", &runs[0]),
-        ("run 2", &runs[1]),
-        ("run 6", &runs[2]),
-        ("run 9", &runs[3]),
-    ]
-    .map(|(name, run)| (name, run, local_run_files_equal_c(&folder, &log_path, run)));
-    for (name, run, result) in results {
-        let Some((obs, navs)) = result else {
-            panic!("{name}: pass 2 runs and the C files read");
-        };
-        assert!(
-            run.obs_file.is_some() == obs.is_some() && obs.unwrap_or(true),
-            "{name}: observation file equals C"
-        );
-        assert!(
-            navs.len() == run.nav_files.len() && navs.iter().all(|equal| *equal),
-            "{name}: navigation files equal C"
-        );
-    }
+    run_sets(&common::local_testdata_dir(), check_convert_write);
+}
+
+/// The check of `local_convert_write` on one data set.
+fn check_convert_write(set: &LocalSet) -> Checked {
+    check_local_runs(set, true)
 }

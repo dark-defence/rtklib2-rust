@@ -16,10 +16,7 @@ mod local_record;
 use convbin::{
     decode_ubx_log, ephemeris_frames, ion_frame, rxm_frame, satellite, sfrbx_frame_with,
 };
-use local_record::{
-    LOCAL_RECORD, LOCAL_SET_1, LOCAL_SET_1_COUNTS, local_file, quiet_panics, read_local_record,
-    ubx_log_relative,
-};
+use local_record::{Checked, LocalSet, premise, run_sets, ubx_log_relative};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::System;
 use rtklib2_formats::navmsg::NavEvent;
@@ -370,36 +367,43 @@ fn decoder_is_built_by_new_and_default() {
     assert_eq!(UbxDecoder::default().stats(), DecoderStats::default());
 }
 
-/// For the local log, the epochs and the navigation events of `UbxDecoder` equal those
-/// of `decode_ubx_log`. The log has fewer than `EARLY_SUBFRAME_LIMIT` messages before
-/// its first epoch when this passes. The test prints no value.
+/// For the local log of each data set, the epochs and the navigation events of
+/// `UbxDecoder` equal those of `decode_ubx_log`. The log has fewer than
+/// `EARLY_SUBFRAME_LIMIT` messages before its first epoch when this passes. The test
+/// prints no value.
 #[test]
 #[ignore = "local data"]
 fn local_ubx_decoder_matches_oracle() {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let record_file = local_file(&folder, LOCAL_RECORD);
-    let _record = read_local_record(&record_file, LOCAL_SET_1, &LOCAL_SET_1_COUNTS);
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+    run_sets(
+        &common::local_testdata_dir(),
+        check_ubx_decoder_matches_oracle,
+    );
+}
+
+/// The check of `local_ubx_decoder_matches_oracle` on one data set.
+fn check_ubx_decoder_matches_oracle(set: &LocalSet) -> Checked {
+    let _record = set.record();
+    let log_file = set.file(&ubx_log_relative(set.name()));
     let log_bytes = std::fs::read(log_file);
     assert!(log_bytes.is_ok(), "D0 the log can be read");
     let log_bytes = log_bytes.unwrap_or_default();
     let oracle = decode_ubx_log(&log_bytes);
-    assert!(!oracle.epochs.is_empty(), "D1 premise: epochs");
-    assert!(!oracle.nav.is_empty(), "D2 premise: navigation events");
+    premise(!oracle.epochs.is_empty(), "D1 premise: epochs")?;
+    premise(!oracle.nav.is_empty(), "D2 premise: navigation events")?;
 
     let mut decoder = UbxDecoder::new();
     let mut events = Vec::new();
     decoder.push_bytes(&log_bytes, &mut events);
     let (epochs, nav) = split(&events);
-    assert!(
+    premise(
         decoder.stats().dropped_subframes == 0,
-        "D3 no dropped message"
-    );
+        "D3 no dropped message",
+    )?;
     assert!(epochs == oracle.epochs, "D4 epochs equal the oracle");
     assert!(nav == oracle.nav, "D5 navigation events equal the oracle");
     assert!(
         early_nav_count(&events) == oracle.nav_before_first_epoch,
         "D6 navigation events before the first epoch equal the oracle"
     );
+    Ok(())
 }

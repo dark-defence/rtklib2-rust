@@ -777,6 +777,12 @@ Local record file
     end                          ends the block
   A count with one value per system has the systems in the order G R E S J C I.
 
+  Data sets. A block named local_set_ and one or more digits is a data set; the local
+  tests run each check on every data set, in file order. Its second block is
+  <name>_b: runs on the combined codes and without SBAS. A premise that does not hold
+  on a set gives a skip line with the place of the premise. A test fails when a set
+  fails or when no set runs the check to its end.
+
 Parse templates (line kinds that tests read)
   All C lines are in src/rinex.c at the reference commit unless said otherwise. A
   column is a character position in the line, counted from 1. The time of the
@@ -4948,12 +4954,12 @@ Run spp_sbas_ubx and spp_sbas_ubx_trace
 
 Runs u12 and u13 (approximate position with and without SBAS satellites)
   Date of the runs: 2026-12-16. Platform: as section 3. Program: build of section 10
-  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. <bin> is as in
-  section 2, given as an absolute path (the runs work in <out>), and <out> as in section
-  4. The input is the public log of section 19 from its byte 58591 on: it starts at the
-  RXM-RAW frame of 06:00:19.999 (GPS time of week 108019.999 s), so the decoder starts
-  with no ephemeris, and the SBAS messages of type 9 of PRN 137 and 129 (times of week
-  108024 and 108028) come before the first single point solution of setopt_apppos
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. <out> is as in
+  section 4, and <bin> as in section 2, given as an absolute path (the runs work in
+  <out>). The input is the public log of section 19 from its byte 58591 on: it starts at
+  the RXM-RAW frame of 06:00:19.999 (GPS time of week 108019.999 s), so the decoder
+  starts with no ephemeris, and the SBAS messages of type 9 of PRN 137 and 129 (times of
+  week 108024 and 108028) come before the first single point solution of setopt_apppos
   (src/convrnx.c lines 1243 to 1258). The runs work in <out> with the relative name of
   the input, so the header line is "log: cut.ubx". Only the headers of the observation
   files are stored.
