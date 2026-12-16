@@ -5,8 +5,8 @@
 //! has one owner, `common::LOCAL_TEST_NAME`.
 //!
 //! The test reads the sources like `public_text` does: a walk by `std::fs`, no `git` call
-//! and no child process. It reads every `.rs` file below `crates` (folders named `target`
-//! are skipped), in sorted order, and leaves this file out. A line whose trimmed text
+//! and no child process. It reads every `.rs` file that `common::walk` finds below
+//! `crates`, in sorted order, and leaves this file out. A line whose trimmed text
 //! starts with `#[ignore` is an ignore attribute. Later lines whose trimmed text starts
 //! with `#[` or `//` are skipped; the next line must start with `fn ` after trimming, and
 //! it gives the test name. Each hit prints as `path:line: tag text`. The rules:

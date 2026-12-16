@@ -1,5 +1,6 @@
-//! Items that more than one test file of this crate uses: the workspace root, the walk
-//! over its folders, and the line starts of Rust attributes and comments.
+//! Items that more than one test file of this crate uses: the workspace root, the folder
+//! `crates`, the walk below the root, the test for a Rust source file, the line starts of
+//! Rust attributes and comments, and the name start of tests that need receiver logs.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -9,20 +10,20 @@ use std::path::{Path, PathBuf};
 /// Name start of a test that needs receiver logs.
 pub const LOCAL_TEST_NAME: &str = "local_";
 
-/// Folder that is scanned for Rust sources and `Cargo.toml` files.
+/// Folder that holds the crates.
 pub const CRATES_DIR: &str = "crates";
 
 /// Folder name that the walk never enters (build output).
-pub const SKIPPED_DIR: &str = "target";
+const SKIPPED_DIR: &str = "target";
 
 /// Output folders of the fuzz tool, skipped by exact path (not in Git).
-pub const SKIPPED_PATHS: [&str; 3] = [
+const SKIPPED_PATHS: [&str; 3] = [
     "crates/rtklib2-fuzz/corpus",
     "crates/rtklib2-fuzz/artifacts",
     "crates/rtklib2-fuzz/coverage",
 ];
 
-/// Workspace root, as in the other tests of this crate.
+/// Workspace root: two folders above the folder of crate `rtklib2`.
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -58,13 +59,13 @@ pub fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String
 /// Start of an attribute, as a trimmed line.
 pub const ATTRIBUTE_START: &str = "#[";
 
-/// Start of a comment, as a trimmed line.
+/// Start of a Rust line comment.
 pub const COMMENT_START: &str = "//";
 
 /// Start of an ignore attribute, as a trimmed line.
 pub const IGNORE_START: &str = "#[ignore";
 
-/// True for the name of a Rust source file.
+/// True for the name or path of a Rust source file.
 pub fn is_rust_source(name: &str) -> bool {
     name.ends_with(".rs")
 }
