@@ -54,6 +54,13 @@ enum Source {
         /// UTC milliseconds since 1970 at the creation of the clock (the tick origin).
         start_ms: u64,
     },
+    /// Time and tick move only when a test says so.
+    #[cfg(test)]
+    Manual {
+        utc: Time,
+        tick: u32,
+        elapsed_ms: AtomicU64,
+    },
 }
 
 impl Clock {
@@ -111,6 +118,28 @@ impl Clock {
                 // Cut to 32 bits on purpose: a tick wraps as in C.
                 start_ms.wrapping_add(elapsed) as u32
             }
+            #[cfg(test)]
+            Source::Manual {
+                tick, elapsed_ms, ..
+            } => tick.wrapping_add(elapsed_ms.load(Ordering::Relaxed) as u32),
+        }
+    }
+
+    /// A clock whose time and tick move only by [`Clock::advance`].
+    #[cfg(test)]
+    pub(crate) fn manual(utc: Time, tick: u32) -> Clock {
+        Clock::from_source(Source::Manual {
+            utc,
+            tick,
+            elapsed_ms: AtomicU64::new(0),
+        })
+    }
+
+    /// Moves a manual clock by `ms` milliseconds; no effect on a system clock.
+    #[cfg(test)]
+    pub(crate) fn advance(&self, ms: u64) {
+        if let Source::Manual { elapsed_ms, .. } = &self.inner.source {
+            elapsed_ms.fetch_add(ms, Ordering::Relaxed);
         }
     }
 
@@ -121,6 +150,10 @@ impl Clock {
     fn source_now(&self) -> Time {
         match &self.inner.source {
             Source::System { .. } => system_time(),
+            #[cfg(test)]
+            Source::Manual {
+                utc, elapsed_ms, ..
+            } => *utc + elapsed_ms.load(Ordering::Relaxed) as f64 * 0.001,
         }
     }
 }
@@ -198,5 +231,54 @@ mod tests {
     #[test]
     fn system_time_is_after_2023() {
         assert!(system_time().secs() > 1_700_000_000);
+    }
+
+    /// A fixed UTC time for the manual clocks.
+    fn t0() -> Time {
+        Time::from_parts(1_211_781_550, 0.25).unwrap()
+    }
+
+    #[test]
+    fn manual_clock_now_and_tick() {
+        let clock = Clock::manual(t0(), 1000);
+        clock.advance(1500);
+        assert!((clock.now() - t0() - 1.5).abs() < 1e-9);
+        assert_eq!(clock.tick(), 2500);
+    }
+
+    // C `timeset` (`src/rtkcmn.c` line 1825): the offset grows by `t - timeget()`.
+    #[test]
+    fn set_moves_now_to_the_time() {
+        let clock = Clock::manual(t0(), 0);
+        let t1 = Time::from_parts(1_300_000_000, 0.5).unwrap();
+        clock.set(t1);
+        assert!((clock.now() - t1).abs() < 1e-9);
+        clock.advance(250);
+        assert!((clock.now() - t1 - 0.25).abs() < 1e-9);
+    }
+
+    // C `tickget` (line 2052) is a `uint32_t`: the sum wraps.
+    #[test]
+    fn tick_wraps_at_32_bits() {
+        let clock = Clock::manual(t0(), u32::MAX - 5);
+        clock.advance(10);
+        assert_eq!(clock.tick(), 4);
+    }
+
+    #[test]
+    fn clones_share_one_clock() {
+        let clock = Clock::manual(t0(), 0);
+        let clone = clock.clone();
+        let t1 = Time::from_parts(1_300_000_000, 0.0).unwrap();
+        clone.set(t1);
+        assert!((clock.now() - t1).abs() < 1e-9);
+        assert_eq!(clock, clone);
+        assert_ne!(Clock::system(), Clock::system());
+    }
+
+    #[test]
+    fn system_clock_is_near_system_time() {
+        let clock = Clock::system();
+        assert!((clock.now() - system_time()).abs() < 1.0);
     }
 }
