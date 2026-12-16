@@ -139,6 +139,8 @@ fn split(events: &[RawEvent]) -> (Vec<ObsEpoch>, Vec<NavEvent>) {
         match event {
             RawEvent::Epoch(epoch) => epochs.push(epoch.clone()),
             RawEvent::Navigation(event) => nav.push(event.clone()),
+            // The oracle has no time marks.
+            RawEvent::TimeMark(_) => {}
             _ => panic!("a variant that this test does not know"),
         }
     }

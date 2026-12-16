@@ -1,9 +1,9 @@
 //! The events of a raw receiver decoder and the trait of such a decoder.
 //!
 //! A raw decoder takes the bytes of a log or of a stream of one receiver format and
-//! gives [`RawEvent`] values: observation epochs and navigation data. The session of
-//! `rtklib2-stream` uses it. So the routing from bytes to events has one owner per
-//! format. The first owner is [`UbxDecoder`](crate::ubx::decoder::UbxDecoder).
+//! gives [`RawEvent`] values: observation epochs, navigation data and time marks. The
+//! session of `rtklib2-stream` uses it. So the routing from bytes to events has one owner
+//! per format. The first owner is [`UbxDecoder`](crate::ubx::decoder::UbxDecoder).
 //!
 //! C: `input_raw` and `input_rawf` (`src/rcvraw.c`) pick the decoder by format; the
 //! result of a call is a code, and the data stay in `raw_t`. Here the data come as events.
@@ -31,6 +31,9 @@ pub enum RawEvent {
     Epoch(ObsEpoch),
     /// One result of a navigation message decoder.
     Navigation(NavEvent),
+    /// One time mark message (UBX-TIM-TM2); it does not move the time of the decoder
+    /// (C type 0).
+    TimeMark(TimeMark),
 }
 
 /// A time mark of the receiver: one UBX-TIM-TM2 message. C keeps it in `raw->obs`:

@@ -518,6 +518,7 @@ fn approx_position(
                         changed |= convert_sbas(options, &mut [], None, &mut store.sbas, &message)?;
                     }
                     RawEvent::Navigation(event) => changed |= store.take(event),
+                    RawEvent::TimeMark(_) => {}
                     RawEvent::Epoch(mut epoch) => {
                         if options.sort_satellites
                             && !epoch.satellites.is_empty()

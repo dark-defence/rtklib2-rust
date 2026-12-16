@@ -311,6 +311,7 @@ pub fn write_rinex(
                     RawEvent::Navigation(event) => {
                         convert_navigation(options, &mut targets, current, &event)?;
                     }
+                    RawEvent::TimeMark(_) => {}
                 }
             }
         }
