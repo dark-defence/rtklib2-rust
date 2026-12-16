@@ -15,7 +15,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 69 | 56 | 172 | 297 |
+| **All** | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 71 | 56 | 170 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨⬜⬜⬜⬜⬜⬜ | 13 | 6 | 23 | 42 |
@@ -37,7 +37,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Receiver: Septentrio | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 17 | 17 |
 | Receiver: u-blox | 🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜ | 2 | 0 | 1 | 3 |
-| SBAS | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 3 | 2 | 7 | 12 |
+| SBAS | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟨🟨🟨⬜ | 9 | 5 | 2 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
 | Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 5 | 10 | 15 |
@@ -57,10 +57,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 211, `Partly`
-198, `Planned` 201, `New` 879, `Out` 240.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 215, `Partly`
+197, `Planned` 201, `New` 876, `Out` 240.
 
-- Ported (69, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (71, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -68,7 +68,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 211, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (56, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (172, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (170, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts

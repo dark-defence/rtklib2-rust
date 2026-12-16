@@ -18,7 +18,7 @@
 //! ([`Solution::time_offsets`]).
 //!
 //! The group delay of a satellite is the one of the first record of the satellite in
-//! the navigation data, as in C (see
+//! the navigation data, as in C; an SBAS satellite has none (see
 //! [`SatState::group_delay`](crate::ephemeris::SatState::group_delay)).
 //!
 //! The pseudorange of a satellite is the one of the code selection of the epoch
@@ -255,11 +255,11 @@ pub struct SppOptions {
     /// C: the option `navsys` of `postpos` drops the records of other systems before
     /// `pntpos` (`src/postpos.c:457-461`); the default of `rnx2rtkp` is
     /// `SYS_GPS|SYS_GLO|SYS_GAL|SYS_CMP` (`app/consapp/rnx2rtkp/rnx2rtkp.c:195-197`). The
-    /// order and repeated entries have no meaning. `System::Sbas` changes nothing:
-    /// [`Navigation::satellite_state`] gives no state for an SBAS satellite (the store keeps SBAS
-    /// records, see [`Navigation::insert_sbas`], and can hold a Kepler record of an SBAS
-    /// satellite, but `select` finds none for SBAS), so no SBAS satellite is used. Without GPS
-    /// in the list the clock of GPS is not estimated: see [`Solution::time_offsets`].
+    /// order and repeated entries have no meaning. With `System::Sbas` an SBAS satellite is used
+    /// when the store holds an SBAS record for its time (see [`Navigation::select_sbas`]): its
+    /// pseudorange has no group delay (C `prange`, `src/pntpos.c:190`) and it uses the receiver
+    /// clock of GPS (C `rescode`, `src/pntpos.c:351`). Without GPS in the list the clock of GPS
+    /// is not estimated: see [`Solution::time_offsets`].
     pub systems: Vec<System>,
     /// Receiver autonomous integrity monitoring, fault detection and exclusion (the C option
     /// `pos1-posopt5`, `posopt[4]`). Default: `false`, as in C.
@@ -1124,7 +1124,6 @@ impl Spp {
     ///   prints a velocity 0 and the standard deviations of the `qv` that C still holds: the
     ///   one of the last epoch with a velocity, or 0 after a kept RAIM trial
     ///   (`src/pntpos.c:450`, `478`, `531`, `622-627`).
-    /// * SBAS ranging is not ported: [`Navigation::satellite_state`] gives no state for SBAS.
     /// * K14: the satellite velocity and clock drift are the difference of two states 1 ms
     ///   apart, as in C (`src/ephemeris.c:554`, `588`, `589`). A difference in the last bits
     ///   of a satellite position is divided by that 1 ms in the velocity, so the receiver
