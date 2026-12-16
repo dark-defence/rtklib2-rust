@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 mod common;
 
-use common::LOCAL_TEST_NAME;
+use common::{ATTRIBUTE_START, COMMENT_START, IGNORE_START, LOCAL_TEST_NAME, is_rust_source, root};
 
 // ---------------------------------------------------------------------------------
 // Constants
@@ -91,14 +91,11 @@ const LIBRARY_CRATES: [&str; 5] = [
 ];
 /// Folder of the local-only tests that need receiver logs.
 const LOCAL_TEST_PREFIX: &str = "crates/rtklib2-formats/tests/";
-/// Start of a comment in Rust code.
-const COMMENT_START: &str = "//";
 /// Parts of a crate of `LIBRARY_CRATES` that a path may name (PM-D6, PM-D7).
 const SRC_PART: &str = "src";
 const TESTS_PART: &str = "tests";
-/// The attribute lines that PM-D7 looks for.
+/// The attribute line of a test that PM-D7 looks for.
 const TEST_ATTRIBUTE: &str = "#[test]";
-const IGNORE_ATTRIBUTE: &str = "#[ignore";
 /// Words that define a Rust item (PM-D6).
 const ITEM_KEYWORDS: [&str; 8] = [
     "fn", "struct", "enum", "const", "static", "type", "trait", "mod",
@@ -221,12 +218,6 @@ impl Counts {
     fn as_array(&self) -> [u32; SHOWN_STATUSES] {
         [self.ported, self.partly, self.not_yet]
     }
-}
-
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
 }
 
 /// Parses the data file. Returns the rows or the violations of PM-D1 to PM-D3 that stop
@@ -514,7 +505,7 @@ fn library_path_parts(path: &str) -> Option<(&str, &str)> {
     }
     let rest = path.strip_prefix("crates/")?;
     let (krate, rest) = rest.split_once('/')?;
-    if !LIBRARY_CRATES.contains(&krate) || !path.ends_with(".rs") {
+    if !LIBRARY_CRATES.contains(&krate) || !is_rust_source(path) {
         return None;
     }
     let (part, _) = rest.split_once('/')?;
@@ -583,9 +574,9 @@ fn test_attributes(source: &str, name: &str) -> Option<bool> {
         let mut ignored = false;
         for above in lines[..i].iter().rev() {
             let t = above.trim();
-            if t.starts_with("#[") {
+            if t.starts_with(ATTRIBUTE_START) {
                 is_test |= t == TEST_ATTRIBUTE;
-                ignored |= t.starts_with(IGNORE_ATTRIBUTE);
+                ignored |= t.starts_with(IGNORE_START);
             } else if !t.starts_with(COMMENT_START) {
                 break;
             }
