@@ -2749,6 +2749,110 @@ mod tests {
         }
     }
 
+    /// The public log with the option `::T`: the input of the replay tests.
+    fn replay_input() -> String {
+        let log = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx");
+        format!("{}::T", log.to_str().expect("path text"))
+    }
+
+    // C takes the start time of the header of the time tag file for the names of the
+    // outputs (`src/stream.c` lines 653 and 733): the run f2 opens `swap_055924.ubx`.
+    // The clock time of the start gives another name.
+    #[test]
+    fn replay_header_time_names_an_output() {
+        let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+        let dir = fresh("replay-name");
+        let output = text(&dir, "o_%h%M%S.ubx");
+        let server = StreamServer::start(with_clock(config(&replay_input(), &[&output]), utc))
+            .expect("start");
+        assert!(dir.0.join("o_055924.ubx").exists());
+        assert_eq!(file_count(&dir), 1);
+        let _ = server.stop();
+    }
+
+    // C `readfile` through the server (`src/stream.c` lines 852-880): the first read of
+    // the replay at the tick 0 gives the 992 bytes up to the first record. The wait
+    // of the start does not move a manual tick. After 250 s the replay is at the end
+    // of its time tag file and has given the whole log.
+    #[test]
+    fn replay_run_relays_the_log() {
+        let dir = fresh("replay-run");
+        let log = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../testdata/stream/ubx_20080526.ubx"),
+        )
+        .expect("log");
+        let clock = Clock::manual(Time::from_parts(1_700_000_000, 0.0).expect("time"), 0);
+        let mut config = config(&replay_input(), &[&text(&dir, "out.ubx")]);
+        config.options.clock = clock.clone();
+        let server = StreamServer::start(config).expect("start");
+        let written = || server.status().streams[1].bytes_written;
+        wait_until("the first 992 bytes are written", || written() >= 992);
+        assert_eq!(written(), 992);
+        clock.advance(250_000);
+        wait_until("the log is written", || written() == 262_144);
+        assert_eq!(
+            server.status().streams[0].message.as_deref(),
+            Some("end of file")
+        );
+        let _ = server.stop();
+        assert_eq!(std::fs::read(dir.0.join("out.ubx")).expect("output"), log);
+    }
+
+    // A replay with a short or a bad header opens no output (KD-S11): the open of the
+    // input fails first, with the name of the time tag file.
+    #[test]
+    fn bad_replay_header_opens_no_output() {
+        let dir = fresh("replay-bad");
+        copy_replay_files(&dir, "ubx_20080526.ubx", "r.ubx");
+        let tag_path = dir.0.join("r.ubx.tag");
+        let tag = std::fs::read(&tag_path).expect("tag file");
+        let mut changed = tag.clone();
+        changed[0] = b'X';
+        for bad in [tag[..60].to_vec(), changed] {
+            std::fs::write(&tag_path, bad).expect("write the tag file");
+            let input = format!("{}::T", text(&dir, "r.ubx"));
+            let error = start_error(config(&input, &[&text(&dir, "o_%Y.ubx")]));
+            match error {
+                Error::Open { path, .. } => assert_eq!(path, text(&dir, "r.ubx.tag")),
+                other => panic!("unexpected {other:?}"),
+            }
+            assert_eq!(file_count(&dir), 2, "only the input and its tag file");
+        }
+    }
+
+    // C waits 100 ms after each stream before its first read: `str2str` has outputs + 2
+    // streams (`src/streamsvr.c` lines 585-587 and 703-708, `str2str.c` line 416). In
+    // run f3, with 2 outputs, the first read came 365 to 465 ms after the open. At the
+    // speed 10 the target tick is then at least 4000, and the first record above it is
+    // (4650, 4961). The bounds are lower only: a sleep is never shorter than asked.
+    #[test]
+    fn replay_first_read_comes_after_the_start_waits() {
+        use rtklib2_formats::timetag::{PositionSize, decode_record};
+        let dir = fresh("replay-waits");
+        let input = format!("{}::x10", replay_input());
+        let (tagged, plain) = (text(&dir, "a.ubx::T"), text(&dir, "b.ubx"));
+        let before = Instant::now();
+        let server = StreamServer::start(config(&input, &[&tagged, &plain])).expect("start");
+        assert!(before.elapsed() >= 4 * START_WAIT);
+        let tag_path = dir.0.join("a.ubx.tag");
+        let records = ENCODED_HEADER_LEN + 2 * PositionSize::Four.record_len();
+        wait_until("two records", || {
+            std::fs::metadata(&tag_path).is_ok_and(|meta| meta.len() >= records as u64)
+        });
+        let _ = server.stop();
+        let tag = std::fs::read(&tag_path).expect("tag file");
+        let position = |index: usize| {
+            let start = ENCODED_HEADER_LEN + index * PositionSize::Four.record_len();
+            decode_record(&tag[start..], PositionSize::Four)
+                .expect("record")
+                .position
+        };
+        assert_eq!(position(0), 0);
+        assert!(position(1) >= 4961, "{}", position(1));
+    }
+
     // C `src/streamsvr.c` lines 703-708 and `src/stream.c` lines 726, 904, 911-917 and
     // 924: the start write is the first write of the file, so the first data, 5 s later
     // and in the next step of 3.6 s, makes the swap: `s_0000.ubx` stays empty and
