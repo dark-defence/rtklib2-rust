@@ -3876,6 +3876,77 @@ fn record_lines(lines: &[String]) -> (usize, &[String]) {
     (end, &lines[end..])
 }
 
+/// The records of the lines after the header of a 3.04 observation file: each starts with
+/// a line that begins with `>`, followed by as many lines as its count (columns 32 to 34;
+/// the satellites of an epoch, the comment line of a time mark). A flag 5 at column 31
+/// marks a time mark record. `None` for a line that is no record start or a count that is
+/// not a number or runs past the end.
+fn records_304<'a>(lines: &[&'a str]) -> Option<Vec<(bool, Vec<&'a str>)>> {
+    let mut records = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let bytes = line.as_bytes();
+        if bytes.first() != Some(&b'>') {
+            return None;
+        }
+        let count = padded_count(line.get(EPOCH_304_COUNT)?)?;
+        let record = lines.get(index..index + 1 + count)?;
+        records.push((
+            bytes.get(EPOCH_304_FLAG_AT) == Some(&MARK_FLAG),
+            record.to_vec(),
+        ));
+        index += 1 + count;
+    }
+    Some(records)
+}
+
+/// The lines of a 3.04 text, without the empty piece after the last LF, split at the end
+/// of the header: the header lines (with `END OF HEADER`) and the rest.
+fn header_and_records(text: &str) -> Option<(Vec<&str>, Vec<&str>)> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    lines.pop();
+    let end = lines.iter().position(|line| {
+        line.get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(END_LABEL))
+    })? + 1;
+    let records = lines.split_off(end);
+    Some((lines, records))
+}
+
+/// The 3.04 text `epochs` with the time mark records of the 3.04 text `marks` in their
+/// place: the header and the epoch records of `epochs`, and each time mark record of
+/// `marks` (the mark line and its comment line, rule W8) before or after the same epoch as
+/// in `marks`. `None` when the two texts do not have the same epoch lines in the same
+/// order, or a text has no `END OF HEADER`. It is the expected text of a run with
+/// `-sortsats`: C moves the mark with the first satellite at the sort, the library does
+/// not (known difference KD-CW3 of `rtklib2_formats::convert::write`).
+pub fn with_marks_of(epochs: &str, marks: &str) -> Option<String> {
+    let (header, own) = header_and_records(epochs)?;
+    let (_, other) = header_and_records(marks)?;
+    let mut own = records_304(&own)?
+        .into_iter()
+        .filter(|(is_mark, _)| !is_mark);
+    let mut text: Vec<&str> = header;
+    for (is_mark, record) in records_304(&other)? {
+        if is_mark {
+            text.extend(record);
+        } else {
+            let (_, epoch) = own.next()?;
+            if epoch.first() != record.first() {
+                return None;
+            }
+            text.extend(epoch);
+        }
+    }
+    if own.next().is_some() {
+        return None;
+    }
+    let mut joined = text.join("\n");
+    joined.push('\n');
+    Some(joined)
+}
+
 /// The first difference of a written observation file from a stored C file: the number
 /// of the line and a fixed text, or `None` when they are equal. The header goes by
 /// [`header_difference`]; every line after `END OF HEADER` is equal, and the number of

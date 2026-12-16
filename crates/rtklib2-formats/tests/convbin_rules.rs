@@ -17,7 +17,7 @@ use convbin::{
     epochs_apart, glonass_health_kept, gps_index0_is_l1c, options_of, parse_nav_304,
     qzss_fit_value, round_ephemeris, round_epoch_time, round_klobuchar, round_obs_value, run_spp,
     same_code_choice, same_solution_time, sfrbx_premises, sisa_value, spp_epoch, stored_text,
-    unique_glonass_toe, unique_gps_toe,
+    unique_glonass_toe, unique_gps_toe, with_marks_of,
 };
 use convbin::{
     ION_DIGITS, MAXOBS, NAV_DIGITS, NFREQ, NavValue, RINEX_VERSION, SECOND_DECIMALS, SLOTS, TTOL,
@@ -3971,6 +3971,53 @@ fn parse_obs_304_w8_time_marks() {
     let epoch = "> 2021 03 04 05 06 07.5000000  0  3";
     let mark = format!("> 2021 03 04 05 06 07.0000000  5  2\n{epoch}");
     assert_rule_304(&changed_304(epoch, &mark), "W8", "the count is not 0 or 1");
+}
+
+/// The lines after `END OF HEADER` of a 3.04 text, split in two: the lines of the time
+/// mark records (the mark line and its comment line) and all the other lines. A mark line
+/// starts with `>` and has the flag 5 at column 31; it has the count (columns 32 to 34) of
+/// comment lines after it (`src/rinex.c:2438-2462`).
+fn split_marks(text: &str) -> (Vec<String>, Vec<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.trim_end().ends_with("END OF HEADER"))
+        .unwrap()
+        + 1;
+    let (mut marks, mut others) = (Vec::new(), Vec::new());
+    let mut index = start;
+    while index < lines.len() {
+        let is_mark = lines[index].starts_with('>') && lines[index].as_bytes()[31] == b'5';
+        let size = if is_mark {
+            1 + lines[index][32..35].trim().parse::<usize>().unwrap()
+        } else {
+            1
+        };
+        let target = if is_mark { &mut marks } else { &mut others };
+        target.extend(lines[index..index + size].iter().map(|l| l.to_string()));
+        index += size;
+    }
+    (marks, others)
+}
+
+/// Source: the C files of the runs t1 and t4 (`testdata/reference/ubx_20080526_tm2_304.obs`
+/// and `_sort.obs`), and the C file of the run on the log with no time mark
+/// (`testdata/reference/ubx_20080526_304.obs`). With the marks of a text in its own text,
+/// the result is that text (`t1` with `t1`). With the marks of t1 in t4, the result
+/// differs from t4 (C moves the marks at the sort), has the mark records of t1 in order and
+/// the other lines of t4. Two texts with other epoch lines give `None`.
+#[test]
+fn with_marks_of_puts_the_marks_of_t1_into_t4() {
+    let t1 = stored_text("ubx_20080526_tm2_304.obs");
+    let t4 = stored_text("ubx_20080526_tm2_sort.obs");
+    assert_eq!(with_marks_of(&t1, &t1).as_deref(), Some(t1.as_str()));
+    let mixed = with_marks_of(&t4, &t1).expect("the epochs of t1 and t4 are the same");
+    assert_ne!(mixed, t4);
+    let (marks, others) = split_marks(&mixed);
+    assert_eq!(marks, split_marks(&t1).0);
+    assert_eq!(others, split_marks(&t4).1);
+    let other_epochs = stored_text("ubx_20080526_304.obs");
+    assert_eq!(with_marks_of(&t4, &other_epochs), None);
 }
 
 /// Rule W6: the record lines (template (d)), one case for each check.
