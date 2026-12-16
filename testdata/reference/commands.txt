@@ -5444,3 +5444,129 @@ Facts of the runs (src/rcv/ublox.c, src/convrnx.c and src/sbas.c at the referenc
      0: T=4 with 4 records.
   t6 -te 2008/05/26 05:59:38. The last TIM-TM2 message of pass 1 has a new falling
      edge: T=5 with 4 records.
+
+26. Changed copy of the public UBX log with half-cycle flags and convbin runs with -halfc
+
+This section holds a changed copy of the public UBX log of section 19, with loss of
+lock bytes put in, and the C output of convbin runs with and without -halfc on the copy
+and on the public log, for CI. Tool data only. The program, its build, the run time
+mask and the line templates are in section 10; the source log and the template of the
+runs are in section 19; this section says only what differs.
+
+Input
+  testdata/raw/ubx_20080526_halfc.ubx
+  Source:   testdata/raw/ubx_20080526.ubx (section 19), a byte copy of
+            test/data/rcvraw/ubx_20080526.ubx at the reference commit.
+  License:  as testdata/raw/ubx_20080526_nav.ubx (section 25).
+  Changes:  a changed copy, not the data as recorded. It keeps the bytes of the source
+            from its 71st UBX-RXM-RAW frame (class 02, id 10) up to its 97th one, so
+            26 epochs, 06:00:34.999 to 06:00:59.999 GPS time (frame 70 to 95 counted
+            from 0, k = frame minus 70). The table CHANGES of the script sets the loss
+            of lock byte of some records and sets two carrier phases to 0.0. C takes
+            the byte as it is (src/rcv/ublox.c line 347). The bits 0x40 and 0x80 are
+            bits of RTKLIB (src/rtklib.h lines 531 and 532) that the script puts in;
+            no receiver sent them in this log. The planted cases are made up. They are
+            not data of a receiver. Each satellite is one case (k is the epoch; the
+            result is for -halfc; lines of src/convrnx.c):
+              G05  k 2 to 5 and 7 to 9 flags 0x03, 0x02, 0x02, 0x81, then 0x02, 0x02,
+                   0x40: two resolved spans of one slot, the first subtracted (-0.5,
+                   lines 695 to 697), the second added (+0.5, lines 692 to 694).
+              G09  k 6 and 7 flag 0x02, k 8 flag 0x01: a true slip drops the span
+                   (lines 679 to 681); no change.
+              G12  k 10 to 12 flag 0x02, k 13 flag 0x41: a slip with the flag "added"
+                   is no true slip (line 679); the span is added, +0.5 at k 10 to 12.
+              G14  k 22 to 25 flag 0x02: the span is open at the end (lines 738 to
+                   739); no change.
+              G15  k 16 and 17 flag 0x02, k 18 flag 0x40 and phase 0.0: the record
+                   with no phase is skipped (line 672); the span of k 19 is resolved
+                   with no flag (lines 698 to 700); the flags go, no value changes.
+              G18  k 1 flag 0x41, k 2 and 3 flag 0x40: a flag "added" with no open
+                   span (line 691); no change.
+              G22  k 6 and 7 flag 0x02, k 8 flag 0x03, k 9 flag 0x02, k 10 flag 0x40:
+                   the slip with the flag restarts the span at k 8 (lines 679 to 689);
+                   +0.5 at k 8 and 9 only.
+              G26  the flag 0x02 of the source at k 9 to 19, k 15 phase 0.0, k 20 flag
+                   0x40: +0.5 at k 9 to 19, also at k 15 where the record has no phase
+                   (line 744 tests no phase).
+  Size:     28064 bytes
+  SHA-256:  e904c8456a4d7efe0cdad50c931336d3ca632f3c93c0b655f073563fee803921
+  Script:   Python 3 of the system (a tool, not a dependency; no file of it is in
+            Git). The text is between the lines "# script ubx_halfc begin" and
+            "# script ubx_halfc end" below. <out> is a new empty folder outside the
+            repository. The working folder is the repository root.
+              sed -n '/^    # script ubx_halfc begin$/,/^    # script ubx_halfc end$/p' testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/derive_ubx_halfc.py
+              python3 -I <out>/derive_ubx_halfc.py testdata/raw/ubx_20080526.ubx <out>/ubx_20080526_halfc.ubx
+            The output has the size and the SHA-256 above (two runs give equal
+            files).
+    # script ubx_halfc begin
+    # Makes the changed copy of the public UBX log for the tests of the half-cycle
+    # correction of convbin (-halfc).
+    # Usage: derive_ubx_halfc.py SOURCE OUTPUT
+    # The copy keeps the bytes of the source from the first byte of its UBX-RXM-RAW frame
+    # (02 10) number FIRST (from 0) up to the first byte of the frame number FIRST + EPOCHS.
+    # Epoch k of the copy is the RXM-RAW frame FIRST + k. For each (k, PRN) of CHANGES it
+    # sets the loss of lock byte of the record of that PRN (payload byte 8 + 24 n + 23; None
+    # keeps it) and, with ZERO, the carrier phase (R8 at payload byte 8 + 24 n) to 0.0.
+    # Then it makes the checksum of the frame again.
+    import struct, sys
+    
+    FIRST, EPOCHS = 70, 26
+    ZERO = True
+    CHANGES = {
+        (1, 18): (0x41, False), (2, 18): (0x40, False), (3, 18): (0x40, False),
+        (2, 5): (0x03, False), (3, 5): (0x02, False), (4, 5): (0x02, False),
+        (5, 5): (0x81, False), (7, 5): (0x02, False), (8, 5): (0x02, False),
+        (9, 5): (0x40, False),
+        (6, 22): (0x02, False), (7, 22): (0x02, False), (8, 22): (0x03, False),
+        (9, 22): (0x02, False), (10, 22): (0x40, False),
+        (6, 9): (0x02, False), (7, 9): (0x02, False), (8, 9): (0x01, False),
+        (10, 12): (0x02, False), (11, 12): (0x02, False), (12, 12): (0x02, False),
+        (13, 12): (0x41, False),
+        (15, 26): (None, ZERO), (20, 26): (0x40, False),
+        (16, 15): (0x02, False), (17, 15): (0x02, False), (18, 15): (0x40, ZERO),
+        (22, 14): (0x02, False), (23, 14): (0x02, False), (24, 14): (0x02, False),
+        (25, 14): (0x02, False),
+    }
+    
+    def checksum(body):
+        a = b = 0
+        for x in body:
+            a = (a + x) & 0xff
+            b = (b + a) & 0xff
+        return bytes([a, b])
+    
+    src, dst = sys.argv[1], sys.argv[2]
+    data = open(src, 'rb').read()
+    starts = []
+    i = 0
+    while i + 8 <= len(data):
+        if data[i:i + 2] == b'\xb5\x62':
+            end = i + 8 + (data[i + 4] | data[i + 5] << 8)
+            if end <= len(data) and checksum(data[i + 2:end - 2]) == data[end - 2:end]:
+                if (data[i + 2], data[i + 3]) == (0x02, 0x10):
+                    starts.append(i)
+                i = end
+                continue
+        i += 1
+    out = bytearray(data[starts[FIRST]:starts[FIRST + EPOCHS]])
+    used = set()
+    for k in range(EPOCHS):
+        at = starts[FIRST + k] - starts[FIRST]
+        length = out[at + 4] | out[at + 5] << 8
+        payload = at + 6
+        for n in range(out[payload + 6]):
+            record = payload + 8 + 24 * n
+            key = (k, out[record + 20])
+            if key not in CHANGES:
+                continue
+            lli, zero = CHANGES[key]
+            if lli is not None:
+                out[record + 23] = lli
+            if zero:
+                out[record:record + 8] = struct.pack('<d', 0.0)
+            used.add(key)
+        out[payload + length:payload + length + 2] = checksum(out[at + 2:payload + length])
+    if used != set(CHANGES):
+        sys.exit('a change has no record')
+    open(dst, 'wb').write(bytes(out))
+    # script ubx_halfc end
