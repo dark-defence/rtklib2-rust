@@ -45,9 +45,9 @@
 //!   `src/convrnx.c:298-300`) differs, because its frame on one side is such a frame:
 //!   pass 2 starts the decoder with it (`src/convrnx.c:1357`), with the same effect on
 //!   the messages before the first epoch or NAV message, and the time keywords of the
-//!   output paths take it (`src/convrnx.c:1343`). With `-ts` the stream starts at `ts`
-//!   - 1 s on both sides (`src/convrnx.c:1325`) and the first message sets the first
-//!   time the same way on both sides, so the second case needs no `-ts`.
+//!   output paths take it (`src/convrnx.c:1343`). With `-ts` the stream starts at
+//!   `ts` - 1 s on both sides (`src/convrnx.c:1325`) and the first message sets the
+//!   first time the same way on both sides, so the second case needs no `-ts`.
 
 use std::io::{self, Read};
 
