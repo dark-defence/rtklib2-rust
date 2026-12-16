@@ -218,7 +218,7 @@ fn write_headers(
 /// the format are the ones of that call. The inputs that had no data in pass 1 are not
 /// read (`src/convrnx.c:1399`). The decoder starts with the first time of pass 1
 /// ([`ScanResult::first_time`], C `str->tstart`, `src/convrnx.c:1357`) and goes through
-/// each input to its end or to the end time of the stream time (`src/convrnx.c:1408`;
+/// each input to its end or to the end time, by the stream time (`src/convrnx.c:1408`;
 /// KD-CI1 of `convert/input.rs`); the next input goes on with the state of the decoder.
 /// SBAS messages that pass the tests of `convsbs` (see [`RinexOutputs::sbas_log`]) give a
 /// line in that log and, for a new ephemeris of message type 9, a record in the
