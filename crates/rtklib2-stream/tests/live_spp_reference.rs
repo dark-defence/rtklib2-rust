@@ -4,9 +4,9 @@
 //! `start_position_does_not_change_the_multi_system_result` (rule C8M) run on public
 //! data. The tests that start with `local_` read the local receiver log of every data set
 //! of the record (`run_sets`). They are ignored and run only with `--ignored` and the
-//! variable `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS only).
-//! `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of the
-//! local data set; all three share the function `check_live`.
+//! variable `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS
+//! only). `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of
+//! the local data set; all three share the function `check_live`.
 //!
 //! The local tests show no data. A failing check writes only its location (see
 //! `quiet_panics`), so no value of the local files reaches the output. They compare with
