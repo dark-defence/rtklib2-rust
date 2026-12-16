@@ -1,24 +1,24 @@
 //! The clock of the streams: a port of C `timeget`, `timeset` and `tickget`
-//! (`src/rtkcmn.c` lines 1785-1826 and 2041-2062), and the system clock as a [`Time`]
-//! in UTC.
+//! (`src/rtkcmn.c` lines 1785-1826 and 2041-2062), and the system clock as a
+//! [`Time`] in UTC.
 //!
-//! A [`Clock`] gives the time in UTC (`timeget`: the system time plus an offset), moves
-//! that time to a given time (`timeset`) and gives a tick in milliseconds (`tickget`).
-//! A replay of a file with a time tag file moves the clock to the time of the replayed
-//! record; file names, tag files and file swaps read it.
+//! A [`Clock`] gives the time in UTC (`timeget`: the system time plus an offset),
+//! moves that time to a given time (`timeset`) and gives a tick in milliseconds
+//! (`tickget`). A replay of a file with a time tag file moves the clock to the time
+//! of the replayed record; file names, tag files and file swaps read it.
 //!
-//! Known difference KD-CK2: the origin of [`Clock::tick`]. C gives the milliseconds of
-//! the monotonic clock since boot (Linux and macOS, `src/rtkcmn.c` lines 2051-2052) or
-//! since the start of the system (Windows, line 2044). Here the tick is the UTC
-//! milliseconds since 1970 at the creation of the clock plus the monotonic time since
-//! then, cut to 32 bits. The ticks of a time tag file are differences of ticks, so
-//! they follow the same rule; only the start tick in the header of a written tag file
-//! has another value.
+//! Known difference KD-CK2: the origin of [`Clock::tick`]. C gives the milliseconds
+//! of the monotonic clock since boot (Linux and macOS, `src/rtkcmn.c` lines
+//! 2051-2052) or since the start of the system (Windows, line 2044). Here the tick
+//! is the UTC milliseconds since 1970 at the creation of the clock plus the
+//! monotonic time since then, cut to 32 bits. The ticks of a time tag file are
+//! differences of ticks, so they follow the same rule; only the start tick in the
+//! header of a written tag file has another value.
 //!
-//! Known difference KD-CK3: C has one time offset for the whole program and every file
-//! close resets it (`timereset`, `closefile_`, `src/stream.c` line 689). Here each
-//! [`Clock`] value has its own offset, clones share it, and no close resets it. The
-//! clock ends with its last clone.
+//! Known difference KD-CK3: C has one time offset for the whole program and every
+//! file close resets it (`timereset`, `closefile_`, `src/stream.c` line 689). Here
+//! each [`Clock`] value has its own offset, clones share it, and no close resets it.
+//! The clock ends with its last clone.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,9 +31,9 @@ const MS_PER_SECOND: f64 = 1000.0;
 
 /// A clock with a time offset and a tick: C `timeget`, `timeset` and `tickget`.
 ///
-/// Clones share one clock: `set` on a clone moves `now` of every clone. Two values are
-/// equal only when they share one clock. See the module doc for the known differences
-/// KD-CK2 and KD-CK3.
+/// Clones share one clock: `set` on a clone moves `now` of every clone. Two values
+/// are equal only when they share one clock. See the module doc for the known
+/// differences KD-CK2 and KD-CK3.
 #[derive(Clone, Debug)]
 pub struct Clock {
     inner: Arc<ClockInner>,
@@ -51,7 +51,7 @@ struct ClockInner {
 enum Source {
     System {
         start: Instant,
-        /// UTC milliseconds since 1970 at the creation of the clock (the tick origin).
+        /// UTC milliseconds since 1970 at the creation of the clock (tick origin).
         start_ms: u64,
     },
     /// Time and tick move only when a test says so.
@@ -109,7 +109,7 @@ impl Clock {
     }
 
     /// The tick in milliseconds. It wraps at 32 bits (C `tickget`, `src/rtkcmn.c`
-    /// line 2052). The origin is another one than C has: see KD-CK2 of the module doc.
+    /// line 2052). The origin is not the one of C: see KD-CK2 of the module doc.
     #[must_use]
     pub fn tick(&self) -> u32 {
         match &self.inner.source {
