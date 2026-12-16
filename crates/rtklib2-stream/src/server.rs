@@ -90,16 +90,21 @@
 //!   less (line 2075).
 
 use std::fmt;
+use std::fs::File;
+use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rtklib2_core::time::Time;
+use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header};
+
 use crate::Error;
-use crate::file::{FileId, file_id};
+use crate::file::{FileId, file_id, open_name};
 use crate::path::{Direction, StreamPath};
-use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
+use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
 const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
@@ -296,11 +301,35 @@ fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
     }
 }
 
+/// The keyword time of the outputs and logs: the start time in the header of the time
+/// tag file of an input with `::T` (C `openfile_` sets its time to it, `src/stream.c`
+/// line 653, and the open of the outputs takes it, line 733); else `input_time`, also
+/// when that file cannot be read or decoded (the open of the input then gives its own
+/// error). Reads only the header.
+fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
+    let StreamPath::File(file) = input else {
+        return input_time;
+    };
+    if !file.time_tag {
+        return input_time;
+    }
+    let name = format!("{}.tag", open_name(&file.path, input_time));
+    let mut bytes = Vec::new();
+    let read = File::open(name)
+        .and_then(|tag| tag.take(ENCODED_HEADER_LEN as u64).read_to_end(&mut bytes));
+    match read.ok().and_then(|_| decode_header(&bytes).ok()) {
+        Some(header) => header.start,
+        None => input_time,
+    }
+}
+
 /// The file check of the start (KD-SV1): an output that is the input path by the typed
-/// compare of C, then every pair of file paths that name one file. The entries go in
-/// the order input, outputs, input log, output logs; the first entry that names a file
-/// of an earlier entry gives the error. Nothing is opened, made or changed.
-fn check_files(config: &ServerConfig) -> Result<(), Error> {
+/// compare of C, then every pair of file paths that name one file. A file path gives
+/// the name of its open (`open_name` with `input_time` for the input and `output_time`
+/// for the rest). The entries go in the order input, outputs, input log, output logs;
+/// the first entry that names a file of an earlier entry gives the error. Nothing is
+/// opened, made or changed.
+fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Result<(), Error> {
     for (index, spec) in config.outputs.iter().enumerate() {
         if output_is_input(&config.input.path, &spec.path) {
             return Err(Error::OutputPath(index + 1));
@@ -318,7 +347,13 @@ fn check_files(config: &ServerConfig) -> Result<(), Error> {
         let StreamPath::File(file) = path else {
             continue;
         };
-        let Some(id) = file_id(&file.path) else {
+        let time = if role == FileRole::Stream(0) {
+            input_time
+        } else {
+            output_time
+        };
+        let name = open_name(&file.path, time);
+        let Some(id) = file_id(&name) else {
             continue;
         };
         if let Some((first, _)) = seen.iter().find(|(_, earlier)| *earlier == id) {
@@ -327,7 +362,7 @@ fn check_files(config: &ServerConfig) -> Result<(), Error> {
                 (first, second) => Error::SameFile {
                     first,
                     second,
-                    path: file.path.clone(),
+                    path: name,
                 },
             });
         }
@@ -837,21 +872,29 @@ impl StreamServer {
     ///
     /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
     /// is the input path or names the input file; [`Error::SameFile`] for two other
-    /// streams or logs that name one file; the errors of [`open_stream`], also for a
+    /// streams or logs that name one file; the errors of [`open_stream`](crate::stream::open_stream), also for a
     /// log; [`Error::Io`] when a thread cannot start.
     pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
         config.check()?;
-        check_files(&config)?;
         let options = config.options.clone().checked();
-        let input = open_stream(&config.input.path, Direction::Input, &options)?;
+        let input_time = options.clock.now().utc_to_gps();
+        let output_time = outputs_time(&config.input.path, input_time);
+        check_files(&config, input_time, output_time)?;
+        let input = open_stream_at(&config.input.path, Direction::Input, &options, input_time)?;
         let mut outputs = Vec::new();
         for spec in &config.outputs {
-            outputs.push(open_stream(&spec.path, Direction::Output, &options)?);
+            let output = open_stream_at(&spec.path, Direction::Output, &options, output_time)?;
+            outputs.push(output);
         }
         let mut logs = Vec::new();
         for spec in std::iter::once(&config.input).chain(&config.outputs) {
             logs.push(match &spec.log {
-                Some(log) => Some(open_stream(log, Direction::Output, &options)?),
+                Some(log) => Some(open_stream_at(
+                    log,
+                    Direction::Output,
+                    &options,
+                    output_time,
+                )?),
                 None => None,
             });
         }
