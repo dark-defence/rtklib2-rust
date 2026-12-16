@@ -511,6 +511,118 @@ mod tests {
             .collect()
     }
 
+    /// The number of files and folders in `folder`.
+    fn count_files(folder: &Path) -> usize {
+        std::fs::read_dir(folder).unwrap().count()
+    }
+
+    // Run f2 (C `src/stream.c` lines 892-955 and 752-784): swap each 36 s with the
+    // margin 3 s. Each file holds the log bytes of its range; a file with `::T` equals
+    // the file without it of the same time; `same_%h` swaps at no write (line 765).
+    // The first tag record is the write of 0 bytes. The swap at the record with the tick
+    // 32650 (05:59:57.249 GPST) takes the header time of the clock (line 602), 05:59:57,
+    // not the time of the name, 06:00:00.
+    #[test]
+    fn swap_files_equal_c_run_f2() {
+        let log = log();
+        let folder = Temp::new("swap-f2");
+        let clock = clock(0);
+        let texts = [
+            "swap_%h%M%S.ubx::S=0.01",
+            "same_%h.ubx::S=0.01",
+            "tag_%M%S.ubx::T::S=0.01",
+        ];
+        let mut outputs = open_all(&folder.0, &texts, &clock, 3);
+        replay_writes(&mut outputs, &clock, 5650);
+        let files = [
+            (
+                "swap_055924.ubx",
+                0,
+                40387,
+                "tag_5924",
+                34,
+                [0, 6404],
+                [39395, 40387],
+            ),
+            (
+                "swap_060000.ubx",
+                33985,
+                78796,
+                "tag_0000",
+                42,
+                [992, 1984],
+                [43818, 44811],
+            ),
+            (
+                "swap_060036.ubx",
+                72388,
+                117552,
+                "tag_0036",
+                42,
+                [993, 1986],
+                [44143, 45164],
+            ),
+            (
+                "swap_060112.ubx",
+                110974,
+                157015,
+                "tag_0112",
+                42,
+                [1021, 2042],
+                [45021, 46041],
+            ),
+            (
+                "swap_060148.ubx",
+                150442,
+                196449,
+                "tag_0148",
+                42,
+                [1021, 2042],
+                [44987, 46007],
+            ),
+            (
+                "swap_060224.ubx",
+                189878,
+                235901,
+                "tag_0224",
+                42,
+                [1021, 2041],
+                [45001, 46023],
+            ),
+            (
+                "swap_060300.ubx",
+                229320,
+                262144,
+                "tag_0300",
+                30,
+                [1021, 2043],
+                [31885, 32824],
+            ),
+        ];
+        for (name, first, end, tag, count, head, last) in files {
+            let data = std::fs::read(folder.0.join(name)).unwrap();
+            assert_eq!(data, log[first..end], "{name}");
+            let same = std::fs::read(folder.0.join(format!("{tag}.ubx"))).unwrap();
+            assert_eq!(same, data, "{tag}");
+            let bytes = std::fs::read(folder.0.join(format!("{tag}.ubx.tag"))).unwrap();
+            let positions: Vec<u64> = records(&bytes, PositionSize::Four)
+                .iter()
+                .map(|r| r.1)
+                .collect();
+            assert_eq!(positions.len(), count, "{tag}");
+            assert_eq!(positions[..2], head, "{tag}");
+            assert_eq!(positions[count - 2..], last, "{tag}");
+        }
+        let same = [("same_05.ubx", 0, 40387), ("same_06.ubx", 33985, 262144)];
+        for (name, first, end) in same {
+            let data = std::fs::read(folder.0.join(name)).unwrap();
+            assert_eq!(data, log[first..end], "{name}");
+        }
+        assert_eq!(count_files(&folder.0), 23);
+        let tag = std::fs::read(folder.0.join("tag_0000.ubx.tag")).unwrap();
+        assert_eq!(tag[64..68], 1_211_781_597u32.to_le_bytes());
+    }
+
     // C lines 892, 603, 932 and 945: the old tag file gets the tick of the new file, so
     // the last six ticks of `tag_5924.ubx.tag` are the first six of `tag_0000.ubx.tag`
     // (run f2). The blocks here are 100 ms apart.
