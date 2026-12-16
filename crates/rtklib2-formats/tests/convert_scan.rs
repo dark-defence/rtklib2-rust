@@ -23,8 +23,8 @@ mod local_record;
 use std::path::Path;
 
 use convbin::{
-    ALL_SYSTEMS, FileInput, LABEL_AT, assert_c_header, header_difference, nav_file_difference,
-    obs_file_difference, stored_text,
+    ALL_SYSTEMS, APPROX_POSITION_LABEL, END_LABEL, FileInput, LABEL_AT, assert_c_header,
+    header_difference, nav_file_difference, obs_file_difference, stored_text,
 };
 use local_record::{
     LOCAL_SET_1, local_file, quiet_panics, rinex2_gnav_relative, rinex2_nav_relative,
@@ -426,6 +426,138 @@ fn default_options_are_the_defaults_of_convbin() {
     assert_eq!(options.header.approx_position, None);
     assert_eq!(options.header.antenna_delta, [0.0; 3]);
     assert!(options.header.comments.is_empty());
+}
+
+/// How a written file compares with its C file. It has no `Debug`.
+#[derive(Clone, Copy, PartialEq)]
+enum FileMatch {
+    Equal,
+    /// Equal once the header line `APPROX POSITION XYZ` is left out of both.
+    ApproxOnly,
+    /// The first difference, a fixed text of `difference_text`.
+    Differs(&'static str),
+    /// Pass 1 or pass 2 failed, or a C file cannot be read.
+    StepFailed,
+}
+
+/// A comparison of a written text with a C text: the first difference or `None`
+/// (`header_difference`, `obs_file_difference` and `nav_file_difference`).
+type Compare = fn(&str, &str) -> Option<(usize, &'static str)>;
+
+/// The text without the header line `APPROX POSITION XYZ`.
+fn without_approx(text: &str) -> String {
+    let mut in_header = true;
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.split('\n') {
+        let label = line.get(LABEL_AT..).unwrap_or("");
+        if in_header && label.starts_with(APPROX_POSITION_LABEL) {
+            continue;
+        }
+        if label.starts_with(END_LABEL) {
+            in_header = false;
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
+/// Compares `written` with `stored`. When they differ, the texts without the approximate
+/// position line are compared again: equal gives `ApproxOnly`, else the first difference
+/// of those texts is named.
+fn file_match(written: &str, stored: &str, compare: Compare) -> FileMatch {
+    if compare(written, stored).is_none() {
+        return FileMatch::Equal;
+    }
+    let (written, stored) = (without_approx(written), without_approx(stored));
+    match compare(&written, &stored) {
+        None => FileMatch::ApproxOnly,
+        Some((line, _)) => FileMatch::Differs(difference_text(&stored, line)),
+    }
+}
+
+/// A fixed text for the first difference at `line` (from 1; 0 is the number of lines) of
+/// the C text: the label of a header line, or the kind of a record line. It holds no text
+/// of a file.
+fn difference_text(c_text: &str, line: usize) -> &'static str {
+    if line == 0 {
+        return "differs in the number of lines";
+    }
+    let lines: Vec<&str> = c_text.split('\n').collect();
+    let header_end = lines
+        .iter()
+        .position(|text| {
+            text.get(LABEL_AT..)
+                .is_some_and(|label| label.starts_with(END_LABEL))
+        })
+        .map(|index| index + 1);
+    if header_end.is_some_and(|end| line <= end) {
+        let label = lines[line - 1].get(LABEL_AT..).unwrap_or("");
+        return if label.starts_with(APPROX_POSITION_LABEL) {
+            "differs in the header line APPROX POSITION XYZ"
+        } else if label.starts_with("TIME OF FIRST OBS") {
+            "differs in the header line TIME OF FIRST OBS"
+        } else if label.starts_with("TIME OF LAST OBS") {
+            "differs in the header line TIME OF LAST OBS"
+        } else {
+            "differs in another header line"
+        };
+    }
+    // A record line: the first line of its record is the nearest line that does not
+    // start with a blank.
+    let first = lines
+        .iter()
+        .take(line)
+        .rev()
+        .find(|text| !text.starts_with(' '))
+        .and_then(|text| text.chars().next());
+    match first {
+        Some('>') => "differs in an epoch line",
+        Some('G') => "differs in a line of system G",
+        Some('R') => "differs in a line of system R",
+        Some('E') => "differs in a line of system E",
+        Some('S') => "differs in a line of system S",
+        Some('J') => "differs in a line of system J",
+        Some('C') => "differs in a line of system C",
+        Some('I') => "differs in a line of system I",
+        _ => "differs in another record line",
+    }
+}
+
+/// What the approximate position lines of a set of files show.
+#[derive(Clone, Copy, PartialEq)]
+enum ApproxCase {
+    /// No file differs only in the approximate position.
+    None,
+    /// The case of known difference KD-CS2 (`rtklib2_formats::convert::scan`): C uses an
+    /// SBAS satellite for the position, the port does not, and the run without SBAS
+    /// agrees.
+    KnownDifference,
+    /// A difference that KD-CS2 does not explain.
+    Unexplained,
+}
+
+/// Classifies `files` (the run is without SBAS, how the file compares) of one data set
+/// with `sbas_records` SBAS navigation records. KD-CS2 holds when every file that differs
+/// only in the approximate position is of a run with SBAS, at least one file is of a run
+/// without SBAS, every such file is equal and the set has SBAS records.
+fn approx_case(files: &[(bool, FileMatch)], sbas_records: u64) -> ApproxCase {
+    let only = |file: &&(bool, FileMatch)| file.1 == FileMatch::ApproxOnly;
+    if !files.iter().any(|file| only(&file)) {
+        return ApproxCase::None;
+    }
+    let all_with_sbas = files.iter().filter(only).all(|(without, _)| !*without);
+    let without_sbas: Vec<_> = files.iter().filter(|(without, _)| *without).collect();
+    let known = all_with_sbas
+        && !without_sbas.is_empty()
+        && without_sbas
+            .iter()
+            .all(|(_, matched)| *matched == FileMatch::Equal)
+        && sbas_records > 0;
+    if known {
+        ApproxCase::KnownDifference
+    } else {
+        ApproxCase::Unexplained
+    }
 }
 
 /// One local run: the RINEX version, the receiver options, and the C files with the kind
