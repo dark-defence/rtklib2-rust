@@ -87,8 +87,8 @@ jobs:
       # Rust version that this job really used.
       - run: rustc -vV
       - run: cargo fmt --check
-      - run: cargo clippy --workspace ${{ matrix.exclude_gui }} --all-targets -- -D warnings
-      - run: cargo test --workspace ${{ matrix.exclude_gui }}
+      - run: cargo clippy --locked --workspace ${{ matrix.exclude_gui }} --all-targets -- -D warnings
+      - run: cargo test --locked --workspace ${{ matrix.exclude_gui }}
       # Why: the feature libm is the path without std for small boards. The
       # default build tests the std math only. These two steps run the lints and
       # the tests of the core on the libm path on every host. The results can
@@ -96,8 +96,8 @@ jobs:
       # Why -p rtklib2-core: a --workspace build unifies the features of the
       # library crates with the ones of the GUI crate and could hide a feature
       # that the core misses. This also needs no --exclude rtklib2-gui.
-      - run: cargo clippy -p rtklib2-core --all-targets --no-default-features --features libm -- -D warnings
-      - run: cargo test -p rtklib2-core --no-default-features --features libm
+      - run: cargo clippy --locked -p rtklib2-core --all-targets --no-default-features --features libm -- -D warnings
+      - run: cargo test --locked -p rtklib2-core --no-default-features --features libm
       # Why --lib and not "cargo check": "cargo check" stops before code
       # generation, so it does not prove that the code compiles to machine code of
       # the target. "cargo build --lib" does, and it does not link, so it needs no
@@ -114,7 +114,7 @@ jobs:
           for t in ${{ matrix.targets }}; do
             echo "target: $t"
             rustup target add "$t"
-            cargo build --workspace --exclude rtklib2-gui --lib --target "$t"
+            cargo build --locked --workspace --exclude rtklib2-gui --lib --target "$t"
           done
       # Why: the crate rtklib2-core must build without std for 32-bit boards (for
       # example Cortex-M4F and Cortex-M7). "Builds for" is all that this proves:
@@ -123,18 +123,18 @@ jobs:
         if: matrix.nostd
         run: |
           rustup target add "${{ matrix.nostd }}"
-          cargo build -p rtklib2-core --lib --no-default-features --features libm --target "${{ matrix.nostd }}"
+          cargo build --locked -p rtklib2-core --lib --no-default-features --features libm --target "${{ matrix.nostd }}"
       # Why: the tests run again in a release build. An optimized build can give
       # other last bits than a debug build (on macOS, for example, the optimizer
       # joins sin and cos of one angle into one call of the system library). This
       # step is short and runs first, so that a failure of the next step does not
       # hide it.
-      - run: cargo test -p rtklib2-core --no-default-features --features libm --release
+      - run: cargo test --locked -p rtklib2-core --no-default-features --features libm --release
       # Why: on macOS on ARM64 the RTK tests of a release build also hold that
       # every solution line of the 20 stored RTK runs is the whole C text (rule RT,
       # crates/rtklib2-formats/tests/rtk_reference.rs). The draw tests of
       # rtklib2-gui need debug assertions, so they do not run in this step.
-      - run: cargo test --workspace ${{ matrix.exclude_gui }} --release
+      - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} --release
 
   # Why: checks every package of Cargo.lock against RustSec advisory database
   # (https://rustsec.org). Vulnerability: job fails. Warning (unmaintained,
