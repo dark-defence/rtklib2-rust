@@ -277,4 +277,48 @@ mod tests {
             0x1_0000_0005
         );
     }
+
+    // Run f4: the output `x.ubx` has no `::T`, so an old `x.ubx.tag` is removed (C lines
+    // 669-674); `y.ubx.tag` is another name and stays.
+    #[test]
+    fn old_tag_file_is_removed() {
+        let folder = Temp::new("old-tag");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        std::fs::write(folder.0.join("x.ubx.tag"), b"abc").unwrap();
+        std::fs::write(folder.0.join("y.ubx.tag"), b"abc").unwrap();
+        let mut output = open(&folder.0, "x.ubx", &clock(0));
+        output.write(&[1]).unwrap();
+        assert!(!folder.0.join("x.ubx.tag").exists());
+        assert_eq!(std::fs::read(folder.0.join("y.ubx.tag")).unwrap(), b"abc");
+        // With `::T` the old tag file is emptied and gets a new header (`wb`, line 632).
+        let _output = open(&folder.0, "y.ubx::T", &clock(0));
+        let tag = std::fs::read(folder.0.join("y.ubx.tag")).unwrap();
+        assert_eq!(tag.len(), ENCODED_HEADER_LEN);
+    }
+
+    // Run f4: the keywords of the output name take the time of the open (lines 613,
+    // 616-618) and the folders are made. The time is GPS time 2008/05/26 05:59:24.599.
+    #[test]
+    fn keyword_name_and_folders() {
+        let folder = Temp::new("keywords");
+        let mut output = open(&folder.0, "sub/dir/y_%Y%m%d_%h%M%S.ubx", &clock(0));
+        output.write(&[7]).unwrap();
+        let name = folder.0.join("sub/dir/y_20080526_055924.ubx");
+        assert_eq!(std::fs::read(name).unwrap(), [7]);
+    }
+
+    // C `tag open error: <tagpath>` (line 633): a folder with the name of the tag file
+    // makes the open fail with that path.
+    #[test]
+    fn tag_open_error_names_the_tag_file() {
+        let folder = Temp::new("tag-error");
+        std::fs::create_dir_all(folder.0.join("e.ubx.tag")).unwrap();
+        let file = parse_file_path(&format!("{}/e.ubx::T", folder.0.display())).unwrap();
+        match OutputFile::open(&file, &clock(0), gps()) {
+            Err(Error::Open { path, .. }) => {
+                assert_eq!(path, format!("{}/e.ubx.tag", folder.0.display()));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
 }
