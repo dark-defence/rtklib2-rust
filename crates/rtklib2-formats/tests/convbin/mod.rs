@@ -340,6 +340,9 @@ pub fn decode_ubx_log_with_state(bytes: &[u8]) -> (UbxLog, SfrbxDecoder) {
             last_time = Some(time);
         }
     }
+    if log.epochs.is_empty() {
+        log.nav_before_first_epoch = log.nav.len();
+    }
     (log, sfrbx_decoder)
 }
 
