@@ -59,11 +59,11 @@ use rtklib2_formats::ubx::mon::{MonRf, MonVer};
 use rtklib2_formats::ubx::nav::{NavDop, NavHpPosLlh, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
-use rtklib2_formats::ubx::rawx::Rawx;
+use rtklib2_formats::ubx::rawx::{CodeChoice, Rawx};
 use rtklib2_formats::ubx::rxm_raw::RxmRaw;
 use rtklib2_formats::ubx::rxm_sfrb::RxmSfrb;
 use rtklib2_formats::ubx::sfrbx::Sfrbx;
-use rtklib2_formats::ubx::{Frame, FrameReader, Message};
+use rtklib2_formats::ubx::{Frame, FrameReader, MAX_PAYLOAD, Message};
 use rtklib2_formats::{ntrip, rinex};
 
 /// Largest fuzzer input in bytes, a limit of this crate, not of libFuzzer. A
@@ -366,11 +366,21 @@ pub fn rtcm3_messages(data: &[u8]) -> usize {
     results
 }
 
-/// Feeds one frame to the UBX decoder and to the decoder of every message type.
+/// The two UBX decoders: one for each choice of the RXM-RAWX code.
+fn ubx_decoders() -> [UbxDecoder; 2] {
+    [
+        UbxDecoder::with_code_choice(CodeChoice::Multicode),
+        UbxDecoder::with_code_choice(CodeChoice::Combined),
+    ]
+}
+
+/// Feeds one frame to both UBX decoders and to the decoder of every message type.
 /// Gives the number of types that decoded the frame.
-fn ubx_frame(decoder: &mut UbxDecoder, frame: &Frame) -> usize {
+fn ubx_frame(decoders: &mut [UbxDecoder; 2], frame: &Frame) -> usize {
     let mut events = Vec::new();
-    decoder.push_frame(frame, &mut events);
+    for decoder in decoders.iter_mut() {
+        decoder.push_frame(frame, &mut events);
+    }
     decode_types(frame)
 }
 
@@ -379,12 +389,12 @@ fn ubx_frame(decoder: &mut UbxDecoder, frame: &Frame) -> usize {
 pub fn ubx_stream(data: &[u8]) -> usize {
     let control = Control::new(data);
     let mut reader = FrameReader::new();
-    let mut decoder = UbxDecoder::new();
+    let mut decoders = ubx_decoders();
     let mut results = 0;
     for piece in control.body.chunks(control.chunk()) {
         reader.push(piece);
         while let Some(frame) = reader.next_frame() {
-            results += ubx_frame(&mut decoder, &frame);
+            results += ubx_frame(&mut decoders, &frame);
         }
     }
     results
@@ -392,11 +402,12 @@ pub fn ubx_stream(data: &[u8]) -> usize {
 
 /// UBX decoders on frames with a valid checksum. A selector byte picks one of the
 /// 16 known types (class and id from the list), or, for the other values, class
-/// and id are the next two bytes. A 16 bit length (little endian) follows.
-/// Gives the number of message types that decoded a frame.
+/// and id are the next two bytes. A 16 bit length (little endian) follows; it
+/// counts modulo `MAX_PAYLOAD` plus 1, so each frame can be built. Gives the
+/// number of message types that decoded a frame.
 pub fn ubx_messages(data: &[u8]) -> usize {
     let mut cursor = Cursor::new(data);
-    let mut decoder = UbxDecoder::new();
+    let mut decoders = ubx_decoders();
     let mut results = 0;
     while let Some(selector) = cursor.byte() {
         let row = usize::from(selector) % (UBX_TYPES + 1);
@@ -412,9 +423,11 @@ pub fn ubx_messages(data: &[u8]) -> usize {
         let Some(length) = cursor.u16_le() else {
             break;
         };
-        let payload = cursor.take(usize::from(length)).to_vec();
+        let payload = cursor
+            .take(usize::from(length) % (MAX_PAYLOAD + 1))
+            .to_vec();
         if let Ok(frame) = Frame::new(class, id, payload) {
-            results += ubx_frame(&mut decoder, &frame);
+            results += ubx_frame(&mut decoders, &frame);
         }
     }
     results
