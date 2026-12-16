@@ -2,8 +2,13 @@
 
 //! The SBAS broadcast ephemeris record (the GEO navigation message).
 
+use super::{SatPosition, ura_variance};
 use crate::sat::Satellite;
 use crate::time::Time;
+
+/// Number of iterations of the clock polynomial. C: `for (int i = 0; i < 2; i++)`,
+/// `src/ephemeris.c:398`.
+const CLOCK_ITERATIONS: usize = 2;
 
 /// An SBAS broadcast ephemeris record (the GEO navigation message, message type 9).
 ///
@@ -34,4 +39,104 @@ pub struct SbasEphemeris {
     pub af0: f64,
     /// Clock drift (s/s).
     pub af1: f64,
+}
+
+impl SbasEphemeris {
+    /// Satellite clock bias (s) at `time` (GPS time): `af0 + af1 * t` with `t` the time
+    /// since `t0`, where `t` is first corrected by the clock bias in two iterations.
+    ///
+    /// C: `seph2clk`, `src/ephemeris.c:391-402`.
+    pub fn clock_bias(&self, time: Time) -> f64 {
+        let ts = time - self.t0;
+        let mut t = ts;
+        for _ in 0..CLOCK_ITERATIONS {
+            t = ts - (self.af0 + self.af1 * t);
+        }
+        self.af0 + self.af1 * t
+    }
+
+    /// Satellite position (ECEF, m), clock bias (s) and variance (m^2) at `time` (GPS
+    /// time). With `t` the time since `t0`: `position + velocity * t + acceleration * t *
+    /// t / 2` on each axis, the clock bias `af0 + af1 * t`, and the variance of the URA
+    /// index `sva` ([`ura_variance`]).
+    ///
+    /// C: `seph2pos`, `src/ephemeris.c:413-430`.
+    pub fn position(&self, time: Time) -> SatPosition {
+        let t = time - self.t0;
+        let mut position = [0.0; 3];
+        for (((out, p), v), a) in position
+            .iter_mut()
+            .zip(&self.position)
+            .zip(&self.velocity)
+            .zip(&self.acceleration)
+        {
+            *out = p + v * t + a * t * t / 2.0; // src/ephemeris.c:425
+        }
+        SatPosition {
+            position,
+            clock_bias: self.af0 + self.af1 * t,
+            variance: ura_variance(self.sva),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sat::System;
+
+    fn sbas(prn: u8) -> Satellite {
+        Satellite::new(System::Sbas, prn).unwrap()
+    }
+
+    /// A GPS time of week 1481.
+    fn at(tow: f64) -> Time {
+        Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    /// A record of `prn` with the times `t0` and `tof`; every other value 0.
+    fn record(prn: u8, t0: Time, tof: Time) -> SbasEphemeris {
+        SbasEphemeris {
+            satellite: sbas(prn),
+            t0,
+            tof,
+            sva: 0,
+            svh: 0,
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            acceleration: [0.0; 3],
+            af0: 0.0,
+            af1: 0.0,
+        }
+    }
+
+    /// Source: `seph2clk`, `src/ephemeris.c:396-401`, by hand: ts = 10, t = 10 - (0.5 +
+    /// 0.25 times 10) = 7, t = 10 - (0.5 + 0.25 times 7) = 7.75, bias 0.5 + 0.25 times 7.75 =
+    /// 2.4375. `seph2pos` has no iteration (`:427`): 0.5 + 0.25 times 10 = 3. All values
+    /// are exact in binary floating point.
+    #[test]
+    fn clock_follows_seph2clk_and_seph2pos() {
+        let t0 = at(100_000.0);
+        let mut eph = record(120, t0, t0);
+        eph.af0 = 0.5;
+        eph.af1 = 0.25;
+        assert_eq!(eph.clock_bias(t0 + 10.0), 2.4375);
+        assert_eq!(eph.position(t0 + 10.0).clock_bias, 3.0);
+    }
+
+    /// Source: `seph2pos`, `src/ephemeris.c:424-429`, by hand with t = 10 and t = -10;
+    /// URA index 6 gives 24 m, variance 576 (`var_uraeph`, `src/ephemeris.c:117-118`, `128`).
+    #[test]
+    fn position_follows_seph2pos() {
+        let t0 = at(100_000.0);
+        let mut eph = record(120, t0, t0);
+        eph.position = [1.0, 2.0, 3.0];
+        eph.velocity = [0.5, 0.0, -1.0];
+        eph.acceleration = [0.25, 1.0, 0.0];
+        eph.sva = 6;
+        let found = eph.position(t0 + 10.0);
+        assert_eq!(found.position, [18.5, 52.0, -7.0]);
+        assert_eq!(found.variance, 576.0);
+        assert_eq!(eph.position(t0 + (-10.0)).position, [8.5, 52.0, 13.0]);
+    }
 }
