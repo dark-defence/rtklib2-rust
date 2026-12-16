@@ -1,12 +1,14 @@
 //! A file as a byte stream.
 //!
-//! Port of C `openfile_`, `readfile`, `writefile` and `statefile` (`src/stream.c`
-//! lines 591-676, 817-886, 888-960 and 786). A path of a stream has the keywords of
-//! the time of its open (line 613). An output file made from a parsed path has the file
-//! options of its output side: the time tag file (`::T`, `::P=`), the removal of an old
-//! tag file and the swap of the file (`::S`) with its margin; that code is in the
-//! module `file_write`. Known differences from C: KD-S4, KD-S9, KD-S12 and KD-S13 in
-//! the [module documentation of `stream`](crate::stream).
+//! Port of C `openfile_`, `readfile`, `writefile` and `statefile` (`src/stream.c` lines
+//! 591-676, 817-886, 888-960 and 786). A path of a stream has the keywords of the time
+//! of its open (line 613). An output file made from a parsed path has the file options
+//! of its output side: the time tag file (`::T`, `::P=`), the removal of an old tag
+//! file and the swap of the file (`::S`) with its margin; that code is in the module
+//! `file_write`. An input file with `::T` is a replay by its time tag file, with `::+`,
+//! `::x` and `::P=`; that code is in the module `file_replay`. Known differences from
+//! C: KD-S4 and KD-S9 to KD-S14 in the [module documentation of
+//! `stream`](crate::stream).
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
@@ -17,6 +19,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 
 use crate::Error;
+use crate::file_replay::Replay;
 use crate::file_write::OutputFile;
 use crate::path::{Direction, FilePath};
 use crate::read_result::map_read_result;
@@ -29,10 +32,12 @@ pub(crate) const END_TEXT: &str = "end of file";
 ///
 /// At its end a read gives `Ok(0)`, the state stays `Connected` (`Active` within 200 ms
 /// of data) and the message is `end of file` (C `readfile`, `src/stream.c` lines
-/// 817-886). After the end no byte is read, also when the file grows (KD-S4). A failed
-/// read or write gives `Err`, the state `Error` and the error text as message (KD-S9).
-/// `write` gives the bytes to the operating system at once: no buffer of the program
-/// holds them.
+/// 817-886). After the end no byte is read, also when the file grows (KD-S4). A replay
+/// (`::T`) gives the bytes of its file at the pace of its time tag file, gives `Ok(0)`
+/// while no record is due, and after the end of its time tag file reads the bytes that
+/// are added to the file (KD-S14). A failed read or write gives `Err`, the state
+/// `Error` and the error text as message (KD-S9). `write` gives the bytes to the
+/// operating system at once: no buffer of the program holds them.
 #[derive(Debug)]
 pub struct FileStream {
     handle: Handle,
@@ -49,6 +54,8 @@ enum Handle {
     Plain(File),
     /// An output file with path keywords and file options.
     Output(OutputFile),
+    /// An input file that is replayed by its time tag file.
+    Replay(Replay),
 }
 
 /// The name of a file at its open: `path` with the time keywords of `keyword_time` (C
@@ -112,10 +119,15 @@ impl FileStream {
     /// `OutputFile::open`), and with `::S` it swaps its file with the margin
     /// `options.swap_margin`; its tick and time come from `options.clock`.
     ///
+    /// An input with `::T` is a replay: it takes its tick from `options.clock`, opens
+    /// the file and its time tag file `<name>.tag`, reads the header and sets the clock
+    /// to its start time (C `openfile_`, lines 602-605 and 621-654).
+    ///
     /// # Errors
     ///
     /// [`Error::Open`] with the file name when the folder or the file cannot be made or
-    /// opened, and with the name of the tag file when that cannot be made or written.
+    /// opened, and with the name of the tag file when that cannot be made or written,
+    /// or, for a replay, cannot be opened or has a short or bad header (KD-S11).
     pub(crate) fn open_with(
         file: &FilePath,
         direction: Direction,
@@ -125,8 +137,13 @@ impl FileStream {
         let handle = match direction {
             Direction::Input => {
                 let name = open_name(&file.path, keyword_time);
-                let input = File::open(&name).map_err(|error| Error::Open { path: name, error })?;
-                Handle::Plain(input)
+                if file.time_tag {
+                    Handle::Replay(Replay::open(&name, file, &options.clock)?)
+                } else {
+                    let input =
+                        File::open(&name).map_err(|error| Error::Open { path: name, error })?;
+                    Handle::Plain(input)
+                }
             }
             Direction::Output => Handle::Output(OutputFile::open(
                 file,
@@ -275,10 +292,21 @@ impl ByteStream for FileStream {
         if self.at_end {
             return Ok(0);
         }
-        let Handle::Plain(file) = &mut self.handle else {
-            return Ok(0);
+        let result = match &mut self.handle {
+            Handle::Plain(file) => map_read_result(buffer.len(), file.read(buffer), END_TEXT),
+            Handle::Replay(replay) => {
+                // A replay never sets `at_end`: its end is not final (KD-S14).
+                return match replay.read(buffer) {
+                    Ok(count) => {
+                        self.activity.moved(count);
+                        Ok(count)
+                    }
+                    Err(error) => Err(self.failure.keep(Error::Io(error))),
+                };
+            }
+            Handle::Output(_) => return Ok(0),
         };
-        match map_read_result(buffer.len(), file.read(buffer), END_TEXT) {
+        match result {
             Ok(count) => {
                 self.activity.moved(count);
                 Ok(count)
@@ -303,6 +331,8 @@ impl ByteStream for FileStream {
                 .write_all(bytes)
                 .map(|()| bytes.len())
                 .map_err(Error::Io),
+            // An input is checked above.
+            Handle::Replay(_) => return Ok(0),
             Handle::Output(output) => output.write(bytes),
         };
         match written {
@@ -323,9 +353,12 @@ impl ByteStream for FileStream {
     }
 
     fn message(&self) -> Option<String> {
-        match self.failure.text() {
-            Some(text) => Some(text.to_owned()),
-            None => self.at_end.then(|| END_TEXT.to_owned()),
+        if let Some(text) = self.failure.text() {
+            return Some(text.to_owned());
+        }
+        match &self.handle {
+            Handle::Replay(replay) => replay.message().map(str::to_owned),
+            _ => self.at_end.then(|| END_TEXT.to_owned()),
         }
     }
 }

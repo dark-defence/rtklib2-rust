@@ -226,9 +226,10 @@ pub struct StreamOptions {
     /// second counts.
     pub swap_margin: Duration,
     /// Clock of the streams that share this value: clones share it. File streams take
-    /// the time of file names, time tag files and file swaps from it. C has one clock
-    /// for the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only
-    /// when they share one clock.
+    /// the time of file names, time tag files and file swaps from it; a replay of a
+    /// file with a time tag file moves it to the time of the replayed record. C has one
+    /// clock for the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal
+    /// only when they share one clock.
     pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
@@ -320,14 +321,19 @@ impl StreamOptions {
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
 /// TCP client; it also uses `options.proxy`. A file takes the time of its keywords and
 /// the time and ticks of its time tag file from `options.clock`, and the margin of its
-/// swap from `options.swap_margin`; the serial kind uses no option.
+/// swap from `options.swap_margin`. An input file with `::T` is a replay: it gives the
+/// bytes of the file at the pace of the records of its time tag file, from the start
+/// offset `::+` and at the speed `::x`, and it sets `options.clock` to the start time of
+/// the time tag file at the open and to the time of the record that limits each read (C
+/// `readfile` and `timeset`, `src/stream.c` lines 653 and 841-883). The serial kind uses
+/// no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, or an
-///   input file path has `::T`.
-/// - [`Error::Open`]: an input file is missing, a folder, a file or a time tag file
-///   cannot be made, or the serial port cannot be opened, or the TCP server address
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP.
+/// - [`Error::Open`]: an input file is missing; the time tag file of a replay is
+///   missing, or its header is short or bad (KD-S11); a folder, a file or a time tag
+///   file cannot be made; the serial port cannot be opened; or the TCP server address
 ///   cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
@@ -367,17 +373,12 @@ pub(crate) fn open_stream_at(
     keyword_time: Time,
 ) -> Result<Box<dyn ByteStream>, Error> {
     match path {
-        StreamPath::File(file) => {
-            if direction == Direction::Input && file.time_tag {
-                return Err(Error::Unsupported("file replay"));
-            }
-            Ok(Box::new(FileStream::open_with(
-                file,
-                direction,
-                options,
-                keyword_time,
-            )?))
-        }
+        StreamPath::File(file) => Ok(Box::new(FileStream::open_with(
+            file,
+            direction,
+            options,
+            keyword_time,
+        )?)),
         StreamPath::Stdio => match direction {
             Direction::Input => Ok(Box::new(StdinStream::new()?)),
             Direction::Output => Ok(Box::new(StdoutStream::new())),
@@ -858,7 +859,6 @@ mod tests {
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
             ("udpsvr://:5000", Direction::Input, "udpsvr"),
             ("udpcli://host:5000", Direction::Output, "udpcli"),
-            ("file://a::T", Direction::Input, "file replay"),
         ];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);
