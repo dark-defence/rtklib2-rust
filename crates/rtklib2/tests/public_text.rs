@@ -701,3 +701,80 @@ fn walk_skips_build_output_folders() {
     out.sort();
     assert_eq!(out, ["part/src/c.rs", "part/targets/e.rs"]);
 }
+
+/// A Cyrillic letter made at run time, so this file holds none.
+fn cyrillic() -> char {
+    char::from_u32(0x0416).expect("valid scalar value")
+}
+
+/// The word of rule G11, joined from two parts so this file holds no such text.
+fn credential_word() -> String {
+    format!("{}{}", "Bas", "ic ")
+}
+
+/// A made-up header value: the word, then `token`.
+fn credential_line(token: &str) -> String {
+    format!("Authorization: {}{token}", credential_word())
+}
+
+fn rules_of_file(path: &str, bytes: &[u8]) -> Vec<(usize, &'static str)> {
+    check_file(path, bytes)
+        .hits
+        .iter()
+        .map(|h| (h.line, h.rule))
+        .collect()
+}
+
+#[test]
+fn cyrillic_letter_in_text_is_a_hit() {
+    let text = format!("ok\nword {}\n", cyrillic());
+    assert_eq!(rules_of_file("a.txt", text.as_bytes()), [(2, "G10")]);
+}
+
+#[test]
+fn cyrillic_in_file_name_is_a_hit() {
+    let path = format!("crates/x/{}.rs", cyrillic());
+    assert_eq!(rules_of_file(&path, b"fn a() {}"), [(0, "G10")]);
+}
+
+#[test]
+fn other_credential_is_a_hit() {
+    let text = credential_line("QUJDRA==");
+    let check = check_file("a.txt", text.as_bytes());
+    assert_eq!(check.hits.len(), 1);
+    assert_eq!((check.hits[0].line, check.hits[0].rule), (1, "G11"));
+    assert_eq!(check.hits[0].text, "QUJDRA==");
+    assert_eq!(check.made_up_runs, 0);
+    let short = credential_line("abc");
+    assert!(rules_of_file("a.txt", short.as_bytes()).is_empty());
+}
+
+#[test]
+fn made_up_credential_is_no_hit() {
+    let text = credential_line(MADE_UP_CREDENTIAL);
+    let check = check_file("a.txt", text.as_bytes());
+    assert!(check.hits.is_empty());
+    assert_eq!(check.made_up_runs, 1);
+    let longer = credential_line(&format!("{MADE_UP_CREDENTIAL}x"));
+    assert_eq!(rules_of_file("a.txt", longer.as_bytes()), [(1, "G11")]);
+}
+
+#[test]
+fn text_that_is_not_utf8_is_skipped() {
+    let mut bytes = vec![0x00];
+    bytes.extend(cyrillic().to_string().as_bytes());
+    bytes.extend(credential_line("QUJDRA==").as_bytes());
+    bytes.push(0xFF);
+    let check = check_file("a.bin", &bytes);
+    assert!(check.hits.is_empty());
+    assert!(!check.text);
+}
+
+#[test]
+fn fuzz_input_text_is_skipped() {
+    let text = format!("{}{}", cyrillic(), credential_line("QUJDRA=="));
+    let inside = format!("{FUZZ_INPUT_DIR}/a.txt");
+    assert!(check_file(&inside, text.as_bytes()).hits.is_empty());
+    let outside = format!("{FUZZ_INPUT_DIR}x/a.txt");
+    assert_eq!(check_file(&outside, text.as_bytes()).hits.len(), 2);
+}
