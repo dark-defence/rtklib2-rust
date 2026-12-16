@@ -7,6 +7,15 @@
 //!
 //! No `git` call and no child process: the walk reads folders by `std::fs`; the file
 //! list is sorted by path. A missing fixed file fails the test.
+//!
+//! A second test has its own, wider file set (the root files, `.github`, `crates` and
+//! `testdata`) and two more rules. G10: no Cyrillic letter (U+0400 to U+052F) in a file
+//! name or in the text of a file; a file is text when it is valid UTF-8, so binary logs
+//! and the fuzzer inputs under `testdata/fuzz` are not read for text. G11: the word
+//! `Basic` and one space, then a run of 4 or more characters of A to Z, a to z, 0 to 9,
+//! `+`, `/`, `=`, is a hit, unless the run is the made-up user and password of the
+//! tests. The folders where the fuzz tool writes its output are not in Git and are
+//! skipped.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,6 +40,32 @@ const CRATES_DIR: &str = "crates";
 
 /// Folder name that the walk never enters (build output).
 const SKIPPED_DIR: &str = "target";
+
+/// Root files that the wide walk always reads. A missing one fails the test.
+const WIDE_FIXED_FILES: [&str; 6] = [
+    "README.md",
+    "LICENSE",
+    "Cargo.toml",
+    "Cargo.lock",
+    ".gitignore",
+    ".gitattributes",
+];
+
+/// Folders that the wide walk reads whole.
+const WIDE_DIRS: [&str; 3] = [".github", "crates", "testdata"];
+
+/// Output folders of the fuzz tool, skipped by exact path (not in Git).
+const SKIPPED_PATHS: [&str; 3] = [
+    "crates/rtklib2-fuzz/corpus",
+    "crates/rtklib2-fuzz/artifacts",
+    "crates/rtklib2-fuzz/coverage",
+];
+
+/// Folder of fuzzer inputs: bytes made by a tool, never read for text.
+const FUZZ_INPUT_DIR: &str = "testdata/fuzz";
+
+/// The made-up user and password (`user:pw`, base 64) that tests may send.
+const MADE_UP_CREDENTIAL: &str = "dXNlcjpwdw==";
 
 /// Name of a manifest file.
 const MANIFEST: &str = "Cargo.toml";
@@ -58,7 +93,7 @@ fn walk(root: &Path, rel: &str, keep: fn(&str) -> bool, out: &mut Vec<String>) {
     for (name, is_dir) in names {
         let child = format!("{rel}/{name}");
         if is_dir {
-            if name != SKIPPED_DIR {
+            if name != SKIPPED_DIR && !SKIPPED_PATHS.contains(&child.as_str()) {
                 walk(root, &child, keep, out);
             }
         } else if keep(&name) {
@@ -86,6 +121,21 @@ fn file_set(root: &Path) -> Vec<String> {
     }
     walk(root, ALL_FILES_DIR, keep_all, &mut out);
     walk(root, CRATES_DIR, keep_sources, &mut out);
+    out.retain(|rel| rel != GUARD_FILE);
+    out.sort();
+    out
+}
+
+/// The sorted list of files of the wide walk, as paths with `/` relative to the root.
+fn wide_file_set(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = WIDE_FIXED_FILES.iter().map(|f| f.to_string()).collect();
+    for rel in &out {
+        let path = root.join(rel);
+        assert!(path.is_file(), "missing fixed file {}", path.display());
+    }
+    for rel in WIDE_DIRS {
+        walk(root, rel, keep_all, &mut out);
+    }
     out.retain(|rel| rel != GUARD_FILE);
     out.sort();
     out
@@ -369,6 +419,90 @@ fn report(hits: Vec<Hit>, allowed: &[(&str, &str, usize)]) -> Vec<String> {
         .collect();
     lines.extend(stale);
     lines
+}
+
+/// Cyrillic letters (U+0400 to U+052F).
+const CYRILLIC: std::ops::RangeInclusive<char> = '\u{0400}'..='\u{052F}';
+
+/// The word of rule G11, with one space.
+const CREDENTIAL_WORD: &str = "Basic ";
+
+/// Least length of a credential run.
+const CREDENTIAL_MIN: usize = 4;
+
+/// Byte of a base 64 run.
+fn is_base64(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
+}
+
+/// What one file gave: hits, runs of the made-up credential, and whether it was text.
+#[derive(Debug, Default)]
+struct FileCheck {
+    hits: Vec<Hit>,
+    made_up_runs: usize,
+    text: bool,
+}
+
+/// Rules G10 and G11 on one file. G10 reads the path of every file; the text rules read
+/// a file only when it is valid UTF-8 and not a fuzzer input. A name hit has line 0.
+fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
+    let mut check = FileCheck::default();
+    let hit = |line: usize, rule: &'static str, text: String| Hit {
+        path: path.to_string(),
+        line,
+        rule,
+        text,
+    };
+    if let Some(letter) = path.chars().find(|c| CYRILLIC.contains(c)) {
+        check.hits.push(hit(0, "G10", letter.to_string()));
+    }
+    let fuzz = path.starts_with(&format!("{FUZZ_INPUT_DIR}/"));
+    let Some(text) = std::str::from_utf8(bytes).ok().filter(|_| !fuzz) else {
+        return check;
+    };
+    check.text = true;
+    for (index, line) in text.split('\n').enumerate() {
+        if let Some(letter) = line.chars().find(|c| CYRILLIC.contains(c)) {
+            check.hits.push(hit(index + 1, "G10", letter.to_string()));
+        }
+        for (at, _) in line.match_indices(CREDENTIAL_WORD) {
+            let tail = &line.as_bytes()[at + CREDENTIAL_WORD.len()..];
+            let run = tail.iter().take_while(|&&b| is_base64(b)).count();
+            if tail[..run] == *MADE_UP_CREDENTIAL.as_bytes() {
+                check.made_up_runs += 1;
+            } else if run >= CREDENTIAL_MIN {
+                let seen = String::from_utf8_lossy(&tail[..run]).into_owned();
+                check.hits.push(hit(index + 1, "G11", seen));
+            }
+        }
+    }
+    check
+}
+
+#[test]
+fn tracked_files_hold_no_cyrillic_and_no_other_credential() {
+    let root = root();
+    let files = wide_file_set(&root);
+    let (mut texts, mut runs) = (0, 0);
+    let mut hits = Vec::new();
+    for rel in &files {
+        let bytes = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"));
+        let check = check_file(rel, &bytes);
+        texts += usize::from(check.text);
+        runs += check.made_up_runs;
+        hits.extend(check.hits);
+    }
+    println!(
+        "public_text: {} files, {texts} read as text, {runs} made-up credential runs",
+        files.len()
+    );
+    let lines = report(hits, &[]);
+    assert!(
+        lines.is_empty(),
+        "Cyrillic or credential in {} places:\n{}",
+        lines.len(),
+        lines.join("\n")
+    );
 }
 
 #[test]
