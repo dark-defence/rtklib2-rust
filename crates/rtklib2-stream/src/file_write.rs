@@ -10,6 +10,7 @@
 
 use std::fs::File;
 use std::io::{self, Write};
+use std::time::Duration;
 
 use rtklib2_core::time::Time;
 use rtklib2_formats::timetag::{PositionSize, TagHeader, TagRecord, encode_header, encode_record};
@@ -27,17 +28,50 @@ const TAG_PROGRAM: &str = "EX";
 /// `size_fpos`, `src/stream.c` lines 710 and 934).
 const FOUR_BYTE_POSITION: u8 = 4;
 
+/// Seconds in an hour, the unit of `::S=` (C `src/stream.c` line 905).
+const SECONDS_PER_HOUR: f64 = 3600.0;
+
+/// Seconds in a GPS week (C `src/stream.c` line 908).
+const SECONDS_PER_WEEK: f64 = 604_800.0;
+
 /// An output file that is open: its data file, its time tag file when it has one, and
 /// the tick of the open.
 #[derive(Debug)]
 pub(crate) struct OutputFile {
+    /// The path with its keywords (C `file->path`).
+    path: String,
+    /// The name of the open file (C `file->openpath`).
+    name: String,
     data: File,
     tag: Option<TagFile>,
+    /// The size of a tag position, `None` without `::T` (C `timetag`, `size_fpos`).
+    tag_size: Option<PositionSize>,
+    swap: Option<Swap>,
+    /// The time of the last write (C `file->wtime`, line 924); `None` before the first.
+    wtime: Option<Time>,
     /// The tick at the open (C `file->tick`, `src/stream.c` line 603).
     open_tick: u32,
     /// The bytes written to the data file (C `ftell`, line 922).
     position: u64,
+    old: Option<OldFile>,
     clock: Clock,
+}
+
+/// The swap of an output file, in seconds (C `swapintv` and `fswapmargin`).
+#[derive(Clone, Copy, Debug)]
+struct Swap {
+    interval: f64,
+    margin: f64,
+}
+
+/// The file before the last swap, open while the margin runs (C `fp_tmp`,
+/// `fp_tag_tmp`).
+#[derive(Debug)]
+#[expect(dead_code, reason = "the writes of the margin read these fields")]
+struct OldFile {
+    data: File,
+    tag: Option<TagFile>,
+    position: u64,
 }
 
 /// The time tag file of an output file.
@@ -71,6 +105,52 @@ fn tag_position(position: u64, size: PositionSize) -> u64 {
     }
 }
 
+/// The size of a tag position for `::P=bytes`: 4 or 8 bytes.
+fn position_size(bytes: u8) -> PositionSize {
+    if bytes == FOUR_BYTE_POSITION {
+        PositionSize::Four
+    } else {
+        PositionSize::Eight
+    }
+}
+
+/// Opens the files of the name `name`: the data file, the time tag file with its header
+/// or the removal of an old one, and the tick of the open (C `openfile_`, `src/stream.c`
+/// lines 602-603 and 616-674). The header takes the time and the tick of `clock`.
+fn open_files(
+    name: &str,
+    tag_size: Option<PositionSize>,
+    clock: &Clock,
+) -> Result<(File, Option<TagFile>, u32), Error> {
+    let header_time = clock.now().utc_to_gps();
+    let open_tick = clock.tick();
+    let data = create_with_folder(name).map_err(|error| Error::Open {
+        path: name.to_owned(),
+        error,
+    })?;
+    let tag_path = tag_name(name);
+    let tag = if let Some(size) = tag_size {
+        let tag_error = |error| Error::Open {
+            path: tag_path.clone(),
+            error,
+        };
+        let mut tag_file = File::create(&tag_path).map_err(tag_error)?;
+        let header = TagHeader::new(TAG_PROGRAM.to_owned(), open_tick, header_time);
+        tag_file
+            .write_all(&encode_header(&header))
+            .map_err(tag_error)?;
+        Some(TagFile {
+            file: tag_file,
+            size,
+        })
+    } else {
+        // C opens the file and removes it; a missing file is the usual case.
+        let _ = std::fs::remove_file(&tag_path);
+        None
+    };
+    Ok((data, tag, open_tick))
+}
+
 impl OutputFile {
     /// Opens the output file of `file` (C `openfile_`, `src/stream.c` lines 613-624,
     /// 669-674).
@@ -91,47 +171,58 @@ impl OutputFile {
     pub(crate) fn open(
         file: &FilePath,
         clock: &Clock,
+        swap_margin: Duration,
         keyword_time: Time,
     ) -> Result<OutputFile, Error> {
-        let header_time = clock.now().utc_to_gps();
-        let open_tick = clock.tick();
         let name = open_name(&file.path, keyword_time);
-        let data = create_with_folder(&name).map_err(|error| Error::Open {
-            path: name.clone(),
-            error,
-        })?;
-        let tag_path = tag_name(&name);
-        let tag = if file.time_tag {
-            let tag_error = |error| Error::Open {
-                path: tag_path.clone(),
-                error,
-            };
-            let mut tag_file = File::create(&tag_path).map_err(tag_error)?;
-            let header = TagHeader::new(TAG_PROGRAM.to_owned(), open_tick, header_time);
-            tag_file
-                .write_all(&encode_header(&header))
-                .map_err(tag_error)?;
-            let size = if file.tag_position_bytes == FOUR_BYTE_POSITION {
-                PositionSize::Four
-            } else {
-                PositionSize::Eight
-            };
-            Some(TagFile {
-                file: tag_file,
-                size,
-            })
-        } else {
-            // C opens the file and removes it; a missing file is the usual case.
-            let _ = std::fs::remove_file(&tag_path);
-            None
-        };
+        let tag_size = file
+            .time_tag
+            .then(|| position_size(file.tag_position_bytes));
+        let (data, tag, open_tick) = open_files(&name, tag_size, clock)?;
+        let swap = file.swap_hours.map(|hours| Swap {
+            interval: hours * SECONDS_PER_HOUR,
+            margin: swap_margin.as_secs_f64(),
+        });
         Ok(OutputFile {
+            path: file.path.clone(),
+            name,
             data,
             tag,
+            tag_size,
+            swap,
+            wtime: None,
             open_tick,
             position: 0,
+            old: None,
             clock: clock.clone(),
         })
+    }
+
+    /// Opens the file named for `time` and keeps the current one as the old one (C
+    /// `swapfile`, `src/stream.c` lines 752-775). Nothing happens while an old file is
+    /// open (line 760) or when the new name is the current one (line 765).
+    ///
+    /// # Errors
+    ///
+    /// The error of the open (KD-S12); then nothing has moved.
+    fn swap_open(&mut self, time: Time) -> Result<(), Error> {
+        if self.old.is_some() {
+            return Ok(());
+        }
+        let name = open_name(&self.path, time);
+        if name == self.name {
+            return Ok(());
+        }
+        let (data, tag, open_tick) = open_files(&name, self.tag_size, &self.clock)?;
+        self.old = Some(OldFile {
+            data: std::mem::replace(&mut self.data, data),
+            tag: std::mem::replace(&mut self.tag, tag),
+            position: self.position,
+        });
+        self.name = name;
+        self.open_tick = open_tick;
+        self.position = 0;
+        Ok(())
     }
 
     /// Writes `bytes` to the data file and gives their count. With a time tag file it
@@ -141,11 +232,26 @@ impl OutputFile {
     ///
     /// The error of the data file or of the tag file. A part of the bytes may be written
     /// before it.
-    pub(crate) fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        // C takes the tick before the write (line 892).
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        // C takes the tick (line 892) and the write time (line 901) before the swap.
         let tick = self.clock.tick();
+        let wtime = self.clock.now().utc_to_gps();
+        if let (Some(swap), Some(last)) = (self.swap, self.wtime) {
+            // Lines 906-908: both times of week count from the week of the last write.
+            let (week1, tow1) = last.to_gps_week();
+            let (week2, tow2) = wtime.to_gps_week();
+            let tow2 = tow2 + SECONDS_PER_WEEK * (f64::from(week2) - f64::from(week1));
+            let step = |tow: f64| (tow / swap.interval).floor();
+            if step(tow1 + swap.margin) < step(tow2 + swap.margin) {
+                self.swap_open(wtime + swap.margin)?; // lines 911-912
+            }
+            if step(tow1 - swap.margin) < step(tow2 - swap.margin) {
+                self.old = None; // `swapclose`, lines 915-916 and 777-784
+            }
+        }
         self.data.write_all(bytes)?;
         self.position += bytes.len() as u64;
+        self.wtime = Some(wtime); // line 924
         if let Some(tag) = &mut self.tag {
             tag.record(tick.wrapping_sub(self.open_tick), self.position)?;
         }
@@ -189,7 +295,7 @@ mod tests {
     /// Opens `<folder>/<text>`, a file path with its `::` options.
     fn open(folder: &Path, text: &str, clock: &Clock) -> OutputFile {
         let file = parse_file_path(&format!("{}/{text}", folder.display())).expect(text);
-        OutputFile::open(&file, clock, gps()).expect(text)
+        OutputFile::open(&file, clock, Duration::ZERO, gps()).expect(text)
     }
 
     /// The records of a time tag file after its header: tick and position.
@@ -316,7 +422,8 @@ mod tests {
         let folder = Temp::new("keywords");
         let text = "sub/dir/y_%Y%m%d_%h%M%S.ubx::T";
         let file = parse_file_path(&format!("{}/{text}", folder.0.display())).expect(text);
-        let mut output = OutputFile::open(&file, &clock(0), gps() + 3600.0).expect(text);
+        let mut output =
+            OutputFile::open(&file, &clock(0), Duration::ZERO, gps() + 3600.0).expect(text);
         output.write(&[7]).unwrap();
         let name = folder.0.join("sub/dir/y_20080526_065924.ubx");
         assert_eq!(std::fs::read(&name).unwrap(), [7]);
@@ -331,7 +438,7 @@ mod tests {
         let folder = Temp::new("tag-error");
         std::fs::create_dir_all(folder.0.join("e.ubx.tag")).unwrap();
         let file = parse_file_path(&format!("{}/e.ubx::T", folder.0.display())).unwrap();
-        match OutputFile::open(&file, &clock(0), gps()) {
+        match OutputFile::open(&file, &clock(0), Duration::ZERO, gps()) {
             Err(Error::Open { path, .. }) => {
                 assert_eq!(path, format!("{}/e.ubx.tag", folder.0.display()));
             }

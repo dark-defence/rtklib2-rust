@@ -126,9 +126,12 @@ impl FileStream {
                 let input = File::open(&name).map_err(|error| Error::Open { path: name, error })?;
                 Handle::Plain(input)
             }
-            Direction::Output => {
-                Handle::Output(OutputFile::open(file, &options.clock, keyword_time)?)
-            }
+            Direction::Output => Handle::Output(OutputFile::open(
+                file,
+                &options.clock,
+                options.swap_margin,
+                keyword_time,
+            )?),
         };
         Ok(FileStream::new(handle, direction))
     }
@@ -294,7 +297,10 @@ impl ByteStream for FileStream {
         }
         self.failure.check()?;
         let written = match &mut self.handle {
-            Handle::Plain(file) => file.write_all(bytes).map(|()| bytes.len()),
+            Handle::Plain(file) => file
+                .write_all(bytes)
+                .map(|()| bytes.len())
+                .map_err(Error::Io),
             Handle::Output(output) => output.write(bytes),
         };
         match written {
@@ -302,7 +308,7 @@ impl ByteStream for FileStream {
                 self.activity.moved(count);
                 Ok(count)
             }
-            Err(error) => Err(self.failure.keep(Error::Io(error))),
+            Err(error) => Err(self.failure.keep(error)),
         }
     }
 
