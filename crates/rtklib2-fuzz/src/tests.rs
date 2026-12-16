@@ -28,6 +28,15 @@ const STATION_A_FRAMES: usize = 5;
 /// Mountpoint of the request of `testdata/reference/str2str_ntrip_request_a.txt`.
 const MOUNTPOINT_A: &[u8] = b"MOUNT";
 
+/// Epochs that C `convbin` writes from `testdata/raw/ubx_20080526.ubx`: the
+/// epoch lines of `testdata/reference/ubx_20080526_304.obs` (run u1 of
+/// `testdata/reference/commands.txt`).
+const U1_EPOCHS: usize = 242;
+
+/// Count of the UBX targets for one RXM-RAW frame with an epoch: its own type
+/// decodes it, and each of the two decoders gives one epoch event.
+const COUNT_PER_EPOCH: usize = 3;
+
 /// A file of `testdata` of the repository.
 fn testdata(path: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,6 +56,19 @@ fn packed_rtcm(bytes: &[u8]) -> Vec<u8> {
         packed.extend(frame.payload());
     }
     packed
+}
+
+/// The RXM-RAW frames of `bytes`, as one byte stream.
+fn rxm_raw_stream(bytes: &[u8]) -> Vec<u8> {
+    let mut reader = FrameReader::new();
+    reader.push(bytes);
+    let mut stream = Vec::new();
+    while let Some(frame) = reader.next_frame() {
+        if (frame.class(), frame.id()) == (RxmRaw::CLASS, RxmRaw::ID) {
+            stream.extend(frame.to_bytes());
+        }
+    }
+    stream
 }
 
 /// The UBX frames of `bytes`, packed for `ubx_messages` with the selector that
@@ -124,5 +146,25 @@ fn control_bytes_set_the_station_option() {
         control[STATION_BYTE..STATION_BYTE + 2].copy_from_slice(&id.to_le_bytes());
         let input = [&CONTROL_MARK[..], &control, &station].concat();
         assert_eq!(rtcm3_stream(&input), expected, "-STA={id}");
+    }
+}
+
+// Each RXM-RAW frame with an epoch gives one epoch event in a UBX decoder (doc
+// of `rtklib2_formats::ubx::decoder`), and C convbin writes one epoch for each
+// such frame. A harness with one decoder, or with no push of the frames, gives
+// at most 2 counts for each frame.
+#[test]
+fn both_ubx_decoders_take_each_frame() {
+    let stream = rxm_raw_stream(&testdata("raw/ubx_20080526.ubx"));
+    let least = COUNT_PER_EPOCH * U1_EPOCHS;
+    for (name, count) in [
+        ("ubx_stream", ubx_stream(&stream)),
+        ("ubx_messages", ubx_messages(&packed_ubx(&stream))),
+    ] {
+        println!("target {name}: count {count}, least {least}");
+        assert!(
+            count >= least,
+            "target {name}: count {count}, less than {least}"
+        );
     }
 }

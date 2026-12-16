@@ -457,17 +457,19 @@ fn ubx_decoders() -> [UbxDecoder; 2] {
 }
 
 /// Feeds one frame to both UBX decoders and to the decoder of every message type.
-/// Gives the number of types that decoded the frame.
+/// Gives the number of types that decoded the frame plus the number of events
+/// of the two decoders.
 fn ubx_frame(decoders: &mut [UbxDecoder; 2], frame: &Frame) -> usize {
     let mut events = Vec::new();
     for decoder in decoders.iter_mut() {
         decoder.push_frame(frame, &mut events);
     }
-    decode_types(frame)
+    decode_types(frame) + events.len()
 }
 
 /// UBX reader and decoders on a byte stream, pushed in chunks. Chunk size from
-/// the control bytes. Gives the number of message types that decoded a frame.
+/// the control bytes. Gives, summed over the frames, the number of message types
+/// that decoded a frame plus the number of events of the two decoders.
 pub fn ubx_stream(data: &[u8]) -> usize {
     let control = Control::new(data);
     let mut reader = FrameReader::new();
@@ -485,8 +487,9 @@ pub fn ubx_stream(data: &[u8]) -> usize {
 /// UBX decoders on frames with a valid checksum. A selector byte picks one of the
 /// 17 known types (class and id from the list), or, for the other values, class
 /// and id are the next two bytes. A 16 bit length (little endian) follows; it
-/// counts modulo `MAX_PAYLOAD` plus 1, so each frame can be built. Gives the
-/// number of message types that decoded a frame.
+/// counts modulo `MAX_PAYLOAD` plus 1, so each frame can be built. Gives, summed
+/// over the frames, the number of message types that decoded a frame plus the
+/// number of events of the two decoders.
 pub fn ubx_messages(data: &[u8]) -> usize {
     let mut cursor = Cursor::new(data);
     let mut decoders = ubx_decoders();
