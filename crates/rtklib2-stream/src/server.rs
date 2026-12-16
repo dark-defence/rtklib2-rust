@@ -32,6 +32,8 @@
 //!   remove a file that is open (POSIX systems such as Linux and macOS), C removes the
 //!   file of the earlier stream or log at the open of the later one (line 672) while
 //!   the earlier stream still writes or reads it, and the file is gone after the run.
+//!   A removed `.tag` that is a link to a file of the run is refused too, although C
+//!   removes only the link.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits
@@ -351,8 +353,9 @@ fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
 /// `::T`, removed for one without. The entries go in the order of the opens (input,
 /// outputs, input log, output logs); the first entry that names a file of an earlier
 /// entry gives the error, and a removed `.tag` is not compared with the entries after
-/// it. Nothing is opened for writing, made or changed: only the header of the time tag
-/// file of an input with `::T` is read, for the time of the other names.
+/// it. The check reads, opens, makes and changes no file; the start reads only the
+/// header of the time tag file of an input with `::T` before it, for the time of the
+/// other names.
 fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Result<(), Error> {
     for (index, spec) in config.outputs.iter().enumerate() {
         if output_is_input(&config.input.path, &spec.path) {
