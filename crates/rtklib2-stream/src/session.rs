@@ -143,9 +143,7 @@ pub enum SessionEvent {
 pub struct SessionStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// The messages that
-    /// [`DecoderStats::bad_messages`](rtklib2_formats::ubx::decoder::DecoderStats::bad_messages)
-    /// counts.
+    /// The messages that the decoder counts in `bad_messages` (see [`UbxDecoder::stats`]).
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
