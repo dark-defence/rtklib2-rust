@@ -485,7 +485,7 @@ mod tests {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "one argument per field of the entry"
+        reason = "one argument per field of the block"
     )]
     fn block(
         id: u8,
