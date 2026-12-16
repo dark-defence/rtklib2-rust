@@ -434,9 +434,25 @@ const CREDENTIAL_WORD: &str = "Basic";
 /// Least length of a credential run.
 const CREDENTIAL_MIN: usize = 4;
 
+/// End of the scheme of a URL (rule G12).
+const URL_SCHEME_END: &str = "://";
+
+/// Characters that end the user and host part of a URL in text (rule G12), with white
+/// space.
+const URL_STOPS: &str = "/\"'`[]{}<>\\,;()";
+
+/// Made-up passwords in the user part of a URL in files in Git (rule G12). A change that
+/// adds another made-up one adds it here.
+const MADE_UP_PASSWORDS: [&str; 7] = ["p", "pw", "pass", "pw#1", "p:q", "p@ss:w@rd", "s3cr#3tPW"];
+
 /// Byte between the word of rule G11 and its run: a space or a tab.
 fn is_gap(b: u8) -> bool {
     matches!(b, b' ' | b'\t')
+}
+
+/// Character that ends the user and host part of a URL (rule G12).
+fn is_url_stop(c: char) -> bool {
+    c.is_whitespace() || URL_STOPS.contains(c)
 }
 
 /// Text of a G11 or G12 hit: the length of the value, never the value.
@@ -449,16 +465,18 @@ fn is_base64(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
 }
 
-/// What one file gave: hits, runs of the made-up credential, and whether it was text.
+/// What one file gave: hits, runs of the made-up credential, made-up URL passwords, and
+/// whether it was valid UTF-8.
 #[derive(Debug, Default)]
 struct FileCheck {
     hits: Vec<Hit>,
     made_up_runs: usize,
+    made_up_passwords: usize,
     text: bool,
 }
 
-/// Rules G10 and G11 on one file. G10 reads the path of every file, and the text of a
-/// file that is valid UTF-8. G11 reads every file outside the fuzzer inputs, a file that
+/// Rules G10 to G12 on one file. G10 reads the path of every file, and the text of a
+/// file that is valid UTF-8. G11 and G12 read every file outside the fuzzer inputs, a file that
 /// is not valid UTF-8 through a lossy read. No rule reads the text of a fuzzer input. A
 /// name hit has line 0.
 fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
@@ -498,6 +516,25 @@ fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
                 check.hits.push(hit(number, "G11", hidden(run)));
             }
         }
+        for (at, _) in line.match_indices(URL_SCHEME_END) {
+            let tail = &line[at + URL_SCHEME_END.len()..];
+            let part = &tail[..tail.find(is_url_stop).unwrap_or(tail.len())];
+            let Some((user_part, _)) = part.rsplit_once('@') else {
+                continue;
+            };
+            let Some((_, password)) = user_part.split_once(':') else {
+                continue;
+            };
+            if password.is_empty() {
+                continue;
+            }
+            if MADE_UP_PASSWORDS.contains(&password) {
+                check.made_up_passwords += 1;
+            } else {
+                let length = password.chars().count();
+                check.hits.push(hit(number, "G12", hidden(length)));
+            }
+        }
     }
     check
 }
@@ -506,23 +543,25 @@ fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
 fn tracked_files_hold_no_cyrillic_and_no_other_credential() {
     let root = root();
     let files = wide_file_set(&root);
-    let (mut texts, mut runs) = (0, 0);
+    let (mut texts, mut runs, mut passwords) = (0, 0, 0);
     let mut hits = Vec::new();
     for rel in &files {
         let bytes = fs::read(root.join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"));
         let check = check_file(rel, &bytes);
         texts += usize::from(check.text);
         runs += check.made_up_runs;
+        passwords += check.made_up_passwords;
         hits.extend(check.hits);
     }
     println!(
-        "public_text: {} files, {texts} read as text, {runs} made-up credential runs",
+        "public_text: {} files, {texts} read as text, {runs} made-up credential runs, \
+         {passwords} made-up URL passwords",
         files.len()
     );
     let lines = report(hits, &[]);
     assert!(
         lines.is_empty(),
-        "Cyrillic or credential in {} places:\n{}",
+        "Cyrillic, credential or URL password in {} places:\n{}",
         lines.len(),
         lines.join("\n")
     );
@@ -740,6 +779,12 @@ fn credential_line(token: &str) -> String {
     format!("Authorization: {}{token}", credential_word())
 }
 
+/// A made-up URL with `password` in its user part. The scheme end is joined at run
+/// time, so this file holds no such URL.
+fn url_line(password: &str) -> String {
+    format!("ntrip:/{}user:{password}@host:2101/MNT", "/")
+}
+
 /// Line and rule id of each hit of `check_file` on one made-up file.
 fn rules_of_file(path: &str, bytes: &[u8]) -> Vec<(usize, &'static str)> {
     check_file(path, bytes)
@@ -800,29 +845,45 @@ fn text_that_is_not_utf8_is_read_for_credentials_only() {
     let mut bytes = vec![0x00];
     bytes.extend(cyrillic().to_string().as_bytes());
     bytes.extend(credential_line("QUJDRA==").as_bytes());
+    bytes.extend(format!(" {}", url_line("abcd")).as_bytes());
     bytes.push(0xFF);
     let check = check_file("a.bin", &bytes);
     let seen: Vec<_> = check.hits.iter().map(|h| (h.line, h.rule)).collect();
-    assert_eq!(seen, [(1, "G11")]);
+    assert_eq!(seen, [(1, "G11"), (1, "G12")]);
     assert!(!check.text);
 }
 
 #[test]
 fn credential_hit_prints_no_value() {
-    let text = credential_line("QUJDRA==");
+    let text = format!("{}\n{}", credential_line("QUJDRA=="), url_line("Zq9w"));
     let hits = check_file("a.txt", text.as_bytes()).hits;
     let lines = report(hits, &[]);
-    assert_eq!(lines, ["a.txt:1: G11 value not printed, 8 characters"]);
-    assert!(lines.iter().all(|l| !l.contains("QUJDRA==")));
+    assert_eq!(
+        lines,
+        [
+            "a.txt:1: G11 value not printed, 8 characters",
+            "a.txt:2: G12 value not printed, 4 characters"
+        ]
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains("QUJDRA==") && !l.contains("Zq9w"))
+    );
 }
 
 #[test]
 fn fuzz_input_text_is_skipped() {
-    let text = format!("{}{}", cyrillic(), credential_line("QUJDRA=="));
+    let text = format!(
+        "{}{} {}",
+        cyrillic(),
+        credential_line("QUJDRA=="),
+        url_line("abcd")
+    );
     let inside = format!("{FUZZ_INPUT_DIR}/a.txt");
     assert!(check_file(&inside, text.as_bytes()).hits.is_empty());
     let outside = format!("{FUZZ_INPUT_DIR}x/a.txt");
-    assert_eq!(check_file(&outside, text.as_bytes()).hits.len(), 2);
+    assert_eq!(check_file(&outside, text.as_bytes()).hits.len(), 3);
 }
 
 #[test]
@@ -871,4 +932,45 @@ fn walk_skips_fuzz_output_folders_by_exact_path() {
         out,
         ["crates/other/corpus/e.rs", "crates/rtklib2-fuzz/src/d.rs"]
     );
+}
+
+#[test]
+fn url_password_is_a_hit() {
+    let text = url_line("abcd");
+    let check = check_file("a.txt", text.as_bytes());
+    assert_eq!(check.hits.len(), 1);
+    assert_eq!((check.hits[0].line, check.hits[0].rule), (1, "G12"));
+    assert_eq!(check.hits[0].text, "value not printed, 4 characters");
+    assert_eq!(check.made_up_passwords, 0);
+    let text = url_line("ab:c@d");
+    let check = check_file("a.txt", text.as_bytes());
+    assert_eq!(check.hits.len(), 1);
+    assert_eq!(check.hits[0].text, "value not printed, 6 characters");
+}
+
+#[test]
+fn made_up_url_password_is_no_hit() {
+    for password in MADE_UP_PASSWORDS {
+        let text = url_line(password);
+        let check = check_file("a.txt", text.as_bytes());
+        assert!(check.hits.is_empty(), "{password}");
+        assert_eq!(check.made_up_passwords, 1, "{password}");
+    }
+}
+
+#[test]
+fn url_without_password_is_no_hit() {
+    let end = format!(":/{}", "/");
+    let texts = [
+        format!("ntrip{end}user@host/MNT"),
+        format!("ntrip{end}user:@host/MNT"),
+        url_line("{PASSWORD}"),
+        format!("ntrip{end} user:abcd@host/MNT"),
+        format!("ntrip{end}host/user:abcd@x"),
+    ];
+    for text in texts {
+        let check = check_file("a.txt", text.as_bytes());
+        assert!(check.hits.is_empty(), "{text}");
+        assert_eq!(check.made_up_passwords, 0, "{text}");
+    }
 }
