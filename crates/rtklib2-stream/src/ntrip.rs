@@ -927,6 +927,10 @@ mod tests {
     /// Time of the whole call in the tests of the read loops.
     const CALL_TIME: Duration = Duration::from_millis(100);
 
+    /// The answer line of a source table (C `NTRIP_RSP_SRCTBL`, `src/stream.c` line
+    /// 115). The tests of the table read give it no header lines.
+    const TABLE_ANSWER: &[u8] = b"SOURCETABLE 200 OK\r\n";
+
     // Rule of the `read_before` doc: no time left gives `TimedOut` with the given text,
     // with no timeout set and no read; also for a deadline in the past.
     #[test]
@@ -962,5 +966,113 @@ mod tests {
             assert_eq!(count.unwrap(), 0);
             assert_eq!(socket.timeouts, [expected]);
         }
+    }
+
+    // Read contract of the module doc: data, a close by the caster as `UnexpectedEof`
+    // with the text `disconnected`, a socket timeout of either kind as `Ok(0)`, another
+    // error as that error.
+    #[test]
+    fn read_before_maps_read_results() {
+        let start = Instant::now();
+        let run = |result: std::io::Result<Vec<u8>>| {
+            let mut socket = FakeReader::new(start, Vec::from([(ms(0), result)]));
+            let mut buffer = [0u8; 8];
+            let count = read_before(&mut socket, &mut buffer, start + CALL_TIME, "test text");
+            (count, buffer)
+        };
+        let (count, buffer) = run(data(b"abc"));
+        assert_eq!(count.unwrap(), 3);
+        assert_eq!(&buffer[..3], b"abc");
+        assert_eq!(
+            io_error_of(run(data(b"")).0),
+            (ErrorKind::UnexpectedEof, "disconnected".to_owned())
+        );
+        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            assert_eq!(run(Err(kind.into())).0.unwrap(), 0, "{kind:?}");
+        }
+        let reset = run(Err(ErrorKind::ConnectionReset.into())).0;
+        assert_eq!(io_error_of(reset).0, ErrorKind::ConnectionReset);
+    }
+
+    // One deadline for the whole wait for the answer (doc of `NtripClient::connect`).
+    // Parts of an answer that never completes come at 30, 60 and 90 ms. Each read waits
+    // the time left, and the call ends at the deadline. A fresh wait of the whole call
+    // time for each read would end at 190 ms.
+    #[test]
+    fn answer_wait_has_one_deadline_for_all_reads() {
+        let start = Instant::now();
+        let parts = [
+            (ms(30), data(b"IC")),
+            (ms(60), data(b"Y 2")),
+            (ms(90), data(b"00 ")),
+        ];
+        let mut socket = FakeReader::new(start, Vec::from(parts));
+        let result = read_answer(&mut socket, true, start + CALL_TIME);
+        assert_eq!(
+            io_error_of(result),
+            (ErrorKind::TimedOut, "no answer from the caster".to_owned())
+        );
+        assert_eq!(socket.timeouts, [ms(100), ms(70), ms(40), ms(10)]);
+        assert_eq!(socket.now, start + CALL_TIME);
+    }
+
+    // One deadline for the answer and the whole table (doc of `source_table`): the
+    // answer took 40 ms of the call. Table lines come at 60 and 80 ms, and the line
+    // `ENDSOURCETABLE` never comes.
+    #[test]
+    fn table_read_keeps_the_deadline_of_the_call() {
+        let start = Instant::now();
+        let lines = [(ms(60), data(b"STR;A\r\n")), (ms(80), data(b"STR;B\r\n"))];
+        let mut socket = FakeReader::new(start, Vec::from(lines));
+        socket.now = start + ms(40);
+        let deadline = start + CALL_TIME;
+        let mut received = TABLE_ANSWER.to_vec();
+        let result = read_table(&mut socket, &mut received, TABLE_ANSWER.len(), deadline);
+        assert_eq!(
+            io_error_of(result),
+            (ErrorKind::TimedOut, "no end of source table".to_owned())
+        );
+        assert_eq!(socket.timeouts, [ms(60), ms(40), ms(20)]);
+        assert_eq!(socket.now, start + CALL_TIME);
+        assert!(received.ends_with(b"STR;A\r\nSTR;B\r\n"));
+    }
+
+    // The read ends at the line `ENDSOURCETABLE` (C `NTRIP_RSP_TBLEND`, `src/stream.c`
+    // line 116), also when the line comes in two parts, and reads no more.
+    #[test]
+    fn table_read_ends_at_the_end_line_in_two_parts() {
+        let start = Instant::now();
+        let parts = [
+            (ms(10), data(b"STR;A\r\nEND")),
+            (ms(20), data(b"SOURCETABLE\r\n")),
+        ];
+        let mut socket = FakeReader::new(start, Vec::from(parts));
+        let deadline = start + CALL_TIME;
+        let mut received = TABLE_ANSWER.to_vec();
+        read_table(&mut socket, &mut received, TABLE_ANSWER.len(), deadline).unwrap();
+        assert_eq!(
+            received,
+            b"SOURCETABLE 200 OK\r\nSTR;A\r\nENDSOURCETABLE\r\n"
+        );
+        assert_eq!(socket.reads.len(), 2);
+        assert_eq!(socket.timeouts, [ms(100), ms(90)]);
+    }
+
+    // Doc of `source_table`: `MAX_SOURCE_TABLE` bytes with no end line give
+    // `InvalidData`, and no more is read: the last read asks only for the room that is
+    // left.
+    #[test]
+    fn table_read_stops_at_the_limit_and_reads_no_more() {
+        let start = Instant::now();
+        let lines = [(ms(10), data(b"STR;A\r\nSTR;B\r\n"))];
+        let mut socket = FakeReader::new(start, Vec::from(lines));
+        let deadline = start + CALL_TIME;
+        let room = 5;
+        let mut received = TABLE_ANSWER.to_vec();
+        received.resize(MAX_SOURCE_TABLE - room, b'x');
+        let result = read_table(&mut socket, &mut received, TABLE_ANSWER.len(), deadline);
+        assert_eq!(io_error_of(result).0, ErrorKind::InvalidData);
+        assert_eq!(socket.reads, [room]);
+        assert_eq!(received.len(), MAX_SOURCE_TABLE);
     }
 }
