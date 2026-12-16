@@ -54,7 +54,6 @@ use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
-use rtklib2_stream::clock::system_time;
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
 use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
@@ -359,10 +358,12 @@ fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The time of a status line: the UTC `clock` in GPS time (C
-/// `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c` line 446).
-fn status_time(clock: Time) -> Time {
-    clock.utc_to_gps()
+/// The time of a status line: the UTC time `now` of the clock of the streams, in GPS
+/// time (C `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c`
+/// line 446). A replay sets that clock to the time of its records (C `timeset`,
+/// `src/stream.c` lines 653 and 872).
+fn status_time(now: Time) -> Time {
+    now.utc_to_gps()
 }
 
 /// Runs the command with the arguments after its name. Gives the exit code: 0 after a
@@ -394,6 +395,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     crate::say("stream server start");
+    let clock = options.config.options.clock.clone();
     let server = match StreamServer::start(options.config) {
         Ok(server) => server,
         Err(error) => {
@@ -414,7 +416,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             .streams
             .first()
             .map_or((0, 0), |input| (input.bytes_read, input.rate_bps));
-        let time = status_time(system_time());
+        let time = status_time(clock.now());
         crate::say(&status_line(time, &states, bytes, rate_bps, &message));
         if wait_for_stop(&stop, options.interval) {
             break;
