@@ -644,4 +644,139 @@ mod tests {
         assert_eq!(old[old.len() - 6..], new[..6]);
         assert_eq!(new[..6], [0, 100, 200, 300, 400, 500]);
     }
+
+    /// The positions of the records of a time tag file in the folder.
+    fn positions(folder: &Path, name: &str, size: PositionSize) -> Vec<u64> {
+        let bytes = std::fs::read(folder.join(name)).unwrap();
+        records(&bytes, size)
+            .iter()
+            .map(|record| record.1)
+            .collect()
+    }
+
+    // Run f3 (C lines 911-917): the margin 0 swaps and closes in one write, so the file
+    // opened at the start stays empty, and the first data write of the replay (the
+    // record with the tick 104650) opens `start_060109.ubx` with all bytes up to it.
+    #[test]
+    fn swap_with_margin_zero_equals_c_run_f3() {
+        let log = log();
+        let folder = Temp::new("swap-f3");
+        let clock = clock(0);
+        let texts = ["start_%h%M%S.ubx::S=0.01", "tag_%M%S.ubx::T::S=0.01::P=8"];
+        let mut outputs = open_all(&folder.0, &texts, &clock, 0);
+        replay_writes(&mut outputs, &clock, 104650);
+        let files = [
+            ("start_055924.ubx", "tag_5924", 0, 0),
+            ("start_060109.ubx", "tag_0109", 0, 114037),
+            ("start_060112.ubx", "tag_0112", 114037, 153505),
+            ("start_060148.ubx", "tag_0148", 153505, 192939),
+            ("start_060224.ubx", "tag_0224", 192939, 232385),
+            ("start_060300.ubx", "tag_0300", 232385, 262144),
+        ];
+        for (name, tag, first, end) in files {
+            let data = std::fs::read(folder.0.join(name)).unwrap();
+            assert_eq!(data, log[first..end], "{name}");
+            let same = std::fs::read(folder.0.join(format!("{tag}.ubx"))).unwrap();
+            assert_eq!(same, data, "{tag}");
+        }
+        let eight = PositionSize::Eight;
+        let first = std::fs::read(folder.0.join("tag_5924.ubx.tag")).unwrap();
+        assert_eq!(first.len(), ENCODED_HEADER_LEN + 12);
+        assert_eq!(positions(&folder.0, "tag_5924.ubx.tag", eight), [0]);
+        let tag = |name| positions(&folder.0, name, eight);
+        assert_eq!(
+            tag("tag_0109.ubx.tag"),
+            [32768, 65536, 98304, 111995, 113016, 114037]
+        );
+        let rest = [
+            ("tag_0112.ubx.tag", 36, [1472, 2494], [38447, 39468]),
+            ("tag_0148.ubx.tag", 36, [1470, 2490], [38414, 39434]),
+            ("tag_0224.ubx.tag", 36, [1470, 2490], [38424, 39446]),
+            ("tag_0300.ubx.tag", 27, [1472, 2494], [28820, 29759]),
+        ];
+        for (name, count, head, last) in rest {
+            let positions = tag(name);
+            assert_eq!(positions.len(), count, "{name}");
+            assert_eq!(positions[..2], head, "{name}");
+            assert_eq!(positions[count - 2..], last, "{name}");
+        }
+        assert_eq!(count_files(&folder.0), 18);
+    }
+
+    // Run f5 (C lines 760 and 911-917): the first swap is at 3.0 s. At 7.0 s the next
+    // one is due, but the old file is still open, so C makes no file (line 760) and
+    // then closes the old one. The old tag file gets the tick 0 of the new file (line
+    // 945). The data and the tag records are those of `testdata/stream/ubx_head.ubx`.
+    #[test]
+    fn old_swap_file_blocks_a_new_swap() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream");
+        let data = std::fs::read(path.join("ubx_head.ubx")).unwrap();
+        let folder = Temp::new("swap-f5");
+        let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
+        let clock = Clock::manual(start.gps_to_utc(), 0);
+        let texts = ["b_%M%S.ubx::S=0.001", "t_%M%S.ubx::T::S=0.001"];
+        let file = |text: &str| parse_file_path(&format!("{}/{text}", folder.0.display())).unwrap();
+        let margin = Duration::from_secs(1);
+        let mut outputs: Vec<OutputFile> = texts
+            .iter()
+            .map(|text| OutputFile::open(&file(text), &clock, margin, start).unwrap())
+            .collect();
+        for output in &mut outputs {
+            clock.advance(100);
+            output.write(&[]).unwrap();
+        }
+        let mut now = 200;
+        for (tick, first, end) in [
+            (1500, 0, 100),
+            (3000, 100, 200),
+            (7000, 200, 300),
+            (8000, 300, 400),
+        ] {
+            clock.advance(tick - now);
+            now = tick;
+            for output in &mut outputs {
+                output.write(&data[first..end]).unwrap();
+            }
+        }
+        let read = |name: &str| std::fs::read(folder.0.join(name)).unwrap();
+        for prefix in ["b", "t"] {
+            assert_eq!(read(&format!("{prefix}_0000.ubx")), data[..200], "{prefix}");
+            assert_eq!(read(&format!("{prefix}_0004.ubx")), data[100..], "{prefix}");
+        }
+        assert_eq!(count_files(&folder.0), 6);
+        let four = PositionSize::Four;
+        assert_eq!(positions(&folder.0, "t_0000.ubx.tag", four), [0, 100, 200]);
+        let old = read("t_0000.ubx.tag");
+        assert_eq!(records(&old, four).last().unwrap().0, 0);
+        assert_eq!(
+            positions(&folder.0, "t_0004.ubx.tag", four),
+            [100, 200, 300]
+        );
+        assert_eq!(
+            read("t_0004.ubx.tag")[64..68],
+            1_211_781_603u32.to_le_bytes()
+        );
+    }
+
+    // C lines 906-908 and 911-916: the times of week count from the week of the last
+    // write. A write at Saturday 23:59:59.5 GPST and one at Sunday 00:00:00.5 are 1 s
+    // apart; with the week term the second time of week is 604800.5, the hour step
+    // grows from 167 to 168, and the file swaps. Without it the second time of week is
+    // 0.5 and nothing swaps.
+    #[test]
+    fn swap_across_the_gps_week() {
+        let folder = Temp::new("swap-week");
+        let saturday = Time::from_parts(1_211_673_599, 0.0).expect("time");
+        let clock = Clock::manual(saturday.gps_to_utc(), 0);
+        let text = format!("{}/w_%h%M%S.ubx::S=1", folder.0.display());
+        let file = parse_file_path(&text).unwrap();
+        let mut output = OutputFile::open(&file, &clock, Duration::ZERO, saturday).unwrap();
+        clock.advance(500);
+        output.write(&[1]).unwrap();
+        let sunday = Time::from_parts(1_211_673_600, 0.5).expect("time");
+        clock.set(sunday.gps_to_utc());
+        output.write(&[2]).unwrap();
+        assert_eq!(std::fs::read(folder.0.join("w_235959.ubx")).unwrap(), [1]);
+        assert_eq!(std::fs::read(folder.0.join("w_000000.ubx")).unwrap(), [2]);
+    }
 }
