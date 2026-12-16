@@ -885,7 +885,10 @@ mod tests {
     }
 
     /// One NAV-SIG entry (3.15.18, offsets 8 to 23 of n = 0), reserved1 is zero.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the entry"
+    )]
     fn sig_bytes(
         gnss: u8,
         sv: u8,

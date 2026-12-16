@@ -60,8 +60,7 @@
 //!   its column is 61 only when no value has more than 4 digits. The parser finds the
 //!   label by the end of the line (`parse_nav_header`).
 
-// Each test crate uses a part of this module.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test crate uses a part of this module")]
 
 use std::collections::BTreeSet;
 use std::fs::File;

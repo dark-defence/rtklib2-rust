@@ -34,6 +34,24 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+// Library code outside tests does not call unwrap, expect, panic! or a print macro:
+// callers give it bytes from outside.
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr
+    )
+)]
+// New code uses core and alloc where they have the item (build without std).
+#![warn(
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc,
+    clippy::alloc_instead_of_core
+)]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
 #[cfg(not(any(feature = "std", feature = "libm")))]

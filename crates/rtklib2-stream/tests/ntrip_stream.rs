@@ -16,8 +16,10 @@ use std::time::{Duration, Instant};
 use rtklib2_stream::path::{Direction, StreamPath, parse_stream};
 use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
-// This file serves the listener between client calls, so it needs no `accept_before`.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "this file serves the listener between client calls, so it needs no `accept_before`"
+)]
 mod loopback;
 
 use loopback::TIMEOUT;
