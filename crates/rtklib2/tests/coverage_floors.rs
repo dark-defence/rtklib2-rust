@@ -311,3 +311,98 @@ fn check_lcov(rows: &[Row], runs: &[Vec<Record>]) -> Vec<String> {
     }
     hits
 }
+
+/// The slack of the crate that owns `path`, in points of percent.
+fn slack_of(path: &str) -> f64 {
+    if path.starts_with(STREAM_PREFIX) {
+        STREAM_SLACK
+    } else {
+        SLACK
+    }
+}
+
+/// A row without a floor.
+fn none_row(path: &str, note: &str) -> Row {
+    Row {
+        line: 0,
+        path: path.to_string(),
+        floor: None,
+        note: note.to_string(),
+    }
+}
+
+/// The new row of the source file `path`. `old` is its row in the file, if any. `runs`
+/// are the lcov files, if given. A line for the log goes to `log`.
+fn updated_row(
+    old: Option<&Row>,
+    path: &str,
+    runs: Option<&[Vec<Record>]>,
+    log: &mut Vec<String>,
+) -> Row {
+    let Some(runs) = runs else {
+        return old.cloned().unwrap_or_else(|| none_row(path, NOTE_NEW));
+    };
+    let old_floor = old.and_then(|row| row.floor);
+    let values: Vec<Option<f64>> = runs.iter().map(|run| measured(run, path)).collect();
+    if values.contains(&None) {
+        return none_row(path, NOTE_NO_LINES);
+    }
+    let lowest = values
+        .iter()
+        .flatten()
+        .fold(f64::INFINITY, |a, b| a.min(*b));
+    let highest = values
+        .iter()
+        .flatten()
+        .fold(f64::NEG_INFINITY, |a, b| a.max(*b));
+    let slack = slack_of(path);
+    if highest - lowest > slack {
+        return match old {
+            Some(row) if row.floor.is_some() => {
+                log.push(format!(
+                    "{path}: spread {:.1} above slack {slack}, floor kept",
+                    highest - lowest
+                ));
+                row.clone()
+            }
+            _ => none_row(path, NOTE_TIMING),
+        };
+    }
+    let candidate = (lowest - slack).floor().max(0.0) as u32;
+    let floor = old_floor.map_or(candidate, |number| number.max(candidate));
+    let note = match old {
+        Some(row) if old_floor.is_some() => row.note.clone(),
+        _ => NOTE_MEASURED.to_string(),
+    };
+    Row {
+        line: 0,
+        path: path.to_string(),
+        floor: Some(floor),
+        note,
+    }
+}
+
+/// The new rows for the source files `files`, sorted by path. Rows of gone files drop.
+fn update_rows(
+    old: &[Row],
+    files: &[String],
+    runs: Option<&[Vec<Record>]>,
+    log: &mut Vec<String>,
+) -> Vec<Row> {
+    files
+        .iter()
+        .map(|path| updated_row(old.iter().find(|row| &row.path == path), path, runs, log))
+        .collect()
+}
+
+/// The text of the floors file for `rows`.
+fn render(rows: &[Row]) -> String {
+    let mut text = format!("{HEADER}\n");
+    for row in rows {
+        let floor = row
+            .floor
+            .map_or_else(|| NONE.to_string(), |n| n.to_string());
+        text.push_str(&format!("{}\t{floor}\t{}\n", row.path, row.note));
+    }
+    text
+}
