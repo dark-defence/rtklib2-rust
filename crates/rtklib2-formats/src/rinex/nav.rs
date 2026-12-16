@@ -2,10 +2,10 @@
 
 //! Reader of RINEX 2 and RINEX 3 navigation files.
 //!
-//! Ported from `readrnxh`, `decode_navh`, `readrnxnavb`, `decode_eph`, `decode_geph` and
-//! `readrnxnav` of `src/rinex.c` at the reference commit. Column positions are the ones of
-//! the RINEX 2.11 document (table A3 and A4), of the RINEX 3.04 document and of the C
-//! reader.
+//! Ported from `readrnxh`, `decode_navh`, `readrnxnavb`, `decode_eph`, `decode_geph`,
+//! `decode_seph` and `readrnxnav` of `src/rinex.c` at the reference commit. Column
+//! positions are the ones of the RINEX 2.11 document (table A3 and A4), of the RINEX 3.04
+//! document and of the C reader.
 
 use super::{
     FIRST_VERSION_3, LAST_VERSION, Line, Lines, field, file_type_letter, header_label, is_blank,
@@ -14,7 +14,7 @@ use super::{
 use crate::Error;
 use rtklib2_core::atmos::Klobuchar;
 use rtklib2_core::ephemeris::{
-    Ephemeris, GlonassEphemeris, GroupDelay, Navigation, sisa_index, ura_index,
+    Ephemeris, GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris, sisa_index, ura_index,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -106,6 +106,10 @@ const GLONASS_LONG_VALUES: usize = 19;
 /// Number of values of an SBAS record. C: `i>=15`, `src/rinex.c:1467`.
 const SBAS_VALUES: usize = 15;
 
+/// Number added to the PRN of an SBAS record of RINEX 2 to get the SBAS PRN. C: `prn+100`,
+/// `src/rinex.c:1436`.
+const SBAS_PRN_OFFSET: i32 = 100;
+
 /// The PRNs 93 to 97 of a RINEX 2 file are QZSS satellites. C: `93<=prn&&prn<=97`,
 /// `src/rinex.c:1441`.
 const QZSS_EXTENSION_PRNS: RangeInclusive<i32> = 93..=97;
@@ -161,7 +165,8 @@ const FIT: usize = 28;
 const TAUN: usize = 0;
 /// Relative frequency bias `gamn`.
 const GAMN: usize = 1;
-/// Time of the message frame: seconds of the day (RINEX 2) or of the week (RINEX 3).
+/// Time of the message frame: seconds of the day (RINEX 2) or of the week (RINEX 3); for
+/// an SBAS record seconds of the week in both (`src/rinex.c:1385`).
 const FRAME_TIME: usize = 2;
 const POS_X: usize = 3;
 const VEL_X: usize = 4;
@@ -180,13 +185,25 @@ const DTAUN: usize = 16;
 const ACCURACY: usize = 17;
 const EXTENDED_HEALTH: usize = 18;
 
+// Indexes of the values of an SBAS record that differ from the GLONASS record: the array
+// `data[]` of C `decode_seph`, `src/rinex.c:1367-1398`. The time of the frame, the position,
+// the velocity and the acceleration have the places of the GLONASS record.
+/// Clock offset `af0` (s).
+const SBAS_AF0: usize = 0;
+/// Clock drift `af1` (s/s).
+const SBAS_AF1: usize = 1;
+/// Health `svh`.
+const SBAS_HEALTH: usize = 6;
+/// URA (m), as `sva` by `uraindex`.
+const SBAS_URA: usize = 10;
+
 /// A channel above this value is a negative channel with 256 added. C: `frq>128`,
 /// `frq-=256`, `src/rinex.c:1359`.
 const CHANNEL_WRAP_LIMIT: i32 = 128;
 const CHANNEL_WRAP: i32 = 256;
 
 /// Kilometres to metres: the broadcast position, velocity and acceleration are in km,
-/// km/s and km/s^2. C: `*1E3`, `src/rinex.c:1344-1346`.
+/// km/s and km/s^2. C: `*1E3`, `src/rinex.c:1344-1346` and `:1390-1392`.
 const KILO: f64 = 1e3;
 
 /// Seconds of a day. C: `86400.0`, `src/rinex.c:1328` and `:1331`.
@@ -245,22 +262,25 @@ impl Layout {
 enum Decoded {
     Kepler(Ephemeris),
     Glonass(GlonassEphemeris),
+    Sbas(SbasEphemeris),
 }
 
 /// Reads a RINEX 2 or RINEX 3 navigation file.
 ///
 /// Ported from `readrnxnav` (`src/rinex.c:1531`) around `readrnxnavb` (`src/rinex.c:1400`),
-/// which calls `decode_eph` (`src/rinex.c:1197`) and `decode_geph` (`src/rinex.c:1307`),
-/// and from `readrnxh` (`src/rinex.c:657`) with `decode_navh` (`src/rinex.c:523`) for the
-/// header. C then runs `uniqnav` (`src/rtkcmn.c:3087`) over the records of all files.
+/// which calls `decode_eph` (`src/rinex.c:1197`), `decode_geph` (`src/rinex.c:1307`) and
+/// `decode_seph` (`src/rinex.c:1367`), and from `readrnxh` (`src/rinex.c:657`) with
+/// `decode_navh` (`src/rinex.c:523`) for the header. C then runs `uniqnav`
+/// (`src/rtkcmn.c:3087`) over the records of all files.
 ///
 /// The result is a [`Navigation`] with the Kepler records (GPS, Galileo, BeiDou, QZSS and
-/// NavIC) and the GLONASS records of the file, and the Klobuchar parameters. The records go
-/// through [`Navigation::new`] and [`Navigation::insert_glonass`], which sort them and
-/// remove duplicates by their own rule; this is the known difference D11 from C `uniqeph`
-/// (`src/rtkcmn.c:2972`). The reader itself does neither. For several files read them one
-/// after the other and join the results with [`Navigation::merge`] in the order of the
-/// files, as C reads them (the example below).
+/// NavIC), the GLONASS records and the SBAS records of the file, and the Klobuchar
+/// parameters. The records go through [`Navigation::new`], [`Navigation::insert_glonass`] and
+/// [`Navigation::insert_sbas`], which sort them and remove duplicates by their own rule; this
+/// is the known difference D11 from C `uniqeph`, `uniqgeph` and `uniqseph`
+/// (`src/rtkcmn.c:2972`, `:3015`, `:3053`). The reader itself does neither. For several files
+/// read them one after the other and join the results with [`Navigation::merge`] in the order
+/// of the files, as C reads them (the example below).
 ///
 /// # Header
 ///
@@ -322,9 +342,10 @@ enum Decoded {
 /// the PRN 193 to 197, which are `J01` to `J05` (`prn+100`, `src/rinex.c:1441-1442`).
 ///
 /// SBAS records (RINEX 3 `S` satellites, RINEX 2 `H` files and RINEX 2 `N` files with the
-/// system letter `S`) are read over and not kept
-/// (known difference D10): C stores them in `seph` (`src/rinex.c:1467-1471`), and SBAS
-/// ranging is not part of this library yet.
+/// system letter `S`) are kept, as C keeps them in `seph` (`src/rinex.c:1467-1471`). In a
+/// RINEX 2 file the SBAS PRN is the PRN of the record plus 100 (`src/rinex.c:1436`); a
+/// record whose PRN gives no SBAS satellite (120 to 158) is read over, as C `decode_seph`
+/// drops it (`src/rinex.c:1375-1378`).
 ///
 /// The values become the fields of [`Ephemeris`] as `decode_eph` makes them
 /// (`src/rinex.c:1197-1305`). The same value has a different meaning for each system:
@@ -362,11 +383,18 @@ enum Decoded {
 /// outside -7 to 13 stays in the record, as in C, which only writes a trace line
 /// (`MINFREQ_GLO` and `MAXFREQ_GLO`, `src/rinex.c:129-130` and `:1361-1363`).
 ///
+/// An SBAS record becomes an [`SbasEphemeris`] as `decode_seph` makes it
+/// (`src/rinex.c:1367-1398`): `t0` is the time of clock (GPS time, as in the file); `tof` is
+/// the time of week of value 2 in the GPS week of `t0`, moved to `t0` by `adjweek`
+/// ([`Time::from_gps_week`] and [`Time::adjust_week`]); `af0` and `af1` are the values 0 and
+/// 1; position, velocity and acceleration are the values 3, 7 and 11, 4, 8 and 12, and 5, 9
+/// and 13 (km, km/s and km/s^2 in the file, m, m/s and m/s^2 in the record); `svh` is value
+/// 6 and `sva` is [`ura_index`] of value 10. Value 14 (IODN) is not used.
+///
 /// # Known differences from C
 ///
 /// - D9: a RINEX 4 file and a version in the gap between 2.99 and 3.00 give an error (see
 ///   "Header").
-/// - D10: SBAS records are not kept.
 /// - D11: see [`Navigation::new`]. On the mixed RINEX 3.04 file of one day in `testdata/rinex` of
 ///   the repository C keeps 3010 Kepler records and this reader 3002.
 /// - K5: the satellite id of a record is read with [`Satellite`]'s `FromStr`, which is stricter
@@ -394,7 +422,7 @@ enum Decoded {
 ///     record outside the range of `i32`, a negative or too large `svh`, and a time (of week or of
 ///     day) of more than 1e9 s in absolute value (exactly 1e9 s is accepted, as in C). C casts a
 ///     double that is out of range to `int`, which is undefined behavior (`src/rinex.c:1225-1245`,
-///     `:1348-1356`), stores a negative `svh` as it is, and replaces such a time by 0.0
+///     `:1348-1356`, `:1394`), stores a negative `svh` as it is, and replaces such a time by 0.0
 ///     (`gpst2time`, `src/rtkcmn.c:1676`, and `bdt2time` for BeiDou, `src/rtkcmn.c:1736`). This
 ///     reader does not clamp or wrap a value of the file. Only the values that a system uses are
 ///     checked: for Galileo value 26 is a group delay and is not an integer.
@@ -423,8 +451,7 @@ enum Decoded {
 ///     (`src/rinex.c:1556`) and the caller reports that there is no data.
 ///
 /// A valid file gives the same data as in C, except for D9 (a valid RINEX 4 file is an error
-/// here, while C reads it with the RINEX 3 layout, `ver>=3.0`, `src/rinex.c:1421`), D10 and
-/// D11.
+/// here, while C reads it with the RINEX 3 layout, `ver>=3.0`, `src/rinex.c:1421`) and D11.
 ///
 /// A blank line between records is skipped, as in C: C reads the line with `fgets` into
 /// `buff` (the line end and then a NUL follow the blanks) and decodes the time of clock
@@ -476,6 +503,7 @@ pub fn read_nav<R: BufRead>(reader: R) -> Result<Navigation, Error> {
     let (layout, klobuchar) = read_header(&mut lines)?;
     let mut kepler = Vec::new();
     let mut glonass = Vec::new();
+    let mut sbas = Vec::new();
     while let Some(first) = lines.next_line()? {
         // C reads a blank line as the start of a record whose time of clock does not
         // parse, and goes on (`src/rinex.c:1447-1449`).
@@ -485,12 +513,16 @@ pub fn read_nav<R: BufRead>(reader: R) -> Result<Navigation, Error> {
         match read_record(&mut lines, &first, &layout)? {
             Some(Decoded::Kepler(eph)) => kepler.push(eph),
             Some(Decoded::Glonass(geph)) => glonass.push(geph),
+            Some(Decoded::Sbas(seph)) => sbas.push(seph),
             None => {}
         }
     }
     let mut nav = Navigation::new(kepler, klobuchar);
     for geph in glonass {
         nav.insert_glonass(geph);
+    }
+    for seph in sbas {
+        nav.insert_sbas(seph);
     }
     Ok(nav)
 }
@@ -669,11 +701,11 @@ fn system_of_unknown_id(line: &Line) -> System {
 }
 
 /// The satellite of a RINEX 2 record for the system of the file. C: `readrnxnavb`,
-/// `src/rinex.c:1433-1444`. An SBAS record has no satellite here (it is not kept).
+/// `src/rinex.c:1433-1444`. The SBAS PRN is the PRN plus 100.
 fn satellite_of_prn(system: Option<System>, prn: f64) -> Option<Satellite> {
     let prn = int_value(prn)?;
     let (system, prn) = match system {
-        Some(System::Sbas) => return None,
+        Some(System::Sbas) => (System::Sbas, prn.checked_add(SBAS_PRN_OFFSET)?),
         Some(System::Glonass) => (System::Glonass, prn),
         _ if QZSS_EXTENSION_PRNS.contains(&prn) => (System::Qzss, prn + QZSS_EXTENSION_OFFSET),
         _ => (System::Gps, prn),
@@ -743,11 +775,14 @@ fn read_record<R: BufRead>(
         first_line: first.number,
     };
     // C: a record of a file without a system is read and not kept (`mask&sys`,
-    // `src/rinex.c:1473`), and so is an SBAS record (known difference D10).
+    // `src/rinex.c:1473`).
     match (system, satellite) {
         (Some(System::Glonass), Some(satellite)) if satellite.system() == System::Glonass => {
             decode_geph(layout.version, satellite, toc, &record)
                 .map(|geph| Some(Decoded::Glonass(geph)))
+        }
+        (Some(System::Sbas), Some(satellite)) if satellite.system() == System::Sbas => {
+            Ok(Some(Decoded::Sbas(decode_seph(satellite, toc, &record)?)))
         }
         (Some(System::Glonass | System::Sbas) | None, _) | (_, None) => Ok(None),
         (Some(_), Some(satellite)) => Ok(decode_eph(satellite, toc, &record)?.map(Decoded::Kepler)),
@@ -789,6 +824,11 @@ impl RecordValues<'_> {
     fn int(&self, index: usize) -> Result<i32, Error> {
         int_value(self.value(index))
             .ok_or_else(|| self.error(index, "value does not fit a 32 bit integer"))
+    }
+
+    /// The values at `indexes` in km (km/s, km/s^2) as m (m/s, m/s^2).
+    fn kilo(&self, indexes: [usize; 3]) -> [f64; 3] {
+        indexes.map(|index| self.value(index) * KILO)
     }
 
     /// The whole part of the value `index` as a satellite health.
@@ -939,7 +979,6 @@ fn decode_geph(
             .map_err(|_| values.error(EXTENDED_HEALTH, "satellite health is negative"))?
             << 1;
     }
-    let triple = |x: usize, y: usize, z: usize| [value(x) * KILO, value(y) * KILO, value(z) * KILO];
     Ok(GlonassEphemeris {
         satellite,
         iode: ((((tow + MOSCOW_OFFSET) % SECS_PER_DAY) / GLONASS_STEP) + ROUND_HALF).floor() as i32,
@@ -950,11 +989,38 @@ fn decode_geph(
         flags,
         toe: rounded.utc_to_gps(),
         tof: frame.utc_to_gps(),
-        position: triple(POS_X, POS_Y, POS_Z),
-        velocity: triple(VEL_X, VEL_Y, VEL_Z),
-        acceleration: triple(ACC_X, ACC_Y, ACC_Z),
+        position: values.kilo([POS_X, POS_Y, POS_Z]),
+        velocity: values.kilo([VEL_X, VEL_Y, VEL_Z]),
+        acceleration: values.kilo([ACC_X, ACC_Y, ACC_Z]),
         taun: -value(TAUN),
         gamn: value(GAMN),
         dtaun,
+    })
+}
+
+/// Makes the record of an SBAS satellite from its values. C: `decode_seph`,
+/// `src/rinex.c:1367`. The caller gives only an SBAS satellite (C returns 0 for another one,
+/// `src/rinex.c:1375-1378`).
+fn decode_seph(
+    satellite: Satellite,
+    toc: Time,
+    values: &RecordValues,
+) -> Result<SbasEphemeris, Error> {
+    let (week, _) = toc.to_gps_week();
+    // C: `adjweek(gpst2time(week,data[2]),toc)`, `src/rinex.c:1384-1385`.
+    let tof = Time::from_gps_week(week, values.value(FRAME_TIME))
+        .map_err(|_| values.error(FRAME_TIME, "time of the frame is out of range"))?
+        .adjust_week(toc);
+    Ok(SbasEphemeris {
+        satellite,
+        t0: toc,
+        tof,
+        sva: ura_index(values.value(SBAS_URA)),
+        svh: values.health(SBAS_HEALTH)?,
+        position: values.kilo([POS_X, POS_Y, POS_Z]),
+        velocity: values.kilo([VEL_X, VEL_Y, VEL_Z]),
+        acceleration: values.kilo([ACC_X, ACC_Y, ACC_Z]),
+        af0: values.value(SBAS_AF0),
+        af1: values.value(SBAS_AF1),
     })
 }
