@@ -154,7 +154,7 @@ const LOCAL_NAMES: [&str; 6] = [
 ];
 
 /// Start byte of a comment line in `.gitignore`.
-const COMMENT_START: u8 = b'#';
+const GITIGNORE_COMMENT_START: u8 = b'#';
 
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -327,7 +327,7 @@ fn scan_text(path: &str, text: &str) -> Vec<Hit> {
     for (index, raw) in text.split('\n').enumerate() {
         // Same line text for LF and CR LF files. No hit changes: a CR is no word byte.
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if path == ".gitignore" && line.as_bytes().first() != Some(&COMMENT_START) {
+        if path == ".gitignore" && line.as_bytes().first() != Some(&GITIGNORE_COMMENT_START) {
             continue;
         }
         let low = line.to_ascii_lowercase();
