@@ -4906,11 +4906,12 @@ Input
   Changes:  a changed copy, not the data as recorded. It keeps every byte of the
             source before its 81st UBX-RXM-RAW frame (class 02, id 10), so the first
             80 epochs, and puts in 82 new frames: one UBX-NAV-TIMEGPS frame (01 20,
-            16 bytes) or UBX-NAV-SOL frame (01 06, 52 bytes) after each RXM-RAW frame
+            payload 16 bytes) or UBX-NAV-SOL frame (01 06, payload 52 bytes) after each
+            RXM-RAW frame
             and after each of the first two UBX-RXM-SFRB frames (02 11). A new frame
             takes the time of week and the week of the RXM-RAW frame before it, plus
             a step; the tables PHASE, EXTRA and AFTER_SFRB of the script give the
-            frame of each place. C reads bytes 0 to 11 of these frames
+            frame of each place. C reads bytes 0 to 11 of the payload of these frames
             (src/rcv/ublox.c lines 559 to 562 and 578 to 581).
   Size:     88540 bytes
   SHA-256:  b0106e8aa027e0a68d6bc9fdc8387eea4938bdb43f3cf1892a1a7c393fb4e6b6
@@ -5068,8 +5069,7 @@ Facts of the runs (src/rcv/ublox.c, src/convrnx.c and src/sbas.c at the referenc
   n2 The NAV-SOL frame after the epoch 05:59:47.999 gives the time 05:59:49.000.
      The next message of type 1 or more, a GPS ephemeris, sets the stream time to it
      (src/convrnx.c lines 283 to 284), and the end test (line 1408) stops the run
-     before convnav: no navigation record. The same 24 epochs give 9 records with no
-     NAV frame.
+     before convnav: no navigation record.
   n3 The first frame is an SBAS RXM-SFRB frame. C has no time yet and gives no SBAS
      message (src/sbas.c line 912). The next frame, a NAV-TIMEGPS frame, gives the
      time 05:59:27.000; the next SBAS message has this time, sets the stream time and
