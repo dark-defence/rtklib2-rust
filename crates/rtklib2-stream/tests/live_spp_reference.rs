@@ -31,7 +31,7 @@ mod convbin;
 mod local_record;
 
 use convbin::{UbxLog, decode_ubx_log, run_spp};
-use local_record::{LOCAL_SET_1, local_file, quiet_panics, ubx_log_relative};
+use local_record::{Checked, LocalSet, Skip, premise, run_sets, ubx_log_relative};
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
@@ -177,31 +177,29 @@ struct LocalLog {
 }
 
 /// Reads the log and prepares the oracle for `options` (rule L0, and the set-up causes).
-fn read_local_log(options: SppOptions) -> LocalLog {
-    quiet_panics();
-    let folder = common::local_testdata_dir();
-    let log_file = local_file(&folder, &ubx_log_relative(LOCAL_SET_1));
+fn read_local_log(set: &LocalSet, options: SppOptions) -> Result<LocalLog, Skip> {
+    let log_file = set.file(&ubx_log_relative(set.name()));
     let bytes = std::fs::read(log_file);
     assert!(bytes.is_ok(), "K-LOG the log can be read");
     let bytes = bytes.unwrap_or_default();
     let log = decode_ubx_log(&bytes);
-    assert!(!log.epochs.is_empty(), "L0A the oracle gives an epoch");
-    assert!(
+    premise(!log.epochs.is_empty(), "L0A the oracle gives an epoch")?;
+    premise(
         log.nav.iter().any(
             |event| matches!(event, NavEvent::Ephemeris(eph) if eph.satellite.system() == System::Gps)
         ),
-        "L0B the oracle gives a GPS ephemeris event"
-    );
-    assert!(
+        "L0B the oracle gives a GPS ephemeris event",
+    )?;
+    premise(
         log.nav
             .iter()
             .any(|event| matches!(event, NavEvent::Klobuchar(_))),
-        "L0C the oracle gives a Klobuchar event"
-    );
-    assert!(
+        "L0C the oracle gives a Klobuchar event",
+    )?;
+    premise(
         !log.glonass_ephemerides().is_empty(),
-        "L0D the oracle gives a GLONASS record"
-    );
+        "L0D the oracle gives a GLONASS record",
+    )?;
     let mut epochs = log.epochs.clone();
     for epoch in &mut epochs {
         epoch.satellites.sort_by_key(|obs| obs.satellite);
@@ -218,13 +216,13 @@ fn read_local_log(options: SppOptions) -> LocalLog {
     for glonass in log.glonass_ephemerides() {
         full.insert_glonass(glonass.clone());
     }
-    LocalLog {
+    Ok(LocalLog {
         bytes,
         log,
         epochs,
         full,
         options,
-    }
+    })
 }
 
 /// The result of one run of a session over the log.
@@ -352,19 +350,25 @@ fn epoch_events(events: &[SessionEvent]) -> Vec<(Time, &Result<Solution, Error>)
 ///
 /// The function does not prove that an incomplete epoch is right, and a pass says only
 /// "within the bound".
-fn check_live(options: SppOptions, shown: &[System]) {
-    let local = read_local_log(options);
+fn check_live(set: &LocalSet, options: SppOptions, shown: &[System]) -> Checked {
+    let local = read_local_log(set, options)?;
     let wants = |system: System| shown.contains(&system);
-    assert!(
+    premise(
         !wants(System::Galileo) || !local.log.ephemerides_of(System::Galileo).is_empty(),
-        "L0E the oracle gives a Galileo record"
-    );
-    assert!(
+        "L0E the oracle gives a Galileo record",
+    )?;
+    premise(
         !wants(System::BeiDou) || !local.log.ephemerides_of(System::BeiDou).is_empty(),
-        "L0F the oracle gives a BeiDou record"
-    );
+        "L0F the oracle gives a BeiDou record",
+    )?;
     let run = run_frames(&local);
     let epochs = epoch_events(&run.events);
+
+    // L3 comes first: a dropped waiting message would fail L1 and L2 before this rule.
+    premise(
+        run.stats.dropped_subframes == 0,
+        "L3 a waiting message was dropped",
+    )?;
 
     // L1
     assert!(
@@ -428,29 +432,23 @@ fn check_live(options: SppOptions, shown: &[System]) {
         "L2D the number of Klobuchar events differs from the oracle"
     );
 
-    // L3
-    assert!(
-        run.stats.dropped_subframes == 0,
-        "L3 a waiting message was dropped"
-    );
-
     // L4 and L5
     let expected = run_spp(local.options.clone(), &local.epochs, &local.full);
     assert!(
         run.complete.len() == epochs.len() && expected.len() == epochs.len(),
         "L5F the lists of epochs have different lengths"
     );
-    assert!(
+    premise(
         run.complete.iter().any(|complete| *complete),
-        "L4A the log has no complete epoch"
-    );
+        "L4A the log has no complete epoch",
+    )?;
     let both_ok = run
         .complete
         .iter()
         .zip(epochs.iter().zip(expected.iter()))
         .filter(|(complete, ((_, live), expected))| **complete && live.is_ok() && expected.is_ok())
         .count();
-    assert!(both_ok >= 1, "L4B no complete epoch gives Ok in both runs");
+    premise(both_ok >= 1, "L4B no complete epoch gives Ok in both runs")?;
     let shown_in_both = |system: System| {
         run.complete
             .iter()
@@ -466,18 +464,18 @@ fn check_live(options: SppOptions, shown: &[System]) {
                     })
             })
     };
-    assert!(
+    premise(
         !wants(System::Glonass) || shown_in_both(System::Glonass),
-        "L4C no complete epoch uses a GLONASS satellite"
-    );
-    assert!(
+        "L4C no complete epoch uses a GLONASS satellite",
+    )?;
+    premise(
         !wants(System::Galileo) || shown_in_both(System::Galileo),
-        "L4D no complete epoch uses a Galileo satellite"
-    );
-    assert!(
+        "L4D no complete epoch uses a Galileo satellite",
+    )?;
+    premise(
         !wants(System::BeiDou) || shown_in_both(System::BeiDou),
-        "L4E no complete epoch uses a BeiDou satellite"
-    );
+        "L4E no complete epoch uses a BeiDou satellite",
+    )?;
     for (complete, ((_, live), expected)) in
         run.complete.iter().zip(epochs.iter().zip(expected.iter()))
     {
@@ -485,6 +483,7 @@ fn check_live(options: SppOptions, shown: &[System]) {
             same_result(live, expected);
         }
     }
+    Ok(())
 }
 
 /// Rules L0 to L5 with the options of run 3 (`-sys G`, `convbin::gps_options`): no system
@@ -492,17 +491,22 @@ fn check_live(options: SppOptions, shown: &[System]) {
 #[test]
 #[ignore = "local data"]
 fn local_live_spp() {
-    check_live(convbin::gps_options(), &[]);
+    run_sets(&common::local_testdata_dir(), |set| {
+        check_live(set, convbin::gps_options(), &[])
+    });
 }
 
 /// Rules L0 to L5 with the systems of run 4 (`-sys G,R,E`): GLONASS and Galileo are shown.
 #[test]
 #[ignore = "local data"]
 fn local_live_spp_gre() {
-    check_live(
-        convbin::options_of(&convbin::RUN_4_SYSTEMS),
-        &[System::Glonass, System::Galileo],
-    );
+    run_sets(&common::local_testdata_dir(), |set| {
+        check_live(
+            set,
+            convbin::options_of(&convbin::RUN_4_SYSTEMS),
+            &[System::Glonass, System::Galileo],
+        )
+    });
 }
 
 /// Rules L0 to L5 with the systems of run 5 (`-sys G,R,E,J,C`): GLONASS, Galileo and BeiDou
@@ -510,10 +514,13 @@ fn local_live_spp_gre() {
 #[test]
 #[ignore = "local data"]
 fn local_live_spp_all() {
-    check_live(
-        convbin::options_of(&convbin::RUN_5_SYSTEMS),
-        &[System::Glonass, System::Galileo, System::BeiDou],
-    );
+    run_sets(&common::local_testdata_dir(), |set| {
+        check_live(
+            set,
+            convbin::options_of(&convbin::RUN_5_SYSTEMS),
+            &[System::Glonass, System::Galileo, System::BeiDou],
+        )
+    });
 }
 
 /// Rule L6: the byte stream pushed with `push_bytes` in pieces of the sizes of
@@ -522,7 +529,12 @@ fn local_live_spp_all() {
 #[test]
 #[ignore = "local data"]
 fn local_live_chunks() {
-    let local = read_local_log(convbin::gps_options());
+    run_sets(&common::local_testdata_dir(), check_chunks);
+}
+
+/// The check of `local_live_chunks` on one data set.
+fn check_chunks(set: &LocalSet) -> Checked {
+    let local = read_local_log(set, convbin::gps_options())?;
     let run = run_frames(&local);
     for size in PIECE_SIZES {
         let mut session = UbxSppSession::new(local.options.clone());
@@ -540,4 +552,5 @@ fn local_live_chunks() {
             "L6C the number of frames depends on the pieces"
         );
     }
+    Ok(())
 }
