@@ -1125,7 +1125,8 @@ fn parse_obs_211_v8_time_marks() {
     assert_eq!(parsed.epochs.len(), 24);
     assert_eq!(parsed.marks, Vec::from([3, 6, 10, 12, 22, 24]));
     let epoch = " 21 03 04 05 06 07.5000000  0 13G01";
-    let mark = |count: &str| format!(" 21 03 04 05 06 07.0000000  5{count}\n{epoch}");
+    // The mark line as C prints it: the second `%11.7f`, blank padded.
+    let mark = |count: &str| format!(" 21 03 04 05 06  7.0000000  5{count}\n{epoch}");
     assert_rule(
         &changed(epoch, &mark("  2")),
         "V8",
@@ -1136,6 +1137,14 @@ fn parse_obs_211_v8_time_marks() {
         "V8",
         "the comment line of the mark is missing",
     );
+    // `%11.7f` never pads with 0: the second 7 is `  7.0000000`, not ` 07.0000000`.
+    let zero_padded = " 21 03 04 05 06 07.0000000  5  0\n".to_string() + epoch;
+    assert_rule(
+        &changed(epoch, &zero_padded),
+        "V8",
+        "the second is not d.ddddddd or dd.ddddddd",
+    );
+    assert_eq!(text_of(&changed(epoch, &mark("  0"))).marks.len(), 1);
 }
 
 /// Rule V6: the satellite codes. A count of 0, a count that is not the number of codes,
@@ -3969,8 +3978,22 @@ fn parse_obs_304_w8_time_marks() {
     assert_eq!(t3.epochs.len(), 12);
     assert_eq!(t3.marks, Vec::from([1, 3, 5, 6, 11, 12]));
     let epoch = "> 2021 03 04 05 06 07.5000000  0  3";
-    let mark = format!("> 2021 03 04 05 06 07.0000000  5  2\n{epoch}");
-    assert_rule_304(&changed_304(epoch, &mark), "W8", "the count is not 0 or 1");
+    // The mark line as C prints it: the second `%11.7f`, blank padded.
+    let mark = |second: &str, count: &str| format!("> 2021 03 04 05 06{second}  5{count}\n{epoch}");
+    let bad_count = mark("  7.0000000", "  2");
+    assert_rule_304(
+        &changed_304(epoch, &bad_count),
+        "W8",
+        "the count is not 0 or 1",
+    );
+    // `%11.7f` never pads with 0: the second 7 is `  7.0000000`, not ` 07.0000000`.
+    assert_rule_304(
+        &changed_304(epoch, &mark(" 07.0000000", "  0")),
+        "W8",
+        "the second is not d.ddddddd or dd.ddddddd",
+    );
+    let good = text_304(&changed_304(epoch, &mark("  7.0000000", "  0")));
+    assert_eq!(good.marks.len(), 1);
 }
 
 /// The lines after `END OF HEADER` of a 3.04 text, split in two: the lines of the time

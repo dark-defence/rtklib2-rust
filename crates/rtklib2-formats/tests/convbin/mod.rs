@@ -939,10 +939,14 @@ fn mark_comment_line() -> String {
 }
 
 /// The second of a time mark line: blanks, then 1 or 2 digits, a point and 7 digits
-/// (`%11.7f`, `src/rinex.c:2454`, `2458`).
+/// (`%11.7f`, `src/rinex.c:2454`, `2458`). The field is blank padded: a whole part of 2
+/// digits does not start with 0.
 fn mark_second(field: &str) -> Option<f64> {
     let (whole, fraction) = field.trim_start_matches(' ').split_once('.')?;
-    if !(1..=2).contains(&whole.len()) || fraction.len() != MARK_SECOND_DECIMALS {
+    if !(1..=2).contains(&whole.len())
+        || whole.len() == 2 && whole.starts_with('0')
+        || fraction.len() != MARK_SECOND_DECIMALS
+    {
         return None;
     }
     digits(whole)?;
