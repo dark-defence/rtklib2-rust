@@ -199,10 +199,9 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin.
     pub swap_margin: Duration,
-    /// Clock of the streams that share this value: clones share it. A file replay moves
-    /// it; file names, tag files and file swaps read it. C has one clock for the program
-    /// (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when they share
-    /// one clock.
+    /// Clock of the streams that share this value: clones share it. C has one clock for
+    /// the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when
+    /// they share one clock.
     pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for

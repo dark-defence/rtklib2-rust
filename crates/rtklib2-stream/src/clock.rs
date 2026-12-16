@@ -4,8 +4,8 @@
 //!
 //! A [`Clock`] gives the time in UTC (`timeget`: the system time plus an offset),
 //! moves that time to a given time (`timeset`) and gives a tick in milliseconds
-//! (`tickget`). A replay of a file with a time tag file moves the clock to the time
-//! of the replayed record; file names, tag files and file swaps read it.
+//! (`tickget`). Each [`StreamOptions`](crate::stream::StreamOptions) value carries a
+//! clock; its clones share it.
 //!
 //! Known difference KD-CK2: the origin of [`Clock::tick`]. C gives the milliseconds
 //! of the monotonic clock since boot (Linux and macOS, `src/rtkcmn.c` lines
@@ -15,10 +15,11 @@
 //! differences of ticks, so they follow the same rule; only the start tick in the
 //! header of a written tag file has another value.
 //!
-//! Known difference KD-CK3: C has one time offset for the whole program and every
-//! file close resets it (`timereset`, `closefile_`, `src/stream.c` line 689). Here
-//! each [`Clock`] value has its own offset, clones share it, and no close resets it.
-//! The clock ends with its last clone.
+//! Known difference KD-CK3: C has one time offset for the whole program, and the
+//! close of each file stream resets it (`timereset` in `closefile_`, `src/stream.c`
+//! line 689; the close of an old swap file, `swapclose`, lines 777-784, does not).
+//! Here each [`Clock`] value has its own offset, clones share it, and no close
+//! resets it. The clock ends with its last clone.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +44,7 @@ pub struct Clock {
 struct ClockInner {
     source: Source,
     /// The time offset in seconds as `f64` bits (C `timeoffset_`, `src/rtkcmn.c`
-    /// line 1791).
+    /// line 1783).
     offset_bits: AtomicU64,
 }
 
