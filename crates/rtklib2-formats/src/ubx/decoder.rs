@@ -639,10 +639,13 @@ mod tests {
         assert_eq!(decoder.galileo_ionosphere(), reference.galileo_ionosphere());
     }
 
-    /// A NAV-SOL or NAV-TIMEGPS frame with the bits of C: `iTOW` 107964999 ms of week
-    /// 1481, the time of the made-up SBAS frame of the tests above.
-    fn nav_frame(sol: bool, flags: u8, len: usize) -> Frame {
-        let bytes = nav_time::tests::payload(107_964_999, 0, RAW_WEEK, flags, len);
+    /// `iTOW` of the NAV frames: 107964999 ms, the time of the made-up SBAS frame of the
+    /// tests above.
+    const NAV_ITOW_MS: u32 = 107_964_999;
+
+    /// A NAV-SOL or NAV-TIMEGPS frame of week 1481 with the given `iTOW` and flags.
+    fn nav_frame(sol: bool, itow: u32, flags: u8, len: usize) -> Frame {
+        let bytes = nav_time::tests::payload(itow, 0, RAW_WEEK, flags, len);
         if sol {
             Frame::new(NavSol::CLASS, NavSol::ID, bytes).unwrap()
         } else {
@@ -675,16 +678,19 @@ mod tests {
         decoder.push_frame(&early_sbas_frame(), &mut events);
         assert!(events.is_empty());
         assert_eq!(decoder.time(), None);
-        decoder.push_frame(&nav_frame(false, 0x03, 16), &mut events);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x03, 16), &mut events);
         assert_eq!(events, expected);
         assert_eq!(decoder.time(), Some(time));
         events.clear();
-        decoder.push_frame(&nav_frame(true, 0x0C, 52), &mut events);
+        // A NAV-SOL frame with another time moves the time: 107965999 ms * 1e-3 is
+        // 107965.999 s of week 1481 (`src/rcv/ublox.c:563`), one second after the first.
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS + 1000, 0x0C, 52), &mut events);
         assert!(
             events.is_empty(),
             "nothing waits, the message gives no event"
         );
-        assert_eq!(decoder.time(), Some(time));
+        let later = Time::from_gps_week(1481, 107_965_999.0 * 1e-3).unwrap();
+        assert_eq!(decoder.time(), Some(later));
     }
 
     /// Flags without both bits (`src/rcv/ublox.c:562`, `581`) set no time: the SBAS frame
@@ -694,10 +700,10 @@ mod tests {
         let mut decoder = UbxDecoder::new();
         let mut events = Vec::new();
         decoder.push_frame(&early_sbas_frame(), &mut events);
-        decoder.push_frame(&nav_frame(true, 0x04, 52), &mut events);
-        decoder.push_frame(&nav_frame(true, 0x08, 52), &mut events);
-        decoder.push_frame(&nav_frame(false, 0x01, 16), &mut events);
-        decoder.push_frame(&nav_frame(false, 0x02, 16), &mut events);
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS, 0x04, 52), &mut events);
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS, 0x08, 52), &mut events);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x01, 16), &mut events);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x02, 16), &mut events);
         assert!(events.is_empty());
         assert_eq!(decoder.time(), None);
         decoder.push_frame(&raw_frame(RAW_WEEK, &[5]), &mut events);
@@ -713,14 +719,17 @@ mod tests {
         );
     }
 
-    /// KD-NT1: a payload below 12 bytes does not decode and counts.
+    /// KD-NT1: a payload below 12 bytes does not decode and counts, for both messages.
     #[test]
     fn short_nav_payload_counts_as_bad() {
         let mut decoder = UbxDecoder::new();
         let mut events = Vec::new();
-        decoder.push_frame(&nav_frame(true, 0x0C, 11), &mut events);
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS, 0x0C, 11), &mut events);
         assert!(events.is_empty());
         assert_eq!(decoder.stats().bad_messages, 1);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x03, 11), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 2);
         assert_eq!(decoder.time(), None);
     }
 }
