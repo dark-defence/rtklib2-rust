@@ -2696,9 +2696,10 @@ mod tests {
         assert_sums(&status, Some(1));
     }
 
-    // C run f1 (`commands.txt` section 21; `src/streamsvr.c` lines 703-708): the write of
-    // 0 bytes at the start is the first record of a time tag file, at position 0. Then
-    // come the 8 reads of 32768 bytes of the log (the buffer of `str2str`): 9 records.
+    // C run f1 (`commands.txt` section 21; `src/streamsvr.c` lines 703-708): the write
+    // of 0 bytes at the start is the first record of a time tag file, at position 0.
+    // Then come the 8 reads of 32768 bytes of the log (the buffer of `str2str`): 9
+    // records.
     #[test]
     fn start_write_gives_the_tag_records_of_c_run_f1() {
         use rtklib2_formats::timetag::{PositionSize, decode_record};
