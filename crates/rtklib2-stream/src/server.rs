@@ -125,8 +125,6 @@
 //!   starts a connection; here they get no such write.
 
 use std::fmt;
-use std::fs::File;
-use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -134,10 +132,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
-use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header};
 
 use crate::Error;
 use crate::file::{FileId, file_id, open_name, tag_name};
+use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
 use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
 
@@ -347,9 +345,10 @@ fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
 
 /// The keyword time of the outputs and logs: the start time in the header of the time
 /// tag file of an input with `::T` (C `openfile_` sets its time to it, `src/stream.c`
-/// line 653, and the open of the outputs takes it, line 733); else `input_time`, also
-/// when that file cannot be read or decoded (the open of the input then gives its own
-/// error). Reads only the header.
+/// line 653, and the open of the outputs takes it, line 733); else `input_time`. The
+/// open of the input reads the header with the same function, `read_header`, so it
+/// fails for each header that gives `input_time` here, before any output or log opens
+/// (KD-S11 of [`stream`](crate::stream)). Reads only the header.
 fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
     let StreamPath::File(file) = input else {
         return input_time;
@@ -357,14 +356,8 @@ fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
     if !file.time_tag {
         return input_time;
     }
-    let name = tag_name(&open_name(&file.path, input_time));
-    let mut bytes = Vec::new();
-    let read = File::open(name)
-        .and_then(|tag| tag.take(ENCODED_HEADER_LEN as u64).read_to_end(&mut bytes));
-    match read.ok().and_then(|_| decode_header(&bytes).ok()) {
-        Some(header) => header.start,
-        None => input_time,
-    }
+    read_tag_header(&tag_name(&open_name(&file.path, input_time)))
+        .map_or(input_time, |header| header.start)
 }
 
 /// The file check of the start (KD-SV1): an output that is the input path by the typed
@@ -1170,6 +1163,8 @@ impl Drop for StreamServer {
 
 #[cfg(test)]
 mod tests {
+    use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
+
     use super::*;
 
     fn status(message: Option<&str>) -> StreamStatus {
