@@ -1,12 +1,13 @@
 //! Local tests that check the UBX decoders against the C output made from the local
 //! receiver log, and the SPP solutions against the site point. Every test here is ignored
 //! and starts with `local_`: it runs only with `--ignored` and the variable
-//! `RTKLIB2_LOCAL_TESTDATA`. These tests stay silent about data. A failing test writes
-//! only the location of the failed check (see `quiet_panics`), so no value of the local
-//! files reaches the output. They compare with `assert!` and a rule id, never with a
-//! macro that shows both values. The one print is the line of band counts of
-//! `check_site`: counts of epochs only, no value, no position and no time. Each assert
-//! message starts with the id of its check; search the id in this file to find the check.
+//! `RTKLIB2_LOCAL_TESTDATA`. Each test runs its check on every data set of the record
+//! (`run_sets`). These tests show no data. A failing check writes only its location (see
+//! `quiet_panics`), so no value of the local files reaches the output. They compare with
+//! `assert!` and a rule id, never with a macro that shows both values. The prints are the
+//! status lines of `run_sets` and the line of band counts of `check_site`: counts of
+//! epochs only, no value, no position and no time. Each assert message starts with the id
+//! of its check; search the id in this file to find the check.
 
 mod common;
 mod convbin;

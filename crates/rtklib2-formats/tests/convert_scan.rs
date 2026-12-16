@@ -12,9 +12,10 @@
 //! `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the time of early messages)
 //! and `src/ubx/rawx.rs`; they are no check against C output.
 //!
-//! The local test reads files of the local data set and prints nothing. Its asserts have
-//! fixed texts; it compares headers with `header_difference`, which gives a line number
-//! and a fixed text, never a line of a file.
+//! The local tests read the files of every local data set and print only status lines
+//! with fixed class texts. Their asserts have fixed texts; they compare headers with
+//! `header_difference`, which gives a line number and a fixed text, never a line of a
+//! file.
 
 mod common;
 mod convbin;

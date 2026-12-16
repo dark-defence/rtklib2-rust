@@ -29,9 +29,6 @@ use rtklib2_core::sat::System;
 /// Path of the record file inside the local test data folder.
 pub const LOCAL_RECORD: &str = "reference/local-record.txt";
 
-/// Name of the local data set of the first recording.
-pub const LOCAL_SET_1: &str = "local_set_1";
-
 /// Ids of the counts of each data set and the number of values of each (the ids and the
 /// record script are in `testdata-local/reference/data-sets.txt`; the number of values is
 /// the one that the script writes for each id).
@@ -56,9 +53,6 @@ pub const DATA_SET_COUNTS: [(&str, usize); 19] = [
     ("N18", 7),
     ("N19", 7),
 ];
-
-/// Name of the block of runs 9 and 10 of the local data set.
-pub const LOCAL_SET_1_B: &str = "local_set_1_b";
 
 /// Ids of the counts of each second block and the number of values of each (M01 with 2
 /// values, M02 to M05 with 7 values, the ids of the counts of that block in

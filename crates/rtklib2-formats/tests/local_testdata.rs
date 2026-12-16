@@ -465,7 +465,7 @@ fn record_reader_data_set_files_are_twelve_paths_in_byte_order() {
 /// each id (fixed tables, not numbers read from a local file).
 #[test]
 fn record_reader_table_of_every_data_set() {
-    assert_eq!(local_record::LOCAL_SET_1, "local_set_1");
+    assert_eq!(local_record::SET_PREFIX, "local_set_");
     assert_eq!(local_record::LOCAL_RECORD, "reference/local-record.txt");
     let table = local_record::DATA_SET_COUNTS;
     for (index, (id, _)) in table.iter().enumerate() {

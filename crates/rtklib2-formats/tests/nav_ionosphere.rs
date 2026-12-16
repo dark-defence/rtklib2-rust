@@ -6,8 +6,9 @@
 //! `navmsg::gps_lnav`, `navmsg::beidou` and `navmsg::galileo_inav`. This file holds the
 //! parser of the ION header lines (template (e) of section 10 of
 //! `testdata/reference/commands.txt`) with a test of it, and the local test that compares
-//! the values of the decoders with the C file. The local test is ignored and stays silent
-//! about data: it compares with `assert!` and an id, never with a macro that shows a value.
+//! the values of the decoders with the C file of every data set. The local test is ignored
+//! and shows no data: it compares with `assert!` and an id, never with a macro that shows a
+//! value.
 
 mod common;
 mod convbin;
