@@ -19,7 +19,7 @@
 //! * I4: the path lies in a place of that kind (a folder prefix or the exact file).
 //! * I5: every kind is used by at least one test.
 //! * I6: the variable of a kind stands as a string literal (`"NAME"`) in at least one
-//!   `.rs` file in its places; a mention in a comment is not enough.
+//!   `.rs` file in its places; the bare name in a comment is not enough.
 
 use std::fs;
 use std::path::{Path, PathBuf};
