@@ -2,16 +2,15 @@
 
 //! Broadcast ephemerides, the navigation data container and satellite states.
 //!
-//! [`Ephemeris`] serves the systems with a Kepler orbit: GPS, Galileo, BeiDou, QZSS and
-//! NavIC. [`GlonassEphemeris`] serves GLONASS, whose orbit is found by numerical
-//! integration. [`SbasEphemeris`] is the SBAS record of message type 9; the container
-//! keeps it ([`Navigation::insert_sbas`]), the orbit functions do not take it. The
-//! container keeps the C rules for sorting, choosing a record (`cmpeph`, `seleph`,
-//! `cmpgeph`, `selgeph`, `cmpseph`) and for the group delay and the channel of a
-//! satellite (`gettgd`, `sat2freq`). It removes duplicates by one key rule for each kind
-//! of record (known difference D11, see [`Navigation::new`],
-//! [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]). For SBAS the functions
-//! give `None`.
+//! [`Ephemeris`] serves the systems with a Kepler orbit: GPS, Galileo, BeiDou, QZSS and NavIC.
+//! [`GlonassEphemeris`] serves GLONASS, whose orbit is found by numerical integration.
+//! [`SbasEphemeris`] is the SBAS record of message type 9 or of a RINEX file; the container
+//! keeps it ([`Navigation::insert_sbas`]), and its position and clock come from
+//! [`SbasEphemeris::position`] and [`SbasEphemeris::clock_bias`]. The container keeps the C
+//! rules for sorting, choosing a record (`cmpeph`, `seleph`, `cmpgeph`, `selgeph`, `cmpseph`,
+//! `selseph`) and for the group delay and the channel of a satellite (`gettgd`, `sat2freq`).
+//! It removes duplicates by one key rule for each kind of record (known difference D11, see
+//! [`Navigation::new`], [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]).
 
 mod glonass;
 mod sbas;
@@ -189,7 +188,8 @@ const URA_MAX_VALUE: f64 = 6144.0;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GroupDelay {
-    /// TGD (s) of GPS, QZSS and NavIC. C: `tgd[0]`.
+    /// TGD (s) of GPS, QZSS and NavIC. C: `tgd[0]`. The state of an SBAS satellite has
+    /// `Tgd(0.0)`: no group delay.
     Tgd(f64),
     /// Galileo broadcast group delays (s).
     Galileo {
@@ -345,8 +345,8 @@ pub struct SatPosition {
     /// Satellite position in ECEF (m).
     pub position: [f64; 3],
     /// Satellite clock bias without the group delay (s). A Kepler record includes the
-    /// relativity correction; a GLONASS record has none (C `geph2pos`,
-    /// `src/ephemeris.c:369`).
+    /// relativity correction; a GLONASS or an SBAS record has none (C `geph2pos`,
+    /// `src/ephemeris.c:369`; `seph2pos`, `:427`).
     pub clock_bias: f64,
     /// Variance of the position and clock error (m^2).
     pub variance: f64,
@@ -508,8 +508,8 @@ pub fn ura_index(ura: f64) -> u8 {
         .unwrap_or(URA_UNKNOWN)
 }
 
-/// Variance (m^2) of the URA index `sva` of GPS, QZSS, BeiDou and NavIC: the square of
-/// the table value for 0 to 14 and the square of 6144 for a larger index.
+/// Variance (m^2) of the URA index `sva` of GPS, QZSS, BeiDou, NavIC and SBAS: the square
+/// of the table value for 0 to 14 and the square of 6144 for a larger index.
 ///
 /// C: `var_uraeph`, `src/ephemeris.c:114`, for every system but Galileo
 /// (`src/ephemeris.c:127-128`).
@@ -604,8 +604,9 @@ pub fn sisa_variance(index: u8) -> f64 {
 ///
 /// SBAS records are a third list, [`SbasEphemeris`], with the order of C `cmpseph` and the
 /// duplicate key of C `uniqseph`: [`Navigation::insert_sbas`] and
-/// [`Navigation::sbas_ephemerides`]. [`Navigation::select`] and
-/// [`Navigation::satellite_state`] use no SBAS record.
+/// [`Navigation::sbas_ephemerides`]. [`Navigation::select_sbas`] chooses an SBAS record for a
+/// time. A store that a decoder fills takes its SBAS list in the order of the decoder with
+/// [`Navigation::replace_sbas`].
 ///
 /// The example builds the record of GPS satellite 3 from the navigation file
 /// `testdata/rinex/07590920.05n` (lines 21 to 28) and gets the satellite state for
@@ -689,8 +690,8 @@ pub struct SatState {
     /// (`src/ephemeris.c:587-588`).
     pub velocity: [f64; 3],
     /// Satellite clock bias without the group delay (s). A Kepler record includes the
-    /// relativity correction; a GLONASS record has none (C `geph2pos`,
-    /// `src/ephemeris.c:369`).
+    /// relativity correction; a GLONASS or an SBAS record has none (C `geph2pos`,
+    /// `src/ephemeris.c:369`; `seph2pos`, `:427`).
     pub clock_bias: f64,
     /// Satellite clock drift (s/s). It is the difference of the clock biases at the
     /// transmission time and 1 ms later, divided by 1 ms, as in C `ephpos`
@@ -712,6 +713,9 @@ pub struct SatState {
     /// For a GLONASS satellite it is [`GroupDelay::Glonass`] with the `dtaun` of the first
     /// GLONASS record of the satellite (see [`Navigation::insert_glonass`]), as C `gettgd`
     /// does (`src/pntpos.c:82-86`).
+    ///
+    /// For an SBAS satellite it is `GroupDelay::Tgd(0.0)`: C `prange` reads no group delay for
+    /// SBAS (`src/pntpos.c:190`).
     pub group_delay: GroupDelay,
 }
 
@@ -830,6 +834,38 @@ fn difference_state(
         health,
         group_delay,
     }
+}
+
+/// The record of `satellite` whose time (`key` gives the satellite and the time of a
+/// record) is nearest to `time`, at most `tmax` away. The search of C `selgeph` with
+/// `iode=-1` and of `selseph` (`src/ephemeris.c:481-487`, `505-509`): `tmin` starts at
+/// `tmax + 1.0` (`475`, `499`) and a record at a distance of at most `tmin` takes the
+/// place of the one before (`t<=tmin`), so on a tie the later record of the list wins. A
+/// NaN distance finds nothing.
+fn select_nearest<T>(
+    records: &[T],
+    satellite: Satellite,
+    time: Time,
+    tmax: f64,
+    key: impl Fn(&T) -> (Satellite, Time),
+) -> Option<&T> {
+    let mut tmin = tmax + 1.0;
+    let mut selected = None;
+    for record in records {
+        let (held, reference) = key(record);
+        if held != satellite {
+            continue;
+        }
+        let t = (reference - time).abs();
+        if t > tmax {
+            continue;
+        }
+        if t <= tmin {
+            selected = Some(record);
+            tmin = t;
+        }
+    }
+    selected
 }
 
 impl Navigation {
@@ -951,7 +987,10 @@ impl Navigation {
     /// (`src/rtkcmn.c:3064-3069`); two duplicates with any record between them that C kept
     /// both stay in C, and only the earlier one stays here.
     ///
-    /// [`Navigation::satellite_state`] uses no SBAS record.
+    /// [`Navigation::select_sbas`] reads the list in this order: of two records at the same
+    /// distance from the time, the later one wins. So D11 can change the record of a time:
+    /// when C keeps two duplicates (see above) with the same `t0` that differ in other
+    /// values, `selseph` takes the later one, and only the earlier one stays here.
     pub fn insert_sbas(&mut self, ephemeris: SbasEphemeris) {
         insert_unique(&mut self.sbas, ephemeris, compare_sbas, sbas_duplicate_key);
     }
@@ -959,9 +998,10 @@ impl Navigation {
     /// Adds all records of `other` with the rules of [`Navigation::new`]: the result is
     /// the list that `new` makes from the records of `self` followed by those of `other`.
     /// The GLONASS and the SBAS records are joined the same way, with the rules of
-    /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`].
-    /// The Klobuchar parameters of `other` replace those of `self` when `other` has
-    /// some; otherwise `self` keeps its own.
+    /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]. When `other` has no
+    /// SBAS record, the SBAS list of `self` stays as it is, also in the order that
+    /// [`Navigation::replace_sbas`] gave. The Klobuchar parameters of `other` replace those of
+    /// `self` when `other` has some; otherwise `self` keeps its own.
     ///
     /// C reads the navigation files one after the other (`readobsnav`,
     /// `src/postpos.c:749-770`, calls `readrnxt`, `src/rinex.c:1782-1809`) and each
@@ -978,10 +1018,12 @@ impl Navigation {
         all.extend(other.glonass);
         sort_unique(&mut all, compare_glonass, glonass_duplicate_key);
         self.glonass = all;
-        let mut all = core::mem::take(&mut self.sbas);
-        all.extend(other.sbas);
-        sort_unique(&mut all, compare_sbas, sbas_duplicate_key);
-        self.sbas = all;
+        if !other.sbas.is_empty() {
+            let mut all = core::mem::take(&mut self.sbas);
+            all.extend(other.sbas);
+            sort_unique(&mut all, compare_sbas, sbas_duplicate_key);
+            self.sbas = all;
+        }
         if other.klobuchar.is_some() {
             self.klobuchar = other.klobuchar;
         }
@@ -997,7 +1039,8 @@ impl Navigation {
         &self.glonass
     }
 
-    /// The SBAS records after sorting and removal of duplicates.
+    /// The SBAS records: after sorting and removal of duplicates, or in the order that
+    /// [`Navigation::replace_sbas`] gave.
     pub fn sbas_ephemerides(&self) -> &[SbasEphemeris] {
         &self.sbas
     }
@@ -1019,7 +1062,8 @@ impl Navigation {
     /// sorted list wins. C `seleph` can choose between Galileo I/NAV and F/NAV records
     /// (`getseleph`); `rnx2rtkp` never sets this choice, and here it is fixed to "any
     /// record" (`0`). Gives `None` when there is no candidate, when `time` is NaN, and
-    /// for GLONASS and SBAS ([`Navigation::select_glonass`] serves GLONASS).
+    /// for GLONASS and SBAS ([`Navigation::select_glonass`] and
+    /// [`Navigation::select_sbas`] serve them).
     pub fn select(&self, satellite: Satellite, time: Time) -> Option<&Ephemeris> {
         let system = satellite.system();
         let tmax = match system {
@@ -1064,23 +1108,41 @@ impl Navigation {
         if satellite.system() != System::Glonass {
             return None;
         }
-        // C: `tmin=tmax+1.0`, `src/ephemeris.c:475`
-        let mut tmin = MAXDTOE_GLO + 1.0;
-        let mut selected = None;
-        for eph in &self.glonass {
-            if eph.satellite != satellite {
-                continue;
-            }
-            let t = (eph.toe - time).abs();
-            if t > MAXDTOE_GLO {
-                continue;
-            }
-            if t <= tmin {
-                selected = Some(eph);
-                tmin = t;
-            }
+        select_nearest(&self.glonass, satellite, time, MAXDTOE_GLO, |eph| {
+            (eph.satellite, eph.toe)
+        })
+    }
+
+    /// Selects the SBAS record of `satellite` for `time`.
+    ///
+    /// C: `selseph`, `src/ephemeris.c:497-515`. A record is a candidate when `|t0 - time|`
+    /// is at most 360 s (`MAXDTOE_SBS`, `src/rtklib.h:268`, no `+1.0`). The candidate with
+    /// the smallest difference wins; on a tie the later record of the list wins
+    /// (`t<=tmin`, `src/ephemeris.c:508`), so the order of the list decides a tie: the
+    /// order of C `cmpseph` for [`Navigation::insert_sbas`], the given order for
+    /// [`Navigation::replace_sbas`]. Gives `None` when there is no candidate, when `time`
+    /// is NaN, and for a satellite that is not an SBAS satellite.
+    pub fn select_sbas(&self, satellite: Satellite, time: Time) -> Option<&SbasEphemeris> {
+        if satellite.system() != System::Sbas {
+            return None;
         }
-        selected
+        select_nearest(&self.sbas, satellite, time, MAXDTOE_SBS, |eph| {
+            (eph.satellite, eph.t0)
+        })
+    }
+
+    /// Replaces the SBAS list with `records`, in the given order, with no sort and no
+    /// removal of duplicates.
+    ///
+    /// For the store of a decoder that keeps the SBAS records as C keeps them in
+    /// `nav->seph`: the current record of each PRN 120 to 158, then the previous ones
+    /// (`src/rcvraw.c:1347-1360`, `src/sbas.c:263-264`). C selects from that array with
+    /// `selseph`, where on a tie the later record of the array wins (see
+    /// [`Navigation::select_sbas`]); [`Navigation::insert_sbas`] sorts by `cmpseph` and can
+    /// give the other record on a tie. [`Navigation::merge`] with a store that has SBAS
+    /// records sorts the list again; a merge with a store that has none keeps it.
+    pub fn replace_sbas(&mut self, records: Vec<SbasEphemeris>) {
+        self.sbas = records;
     }
 
     /// The frequency channel number of a GLONASS satellite: the channel of the first
@@ -1106,18 +1168,17 @@ impl Navigation {
     /// Satellite state at the signal transmission time for one observation.
     ///
     /// C: `satposs`, `src/ephemeris.c:781`, for one satellite and broadcast
-    /// ephemeris, with `ephpos` (`src/ephemeris.c:548`). `time` is the observation time;
-    /// it is also the time `teph` that selects the record. [`Navigation::satellite_state_at`]
-    /// takes the time that selects the record apart. `pseudorange` is a
-    /// pseudorange (m). The steps are
-    /// those of C: the transmission time `t = time - pseudorange / CLIGHT`; the clock
-    /// bias `dt` of [`Ephemeris::clock_bias`] at `t`; `t = t - dt`; then
-    /// [`Ephemeris::position`] at `t` and 1 ms later, which give the velocity and the
-    /// clock drift (this is the path of a Kepler record; GLONASS is below). One selection
-    /// serves all steps; C selects several times with the same arguments and gets the same record.
+    /// ephemeris, with `ephpos` (`src/ephemeris.c:548`). `time` is the observation time; it is
+    /// also the time `teph` that selects the record. [`Navigation::satellite_state_at`] takes
+    /// the time that selects the record apart. `pseudorange` is a pseudorange (m). The steps
+    /// are those of C: the transmission time `t = time - pseudorange / CLIGHT`; the clock bias
+    /// `dt` of [`Ephemeris::clock_bias`] at `t`; `t = t - dt`; then [`Ephemeris::position`] at
+    /// `t` and 1 ms later, which give the velocity and the clock drift (this is the path of a
+    /// Kepler record; GLONASS and SBAS are below). One selection serves all steps; C selects
+    /// several times with the same arguments and gets the same record.
     ///
     /// The group delay is the one of the first record of the satellite in the order of
-    /// the store, as C `gettgd` takes it; see [`SatState::group_delay`].
+    /// the store, as C `gettgd` takes it, and none for SBAS; see [`SatState::group_delay`].
     ///
     /// A GLONASS satellite uses [`Navigation::select_glonass`], the clock
     /// [`GlonassEphemeris::clock_bias`] for the transmission time and
@@ -1127,10 +1188,17 @@ impl Navigation {
     /// list is searched for a GLONASS satellite only; a [`GlonassEphemeris`] that holds
     /// another satellite is never used, and the Kepler list is not searched for GLONASS.
     ///
+    /// An SBAS satellite uses [`Navigation::select_sbas`], the clock
+    /// [`SbasEphemeris::clock_bias`] for the transmission time and [`SbasEphemeris::position`]
+    /// for the position (C `ephclk` and `ephpos`, `src/ephemeris.c:539-542` and `578-584`);
+    /// its `variance` is that of the URA index of the record. The SBAS list is searched for an
+    /// SBAS satellite only; a Kepler record of an SBAS satellite is never used.
+    ///
     /// Gives `None` when [`Navigation::select`] (for a GLONASS satellite
-    /// [`Navigation::select_glonass`]) finds no record, when a GLONASS record has an absolute
-    /// `taun` above 1, when a Kepler record has `a <= 0` and for SBAS. A pseudorange that
-    /// is NaN or infinite gives a state with NaN values; the function does not panic.
+    /// [`Navigation::select_glonass`], for an SBAS satellite [`Navigation::select_sbas`])
+    /// finds no record, when a GLONASS record has an absolute `taun` above 1 and when a Kepler
+    /// record has `a <= 0`. A pseudorange that is NaN or infinite gives a state with NaN
+    /// values; the function does not panic.
     ///
     /// C `satposs` takes the first non-zero pseudorange of the satellite and gives no
     /// state for a satellite that has none (`src/ephemeris.c:797-801`). This function
@@ -1145,8 +1213,10 @@ impl Navigation {
     /// variance `STD_BRDCCLK^2` to the first element `var[0]` instead of the element
     /// of the satellite (`src/ephemeris.c:833-837`). That branch is not ported. For a
     /// record with `a <= 0` C gives a zero position and takes the same branch; this
-    /// function gives `None`. A GLONASS record takes the same branch in C when its clock
-    /// bias `-taun + gamn * t` is exactly 0.0; it is not ported either.
+    /// function gives `None`. A GLONASS record takes the same branch in C when its clock bias
+    /// `-taun + gamn * t` is exactly 0.0; it is not ported either. An SBAS record takes the
+    /// same branch in C when its clock bias `af0 + af1 * t` is exactly 0.0 (for example a
+    /// record with `af0` and `af1` both 0); it is not ported either.
     pub fn satellite_state(
         &self,
         satellite: Satellite,
@@ -1194,6 +1264,19 @@ impl Navigation {
                 later,
                 eph.svh,
                 group_delay,
+            ));
+        }
+        if satellite.system() == System::Sbas {
+            let eph = self.select_sbas(satellite, selection_time)?;
+            let transmit_time = t + (-eph.clock_bias(t));
+            let state = eph.position(transmit_time);
+            let later = eph.position(transmit_time + VELOCITY_STEP);
+            return Some(difference_state(
+                transmit_time,
+                state,
+                later,
+                eph.svh,
+                GroupDelay::Tgd(0.0),
             ));
         }
         let eph = self.select(satellite, selection_time)?;
