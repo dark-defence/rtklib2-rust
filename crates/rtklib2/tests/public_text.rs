@@ -117,9 +117,12 @@ fn keep_sources(name: &str) -> bool {
     name.ends_with(".rs") || name == MANIFEST
 }
 
+/// A folder to walk, with the filter of its file names.
+type Place<'a> = (&'a str, fn(&str) -> bool);
+
 /// The sorted list of files below the folders `dirs` (each with its filter), after the
 /// fixed files, as paths with `/` relative to the root. A missing fixed file fails.
-fn listed_files(root: &Path, fixed: &[&str], dirs: &[(&str, fn(&str) -> bool)]) -> Vec<String> {
+fn listed_files(root: &Path, fixed: &[&str], dirs: &[Place]) -> Vec<String> {
     let mut out: Vec<String> = fixed.iter().map(|f| f.to_string()).collect();
     for rel in &out {
         let path = root.join(rel);
@@ -134,8 +137,7 @@ fn listed_files(root: &Path, fixed: &[&str], dirs: &[(&str, fn(&str) -> bool)]) 
 
 /// The files of rules G1 to G9. This file is left out.
 fn file_set(root: &Path) -> Vec<String> {
-    let dirs: [(&str, fn(&str) -> bool); 2] =
-        [(ALL_FILES_DIR, keep_all), (CRATES_DIR, keep_sources)];
+    let dirs: [Place; 2] = [(ALL_FILES_DIR, keep_all), (CRATES_DIR, keep_sources)];
     let mut out = listed_files(root, &FIXED_FILES, &dirs);
     out.retain(|rel| rel != GUARD_FILE);
     out
@@ -479,9 +481,9 @@ struct FileCheck {
 }
 
 /// Rules G10 to G12 on one file. G10 reads the path of every file, and the text of a
-/// file that is valid UTF-8. G11 and G12 read every file outside the fuzzer inputs, a file that
-/// is not valid UTF-8 through a lossy read. No rule reads the text of a fuzzer input. A
-/// name hit has line 0.
+/// file that is valid UTF-8. G11 and G12 read every file outside the fuzzer inputs, a
+/// file that is not valid UTF-8 through a lossy read. No rule reads the text of a fuzzer
+/// input. A name hit has line 0.
 fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
     let mut check = FileCheck::default();
     let hit = |line: usize, rule: &'static str, text: String| Hit {
@@ -500,10 +502,10 @@ fn check_file(path: &str, bytes: &[u8]) -> FileCheck {
     let text = String::from_utf8_lossy(bytes);
     for (index, line) in text.split('\n').enumerate() {
         let number = index + 1;
-        if check.text {
-            if let Some(letter) = line.chars().find(|c| CYRILLIC.contains(c)) {
-                check.hits.push(hit(number, "G10", letter.to_string()));
-            }
+        if check.text
+            && let Some(letter) = line.chars().find(|c| CYRILLIC.contains(c))
+        {
+            check.hits.push(hit(number, "G10", letter.to_string()));
         }
         for (at, _) in line.match_indices(CREDENTIAL_WORD) {
             let tail = &line.as_bytes()[at + CREDENTIAL_WORD.len()..];
