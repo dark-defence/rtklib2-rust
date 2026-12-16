@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+mod common;
+
+use common::LOCAL_TEST_NAME;
+
 // ---------------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------------
@@ -87,8 +91,6 @@ const LIBRARY_CRATES: [&str; 5] = [
 ];
 /// Folder of the local-only tests that need receiver logs.
 const LOCAL_TEST_PREFIX: &str = "crates/rtklib2-formats/tests/";
-/// Name start of a test that needs receiver logs.
-const LOCAL_TEST_NAME: &str = "local_";
 /// Start of a comment in Rust code.
 const COMMENT_START: &str = "//";
 /// Parts of a crate of `LIBRARY_CRATES` that a path may name (PM-D6, PM-D7).
