@@ -233,7 +233,7 @@ pub(crate) mod tests {
     #[test]
     fn time_of_the_fields() {
         let bytes = payload(107_966_000, -400_000, 1481, 0x0C, 52);
-        let expected = Time::from_gps_week(1481, 107_965.9996).unwrap();
+        let expected = Time::from_gps_week(1481, 107_965.999_6).unwrap();
         let time = NavSol::from_payload(&bytes).unwrap().time().unwrap();
         assert!((time - expected).abs() < 1e-9);
         let bytes = payload(107_966_000, -400_000, 1481, 0x03, 16);
