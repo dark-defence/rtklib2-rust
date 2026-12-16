@@ -119,8 +119,8 @@ mod tests {
     }
 
     /// Source: `seph2clk`, `src/ephemeris.c:396-401`, by hand: ts = 10, t = 10 - (0.5 +
-    /// 0.25 times 10) = 7, t = 10 - (0.5 + 0.25 times 7) = 7.75, bias 0.5 + 0.25 times 7.75 =
-    /// 2.4375. `seph2pos` has no iteration (`:427`): 0.5 + 0.25 times 10 = 3. All values
+    /// 0.25 times 10) = 7, t = 10 - (0.5 + 0.25 times 7) = 7.75, bias 0.5 + 0.25 times 7.75
+    /// = 2.4375. `seph2pos` has no iteration (`:427`): 0.5 + 0.25 times 10 = 3. All values
     /// are exact in binary floating point.
     #[test]
     fn clock_follows_seph2clk_and_seph2pos() {
@@ -132,8 +132,8 @@ mod tests {
         assert_eq!(eph.position(t0 + 10.0).clock_bias, 3.0);
     }
 
-    /// Source: `seph2pos`, `src/ephemeris.c:424-429`, by hand with t = 10 and t = -10;
-    /// URA index 6 gives 24 m, variance 576 (`var_uraeph`, `src/ephemeris.c:117-118`, `128`).
+    /// Source: `seph2pos`, `src/ephemeris.c:424-429`, by hand with t = 10 and t = -10; URA
+    /// index 6 gives 24 m, variance 576 (`var_uraeph`, `src/ephemeris.c:117-118`, `128`).
     #[test]
     fn position_follows_seph2pos() {
         let t0 = at(100_000.0);

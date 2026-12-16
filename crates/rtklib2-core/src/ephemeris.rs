@@ -999,9 +999,8 @@ impl Navigation {
     /// The GLONASS and the SBAS records are joined the same way, with the rules of
     /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]. When `other` has no
     /// SBAS record, the SBAS list of `self` stays as it is, also in the order that
-    /// [`Navigation::replace_sbas`] gave.
-    /// The Klobuchar parameters of `other` replace those of `self` when `other` has
-    /// some; otherwise `self` keeps its own.
+    /// [`Navigation::replace_sbas`] gave. The Klobuchar parameters of `other` replace those of
+    /// `self` when `other` has some; otherwise `self` keeps its own.
     ///
     /// C reads the navigation files one after the other (`readobsnav`,
     /// `src/postpos.c:749-770`, calls `readrnxt`, `src/rinex.c:1782-1809`) and each
