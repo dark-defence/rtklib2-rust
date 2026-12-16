@@ -143,14 +143,14 @@ pub enum SessionEvent {
 pub struct SessionStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// RAWX, SFRBX, RXM-RAW or RXM-SFRB messages whose payload does not decode, RXM-SFRB
-    /// messages of a PRN with no satellite, SBAS RXM-SFRB messages whose CRC does not
-    /// match, and subframes that the navigation decoder rejects.
+    /// The messages that
+    /// [`DecoderStats::bad_messages`](rtklib2_formats::ubx::decoder::DecoderStats::bad_messages)
+    /// counts.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
-    /// SFRBX and RXM-SFRB messages before the first epoch that were dropped (the queue was
-    /// full).
+    /// SFRBX and RXM-SFRB messages that waited for the first time and were dropped (the
+    /// queue was full).
     pub dropped_subframes: u64,
     /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
     pub rxm_raw_without_epoch: u64,
