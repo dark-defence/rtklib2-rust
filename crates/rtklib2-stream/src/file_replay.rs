@@ -642,12 +642,13 @@ mod tests {
 
     // Lines 852 and 866-867: at the target tick 2147483648 the loop stops at a record
     // with the tick 4294967295, the end tick, so the message is `end` and the clock is
-    // not set; the bytes up to its position are read.
+    // not set. The record is not the end of the time tag file: the limit is its
+    // position, not the size of the data file, which is longer (lines 864 and 874-875).
     #[test]
     fn record_with_the_end_tick_gives_end() {
         let dir = Temp::new("replay-end-tick");
         std::fs::create_dir_all(&dir.0).unwrap();
-        std::fs::write(dir.0.join("h.ubx"), &log()[..1984]).unwrap();
+        std::fs::write(dir.0.join("h.ubx"), &log()[..2976]).unwrap();
         let records = [(650, 992), (4_294_967_295, 1984)];
         std::fs::write(
             dir.0.join("h.ubx.tag"),
@@ -662,6 +663,42 @@ mod tests {
         assert_eq!(bytes, log()[..1984]);
         assert_eq!(stream.message().as_deref(), Some("end of file"));
         assert_clock(&clock, 2_147_483.648);
+    }
+
+    // Lines 852-864: while the target tick is below 2^31, a record with the end tick
+    // 4294967295 does not stop the loop, because `(int)(4294967295 - t)` is negative.
+    // The read goes on to the next record, which limits the read and sets the clock.
+    // The next read meets the end of the time tag file.
+    #[test]
+    fn end_tick_record_is_passed_while_the_compare_holds() {
+        let dir = Temp::new("replay-pass-end-tick");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("m.ubx"), &log()[..3968]).unwrap();
+        let records = [(650, 992), (4_294_967_295, 1984), (1650, 2976)];
+        std::fs::write(
+            dir.0.join("m.ubx.tag"),
+            tag_bytes(&records, PositionSize::Four),
+        )
+        .unwrap();
+        let clock = manual_clock(0);
+        let mut stream = open(&text_in(&dir, "m.ubx", "::T"), &clock);
+        let (sizes, _) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(stream.message().as_deref(), Some("T+0.0s"));
+        assert_clock(&clock, 0.650);
+        clock.advance(1000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [1984]);
+        assert_eq!(bytes, log()[992..2976]);
+        assert_eq!(stream.message().as_deref(), Some("T+1.0s"));
+        assert_clock(&clock, 1.650);
+        clock.advance(1000);
+        let (sizes, bytes) = read_blocks(stream.as_mut());
+        assert_eq!(sizes, [992]);
+        assert_eq!(bytes, log()[2976..3968]);
+        assert_eq!(stream.message().as_deref(), Some("end of file"));
+        // The end sets no time: 1.650 s and the 1000 ms of the manual clock.
+        assert_clock(&clock, 2.650);
     }
 
     // Lines 870 and 872: at the target tick 2147483648 the loop stops at the record
