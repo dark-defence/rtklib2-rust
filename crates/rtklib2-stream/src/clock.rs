@@ -7,13 +7,19 @@
 //! (`tickget`). Each [`StreamOptions`](crate::stream::StreamOptions) value carries a
 //! clock; its clones share it.
 //!
-//! Known difference KD-CK2: the origin of [`Clock::tick`]. C gives the milliseconds
-//! of the monotonic clock since boot (Linux and macOS, `src/rtkcmn.c` lines
-//! 2051-2052) or since the start of the system (Windows, line 2044). Here the tick
-//! is the UTC milliseconds since 1970 at the creation of the clock plus the
-//! monotonic time since then, cut to 32 bits. The ticks of a time tag file are
-//! differences of ticks, so they follow the same rule; only the start tick in the
-//! header of a written tag file has another value.
+//! Known difference KD-CK2: the source of [`Clock::tick`]. C on macOS reads the tick
+//! from `gettimeofday` (`src/rtkcmn.c` lines 2059-2060), as the define of
+//! `_POSIX_C_SOURCE` (line 146) hides `CLOCK_MONOTONIC_RAW` there: the whole UTC
+//! milliseconds since 1970 of the system clock, cut to 32 bits. The tick here is the
+//! same on Apple systems. Elsewhere C reads `CLOCK_MONOTONIC_RAW`, the time since
+//! boot (lines 2051-2052; Linux), or `timeGetTime`, the time since the start of the
+//! system (line 2044; Windows). There the tick here is the whole UTC milliseconds
+//! since 1970 at the creation of the clock plus the monotonic time of the Rust
+//! standard library since then, cut to 32 bits, so the start tick in the header of a
+//! written time tag file has another value. The ticks of the records are differences
+//! of ticks, as in C: on Linux both clocks skip a suspend of the system; on Windows
+//! the clock here counts a sleep of the system, and Microsoft does not say whether
+//! `timeGetTime` counts it.
 //!
 //! Known difference KD-CK3: C has one time offset for the whole program, and the
 //! close of each file stream resets it (`timereset` in `closefile_`, `src/stream.c`
@@ -26,9 +32,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rtklib2_core::time::Time;
-
-/// Milliseconds in one second.
-const MS_PER_SECOND: f64 = 1000.0;
 
 /// A clock with a time offset and a tick: C `timeget`, `timeset` and `tickget`.
 ///
@@ -50,8 +53,8 @@ struct ClockInner {
 enum Source {
     System {
         start: Instant,
-        /// UTC milliseconds since 1970 at the creation of the clock (tick origin).
-        start_ms: u64,
+        /// Whole UTC milliseconds since 1970 at the creation of the clock.
+        origin_ms: u64,
     },
     /// Time and tick move only when a test says so.
     #[cfg(test)]
@@ -68,7 +71,7 @@ impl Clock {
     pub fn system() -> Clock {
         Clock::from_source(Source::System {
             start: Instant::now(),
-            start_ms: tick_origin_ms(),
+            origin_ms: unix_ms(since_unix_epoch()),
         })
     }
 
@@ -111,15 +114,17 @@ impl Clock {
     }
 
     /// The tick in milliseconds. It wraps at 32 bits (C `tickget`, `src/rtkcmn.c`
-    /// line 2052). The origin is not the one of C: see KD-CK2 of the module doc.
+    /// line 2052). Its source is not the one of C on every system: see KD-CK2 of the
+    /// module doc.
     #[must_use]
     pub fn tick(&self) -> u32 {
         match &self.inner.source {
-            Source::System { start, start_ms } => {
-                let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-                // Cut to 32 bits on purpose: a tick wraps as in C.
-                start_ms.wrapping_add(elapsed) as u32
-            }
+            Source::System { start, origin_ms } => system_tick(
+                cfg!(target_vendor = "apple"),
+                *origin_ms,
+                start.elapsed(),
+                since_unix_epoch(),
+            ),
             #[cfg(test)]
             Source::Manual {
                 tick, elapsed_ms, ..
@@ -189,13 +194,37 @@ impl PartialEq for Clock {
     }
 }
 
-/// The origin of the tick: UTC milliseconds since 1970 at the creation of a clock
-/// (KD-CK2). The only place that fixes the origin.
-fn tick_origin_ms() -> u64 {
-    let now = system_time();
-    let secs = u64::try_from(now.secs()).unwrap_or(0);
-    secs.wrapping_mul(MS_PER_SECOND as u64)
-        .wrapping_add((now.frac() * MS_PER_SECOND) as u64)
+/// The time of the system clock since 1970-01-01 00:00:00 UTC; `None` before 1970.
+fn since_unix_epoch() -> Option<Duration> {
+    SystemTime::now().duration_since(UNIX_EPOCH).ok()
+}
+
+/// The whole milliseconds of `since_unix`, a time since 1970 (C
+/// `tv_sec*1000u+tv_usec/1000u`, `src/rtkcmn.c` line 2060, before the cut to 32
+/// bits), or 0 for `None`. The only place that makes the origin of a tick (KD-CK2).
+fn unix_ms(since_unix: Option<Duration>) -> u64 {
+    since_unix.map_or(0, |duration| {
+        u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+    })
+}
+
+/// The tick of a system clock (KD-CK2), cut to 32 bits as the `uint32_t` of C
+/// `tickget`: on Apple systems the whole milliseconds of `since_unix`, as C reads
+/// `gettimeofday` there; elsewhere `origin_ms` plus the whole milliseconds of
+/// `elapsed`.
+fn system_tick(
+    apple: bool,
+    origin_ms: u64,
+    elapsed: Duration,
+    since_unix: Option<Duration>,
+) -> u32 {
+    let ms = if apple {
+        unix_ms(since_unix)
+    } else {
+        origin_ms.wrapping_add(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+    };
+    // Cut to 32 bits on purpose: a tick wraps as in C.
+    ms as u32
 }
 
 /// The time of the system clock in UTC, with the fraction of the second.
@@ -210,7 +239,7 @@ fn tick_origin_ms() -> u64 {
 /// [`Time`] can take, with the resolution of the system clock.
 #[must_use]
 pub fn system_time() -> Time {
-    time_from_unix(SystemTime::now().duration_since(UNIX_EPOCH).ok())
+    time_from_unix(since_unix_epoch())
 }
 
 /// The time of `since_unix`, the time since 1970-01-01 00:00:00 UTC, or time 0 for
@@ -318,6 +347,37 @@ mod tests {
         let clock = Clock::manual(t0(), u32::MAX - 5);
         clock.advance(10);
         assert_eq!(clock.tick(), 4);
+    }
+
+    // The origin of a tick: whole milliseconds since 1970, cut down as C
+    // `tv_usec/1000u` (`src/rtkcmn.c` line 2060).
+    #[test]
+    fn unix_ms_is_whole_milliseconds() {
+        let since_unix = Duration::new(1_700_000_000, 750_999_999);
+        assert_eq!(unix_ms(Some(since_unix)), 1_700_000_000_750);
+        assert_eq!(unix_ms(None), 0);
+    }
+
+    // C `tickget` gives a `uint32_t` (`src/rtkcmn.c` line 2052): 1700000001000 ms is
+    // 3487919080 after the cut to 32 bits.
+    #[test]
+    fn system_tick_is_cut_to_32_bits() {
+        // Not Apple: the origin plus the whole milliseconds of the monotonic time.
+        let tick = system_tick(false, 1_700_000_000_750, Duration::from_millis(250), None);
+        assert_eq!(tick, 3_487_919_080);
+        let max = u64::from(u32::MAX);
+        assert_eq!(
+            system_tick(false, max - 5, Duration::from_millis(10), None),
+            4
+        );
+        assert_eq!(system_tick(false, 0, Duration::from_micros(1_999), None), 1);
+        // Apple: the system clock alone, as C `gettimeofday` (lines 2059-2060).
+        let at = Some(Duration::new(1_700_000_001, 0));
+        assert_eq!(
+            system_tick(true, 5, Duration::from_secs(9), at),
+            3_487_919_080
+        );
+        assert_eq!(system_tick(true, 5, Duration::from_secs(9), None), 0);
     }
 
     #[test]
