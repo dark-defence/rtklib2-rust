@@ -51,17 +51,22 @@
 //!   `Err`, the state `Error` and the error text in `message()`; each later `read` and
 //!   `write` gives `Err` of the same kind and text. A part of the bytes may be written
 //!   before the `Err`. C does not check its writes to a time tag file (lines 660-662,
-//!   933-941) and adds the record of a short write. The port gives `Err` when a write
-//!   to the tag file fails, also after the data were written, and a failed write of
-//!   the tag header is an open error with the name of the tag file.
+//!   933-941) or, in the margin of a swap, to the old file and its time tag file (lines
+//!   927 and 945-953), and adds the record of a short write. The port gives `Err` when
+//!   such a write fails, also after the data were written, and a failed write of the
+//!   tag header is an open error with the name of the tag file.
 //! - KD-S12: a failed open at a swap of an output file (`::S`): its data file, its time
 //!   tag file or its folder cannot be made. When the data file cannot be made, C writes
 //!   nothing at that write and at each later write (`src/stream.c` line 919) until a
 //!   write after the margin of the old file gives a swap name other than the failed one
-//!   (lines 760-768 and 911-917). When the time tag file cannot be made, C closes the
-//!   new data file but keeps its pointer (line 635), and the writes from then on use it
-//!   (undefined). The port gives `Err` at that write, the state `Error` and the error
-//!   text in `message()`, and each later `write` gives `Err`, as for KD-S9.
+//!   (lines 760-768 and 911-917). With `::T` the old time tag file stays the current
+//!   one after that failed open (line 624 returns before line 632) and closes with the
+//!   old file after the margin (line 782); the later swap takes it as its old file
+//!   (line 771) and closes it a second time in the same write (lines 915-916):
+//!   undefined. When the time tag file cannot be made, C closes the new data file but
+//!   keeps its pointer (line 635), and the writes from then on use it (undefined). The
+//!   port gives `Err` at that write, the state `Error` and the error text in
+//!   `message()`, and each later `write` gives `Err`, as for KD-S9.
 //! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
 //!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
 //!   Linux, 32-bit Android) `ftell` fails past 2 GiB, and each later tag record gets

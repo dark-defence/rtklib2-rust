@@ -34,8 +34,8 @@ const SECONDS_PER_HOUR: f64 = 3600.0;
 /// Seconds in a GPS week (C `src/stream.c` line 908).
 const SECONDS_PER_WEEK: f64 = 604_800.0;
 
-/// An output file that is open: its data file, its time tag file when it has one, and
-/// the tick of the open.
+/// An output file that is open: its data file, its time tag file when it has one, the
+/// tick of the open, and with `::S` its swap and the file before the last swap.
 #[derive(Debug)]
 pub(crate) struct OutputFile {
     /// The path with its keywords (C `file->path`).
@@ -162,6 +162,9 @@ impl OutputFile {
     /// it for reading (lines 669-674); here it is removed also when it cannot be read,
     /// and a folder of that name stays, where C may remove an empty one.
     ///
+    /// With `::S` the interval of the path and `swap_margin` give the swap of
+    /// [`OutputFile::write`]; the first write makes no swap (C lines 726 and 904).
+    ///
     /// # Errors
     ///
     /// [`Error::Open`] with the file name when the folder or the file cannot be made,
@@ -240,6 +243,10 @@ impl OutputFile {
         let tick = self.clock.tick();
         let wtime = self.clock.now().utc_to_gps();
         if let (Some(swap), Some(last)) = (self.swap, self.wtime) {
+            // Before the GPS origin (not at the start of a week) `to_gps_week` floors
+            // where C truncates (K4 of `Time::to_gps_week`). When the last write is
+            // there, both times of week are 604800 s higher than in C, so the steps
+            // differ from C when the interval does not divide a week.
             // Lines 906-908: both times of week count from the week of the last write.
             let (week1, tow1) = last.to_gps_week();
             let (week2, tow2) = wtime.to_gps_week();
