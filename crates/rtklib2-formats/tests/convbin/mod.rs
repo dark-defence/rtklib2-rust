@@ -2534,6 +2534,39 @@ pub fn epochs_apart(epochs: &[ObsEpoch]) -> bool {
         .all(|pair| pair[1].time - pair[0].time > DTTOL)
 }
 
+/// Premise P-S4: `rnx2rtkp` reads every epoch of a C observation file with time mark
+/// records. After a time mark record C reads the next epoch, and reads one more over it
+/// when its interval to the epoch before differs from the interval before by `DTTOL` or
+/// more (`readrnxobs`, `src/rinex.c:1149-1153`). The last time and interval start at 0
+/// (`1134`, `1138`) and follow each epoch that passes the time screen (`1176`, `1188`;
+/// the rule holds for a run with no time limit and no interval), so a mark before the
+/// first or the second epoch always drops one. A mark after the last epoch drops nothing.
+/// `marks` as in `ObsText::marks`. The rule is read from the C source, not run; two marks
+/// between the same two epochs give false here although C drops nothing, so the premise
+/// can skip a set that C reads in full, never the other way. A time that does not convert
+/// gives false. The reader of this library keeps every epoch (point 4 of K8 in
+/// `rtklib2_formats::rinex::obs`).
+pub fn reads_every_epoch(epochs: &[EpochText], marks: &[usize]) -> bool {
+    let Some(times) = epochs
+        .iter()
+        .map(|epoch| Time::from_calendar(epoch.calendar).ok())
+        .collect::<Option<Vec<Time>>>()
+    else {
+        return false;
+    };
+    marks.iter().enumerate().all(|(index, &place)| {
+        if place >= times.len() {
+            return true;
+        }
+        if place < 2 || marks[..index].contains(&place) {
+            return false;
+        }
+        let interval = times[place] - times[place - 1];
+        let before = times[place - 1] - times[place - 2];
+        (interval - before).abs() < DTTOL
+    })
+}
+
 /// Premise P-S3: no two records have the same satellite and the same whole seconds of
 /// `toe`. Then `uniqeph` removes no record and no two records have equal sort keys, so
 /// the store of C and the store of the library hold the same records in the same order.

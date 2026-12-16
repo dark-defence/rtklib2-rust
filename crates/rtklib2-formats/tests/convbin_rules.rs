@@ -15,9 +15,9 @@ use common::PosLine;
 use convbin::{
     DTTOL, GNAV_RECORD_VALUES, SppCounts, SppRule, WrittenSat, bdt_ttr_value, compare_spp_run,
     epochs_apart, glonass_health_kept, gps_index0_is_l1c, options_of, parse_nav_304,
-    qzss_fit_value, round_ephemeris, round_epoch_time, round_klobuchar, round_obs_value, run_spp,
-    same_code_choice, same_solution_time, sfrbx_premises, sisa_value, spp_epoch, stored_text,
-    unique_glonass_toe, unique_gps_toe, with_marks_of,
+    qzss_fit_value, reads_every_epoch, round_ephemeris, round_epoch_time, round_klobuchar,
+    round_obs_value, run_spp, same_code_choice, same_solution_time, sfrbx_premises, sisa_value,
+    spp_epoch, stored_text, unique_glonass_toe, unique_gps_toe, with_marks_of,
 };
 use convbin::{
     ION_DIGITS, MAXOBS, NAV_DIGITS, NFREQ, NavValue, RINEX_VERSION, SECOND_DECIMALS, SLOTS, TTOL,
@@ -4018,6 +4018,31 @@ fn with_marks_of_puts_the_marks_of_t1_into_t4() {
     assert_eq!(others, split_marks(&t4).1);
     let other_epochs = stored_text("ubx_20080526_304.obs");
     assert_eq!(with_marks_of(&t4, &other_epochs), None);
+}
+
+/// Source: the C lines of `reads_every_epoch` (`readrnxobs`, `src/rinex.c:1149-1153`),
+/// read, not run. The stored C file of t1 (marks at the places 3 and later, epochs 1 s
+/// apart) gives true; the stored C file of t3 (a mark before its second epoch) gives
+/// false. Made-up times: a mark before the last of 0, 1, 2, 4 s (interval 2 s after 1 s)
+/// gives false, a mark at the place 3 of 0, 1, 2, 3 s gives true.
+#[test]
+fn reads_every_epoch_follows_readrnxobs() {
+    let t1 = text_304(&stored_text("ubx_20080526_tm2_304.obs"));
+    assert!(reads_every_epoch(&t1.epochs, &t1.marks));
+    let t3 = text_304(&stored_text("ubx_20080526_tm2_ti.obs"));
+    assert!(!reads_every_epoch(&t3.epochs, &t3.marks));
+    let at = |seconds: &[f64]| -> Vec<convbin::EpochText> {
+        seconds
+            .iter()
+            .map(|second| convbin::EpochText {
+                calendar: [2021.0, 3.0, 4.0, 5.0, 6.0, *second],
+                satellites: Vec::new(),
+                fields: Vec::new(),
+            })
+            .collect()
+    };
+    assert!(!reads_every_epoch(&at(&[0.0, 1.0, 2.0, 4.0]), &[3]));
+    assert!(reads_every_epoch(&at(&[0.0, 1.0, 2.0, 3.0]), &[3]));
 }
 
 /// Rule W6: the record lines (template (d)), one case for each check.
