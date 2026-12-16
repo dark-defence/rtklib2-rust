@@ -4838,10 +4838,12 @@ Runs f1 to f5: file options of the file stream
     63: the start tick. Bytes 64 to 75: the start time, GPS time of the open (4 bytes
     seconds, 8 bytes fraction). This build reads the tick from gettimeofday
     (src/rtkcmn.c lines 2059-2060): on macOS the define of _POSIX_C_SOURCE (line 146)
-    hides the name CLOCK_MONOTONIC_RAW (line 2049). So the start tick is the start
-    time less 18 s (GPS time - UTC) in whole milliseconds since 1970, cut to 32 bits;
-    in both files it is equal to that value or 1 ms above it (C reads the time, then
-    the tick: lines 602-603).
+    hides the name CLOCK_MONOTONIC_RAW (line 2049). The define _DARWIN_C_SOURCE of
+    src/rtklib.h comes only after <time.h> is included (src/rtkcmn.c line 152), so it
+    does not show the name. So the start tick is the start time less 18 s (GPS time
+    minus UTC) in whole milliseconds since 1970, cut to 32 bits; in both files it is
+    equal to that value or 1 ms above it (C reads the time, then the tick: lines
+    602-603).
     Record positions: 0, 32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144.
     The first record comes from the write of 0 bytes that the server makes to each
     stream at its start (src/streamsvr.c lines 703-708), about 100 ms after the open
@@ -4850,9 +4852,12 @@ Runs f1 to f5: file options of the file stream
 
   Run f2: replay at 10 times the speed, swap each 36 s, margin 3 s (stop after 31 s)
     <bin>/str2str -in file://testdata/stream/ubx_20080526.ubx::T::x10 -out file://<out>/swap_%h%M%S.ubx::S=0.01 -out file://<out>/same_%h.ubx::S=0.01 -out file://<out>/tag_%M%S.ubx::T::S=0.01 -f 3
-    Status lines (in <out>.log) show the replay time: "2008/05/26 05:59:25" at the
-    start, then messages of the form "T+55.3s" (the values change by some 0.1 s from
-    run to run), last "2008/05/26 06:03:28" with "end".
+    Status lines (in <out>.log, one each 5 s: dispint, app/consapp/str2str/str2str.c
+    lines 295 and 450) show the replay time: "2008/05/26 05:59:25" at the start, then
+    messages of the form "T+55.3s" (the values change by some 0.1 s from run to run),
+    then "end". After the end C does not set the time (src/stream.c lines 866-873):
+    it goes on with the computer clock from 06:03:26.249, the time of the last record,
+    so the time of the last line depends on the stop.
     Files (size; first byte and end of their bytes in the input):
       swap_055924.ubx   40387        0   40387
       swap_060000.ubx   44811    33985   78796
