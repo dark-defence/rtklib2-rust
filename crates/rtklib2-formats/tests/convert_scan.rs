@@ -29,10 +29,10 @@ use convbin::{
     run_options, stored_text, written_files_of,
 };
 use local_record::{
-    Checked, LocalSet, RECORD_SYSTEM_ORDER, premise, rinex2_gnav_relative, rinex2_nav_relative,
-    rinex2_obs_relative, rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative,
-    rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative,
-    rinex3_obs_relative, rinex305_nav_relative, run_sets, ubx_log_relative,
+    Checked, LocalSet, rinex2_gnav_relative, rinex2_nav_relative, rinex2_obs_relative,
+    rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative, rinex3_nav_relative,
+    rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative, rinex3_obs_relative,
+    rinex305_nav_relative, run_sets, ubx_log_relative,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -393,8 +393,6 @@ fn default_options_are_the_defaults_of_convbin() {
 #[derive(Clone, Copy, PartialEq)]
 enum FileMatch {
     Equal,
-    /// Equal once the header line `APPROX POSITION XYZ` is left out of both.
-    ApproxOnly,
     /// The first difference, a fixed text of `difference_text`.
     Differs(&'static str),
     /// Pass 1 or pass 2 failed, or a C file cannot be read.
@@ -405,34 +403,12 @@ enum FileMatch {
 /// (`header_difference`, `obs_file_difference` and `nav_file_difference`).
 type Compare = fn(&str, &str) -> Option<(usize, &'static str)>;
 
-/// The text without the header line `APPROX POSITION XYZ`.
-fn without_approx(text: &str) -> String {
-    let mut in_header = true;
-    let mut kept: Vec<&str> = Vec::new();
-    for line in text.split('\n') {
-        let label = line.get(LABEL_AT..).unwrap_or("");
-        if in_header && label.starts_with(APPROX_POSITION_LABEL) {
-            continue;
-        }
-        if label.starts_with(END_LABEL) {
-            in_header = false;
-        }
-        kept.push(line);
-    }
-    kept.join("\n")
-}
-
-/// Compares `written` with `stored`. When they differ, the texts without the approximate
-/// position line are compared again: equal gives `ApproxOnly`, else the first difference
-/// of those texts is named.
+/// Compares `written` with `stored` by `compare`: `Equal`, or the first difference,
+/// named by `difference_text`.
 fn file_match(written: &str, stored: &str, compare: Compare) -> FileMatch {
-    if compare(written, stored).is_none() {
-        return FileMatch::Equal;
-    }
-    let (written, stored) = (without_approx(written), without_approx(stored));
-    match compare(&written, &stored) {
-        None => FileMatch::ApproxOnly,
-        Some((line, _)) => FileMatch::Differs(difference_text(&stored, line)),
+    match compare(written, stored) {
+        None => FileMatch::Equal,
+        Some((line, _)) => FileMatch::Differs(difference_text(stored, line)),
     }
 }
 
@@ -481,43 +457,6 @@ fn difference_text(c_text: &str, line: usize) -> &'static str {
         Some('C') => "differs in a line of system C",
         Some('I') => "differs in a line of system I",
         _ => "differs in another record line",
-    }
-}
-
-/// What the approximate position lines of a set of files show.
-#[derive(Clone, Copy, PartialEq)]
-enum ApproxCase {
-    /// No file differs only in the approximate position.
-    None,
-    /// The case of known difference KD-CS2 (`rtklib2_formats::convert::scan`): C uses an
-    /// SBAS satellite for the position, the port does not, and the run without SBAS
-    /// agrees.
-    KnownDifference,
-    /// A difference that KD-CS2 does not explain.
-    Unexplained,
-}
-
-/// Classifies `files` (the run is without SBAS, how the file compares) of one data set
-/// with `sbas_records` SBAS navigation records. KD-CS2 holds when every file that differs
-/// only in the approximate position is of a run with SBAS, at least one file is of a run
-/// without SBAS, every such file is equal and the set has SBAS records.
-fn approx_case(files: &[(bool, FileMatch)], sbas_records: u64) -> ApproxCase {
-    let only = |file: &&(bool, FileMatch)| file.1 == FileMatch::ApproxOnly;
-    if !files.iter().any(|file| only(&file)) {
-        return ApproxCase::None;
-    }
-    let all_with_sbas = files.iter().filter(only).all(|(without, _)| !*without);
-    let without_sbas: Vec<_> = files.iter().filter(|(without, _)| *without).collect();
-    let known = all_with_sbas
-        && !without_sbas.is_empty()
-        && without_sbas
-            .iter()
-            .all(|(_, matched)| *matched == FileMatch::Equal)
-        && sbas_records > 0;
-    if known {
-        ApproxCase::KnownDifference
-    } else {
-        ApproxCase::Unexplained
     }
 }
 
@@ -574,86 +513,19 @@ fn difference_text_names_the_label_and_the_line_kind() {
 }
 
 #[test]
-fn without_approx_drops_only_the_approximate_position_line() {
-    let text = made_up_file(1000.0);
-    let kept = without_approx(&text);
-    assert_eq!(kept.split('\n').count(), text.split('\n').count() - 1);
-    assert!(!kept.contains(APPROX_POSITION_LABEL));
-    assert!(kept.contains("MARKER NAME"));
-    // A line with that label after the header is a record line of some file: it stays.
-    let late = format!("{text}\n{}", labelled("1", APPROX_POSITION_LABEL));
-    assert!(without_approx(&late).contains(APPROX_POSITION_LABEL));
-}
-
-#[test]
-fn file_match_tells_equal_approximate_only_and_other_differences() {
+fn file_match_tells_equal_and_names_the_first_difference() {
     let stored = made_up_file(1000.0);
     let far = made_up_file(900_000_000.0);
     assert!(file_match(&stored, &stored, header_difference) == FileMatch::Equal);
-    assert!(file_match(&far, &stored, header_difference) == FileMatch::ApproxOnly);
+    assert!(
+        file_match(&far, &stored, header_difference)
+            == FileMatch::Differs("differs in the header line APPROX POSITION XYZ")
+    );
     let other = stored.replace("MARK ", "MARX ");
     assert!(
         file_match(&other, &stored, header_difference)
             == FileMatch::Differs("differs in another header line")
     );
-}
-
-/// The files of a run with SBAS and of a run without SBAS.
-const WITH_SBAS: bool = false;
-const WITHOUT_SBAS: bool = true;
-
-#[test]
-fn approx_case_none_without_an_approximate_only_file() {
-    let files = [
-        (WITH_SBAS, FileMatch::Equal),
-        (WITHOUT_SBAS, FileMatch::Equal),
-    ];
-    assert!(approx_case(&files, 5) == ApproxCase::None);
-}
-
-#[test]
-fn approx_case_known_difference_with_sbas_records_and_an_equal_run_without_sbas() {
-    let files = [
-        (WITH_SBAS, FileMatch::ApproxOnly),
-        (WITH_SBAS, FileMatch::Equal),
-        (WITHOUT_SBAS, FileMatch::Equal),
-    ];
-    assert!(approx_case(&files, 5) == ApproxCase::KnownDifference);
-}
-
-#[test]
-fn approx_case_needs_every_file_without_sbas_equal() {
-    let approx = [
-        (WITH_SBAS, FileMatch::ApproxOnly),
-        (WITHOUT_SBAS, FileMatch::ApproxOnly),
-    ];
-    assert!(approx_case(&approx, 5) == ApproxCase::Unexplained);
-    let differs = [
-        (WITH_SBAS, FileMatch::ApproxOnly),
-        (
-            WITHOUT_SBAS,
-            FileMatch::Differs("differs in another header line"),
-        ),
-    ];
-    assert!(approx_case(&differs, 5) == ApproxCase::Unexplained);
-}
-
-#[test]
-fn approx_case_needs_sbas_records() {
-    let files = [
-        (WITH_SBAS, FileMatch::ApproxOnly),
-        (WITHOUT_SBAS, FileMatch::Equal),
-    ];
-    assert!(approx_case(&files, 0) == ApproxCase::Unexplained);
-}
-
-#[test]
-fn approx_case_needs_a_run_without_sbas() {
-    let files = [
-        (WITH_SBAS, FileMatch::ApproxOnly),
-        (WITH_SBAS, FileMatch::Equal),
-    ];
-    assert!(approx_case(&files, 5) == ApproxCase::Unexplained);
 }
 
 /// One local run: its name, the RINEX version, the receiver options, whether SBAS is out
@@ -865,7 +737,6 @@ fn local_run_matches(
 fn class_text(matched: FileMatch) -> &'static str {
     match matched {
         FileMatch::Equal => "equal",
-        FileMatch::ApproxOnly => "differs only in the approximate position",
         FileMatch::Differs(text) => text,
         FileMatch::StepFailed => "a step failed",
     }
@@ -873,12 +744,10 @@ fn class_text(matched: FileMatch) -> &'static str {
 
 /// Compares every local run of the data set with its C files (`full` as in
 /// `local_run_matches`) and prints one `local run` line for each file. Every file must be
-/// equal or differ only in the approximate position. A difference only in the
-/// approximate position is the known difference KD-CS2 (`rtklib2_formats::convert::scan`)
-/// when `approx_case` says so: then the check stops with a premise that names it.
+/// equal.
 fn check_local_runs(set: &LocalSet, full: bool) -> Checked {
     let log_path = set.file(&ubx_log_relative(set.name()));
-    let mut files: Vec<(bool, FileMatch)> = Vec::new();
+    let mut all_equal = true;
     for run in local_runs(set.name()) {
         for (label, matched) in local_run_matches(set, &log_path, &run, full) {
             println!(
@@ -887,28 +756,11 @@ fn check_local_runs(set: &LocalSet, full: bool) -> Checked {
                 set.name(),
                 class_text(matched)
             );
-            files.push((run.without_sbas, matched));
+            all_equal &= matched == FileMatch::Equal;
         }
     }
-    assert!(
-        files
-            .iter()
-            .all(|(_, matched)| matches!(matched, FileMatch::Equal | FileMatch::ApproxOnly)),
-        "a file of a local run differs from C"
-    );
-    let sbas_at = RECORD_SYSTEM_ORDER
-        .iter()
-        .position(|system| *system == System::Sbas)
-        .unwrap_or_default();
-    let sbas_records = set.record().count("N08")[sbas_at];
-    match approx_case(&files, sbas_records) {
-        ApproxCase::None => Ok(()),
-        ApproxCase::KnownDifference => premise(
-            false,
-            "KD-CS2 the approximate position differs only with SBAS",
-        ),
-        ApproxCase::Unexplained => panic!("an approximate position differs from C"),
-    }
+    assert!(all_equal, "a file of a local run differs from C");
+    Ok(())
 }
 
 /// The headers that pass 1 gives for the local UBX log equal the headers of the local C
