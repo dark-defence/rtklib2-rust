@@ -61,6 +61,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use crate::Error;
+use crate::clock::Clock;
 use crate::file::FileStream;
 use crate::ntrip::NtripClientStream;
 use crate::path::{Direction, StreamPath, parse_file_path, without_user_part};
@@ -198,6 +199,11 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin.
     pub swap_margin: Duration,
+    /// Clock of the streams that share this value: clones share it. A file replay moves
+    /// it; file names, tag files and file swaps read it. C has one clock for the program
+    /// (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when they share
+    /// one clock.
+    pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
     /// every stream (`proxyaddr`, `strsetproxy`, lines 3163-3168); here each options
@@ -217,6 +223,7 @@ impl std::fmt::Debug for StreamOptions {
             .field("rate_window", &self.rate_window)
             .field("buffer_size", &self.buffer_size)
             .field("swap_margin", &self.swap_margin)
+            .field("clock", &self.clock)
             .field("proxy", &self.proxy.as_deref().map(without_user_part))
             .finish()
     }
@@ -232,6 +239,7 @@ impl Default for StreamOptions {
             rate_window: DEFAULT_RATE_WINDOW,
             buffer_size: DEFAULT_BUFFER_SIZE,
             swap_margin: DEFAULT_SWAP_MARGIN,
+            clock: Clock::system(),
             proxy: None,
         }
     }
@@ -633,6 +641,16 @@ mod tests {
         assert_eq!(options.proxy, None);
         // The defaults are over every limit: `checked` changes nothing.
         assert_eq!(options.clone().checked(), options);
+    }
+
+    #[test]
+    fn default_options_have_a_system_clock() {
+        let options = StreamOptions::default();
+        let near = (options.clock.now() - crate::clock::system_time()).abs();
+        assert!(near < 1.0, "{near}");
+        // Each default value has its own clock; a clone shares it.
+        assert_ne!(options, StreamOptions::default());
+        assert_eq!(options, options.clone());
     }
 
     fn ms(value: u64) -> Duration {
