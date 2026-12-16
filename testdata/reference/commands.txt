@@ -4886,3 +4886,121 @@ Facts of the runs (src/rtcm3.c at the reference commit)
   s2 -STA=611. The output equals d1 except the line "options: -STA=611".
   p4 -GL2X -RL1P -JL1Z -CL7I with RINEX 3.04. The RINEX 3 writer finds a field by its
      code, so the output equals d1 except the line "options: ...".
+
+
+25. Changed copies of the public UBX log with time messages and convbin runs
+
+This section holds changed copies of the public UBX log of section 19, with
+UBX-NAV-SOL and UBX-NAV-TIMEGPS frames put in, and the C output of convbin runs on
+them, for CI. Tool data only. The program, its build, the run time mask and the line
+templates are in section 10; the source log and the template of the runs are in
+section 19; this section says only what differs.
+
+Input
+  testdata/raw/ubx_20080526_nav.ubx
+  Source:   testdata/raw/ubx_20080526.ubx (section 19), a byte copy of
+            test/data/rcvraw/ubx_20080526.ubx at the reference commit.
+  License:  BSD 2-Clause (RTKLIB-EX), Copyright (c) 2007-2020, T. Takasu; the license
+            allows redistribution "with or without modification" when the notice is
+            kept (LICENSE file of this repository).
+  Changes:  a changed copy, not the data as recorded. It keeps every byte of the
+            source before its 81st UBX-RXM-RAW frame (class 02, id 10), so the first
+            80 epochs, and puts in 82 new frames: one UBX-NAV-TIMEGPS frame (01 20,
+            16 bytes) or UBX-NAV-SOL frame (01 06, 52 bytes) after each RXM-RAW frame
+            and after each of the first two UBX-RXM-SFRB frames (02 11). A new frame
+            takes the time of week and the week of the RXM-RAW frame before it, plus
+            a step; the tables PHASE, EXTRA and AFTER_SFRB of the script give the
+            frame of each place. C reads bytes 0 to 11 of these frames
+            (src/rcv/ublox.c lines 559 to 562 and 578 to 581).
+  Size:     88540 bytes
+  SHA-256:  b0106e8aa027e0a68d6bc9fdc8387eea4938bdb43f3cf1892a1a7c393fb4e6b6
+  Script:   Python 3 of the system (a tool, not a dependency; no file of it is in
+            Git). The text is between the lines "# script ubx_time begin" and
+            "# script ubx_time end" below. <out> is a new empty folder outside the
+            repository. The working folder is the repository root.
+              sed -n '/^    # script ubx_time begin$/,/^    # script ubx_time end$/p' testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/derive_ubx_time.py
+              python3 -I <out>/derive_ubx_time.py nav testdata/raw/ubx_20080526.ubx <out>/ubx_20080526_nav.ubx
+            The output has the size and the SHA-256 above (two runs give equal
+            files).
+    # script ubx_time begin
+    # Makes the two changed copies of the public UBX log for the tests of the
+    # UBX-NAV-SOL, UBX-NAV-TIMEGPS and UBX-TIM-TM2 decoders.
+    # Usage: derive_ubx_time.py nav|tm2 SOURCE OUTPUT
+    # The copy keeps the first EPOCHS frames of UBX-RXM-RAW (02 10) and every byte
+    # between them, and puts new frames after some of them. A new frame takes the
+    # time of week (ms) and the week of the RXM-RAW frame before it.
+    import struct, sys
+
+    def frame(cls, mid, payload):
+        body = bytes([cls, mid]) + struct.pack('<H', len(payload)) + payload
+        a = b = 0
+        for x in body:
+            a = (a + x) & 0xff
+            b = (b + a) & 0xff
+        return b'\xb5\x62' + body + bytes([a, b])
+
+    def nav(kind, flags, dms, ftow, dweek, itow, week):
+        head = struct.pack('<IiH', itow + dms, ftow, week + dweek)
+        if kind == 'TIMEGPS':  # 01 20: leap seconds 14, flags "valid", tAcc 0
+            return frame(0x01, 0x20, head + struct.pack('<bB', 14, flags) + bytes(4))
+        # 01 06: gpsFix 3, flags, 40 zero bytes
+        return frame(0x01, 0x06, head + struct.pack('<BB', 3, flags) + bytes(40))
+
+    def tm2(flags, dms, sub_ns, count, itow, week):
+        # channel 0, flags, count, rising week and ms (week + 1, ms + 777), falling
+        # week and ms, sub-ms parts (ns), accuracy 0
+        return frame(0x0d, 0x03, struct.pack('<BBHHHIIIII', 0, flags, count,
+                     week + 1, week, itow + 777, 0, itow + dms, sub_ns, 0))
+
+    # nav: rule of epoch k (from 0): PHASE[k % 8], or EXTRA[k] when k is in EXTRA.
+    PHASE = [('TIMEGPS', 0x01, 3001, 0, 0), ('TIMEGPS', 0x02, 3001, 0, 0),
+             ('TIMEGPS', 0x03, 1001, 0, 0), ('TIMEGPS', 0x07, 1001, 0, 0),
+             ('SOL', 0x04, 3001, 0, 0), ('SOL', 0x08, 3001, 0, 0),
+             ('SOL', 0x0C, 1001, 0, 0), ('SOL', 0x0D, 1001, 0, 0)]
+    EXTRA = {30: ('TIMEGPS', 0x03, 975, 1500000, 0),
+             38: ('TIMEGPS', 0x03, 977, -1500000, 0),
+             46: ('TIMEGPS', 0x03, 601, 400000, 0),
+             70: ('SOL', 0x0C, 1001, 0, -1)}
+    # nav: after the first and the second RXM-SFRB frame (02 11), time of epoch 0.
+    AFTER_SFRB = {0: ('TIMEGPS', 0x03, 2001, 0, 0), 1: ('SOL', 0x0C, 3001, 0, 0)}
+    # tm2: marks after epoch k: (flags, ms after the epoch, sub-ms ns, count).
+    MARKS = {2: [(0xCC, 301, 123456, 7)], 5: [(0x04, 401, 5000, 8)],
+             8: [(0x54, 501, 0, 9)], 11: [(0x4C, 201, 0, 10), (0x4C, 601, 0, 11)],
+             14: [(0x4C, 201, 0, 12), (0x40, 301, 0, 13)],
+             17: [(0x4C, -100000, 0, 14)], 20: [(0x5C, 15501, 0, 15)],
+             22: [(0x0C, 1501, 0, 16)]}
+
+    mode, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
+    EPOCHS = {'nav': 80, 'tm2': 24}[mode]
+    data = open(src, 'rb').read()
+    out = bytearray()
+    i = epoch = sfrb = 0
+    itow = week = 0
+    while i < len(data):
+        if data[i:i + 2] == b'\xb5\x62' and i + 6 <= len(data):
+            end = i + 8 + (data[i + 4] | data[i + 5] << 8)
+            if end <= len(data):
+                cls, mid = data[i + 2], data[i + 3]
+                if (cls, mid) == (0x02, 0x10):
+                    if epoch == EPOCHS:
+                        break
+                    itow, week = struct.unpack_from('<IH', data, i + 6)
+                    out += data[i:end]
+                    if mode == 'nav':
+                        out += nav(*EXTRA.get(epoch, PHASE[epoch % 8]), itow, week)
+                    else:
+                        for mark in MARKS.get(epoch, []):
+                            out += tm2(*mark, itow, week)
+                    epoch += 1
+                else:
+                    out += data[i:end]
+                    if (cls, mid) == (0x02, 0x11):
+                        if mode == 'nav' and sfrb in AFTER_SFRB:
+                            out += nav(*AFTER_SFRB[sfrb], itow, week)
+                        sfrb += 1
+                i = end
+                continue
+        out.append(data[i])
+        i += 1
+    open(dst, 'wb').write(bytes(out))
+    # script ubx_time end
