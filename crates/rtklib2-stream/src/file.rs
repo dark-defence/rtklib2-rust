@@ -74,6 +74,12 @@ pub(crate) fn create_with_folder(path: &str) -> io::Result<File> {
     File::create(path)
 }
 
+/// The name of the time tag file of a file: its open name and `.tag` (C `openfile_`,
+/// `src/stream.c` line 628).
+pub(crate) fn tag_name(name: &str) -> String {
+    format!("{name}.tag")
+}
+
 impl FileStream {
     /// Opens `path`. [`Direction::Input`] opens it read only. [`Direction::Output`]
     /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),

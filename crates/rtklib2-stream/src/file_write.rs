@@ -16,7 +16,7 @@ use rtklib2_formats::timetag::{PositionSize, TagHeader, TagRecord, encode_header
 
 use crate::Error;
 use crate::clock::Clock;
-use crate::file::{create_with_folder, open_name};
+use crate::file::{create_with_folder, open_name, tag_name};
 use crate::path::FilePath;
 
 /// The program name in the header of a time tag file (C `VER_RTKLIB`,
@@ -100,7 +100,7 @@ impl OutputFile {
             path: name.clone(),
             error,
         })?;
-        let tag_path = format!("{name}.tag");
+        let tag_path = tag_name(&name);
         let tag = if file.time_tag {
             let tag_error = |error| Error::Open {
                 path: tag_path.clone(),

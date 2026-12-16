@@ -116,7 +116,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header};
 
 use crate::Error;
-use crate::file::{FileId, file_id, open_name};
+use crate::file::{FileId, file_id, open_name, tag_name};
 use crate::path::{Direction, StreamPath};
 use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
 
@@ -336,7 +336,7 @@ fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
     if !file.time_tag {
         return input_time;
     }
-    let name = format!("{}.tag", open_name(&file.path, input_time));
+    let name = tag_name(&open_name(&file.path, input_time));
     let mut bytes = Vec::new();
     let read = File::open(name)
         .and_then(|tag| tag.take(ENCODED_HEADER_LEN as u64).read_to_end(&mut bytes));
@@ -386,7 +386,7 @@ fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Re
         // this order).
         let tag = match (role, file.time_tag) {
             (FileRole::Stream(0), false) => None,
-            (role, time_tag) => Some((tag_role(role), format!("{name}.tag"), time_tag)),
+            (role, time_tag) => Some((tag_role(role), tag_name(&name), time_tag)),
         };
         for (role, name, keep) in std::iter::once((role, name, true)).chain(tag) {
             let Some(id) = file_id(&name) else {
