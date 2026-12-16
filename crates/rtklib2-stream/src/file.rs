@@ -52,18 +52,14 @@ enum Handle {
 
 /// The name of a file at its open: `path` with the time keywords of `keyword_time` (C
 /// `reppath`, `src/stream.c` line 613). `%r` and `%b` stay as they are (empty rover and
-/// base, `src/rtkcmn.c` lines 3520-3521).
-///
-/// # Errors
-///
-/// [`Error::Open`] with `path` when `keyword_time` is out of the range of the keywords.
-pub(crate) fn open_name(path: &str, keyword_time: Time) -> Result<String, Error> {
+/// base, `src/rtkcmn.c` lines 3520-3521). C takes no time whose whole seconds are 0
+/// (line 3522): then the name is the text of `path`, also with time keywords (lines
+/// 3517 and 3543-3548; line 613 of `src/stream.c` does not test the result).
+pub(crate) fn open_name(path: &str, keyword_time: Time) -> String {
     let mut values = KeywordValues::default();
-    values.time = Some(keyword_time);
-    replace_keywords(path, &values).map_err(|error| Error::Open {
-        path: path.to_owned(),
-        error: io::Error::new(ErrorKind::InvalidInput, error.to_string()),
-    })
+    values.time = (keyword_time.secs() != 0).then_some(keyword_time);
+    // With no time only a time keyword gives an error; C then keeps the text.
+    replace_keywords(path, &values).unwrap_or_else(|_| path.to_owned())
 }
 
 /// Makes the folder of `path` when it is missing, then makes the file or empties an old
@@ -109,8 +105,8 @@ impl FileStream {
     ///
     /// # Errors
     ///
-    /// [`Error::Open`] with the file name when the name cannot be made, the file cannot
-    /// be opened, or the tag file cannot be made.
+    /// [`Error::Open`] with the file name when the folder or the file cannot be made or
+    /// opened, and with the name of the tag file when that cannot be made or written.
     pub(crate) fn open_with(
         file: &FilePath,
         direction: Direction,
@@ -119,7 +115,7 @@ impl FileStream {
     ) -> Result<FileStream, Error> {
         let handle = match direction {
             Direction::Input => {
-                let name = open_name(&file.path, keyword_time)?;
+                let name = open_name(&file.path, keyword_time);
                 let input = File::open(&name).map_err(|error| Error::Open { path: name, error })?;
                 Handle::Plain(input)
             }
@@ -325,6 +321,17 @@ mod tests {
 
     use super::*;
     use crate::stream::test_support::{Temp, assert_active_since};
+
+    // C `reppath` (`src/rtkcmn.c` lines 3517-3548) takes no time whose whole seconds
+    // are 0 and keeps the text of the path; one second later the keywords take 1970.
+    #[test]
+    fn open_name_keeps_the_text_at_time_zero() {
+        let zero = Time::from_parts(0, 0.5).unwrap();
+        assert_eq!(open_name("a_%Y.ubx", zero), "a_%Y.ubx");
+        assert_eq!(open_name("a_%r.ubx", zero), "a_%r.ubx");
+        let one = Time::from_parts(1, 0.0).unwrap();
+        assert_eq!(open_name("a_%Y.ubx", one), "a_1970.ubx");
+    }
 
     /// Made-up bytes with no repeat of a short period.
     fn sample(len: usize) -> Vec<u8> {

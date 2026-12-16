@@ -82,9 +82,9 @@ impl OutputFile {
     ///
     /// # Errors
     ///
-    /// [`Error::Open`] with the file name when the name cannot be made, or the folder or
-    /// the file cannot be made, and with the name of the tag file when that cannot be
-    /// made or written (C `tag open error`, line 633).
+    /// [`Error::Open`] with the file name when the folder or the file cannot be made,
+    /// and with the name of the tag file when that cannot be made or written (C
+    /// `tag open error`, line 633).
     pub(crate) fn open(
         file: &FilePath,
         clock: &Clock,
@@ -92,7 +92,7 @@ impl OutputFile {
     ) -> Result<OutputFile, Error> {
         let header_time = clock.now().utc_to_gps();
         let open_tick = clock.tick();
-        let name = open_name(&file.path, keyword_time)?;
+        let name = open_name(&file.path, keyword_time);
         let data = create_with_folder(&name).map_err(|error| Error::Open {
             path: name.clone(),
             error,
