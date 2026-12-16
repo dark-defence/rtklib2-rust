@@ -560,6 +560,141 @@ fn approx_case(files: &[(bool, FileMatch)], sbas_records: u64) -> ApproxCase {
     }
 }
 
+// Tests of the classifier of the local file comparisons. The texts are made up for the
+// test of the test code: they follow the layout of a 3.04 file (label at `LABEL_AT`) and
+// no run of the converter is involved.
+
+/// A header line: `text` in the data columns and `label` at `LABEL_AT`.
+fn labelled(text: &str, label: &str) -> String {
+    format!("{text:<width$}{label}", width = LABEL_AT)
+}
+
+/// A made-up file: a header of 6 lines, an epoch line, a record of system G, a record of
+/// system S with 4 lines, and a record of an unknown letter.
+fn made_up_file(x: f64) -> String {
+    let position = format!("{x:14.4}{:14.4}{:14.4}", 2000.0, 3000.0);
+    [
+        labelled("     3.04", "RINEX VERSION / TYPE"),
+        labelled(&position, "APPROX POSITION XYZ"),
+        labelled("  2008", "TIME OF FIRST OBS"),
+        labelled("  2008", "TIME OF LAST OBS"),
+        labelled("MARK", "MARKER NAME"),
+        labelled("", "END OF HEADER"),
+        "> 2008 05 26 06 00 00.0000000  0  1".to_string(),
+        "G01  20000000.000".to_string(),
+        "S120 2008 05 26 06 00 00 0.1D+00".to_string(),
+        "    0.1D+00 0.2D+00 0.3D+00".to_string(),
+        "    0.1D+00 0.2D+00 0.3D+00".to_string(),
+        "    0.1D+00 0.2D+00 0.3D+00".to_string(),
+        "X77 made up".to_string(),
+    ]
+    .join("\n")
+}
+
+#[test]
+fn difference_text_names_the_label_and_the_line_kind() {
+    let text = made_up_file(1000.0);
+    let cases = [
+        (0, "differs in the number of lines"),
+        (2, "differs in the header line APPROX POSITION XYZ"),
+        (3, "differs in the header line TIME OF FIRST OBS"),
+        (4, "differs in the header line TIME OF LAST OBS"),
+        (5, "differs in another header line"),
+        (6, "differs in another header line"),
+        (7, "differs in an epoch line"),
+        (8, "differs in a line of system G"),
+        (9, "differs in a line of system S"),
+        (11, "differs in a line of system S"),
+        (13, "differs in another record line"),
+    ];
+    for (line, want) in cases {
+        assert!(difference_text(&text, line) == want, "line {line}");
+    }
+}
+
+#[test]
+fn without_approx_drops_only_the_approximate_position_line() {
+    let text = made_up_file(1000.0);
+    let kept = without_approx(&text);
+    assert_eq!(kept.split('\n').count(), text.split('\n').count() - 1);
+    assert!(!kept.contains(APPROX_POSITION_LABEL));
+    assert!(kept.contains("MARKER NAME"));
+    // A line with that label after the header is a record line of some file: it stays.
+    let late = format!("{text}\n{}", labelled("1", APPROX_POSITION_LABEL));
+    assert!(without_approx(&late).contains(APPROX_POSITION_LABEL));
+}
+
+#[test]
+fn file_match_tells_equal_approximate_only_and_other_differences() {
+    let stored = made_up_file(1000.0);
+    let far = made_up_file(900_000_000.0);
+    assert!(file_match(&stored, &stored, header_difference) == FileMatch::Equal);
+    assert!(file_match(&far, &stored, header_difference) == FileMatch::ApproxOnly);
+    let other = stored.replace("MARK ", "MARX ");
+    assert!(
+        file_match(&other, &stored, header_difference)
+            == FileMatch::Differs("differs in another header line")
+    );
+}
+
+/// The files of a run with SBAS and of a run without SBAS.
+const WITH_SBAS: bool = false;
+const WITHOUT_SBAS: bool = true;
+
+#[test]
+fn approx_case_none_without_an_approximate_only_file() {
+    let files = [
+        (WITH_SBAS, FileMatch::Equal),
+        (WITHOUT_SBAS, FileMatch::Equal),
+    ];
+    assert!(approx_case(&files, 5) == ApproxCase::None);
+}
+
+#[test]
+fn approx_case_known_difference_with_sbas_records_and_an_equal_run_without_sbas() {
+    let files = [
+        (WITH_SBAS, FileMatch::ApproxOnly),
+        (WITH_SBAS, FileMatch::Equal),
+        (WITHOUT_SBAS, FileMatch::Equal),
+    ];
+    assert!(approx_case(&files, 5) == ApproxCase::KnownDifference);
+}
+
+#[test]
+fn approx_case_needs_every_file_without_sbas_equal() {
+    let approx = [
+        (WITH_SBAS, FileMatch::ApproxOnly),
+        (WITHOUT_SBAS, FileMatch::ApproxOnly),
+    ];
+    assert!(approx_case(&approx, 5) == ApproxCase::Unexplained);
+    let differs = [
+        (WITH_SBAS, FileMatch::ApproxOnly),
+        (
+            WITHOUT_SBAS,
+            FileMatch::Differs("differs in another header line"),
+        ),
+    ];
+    assert!(approx_case(&differs, 5) == ApproxCase::Unexplained);
+}
+
+#[test]
+fn approx_case_needs_sbas_records() {
+    let files = [
+        (WITH_SBAS, FileMatch::ApproxOnly),
+        (WITHOUT_SBAS, FileMatch::Equal),
+    ];
+    assert!(approx_case(&files, 0) == ApproxCase::Unexplained);
+}
+
+#[test]
+fn approx_case_needs_a_run_without_sbas() {
+    let files = [
+        (WITH_SBAS, FileMatch::ApproxOnly),
+        (WITH_SBAS, FileMatch::Equal),
+    ];
+    assert!(approx_case(&files, 5) == ApproxCase::Unexplained);
+}
+
 /// One local run: the RINEX version, the receiver options, and the C files with the kind
 /// of navigation file that each one is.
 struct LocalRun {
