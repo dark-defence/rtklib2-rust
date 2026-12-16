@@ -1,10 +1,13 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! SBAS messages in pass 2 of the converter: the line of the SBAS message log and the SBAS
-//! record of the navigation file. C: `convsbs`, `src/convrnx.c:1194-1241`.
+//! record of the navigation file. C: `convsbs`, `src/convrnx.c:1194-1241`. The replay of
+//! the approximate position in pass 1 (`convert::scan`) runs the same function with no
+//! output and no log, so its store takes the SBAS records as the C decoder store does.
 
 use std::io;
 
+use rtklib2_core::ephemeris::SbasEphemeris;
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
@@ -25,6 +28,14 @@ pub(crate) struct SbasState {
     pub(crate) log_count: usize,
 }
 
+impl SbasState {
+    /// The SBAS records of the decoder store, in the order of the C array `nav->seph`
+    /// ([`SbasNav::records`]).
+    pub(crate) fn records(&self) -> Vec<SbasEphemeris> {
+        self.nav.records().cloned().collect()
+    }
+}
+
 /// Writes one SBAS message: its line in the log and, for a new ephemeris of message type
 /// 9, the SBAS record. C: `convsbs`, `src/convrnx.c:1194-1241`, in its order: time of the
 /// message (`1202`); screen with start and end, tolerance 0.025 s and no interval
@@ -35,30 +46,31 @@ pub(crate) struct SbasState {
 /// in the options (`1225-1228`); with SBAS in the options, a new record of type 9
 /// ([`SbasNav::push`], `1230`) to the file of the version: version 3 the mixed file,
 /// version 2 the SBAS file (`1198`, `1232-1239`). An output of the kind that is not open
-/// writes and counts nothing.
+/// writes and counts nothing. Gives `true` when a new record entered the store (C
+/// `sbsupdatecorr` gives 9), also when no output takes it.
 pub(crate) fn convert_sbas(
     options: &ConvertOptions,
     targets: &mut [NavTarget<'_>],
     log: Option<&mut (dyn io::Write + '_)>,
     state: &mut SbasState,
     message: &SbasMessage,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     // The decoder gives a time of week inside a week (`gpst2time`, `src/rtkcmn.c:1676`).
     let Ok(time) = Time::from_gps_week(message.week, f64::from(message.tow)) else {
-        return Ok(());
+        return Ok(false);
     };
     if !screent(time, options.start, options.end, None) {
-        return Ok(()); // src/convrnx.c:1204
+        return Ok(false); // src/convrnx.c:1204
     }
     if is_handover_duplicate(time, state.guard, options.tolerance) {
-        return Ok(()); // src/convrnx.c:1207
+        return Ok(false); // src/convrnx.c:1207
     }
     state.guard = Some(time); // src/convrnx.c:1208
     let Some(satellite) = message.satellite() else {
-        return Ok(()); // src/convrnx.c:1218-1221
+        return Ok(false); // src/convrnx.c:1218-1221
     };
     if options.excluded.contains(&satellite) {
-        return Ok(()); // src/convrnx.c:1222
+        return Ok(false); // src/convrnx.c:1222
     }
     if let Some(log) = log {
         let mut line = String::new();
@@ -67,22 +79,22 @@ pub(crate) fn convert_sbas(
         state.log_count += 1; // src/convrnx.c:1225-1228
     }
     if !options.systems.contains(&System::Sbas) {
-        return Ok(()); // src/convrnx.c:1230
+        return Ok(false); // src/convrnx.c:1230
     }
     let Some(record) = state.nav.push(message) else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(kind) = navigation_kind(options.version, System::Sbas) else {
-        return Ok(());
+        return Ok(true);
     };
     let Some(target) = targets.iter_mut().find(|target| target.kind == kind) else {
-        return Ok(());
+        return Ok(true);
     };
     let mut text = String::new();
     write_sbas_ephemeris(&mut text, &target.header, &record)?;
     target.sink.write_all(text.as_bytes())?;
     target.count += 1; // src/convrnx.c:1234, 1238
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -328,5 +340,27 @@ mod tests {
             &[sent(108_024, 137)],
         );
         assert_eq!((found.log_count, found.navigation[0].1), (0, 1));
+    }
+
+    #[test]
+    fn the_result_says_whether_a_record_entered_the_store() {
+        // `sbsupdatecorr` gives 9 only for a new record (`1230`; `src/sbas.c:260-264`).
+        fn send(options: &ConvertOptions, state: &mut SbasState, message: &SbasMessage) -> bool {
+            convert_sbas(options, &mut [], None, state, message).unwrap()
+        }
+        let options = options(304);
+        let first = sent(108_024, 137);
+        let mut state = SbasState::default();
+        assert!(send(&options, &mut state, &first));
+        // The same ephemeris one second later: the same `t0`, no new record.
+        assert!(!send(&options, &mut state, &sent(108_025, 137)));
+        assert_eq!(state.records().len(), 1);
+        // Dropped by the screen (`1204`) or by the system test (`1230`).
+        let mut late = options.clone();
+        late.end = Some(at(108_000.0));
+        assert!(!send(&late, &mut SbasState::default(), &first));
+        let mut gps = options.clone();
+        gps.systems = Vec::from([System::Gps]);
+        assert!(!send(&gps, &mut SbasState::default(), &first));
     }
 }

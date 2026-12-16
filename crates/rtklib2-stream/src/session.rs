@@ -7,8 +7,8 @@
 //! navigation data that came before: a [`Solution`], or the typed reason why there is none.
 //! The session does no input or output itself: the caller reads a port and pushes the bytes.
 //!
-//! It joins the owners [`UbxDecoder`], [`Navigation`] and [`Spp`] and adds no decoding or
-//! positioning logic.
+//! It joins the owners [`UbxDecoder`], [`SbasNav`], [`Navigation`] and [`Spp`] and adds no
+//! decoding or positioning logic.
 //!
 //! # Events
 //!
@@ -29,10 +29,13 @@
 //!   the session, so it starts each epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
 //!
-//! The store keeps every record that it receives, except a duplicate of a held record
-//! (the rule of [`Navigation::insert`]), and removes no record to save memory: the group
-//! delay comes from the first record of a satellite that the store holds, so a removal
-//! would change a result. The store keeps every system, also when the options use GPS only.
+//! The store keeps every Kepler and GLONASS record that it receives, except a duplicate
+//! of a held record (the rule of [`Navigation::insert`]), and removes no record to save
+//! memory: the group delay comes from the first record of a satellite that the store
+//! holds, so a removal would change a result. The store keeps every system, also when the
+//! options use GPS only. SBAS records follow the store of the C server: [`SbasNav`] keeps
+//! the current and the previous record of each PRN (at most 78 records), and after each
+//! new record the store takes that list in its order ([`Navigation::replace_sbas`]).
 //!
 //! The rules of the routing are those of the test oracle `decode_ubx_log` of the tests of
 //! `rtklib2-formats` (the input loop of the C program `convbin`), except the limit of the
@@ -52,16 +55,23 @@
 //! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`), RXM-RAW
 //! too (`src/rcv/ublox.c:328-331`); SFRBX goes to the decoder of its system
 //! (`src/rcv/ublox.c:1200-1217`), GPS RXM-SFRB goes to the subframe store
-//! (`src/rcv/ublox.c:1297-1304`).
+//! (`src/rcv/ublox.c:1297-1304`). For an SBAS message `update_sbs`
+//! (`src/rtksvr.c:223-239`) calls `sbsupdatecorr` on the store of the server, which holds
+//! `NSATSBS*2` records (`src/rtksvr.c:819-825`), for every PRN when `sbassatsel` is 0 (the
+//! default, `src/rtkcmn.c:211`).
 //!
 //! Known differences from C `rtksvr`:
 //!
 //! * LD1 The GPS week of a subframe comes from the receiver time. C gets it from the
 //!   computer clock (`adjgpsweek`, `src/rtkcmn.c:2029-2034`).
-//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case).
-//! * LD3 The store keeps every record, except a duplicate of a held record. C keeps a
-//!   current and a previous record of each satellite (`src/rtksvr.c:188-199`). So
-//!   `select` can find an older record that C has dropped.
+//! * LD2 Same as KD-UD1 of [`UbxDecoder`] (its `rtksvr` case). For SBAS this reaches the
+//!   solution: a message of type 9 that waits for the first time gives a record here; C
+//!   decodes it with time 0 (`src/sbas.c:912`, `src/rcv/ublox.c:1177`) and gets no record
+//!   that `selseph` takes, so with SBAS in the systems an epoch here can use that
+//!   satellite before the next message of type 9 of its PRN, and C cannot.
+//! * LD3 The store keeps every Kepler and GLONASS record, except a duplicate of a held
+//!   record. C keeps a current and a previous record of each satellite
+//!   (`src/rtksvr.c:188-199`). So `select` can find an older record that C has dropped.
 //! * LD4 The group delay is the one of the first record received. C takes the one of the
 //!   current record (`gettgd`, `src/pntpos.c:89-92`). For GLONASS it is the same: C
 //!   takes `dtaun` of the current record of the slot (`gettgd`, `src/pntpos.c:82-86`, on
@@ -106,6 +116,7 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::navmsg::sbas::SbasNav;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
 pub use rtklib2_formats::ubx::decoder::EARLY_SUBFRAME_LIMIT;
 use rtklib2_formats::ubx::decoder::UbxDecoder;
@@ -121,7 +132,8 @@ use rtklib2_formats::ubx::{Frame, ReaderStats};
 pub enum SessionEvent {
     /// The navigation decoder gave a new ephemeris record of this satellite. The store
     /// adds it with the rule of [`Navigation::insert`] (GLONASS:
-    /// [`Navigation::insert_glonass`]): a duplicate of a held record is not added.
+    /// [`Navigation::insert_glonass`]): a duplicate of a held record is not added. For SBAS
+    /// the event comes when [`SbasNav::push`] gives a new record of message type 9.
     Ephemeris {
         /// The satellite of the record.
         satellite: Satellite,
@@ -159,6 +171,7 @@ pub struct SessionStats {
 pub struct UbxSppSession {
     decoder: UbxDecoder,
     navigation: Navigation,
+    sbas: SbasNav,
     spp: Spp,
 }
 
@@ -168,6 +181,7 @@ impl UbxSppSession {
         UbxSppSession {
             decoder: UbxDecoder::new(),
             navigation: Navigation::new(Vec::new(), None),
+            sbas: SbasNav::new(),
             spp: Spp::new(options),
         }
     }
@@ -237,6 +251,15 @@ impl UbxSppSession {
                 let satellite = ephemeris.satellite;
                 self.navigation.insert_glonass(ephemeris);
                 out.push(SessionEvent::Ephemeris { satellite });
+            }
+            NavEvent::SbasMessage(message) => {
+                if let Some(record) = self.sbas.push(&message) {
+                    self.navigation
+                        .replace_sbas(self.sbas.records().cloned().collect());
+                    out.push(SessionEvent::Ephemeris {
+                        satellite: record.satellite,
+                    });
+                }
             }
             // `NavEvent` is `#[non_exhaustive]` and lives in another crate, so the match
             // needs this arm. A variant that is added later is ignored until an arm for

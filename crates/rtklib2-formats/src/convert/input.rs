@@ -37,16 +37,17 @@
 //!   Output bytes can differ in two cases. First, an input ends while the times differ:
 //!   the next input starts the decoder with another time (`src/convrnx.c:322`), so its
 //!   SBAS messages and GLONASS records before its first epoch or NAV message get other
-//!   times (time of week of the SBAS log line, `tof` of the SBAS and GLONASS records);
-//!   with `-ts` or `-te`, whether an input is read at all can differ too (C `mask`,
-//!   `src/convrnx.c:777`, `1399`: its data and its `log:` comment line). Second, the
-//!   first time of the stream (`str->tstart`, `src/convrnx.c:298-300`) differs, because
-//!   its frame on one side is such a frame: pass 2 starts the decoder with it
-//!   (`src/convrnx.c:1357`), with the same effect on the messages before the first epoch
-//!   or NAV message, and the time keywords of the output paths take it
-//!   (`src/convrnx.c:1343`). With `-ts` the stream starts at `ts` - 1 s on both sides
-//!   (`src/convrnx.c:1325`) and the first message sets the first time the same way on
-//!   both sides, so the second case needs no `-ts`.
+//!   times (time of week of the SBAS log line, `tof` of the SBAS and GLONASS records,
+//!   and, through the screen of `convsbs` (`src/convrnx.c:1204`), the SBAS records
+//!   that the approximate position uses); with `-ts` or `-te`, whether an input is
+//!   read at all can differ too (C `mask`, `src/convrnx.c:777`, `1399`: its data and
+//!   its `log:` comment line). Second, the first time of the stream (`str->tstart`,
+//!   `src/convrnx.c:298-300`) differs, because its frame on one side is such a frame:
+//!   pass 2 starts the decoder with it (`src/convrnx.c:1357`), with the same effect on
+//!   the messages before the first epoch or NAV message, and the time keywords of the
+//!   output paths take it (`src/convrnx.c:1343`). With `-ts` the stream starts at
+//!   `ts` - 1 s on both sides (`src/convrnx.c:1325`) and the first message sets the
+//!   first time the same way on both sides, so the second case needs no `-ts`.
 
 use std::io::{self, Read};
 
