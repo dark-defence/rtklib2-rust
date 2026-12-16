@@ -67,7 +67,6 @@ struct Swap {
 /// The file before the last swap, open while the margin runs (C `fp_tmp`,
 /// `fp_tag_tmp`).
 #[derive(Debug)]
-#[expect(dead_code, reason = "the writes of the margin read these fields")]
 struct OldFile {
     data: File,
     tag: Option<TagFile>,
@@ -252,8 +251,21 @@ impl OutputFile {
         self.data.write_all(bytes)?;
         self.position += bytes.len() as u64;
         self.wtime = Some(wtime); // line 924
+        if let Some(old) = &mut self.old {
+            // Lines 926-930: the old file gets the same bytes while the margin runs.
+            old.data.write_all(bytes)?;
+            old.position += bytes.len() as u64;
+        }
+        let tick = tick.wrapping_sub(self.open_tick);
         if let Some(tag) = &mut self.tag {
-            tag.record(tick.wrapping_sub(self.open_tick), self.position)?;
+            tag.record(tick, self.position)?;
+        }
+        if let Some(old) = &mut self.old
+            && let Some(tag) = &mut old.tag
+        {
+            // C writes the tick of the new file to the old tag file too (`src/stream.c`
+            // lines 932 and 945).
+            tag.record(tick, old.position)?;
         }
         Ok(bytes.len())
     }
