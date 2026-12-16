@@ -5004,3 +5004,79 @@ Input
         i += 1
     open(dst, 'wb').write(bytes(out))
     # script ubx_time end
+
+Runs
+  Date of the runs: 2026-12-16. Platform: as section 3. Program: build of
+  section 10 ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The
+  working folder is the repository root. The programs are called by absolute path.
+  <bin> and <out> are as in section 10. The input path is exactly the path written
+  below: convbin writes it into the header lines "log:". With -o, -n and -s given,
+  convbin makes no other output name. n3 and n4 run on a cut of the copy (tail, from
+  byte 917 and from byte 991, counted from 1): the cut of n3 starts with the first
+  UBX-RXM-SFRB frame (SBAS PRN 129), the cut of n4 with the second one (SBAS PRN
+  137). The cuts are not stored.
+
+  n1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/ubx_20080526_nav.obs -n <out>/ubx_20080526_nav.nav -s <out>/ubx_20080526_nav.sbs testdata/raw/ubx_20080526_nav.ubx
+  n2  <bin>/convbin -r ubx -v 3.04 -od -os -oi -te 2008/05/26 05:59:49 -o <out>/n2.obs -n <out>/n2.nav -s <out>/ubx_20080526_nav_n2.sbs testdata/raw/ubx_20080526_nav.ubx
+  n3  tail -c +917 testdata/raw/ubx_20080526_nav.ubx > <out>/cut1.ubx
+      <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/n3.obs -n <out>/n3.nav -s <out>/ubx_20080526_nav_n3.sbs <out>/cut1.ubx
+  n4  tail -c +991 testdata/raw/ubx_20080526_nav.ubx > <out>/cut2.ubx
+      <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/n4.obs -n <out>/n4.nav -s <out>/ubx_20080526_nav_n4.sbs <out>/cut2.ubx
+
+Stored files (size in bytes, SHA-256 of the stored copy; the run time of each RINEX
+file is the time of the first run)
+  ubx_20080526_nav.obs       66101   1284a5fc8a9fe4dcb14c3678acfea6de605f85d7b29904213d0fc127a369263e
+  ubx_20080526_nav.nav       12033   b423fc260833b52d4effd86e2b20ffa29f9ffa4f94a8eaa4396a305eb26f3eda
+  ubx_20080526_nav.sbs       12480   554e5ed93404c4bc1af4f5f45c7196010e9d697cde9302e2c5f4286ac724fdc1
+  ubx_20080526_nav_n2.sbs     3520   cf34a113efc1d61f08f11c1df049f29136eed06c2d981d846166d6e7c0a69a9a
+  ubx_20080526_nav_n3.sbs    12480   66ddee8e45b3ec3f7b2cbed4aba2b7664569c3963bc6eb677a9f57ef6608205a
+  ubx_20080526_nav_n4.sbs    12560   62d73a3a543a4be945b46068b80618a92a32136f7be26fbe64310405c3151435
+  Not stored: the RINEX files of n2 to n4, the cuts and the logs of the runs.
+
+Status lines. As in section 19 (O, N, S):
+  n1  2008/05/26 05:59:25-05/26 06:00:44: O=80 N=20 S=156
+  n2  2008/05/26 05:59:25-05/26 05:59:48: O=24 S=44
+  n3  2008/05/26 05:59:26-05/26 06:00:44: O=79 N=20 S=156
+  n4  2008/05/26 05:59:26-05/26 06:00:44: O=79 N=20 S=157
+n2 writes no navigation record, so convbin removes its navigation file
+(src/convrnx.c lines 1429 to 1431).
+
+Run time. As in section 19: a second run of n1 gives RINEX files equal to the stored
+ones after the sed command of section 10 (cmp status 0); the logs have no run time and
+are equal byte for byte. The files have only LF line ends.
+
+GPS week. As in section 19 (week 1481): a run gives the stored bytes while the clock of
+the computer is before GPS week 2504.
+
+Line templates. As u1 in section 19.
+
+Facts of the runs (src/rcv/ublox.c, src/convrnx.c and src/sbas.c at the reference commit)
+  n1 The observation file equals the one of the first 80 epochs of the source log
+     after the run time mask and the header line "log:": these frames change no
+     observation. NAV-TIMEGPS with valid 0x01 or 0x02 and NAV-SOL with flags 0x04 or
+     0x08 set no time (src/rcv/ublox.c lines 562 and 581); 0x03, 0x07, 0x0C and 0x0D
+     set it (lines 563 and 582). The SBAS messages after such a frame take its time;
+     RXM-SFRB cuts it to whole seconds (src/sbas.c line 914), so the time of week of
+     a log line and the tof of an SBAS record (S29, S37) can be one or two seconds
+     later than in a run on the source log. fTOW counts: 975 ms and 1.5 ms after
+     epoch 30 give the next second, 977 ms less 1.5 ms after epoch 38 do not (fTOW
+     larger than a receiver sends, so that no time lies on the 1 ms grid of iTOW). A
+     week one less after epoch 70 puts the time 604800 s back, and the hand-over
+     guard of convsbs (src/convrnx.c line 1207) drops the SBAS messages that are
+     older than the last one it took; the frame after the second RXM-SFRB frame (3 s
+     after epoch 0) does the same for the SBAS messages after epoch 1.
+  n2 The NAV-SOL frame after the epoch 05:59:47.999 gives the time 05:59:49.000.
+     The next message of type 1 or more, a GPS ephemeris, sets the stream time to it
+     (src/convrnx.c lines 283 to 284), and the end test (line 1408) stops the run
+     before convnav: no navigation record. The same 24 epochs give 9 records with no
+     NAV frame.
+  n3 The first frame is an SBAS RXM-SFRB frame. C has no time yet and gives no SBAS
+     message (src/sbas.c line 912). The next frame, a NAV-TIMEGPS frame, gives the
+     time 05:59:27.000; the next SBAS message has this time, sets the stream time and
+     so the start time of pass 2 (src/convrnx.c lines 283 to 284 and 298 to 300).
+     Pass 2 gives this time to the first SBAS frame at the file open (line 322): the
+     first two lines of the log are of week 1481, second 107967, PRN 129 and 137.
+  n4 The first frame is the second SBAS RXM-SFRB frame. The NAV-SOL frame after it
+     sets the time, but no message of type 1 or more follows before the next epoch,
+     so the start time of pass 2 is that epoch (05:59:25.999): the first line of the
+     log is of second 107966, PRN 137.
