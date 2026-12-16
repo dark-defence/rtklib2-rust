@@ -33,10 +33,9 @@
 //! of a held record (the rule of [`Navigation::insert`]), and removes no record to save
 //! memory: the group delay comes from the first record of a satellite that the store
 //! holds, so a removal would change a result. The store keeps every system, also when the
-//! options use GPS only.
-//! SBAS records follow the store of the C server: [`SbasNav`] keeps the current and the
-//! previous record of each PRN (at most 78 records), and after each new record the store
-//! takes that list in its order ([`Navigation::replace_sbas`]).
+//! options use GPS only. SBAS records follow the store of the C server: [`SbasNav`] keeps
+//! the current and the previous record of each PRN (at most 78 records), and after each
+//! new record the store takes that list in its order ([`Navigation::replace_sbas`]).
 //!
 //! The rules of the routing are those of the test oracle `decode_ubx_log` of the tests of
 //! `rtklib2-formats` (the input loop of the C program `convbin`), except the limit of the
@@ -52,14 +51,14 @@
 //! `SOLQ_NONE` (`src/rtksvr.c:730-738`). The store of the server keeps a current and a
 //! previous record of each satellite (`update_eph`, `src/rtksvr.c:188-199`) and copies
 //! the ionosphere parameters at each message (`update_ionutc`, `src/rtksvr.c:251`).
-//! For an SBAS message `update_sbs` (`src/rtksvr.c:223-239`) calls `sbsupdatecorr` on the
-//! store of the server, which holds `NSATSBS*2` records (`src/rtksvr.c:819-825`), for
-//! every PRN when `sbassatsel` is 0 (the default, `src/rtkcmn.c:211`).
 //! `update_obs` sorts the observations of each epoch by satellite (`sortobs`,
 //! `src/rtksvr.c:175`). RAWX with week 0 gives no epoch (`src/rcv/ublox.c:403-406`), RXM-RAW
 //! too (`src/rcv/ublox.c:328-331`); SFRBX goes to the decoder of its system
 //! (`src/rcv/ublox.c:1200-1217`), GPS RXM-SFRB goes to the subframe store
-//! (`src/rcv/ublox.c:1297-1304`).
+//! (`src/rcv/ublox.c:1297-1304`). For an SBAS message `update_sbs`
+//! (`src/rtksvr.c:223-239`) calls `sbsupdatecorr` on the store of the server, which holds
+//! `NSATSBS*2` records (`src/rtksvr.c:819-825`), for every PRN when `sbassatsel` is 0 (the
+//! default, `src/rtkcmn.c:211`).
 //!
 //! Known differences from C `rtksvr`:
 //!
