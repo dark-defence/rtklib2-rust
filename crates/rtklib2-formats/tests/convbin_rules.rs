@@ -15,9 +15,9 @@ use common::PosLine;
 use convbin::{
     DTTOL, GNAV_RECORD_VALUES, SppCounts, SppRule, WrittenSat, bdt_ttr_value, compare_spp_run,
     epochs_apart, glonass_health_kept, gps_index0_is_l1c, options_of, parse_nav_304,
-    qzss_fit_value, round_ephemeris, round_epoch_time, round_klobuchar, round_obs_value, run_spp,
-    same_code_choice, same_solution_time, sfrbx_premises, sisa_value, spp_epoch,
-    unique_glonass_toe, unique_gps_toe,
+    qzss_fit_value, reads_every_epoch, round_ephemeris, round_epoch_time, round_klobuchar,
+    round_obs_value, run_spp, same_code_choice, same_solution_time, sfrbx_premises, sisa_value,
+    spp_epoch, stored_text, unique_glonass_toe, unique_gps_toe, with_marks_of,
 };
 use convbin::{
     ION_DIGITS, MAXOBS, NAV_DIGITS, NFREQ, NavValue, RINEX_VERSION, SECOND_DECIMALS, SLOTS, TTOL,
@@ -1110,6 +1110,41 @@ fn parse_obs_211_v5_event_flag() {
         "V5",
         "the event flag is not 0",
     );
+}
+
+/// Rule V8: the time mark records of the C file of run t2, 2.11, 24 epochs
+/// (`testdata/reference/ubx_20080526_tm2_211.obs`; section 25 of
+/// `testdata/reference/commands.txt`). The marks stand before the epochs 3, 6, 10, 12
+/// (after the record of the mark of count 1 comes its comment line) and 22, and after the
+/// last epoch with the comment joined and an empty line (`src/rinex.c:2453`, `2461`,
+/// `2593`): the source is the C file. The made-up cases (`changed`): a count of 2, and a
+/// count of 1 with no comment line.
+#[test]
+fn parse_obs_211_v8_time_marks() {
+    let parsed = text_of(&stored_text("ubx_20080526_tm2_211.obs"));
+    assert_eq!(parsed.epochs.len(), 24);
+    assert_eq!(parsed.marks, Vec::from([3, 6, 10, 12, 22, 24]));
+    let epoch = " 21 03 04 05 06 07.5000000  0 13G01";
+    // The mark line as C prints it: the second `%11.7f`, blank padded.
+    let mark = |count: &str| format!(" 21 03 04 05 06  7.0000000  5{count}\n{epoch}");
+    assert_rule(
+        &changed(epoch, &mark("  2")),
+        "V8",
+        "the count is not 0 or 1",
+    );
+    assert_rule(
+        &changed(epoch, &mark("  1")),
+        "V8",
+        "the comment line of the mark is missing",
+    );
+    // `%11.7f` never pads with 0: the second 7 is `  7.0000000`, not ` 07.0000000`.
+    let zero_padded = " 21 03 04 05 06 07.0000000  5  0\n".to_string() + epoch;
+    assert_rule(
+        &changed(epoch, &zero_padded),
+        "V8",
+        "the second is not d.ddddddd or dd.ddddddd",
+    );
+    assert_eq!(text_of(&changed(epoch, &mark("  0"))).marks.len(), 1);
 }
 
 /// Rule V6: the satellite codes. A count of 0, a count that is not the number of codes,
@@ -3925,6 +3960,112 @@ fn parse_obs_304_w5_event_flag() {
         "W5",
         "the event flag is not 0",
     );
+}
+
+/// Rule W8: the time mark records of the C files of the runs t1 (24 epochs), t4 (24
+/// epochs) and t3 (12 epochs), 3.04 (`testdata/reference/ubx_20080526_tm2_304.obs`,
+/// `_sort.obs`, `_ti.obs`; section 25 of `testdata/reference/commands.txt`): the source is
+/// the C files. The made-up case (`changed_304`): a count of 2.
+#[test]
+fn parse_obs_304_w8_time_marks() {
+    let t1 = text_304(&stored_text("ubx_20080526_tm2_304.obs"));
+    assert_eq!(t1.epochs.len(), 24);
+    assert_eq!(t1.marks, Vec::from([3, 6, 10, 12, 22, 24]));
+    let t4 = text_304(&stored_text("ubx_20080526_tm2_sort.obs"));
+    assert_eq!(t4.epochs.len(), 24);
+    assert_eq!(t4.marks, Vec::from([23]));
+    let t3 = text_304(&stored_text("ubx_20080526_tm2_ti.obs"));
+    assert_eq!(t3.epochs.len(), 12);
+    assert_eq!(t3.marks, Vec::from([1, 3, 5, 6, 11, 12]));
+    let epoch = "> 2021 03 04 05 06 07.5000000  0  3";
+    // The mark line as C prints it: the second `%11.7f`, blank padded.
+    let mark = |second: &str, count: &str| format!("> 2021 03 04 05 06{second}  5{count}\n{epoch}");
+    let bad_count = mark("  7.0000000", "  2");
+    assert_rule_304(
+        &changed_304(epoch, &bad_count),
+        "W8",
+        "the count is not 0 or 1",
+    );
+    // `%11.7f` never pads with 0: the second 7 is `  7.0000000`, not ` 07.0000000`.
+    assert_rule_304(
+        &changed_304(epoch, &mark(" 07.0000000", "  0")),
+        "W8",
+        "the second is not d.ddddddd or dd.ddddddd",
+    );
+    let good = text_304(&changed_304(epoch, &mark("  7.0000000", "  0")));
+    assert_eq!(good.marks.len(), 1);
+}
+
+/// The lines after `END OF HEADER` of a 3.04 text, split in two: the lines of the time
+/// mark records (the mark line and its comment line) and all the other lines. A mark line
+/// starts with `>` and has the flag 5 at column 31; it has the count (columns 32 to 34) of
+/// comment lines after it (`src/rinex.c:2438-2462`).
+fn split_marks(text: &str) -> (Vec<String>, Vec<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.trim_end().ends_with("END OF HEADER"))
+        .unwrap()
+        + 1;
+    let (mut marks, mut others) = (Vec::new(), Vec::new());
+    let mut index = start;
+    while index < lines.len() {
+        let is_mark = lines[index].starts_with('>') && lines[index].as_bytes()[31] == b'5';
+        let size = if is_mark {
+            1 + lines[index][32..35].trim().parse::<usize>().unwrap()
+        } else {
+            1
+        };
+        let target = if is_mark { &mut marks } else { &mut others };
+        target.extend(lines[index..index + size].iter().map(|l| l.to_string()));
+        index += size;
+    }
+    (marks, others)
+}
+
+/// Source: the C files of the runs t1 and t4 (`testdata/reference/ubx_20080526_tm2_304.obs`
+/// and `_sort.obs`), and the C file of the run on the log with no time mark
+/// (`testdata/reference/ubx_20080526_304.obs`). With the marks of a text in its own text,
+/// the result is that text (`t1` with `t1`). With the marks of t1 in t4, the result
+/// differs from t4 (C moves the marks at the sort), has the mark records of t1 in order and
+/// the other lines of t4. Two texts with other epoch lines give `None`.
+#[test]
+fn with_marks_of_puts_the_marks_of_t1_into_t4() {
+    let t1 = stored_text("ubx_20080526_tm2_304.obs");
+    let t4 = stored_text("ubx_20080526_tm2_sort.obs");
+    assert_eq!(with_marks_of(&t1, &t1).as_deref(), Some(t1.as_str()));
+    let mixed = with_marks_of(&t4, &t1).expect("the epochs of t1 and t4 are the same");
+    assert_ne!(mixed, t4);
+    let (marks, others) = split_marks(&mixed);
+    assert_eq!(marks, split_marks(&t1).0);
+    assert_eq!(others, split_marks(&t4).1);
+    let other_epochs = stored_text("ubx_20080526_304.obs");
+    assert_eq!(with_marks_of(&t4, &other_epochs), None);
+}
+
+/// Source: the C lines of `reads_every_epoch` (`readrnxobs`, `src/rinex.c:1149-1153`),
+/// read, not run. The stored C file of t1 (marks at the places 3 and later, epochs 1 s
+/// apart) gives true; the stored C file of t3 (a mark before its second epoch) gives
+/// false. Made-up times: a mark before the last of 0, 1, 2, 4 s (interval 2 s after 1 s)
+/// gives false, a mark at the place 3 of 0, 1, 2, 3 s gives true.
+#[test]
+fn reads_every_epoch_follows_readrnxobs() {
+    let t1 = text_304(&stored_text("ubx_20080526_tm2_304.obs"));
+    assert!(reads_every_epoch(&t1.epochs, &t1.marks));
+    let t3 = text_304(&stored_text("ubx_20080526_tm2_ti.obs"));
+    assert!(!reads_every_epoch(&t3.epochs, &t3.marks));
+    let at = |seconds: &[f64]| -> Vec<convbin::EpochText> {
+        seconds
+            .iter()
+            .map(|second| convbin::EpochText {
+                calendar: [2021.0, 3.0, 4.0, 5.0, 6.0, *second],
+                satellites: Vec::new(),
+                fields: Vec::new(),
+            })
+            .collect()
+    };
+    assert!(!reads_every_epoch(&at(&[0.0, 1.0, 2.0, 4.0]), &[3]));
+    assert!(reads_every_epoch(&at(&[0.0, 1.0, 2.0, 3.0]), &[3]));
 }
 
 /// Rule W6: the record lines (template (d)), one case for each check.

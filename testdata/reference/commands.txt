@@ -5174,11 +5174,11 @@ Runs u12 and u13 (approximate position with and without SBAS satellites)
 
 25. Changed copies of the public UBX log with time messages and convbin runs
 
-This section holds changed copies of the public UBX log of section 19, with
-UBX-NAV-SOL and UBX-NAV-TIMEGPS frames put in, and the C output of convbin runs on
-them, for CI. Tool data only. The program, its build, the run time mask and the line
-templates are in section 10; the source log and the template of the runs are in
-section 19; this section says only what differs.
+This section holds changed copies of the public UBX log of section 19, with UBX-NAV-SOL
+and UBX-NAV-TIMEGPS frames or with UBX-TIM-TM2 frames put in, and the C output of
+convbin runs on them, for CI. Tool data only. The program, its build, the run time mask
+and the line templates are in section 10; the source log and the template of the runs
+are in section 19; this section says only what differs.
 
 Input
   testdata/raw/ubx_20080526_nav.ubx
@@ -5207,14 +5207,14 @@ Input
             The output has the size and the SHA-256 above (two runs give equal
             files).
     # script ubx_time begin
-    # Makes a changed copy of the public UBX log for the tests of the
-    # UBX-NAV-SOL and UBX-NAV-TIMEGPS decoders.
-    # Usage: derive_ubx_time.py nav SOURCE OUTPUT
+    # Makes the two changed copies of the public UBX log for the tests of the
+    # UBX-NAV-SOL, UBX-NAV-TIMEGPS and UBX-TIM-TM2 decoders.
+    # Usage: derive_ubx_time.py nav|tm2 SOURCE OUTPUT
     # The copy keeps the first EPOCHS frames of UBX-RXM-RAW (02 10) and every byte
     # between them, and puts new frames after some of them. A new frame takes the
     # time of week (ms) and the week of the RXM-RAW frame before it.
     import struct, sys
-
+    
     def frame(cls, mid, payload):
         body = bytes([cls, mid]) + struct.pack('<H', len(payload)) + payload
         a = b = 0
@@ -5222,14 +5222,20 @@ Input
             a = (a + x) & 0xff
             b = (b + a) & 0xff
         return b'\xb5\x62' + body + bytes([a, b])
-
+    
     def nav(kind, flags, dms, ftow, dweek, itow, week):
         head = struct.pack('<IiH', itow + dms, ftow, week + dweek)
         if kind == 'TIMEGPS':  # 01 20: leap seconds 14, flags "valid", tAcc 0
             return frame(0x01, 0x20, head + struct.pack('<bB', 14, flags) + bytes(4))
         # 01 06: gpsFix 3, flags, 40 zero bytes
         return frame(0x01, 0x06, head + struct.pack('<BB', 3, flags) + bytes(40))
-
+    
+    def tm2(flags, dms, sub_ns, count, ch, itow, week):
+        # channel (EXTINT input), flags, count, rising week and ms (5 ms after the
+        # falling edge, same week), falling week and ms, sub-ms parts (ns), accuracy 0
+        return frame(0x0d, 0x03, struct.pack('<BBHHHIIIII', ch, flags, count,
+                     week, week, itow + dms + 5, 0, itow + dms, sub_ns, 0))
+    
     # nav: rule of epoch k (from 0): PHASE[k % 8], or EXTRA[k] when k is in EXTRA.
     PHASE = [('TIMEGPS', 0x01, 3001, 0, 0), ('TIMEGPS', 0x02, 3001, 0, 0),
              ('TIMEGPS', 0x03, 1001, 0, 0), ('TIMEGPS', 0x07, 1001, 0, 0),
@@ -5241,8 +5247,17 @@ Input
              70: ('SOL', 0x0C, 1001, 0, -1)}
     # nav: after the first and the second RXM-SFRB frame (02 11), time of epoch 0.
     AFTER_SFRB = {0: ('TIMEGPS', 0x03, 2001, 0, 0), 1: ('SOL', 0x0C, 3001, 0, 0)}
+    # tm2: marks after epoch k: (flags, ms after the epoch, sub-ms ns, count,
+    # channel).
+    MARKS = {2: [(0xCC, 301, 123456, 7, 0)], 5: [(0x04, 401, 5000, 8, 0)],
+             8: [(0x74, 501, 0, 9, 0)],
+             11: [(0x4C, 201, 0, 10, 0), (0x4C, 601, 0, 11, 1)],
+             14: [(0x4C, 201, 0, 12, 0), (0xC8, 301, 0, 13, 1)],
+             17: [(0x4C, -100000, 0, 14, 0)], 20: [(0x4C, 15501, 0, 15, 0)],
+             22: [(0x0C, 1501, 0, 16, 0)]}
+    
     mode, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
-    EPOCHS = {'nav': 80}[mode]
+    EPOCHS = {'nav': 80, 'tm2': 24}[mode]
     data = open(src, 'rb').read()
     out = bytearray()
     i = epoch = sfrb = 0
@@ -5257,12 +5272,16 @@ Input
                         break
                     itow, week = struct.unpack_from('<IH', data, i + 6)
                     out += data[i:end]
-                    out += nav(*EXTRA.get(epoch, PHASE[epoch % 8]), itow, week)
+                    if mode == 'nav':
+                        out += nav(*EXTRA.get(epoch, PHASE[epoch % 8]), itow, week)
+                    else:
+                        for mark in MARKS.get(epoch, []):
+                            out += tm2(*mark, itow, week)
                     epoch += 1
                 else:
                     out += data[i:end]
                     if (cls, mid) == (0x02, 0x11):
-                        if sfrb in AFTER_SFRB:
+                        if mode == 'nav' and sfrb in AFTER_SFRB:
                             out += nav(*AFTER_SFRB[sfrb], itow, week)
                         sfrb += 1
                 i = end
@@ -5272,16 +5291,37 @@ Input
     open(dst, 'wb').write(bytes(out))
     # script ubx_time end
 
+  testdata/raw/ubx_20080526_tm2.ubx
+  Source:   as testdata/raw/ubx_20080526_nav.ubx.
+  License:  as testdata/raw/ubx_20080526_nav.ubx.
+  Changes:  a changed copy, not the data as recorded. It keeps every byte of the
+            source before its 25th UBX-RXM-RAW frame, so the first 24 epochs, and puts
+            in 10 UBX-TIM-TM2 frames (0d 03, 28 bytes) after the RXM-RAW frames of
+            some epochs (table MARKS of the script): the input (EXTINT 0 or 1), the
+            flags, the falling edge as the time of week and the week of the RXM-RAW
+            frame before it plus a step, and a rising edge 5 ms after it, which C does
+            not use (src/rcv/ublox.c lines 1346 to 1357). No receiver sent these
+            frames: the script makes them. The flags use only values of the u-blox
+            interface descriptions (time base 0, 1 or 2; UBX-22008968 R01, 3.19.1).
+            Some times are not what a receiver sends: a falling edge 100 s before its
+            epoch, falling edges 1.5 s and 15.5 s after their epoch, and a UTC time
+            that holds the GPS time (so 14 s late). They reach the parts of convbin
+            for a mark far from its epoch and for a mark after the epoch.
+  Size:     25960 bytes
+  SHA-256:  ea4af5fd334f5ada850f4661e6331d9c2e567b5ec891edc8074f8299a9b4babf
+  Script:   as above, mode tm2:
+              python3 -I <out>/derive_ubx_time.py tm2 testdata/raw/ubx_20080526.ubx <out>/ubx_20080526_tm2.ubx
+
 Runs
   Date of the runs: 2026-12-16. Platform: as section 3. Program: build of
   section 10 ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The
   working folder is the repository root. The programs are called by absolute path.
   <bin> and <out> are as in section 10. The input path is exactly the path written
-  below: convbin writes it into the header lines "log:". With -o, -n and -s given,
-  convbin makes no other output name. n3 and n4 run on a cut of the copy (tail, from
-  byte 917 and from byte 991, counted from 1): the cut of n3 starts with the first
-  UBX-RXM-SFRB frame (SBAS PRN 129), the cut of n4 with the second one (SBAS PRN
-  137). The cuts are not stored.
+  below: convbin writes it into the header lines "log:". With -o and -n given (and -s
+  in n1 to n4), convbin makes no other output name. n3 and n4 run on a cut of the copy
+  (tail, from byte 917 and from byte 991, counted from 1): the cut of n3 starts with
+  the first UBX-RXM-SFRB frame (SBAS PRN 129), the cut of n4 with the second one (SBAS
+  PRN 137). The cuts are not stored.
 
   n1  <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/ubx_20080526_nav.obs -n <out>/ubx_20080526_nav.nav -s <out>/ubx_20080526_nav.sbs testdata/raw/ubx_20080526_nav.ubx
   n2  <bin>/convbin -r ubx -v 3.04 -od -os -oi -te 2008/05/26 05:59:49 -o <out>/n2.obs -n <out>/n2.nav -s <out>/ubx_20080526_nav_n2.sbs testdata/raw/ubx_20080526_nav.ubx
@@ -5289,6 +5329,13 @@ Runs
       <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/n3.obs -n <out>/n3.nav -s <out>/ubx_20080526_nav_n3.sbs <out>/cut1.ubx
   n4  tail -c +991 testdata/raw/ubx_20080526_nav.ubx > <out>/cut2.ubx
       <bin>/convbin -r ubx -v 3.04 -od -os -oi -o <out>/n4.obs -n <out>/n4.nav -s <out>/ubx_20080526_nav_n4.sbs <out>/cut2.ubx
+
+  t1  <bin>/convbin -r ubx -v 3.04 -o <out>/ubx_20080526_tm2_304.obs -n <out>/t1.nav testdata/raw/ubx_20080526_tm2.ubx
+  t2  <bin>/convbin -r ubx -v 2.11 -o <out>/ubx_20080526_tm2_211.obs -n <out>/t2.nav testdata/raw/ubx_20080526_tm2.ubx
+  t3  <bin>/convbin -r ubx -v 3.04 -ti 2 -o <out>/ubx_20080526_tm2_ti.obs -n <out>/t3.nav testdata/raw/ubx_20080526_tm2.ubx
+  t4  <bin>/convbin -r ubx -v 3.04 -sortsats -o <out>/ubx_20080526_tm2_sort.obs -n <out>/t4.nav testdata/raw/ubx_20080526_tm2.ubx
+  t5  <bin>/convbin -r ubx -v 3.04 -te 2008/05/26 05:59:41 -o <out>/t5.obs -n <out>/t5.nav testdata/raw/ubx_20080526_tm2.ubx
+  t6  <bin>/convbin -r ubx -v 3.04 -te 2008/05/26 05:59:38 -o <out>/t6.obs -n <out>/t6.nav testdata/raw/ubx_20080526_tm2.ubx
 
 Stored files (size in bytes, SHA-256 of the stored copy; the run time of each RINEX
 file is the time of the first run)
@@ -5298,24 +5345,43 @@ file is the time of the first run)
   ubx_20080526_nav_n2.sbs     3520   cf34a113efc1d61f08f11c1df049f29136eed06c2d981d846166d6e7c0a69a9a
   ubx_20080526_nav_n3.sbs    12480   66ddee8e45b3ec3f7b2cbed4aba2b7664569c3963bc6eb677a9f57ef6608205a
   ubx_20080526_nav_n4.sbs    12560   62d73a3a543a4be945b46068b80618a92a32136f7be26fbe64310405c3151435
-  Not stored: the RINEX files of n2 to n4, the cuts and the logs of the runs.
+  ubx_20080526_tm2_211.obs   11952   9aada9e161e61209f3ca634ec665af8ef24146b363debfd4ee448d52f1beaa8b
+  ubx_20080526_tm2_304.obs   12951   68221f5b35a347bf44bcdf5e54558b04a6bcba0a2dd2a1e5fe41f4876342cff3
+  ubx_20080526_tm2_sort.obs  12609   3a32e603d4bef6c78f16c75c5edb58accf9490e28adbcf34877418799f01cf35
+  ubx_20080526_tm2_ti.obs     7596   79642cd5d4d81e0fb97a5238a05323e9005bc8b39f54d8c7c63bf090902ae74c
+  Not stored: the RINEX files of n2 to n4, the navigation files of t1 to t4, the output
+  of t5 and t6, the cuts and the logs of the runs.
 
-Status lines. As in section 19 (O, N, S):
+Status lines. As in section 19 (O, N, S). T is n[10], the count of epochs that convobs
+gave to the writer with the event flag 5 (src/convrnx.c lines 1088 to 1090):
   n1  2008/05/26 05:59:25-05/26 06:00:44: O=80 N=20 S=156
   n2  2008/05/26 05:59:25-05/26 05:59:48: O=24 S=44
   n3  2008/05/26 05:59:26-05/26 06:00:44: O=79 N=20 S=156
   n4  2008/05/26 05:59:26-05/26 06:00:44: O=79 N=20 S=157
-n2 writes no navigation record, so convbin removes its navigation file
+  t1  2008/05/26 05:59:25-05/26 05:59:48: O=24 N=9 T=8
+  t2  2008/05/26 05:59:25-05/26 05:59:48: O=24 N=9 T=8
+  t3  2008/05/26 05:59:26-05/26 05:59:48: O=12 N=9 T=8
+  t4  2008/05/26 05:59:25-05/26 05:59:48: O=24 N=9 T=8
+  t5  2008/05/26 05:59:25-05/26 05:59:40: O=16 T=4
+  t6  2008/05/26 05:59:25-05/26 05:59:37: O=13 T=5
+n2, t5 and t6 write no navigation record, so convbin removes their navigation files
 (src/convrnx.c lines 1429 to 1431).
 
-Run time. As in section 19: a second run of n1 gives RINEX files equal to the stored
-ones after the sed command of section 10 (cmp status 0); the logs have no run time and
-are equal byte for byte. The files have only LF line ends.
+Run time. As in section 19: a second run of n1 and of t1 to t4 gives RINEX files equal
+to the stored ones after the sed command of section 10 (cmp status 0); the logs have no
+run time and are equal byte for byte. The files have only LF line ends.
 
 GPS week. As in section 19 (week 1481): a run gives the stored bytes while the clock of
 the computer is before GPS week 2504.
 
-Line templates. As u1 in section 19.
+Line templates. As u1 (version 3.04) and u2 (version 2.11) in section 19, with the
+observation types C1C L1C (C1 L1 for t2). Time mark record (src/rinex.c lines 2438 to
+2462): version 3.04 "> %04.0f %02.0f %02.0f %02.0f %02.0f%11.7f  %d%3d", version 2.11
+" %02d %02.0f %02.0f %02.0f %02.0f%11.7f  %d%3d"; the flag 5 in column 32 (3.04) or 29
+(2.11), the count 0 for a valid time, 1 for a time that is not valid. The second is
+blank padded (%11.7f). With the count 1 the line " Time mark is not valid" follows
+(%-60.60s%-20s, label COMMENT, line 2461); in version 2.11 after the records of an
+epoch it joins the mark line and an empty line follows (lines 2453 and 2593).
 
 Facts of the runs (src/rcv/ublox.c, src/convrnx.c and src/sbas.c at the reference commit)
   n1 The observation file equals the one of the first 80 epochs of the source log
@@ -5346,3 +5412,35 @@ Facts of the runs (src/rcv/ublox.c, src/convrnx.c and src/sbas.c at the referenc
      sets the time, but no message of type 1 or more follows before the next epoch,
      so the start time of pass 2 is that epoch (05:59:25.999): the first line of the
      log is of second 107966, PRN 137.
+  t1 The 10 TIM-TM2 messages give 7 marks that reach an epoch and 6 records
+     (src/rinex.c lines 2438 to 2462). A record stands before the epoch line when the
+     epoch is not before the mark (line 2509), else after the records of the epoch
+     (line 2588). Of two marks between two epochs (one of input 0, one of input 1)
+     the second wins (src/rcv/ublox.c line 1352); a message with no new falling edge
+     (a new rising edge only) drops the mark (line 1357); C does not read the input
+     number. Time base 2 (UTC) adds 14 s (lines 1349 to 1350), time bases 0 and 1 add
+     nothing. A mark with the bit "time" not set has the count 1 and the comment line
+     " Time mark is not valid" (line 2461). The mark 100 s before its epoch gives no
+     record (line 2445) and is counted. The mark line prints the second blank padded
+     (%11.7f, line 2458), the epoch line zero padded (%010.7f, line 2521):
+     "06 00  0.5000000". T=8: the 7 marks and 1 count with no record. Pass 1 ends with
+     the event flag of the last TIM-TM2 message (5), pass 2 keeps it (init_raw resets
+     the count and the data of raw->obs, not its flag: src/rcvraw.c lines 1351 and 1356;
+     src/convrnx.c lines 1371 to 1372), and its event time is 0, so the first epoch of
+     pass 2 counts a mark and writes no record.
+  t2 RINEX 2.11. The last mark comes after the last epoch and has the count 1: the
+     comment joins the mark line, and an empty line ends the file (src/rinex.c lines
+     2453, 2461 and 2593).
+  t3 -ti 2. A mark waits over the epochs that the screen drops (src/convrnx.c line
+     1057 returns before line 1092).
+  t4 -sortsats. The sort moves the first slot of the observation data, which holds
+     the mark (src/convrnx.c lines 1083 to 1085), and no decoder writes the mark of
+     another slot: C writes 1 record, the time 05:59:39.2 of a mark that a later
+     message dropped, before the epoch 05:59:47.999. T=8 as t1. The library writes
+     here the mark of the last TIM-TM2 message, as without -sortsats (known difference
+     KD-CW3 of rtklib2_formats::convert::write).
+  t5 -te 2008/05/26 05:59:41. Pass 1 stops at the epoch 05:59:40.999; the last
+     TIM-TM2 message before it has no new falling edge, so pass 2 starts with the flag
+     0: T=4 with 4 records.
+  t6 -te 2008/05/26 05:59:38. The last TIM-TM2 message of pass 1 has a new falling
+     edge: T=5 with 4 records.

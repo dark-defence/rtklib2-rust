@@ -5,8 +5,8 @@
 //! has one owner, `common::LOCAL_TEST_NAME`.
 //!
 //! The test reads the sources like `public_text` does: a walk by `std::fs`, no `git` call
-//! and no child process. It reads every `.rs` file below `crates` (folders named `target`
-//! are skipped), in sorted order, and leaves this file out. A line whose trimmed text
+//! and no child process. It reads every `.rs` file that `common::walk` finds below
+//! `crates`, in sorted order, and leaves this file out. A line whose trimmed text
 //! starts with `#[ignore` is an ignore attribute. Later lines whose trimmed text starts
 //! with `#[` or `//` are skipped; the next line must start with `fn ` after trimming, and
 //! it gives the test name. Each hit prints as `path:line: tag text`. The rules:
@@ -22,24 +22,18 @@
 //!   `.rs` file in its places; the bare name in a comment is not enough.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 mod common;
 
-use common::LOCAL_TEST_NAME;
+use common::{
+    ATTRIBUTE_START, COMMENT_START, CRATES_DIR, IGNORE_START, LOCAL_TEST_NAME, is_rust_source,
+    root, walk,
+};
 
 /// This file. Its table and its unit tests hold ignore attributes as text, so it is not
 /// read.
 const THIS_FILE: &str = "crates/rtklib2/tests/ignored_tests.rs";
-
-/// Folder that is walked for Rust sources.
-const CRATES_DIR: &str = "crates";
-
-/// Folder name that the walk never enters (build output).
-const SKIPPED_DIR: &str = "target";
-
-/// Start of an ignore attribute, as a trimmed line.
-const IGNORE_START: &str = "#[ignore";
 
 /// Start of an ignore attribute that has a reason.
 const IGNORE_WITH_REASON: &str = "#[ignore = \"";
@@ -55,12 +49,6 @@ const IGNORE_WORD: &str = "ignore";
 
 /// End of an attribute, as the end of a trimmed line.
 const ATTRIBUTE_END: &str = "]";
-
-/// Start of an attribute, as a trimmed line.
-const ATTRIBUTE_START: &str = "#[";
-
-/// Start of a comment, as a trimmed line.
-const COMMENT_START: &str = "//";
 
 /// Start of a test function, as a trimmed line.
 const FN_START: &str = "fn ";
@@ -126,38 +114,10 @@ impl Hit {
     }
 }
 
-/// Workspace root, as in the other tests of this crate.
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-}
-
-/// Adds the `.rs` files below `rel` (a path with `/`) to `out`. A folder that cannot be
-/// read fails the test.
-fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
-    let dir = root.join(rel);
-    let entries =
-        fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot read folder {}: {e}", dir.display()));
-    for entry in entries {
-        let entry = entry.expect("folder entry");
-        let is_dir = entry.file_type().expect("file type").is_dir();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let child = format!("{rel}/{name}");
-        if is_dir {
-            if name != SKIPPED_DIR {
-                walk(root, &child, out);
-            }
-        } else if name.ends_with(".rs") {
-            out.push(child);
-        }
-    }
-}
-
 /// The sorted sources below `crates` as pairs of path and text, this file left out.
 fn read_sources(root: &Path) -> Vec<(String, String)> {
     let mut paths = Vec::new();
-    walk(root, CRATES_DIR, &mut paths);
+    walk(root, CRATES_DIR, is_rust_source, &mut paths);
     paths.retain(|p| p != THIS_FILE);
     paths.sort();
     paths
