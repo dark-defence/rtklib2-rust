@@ -732,6 +732,7 @@ impl ByteStream for NtripClientStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::collections::VecDeque;
     use std::io::ErrorKind;
 
@@ -839,7 +840,8 @@ mod tests {
     /// (bytes, `Ok` with no bytes for a close, or an error).
     type Arrival = (Duration, std::io::Result<Vec<u8>>);
 
-    /// More reads than any test makes: a loop that does not end fails the test.
+    /// More reads or clock reads than any test makes: a loop that does not end fails the
+    /// test.
     const READ_LIMIT: usize = 1000;
 
     /// A socket for the tests with its own clock, so no test depends on the speed of
@@ -854,6 +856,8 @@ mod tests {
         timeout: Option<Duration>,
         timeouts: Vec<Duration>,
         reads: Vec<usize>,
+        /// Calls of `now`: one per pass of a read loop, also a pass with no read.
+        polls: Cell<usize>,
     }
 
     impl FakeReader {
@@ -865,6 +869,7 @@ mod tests {
                 timeout: None,
                 timeouts: Vec::new(),
                 reads: Vec::new(),
+                polls: Cell::new(0),
             }
         }
     }
@@ -904,6 +909,8 @@ mod tests {
         }
 
         fn now(&self) -> Instant {
+            self.polls.set(self.polls.get() + 1);
+            assert!(self.polls.get() <= READ_LIMIT, "the call does not end");
             self.now
         }
     }
@@ -956,7 +963,7 @@ mod tests {
         let start = Instant::now();
         let cases = [
             (ms(40), ms(60)),
-            (ms(99) + Duration::from_micros(600), MIN_READ_TIMEOUT),
+            (ms(99) + Duration::from_micros(600), ms(1)),
         ];
         for (now, expected) in cases {
             let mut socket = FakeReader::new(start, Vec::new());
