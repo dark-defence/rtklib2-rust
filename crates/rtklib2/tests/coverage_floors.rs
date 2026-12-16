@@ -574,3 +574,113 @@ fn floor_never_goes_down() {
     let zero = updated_row(None, SAMPLE, Some(&[run_of(0)]), &mut log);
     assert_eq!(zero.floor, Some(0));
 }
+
+#[test]
+fn spread_above_slack_gives_timing() {
+    let runs = [run_of(80), run_of(85)];
+    let mut log = Vec::new();
+    let fresh = updated_row(None, SAMPLE, Some(&runs), &mut log);
+    assert_eq!((fresh.floor, fresh.note.as_str()), (None, NOTE_TIMING));
+    assert!(log.is_empty());
+    let kept = updated_row(Some(&row(SAMPLE, Some(70))), SAMPLE, Some(&runs), &mut log);
+    assert_eq!(kept.floor, Some(70));
+    assert_eq!(log.len(), 1);
+    let stream = "crates/rtklib2-stream/src/server.rs";
+    let stream_runs = [
+        vec![record("/w/crates/rtklib2-stream/src/server.rs", 100, 80)],
+        vec![record("/w/crates/rtklib2-stream/src/server.rs", 100, 84)],
+    ];
+    let wide = updated_row(None, stream, Some(&stream_runs), &mut log);
+    assert_eq!(wide.floor, Some(75));
+    let none = updated_row(None, SAMPLE, Some(&[Vec::new()]), &mut log);
+    assert_eq!((none.floor, none.note.as_str()), (None, NOTE_NO_LINES));
+}
+
+#[test]
+fn file_left_out_by_the_tool_needs_no_row() {
+    for path in [
+        "crates/a/src/tests/x.rs",
+        "crates/a/src/tests.rs",
+        "crates/a/src/x_tests.rs",
+        "crates/a/src/x-tests.rs",
+    ] {
+        assert!(left_out_by_the_tool(path), "{path}");
+    }
+    for path in [
+        "crates/a/src/lib.rs",
+        "crates/a/src/testsuite.rs",
+        "crates/a/src/contests.rs",
+    ] {
+        assert!(!left_out_by_the_tool(path), "{path}");
+    }
+    let rows = [row("crates/a/src/lib.rs", None)];
+    let files = vec!["crates/a/src/lib.rs".to_string()];
+    assert!(check_files(&rows, &files).is_empty());
+    let more = vec![
+        "crates/a/src/lib.rs".to_string(),
+        "crates/a/src/b.rs".to_string(),
+    ];
+    let hits = check_files(&rows, &more);
+    assert_eq!(
+        hits,
+        vec!["floors.tsv:0: C4 no row for crates/a/src/b.rs".to_string()]
+    );
+}
+
+#[test]
+fn unsorted_rows_are_a_hit() {
+    let text = format!("{HEADER}\nb.rs\t1\tx\na.rs\t1\tx\na.rs\t1\tx\nc.rs\t1\n");
+    let hits = check_form(&text);
+    assert_eq!(hits.len(), 3, "{hits:?}");
+    assert!(hits[0].starts_with("floors.tsv:3: C2 "), "{hits:?}");
+    assert!(hits[1].starts_with("floors.tsv:4: C2 "), "{hits:?}");
+    assert!(hits[2].starts_with("floors.tsv:5: C2 "), "{hits:?}");
+    assert_eq!(
+        check_form("path\tfloor\n")[0],
+        "floors.tsv:1: C1 the first line is not the header"
+    );
+}
+
+#[test]
+fn none_without_note_is_a_hit() {
+    let text = format!("{HEADER}\na.rs\tnone\t\nb.rs\t101\tx\nc.rs\tnone\tx\nd.rs\t0\t\n");
+    let hits = check_form(&text);
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert!(hits[0].starts_with("floors.tsv:2: C3 "), "{hits:?}");
+    assert!(hits[1].starts_with("floors.tsv:3: C3 "), "{hits:?}");
+}
+
+#[test]
+fn measure_below_floor_is_a_hit() {
+    let hits = check_lcov(&[row(SAMPLE, Some(91))], &[run_of(90)]);
+    assert_eq!(
+        hits,
+        vec![format!(
+            "floors.tsv:2: C6 {SAMPLE} measured 90.0 below floor 91"
+        )]
+    );
+    assert!(check_lcov(&[row(SAMPLE, None)], &[run_of(0)]).is_empty());
+}
+
+#[test]
+fn rows_for_new_and_gone_files() {
+    let old = vec![
+        row("crates/a/src/gone.rs", Some(5)),
+        row("crates/a/src/kept.rs", Some(7)),
+    ];
+    let files = vec![
+        "crates/a/src/kept.rs".to_string(),
+        "crates/a/src/new.rs".to_string(),
+    ];
+    let mut log = Vec::new();
+    let rows = update_rows(&old, &files, None, &mut log);
+    assert_eq!(rows[0].floor, Some(7));
+    assert_eq!((rows[1].floor, rows[1].note.as_str()), (None, NOTE_NEW));
+    assert_eq!(rows.len(), 2);
+    let text = render(&rows);
+    assert_eq!(
+        text,
+        "path\tfloor\tnote\ncrates/a/src/kept.rs\t7\tmeasured\ncrates/a/src/new.rs\tnone\tnew\n"
+    );
+    assert!(check_form(&text).is_empty());
+}
