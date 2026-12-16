@@ -112,17 +112,31 @@
 //!   rest of it with `sleepms` (line 553): on Windows 1 ms when the rest is under 5 ms
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
-//! - KD-SV8: before the threads start, each output whose path is a file gets a write
-//!   of 0 bytes, as in C (`src/streamsvr.c` lines 703-708; `str2str` gives every
-//!   stream a command text, `app/consapp/str2str/str2str.c` lines 284 and 307, so C
-//!   makes this write for each stream). It is the first write of the file: the swap
-//!   check of `::S` starts with it, and a time tag file gets its first record, at
-//!   position 0. C waits 100 ms after the write of each stream (`src/streamsvr.c` line
-//!   706), so its write to an output comes 100 to 400 ms later; when the time of a
-//!   swap falls in that time, the port swaps at its first write after it and C only at
-//!   the next swap time, so the data up to then go to different files. C also writes 0
-//!   bytes to the input and to the outputs of the other kinds, where the write at most
-//!   starts a connection; here they get no such write.
+//! - KD-SV7: the time of a block of a replay at an output. An input file with `::T`
+//!   sets the clock to the time of each record that it reaches (`src/stream.c` line
+//!   872), and an output with `::S` swaps by the time of the clock at its write. C
+//!   writes each block to the outputs right after the read, in one thread
+//!   (`src/streamsvr.c` lines 507-517). Here each output writes in its own thread, a
+//!   little later: when the input has read the next block by then and so moved the
+//!   clock, a block close to a swap time can go to the next file, and its tag record
+//!   gets a later tick. With a live input the clock is the system clock, and the same
+//!   holds.
+//! - KD-SV8: the start of the threads. Before the threads start, each output whose
+//!   path is a file gets a write of 0 bytes, as in C (`src/streamsvr.c` lines 703-708;
+//!   `str2str` gives every stream a command text, `app/consapp/str2str/str2str.c`
+//!   lines 284 and 307, so C makes this write for each stream). It is the first write
+//!   of the file: the swap check of `::S` starts with it, and a time tag file gets its
+//!   first record, at position 0. After the input and after each output the server
+//!   waits 100 ms, as C (line 706), and once more at the end: `str2str` gives the C
+//!   server one stream more than its paths, a stream of no kind (`str2str.c` line 416,
+//!   `src/streamsvr.c` lines 585-587), and C waits for it too. So the first read comes
+//!   100 ms times the number of outputs plus 2 after the open of the input, as in C,
+//!   and the first read of a replay (`::T`) takes the records of C. A sleep can last
+//!   longer than asked, here and in C alike; then that first read takes more records.
+//!   C also writes 0 bytes to the input and to the outputs of the other kinds, where
+//!   the write at most starts a connection; here they get only the wait. With 4
+//!   outputs the stream of no kind of C lies past the end of the arrays of `str2str`
+//!   (lines 290-296): undefined; here it is only the wait.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -140,7 +154,11 @@ use crate::path::{Direction, StreamPath};
 use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
-const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
+pub(crate) const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
+
+/// The wait after each stream at the start of the threads (C `sleepms(100)`,
+/// `src/streamsvr.c` line 706; KD-SV8).
+pub(crate) const START_WAIT: Duration = Duration::from_millis(100);
 
 /// One stream of the server: its path and the path of its log.
 ///
@@ -943,7 +961,8 @@ impl StreamServer {
     ///    old `.tag` file of such a file without `::T` is removed, as in C
     ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
     /// 4. The start of the threads by [`start_streams`](StreamServer::start_streams):
-    ///    first a write of 0 bytes to each output that is a file (KD-SV8).
+    ///    first a write of 0 bytes to each output that is a file and the waits of C,
+    ///    100 ms after the input, after each output and once more (KD-SV8).
     ///
     /// # Errors
     ///
@@ -988,7 +1007,9 @@ impl StreamServer {
     ///
     /// Before the threads start, each output whose path in `config` is a file gets a
     /// write of 0 bytes, as at the start of C (KD-SV8): the swap check of `::S` starts
-    /// with it, and a time tag file gets its first record.
+    /// with it, and a time tag file gets its first record. The call waits 100 ms after
+    /// the input, after each output and once more, as C, so it takes at least 100 ms
+    /// times the number of outputs plus 2.
     ///
     /// When a stream panics in a call, its thread makes no more calls: the status of
     /// that stream or log gets the state [`StreamState::Error`] and the message
@@ -1041,13 +1062,18 @@ impl StreamServer {
             .into_iter()
             .map(|stream| worker(stream, false))
             .collect();
-        // C writes 0 bytes to each stream before its thread starts (`src/streamsvr.c`
-        // lines 703-708 and 715); here to each file output (KD-SV8).
+        // C writes 0 bytes to each stream and waits 100 ms after each before its thread
+        // starts (`src/streamsvr.c` lines 703-708 and 715); here the write goes to each
+        // file output, and the last wait is the one for the stream of no kind of
+        // `str2str` (KD-SV8).
+        std::thread::sleep(START_WAIT);
         for (output_worker, spec) in output_workers.iter_mut().zip(&config.outputs) {
             if matches!(spec.path, StreamPath::File(_)) {
                 output_worker.start_write();
             }
+            std::thread::sleep(START_WAIT);
         }
+        std::thread::sleep(START_WAIT);
         server.streams.push(Arc::clone(&input_worker.status));
         server
             .streams
