@@ -30,6 +30,18 @@
 use rtklib2_core::time::Time;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::timetag::{self, PositionSize};
+use rtklib2_formats::ubx::ack::{AckAck, AckNak};
+use rtklib2_formats::ubx::cfg::ValGet;
+use rtklib2_formats::ubx::decoder::UbxDecoder;
+use rtklib2_formats::ubx::mon::{MonRf, MonVer};
+use rtklib2_formats::ubx::nav::{NavDop, NavHpPosLlh, NavPvt};
+use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
+use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
+use rtklib2_formats::ubx::rawx::Rawx;
+use rtklib2_formats::ubx::rxm_raw::RxmRaw;
+use rtklib2_formats::ubx::rxm_sfrb::RxmSfrb;
+use rtklib2_formats::ubx::sfrbx::Sfrbx;
+use rtklib2_formats::ubx::{Frame, FrameReader, Message};
 use rtklib2_formats::{ntrip, rinex};
 
 /// GPS week of the stored RTCM 3 test stream (2012-10-14). The decoders need a
@@ -41,6 +53,41 @@ const CHUNK_SIZES: usize = 64;
 
 /// A payload of a packed RTCM 3 frame is shorter than this number of bytes.
 const RTCM_PAYLOAD_LIMIT: usize = 1024;
+
+/// Number of UBX message types that the library decodes.
+const UBX_TYPES: usize = 16;
+
+/// A row of the list of UBX types: the class and the id of the message.
+const UBX_ROWS: [(u8, u8); UBX_TYPES] = [
+    (AckAck::CLASS, AckAck::ID),
+    (AckNak::CLASS, AckNak::ID),
+    (ValGet::CLASS, ValGet::ID),
+    (MonVer::CLASS, MonVer::ID),
+    (MonRf::CLASS, MonRf::ID),
+    (NavPvt::CLASS, NavPvt::ID),
+    (NavHpPosLlh::CLASS, NavHpPosLlh::ID),
+    (NavDop::CLASS, NavDop::ID),
+    (NavSat::CLASS, NavSat::ID),
+    (NavSig::CLASS, NavSig::ID),
+    (Rawx::CLASS, Rawx::ID),
+    (Sfrbx::CLASS, Sfrbx::ID),
+    (RxmRaw::CLASS, RxmRaw::ID),
+    (RxmSfrb::CLASS, RxmSfrb::ID),
+    (NavSol::CLASS, NavSol::ID),
+    (NavTimeGps::CLASS, NavTimeGps::ID),
+];
+
+/// Name and function of every target, sorted by name.
+pub const TARGETS: [(&str, fn(&[u8])); 8] = [
+    ("ntrip", ntrip),
+    ("rinex_nav", rinex_nav),
+    ("rinex_obs", rinex_obs),
+    ("rtcm3_messages", rtcm3_messages),
+    ("rtcm3_stream", rtcm3_stream),
+    ("timetag", timetag),
+    ("ubx_messages", ubx_messages),
+    ("ubx_stream", ubx_stream),
+];
 
 /// Reads the bytes of an input one value at a time. A value that is cut by the
 /// end of the input is `None`.
@@ -124,6 +171,72 @@ pub fn rtcm3_messages(data: &[u8]) {
         let payload = cursor.take(usize::from(length) % RTCM_PAYLOAD_LIMIT);
         if let Ok(frame) = Rtcm3Frame::from_payload(payload) {
             let _ = decoder.decode_frame(&frame);
+        }
+    }
+}
+
+/// Feeds one frame to the UBX decoder and to the decoder of every message type.
+fn ubx_frame(decoder: &mut UbxDecoder, frame: &Frame) {
+    let mut events = Vec::new();
+    decoder.push_frame(frame, &mut events);
+    let _ = frame.decode::<AckAck>();
+    let _ = frame.decode::<AckNak>();
+    let _ = frame.decode::<ValGet>();
+    let _ = frame.decode::<MonVer>();
+    let _ = frame.decode::<MonRf>();
+    let _ = frame.decode::<NavPvt>();
+    let _ = frame.decode::<NavHpPosLlh>();
+    let _ = frame.decode::<NavDop>();
+    let _ = frame.decode::<NavSat>();
+    let _ = frame.decode::<NavSig>();
+    let _ = frame.decode::<Rawx>();
+    let _ = frame.decode::<Sfrbx>();
+    let _ = frame.decode::<RxmRaw>();
+    let _ = frame.decode::<RxmSfrb>();
+    let _ = frame.decode::<NavSol>();
+    let _ = frame.decode::<NavTimeGps>();
+}
+
+/// UBX reader and decoders on a byte stream. The first byte sets the chunk size.
+pub fn ubx_stream(data: &[u8]) {
+    let mut cursor = Cursor::new(data);
+    let Some(first) = cursor.byte() else {
+        return;
+    };
+    let chunk = usize::from(first) % CHUNK_SIZES + 1;
+    let mut reader = FrameReader::new();
+    let mut decoder = UbxDecoder::new();
+    while !cursor.rest.is_empty() {
+        reader.push(cursor.take(chunk));
+        while let Some(frame) = reader.next_frame() {
+            ubx_frame(&mut decoder, &frame);
+        }
+    }
+}
+
+/// UBX decoders on frames with a valid checksum. A selector byte picks one of the
+/// 16 known types (class and id from the list), or, for the other values, class
+/// and id are the next two bytes. A 16 bit length (little endian) follows.
+pub fn ubx_messages(data: &[u8]) {
+    let mut cursor = Cursor::new(data);
+    let mut decoder = UbxDecoder::new();
+    while let Some(selector) = cursor.byte() {
+        let row = usize::from(selector) % (UBX_TYPES + 1);
+        let (class, id) = match UBX_ROWS.get(row) {
+            Some(&known) => known,
+            None => {
+                let (Some(class), Some(id)) = (cursor.byte(), cursor.byte()) else {
+                    return;
+                };
+                (class, id)
+            }
+        };
+        let Some(length) = cursor.u16_le() else {
+            return;
+        };
+        let payload = cursor.take(usize::from(length)).to_vec();
+        if let Ok(frame) = Frame::new(class, id, payload) {
+            ubx_frame(&mut decoder, &frame);
         }
     }
 }
