@@ -24,7 +24,9 @@ pub use write_nav::{
     NavFileKind, NavHeader, NavIonosphere, write_ephemeris, write_glonass_ephemeris,
     write_nav_header, write_sbas_ephemeris,
 };
-pub use write_obs::{ObsHeader, ObsTypes, write_obs_epoch, write_obs_header};
+pub use write_obs::{
+    ObsHeader, ObsTypes, write_obs_epoch, write_obs_epoch_with_mark, write_obs_header,
+};
 
 use crate::Error;
 use rtklib2_core::sat::Satellite;
