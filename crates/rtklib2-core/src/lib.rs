@@ -34,7 +34,8 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-// Library code outside tests does not unwrap, expect, panic or print: callers give it bytes from outside.
+// Library code outside tests does not unwrap, expect, panic or print: callers give
+// it bytes from outside.
 #![cfg_attr(
     not(test),
     warn(
