@@ -3,14 +3,15 @@
 //!
 //! Source of expected values: the files and the status lines of the C runs n1 to n4 on a
 //! changed copy of the public UBX log, `testdata/raw/ubx_20080526_nav.ubx`: its first 80
-//! epochs with NAV-SOL and NAV-TIMEGPS frames put in (`testdata/reference/ubx_20080526_nav*`;
-//! the script, the commands, the status lines and the facts of each run are in section 25
-//! of `testdata/reference/commands.txt`). The tests give the library the options of each
-//! run; pass 1 and pass 2 write whole files and the SBAS message log, and they are compared
-//! with the stored ones. Each assert message starts with the id of its check; search the id
-//! in this file to find the check. The data is public: a failure message names the line
-//! of the two texts. The unit tests of the single rules are in `src/ubx/nav_time.rs` and
-//! `src/ubx/decoder.rs`; they are no check against C output.
+//! epochs with NAV-SOL and NAV-TIMEGPS frames put in
+//! (`testdata/reference/ubx_20080526_nav*`; the script, the commands, the status lines
+//! and the facts of each run are in section 25 of `testdata/reference/commands.txt`). The
+//! tests give the library the options of each run; pass 1 and pass 2 write whole files
+//! and the SBAS message log, and they are compared with the stored ones. Each assert
+//! message starts with the id of its check; search the id in this file to find the check.
+//! The data is public: a failure message names the line of the two texts. The unit tests
+//! of the single rules are in `src/ubx/nav_time.rs` and `src/ubx/decoder.rs`; they are no
+//! check against C output.
 
 mod common;
 mod convbin;
