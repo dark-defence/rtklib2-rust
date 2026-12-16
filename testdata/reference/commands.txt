@@ -4962,14 +4962,13 @@ Input
   License:  BSD 2-Clause (RTKLIB-EX), Copyright (c) 2007-2020, T. Takasu; the license
             allows redistribution "with or without modification" when the notice is
             kept (LICENSE file of this repository).
-  Changes:  a changed copy, not the data as recorded. It keeps every byte of the
-            source before its 81st UBX-RXM-RAW frame (class 02, id 10), so the first
-            80 epochs, and puts in 82 new frames: one UBX-NAV-TIMEGPS frame (01 20,
-            payload 16 bytes) or UBX-NAV-SOL frame (01 06, payload 52 bytes) after each
-            RXM-RAW frame
-            and after each of the first two UBX-RXM-SFRB frames (02 11). A new frame
-            takes the time of week and the week of the RXM-RAW frame before it, plus
-            a step; the tables PHASE, EXTRA and AFTER_SFRB of the script give the
+  Changes:  a changed copy, not the data as recorded. It keeps every byte of the source
+            before its 81st UBX-RXM-RAW frame (class 02, id 10), so the first 80 epochs,
+            and puts in 82 new frames: one UBX-NAV-TIMEGPS frame (01 20, payload 16
+            bytes) or UBX-NAV-SOL frame (01 06, payload 52 bytes) after each RXM-RAW
+            frame and after each of the first two UBX-RXM-SFRB frames (02 11). A new
+            frame takes the time of week and the week of the RXM-RAW frame before it,
+            plus a step; the tables PHASE, EXTRA and AFTER_SFRB of the script give the
             frame of each place. C reads bytes 0 to 11 of the payload of these frames
             (src/rcv/ublox.c lines 559 to 562 and 578 to 581).
   Size:     88540 bytes
