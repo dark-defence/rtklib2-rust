@@ -326,6 +326,7 @@ impl RawDecoder for UbxDecoder {
 #[cfg(test)]
 mod tests {
     use super::super::Message;
+    use super::super::nav_time;
     use super::super::rawx::tests::{meas, payload as rawx_payload, rawx};
     use super::super::rxm_raw::tests::{payload as raw_payload, rec};
     use super::super::rxm_sfrb::tests::{SBAS_FRAME_WORDS, payload as sfrb_payload};
@@ -636,5 +637,90 @@ mod tests {
         }
         assert!(reference.galileo_ionosphere().is_some());
         assert_eq!(decoder.galileo_ionosphere(), reference.galileo_ionosphere());
+    }
+
+    /// A NAV-SOL or NAV-TIMEGPS frame with the bits of C: `iTOW` 107964999 ms of week
+    /// 1481, the time of the made-up SBAS frame of the tests above.
+    fn nav_frame(sol: bool, flags: u8, len: usize) -> Frame {
+        let bytes = nav_time::tests::payload(107_964_999, 0, RAW_WEEK, flags, len);
+        if sol {
+            Frame::new(NavSol::CLASS, NavSol::ID, bytes).unwrap()
+        } else {
+            Frame::new(NavTimeGps::CLASS, NavTimeGps::ID, bytes).unwrap()
+        }
+    }
+
+    fn early_sbas_frame() -> Frame {
+        Frame::new(
+            RxmSfrb::CLASS,
+            RxmSfrb::ID,
+            sfrb_payload(4, 129, SBAS_FRAME_WORDS),
+        )
+        .unwrap()
+    }
+
+    /// A valid NAV time ends the wait: the events equal those of a decoder that got the same
+    /// time from `set_time` (`src/rcv/ublox.c:563`, `582`; `src/sbas.c:912-914`).
+    #[test]
+    fn nav_time_ends_the_wait() {
+        let time = Time::from_gps_week(1481, 107_964_999.0 * 1e-3).unwrap();
+        let mut expected = Vec::new();
+        let mut reference = UbxDecoder::new();
+        reference.set_time(time);
+        reference.push_frame(&early_sbas_frame(), &mut expected);
+        assert_eq!(expected.len(), 1);
+
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&early_sbas_frame(), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.time(), None);
+        decoder.push_frame(&nav_frame(false, 0x03, 16), &mut events);
+        assert_eq!(events, expected);
+        assert_eq!(decoder.time(), Some(time));
+        events.clear();
+        decoder.push_frame(&nav_frame(true, 0x0C, 52), &mut events);
+        assert!(
+            events.is_empty(),
+            "nothing waits, the message gives no event"
+        );
+        assert_eq!(decoder.time(), Some(time));
+    }
+
+    /// Flags without both bits (`src/rcv/ublox.c:562`, `581`) set no time: the SBAS frame
+    /// still waits and comes out with the next epoch.
+    #[test]
+    fn nav_time_not_valid_changes_nothing() {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&early_sbas_frame(), &mut events);
+        decoder.push_frame(&nav_frame(true, 0x04, 52), &mut events);
+        decoder.push_frame(&nav_frame(true, 0x08, 52), &mut events);
+        decoder.push_frame(&nav_frame(false, 0x01, 16), &mut events);
+        decoder.push_frame(&nav_frame(false, 0x02, 16), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.time(), None);
+        decoder.push_frame(&raw_frame(RAW_WEEK, &[5]), &mut events);
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    RawEvent::Navigation(NavEvent::SbasMessage(_)),
+                    RawEvent::Epoch(_)
+                ]
+            ),
+            "{events:?}"
+        );
+    }
+
+    /// KD-NT1: a payload below 12 bytes does not decode and counts.
+    #[test]
+    fn short_nav_payload_counts_as_bad() {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&nav_frame(true, 0x0C, 11), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 1);
+        assert_eq!(decoder.time(), None);
     }
 }
