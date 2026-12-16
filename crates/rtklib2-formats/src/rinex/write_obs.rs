@@ -1116,8 +1116,8 @@ mod tests {
         }
     }
 
-    /// Rule KD-TX1 (module doc), source 3 of the checks without a C result: a mark at
-    /// 05:59:59.99999996 prints as 06:00:00 with the second 0; C would print
+    /// Rule KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00 with the
+    /// second 0; C would print
     /// `05 59 60.0000000` (`time2epoch` with no carry, `src/rinex.c:2449`). The rest of
     /// the line is the C format `src/rinex.c:2458`: blank padded second, `  5`, count 0.
     #[test]
