@@ -732,6 +732,8 @@ impl ByteStream for NtripClientStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::io::ErrorKind;
 
     fn path(host: &str, mountpoint: &str) -> NtripPath {
         NtripPath {
@@ -830,6 +832,135 @@ mod tests {
             assert!(!text.contains(&secret), "{text}");
             assert!(!text.contains(&coded), "{text}");
             assert!(text.contains("caster.example"), "{text}");
+        }
+    }
+
+    /// One arrival of a [`FakeReader`]: time after the start, and the read result
+    /// (bytes, `Ok` with no bytes for a close, or an error).
+    type Arrival = (Duration, std::io::Result<Vec<u8>>);
+
+    /// More reads than any test makes: a loop that does not end fails the test.
+    const READ_LIMIT: usize = 1000;
+
+    /// A socket for the tests with its own clock, so no test depends on the speed of
+    /// the runner. A read gets the next arrival when it comes within the timeout (the
+    /// clock moves to it), else the clock moves by the whole timeout and the read
+    /// gives `WouldBlock`, as a silent socket does. Bytes that do not fit the buffer
+    /// stay for the next read. Records each timeout and each buffer size.
+    struct FakeReader {
+        start: Instant,
+        now: Instant,
+        arrivals: VecDeque<Arrival>,
+        timeout: Option<Duration>,
+        timeouts: Vec<Duration>,
+        reads: Vec<usize>,
+    }
+
+    impl FakeReader {
+        fn new(start: Instant, arrivals: Vec<Arrival>) -> FakeReader {
+            FakeReader {
+                start,
+                now: start,
+                arrivals: arrivals.into(),
+                timeout: None,
+                timeouts: Vec::new(),
+                reads: Vec::new(),
+            }
+        }
+    }
+
+    impl Read for FakeReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.reads.push(buffer.len());
+            assert!(self.reads.len() <= READ_LIMIT, "the call does not end");
+            let timeout = self.timeout.expect("a read with no timeout waits for ever");
+            let wake = self.now + timeout;
+            let due = self
+                .arrivals
+                .front()
+                .is_some_and(|(after, _)| self.start + *after <= wake);
+            if !due {
+                self.now = wake;
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            let (after, result) = self.arrivals.pop_front().expect("an arrival is due");
+            self.now = self.now.max(self.start + after);
+            let mut bytes = result?;
+            let count = bytes.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&bytes[..count]);
+            if count < bytes.len() {
+                let rest = bytes.split_off(count);
+                self.arrivals.push_front((after, Ok(rest)));
+            }
+            Ok(count)
+        }
+    }
+
+    impl TimedRead for FakeReader {
+        fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+            self.timeout = Some(timeout);
+            self.timeouts.push(timeout);
+            Ok(())
+        }
+
+        fn now(&self) -> Instant {
+            self.now
+        }
+    }
+
+    fn ms(count: u64) -> Duration {
+        Duration::from_millis(count)
+    }
+
+    fn data(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+        Ok(bytes.to_vec())
+    }
+
+    /// The kind and the text of an `Error::Io`; any other result fails the test.
+    fn io_error_of<T: std::fmt::Debug>(result: Result<T, Error>) -> (ErrorKind, String) {
+        match result {
+            Err(Error::Io(error)) => (error.kind(), error.to_string()),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// Time of the whole call in the tests of the read loops.
+    const CALL_TIME: Duration = Duration::from_millis(100);
+
+    // Rule of the `read_before` doc: no time left gives `TimedOut` with the given text,
+    // with no timeout set and no read; also for a deadline in the past.
+    #[test]
+    fn read_before_with_no_time_left_reads_nothing() {
+        let start = Instant::now();
+        for late in [ms(0), ms(5)] {
+            let mut socket = FakeReader::new(start, Vec::from([(ms(0), data(b"x"))]));
+            socket.now = start + late;
+            let result = read_before(&mut socket, &mut [0u8; 8], start, "test text");
+            assert_eq!(
+                io_error_of(result),
+                (ErrorKind::TimedOut, "test text".to_owned())
+            );
+            assert!(socket.timeouts.is_empty(), "{:?}", socket.timeouts);
+            assert!(socket.reads.is_empty(), "{:?}", socket.reads);
+        }
+    }
+
+    // Rule of the `read_before` doc: the read waits the time left to the deadline, at
+    // least `MIN_READ_TIMEOUT` (1 ms) when less than that is left.
+    #[test]
+    fn read_before_waits_the_time_left_and_at_least_1_ms() {
+        let start = Instant::now();
+        let cases = [
+            (ms(40), ms(60)),
+            (ms(99) + Duration::from_micros(600), MIN_READ_TIMEOUT),
+        ];
+        for (now, expected) in cases {
+            let mut socket = FakeReader::new(start, Vec::new());
+            socket.now = start + now;
+            let mut buffer = [0u8; 8];
+            let count = read_before(&mut socket, &mut buffer, start + CALL_TIME, "test text");
+            assert_eq!(count.unwrap(), 0);
+            assert_eq!(socket.timeouts, [expected]);
         }
     }
 }
