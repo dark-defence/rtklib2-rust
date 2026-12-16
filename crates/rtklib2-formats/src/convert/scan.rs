@@ -28,6 +28,7 @@ use rtklib2_core::time::Time;
 use super::input::{InputStream, slot};
 use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
+use super::sbas::{SbasState, convert_sbas};
 use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
 use super::write::sort_satellites;
 use crate::Error;
@@ -404,12 +405,16 @@ fn navigation_header(
 /// last message (`raw->nav.ion_gps`, `src/rcv/ublox.c:886`). A record that repeats the
 /// held one gives no event (`src/rcv/ublox.c:861-866`), so the held one stays. The UBX
 /// decoder gives no Galileo F/NAV record, so the second set of C
-/// (`raw->nav.eph[sat-1+MAXSAT]`, `src/rcv/ublox.c:1041`) has no place here.
+/// (`raw->nav.eph[sat-1+MAXSAT]`, `src/rcv/ublox.c:1041`) has no place here. The SBAS
+/// records are those of the decoder store too (`raw->nav.seph`): the current and the
+/// previous record of each PRN, in the order of the C array, from `convert_sbas` as in
+/// pass 2 (`src/convrnx.c:1230`).
 #[derive(Default)]
 struct ReplayStore {
     ephemerides: BTreeMap<Satellite, Ephemeris>,
     glonass: BTreeMap<Satellite, GlonassEphemeris>,
     klobuchar: Option<Klobuchar>,
+    sbas: SbasState,
 }
 
 impl ReplayStore {
@@ -435,6 +440,7 @@ impl ReplayStore {
         for record in self.glonass.values() {
             navigation.insert_glonass(record.clone());
         }
+        navigation.replace_sbas(self.sbas.records());
         navigation
     }
 }
@@ -471,8 +477,10 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
 /// signal of slot 0 of each satellite (`slot_0_only`); the first solution that succeeds
 /// gives the position, else it is 0, 0, 0. With [`ConvertOptions::sort_satellites`] an
 /// epoch that passes the hand-over guard and the screen of pass 2 is sorted first (C sorts
-/// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). SBAS
-/// satellites are not used (KD-CS2 of `scan`).
+/// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). An SBAS
+/// message goes through `convert_sbas` as in pass 2 (`src/convrnx.c:1230`), so an SBAS
+/// satellite is used once a message of type 9 gave its record and SBAS is one of the
+/// systems (`prcopt.navsys=opt->navsys`, `src/convrnx.c:1249`).
 fn approx_position(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -502,6 +510,10 @@ fn approx_position(
             }
             for event in events {
                 match event {
+                    RawEvent::Navigation(NavEvent::SbasMessage(message)) => {
+                        // C `convsbs` (`src/convrnx.c:1230`) with no output and no log.
+                        changed |= convert_sbas(options, &mut [], None, &mut store.sbas, &message)?;
+                    }
                     RawEvent::Navigation(event) => changed |= store.take(event),
                     RawEvent::Epoch(mut epoch) => {
                         if options.sort_satellites
@@ -612,15 +624,9 @@ impl ScanResult {
 /// * the approximate position, when `options.header.approx_position` is `None`: the
 ///   first single point solution of pass 2 of C (`setopt_apppos`,
 ///   `src/convrnx.c:1243-1258`, called at `1418-1420`), with the store of the C decoder
-///   (one record for each satellite, the last one) and the signal of slot 0 of each
-///   satellite (`src/pntpos.c:118`);
+///   (one record for each satellite, the last one; for SBAS the current and the previous
+///   record of each PRN) and the signal of slot 0 of each satellite (`src/pntpos.c:118`);
 /// * the texts and numbers of [`ConvertOptions::header`].
-///
-/// KD-CS2: SBAS satellites are not used by that solution. C uses an SBAS satellite once
-/// an SBAS message of type 9 has given its ephemeris (`sbsupdatecorr`,
-/// `src/convrnx.c:1230`; `decode_sbstype9`, `src/sbas.c:226-264`); the single point
-/// solution of this library uses no SBAS satellite. The position can differ when SBAS is
-/// one of the systems and such a message comes before the first solution.
 ///
 /// # Errors
 ///
