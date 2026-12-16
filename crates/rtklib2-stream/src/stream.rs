@@ -45,16 +45,24 @@
 //!   (`readfile` line 835, `statefile` line 788). The port gives `Err`, the state
 //!   `Error` and the error text in `message()`, and each later `read` gives `Err`
 //!   again.
-//! - KD-S9: a failed read or write of a plain file, or a failed write of standard
-//!   output. C gives the count of `fread` or `fwrite`, maybe 0 or a part, and the
-//!   state stays 2 (`readfile` line 879, `writefile` line 921, `statefile` line 788).
-//!   The port gives `Err`, the state `Error` and the error text in `message()`; each
-//!   later `read` and `write` gives `Err` of the same kind and text. A part of the
-//!   bytes may be written before the `Err`.
+//! - KD-S9: a failed read or write of a file, or a failed write of standard output. C
+//!   gives the count of `fread` or `fwrite`, maybe 0 or a part, and the state stays 2
+//!   (`readfile` line 879, `writefile` line 921, `statefile` line 788). The port gives
+//!   `Err`, the state `Error` and the error text in `message()`; each later `read` and
+//!   `write` gives `Err` of the same kind and text. A part of the bytes may be written
+//!   before the `Err`. C does not check its writes to a time tag file (lines 660-662,
+//!   933-941) and adds the record of a short write. The port gives `Err` when a write
+//!   to the tag file fails, also after the data were written, and a failed write of
+//!   the tag header is an open error with the name of the tag file.
+//! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
+//!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
+//!   Linux and Android) `ftell` fails past 2 GiB, and each later tag record gets the
+//!   position -1, all bits set in its 4 or 8 bytes (lines 934-941). The port writes
+//!   true positions on every system, as C where `long` has 64 bits.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP server and caster, UDP, the swap of output files (`::S`) and the replay of an
-//! input file by its time tag file (`::T` of an input).
+//! NTRIP server and caster, UDP, a file path with the swap option `::S`, and an input
+//! file path with `::T` (the replay by its time tag file).
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -291,7 +299,9 @@ impl StreamOptions {
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
-/// TCP client; it also uses `options.proxy`. The file and serial kinds use no option.
+/// TCP client; it also uses `options.proxy`. A file takes the time of its keywords and
+/// the time and ticks of its time tag file from `options.clock`; the serial kind uses
+/// no option.
 ///
 /// # Errors
 ///
@@ -305,8 +315,6 @@ impl StreamOptions {
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
 ///   NTRIP client has a bad proxy text or a bad text in its request.
-/// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
-///   changed is empty or has a bad `::` option.
 ///
 /// # Example
 ///

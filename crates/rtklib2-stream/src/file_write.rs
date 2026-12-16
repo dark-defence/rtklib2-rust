@@ -4,8 +4,8 @@
 //! Port of the write side of C `openfile_` and of `writefile` (`src/stream.c` lines
 //! 591-676 and 888-960). C also swaps the output file at an interval; the port does
 //! not (the path option `::S` is refused by [`open_stream`](crate::stream::open_stream)).
-//! A failed write gives `Err` and the stream keeps it (KD-S9 of
-//! [`stream`](crate::stream)).
+//! A failed write gives `Err` and the stream keeps it, and a position past 2 GiB is
+//! true on every system (KD-S9 and KD-S13 of [`stream`](crate::stream)).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -78,7 +78,9 @@ impl OutputFile {
     /// The folder of the file is made and the file is made or emptied. With `::T` the
     /// file `<name>.tag` is made and gets its header: the program name, the tick of
     /// `clock` and its time in GPS time (lines 602-603, 632-662). Without `::T` an old
-    /// `<name>.tag` file is removed when it exists.
+    /// `<name>.tag` file is removed when it exists. C removes it only when it can open
+    /// it for reading (lines 669-674); here it is removed also when it cannot be read,
+    /// and a folder of that name stays, where C may remove an empty one.
     ///
     /// # Errors
     ///

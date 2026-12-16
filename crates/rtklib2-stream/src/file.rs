@@ -24,7 +24,7 @@ use crate::stream::{Activity, ByteStream, Failure, StreamOptions, StreamState};
 /// Message at the end of a file (C `readfile` line 882 sets `end`; KD-S4).
 const END_TEXT: &str = "end of file";
 
-/// A plain file, open for reading or for writing.
+/// A file, open for reading or for writing.
 ///
 /// At its end a read gives `Ok(0)`, the state stays `Connected` (`Active` within 200 ms
 /// of data) and the message is `end of file` (C `readfile`, `src/stream.c` lines
@@ -63,7 +63,7 @@ pub(crate) fn open_name(path: &str, keyword_time: Time) -> String {
 }
 
 /// Makes the folder of `path` when it is missing, then makes the file or empties an old
-/// one (C `createdir` and `fopen` with mode `wb`, `src/stream.c` lines 616-619).
+/// one (C `createdir` and `fopen` with mode `wb`, `src/stream.c` lines 616-621).
 pub(crate) fn create_with_folder(path: &str) -> io::Result<File> {
     if let Some(folder) = Path::new(path).parent() {
         // The parent of a bare file name is empty: nothing to make.
@@ -79,8 +79,9 @@ impl FileStream {
     /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),
     /// then makes the file or empties an old one (C `fopen` mode `wb`, line 619).
     ///
-    /// Path keywords are not replaced and no `.tag` file is touched: this is the open
-    /// of a path with no keyword and no file option.
+    /// Path keywords are not replaced and no `.tag` file is touched. C removes an old
+    /// `<path>.tag` of every output without `::T` (lines 669-674); the open of
+    /// [`open_stream`](crate::stream::open_stream) does that too.
     ///
     /// # Errors
     ///
