@@ -1,12 +1,13 @@
 //! Checks of the live SPP session (`rtklib2_stream::session`).
 //!
-//! `start_position_does_not_change_the_result` (rule C8) and
-//! `start_position_does_not_change_the_multi_system_result` (rule C8M) run on public
-//! data. The tests that start with `local_` read the local receiver log of every data set
-//! of the record (`run_sets`). They are ignored and run only with `--ignored` and the
-//! variable `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS
-//! only). `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of
-//! the local data set; all three share the function `check_live`.
+//! `start_position_does_not_change_the_result` (rule C8),
+//! `start_position_does_not_change_the_multi_system_result` (rule C8M) and
+//! `sbas_records_of_the_public_log_follow_c` (rules SB0 to SB3) run on public data. The
+//! tests that start with `local_` read the local receiver log of every data set of the
+//! record (`run_sets`). They are ignored and run only with `--ignored` and the variable
+//! `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS only).
+//! `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of the
+//! local data set; all three share the function `check_live`.
 //!
 //! The local tests show no data. A failing check writes only its location (see
 //! `quiet_panics`), so no value of the local files reaches the output. They compare with
@@ -33,13 +34,16 @@ mod local_record;
 use convbin::{UbxLog, decode_ubx_log, run_spp};
 use local_record::{Checked, LocalSet, Skip, premise, run_sets, ubx_log_relative};
 use rtklib2_core::Error;
-use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::ephemeris::{Navigation, SbasEphemeris};
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::sat::System;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+use rtklib2_formats::navmsg::sbas::SbasNav;
+use rtklib2_formats::rinex::{
+    NavFileKind, NavHeader, read_nav_file, read_obs_file, write_sbas_ephemeris,
+};
 use rtklib2_formats::ubx::FrameReader;
 use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 
@@ -160,6 +164,89 @@ fn start_position_does_not_change_the_multi_system_result() {
         agreeing_pairs(&obs.epochs, &nav, &options) >= 1,
         "C8M at least one pair where both epochs give Ok"
     );
+}
+
+/// Rules SB0 to SB3: the SBAS records of the session for the public log
+/// `testdata/raw/ubx_20080526.ubx`. Source of the expected values: the navigation file
+/// that the C program `convbin` wrote for this log, run u1 of section 19 of
+/// `testdata/reference/commands.txt`. C `convsbs` writes a record each time
+/// `sbsupdatecorr` takes a new one (`src/convrnx.c:1230-1239`); the C server runs the
+/// same function on its store (`update_sbs`, `src/rtksvr.c:236`).
+///
+/// * SB0 the file has 4 SBAS records and at most 2 of each satellite, so the store of 2
+///   records for each PRN holds all of them after the log;
+/// * SB1 the session gives one `Ephemeris` event for each, in the order of the file (the
+///   reader keeps the order of C `cmpseph`, which for this file is the order of its
+///   lines);
+/// * SB2 after the log the store holds them in the order of the C array: the current
+///   record of each PRN, by PRN, then the previous ones (`src/sbas.c:263-264`);
+/// * SB3 each record of the store writes the RINEX 3.04 text of its record of the file
+///   (the file has 13 significant digits of each value).
+#[test]
+fn sbas_records_of_the_public_log_follow_c() {
+    let c_nav = read_nav_file(common::testdata("reference/ubx_20080526_304.nav"))
+        .expect("the navigation file of run u1");
+    let c_records = c_nav.sbas_ephemerides();
+    let of_satellite = |record: &SbasEphemeris| {
+        c_records
+            .iter()
+            .filter(|other| other.satellite == record.satellite)
+            .count()
+    };
+    assert!(
+        c_records.len() == 4 && c_records.iter().all(|record| of_satellite(record) <= 2),
+        "SB0 the file has 4 SBAS records, at most 2 of each satellite"
+    );
+
+    let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
+    let mut session = UbxSppSession::new(SppOptions::default());
+    let mut events = Vec::new();
+    session.push_bytes(&bytes, &mut events);
+    let sbas_events: Vec<Satellite> = events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::Ephemeris { satellite } if satellite.system() == System::Sbas => {
+                Some(*satellite)
+            }
+            _ => None,
+        })
+        .collect();
+    let file_order: Vec<Satellite> = c_records.iter().map(|record| record.satellite).collect();
+    assert_eq!(
+        sbas_events, file_order,
+        "SB1 the SBAS events follow the file"
+    );
+
+    // Slot `prn - 120` of the C array holds the current record, slot `prn - 120 + 39` the
+    // previous one (`src/sbas.c:259`, `263-264`).
+    let is_previous = |record: &SbasEphemeris| {
+        c_records
+            .iter()
+            .any(|other| other.satellite == record.satellite && other.t0 > record.t0)
+    };
+    let mut expected: Vec<&SbasEphemeris> = c_records.iter().collect();
+    expected.sort_by_key(|record| (is_previous(record), record.satellite));
+    let held = session.navigation().sbas_ephemerides();
+    let key = |record: &SbasEphemeris| (record.satellite, record.t0);
+    assert_eq!(
+        held.iter().map(key).collect::<Vec<_>>(),
+        expected
+            .iter()
+            .map(|record| key(record))
+            .collect::<Vec<_>>(),
+        "SB2 the store holds the records in the order of the C array"
+    );
+
+    let mut header = NavHeader::new(304, NavFileKind::Mixed);
+    header.systems = Vec::from([System::Sbas]);
+    let text = |record: &SbasEphemeris| {
+        let mut out = String::new();
+        write_sbas_ephemeris(&mut out, &header, record).expect("the record text");
+        out
+    };
+    for (record, want) in held.iter().zip(&expected) {
+        assert_eq!(text(record), text(want), "SB3 {}", record.satellite);
+    }
 }
 
 /// What the local tests need, read once (premises L0).
@@ -339,8 +426,9 @@ fn epoch_events(events: &[SessionEvent]) -> Vec<(Time, &Result<Solution, Error>)
 /// * L2 after the log the Kepler records (`ephemerides()`), the GLONASS records
 ///   (`glonass_ephemerides()`) and the Klobuchar values of the store equal those of the
 ///   full store, and the numbers of `Ephemeris` and `Klobuchar` events equal those of the
-///   oracle (L2C counts the `Ephemeris` events of the session, Kepler and GLONASS, against
-///   the `Ephemeris` and `GlonassEphemeris` events of the log);
+///   oracle (L2C counts the `Ephemeris` events of the session, Kepler, GLONASS and SBAS,
+///   against the `Ephemeris` and `GlonassEphemeris` events of the log and the SBAS
+///   messages of the log that give a new record to an `SbasNav`);
 /// * L3 no waiting message was dropped (the log is within `EARLY_SUBFRAME_LIMIT`);
 /// * L4 the log has a complete epoch, and one where both runs give `Ok`; for each system of
 ///   `shown`, a complete epoch where both runs give `Ok` and the solution of the session
@@ -396,15 +484,15 @@ fn check_live(set: &LocalSet, options: SppOptions, shown: &[System]) -> Checked 
         run.navigation.glonass_ephemerides() == local.full.glonass_ephemerides(),
         "L2E the GLONASS records of the store differ from the oracle"
     );
+    let mut oracle_sbas = SbasNav::new();
     let oracle_ephemeris = local
         .log
         .nav
         .iter()
-        .filter(|event| {
-            matches!(
-                event,
-                NavEvent::Ephemeris(_) | NavEvent::GlonassEphemeris(_)
-            )
+        .filter(|event| match event {
+            NavEvent::Ephemeris(_) | NavEvent::GlonassEphemeris(_) => true,
+            NavEvent::SbasMessage(message) => oracle_sbas.push(message).is_some(),
+            _ => false,
         })
         .count();
     let live_ephemeris = run

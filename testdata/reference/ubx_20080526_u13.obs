@@ -1,0 +1,19 @@
+     3.04           OBSERVATION DATA    M: Mixed            RINEX VERSION / TYPE
+CONVBIN EX 2.5.1                        20261216 094227 UTC PGM / RUN BY / DATE 
+format: u-blox UBX                                          COMMENT             
+log: cut.ubx                                                COMMENT             
+                                                            MARKER NAME         
+                                                            MARKER NUMBER       
+                                                            MARKER TYPE         
+                                                            OBSERVER / AGENCY   
+                                                            REC # / TYPE / VERS 
+                                                            ANT # / TYPE        
+ -3869307.2737  3436559.4539  3717359.7373                  APPROX POSITION XYZ 
+        0.0000        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+G    2 C1C L1C                                              SYS / # / OBS TYPES 
+  2008    05    26    06    00   19.9990000     GPS         TIME OF FIRST OBS   
+  2008    05    26    06    03   25.9990000     GPS         TIME OF LAST OBS    
+G L1C                                                       SYS / PHASE SHIFT   
+  0                                                         GLONASS SLOT / FRQ #
+ C1C    0.000 C1P    0.000 C2C    0.000 C2P    0.000        GLONASS COD/PHS/BIS 
+                                                            END OF HEADER       

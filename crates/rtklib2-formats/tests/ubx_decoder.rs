@@ -242,6 +242,54 @@ fn subframes_take_the_time_of_the_first_then_the_last_epoch() {
     assert_eq!(iode_week, [(49, 2000), (50, 3024)]);
 }
 
+/// A NAV-TIMEGPS frame of week 2000 with `iTOW` 100000 ms and `valid` 0x03. The bytes
+/// are the ones that C reads (`iTOW` at 0, `fTOW` at 4, week at 8, `valid` at 11,
+/// `src/rcv/ublox.c:578-581`), then leap seconds and the rest as zeros.
+fn nav_timegps_frame() -> Vec<u8> {
+    let mut payload = Vec::from(100_000_u32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend(2000_u16.to_le_bytes());
+    payload.extend([14, 0x03, 0, 0, 0, 0]);
+    Frame::new(0x01, 0x20, payload).unwrap().to_bytes()
+}
+
+/// A NAV-TIMEGPS frame with a valid time ends the wait of the SFRBX frames before it, as C
+/// decodes them with `raw->time` (`src/rcv/ublox.c:581-582`). The log is built by this
+/// test, not recorded: SFRBX, NAV-TIMEGPS, SFRBX, RAWX. Both SFRBX frames give an event
+/// and both come before the first epoch, so the oracle and the decoder count 2 events
+/// before the first epoch (an oracle that counts them at the first time would count 1).
+/// The time of the NAV frame is 100000 ms * 1e-3 = 100 s of week 2000.
+#[test]
+fn a_nav_time_frame_ends_the_wait_like_the_oracle() {
+    let mut bytes = ion_frame(5, 11, 0);
+    bytes.extend(nav_timegps_frame());
+    bytes.extend(ion_frame(5, 22, 0));
+    bytes.extend(rawx_frame(
+        TEST_WEEK,
+        TEST_TOW,
+        &[measurement(GNSS_GPS, 5, 0, 2.2e7)],
+    ));
+    let oracle = decode_ubx_log(&bytes);
+    assert_eq!(oracle.epochs.len(), 1, "premise: one epoch");
+    assert_eq!(oracle.nav.len(), 2, "premise: two events");
+    assert_eq!(
+        oracle.nav_before_first_epoch, 2,
+        "premise: two early events"
+    );
+
+    let first = ion_frame(5, 11, 0).len() + nav_timegps_frame().len();
+    let mut decoder = UbxDecoder::new();
+    let mut events = Vec::new();
+    decoder.push_bytes(&bytes[..first], &mut events);
+    // The first event comes out with the NAV frame, before the second SFRBX frame.
+    assert!(matches!(events.as_slice(), [RawEvent::Navigation(_)]));
+    decoder.push_bytes(&bytes[first..], &mut events);
+    let (epochs, nav) = split(&events);
+    assert_eq!(epochs, oracle.epochs);
+    assert_eq!(nav, oracle.nav);
+    assert_eq!(early_nav_count(&events), oracle.nav_before_first_epoch);
+}
+
 /// The order of the events of one decoder: the early navigation event comes before the
 /// first epoch, the later ones between the epochs.
 #[test]

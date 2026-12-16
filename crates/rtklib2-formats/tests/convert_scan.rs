@@ -2,15 +2,15 @@
 //! `rtklib2_formats::convert::write`).
 //!
 //! Source of expected values: the files that the C program `convbin` wrote for the public
-//! UBX log, runs u1 to u9 (`testdata/reference/ubx_20080526_*`; u9 is on the log from its
-//! byte 893; the commands and the status lines with the counts are in section 19 of
-//! `testdata/reference/commands.txt`). The tests give the library the options of each
-//! run. Pass 1 gives headers, and they are compared with the stored ones; pass 2 writes
-//! whole files and the SBAS message log, and they are compared with the stored ones. The
-//! unit tests of the single rules are in `src/convert/screen.rs`,
-//! `src/convert/options.rs`, `src/convert/write.rs`, `src/convert/sbas.rs`,
-//! `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the time of early messages)
-//! and `src/ubx/rawx.rs`; they are no check against C output.
+//! UBX log, runs u1 to u9, u12 and u13 (`testdata/reference/ubx_20080526_*`; u9 is on the
+//! log from its byte 893, u12 and u13 from its byte 58591; the commands and the status
+//! lines with the counts are in sections 19 and 24 of `testdata/reference/commands.txt`).
+//! The tests give the library the options of each run. Pass 1 gives headers, and they are
+//! compared with the stored ones; pass 2 writes whole files and the SBAS message log, and
+//! they are compared with the stored ones. The unit tests of the single rules are in
+//! `src/convert/screen.rs`, `src/convert/options.rs`, `src/convert/write.rs`,
+//! `src/convert/sbas.rs`, `src/navmsg/sbas.rs` (the log line), `src/ubx/decoder.rs` (the
+//! time of early messages) and `src/ubx/rawx.rs`; they are no check against C output.
 //!
 //! The local tests read the files of every local data set and print only status lines
 //! with fixed class texts. Their asserts have fixed texts; they compare headers with
@@ -24,8 +24,9 @@ mod local_record;
 use std::path::Path;
 
 use convbin::{
-    ALL_SYSTEMS, APPROX_POSITION_LABEL, END_LABEL, FileInput, LABEL_AT, assert_c_header,
-    header_difference, nav_file_difference, obs_file_difference, stored_text,
+    ALL_SYSTEMS, APPROX_POSITION_LABEL, Bytes, END_LABEL, FileInput, LABEL_AT, assert_c_header, at,
+    header_difference, line_of, log_difference, nav_file_difference, obs_file_difference,
+    run_options, stored_text, written_files_of,
 };
 use local_record::{
     Checked, LocalSet, RECORD_SYSTEM_ORDER, premise, rinex2_gnav_relative, rinex2_nav_relative,
@@ -34,20 +35,16 @@ use local_record::{
     rinex3_obs_relative, rinex305_nav_relative, run_sets, ubx_log_relative,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::time::Time;
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
 use rtklib2_formats::convert::options::{
     ConvertInput, ConvertOptions, HeaderFields, InputFormat, add_comment,
 };
 use rtklib2_formats::convert::scan::{ScanResult, scan};
-use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
+use rtklib2_formats::convert::write::{RinexOutputs, write_rinex};
 use rtklib2_formats::rinex::{NavFileKind, write_nav_header, write_obs_header};
 
 /// The path text of the input of the C runs, as the header comment `log:` has it.
 const LOG_NAME: &str = "testdata/raw/ubx_20080526.ubx";
-
-/// The program text of the stored C files (`PRGNAME`, `VER_RTKLIB`, `PATCH_LEVEL`).
-const PROGRAM: &str = "CONVBIN EX 2.5.1";
 
 /// The public log as the input of the C runs.
 fn public_log() -> FileInput {
@@ -55,21 +52,6 @@ fn public_log() -> FileInput {
         name: LOG_NAME.to_string(),
         path: common::testdata("raw/ubx_20080526.ubx"),
     }
-}
-
-/// A time of the log, GPS time (`-ts` and `-te` are read as GPS time).
-fn at(hour: f64, minute: f64, second: f64) -> Time {
-    Time::from_calendar([2008.0, 5.0, 26.0, hour, minute, second]).unwrap()
-}
-
-/// The options of every run: `-od -os -oi`, the program text of `convbin`.
-fn run_options(version: u16) -> ConvertOptions {
-    let mut options = ConvertOptions::default();
-    options.version = version;
-    options.program = PROGRAM.to_string();
-    options.kinds = ObsKinds::new(true, true, true, true);
-    options.ionosphere = true;
-    options
 }
 
 /// u3: the options of the run line, `-hc` through `add_comment` as `convbin` does it.
@@ -115,6 +97,18 @@ fn u4_options() -> ConvertOptions {
     options
 }
 
+/// Pass 1 and pass 2 for the public log, with one output for each navigation kind and the
+/// SBAS message log when `with_log` is set.
+fn written_files(
+    options: &ConvertOptions,
+    kinds: &[NavFileKind],
+    with_log: bool,
+) -> convbin::Written {
+    let log = public_log();
+    let inputs: [&dyn ConvertInput; 1] = [&log];
+    written_files_of(&inputs, options, kinds, with_log)
+}
+
 /// The header texts of a scan: the observation header, then the navigation header.
 fn header_texts(result: &ScanResult) -> (String, String) {
     let mut obs = String::new();
@@ -155,52 +149,6 @@ fn public_headers_equal_c() {
             &stored_text(&format!("{stem}.nav")),
         );
     }
-}
-
-/// What pass 2 wrote for the public log.
-struct Written {
-    observation: String,
-    /// The text of each navigation output, in the order of the kinds.
-    navigation: Vec<String>,
-    /// The text of the SBAS message log; `None` when no log was given.
-    log: Option<String>,
-    counts: WriteCounts,
-}
-
-/// Pass 1 and pass 2 for the public log, with one output for each navigation kind and the
-/// SBAS message log when `with_log` is set.
-fn written_files(options: &ConvertOptions, kinds: &[NavFileKind], with_log: bool) -> Written {
-    let log = public_log();
-    let inputs: [&dyn ConvertInput; 1] = [&log];
-    let result = scan(&inputs, InputFormat::Ubx, options).expect("scan");
-    let mut obs = Vec::new();
-    let mut navs: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
-    let mut sbas_log = Vec::new();
-    let mut outputs = RinexOutputs::new();
-    outputs.observation = Some(&mut obs);
-    for (kind, nav) in kinds.iter().zip(navs.iter_mut()) {
-        outputs.navigation.push((*kind, nav));
-    }
-    if with_log {
-        outputs.sbas_log = Some(&mut sbas_log);
-    }
-    let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
-    drop(outputs);
-    let text = |bytes| String::from_utf8(bytes).expect("text");
-    Written {
-        observation: text(obs),
-        navigation: navs.into_iter().map(text).collect(),
-        log: with_log.then(|| text(sbas_log)),
-        counts,
-    }
-}
-
-/// The line of a text, from 1, for a failure message of public data.
-fn line_of(text: &str, number: usize) -> &str {
-    number
-        .checked_sub(1)
-        .and_then(|index| text.split('\n').nth(index))
-        .unwrap_or("")
 }
 
 /// u7: u4 with the SBAS satellite 129 excluded (`-x S29`; `satid2no` adds 100,
@@ -321,16 +269,13 @@ fn public_files_equal_c() {
         }
         if let (Some(file), Some(log)) = (run.log, &written.log) {
             let c_log = stored_text(file);
-            if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
-                .find(|line| line_of(log, *line) != line_of(&c_log, *line))
-            {
+            if let Some(line) = log_difference(log, &c_log) {
                 panic!(
-                    "{name} {file}: line {line}\nwritten: {}\nC:       {}",
+                    "{name} {file}: line {line} (0: length)\nwritten: {}\nC:       {}",
                     line_of(log, line),
                     line_of(&c_log, line)
                 );
             }
-            assert_eq!(log.len(), c_log.len(), "{name} {file} length");
         }
         assert_eq!(
             written.counts.observation, run.epochs,
@@ -351,19 +296,6 @@ fn public_files_equal_c() {
 /// frame after the first RXM-RAW frame (`tail -c +893`, section 19 of `commands.txt`), so
 /// that 2 SBAS messages come before the first epoch.
 const U9_START: usize = 892;
-
-/// An input over bytes in memory.
-struct Bytes(Vec<u8>);
-
-impl ConvertInput for Bytes {
-    fn name(&self) -> &str {
-        "cut.ubx"
-    }
-
-    fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
-        Ok(Box::new(self.0.as_slice()))
-    }
-}
 
 /// Check against C, run u9: SBAS messages before the first epoch, with a start time. C
 /// gives them the time of the start minus 1 s (`src/convrnx.c:322`, `1325`, `1357`), and
@@ -390,14 +322,41 @@ fn public_sbas_messages_before_the_first_epoch_equal_c() {
     let log = String::from_utf8(log).expect("log text");
     let c_log = stored_text("ubx_20080526_u9.sbs");
     assert_eq!((counts.observation, counts.sbas_log), (14, 28));
-    if let Some(line) = (1..=log.lines().count().max(c_log.lines().count()))
-        .find(|line| line_of(&log, *line) != line_of(&c_log, *line))
-    {
+    if let Some(line) = log_difference(&log, &c_log) {
         panic!(
-            "u9 log: line {line}\nwritten: {}\nC:       {}",
+            "u9 log: line {line} (0: length)\nwritten: {}\nC:       {}",
             line_of(&log, line),
             line_of(&c_log, line)
         );
+    }
+}
+
+/// The byte of the public log where the input of runs u12 and u13 starts: the RXM-RAW
+/// frame of 06:00:19.999 (`tail -c +58591`, section 24 of `commands.txt`). The decoder
+/// starts with no ephemeris, and the SBAS messages of type 9 of PRN 137 and 129 (times of
+/// week 108024 and 108028) come before the first single point solution.
+const U12_START: usize = 58_590;
+
+/// Check against C, runs u12 and u13: the approximate position with and without SBAS
+/// satellites. C gives the SBAS records to the store of the decoder (`sbsupdatecorr`,
+/// `src/convrnx.c:1230`) and the first single point solution uses them (`setopt_apppos`,
+/// `1243-1258`); u13 has `-y S`. The two headers differ in `APPROX POSITION XYZ` by up to
+/// 0.04 m.
+#[test]
+fn public_approx_position_with_sbas_equals_c() {
+    let bytes = std::fs::read(common::testdata("raw/ubx_20080526.ubx")).expect("the public log");
+    let input = Bytes(bytes[U12_START..].to_vec());
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    for (run, with_sbas) in [("u12", true), ("u13", false)] {
+        let mut options = run_options(304);
+        options.kinds = ObsKinds::new(true, true, false, false);
+        options.ionosphere = false;
+        if !with_sbas {
+            options.systems.retain(|system| *system != System::Sbas);
+        }
+        let result = scan(&inputs, InputFormat::Ubx, &options).expect("scan");
+        let (obs, _) = header_texts(&result);
+        assert_c_header(run, &obs, &stored_text(&format!("ubx_20080526_{run}.obs")));
     }
 }
 

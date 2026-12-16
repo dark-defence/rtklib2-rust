@@ -2,10 +2,10 @@
 //!
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
 //! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] and RXM-RAW to [`RxmRaw`] (an epoch),
-//! RXM-SFRBX to [`SfrbxDecoder`] with the time of the last epoch (navigation data), GPS
-//! RXM-SFRB the same way as an SFRBX message, SBAS RXM-SFRB as an SBAS message. The
-//! session of `rtklib2-stream` uses it. It does no input or output and uses only `core`
-//! and `alloc`.
+//! RXM-SFRBX to [`SfrbxDecoder`] with the last time, of an epoch or of a NAV-SOL or
+//! NAV-TIMEGPS message (navigation data), GPS RXM-SFRB the same way as an SFRBX message,
+//! SBAS RXM-SFRB as an SBAS message. The session of `rtklib2-stream` uses it. It does no
+//! input or output and uses only `core` and `alloc`.
 //!
 //! # Routing
 //!
@@ -13,21 +13,25 @@
 //!   message that gives no epoch (week 0, a time that is not valid) counts in
 //!   [`DecoderStats::rawx_without_epoch`]. An epoch gives [`RawEvent::Epoch`].
 //! * SFRBX: a payload that does not decode counts in `bad_messages`. Before the first
-//!   epoch, when no time is set (KD-UD1), the message waits (at most
+//!   time, when no time is set (KD-UD1), the message waits (at most
 //!   [`EARLY_SUBFRAME_LIMIT`] messages; when the queue is full the oldest message is
 //!   dropped and [`DecoderStats::dropped_subframes`] counts it). The waiting messages are
-//!   decoded, in order, with the time of the first epoch; their events come before the
-//!   epoch event. Later messages are decoded with the time of the last epoch. A decoder
-//!   error counts in `bad_messages`.
+//!   decoded, in order, with the first time; their events come out with the frame that
+//!   gives it, before its epoch event. Later messages are decoded with the last time. A
+//!   decoder error counts in `bad_messages`.
 //! * RXM-RAW: a payload that does not decode counts in [`DecoderStats::bad_messages`]. A
 //!   message that gives no epoch (week 0, a time that is not valid) counts in
 //!   [`DecoderStats::rxm_raw_without_epoch`]. An epoch gives [`RawEvent::Epoch`].
 //! * RXM-SFRB: a payload that does not decode, or a PRN with no satellite, counts in
 //!   `bad_messages`. GPS: the subframe goes as an SFRBX message (low 24 bits of each word,
-//!   `src/rcv/ublox.c:1298`). SBAS: decoded with the time of the last epoch or the time
-//!   that is set (KD-UD1), else waits for the first epoch as an SFRBX message (C
-//!   `sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`); a message whose CRC does not match
-//!   counts in `bad_messages` (C gives no message, `src/sbas.c:923`).
+//!   `src/rcv/ublox.c:1298`). SBAS: decoded with the last time (KD-UD1), else waits for
+//!   the first time as an SFRBX message (C `sbsdecodemsg`, `src/rcv/ublox.c:1306-1309`);
+//!   a message whose CRC does not match counts in `bad_messages` (C gives no message,
+//!   `src/sbas.c:923`).
+//! * NAV-SOL and NAV-TIMEGPS: a payload that does not decode counts in `bad_messages`
+//!   (KD-NT1 of [`super::nav_time`]). A message with a valid time (flags of C,
+//!   `src/rcv/ublox.c:562`, `581`) makes it the last time, as C sets `raw->time`; at the
+//!   first time the waiting messages are decoded with it. The message gives no event.
 //! * Every other frame is ignored.
 //!
 //! # C and the known differences
@@ -37,30 +41,37 @@
 //! comes from the RAWX messages (`src/rcv/ublox.c:472-474`), see
 //! [`RawxDecoder::glonass_channel`].
 //!
-//! * KD-UD1 SFRBX or RXM-SFRB (GPS or SBAS) before first epoch (RAWX or RXM-RAW) waits
-//!   (KD-UD2), then is decoded in order with time of first epoch; its events come just
-//!   before that epoch event. C decodes at once with `raw->time`. The converter gives the
-//!   decoder the time of its stream at each file open when the stream has one, as C
-//!   `open_strfile` does (`str->raw.time=str->time`, `src/convrnx.c:322`); in the
-//!   conversion pass that is `str->tstart` (`:1357`), the time of the stream after the
-//!   first message of the scan pass that has a time (`:298-300`); with `-ts` the stream
-//!   starts at `ts` - 1 s (`:1325`), so `tstart` is `ts` - 1 s unless that first message
-//!   is an epoch. So there no message waits and the time is the one of C. `rtksvr`: 0
-//!   until first message with time (`init_raw`, `src/rtksvr.c:987`, `src/rcvraw.c:1312`;
-//!   RAWX sets it, `src/rcv/ublox.c:544`; RXM-RAW, `src/rcv/ublox.c:373`); while it is 0,
-//!   C gives no SBAS message of RXM-SFRB (`src/sbas.c:912`). C also moves `raw->time` at
-//!   NAV-SOL and NAV-TIMEGPS with valid week and time (`src/rcv/ublox.c:562-563`,
-//!   `581-582`) and in the TRK frames (`decode_trkmeas`, `decode_trkd5`; `722`, `837`);
-//!   this decoder reads none of them, so a later message keeps the time of the last epoch.
-//!   C GPS LNAV week reads no `raw->time` (`adjgpsweek`, computer clock,
-//!   `src/rcvraw.c:1084`). Values that C takes from `raw->time` can differ in `rtksvr` and
-//!   after such a NAV or TRK frame, also between two epochs: GLONASS `tof`
-//!   (`src/rcv/ublox.c:1146`), UTC week (`adj_utcweek`, `src/rcv/ublox.c:880`), SBAS week
-//!   and time of week (`src/sbas.c:913-914`, `src/rcv/ublox.c:1177`, `1308`). C cuts the
-//!   SBAS time to whole seconds (RXM-SFRB: `(int)(t+0.025)`, `src/sbas.c:914`; SFRBX:
-//!   `(int)(t-1)`, `src/rcv/ublox.c:1177`), so a NAV time that cuts to another second than
-//!   the time of the epoch moves the time of week by 1 s; in the converter that is the
-//!   time of week of the SBAS log line and the `tof` of the SBAS record.
+//! * KD-UD1 SFRBX or RXM-SFRB (GPS or SBAS) before the first time (an epoch of RAWX or
+//!   RXM-RAW, or a NAV-SOL or NAV-TIMEGPS message with a valid time) waits (KD-UD2),
+//!   then is decoded in order with that time; its events come out with the frame that
+//!   gives it. C decodes at once with `raw->time`. The converter gives the decoder the
+//!   time of its stream at each file open when the stream has one, as C `open_strfile`
+//!   does (`str->raw.time=str->time`, `src/convrnx.c:322`); in the conversion pass that
+//!   is `str->tstart` (`:1357`), the time of the stream after the first message of the
+//!   scan pass that has a time (`:298-300`); with `-ts` the stream starts at `ts` - 1 s
+//!   (`:1325`), so `tstart` is `ts` - 1 s unless that first message is an epoch. So
+//!   there no message waits and the time is the one of C, when the scan pass gives the
+//!   stream a time. When it gives none (no `-ts`, no epoch, and no navigation data after
+//!   the first NAV-SOL or NAV-TIMEGPS message with a valid time), the messages wait in
+//!   the conversion pass too and come out only at such a NAV message, with its time;
+//!   with none they never come out. C decodes them at once with its stream time (0 here,
+//!   or the NAV time after a frame of KD-CI1 of `convert/input.rs`): it writes their
+//!   records, with other GLONASS `tof` and SFRBX SBAS times, and at the time 0 gives no
+//!   SBAS message of RXM-SFRB. `rtksvr`: 0 until first message with time (`init_raw`,
+//!   `src/rtksvr.c:987`, `src/rcvraw.c:1312`; RAWX sets it, `src/rcv/ublox.c:544`;
+//!   RXM-RAW, `src/rcv/ublox.c:373`; NAV-SOL and NAV-TIMEGPS, `563`, `582`); while it is
+//!   0, C gives no SBAS message of RXM-SFRB (`src/sbas.c:912`). C also moves `raw->time`
+//!   in the TRK frames (`decode_trkmeas`, `decode_trkd5`; `src/rcv/ublox.c:722`, `837`);
+//!   this decoder reads none of them, so a later message keeps the last time. C GPS LNAV
+//!   week reads no `raw->time` (`adjgpsweek`, computer clock, `src/rcvraw.c:1084`).
+//!   Values that C takes from `raw->time` can differ in `rtksvr` and after such a TRK
+//!   frame, also between two epochs: GLONASS `tof` (`src/rcv/ublox.c:1146`), UTC week
+//!   (`adj_utcweek`, `src/rcv/ublox.c:880`), SBAS week and time of week
+//!   (`src/sbas.c:913-914`, `src/rcv/ublox.c:1177`, `1308`). C cuts the SBAS time to
+//!   whole seconds (RXM-SFRB: `(int)(t+0.025)`, `src/sbas.c:914`; SFRBX: `(int)(t-1)`,
+//!   `src/rcv/ublox.c:1177`), so a TRK time that cuts to another second than the last
+//!   time moves the time of week by 1 s; in the converter that is the time of week of
+//!   the SBAS log line and the `tof` of the SBAS record.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.
@@ -72,6 +83,7 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
+use super::nav_time::{NavSol, NavTimeGps};
 use super::rawx::{CodeChoice, Rawx, RawxDecoder};
 use super::rxm_raw::RxmRaw;
 use super::rxm_sfrb::RxmSfrb;
@@ -80,7 +92,7 @@ use super::{Frame, FrameReader, ReaderStats};
 use crate::navmsg::{GalileoIonosphere, NavEvent};
 use crate::raw::{RawDecoder, RawEvent};
 
-/// The most SFRBX and RXM-SFRB messages that wait for the first epoch. When the queue is
+/// The most SFRBX and RXM-SFRB messages that wait for the first time. When the queue is
 /// full the oldest message is dropped. A start value that is not tested on a receiver: a
 /// receiver that sends SFRBX and no RAWX must not make the memory grow without end.
 pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
@@ -91,20 +103,20 @@ pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 pub struct DecoderStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// RAWX, SFRBX, RXM-RAW or RXM-SFRB messages whose payload does not decode, RXM-SFRB
-    /// messages of a PRN with no satellite, SBAS RXM-SFRB messages whose CRC does not
-    /// match, and subframes that the navigation decoder rejects.
+    /// RAWX, SFRBX, RXM-RAW, RXM-SFRB, NAV-SOL or NAV-TIMEGPS messages whose payload does
+    /// not decode, RXM-SFRB messages of a PRN with no satellite, SBAS RXM-SFRB messages
+    /// whose CRC does not match, and subframes that the navigation decoder rejects.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
-    /// SFRBX and RXM-SFRB messages before the first epoch that were dropped (the queue was
-    /// full).
+    /// SFRBX and RXM-SFRB messages that waited for the first time and were dropped (the
+    /// queue was full).
     pub dropped_subframes: u64,
     /// RXM-RAW messages that give no epoch (week 0, a time that is not valid).
     pub rxm_raw_without_epoch: u64,
 }
 
-/// A message that waits for the first epoch.
+/// A message that waits for the first time.
 #[derive(Debug)]
 enum Waiting {
     /// An SFRBX message, or a GPS RXM-SFRB message as one.
@@ -119,10 +131,11 @@ pub struct UbxDecoder {
     reader: FrameReader,
     rawx: RawxDecoder,
     sfrbx: SfrbxDecoder,
-    /// The time of the last epoch, or the time that `set_time` gave; `None`: no time yet,
-    /// so SFRBX and RXM-SFRB messages wait.
+    /// The last time: of the last epoch, of the last NAV-SOL or NAV-TIMEGPS message
+    /// with a valid time, or of `set_time`; `None`: no time yet, so SFRBX and RXM-SFRB
+    /// messages wait.
     last_time: Option<Time>,
-    /// The SFRBX and RXM-SFRB messages that wait for the first epoch.
+    /// The SFRBX and RXM-SFRB messages that wait for the first time.
     waiting: VecDeque<Waiting>,
     stats: DecoderStats,
 }
@@ -199,6 +212,16 @@ impl UbxDecoder {
                     Some(_) => self.route(Waiting::Sfrbx(message.sfrbx()), out),
                 },
             }
+        } else if let Some(decoded) = frame.decode::<NavSol>() {
+            match decoded {
+                Err(_) => self.stats.bad_messages += 1,
+                Ok(message) => self.take_nav_time(message.time(), out),
+            }
+        } else if let Some(decoded) = frame.decode::<NavTimeGps>() {
+            match decoded {
+                Err(_) => self.stats.bad_messages += 1,
+                Ok(message) => self.take_nav_time(message.time(), out),
+            }
         }
     }
 
@@ -211,25 +234,24 @@ impl UbxDecoder {
     }
 
     /// The last Galileo ionosphere values, see [`SfrbxDecoder::galileo_ionosphere`] (C
-    /// `raw->nav.ion_gal`). Pages that wait for the first epoch count only after that
-    /// epoch (KD-UD1). I/NAV only (KE2 of
-    /// [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
+    /// `raw->nav.ion_gal`). Pages that wait for the first time count only after it
+    /// (KD-UD1). I/NAV only (KE2 of [`navmsg::galileo_inav`](crate::navmsg::galileo_inav)).
     pub fn galileo_ionosphere(&self) -> Option<GalileoIonosphere> {
         self.sfrbx.galileo_ionosphere()
     }
 
-    /// Sets the time that the next SFRBX and RXM-SFRB messages take until the next epoch,
-    /// as C `open_strfile` does for the converter (`str->raw.time=str->time`,
-    /// `src/convrnx.c:322`). With messages in the waiting queue it does nothing: they keep
-    /// the time of the first epoch (KD-UD1).
+    /// Sets the time that the next SFRBX and RXM-SFRB messages take until the next epoch
+    /// or NAV-SOL or NAV-TIMEGPS message with a valid time, as C `open_strfile` does for
+    /// the converter (`str->raw.time=str->time`, `src/convrnx.c:322`). With messages in
+    /// the waiting queue it does nothing: they keep the first time (KD-UD1).
     pub(crate) fn set_time(&mut self, time: Time) {
         if self.waiting.is_empty() {
             self.last_time = Some(time);
         }
     }
 
-    /// A message of SFRBX or RXM-SFRB: decoded with the time of the last epoch or of
-    /// `set_time`, else put in the waiting queue.
+    /// A message of SFRBX or RXM-SFRB: decoded with the last time, else put in the waiting
+    /// queue.
     fn route(&mut self, message: Waiting, out: &mut Vec<RawEvent>) {
         match self.last_time {
             Some(time) => self.decode_waiting(&message, time, out),
@@ -246,17 +268,38 @@ impl UbxDecoder {
         self.waiting.push_back(message);
     }
 
-    /// An epoch of RAWX or RXM-RAW: at the first one, the waiting messages are decoded with
-    /// its time; then the epoch event follows.
+    /// An epoch of RAWX or RXM-RAW: its time is the last time (see `take_time`); then the
+    /// epoch event follows.
     fn take_epoch(&mut self, epoch: ObsEpoch, out: &mut Vec<RawEvent>) {
+        self.take_time(epoch.time, out);
+        out.push(RawEvent::Epoch(epoch));
+    }
+
+    /// A time of an epoch or of a NAV-SOL or NAV-TIMEGPS message: at the first time the
+    /// waiting messages are decoded with it, in order; then it is the last time.
+    fn take_time(&mut self, time: Time, out: &mut Vec<RawEvent>) {
         if self.last_time.is_none() {
             let waiting = core::mem::take(&mut self.waiting);
             for message in &waiting {
-                self.decode_waiting(message, epoch.time, out);
+                self.decode_waiting(message, time, out);
             }
         }
-        self.last_time = Some(epoch.time);
-        out.push(RawEvent::Epoch(epoch));
+        self.last_time = Some(time);
+    }
+
+    /// The time of a NAV-SOL or NAV-TIMEGPS message: `None` (flags without the bits of C)
+    /// changes nothing, as C keeps `raw->time` (`src/rcv/ublox.c:562`, `581`).
+    fn take_nav_time(&mut self, time: Option<Time>, out: &mut Vec<RawEvent>) {
+        if let Some(time) = time {
+            self.take_time(time, out);
+        }
+    }
+
+    /// The last time: of the last epoch, of the last NAV-SOL or NAV-TIMEGPS message with a
+    /// valid time, or of `set_time`; `None` while no time is set (C `raw->time`, which the
+    /// converter reads after a message, `src/convrnx.c:284`).
+    pub(crate) fn time(&self) -> Option<Time> {
+        self.last_time
     }
 
     /// Decodes one message with `time` and appends the event.
@@ -291,6 +334,7 @@ impl RawDecoder for UbxDecoder {
 #[cfg(test)]
 mod tests {
     use super::super::Message;
+    use super::super::nav_time;
     use super::super::rawx::tests::{meas, payload as rawx_payload, rawx};
     use super::super::rxm_raw::tests::{payload as raw_payload, rec};
     use super::super::rxm_sfrb::tests::{SBAS_FRAME_WORDS, payload as sfrb_payload};
@@ -601,5 +645,99 @@ mod tests {
         }
         assert!(reference.galileo_ionosphere().is_some());
         assert_eq!(decoder.galileo_ionosphere(), reference.galileo_ionosphere());
+    }
+
+    /// `iTOW` of the NAV frames: 107964999 ms, the time of the made-up SBAS frame of the
+    /// tests above.
+    const NAV_ITOW_MS: u32 = 107_964_999;
+
+    /// A NAV-SOL or NAV-TIMEGPS frame of week 1481 with the given `iTOW` and flags.
+    fn nav_frame(sol: bool, itow: u32, flags: u8, len: usize) -> Frame {
+        let bytes = nav_time::tests::payload(itow, 0, RAW_WEEK, flags, len);
+        if sol {
+            Frame::new(NavSol::CLASS, NavSol::ID, bytes).unwrap()
+        } else {
+            Frame::new(NavTimeGps::CLASS, NavTimeGps::ID, bytes).unwrap()
+        }
+    }
+
+    fn early_sbas_frame() -> Frame {
+        Frame::new(
+            RxmSfrb::CLASS,
+            RxmSfrb::ID,
+            sfrb_payload(4, 129, SBAS_FRAME_WORDS),
+        )
+        .unwrap()
+    }
+
+    /// A valid NAV time ends the wait: the events equal those of a decoder that got the
+    /// same time from `set_time` (`src/rcv/ublox.c:563`, `582`; `src/sbas.c:912-914`).
+    #[test]
+    fn nav_time_ends_the_wait() {
+        let time = Time::from_gps_week(1481, 107_964_999.0 * 1e-3).unwrap();
+        let mut expected = Vec::new();
+        let mut reference = UbxDecoder::new();
+        reference.set_time(time);
+        reference.push_frame(&early_sbas_frame(), &mut expected);
+        assert_eq!(expected.len(), 1);
+
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&early_sbas_frame(), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.time(), None);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x03, 16), &mut events);
+        assert_eq!(events, expected);
+        assert_eq!(decoder.time(), Some(time));
+        events.clear();
+        // A NAV-SOL frame with another time moves the time: 107965999 ms * 1e-3 is
+        // 107965.999 s of week 1481 (`src/rcv/ublox.c:563`), one second after the first.
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS + 1000, 0x0C, 52), &mut events);
+        assert!(
+            events.is_empty(),
+            "nothing waits, the message gives no event"
+        );
+        let later = Time::from_gps_week(1481, 107_965_999.0 * 1e-3).unwrap();
+        assert_eq!(decoder.time(), Some(later));
+    }
+
+    /// Flags without both bits (`src/rcv/ublox.c:562`, `581`) set no time: the SBAS frame
+    /// still waits and comes out with the next epoch.
+    #[test]
+    fn nav_time_not_valid_changes_nothing() {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&early_sbas_frame(), &mut events);
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS, 0x04, 52), &mut events);
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS, 0x08, 52), &mut events);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x01, 16), &mut events);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x02, 16), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.time(), None);
+        decoder.push_frame(&raw_frame(RAW_WEEK, &[5]), &mut events);
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    RawEvent::Navigation(NavEvent::SbasMessage(_)),
+                    RawEvent::Epoch(_)
+                ]
+            ),
+            "{events:?}"
+        );
+    }
+
+    /// KD-NT1: a payload below 12 bytes does not decode and counts, for both messages.
+    #[test]
+    fn short_nav_payload_counts_as_bad() {
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&nav_frame(true, NAV_ITOW_MS, 0x0C, 11), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 1);
+        decoder.push_frame(&nav_frame(false, NAV_ITOW_MS, 0x03, 11), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 2);
+        assert_eq!(decoder.time(), None);
     }
 }
