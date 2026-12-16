@@ -3,9 +3,10 @@
 //! Port of C `openfile_`, `readfile`, `writefile` and `statefile` (`src/stream.c`
 //! lines 591-676, 817-886, 888-960 and 786). A path of a stream has the keywords of
 //! the time of its open (line 613). An output file made from a parsed path has the file
-//! options of its output side: the time tag file (`::T`, `::P=`) and the removal of an
-//! old tag file; that code is in the module `file_write`. Known differences from C:
-//! KD-S4, KD-S9 and KD-S13 in the [module documentation of `stream`](crate::stream).
+//! options of its output side: the time tag file (`::T`, `::P=`), the removal of an old
+//! tag file and the swap of the file (`::S`) with its margin; that code is in the
+//! module `file_write`. Known differences from C: KD-S4, KD-S9, KD-S12 and KD-S13 in
+//! the [module documentation of `stream`](crate::stream).
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
@@ -108,7 +109,8 @@ impl FileStream {
     /// Opens the file of a parsed path with its file options (C `openfile_`,
     /// `src/stream.c` lines 591-676). The name has the keywords of `keyword_time` (GPS
     /// time). An output gets its time tag file and removes an old one (see
-    /// `OutputFile::open`); its tick and time come from `options.clock`.
+    /// `OutputFile::open`), and with `::S` it swaps its file with the margin
+    /// `options.swap_margin`; its tick and time come from `options.clock`.
     ///
     /// # Errors
     ///

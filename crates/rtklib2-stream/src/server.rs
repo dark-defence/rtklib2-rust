@@ -34,6 +34,16 @@
 //!   later one (line 672) while the earlier stream still writes or reads it,
 //!   and the file is gone after the run. A removed `.tag` that is a link to a
 //!   file of the run is refused too, although C removes only the link.
+//!   The names of later swaps (`::S`) are not checked, as in C (`swapfile`,
+//!   `src/stream.c` lines 752-775). When the new name of a swap is another file
+//!   of the run, also the input, the swap empties that file and writes to it;
+//!   the same holds for `<new name>.tag` with `::T`, and without `::T` the swap
+//!   removes that file. The names of one start take one time: the clock read
+//!   once before the check, or for the outputs and logs of an input with `::T`
+//!   the start time in the time tag file of that input. C reads its clock at
+//!   each open (line 733), so when a new second, minute or hour of a time
+//!   keyword comes in the milliseconds between two opens, C names the later
+//!   file by the new one. The check needs every name before the first open.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits

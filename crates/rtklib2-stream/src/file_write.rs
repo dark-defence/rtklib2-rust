@@ -1,12 +1,12 @@
 //! The output side of a file stream: the file name with keywords, the folder, the
-//! removal of an old time tag file and the time tag file.
+//! removal of an old time tag file, the time tag file and the swap of the file.
 //!
-//! Port of the write side of C `openfile_` and of `writefile` (`src/stream.c` lines
-//! 591-676 and 888-960). C also swaps the output file at an interval; the port does
-//! not (the path option `::S` is refused by [`open_stream`](crate::stream::open_stream)).
-//! A failed write gives `Err` and the stream keeps it, and a position past 2 GiB is
-//! written on every system as C writes it where `long` has 64 bits (KD-S9 and KD-S13 of
-//! [`stream`](crate::stream)).
+//! Port of the write side of C `openfile_`, of `swapfile`, `swapclose` and `writefile`
+//! (`src/stream.c` lines 591-676, 752-784 and 888-960): the output file swaps at the
+//! interval of `::S`, and the old file gets the writes of the margin. A failed write or
+//! a failed open at a swap gives `Err` and the stream keeps it. A position past 2 GiB
+//! is written on every system as C writes it where `long` has 64 bits (KD-S9, KD-S12
+//! and KD-S13 of [`stream`](crate::stream)).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -224,13 +224,17 @@ impl OutputFile {
         Ok(())
     }
 
-    /// Writes `bytes` to the data file and gives their count. With a time tag file it
-    /// adds one record, also for 0 bytes (C `writefile`, lines 921-942).
+    /// Writes `bytes` to the data file and gives their count. With `::S` the file swaps
+    /// first when the write time reaches the next interval less the margin, and the old
+    /// file closes when it reaches the interval plus the margin; the old file gets the
+    /// same bytes until then (C `writefile`, lines 901-930). With a time tag file it
+    /// adds one record, also for 0 bytes, and the old tag file a record with the same
+    /// tick (lines 931-955).
     ///
     /// # Errors
     ///
-    /// The error of the data file or of the tag file. A part of the bytes may be written
-    /// before it.
+    /// [`Error::Open`] when the open at a swap fails (KD-S12), [`Error::Io`] when a
+    /// write fails. A part of the bytes may be written before it.
     pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
         // C takes the tick (line 892) and the write time (line 901) before the swap.
         let tick = self.clock.tick();
