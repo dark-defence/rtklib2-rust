@@ -11,12 +11,13 @@ use rtklib2::rinex::{read_nav_file, read_obs_file};
 use rtklib2::spp::{Spp, SppOptions};
 use std::path::PathBuf;
 
+mod common;
+
+use common::root;
+
 /// The path of a file in the folder `testdata/` of the workspace root.
 fn testdata(relative: &[&str]) -> PathBuf {
-    let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("testdata");
+    let mut path = root().join("testdata");
     for part in relative {
         path = path.join(part);
     }

@@ -31,8 +31,6 @@
 //!   (`src/convrnx.c:851-853`). Record shift `dL` is 0 too (`src/rinex.c:2550`).
 //! * KD-O5: strength digit always blank. C writes it from `Pstd` and `Lstd`
 //!   (`src/rinex.c:2557-2565`); [`SignalObs`] has no deviation field.
-//! * KD-O6: epoch flag 5 (event record, `outrinexevent`, `src/rinex.c:2508-2510`,
-//!   `2588-2589`) not written. [`write_obs_epoch`] writes flag 0.
 //! * KD-O7: no limit of 100 comments (`MAXCOMMENT`, `src/rtklib.h:282`), none of 64 chars
 //!   per comment before cut to 60.
 //! * KD-O8: NaN value prints `NaN`; C `printf` prints `nan` (or `-nan` on some systems).
@@ -44,9 +42,9 @@
 //!   `trkStat`, `cpMes` -0.5 and `cpStdev` (`src/rcv/ublox.c:456-457`); `convobs` passes
 //!   them on (`src/convrnx.c:1038-1098`); `outrnxobsb` writes them (`src/rinex.c:2559`,
 //!   `src/rinex.c:2565`, `src/rinex.c:2568`).
-//! * Time text: a second that prints as 60 goes to the next minute, in the epoch line and
-//!   in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C prints `60.0000000`
-//!   (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
+//! * Time text: a second that prints as 60 goes to the next minute, in the epoch line, in
+//!   the time mark line and in the lines `TIME OF FIRST OBS` and `TIME OF LAST OBS`; C
+//!   prints `60.0000000` (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 //! * K4: [`Time::to_calendar`] floors, C divides toward zero; differ only before 1970.
 
 use core::fmt::Write;
@@ -57,12 +55,13 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
 use super::header_text::{
-    VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version, write_comment_lines,
-    write_content_line, write_end_of_header, write_label, write_program_line, write_text_field,
-    write_version_line,
+    LABEL_COMMENT, VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version,
+    write_comment_lines, write_content_line, write_end_of_header, write_label, write_program_line,
+    write_text_field, write_version_line,
 };
 use super::obs_type::{ObservationKind, ObservationType, ObservationTypeV2};
 use crate::Error;
+use crate::raw::TimeMark;
 
 // Module `obs` is private to `rinex`; the converter reads the cap through this path.
 pub(crate) use super::obs::MAX_OBS_TYPES;
@@ -171,6 +170,19 @@ const V3_EPOCH_TAIL: usize = 21;
 
 /// Epoch flag of normal epoch. C: `0` in format, `src/rinex.c:2514`, `2522`.
 const EPOCH_FLAG_OK: u8 = 0;
+
+/// Epoch flag of a time mark record. C: `5` in format, `src/rinex.c:2454`, `2458`.
+const EPOCH_FLAG_EVENT: u8 = 5;
+
+/// A time mark further than this from the epoch time (s) writes no record. C:
+/// `fabs(epdiff)>60`, `src/rinex.c:2445`.
+const MARK_LIMIT_S: f64 = 60.0;
+
+/// Width of the second in the time mark line. C: `%11.7f`, `src/rinex.c:2454`, `2458`.
+const MARK_SECOND_WIDTH: usize = 11;
+
+/// Text of the comment line of a mark that is not valid. C: `src/rinex.c:2461`.
+const MARK_NOT_VALID: &str = " Time mark is not valid";
 
 /// Width of satellite id. C: `%-3s`, `src/rinex.c:2517`, `2534`.
 const SATELLITE_ID_WIDTH: usize = 3;
@@ -858,7 +870,7 @@ struct Selected<'a> {
 }
 
 /// Writes one epoch of RINEX observation file: epoch line, then record of each satellite.
-/// Flag 0 only (KD-O6).
+/// Flag 0; [`write_obs_epoch_with_mark`] also writes a time mark record.
 ///
 /// C: `outrnxobsb`, `src/rinex.c:2472-2594`, with `obsindex` and `outrnxobsf`. Satellite
 /// is written when its system is in [`ObsHeader::systems`], it is not in
@@ -876,6 +888,30 @@ pub fn write_obs_epoch(
     out: &mut impl Write,
     header: &ObsHeader,
     epoch: &ObsEpoch,
+) -> Result<(), Error> {
+    write_obs_epoch_with_mark(out, header, epoch, None)
+}
+
+/// Writes one epoch as [`write_obs_epoch`] and the record of a time mark (epoch flag 5).
+///
+/// C: `outrnxobsb` with flag 5 and `outrinexevent` (`src/rinex.c:2438-2462`,
+/// `2505-2511`, `2588-2590`). An epoch with no written satellite writes nothing, also
+/// no mark (`2505`). A mark with no falling edge, or more than 60 s from the epoch time
+/// (`2445`), writes no record. The record stands before the epoch line when the epoch is
+/// not before the mark (`2509`), else after the records of the epoch (`2588`). Version
+/// 3: `>`, the time of the mark, `  5` and 0 for a valid time, 1 for a time that is not
+/// valid (`2450`, `2458`); version 2: the same with a year of two digits and no `>`
+/// (`2454`). The second is blank padded to 11 characters (`%11.7f`); the epoch line
+/// pads it with zeros. A mark that is not valid adds the line ` Time mark is not valid`
+/// with the label `COMMENT` (`2461`); in version 2 after the records it joins the mark
+/// line, and the empty line that ends the epoch follows (`2453`, `2593`).
+///
+/// Known differences: those of [`write_obs_epoch`].
+pub fn write_obs_epoch_with_mark(
+    out: &mut impl Write,
+    header: &ObsHeader,
+    epoch: &ObsEpoch,
+    mark: Option<&TimeMark>,
 ) -> Result<(), Error> {
     check_header(header)?;
     let version = header.version;
@@ -915,6 +951,14 @@ pub fn write_obs_epoch(
     if selected.is_empty() {
         return Ok(());
     }
+    // C: the time mark record comes first when the epoch is not before the mark.
+    let mark_at = mark.and_then(|m| m.falling_edge.map(|t| (m.time_valid, t)));
+    let diff = mark_at.map(|(_, t)| epoch.time - t);
+    if let (Some((valid, t)), Some(diff)) = (mark_at, diff)
+        && diff >= 0.0
+    {
+        write_time_mark(out, version, valid, t, diff)?;
+    }
     write_epoch_line(out, version, epoch.time, &selected)?;
     for item in &selected {
         // C: field uses mask of satellite system, both versions
@@ -943,8 +987,56 @@ pub fn write_obs_epoch(
             writeln!(out)?;
         }
     }
+    if let (Some((valid, t)), Some(diff)) = (mark_at, diff)
+        && diff < 0.0
+    {
+        write_time_mark(out, version, valid, t, diff)?;
+    }
     if is_v2 {
         writeln!(out)?;
+    }
+    Ok(())
+}
+
+/// Time mark record. C: `outrinexevent`, `src/rinex.c:2438-2462`; `diff` is the epoch
+/// time less the mark time (`epdiff`). The calendar fields carry a second that prints as
+/// 60 (known difference KD-TX1 of [`Time::to_calendar_for_text`]; C `time2epoch` does
+/// not).
+fn write_time_mark(
+    out: &mut impl Write,
+    version: u16,
+    valid: bool,
+    time: Time,
+    diff: f64,
+) -> Result<(), Error> {
+    if diff.abs() > MARK_LIMIT_S {
+        return Ok(());
+    }
+    let [year, month, day, hour, minute, second] = time.to_calendar_for_text(EPOCH_DECIMALS);
+    let count = u8::from(!valid);
+    if version <= VERSION_2_LAST {
+        if diff < 0.0 {
+            writeln!(out)?;
+        }
+        // C: `(int)epe[0]%100`: last two digits of year.
+        let short_year = year as i64 % 100;
+        write!(
+            out,
+            " {short_year:02} {month:02.0} {day:02.0} {hour:02.0} {minute:02.0}\
+             {second:MARK_SECOND_WIDTH$.EPOCH_DECIMALS$}  {EPOCH_FLAG_EVENT}{count:3}"
+        )?;
+        if diff >= 0.0 {
+            writeln!(out)?;
+        }
+    } else {
+        writeln!(
+            out,
+            "> {year:04.0} {month:02.0} {day:02.0} {hour:02.0} {minute:02.0}\
+             {second:MARK_SECOND_WIDTH$.EPOCH_DECIMALS$}  {EPOCH_FLAG_EVENT}{count:3}"
+        )?;
+    }
+    if count != 0 {
+        write_content_line(out, MARK_NOT_VALID, LABEL_COMMENT)?;
     }
     Ok(())
 }
@@ -1022,5 +1114,17 @@ mod tests {
             write_field(&mut text, Some(value), Some(0)).unwrap();
             assert_eq!(text, "           NaN  ");
         }
+    }
+
+    /// Rule KD-TX1 (module doc): a mark at 05:59:59.99999996 prints as 06:00:00 with the
+    /// second 0; C would print `05 59 60.0000000` (`time2epoch` with no carry,
+    /// `src/rinex.c:2449`). The rest of the line is the C format `src/rinex.c:2458`: blank
+    /// padded second, `  5`, count 0.
+    #[test]
+    fn mark_second_that_prints_as_60_goes_to_the_next_minute() {
+        let mark = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 59.999_999_96]).unwrap();
+        let mut text = String::new();
+        write_time_mark(&mut text, 304, true, mark, 0.5).unwrap();
+        assert_eq!(text, "> 2008 05 26 06 00  0.0000000  5  0\n");
     }
 }

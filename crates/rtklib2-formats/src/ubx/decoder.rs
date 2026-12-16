@@ -4,8 +4,8 @@
 //! [`FrameReader`], RXM-RAWX to [`RawxDecoder`] and RXM-RAW to [`RxmRaw`] (an epoch),
 //! RXM-SFRBX to [`SfrbxDecoder`] with the last time, of an epoch or of a NAV-SOL or
 //! NAV-TIMEGPS message (navigation data), GPS RXM-SFRB the same way as an SFRBX message,
-//! SBAS RXM-SFRB as an SBAS message. The session of `rtklib2-stream` uses it. It does no
-//! input or output and uses only `core` and `alloc`.
+//! SBAS RXM-SFRB as an SBAS message. TIM-TM2 gives a time mark. The session of
+//! `rtklib2-stream` uses it. It does no input or output and uses only `core` and `alloc`.
 //!
 //! # Routing
 //!
@@ -32,6 +32,9 @@
 //!   (KD-NT1 of [`super::nav_time`]). A message with a valid time (flags of C,
 //!   `src/rcv/ublox.c:562`, `581`) makes it the last time, as C sets `raw->time`; at the
 //!   first time the waiting messages are decoded with it. The message gives no event.
+//! * TIM-TM2: a payload that does not decode counts in `bad_messages` (KD-TM1 of
+//!   [`super::tim`]). Else [`RawEvent::TimeMark`] at once, also before the first time:
+//!   C reads no `raw->time` for it (`src/rcv/ublox.c:1314-1364`).
 //! * Every other frame is ignored.
 //!
 //! # C and the known differences
@@ -88,6 +91,7 @@ use super::rawx::{CodeChoice, Rawx, RawxDecoder};
 use super::rxm_raw::RxmRaw;
 use super::rxm_sfrb::RxmSfrb;
 use super::sfrbx::{Sfrbx, SfrbxDecoder};
+use super::tim::TimTm2;
 use super::{Frame, FrameReader, ReaderStats};
 use crate::navmsg::{GalileoIonosphere, NavEvent};
 use crate::raw::{RawDecoder, RawEvent};
@@ -103,9 +107,10 @@ pub const EARLY_SUBFRAME_LIMIT: usize = 1 << 8;
 pub struct DecoderStats {
     /// Counters of the reader of `push_bytes` (zero when only `push_frame` is used).
     pub reader: ReaderStats,
-    /// RAWX, SFRBX, RXM-RAW, RXM-SFRB, NAV-SOL or NAV-TIMEGPS messages whose payload does
-    /// not decode, RXM-SFRB messages of a PRN with no satellite, SBAS RXM-SFRB messages
-    /// whose CRC does not match, and subframes that the navigation decoder rejects.
+    /// RAWX, SFRBX, RXM-RAW, RXM-SFRB, NAV-SOL, NAV-TIMEGPS or TIM-TM2 messages whose
+    /// payload does not decode, RXM-SFRB messages of a PRN with no satellite, SBAS
+    /// RXM-SFRB messages whose CRC does not match, and subframes that the navigation
+    /// decoder rejects.
     pub bad_messages: u64,
     /// RAWX messages that give no epoch (week 0, a time that is not valid).
     pub rawx_without_epoch: u64,
@@ -221,6 +226,11 @@ impl UbxDecoder {
             match decoded {
                 Err(_) => self.stats.bad_messages += 1,
                 Ok(message) => self.take_nav_time(message.time(), out),
+            }
+        } else if let Some(decoded) = frame.decode::<TimTm2>() {
+            match decoded {
+                Err(_) => self.stats.bad_messages += 1,
+                Ok(message) => out.push(RawEvent::TimeMark(message.time_mark())),
             }
         }
     }
@@ -739,5 +749,37 @@ mod tests {
         assert!(events.is_empty());
         assert_eq!(decoder.stats().bad_messages, 2);
         assert_eq!(decoder.time(), None);
+    }
+
+    /// A TIM-TM2 frame (flags 0x4C: new falling edge, time valid; week 1481, towMsF
+    /// 107966000 ms) gives one time mark at once, before any epoch, and sets no time
+    /// (`src/rcv/ublox.c:1363` returns type 0).
+    #[test]
+    fn a_time_mark_comes_at_once_and_sets_no_time() {
+        let mut bytes = vec![0_u8; 28];
+        bytes[1] = 0x4C;
+        bytes[6..8].copy_from_slice(&1481_u16.to_le_bytes());
+        bytes[16..20].copy_from_slice(&107_966_000_u32.to_le_bytes());
+        let frame = Frame::new(TimTm2::CLASS, TimTm2::ID, bytes).unwrap();
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&frame, &mut events);
+        let [RawEvent::TimeMark(mark)] = events.as_slice() else {
+            panic!("expected one time mark, got {events:?}");
+        };
+        assert_eq!(mark.falling_edge, Time::from_gps_week(1481, 107_966.0).ok());
+        assert!(mark.time_valid);
+        assert_eq!(decoder.time(), None);
+    }
+
+    /// KD-TM1: a TIM-TM2 payload of 27 bytes counts in `bad_messages` and gives no event.
+    #[test]
+    fn a_short_time_mark_is_counted() {
+        let frame = Frame::new(TimTm2::CLASS, TimTm2::ID, vec![0_u8; 27]).unwrap();
+        let mut decoder = UbxDecoder::new();
+        let mut events = Vec::new();
+        decoder.push_frame(&frame, &mut events);
+        assert!(events.is_empty());
+        assert_eq!(decoder.stats().bad_messages, 1);
     }
 }
