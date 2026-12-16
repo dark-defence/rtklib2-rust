@@ -1,0 +1,245 @@
+//! Registry of ignored tests. Every ignored test of the workspace belongs to one kind of
+//! the table `KINDS`. A kind names the exact reason text of the ignore attribute, the
+//! start of the test name, the places where such tests may live, the environment variable
+//! that the test reads, what it needs and how to run it. The shared name start `local_`
+//! has one owner, `common::LOCAL_TEST_NAME`.
+//!
+//! The test reads the sources like `public_text` does: a walk by `std::fs`, no `git` call
+//! and no child process. It reads every `.rs` file below `crates`, in sorted order, and
+//! leaves this file out. A line whose trimmed text starts with `#[ignore` is an ignore
+//! attribute; the test name is the first later line that starts with `fn `. Each hit
+//! prints as `path:line: tag text`. The rules:
+//!
+//! * I1: the attribute has the form `#[ignore = "<text>"]`; a bare attribute is a hit.
+//! * I2: `<text>` is the reason of a kind.
+//! * I3: the test name starts with the name start of that kind.
+//! * I4: the path lies in a place of that kind (a folder prefix or the exact file).
+//! * I5: every kind is used by at least one test.
+//! * I6: the variable of a kind appears in at least one `.rs` file in its places.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+mod common;
+
+use common::LOCAL_TEST_NAME;
+
+/// This file. Its table and its unit tests hold ignore attributes as text, so it is not
+/// read.
+const THIS_FILE: &str = "crates/rtklib2/tests/ignored_tests.rs";
+
+/// Folder that is walked for Rust sources.
+const CRATES_DIR: &str = "crates";
+
+/// Folder name that the walk never enters (build output).
+const SKIPPED_DIR: &str = "target";
+
+/// Start of an ignore attribute, as a trimmed line.
+const IGNORE_START: &str = "#[ignore";
+
+/// Start of an ignore attribute that has a reason.
+const IGNORE_WITH_REASON: &str = "#[ignore = \"";
+
+/// End of an ignore attribute that has a reason.
+const IGNORE_END: &str = "\"]";
+
+/// Start of a test function, as a trimmed line.
+const FN_START: &str = "fn ";
+
+/// One kind of ignored test.
+struct Kind {
+    /// The exact reason text of the ignore attribute.
+    reason: &'static str,
+    /// The test name starts with this text.
+    name_start: &'static str,
+    /// Where such tests may live: a folder (ends with `/`) or one file.
+    places: &'static [&'static str],
+    /// The environment variable that the test reads.
+    variable: &'static str,
+    /// What the test needs.
+    needs: &'static str,
+    /// How to run it.
+    run: &'static str,
+}
+
+/// The kinds of ignored tests.
+const KINDS: [Kind; 2] = [
+    Kind {
+        reason: "local data",
+        name_start: LOCAL_TEST_NAME,
+        places: &[
+            "crates/rtklib2-formats/tests/",
+            "crates/rtklib2-stream/tests/",
+        ],
+        variable: "RTKLIB2_LOCAL_TESTDATA",
+        needs: "receiver logs and C output in a local folder that is not in Git, named by \
+                the variable",
+        run: "RTKLIB2_LOCAL_TESTDATA=<folder> cargo test -p <crate> -- --ignored local_",
+    },
+    Kind {
+        reason: "needs a receiver on a serial port",
+        name_start: "receiver_",
+        places: &["crates/rtklib2-stream/tests/receiver.rs"],
+        variable: "RTKLIB2_RECEIVER_PORT",
+        needs: "a u-blox receiver on the serial port that the variable names",
+        run: "RTKLIB2_RECEIVER_PORT=<port> cargo test -p rtklib2-stream --test receiver -- \
+              --ignored",
+    },
+];
+
+/// One finding: path, line number (from 1; 0 when no line applies), rule tag and text.
+#[derive(Debug, PartialEq)]
+struct Hit {
+    path: String,
+    line: usize,
+    tag: &'static str,
+    text: String,
+}
+
+impl Hit {
+    fn new(path: &str, line: usize, tag: &'static str, text: &str) -> Hit {
+        Hit {
+            path: path.to_string(),
+            line,
+            tag,
+            text: text.to_string(),
+        }
+    }
+}
+
+/// Workspace root, as in the other tests of this crate.
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+}
+
+/// Adds the `.rs` files below `rel` (a path with `/`) to `out`. A folder that cannot be
+/// read fails the test.
+fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
+    let dir = root.join(rel);
+    let entries =
+        fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot read folder {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("folder entry");
+        let is_dir = entry.file_type().expect("file type").is_dir();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let child = format!("{rel}/{name}");
+        if is_dir {
+            if name != SKIPPED_DIR {
+                walk(root, &child, out);
+            }
+        } else if name.ends_with(".rs") {
+            out.push(child);
+        }
+    }
+}
+
+/// The sorted sources below `crates` as pairs of path and text, this file left out.
+fn read_sources(root: &Path) -> Vec<(String, String)> {
+    let mut paths = Vec::new();
+    walk(root, CRATES_DIR, &mut paths);
+    paths.retain(|p| p != THIS_FILE);
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|p| {
+            let text = fs::read_to_string(root.join(&p))
+                .unwrap_or_else(|e| panic!("cannot read {p}: {e}"));
+            (p, text)
+        })
+        .collect()
+}
+
+/// The reason text of an attribute of the form `#[ignore = "<text>"]`, or `None`.
+fn reason_of(attribute: &str) -> Option<&str> {
+    let inner = attribute
+        .strip_prefix(IGNORE_WITH_REASON)?
+        .strip_suffix(IGNORE_END)?;
+    (!inner.contains('"')).then_some(inner)
+}
+
+/// The name of the test after line `index` (0-based): the first later line that starts
+/// with `fn `, cut at the first `(` or `<`.
+fn test_name<'a>(lines: &[&'a str], index: usize) -> Option<&'a str> {
+    lines[index + 1..].iter().find_map(|line| {
+        let rest = line.trim().strip_prefix(FN_START)?;
+        let end = rest.find(['(', '<']).unwrap_or(rest.len());
+        Some(&rest[..end])
+    })
+}
+
+/// True when `path` lies in `place`: a folder prefix (ends with `/`) or the exact file.
+fn in_place(path: &str, place: &str) -> bool {
+    if place.ends_with('/') {
+        path.starts_with(place)
+    } else {
+        path == place
+    }
+}
+
+/// Applies the rules I1 to I6 to the sources. Returns the hits and, for each kind, the
+/// number of tests that use it.
+fn check(sources: &[(String, String)], kinds: &[Kind]) -> (Vec<Hit>, Vec<usize>) {
+    let mut hits = Vec::new();
+    let mut counts = vec![0; kinds.len()];
+    for (path, text) in sources {
+        let lines: Vec<&str> = text.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let attribute = line.trim();
+            if !attribute.starts_with(IGNORE_START) {
+                continue;
+            }
+            let number = index + 1;
+            let Some(reason) = reason_of(attribute) else {
+                hits.push(Hit::new(path, number, "I1", attribute));
+                continue;
+            };
+            let Some(kind_index) = kinds.iter().position(|k| k.reason == reason) else {
+                hits.push(Hit::new(path, number, "I2", attribute));
+                continue;
+            };
+            counts[kind_index] += 1;
+            let kind = &kinds[kind_index];
+            let name = test_name(&lines, index).unwrap_or("");
+            if !name.starts_with(kind.name_start) {
+                hits.push(Hit::new(path, number, "I3", name));
+            }
+            if !kind.places.iter().any(|place| in_place(path, place)) {
+                hits.push(Hit::new(path, number, "I4", path));
+            }
+        }
+    }
+    for (kind, count) in kinds.iter().zip(&counts) {
+        if *count == 0 {
+            hits.push(Hit::new("", 0, "I5", kind.reason));
+        }
+        let named = sources.iter().any(|(path, text)| {
+            kind.places.iter().any(|place| in_place(path, place)) && text.contains(kind.variable)
+        });
+        if !named {
+            hits.push(Hit::new("", 0, "I6", kind.variable));
+        }
+    }
+    (hits, counts)
+}
+
+#[test]
+fn ignored_tests_follow_the_registry() {
+    let sources = read_sources(&root());
+    let (hits, counts) = check(&sources, &KINDS);
+    for (kind, count) in KINDS.iter().zip(&counts) {
+        println!("{}: {count} tests", kind.reason);
+        println!("  needs: {}", kind.needs);
+        println!("  run: {}", kind.run);
+    }
+    let lines: Vec<String> = hits
+        .iter()
+        .map(|h| format!("{}:{}: {} {}", h.path, h.line, h.tag, h.text))
+        .collect();
+    assert!(
+        lines.is_empty(),
+        "ignored tests break the registry:\n{}",
+        lines.join("\n")
+    );
+}
