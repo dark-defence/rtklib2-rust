@@ -76,6 +76,17 @@ pub const RECORD_SYSTEM_ORDER: [System; RECORD_SYSTEMS] = [
     System::Navic,
 ];
 
+/// Start of the name of a data set block; one or more ASCII digits follow.
+pub const SET_PREFIX: &str = "local_set_";
+
+/// End of the name of the second block of a data set.
+pub const B_SUFFIX: &str = "_b";
+
+/// The name of the second block of the data set `set`.
+pub fn b_block_name(set: &str) -> String {
+    format!("{set}{B_SUFFIX}")
+}
+
 /// The folder name that every path of the record starts with.
 pub const LOCAL_FOLDER_PREFIX: &str = "testdata-local/";
 
@@ -325,6 +336,21 @@ pub fn rinex3_obs_combined_relative(set: &str) -> String {
     reference_relative(set, "_304c.obs")
 }
 
+/// The 3.04 navigation file of run 9 (combined codes), relative to the local folder.
+pub fn rinex3_nav_combined_relative(set: &str) -> String {
+    reference_relative(set, "_304c.nav")
+}
+
+/// The 3.04 navigation file of run 11 (without SBAS), relative to the local folder.
+pub fn rinex3_nav_no_sbas_relative(set: &str) -> String {
+    reference_relative(set, "_304s.nav")
+}
+
+/// The 3.04 observation file of run 11 (without SBAS), relative to the local folder.
+pub fn rinex3_obs_no_sbas_relative(set: &str) -> String {
+    reference_relative(set, "_304s.obs")
+}
+
 /// The 3.05 navigation file of run 6, relative to the local folder.
 pub fn rinex305_nav_relative(set: &str) -> String {
     reference_relative(set, "_305.nav")
@@ -469,4 +495,22 @@ pub fn quiet_panics() {
             .map_or(("unknown", 0), |at| (at.file(), at.line()));
         eprintln!("local test failed at {file}:{line}");
     }));
+}
+
+/// Is `name` the name of a data set block: `SET_PREFIX` and one or more ASCII digits.
+fn is_numbered_set(name: &str) -> bool {
+    name.strip_prefix(SET_PREFIX)
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The names of the `set` lines that `is_numbered_set` takes, in file order. Rule P1
+/// holds for the text; the other rules are checked when a block is read.
+pub fn set_names(text: &str) -> Result<Vec<String>, String> {
+    let lines = split_lines(text)?;
+    Ok(lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("set "))
+        .filter(|name| is_numbered_set(name))
+        .map(str::to_string)
+        .collect())
 }
