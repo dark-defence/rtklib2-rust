@@ -11,10 +11,12 @@
 //! (`src/pntpos.c:646`).
 
 mod common;
+mod convbin;
 
 use common::{
-    NANO, SATPOSS_CLOCK_BOUND, SATPOSS_DT_BOUND, SATPOSS_POSITION_BOUND, SATPOSS_TIME_BOUND,
-    SATPOSS_VARIANCE_BOUND, parse_trace_extract, satellite_of_c_number, testdata,
+    Largest, NANO, SATPOSS_CLOCK_BOUND, SATPOSS_DT_BOUND, SATPOSS_POSITION_BOUND,
+    SATPOSS_TIME_BOUND, SATPOSS_VARIANCE_BOUND, assert_pos_line, parse_pos_lines,
+    parse_trace_extract, print_largest, satellite_of_c_number, testdata,
 };
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::ephemeris::Navigation;
@@ -136,4 +138,26 @@ fn sbas_satellite_states_match_the_c_trace() {
         largest[0], largest[1], largest[2], largest[3], largest[4]
     );
     assert_eq!(checked, SBAS_LINES);
+}
+
+/// Source: the 242 solution lines of the stored `.pos` file: week, time, position, Q, ns
+/// (10: 8 GPS and 2 SBAS satellites; the C run with GPS only gives 8) and the
+/// deviations, within the bounds of `assert_pos_line`.
+#[test]
+fn gps_and_sbas_agree_with_the_c_program() {
+    let text = std::fs::read_to_string(testdata("reference").join("spp_sbas_ubx.pos"))
+        .expect("the .pos file");
+    let lines = parse_pos_lines(&text);
+    let epochs = observations();
+    assert_eq!((lines.len(), epochs.len()), (EPOCHS, EPOCHS));
+    let options = convbin::options_of(&[System::Gps, System::Sbas]);
+    let results = convbin::run_spp(options, &epochs, &navigation());
+    let mut largest = Largest::default();
+    for (index, (result, line)) in results.iter().zip(&lines).enumerate() {
+        let solution = result
+            .as_ref()
+            .unwrap_or_else(|error| panic!("epoch {index}: {error:?}, C ns {}", line.ns));
+        assert_pos_line("", index, solution, line, &mut largest);
+    }
+    print_largest(&largest);
 }
