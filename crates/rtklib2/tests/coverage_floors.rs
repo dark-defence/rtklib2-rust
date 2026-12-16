@@ -485,3 +485,92 @@ fn coverage_floors_hold() {
     print_report(&rows, runs.as_deref());
     assert!(hits.is_empty(), "{} hits:\n{}", hits.len(), hits.join("\n"));
 }
+
+/// A record of a made-up lcov file.
+fn record(file: &str, lines: u64, hit: u64) -> Record {
+    Record {
+        file: file.to_string(),
+        lines,
+        hit,
+    }
+}
+
+/// A made-up row with a floor.
+fn row(path: &str, floor: Option<u32>) -> Row {
+    Row {
+        line: 2,
+        path: path.to_string(),
+        floor,
+        note: NOTE_MEASURED.to_string(),
+    }
+}
+
+/// The made-up source file of the lcov unit tests, and its absolute path in a record.
+const SAMPLE: &str = "crates/rtklib2-core/src/time.rs";
+const SAMPLE_ABSOLUTE: &str = "/work/rtklib/crates/rtklib2-core/src/time.rs";
+
+/// One made-up lcov run that has the sample file with `hit` of 100 lines hit.
+fn run_of(hit: u64) -> Vec<Record> {
+    vec![record(SAMPLE_ABSOLUTE, 100, hit)]
+}
+
+#[test]
+fn lcov_record_is_read() {
+    let text = "TN:\nSF:/a/b.rs\nFN:1,f\nDA:1,3\nDA:2,0\nLF:2\nLH:1\nend_of_record\n\
+                SF:/a/c.rs\nLF:0\nLH:0\nend_of_record\n";
+    assert_eq!(
+        parse_lcov(text),
+        vec![record("/a/b.rs", 2, 1), record("/a/c.rs", 0, 0)]
+    );
+}
+
+#[test]
+fn row_matches_by_path_end() {
+    let records = vec![
+        record("/w/xcrates/a/src/lib.rs", 10, 1),
+        record("/w/crates/a/src/lib.rs", 10, 5),
+    ];
+    assert_eq!(measured(&records, "crates/a/src/lib.rs"), Some(50.0));
+    assert_eq!(measured(&records, "crates/b/src/lib.rs"), None);
+    assert_eq!(
+        measured(
+            &[record("/w/crates/a/src/lib.rs", 0, 0)],
+            "crates/a/src/lib.rs"
+        ),
+        None
+    );
+}
+
+#[test]
+fn lowest_measure_of_two_runs_is_used() {
+    let runs = vec![run_of(90), run_of(85)];
+    assert!(check_lcov(&[row(SAMPLE, Some(85))], &runs).is_empty());
+    let hits = check_lcov(&[row(SAMPLE, Some(86))], &runs);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].starts_with("floors.tsv:2: C6 "), "{hits:?}");
+    assert!(hits[0].contains("measured 85.0 below floor 86"), "{hits:?}");
+    let missing = check_lcov(&[row(SAMPLE, Some(1))], &[run_of(90), Vec::new()]);
+    assert!(missing[0].contains(" C5 "), "{missing:?}");
+}
+
+#[test]
+fn floor_never_goes_down() {
+    let runs = [run_of(80)];
+    let mut log = Vec::new();
+    let high = updated_row(Some(&row(SAMPLE, Some(90))), SAMPLE, Some(&runs), &mut log);
+    assert_eq!(high.floor, Some(90));
+    let low = updated_row(Some(&row(SAMPLE, Some(10))), SAMPLE, Some(&runs), &mut log);
+    assert_eq!(low.floor, Some(79));
+    let fresh = updated_row(
+        Some(&none_row(SAMPLE, NOTE_NEW)),
+        SAMPLE,
+        Some(&runs),
+        &mut log,
+    );
+    assert_eq!(
+        (fresh.floor, fresh.note.as_str()),
+        (Some(79), NOTE_MEASURED)
+    );
+    let zero = updated_row(None, SAMPLE, Some(&[run_of(0)]), &mut log);
+    assert_eq!(zero.floor, Some(0));
+}
