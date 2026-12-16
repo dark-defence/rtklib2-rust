@@ -60,17 +60,25 @@ fn targets_match_the_manifest() {
     let names: Vec<String> = TARGETS.iter().map(|(name, _)| name.to_string()).collect();
     let mut bins = manifest_bins(&manifest());
     bins.sort();
-    let mut stems: Vec<String> =
-        entry_names(&Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz_targets"))
-            .iter()
-            .map(|file| file.strip_suffix(".rs").unwrap_or(file).to_string())
-            .collect();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz_targets");
+    let mut stems: Vec<String> = entry_names(&folder)
+        .iter()
+        .map(|file| file.strip_suffix(".rs").unwrap_or(file).to_string())
+        .collect();
     stems.sort();
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(names, sorted, "TARGETS is not sorted by name");
     assert_eq!(names, bins, "TARGETS and the [[bin]] blocks differ");
     assert_eq!(names, stems, "TARGETS and the files in fuzz_targets differ");
+    for name in &names {
+        let text = read_text(&folder.join(format!("{name}.rs")));
+        let call = format!("rtklib2_fuzz::{name}(data)");
+        assert!(
+            text.contains(&call),
+            "fuzz_targets/{name}.rs does not call {call}"
+        );
+    }
 }
 
 #[test]
