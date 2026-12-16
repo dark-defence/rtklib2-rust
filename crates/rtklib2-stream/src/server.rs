@@ -112,6 +112,16 @@
 //!   rest of it with `sleepms` (line 553): on Windows 1 ms when the rest is under 5 ms
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
+//! - KD-SV8: before the threads start, each output whose path is a file gets a write
+//!   of 0 bytes, as in C (`src/streamsvr.c` lines 703-708; `str2str` gives every
+//!   stream a command text, `app/consapp/str2str/str2str.c` lines 284 and 307, so C
+//!   makes this write for each stream). It is the first write of the file: the swap
+//!   check of `::S` starts with it, and a time tag file gets its first record, at
+//!   position 0. C waits 100 ms after the write of each stream (`src/streamsvr.c` line
+//!   706), so its write to an output comes 100 to 400 ms later; when the time of a
+//!   swap falls in that time, the first data of C and of the port can go to different
+//!   files. C also writes 0 bytes to the input and to the outputs of the other kinds,
+//!   where the write at most starts a connection; here they get no such write.
 
 use std::fmt;
 use std::fs::File;
@@ -688,6 +698,16 @@ impl Worker {
         self.publish();
     }
 
+    /// The write of 0 bytes before the threads start (KD-SV8; C `src/streamsvr.c` line
+    /// 705). A panic of the stream gives the state `Error` and the message
+    /// `thread panicked`, as in a thread.
+    fn start_write(&mut self) {
+        if catch_unwind(AssertUnwindSafe(|| self.write(&[]))).is_err() {
+            self.panicked();
+            self.publish();
+        }
+    }
+
     /// The stream panicked in a call: no more calls; state `Error`, message
     /// `thread panicked` (after the next `publish`).
     fn panicked(&mut self) {
@@ -928,6 +948,8 @@ impl StreamServer {
     ///    opened before it, and its time tag file, is made or emptied already, and an
     ///    old `.tag` file of such a file without `::T` is removed, as in C
     ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
+    /// 4. The start of the threads by [`start_streams`](StreamServer::start_streams):
+    ///    first a write of 0 bytes to each output that is a file (KD-SV8).
     ///
     /// # Errors
     ///
@@ -969,6 +991,10 @@ impl StreamServer {
     /// `config.input.path` sets what the input thread does when the queue of an
     /// output is full (KD-SV3): for a file or standard input it waits, for another
     /// kind it drops the block for that output.
+    ///
+    /// Before the threads start, each output whose path in `config` is a file gets a
+    /// write of 0 bytes, as at the start of C (KD-SV8): the swap check of `::S` starts
+    /// with it, and a time tag file gets its first record.
     ///
     /// When a stream panics in a call, its thread makes no more calls: the status of
     /// that stream or log gets the state [`StreamState::Error`] and the message
@@ -1017,10 +1043,17 @@ impl StreamServer {
             logs: Vec::new(),
         };
         let input_worker = worker(input, true);
-        let output_workers: Vec<Worker> = outputs
+        let mut output_workers: Vec<Worker> = outputs
             .into_iter()
             .map(|stream| worker(stream, false))
             .collect();
+        // C writes 0 bytes to each stream before its thread starts (`src/streamsvr.c`
+        // lines 703-708 and 715); here to each file output (KD-SV8).
+        for (output_worker, spec) in output_workers.iter_mut().zip(&config.outputs) {
+            if matches!(spec.path, StreamPath::File(_)) {
+                output_worker.start_write();
+            }
+        }
         server.streams.push(Arc::clone(&input_worker.status));
         server
             .streams
