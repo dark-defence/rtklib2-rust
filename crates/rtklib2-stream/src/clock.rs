@@ -1,9 +1,152 @@
-//! The system clock as a [`Time`] in UTC, as C `timeget` (`src/rtkcmn.c` lines
-//! 1785-1814) without the time offset that C `timeset` sets.
+//! The clock of the streams: a port of C `timeget`, `timeset` and `tickget`
+//! (`src/rtkcmn.c` lines 1785-1826 and 2041-2062), and the system clock as a [`Time`]
+//! in UTC.
+//!
+//! A [`Clock`] gives the time in UTC (`timeget`: the system time plus an offset), moves
+//! that time to a given time (`timeset`) and gives a tick in milliseconds (`tickget`).
+//! A replay of a file with a time tag file moves the clock to the time of the replayed
+//! record; file names, tag files and file swaps read it.
+//!
+//! Known difference KD-CK2: the origin of [`Clock::tick`]. C gives the milliseconds of
+//! the monotonic clock since boot (Linux and macOS, `src/rtkcmn.c` lines 2051-2052) or
+//! since the start of the system (Windows, line 2044). Here the tick is the UTC
+//! milliseconds since 1970 at the creation of the clock plus the monotonic time since
+//! then, cut to 32 bits. The ticks of a time tag file are differences of ticks, so
+//! they follow the same rule; only the start tick in the header of a written tag file
+//! has another value.
+//!
+//! Known difference KD-CK3: C has one time offset for the whole program and every file
+//! close resets it (`timereset`, `closefile_`, `src/stream.c` line 689). Here each
+//! [`Clock`] value has its own offset, clones share it, and no close resets it. The
+//! clock ends with its last clone.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rtklib2_core::time::Time;
+
+/// Milliseconds in one second.
+const MS_PER_SECOND: f64 = 1000.0;
+
+/// A clock with a time offset and a tick: C `timeget`, `timeset` and `tickget`.
+///
+/// Clones share one clock: `set` on a clone moves `now` of every clone. Two values are
+/// equal only when they share one clock. See the module doc for the known differences
+/// KD-CK2 and KD-CK3.
+#[derive(Clone, Debug)]
+pub struct Clock {
+    inner: Arc<ClockInner>,
+}
+
+#[derive(Debug)]
+struct ClockInner {
+    source: Source,
+    /// The time offset in seconds as `f64` bits (C `timeoffset_`, `src/rtkcmn.c`
+    /// line 1791).
+    offset_bits: AtomicU64,
+}
+
+#[derive(Debug)]
+enum Source {
+    System {
+        start: Instant,
+        /// UTC milliseconds since 1970 at the creation of the clock (the tick origin).
+        start_ms: u64,
+    },
+}
+
+impl Clock {
+    /// A clock that follows the system clock, with the offset 0.
+    #[must_use]
+    pub fn system() -> Clock {
+        Clock::from_source(Source::System {
+            start: Instant::now(),
+            start_ms: tick_origin_ms(),
+        })
+    }
+
+    fn from_source(source: Source) -> Clock {
+        Clock {
+            inner: Arc::new(ClockInner {
+                source,
+                offset_bits: AtomicU64::new(0.0_f64.to_bits()),
+            }),
+        }
+    }
+
+    /// The time in UTC: the source time plus the offset (C `timeget`,
+    /// `src/rtkcmn.c` line 1813).
+    #[must_use]
+    pub fn now(&self) -> Time {
+        self.source_now() + self.offset()
+    }
+
+    /// Moves the time of this clock to `time`: the offset grows by `time - now()` (C
+    /// `timeset`, `src/rtkcmn.c` line 1825).
+    pub fn set(&self, time: Time) {
+        let delta = time - self.now();
+        let mut bits = self.inner.offset_bits.load(Ordering::Relaxed);
+        loop {
+            let next = (f64::from_bits(bits) + delta).to_bits();
+            match self.inner.offset_bits.compare_exchange_weak(
+                bits,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(seen) => bits = seen,
+            }
+        }
+    }
+
+    /// The tick in milliseconds. It wraps at 32 bits (C `tickget`, `src/rtkcmn.c`
+    /// line 2052). The origin is another one than C has: see KD-CK2 of the module doc.
+    #[must_use]
+    pub fn tick(&self) -> u32 {
+        match &self.inner.source {
+            Source::System { start, start_ms } => {
+                let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                // Cut to 32 bits on purpose: a tick wraps as in C.
+                start_ms.wrapping_add(elapsed) as u32
+            }
+        }
+    }
+
+    fn offset(&self) -> f64 {
+        f64::from_bits(self.inner.offset_bits.load(Ordering::Relaxed))
+    }
+
+    fn source_now(&self) -> Time {
+        match &self.inner.source {
+            Source::System { .. } => system_time(),
+        }
+    }
+}
+
+impl Default for Clock {
+    /// The same as [`Clock::system`].
+    fn default() -> Self {
+        Clock::system()
+    }
+}
+
+impl PartialEq for Clock {
+    /// Equal when both values share one clock.
+    fn eq(&self, other: &Clock) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+/// The origin of the tick: UTC milliseconds since 1970 at the creation of a clock
+/// (KD-CK2). The only place that fixes the origin.
+fn tick_origin_ms() -> u64 {
+    let now = system_time();
+    let secs = u64::try_from(now.secs()).unwrap_or(0);
+    secs.wrapping_mul(MS_PER_SECOND as u64)
+        .wrapping_add((now.frac() * MS_PER_SECOND) as u64)
+}
 
 /// The time of the system clock in UTC, with the fraction of the second.
 ///
