@@ -27,7 +27,7 @@ use convbin::{
     run_options, stored_text, with_marks_of, written_files_of,
 };
 use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
-use rtklib2_formats::rinex::NavFileKind;
+use rtklib2_formats::rinex::{NavFileKind, read_obs_file};
 
 /// The path text of the input of the C runs, as the header comment `log:` has it.
 const LOG_NAME: &str = "testdata/raw/ubx_20080526_nav.ubx";
@@ -281,4 +281,24 @@ fn public_time_marks_with_sorted_satellites_keep_the_mark() {
         );
     }
     assert_mark_counts("TS2 t4", &written, (24, 9, 8));
+}
+
+/// The library RINEX reader reads the stored C files of runs t1, t2 and t3, which hold
+/// time mark records: it skips the records and keeps every epoch.
+///
+/// The files are RINEX 3.04 (t1 and t3) and RINEX 2.11 (t2), with the mark lines, the
+/// comment line of a mark that is not valid and the empty line that ends a 2.11 file
+/// after a mark. The epoch counts are the `O=` values of the C status lines of the three
+/// runs in section 25 of `testdata/reference/commands.txt`: 24, 24 and 12.
+#[test]
+fn library_reader_keeps_every_epoch_of_the_c_files_with_time_marks() {
+    for (name, epochs) in [
+        ("ubx_20080526_tm2_304.obs", 24),
+        ("ubx_20080526_tm2_211.obs", 24),
+        ("ubx_20080526_tm2_ti.obs", 12),
+    ] {
+        let obs = read_obs_file(common::testdata(&format!("reference/{name}")))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(obs.epochs.len(), epochs, "{name}");
+    }
 }
