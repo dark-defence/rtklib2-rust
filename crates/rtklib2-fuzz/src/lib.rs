@@ -13,15 +13,27 @@
 //! | `ubx_messages` | Class, id and payload packed into valid UBX frames (checksum passes). |
 //! | `rinex_obs` | A RINEX observation file. |
 //! | `rinex_nav` | A RINEX navigation file. |
-//! | `timetag` | The header and one record of a time-tag file. |
+//! | `timetag` | The same bytes as a time-tag header and as one record (both position sizes). |
 //!
 //! The functions live in this library so that the replay test can call them on a
 //! stable compiler without libFuzzer (build with `--no-default-features`). The
 //! fuzz binaries in `fuzz_targets` only call one function each. To fuzz one
-//! target on a nightly compiler with `cargo-fuzz`:
+//! target on a nightly compiler with `cargo-fuzz`, in the root folder of the
+//! repository:
 //!
 //! ```text
-//! cargo +nightly fuzz run --fuzz-dir crates/rtklib2-fuzz -s none -a <target>
+//! cargo +nightly fuzz run --fuzz-dir crates/rtklib2-fuzz -s none -a <target> \
+//!     -- -max_len=65536
+//! ```
+//!
+//! The lock file of this crate holds the versions of `rtklib2-core`,
+//! `rtklib2-formats` and their dependencies. When one of them changes, a command
+//! with `--locked` fails until this command, in the root folder of the
+//! repository, updates the lock file:
+//!
+//! ```text
+//! cargo update --manifest-path crates/rtklib2-fuzz/Cargo.toml \
+//!     -p rtklib2-core -p rtklib2-formats
 //! ```
 
 #![forbid(unsafe_code)]
@@ -44,14 +56,20 @@ use rtklib2_formats::ubx::sfrbx::Sfrbx;
 use rtklib2_formats::ubx::{Frame, FrameReader, Message};
 use rtklib2_formats::{ntrip, rinex};
 
-/// GPS week of the stored RTCM 3 test stream (2012-10-14). The decoders need a
-/// time to place the messages of a week or a day.
+/// Largest fuzzer input in bytes, a limit of this crate, not of libFuzzer. A
+/// stored input in `testdata/fuzz` is at most this long, and the commands of
+/// this crate give it to libFuzzer as `-max_len`, which cuts a longer input.
+pub const MAX_INPUT_LEN: usize = 65536;
+
+/// GPS week of `testdata/rtcm/GMSD7_20121014.rtcm3` (2012-10-14). The decoders
+/// need a time to place the messages of a week or a day.
 const RTCM_START_WEEK: i32 = 1710;
 
 /// Chunk sizes of the stream targets are 1 to this number of bytes.
 const CHUNK_SIZES: usize = 64;
 
-/// A payload of a packed RTCM 3 frame is shorter than this number of bytes.
+/// A payload of a packed RTCM 3 frame is shorter than this number of bytes: the
+/// frame header holds the payload length in 10 bits (C `src/rtcm.c:291`).
 const RTCM_PAYLOAD_LIMIT: usize = 1024;
 
 /// Number of UBX message types that the library decodes.

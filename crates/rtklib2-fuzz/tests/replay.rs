@@ -1,22 +1,28 @@
 //! Replay test: runs the harness functions on a stable compiler, with no
-//! libFuzzer. It holds the list of targets together and runs the short inputs and
-//! the stored fuzzer inputs through every target.
+//! libFuzzer. It holds the list of targets together, runs the short inputs
+//! through every target and each stored fuzzer input through its own target,
+//! and holds the `-max_len` of the commands equal to `MAX_INPUT_LEN`.
 //!
 //! Stored inputs are in `testdata/fuzz/<target>/` of the repository. A missing
-//! folder holds no input.
+//! folder holds no input. Names that start with a dot (files of the system, for
+//! example `.DS_Store`) are skipped.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rtklib2_fuzz::TARGETS;
+use rtklib2_fuzz::{MAX_INPUT_LEN, TARGETS};
 
-/// libFuzzer cuts an input to this number of bytes (its default `-max_len`).
-const MAX_INPUT_LEN: u64 = 65536;
+/// Flag of libFuzzer that sets the largest input.
+const MAX_LEN_FLAG: &str = "-max_len=";
+
+/// A text file.
+fn read_text(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
 
 /// The manifest of the crate.
 fn manifest() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+    read_text(&Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
 }
 
 /// The `name` of each `[[bin]]` block of the manifest.
@@ -34,7 +40,8 @@ fn manifest_bins(text: &str) -> Vec<String> {
     names
 }
 
-/// Sorted names of the entries of a folder.
+/// Sorted names of the entries of a folder, without the names that start with a
+/// dot.
 fn entry_names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("read folder {}: {e}", dir.display()))
@@ -42,6 +49,7 @@ fn entry_names(dir: &Path) -> Vec<String> {
             let entry = entry.unwrap_or_else(|e| panic!("read entry in {}: {e}", dir.display()));
             entry.file_name().to_string_lossy().into_owned()
         })
+        .filter(|name| !name.starts_with('.'))
         .collect();
     names.sort();
     names
@@ -66,8 +74,20 @@ fn targets_match_the_manifest() {
 }
 
 #[test]
+fn entry_names_skip_dot_names() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("entry_names_skip_dot_names");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("make {}: {e}", dir.display()));
+    for name in [".DS_Store", "b", "a"] {
+        fs::write(dir.join(name), b"x").unwrap_or_else(|e| panic!("write {name}: {e}"));
+    }
+    assert_eq!(entry_names(&dir), ["a", "b"]);
+}
+
+#[test]
 fn short_inputs_give_no_panic() {
     for (name, run) in TARGETS {
+        println!("target {name}, empty input");
         run(&[]);
         for byte in 0..=u8::MAX {
             println!("target {name}, input byte {byte}");
@@ -93,7 +113,7 @@ fn stored_inputs_give_no_panic() {
                     fs::metadata(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
                 assert!(meta.is_file(), "{folder}/{file} is not a file");
                 assert!(
-                    meta.len() <= MAX_INPUT_LEN,
+                    meta.len() <= MAX_INPUT_LEN as u64,
                     "{folder}/{file} has {} bytes, more than {MAX_INPUT_LEN}",
                     meta.len()
                 );
@@ -108,4 +128,26 @@ fn stored_inputs_give_no_panic() {
     for ((name, _), count) in TARGETS.iter().zip(&counts) {
         println!("{name}: {count} stored inputs");
     }
+}
+
+#[test]
+fn max_len_of_the_commands_is_the_limit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = 0;
+    for file in ["src/lib.rs", "../../.github/workflows/ci.yml"] {
+        let text = read_text(&root.join(file));
+        for (index, _) in text.match_indices(MAX_LEN_FLAG) {
+            let digits: String = text[index + MAX_LEN_FLAG.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            assert_eq!(
+                digits,
+                MAX_INPUT_LEN.to_string(),
+                "{file}: {MAX_LEN_FLAG}{digits}"
+            );
+            found += 1;
+        }
+    }
+    assert!(found > 0, "no {MAX_LEN_FLAG} in src/lib.rs and ci.yml");
 }
