@@ -350,7 +350,8 @@ pub fn write_rinex(
                     }
                     RawEvent::TimeMark(mark) => {
                         // C `decode_timtm2`, `src/rcv/ublox.c:1346-1357`; also with no
-                        // observation output, as `convobs` returns at `1046` and keeps it.
+                        // observation output, as `convobs` returns at
+                        // `src/convrnx.c:1046` and keeps it.
                         if mark.falling_edge.is_some() {
                             state.marks.flag = true;
                             state.marks.mark = Some(mark);
