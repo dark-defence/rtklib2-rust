@@ -70,6 +70,7 @@ use rtklib2_formats::ubx::rawx::{CodeChoice, Rawx};
 use rtklib2_formats::ubx::rxm_raw::RxmRaw;
 use rtklib2_formats::ubx::rxm_sfrb::RxmSfrb;
 use rtklib2_formats::ubx::sfrbx::Sfrbx;
+use rtklib2_formats::ubx::tim::TimTm2;
 use rtklib2_formats::ubx::{Frame, FrameReader, MAX_PAYLOAD, Message};
 use rtklib2_formats::{ntrip, rinex};
 
@@ -192,7 +193,7 @@ const CHUNK_SIZES: usize = 64;
 const RTCM_PAYLOAD_LIMIT: usize = 1024;
 
 /// Number of UBX message types that the library decodes.
-const UBX_TYPES: usize = 16;
+const UBX_TYPES: usize = 17;
 
 /// Makes `UBX_ROWS` and `decode_types` from one list of the UBX types.
 macro_rules! ubx_types {
@@ -225,6 +226,7 @@ ubx_types!(
     RxmSfrb,
     NavSol,
     NavTimeGps,
+    TimTm2,
 );
 
 /// A harness function: takes the bytes of one fuzzer input and gives a count of
@@ -478,7 +480,7 @@ pub fn ubx_stream(data: &[u8]) -> usize {
 }
 
 /// UBX decoders on frames with a valid checksum. A selector byte picks one of the
-/// 16 known types (class and id from the list), or, for the other values, class
+/// 17 known types (class and id from the list), or, for the other values, class
 /// and id are the next two bytes. A 16 bit length (little endian) follows; it
 /// counts modulo `MAX_PAYLOAD` plus 1, so each frame can be built. Gives the
 /// number of message types that decoded a frame.
