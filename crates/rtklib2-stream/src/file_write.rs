@@ -284,7 +284,7 @@ impl OutputFile {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header, decode_record};
 

@@ -243,7 +243,6 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::path::PathBuf;
 
     use rtklib2_formats::timetag::encode_record;
 
