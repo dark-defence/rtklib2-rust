@@ -105,8 +105,9 @@ impl<'a> InputStream<'a> {
 
     /// Opens an input from its start; an input that is open is closed first. An input that
     /// cannot be opened is an error (KD-CS1 of [`crate::convert::scan::scan`]). The decoder
-    /// takes the time of the stream, when it has one, as the time of a message before the
-    /// first epoch (C `str->raw.time=str->time`, `src/convrnx.c:322`).
+    /// takes the time of the stream, when it has one, as the time of the messages until the
+    /// next epoch or NAV-SOL or NAV-TIMEGPS message with a valid time (C
+    /// `str->raw.time=str->time`, `src/convrnx.c:322`).
     pub(crate) fn open(&mut self, input: &'a dyn ConvertInput) -> io::Result<()> {
         self.source = Some(input.open()?);
         if let Some(time) = self.time {
