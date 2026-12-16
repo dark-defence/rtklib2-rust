@@ -83,7 +83,7 @@ impl SbasEphemeris {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ephemeris::Navigation;
+    use crate::ephemeris::{GroupDelay, Navigation};
     use crate::sat::System;
 
     fn sbas(prn: u8) -> Satellite {
@@ -205,5 +205,26 @@ mod tests {
             nav.sbas_ephemerides().to_vec(),
             Vec::from([early, other_record, late])
         );
+    }
+
+    /// Source: `ephpos`, `src/ephemeris.c:578-584`: the state has the health of the
+    /// record and the variance of its URA index (15 gives 6144^2, `src/ephemeris.c:128`); a
+    /// record with no velocity and no clock keeps its position. C `prange` reads no group
+    /// delay for SBAS (`src/pntpos.c:190`).
+    #[test]
+    fn state_has_the_values_of_the_record() {
+        let t0 = at(100_000.0);
+        let mut eph = record(129, t0, t0);
+        eph.position = [4.2e7, 0.0, 0.0];
+        eph.svh = 1;
+        eph.sva = 15;
+        let state = store(Vec::from([eph]))
+            .satellite_state(sbas(129), t0 + 10.0, 3.6e7)
+            .unwrap();
+        assert_eq!(state.health, 1);
+        assert_eq!(state.variance, 6144.0 * 6144.0);
+        assert_eq!(state.group_delay, GroupDelay::Tgd(0.0));
+        assert_eq!(state.position, [4.2e7, 0.0, 0.0]);
+        assert_eq!(state.velocity, [0.0; 3]);
     }
 }
