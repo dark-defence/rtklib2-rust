@@ -262,7 +262,7 @@ mod tests {
     const GPS_SECS: i64 = 1_211_781_564;
     const GPS_FRAC: f64 = 0.599;
 
-    /// The buffer of `str2str` (C `opts[3]`, `src/streamsvr.c` line 585).
+    /// The buffer of `str2str` (C `opts[3]`, `app/consapp/str2str/str2str.c` line 295).
     const BUFFER: usize = 32768;
 
     fn testdata(name: &str) -> PathBuf {

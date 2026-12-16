@@ -127,16 +127,18 @@
 //!   lines 284 and 307, so C makes this write for each stream). It is the first write
 //!   of the file: the swap check of `::S` starts with it, and a time tag file gets its
 //!   first record, at position 0. After the input and after each output the server
-//!   waits 100 ms, as C (line 706), and once more at the end: `str2str` gives the C
-//!   server one stream more than its paths, a stream of no kind (`str2str.c` line 416,
-//!   `src/streamsvr.c` lines 585-587), and C waits for it too. So the first read comes
-//!   100 ms times the number of outputs plus 2 after the open of the input, as in C,
-//!   and the first read of a replay (`::T`) takes the records of C. A sleep can last
-//!   longer than asked, here and in C alike; then that first read takes more records.
-//!   C also writes 0 bytes to the input and to the outputs of the other kinds, where
-//!   the write at most starts a connection; here they get only the wait. With 4
-//!   outputs the stream of no kind of C lies past the end of the arrays of `str2str`
-//!   (lines 290-296): undefined; here it is only the wait.
+//!   waits 100 ms, as C (`src/streamsvr.c` line 706), and once more at the end:
+//!   `str2str` gives the C server one stream more than its outputs, a stream of no
+//!   kind (`str2str.c` line 416, `src/streamsvr.c` lines 585-587), and C waits for it
+//!   too; without `-out` the one output of `str2str` is the standard output
+//!   (`str2str.c` lines 375-378). So the first read comes 100 ms times the number of
+//!   outputs plus 2 after the open of the input, as in C, and the first read of a
+//!   replay (`::T`) takes the records of C. A sleep can last longer than asked, here
+//!   and in C alike; then that first read takes more records. C also writes 0 bytes to
+//!   the input and to the outputs of the other kinds, where the write at most starts a
+//!   connection; here they get only the wait. With 4 outputs the stream of no kind of
+//!   C lies past the end of the arrays of `str2str` (`str2str.c` lines 290-296):
+//!   undefined; here it is only the wait.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -2823,10 +2825,11 @@ mod tests {
     }
 
     // C waits 100 ms after each stream before its first read: `str2str` has outputs + 2
-    // streams (`src/streamsvr.c` lines 585-587 and 703-708, `str2str.c` line 416). In
-    // run f3, with 2 outputs, the first read came 365 to 465 ms after the open. At the
-    // speed 10 the target tick is then at least 4000, and the first record above it is
-    // (4650, 4961). The bounds are lower only: a sleep is never shorter than asked.
+    // streams (`src/streamsvr.c` lines 585-587 and 703-708, `str2str.c` line 416). With
+    // 2 outputs these are 4 waits of at least 100 ms, so at the speed 10 the target
+    // tick of the first read is at least 4000, and the first record above it is (4650,
+    // 4961). In run f3 of C the first read came 365 to 465 ms after the open. The
+    // bounds are lower only: a sleep is never shorter than asked.
     #[test]
     fn replay_first_read_comes_after_the_start_waits() {
         use rtklib2_formats::timetag::{PositionSize, decode_record};
