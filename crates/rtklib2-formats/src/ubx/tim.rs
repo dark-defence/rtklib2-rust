@@ -28,6 +28,21 @@
 //! - KD-TM1. A payload below 28 bytes is an error ([`Error::Ubx`]; the decoder counts it
 //!   in `bad_messages`). C has no length test and reads the bytes of its buffer after
 //!   the payload (`src/rcv/ublox.c:1329-1338`). A longer payload is accepted.
+//!
+//! ```
+//! use rtklib2_formats::ubx::Message;
+//! use rtklib2_formats::ubx::tim::TimTm2;
+//!
+//! // Flags 0x4C: new falling edge, time base 1, time valid. Week 1481, towMsF 107966000.
+//! let mut payload = [0_u8; 28];
+//! payload[1] = 0x4C;
+//! payload[6..8].copy_from_slice(&1481_u16.to_le_bytes());
+//! payload[16..20].copy_from_slice(&107_966_000_u32.to_le_bytes());
+//! let mark = TimTm2::from_payload(&payload).unwrap().time_mark();
+//! let (week, tow) = mark.falling_edge.unwrap().to_gps_week();
+//! assert_eq!((week, tow), (1481, 107_966.0));
+//! assert!(mark.time_valid);
+//! ```
 
 use super::Message;
 use super::frame::Fields;
@@ -125,5 +140,98 @@ impl TimTm2 {
             None
         };
         TimeMark::new(falling_edge, self.flags & FLAG_TIME_VALID != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtklib2_core::time::Time;
+
+    // Sources of the expected values: the C lines of `decode_timtm2` that each test
+    // names (`src/rcv/ublox.c:1314-1364` at the reference commit) and the layout of
+    // UBX-22008968 R01, 3.19.1.1.
+
+    /// A payload of 28 bytes with these fields; the rising edge, `ch`, `count` and
+    /// `accEst` are zero.
+    fn payload(flags: u8, week: u16, tow_ms: u32, sub_ns: u32) -> Vec<u8> {
+        let mut bytes = vec![0_u8; PAYLOAD_LEN];
+        bytes[FLAGS_AT] = flags;
+        bytes[WEEK_FALLING_AT..WEEK_FALLING_AT + 2].copy_from_slice(&week.to_le_bytes());
+        bytes[TOW_MS_FALLING_AT..TOW_MS_FALLING_AT + 4].copy_from_slice(&tow_ms.to_le_bytes());
+        bytes[TOW_SUB_MS_FALLING_AT..TOW_SUB_MS_FALLING_AT + 4]
+            .copy_from_slice(&sub_ns.to_le_bytes());
+        bytes
+    }
+
+    fn mark(flags: u8, sub_ns: u32) -> TimeMark {
+        TimTm2::from_payload(&payload(flags, 1481, 107_966_000, sub_ns))
+            .unwrap()
+            .time_mark()
+    }
+
+    fn time_of_week(tow: f64) -> Time {
+        Time::from_gps_week(1481, tow).unwrap()
+    }
+
+    /// `if (flags&0x04)` (`src/rcv/ublox.c:1341`): without bit 2 there is no mark.
+    #[test]
+    fn no_new_falling_edge_gives_no_mark() {
+        for flags in [0x00, 0x40, 0xC8, 0xFB] {
+            assert_eq!(mark(flags, 0).falling_edge, None, "flags {flags:#04x}");
+        }
+        assert!(mark(0x04, 0).falling_edge.is_some());
+    }
+
+    /// `if (timebase==2) utc2gpst` (`src/rcv/ublox.c:1349-1350`): the time base 2 goes to
+    /// GPS time (a 14 s step in 2008).
+    #[test]
+    fn time_base_utc_goes_to_gps_time() {
+        let time = time_of_week(107_966.0);
+        // Flags 0x14: bit 2 and time base 2 (bits 3 and 4 = 0b10).
+        assert_eq!(mark(0x14, 0).falling_edge, Some(time.utc_to_gps()));
+        assert!((time.utc_to_gps() - time - 14.0).abs() < 1e-9);
+    }
+
+    /// Time base 3 is not a value of the u-blox interface descriptions (0 receiver time,
+    /// 1 GNSS time, 2 UTC); C converts only 2 (src/rcv/ublox.c:1349).
+    #[test]
+    fn other_time_bases_keep_the_time() {
+        let time = time_of_week(107_966.0);
+        // Flags: bit 2 and the time base 0, 1 or 3 in bits 3 and 4.
+        for flags in [0x04, 0x0C, 0x1C] {
+            assert_eq!(
+                mark(flags, 0).falling_edge,
+                Some(time),
+                "flags {flags:#04x}"
+            );
+        }
+    }
+
+    /// `timevalid=(flags>>6)&1` (`src/rcv/ublox.c:1343`).
+    #[test]
+    fn bit_6_says_the_time_is_valid() {
+        assert!(mark(0x44, 0).time_valid);
+        assert!(!mark(0x04, 0).time_valid);
+        assert!(mark(0x40, 0).time_valid);
+    }
+
+    /// `towSubMsF*1E-9` (`src/rcv/ublox.c:1348`): 123456 ns add 0.000123456 s.
+    #[test]
+    fn sub_millisecond_part_adds_nanoseconds() {
+        let expected = time_of_week(107_966.000_123_456);
+        let time = mark(0x04, 123_456).falling_edge.unwrap();
+        assert!((time - expected).abs() < 1e-9);
+    }
+
+    /// KD-TM1: C has no length test; this reader needs the 28 bytes it reads.
+    #[test]
+    fn short_payload_is_an_error() {
+        let bytes = payload(0x4C, 1481, 107_966_000, 0);
+        assert!(matches!(
+            TimTm2::from_payload(&bytes[..27]),
+            Err(Error::Ubx { .. })
+        ));
+        assert!(TimTm2::from_payload(&bytes).is_ok());
     }
 }
