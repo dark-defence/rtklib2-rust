@@ -634,6 +634,8 @@ pub(crate) mod test_support {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    use rtklib2_core::time::Time;
+
     use super::{ACTIVE_WINDOW, StreamState};
 
     /// Asserts `state` of a stream whose last data moved after `before`. Read `state`
@@ -677,13 +679,26 @@ pub(crate) mod test_support {
         }
     }
 
+    /// The path of the file `name` of `testdata/stream`.
+    pub(crate) fn stream_testdata(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream")
+            .join(name)
+    }
+
+    /// The GPS start time of the made-up time tag file of the public log,
+    /// `testdata/stream/ubx_20080526.ubx.tag`: 2008/05/26 05:59:24.599
+    /// (`testdata/reference/commands.txt`, section 21).
+    pub(crate) fn log_tag_start() -> Time {
+        Time::from_parts(1_211_781_564, 0.599).expect("time")
+    }
+
     /// Copies a log of `testdata/stream` and its `.tag` file to `name` and `name.tag`
     /// in the folder `dir`, which must exist.
     pub(crate) fn copy_replay_files(dir: &Temp, source: &str, name: &str) {
-        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream");
-        std::fs::copy(data.join(source), dir.0.join(name)).expect("copy the log");
+        std::fs::copy(stream_testdata(source), dir.0.join(name)).expect("copy the log");
         std::fs::copy(
-            data.join(format!("{source}.tag")),
+            stream_testdata(&format!("{source}.tag")),
             dir.0.join(format!("{name}.tag")),
         )
         .expect("copy the tag file");

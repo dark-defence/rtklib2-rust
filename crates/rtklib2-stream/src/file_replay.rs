@@ -249,7 +249,7 @@ mod tests {
 
     use super::*;
     use crate::path::{Direction, StreamPath, parse_file_path};
-    use crate::stream::test_support::{Temp, copy_replay_files};
+    use crate::stream::test_support::{Temp, copy_replay_files, log_tag_start, stream_testdata};
     use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
 
     // The expected values are those of the made-up time tag file of the public log
@@ -258,28 +258,16 @@ mod tests {
     // 841-883), worked by hand. The source is marked in each test: C stored run, hand
     // value from the C lines.
 
-    /// The start time of the time tag file: GPS time 2008/05/26 05:59:24.599.
-    const GPS_SECS: i64 = 1_211_781_564;
-    const GPS_FRAC: f64 = 0.599;
-
     /// The buffer of `str2str` (C `opts[3]`, `app/consapp/str2str/str2str.c` line 295).
     const BUFFER: usize = 32768;
 
-    fn testdata(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream")
-            .join(name)
-    }
-
     fn log() -> Vec<u8> {
-        std::fs::read(testdata("ubx_20080526.ubx")).expect("log")
+        std::fs::read(stream_testdata("ubx_20080526.ubx")).expect("log")
     }
 
     /// The start time of the header in UTC, which a replay gives to the clock.
     fn header_utc() -> Time {
-        Time::from_parts(GPS_SECS, GPS_FRAC)
-            .expect("time")
-            .gps_to_utc()
+        log_tag_start().gps_to_utc()
     }
 
     /// A manual clock at any time and the tick `tick`.
@@ -299,7 +287,7 @@ mod tests {
 
     /// The log path with the options, for example `::T::x10`.
     fn log_text(options: &str) -> String {
-        format!("{}{options}", testdata("ubx_20080526.ubx").display())
+        format!("{}{options}", stream_testdata("ubx_20080526.ubx").display())
     }
 
     /// Reads blocks of 32768 bytes until `Ok(0)`: the sizes of the blocks and the bytes.
@@ -381,10 +369,12 @@ mod tests {
         assert_eq!(bytes, log()[111_995..113_016]);
     }
 
-    // Lines 848 and 852: ticks are 32 bits and wrap. The tick of the open is 300 below
-    // the largest value, and 1000 ms later the elapsed time is 1000, as from tick 0.
+    // Line 848: the elapsed tick is 32 bits and wraps. The tick of the open is 300
+    // below the largest value, and 1000 ms later the elapsed time is 1000, as from tick
+    // 0. The wrap of the compare of line 852 is held by `message_follows_the_c_format`
+    // and by the tests at the target tick 2147483648.
     #[test]
-    fn tick_compare_wraps() {
+    fn elapsed_tick_wraps() {
         let clock = manual_clock(u32::MAX - 300);
         let mut stream = open(&log_text("::T"), &clock);
         let (sizes, _) = read_blocks(stream.as_mut());
@@ -431,7 +421,7 @@ mod tests {
 
     /// A time tag file: the header of the stored file and the records.
     fn tag_bytes(records: &[(u32, u64)], size: PositionSize) -> Vec<u8> {
-        let stored = std::fs::read(testdata("ubx_20080526.ubx.tag")).expect("tag file");
+        let stored = std::fs::read(stream_testdata("ubx_20080526.ubx.tag")).expect("tag file");
         let mut bytes = stored[..ENCODED_HEADER_LEN].to_vec();
         for &(tick, position) in records {
             encode_record(TagRecord { tick, position }, size, &mut bytes).expect("record");
@@ -521,7 +511,7 @@ mod tests {
         let dir = Temp::new("replay-short");
         std::fs::create_dir_all(&dir.0).unwrap();
         copy_replay_files(&dir, "ubx_head.ubx", "s.ubx");
-        let head = std::fs::read(testdata("ubx_head.ubx")).unwrap();
+        let head = std::fs::read(stream_testdata("ubx_head.ubx")).unwrap();
         std::fs::write(dir.0.join("s.ubx"), &head[..250]).unwrap();
         let clock = manual_clock(0);
         let mut stream = open(&text_in(&dir, "s.ubx", "::T"), &clock);

@@ -1313,7 +1313,7 @@ mod tests {
         assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
     }
 
-    use crate::stream::test_support::{Temp, copy_replay_files};
+    use crate::stream::test_support::{Temp, copy_replay_files, stream_testdata};
 
     /// The text of `name` in the folder of `dir`.
     fn text(dir: &Temp, name: &str) -> String {
@@ -1466,8 +1466,7 @@ mod tests {
     fn replay_header_time_names_the_outputs() {
         let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
         let dir = fresh("header-time");
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream/ubx_20080526.ubx");
+        let data = stream_testdata("ubx_20080526.ubx");
         let input = format!("{}::T", data.to_str().expect("path text"));
         let (first, second) = (text(&dir, "s_%h%M%S.ubx"), text(&dir, "s_055924.ubx"));
         let two = with_clock(config(&input, &[&first, &second]), utc);
@@ -1570,8 +1569,7 @@ mod tests {
             before
         );
         let empty = fresh("role-times-log");
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream/ubx_20080526.ubx");
+        let data = stream_testdata("ubx_20080526.ubx");
         let input = format!("{}::T", data.to_str().expect("path text"));
         let mut logged = config(
             &input,
@@ -2719,8 +2717,7 @@ mod tests {
     fn start_write_gives_the_tag_records_of_c_run_f1() {
         use rtklib2_formats::timetag::{PositionSize, decode_record};
         let dir = fresh("start-write-f1");
-        let log_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream/ubx_20080526.ubx");
+        let log_path = stream_testdata("ubx_20080526.ubx");
         let log = std::fs::read(&log_path).expect("log");
         let input = log_path.to_str().expect("path text");
         let (out4, out8) = (text(&dir, "out4.ubx::T"), text(&dir, "out8.ubx::T::P=8"));
@@ -2753,8 +2750,7 @@ mod tests {
 
     /// The public log with the option `::T`: the input of the replay tests.
     fn replay_input() -> String {
-        let log = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream/ubx_20080526.ubx");
+        let log = stream_testdata("ubx_20080526.ubx");
         format!("{}::T", log.to_str().expect("path text"))
     }
 
@@ -2762,7 +2758,7 @@ mod tests {
     // outputs (`src/stream.c` lines 653 and 733): the run f2 opens `swap_055924.ubx`.
     // The clock time of the start gives another name.
     #[test]
-    fn replay_header_time_names_an_output() {
+    fn replay_start_names_the_output_by_the_header_time() {
         let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
         let dir = fresh("replay-name");
         let output = text(&dir, "o_%h%M%S.ubx");
@@ -2780,11 +2776,7 @@ mod tests {
     #[test]
     fn replay_run_relays_the_log() {
         let dir = fresh("replay-run");
-        let log = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../testdata/stream/ubx_20080526.ubx"),
-        )
-        .expect("log");
+        let log = std::fs::read(stream_testdata("ubx_20080526.ubx")).expect("log");
         let clock = Clock::manual(Time::from_parts(1_700_000_000, 0.0).expect("time"), 0);
         let mut config = config(&replay_input(), &[&text(&dir, "out.ubx")]);
         config.options.clock = clock.clone();

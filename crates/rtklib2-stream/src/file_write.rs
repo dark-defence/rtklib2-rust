@@ -292,30 +292,24 @@ mod tests {
     use crate::file::{END_TEXT, FileStream};
     use crate::path::{Direction, parse_file_path};
     use crate::server::{DEFAULT_CYCLE, START_WAIT};
-    use crate::stream::test_support::Temp;
+    use crate::stream::test_support::{Temp, log_tag_start, stream_testdata};
     use crate::stream::{ByteStream, StreamOptions};
 
     /// The public UBX log of the C runs of `str2str` (`testdata/reference/commands.txt`,
     /// section 21, run f1).
     fn log() -> Vec<u8> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/stream/ubx_20080526.ubx");
-        std::fs::read(path).expect("log")
+        std::fs::read(stream_testdata("ubx_20080526.ubx")).expect("log")
     }
-
-    /// The GPS time 2008/05/26 05:59:24.599 as seconds since 1970 and a fraction: the
-    /// start time of the made-up time tag file `testdata/stream/ubx_20080526.ubx.tag`
-    /// (`testdata/reference/commands.txt`, section 21), which runs f2 and f3 replay.
-    const GPS_SECS: i64 = 1_211_781_564;
-    const GPS_FRAC: f64 = 0.599;
 
     /// A manual clock whose GPS time is `gps()`, and its tick.
     fn clock(tick: u32) -> Clock {
         Clock::manual(gps().gps_to_utc(), tick)
     }
 
+    /// The start time of the made-up time tag file of the log, which runs f2 and f3
+    /// replay.
     fn gps() -> Time {
-        Time::from_parts(GPS_SECS, GPS_FRAC).expect("time")
+        log_tag_start()
     }
 
     /// Opens `<folder>/<text>`, a file path with its `::` options.
@@ -368,13 +362,13 @@ mod tests {
             assert_eq!(tag[60..64], 1000u32.to_le_bytes(), "{text}");
             assert_eq!(
                 tag[64..68],
-                u32::try_from(GPS_SECS).unwrap().to_le_bytes(),
+                u32::try_from(gps().secs()).unwrap().to_le_bytes(),
                 "{text}"
             );
             // The clock holds UTC: the fraction 0.599 goes through `gps_to_utc` and
             // `utc_to_gps` (14 s in 2008), so its last bits may move.
             let header = decode_header(&tag).expect("header");
-            assert!((header.start.frac() - GPS_FRAC).abs() < 1e-9, "{text}");
+            assert!((header.start.frac() - gps().frac()).abs() < 1e-9, "{text}");
             let positions: Vec<u64> = records(&tag, size).iter().map(|r| r.1).collect();
             let expected: Vec<u64> = (0..=8).map(|k| k * 32768).collect();
             assert_eq!(positions, expected, "{text}");
@@ -454,7 +448,10 @@ mod tests {
         let name = folder.0.join("sub/dir/y_20080526_065924.ubx");
         assert_eq!(std::fs::read(&name).unwrap(), [7]);
         let tag = std::fs::read(folder.0.join("sub/dir/y_20080526_065924.ubx.tag")).unwrap();
-        assert_eq!(tag[64..68], u32::try_from(GPS_SECS).unwrap().to_le_bytes());
+        assert_eq!(
+            tag[64..68],
+            u32::try_from(gps().secs()).unwrap().to_le_bytes()
+        );
     }
 
     // C `tag open error: <tagpath>` (line 633): a folder with the name of the tag file
@@ -483,10 +480,7 @@ mod tests {
     fn replay_writes(outputs: &mut [OutputFile], clock: &Clock, input: &str) {
         let wait = u64::try_from(START_WAIT.as_millis()).expect("wait");
         let cycle = u64::try_from(DEFAULT_CYCLE.as_millis()).expect("cycle");
-        let text = format!(
-            "{}/../../testdata/stream/{input}",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let text = stream_testdata(input).display().to_string();
         let file = parse_file_path(&text).expect(input);
         let options = StreamOptions {
             clock: clock.clone(),
@@ -728,8 +722,7 @@ mod tests {
     // 945). The data and the tag records are those of `testdata/stream/ubx_head.ubx`.
     #[test]
     fn old_swap_file_blocks_a_new_swap() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream");
-        let data = std::fs::read(path.join("ubx_head.ubx")).unwrap();
+        let data = std::fs::read(stream_testdata("ubx_head.ubx")).unwrap();
         let folder = Temp::new("swap-f5");
         let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
         let clock = Clock::manual(start.gps_to_utc(), 0);
