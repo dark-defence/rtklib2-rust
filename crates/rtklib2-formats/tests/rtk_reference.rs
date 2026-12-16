@@ -18,11 +18,11 @@
 //! `gps_baselen`, `multi_kin` and `multi_l3`) are held too, through the text. Two runs are not
 //! held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known difference KD-RK8 of
 //! the module documentation of `rtklib2_core::rtk` changes digits of its deviations, and
-//! `gps_iflc`, where known difference KD-RK11 of the same documentation changes the weights
-//! of the rows and so every line. Rule RT does not hold, for example, the event counts, the
-//! fields of the status files and of the trace extracts that a doc below calls information, or
-//! the number of lines where the `f64` age text differs. In a debug build and on another target
-//! the number of lines with the whole C text is only printed.
+//! `gps_iflc`, where known differences KD-RK11 and KD-RK16 of the same documentation change
+//! the weights of the rows and the bias variances, and so every line. Rule RT does not hold,
+//! for example, the event counts, the fields of the status files and of the trace extracts that
+//! a doc below calls information, or the number of lines where the `f64` age text differs. In a
+//! debug build and on another target the number of lines with the whole C text is only printed.
 
 mod common;
 
@@ -34,8 +34,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, PointErrorMessage, PosDifference,
     RTK_KINEMATIC_DEVIATION_BOUND, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, StatEpoch,
-    TIME_BOUND, assert_rtk_pos_line, compare_pos_line, conf_value, parse_pos_lines,
-    parse_rtk_trace_extract, parse_stat, print_largest, read_rtk_run_file, satellite_of_c_number,
+    TIME_BOUND, TRACE_STATE_BOUND, assert_rtk_pos_line, compare_pos_line, conf_value,
+    parse_pos_lines, parse_rtk_trace_extract, parse_stat, print_largest, read_rtk_run_file,
+    satellite_of_c_number,
 };
 use rtk_harness::{
     FieldLargest, RtkRun, assert_baseline_residuals, assert_double_differences, assert_events,
@@ -47,8 +48,8 @@ use rtklib2_core::coord::{ecef_to_geodetic, enu_rotation};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{CodeSelection, ObsEpoch};
 use rtklib2_core::rtk::{
-    BaselineConstraint, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent, RtkIonosphere, RtkMode,
-    RtkOptions, RtkTroposphere,
+    BaselineConstraint, DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk, RtkEvent,
+    RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -561,13 +562,19 @@ struct KnownDifferenceRun {
     deviations_are_a_rule: bool,
 }
 
+/// The bound of each position axis of `gps_iflc` (m): 0.15 m, 1.6 times the largest axis
+/// difference from C, 0.0934 m (north, first epoch; measured, debug and release build on macOS
+/// ARM64, C as the base line). The bound leaves room for a small change of the filter. The
+/// other differences of this run: 0.0320 m east and 0.0364 m up at most, 0.00037 m at the last
+/// epoch, and at most 0.74 m in the deviations.
+const IONOSPHERE_FREE_POSITION_BOUND: f64 = 0.15;
+
 /// The runs that a known difference reaches. `multi_dop`: known difference KD-RK8 of the module
 /// documentation of `rtklib2_core::rtk` (the reference satellite) changes digits of the
-/// deviations, not the position. `gps_iflc`: known difference KD-RK11 of the same documentation
-/// (the variance factor of the ionosphere-free combination) changes the weights by 1.5 % for
-/// GPS L1 and L2, so the position moves from C by at most 0.00059 m on one axis (measured, macOS
-/// ARM64, C as the base line) and the deviations by at most 0.08 m. The bound of 1 mm is below
-/// twice that value.
+/// deviations, not the position. `gps_iflc`: known differences KD-RK11 (the variance factor of
+/// the ionosphere-free combination) and KD-RK16 (the unit of the bias options with it) of the
+/// same documentation change the weights and the bias variances, so the position moves from C
+/// by up to `IONOSPHERE_FREE_POSITION_BOUND` and the deviations are information.
 const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 2] = [
     KnownDifferenceRun {
         run: "multi_dop",
@@ -577,8 +584,8 @@ const KNOWN_DIFFERENCE_RUNS: [KnownDifferenceRun; 2] = [
     },
     KnownDifferenceRun {
         run: "gps_iflc",
-        label: "KD-RK11",
-        position_bound: 1e-3,
+        label: "KD-RK11 and KD-RK16",
+        position_bound: IONOSPHERE_FREE_POSITION_BOUND,
         deviations_are_a_rule: false,
     },
 ];
@@ -657,7 +664,8 @@ fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
 ///    (`check_whole_c_text`), not for a run of `KNOWN_DIFFERENCE_RUNS`.
 ///
 /// Information (printed): the largest difference of each column with its epoch and the event
-/// counts of the port and of C.
+/// counts of the port and of C; for a run of `KNOWN_DIFFERENCE_RUNS` also the position
+/// difference at the last epoch.
 fn check_pair_run(name: &str, deviation_bound: f64) {
     let known = known_difference(name);
     let position_bound = known.map_or(POSITION_BOUND, |entry| entry.position_bound);
@@ -715,6 +723,13 @@ fn check_pair_run(name: &str, deviation_bound: f64) {
     assert_eq!(next_line, lines.len(), "{name}: lines of the .pos file");
     print_information(name, &differences, outcome.counts, trace_counts(&trace));
     print_largest(&largest);
+    if let (Some(_), Some((index, last))) = (known, differences.last()) {
+        println!(
+            "{name}: position difference north, east, up at the last epoch (information), epoch \
+             {index}: {:.3e} {:.3e} {:.3e} m",
+            last.position[0], last.position[1], last.position[2]
+        );
+    }
     let oks: Vec<&Solution> = outcome.results.iter().flatten().collect();
     check_whole_c_text(name, &oks);
 }
@@ -856,14 +871,17 @@ fn rtk_gps_ztdgrad_agrees_with_the_c_program() {
 /// trace extract has the `3 sat=` lines (filter B, the `Filter:` line of `rtk_gps_iflc` in
 /// `commands.txt`). Source: the stored `rtk_gps_iflc.pos` (115 lines), its trace extract (5
 /// "point pos error", 1 "3 udbias" line) and its option file (`commands.txt`, section 14, run
-/// `rtk_gps_iflc`). Known difference KD-RK11 of the module documentation of `rtklib2_core::rtk`
-/// (the variance factor of the ionosphere-free combination) reaches this run, and the stored C
-/// files stay its base line. Rules: the epochs (`Ok` and `Err` as C), week, time, Q, ns, age text
-/// and ratio of C, and each position axis within 1 mm of the C line (`KNOWN_DIFFERENCE_RUNS`;
-/// measured, the largest axis difference is 0.00059 m). The six deviations are information, and
-/// so is every number of the status and trace checks that depends on the weights (see
-/// `STATUS_INFORMATION` and `TRACE_INFORMATION`). Rule RT is not applied. The test proves
-/// the C epochs, Q, ns, age and ratio and a position within 1 mm of C; it proves no accuracy.
+/// `rtk_gps_iflc`). Known differences KD-RK11 and KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk` (the variance factor of the ionosphere-free combination and the unit of
+/// the bias options with it) reach this run, and the stored C files stay its base line. Rules:
+/// the epochs (`Ok` and `Err` as C), week, time, Q, ns, age text and ratio of C, and each
+/// position axis within `IONOSPHERE_FREE_POSITION_BOUND` of the C line (`KNOWN_DIFFERENCE_RUNS`;
+/// measured, the largest axis difference is 0.0934 m). The six deviations are information, and
+/// so is every number of the status and trace checks that depends on the weights or the bias
+/// variances (see `STATUS_INFORMATION` and `TRACE_INFORMATION`), except the start variance of a
+/// bias, which `rtk_double_differences_agree_with_the_c_trace` holds in cycles
+/// (`START_VARIANCE_RUN`). Rule RT is not applied. The test proves the C epochs, Q, ns, age and
+/// ratio and a position within 0.15 m of C; it proves no accuracy.
 #[test]
 fn rtk_gps_iflc_has_the_c_epochs_and_a_bounded_difference() {
     check_pair_run("gps_iflc", DEVIATIONS_AS_INFORMATION);
@@ -1142,8 +1160,8 @@ const UNSOUND_RUNS: [&str; 2] = ["multi_kin", "multi_l3"];
 /// The fields of test T1 that are information for a run, not a rule: the residuals of
 /// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
 /// documentation of `rtklib2_core::rtk`), and the position, the residuals, the bias and its
-/// variance of `gps_iflc`, which depend on the weights (known difference KD-RK11 of the same
-/// documentation).
+/// variance of `gps_iflc`, which depend on the weights and the bias variances (known
+/// differences KD-RK11 and KD-RK16 of the same documentation).
 const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
     ("multi_dop", &["$SAT resp", "$SAT resc"]),
     (
@@ -1159,9 +1177,10 @@ const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
 ];
 
 /// The fields of `rtk_double_differences_agree_with_the_c_trace` that are information for a run:
-/// the numbers of `gps_iflc` that depend on the weights (known difference KD-RK11 of the module
-/// documentation of `rtklib2_core::rtk`). The counts, the keys, the lock and the pass split stay
-/// rules.
+/// the numbers of `gps_iflc` that depend on the weights and the bias variances (known
+/// differences KD-RK11 and KD-RK16 of the module documentation of `rtklib2_core::rtk`). The
+/// counts, the keys, the lock, the pass split and the start variance of a bias in cycles
+/// (`START_VARIANCE_RUN`) stay rules.
 const TRACE_INFORMATION: [(&str, &[&str]); 1] =
     [("gps_iflc", &["v", "R reference", "R satellite", "x", "P"])];
 
@@ -1216,8 +1235,8 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// known difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes that
 /// satellite; the other fields stay rules. For `gps_iflc` the fields "$POS", "$SAT resp",
 /// "$SAT resc", "$SAT bias" and "$SAT variance" are information (`STATUS_INFORMATION`): they
-/// depend on the weights, which known difference KD-RK11 of the module documentation of
-/// `rtklib2_core::rtk` changes; the other fields stay rules.
+/// depend on the weights and the bias variances, which known differences KD-RK11 and KD-RK16 of
+/// the module documentation of `rtklib2_core::rtk` change; the other fields stay rules.
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
@@ -1296,6 +1315,58 @@ fn check_status_run(
     );
 }
 
+/// The run of the stored check of known difference KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk` in `rtk_double_differences_agree_with_the_c_trace`, and its number of
+/// `3 sat=` lines whose `P` is the C start variance of a bias: 12, the 6 phase and the 6 code
+/// rows of the first pass of epoch 0 (`grep -c 'P=900.000'` on `rtk_gps_iflc_trace.txt`).
+const START_VARIANCE_RUN: (&str, usize) = ("gps_iflc", 12);
+
+/// The C start variance of a bias of `gps_iflc`: `SQR(std[0])` with `stats-stdbias` 30 of its
+/// option file (C `src/rtkpos.c:920`), printed `P=900.000` (1416-1420); in cycles squared by
+/// the unit of the option.
+const C_START_VARIANCE: f64 = 900.0;
+
+/// The speed of light (m/s) and the carrier frequencies of GPS L1 and L2 (Hz) of IS-GPS-200.
+const SPEED_OF_LIGHT: f64 = 299_792_458.0;
+const GPS_L1: f64 = 1.57542e9;
+const GPS_L2: f64 = 1.2276e9;
+
+/// The length of one cycle of the ionosphere-free combination of GPS L1 and L2 (m), in the
+/// closed form `c * sqrt(f1^2 + f2^2) / (f1^2 - f2^2)`: 0.614143 m.
+fn gps_cycle_length() -> f64 {
+    let (a, b) = (GPS_L1 * GPS_L1, GPS_L2 * GPS_L2);
+    SPEED_OF_LIGHT * (a + b).sqrt() / (a - b)
+}
+
+/// Rule for the run of `START_VARIANCE_RUN`: on each `3 sat=` line of the epoch `c` whose `P`
+/// is `C_START_VARIANCE`, the variance of the bias of the row (m^2), divided by the square of
+/// `gps_cycle_length`, is within `TRACE_STATE_BOUND` (one print step of `%.3f`) of the C value:
+/// the engine starts the bias with the C number in cycles. The rows pair with the lines in
+/// order, as in `assert_double_differences`. Returns the number of such lines.
+fn assert_start_variances(index: usize, rows: &[DoubleDifference], c: &RtkTraceEpoch) -> usize {
+    let length = gps_cycle_length();
+    let lines = c.lines.iter().filter_map(|line| match line {
+        RtkTraceLine::DoubleDifference(line) => Some(line),
+        _ => None,
+    });
+    let mut count = 0;
+    for (row, line) in rows.iter().zip(lines) {
+        if line.bias_variance != C_START_VARIANCE {
+            continue;
+        }
+        let cycles = row.bias_variance.unwrap_or(0.0) / (length * length);
+        assert!(
+            (cycles - line.bias_variance).abs() <= TRACE_STATE_BOUND,
+            "gps_iflc: epoch {index}: {}-{} P in cycles: port {cycles}, C {}",
+            line.reference,
+            line.satellite,
+            line.bias_variance
+        );
+        count += 1;
+    }
+    count
+}
+
 /// The double differences of `gps_nodyn`, of `gps_niter` (`pos2-niter` 3), of `gps_iono`, of
 /// `gps_iflc` (one frequency, `NF`), of `gps_baselen` and of `multi_kin` (five systems) against the
 /// `3 sat=` lines of `rtk_<run>_trace.txt` (C `src/rtkpos.c:1418-1420`): the count, the keys, the
@@ -1313,8 +1384,12 @@ fn check_status_run(
 /// 230 of them, 2 for each of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The
 /// field "P" is information for `multi_kin` (`UNSOUND_RUNS`); "v", "R reference", "R satellite" and
 /// "x" are rules for every run, except `gps_iflc`, where those four and "P" are information
-/// (`TRACE_INFORMATION`: known difference KD-RK11 of the module documentation of
-/// `rtklib2_core::rtk` changes the weights). Information: the largest difference of each field.
+/// (`TRACE_INFORMATION`: known differences KD-RK11 and KD-RK16 of the module documentation of
+/// `rtklib2_core::rtk` change the weights and the bias variances); for `gps_iflc` the start
+/// variance of a bias is a rule (`assert_start_variances`, `START_VARIANCE_RUN`): on the 12
+/// lines with `P=900.000` the variance of the row, divided by the square of the length of one
+/// cycle of the combination, is the C value within `TRACE_STATE_BOUND`. Information: the
+/// largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [
@@ -1341,6 +1416,7 @@ fn rtk_double_differences_agree_with_the_c_trace() {
         let mut largest = FieldLargest::with_information(information);
         let mut counts = vec![0; sums.len()];
         let mut baseline_rows = 0;
+        let mut start_lines = 0;
         for (index, (rover, c)) in run.rover.iter().zip(&trace).enumerate() {
             let base = run.engine_base(index);
             let _ = rtk.solve(rover, &base, &run.base_position, &run.nav);
@@ -1354,6 +1430,9 @@ fn rtk_double_differences_agree_with_the_c_trace() {
                 &mut largest,
                 covariance_rule,
             );
+            if name == START_VARIANCE_RUN.0 {
+                start_lines += assert_start_variances(index, rows, c);
+            }
             let baseline = rtk.baseline_residuals();
             assert_baseline_residuals(
                 &format!("{name}: "),
@@ -1373,6 +1452,12 @@ fn rtk_double_differences_agree_with_the_c_trace() {
         }
         assert_eq!(counts, sums, "{name}: rows per pass");
         assert_eq!(baseline_rows, baseline_total, "{name}: baseline rows");
+        if name == START_VARIANCE_RUN.0 {
+            assert_eq!(
+                start_lines, START_VARIANCE_RUN.1,
+                "{name}: lines of the start variance"
+            );
+        }
         largest.print(name);
     }
 }

@@ -35,8 +35,8 @@ use super::atmosphere::{
 };
 use super::filter::Measurement;
 use super::slip::{
-    IonoFreeCombination, LLI_HALFC, LLI_SLIP, slot_flag, slot_frequency, state_frequencies,
-    track_for,
+    IonoFreeCombination, LLI_HALFC, LLI_SLIP, bias_start_variance, slot_flag, slot_frequency,
+    state_frequencies, track_for,
 };
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States, Tracks};
 use super::update::{MIN_POSITION_NORM, baseline_length, baseline_vector};
@@ -546,7 +546,11 @@ pub(crate) struct DoubleDifferences {
 /// the ionosphere-free combination (1329-1330), and a code row has none. The residual is reduced
 /// by the bias terms with the values of `states`. The limit of the outlier test is
 /// `maxinno*threshadj`, with `threshadj` 10 when the variance of one of the two bias states is
-/// exactly the square of `bias_std` (1365-1373; the square is computed as C does, `std*std`).
+/// exactly the start variance of its satellite (1365-1373): the square of `bias_std`, computed
+/// as C does, `std*std`; with the ionosphere-free combination `bias_std` times the length of
+/// one cycle of the combination (`bias_start_variance`, KD-RK16 of the module documentation
+/// of `rtklib2_core::rtk`).
+///
 /// Note: with a `bias_std` of 0 and a bias state with the variance 0.0 (also a state that is not
 /// held and has no kept variance), the variance is equal to the square, as in C.
 ///
@@ -878,9 +882,11 @@ fn pair_row(
         };
         slot[frq] = nonzero(v); // 1361-1362
     }
-    let std_squared = options.bias_std * options.bias_std; // SQR(std[0])
-    let new_bias =
-        input.states.variance(key_i) == std_squared || input.states.variance(key_j) == std_squared;
+    // SQR(std[0]) of each satellite: the start variance of its bias (KD-RK16)
+    let start_variance =
+        |index: usize| bias_start_variance(&input.records[index], options, input.nav);
+    let new_bias = input.states.variance(key_i) == start_variance(iu_i)
+        || input.states.variance(key_j) == start_variance(iu_j);
     let factor = if new_bias {
         NEW_BIAS_LIMIT_FACTOR
     } else {
@@ -979,7 +985,7 @@ mod tests {
     use crate::coord::{enu_rotation, geodetic_to_ecef};
     use crate::ephemeris::GroupDelay;
     use crate::rtk::atmosphere::tests::c_prectrop;
-    use crate::rtk::slip::tests::c_iono_free;
+    use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
     use crate::rtk::{BaselineConstraint, RtkIonosphere, RtkTroposphere};
     use crate::signal::Code;
 
@@ -2670,11 +2676,20 @@ mod tests {
 
     // ---- the ionosphere-free combination ----
 
-    /// The bias states of the ionosphere-free case (m, exact in binary) and their variance.
+    /// The bias states of the ionosphere-free case (m, exact in binary).
     const BIAS_G01: f64 = 1734651.875;
     const BIAS_G02: f64 = 8716013.375;
-    /// The variance of a new bias: `bias_std` squared (1370).
-    const NEW_BIAS_VARIANCE: f64 = 900.0;
+    /// The variance of a new bias with the combination (1370): the square of `bias_std` (30
+    /// cycles) times the length of one cycle of the combination, 0.614143 m for GPS L1 and L2
+    /// (known difference KD-RK16 of the module documentation of `rtklib2_core::rtk`). The value
+    /// is the one the engine starts a bias with, so that the compare of the test is exact; the
+    /// length is checked against its closed form here.
+    fn new_bias_variance(case: &Case) -> f64 {
+        let variance = bias_start_variance(&case.records[0], &case.options, &case.nav);
+        let length = c_cycle_length(FREQL1, FREQL2);
+        assert!((variance - (30.0 * length) * (30.0 * length)).abs() < 1e-9 * variance);
+        variance
+    }
 
     /// G01 (index 0, elevation 30) and G02 (the reference, 60) with the ionosphere-free
     /// combination, the frequency 1.0 of C 988, the bias states of m above and the rover
@@ -2689,10 +2704,11 @@ mod tests {
             zero_difference.frequency[0] = Some(1.0);
         }
         case.rover[1].phase[0] = Some(10.0 + (BIAS_G02 - BIAS_G01) + extra);
+        let variance = new_bias_variance(&case);
         case.states
-            .init(StateKey::Bias(0, g(1)), BIAS_G01, NEW_BIAS_VARIANCE);
+            .init(StateKey::Bias(0, g(1)), BIAS_G01, variance);
         case.states
-            .init(StateKey::Bias(0, g(2)), BIAS_G02, NEW_BIAS_VARIANCE);
+            .init(StateKey::Bias(0, g(2)), BIAS_G02, variance);
         case
     }
 
@@ -2761,10 +2777,10 @@ mod tests {
 
     /// C 1326-1331 and 1370-1371: the phase row has `v` of the double difference of the
     /// residuals minus `x[ii]-x[jj]` (m), the coefficients 1.0 and -1.0 of the two biases
-    /// (reference first); the code row has no bias key; the variance 900 of a bias state
-    /// is exactly `bias_std` squared, so the limit of the test is 10 times the limit 5.0
-    /// and a `v` of 7.75 stays; with another variance it is rejected. The trace row has
-    /// the bias of the second satellite.
+    /// (reference first); the code row has no bias key; the variance of each bias state is
+    /// exactly the start variance of its satellite (`new_bias_variance`), so the limit of the
+    /// test is 10 times the limit 5.0 and a `v` of 7.75 stays; with another variance it is
+    /// rejected. The trace row has the bias of the second satellite.
     #[test]
     fn the_ionosphere_free_phase_row_has_the_bias_coefficients_one() {
         let mut case = iono_free_case(7.75);
@@ -2793,18 +2809,48 @@ mod tests {
         assert_eq!(out.trace[1].kind, ResidualKind::Code);
         assert_eq!(
             (out.trace[0].bias, out.trace[0].bias_variance),
-            (Some(BIAS_G01), Some(NEW_BIAS_VARIANCE))
+            (Some(BIAS_G01), Some(new_bias_variance(&case)))
         );
         // not a new bias: the limit is 5.0 and the row is rejected
         let mut old = iono_free_case(7.75);
-        old.states
-            .init(StateKey::Bias(0, g(1)), BIAS_G01, NEW_BIAS_VARIANCE + 1.0);
-        old.states
-            .init(StateKey::Bias(0, g(2)), BIAS_G02, NEW_BIAS_VARIANCE + 1.0);
+        old.states.init(
+            StateKey::Bias(0, g(1)),
+            BIAS_G01,
+            new_bias_variance(&case) + 1.0,
+        );
+        old.states.init(
+            StateKey::Bias(0, g(2)),
+            BIAS_G02,
+            new_bias_variance(&case) + 1.0,
+        );
         let out = old.run(true);
         assert_eq!(out.trace.len(), 1); // only the code row
         assert_eq!(out.trace[0].kind, ResidualKind::Code);
         assert_eq!(old.events.len(), 1);
+        assert!(matches!(
+            old.events[0],
+            RtkEvent::OutlierRejected {
+                kind: ResidualKind::Phase,
+                ..
+            }
+        ));
+    }
+
+    /// C 1370-1373 with the combination: a bias whose variance is the start variance of its
+    /// satellite, `(bias_std * cycle length)^2`, is a new bias and opens the limit of the test
+    /// (factor 10): the phase row with `v` 7.75 stays. A bias with the variance `bias_std^2`
+    /// (900, the C value in m) is not new: the limit is 5.0 and the row is rejected.
+    #[test]
+    fn a_new_ionosphere_free_bias_opens_the_outlier_threshold() {
+        let mut new = iono_free_case(7.75);
+        assert_eq!(new.run(true).rows.len(), 2);
+        assert!(new.events.is_empty());
+        let mut old = iono_free_case(7.75);
+        for prn in [1, 2] {
+            let key = StateKey::Bias(0, g(prn));
+            old.states.init(key, old.states.value(key), 900.0);
+        }
+        assert_eq!(old.run(true).trace.len(), 1); // only the code row
         assert!(matches!(
             old.events[0],
             RtkEvent::OutlierRejected {
