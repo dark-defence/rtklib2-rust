@@ -10,11 +10,10 @@
 //!
 //! Fields of `rnxopt_t` that are not here: `outtime` and `outleaps` (`-ot`, `-ol`; set by
 //! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by no function of the
-//! library, so they change no output), `halfcyc` (`-halfc`, the half-cycle correction),
-//! `staid` (`-c`, the names of the output files), `trtcm` (`-tr`, the time of an RTCM
-//! input), the fields that `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`,
-//! `glo_cp_bias`), and the values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`:
-//! see [`crate::convert::scan`]).
+//! library, so they change no output), `staid` (`-c`, the names of the output files),
+//! `trtcm` (`-tr`, the time of an RTCM input), the fields that `convbin` never sets
+//! (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`), and the values that the scan
+//! gives (`tobs`, `nobs`, `tstart`, `tend`: see [`crate::convert::scan`]).
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
@@ -101,6 +100,12 @@ pub struct ConvertOptions {
     /// option `-sortsats`; `src/convrnx.c:1083-1085`); pass 1 sorts the same epochs before
     /// the approximate position. The default is `false`: the order of the receiver.
     pub sort_satellites: bool,
+    /// Whether the half-cycle correction is on (`halfcyc`, option `-halfc`). Pass 1 lists
+    /// the spans of the half-cycle bit and how the receiver resolved them (`scan_file`,
+    /// `src/convrnx.c:805-808`) and pass 2 corrects the epochs of the resolved ones
+    /// (`convobs`, `src/convrnx.c:1078-1081`). A signal with no phase keeps no phase:
+    /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
+    pub half_cycle: bool,
     /// Start time (`ts`); `None` keeps all from the start of the input.
     pub start: Option<Time>,
     /// End time (`te`); `None` keeps all up to the end of the input.
@@ -150,6 +155,7 @@ impl Default for ConvertOptions {
             ],
             excluded: Vec::new(),
             sort_satellites: false,
+            half_cycle: false,
             start: None,
             end: None,
             interval: None,

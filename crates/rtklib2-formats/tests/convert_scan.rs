@@ -26,14 +26,15 @@ use std::path::Path;
 use convbin::{
     ALL_SYSTEMS, APPROX_POSITION_LABEL, Bytes, END_LABEL, FileInput, LABEL_AT, assert_c_header, at,
     header_difference, line_of, log_difference, nav_file_difference, obs_file_difference,
-    parse_obs_304, run_options, stored_text, with_marks_of, written_files_of,
+    parse_obs_304, run_options, stored_text, with_marks_of, without_phantom_phases,
+    written_files_of,
 };
 use local_record::{
     Checked, LOCAL_FOLDER_PREFIX, LocalSet, premise, rinex2_gnav_relative, rinex2_nav_relative,
     rinex2_obs_relative, rinex3_nav_combined_relative, rinex3_nav_no_sbas_relative,
-    rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_no_sbas_relative,
-    rinex3_obs_relative, rinex3_obs_sorted_relative, rinex305_nav_relative, run_sets,
-    ubx_log_relative,
+    rinex3_nav_relative, rinex3_obs_combined_relative, rinex3_obs_half_cycle_relative,
+    rinex3_obs_no_sbas_relative, rinex3_obs_relative, rinex3_obs_sorted_relative,
+    rinex305_nav_relative, run_sets, ubx_log_relative,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -364,8 +365,9 @@ fn public_approx_position_with_sbas_equals_c() {
 /// The defaults are the values that `convbin` has before it reads an argument
 /// (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, the seven
 /// systems, a tolerance of 0.005 s, six frequencies, a mask that allows every signal and
-/// no header text. The type of the options is `#[non_exhaustive]`, so a program builds it
-/// from the default as this test does.
+/// no header text. The half-cycle correction is off (`rnxopt_t opt={{0}}`,
+/// `app/consapp/convbin/convbin.c:677`). The type of the options is `#[non_exhaustive]`,
+/// so a program builds it from the default as this test does.
 #[test]
 fn default_options_are_the_defaults_of_convbin() {
     let options = ConvertOptions::default();
@@ -377,6 +379,7 @@ fn default_options_are_the_defaults_of_convbin() {
     assert_eq!(options.mask, SignalMask::new());
     assert!(options.excluded.is_empty());
     assert!(!options.sort_satellites);
+    assert!(!options.half_cycle);
     assert_eq!(
         (options.start, options.end, options.interval),
         (None, None, None)
@@ -572,6 +575,8 @@ struct LocalRun {
     without_sbas: bool,
     /// `-sortsats`: the satellites of each epoch are sorted.
     sort_satellites: bool,
+    /// `-halfc`: the half-cycle correction.
+    half_cycle: bool,
     obs_file: Option<String>,
     nav_files: Vec<(NavFileKind, String)>,
 }
@@ -591,6 +596,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             receiver_options: "-MULTICODE",
             without_sbas: false,
             sort_satellites: false,
+            half_cycle: false,
             obs_file: Some(rinex2_obs_relative(set)),
             nav_files: vec![
                 (NavFileKind::Mixed, rinex2_nav_relative(set)),
@@ -603,6 +609,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             receiver_options: "-MULTICODE",
             without_sbas: false,
             sort_satellites: false,
+            half_cycle: false,
             obs_file: Some(rinex3_obs_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_relative(set))],
         },
@@ -612,6 +619,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             receiver_options: "-MULTICODE",
             without_sbas: false,
             sort_satellites: false,
+            half_cycle: false,
             obs_file: None,
             nav_files: vec![(NavFileKind::Mixed, rinex305_nav_relative(set))],
         },
@@ -621,6 +629,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             receiver_options: "",
             without_sbas: false,
             sort_satellites: false,
+            half_cycle: false,
             obs_file: Some(rinex3_obs_combined_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_combined_relative(set))],
         },
@@ -630,6 +639,7 @@ fn local_runs(set: &str) -> Vec<LocalRun> {
             receiver_options: "-MULTICODE",
             without_sbas: true,
             sort_satellites: false,
+            half_cycle: false,
             obs_file: Some(rinex3_obs_no_sbas_relative(set)),
             nav_files: vec![(NavFileKind::Mixed, rinex3_nav_no_sbas_relative(set))],
         },
@@ -677,6 +687,7 @@ fn local_scan(set: &LocalSet, log_path: &Path, run: &LocalRun) -> Option<(FileIn
     let mut options = run_options(run.version);
     options.receiver_options = run.receiver_options.to_string();
     options.sort_satellites = run.sort_satellites;
+    options.half_cycle = run.half_cycle;
     if run.without_sbas {
         options.systems.retain(|system| *system != System::Sbas);
     }
@@ -885,6 +896,7 @@ fn check_time_marks(set: &LocalSet) -> Checked {
         receiver_options: "-MULTICODE",
         without_sbas: false,
         sort_satellites: true,
+        half_cycle: false,
         obs_file: Some(relative),
         nav_files: Vec::new(),
     };
@@ -905,6 +917,71 @@ fn check_time_marks(set: &LocalSet) -> Checked {
     assert!(
         matched == FileMatch::Equal,
         "TM2 the file of run 12 differs from the C epochs with the marks of run 2"
+    );
+    Ok(())
+}
+
+/// The file of run 13 (run 2 with `-halfc`, `ConvertOptions::half_cycle`) equals the C
+/// file of run 13, after `without_phantom_phases` with the C file of run 2 as the base.
+/// The helper blanks the fields where C writes a half cycle for a signal with no phase
+/// (known difference KD-CW4 of `rtklib2_formats::convert::write`); the library keeps them
+/// blank. C source: `src/convrnx.c:655-754` (the lists and the correction) and the calls
+/// at `src/convrnx.c:805-808` and `1078-1081`. One status line with a fixed class text;
+/// no assert or helper shows a value, a line or a count.
+#[test]
+#[ignore = "local data"]
+fn local_convert_halfc() {
+    run_sets(&common::local_testdata_dir(), check_convert_halfc);
+}
+
+/// The check of `local_convert_halfc` on one data set.
+fn check_convert_halfc(set: &LocalSet) -> Checked {
+    let run_2 = local_text(set, &rinex3_obs_relative(set.name()));
+    assert!(run_2.is_some(), "HC0 the C file of run 2 can be read");
+    let run_2 = run_2.unwrap_or_default();
+
+    let relative = rinex3_obs_half_cycle_relative(set.name());
+    let listed = format!("{LOCAL_FOLDER_PREFIX}{relative}");
+    assert!(
+        set.record_b().files().any(|(path, _)| path == listed),
+        "HC1 the second block lists the run 13 file"
+    );
+    let run_13 = local_text(set, &relative);
+    assert!(run_13.is_some(), "HC1 the C file of run 13 can be read");
+    let expected = without_phantom_phases(&run_13.unwrap_or_default(), &run_2);
+    assert!(
+        expected.is_some(),
+        "HC2 the C files of runs 13 and 2 do not line up"
+    );
+    let (expected, _) = expected.unwrap_or_default();
+
+    let run = LocalRun {
+        name: "run 13",
+        version: 304,
+        receiver_options: "-MULTICODE",
+        without_sbas: false,
+        sort_satellites: false,
+        half_cycle: true,
+        obs_file: Some(relative),
+        nav_files: Vec::new(),
+    };
+    let log_path = set.file(&ubx_log_relative(set.name()));
+    let written = local_written(set, &log_path, &run, true);
+    let matched = written
+        .as_ref()
+        .and_then(|texts| texts.first())
+        .map_or(FileMatch::StepFailed, |text| {
+            file_match(text, &expected, obs_file_difference)
+        });
+    println!(
+        "local run {} observation file set {}: {}",
+        run.name,
+        set.name(),
+        class_text(matched)
+    );
+    assert!(
+        matched == FileMatch::Equal,
+        "HC3 the file of run 13 differs from C with the KD-CW4 fields left blank"
     );
     Ok(())
 }

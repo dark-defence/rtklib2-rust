@@ -13,9 +13,10 @@
 //! * [`mod@write`]: pass 2, which writes the observation and navigation records and the
 //!   SBAS message log (C `convrnx_s`, `convobs`, `convnav`, `convsbs`).
 //!
-//! The time rules of the passes and the decoder of the input are private modules of this
-//! one.
+//! The time rules of the passes, the decoder of the input and the half-cycle correction
+//! are private modules of this one.
 
+mod halfc;
 mod input;
 pub mod obstypes;
 pub mod options;
