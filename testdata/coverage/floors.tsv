@@ -104,4 +104,5 @@ crates/rtklib2-stream/src/session.rs	none	not measured
 crates/rtklib2-stream/src/stdio.rs	none	not measured
 crates/rtklib2-stream/src/stream.rs	none	not measured
 crates/rtklib2-stream/src/tcp.rs	none	not measured
+crates/rtklib2-stream/src/udp.rs	none	new
 crates/rtklib2/src/lib.rs	none	not measured
