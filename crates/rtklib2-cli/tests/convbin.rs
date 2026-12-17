@@ -614,6 +614,125 @@ fn same_file_is_refused() {
     }
 }
 
+/// Independent filesystem oracle, in a sibling namespace owned by this test.
+/// Exclusive creation plus byte reads decides aliases without library path logic.
+fn output_names_alias(dir: &TempDir, first: &str, second: &str) -> bool {
+    use std::fs::OpenOptions;
+    use std::io::{ErrorKind, Write};
+    let first_path = dir.file("oracle").join(first);
+    let second_path = dir.file("oracle").join(second);
+    for path in [&first_path, &second_path] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&first_path)
+        .unwrap();
+    file.write_all(b"first").unwrap();
+    drop(file);
+    let alias = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&second_path)
+    {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            assert_eq!(std::fs::read(&second_path).unwrap(), b"first");
+            true
+        }
+        Ok(mut file) => {
+            file.write_all(b"second").unwrap();
+            assert_eq!(std::fs::read(&first_path).unwrap(), b"first");
+            assert_eq!(std::fs::read(&second_path).unwrap(), b"second");
+            false
+        }
+        Err(error) => panic!("oracle open: {error}"),
+    };
+    eprintln!("output aliases {first:?} {second:?}: {alias}");
+    alias
+}
+
+/// Both branches run conversion; a distinct namespace must keep valid C outputs.
+fn check_output_pair(dir: &TempDir, observation: &str, navigation: &str, alias: bool) {
+    let original = copy_public_input(dir, "log.ubx");
+    let lines = [
+        "input file  : log.ubx (u-blox UBX)".to_owned(),
+        format!("->rinex obs : {observation}"),
+        format!("->rinex nav : {navigation}"),
+    ];
+    let status = if alias {
+        format!("two outputs name one file: {observation} {navigation}")
+    } else {
+        "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ".to_owned()
+    };
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.04",
+                "-od",
+                "-os",
+                "-oi",
+                "-o",
+                observation,
+                "-n",
+                navigation,
+                "log.ubx"
+            ],
+            &dir.0
+        ),
+        (
+            Some(if alias { 1 } else { 0 }),
+            String::new(),
+            expected_stderr(&lines, &status)
+        )
+    );
+    if alias {
+        assert!(!dir.file(observation).exists() && !dir.file(navigation).exists());
+    } else {
+        assert_file_equals_c(
+            "-o",
+            &dir.file(observation),
+            "ubx_20080526_304.obs",
+            &["log.ubx"],
+        );
+        assert_file_equals_c(
+            "-n",
+            &dir.file(navigation),
+            "ubx_20080526_304.nav",
+            &["log.ubx"],
+        );
+    }
+    assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+}
+
+/// Filesystem aliases refuse with complete rollback; distinct case/Unicode paths
+/// succeed. Missing parents and missing/.. preserve actual open semantics.
+#[test]
+fn filesystem_output_aliases_are_refused() {
+    for (name, first, second) in [
+        ("case", "x.obs", "X.OBS"),
+        ("unicode", "\u{e9}.obs", "e\u{301}.obs"),
+        ("case_nested", "new/deep/x.obs", "NEW/deep/X.OBS"),
+        ("unicode_nested", "new/\u{e9}.obs", "NEW/e\u{301}.obs"),
+        ("case_up", "missing/../new/deep/x.obs", "NEW/deep/X.OBS"),
+        (
+            "unicode_up",
+            "missing/../\u{e9}/deep/\u{e9}.obs",
+            "e\u{301}/deep/e\u{301}.obs",
+        ),
+    ] {
+        let dir = TempDir::new(&format!("convbin_filesystem_{name}"));
+        let alias = output_names_alias(&dir, first, second);
+        check_output_pair(&dir, first, second, alias);
+        if alias {
+            assert_eq!(names_in(&dir.0), ["log.ubx", "oracle"]);
+        }
+    }
+}
+
 /// C runs er1 to er5: exact error bytes and no output files.
 #[test]
 fn errors_equal_c() {
