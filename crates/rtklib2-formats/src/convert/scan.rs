@@ -28,6 +28,7 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Spp, SppOptions};
 use rtklib2_core::time::Time;
 
+use super::halfc::HalfCycles;
 use super::input::{InputStream, slot};
 use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
@@ -133,6 +134,8 @@ struct Collected {
     /// C `obs.flag` 5 at the end of pass 1: the last time mark message had a new falling
     /// edge.
     time_mark_pending: bool,
+    /// The half-cycle spans, with the option `half_cycle` (C `str->halfc`).
+    half_cycles: Option<HalfCycles>,
 }
 
 impl Collected {
@@ -158,7 +161,7 @@ impl Collected {
     /// (`src/convrnx.c:779-802`): a satellite of a system that is not in the options is
     /// skipped; a code is new when the system has fewer than 32 codes; a kind is set by a
     /// value that is not 0.
-    fn take_epoch(&mut self, epoch: &ObsEpoch, systems: &[System]) {
+    fn take_epoch(&mut self, epoch: &ObsEpoch, systems: &[System], format: InputFormat) {
         for satellite in &epoch.satellites {
             let system = satellite.satellite.system();
             if !systems.contains(&system) || !RNX_SYSTEMS.contains(&system) {
@@ -188,6 +191,9 @@ impl Collected {
                 kinds.phase |= signal.phase.is_some();
                 kinds.doppler |= signal.doppler.is_some();
                 kinds.strength |= signal.snr.is_some();
+            }
+            if let Some(half_cycles) = &mut self.half_cycles {
+                half_cycles.update(format, epoch.time, satellite); // src/convrnx.c:805-808
             }
         }
     }
@@ -226,6 +232,7 @@ fn collect(
         galileo: None,
         first_time: None,
         time_mark_pending: false,
+        half_cycles: options.half_cycle.then(HalfCycles::default),
     };
     for &(slot_number, channel) in &options.glonass_channels {
         let slot = usize::from(slot_number).checked_sub(1);
@@ -267,7 +274,7 @@ fn collect(
             collected.with_data[index] = true;
             for event in &events {
                 if let RawEvent::Epoch(epoch) = event {
-                    collected.take_epoch(epoch, &options.systems);
+                    collected.take_epoch(epoch, &options.systems, format);
                 }
             }
         }
@@ -591,6 +598,8 @@ pub struct ScanResult {
     /// edge. Pass 2 starts with it, as `init_raw` does not reset the flag
     /// (`src/rcvraw.c:1351-1356`, `src/convrnx.c:1371-1372`).
     pub(super) time_mark_pending: bool,
+    /// The half-cycle spans of pass 1; `None` without the option `half_cycle`.
+    pub(super) half_cycles: Option<HalfCycles>,
 }
 
 impl ScanResult {
@@ -710,6 +719,7 @@ pub fn scan(
         first_time: collected.first_time,
         with_data: collected.with_data,
         time_mark_pending: collected.time_mark_pending,
+        half_cycles: collected.half_cycles,
     })
 }
 

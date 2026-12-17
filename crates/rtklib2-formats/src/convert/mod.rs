@@ -16,6 +16,7 @@
 //! The time rules of the passes and the decoder of the input are private modules of this
 //! one.
 
+mod halfc;
 mod input;
 pub mod obstypes;
 pub mod options;

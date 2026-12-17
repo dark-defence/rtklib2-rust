@@ -33,6 +33,7 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
+use super::halfc::HalfCycles;
 use super::input::{InputStream, slot};
 use super::options::{ConvertInput, ConvertOptions, InputFormat};
 use super::sbas::{SbasState, convert_sbas};
@@ -185,6 +186,7 @@ fn convert_epoch(
     header: &ObsHeader,
     state: &mut ObsState,
     sink: &mut dyn io::Write,
+    half_cycles: Option<&HalfCycles>,
     mut epoch: ObsEpoch,
 ) -> Result<(), Error> {
     if epoch.satellites.is_empty() {
@@ -205,6 +207,9 @@ fn convert_epoch(
         return Ok(());
     }
     restore_slips(&mut state.slips, format, &mut epoch);
+    if let Some(half_cycles) = half_cycles {
+        half_cycles.resolve(format, &mut epoch); // src/convrnx.c:1078-1081
+    }
     if options.sort_satellites {
         sort_satellites(&mut epoch);
     }
@@ -332,6 +337,7 @@ pub fn write_rinex(
                                 &scan.obs_header,
                                 &mut state,
                                 sink,
+                                scan.half_cycles.as_ref(),
                                 epoch,
                             )?;
                         }
@@ -836,6 +842,7 @@ pub(crate) mod tests {
                 &header,
                 &mut state,
                 &mut text,
+                None,
                 epoch,
             )
             .unwrap();

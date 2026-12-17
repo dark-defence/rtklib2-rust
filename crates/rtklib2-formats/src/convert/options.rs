@@ -101,6 +101,12 @@ pub struct ConvertOptions {
     /// option `-sortsats`; `src/convrnx.c:1083-1085`); pass 1 sorts the same epochs before
     /// the approximate position. The default is `false`: the order of the receiver.
     pub sort_satellites: bool,
+    /// Whether the half-cycle correction is on (`halfcyc`, option `-halfc`). Pass 1 lists
+    /// the spans of the half-cycle bit that the receiver resolved later (`scan_file`,
+    /// `src/convrnx.c:805-808`) and pass 2 adds or subtracts the half cycle in them
+    /// (`convobs`, `src/convrnx.c:1078-1081`). A signal with no phase keeps no phase:
+    /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
+    pub half_cycle: bool,
     /// Start time (`ts`); `None` keeps all from the start of the input.
     pub start: Option<Time>,
     /// End time (`te`); `None` keeps all up to the end of the input.
@@ -150,6 +156,7 @@ impl Default for ConvertOptions {
             ],
             excluded: Vec::new(),
             sort_satellites: false,
+            half_cycle: false,
             start: None,
             end: None,
             interval: None,
