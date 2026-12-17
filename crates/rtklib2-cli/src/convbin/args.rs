@@ -1,7 +1,8 @@
 //! The arguments of the command `convbin`: the help text, the options and the input
 //! format (C `cmdopts`, `app/consapp/convbin/convbin.c` lines 425-673).
 
-use rtklib2_formats::convert::options::{ConvertOptions, InputFormat};
+use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::{ConvertOptions, InputFormat, add_comment};
 
 use crate::options::{OptionError, value};
 
@@ -89,6 +90,22 @@ const VERSIONS_3: std::ops::RangeInclusive<i32> = 300..=305;
 /// (`app/consapp/convbin/convbin.c` line 525).
 const VERSION_SCALE: f64 = 100.0;
 
+/// The date of `-ts` before any value is read (C `eps`, line 428).
+const START_DATE: [f64; 6] = [1980.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+
+/// The date of `-te` before any value is read (C `epe`, line 428).
+const END_DATE: [f64; 6] = [2037.0, 12.0, 31.0, 0.0, 0.0, 0.0];
+
+/// Index of the hour in a date of six fields.
+const TIME_FIELD: usize = 3;
+
+/// Seconds in an hour, for `-span` (C line 604).
+const SECONDS_PER_HOUR: f64 = 3600.0;
+
+/// The end time of `-span` is this many seconds before the end of the span (C line
+/// 604).
+const SPAN_MARGIN_S: f64 = 1e-3;
+
 /// What the arguments ask for.
 #[derive(Debug)]
 pub(crate) enum Command {
@@ -147,6 +164,66 @@ pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
             "value of {name} is not a number: {text}"
         ))),
     }
+}
+
+/// The pieces of `text` between `/`, with no empty piece (C `strtok_r`, lines 489-523).
+fn pieces(text: &str) -> impl Iterator<Item = &str> {
+    text.split('/').filter(|piece| !piece.is_empty())
+}
+
+/// Reads the numbers of `text`, split at `separator`, into `fields` from its start; the
+/// other fields keep their value (C `sscanf` with `%lf` and a separator, lines 445-446).
+fn fill_numbers(
+    name: &str,
+    text: &str,
+    separator: char,
+    fields: &mut [f64],
+) -> Result<(), OptionError> {
+    let mut texts = text.split(separator);
+    for (field, piece) in fields.iter_mut().zip(&mut texts) {
+        *field = real(name, piece)?;
+    }
+    Ok(())
+}
+
+/// The two values of the option at `args[*index]` (`-ts`, `-te`; C needs `i+2<argc`,
+/// lines 444 and 449); moves `index` to the second value.
+fn two_values<'a>(
+    args: &'a [String],
+    index: &mut usize,
+) -> Result<(&'a str, &'a str), OptionError> {
+    let name = &args[*index];
+    let first = value(args, index)?;
+    match args.get(*index + 1) {
+        Some(second) => {
+            *index += 1;
+            Ok((first, second))
+        }
+        None => Err(OptionError(format!("option needs a value: {name}"))),
+    }
+}
+
+/// The time of the two values of `-ts` or `-te`: the date `y/m/d` and the time of day
+/// `h:m:s`. A field that the texts leave out keeps its value in `date` (C lines
+/// 444-453).
+fn read_time(
+    name: &str,
+    date_text: &str,
+    time_text: &str,
+    date: &mut [f64; 6],
+) -> Result<Time, OptionError> {
+    let error = || {
+        OptionError(format!(
+            "value of {name} is not a time: {date_text} {time_text}"
+        ))
+    };
+    let (day, hour) = date.split_at_mut(TIME_FIELD);
+    fill_numbers(name, date_text, '/', day).map_err(|_| error())?;
+    fill_numbers(name, time_text, ':', hour).map_err(|_| error())?;
+    if date_text.split('/').count() > day.len() || time_text.split(':').count() > hour.len() {
+        return Err(error());
+    }
+    Time::from_calendar(*date).map_err(|_| error())
 }
 
 /// The RINEX version of the text of `-v`, in hundredths (C
@@ -238,6 +315,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
     let mut outputs: [Option<String>; OUTPUT_COUNT] = Default::default();
     let mut format = String::new();
     let mut input: Option<String> = None;
+    let mut start_date = START_DATE;
+    let mut end_date = END_DATE;
+    let mut span = 0.0;
+    let mut position = [0.0; 3];
+    let mut delta = [0.0; 3];
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -252,6 +334,59 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
         }
         match name {
             "-r" => format = value(args, &mut index)?.to_owned(),
+            "-ts" | "-te" => {
+                let (date_text, time_text) = two_values(args, &mut index)?;
+                let (date, time) = if name == "-ts" {
+                    (&mut start_date, &mut options.start)
+                } else {
+                    (&mut end_date, &mut options.end)
+                };
+                *time = Some(read_time(name, date_text, time_text, date)?);
+            }
+            "-ti" => {
+                let interval = real(name, value(args, &mut index)?)?;
+                options.interval = (interval > 0.0).then_some(interval);
+            }
+            "-tt" => options.tolerance = real(name, value(args, &mut index)?)?,
+            "-span" => span = real(name, value(args, &mut index)?)?,
+            "-hc" => {
+                let text = value(args, &mut index)?;
+                if !add_comment(&mut options.header.comments, text) {
+                    return Err(OptionError(format!("too many comments: {text}")));
+                }
+            }
+            "-hm" => options.header.marker_name = value(args, &mut index)?.to_owned(),
+            "-hn" => options.header.marker_number = value(args, &mut index)?.to_owned(),
+            "-ht" => options.header.marker_type = value(args, &mut index)?.to_owned(),
+            "-ho" => {
+                let fields = [&mut options.header.observer, &mut options.header.agency];
+                for (field, piece) in fields.into_iter().zip(pieces(value(args, &mut index)?)) {
+                    *field = piece.to_owned();
+                }
+            }
+            "-hr" => {
+                let fields = options.header.receiver.iter_mut();
+                for (field, piece) in fields.zip(pieces(value(args, &mut index)?)) {
+                    *field = piece.to_owned();
+                }
+            }
+            "-ha" => {
+                // C reads a third piece into `ant[2]`, which only RTCM station data use.
+                let fields = options.header.antenna.iter_mut();
+                for (field, piece) in fields.zip(pieces(value(args, &mut index)?)) {
+                    *field = piece.to_owned();
+                }
+            }
+            "-hp" | "-hd" => {
+                let array = if name == "-hp" {
+                    &mut position
+                } else {
+                    &mut delta
+                };
+                for (field, piece) in array.iter_mut().zip(pieces(value(args, &mut index)?)) {
+                    *field = real(name, piece)?;
+                }
+            }
             "-v" => options.version = rinex_version(value(args, &mut index)?)?,
             "--version" => return Ok(Command::Version),
             "--help" => return Ok(Command::Help),
@@ -267,6 +402,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
         }
         index += 1;
     }
+    if span > 0.0
+        && let Some(start) = options.start
+    {
+        options.end = Some(start + (span * SECONDS_PER_HOUR - SPAN_MARGIN_S));
+    }
+    // C writes the position of the header with a norm of 0 as "not given" (line 1418).
+    options.header.approx_position = position.iter().any(|v| *v != 0.0).then_some(position);
+    options.header.antenna_delta = delta;
     Ok(Command::Run(Box::new(Config {
         options,
         outputs,
