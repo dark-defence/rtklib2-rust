@@ -5576,7 +5576,7 @@ Runs
   section 10 ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The
   working folder is the repository root. The program is called by absolute path.
   <bin> and <out> are as in section 10. The input path is exactly the path written
-  below: convbin writes it into the header line "log:". A path of 61 or more
+  below: convbin writes it into the header line "log:". A path of 56 or more
   characters wraps that line and adds 81 bytes to a file, so the sizes below hold
   for this path. With -o and -n given, convbin makes no other output name. h1 is
   run u1 of section 19 plus -halfc.
@@ -5607,7 +5607,8 @@ Run time and GPS week. As in section 19: a second run gives RINEX files equal to
 stored ones after the sed command of section 10 (cmp status 0). The files have only LF
 line ends. The week is 1481 while the clock of the computer is before GPS week 2504.
 
-Line templates. As u1 (version 3.04) in section 19, with the observation types C1C L1C.
+Line templates. As u1 (version 3.04) in section 19, with the observation types
+C1C L1C D1C S1C of the systems G and S (the stored headers list them).
 
 Facts of the runs (src/convrnx.c at the reference commit). The headers of runs with
 and without -halfc are equal except the run time.
