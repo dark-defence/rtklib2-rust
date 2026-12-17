@@ -311,3 +311,23 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
       - run: RTKLIB2_COVERAGE_LCOV="$PWD/target/lcov.info" cargo test --locked -p rtklib2 --test coverage_floors -- --nocapture
+
+  # Why: licenses, sources and version rules of every package of both lock
+  # files, by the policy .github/deny.toml (cargo-deny). A package with a
+  # license outside the policy, from another registry or a git source, or a
+  # dependency with version "*" fails the job. Advisories: job "audit".
+  deny:
+    name: deny (licenses, bans, sources)
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: rustc -vV
+      - run: cargo install cargo-deny --locked --version 0.22.3
+      - run: cargo deny --locked --workspace --config .github/deny.toml check licenses bans sources
+      - run: cargo deny --locked --manifest-path crates/rtklib2-fuzz/Cargo.toml --config .github/deny.toml check licenses bans sources
