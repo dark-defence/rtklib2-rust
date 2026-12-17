@@ -5478,7 +5478,7 @@ Input
               G14  k 22 to 25 flag 0x02: the span is open at the end (lines 738 to
                    739); no change.
               G15  k 16 and 17 flag 0x02, k 18 flag 0x40 and phase 0.0: the record
-                   with no phase is skipped (line 672); the span of k 19 is resolved
+                   with no phase is skipped (line 672); at k 19 the span is resolved
                    with no flag (lines 698 to 700); the flags go, no value changes.
               G18  k 1 flag 0x41, k 2 and 3 flag 0x40: a flag "added" with no open
                    span (line 691); no change.
@@ -5487,7 +5487,7 @@ Input
                    +0.5 at k 8 and 9 only.
               G26  the flag 0x02 of the source at k 9 to 19, k 15 phase 0.0, k 20 flag
                    0x40: +0.5 at k 9 to 19, also at k 15 where the record has no phase
-                   (line 744 tests no phase).
+                   (line 744 has no test of a phase).
   Size:     28064 bytes
   SHA-256:  e904c8456a4d7efe0cdad50c931336d3ca632f3c93c0b655f073563fee803921
   Script:   Python 3 of the system (a tool, not a dependency; no file of it is in
@@ -5619,7 +5619,8 @@ and without -halfc are equal except the run time.
   c1 It differs from c0 in 23 lines: 20 phases by +0.5 or -0.5 cycle, 2 lines of G15
      with only the flag gone, and the field L1C of G26 at 06:00:49.999. There c0 has
      no phase (the record has phase 0.0) and c1 has 0.500, because line 744 adds 0.5
-     with no test of a phase.
+     with no test of a phase. The library writes no phase there: known difference
+     KD-CW4 of rtklib2_formats::convert::write.
   c2 The end time stops pass 1 before k 20 (line 776), so the span of G26 stays open.
      It differs in 12 lines from the run with the same options and no -halfc.
   c3 Pass 1 has no interval screen (lines 775 to 808), so the flag at k 20, which is
