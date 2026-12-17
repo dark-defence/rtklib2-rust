@@ -5695,3 +5695,106 @@ errors, the missing input name and the version line (er3 to er6) have only lines
 end with LF. In "Results" the status lines are written without their last blank: C prints
 one blank after each count except T (src/convrnx.c line 1282). <out> stands for the
 folder.
+
+Stored file (size in bytes, SHA-256 of the stored copy; the run time is the time of
+the run that made it)
+  ubx_20080526_m1.obs  8229  67860d4f6aa8e6f780383afe9b9f85855daa7dbabcc70f677d0de993d462c72e
+  It is the file of run sm1. Its header has only the system G with the types C1C L1C
+  D1C S1C, TIME OF FIRST OBS 05:59:59.999 and TIME OF LAST OBS 06:00:08.999, and no
+  SBAS satellite: -mask GL1C,,SL1C keeps the signal L1C of G and S, and -nomask SL1C
+  takes the signal of S out again (app/consapp/convbin/convbin.c lines 551 to 560;
+  src/convrnx.c lines 321 to 343). No other file of the runs is stored. A result
+  below that says "= name" gives a file equal to the stored file of that name after
+  the run time sed command of section 10 (cmp status 0; the SBAS message logs equal
+  byte for byte).
+
+Results. Exit code, files, last piece of the standard error. Names of the stored
+files: u1 obs and u1 nav are ubx_20080526_304.obs and ubx_20080526_304.nav, u2 obs and
+u2 nav are ubx_20080526_211.obs and ubx_20080526_211.nav, u4 obs and u4 nav are
+ubx_20080526_u4.obs and ubx_20080526_u4.nav; hnav is ubx_20080526_211.hnav, sbs is
+ubx_20080526.sbs, u7 sbs is ubx_20080526_u7.sbs (section 19); tm2 obs is
+ubx_20080526_tm2_304.obs (section 25). "..." is 2008/05/26 05:59:25-05/26 06:03:26:
+  dn1  exit 0. ubx_20080526.obs = u1 obs, .nav = u1 nav, .sbs = sbs.
+       Last: 2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 S=482
+  dn2  exit 0. obs = u2 obs, nav = u2 nav, .hnav = hnav, .sbs = sbs. No file .gnav,
+       .qnav, .lnav, .cnav, .inav.
+       Last: ... O=242 N=18 H=4 S=482
+  dn3  exit 0. ABCD1470.08O = u1 obs, ABCD1470.08P = u1 nav, ABCD1470_08.sbs = sbs.
+       Last: ... O=242 N=22 S=482
+  dn4  exit 0. ABCD1470.08O = u2 obs, .08N = u2 nav, .08H = hnav, ABCD1470_08.sbs =
+       sbs. Also left: .08G of 405 bytes (the header only) and the files .08C, .08I,
+       .08L and .08Q of 0 bytes.
+       Last: ... O=242 N=18 H=4 S=482
+  dn5  exit 0. UBX_20080506.obs = u1 obs, .nav = u1 nav, .sbs = sbs.
+       Last: ... O=242 N=22 S=482
+  dn6  exit 0. x.obs = u1 obs, y.nav = u1 nav. The folder sub is not made.
+       Last: ... O=242 N=22
+  kw1  exit 0. 20080526_060000_XY.obs = u4 obs, sub/g00_1481_1_147_08.nav = u4 nav,
+       XY_log.sbs = u7 sbs.
+       Last: 2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 S=180
+  kw2  exit 0. sub/20080526_055924_0000.obs = u1 obs, sub/147_1481_1_08.nav = u1 nav.
+       Last: ... O=242 N=22
+  sm1  exit 0. ubx_20080526_m1.obs = the stored file.
+       Last: 2008/05/26 06:00:00-05/26 06:00:09: O=10
+  ro1  exit 0. u1 obs and u1 nav with one more line, COMMENT line 4, "options:
+       -MULTICODE".
+       Last: ... O=242 N=22
+  ro2  exit 0. Files not stored.
+       Last: ... O=242 N=76
+  fq1  exit 0. The obs file has line 19 "  1 R01  1" of GLONASS SLOT / FRQ # (u1 obs:
+       "  0"), otherwise it is u1 obs; the nav file = u1 nav.
+       Last: ... O=242 N=22
+  wc1  exit 0. x.obs and x.nav = u1 obs and u1 nav with two COMMENT lines "log:
+       P1.UBX" and "log: p2.ubx" for the one "log:" line; x.sbs = sbs.
+       Last: ... O=242 N=22 S=482
+  si1  exit 0. log.ubx_ = u1 obs and log.nav = u1 nav, both with "log: log.ubx" for the
+       "log:" line; log.ubx is unchanged.
+       Last: ... O=242 N=22
+  si2  exit 0. x.obs of 105114 bytes, log.ubx_ of 0 bytes; log.ubx is gone: C removes
+       the name text before the "_" was added.
+       Last: ... O=242
+  er1  exit 1. No file. After the header lines and one LF the message
+       "no time for input file: testdata/raw/ubx_%Y.ubx".
+  er2  exit 1. No file. After the header lines and one LF the message
+       "no input file: testdata/raw/none.ubx".
+  er3  exit 1. No file. Only the line "input format can not be recognized", LF.
+  er4  exit 1. No file. Only the line "no input file", LF.
+  er5  exit 1. No file. Only the line "input format can not be recognized", LF.
+  er6  exit 0. Only the line "convbin RTKLIB EX 2.5.1", LF.
+  er7, er8, er9  exit 0. The help: 115 lines, equal in the three runs, on standard
+       error; nothing on standard output.
+  fo1  exit 1. ok.obs of 1701 bytes (the header only). After the header lines and two
+       LF the message "file open error: <out>/fo1/file/x.nav".
+  ei1  exit 1. No file. After the header lines and two LF the message "no time for
+       output path: <out>/ei1/%Y.obs".
+  ei2  exit 0. No file: both outputs are removed. After the header lines and two LF
+       the last piece ": ".
+  tm1  exit 0. tm1.obs = tm2 obs, tm1.nav.
+       Last: 2008/05/26 05:59:25-05/26 05:59:48: O=24 N=9 T=8
+  tm2  exit 0. tm2.obs; tm2.nav is removed (no record).
+       Last: 2008/05/26 05:59:25-05/26 05:59:40: O=16 T=4
+  Header lines of a run: "input file  : <input text> (u-blox UBX)", then one line for
+  each output name that is not empty, in this order: "->rinex obs : ", "->rinex nav : ",
+  "->rinex gnav: ", "->rinex hnav: ", "->rinex qnav: ", "->rinex lnav: ",
+  "->rinex cnav: ", "->rinex inav: ", "->sbas log  : ", each with the name text as it
+  is before the keywords are replaced (dn3: <out>/dn3/%r%n0.%yO, <out>/dn3/%r%n0.%yP
+  and <out>/dn3/%r%n0_%y.sbs). dn2 and dn4 list all 9 names; wc1 has the input text
+  *.Ubx; dn5 has testdata/raw/UBX_200805*6.UBX. In fq1 the 2 lines "GLONASS R02 fcn
+  invalid 'x'" and "GLONASS R04 fcn 9 out of range [-7 to 6]" come first.
+
+Run time and GPS week. As in section 19: a second run gives RINEX files equal to the
+stored ones after the sed command of section 10 (cmp status 0). The files have only LF
+line ends. The week is 1481 while the clock of the computer is before GPS week 2504.
+
+Facts of the runs (C source at the reference commit)
+  Output names: app/consapp/convbin/convbin.c lines 199 to 300. A "*" of the input
+  name becomes "0" in a default name (line 204; dn5). The wild-card list takes names
+  that match with the case folded and puts them in byte order (src/rtkcmn.c lines 3382
+  to 3401; dn5 and wc1: P1.UBX before p2.ubx). Names that start with a dot and the
+  folder p3.ubx give no input (wc1). An output with the name of the input gets "_"
+  (src/convrnx.c line 901; si1). An output with no record is removed by the name text
+  before the keywords and before the "_" (lines 1429 to 1431): dn4 keeps 5 empty
+  files, and si2 removes the input. --glofcn: convbin.c lines 345 to 377 and
+  src/convrnx.c line 1329 (fq1). -ro -EPHALL changes the navigation file (ro2:
+  N=76, where N=22 without it). The status line: lines 1260 to 1285, one blank after
+  each count except T.
