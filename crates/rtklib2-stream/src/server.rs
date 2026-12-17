@@ -80,6 +80,9 @@
 //!   that waits delays the reads of the input, as in C. C reads and writes all streams
 //!   in one thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the
 //!   input and every output, whatever the input.
+//!   Queue-full protection does not prevent UDP send expiry: after dequeue, an
+//!   entire packet may expire and count once in `dropped`, also with file input
+//!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
 //! - KD-SV4: at the stop the reads end, and then the thread of each output and of each
 //!   log, and the input thread for the relay back, writes the blocks that wait in its
 //!   queue, for at most the write-out time: the timeout of the options (10 s when it
@@ -104,6 +107,9 @@
 //!   still reads back from each output and writes those bytes at once (lines 527-539
 //!   do not check the stop). C waits for its one thread with no limit (`strsvrstop`,
 //!   line 751); on Windows it waits at most 10 s and goes on (line 748).
+//!   An in-flight UDP write keeps its original packet deadline. A queued block
+//!   started before write-out expiry may use its full packet budget and end after
+//!   that expiry; a block already expired gets no UDP write (KD-UDP3 of [`crate::udp`]).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
@@ -122,21 +128,23 @@
 //!   file, and its tag record gets a later tick. With a live input the clock is the
 //!   system clock, and the same holds.
 //! - KD-SV8: the start of the threads. Before the threads start, each output whose
-//!   path is a file gets a write of 0 bytes, as in C (`src/streamsvr.c` lines 703-708;
-//!   `str2str` gives every stream a command text, `app/consapp/str2str/str2str.c`
+//!   path is a file or UDP client gets a write of 0 bytes, as in C
+//!   (`src/streamsvr.c` lines 703-708; `str2str` gives every stream a command text,
+//!   `app/consapp/str2str/str2str.c`
 //!   lines 284 and 307, so C makes this write for each stream). It is the first write
 //!   of the file: the swap check of `::S` starts with it, and a time tag file gets its
-//!   first record, at position 0. After the input and after each output the server
+//!   first record, at position 0. UDP sends one empty datagram, with zero byte and
+//!   drop counts. It may wait its packet budget and expire without failure
+//!   (KD-UDP3 of [`crate::udp`]). After the input and after each output the server
 //!   waits 100 ms, as C (`src/streamsvr.c` line 706), and once more at the end:
 //!   `str2str` gives the C server one stream more than its outputs, a stream of no
 //!   kind (`str2str.c` line 416, `src/streamsvr.c` lines 585-587), and C waits for it
 //!   too; without `-out` the one output of `str2str` is the standard output
-//!   (`str2str.c` lines 375-378). So the first read comes 100 ms times the number of
-//!   outputs plus 2 after the open of the input, as in C, and the first read of a
-//!   replay (`::T`) takes the records of C. A sleep can last longer than asked, here
-//!   and in C alike; then that first read takes more records. C also writes 0 bytes to
-//!   the input and to the outputs of the other kinds, where the write at most starts a
-//!   connection; here they get only the wait. With 4 outputs the stream of no kind of
+//!   (`str2str.c` lines 375-378). First read follows these waits and startup writes.
+//!   A sleep or UDP startup write can delay it, so a replay (`::T`) may take more
+//!   records in that first read. C also writes 0 bytes to the input and outputs of
+//!   the remaining kinds, where the write at most starts a connection; here they
+//!   get only the wait. With 4 outputs the stream of no kind of
 //!   C lies past the end of the arrays of `str2str` (`str2str.c` lines 290-296):
 //!   undefined; here it is only the wait.
 
@@ -713,7 +721,8 @@ impl Worker {
     }
 
     /// The write of 0 bytes before the threads start (KD-SV8; C `src/streamsvr.c` line
-    /// 705). A panic of the stream gives the state `Error` and the message
+    /// 705), for file and UDP client outputs. UDP uses its packet budget; expiry
+    /// loses zero payload bytes. A panic gives the state `Error` and the message
     /// `thread panicked`, as in a thread.
     fn start_write(&mut self) {
         if catch_unwind(AssertUnwindSafe(|| self.write(&[]))).is_err() {
@@ -963,8 +972,9 @@ impl StreamServer {
     ///    old `.tag` file of such a file without `::T` is removed, as in C
     ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
     /// 4. The start of the threads by [`start_streams`](StreamServer::start_streams):
-    ///    first a write of 0 bytes to each output that is a file and the waits of C,
-    ///    100 ms after the input, after each output and once more (KD-SV8).
+    ///    first a write of 0 bytes to each file or UDP client output, then the waits
+    ///    of C: 100 ms after input, each output and once more (KD-SV8). UDP startup
+    ///    write may also wait its packet budget (KD-UDP3 of [`crate::udp`]).
     ///
     /// # Errors
     ///
@@ -1007,9 +1017,11 @@ impl StreamServer {
     /// output is full (KD-SV3): for a file or standard input it waits, for another
     /// kind it drops the block for that output.
     ///
-    /// Before the threads start, each output whose path in `config` is a file gets a
-    /// write of 0 bytes, as at the start of C (KD-SV8): the swap check of `::S` starts
-    /// with it, and a time tag file gets its first record. The call waits 100 ms after
+    /// Before threads start, each file or UDP client output path in `config` gets
+    /// a write of 0 bytes, as in C (KD-SV8): file swap check of `::S` starts with it,
+    /// a time tag file gets its first record, and UDP sends one empty packet. UDP
+    /// may wait its packet budget; expiry stays usable and loses zero payload bytes
+    /// (KD-UDP3 of [`crate::udp`]). The call also waits 100 ms after
     /// the input, after each output and once more, as C, so it takes at least 100 ms
     /// times the number of outputs plus 2.
     ///
@@ -1066,11 +1078,14 @@ impl StreamServer {
             .collect();
         // C writes 0 bytes to each stream and waits 100 ms after each before its thread
         // starts (`src/streamsvr.c` lines 703-708 and 715); here the write goes to each
-        // file output, and the last wait is the one for the stream of no kind of
-        // `str2str` (KD-SV8).
+        // file or UDP client output. UDP can wait its packet budget. Last wait is
+        // for the stream of no kind of `str2str` (KD-SV8).
         std::thread::sleep(START_WAIT);
         for (output_worker, spec) in output_workers.iter_mut().zip(&config.outputs) {
-            if matches!(spec.path, StreamPath::File(_)) {
+            if matches!(
+                spec.path,
+                StreamPath::File(_) | StreamPath::UdpClient { .. }
+            ) {
                 output_worker.start_write();
             }
             std::thread::sleep(START_WAIT);
@@ -1163,6 +1178,8 @@ impl StreamServer {
     /// `dropped`. A write that starts before that end runs to the time limit of its
     /// stream, so `stop` can return later. A block that a thread reads after it has
     /// seen the stop is not written either, and its length is added to `dropped`.
+    /// In-flight UDP keeps its original deadline; queue grace does not renew or
+    /// cut that packet budget (KD-UDP3 of [`crate::udp`]).
     ///
     /// In the status that it gives, `bytes_written + dropped` is `bytes_read` of the
     /// input for each output and for the log of the input, `bytes_read` of the output
@@ -2883,8 +2900,8 @@ mod tests {
     }
 
     // C writes the start bytes to `svr->stream+i`, not to a log (`src/streamsvr.c` lines
-    // 703-708), and the port only to outputs that are files: an output of another kind
-    // gets no write, and a log gets none (its time tag file has no record).
+    // 703-708). Port writes to file and UDP client outputs; TCP input/output and
+    // logs get none (the log time tag file has no record).
     #[test]
     fn start_write_skips_logs_and_other_kinds() {
         let dir = fresh("start-write-skip");
@@ -2906,4 +2923,5 @@ mod tests {
         let tag = std::fs::read(dir.0.join("l.ubx.tag")).unwrap();
         assert_eq!(tag.len(), ENCODED_HEADER_LEN);
     }
+
 }

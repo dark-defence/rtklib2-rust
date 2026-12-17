@@ -1,7 +1,8 @@
 //! Use of the stream server from another crate: a configuration is built with `new`
 //! and the fields are set by assignment, then the server relays a file input to file
-//! outputs and to a TCP client output. Expected values: the relayed bytes equal the
-//! input bytes (C `strsvrthread` writes each block it reads to every output,
+//! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
+//! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
+//! block it reads to every output,
 //! `src/streamsvr.c` lines 507-515). Every wait ends at the first moment that the
 //! thing happens and fails after `TIMEOUT`. The test peer is a listener on `127.0.0.1`
 //! port 0. It also checks that the start refuses, before any open, a configuration in
@@ -483,4 +484,80 @@ fn same_device_for_two_outputs_is_allowed() {
     let server = StreamServer::start(config).expect("start");
     let _ = server.stop();
     assert_eq!(std::fs::read(dir.path("in.bin")).expect("input"), data);
+}
+
+fn udp_peer() -> std::net::UdpSocket {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("UDP peer");
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    socket
+}
+
+fn udp_bytes() -> Vec<u8> {
+    std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"),
+    )
+    .unwrap()[..4096]
+        .to_vec()
+}
+
+fn udp_output(socket: &std::net::UdpSocket) -> StreamSpec {
+    from_text(
+        &format!("udpcli://127.0.0.1:{}", socket.local_addr().unwrap().port()),
+        Direction::Output,
+    )
+}
+
+fn udp_no_second_packet(socket: &std::net::UdpSocket) {
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        socket.recv_from(&mut [0; 1]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+// C streamsvr.c 703-708, stream.c 2956-2976 and 2279-2285: startup empty send.
+#[test]
+fn udp_output_start_writes_one_empty_datagram() {
+    use std::io::Write;
+    let socket = udp_peer();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let input = from_text(
+        &format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        ),
+        Direction::Input,
+    );
+    let mut config = ServerConfig::new(input, vec![udp_output(&socket)]);
+    config.options.timeout = Some(Duration::from_secs(1));
+    let server = StreamServer::start(config).unwrap();
+    assert_eq!(socket.recv_from(&mut [0; 128]).unwrap().0, 0);
+    let before = server.status();
+    for stream in &before.streams {
+        assert_eq!(
+            (stream.bytes_read, stream.bytes_written, stream.dropped),
+            (0, 0, 0)
+        );
+        assert_ne!(stream.state, rtklib2_stream::stream::StreamState::Error);
+    }
+    // One byte cannot be split into several positive TCP reads.
+    let data = &udp_bytes()[..1];
+    let mut input_peer = accept_before(&listener);
+    input_peer.set_write_timeout(Some(TIMEOUT)).unwrap();
+    input_peer.write_all(data).unwrap();
+    let mut buffer = [0; 128];
+    let count = socket.recv_from(&mut buffer).unwrap().0;
+    assert_eq!(&buffer[..count], data);
+    wait_until("positive UDP bytes accounted", || {
+        server.status().streams[1].bytes_written == data.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(status.streams[1].bytes_written, data.len() as u64);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(
+        status.streams[1].bytes_written + status.streams[1].dropped,
+        status.streams[0].bytes_read
+    );
+    udp_no_second_packet(&socket);
 }
