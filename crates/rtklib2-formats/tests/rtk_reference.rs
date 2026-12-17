@@ -1995,7 +1995,7 @@ const E23: u8 = 23;
 /// The epochs of `multi_kin` that the test of frequency index 4 solves.
 const INDEX_4_EPOCHS: usize = 20;
 
-/// The epoch with no code selection, as an epoch of a RINEX 2.11 file or of a decoder.
+/// The epoch with explicit best-code selection, as in a RINEX 2.11 file.
 fn without_selection(mut epoch: ObsEpoch) -> ObsEpoch {
     epoch.code_selection = None;
     epoch

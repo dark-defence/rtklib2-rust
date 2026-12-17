@@ -1733,9 +1733,9 @@ pub(crate) mod tests {
 
     #[test]
     fn combined_choice_runs_sig_idx_on_the_combined_code() {
-        // `sig_idx` gets the code that was chosen (line 485), and the state is kept for
-        // that code: two signals of one satellite that have one combined code (GPS 2L and
-        // 2S) end as one signal.
+        // `sig_idx` gets chosen code (line 485); state uses satellite and actual slot
+        // (lines 503-516). GPS 2L and 2S have one combined code and slot, so their
+        // later measurement replaces the earlier one.
         let mut l2l = meas(GPS, 1);
         l2l.sig_id = 3;
         let mut l2s = meas(GPS, 1);
