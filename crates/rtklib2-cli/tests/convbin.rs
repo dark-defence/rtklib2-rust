@@ -197,6 +197,67 @@ fn public_runs_equal_c() {
             ],
             status: "2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 ",
         },
+        PublicRun {
+            name: "u5",
+            options: &["-r", "ubx", "-v", "3.04", "-od", "-os", "-oi"],
+            files: &[
+                ("-o", "->rinex obs : ", "u5.obs", "ubx_20080526_304.obs"),
+                ("-n", "->rinex nav : ", "u5.nav", "ubx_20080526_304.nav"),
+                (
+                    "-s",
+                    "->sbas log  : ",
+                    "ubx_20080526.sbs",
+                    "ubx_20080526.sbs",
+                ),
+            ],
+            status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 S=482 ",
+        },
+        PublicRun {
+            name: "u6",
+            options: &["-r", "ubx", "-v", "2.11", "-od", "-os", "-oi"],
+            files: &[
+                ("-o", "->rinex obs : ", "u6.obs", "ubx_20080526_211.obs"),
+                ("-n", "->rinex nav : ", "u6.nav", "ubx_20080526_211.nav"),
+                (
+                    "-h",
+                    "->rinex hnav: ",
+                    "ubx_20080526_211.hnav",
+                    "ubx_20080526_211.hnav",
+                ),
+            ],
+            status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18 H=4 ",
+        },
+        PublicRun {
+            name: "u7",
+            options: &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.03",
+                "-ts",
+                "2008/05/26",
+                "06:00:00",
+                "-span",
+                "0.05",
+                "-tt",
+                "0.01",
+                "-y",
+                "S",
+                "-x",
+                "S29",
+            ],
+            files: &[
+                ("-o", "->rinex obs : ", "u7.obs", "ubx_20080526_u4.obs"),
+                ("-n", "->rinex nav : ", "u7.nav", "ubx_20080526_u4.nav"),
+                (
+                    "-s",
+                    "->sbas log  : ",
+                    "ubx_20080526_u7.sbs",
+                    "ubx_20080526_u7.sbs",
+                ),
+            ],
+            status: "2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 S=180 ",
+        },
     ];
     for run in runs {
         let dir = TempDir::new(&format!("convbin_{}", run.name));
