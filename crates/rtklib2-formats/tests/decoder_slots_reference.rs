@@ -312,3 +312,49 @@ fn decoder_full_and_primary_epochs_give_identical_spp() {
         assert_eq!(best_changes, changed);
     }
 }
+
+// Public decoder -> rover/base engine. Same observation stream used for both receivers;
+// source-invariant guard, no RTK coordinate-truth claim or baseline-quality claim.
+#[test]
+fn decoder_rtcm_epochs_reach_rover_base_rtk() {
+    use rtklib2_core::rtk::{Rtk, RtkOptions};
+    let nav = common::gmsd7_navigation();
+    let base_position = [-3607663.3754, 4147857.5879, 3223732.0526]; // Recorded C native header.
+    for text in ["", "-GL2X -RL1P", "-GL1W"] {
+        let mut options = RtkOptions::default();
+        options.systems = rtk_harness::navsys_systems(61);
+        let mut full = Rtk::new(options).unwrap();
+        let mut primary = full.clone();
+        let mut successes = 0;
+        let mut relative_steps = 0;
+        for epoch in epochs(&common::read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3"), text)
+            .into_iter()
+            .take(32)
+        {
+            let mut projected = epoch.clone();
+            for satellite in &mut projected.satellites {
+                satellite
+                    .signals
+                    .retain(|signal| signal.source_slot.is_some_and(|slot| slot < 4));
+            }
+            let result = full.solve(&epoch, &epoch, &base_position, &nav);
+            assert_eq!(
+                result,
+                primary.solve(&projected, &projected, &base_position, &nav)
+            );
+            assert_eq!(full.events(), primary.events());
+            assert_eq!(full.double_differences(), primary.double_differences());
+            assert_eq!(full.baseline_residuals(), primary.baseline_residuals());
+            assert_eq!(full.states(), primary.states());
+            assert_eq!(full.satellites(), primary.satellites());
+            successes += usize::from(result.is_ok());
+            relative_steps += usize::from(!full.double_differences().is_empty());
+        }
+        if text == "-GL1W" {
+            assert_eq!(successes, 0);
+        } else {
+            assert!(successes > 0);
+            assert!(relative_steps > 0, "base reaches relative positioning");
+        }
+    }
+}

@@ -2192,7 +2192,7 @@ fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
 }
 
 // Source-derived STR epochs, no claim of RAWX receiver measurements. Keep one selected
-// primary record per band; replace one band's code with a C special extra-slot code.
+// primary record per band; public RAWX decoder supplies one controlled extra record.
 // C slot writes: ublox.c:284-300,534-541. Existing RINEX sourceNone stays unchanged.
 fn decoder_slot_epoch(
     mut epoch: ObsEpoch,
@@ -2222,8 +2222,53 @@ fn decoder_slot_epoch(
                 .clone();
             sat.signals
                 .retain(|signal| signal.code.frequency_index(system) != Some(band));
-            selected.code = code;
-            selected.source_slot = Some(slot);
+            use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder, RawxMeasurement};
+            let (gnss_id, sig_id) = match (system, code) {
+                (System::Gps, Code::L2S) => (0, 4),
+                (System::Galileo, Code::L1B) => (2, 1),
+                (System::Galileo, Code::L7I) => (2, 5),
+                (System::Qzss, Code::L2S) => (5, 4),
+                (System::Qzss, Code::L1Z) => (5, 1),
+                _ => unreachable!(),
+            };
+            let (week, tow) = epoch.time.to_gps_week();
+            // UBX QZSS svId offset (src/rcv/ublox.c:464).
+            const QZSS_PRN_OFFSET: u8 = 192;
+            let sv_id = if system == System::Qzss {
+                satellite.prn() - QZSS_PRN_OFFSET
+            } else {
+                satellite.prn()
+            };
+            let rawx = Rawx {
+                rcv_tow_s: tow,
+                week: u16::try_from(week).unwrap(),
+                leap_s: 18,
+                leap_sec_known: true,
+                clock_reset: false,
+                version: 1,
+                measurements: vec![RawxMeasurement {
+                    pr_m: selected.pseudorange.unwrap_or(0.0),
+                    cp_cycles: selected.phase.unwrap_or(0.0),
+                    do_hz: f64::from(selected.doppler.unwrap_or(0.0) as f32),
+                    gnss_id,
+                    sv_id,
+                    sig_id,
+                    freq_id: 7,
+                    locktime_ms: 1000,
+                    cno_dbhz: selected.snr.unwrap_or(0.0).round() as u8,
+                    pr_std_index: 0,
+                    cp_std_index: 1,
+                    do_std_index: 0,
+                    pr_valid: selected.pseudorange.is_some(),
+                    cp_valid: selected.phase.is_some(),
+                    half_cycle_valid: selected.lli & 2 == 0,
+                    half_cycle_subtracted: selected.lli & 0x40 != 0,
+                }],
+            };
+            let decoded = RawxDecoder::new().decode(&rawx).unwrap();
+            selected = decoded.satellites[0].signals[0].clone();
+            assert_eq!(selected.code, code);
+            assert_eq!(selected.source_slot, Some(slot));
             sat.signals.push(selected);
         }
     }
