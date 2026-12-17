@@ -55,9 +55,9 @@
 //! - KD-CB6: an output with no record is removed by the name of the file that was
 //!   written, after keywords and the `_`; input is never removed. C removes the
 //!   name text before keywords (`src/convrnx.c` lines 1429-1431): it leaves empty
-//!   files whose names have keywords (with `-c` and
-//!   version 2: the GLONASS, QZSS, Galileo, BeiDou and NavIC files), and it removes
-//!   the input when an empty output took the name of the input with `_`.
+//!   files whose names have keywords (with `-c` and version 2: GLONASS, QZSS,
+//!   Galileo, BeiDou and NavIC files), and removes input when an empty output took
+//!   input name with `_`.
 
 mod args;
 mod paths;

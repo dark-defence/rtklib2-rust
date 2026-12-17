@@ -9,7 +9,7 @@ mod common;
 mod convbin;
 mod shared;
 
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use shared::{TempDir, program};
 
@@ -245,9 +245,9 @@ fn default_names_equal_c() {
     ];
     for (name, header_names, kept_names) in cases {
         let dir = TempDir::new(&format!("convbin_{name}"));
-        let input = ["testdata", "raw", "ubx_20080526.ubx"].join(&MAIN_SEPARATOR.to_string());
+        let input = ["testdata", "raw", "ubx_20080526.ubx"].join(MAIN_SEPARATOR_STR);
         let original = copy_public_input(&dir, &input);
-        let pattern = ["testdata", "raw", "UBX_200805*6.UBX"].join(&MAIN_SEPARATOR.to_string());
+        let pattern = ["testdata", "raw", "UBX_200805*6.UBX"].join(MAIN_SEPARATOR_STR);
         let argument = if name == "dn5" { &pattern } else { &input };
         let version_2 = matches!(name, "dn2" | "dn4");
         let version = if version_2 { "2.11" } else { "3.04" };
@@ -352,7 +352,7 @@ fn keyword_names_equal_c() {
         } else {
             args.extend(["-v", "3.04", "-od", "-os", "-oi"]);
         }
-        // Output option, stderr label, path pattern, resolved path and stored C file.
+        // Output option, stderr label, path pattern, resolved path and C file.
         let files: &[(&str, &str, &str, &str, &str)] = if limited {
             &[
                 (
