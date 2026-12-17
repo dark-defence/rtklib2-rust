@@ -528,7 +528,7 @@ pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Er
     Ok((parts.host.to_owned(), port))
 }
 
-/// Shared plain-socket parts: no user/password and no nonempty mount/string.
+/// Rejects nonempty user/password and mount/string parts of plain socket paths.
 fn plain_parts(text: &str) -> Result<TcpParts<'_>, Error> {
     let parts = split_tcp_path(text);
     if !parts.user.is_empty() || !parts.password.is_empty() {
@@ -1125,6 +1125,96 @@ mod tests {
         assert!(parse_stream("tcpcli://h:5", Direction::Output).is_ok());
     }
 
+    // Bind grammar and omitted-host default of KD-P8; no socket opened.
+    #[test]
+    fn udp_bind_host_forms() {
+        for (text, address) in [
+            ("udpsvr://:5000", Ipv4Addr::UNSPECIFIED),
+            ("udpsvr://0.0.0.0:5000", Ipv4Addr::UNSPECIFIED),
+            ("udpsvr://127.0.0.1:5000", Ipv4Addr::LOCALHOST),
+            ("udpsvr://203.0.113.7:5000", Ipv4Addr::new(203, 0, 113, 7)),
+        ] {
+            assert_eq!(
+                path(text, Direction::Input),
+                StreamPath::UdpServer {
+                    address,
+                    port: 5000
+                }
+            );
+        }
+        assert_eq!(
+            ok("udpsvr://127.0.0.1:5000#ubx", Direction::Input).1,
+            Some(StreamFormat::Ubx)
+        );
+        // Empty parsed parts retain their existing meaning, including markers.
+        for text in [
+            "udpsvr://@:5",
+            "udpsvr://@127.0.0.1:5/",
+            "udpsvr://127.0.0.1:5/:",
+        ] {
+            assert!(parse_stream(text, Direction::Input).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn udp_bind_host_errors() {
+        for text in [
+            "udpsvr://localhost:5",
+            "udpsvr://127.0.0:5",
+            "udpsvr://127.0.0.256:5",
+            "udpsvr://127.00.0.1:5",
+            "udpsvr:// 127.0.0.1:5",
+            "udpsvr://[::1]:5",
+            "udpsvr://2001:db8::1:5",
+            "udpsvr://host:bad",
+        ] {
+            assert!(matches!(parse_stream(text, Direction::Input),
+                Err(Error::InvalidPathPart { part: "host", text }) if text.is_empty()));
+        }
+        for (suffix, expected) in [
+            ("", ""),
+            (":", ""),
+            (":0", "0"),
+            (":65536", "65536"),
+            (":bad", ""),
+        ] {
+            assert!(
+                matches!(parse_stream(&format!("udpsvr://127.0.0.1{suffix}"), Direction::Input),
+                Err(Error::InvalidPort(text)) if text == expected)
+            );
+        }
+        for (text, expected_part, expected_text) in [
+            ("udpsvr://user:pw@127.0.0.1:0", "user and password", ""),
+            ("udpsvr://:pw@127.0.0.1:5", "user and password", ""),
+            ("udpsvr://127.0.0.1:bad/m", "mountpoint", "m"),
+            ("udpsvr://127.0.0.1:5/:text", "mountpoint", ""),
+        ] {
+            match parse_stream(text, Direction::Input) {
+                Err(Error::InvalidPathPart { part, text }) => {
+                    assert_eq!((part, text.as_str()), (expected_part, expected_text))
+                }
+                other => panic!("expected sanitized part error: {other:?}"),
+            }
+        }
+        for text in ["udpsvr://:5", "udpsvr://127.0.0.1:5"] {
+            assert!(matches!(
+                parse_stream(text, Direction::Output),
+                Err(Error::DirectionNotAllowed {
+                    scheme: "udpsvr",
+                    direction: Direction::Output
+                })
+            ));
+        }
+        assert!(parse_stream("udpcli://127.0.0.1:5", Direction::Output).is_ok());
+        assert!(matches!(
+            parse_stream("udpcli://127.0.0.1:5", Direction::Input),
+            Err(Error::DirectionNotAllowed {
+                scheme: "udpcli",
+                direction: Direction::Input
+            })
+        ));
+    }
+
     #[test]
     fn tcp_and_udp_errors() {
         for text in [
@@ -1153,6 +1243,7 @@ mod tests {
         }
         for text in [
             "tcpsvr://host:5000",
+            "tcpsvr://127.0.0.1:5000",
             "tcpcli://:5000",
             "tcpcli://u:p@h:5",
             "tcpcli://h:5/m",
