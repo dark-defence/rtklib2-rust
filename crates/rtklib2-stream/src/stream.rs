@@ -251,8 +251,8 @@ pub trait ByteStream: Send {
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
 /// that is under its limit. The file kinds use `clock` and `swap_margin`; the TCP kinds
 /// use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
-/// UDP output uses `timeout` only; system buffers keep their defaults (KD-UDP1 of
-/// [`udp`](crate::udp)).
+/// UDP output uses `timeout` and, on Apple, raises its system send buffer to
+/// `buffer_size` when smaller (KD-UDP1 of [`udp`](crate::udp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
@@ -270,6 +270,9 @@ pub struct StreamOptions {
     /// Averaging time of the data rate.
     pub rate_window: Duration,
     /// Receive and send buffer size in bytes.
+    /// On Apple, UDP output raises its system send buffer to this value when
+    /// smaller; it never lowers it. Direct 0 keeps the current buffer. Other UDP
+    /// system buffers keep defaults (KD-UDP1 of [`udp`](crate::udp)).
     pub buffer_size: usize,
     /// File swap margin: an output file with `::S` opens its next file this long before
     /// the time of the swap and closes the old one this long after it, and each write

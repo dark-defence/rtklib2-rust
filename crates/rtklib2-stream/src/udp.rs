@@ -14,8 +14,10 @@
 //!
 //! # Known differences from C
 //!
-//! - KD-UDP1: system socket buffers keep their defaults. C requests both sizes from
-//!   its stream buffer (`genudp`, `src/stream.c` lines 2154-2157); std has no setter.
+//! - KD-UDP1: on Apple targets, output raises its system send buffer to the stream
+//!   buffer size when the current value is smaller; it never lowers it. Other
+//!   system buffer sizes keep their defaults. C requests both sizes from its
+//!   stream buffer (`genudp`, `src/stream.c` lines 2154-2157).
 //! - KD-UDP2: no `SO_REUSEADDR`. The recorded C build enables it (`src/stream.c`
 //!   lines 2165-2167); std UDP bind has no portable setter. One listener owns its
 //!   address; another program's socket options are outside this rule.
@@ -31,7 +33,8 @@
 //!   C maps zero receive to -1 (`src/stream.c` lines 2231-2232). Nontransient I/O
 //!   errors and oversized writes are typed and sticky with Error state; C returns
 //!   native failure and keeps state 2 (lines 2144, 2235-2237 and 2279-2290).
-//!   Broadcast setup failure stops open; C continues (lines 2177-2182).
+//!   Buffer read/setup or broadcast setup failure stops open; C continues after
+//!   failed buffer or broadcast options (lines 2154-2157 and 2177-2182).
 //!   Error text comes from std.
 
 use std::io;
@@ -210,7 +213,9 @@ impl ByteStream for UdpServerStream {
 /// Name lookup happens once at open, with no time limit, choosing first IPv4.
 /// Each write sends one complete packet within `options.timeout`; `None` or 0
 /// gives 10 s. No split, resend after acceptance, reconnect or inactivity close.
-/// Other stream options have no effect. Drop closes socket. Known differences:
+/// On Apple, `options.buffer_size` raises the system send buffer when smaller;
+/// it never lowers it, and 0 keeps the current value. Other options have no effect.
+/// Native size limits still apply. Drop closes socket. Known differences:
 /// KD-UDP1, KD-UDP3 and KD-UDP4 in [module documentation](self).
 #[derive(Debug)]
 pub struct UdpClientStream {
@@ -236,11 +241,24 @@ fn first_ipv4(addresses: &[SocketAddr]) -> io::Result<SocketAddrV4> {
         })
 }
 
+/// Apple output needs room for a complete block (C `src/stream.c` lines 2154-2157).
+/// Keep an existing larger buffer; rustix checks requests that exceed native int.
+#[cfg(target_vendor = "apple")]
+fn raise_send_buffer(socket: &UdpSocket, requested: usize) -> io::Result<()> {
+    let current = rustix::net::sockopt::socket_send_buffer_size(socket)?;
+    if requested > current {
+        rustix::net::sockopt::set_socket_send_buffer_size(socket, requested)?;
+    }
+    Ok(())
+}
+
 impl UdpClientStream {
     /// Resolves `host` now, binds an ephemeral port and enables broadcast only for
     /// exact text `255.255.255.255` (C `src/stream.c` lines 2177-2189).
     /// Direct construction uses the timeout as supplied; call
     /// [`StreamOptions::checked`] explicitly to apply its minimums.
+    /// Apple send buffer is raised to `options.buffer_size` only when smaller;
+    /// direct 0 leaves it alone. Required buffer getter/setter errors abort open.
     ///
     /// # Errors
     ///
@@ -259,6 +277,8 @@ impl UdpClientStream {
         })?;
         let destination = first_ipv4(&addresses).map_err(open)?;
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(open)?;
+        #[cfg(target_vendor = "apple")]
+        raise_send_buffer(&socket, options.buffer_size).map_err(open)?;
         socket.set_nonblocking(true).map_err(open)?;
         socket
             .set_broadcast(host == "255.255.255.255")
@@ -331,6 +351,57 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
+
+    // C str2str opts[3] (`app/consapp/str2str/str2str.c` line 295).
+    #[cfg(target_vendor = "apple")]
+    const DEFAULT_BLOCK_SIZE: usize = 32_768;
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn udp_apple_send_buffer_raises_only_when_needed() {
+        use rustix::net::sockopt::{set_socket_send_buffer_size, socket_send_buffer_size};
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        // Synthetic small setup, not an output-pressure measurement.
+        set_socket_send_buffer_size(&socket, 4096).unwrap();
+        assert!(socket_send_buffer_size(&socket).unwrap() < DEFAULT_BLOCK_SIZE);
+        raise_send_buffer(&socket, DEFAULT_BLOCK_SIZE).unwrap();
+        let enlarged = socket_send_buffer_size(&socket).unwrap();
+        assert!(enlarged >= DEFAULT_BLOCK_SIZE);
+        for requested in [4096, 0, enlarged] {
+            raise_send_buffer(&socket, requested).unwrap();
+            assert_eq!(socket_send_buffer_size(&socket).unwrap(), enlarged);
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn udp_apple_buffer_size_overflow_is_open_error() {
+        use rustix::net::sockopt::socket_send_buffer_size;
+        let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = peer.local_addr().unwrap().port();
+        let mut options = StreamOptions {
+            buffer_size: usize::MAX,
+            ..StreamOptions::default()
+        };
+        let Err(Error::Open { path, error }) = UdpClientStream::new("127.0.0.1", port, &options)
+        else {
+            panic!("expected required buffer setup error");
+        };
+        assert_eq!(path, format!("127.0.0.1:{port}"));
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        peer.set_nonblocking(true).unwrap();
+        assert_eq!(
+            peer.recv_from(&mut [0; 1]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let native_default = socket_send_buffer_size(&peer).unwrap();
+        options.buffer_size = 0;
+        let client = UdpClientStream::new("127.0.0.1", port, &options).unwrap();
+        assert_eq!(
+            socket_send_buffer_size(&client.socket).unwrap(),
+            native_default
+        );
+    }
 
     /// Scripted socket and monotonic time. No kernel pressure or real waits.
     struct Script {
