@@ -7,7 +7,8 @@
 //! SBAS RXM-SFRB as an SBAS message. TIM-TM2 gives a time mark. The session of
 //! `rtklib2-stream` uses it. It does no input or output and uses only `core` and `alloc`.
 //!
-//! Emitted epochs use [`CodeSelection::decoder_slots`](rtklib2_core::obs::CodeSelection::decoder_slots).
+//! Emitted epochs use
+//! [`CodeSelection::decoder_slots`](rtklib2_core::obs::CodeSelection::decoder_slots).
 //! Raw signals stay available; positioning reads final primary decoder records only.
 //! Caller can set epoch `code_selection` to `None` for explicit best-code behavior.
 //!

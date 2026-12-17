@@ -699,7 +699,7 @@ mod tests {
             .iter()
             .map(|epoch| sorted_spp.solve(epoch, session.navigation()))
             .collect();
-        let mut reversed_spp = Spp::new(options);
+        let mut reversed_spp = Spp::new(options.clone());
         let unsorted: Vec<_> = reversed
             .iter()
             .map(|epoch| reversed_spp.solve(epoch, session.navigation()))
@@ -712,6 +712,43 @@ mod tests {
             "premise A2P: the order changes a result"
         );
         assert_eq!(from_session, sorted);
+
+        // Controlled source slots on real public fields/navigation. Move every primary
+        // range to an extra slot: source mode must fail while explicit best mode solves.
+        let mut source = obs
+            .epochs
+            .iter()
+            .find_map(|epoch| {
+                let mut best = epoch.clone();
+                best.code_selection = None;
+                Spp::new(options.clone())
+                    .solve(&best, session.navigation())
+                    .is_ok()
+                    .then_some(best)
+            })
+            .expect("public fields give a standalone best-code solution");
+        let best_result = Spp::new(options.clone()).solve(&source, session.navigation());
+        for satellite in &mut source.satellites {
+            let system = satellite.satellite.system();
+            for signal in &mut satellite.signals {
+                signal.source_slot = match signal.code.frequency_index(system) {
+                    Some(0) => Some(4),
+                    Some(slot) if slot < rtklib2_core::obs::CodeSelection::FREQUENCY_INDEXES => {
+                        Some(slot)
+                    }
+                    _ => None,
+                };
+            }
+        }
+        source.code_selection = Some(rtklib2_core::obs::CodeSelection::decoder_slots());
+        let source_result = Spp::new(options.clone()).solve(&source, session.navigation());
+        assert!(source_result.is_err());
+        assert!(best_result.is_ok());
+        let mut source_session = UbxSppSession::new(options);
+        source_session.navigation = session.navigation().clone();
+        events.clear();
+        source_session.solve_epoch(source, &mut events);
+        assert_eq!(epoch_results(&events), [source_result]);
     }
 
     // Public byte replay, no receiver I/O. Same synthetic C input as formats tests.

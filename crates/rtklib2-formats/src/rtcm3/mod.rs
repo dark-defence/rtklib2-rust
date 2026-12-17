@@ -17,7 +17,8 @@
 //! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
 //!   [`NavEvent`](crate::navmsg::NavEvent).
 //!
-//! Observation epochs use [`CodeSelection::decoder_slots`](rtklib2_core::obs::CodeSelection::decoder_slots).
+//! Observation epochs use
+//! [`CodeSelection::decoder_slots`](rtklib2_core::obs::CodeSelection::decoder_slots).
 //! All retained source slots stay available, including extra slots and holes; positioning
 //! reads final primary slots. Explicit epoch `code_selection = None` uses best raw values.
 //!

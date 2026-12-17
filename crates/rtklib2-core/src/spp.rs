@@ -1044,8 +1044,8 @@ impl Spp {
     /// selected code of the first frequency ([`SatObs::pseudorange`]) and
     /// [`SatObs::transmission_pseudorange`]; a satellite whose selected code has no value is
     /// not used, even when another code of the frequency has one (C: `prange`,
-    /// `src/pntpos.c:123`). Without a selection (older RINEX files or explicit caller choice) the best
-    /// code of the first frequency is used (see [`CodeSelection`]).
+    /// `src/pntpos.c:123`). Without a selection (older RINEX files or explicit caller
+    /// choice) the best code of the first frequency is used (see [`CodeSelection`]).
     ///
     /// The first solve of the epoch starts at the engine position (0 at the start; the
     /// position of the last converged solve, also of one with a bad geometry, or of the last

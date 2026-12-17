@@ -477,8 +477,8 @@ impl ReplayStore {
 /// decoder has none) and with the ionosphere of the end of the scan (`init_raw` does not
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
 /// with the default options and the systems of the converter, from the position 0, on the
-/// retained decoder slots; the first solution that succeeds
-/// gives the position, else it is 0, 0, 0. With [`ConvertOptions::sort_satellites`] an
+/// retained decoder slots; first successful solution gives the position, else 0, 0, 0.
+/// With [`ConvertOptions::sort_satellites`] an
 /// epoch that passes the hand-over guard and the screen of pass 2 is sorted first (C sorts
 /// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). An SBAS
 /// message goes through `convert_sbas` as in pass 2 (`src/convrnx.c:1230`), so an SBAS

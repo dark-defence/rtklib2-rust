@@ -138,7 +138,8 @@ impl CodeSelection {
     }
 
     /// The selected code of the system and frequency index. `None` when there is none, or
-    /// when `frequency_index` is 4 or more. Decoder mode returns `None`: its code is per satellite.
+    /// when `frequency_index` is 4 or more. Decoder mode returns `None`: code is per
+    /// satellite.
     pub fn code(&self, system: System, frequency_index: usize) -> Option<Code> {
         *self.codes.get(Self::row(system))?.get(frequency_index)?
     }
