@@ -569,4 +569,161 @@ mod tests {
         assert_eq!(format_of_name("xyz").unwrap_err(), FormatError::Unknown);
         assert_eq!(format_of_name("UBX").unwrap_err(), FormatError::Unknown);
     }
+    fn time(calendar: [f64; 6]) -> Time {
+        Time::from_calendar(calendar).unwrap()
+    }
+
+    /// Lines 444-453: the pieces fill the fields from the start and the other fields
+    /// keep their value, also from an earlier `-ts`; lines 603-604: `-span` sets the end.
+    #[test]
+    fn dates_fill_the_fields_as_c() {
+        let options = config(&["-ts", "2008/05/26", "06:00:00", "-te", "2009/1", "2"]).options;
+        assert_eq!(
+            options.start,
+            Some(time([2008.0, 5.0, 26.0, 6.0, 0.0, 0.0]))
+        );
+        // `-te` starts from 2037/12/31 00:00:00, not from the start time.
+        assert_eq!(options.end, Some(time([2009.0, 1.0, 31.0, 2.0, 0.0, 0.0])));
+        let options = config(&["-ts", "2008/05/26", "06:00:00", "-ts", "2009", "1"]).options;
+        assert_eq!(
+            options.start,
+            Some(time([2009.0, 5.0, 26.0, 1.0, 0.0, 0.0]))
+        );
+        let options = config(&["-ts", "2008/05/26", "06:00:00", "-span", "0.05"]).options;
+        let start = options.start.unwrap();
+        assert_eq!(options.end, Some(start + 179.999));
+        // No start time: `-span` sets nothing (line 603).
+        assert_eq!(config(&["-span", "1"]).options.end, None);
+        // The end time of `-te` stays when `-span` is not above 0.
+        let options = config(&[
+            "-ts",
+            "2008/05/26",
+            "06:00:00",
+            "-te",
+            "2008/05/26",
+            "07:00:00",
+            "-span",
+            "0",
+        ])
+        .options;
+        assert_eq!(options.end, Some(time([2008.0, 5.0, 26.0, 7.0, 0.0, 0.0])));
+        for dates in [
+            ["2008/xx/26", "06:00:00"],
+            ["2008/5/26/1", "06:00:00"],
+            ["2008/5/26", "1:2:3:4"],
+            ["", "0"],
+            ["2008/13/26", "0"],
+        ] {
+            let args = ["-ts", dates[0], dates[1]];
+            assert_eq!(
+                error_text(&args),
+                format!("value of -ts is not a time: {} {}", dates[0], dates[1])
+            );
+        }
+        assert_eq!(
+            error_text(&["-te", "2008/5/26"]),
+            "option needs a value: -te"
+        );
+    }
+
+    /// Lines 459-467: `-ti` and `-tt` read numbers; an interval of 0 or less is no interval.
+    #[test]
+    fn intervals_and_tolerance_are_numbers() {
+        let options = config(&["-ti", "2", "-tt", "0.01"]).options;
+        assert_eq!((options.interval, options.tolerance), (Some(2.0), 0.01));
+        assert_eq!(config(&["-ti", "0"]).options.interval, None);
+        assert_eq!(config(&["-ti", "-1"]).options.interval, None);
+        assert_eq!(config(&[]).options.tolerance, 0.005);
+        assert_eq!(error_text(&["-ti", "x"]), "value of -ti is not a number: x");
+        assert_eq!(
+            error_text(&["-span", "1h"]),
+            "value of -span is not a number: 1h"
+        );
+    }
+
+    /// Lines 477-523: texts and pieces of the header options.
+    #[test]
+    fn header_pieces_as_c() {
+        let fields = config(&[
+            "-hc",
+            "one",
+            "-hc",
+            "two",
+            "-hm",
+            "MARK",
+            "-hn",
+            "0001",
+            "-ht",
+            "GEODETIC",
+            "-ho",
+            "OBSERVER/AGENCY",
+            "-hr",
+            "0001/RECEIVER/1.0",
+            "-ha",
+            "0001/ANTENNA",
+        ])
+        .options
+        .header;
+        assert_eq!(fields.comments, ["one", "two"]);
+        assert_eq!(fields.marker_name, "MARK");
+        assert_eq!(fields.marker_number, "0001");
+        assert_eq!(fields.marker_type, "GEODETIC");
+        assert_eq!(
+            (fields.observer.as_str(), fields.agency.as_str()),
+            ("OBSERVER", "AGENCY")
+        );
+        assert_eq!(
+            fields.receiver,
+            ["0001", "RECEIVER", "1.0"].map(String::from)
+        );
+        assert_eq!(fields.antenna, ["0001", "ANTENNA"].map(String::from));
+        // Empty pieces are dropped (`strtok_r`): `/AGENCY` is the observer.
+        let fields = config(&["-ho", "/AGENCY"]).options.header;
+        assert_eq!(
+            (fields.observer.as_str(), fields.agency.as_str()),
+            ("AGENCY", "")
+        );
+        // A later `-ho` with one piece changes the observer only.
+        let fields = config(&["-ho", "A/B", "-ho", "C"]).options.header;
+        assert_eq!(
+            (fields.observer.as_str(), fields.agency.as_str()),
+            ("C", "B")
+        );
+        let fields = config(&["-hr", "a//b/c/d"]).options.header;
+        assert_eq!(fields.receiver, ["a", "b", "c"].map(String::from));
+        // The third piece of `-ha` goes to `ant[2]`, which the header does not hold.
+        let fields = config(&["-ha", "a/b/c"]).options.header;
+        assert_eq!(fields.antenna, ["a", "b"].map(String::from));
+    }
+
+    /// Lines 510-523 and 1418: the position and the delta keep their other fields; a
+    /// position of 0 is no position.
+    #[test]
+    fn position_and_delta_as_c() {
+        let header = config(&["-hp", "1/2", "-hd", "0.1"]).options.header;
+        assert_eq!(header.approx_position, Some([1.0, 2.0, 0.0]));
+        assert_eq!(header.antenna_delta, [0.1, 0.0, 0.0]);
+        let header = config(&["-hp", "1/2/3", "-hp", "5", "-hd", "1/2/3", "-hd", "/9"])
+            .options
+            .header;
+        assert_eq!(header.approx_position, Some([5.0, 2.0, 3.0]));
+        assert_eq!(header.antenna_delta, [9.0, 2.0, 3.0]);
+        let header = config(&["-hp", "0/0/0"]).options.header;
+        assert_eq!(header.approx_position, None);
+        assert_eq!(config(&[]).options.header.approx_position, None);
+        assert_eq!(
+            error_text(&["-hp", "1/x"]),
+            "value of -hp is not a number: x"
+        );
+    }
+
+    /// Line 478: a header that holds the comments already gives an error for another.
+    #[test]
+    fn too_many_comments_are_an_error() {
+        let mut args = Vec::new();
+        for _ in 0..101 {
+            args.extend(["-hc", "c"]);
+        }
+        assert_eq!(error_text(&args), "too many comments: c");
+    }
 }
