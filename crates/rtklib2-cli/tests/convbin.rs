@@ -1031,6 +1031,72 @@ fn dangling_link_target_parents_are_not_created() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn link_loop_identity_failure_preserves_existing_bytes() {
+    let dir = TempDir::new("convbin_link_loop");
+    let original = copy_public_input(&dir, "log.ubx");
+    std::fs::write(dir.file("old.obs"), b"sentinel").unwrap();
+    std::os::unix::fs::symlink("loop", dir.file("loop")).unwrap();
+    let (code, stdout, stderr) = run_convbin(
+        &["-r", "ubx", "-o", "old.obs", "-n", "loop", "log.ubx"],
+        &dir.0,
+    );
+    assert_eq!(code, Some(1));
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("file identity error: loop:"));
+    assert_eq!(std::fs::read(dir.file("old.obs")).unwrap(), b"sentinel");
+    assert!(
+        std::fs::symlink_metadata(dir.file("loop"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(names_in(&dir.0), ["log.ubx", "loop", "old.obs"]);
+    assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+}
+
+#[test]
+fn existing_input_aliases_preserve_bytes() {
+    for name in ["absolute", "link", "hard_link"] {
+        if !cfg!(unix) && name != "absolute" {
+            continue;
+        }
+        let dir = TempDir::new(&format!("convbin_input_{name}"));
+        let original = copy_public_input(&dir, "log.ubx");
+        let output = if name == "absolute" {
+            dir.file("log.ubx").to_str().unwrap().to_owned()
+        } else {
+            "alias.ubx".to_owned()
+        };
+        #[cfg(unix)]
+        match name {
+            "link" => std::os::unix::fs::symlink("log.ubx", dir.file(&output)).unwrap(),
+            "hard_link" => std::fs::hard_link(dir.file("log.ubx"), dir.file(&output)).unwrap(),
+            _ => {}
+        }
+        let lines = [
+            "input file  : log.ubx (u-blox UBX)".to_owned(),
+            format!("->rinex obs : {output}"),
+            "->rinex nav : y.nav".to_owned(),
+        ];
+        assert_eq!(
+            run_convbin(
+                &["-r", "ubx", "-o", &output, "-n", "y.nav", "log.ubx"],
+                &dir.0
+            ),
+            (
+                Some(1),
+                String::new(),
+                expected_stderr(&lines, &format!("output names an input file: {output}"))
+            )
+        );
+        assert!(!dir.file("y.nav").exists());
+        assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+        assert!(std::fs::read(dir.file(&output)).unwrap() == original);
+    }
+}
+
 /// C runs er1 to er5: exact error bytes and no output files.
 #[test]
 fn errors_equal_c() {
