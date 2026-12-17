@@ -867,6 +867,20 @@ mod tests {
         let result = collect(&[&first, &tail], InputFormat::Ubx, &options).unwrap();
         assert_eq!(result.with_data, [false, true]);
         assert_eq!(result.replay_offsets, [Some(nav.len() as u64), Some(0)]);
+        let seed = options.start.map(|start| start - 1.0);
+        let mut replay = InputStream::new(InputFormat::Ubx, &options);
+        replay.set_time(seed);
+        let offset = replay_offset(&result.with_data, &result.replay_offsets, 0).unwrap();
+        replay.open(&first, 0, offset).unwrap();
+        assert!(
+            replay.next().unwrap().is_none(),
+            "skipped zero-event NAV stays excluded"
+        );
+        assert_eq!(
+            replay.decoder().time(),
+            seed,
+            "prefix cannot set decoder time"
+        );
     }
 
     #[test]

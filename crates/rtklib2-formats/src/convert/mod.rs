@@ -24,6 +24,8 @@
 //!   (`src/rcv/ublox.c:1473-1489`); it can lose cut frame and later data. Explicit
 //!   end-time stop drops unread bytes. Source comments keep scan's complete-frame
 //!   file selection; fragment dependency alone adds no COMMENT line.
+//!   Time-screened replay state, approximate position and navigation follow selected
+//!   input history; they can differ from one whole-file run, as in aligned C inputs.
 
 mod halfc;
 mod input;
