@@ -578,7 +578,7 @@ fn udp_input_goes_to_file_and_input_log() {
             let reservation = udp_peer();
             let port = reservation.local_addr().unwrap().port();
             drop(reservation);
-            let mut input = from_text(&format!("udpsvr://:{port}"), Direction::Input);
+            let mut input = from_text(&format!("udpsvr://127.0.0.1:{port}"), Direction::Input);
             input.log = Some(spec(&log, Direction::Output).path);
             let mut config = ServerConfig::new(input, vec![spec(&output, Direction::Output)]);
             config.options.timeout = Some(Duration::from_secs(1));

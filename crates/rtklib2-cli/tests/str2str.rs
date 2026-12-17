@@ -503,7 +503,9 @@ fn udp_stop(running: &mut Running) {
 fn udp_help_and_wrong_direction_errors() {
     let (code, help) = run_to_end(&["str2str", "-h"]);
     assert_eq!(code, Some(0));
-    assert!(help.contains("udpsvr://:port (only in)"));
+    assert!(help.contains("udpsvr://[addr]:port (only in)"));
+    assert!(help.contains("numeric IPv4"));
+    assert!(help.contains("127.0.0.1"));
     assert!(help.contains("udpcli://addr:port (only out)"));
     assert!(help.contains("ntrip client"));
     for (flag, text, error) in [
@@ -514,7 +516,7 @@ fn udp_help_and_wrong_direction_errors() {
         ),
         (
             "-out",
-            "udpsvr://:9",
+            "udpsvr://127.0.0.1:9",
             "stream udpsvr cannot be used as output",
         ),
     ] {
@@ -533,7 +535,7 @@ fn udp_input_to_file_runs_and_stops() {
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
     let out = dir.file("out.bin");
-    let input = format!("udpsvr://:{port}");
+    let input = format!("udpsvr://127.0.0.1:{port}");
     let mut running = start_str2str(&[
         "-in",
         &input,
@@ -608,7 +610,10 @@ fn udp_file_to_native_peer_runs_and_stops() {
 fn udp_occupied_input_is_a_start_error() {
     let dir = TempDir::new("udp_occupied");
     let occupied = udp_peer();
-    let input = format!("udpsvr://:{}", occupied.local_addr().unwrap().port());
+    let input = format!(
+        "udpsvr://127.0.0.1:{}",
+        occupied.local_addr().unwrap().port()
+    );
     let output = dir.file("out.bin");
     let (code, stderr) = run_to_end(&["str2str", "-in", &input, "-out", &file_text(&output)]);
     assert_eq!(code, Some(1));

@@ -83,9 +83,11 @@ pub(crate) const HELP_TEXT: &str = "
     tcp server   : tcpsvr://:port
     tcp client   : tcpcli://addr[:port]
     ntrip client : ntrip://[user[:passwd]@]addr[:port][/mntpnt]
-    udp server   : udpsvr://:port (only in)
+    udp server   : udpsvr://[addr]:port (only in)
     udp client   : udpcli://addr:port (only out)
     file         : [file://]path[::T][::+start][::xspeed][::S=swap]
+
+ UDP input addr is numeric IPv4. Omit for all interfaces; use 127.0.0.1 for local input.
 
  -log file         input log file or output return log file
  -s  msec          timeout time (ms) [10000]

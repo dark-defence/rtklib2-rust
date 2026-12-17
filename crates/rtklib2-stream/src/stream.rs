@@ -386,8 +386,9 @@ impl StreamOptions {
 /// and at a record with that tick (C `readfile` and `timeset`, `src/stream.c` lines 653
 /// and 841-883). The serial kind uses no option.
 /// [`StreamPath::UdpServer`] binds its typed IPv4 input address; omitted URL host
-/// means every IPv4 interface (KD-P8 of [`path`](crate::path)). [`StreamPath::UdpClient`] resolves
-/// an IPv4 output now and sends one datagram per write (module [`udp`](crate::udp)).
+/// means every IPv4 interface (KD-P8 of [`path`](crate::path)).
+/// [`StreamPath::UdpClient`] resolves an IPv4 output now and sends one datagram per
+/// write (module [`udp`](crate::udp)).
 ///
 /// # Errors
 ///

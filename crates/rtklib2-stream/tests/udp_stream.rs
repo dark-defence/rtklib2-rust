@@ -157,7 +157,7 @@ fn open_stream_udp_server_reads_native_datagram() {
             let reservation = peer();
             let port = reservation.local_addr().unwrap().port();
             drop(reservation);
-            let path = parse_stream(&format!("udpsvr://:{port}"), Direction::Input)
+            let path = parse_stream(&format!("udpsvr://127.0.0.1:{port}"), Direction::Input)
                 .unwrap()
                 .0;
             match open_stream(&path, Direction::Input, &options()) {

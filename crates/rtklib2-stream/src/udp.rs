@@ -11,6 +11,9 @@
 //! Kernel loss and discarded receive tails have no observable byte count here.
 //! Payloads above 65507 bytes are refused (RFC 8085 section 1); native limits may
 //! be lower. A short nonempty send fails; no tail is sent as another packet.
+//! Parsed input binds its numeric IPv4 address, with omission meaning all IPv4
+//! interfaces (KD-P8 of [`crate::path`]). Output to a resolved loopback destination
+//! binds `127.0.0.1:0`; other destinations keep the wildcard ephemeral bind.
 //!
 //! # Known differences from C
 //!
@@ -150,6 +153,7 @@ impl Status {
 }
 
 /// A nonblocking IPv4 datagram input. `write` always gives `Ok(0)`.
+/// Parsed paths use their bind address (KD-P8 of [`crate::path`]).
 ///
 /// Port of `openudpsvr` and `readudpsvr` (`src/stream.c` lines 2194 and 2219).
 /// Drop closes the socket. Known differences: KD-UDP1, KD-UDP2 and KD-UDP4 in
@@ -228,8 +232,10 @@ impl ByteStream for UdpServerStream {
 /// Name lookup happens once at open, with no time limit, choosing first IPv4.
 /// Each write sends one complete packet within `options.timeout`; `None` or 0
 /// gives 10 s. No split, resend after acceptance, reconnect or inactivity close.
-/// On Apple, `options.buffer_size` raises the system send buffer when smaller;
-/// it never lowers it, and 0 keeps the current value. Other options have no effect.
+/// Resolved loopback destinations bind localhost port 0; others bind wildcard
+/// port 0 so the system chooses the outgoing interface. On Apple,
+/// `options.buffer_size` raises the system send buffer when smaller; it never
+/// lowers it, and 0 keeps the current value. Other options have no effect.
 /// Native size limits still apply. Drop closes socket. Known differences:
 /// KD-UDP1, KD-UDP3 and KD-UDP4 in [module documentation](self).
 #[derive(Debug)]
@@ -256,6 +262,21 @@ fn first_ipv4(addresses: &[SocketAddr]) -> io::Result<SocketAddrV4> {
         })
 }
 
+/// Loopback destination keeps its sending socket explicitly on localhost.
+fn client_bind_address(destination: SocketAddrV4) -> SocketAddrV4 {
+    let address = if destination.ip().is_loopback() {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    };
+    SocketAddrV4::new(address, 0)
+}
+
+/// Broadcast follows original host text exactly (C `src/stream.c` lines 2177-2182).
+fn set_broadcast(socket: &UdpSocket, host: &str) -> io::Result<()> {
+    socket.set_broadcast(host == "255.255.255.255")
+}
+
 /// Apple output needs room for a complete block (C `src/stream.c` lines 2154-2157).
 /// Keep an existing larger buffer; rustix checks requests that exceed native int.
 #[cfg(target_vendor = "apple")]
@@ -270,7 +291,8 @@ fn raise_send_buffer(socket: &UdpSocket, requested: usize) -> io::Result<()> {
 impl UdpClientStream {
     /// Resolves `host` now, binds an ephemeral port and enables broadcast only for
     /// exact text `255.255.255.255` (C `src/stream.c` lines 2177-2189).
-    /// Direct construction uses the timeout as supplied; call
+    /// Resolved loopback IPv4 binds `127.0.0.1:0`; other destinations bind
+    /// `0.0.0.0:0`. Direct construction uses timeout as supplied; call
     /// [`StreamOptions::checked`] explicitly to apply its minimums.
     /// Apple send buffer is raised to `options.buffer_size` only when smaller;
     /// direct 0 leaves it alone. Required buffer getter/setter errors abort open.
@@ -291,13 +313,11 @@ impl UdpClientStream {
             other => open(io::Error::other(other)),
         })?;
         let destination = first_ipv4(&addresses).map_err(open)?;
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(open)?;
+        let socket = UdpSocket::bind(client_bind_address(destination)).map_err(open)?;
         #[cfg(target_vendor = "apple")]
         raise_send_buffer(&socket, options.buffer_size).map_err(open)?;
         socket.set_nonblocking(true).map_err(open)?;
-        socket
-            .set_broadcast(host == "255.255.255.255")
-            .map_err(open)?;
+        set_broadcast(&socket, host).map_err(open)?;
         Ok(Self {
             socket,
             destination,
@@ -660,10 +680,40 @@ mod tests {
 
     #[test]
     fn udp_broadcast_option_matches_host_text() {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         for (host, expected) in [("255.255.255.255", true), ("127.0.0.1", false)] {
-            let client = UdpClientStream::new(host, 9, &StreamOptions::default()).unwrap();
-            assert_eq!(client.socket.broadcast().unwrap(), expected);
+            set_broadcast(&socket, host).unwrap();
+            assert_eq!(socket.broadcast().unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn udp_client_bind_address_choice() {
+        for destination in [Ipv4Addr::LOCALHOST, Ipv4Addr::new(127, 23, 45, 67)] {
+            assert_eq!(
+                client_bind_address(SocketAddrV4::new(destination, 5000)),
+                SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)
+            );
+        }
+        for destination in [
+            Ipv4Addr::UNSPECIFIED,
+            Ipv4Addr::BROADCAST,
+            Ipv4Addr::new(203, 0, 113, 7),
+        ] {
+            assert_eq!(
+                client_bind_address(SocketAddrV4::new(destination, 5000)),
+                SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)
+            );
+        }
+    }
+
+    #[test]
+    fn udp_client_loopback_local_address_before_send() {
+        let client = UdpClientStream::new("127.0.0.1", 9, &StreamOptions::default()).unwrap();
+        assert_eq!(
+            client.socket.local_addr().unwrap().ip(),
+            std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
     }
 
     #[test]
