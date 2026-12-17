@@ -2471,6 +2471,7 @@ pub fn spp_epoch(epoch: &WrittenEpoch, types: &[String]) -> Option<ObsEpoch> {
         for (index, slot) in sat.slots.iter().enumerate() {
             let Some(signal) = slot else { continue };
             let kept_signal = SignalObs {
+                source_slot: None,
                 code: signal.code,
                 pseudorange: kept(signal.pseudorange, taken(b"CP", index)),
                 phase: kept(signal.phase, taken(b"L", index)),

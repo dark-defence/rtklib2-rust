@@ -1828,6 +1828,7 @@ mod tests {
             satellites: vec![SatObs {
                 satellite: Satellite::new(System::Galileo, 1).unwrap(),
                 signals: vec![SignalObs {
+                    source_slot: None,
                     code: Code::L1C,
                     pseudorange: Some(2.1e7),
                     phase: None,
@@ -1904,6 +1905,7 @@ mod tests {
         let nav = Navigation::new(Vec::new(), None);
         let mut spp = Spp::new(SppOptions::default());
         let signal = SignalObs {
+            source_slot: None,
             code: Code::L1C,
             pseudorange: Some(2.1e7),
             phase: None,
@@ -3843,6 +3845,7 @@ mod tests {
                 SatObs {
                     satellite: gps(k + 1),
                     signals: vec![SignalObs {
+                        source_slot: None,
                         code: Code::L1C,
                         pseudorange: Some(pr),
                         phase: None,

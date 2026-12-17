@@ -599,6 +599,7 @@ fn listed_codes_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Code> {
 /// A signal with no value yet.
 fn empty_signal(code: Code) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code,
         pseudorange: None,
         phase: None,

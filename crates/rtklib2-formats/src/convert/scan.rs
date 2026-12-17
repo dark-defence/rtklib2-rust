@@ -984,6 +984,7 @@ mod tests {
         // QZSS `1Z` are extra slots, GPS `1C` is slot 0 and `2L` is slot 1. `pntpos` reads
         // slot 0 only (`src/pntpos.c:118`, `123`).
         let signal = |code| SignalObs {
+            source_slot: None,
             code,
             pseudorange: Some(21_000_000.0),
             phase: None,

@@ -258,6 +258,7 @@ impl Rtcm3Decoder {
                 signals: (0..SLOTS)
                     .filter_map(|slot| {
                         Some(SignalObs {
+                            source_slot: None,
                             code: record.code[slot]?,
                             pseudorange: value(record.pseudorange[slot]),
                             phase: value(record.phase[slot]),

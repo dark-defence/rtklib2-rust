@@ -203,7 +203,7 @@ fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
             satellite: sat.satellite,
             receiver,
             time: epoch.time,
-            code: array::from_fn(|f| sat.pseudorange(f, selection).map(|(code, _)| code)),
+            code: array::from_fn(|f| sat.positioning_code(f, selection)),
             phase: array::from_fn(|f| sat.phase(f, selection).map(|(_, value)| value)),
             pseudorange: array::from_fn(|f| sat.pseudorange(f, selection).map(|(_, value)| value)),
             doppler: array::from_fn(|f| sat.doppler(f, selection).map(|(_, value)| value as f32)),
@@ -789,6 +789,7 @@ mod tests {
         SatObs {
             satellite,
             signals: alloc::vec![SignalObs {
+                source_slot: None,
                 code: Code::L1C,
                 pseudorange: Some(pseudorange),
                 phase: None,
@@ -1289,6 +1290,7 @@ mod tests {
         let mut obs = full_record(sat(System::Galileo, 5));
         obs.signals[0].pseudorange = l1c;
         obs.signals.push(SignalObs {
+            source_slot: None,
             code: Code::L8Q,
             pseudorange: Some(l8q),
             phase: None,

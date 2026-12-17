@@ -612,6 +612,7 @@ impl RawxDecoder {
             }
 
             let signal = SignalObs {
+                source_slot: None,
                 code,
                 pseudorange: measured(pseudorange),
                 phase: measured(phase),

@@ -218,6 +218,7 @@ impl RxmRaw {
                 continue; // src/rcv/ublox.c:354-357
             };
             let signal = SignalObs {
+                source_slot: None,
                 code: Code::L1C, // src/rcv/ublox.c:348
                 pseudorange: measured(record.pseudorange_m),
                 phase: measured(record.phase_cycles),
@@ -356,6 +357,7 @@ pub(crate) mod tests {
         assert_eq!(
             sat.signals,
             vec![SignalObs {
+                source_slot: None,
                 code: Code::L1C,
                 pseudorange: Some(20_373_182.25),
                 phase: Some(107_061_767.5),
@@ -452,6 +454,7 @@ pub(crate) mod tests {
                 (
                     phase,
                     SignalObs {
+                        source_slot: None,
                         phase: None,
                         ..good.clone()
                     },
@@ -459,6 +462,7 @@ pub(crate) mod tests {
                 (
                     pseudorange,
                     SignalObs {
+                        source_slot: None,
                         pseudorange: None,
                         ..good.clone()
                     },
@@ -466,6 +470,7 @@ pub(crate) mod tests {
                 (
                     doppler,
                     SignalObs {
+                        source_slot: None,
                         doppler: None,
                         ..good.clone()
                     },

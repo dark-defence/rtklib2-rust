@@ -604,6 +604,7 @@ mod tests {
         SatObs {
             satellite: id.parse().unwrap(),
             signals: vec![SignalObs {
+                source_slot: None,
                 code: Code::L1C,
                 pseudorange: Some(2.0e7),
                 phase: None,

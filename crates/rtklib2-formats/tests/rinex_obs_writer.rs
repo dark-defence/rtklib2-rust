@@ -879,6 +879,7 @@ const FIELD_TEXT_WIDTH: usize = 16;
 /// Signal with four values.
 fn signal(code: Code, values: [f64; 4], lli: u8) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code,
         pseudorange: Some(values[0]),
         phase: Some(values[1]),
@@ -891,6 +892,7 @@ fn signal(code: Code, values: [f64; 4], lli: u8) -> SignalObs {
 /// Signal with pseudorange only.
 fn pseudorange_only(code: Code, value: f64) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code,
         pseudorange: Some(value),
         phase: None,
@@ -1015,6 +1017,7 @@ fn value_forms_of_a_field() {
     let types = ["L1C"];
     let h = header(304, types3(&[(System::Gps, &types)]));
     let phase = |value: Option<f64>, lli: u8| SignalObs {
+        source_slot: None,
         code: Code::L1C,
         pseudorange: None,
         phase: value,
@@ -1294,6 +1297,7 @@ fn version_3_type_matching() {
 fn first_matching_signal_wins() {
     let h = header(211, types2(&["L1"]));
     let first = SignalObs {
+        source_slot: None,
         code: Code::L1W,
         pseudorange: None,
         phase: Some(100.0),
@@ -1302,6 +1306,7 @@ fn first_matching_signal_wins() {
         lli: 0,
     };
     let second = SignalObs {
+        source_slot: None,
         code: Code::L1C,
         phase: Some(200.0),
         ..first.clone()
@@ -1502,6 +1507,7 @@ fn assert_read_equals_input(read: &RinexObs, input: &ObsEpoch) {
 /// Signal with a pseudorange and a phase.
 fn signal_pr_cp(code: Code, pseudorange: f64, phase: f64) -> SignalObs {
     SignalObs {
+        source_slot: None,
         phase: Some(phase),
         ..pseudorange_only(code, pseudorange)
     }
