@@ -608,6 +608,109 @@ fn same_file_is_refused() {
     }
 }
 
+/// C runs er1 to er5: exact error bytes and no output files.
+#[test]
+fn errors_equal_c() {
+    let cases: &[(&str, &[&str], &str)] = &[
+        (
+            "er1",
+            &["-r", "ubx", "-o", "x.obs", "testdata/raw/ubx_%Y.ubx"],
+            concat!(
+                "input file  : testdata/raw/ubx_%Y.ubx (u-blox UBX)\n",
+                "->rinex obs : x.obs\n\n",
+                "no time for input file: testdata/raw/ubx_%Y.ubx\r\n"
+            ),
+        ),
+        (
+            "er2",
+            &["-r", "ubx", "-o", "x.obs", "testdata/raw/none.ubx"],
+            concat!(
+                "input file  : testdata/raw/none.ubx (u-blox UBX)\n",
+                "->rinex obs : x.obs\n\n",
+                "no input file: testdata/raw/none.ubx\r\n"
+            ),
+        ),
+        (
+            "er3",
+            &["-o", "x.obs", "testdata/raw/none.ubx"],
+            "input format can not be recognized\n",
+        ),
+        ("er4", &[], "no input file\n"),
+        (
+            "er5",
+            &["-r", "xyz", "-o", "x.obs", "testdata/raw/ubx_20080526.ubx"],
+            "input format can not be recognized\n",
+        ),
+    ];
+    for (name, args, stderr) in cases {
+        let dir = TempDir::new(&format!("convbin_{name}"));
+        assert_eq!(
+            run_convbin(args, &dir.0),
+            (Some(1), String::new(), (*stderr).to_owned()),
+            "{name}"
+        );
+        assert!(names_in(&dir.0).is_empty(), "{name}");
+    }
+}
+
+/// C run fo1: open failure after scanning. Earlier files stay empty here
+/// (KD-CB5 of `../src/convbin/mod.rs`); C writes their headers.
+#[test]
+fn open_error_equals_c() {
+    let dir = TempDir::new("convbin_fo1");
+    let original = copy_public_input(&dir, "log.ubx");
+    std::fs::write(dir.file("file"), []).unwrap();
+    let lines = [
+        "input file  : log.ubx (u-blox UBX)",
+        "->rinex obs : ok.obs",
+        "->rinex nav : file/x.nav",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        run_convbin(
+            &["-r", "ubx", "-o", "ok.obs", "-n", "file/x.nav", "log.ubx"],
+            &dir.0
+        ),
+        (
+            Some(1),
+            String::new(),
+            expected_stderr(&lines, "file open error: file/x.nav")
+        )
+    );
+    assert!(std::fs::read(dir.file("ok.obs")).unwrap().is_empty());
+    assert_eq!(names_in(&dir.0), ["file", "log.ubx", "ok.obs"]);
+    assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+}
+
+/// C runs ei1 and ei2: missing keyword time fails; empty plain outputs are removed.
+#[test]
+fn empty_input_equals_c() {
+    for (name, observation, navigation, code, message) in [
+        ("ei1", "%Y.obs", "", 1, "no time for output path: %Y.obs"),
+        ("ei2", "x.obs", "x.nav", 0, ": "),
+    ] {
+        let dir = TempDir::new(&format!("convbin_{name}"));
+        std::fs::write(dir.file("empty.ubx"), []).unwrap();
+        let mut args = vec!["-r", "ubx", "-o", observation];
+        let mut lines = vec![
+            "input file  : empty.ubx (u-blox UBX)".to_owned(),
+            format!("->rinex obs : {observation}"),
+        ];
+        if !navigation.is_empty() {
+            args.extend(["-n", navigation]);
+            lines.push(format!("->rinex nav : {navigation}"));
+        }
+        args.push("empty.ubx");
+        assert_eq!(
+            run_convbin(&args, &dir.0),
+            (Some(code), String::new(), expected_stderr(&lines, message)),
+            "{name}"
+        );
+        assert_eq!(names_in(&dir.0), ["empty.ubx"], "{name}");
+        assert!(std::fs::read(dir.file("empty.ubx")).unwrap().is_empty());
+    }
+}
+
 struct PublicRun {
     name: &'static str,
     options: &'static [&'static str],
