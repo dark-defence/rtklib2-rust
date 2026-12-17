@@ -819,9 +819,86 @@ fn removal_failure_keeps_the_file() {
 struct PublicRun {
     name: &'static str,
     options: &'static [&'static str],
-    /// Output option, stderr label, file name and stored C file.
+    /// Output option, stderr label, file name and stored C file (empty: presence only).
     files: &'static [(&'static str, &'static str, &'static str, &'static str)],
     status: &'static str,
+}
+
+/// Runs a stored public case with explicit output paths in a temporary folder.
+fn assert_public_run(run: &PublicRun) {
+    let dir = TempDir::new(&format!("convbin_{}", run.name));
+    let mut args: Vec<String> = run.options.iter().map(|s| (*s).to_owned()).collect();
+    let mut lines = vec!["input file  : testdata/raw/ubx_20080526.ubx (u-blox UBX)".to_owned()];
+    for (option, label, name, _) in run.files {
+        let output = dir.file(name).to_str().unwrap().to_owned();
+        args.extend([(*option).to_owned(), output.clone()]);
+        lines.push(format!("{label}{output}"));
+    }
+    args.push("testdata/raw/ubx_20080526.ubx".to_owned());
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    assert_eq!(
+        run_convbin(&args, &workspace()),
+        (Some(0), String::new(), expected_stderr(&lines, run.status)),
+        "{}",
+        run.name
+    );
+    for (option, _, name, reference) in run.files {
+        if reference.is_empty() {
+            assert!(dir.file(name).is_file(), "{}: {name}", run.name);
+        } else {
+            assert_file_equals_c(option, &dir.file(name), reference, &[]);
+        }
+    }
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), run.files.len());
+}
+
+/// C run sm1: enabling G and S, then removing S, matches the stored mask output.
+#[test]
+fn signal_mask_equals_c() {
+    assert_public_run(&PublicRun {
+        name: "sm1",
+        options: &[
+            "-r",
+            "ubx",
+            "-v",
+            "3.04",
+            "-od",
+            "-os",
+            "-oi",
+            "-ts",
+            "2008/05/26",
+            "06:00:00",
+            "-te",
+            "2008/05/26",
+            "06:00:10",
+            "-mask",
+            "GL1C,,SL1C",
+            "-nomask",
+            "SL1C",
+        ],
+        files: &[("-o", "->rinex obs : ", "x.obs", "ubx_20080526_m1.obs")],
+        status: "2008/05/26 06:00:00-05/26 06:00:09: O=10 ",
+    });
+}
+
+/// Run h1 of "Changed copy of the public UBX log with half-cycle flags and convbin
+/// runs with -halfc" in `testdata/reference/commands.txt`: stored bytes and counts.
+#[test]
+fn half_cycle_option_equals_c() {
+    assert_public_run(&PublicRun {
+        name: "h1",
+        options: &["-r", "ubx", "-v", "3.04", "-od", "-os", "-oi", "-halfc"],
+        files: &[
+            (
+                "-o",
+                "->rinex obs : ",
+                "x.obs",
+                "ubx_20080526_304_halfc.obs",
+            ),
+            ("-n", "->rinex nav : ", "x.nav", ""),
+        ],
+        status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ",
+    });
 }
 
 /// Public C files and final counts, by the stored commands and shared comparisons.
@@ -999,26 +1076,7 @@ fn public_runs_equal_c() {
         },
     ];
     for run in runs {
-        let dir = TempDir::new(&format!("convbin_{}", run.name));
-        let mut args: Vec<String> = run.options.iter().map(|s| (*s).to_owned()).collect();
-        let mut lines = vec!["input file  : testdata/raw/ubx_20080526.ubx (u-blox UBX)".to_owned()];
-        for (option, label, name, _) in run.files {
-            let output = dir.file(name).to_str().unwrap().to_owned();
-            args.extend([(*option).to_owned(), output.clone()]);
-            lines.push(format!("{label}{output}"));
-        }
-        args.push("testdata/raw/ubx_20080526.ubx".to_owned());
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        assert_eq!(
-            run_convbin(&args, &workspace()),
-            (Some(0), String::new(), expected_stderr(&lines, run.status)),
-            "{}",
-            run.name
-        );
-        for (option, _, name, reference) in run.files {
-            assert_file_equals_c(option, &dir.file(name), reference, &[]);
-        }
-        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), run.files.len());
+        assert_public_run(&run);
     }
 }
 
