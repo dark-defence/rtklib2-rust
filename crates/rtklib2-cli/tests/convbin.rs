@@ -2,6 +2,8 @@
 //! facts: `testdata/reference/commands.txt`, "Public UBX log and convbin runs".
 //! Help, errors and program text follow known differences KD-CB1, KD-CB2 and KD-CB3
 //! of `../src/convbin/mod.rs`.
+//! Name and message cases: same command file, "Runs of convbin for the command line
+//! program: output names, keywords, wild-cards, messages".
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
@@ -474,6 +476,136 @@ fn output_named_as_input_gets_suffix() {
         std::fs::read(dir.file("log.ubx")).unwrap() == original,
         "input unchanged"
     );
+}
+
+/// C run wc1: case folded matching, byte order, hidden names and folders skipped.
+#[test]
+fn wildcard_inputs_equal_c() {
+    // Cut in NMEA text between frames, as recorded for the C run wc1.
+    const SPLIT_AT: usize = 131_072;
+    let dir = TempDir::new("convbin_wc1");
+    let bytes = common::read_bytes("raw/ubx_20080526.ubx");
+    std::fs::write(dir.file("P1.UBX"), &bytes[..SPLIT_AT]).unwrap();
+    std::fs::write(dir.file("p2.ubx"), &bytes[SPLIT_AT..]).unwrap();
+    std::fs::write(dir.file(".p0.ubx"), &bytes).unwrap();
+    std::fs::write(dir.file("notes.txt"), &bytes).unwrap();
+    std::fs::create_dir(dir.file("p3.ubx")).unwrap();
+    let lines = [
+        "input file  : *.Ubx (u-blox UBX)",
+        "->rinex obs : x.obs",
+        "->rinex nav : x.nav",
+        "->sbas log  : x.sbs",
+    ]
+    .map(str::to_owned);
+    let status = "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 S=482 ";
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r", "ubx", "-v", "3.04", "-od", "-os", "-oi", "-o", "x.obs", "-n", "x.nav", "-s",
+                "x.sbs", "*.Ubx"
+            ],
+            &dir.0
+        ),
+        (Some(0), String::new(), expected_stderr(&lines, status))
+    );
+    for (option, name, reference) in [
+        ("-o", "x.obs", "ubx_20080526_304.obs"),
+        ("-n", "x.nav", "ubx_20080526_304.nav"),
+        ("-s", "x.sbs", "ubx_20080526.sbs"),
+    ] {
+        assert_file_equals_c(option, &dir.file(name), reference, &["P1.UBX", "p2.ubx"]);
+    }
+    assert_eq!(
+        names_in(&dir.0),
+        [
+            ".p0.ubx",
+            "P1.UBX",
+            "notes.txt",
+            "p2.ubx",
+            "p3.ubx",
+            "x.nav",
+            "x.obs",
+            "x.sbs"
+        ]
+    );
+    for (name, original) in [
+        ("P1.UBX", &bytes[..SPLIT_AT]),
+        ("p2.ubx", &bytes[SPLIT_AT..]),
+        (".p0.ubx", bytes.as_slice()),
+        ("notes.txt", bytes.as_slice()),
+    ] {
+        assert!(std::fs::read(dir.file(name)).unwrap() == original, "{name}");
+    }
+}
+
+/// C run si2 status and file size; input preservation follows KD-CB6 of
+/// `../src/convbin/mod.rs`. C removes the input instead of the empty output.
+#[test]
+fn empty_output_with_the_input_name_keeps_the_input() {
+    let dir = TempDir::new("convbin_si2");
+    let original = copy_public_input(&dir, "log.ubx");
+    let lines = [
+        "input file  : log.ubx (u-blox UBX)",
+        "->rinex obs : x.obs",
+        "->rinex qnav: log.ubx",
+    ]
+    .map(str::to_owned);
+    let status = "2008/05/26 05:59:25-05/26 06:03:26: O=242 ";
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r", "ubx", "-v", "2.11", "-o", "x.obs", "-q", "log.ubx", "log.ubx"
+            ],
+            &dir.0
+        ),
+        (Some(0), String::new(), expected_stderr(&lines, status))
+    );
+    // Observation size of the stored C run si2, including its header.
+    const OBS_SIZE: u64 = 105_114;
+    assert_eq!(
+        std::fs::metadata(dir.file("x.obs")).unwrap().len(),
+        OBS_SIZE
+    );
+    assert_eq!(names_in(&dir.0), ["log.ubx", "x.obs"]);
+    assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+}
+
+/// File safety property, KD-CB5 of `../src/convbin/mod.rs`: aliases are refused
+/// before any output is opened. Input bytes and the folder entries stay unchanged.
+#[test]
+fn same_file_is_refused() {
+    for (name, observation, navigation, message) in [
+        (
+            "input",
+            "./log.ubx",
+            "x.nav",
+            "output names an input file: ./log.ubx",
+        ),
+        (
+            "outputs",
+            "x.obs",
+            "./x.obs",
+            "two outputs name one file: x.obs ./x.obs",
+        ),
+    ] {
+        let dir = TempDir::new(&format!("convbin_alias_{name}"));
+        let original = copy_public_input(&dir, "log.ubx");
+        let lines = [
+            "input file  : log.ubx (u-blox UBX)".to_owned(),
+            format!("->rinex obs : {observation}"),
+            format!("->rinex nav : {navigation}"),
+        ];
+        assert_eq!(
+            run_convbin(
+                &["-r", "ubx", "-o", observation, "-n", navigation, "log.ubx"],
+                &dir.0
+            ),
+            (Some(1), String::new(), expected_stderr(&lines, message)),
+            "{name}"
+        );
+        assert_eq!(names_in(&dir.0), ["log.ubx"], "{name}");
+        assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+    }
 }
 
 struct PublicRun {
