@@ -268,7 +268,7 @@ fn two_values<'a>(
             *index += 1;
             Ok((first, second))
         }
-        None => Err(OptionError(format!("option needs a value: {name}"))),
+        None => Err(OptionError::missing_value(name)),
     }
 }
 

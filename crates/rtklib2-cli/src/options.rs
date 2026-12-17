@@ -7,6 +7,13 @@ use std::fmt;
 #[derive(Debug, PartialEq)]
 pub(crate) struct OptionError(pub(crate) String);
 
+impl OptionError {
+    /// An option with no value.
+    pub(crate) fn missing_value(name: &str) -> Self {
+        Self(format!("option needs a value: {name}"))
+    }
+}
+
 impl fmt::Display for OptionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -20,10 +27,7 @@ pub(crate) fn value<'a>(args: &'a [String], index: &mut usize) -> Result<&'a str
             *index += 1;
             Ok(text)
         }
-        None => Err(OptionError(format!(
-            "option needs a value: {}",
-            args[*index]
-        ))),
+        None => Err(OptionError::missing_value(&args[*index])),
     }
 }
 
