@@ -263,6 +263,7 @@ fn udp_bind_failure_and_drop_release_port() {
     let std::net::SocketAddr::V4(address) = input.local_addr().unwrap() else {
         panic!("IPv4 bind");
     };
+    assert_eq!(*address.ip(), Ipv4Addr::LOCALHOST);
     let Err(Error::Open { path, error }) = UdpServerStream::bind(address) else {
         panic!("expected occupied bind error");
     };
