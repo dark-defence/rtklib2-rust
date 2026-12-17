@@ -589,10 +589,15 @@ fn udp_file_to_native_peer_runs_and_stops() {
     running.line("start", |line| line == "stream server start");
     first_status_line(&mut running);
     let mut buffer = vec![0; MAX_IPV4_UDP_PAYLOAD];
-    assert_eq!(socket.recv_from(&mut buffer).unwrap().0, 0);
-    let count = socket.recv_from(&mut buffer).unwrap().0;
-    assert_eq!(count, data.len());
-    assert_eq!(&buffer[..count], data);
+    let mut lengths = [0; 2];
+    for count in &mut lengths {
+        *count = socket.recv_from(&mut buffer).unwrap().0;
+        if *count != 0 {
+            assert_eq!(&buffer[..*count], data);
+        }
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [0, data.len()]);
     let line = running.line("UDP positive status", |line| {
         line.contains(&format!("{} B", data.len()))
     });

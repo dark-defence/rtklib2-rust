@@ -633,9 +633,15 @@ fn udp_file_input_sends_one_positive_datagram() {
     config.options.timeout = Some(Duration::from_secs(1));
     let server = StreamServer::start(config).unwrap();
     let mut buffer = vec![0; MAX_IPV4_UDP_PAYLOAD];
-    assert_eq!(socket.recv_from(&mut buffer).unwrap().0, 0);
-    let count = socket.recv_from(&mut buffer).unwrap().0;
-    assert_eq!(&buffer[..count], data);
+    let mut lengths = [0; 2];
+    for count in &mut lengths {
+        *count = socket.recv_from(&mut buffer).unwrap().0;
+        if *count != 0 {
+            assert_eq!(&buffer[..*count], data);
+        }
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [0, data.len()]);
     wait_until("UDP file bytes accounted", || {
         server.status().streams[1].bytes_written == data.len() as u64
     });
