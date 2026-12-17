@@ -6,7 +6,13 @@
 //! file://<folder>/stream/c/o_%Y%m%d%h%M%S.ubx`. The test checks the layout of the time
 //! tag file of the C writer and that the replay of this crate gives the output of C:
 //! the same file name and the same bytes. It reads no value of the recording into its
-//! text: the expected name is the name of the C output file.
+//! text: the expected name is the name of the C output file. C names its output by its
+//! clock some ms after the replay sets it to the header time, so when the header
+//! second ends within those ms, the C name is one second later (KD-SV1 of
+//! `rtklib2_stream::server`) and the test fails on the name, not on the bytes.
+
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod common;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,8 +21,6 @@ use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, PositionSize, decode_header, 
 use rtklib2_stream::path::{Direction, parse_stream};
 use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
 
-/// The variable that names the local test data folder.
-const LOCAL_TESTDATA: &str = "RTKLIB2_LOCAL_TESTDATA";
 /// The longest wait for the end of the replay.
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// The pause between two looks at the status of the server.
@@ -45,16 +49,6 @@ impl Drop for TempDir {
     }
 }
 
-/// The local test data folder from the variable. Panics when the variable is missing or
-/// names no folder.
-fn local_testdata_dir() -> PathBuf {
-    let folder = std::env::var_os(LOCAL_TESTDATA)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("set {LOCAL_TESTDATA} to the local test data folder"));
-    assert!(folder.is_dir(), "{LOCAL_TESTDATA} names no folder");
-    folder
-}
-
 /// The names of the files in `folder`, sorted, without the names that start with `.`
 /// (files of the system, for example `.DS_Store`).
 fn file_names(folder: &Path) -> Vec<String> {
@@ -75,7 +69,9 @@ fn file_names(folder: &Path) -> Vec<String> {
 
 /// A stream of the server from its path text.
 fn spec(text: &str, direction: Direction) -> StreamSpec {
-    let (path, _format) = parse_stream(text, direction).expect("stream path");
+    let Ok((path, _format)) = parse_stream(text, direction) else {
+        panic!("stream path");
+    };
     StreamSpec::new(path)
 }
 
@@ -89,7 +85,7 @@ fn spec(text: &str, direction: Direction) -> StreamSpec {
 #[test]
 #[ignore = "local data"]
 fn local_replay_of_a_recorded_pair() {
-    let folder = local_testdata_dir().join("stream");
+    let folder = common::local_testdata_dir().join("stream");
     let data_path = folder.join("rec.ubx");
     let data = std::fs::read(&data_path).expect("read stream/rec.ubx");
     let tag = std::fs::read(folder.join("rec.ubx.tag")).expect("read stream/rec.ubx.tag");
@@ -122,7 +118,9 @@ fn local_replay_of_a_recorded_pair() {
         spec(&input, Direction::Input),
         vec![spec(&output, Direction::Output)],
     );
-    let server = StreamServer::start(config).expect("start the replay");
+    let Ok(server) = StreamServer::start(config) else {
+        panic!("start the replay");
+    };
     let start = Instant::now();
     loop {
         let status = server.status();
