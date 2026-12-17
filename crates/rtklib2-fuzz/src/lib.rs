@@ -43,6 +43,14 @@
 //! cargo update --manifest-path crates/rtklib2-fuzz/Cargo.toml \
 //!     -p rtklib2-core -p rtklib2-formats
 //! ```
+//!
+//! The CI job `fuzz` runs every target on a nightly compiler: weekly on `main`,
+//! 600 seconds per target. To run it by hand on a branch, with `<n>` seconds
+//! per target (1 to 2400):
+//!
+//! ```text
+//! gh workflow run CI --ref <branch> -f fuzz_seconds=<n>
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

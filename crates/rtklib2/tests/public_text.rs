@@ -32,12 +32,13 @@ use common::{CRATES_DIR, is_rust_source, root, walk};
 const GUARD_FILE: &str = "crates/rtklib2/tests/public_text.rs";
 
 /// Files of the root that are always scanned. A missing one fails the test.
-const FIXED_FILES: [&str; 5] = [
+const FIXED_FILES: [&str; 6] = [
     "README.md",
     "Cargo.toml",
     ".gitignore",
     "testdata/reference/commands.txt",
     "testdata/port-map/port-map.tsv",
+    "testdata/coverage/floors.tsv",
 ];
 
 /// Folder that is scanned whole (every file).
@@ -687,6 +688,7 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
         ".gitignore",
         "testdata/reference/commands.txt",
         "testdata/port-map/port-map.tsv",
+        "testdata/coverage/floors.tsv",
         ".github/workflows/ci.yml",
         "crates/rtklib2/Cargo.toml",
         "crates/rtklib2/tests/pipeline.rs",
