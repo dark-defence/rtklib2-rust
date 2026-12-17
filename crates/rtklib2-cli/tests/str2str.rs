@@ -597,3 +597,16 @@ fn udp_file_to_native_peer_runs_and_stops() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn udp_occupied_input_is_a_start_error() {
+    let dir = TempDir::new("udp_occupied");
+    let occupied = udp_peer();
+    let input = format!("udpsvr://:{}", occupied.local_addr().unwrap().port());
+    let output = dir.file("out.bin");
+    let (code, stderr) = run_to_end(&["str2str", "-in", &input, "-out", &file_text(&output)]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("stream server start error"), "{stderr}");
+    assert!(stderr.contains("open error"), "{stderr}");
+    assert!(!output.exists());
+}
