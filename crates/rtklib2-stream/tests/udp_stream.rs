@@ -12,6 +12,8 @@ use rtklib2_stream::udp::{UdpClientStream, UdpServerStream};
 
 /// Test guard, longer than the explicit one-second output budget.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// IPv4 UDP payload ceiling, RFC 8085 section 1; native limits can be lower.
+const MAX_IPV4_PAYLOAD: usize = 65_507;
 
 fn options() -> StreamOptions {
     let mut options = StreamOptions::default();
@@ -69,7 +71,7 @@ fn udp_client_sends_one_datagram_per_write() {
     let mut client =
         UdpClientStream::new("127.0.0.1", socket.local_addr().unwrap().port(), &options()).unwrap();
     let data = public_bytes();
-    let mut buffer = vec![0; 65_507];
+    let mut buffer = vec![0; MAX_IPV4_PAYLOAD];
     for index in 0..100 {
         let packet = &data[index..index + 31];
         assert_eq!(client.write(packet).unwrap(), packet.len());
@@ -197,7 +199,7 @@ fn udp_unused_directions_and_factory_guards() {
         UdpClientStream::new("127.0.0.1", source.local_addr().unwrap().port(), &options()).unwrap();
     assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
     no_packet(&source);
-    assert!(output.write(&vec![0; 65_508]).is_err());
+    assert!(output.write(&vec![0; MAX_IPV4_PAYLOAD + 1]).is_err());
     assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
     for (path, direction, expected) in [
         (
@@ -225,7 +227,7 @@ fn udp_oversize_write_fails_without_sending() {
     let socket = peer();
     let mut output =
         UdpClientStream::new("127.0.0.1", socket.local_addr().unwrap().port(), &options()).unwrap();
-    let payload = vec![0; 65_508]; // RFC 8085 section 1: IPv4 maximum is 65507.
+    let payload = vec![0; MAX_IPV4_PAYLOAD + 1];
     let Err(Error::Io(first)) = output.write(&payload) else {
         panic!("expected oversize error");
     };
@@ -301,7 +303,8 @@ fn udp_short_receive_buffer_uses_platform_rule() {
             }
         };
         // Winsock WSAEMSGSIZE, per recvfrom error table.
-        assert_eq!(first.raw_os_error(), Some(10040));
+        const WSAEMSGSIZE: i32 = 10040;
+        assert_eq!(first.raw_os_error(), Some(WSAEMSGSIZE));
         assert_ne!(first.kind(), ErrorKind::UnexpectedEof);
         assert_eq!(input.state(), StreamState::Error);
         let Err(Error::Io(next)) = input.read(&mut [0; 128]) else {

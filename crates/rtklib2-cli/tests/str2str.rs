@@ -480,6 +480,9 @@ fn udp_peer() -> std::net::UdpSocket {
     socket
 }
 
+/// IPv4 UDP payload ceiling, RFC 8085 section 1.
+const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
+
 fn udp_payload() -> Vec<u8> {
     std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"))
         .unwrap()[..4096]
@@ -580,7 +583,7 @@ fn udp_file_to_native_peer_runs_and_stops() {
     ]);
     running.line("start", |line| line == "stream server start");
     first_status_line(&mut running);
-    let mut buffer = vec![0; 65_507];
+    let mut buffer = vec![0; MAX_IPV4_UDP_PAYLOAD];
     assert_eq!(socket.recv_from(&mut buffer).unwrap().0, 0);
     let count = socket.recv_from(&mut buffer).unwrap().0;
     assert_eq!(count, data.len());
