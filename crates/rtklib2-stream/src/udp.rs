@@ -293,3 +293,165 @@ impl ByteStream for UdpClientStream {
         self.status.message()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+
+    /// Scripted socket and monotonic time. No kernel pressure or real waits.
+    struct Script {
+        now: Cell<Instant>,
+        deadline: Cell<Instant>,
+        replies: RefCell<VecDeque<io::Result<usize>>>,
+        attempts: RefCell<Vec<Vec<u8>>>,
+        accepted: RefCell<Vec<Vec<u8>>>,
+        waits: RefCell<Vec<(Duration, Duration)>>,
+        late_wake: Cell<Duration>,
+        final_send: Cell<bool>,
+    }
+
+    impl Script {
+        fn new(replies: impl IntoIterator<Item = io::Result<usize>>) -> Self {
+            let now = Instant::now();
+            Self {
+                now: Cell::new(now),
+                deadline: Cell::new(now + Duration::from_millis(25)),
+                replies: RefCell::new(replies.into_iter().collect()),
+                attempts: RefCell::new(Vec::new()),
+                accepted: RefCell::new(Vec::new()),
+                waits: RefCell::new(Vec::new()),
+                late_wake: Cell::new(Duration::ZERO),
+                final_send: Cell::new(false),
+            }
+        }
+
+        fn write(&self, status: &mut Status, bytes: &[u8]) -> Result<usize, Error> {
+            status.write_before(
+                bytes,
+                || Ok(self.deadline.get()),
+                |bytes| {
+                    assert!(
+                        self.now.get() < self.deadline.get(),
+                        "attempt after original deadline"
+                    );
+                    self.attempts.borrow_mut().push(bytes.to_vec());
+                    let reply = self
+                        .replies
+                        .borrow_mut()
+                        .pop_front()
+                        .expect("extra UDP send");
+                    if matches!(reply, Ok(count) if count == bytes.len()) {
+                        self.accepted.borrow_mut().push(bytes.to_vec());
+                        self.final_send.set(true);
+                        self.now.set(self.deadline.get() + Duration::from_nanos(1));
+                    }
+                    reply
+                },
+                || {
+                    assert!(
+                        !self.final_send.get(),
+                        "clock read after accepted UDP packet"
+                    );
+                    self.now.get()
+                },
+                |pause| {
+                    assert!(!self.final_send.get(), "wait after accepted UDP packet");
+                    let remaining = self
+                        .deadline
+                        .get()
+                        .saturating_duration_since(self.now.get());
+                    assert!(pause <= remaining);
+                    self.waits.borrow_mut().push((pause, remaining));
+                    self.now.set(self.now.get() + pause + self.late_wake.get());
+                },
+            )
+        }
+    }
+
+    // Expected rule: one complete packet may recover within one fixed budget.
+    #[test]
+    fn udp_output_recovers_before_deadline() {
+        for kind in [
+            io::ErrorKind::WouldBlock,
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::TimedOut,
+        ] {
+            let payload = b"whole packet";
+            let script = Script::new([Err(kind.into()), Ok(payload.len())]);
+            let mut status = Status::default();
+            assert_eq!(script.write(&mut status, payload).unwrap(), payload.len());
+            assert_eq!(
+                *script.attempts.borrow(),
+                [payload.to_vec(), payload.to_vec()]
+            );
+            assert_eq!(*script.accepted.borrow(), [payload.to_vec()]);
+            assert_eq!(script.waits.borrow().len(), 1);
+            assert_eq!(status.message(), None);
+            assert!(!status.failure.is_set());
+        }
+    }
+
+    #[test]
+    fn udp_output_deadline_boundary() {
+        for offset in [Duration::ZERO, Duration::from_nanos(1)] {
+            let script = Script::new([Ok(4)]);
+            script.now.set(script.deadline.get() + offset);
+            let mut status = Status::default();
+            assert_eq!(script.write(&mut status, b"late").unwrap(), 0);
+            assert!(script.attempts.borrow().is_empty());
+            assert_eq!(status.state(), StreamState::Connected);
+            assert_eq!(status.message().as_deref(), Some("write timeout"));
+            assert!(!status.failure.is_set());
+        }
+        let script = Script::new([Ok(4)]);
+        script
+            .now
+            .set(script.deadline.get() - Duration::from_nanos(1));
+        assert_eq!(script.write(&mut Status::default(), b"last").unwrap(), 4);
+        assert_eq!(script.accepted.borrow().len(), 1);
+
+        let script = Script::new((0..3).map(|_| Err(io::ErrorKind::WouldBlock.into())));
+        let mut status = Status::default();
+        assert_eq!(script.write(&mut status, b"full").unwrap(), 0);
+        assert_eq!(script.attempts.borrow().len(), 3);
+        assert_eq!(
+            script.waits.borrow().last().unwrap().0,
+            Duration::from_millis(5)
+        );
+        assert!(script.accepted.borrow().is_empty());
+        assert_eq!(status.state(), StreamState::Connected);
+
+        let script = Script::new([Err(io::ErrorKind::WouldBlock.into())]);
+        script.late_wake.set(Duration::from_secs(1));
+        assert_eq!(
+            script.write(&mut Status::default(), b"late wake").unwrap(),
+            0
+        );
+        assert_eq!(script.attempts.borrow().len(), 1);
+    }
+
+    #[test]
+    fn udp_output_success_is_final() {
+        for payload in [b"one packet".as_slice(), b""] {
+            let script = Script::new([Ok(payload.len())]);
+            assert_eq!(
+                script.write(&mut Status::default(), payload).unwrap(),
+                payload.len()
+            );
+            assert_eq!(*script.accepted.borrow(), [payload.to_vec()]);
+            assert_eq!(script.attempts.borrow().len(), 1);
+            assert!(script.waits.borrow().is_empty());
+        }
+        let script = Script::new([Ok(2)]);
+        let mut status = Status::default();
+        let Err(Error::Io(error)) = script.write(&mut status, b"partial") else {
+            panic!("expected short-send error");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(script.attempts.borrow().len(), 1);
+        assert!(script.accepted.borrow().is_empty());
+        assert_eq!(status.state(), StreamState::Error);
+    }
+}
