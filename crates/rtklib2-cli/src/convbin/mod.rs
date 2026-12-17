@@ -30,8 +30,19 @@
 //!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
 //!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
 //!   1415). Messages that C does not have: `input format not supported: <name>`,
-//!   `no output file named`, `file write error: <path>: <error>`, `file remove error:
-//!   <path>`, the texts of library errors, and the option errors of KD-CB1.
+//!   `input file name is not UTF-8 text: <path>`, `no output file named`,
+//!   `file write error: <path>: <error>`, `file remove error: <path>`, the texts of
+//!   library errors, and the option errors of KD-CB1.
+//! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
+//!   lines 3366-3401) on every system: ASCII case folded, leading dots skipped,
+//!   sorted by bytes. C on Windows (lines 3346-3365, read, not run; Win32
+//!   `FindFirstFile`) keeps leading dots, takes the folder only up to a backslash,
+//!   and gives the pattern itself when nothing matches. Entries that are not
+//!   regular files are skipped here; C keeps them and reads no data from them.
+//!   A matched file name that is not UTF-8 is an error. All matches are kept; C
+//!   drops matches above 1024 without a message (`MAXEXFILE`, `src/rtklib.h` line
+//!   275). Without `-r`, the first file in byte order gives the format; C takes
+//!   the first file in system order (line 644, `expath` with `nmax` 1).
 //! - KD-CB5: after an open error the outputs opened before stay empty; C wrote their
 //!   headers (lines 906-912). A write error stops the run with exit code 1 (KD-CW2 of
 //!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
@@ -43,6 +54,7 @@
 //!   the input when an empty output took the name of the input with `_`.
 
 mod args;
+mod paths;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -248,7 +260,13 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(EXIT_FAILURE);
     }
     let chosen = if config.format.is_empty() {
-        args::format_of_path(&config.input)
+        match paths::expand(&config.input) {
+            Ok(paths) => paths
+                .first()
+                .ok_or(FormatError::Unknown)
+                .and_then(|path| args::format_of_path(path)),
+            Err(error) => return fail(&format!("input file name is not UTF-8 text: {}", error.0)),
+        }
     } else {
         args::format_of_name(&config.format)
     };
@@ -286,11 +304,22 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         }
     }
     show("");
-    let input = FileInput {
-        name: config.input.clone(),
-        path: PathBuf::from(&config.input),
+    let expanded = match paths::expand(&config.input) {
+        Ok(paths) if !paths.is_empty() => paths,
+        Ok(_) => return fail(&format!("no input file: {}", config.input)),
+        Err(error) => return fail(&format!("input file name is not UTF-8 text: {}", error.0)),
     };
-    let inputs: [&dyn ConvertInput; 1] = [&input];
+    let inputs: Vec<_> = expanded
+        .into_iter()
+        .map(|name| FileInput {
+            path: PathBuf::from(&name),
+            name,
+        })
+        .collect();
+    let inputs: Vec<&dyn ConvertInput> = inputs
+        .iter()
+        .map(|input| input as &dyn ConvertInput)
+        .collect();
     let scanned = match scan(&inputs, format.library, &config.options) {
         Ok(scanned) => scanned,
         Err(error) => return fail(&error.to_string()),
