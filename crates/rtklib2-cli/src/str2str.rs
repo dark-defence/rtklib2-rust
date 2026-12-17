@@ -662,7 +662,13 @@ mod tests {
             "-out: stream udpsvr cannot be used as output"
         );
         let (options, _) = run_options(&["-in", "udpsvr://:1"]);
-        assert_eq!(options.config.input.path, StreamPath::UdpServer { port: 1 });
+        assert_eq!(
+            options.config.input.path,
+            StreamPath::UdpServer {
+                address: std::net::Ipv4Addr::UNSPECIFIED,
+                port: 1,
+            }
+        );
     }
 
     #[test]

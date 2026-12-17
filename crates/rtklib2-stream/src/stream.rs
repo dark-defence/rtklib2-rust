@@ -122,7 +122,7 @@
 //! server and caster.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::SocketAddrV4;
 use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
@@ -385,7 +385,8 @@ impl StreamOptions {
 /// read. It sets no time at the end tick 4294967295: at the end of the time tag file
 /// and at a record with that tick (C `readfile` and `timeset`, `src/stream.c` lines 653
 /// and 841-883). The serial kind uses no option.
-/// [`StreamPath::UdpServer`] binds an IPv4 input; [`StreamPath::UdpClient`] resolves
+/// [`StreamPath::UdpServer`] binds its typed IPv4 input address; omitted URL host
+/// means every IPv4 interface (KD-P8 of [`path`](crate::path)). [`StreamPath::UdpClient`] resolves
 /// an IPv4 output now and sends one datagram per write (module [`udp`](crate::udp)).
 ///
 /// # Errors
@@ -455,10 +456,9 @@ pub(crate) fn open_stream_at(
         StreamPath::NtripClient(path) => Ok(Box::new(NtripClientStream::new(path, options)?)),
         StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
         StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
-        StreamPath::UdpServer { port } => match direction {
+        StreamPath::UdpServer { address, port } => match direction {
             Direction::Input => Ok(Box::new(UdpServerStream::bind(SocketAddrV4::new(
-                Ipv4Addr::UNSPECIFIED,
-                *port,
+                *address, *port,
             ))?)),
             Direction::Output => Err(Error::DirectionNotAllowed {
                 scheme: "udpsvr",

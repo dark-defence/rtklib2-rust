@@ -210,13 +210,16 @@ fn udp_unused_directions_and_factory_guards() {
     assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
     for (path, direction, expected) in [
         (
-            StreamPath::UdpServer { port: 0 },
+            StreamPath::UdpServer {
+                address: Ipv4Addr::LOCALHOST,
+                port: 0,
+            },
             Direction::Output,
             "udpsvr",
         ),
         (
             StreamPath::UdpClient {
-                host: "::1".to_owned(),
+                host: "127.0.0.1".to_owned(),
                 port: 9,
             },
             Direction::Input,
