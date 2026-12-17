@@ -160,7 +160,8 @@ impl Collected {
     /// Takes the codes and the kinds of one epoch. C: the loops of `scan_file`
     /// (`src/convrnx.c:779-802`): a satellite of a system that is not in the options is
     /// skipped; a code is new when the system has fewer than 32 codes; a kind is set by a
-    /// value that is not 0.
+    /// value that is not 0. With the option `half_cycle` the signals of each satellite also
+    /// update the half-cycle spans after the code loop (`src/convrnx.c:805-808`).
     fn take_epoch(&mut self, epoch: &ObsEpoch, systems: &[System], format: InputFormat) {
         for satellite in &epoch.satellites {
             let system = satellite.satellite.system();
