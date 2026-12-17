@@ -454,4 +454,133 @@ mod tests {
         assert!(script.accepted.borrow().is_empty());
         assert_eq!(status.state(), StreamState::Error);
     }
+
+    #[test]
+    fn udp_output_expiry_keeps_next_packet_usable() {
+        for first in [b"lost packet".as_slice(), b""] {
+            let script = Script::new([Err(io::ErrorKind::WouldBlock.into()), Ok(4)]);
+            script.late_wake.set(Duration::from_secs(1));
+            let mut status = Status::default();
+            assert_eq!(script.write(&mut status, first).unwrap(), 0);
+            assert_eq!(status.message().as_deref(), Some("write timeout"));
+            assert!(!status.failure.is_set());
+            assert_eq!(status.state(), StreamState::Connected);
+            script
+                .deadline
+                .set(script.now.get() + Duration::from_secs(1));
+            assert_eq!(script.write(&mut status, b"next").unwrap(), 4);
+            assert_eq!(*script.accepted.borrow(), [b"next".to_vec()]);
+            assert_eq!(status.message(), None);
+            assert!(!status.failure.is_set());
+        }
+    }
+
+    #[test]
+    fn udp_fatal_errors_keep_first_failure_without_more_io() {
+        for kind in [io::ErrorKind::BrokenPipe, io::ErrorKind::PermissionDenied] {
+            let mut status = Status::default();
+            status
+                .complete(Err(io_error(kind, "first UDP failure")))
+                .unwrap_err();
+            let script = Script::new([]);
+            let Err(Error::Io(error)) = script.write(&mut status, b"no send") else {
+                panic!("expected kept failure");
+            };
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.to_string(), "first UDP failure");
+            assert!(script.attempts.borrow().is_empty());
+            assert_eq!(status.message().as_deref(), Some("first UDP failure"));
+            assert_eq!(status.state(), StreamState::Error);
+        }
+        let mut server = UdpServerStream::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        server
+            .status
+            .complete(Err(io_error(io::ErrorKind::Other, "read failure")))
+            .unwrap_err();
+        assert!(server.read(&mut []).is_err());
+        assert_eq!(server.write(b"unused direction").unwrap(), 0);
+    }
+
+    #[test]
+    fn udp_broadcast_option_matches_host_text() {
+        for (host, expected) in [("255.255.255.255", true), ("127.0.0.1", false)] {
+            let client = UdpClientStream::new(host, 9, &StreamOptions::default()).unwrap();
+            assert_eq!(client.socket.broadcast().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn udp_client_uses_first_ipv4() {
+        let addresses = [
+            "[::1]:1".parse().unwrap(),
+            "127.0.0.2:2".parse().unwrap(),
+            "127.0.0.3:3".parse().unwrap(),
+        ];
+        assert_eq!(
+            SocketAddr::V4(first_ipv4(&addresses).unwrap()),
+            addresses[1]
+        );
+        assert!(first_ipv4(&addresses[..1]).is_err());
+        assert!(first_ipv4(&[]).is_err());
+        assert!(matches!(
+            UdpClientStream::new("::1", 9, &StreamOptions::default()),
+            Err(Error::Open { .. })
+        ));
+    }
+
+    #[test]
+    fn udp_output_wait_limit_uses_stream_options() {
+        let mut options = StreamOptions::default();
+        for timeout in [
+            options.timeout,
+            None,
+            Some(Duration::ZERO),
+            Some(Duration::from_millis(37)),
+        ] {
+            options.timeout = timeout;
+            let client = UdpClientStream::new("127.0.0.1", 9, &options).unwrap();
+            assert_eq!(
+                client.wait_limit,
+                timeout
+                    .filter(|value| !value.is_zero())
+                    .unwrap_or(Duration::from_secs(10))
+            );
+        }
+        options.timeout = Some(Duration::from_millis(500));
+        let checked = options.clone().checked();
+        assert_eq!(
+            UdpClientStream::new("127.0.0.1", 9, &checked)
+                .unwrap()
+                .wait_limit,
+            Duration::from_secs(1)
+        );
+        options.timeout = Some(Duration::MAX);
+        let Err(Error::Io(error)) = UdpClientStream::new("invalid host@[]", 9, &options) else {
+            panic!("timeout must fail before lookup");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        options.timeout = Some(Duration::from_secs(1));
+        let epoch = rtklib2_core::time::Time::from_parts(0, 0.0).unwrap();
+        options.clock = crate::clock::Clock::manual(epoch, 0);
+        let mut client = UdpClientStream::new("127.0.0.1", 9, &options).unwrap();
+        let now = Cell::new(Instant::now());
+        let deadline = now.get() + client.wait_limit;
+        assert_eq!(
+            client
+                .status
+                .write_before(
+                    b"clock independent",
+                    || Ok(deadline),
+                    |_| {
+                        options.clock.set(epoch + 1_000_000.0);
+                        Err(io::ErrorKind::WouldBlock.into())
+                    },
+                    || now.get(),
+                    |pause| now.set(now.get() + pause),
+                )
+                .unwrap(),
+            0
+        );
+        assert_eq!(now.get(), deadline);
+    }
 }
