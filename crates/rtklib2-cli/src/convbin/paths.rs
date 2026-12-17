@@ -74,6 +74,16 @@ pub(super) fn output_names(
     })
 }
 
+/// Adds `_` only when output and input texts are equal (C `openfile`,
+/// `src/convrnx.c` line 901). File identity is checked by the caller afterward.
+pub(super) fn with_suffix(name: &str, input_path: &str) -> String {
+    if name == input_path {
+        format!("{name}_")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// A matched file name that is not UTF-8, as lossy path text.
 #[derive(Debug)]
 pub(super) struct ExpandError(pub(super) String);
@@ -131,6 +141,14 @@ fn path_text(folder: &str, name: &std::ffi::OsStr) -> Result<String, ExpandError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C `openfile`, line 901: the comparison is by text, before file identity.
+    #[test]
+    fn suffix_when_texts_are_equal() {
+        assert_eq!(with_suffix("log.ubx", "log.ubx"), "log.ubx_");
+        assert_eq!(with_suffix("./log.ubx", "log.ubx"), "./log.ubx");
+        assert_eq!(with_suffix("x.obs", "*.ubx"), "x.obs");
+    }
 
     /// Expected names by hand from C `convbin`, lines 199-294.
     #[test]

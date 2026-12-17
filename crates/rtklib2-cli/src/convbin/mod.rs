@@ -30,7 +30,8 @@
 //!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
 //!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
 //!   1415). Messages that C does not have: `input format not supported: <name>`,
-//!   `input file name is not UTF-8 text: <path>`,
+//!   `input file name is not UTF-8 text: <path>`, `output names an input file:
+//!   <path>`, `two outputs name one file: <path> <path>`,
 //!   `file write error: <path>: <error>`, `file remove error: <path>`, the texts of
 //!   library errors, and the option errors of KD-CB1.
 //! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
@@ -43,13 +44,18 @@
 //!   drops matches above 1024 without a message (`MAXEXFILE`, `src/rtklib.h` line
 //!   275). Without `-r`, the first file in byte order gives the format; C takes
 //!   the first file in system order (line 644, `expath` with `nmax` 1).
-//! - KD-CB5: after an open error the outputs opened before stay empty; C wrote their
-//!   headers (lines 906-912). A write error stops the run with exit code 1 (KD-CW2 of
+//! - KD-CB5: before any output is opened, one that names an input or another output
+//!   is refused with exit 1, compared by `rtklib2_stream::file::same_file`. C compares
+//!   output text only with input text (`src/convrnx.c` line 901): it empties an input
+//!   named by another text or writes two outputs into one file. After an open error
+//!   the outputs opened before stay empty; C wrote their headers (lines 906-912).
+//!   A write error stops the run with exit code 1 (KD-CW2 of
 //!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
 //!   an empty output prints a line and the run goes on; C ignores it (line 1430).
 //! - KD-CB6: an output with no record is removed by the name of the file that was
-//!   written. C removes the name text before the keywords (`src/convrnx.c` lines
-//!   1429-1431): it leaves the empty files whose names have keywords (with `-c` and
+//!   written, after keywords and the `_`; input is never removed. C removes the
+//!   name text before keywords (`src/convrnx.c` lines 1429-1431): it leaves empty
+//!   files whose names have keywords (with `-c` and
 //!   version 2: the GLONASS, QZSS, Galileo, BeiDou and NavIC files), and it removes
 //!   the input when an empty output took the name of the input with `_`.
 
@@ -68,6 +74,7 @@ use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 use rtklib2_formats::rinex::{NavFileKind, run_date_text};
 use rtklib2_stream::clock::system_time;
+use rtklib2_stream::file::same_file;
 
 use args::{Command, Format, FormatError, OUTPUT_COUNT};
 
@@ -328,8 +335,22 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     keywords.time = config.options.start.or(scanned.first_time());
     for name in &mut names {
         match replace_keywords(name, &keywords) {
-            Ok(path) => *name = path,
+            Ok(path) => *name = paths::with_suffix(&path, &input_path),
             Err(_) => return fail(&format!("no time for output path: {name}")),
+        }
+    }
+    for (index, name) in names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| !name.is_empty())
+    {
+        if inputs.iter().any(|input| same_file(name, input.name())) {
+            return fail(&format!("output names an input file: {name}"));
+        }
+        for earlier in names[..index].iter().filter(|name| !name.is_empty()) {
+            if same_file(earlier, name) {
+                return fail(&format!("two outputs name one file: {earlier} {name}"));
+            }
         }
     }
     let mut files = match open_outputs(&names) {
@@ -360,6 +381,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     // Closes the files before they are removed.
     drop(files);
     let by_output = counts_by_output(&counts, &open);
+    // Only opened outputs are removed, with their final keyword and suffix text.
     for (index, name) in names.iter().enumerate() {
         if open[index] && by_output[index] == 0 && std::fs::remove_file(name).is_err() {
             crate::say(&format!("file remove error: {name}"));
