@@ -274,3 +274,40 @@ fn decoder_quantized_spp_and_position_text_equal_c() {
     }
 }
 
+// Source-invariant property, separate from recorded C expected values above.
+#[test]
+fn decoder_full_and_primary_epochs_give_identical_spp() {
+    use rtklib2_core::spp::{Spp, SppOptions};
+    let nav = common::gmsd7_navigation();
+    for (text, successes, changed) in [("", 242, 0), ("-GL2X -RL1P", 242, 242), ("-GL1W", 0, 242)] {
+        let mut options = SppOptions::default();
+        options.systems = rtk_harness::navsys_systems(61);
+        let mut full = Spp::new(options.clone());
+        let mut primary = Spp::new(options.clone());
+        let mut best = Spp::new(options);
+        let mut count = 0;
+        let mut best_changes = 0;
+        let mut best_successes = 0;
+        for epoch in epochs(&common::read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3"), text) {
+            let mut projected = epoch.clone();
+            for satellite in &mut projected.satellites {
+                satellite
+                    .signals
+                    .retain(|s| s.source_slot.is_some_and(|slot| slot < 4));
+            }
+            let result = full.solve(&epoch, &nav);
+            assert_eq!(result, primary.solve(&projected, &nav));
+            count += usize::from(result.is_ok());
+            let mut explicit_best = epoch;
+            explicit_best.code_selection = None;
+            let best_result = best.solve(&explicit_best, &nav);
+            best_successes += usize::from(best_result.is_ok());
+            best_changes += usize::from(
+                result.as_ref().map(|s| s.position) != best_result.as_ref().map(|s| s.position),
+            );
+        }
+        assert_eq!(count, successes);
+        assert_eq!(best_successes, 242);
+        assert_eq!(best_changes, changed);
+    }
+}

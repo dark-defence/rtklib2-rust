@@ -29,7 +29,7 @@ use rtklib2_core::spp::{Spp, SppOptions};
 use rtklib2_core::time::Time;
 
 use super::halfc::HalfCycles;
-use super::input::{InputStream, slot};
+use super::input::InputStream;
 use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
 use super::sbas::{SbasState, convert_sbas};
@@ -958,5 +958,73 @@ mod tests {
         assert_eq!(chosen.toe, t1 + 1800.0);
     }
 
-
+    // Recorded C native attempts and header, commands.txt: Decoder slots and positioning.
+    // ReplayStore retains actual decoder navigation; each attempt starts at zero as C.
+    #[test]
+    fn decoder_native_position_equals_c() {
+        use crate::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output, Rtcm3Reader};
+        let expected = include_str!("../../../../testdata/reference/decoder_slots/native.txt");
+        assert_eq!(
+            expected
+                .lines()
+                .map(|line| line.split_whitespace().next().unwrap())
+                .collect::<Vec<_>>(),
+            ["default", "code_options", "absent_code"]
+        );
+        for line in expected.lines() {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let text = match fields[0] {
+                "default" => "",
+                "code_options" => "-GL2X -RL1P",
+                "absent_code" => "-GL1W",
+                _ => unreachable!(),
+            };
+            let calls: usize = fields[1].parse().unwrap();
+            let errors: usize = fields[2].parse().unwrap();
+            let position: [f64; 3] = std::array::from_fn(|i| fields[i + 3].parse().unwrap());
+            let mut reader = Rtcm3Reader::new();
+            reader.push(include_bytes!(
+                "../../../../testdata/rtcm/GMSD7_20121014_bdt.rtcm3"
+            ));
+            let mut decoder = Rtcm3Decoder::new();
+            decoder.set_time(Time::from_calendar([2012.0, 10.0, 13.0, 23.0, 59.0, 44.0]).unwrap());
+            decoder.set_options(Rtcm3Options::from_options(text).unwrap());
+            let mut store = ReplayStore::default();
+            let mut attempts = 0;
+            let mut solved = None;
+            while let Some(frame) = reader.next_frame() {
+                match decoder.decode_frame(&frame).unwrap() {
+                    Rtcm3Output::Navigation(event) => {
+                        store.take(event);
+                    }
+                    Rtcm3Output::Epoch(epoch) => {
+                        attempts += 1;
+                        let mut options = SppOptions::default();
+                        options.systems = ALL.to_vec();
+                        if let Ok(solution) = Spp::new(options).solve(&epoch, &store.navigation()) {
+                            solved = Some(solution);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(attempts, calls, "{}: C native attempts", fields[0]);
+            assert_eq!(
+                solved.is_none(),
+                errors == calls,
+                "{}: C native result",
+                fields[0]
+            );
+            if let Some(solution) = solved {
+                // C header %.4f, rinex.c:2324-2325: existing 1e-4 m print bound.
+                for (value, c_value) in solution.position.iter().zip(position) {
+                    assert!(
+                        (value - c_value).abs() <= 1e-4,
+                        "C native header coordinate"
+                    );
+                }
+            }
+        }
+    }
 }
