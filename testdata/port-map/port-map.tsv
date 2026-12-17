@@ -1,12 +1,12 @@
 c_file	line	function	area	status	rust	check	note	api
-app/consapp/convbin/convbin.c	178	printhelp	RINEX writing, convbin	Planned				
-app/consapp/convbin/convbin.c	185	showmsg	RINEX writing, convbin	Planned				
-app/consapp/convbin/convbin.c	193	convbin	RINEX writing, convbin	Planned				
-app/consapp/convbin/convbin.c	321	setmask	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/obstypes.rs::SignalMask		no test checks it against C: the tokens of -mask and -nomask	
-app/consapp/convbin/convbin.c	345	setglofcn	RINEX writing, convbin	Planned			option --glofcn	
+app/consapp/convbin/convbin.c	178	printhelp	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/args.rs::HELP_TEXT		help text of the options of this program; missing: options -tr -ot -ol -trace, formats other than ubx; no test checks it against C: help text	
+app/consapp/convbin/convbin.c	185	showmsg	RINEX writing, convbin	Done	crates/rtklib2-cli/src/convbin/mod.rs::show	crates/rtklib2-cli/tests/convbin.rs::errors_equal_c crates/rtklib2-cli/tests/convbin.rs::public_runs_equal_c		
+app/consapp/convbin/convbin.c	193	convbin	RINEX writing, convbin	Done	crates/rtklib2-cli/src/convbin/paths.rs::output_names crates/rtklib2-cli/src/convbin/mod.rs::run	crates/rtklib2-cli/tests/convbin.rs::default_names_equal_c		
+app/consapp/convbin/convbin.c	321	setmask	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/obstypes.rs::SignalMask	crates/rtklib2-cli/tests/convbin.rs::signal_mask_equals_c		
+app/consapp/convbin/convbin.c	345	setglofcn	RINEX writing, convbin	Done	crates/rtklib2-cli/src/convbin/args.rs::glonass_channels	crates/rtklib2-cli/tests/convbin.rs::glonass_channels_equal_c	no C check for: more than 32 entries, a number with text after it (unit tests only)	
 app/consapp/convbin/convbin.c	379	get_filetime	RINEX writing, convbin	Planned				
-app/consapp/convbin/convbin.c	425	cmdopts	RINEX writing, convbin	Planned				
-app/consapp/convbin/convbin.c	675	main	RINEX writing, convbin	Planned				
+app/consapp/convbin/convbin.c	425	cmdopts	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/args.rs::parse	crates/rtklib2-cli/tests/convbin.rs::public_runs_equal_c crates/rtklib2-cli/tests/convbin.rs::default_names_equal_c	missing: options -tr -ot -ol -trace, formats other than ubx (by -r and by the file extension)	
+app/consapp/convbin/convbin.c	675	main	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/mod.rs::run	crates/rtklib2-cli/tests/convbin.rs::errors_equal_c	missing: trace file (option -trace)	
 app/consapp/pos2kml/pos2kml.c	49	printhelp	Solution reading and export	New				
 app/consapp/pos2kml/pos2kml.c	56	main	Solution reading and export	New				
 app/consapp/rnx2rtkp/rnx2rtkp.c	81	showmsg	Post-processing (rnx2rtkp)	New				
@@ -122,7 +122,7 @@ src/convrnx.c	707	dump_halfc	RINEX writing, convbin	Out			stub in C: the trace l
 src/convrnx.c	730	resolve_halfc	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/halfc.rs::resolve	crates/rtklib2-formats/tests/convert_halfc.rs::public_half_cycles_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_halfc	known difference KD-CW4 (module doc of convert/write.rs): a signal with no phase keeps no phase where C writes 0.5 or -0.5 cycles; the checks compare these fields with the C file of the same run without the option; no C check for: part of the branches	
 src/convrnx.c	756	scan_file	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan crates/rtklib2-formats/tests/convert_obstypes.rs::local_convert_obstypes	missing: station list; no C check for: part of the branches	
 src/convrnx.c	871	write_header	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::write_headers	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: the headers of the GLONASS, Galileo, QZSS, BeiDou and NavIC files	
-src/convrnx.c	886	openfile	RINEX writing, convbin	Planned				
+src/convrnx.c	886	openfile	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/mod.rs::open_outputs	crates/rtklib2-cli/tests/convbin.rs::output_named_as_input_gets_suffix crates/rtklib2-cli/tests/convbin.rs::keyword_names_equal_c crates/rtklib2-cli/tests/convbin.rs::open_error_equals_c	missing: the header in the files opened before an open error (KD-CB5 of crates/rtklib2-cli/src/convbin/mod.rs)	
 src/convrnx.c	917	closefile	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no test checks it against C: flush at the end; the header has its final values at the first write (pass 1), so there is no rewrite	
 src/convrnx.c	935	outrnxevent	RINEX writing, convbin	Planned			dump_stas is not named; outrnxevent is ported as outrinexevent	
 src/convrnx.c	1001	save_slips	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::save_slips	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	no C check for: slots other than 0	
@@ -133,9 +133,9 @@ src/convrnx.c	1038	convobs	RINEX writing, convbin	Partly	crates/rtklib2-formats/
 src/convrnx.c	1100	convnav	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/write.rs::convert_navigation	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write	no C check for: part of the branches	
 src/convrnx.c	1194	convsbs	SBAS	Done	crates/rtklib2-formats/src/convert/sbas.rs::convert_sbas	crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_write crates/rtklib2-formats/tests/convert_scan.rs::public_sbas_messages_before_the_first_epoch_equal_c	no C check for: part of the branches	
 src/convrnx.c	1243	setopt_apppos	RINEX writing, convbin	Done	crates/rtklib2-formats/src/convert/scan.rs::approx_position	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::local_convert_scan crates/rtklib2-formats/tests/convert_scan.rs::public_approx_position_with_sbas_equals_c	no C check for: part of the branches	
-src/convrnx.c	1260	showstat	RINEX writing, convbin	Planned				
-src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan crates/rtklib2-formats/src/convert/write.rs::write_rinex	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c	missing: opening and removal of the output files, keywords and wildcards of the input path, count of decoder errors; no C check for: more than one input	
-src/convrnx.c	1465	convrnx	RINEX writing, convbin	Planned				yes
+src/convrnx.c	1260	showstat	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/mod.rs::status_line	crates/rtklib2-cli/tests/convbin.rs::public_runs_equal_c crates/rtklib2-cli/tests/convbin.rs::time_marks_equal_c	missing: count of decoder errors E= (KD-CB3 of crates/rtklib2-cli/src/convbin/mod.rs)	
+src/convrnx.c	1287	convrnx_s	RINEX writing, convbin	Partly	crates/rtklib2-formats/src/convert/scan.rs::scan crates/rtklib2-formats/src/convert/write.rs::write_rinex crates/rtklib2-cli/src/convbin/mod.rs::run	crates/rtklib2-formats/tests/convert_scan.rs::public_headers_equal_c crates/rtklib2-formats/tests/convert_scan.rs::public_files_equal_c crates/rtklib2-cli/tests/convbin.rs::wildcard_inputs_equal_c crates/rtklib2-cli/tests/convbin.rs::keyword_names_equal_c	missing: count of decoder errors, status lines while it reads, time of an RTCM input (trtcm); removal of empty outputs: KD-CB6 of crates/rtklib2-cli/src/convbin/mod.rs	
+src/convrnx.c	1465	convrnx	RINEX writing, convbin	Partly	crates/rtklib2-cli/src/convbin/mod.rs::run crates/rtklib2-formats/src/convert/scan.rs::scan	crates/rtklib2-cli/tests/convbin.rs::public_runs_equal_c	missing: sessions by time unit (tunit; convbin never sets it)	yes
 src/datum.c	22	cmpprm	Earth models, geoid, datums	New				
 src/datum.c	28	searchprm	Earth models, geoid, datums	New				
 src/datum.c	47	dlatdlon	Earth models, geoid, datums	New				
@@ -1250,7 +1250,7 @@ src/rtkcmn.c	3224	savenav	Real-time server, rtkrcv	New			navigation data file of
 src/rtkcmn.c	3279	freeobs	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtkcmn.c	3293	freenav	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtkcmn.c	3309	execcmd	Common utilities	New			starts outside programs; execcmd is also used by the FTP stream	yes
-src/rtkcmn.c	3342	expath	Common utilities	Planned				yes
+src/rtkcmn.c	3342	expath	Common utilities	Partly	crates/rtklib2-cli/src/convbin/paths.rs::expand	crates/rtklib2-cli/tests/convbin.rs::wildcard_inputs_equal_c crates/rtklib2-cli/tests/convbin.rs::default_names_equal_c	missing: the rule of C on Windows (KD-CB4 of crates/rtklib2-cli/src/convbin/mod.rs)	yes
 src/rtkcmn.c	3407	mkdir_r	Common utilities	Out			replaced by Rust means: std::fs::create_dir_all; the callers must create the folder	
 src/rtkcmn.c	3453	createdir	Common utilities	Out			replaced by Rust means: std::fs::create_dir_all; the callers must create the folder	yes
 src/rtkcmn.c	3466	repstr	Common utilities	Done	crates/rtklib2-formats/src/keywords.rs::replace_keywords	crates/rtklib2-formats/src/keywords.rs::utest2_reppath	the text replacement is inside replace_keywords; no C check for: a replacement text that holds its own pattern (unit tests only)	
