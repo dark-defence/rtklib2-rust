@@ -164,6 +164,65 @@ fn ubx_file_fragments_and_rejected_frames_equal_c() {
     }
 }
 
+/// u4 prefix excluded by -ts: whole observations, aligned C XYZ and nine navigation
+/// records. Complete C oracle composition belongs to convbin::ubx_u4_split_files.
+#[test]
+fn ubx_window_split_equals_aligned_c() {
+    let bytes = common::read_bytes("raw/ubx_20080526.ubx");
+    let (obs, nav) = convbin::ubx_u4_split_files();
+    let obs = convbin::with_input_comments(&obs, &["p1.ubx"]);
+    let nav = convbin::with_input_comments(&nav, &["p1.ubx"]);
+    for cut in [36961, 36965] {
+        let dir = TempDir::new(&format!("ubx-window-{cut}"));
+        let pieces = convbin::ubx_fragments(&bytes, &[cut]);
+        for (i, piece) in pieces.iter().enumerate() {
+            std::fs::write(dir.file(&format!("p{i}.ubx")), piece).unwrap();
+        }
+        let (exit, stdout, stderr) = run_convbin(
+            &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.03",
+                "-ts",
+                "2008/05/26",
+                "06:00:00",
+                "-span",
+                "0.05",
+                "-tt",
+                "0.01",
+                "-y",
+                "S",
+                "-o",
+                "x.obs",
+                "-n",
+                "x.nav",
+                "*.ubx",
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(0), "cut {cut}: {stderr}");
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("O=180 N=9"), "cut {cut}: {stderr}");
+        assert_text_equals_c("-o", &dir.file("x.obs"), &obs);
+        assert_text_equals_c("-n", &dir.file("x.nav"), &nav);
+        let written = std::fs::read_to_string(dir.file("x.obs")).unwrap();
+        assert_eq!(
+            rtklib2_formats::rinex::read_obs(written.as_bytes())
+                .unwrap()
+                .epochs
+                .len(),
+            180
+        );
+        for (i, piece) in pieces.iter().enumerate() {
+            assert_eq!(
+                std::fs::read(dir.file(&format!("p{i}.ubx"))).unwrap(),
+                *piece
+            );
+        }
+    }
+}
+
 /// Immediate entries in byte order, including folders.
 fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = std::fs::read_dir(folder)

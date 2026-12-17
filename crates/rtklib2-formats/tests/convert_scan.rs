@@ -180,6 +180,12 @@ fn check_ubx_framing(names: &[&str]) {
         assert_eq!(written.counts.observation, 242, "{} write count", case.name);
         assert_eq!(epochs.epochs.len(), 242, "{} parsed count", case.name);
         assert_eq!(
+            written.counts.navigation,
+            [22],
+            "{} navigation count",
+            case.name
+        );
+        assert_eq!(
             obs_file_difference(&written.observation, &expected_obs),
             None,
             "{} observations",
@@ -240,6 +246,71 @@ fn public_ubx_other_framing_cases_equal_c() {
         "bad_checksum",
         "bad_length",
     ]);
+}
+
+/// Cuts within first in-window RAW frame: preceding input has complete messages
+/// before -ts only. Suffix replay excludes those messages. u3 uses whole C output;
+/// u4 header/navigation use aligned C split (convbin::ubx_u4_split_files).
+#[test]
+fn public_ubx_window_fragments_equal_c() {
+    let bytes = common::read_bytes("raw/ubx_20080526.ubx");
+    for (options, cut, stem, count, nav_count, expected) in [
+        (
+            u3_options(),
+            4965,
+            "u3",
+            115,
+            18,
+            (
+                stored_text("ubx_20080526_u3.obs"),
+                stored_text("ubx_20080526_u3.nav"),
+            ),
+        ),
+        (
+            u4_options(),
+            36965,
+            "u4",
+            180,
+            9,
+            convbin::ubx_u4_split_files(),
+        ),
+    ] {
+        let pieces: Vec<_> = convbin::ubx_fragments(&bytes, &[cut])
+            .into_iter()
+            .map(Bytes)
+            .collect();
+        let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
+        let result = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+        let (obs, nav) = header_texts(&result);
+        let expected_obs = convbin::with_input_comments(&expected.0, &["cut.ubx"]);
+        let expected_nav = convbin::with_input_comments(&expected.1, &["cut.ubx"]);
+        assert_c_header(stem, &obs, &expected_obs);
+        assert_c_header(stem, &nav, &expected_nav);
+        let written = written_files_of(&inputs, &options, &[NavFileKind::Mixed], false);
+        assert_eq!(written.counts.observation, count, "{stem} count");
+        assert_eq!(
+            written.counts.navigation,
+            [nav_count],
+            "{stem} navigation count"
+        );
+        assert_eq!(
+            rtklib2_formats::rinex::read_obs(written.observation.as_bytes())
+                .unwrap()
+                .epochs
+                .len(),
+            count
+        );
+        assert_eq!(
+            obs_file_difference(&written.observation, &expected_obs),
+            None,
+            "{stem} observations"
+        );
+        assert_eq!(
+            nav_file_difference(&written.navigation[0], &expected_nav),
+            None,
+            "{stem} navigation"
+        );
+    }
 }
 
 /// u7: u4 with the SBAS satellite 129 excluded (`-x S29`; `satid2no` adds 100,
