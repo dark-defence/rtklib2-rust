@@ -247,4 +247,125 @@ mod tests {
         let again = &spans(&lists, 5)[0];
         assert_eq!((again.start, again.end), (at(5.0), at(5.0)));
     }
+
+    /// Lists with one span of G05 L1 C from 100 s to 104 s, resolved by `end_lli` at 105 s.
+    fn resolved(prn: u8, end_lli: u8) -> HalfCycles {
+        let mut lists = HalfCycles::default();
+        let phase = Some(1000.0);
+        feed(&mut lists, prn, 100.0, phase, LLI_HALFC);
+        feed(&mut lists, prn, 104.0, phase, LLI_HALFC);
+        feed(&mut lists, prn, 105.0, phase, end_lli);
+        lists
+    }
+
+    fn epoch(seconds: f64, prn: u8, signals: Vec<SignalObs>) -> ObsEpoch {
+        ObsEpoch {
+            time: at(seconds),
+            satellites: vec![SatObs {
+                satellite: gps(prn),
+                signals,
+            }],
+            code_selection: None,
+        }
+    }
+
+    /// Resolves one L1 C signal of G05 and gives its phase and LLI.
+    fn corrected(
+        lists: &HalfCycles,
+        seconds: f64,
+        phase: Option<f64>,
+        lli: u8,
+    ) -> (Option<f64>, u8) {
+        let mut data = epoch(seconds, 5, vec![signal(Code::L1C, phase, lli)]);
+        lists.resolve(FORMAT, &mut data);
+        let signal = &data.satellites[0].signals[0];
+        (signal.phase, signal.lli)
+    }
+
+    #[test]
+    fn resolve_uses_the_window_with_dttol() {
+        let phase = Some(1000.0);
+        let added = resolved(5, LLI_HALFA);
+        // the window is inclusive with 0.025 s on both sides (lines 740-741)
+        for (seconds, want) in [
+            (99.97, 1000.0),
+            (99.98, 1000.5),
+            (104.02, 1000.5),
+            (104.03, 1000.0),
+        ] {
+            assert_eq!(
+                corrected(&added, seconds, phase, 0).0,
+                Some(want),
+                "{seconds}"
+            );
+        }
+        assert_eq!(
+            corrected(&resolved(5, LLI_HALFS), 102.0, phase, 0).0,
+            Some(999.5)
+        );
+        assert_eq!(corrected(&resolved(5, 0), 102.0, phase, 0).0, phase);
+        // a span that is not resolved corrects nothing (line 739)
+        let open = resolved(5, LLI_HALFC);
+        assert_eq!(corrected(&open, 102.0, phase, 0).0, phase);
+    }
+
+    #[test]
+    fn resolve_clears_the_half_cycle_bits() {
+        let phase = Some(1000.0);
+        let all = LLI_SLIP | LLI_HALFC | LLI_HALFA | LLI_HALFS | 0x04;
+        // in the window of a resolved span: line 749 clears 0x02, line 751 clears 0x40, 0x80
+        let added = resolved(5, LLI_HALFA);
+        assert_eq!(corrected(&added, 102.0, phase, all).1, LLI_SLIP | 0x04);
+        // a span with no change (state 4) clears the bit too, the phase stays
+        let kept = resolved(5, 0);
+        assert_eq!(corrected(&kept, 102.0, phase, LLI_HALFC), (phase, 0));
+        // outside the window and with an open span 0x02 stays; 0x40 and 0x80 go
+        assert_eq!(
+            corrected(&added, 200.0, phase, all).1,
+            LLI_SLIP | LLI_HALFC | 0x04
+        );
+        let open = resolved(5, LLI_HALFC);
+        assert_eq!(
+            corrected(&open, 102.0, phase, all).1,
+            LLI_SLIP | LLI_HALFC | 0x04
+        );
+        // a satellite with no list loses 0x40 and 0x80 only
+        let mut data = epoch(102.0, 9, vec![signal(Code::L2W, phase, all)]);
+        added.resolve(FORMAT, &mut data);
+        assert_eq!(
+            data.satellites[0].signals[0].lli,
+            LLI_SLIP | LLI_HALFC | 0x04
+        );
+    }
+
+    #[test]
+    fn each_slot_has_its_own_list() {
+        let mut lists = resolved(5, LLI_HALFA);
+        // GPS L2 W is slot 1: no list, so no correction at the same time
+        let phase = Some(500.0);
+        let both = vec![
+            signal(Code::L1C, phase, 0),
+            signal(Code::L2W, phase, LLI_HALFC),
+        ];
+        let mut data = epoch(102.0, 5, both);
+        lists.resolve(FORMAT, &mut data);
+        let phases: Vec<_> = data.satellites[0].signals.iter().map(|s| s.phase).collect();
+        assert_eq!(phases, [Some(500.5), phase]);
+        assert_eq!(data.satellites[0].signals[1].lli, LLI_HALFC);
+        // a signal of slot 1 starts its own list
+        let satellite = SatObs {
+            satellite: gps(5),
+            signals: vec![signal(Code::L2W, phase, 0)],
+        };
+        lists.update(FORMAT, at(106.0), &satellite);
+        assert_eq!(lists.spans.len(), 2);
+        assert_eq!(lists.spans[&(gps(5), 1)].len(), 1);
+    }
+
+    #[test]
+    fn a_signal_without_phase_keeps_no_phase() {
+        let added = resolved(5, LLI_HALFA);
+        // C adds 0.5 to a phase of 0.0 here (line 744); the bit is cleared as in C
+        assert_eq!(corrected(&added, 102.0, None, LLI_HALFC), (None, 0));
+    }
 }
