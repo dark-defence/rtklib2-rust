@@ -1,0 +1,35 @@
+     3.04           OBSERVATION DATA    M: Mixed            RINEX VERSION / TYPE
+CONVBIN EX 2.5.1                        20261217 160029 UTC PGM / RUN BY / DATE 
+format: u-blox UBX                                          COMMENT             
+options: -MULTICODE                                         COMMENT             
+log: choice.ubx                                             COMMENT             
+                                                            MARKER NAME         
+                                                            MARKER NUMBER       
+                                                            MARKER TYPE         
+                                                            OBSERVER / AGENCY   
+                                                            REC # / TYPE / VERS 
+                                                            ANT # / TYPE        
+        0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
+        0.0000        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+G    8 C2S L2S D2S S2S C5Q L5Q D5Q S5Q                      SYS / # / OBS TYPES 
+E    8 C1B L1B D1B S1B C7I L7I D7I S7I                      SYS / # / OBS TYPES 
+J    8 C1Z L1Z D1Z S1Z C2S L2S D2S S2S                      SYS / # / OBS TYPES 
+  2018    05    06    00    01   40.0000000     GPS         TIME OF FIRST OBS   
+  2018    05    06    00    01   41.0000000     GPS         TIME OF LAST OBS    
+G L2S  0.00000                                              SYS / PHASE SHIFT   
+G L5Q  0.00000                                              SYS / PHASE SHIFT   
+E L1B                                                       SYS / PHASE SHIFT   
+E L7I                                                       SYS / PHASE SHIFT   
+J L1Z  0.00000                                              SYS / PHASE SHIFT   
+J L2S                                                       SYS / PHASE SHIFT   
+  0                                                         GLONASS SLOT / FRQ #
+ C1C    0.000 C1P    0.000 C2C    0.000 C2P    0.000        GLONASS COD/PHS/BIS 
+                                                            END OF HEADER       
+> 2018 05 06 00 01 40.0000000  0  5                     
+G05  20000000.000   100000000.000       -1000.000          45.000                                                                  
+E23  20000001.000   100000001.000       -1001.000          45.000                                                                  
+E24                                                                  20000002.000   100000002.000       -1002.000          45.000  
+J02                                                                  20000003.000   100000003.000       -1003.000          45.000  
+J03  20000004.000   100000004.000       -1004.000          45.000                                                                  
+> 2018 05 06 00 01 41.0000000  0  1                     
+G09                                                                  20001001.000   100000101.0001      -1001.000          45.000  
