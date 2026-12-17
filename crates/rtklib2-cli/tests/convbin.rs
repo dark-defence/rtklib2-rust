@@ -764,7 +764,7 @@ fn time_marks_equal_c() {
 
 /// C run u8 keeps an empty navigation output in a read-only folder. Its bytes and
 /// status match C; the removal message follows KD-CB5 of `../src/convbin/mod.rs`.
-/// If this user can create a file there (root), only exit code and status are checked.
+/// If user can create a file there (root), check only exit code and status.
 #[cfg(unix)]
 #[test]
 fn removal_failure_keeps_the_file() {
@@ -824,7 +824,8 @@ fn removal_failure_keeps_the_file() {
 struct PublicRun {
     name: &'static str,
     options: &'static [&'static str],
-    /// Output option, stderr label, file name and stored C file (empty: presence only).
+    /// Output option, stderr label, file name and stored C file.
+    /// Empty stored name checks presence only.
     files: &'static [(&'static str, &'static str, &'static str, &'static str)],
     status: &'static str,
 }
