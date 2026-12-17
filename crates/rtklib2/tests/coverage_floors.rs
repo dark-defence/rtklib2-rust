@@ -5,7 +5,8 @@
 //! Without the variable `RTKLIB2_COVERAGE_LCOV` the test checks the form of the file and
 //! its file set only, so it runs in every check job. With the variable (one or more
 //! lcov files made by cargo-llvm-cov, split like a path list) it also checks the measured
-//! lines. Each hit prints as `floors.tsv:<line>: <tag> <text>`. The rules:
+//! lines. Each hit prints as `floors.tsv:<line>: <tag> <text>`; line 0 means a source
+//! file with no row. The rules:
 //!
 //! * C1: the first line is the header `path`, `floor`, `note`.
 //! * C2: each row has 3 fields; rows are sorted by path (byte order); no path twice.
@@ -13,7 +14,8 @@
 //! * C4: the row paths are exactly the `.rs` files below `crates/<crate>/src/` of the
 //!   crates `rtklib2`, `rtklib2-cli`, `rtklib2-core`, `rtklib2-formats` and
 //!   `rtklib2-stream`, without the files that cargo-llvm-cov leaves out by default (a
-//!   folder named `tests` in the path; a file `tests.rs`, `*_tests.rs` or `*-tests.rs`).
+//!   folder named `tests`, `examples` or `benches` in the path; a file `tests.rs`,
+//!   `*_tests.rs` or `*-tests.rs`).
 //! * C5 (lcov given): a row with a number has a record in each lcov file (its `SF:` path
 //!   ends with `/` and the row path) with `LF:` above 0.
 //! * C6 (lcov given): the measured value (100 x LH / LF, the lowest over the lcov files)
@@ -197,12 +199,16 @@ fn check_form(text: &str) -> Vec<String> {
     hits
 }
 
+/// Folders that cargo-llvm-cov 0.9.4 leaves out by default (`src/report.rs`,
+/// `ignore_filename_regex`; `examples` only without `--include-examples`).
+const LEFT_OUT_DIRS: [&str; 3] = ["tests", "examples", "benches"];
+
 /// True for a source file that cargo-llvm-cov leaves out by default: a path with a folder
-/// named `tests`, a file `tests.rs`, `*_tests.rs` or `*-tests.rs`.
+/// of `LEFT_OUT_DIRS`, a file `tests.rs`, `*_tests.rs` or `*-tests.rs`.
 fn left_out_by_the_tool(path: &str) -> bool {
     let mut parts: Vec<&str> = path.split('/').collect();
     let name = parts.pop().unwrap_or_default();
-    parts.contains(&"tests")
+    parts.iter().any(|part| LEFT_OUT_DIRS.contains(part))
         || name == "tests.rs"
         || name.ends_with("_tests.rs")
         || name.ends_with("-tests.rs")
@@ -220,6 +226,12 @@ fn source_files(root: &Path) -> Vec<String> {
             &mut files,
         );
     }
+    rows_needed(files)
+}
+
+/// The walked files `files` that need a row: without the files that the tool leaves out,
+/// sorted.
+fn rows_needed(mut files: Vec<String>) -> Vec<String> {
     files.retain(|path| !left_out_by_the_tool(path));
     files.sort();
     files
@@ -640,6 +652,8 @@ fn file_left_out_by_the_tool_needs_no_row() {
         "crates/a/src/tests.rs",
         "crates/a/src/x_tests.rs",
         "crates/a/src/x-tests.rs",
+        "crates/a/src/examples/x.rs",
+        "crates/a/src/benches/x.rs",
     ] {
         assert!(left_out_by_the_tool(path), "{path}");
     }
@@ -661,6 +675,16 @@ fn file_left_out_by_the_tool_needs_no_row() {
     assert_eq!(
         hits,
         vec!["floors.tsv:0: C4 no row for crates/a/src/b.rs".to_string()]
+    );
+    let walked = vec![
+        "crates/a/src/x_tests.rs".to_string(),
+        "crates/a/src/lib.rs".to_string(),
+        "crates/a/src/tests/x.rs".to_string(),
+        "crates/a/src/b.rs".to_string(),
+    ];
+    assert_eq!(
+        rows_needed(walked),
+        ["crates/a/src/b.rs", "crates/a/src/lib.rs"]
     );
 }
 
