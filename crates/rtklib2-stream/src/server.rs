@@ -20,6 +20,30 @@
 //!   file, and has emptied the earlier outputs when a later output fails its check.
 //!   The port refuses each of these before any open: [`Error::OutputPath`] for an
 //!   output that names the input, [`Error::SameFile`] for two other streams or logs.
+//!   A file path is compared by the name of its open: its time keywords take the
+//!   time of the start, and in the outputs and logs of an input with `::T` the
+//!   start time in the header of the time tag file of that input (C sets its time
+//!   to it at the input open: `src/stream.c` lines 613, 653 and 733). The file
+//!   `<name>.tag` is compared too: of an input with `::T`, which reads it, and of
+//!   an output or log, which makes it with `::T` and removes it without (lines
+//!   628-674). A removal clashes only with the files opened before it: a later
+//!   stream or log that names the removed file makes it again, as in C.
+//!   The port refuses such a clash on every system. Where the system lets a
+//!   program remove a file that is open (POSIX systems such as Linux and
+//!   macOS), C removes the file of the earlier stream or log at the open of the
+//!   later one (line 672) while the earlier stream still writes or reads it,
+//!   and the file is gone after the run. A removed `.tag` that is a link to a
+//!   file of the run is refused too, although C removes only the link.
+//!   The names of later swaps (`::S`) are not checked, as in C (`swapfile`,
+//!   `src/stream.c` lines 752-775). When the new name of a swap is another file
+//!   of the run, also the input, the swap empties that file and writes to it;
+//!   the same holds for `<new name>.tag` with `::T`, and without `::T` the swap
+//!   removes that file. The names of one start take one time: the clock read
+//!   once before the check, or for the outputs and logs of an input with `::T`
+//!   the start time in the time tag file of that input. C reads its clock at
+//!   each open (line 733), so when a new second, minute or hour of a time
+//!   keyword comes in the milliseconds between two opens, C names the later
+//!   file by the new one. The check needs every name before the first open.
 //!   The text compare of C stays, on typed paths: `serial://x` and `file://x` clash in
 //!   C and not here, and two serial texts that give the same port and settings (one
 //!   with the default rate, one with the rate written) clash here and not in C. Limits
@@ -35,9 +59,9 @@
 //!   symbolic link whose target does not exist yet by its target text: the open
 //!   follows that link once an earlier open has made a folder on the way. Two names
 //!   of one new file that differ only in letter case or Unicode form on a file system
-//!   that ignores these are not found, and both streams write the one new file. A
-//!   file that another program makes, moves or links between the check and the open
-//!   is not seen.
+//!   that ignores these are not found, and both streams write the one new file, or
+//!   the later one removes it. A file that another program makes, moves or links
+//!   between the check and the open is not seen.
 //! - KD-SV2: a log for a file stream or for standard input or output, a log path
 //!   that is not a file, and a log that cannot open are start errors. C opens no log
 //!   for a file stream (`src/streamsvr.c` line 699), opens any log text as a file
@@ -88,6 +112,33 @@
 //!   rest of it with `sleepms` (line 553): on Windows 1 ms when the rest is under 5 ms
 //!   (`src/rtkcmn.c` line 2072), on other systems not at all when the rest is 0 ms or
 //!   less (line 2075).
+//! - KD-SV7: the time of a block of a replay at an output. An input file with `::T`
+//!   sets the clock to the time of the record that limits each read, except at the end
+//!   tick 4294967295 (`src/stream.c` lines 866-872), and an output with `::S` swaps by
+//!   the time of the clock at its write. C writes each block to the outputs right
+//!   after the read, in one thread (`src/streamsvr.c` lines 507-517). Here each output
+//!   writes in its own thread, a little later: when the input has read the next block
+//!   by then and so moved the clock, a block close to a swap time can go to the next
+//!   file, and its tag record gets a later tick. With a live input the clock is the
+//!   system clock, and the same holds.
+//! - KD-SV8: the start of the threads. Before the threads start, each output whose
+//!   path is a file gets a write of 0 bytes, as in C (`src/streamsvr.c` lines 703-708;
+//!   `str2str` gives every stream a command text, `app/consapp/str2str/str2str.c`
+//!   lines 284 and 307, so C makes this write for each stream). It is the first write
+//!   of the file: the swap check of `::S` starts with it, and a time tag file gets its
+//!   first record, at position 0. After the input and after each output the server
+//!   waits 100 ms, as C (`src/streamsvr.c` line 706), and once more at the end:
+//!   `str2str` gives the C server one stream more than its outputs, a stream of no
+//!   kind (`str2str.c` line 416, `src/streamsvr.c` lines 585-587), and C waits for it
+//!   too; without `-out` the one output of `str2str` is the standard output
+//!   (`str2str.c` lines 375-378). So the first read comes 100 ms times the number of
+//!   outputs plus 2 after the open of the input, as in C, and the first read of a
+//!   replay (`::T`) takes the records of C. A sleep can last longer than asked, here
+//!   and in C alike; then that first read takes more records. C also writes 0 bytes to
+//!   the input and to the outputs of the other kinds, where the write at most starts a
+//!   connection; here they get only the wait. With 4 outputs the stream of no kind of
+//!   C lies past the end of the arrays of `str2str` (`str2str.c` lines 290-296):
+//!   undefined; here it is only the wait.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -96,13 +147,20 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rtklib2_core::time::Time;
+
 use crate::Error;
-use crate::file::{FileId, file_id};
+use crate::file::{FileId, file_id, open_name, tag_name};
+use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
-use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream};
+use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
-const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
+pub(crate) const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
+
+/// The wait after each stream at the start of the threads (C `sleepms(100)`,
+/// `src/streamsvr.c` line 706; KD-SV8).
+pub(crate) const START_WAIT: Duration = Duration::from_millis(100);
 
 /// One stream of the server: its path and the path of its log.
 ///
@@ -217,7 +275,7 @@ impl ServerStatus {
     }
 }
 
-/// A stream or a log of the server, in [`Error::SameFile`].
+/// A stream or a log of the server, or its time tag file, in [`Error::SameFile`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileRole {
@@ -225,6 +283,11 @@ pub enum FileRole {
     Stream(usize),
     /// The log of a stream: 0 is the input, 1 to 4 the outputs.
     Log(usize),
+    /// The time tag file `<name>.tag` of a stream: 0 is the input, 1 to 4 the outputs.
+    StreamTag(usize),
+    /// The time tag file `<name>.tag` of the log of a stream: 0 is the input, 1 to 4
+    /// the outputs.
+    LogTag(usize),
 }
 
 impl fmt::Display for FileRole {
@@ -234,6 +297,10 @@ impl fmt::Display for FileRole {
             FileRole::Stream(number) => write!(f, "output {number}"),
             FileRole::Log(0) => write!(f, "input log"),
             FileRole::Log(number) => write!(f, "output {number} log"),
+            FileRole::StreamTag(0) => write!(f, "time tag file of input"),
+            FileRole::StreamTag(number) => write!(f, "time tag file of output {number}"),
+            FileRole::LogTag(0) => write!(f, "time tag file of input log"),
+            FileRole::LogTag(number) => write!(f, "time tag file of output {number} log"),
         }
     }
 }
@@ -296,11 +363,34 @@ fn output_is_input(input: &StreamPath, output: &StreamPath) -> bool {
     }
 }
 
+/// The keyword time of the outputs and logs: the start time in the header of the time
+/// tag file of an input with `::T` (C `openfile_` sets its time to it, `src/stream.c`
+/// line 653, and the open of the outputs takes it, line 733); else `input_time`. The
+/// open of the input reads the header with the same function, `read_header`, so it
+/// fails for each header that gives `input_time` here, before any output or log opens
+/// (KD-S11 of [`stream`](crate::stream)). Reads only the header.
+fn outputs_time(input: &StreamPath, input_time: Time) -> Time {
+    let StreamPath::File(file) = input else {
+        return input_time;
+    };
+    if !file.time_tag {
+        return input_time;
+    }
+    read_tag_header(&tag_name(&open_name(&file.path, input_time)))
+        .map_or(input_time, |header| header.start)
+}
+
 /// The file check of the start (KD-SV1): an output that is the input path by the typed
-/// compare of C, then every pair of file paths that name one file. The entries go in
-/// the order input, outputs, input log, output logs; the first entry that names a file
-/// of an earlier entry gives the error. Nothing is opened, made or changed.
-fn check_files(config: &ServerConfig) -> Result<(), Error> {
+/// compare of C, then every pair of files that the opens read, make, empty or remove. A
+/// file path gives the name of its open (`open_name` with the time of its role), then
+/// its `<name>.tag`: read for an input with `::T`, made for an output or log with
+/// `::T`, removed for one without. The entries go in the order of the opens (input,
+/// outputs, input log, output logs); the first entry that names a file of an earlier
+/// entry gives the error, and a removed `.tag` is not compared with the entries after
+/// it. The check reads, opens, makes and changes no file; the start reads only the
+/// header of the time tag file of an input with `::T` before it, for the time of the
+/// other names.
+fn check_files(config: &ServerConfig, input_time: Time, output_time: Time) -> Result<(), Error> {
     for (index, spec) in config.outputs.iter().enumerate() {
         if output_is_input(&config.input.path, &spec.path) {
             return Err(Error::OutputPath(index + 1));
@@ -318,22 +408,48 @@ fn check_files(config: &ServerConfig) -> Result<(), Error> {
         let StreamPath::File(file) = path else {
             continue;
         };
-        let Some(id) = file_id(&file.path) else {
-            continue;
+        let time = if role == FileRole::Stream(0) {
+            input_time
+        } else {
+            output_time
         };
-        if let Some((first, _)) = seen.iter().find(|(_, earlier)| *earlier == id) {
-            return Err(match (*first, role) {
-                (FileRole::Stream(0), FileRole::Stream(number)) => Error::OutputPath(number),
-                (first, second) => Error::SameFile {
-                    first,
-                    second,
-                    path: file.path.clone(),
-                },
-            });
+        let name = open_name(&file.path, time);
+        // The time tag file: an input reads it only with `::T`; an output or log makes
+        // it with `::T` and removes it without (`src/stream.c` lines 628-674). A removed
+        // file is compared here and not kept: a later entry makes it again (C opens in
+        // this order).
+        let tag = match (role, file.time_tag) {
+            (FileRole::Stream(0), false) => None,
+            (role, time_tag) => Some((tag_role(role), tag_name(&name), time_tag)),
+        };
+        for (role, name, keep) in std::iter::once((role, name, true)).chain(tag) {
+            let Some(id) = file_id(&name) else {
+                continue;
+            };
+            if let Some((first, _)) = seen.iter().find(|(_, earlier)| *earlier == id) {
+                return Err(match (*first, role) {
+                    (FileRole::Stream(0), FileRole::Stream(number)) => Error::OutputPath(number),
+                    (first, second) => Error::SameFile {
+                        first,
+                        second,
+                        path: name,
+                    },
+                });
+            }
+            if keep {
+                seen.push((role, id));
+            }
         }
-        seen.push((role, id));
     }
     Ok(())
+}
+
+/// The role of the time tag file of a stream or a log.
+fn tag_role(role: FileRole) -> FileRole {
+    match role {
+        FileRole::Stream(index) | FileRole::StreamTag(index) => FileRole::StreamTag(index),
+        FileRole::Log(index) | FileRole::LogTag(index) => FileRole::LogTag(index),
+    }
 }
 
 /// Byte counts and rates of one stream (C `stream_t` fields `inb`, `inr`, `outb`, `outr`
@@ -596,6 +712,16 @@ impl Worker {
         self.publish();
     }
 
+    /// The write of 0 bytes before the threads start (KD-SV8; C `src/streamsvr.c` line
+    /// 705). A panic of the stream gives the state `Error` and the message
+    /// `thread panicked`, as in a thread.
+    fn start_write(&mut self) {
+        if catch_unwind(AssertUnwindSafe(|| self.write(&[]))).is_err() {
+            self.panicked();
+            self.publish();
+        }
+    }
+
     /// The stream panicked in a call: no more calls; state `Error`, message
     /// `thread panicked` (after the next `publish`).
     fn panicked(&mut self) {
@@ -823,35 +949,51 @@ impl StreamServer {
     ///
     /// 1. [`ServerConfig::check`].
     /// 2. The file check (KD-SV1): an output whose path is the input path or names the
-    ///    input file, and any two streams or logs that name one file, are refused.
-    ///    Nothing is opened, made or emptied before this check passes.
+    ///    input file, and any two streams, logs or time tag files of them that name one
+    ///    file, are refused (a removed time tag file only with the files opened before
+    ///    it). Names take their time keywords as the opens do. Nothing is made, emptied
+    ///    or removed before this check passes; it reads only the header of the time tag
+    ///    file of an input with `::T`.
     /// 3. The opens: the input, then each output in order, then the logs (KD-SV2). The
     ///    input opens for [`Direction::Input`], an output and a log for
     ///    [`Direction::Output`]. A TCP client that cannot connect yet is no error: it
     ///    connects at its first read or write. A stream or a log that cannot open is an
     ///    error, and the streams opened before it are closed; a file of an output or log
-    ///    opened before it is made or emptied already, as in C (`src/streamsvr.c` lines
-    ///    691-695).
+    ///    opened before it, and its time tag file, is made or emptied already, and an
+    ///    old `.tag` file of such a file without `::T` is removed, as in C
+    ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
+    /// 4. The start of the threads by [`start_streams`](StreamServer::start_streams):
+    ///    first a write of 0 bytes to each output that is a file and the waits of C,
+    ///    100 ms after the input, after each output and once more (KD-SV8).
     ///
     /// # Errors
     ///
     /// The errors of [`ServerConfig::check`]; [`Error::OutputPath`] for an output that
     /// is the input path or names the input file; [`Error::SameFile`] for two other
-    /// streams or logs that name one file; the errors of [`open_stream`], also for a
-    /// log; [`Error::Io`] when a thread cannot start.
+    /// streams, logs or time tag files that name one file; the errors of
+    /// [`open_stream`](crate::stream::open_stream), also for a log; [`Error::Io`] when
+    /// a thread cannot start.
     pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
         config.check()?;
-        check_files(&config)?;
         let options = config.options.clone().checked();
-        let input = open_stream(&config.input.path, Direction::Input, &options)?;
+        let input_time = options.clock.now().utc_to_gps();
+        let output_time = outputs_time(&config.input.path, input_time);
+        check_files(&config, input_time, output_time)?;
+        let input = open_stream_at(&config.input.path, Direction::Input, &options, input_time)?;
         let mut outputs = Vec::new();
         for spec in &config.outputs {
-            outputs.push(open_stream(&spec.path, Direction::Output, &options)?);
+            let output = open_stream_at(&spec.path, Direction::Output, &options, output_time)?;
+            outputs.push(output);
         }
         let mut logs = Vec::new();
         for spec in std::iter::once(&config.input).chain(&config.outputs) {
             logs.push(match &spec.log {
-                Some(log) => Some(open_stream(log, Direction::Output, &options)?),
+                Some(log) => Some(open_stream_at(
+                    log,
+                    Direction::Output,
+                    &options,
+                    output_time,
+                )?),
                 None => None,
             });
         }
@@ -864,6 +1006,12 @@ impl StreamServer {
     /// `config.input.path` sets what the input thread does when the queue of an
     /// output is full (KD-SV3): for a file or standard input it waits, for another
     /// kind it drops the block for that output.
+    ///
+    /// Before the threads start, each output whose path in `config` is a file gets a
+    /// write of 0 bytes, as at the start of C (KD-SV8): the swap check of `::S` starts
+    /// with it, and a time tag file gets its first record. The call waits 100 ms after
+    /// the input, after each output and once more, as C, so it takes at least 100 ms
+    /// times the number of outputs plus 2.
     ///
     /// When a stream panics in a call, its thread makes no more calls: the status of
     /// that stream or log gets the state [`StreamState::Error`] and the message
@@ -912,10 +1060,22 @@ impl StreamServer {
             logs: Vec::new(),
         };
         let input_worker = worker(input, true);
-        let output_workers: Vec<Worker> = outputs
+        let mut output_workers: Vec<Worker> = outputs
             .into_iter()
             .map(|stream| worker(stream, false))
             .collect();
+        // C writes 0 bytes to each stream and waits 100 ms after each before its thread
+        // starts (`src/streamsvr.c` lines 703-708 and 715); here the write goes to each
+        // file output, and the last wait is the one for the stream of no kind of
+        // `str2str` (KD-SV8).
+        std::thread::sleep(START_WAIT);
+        for (output_worker, spec) in output_workers.iter_mut().zip(&config.outputs) {
+            if matches!(spec.path, StreamPath::File(_)) {
+                output_worker.start_write();
+            }
+            std::thread::sleep(START_WAIT);
+        }
+        std::thread::sleep(START_WAIT);
         server.streams.push(Arc::clone(&input_worker.status));
         server
             .streams
@@ -1031,6 +1191,8 @@ impl Drop for StreamServer {
 
 #[cfg(test)]
 mod tests {
+    use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
+
     use super::*;
 
     fn status(message: Option<&str>) -> StreamStatus {
@@ -1151,7 +1313,7 @@ mod tests {
         assert!(!output_is_input(&tcp, &path("tcpcli://127.0.0.1:2102")));
     }
 
-    use crate::stream::test_support::Temp;
+    use crate::stream::test_support::{Temp, copy_replay_files, manual_start, stream_testdata};
 
     /// The text of `name` in the folder of `dir`.
     fn text(dir: &Temp, name: &str) -> String {
@@ -1232,6 +1394,191 @@ mod tests {
         let mut config = config(&format!("tcpcli://127.0.0.1:{port}"), &[&text(&dir, "out")]);
         config.input.log = Some(path(&folder));
         assert!(matches!(start_error(config), Error::Open { .. }));
+    }
+
+    use crate::clock::Clock;
+
+    const TCP_INPUT: &str = "tcpcli://127.0.0.1:2101";
+
+    /// A test folder that exists and is empty.
+    fn fresh(name: &str) -> Temp {
+        let dir = Temp::new(name);
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).expect("make the test folder");
+        dir
+    }
+
+    fn file_count(dir: &Temp) -> usize {
+        std::fs::read_dir(&dir.0).expect("read the folder").count()
+    }
+
+    /// `config` with a manual clock at the UTC time `utc`.
+    fn with_clock(mut config: ServerConfig, utc: Time) -> ServerConfig {
+        config.options.clock = Clock::manual(utc, 0);
+        config
+    }
+
+    /// Asserts that `error` is `SameFile` with these roles and, when given, this name.
+    fn assert_same_file(error: Error, roles: (FileRole, FileRole), name: Option<&str>) {
+        match error {
+            Error::SameFile {
+                first,
+                second,
+                path,
+            } => {
+                assert_eq!((first, second), roles);
+                if let Some(name) = name {
+                    assert_eq!(path, name);
+                }
+            }
+            other => panic!("wrong error: {other}"),
+        }
+    }
+
+    // C replaces the time keywords of each name at its open (`src/stream.c` lines 613
+    // and 733). The names come out equal here: `%Y` is 2008 at GPS 2008-05-26 06:30.
+    #[test]
+    fn keyword_names_that_meet_are_refused() {
+        let gps = Time::from_calendar([2008.0, 5.0, 26.0, 6.0, 30.0, 0.0]).expect("time");
+        let dir = fresh("keyword-names");
+        let (first, second) = (text(&dir, "o_%Y.ubx"), text(&dir, "o_2008.ubx"));
+        let two = with_clock(config(TCP_INPUT, &[&first, &second]), gps.gps_to_utc());
+        assert_same_file(
+            start_error(two),
+            (FileRole::Stream(1), FileRole::Stream(2)),
+            Some(&second),
+        );
+        assert_eq!(file_count(&dir), 0);
+        let input = text(&dir, "i_2008.ubx");
+        std::fs::write(&input, [1, 2, 3]).expect("make the input");
+        let replay = config(&text(&dir, "i_%Y.ubx"), &[&input]);
+        let replay = with_clock(replay, gps.gps_to_utc());
+        assert!(matches!(start_error(replay), Error::OutputPath(1)));
+        assert_eq!(std::fs::read(&input).expect("input"), [1, 2, 3]);
+    }
+
+    // C takes the start time of the tag header of an input with `::T` for the outputs
+    // (`src/stream.c` lines 653 and 733): the header of the stored file starts at GPST
+    // 2008/05/26 05:59:24.599 (`testdata/reference/commands.txt`, section 21: the header
+    // start, and run f2, whose first output is `swap_055924.ubx`). The clock time gives
+    // other names.
+    #[test]
+    fn replay_header_time_names_the_outputs() {
+        let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+        let dir = fresh("header-time");
+        let data = stream_testdata("ubx_20080526.ubx");
+        let input = format!("{}::T", data.to_str().expect("path text"));
+        let (first, second) = (text(&dir, "s_%h%M%S.ubx"), text(&dir, "s_055924.ubx"));
+        let two = with_clock(config(&input, &[&first, &second]), utc);
+        assert_same_file(
+            start_error(two),
+            (FileRole::Stream(1), FileRole::Stream(2)),
+            None,
+        );
+        assert_eq!(file_count(&dir), 0);
+    }
+
+    // C makes `<name>.tag` of an output or log with `::T` and removes it without
+    // (`src/stream.c` lines 628-674).
+    #[test]
+    fn tag_file_names_are_checked() {
+        let dir = fresh("tag-names");
+        let tag = |name: &str| text(&dir, name);
+        let streams = (FileRole::StreamTag(1), FileRole::Stream(2));
+        let error = start_error(config(
+            TCP_INPUT,
+            &[&format!("{}::T", tag("a.ubx")), &tag("a.ubx.tag")],
+        ));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "same file for time tag file of output 1 and output 2: {}",
+                tag("a.ubx.tag")
+            )
+        );
+        assert_same_file(error, streams, Some(&tag("a.ubx.tag")));
+        let error = start_error(config(
+            TCP_INPUT,
+            &[&tag("e.ubx.tag"), &format!("{}::T", tag("e.ubx"))],
+        ));
+        assert_same_file(error, (FileRole::Stream(1), FileRole::StreamTag(2)), None);
+        assert_eq!(file_count(&dir), 0);
+        copy_replay_files(&dir, "ubx_20080526.ubx", "in.ubx");
+        let before = std::fs::read(tag("in.ubx.tag")).expect("tag file");
+        let replay = format!("{}::T", tag("in.ubx"));
+        let error = start_error(config(&replay, &[&tag("in.ubx.tag")]));
+        assert_same_file(error, (FileRole::StreamTag(0), FileRole::Stream(1)), None);
+        assert_eq!(std::fs::read(tag("in.ubx.tag")).expect("tag file"), before);
+        let mut logged = config(TCP_INPUT, &[&tag("l.log.tag"), "tcpcli://127.0.0.1:2102"]);
+        logged.outputs[1].log = Some(path(&tag("l.log")));
+        let error = start_error(logged);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "same file for output 1 and time tag file of output 2 log: {}",
+                tag("l.log.tag")
+            )
+        );
+        assert_same_file(error, (FileRole::Stream(1), FileRole::LogTag(2)), None);
+    }
+
+    // The old `.tag` file of an output without `::T` is removed at its open, so it
+    // clashes only with files opened before it (`src/stream.c` lines 619-621 and
+    // 669-674; `src/streamsvr.c` lines 675-701).
+    #[test]
+    fn removal_clashes_only_with_files_opened_before() {
+        let dir = fresh("removal");
+        let name = |name: &str| text(&dir, name);
+        std::fs::write(name("in.bin"), [1, 2, 3]).expect("make the input");
+        let ok = config(&name("in.bin"), &[&name("b.ubx"), &name("b.ubx.tag")]);
+        let server = StreamServer::start(ok).expect("start");
+        let held = |file: &str| std::fs::read(name(file)).is_ok_and(|bytes| bytes.len() == 3);
+        wait_until("both outputs hold the input", || {
+            held("b.ubx") && held("b.ubx.tag")
+        });
+        let _ = server.stop();
+        for file in ["b.ubx", "b.ubx.tag"] {
+            assert_eq!(std::fs::read(name(file)).expect("output"), [1, 2, 3]);
+        }
+        let reverse = config(&name("in.bin"), &[&name("d.ubx.tag"), &name("d.ubx")]);
+        let error = start_error(reverse);
+        assert_same_file(error, (FileRole::Stream(1), FileRole::StreamTag(2)), None);
+        assert!(!dir.0.join("d.ubx").exists() && !dir.0.join("d.ubx.tag").exists());
+        std::fs::write(name("c.ubx.tag"), [1, 2, 3]).expect("make the input");
+        let input_case = config(&name("c.ubx.tag"), &[&name("c.ubx")]);
+        let error = start_error(input_case);
+        assert_same_file(error, (FileRole::Stream(0), FileRole::StreamTag(1)), None);
+        assert_eq!(std::fs::read(name("c.ubx.tag")).expect("input"), [1, 2, 3]);
+        assert!(!dir.0.join("c.ubx").exists());
+    }
+
+    // The input takes the clock time for its own name (`src/stream.c` lines 613 and
+    // 733), also with `::T`; a log takes the header time of an input with `::T` as the
+    // outputs do (lines 653 and 733). Names as in the replay test above.
+    #[test]
+    fn each_role_takes_its_time() {
+        let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+        let dir = fresh("role-times");
+        copy_replay_files(&dir, "ubx_20080526.ubx", "r_2026.ubx");
+        let before = std::fs::read(text(&dir, "r_2026.ubx")).expect("log");
+        let input = format!("{}::T", text(&dir, "r_%Y.ubx"));
+        let own = with_clock(config(&input, &[&text(&dir, "r_2026.ubx")]), utc);
+        assert!(matches!(start_error(own), Error::OutputPath(1)));
+        assert_eq!(
+            std::fs::read(text(&dir, "r_2026.ubx")).expect("log"),
+            before
+        );
+        let empty = fresh("role-times-log");
+        let data = stream_testdata("ubx_20080526.ubx");
+        let input = format!("{}::T", data.to_str().expect("path text"));
+        let mut logged = config(
+            &input,
+            &["tcpcli://127.0.0.1:2102", &text(&empty, "l_055924.log")],
+        );
+        logged.outputs[0].log = Some(path(&text(&empty, "l_%h%M%S.log")));
+        let error = start_error(with_clock(logged, utc));
+        assert_same_file(error, (FileRole::Stream(2), FileRole::Log(1)), None);
+        assert_eq!(file_count(&empty), 0);
     }
 
     use std::collections::VecDeque;
@@ -2360,5 +2707,203 @@ mod tests {
         relay_gate.open();
         let status = server.stop();
         assert_sums(&status, Some(1));
+    }
+
+    // C run f1 (`commands.txt` section 21; `src/streamsvr.c` lines 703-708): the write
+    // of 0 bytes at the start is the first record of a time tag file, at position 0.
+    // Then come the 8 reads of 32768 bytes of the log (the buffer of `str2str`): 9
+    // records.
+    #[test]
+    fn start_write_gives_the_tag_records_of_c_run_f1() {
+        use rtklib2_formats::timetag::{PositionSize, decode_record};
+        let dir = fresh("start-write-f1");
+        let log_path = stream_testdata("ubx_20080526.ubx");
+        let log = std::fs::read(&log_path).expect("log");
+        let input = log_path.to_str().expect("path text");
+        let (out4, out8) = (text(&dir, "out4.ubx::T"), text(&dir, "out8.ubx::T::P=8"));
+        let server = StreamServer::start(config(input, &[&out4, &out8])).expect("start");
+        wait_until("the log is read and written", || {
+            let status = server.status();
+            status.streams[0].message.as_deref() == Some("end of file")
+                && status.streams[1..]
+                    .iter()
+                    .all(|s| s.bytes_written == 262_144)
+        });
+        let _ = server.stop();
+        let positions = [
+            0, 32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144,
+        ];
+        for (name, size, len) in [
+            ("out4.ubx", PositionSize::Four, 148),
+            ("out8.ubx", PositionSize::Eight, 184),
+        ] {
+            assert_eq!(std::fs::read(dir.0.join(name)).unwrap(), log, "{name}");
+            let tag = std::fs::read(dir.0.join(format!("{name}.tag"))).unwrap();
+            assert_eq!(tag.len(), len, "{name}");
+            let found: Vec<u64> = tag[ENCODED_HEADER_LEN..]
+                .chunks(size.record_len())
+                .map(|bytes| decode_record(bytes, size).expect("record").position)
+                .collect();
+            assert_eq!(found, positions, "{name}");
+        }
+    }
+
+    /// The public log with the option `::T`: the input of the replay tests.
+    fn replay_input() -> String {
+        let log = stream_testdata("ubx_20080526.ubx");
+        format!("{}::T", log.to_str().expect("path text"))
+    }
+
+    // C takes the start time of the header of the time tag file for the names of the
+    // outputs (`src/stream.c` lines 653 and 733): the run f2 opens `swap_055924.ubx`.
+    // The clock time of the start gives another name.
+    #[test]
+    fn replay_start_names_the_output_by_the_header_time() {
+        let utc = Time::from_calendar([2026.0, 12.0, 16.0, 0.0, 0.0, 0.0]).expect("time");
+        let dir = fresh("replay-name");
+        let output = text(&dir, "o_%h%M%S.ubx");
+        let server = StreamServer::start(with_clock(config(&replay_input(), &[&output]), utc))
+            .expect("start");
+        assert!(dir.0.join("o_055924.ubx").exists());
+        assert_eq!(file_count(&dir), 1);
+        let _ = server.stop();
+    }
+
+    // C `readfile` through the server (`src/stream.c` lines 852-880): the first read of
+    // the replay at the tick 0 gives the 992 bytes up to the first record. The wait
+    // of the start does not move a manual tick. After 250 s the replay is at the end
+    // of its time tag file and has given the whole log.
+    #[test]
+    fn replay_run_relays_the_log() {
+        let dir = fresh("replay-run");
+        let log = std::fs::read(stream_testdata("ubx_20080526.ubx")).expect("log");
+        let clock = Clock::manual(manual_start(), 0);
+        let mut config = config(&replay_input(), &[&text(&dir, "out.ubx")]);
+        config.options.clock = clock.clone();
+        let server = StreamServer::start(config).expect("start");
+        let written = || server.status().streams[1].bytes_written;
+        wait_until("the first 992 bytes are written", || written() >= 992);
+        assert_eq!(written(), 992);
+        clock.advance(250_000);
+        wait_until("the log is written", || written() == 262_144);
+        assert_eq!(
+            server.status().streams[0].message.as_deref(),
+            Some("end of file")
+        );
+        let _ = server.stop();
+        assert_eq!(std::fs::read(dir.0.join("out.ubx")).expect("output"), log);
+    }
+
+    // A replay with a short or a bad header opens no output (KD-S11): the open of the
+    // input fails first, with the name of the time tag file.
+    #[test]
+    fn bad_replay_header_opens_no_output() {
+        let dir = fresh("replay-bad");
+        copy_replay_files(&dir, "ubx_20080526.ubx", "r.ubx");
+        let tag_path = dir.0.join("r.ubx.tag");
+        let tag = std::fs::read(&tag_path).expect("tag file");
+        let mut changed = tag.clone();
+        changed[0] = b'X';
+        for bad in [tag[..60].to_vec(), changed] {
+            std::fs::write(&tag_path, bad).expect("write the tag file");
+            let input = format!("{}::T", text(&dir, "r.ubx"));
+            let error = start_error(config(&input, &[&text(&dir, "o_%Y.ubx")]));
+            match error {
+                Error::Open { path, .. } => assert_eq!(path, text(&dir, "r.ubx.tag")),
+                other => panic!("unexpected {other:?}"),
+            }
+            assert_eq!(file_count(&dir), 2, "only the input and its tag file");
+        }
+    }
+
+    // C waits 100 ms after each stream before its first read: `str2str` has outputs + 2
+    // streams (`src/streamsvr.c` lines 585-587 and 703-708, `str2str.c` line 416). With
+    // 2 outputs these are 4 waits of at least 100 ms, so at the speed 10 the target
+    // tick of the first read is at least 4000, and the first record above it is (4650,
+    // 4961). In run f3 of C the first read came 365 to 465 ms after the open. The
+    // bounds are lower only: a sleep is never shorter than asked.
+    #[test]
+    fn replay_first_read_comes_after_the_start_waits() {
+        use rtklib2_formats::timetag::{PositionSize, decode_record};
+        let dir = fresh("replay-waits");
+        let input = format!("{}::x10", replay_input());
+        let (tagged, plain) = (text(&dir, "a.ubx::T"), text(&dir, "b.ubx"));
+        let before = Instant::now();
+        let server = StreamServer::start(config(&input, &[&tagged, &plain])).expect("start");
+        assert!(before.elapsed() >= 4 * START_WAIT);
+        let tag_path = dir.0.join("a.ubx.tag");
+        let records = ENCODED_HEADER_LEN + 2 * PositionSize::Four.record_len();
+        wait_until("two records", || {
+            std::fs::metadata(&tag_path).is_ok_and(|meta| meta.len() >= records as u64)
+        });
+        let _ = server.stop();
+        let tag = std::fs::read(&tag_path).expect("tag file");
+        let position = |index: usize| {
+            let start = ENCODED_HEADER_LEN + index * PositionSize::Four.record_len();
+            decode_record(&tag[start..], PositionSize::Four)
+                .expect("record")
+                .position
+        };
+        assert_eq!(position(0), 0);
+        assert!(position(1) >= 4961, "{}", position(1));
+    }
+
+    // C `src/streamsvr.c` lines 703-708 and `src/stream.c` lines 726, 904, 911-917 and
+    // 924: the start write is the first write of the file, so the first data, 5 s later
+    // and in the next step of 3.6 s, makes the swap: `s_0000.ubx` stays empty and
+    // `s_0005.ubx` has the data.
+    #[test]
+    fn start_write_starts_the_swap_check() {
+        let dir = fresh("start-write-swap");
+        let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
+        let clock = Clock::manual(start.gps_to_utc(), 0);
+        let options = StreamOptions {
+            clock: clock.clone(),
+            swap_margin: Duration::ZERO,
+            ..StreamOptions::default()
+        };
+        let output_text = text(&dir, "s_%M%S.ubx::S=0.001");
+        let (output_path, _) = parse_stream(&output_text, Direction::Output).expect("path");
+        let output =
+            crate::stream::open_stream(&output_path, Direction::Output, &options).expect("open");
+        let (input, input_probe) = test_stream();
+        let config = config(INPUT_TEXT, &[&output_text]);
+        let server =
+            StreamServer::start_streams(config, boxed(input), vec![output], vec![None, None])
+                .expect("start");
+        clock.advance(5000);
+        input_probe.give(&[1, 2, 3]);
+        wait_until("the data is written", || {
+            server.status().streams[1].bytes_written == 3
+        });
+        let _ = server.stop();
+        assert_eq!(std::fs::read(dir.0.join("s_0000.ubx")).unwrap(), b"");
+        assert_eq!(std::fs::read(dir.0.join("s_0005.ubx")).unwrap(), [1, 2, 3]);
+        assert_eq!(file_count(&dir), 2);
+    }
+
+    // C writes the start bytes to `svr->stream+i`, not to a log (`src/streamsvr.c` lines
+    // 703-708), and the port only to outputs that are files: an output of another kind
+    // gets no write, and a log gets none (its time tag file has no record).
+    #[test]
+    fn start_write_skips_logs_and_other_kinds() {
+        let dir = fresh("start-write-skip");
+        let log_text = text(&dir, "l.ubx::T");
+        let (log_path, _) = parse_stream(&log_text, Direction::Output).expect("path");
+        let log =
+            crate::stream::open_stream(&log_path, Direction::Output, &StreamOptions::default())
+                .expect("open the log");
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.outputs[0].log = Some(path(&log_text));
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let logs = vec![None, Some(log)];
+        let server = StreamServer::start_streams(config, boxed(input), vec![boxed(output)], logs)
+            .expect("start");
+        let _ = server.stop();
+        assert_eq!(output_probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(input_probe.write_calls.load(Ordering::SeqCst), 0);
+        let tag = std::fs::read(dir.0.join("l.ubx.tag")).unwrap();
+        assert_eq!(tag.len(), ENCODED_HEADER_LEN);
     }
 }

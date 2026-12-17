@@ -103,7 +103,8 @@ pub const CONTROL_MARK: [u8; 2] = *b"FZ";
 ///   `-GALFNAV`, bit 3 `-INVPRR`, bit 4 `-STA=` with bytes 2 and 3, bit 5 no
 ///   start time, bit 6 one chosen code from bytes 4 to 6. `convbin`: bit 0
 ///   RINEX 2.11 (else 3.04), bit 1 receiver option `-MULTICODE`, bit 2 sorted
-///   satellites, bit 3 ionosphere in the navigation header;
+///   satellites, bit 3 ionosphere in the navigation header, bit 4 half-cycle
+///   correction (`-halfc`);
 /// * bytes 2 and 3: the station id of `-STA=`, little endian;
 /// * byte 4: the system of the chosen code, the value modulo 7: GPS, GLONASS,
 ///   Galileo, QZSS, SBAS, BeiDou, NavIC;
@@ -167,6 +168,9 @@ const CONVBIN_SORT: u8 = 1 << 2;
 
 /// Flag of the ionosphere in the navigation header of `convbin`.
 const CONVBIN_IONOSPHERE: u8 = 1 << 3;
+
+/// Flag of the half-cycle correction of `convbin`.
+const CONVBIN_HALF_CYCLE: u8 = 1 << 4;
 
 /// RINEX version of `convbin -v 2.11`.
 const RINEX_2_VERSION: u16 = 211;
@@ -388,6 +392,7 @@ pub fn convbin(data: &[u8]) -> usize {
     }
     options.sort_satellites = control.has(CONVBIN_SORT);
     options.ionosphere = control.has(CONVBIN_IONOSPHERE);
+    options.half_cycle = control.has(CONVBIN_HALF_CYCLE);
     let input = SliceInput(control.body);
     let inputs: [&dyn ConvertInput; 1] = [&input];
     let Ok(scanned) = scan(&inputs, InputFormat::Ubx, &options) else {

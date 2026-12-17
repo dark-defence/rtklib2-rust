@@ -22,7 +22,8 @@
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
-//!   not name (lines 48-133).
+//!   not name (lines 48-133). Its line of the file path says `::xspeed` where C
+//!   says `::xseppd` (line 78).
 //! - KD-CL3: the program stops on `SIGINT` and `SIGTERM` and ignores `SIGHUP`, as C
 //!   (`app/consapp/str2str/str2str.c` lines 411-413). It looks for the stop every
 //!   100 ms while it waits between two status lines. C looks for it once per status
@@ -53,7 +54,6 @@ use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
-use rtklib2_stream::clock::system_time;
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
 use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
@@ -81,11 +81,12 @@ pub(crate) const HELP_TEXT: &str = "
     tcp server   : tcpsvr://:port
     tcp client   : tcpcli://addr[:port]
     ntrip client : ntrip://[user[:passwd]@]addr[:port][/mntpnt]
-    file         : [file://]path
+    file         : [file://]path[::T][::+start][::xspeed][::S=swap]
 
  -log file         input log file or output return log file
  -s  msec          timeout time (ms) [10000]
  -r  msec          reconnect interval (ms) [10000]
+ -f  sec           file swap margin (s) [30]
  -d  msec          status interval (ms) [5000]
  -x  proxy_addr    http/ntrip proxy address [no]
  -b  str_no        relay back messages from output str to input str [no]
@@ -159,9 +160,9 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 }
 
 /// The C options that this program does not have (`str2str.c` lines 311-368).
-const UNSUPPORTED: [&str; 20] = [
-    "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i",
-    "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
+const UNSUPPORTED: [&str; 19] = [
+    "-msg", "-sta", "-opt", "-n", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i", "-o",
+    "-l", "-t", "-fl", "--daemon", "--deamon",
 ];
 
 /// A whole number of ASCII digits (C reads the options with `atoi`, KD-CL1).
@@ -188,6 +189,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut log = String::new();
     let mut timeout: Option<u64> = None;
     let mut reconnect: Option<u64> = None;
+    let mut swap_margin: Option<u64> = None;
     let mut interval = DEFAULT_INTERVAL_MS;
     let mut relay_back = None;
     let mut proxy = String::new();
@@ -225,6 +227,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
             }
             "-s" => timeout = Some(number(name, value(args, &mut index)?)?),
             "-r" => reconnect = Some(number(name, value(args, &mut index)?)?),
+            "-f" => swap_margin = Some(number(name, value(args, &mut index)?)?),
             "-d" => interval = number(name, value(args, &mut index)?)?,
             "-b" => {
                 let output: usize = number(name, value(args, &mut index)?)?;
@@ -253,6 +256,9 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     }
     if let Some(ms) = reconnect {
         config.options.reconnect = Duration::from_millis(ms);
+    }
+    if let Some(seconds) = swap_margin {
+        config.options.swap_margin = Duration::from_secs(seconds);
     }
     // An empty text is no proxy, as C `*proxyaddr` (`src/stream.c` line 1795).
     config.options.proxy = Some(proxy).filter(|text| !text.is_empty());
@@ -352,10 +358,13 @@ fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The time of a status line: the UTC `clock` in GPS time (C
-/// `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c` line 446).
-fn status_time(clock: Time) -> Time {
-    clock.utc_to_gps()
+/// The time of a status line: the UTC time `now` of the clock of the streams, in GPS
+/// time (C `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c`
+/// line 446). A replay sets that clock to the start time of its time tag file at the
+/// open and to the time of the record that limits each read (C `timeset`,
+/// `src/stream.c` lines 653 and 872).
+fn status_time(now: Time) -> Time {
+    now.utc_to_gps()
 }
 
 /// Runs the command with the arguments after its name. Gives the exit code: 0 after a
@@ -387,6 +396,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     crate::say("stream server start");
+    let clock = options.config.options.clock.clone();
     let server = match StreamServer::start(options.config) {
         Ok(server) => server,
         Err(error) => {
@@ -407,7 +417,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             .streams
             .first()
             .map_or((0, 0), |input| (input.bytes_read, input.rate_bps));
-        let time = status_time(system_time());
+        let time = status_time(clock.now());
         crate::say(&status_line(time, &states, bytes, rate_bps, &message));
         if wait_for_stop(&stop, options.interval) {
             break;
@@ -635,8 +645,8 @@ mod tests {
         // C options of `main` that this program does not have
         // (`app/consapp/str2str/str2str.c` lines 318-368).
         let names = [
-            "-msg", "-sta", "-opt", "-n", "-f", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px",
-            "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
+            "-msg", "-sta", "-opt", "-n", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a",
+            "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
         ];
         for name in names {
             assert_eq!(
@@ -775,6 +785,35 @@ mod tests {
             Duration::from_millis(50)
         ));
         assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn swap_margin_option() {
+        // C reads `-f` into `opts[6]`, 30 s by default
+        // (`app/consapp/str2str/str2str.c` lines 295 and 354), and gives it to the
+        // swap margin (`src/streamsvr.c` line 656, `src/stream.c` line 3121).
+        let (options, _) = run_options(&["-f", "5"]);
+        assert_eq!(options.config.options.swap_margin, Duration::from_secs(5));
+        let (options, _) = run_options(&["-f", "0"]);
+        assert_eq!(options.config.options.swap_margin, Duration::ZERO);
+        let (options, _) = run_options(&[]);
+        assert_eq!(options.config.options.swap_margin, Duration::from_secs(30));
+        assert_eq!(
+            error_of(&["-f", "x"]),
+            "value of -f is not a whole number: x"
+        );
+        assert_eq!(error_of(&["-f"]), "option needs a value: -f");
+    }
+
+    #[test]
+    fn help_names_the_file_options() {
+        // C `help` (`app/consapp/str2str/str2str.c` lines 78 and 103), with `::xspeed`
+        // for `::xseppd`.
+        let file = "\n    file         : [file://]path[::T][::+start][::xspeed][::S=swap]\n";
+        assert!(HELP_TEXT.contains(file));
+        assert!(HELP_TEXT.contains("\n -f  sec           file swap margin (s) [30]\n"));
+        let order = " -r  msec          reconnect interval (ms) [10000]\n -f  sec  ";
+        assert!(HELP_TEXT.contains(order));
     }
 
     #[test]
