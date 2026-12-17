@@ -74,8 +74,10 @@
 //!   passes the tests of line 457, gets `LLI_HALFC` when the half cycle is not valid,
 //!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
 //!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
-//!   It differs for a message with such a value and, through the slip flag, for the
-//!   next valid phase of the signal.
+//!   It differs for a message with such a value, through the slip flag for the next valid
+//!   phase of the signal, and, with the half-cycle correction of the converter, at the
+//!   other epochs of a span that such a phase or that slip flag changes (`update_halfc`,
+//!   `src/convrnx.c:672`, `679-703`).
 //!
 //! # Length of the payload
 //!
@@ -215,9 +217,11 @@ const GLONASS_FREQ_ID_OFFSET: i16 = 7;
 /// C: `LLI_SLIP`, cycle slip (`src/rtklib.h:528`).
 pub(crate) const LLI_SLIP: u8 = 0x01;
 /// C: `LLI_HALFC`, half cycle not resolved (`src/rtklib.h:529`).
-const LLI_HALFC: u8 = 0x02;
+pub(crate) const LLI_HALFC: u8 = 0x02;
 /// C: `LLI_HALFA`, half cycle added (`src/rtklib.h:531`).
-const LLI_HALFA: u8 = 0x40;
+pub(crate) const LLI_HALFA: u8 = 0x40;
+/// C: `LLI_HALFS`, half cycle subtracted (`src/rtklib.h:532`).
+pub(crate) const LLI_HALFS: u8 = 0x80;
 
 /// One measurement of UBX-RXM-RAWX: one signal of one satellite (3.17.6).
 ///

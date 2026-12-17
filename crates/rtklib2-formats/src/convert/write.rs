@@ -6,8 +6,9 @@
 //! C: the second part of `convrnx_s` (`src/convrnx.c:1340-1432`) with `convobs`
 //! (`src/convrnx.c:1038-1098`), `convnav` (`src/convrnx.c:1100-1192`), `convsbs`
 //! (`src/convrnx.c:1194-1241`), `save_slips` (`src/convrnx.c:1001-1008`), `rest_slips`
-//! (`src/convrnx.c:1010-1020`), `cmpobs` (`src/convrnx.c:1032-1036`), `write_header`
-//! (`src/convrnx.c:871-884`) and `closefile` (`src/convrnx.c:917-933`).
+//! (`src/convrnx.c:1010-1020`), `cmpobs` (`src/convrnx.c:1032-1036`), `resolve_halfc`
+//! (`src/convrnx.c:730-754`), `write_header` (`src/convrnx.c:871-884`) and `closefile`
+//! (`src/convrnx.c:917-933`).
 //!
 //! Known differences from C:
 //!
@@ -18,6 +19,12 @@
 //!   slot of the observation data and the sort moves it with its satellite
 //!   (`src/rcv/ublox.c:1351-1355`, `src/convrnx.c:1083-1085`), so C writes the mark of an
 //!   older message or none.
+//! - KD-CW4. With [`ConvertOptions::half_cycle`] a signal that the receiver sent with no
+//!   phase keeps no phase. C adds or subtracts half a cycle also for such a signal when
+//!   it lies in a span that the receiver resolved later with half a cycle added or
+//!   subtracted, and writes a phase of +0.500 or -0.500 cycles where the run without the
+//!   option has a blank (`src/convrnx.c:743-748`: no test that a phase is there). The
+//!   flags are as in C.
 //!
 //! The time of an SBAS message, so the time of week of its log line and the `tof` of its
 //! record, comes from the decoder: KD-UD1 of [`crate::ubx::decoder`].
@@ -33,6 +40,7 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
+use super::halfc::HalfCycles;
 use super::input::{InputStream, slot};
 use super::options::{ConvertInput, ConvertOptions, InputFormat};
 use super::sbas::{SbasState, convert_sbas};
@@ -175,16 +183,17 @@ struct ObsState {
 /// an epoch with no satellite is skipped (`1046`), a hand-over duplicate is skipped before
 /// it moves the guard time (`1051-1052`), the guard time is set before the screen
 /// (`1052`), the slips are saved before the screen and restored after it (`1055-1060`),
-/// the satellites are sorted with the option (`1083-1085`) and the count grows for every
-/// epoch that is written (`1097`). With the event flag set, the epoch goes to the writer
-/// with the time mark, and the count of event epochs grows, also when the writer writes no
-/// record (`1087-1092`).
+/// the half cycles are resolved with the option (`1078-1081`), the satellites are sorted
+/// with the option (`1083-1085`) and the count grows for every epoch that is written
+/// (`1097`). With the event flag set, the epoch goes to the writer with the time mark, and
+/// the count of event epochs grows, also when the writer writes no record (`1087-1092`).
 fn convert_epoch(
     options: &ConvertOptions,
     format: InputFormat,
     header: &ObsHeader,
     state: &mut ObsState,
     sink: &mut dyn io::Write,
+    half_cycles: Option<&HalfCycles>,
     mut epoch: ObsEpoch,
 ) -> Result<(), Error> {
     if epoch.satellites.is_empty() {
@@ -205,6 +214,9 @@ fn convert_epoch(
         return Ok(());
     }
     restore_slips(&mut state.slips, format, &mut epoch);
+    if let Some(half_cycles) = half_cycles {
+        half_cycles.resolve(format, &mut epoch); // src/convrnx.c:1078-1081
+    }
     if options.sort_satellites {
         sort_satellites(&mut epoch);
     }
@@ -332,6 +344,7 @@ pub fn write_rinex(
                                 &scan.obs_header,
                                 &mut state,
                                 sink,
+                                scan.half_cycles.as_ref(),
                                 epoch,
                             )?;
                         }
@@ -836,6 +849,7 @@ pub(crate) mod tests {
                 &header,
                 &mut state,
                 &mut text,
+                None,
                 epoch,
             )
             .unwrap();

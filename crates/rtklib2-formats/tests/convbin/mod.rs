@@ -60,7 +60,7 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -3979,6 +3979,65 @@ pub fn with_marks_of(epochs: &str, marks: &str) -> Option<String> {
     let mut joined = text.join("\n");
     joined.push('\n');
     Some(joined)
+}
+
+// ---------------------------------------------------------------------------------
+// The fields of known difference KD-CW4
+// ---------------------------------------------------------------------------------
+
+/// The phase value that C adds to a signal with no phase: half a cycle, with either sign
+/// (`src/convrnx.c:743-748`).
+const HALF_CYCLE_TEXTS: [&str; 2] = ["0.500", "-0.500"];
+
+/// The 3.04 text `with_option` (a C file of a run with `-halfc`) with each field that
+/// holds only the half cycle where the file `base` (the same run without `-halfc`) has
+/// a blank value set to blanks, and the count of these fields. It is the expected text
+/// of the library: a signal with no phase keeps no phase, C writes 0.500 or -0.500
+/// there (known difference KD-CW4 of `rtklib2_formats::convert::write`). A satellite
+/// line is matched with the line of `base` that has the same epoch line and the same
+/// satellite code. The digits of the LLI and the signal strength, the header and the
+/// epoch lines stay. `None` when a satellite line has no partner or another length, or a
+/// text has no `END OF HEADER`.
+pub fn without_phantom_phases(with_option: &str, base: &str) -> Option<(String, usize)> {
+    let (header, records) = header_and_records(with_option)?;
+    let (_, base_records) = header_and_records(base)?;
+    let mut partners = BTreeMap::new();
+    let mut epoch = "";
+    for line in &base_records {
+        if line.starts_with('>') {
+            epoch = line;
+        } else {
+            partners.insert((epoch, line.get(..CODE_WIDTH)?), *line);
+        }
+    }
+    let mut text: Vec<String> = header.iter().map(|line| line.to_string()).collect();
+    let mut blanked = 0;
+    epoch = "";
+    for line in records {
+        if line.starts_with('>') {
+            epoch = line;
+            text.push(line.to_string());
+            continue;
+        }
+        let partner = partners.get(&(epoch, line.get(..CODE_WIDTH)?))?;
+        if partner.len() != line.len() {
+            return None;
+        }
+        let mut fixed = line.to_string();
+        for start in (CODE_WIDTH..line.len()).step_by(FIELD_WIDTH) {
+            let value = start..start + VALUE_WIDTH;
+            if HALF_CYCLE_TEXTS.contains(&line.get(value.clone())?.trim())
+                && partner.get(value.clone())?.trim().is_empty()
+            {
+                fixed.replace_range(value.clone(), &" ".repeat(VALUE_WIDTH));
+                blanked += 1;
+            }
+        }
+        text.push(fixed);
+    }
+    let mut joined = text.join("\n");
+    joined.push('\n');
+    Some((joined, blanked))
 }
 
 /// The first difference of a written observation file from a stored C file: the number
