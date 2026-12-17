@@ -65,6 +65,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::convert::scan::scan;
 use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
+use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 use rtklib2_formats::rinex::{NavFileKind, run_date_text};
 use rtklib2_stream::clock::system_time;
 
@@ -304,9 +305,17 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         }
     }
     show("");
-    let expanded = match paths::expand(&config.input) {
+    let mut keywords = KeywordValues::default();
+    keywords.time = config.options.start;
+    keywords.rover = "0000".to_owned();
+    // C `convrnx_s` replaces input keywords before expansion (lines 1302-1314).
+    let input_path = match replace_keywords(&config.input, &keywords) {
+        Ok(path) => path,
+        Err(_) => return fail(&format!("no time for input file: {}", config.input)),
+    };
+    let expanded = match paths::expand(&input_path) {
         Ok(paths) if !paths.is_empty() => paths,
-        Ok(_) => return fail(&format!("no input file: {}", config.input)),
+        Ok(_) => return fail(&format!("no input file: {input_path}")),
         Err(error) => return fail(&format!("input file name is not UTF-8 text: {}", error.0)),
     };
     let inputs: Vec<_> = expanded
@@ -325,6 +334,14 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         Err(error) => return fail(&error.to_string()),
     };
     show("");
+    // Output keywords use the start option or the first decoded time (lines 1341-1349).
+    keywords.time = config.options.start.or(scanned.first_time());
+    for name in &mut names {
+        match replace_keywords(name, &keywords) {
+            Ok(path) => *name = path,
+            Err(_) => return fail(&format!("no time for output path: {name}")),
+        }
+    }
     let mut files = match open_outputs(&names) {
         Ok(files) => files,
         Err(text) => return fail(&text),
