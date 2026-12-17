@@ -842,7 +842,7 @@ mod tests {
 
     /// More reads or clock reads than any test makes: a loop that does not end fails the
     /// test.
-    const READ_LIMIT: usize = 1000;
+    const READ_LIMIT: usize = MAX_SOURCE_TABLE / HANDSHAKE_READ_SIZE + 2;
 
     /// A socket for the tests with its own clock, so no test depends on the speed of
     /// the runner. A read gets the next arrival when it comes within the timeout (the
@@ -1065,21 +1065,66 @@ mod tests {
         assert_eq!(socket.timeouts, [ms(100), ms(90)]);
     }
 
-    // Doc of `source_table`: `MAX_SOURCE_TABLE` bytes with no end line give
-    // `InvalidData`, and no more is read: the last read asks only for the room that is
-    // left.
+    // Doc of `source_table`: answer, headers and table count toward `MAX_SOURCE_TABLE`.
+    // No end line at that limit gives `InvalidData`, with no read of EOF or extra bytes.
     #[test]
     fn table_read_stops_at_the_limit_and_reads_no_more() {
         let start = Instant::now();
-        let lines = [(ms(10), data(b"STR;A\r\nSTR;B\r\n"))];
-        let mut socket = FakeReader::new(start, Vec::from(lines));
         let deadline = start + CALL_TIME;
-        let room = 5;
-        let mut received = TABLE_ANSWER.to_vec();
-        received.resize(MAX_SOURCE_TABLE - room, b'x');
-        let result = read_table(&mut socket, &mut received, TABLE_ANSWER.len(), deadline);
-        assert_eq!(io_error_of(result).0, ErrorKind::InvalidData);
-        assert_eq!(socket.reads, [room]);
-        assert_eq!(received.len(), MAX_SOURCE_TABLE);
+        let status = [TABLE_ANSWER, b"\r\n"].concat();
+        let room = MAX_SOURCE_TABLE - status.len();
+        let full_reads = room / HANDSHAKE_READ_SIZE;
+        let final_room = room % HANDSHAKE_READ_SIZE;
+        let mut filler = [b'x'; HANDSHAKE_READ_SIZE];
+        filler[HANDSHAKE_READ_SIZE - 1] = b'\n';
+        for over_limit in [false, true] {
+            let mut arrivals = Vec::from([(ms(10), data(&status))]);
+            arrivals.extend((0..full_reads).map(|_| (ms(10), data(&filler))));
+            arrivals.push((
+                ms(10),
+                data(&filler[..final_room + usize::from(over_limit)]),
+            ));
+            if !over_limit {
+                arrivals.push((ms(10), data(b"")));
+            }
+            let mut socket = FakeReader::new(start, arrivals);
+            let (mut received, answer) = read_answer(&mut socket, false, deadline).unwrap();
+            let Answer::SourceTable { header_len } = answer else {
+                panic!("unexpected {answer:?}");
+            };
+            assert_eq!(header_len, TABLE_ANSWER.len());
+            assert_eq!(received, status);
+            let result = read_table(&mut socket, &mut received, header_len, deadline);
+            assert_eq!(
+                io_error_of(result),
+                (
+                    ErrorKind::InvalidData,
+                    "source table is too long".to_owned()
+                )
+            );
+            assert_eq!(received.len(), MAX_SOURCE_TABLE);
+            assert_eq!(&received[..status.len()], status);
+            assert!(
+                received[status.len()..]
+                    .chunks(HANDSHAKE_READ_SIZE)
+                    .all(|part| part == &filler[..part.len()])
+            );
+            let mut expected_reads = vec![HANDSHAKE_READ_SIZE; full_reads + 1];
+            expected_reads.push(final_room);
+            assert_eq!(socket.reads, expected_reads);
+            assert_eq!(socket.reads[1..].iter().sum::<usize>(), room);
+            assert_eq!(socket.timeouts[0], CALL_TIME);
+            assert_eq!(
+                socket.timeouts[1..],
+                vec![CALL_TIME - ms(10); full_reads + 1]
+            );
+            assert_eq!(socket.polls.get(), socket.reads.len());
+            assert_eq!(socket.now, start + ms(10));
+            assert_eq!(socket.arrivals.len(), 1);
+            let (after, unread) = socket.arrivals.pop_front().unwrap();
+            assert_eq!(after, ms(10));
+            let expected_unread: &[u8] = if over_limit { b"x" } else { b"" };
+            assert_eq!(unread.unwrap(), expected_unread);
+        }
     }
 }
