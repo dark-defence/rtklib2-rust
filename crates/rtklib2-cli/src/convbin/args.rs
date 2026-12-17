@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! The arguments of the command `convbin`: the help text, the options and the input
 //! format (C `cmdopts`, `app/consapp/convbin/convbin.c` lines 425-673).
 

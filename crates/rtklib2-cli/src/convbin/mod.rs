@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! The command `convbin`: converts a receiver raw data log to RINEX files and an SBAS
 //! message log, as the C program `convbin` (`app/consapp/convbin/convbin.c`).
 //!
