@@ -561,3 +561,85 @@ fn udp_output_start_writes_one_empty_datagram() {
     );
     udp_no_second_packet(&socket);
 }
+
+// Native peer / RFC 768: one input packet becomes one block of identical bytes.
+#[test]
+fn udp_input_goes_to_file_and_input_log() {
+    let dir = TempDir::new("udp-input");
+    let output = dir.path("out.bin");
+    let log = dir.path("input.log");
+    let (server, port) = (0..16)
+        .find_map(|_| {
+            let reservation = udp_peer();
+            let port = reservation.local_addr().unwrap().port();
+            drop(reservation);
+            let mut input = from_text(&format!("udpsvr://:{port}"), Direction::Input);
+            input.log = Some(spec(&log, Direction::Output).path);
+            let mut config = ServerConfig::new(input, vec![spec(&output, Direction::Output)]);
+            config.options.timeout = Some(Duration::from_secs(1));
+            match StreamServer::start(config) {
+                Ok(server) => Some((server, port)),
+                Err(Error::Open { error, .. }) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    None
+                }
+                Err(error) => panic!("start UDP input: {error}"),
+            }
+        })
+        .expect("free reserved UDP port");
+    let source = udp_peer();
+    let data = udp_bytes();
+    let mut expected = Vec::new();
+    for packet in data.chunks(512) {
+        source
+            .send_to(packet, (std::net::Ipv4Addr::LOCALHOST, port))
+            .unwrap();
+        expected.extend_from_slice(packet);
+        wait_until("UDP input and log accounted", || {
+            let status = server.status();
+            status.streams[1].bytes_written == expected.len() as u64
+                && status.logs[0].as_ref().unwrap().bytes_written == expected.len() as u64
+        });
+    }
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, expected.len() as u64);
+    for stream in [&status.streams[1], status.logs[0].as_ref().unwrap()] {
+        assert_eq!(stream.bytes_written, expected.len() as u64);
+        assert_eq!(stream.dropped, 0);
+        assert_eq!(
+            stream.bytes_written + stream.dropped,
+            status.streams[0].bytes_read
+        );
+    }
+    assert_eq!(std::fs::read(output).unwrap(), expected);
+    assert_eq!(std::fs::read(log).unwrap(), expected);
+}
+
+#[test]
+fn udp_file_input_sends_one_positive_datagram() {
+    let dir = TempDir::new("udp-output");
+    let data = udp_bytes();
+    std::fs::write(dir.path("in.bin"), &data).unwrap();
+    let socket = udp_peer();
+    let mut config = ServerConfig::new(
+        spec(&dir.path("in.bin"), Direction::Input),
+        vec![udp_output(&socket)],
+    );
+    config.options.timeout = Some(Duration::from_secs(1));
+    let server = StreamServer::start(config).unwrap();
+    let mut buffer = vec![0; 65_507];
+    assert_eq!(socket.recv_from(&mut buffer).unwrap().0, 0);
+    let count = socket.recv_from(&mut buffer).unwrap().0;
+    assert_eq!(&buffer[..count], data);
+    wait_until("UDP file bytes accounted", || {
+        server.status().streams[1].bytes_written == data.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(status.streams[1].bytes_written, data.len() as u64);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(
+        status.streams[1].bytes_written + status.streams[1].dropped,
+        status.streams[0].bytes_read
+    );
+    udp_no_second_packet(&socket);
+}

@@ -3042,4 +3042,29 @@ mod tests {
         assert_sums(&status, None);
     }
 
+    #[test]
+    fn udp_timeout_stop_transfer_counts_once() {
+        let stop = Arc::new(StopSignal::default());
+        let (mut output, probe) = scripted_udp([true]);
+        output.stop_on_send = Some(Arc::clone(&stop));
+        let mut worker = Worker::new(
+            Box::new(output),
+            Duration::from_secs(1),
+            Arc::clone(&stop),
+            false,
+        );
+        let a: Block = Arc::from(b"in flight".as_slice());
+        let b: Block = Arc::from(b"queued later".as_slice());
+        worker.deliver(&a);
+        assert!(stop.is_set());
+        assert!(worker.failed.is_none());
+        assert_eq!(probe.attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(lock(&worker.status).dropped, a.len() as u64);
+        worker.deliver(&b);
+        assert_eq!(probe.budgets.load(Ordering::SeqCst), 1);
+        assert_eq!(probe.attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(lock(&worker.status).bytes_written, 0);
+        assert_eq!(lock(&worker.status).dropped, (a.len() + b.len()) as u64);
+        assert!(probe.accepted.lock().unwrap().is_empty());
+    }
 }
