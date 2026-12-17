@@ -285,7 +285,7 @@ jobs:
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Why: line coverage of the library crates and the CLI (cargo-llvm-cov,
-  # Linux only). The test coverage_floors checks each file against its floor
+  # Linux only). The test coverage_floors checks each file that has a floor
   # in testdata/coverage/floors.tsv. The lcov file is the artifact
   # coverage-lcov; floors are raised from such files, never lowered by tool.
   coverage:
@@ -309,4 +309,5 @@ jobs:
           path: target/lcov.info
           retention-days: 30
           if-no-files-found: ignore
+          overwrite: true
       - run: RTKLIB2_COVERAGE_LCOV="$PWD/target/lcov.info" cargo test --locked -p rtklib2 --test coverage_floors -- --nocapture

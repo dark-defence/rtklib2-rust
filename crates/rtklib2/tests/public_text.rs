@@ -688,6 +688,7 @@ fn file_set_is_sorted_and_leaves_out_this_file() {
         ".gitignore",
         "testdata/reference/commands.txt",
         "testdata/port-map/port-map.tsv",
+        "testdata/coverage/floors.tsv",
         ".github/workflows/ci.yml",
         "crates/rtklib2/Cargo.toml",
         "crates/rtklib2/tests/pipeline.rs",
