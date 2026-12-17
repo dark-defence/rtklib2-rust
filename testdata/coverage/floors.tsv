@@ -26,6 +26,7 @@ crates/rtklib2-core/src/sat.rs	none	not measured
 crates/rtklib2-core/src/signal.rs	none	not measured
 crates/rtklib2-core/src/spp.rs	none	not measured
 crates/rtklib2-core/src/time.rs	none	not measured
+crates/rtklib2-formats/src/convert/halfc.rs	none	new
 crates/rtklib2-formats/src/convert/input.rs	none	not measured
 crates/rtklib2-formats/src/convert/mod.rs	none	not measured
 crates/rtklib2-formats/src/convert/obstypes.rs	none	not measured
@@ -87,6 +88,8 @@ crates/rtklib2-formats/src/ubx/tim.rs	none	not measured
 crates/rtklib2-stream/src/clock.rs	none	not measured
 crates/rtklib2-stream/src/error.rs	none	not measured
 crates/rtklib2-stream/src/file.rs	none	not measured
+crates/rtklib2-stream/src/file_replay.rs	none	new
+crates/rtklib2-stream/src/file_write.rs	none	new
 crates/rtklib2-stream/src/lib.rs	none	not measured
 crates/rtklib2-stream/src/ntrip.rs	none	not measured
 crates/rtklib2-stream/src/path.rs	none	not measured
