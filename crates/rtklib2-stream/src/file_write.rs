@@ -313,9 +313,14 @@ mod tests {
     }
 
     /// Opens `<folder>/<text>`, a file path with its `::` options.
+    fn try_open(folder: &Path, text: &str, clock: &Clock) -> Result<OutputFile, Error> {
+        let file = parse_file_path(&format!("{}/{text}", folder.display()))?;
+        OutputFile::open(&file, clock, Duration::ZERO, gps())
+    }
+
+    /// Opens the file, or fails with its path text.
     fn open(folder: &Path, text: &str, clock: &Clock) -> OutputFile {
-        let file = parse_file_path(&format!("{}/{text}", folder.display())).expect(text);
-        OutputFile::open(&file, clock, Duration::ZERO, gps()).expect(text)
+        try_open(folder, text, clock).expect(text)
     }
 
     /// The records of a time tag file after its header: tick and position.
@@ -340,21 +345,52 @@ mod tests {
     fn tag_header_and_records_equal_c_run_f1() {
         let log = log();
         let folder = Temp::new("f1");
+        std::fs::create_dir_all(&folder.0).unwrap();
         let cases = [
-            ("out4.ubx::T", PositionSize::Four, 148),
-            ("out8.ubx::T::P=8", PositionSize::Eight, 184),
+            (
+                "out4.ubx::T",
+                ["out4.ubx", "out4.ubx.tag"],
+                PositionSize::Four,
+                148,
+            ),
+            (
+                "out8.ubx::T::P=8",
+                ["out8.ubx", "out8.ubx.tag"],
+                PositionSize::Eight,
+                184,
+            ),
         ];
-        for (text, size, tag_len) in cases {
+        let mut expected_names = Vec::new();
+        for (text, names, size, tag_len) in cases {
             let clock = clock(1000);
-            let mut output = open(&folder.0, text, &clock);
-            assert_eq!(output.write(&[]).unwrap(), 0);
+            let output = try_open(&folder.0, text, &clock);
+            expected_names.extend(names);
+            expected_names.sort_unstable();
+            let mut actual_names: Vec<_> = std::fs::read_dir(&folder.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            actual_names.sort_unstable();
+            assert_eq!(
+                actual_names,
+                expected_names,
+                "{text}: {:?}",
+                output.as_ref().err()
+            );
+            let mut output = output.expect(text);
+            let initial_count = output.write(&[]).unwrap();
             clock.advance(100);
-            for block in log.chunks(32768) {
-                assert_eq!(output.write(block).unwrap(), block.len());
-            }
-            let name = text.split("::").next().unwrap();
+            let counts: Vec<_> = log
+                .chunks(32768)
+                .map(|block| (output.write(block).unwrap(), block.len()))
+                .collect();
+            let name = names[0];
             assert_eq!(std::fs::read(folder.0.join(name)).unwrap(), log, "{text}");
-            let tag = std::fs::read(folder.0.join(format!("{name}.tag"))).unwrap();
+            assert_eq!(initial_count, 0);
+            for (count, len) in counts {
+                assert_eq!(count, len);
+            }
+            let tag = std::fs::read(folder.0.join(names[1])).unwrap();
             assert_eq!(tag.len(), tag_len, "{text}");
             let mut text_bytes = [0u8; 60];
             text_bytes[..17].copy_from_slice(b"TIMETAG RTKLIB EX");
