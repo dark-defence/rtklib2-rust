@@ -28,9 +28,8 @@
 //!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
 //!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
 //!   1415). Messages that C does not have: `input format not supported: <name>`,
-//!   `input file name is not UTF-8 text: <path>`, `file write error: <path>:
-//!   <error>`, `file remove error: <path>`, the texts of library errors, and the
-//!   option errors of KD-CB1.
+//!   `no output file named`, `file write error: <path>: <error>`, `file remove error:
+//!   <path>`, the texts of library errors, and the option errors of KD-CB1.
 //! - KD-CB5: after an open error the outputs opened before stay empty; C wrote their
 //!   headers (lines 906-912). A write error stops the run with exit code 1 (KD-CW2 of
 //!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
