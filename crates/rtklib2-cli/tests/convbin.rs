@@ -72,6 +72,36 @@ fn as_c_program(text: &str) -> String {
     swapped
 }
 
+/// Compares a written file with stored C text. Only input COMMENT lines change
+/// when a run uses temporary copies or split inputs (C runs of "Runs of convbin for
+/// the command line program" in `testdata/reference/commands.txt`).
+fn assert_file_equals_c(option: &str, path: &Path, reference: &str, inputs: &[&str]) {
+    let written = std::fs::read_to_string(path).expect("written file");
+    let mut stored = convbin::stored_text(reference);
+    if option != "-s" && !inputs.is_empty() {
+        let line = stored
+            .lines()
+            .find(|line| line.starts_with("log: "))
+            .expect("input comment");
+        let comments: String = inputs
+            .iter()
+            .map(|input| format!("{}\n", convbin::l80(&format!("log: {input}"), "COMMENT")))
+            .collect();
+        stored = stored.replacen(&format!("{line}\n"), &comments, 1);
+    }
+    let difference = if option == "-s" {
+        convbin::log_difference(&written, &stored).map(|line| (line, "log line differs"))
+    } else {
+        let written = as_c_program(&written);
+        if option == "-o" {
+            convbin::obs_file_difference(&written, &stored)
+        } else {
+            convbin::nav_file_difference(&written, &stored)
+        }
+    };
+    assert_eq!(difference, None, "{}", path.display());
+}
+
 /// C header lines, two empty lines, final status, CR and LF.
 fn expected_stderr(lines: &[String], status: &str) -> String {
     format!("{}\n\n\n{status}\r\n", lines.join("\n"))
@@ -277,19 +307,7 @@ fn public_runs_equal_c() {
             run.name
         );
         for (option, _, name, reference) in run.files {
-            let written = std::fs::read_to_string(dir.file(name)).expect("written file");
-            let stored = convbin::stored_text(reference);
-            let difference = if *option == "-s" {
-                convbin::log_difference(&written, &stored).map(|line| (line, "log line differs"))
-            } else {
-                let written = as_c_program(&written);
-                if *option == "-o" {
-                    convbin::obs_file_difference(&written, &stored)
-                } else {
-                    convbin::nav_file_difference(&written, &stored)
-                }
-            };
-            assert_eq!(difference, None, "{} {name}", run.name);
+            assert_file_equals_c(option, &dir.file(name), reference, &[]);
         }
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), run.files.len());
     }
