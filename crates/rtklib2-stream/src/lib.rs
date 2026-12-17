@@ -51,10 +51,10 @@ pub mod ntrip;
 
 pub mod tcp;
 
-pub mod udp;
-
 pub mod server;
 
 pub mod clock;
+
+pub mod udp;
 
 pub use error::Error;
