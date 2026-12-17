@@ -140,3 +140,83 @@ fn udp_empty_buffer_keeps_pending_datagram() {
     assert_eq!(read_before(&mut input, 128), Some(b"keep whole".to_vec()));
 }
 
+use rtklib2_stream::path::{Direction, StreamPath, parse_stream};
+use rtklib2_stream::stream::open_stream;
+
+// Factory tests use existing public path/trait API, also on a pre-UDP tree.
+#[test]
+fn open_stream_udp_server_reads_native_datagram() {
+    let (mut input, port) = (0..16)
+        .find_map(|_| {
+            let reservation = peer();
+            let port = reservation.local_addr().unwrap().port();
+            drop(reservation);
+            let path = parse_stream(&format!("udpsvr://:{port}"), Direction::Input)
+                .unwrap()
+                .0;
+            match open_stream(&path, Direction::Input, &options()) {
+                Ok(stream) => Some((stream, port)),
+                Err(Error::Open { error, .. }) if error.kind() == ErrorKind::AddrInUse => None,
+                Err(error) => panic!("UDP input factory: {error:?}"),
+            }
+        })
+        .expect("free reserved UDP port");
+    peer()
+        .send_to(b"factory input", (Ipv4Addr::LOCALHOST, port))
+        .unwrap();
+    assert_eq!(
+        read_before(input.as_mut(), 128),
+        Some(b"factory input".to_vec())
+    );
+}
+
+#[test]
+fn open_stream_udp_client_sends_native_datagram() {
+    let socket = peer();
+    let port = socket.local_addr().unwrap().port();
+    let path = parse_stream(&format!("udpcli://127.0.0.1:{port}"), Direction::Output)
+        .unwrap()
+        .0;
+    let mut output = open_stream(&path, Direction::Output, &options()).expect("UDP output factory");
+    assert_eq!(output.write(b"factory output").unwrap(), 14);
+    let mut buffer = [0; 128];
+    let count = socket.recv_from(&mut buffer).unwrap().0;
+    assert_eq!(&buffer[..count], b"factory output");
+}
+
+#[test]
+fn udp_unused_directions_and_factory_guards() {
+    let mut input = server();
+    let source = peer();
+    source
+        .send_to(b"queued", input.local_addr().unwrap())
+        .unwrap();
+    assert_eq!(input.write(b"unused").unwrap(), 0);
+    assert_eq!(read_before(&mut input, 128), Some(b"queued".to_vec()));
+    let mut output =
+        UdpClientStream::new("127.0.0.1", source.local_addr().unwrap().port(), &options()).unwrap();
+    assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
+    no_packet(&source);
+    assert!(output.write(&vec![0; 65_508]).is_err());
+    assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
+    for (path, direction, expected) in [
+        (
+            StreamPath::UdpServer { port: 0 },
+            Direction::Output,
+            "udpsvr",
+        ),
+        (
+            StreamPath::UdpClient {
+                host: "::1".to_owned(),
+                port: 9,
+            },
+            Direction::Input,
+            "udpcli",
+        ),
+    ] {
+        assert!(matches!(open_stream(&path, direction, &options()),
+            Err(Error::DirectionNotAllowed { scheme, direction: actual })
+                if scheme == expected && direction == actual));
+    }
+}
+
