@@ -983,6 +983,61 @@ fn receiver_options_equal_c() {
     assert!(std::fs::read(refused.file("log.ubx")).unwrap() == original);
 }
 
+/// C run fq1: warnings precede file names; slot 1 gets channel 1, and -f 1 keeps
+/// the u1 bytes except for that GLONASS header line.
+#[test]
+fn glonass_channels_equal_c() {
+    let dir = TempDir::new("convbin_fq1");
+    let observation = dir.file("x.obs");
+    let navigation = dir.file("x.nav");
+    let obs = observation.to_str().unwrap();
+    let nav = navigation.to_str().unwrap();
+    let lines = [
+        "input file  : testdata/raw/ubx_20080526.ubx (u-blox UBX)".to_owned(),
+        format!("->rinex obs : {obs}"),
+        format!("->rinex nav : {nav}"),
+    ];
+    let status = "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ";
+    let stderr = format!(
+        "GLONASS R02 fcn invalid 'x'\nGLONASS R04 fcn 9 out of range [-7 to 6]\n{}",
+        expected_stderr(&lines, status)
+    );
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.04",
+                "-od",
+                "-os",
+                "-oi",
+                "-f",
+                "1",
+                "--glofcn",
+                "1,x,,9",
+                "-o",
+                obs,
+                "-n",
+                nav,
+                "testdata/raw/ubx_20080526.ubx"
+            ],
+            &workspace()
+        ),
+        (Some(0), String::new(), stderr)
+    );
+    let stored = convbin::stored_text("ubx_20080526_304.obs");
+    let line = stored
+        .lines()
+        .find(|line| line.contains("GLONASS SLOT / FRQ #"))
+        .unwrap();
+    let with_channel =
+        stored.replacen(line, &convbin::l80("  1 R01  1", "GLONASS SLOT / FRQ #"), 1);
+    assert_text_equals_c("-o", &observation, &with_channel);
+    assert_file_equals_c("-n", &navigation, "ubx_20080526_304.nav", &[]);
+    assert_eq!(names_in(&dir.0), ["x.nav", "x.obs"]);
+}
+
 /// Public C files and final counts, by the stored commands and shared comparisons.
 #[test]
 fn public_runs_equal_c() {
