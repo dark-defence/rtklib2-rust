@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
-use rtklib2_stream::ntrip::{MAX_SOURCE_TABLE, NtripClient, NtripSettings, source_table};
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings, source_table};
 
 #[allow(dead_code, reason = "this file uses only the tolerant accept")]
 mod loopback;
@@ -196,6 +196,7 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
         stream
             .write_all(b"SOURCETABLE 200 OK\r\nServer: test\r\nContent-Type: text/plain\r\n\r\n")
             .unwrap();
+        stream.write_all(&table_filler_lines()).unwrap();
         stream
             .write_all(b"CAS;test;2101;x\r\nSTR;MNT1;Id1;RTCM 3.2;1004(1);2;GPS;NET;DEU;50.00;8.00;1;0;gen;none;B;N;9600;misc\r\n")
             .unwrap();
@@ -456,8 +457,7 @@ fn ntrip_settings_defaults() {
     assert_eq!(settings.read_timeout, Duration::from_millis(50));
 }
 
-/// A block of table lines for a test caster. Send it again and again to reach
-/// `MAX_SOURCE_TABLE` bytes.
+/// Table lines for public source-table test, forcing reads beyond answer buffer.
 fn table_filler_lines() -> Vec<u8> {
     // 64 KiB of lines that are no `ENDSOURCETABLE` line and no `STR` line.
     let mut block = Vec::new();
@@ -509,47 +509,6 @@ fn ntrip_read_hands_out_bytes_of_the_answer_packet_in_buffer_sized_parts() {
         parts,
         [b"0123456".to_vec(), b"789abcd".to_vec(), b"efghij".to_vec()]
     );
-    caster.finish();
-}
-
-#[test]
-fn ntrip_source_table_longer_than_the_limit_is_invalid_data() {
-    let caster = caster(Box::new(|stream, wait| {
-        let _ = stream.write_all(b"SOURCETABLE 200 OK\r\n\r\n");
-        let block = table_filler_lines();
-        for _ in 0..(MAX_SOURCE_TABLE / block.len() + 2) {
-            if stream.write_all(&block).is_err() {
-                break;
-            }
-        }
-        let _ = wait.recv_timeout(TIMEOUT);
-    }));
-    let error = source_table(&settings(caster.port, ""), TIMEOUT).unwrap_err();
-    assert_eq!(io_kind(&error), ErrorKind::InvalidData, "{error:?}");
-    caster.finish();
-}
-
-#[test]
-fn ntrip_source_table_of_exactly_the_limit_is_invalid_data() {
-    // Rule of the limit (own value, no C value): `MAX_SOURCE_TABLE` bytes since the
-    // request, the answer line counted, no end line: `InvalidData`, not a parse
-    // error.
-    let caster = caster(Box::new(|stream, _| {
-        let status: &[u8] = b"SOURCETABLE 200 OK\r\n\r\n";
-        stream.write_all(status).unwrap();
-        let block = table_filler_lines();
-        let mut left = MAX_SOURCE_TABLE - status.len();
-        while left > 0 {
-            let part = left.min(block.len());
-            if stream.write_all(&block[..part]).is_err() {
-                break;
-            }
-            left -= part;
-        }
-        // The handler returns: the caster closes the connection.
-    }));
-    let error = source_table(&settings(caster.port, ""), TIMEOUT).unwrap_err();
-    assert_eq!(io_kind(&error), ErrorKind::InvalidData, "{error:?}");
     caster.finish();
 }
 

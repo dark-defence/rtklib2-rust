@@ -1,0 +1,64 @@
+# Policy of cargo-deny for the CI job "deny": licenses, bans, sources of every
+# package in Cargo.lock and in crates/rtklib2-fuzz/Cargo.lock. Advisories:
+# job "audit" (cargo-audit).
+
+[graph]
+# Every target that CI builds or tests.
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+  "aarch64-linux-android",
+  "armv7-linux-androideabi",
+  "aarch64-apple-ios",
+  "thumbv7em-none-eabihf",
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib"]
+confidence-threshold = 0.8
+# Other licenses: only these crates. All are in the tree of the GUI program
+# (publish = false) or of the fuzz build (publish = false), never in a library
+# crate. An entry names the crate, not the crate that pulls it in.
+exceptions = [
+  { crate = "clipboard-win", allow = ["BSL-1.0"] },
+  { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+  { crate = "error-code", allow = ["BSL-1.0"] },
+  { crate = "icu_collections", allow = ["Unicode-3.0"] },
+  { crate = "icu_locale_core", allow = ["Unicode-3.0"] },
+  { crate = "icu_normalizer", allow = ["Unicode-3.0"] },
+  { crate = "icu_normalizer_data", allow = ["Unicode-3.0"] },
+  { crate = "icu_properties", allow = ["Unicode-3.0"] },
+  { crate = "icu_properties_data", allow = ["Unicode-3.0"] },
+  { crate = "icu_provider", allow = ["Unicode-3.0"] },
+  { crate = "libfuzzer-sys", allow = ["NCSA"] },
+  { crate = "libloading", allow = ["ISC"] },
+  { crate = "litemap", allow = ["Unicode-3.0"] },
+  { crate = "potential_utf", allow = ["Unicode-3.0"] },
+  { crate = "tinystr", allow = ["Unicode-3.0"] },
+  { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+  { crate = "unicode-properties", allow = ["Unicode-3.0"] },
+  { crate = "writeable", allow = ["Unicode-3.0"] },
+  { crate = "yoke", allow = ["Unicode-3.0"] },
+  { crate = "yoke-derive", allow = ["Unicode-3.0"] },
+  { crate = "zerofrom", allow = ["Unicode-3.0"] },
+  { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
+  { crate = "zerotrie", allow = ["Unicode-3.0"] },
+  { crate = "zerovec", allow = ["Unicode-3.0"] },
+  { crate = "zerovec-derive", allow = ["Unicode-3.0"] },
+]
+
+[bans]
+# The GUI tree has 24 crates in more than one version; not a goal here.
+multiple-versions = "allow"
+wildcards = "deny"
+# Path dependencies of crates with publish = false (GUI, fuzz) need no version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
