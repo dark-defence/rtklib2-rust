@@ -928,6 +928,107 @@ mod tests {
     }
 
     #[test]
+    fn rejected_candidate_discovery_replays_earlier_buffered_frames() {
+        use super::super::input::tests::{read_input, rejected_candidate};
+        use super::super::write::{RinexOutputs, write_rinex};
+        use crate::rinex::read_obs;
+
+        let (bytes, _) = rejected_candidate();
+        let cut = bytes.len() - 1;
+        for chunk in [1, bytes.len()] {
+            let first = read_input(bytes[..cut].to_vec(), chunk);
+            let tail = read_input(bytes[cut..].to_vec(), chunk);
+            let inputs: [&dyn ConvertInput; 2] = [&first, &tail];
+            let options = ConvertOptions::default();
+            let collected = collect(&inputs, InputFormat::Ubx, &options).unwrap();
+            assert_eq!(collected.with_data, [false, true]);
+            assert_eq!(collected.replay_offsets, [Some(0), Some(0)]);
+            assert_eq!(
+                collected.epochs[0].0, 1,
+                "discovery input owns earlier inner epoch"
+            );
+            let result = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+            let mut output = Vec::new();
+            let mut outputs = RinexOutputs::new();
+            outputs.observation = Some(&mut output);
+            let counts = write_rinex(&inputs, &result, &mut outputs).unwrap();
+            drop(outputs);
+            let parsed = read_obs(output.as_slice()).unwrap();
+            assert_eq!(counts.observation, 1);
+            assert_eq!(parsed.epochs.len(), 1);
+            assert_eq!(parsed.epochs[0].time.to_gps_week(), (2000, 345_600.0));
+        }
+    }
+
+    #[test]
+    fn pass_two_stops_after_empty_event_frame_before_next_read() {
+        use super::super::input::tests::{Bytes, epoch_frame, read_input};
+        use super::super::write::{RinexOutputs, write_rinex};
+
+        let options = ConvertOptions::default();
+        let original = Bytes(epoch_frame());
+        let mut result = scan(&[&original], InputFormat::Ubx, &options).unwrap();
+        // Seeded stream time reaches stop already; unknown valid poll has no event.
+        // C checks stop for every message call (src/convrnx.c:1405-1408).
+        result.options.end = result.first_time;
+        let poll = Frame::poll(0x0a, 0x04).to_bytes();
+        let mut input = read_input(poll.clone(), poll.len());
+        input.error_after = Some(poll.len());
+        let counts = write_rinex(&[&input], &result, &mut RinexOutputs::new()).unwrap();
+        assert_eq!(counts.observation, 0, "stop before faulting next read");
+    }
+
+    #[test]
+    fn fragment_replay_preserves_handover_equal_times_and_interval() {
+        use super::super::write::{RinexOutputs, write_rinex};
+        use crate::rinex::read_obs;
+        use crate::ubx::{Message, rawx::Rawx};
+
+        // C refuses only time < previous - tolerance, retaining equal times, then
+        // screens interval (src/convrnx.c:1050-1057). Input times are whole seconds.
+        let frame = |tow| {
+            let mut message = rawx(1, vec![meas(0, 5)]);
+            message.rcv_tow_s = tow;
+            Frame::new(Rawx::CLASS, Rawx::ID, payload(&message))
+                .unwrap()
+                .to_bytes()
+        };
+        let base = 345_600.0;
+        let a = frame(base);
+        let b = frame(base + 1.0);
+        let first = Bytes([a.clone(), b.clone()].concat());
+        let middle = Bytes(a[..4].to_vec());
+        let last = Bytes([a[4..].to_vec(), b, frame(base + 2.0)].concat());
+        let inputs: [&dyn ConvertInput; 3] = [&first, &middle, &last];
+        for (interval, seconds) in [
+            (None, vec![0.0, 1.0, 1.0, 2.0]),
+            (Some(2.0), vec![0.0, 2.0]),
+        ] {
+            let mut options = ConvertOptions {
+                interval,
+                ..ConvertOptions::default()
+            };
+            options.header.approx_position = Some([1.0; 3]);
+            let scan = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+            let mut bytes = Vec::new();
+            let mut outputs = RinexOutputs::new();
+            outputs.observation = Some(&mut bytes);
+            let counts = write_rinex(&inputs, &scan, &mut outputs).unwrap();
+            drop(outputs);
+            let parsed = read_obs(bytes.as_slice()).unwrap();
+            let times: Vec<_> = parsed
+                .epochs
+                .iter()
+                .map(|e| e.time.to_gps_week().1 - base)
+                .collect();
+            assert_eq!(times, seconds);
+            assert_eq!(counts.observation, seconds.len());
+            assert_eq!(scan.obs_header.first, parsed.epochs.first().unwrap().time);
+            assert_eq!(scan.obs_header.last, parsed.epochs.last().unwrap().time);
+        }
+    }
+
+    #[test]
     fn scan_refuses_an_option_word_of_c() {
         use std::cell::Cell;
 
