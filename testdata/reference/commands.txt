@@ -5798,3 +5798,127 @@ Facts of the runs (C source at the reference commit)
   src/convrnx.c line 1329 (fq1). -ro -EPHALL changes the navigation file (ro2:
   N=76, where N=22 without it). The status line: lines 1260 to 1285, one blank after
   each count except T.
+
+28. Decoder slots and positioning
+---------------------------------
+
+Source: RTKLIB-EX commit 62d4677ed8425a4e2748c6d390b500d1afb493fc, NFREQ=4,
+NEXOBS=3. Build commands: sections 2 (rnx2rtkp), 10 (convbin), 21 (str2str).
+SHA-256 of programs used for two independent regenerations:
+convbin   f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863
+rnx2rtkp  37730bf756642f3b5dd18504f337b98e60e1fe36113eb1b030f36b27dfa26140
+str2str   b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+The rnx2rtkp hash is the relative-source-path build of section 2. A build with absolute
+source paths has hash 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6
+(__FILE__ in lambda.c); both give identical stored solution bodies here.
+
+Inputs already in testdata/:
+rtcm/GMSD7_20121014_bdt.rtcm3 (section 20: BeiDou time and CRC changed, original
+measurements), reference/GMSD7_20121014_bdt_304.obs and the existing 211.nav / 211.gnav.
+No duplicate RINEX input. Each C run uses its own empty output folder, relative short
+input names and its own navigation. Set ROOT to the absolute repository root, C_BIN to
+the absolute directory of the hash-checked programs in reference/bin, and RUN to a new
+disposable folder. Run all cases twice, with distinct RUN values.
+
+Case names and receiver options:
+default: empty
+code_options: -GL2X -RL1P
+absent_code: -GL1W
+
+Export the measurement-preserving RTCM derivative with the existing frame reader and
+encoder used by the tests (destination folder must already exist):
+
+  RTKLIB2_SLOT_EXPORT="$RUN" cargo test --locked -p rtklib2-formats --test decoder_slots_reference decoder_default_primary_choice_equals_c
+
+Derivative keeps only GPS 1077 and GLONASS 1087; clears continuation bit 54 of each
+payload (full frame bit 78); frame encoder regenerates CRC-24Q. Masks, cells and measured
+fields stay unchanged. 514 frames, 155445 bytes, SHA-256:
+58b382fc2c30d58b780848f9045859f51877677b4876dbc0fe56af3a64cb92c3
+Original input SHA-256:
+8a9ce51288f506abb03ae0fb64137ad0bc7c2cc1ed0dd94e2f8aac516db7fbaa
+Each system message completes its own epoch. Do not compare clocks of this derivative
+with the mixed-system input; the derivative proves primary choice independently.
+
+For each case, copy these files into "$RUN/<case>/":
+- original RTCM input as input.rtcm3;
+- canonical GMSD7_20121014_bdt_304.obs as observations.obs;
+- GMSD7_20121014_211.nav and .gnav as nav.nav and nav.gnav;
+- exported choice.rtcm3;
+- reference/decoder_slots/<case>/options.conf as options.conf.
+
+In that case folder, set ro to the exact case option above. Native full-precision input:
+
+  set --
+  if [ -n "$ro" ]; then set -- -ro "$ro"; fi
+  "$C_BIN/convbin" -r rtcm3 -tr 2012/10/13 23:59:44 -v 3.04 -od -os -oi -trace 4 -d . -o output.obs -n output.nav "$@" input.rtcm3 > convbin.log 2>&1
+
+Store only header through END OF HEADER as native-header.txt. Count anchored trace
+lines starting "3 pntpos  :" and "2 point position error ". native.txt columns: case,
+attempts, errors, three printed APPROX POSITION XYZ values. No external nav injection.
+C stops native attempts at first success. Results:
+default       182 attempts, 181 errors, first success 182
+code_options  182 attempts, 181 errors, first success 182
+absent_code   257 attempts, 257 errors, no success
+First two XYZ: -3607663.3754 4147857.5879 3223732.0526 m; absent: 0 0 0.
+Header prints %.4f (src/rinex.c:2324-2325); existing position bound is 1e-4 m.
+Rust native check reuses converter ReplayStore, actual navigation events and a fresh
+SPP attempt from zero per epoch. This is native header proof, not a native per-epoch
+.pos trace. Converter public header guards remain separate.
+
+Identical quantized RINEX input, same copied public navigation on both sides:
+
+  "$C_BIN/rnx2rtkp" -k options.conf -p 0 -x 4 -o output.pos observations.obs nav.nav nav.gnav > rnx2rtkp.log 2>&1
+
+Stored .pos files keep original bytes, including CRLF of solution lines. Header input
+names are relative. 242, 242 and 0 solution lines; successful lines have Q=5 and ns=6.
+Count lines of .pos, never console Q. Rust copies only RINEX-printed measurements by
+satellite/code into independently raw-decoded epochs, retaining their raw source slots.
+Ordinary RINEX-reader default path is checked too; every RINEX source_slot stays None.
+All printed time, coordinate, Q/ns, age and ratio fields, spacing and CRLF agree exactly.
+Parsed values use existing common::assert_pos_line print bounds. Complete lines match
+239/242 and 241/242: default tow 78 sdne 6.2603/6.2604, tow 178 sdun 4.7046/4.7045,
+tow 216 sde 8.9899/8.9900; options tow 172 sde 9.0577/9.0576 (C/Rust).
+These last deviation digits retain existing f64 versus C-float difference; no new
+numeric bound or whole-line equality rule. Native input is not quantized by this test.
+
+Independent C primary choice, from the GPS/GLO derivative, in each case folder:
+
+  set --
+  if [ -n "$ro" ]; then set -- -opt "$ro"; fi
+  "$C_BIN/str2str" -in 'file://choice.rtcm3#rtcm3' -msg '1004,1012' -out 'file://legacy.rtcm3#rtcm3' "$@" -t 3 -fl str2str.trace > str2str.log 2>&1
+
+str2str remains resident at EOF. Use owned foreground terminal; after output reaches
+87894 bytes and all 1028 CRC-checked frames, send Ctrl-C to that terminal only. Exit 0.
+257 nonempty GPS messages (12 satellites), 257 nonempty GLONASS (6), and 514 empty
+messages of the other system; 4626 nonempty satellite records per case. GPS P0 absent:
+0, 0, 3084. GLONASS L1 indicator: 0, 1, 0. GPS L2 indicators switch for 3080/3084
+records with -GL2X. Legacy range resolution .02 m: half-step .01 m plus
+4*f64::EPSILON*abs(expected) for reconstruction subtraction. SNR step .25 dB-Hz:
+half-step .125. Code classes exact. Differential P1 is checked only with P0 present;
+it cannot prove P1 absence with P0 absent. Expected values are read directly from the
+stored C legacy records, with no positioning-selection call on that side.
+
+Controlled valid RAWX input, not a receiver log or coordinate oracle:
+raw/rawx_decoder_slots.ubx, 272 bytes, SHA-256:
+302c0112ad42ccae60fcf5d963ef18850a486e047ba19856787929fc9bb3294c
+Sole byte builder: tests/ubx_decoder.rs, decoder_slot_frames, checked against this file.
+Optional export with the same RTKLIB2_SLOT_EXPORT variable:
+
+  RTKLIB2_SLOT_EXPORT="$RUN" cargo test --locked -p rtklib2-formats --test ubx_decoder decoder_extra_slots_have_no_transmission_range
+
+Copy exported choice.ubx into its own empty folder; run there:
+
+  "$C_BIN/convbin" -r ubx -v 3.04 -od -os -oi -trace 4 -ro '-MULTICODE' -d . -o output.obs -n output.nav choice.ubx > convbin.log 2>&1
+
+Store output.obs as reference/decoder_slots/ubx.obs. Week 2000, tow 100/101, version 1,
+leap 18, recStat 1. First epoch: G05 sig4, E23 sig1, E24 sig5, J02 sig4, J03 sig1,
+lock1000. C keeps five raw RINEX signals and prints five no-pseudorange trace lines.
+Second: G09 sig6 lock1000, then sig7 lock500. C keeps L5Q phase100000101, LLI1;
+raw decoder also retains overwritten L5I with source_slot None. Both share slot2 state.
+
+Two regenerations: all stored .pos and legacy bytes match exactly. Native header and
+UBX observation comparisons mask only columns 41..60 of PGM / RUN BY / DATE, the
+permitted convbin runtime date. Full trace and stdout/stderr stay in disposable C output
+folders. CRC/epoch counts checked before byte comparison. Whole mixed RTCM input gave
+empty legacy messages under direct stream initialization and is not a primary-choice
+oracle; RINEX2.11 code search is not an empty-primary-slot oracle either.
