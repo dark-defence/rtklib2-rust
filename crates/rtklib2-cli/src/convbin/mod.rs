@@ -1,0 +1,312 @@
+//! The command `convbin`: converts a receiver raw data log to RINEX files and an SBAS
+//! message log, as the C program `convbin` (`app/consapp/convbin/convbin.c`).
+//!
+//! # Known differences from C
+//!
+//! - KD-CB1: an option error stops the program with exit code 2 and a message before
+//!   any file is read or written: an unknown option (also `-` alone), an option with
+//!   no value, a value that is not a number (C reads with `atof`, `atoi` or `sscanf`
+//!   and takes the leading part or 0), `-f 0`, a version other than 2.10 to 2.12 and
+//!   3.00 to 3.05 (C writes any number), a satellite of `-x` or a system of `-y` that
+//!   C does not know (C ignores it, lines 562 and 565-572), a token of `-mask` or
+//!   `-nomask` that C skips (KD-OT1 of `rtklib2_formats::convert::obstypes`), more
+//!   comments than a header holds (C drops the rest), a second input file (C takes the
+//!   last, line 601), a receiver option word that the decoder does not have (KD-CS4 of
+//!   `rtklib2_formats::convert::options`), the C options that this program does not
+//!   have (`-tr`, `-ot`, `-ol`, `-trace`) and a C format other than `ubx`, by `-r` or
+//!   by the file extension. C prints the help and exits 0 for an unknown option and
+//!   an option with no value (lines 599, 178-183). Texts have no length limit; C
+//!   copies `-ro`, `-hm`, `-hn`, `-ht`, `-c` and the pieces of `-ho` to `-hd` into
+//!   fixed buffers with no length check (lines 472-523, 581), and cuts `--glofcn` at
+//!   1023 bytes (lines 347-348). A `--glofcn` number that does not fit a C `int` is
+//!   invalid here; C has no defined result.
+//! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints `convbin RTKLIB EX
+//!   2.5.1` (line 596). The help names only the options and the format of this
+//!   program. The program text of the header line `PGM / RUN BY / DATE` is
+//!   `rtklib2 <version>`; C writes `CONVBIN EX 2.5.1` (line 692).
+//! - KD-CB3: no `scanning:` lines and no status lines while the inputs are read
+//!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
+//!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
+//!   1415). Messages that C does not have: `input format not supported: <name>`,
+//!   `input file name is not UTF-8 text: <path>`, `file write error: <path>:
+//!   <error>`, `file remove error: <path>`, the texts of library errors, and the
+//!   option errors of KD-CB1.
+//! - KD-CB5: after an open error the outputs opened before stay empty; C wrote their
+//!   headers (lines 906-912). A write error stops the run with exit code 1 (KD-CW2 of
+//!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
+//!   an empty output prints a line and the run goes on; C ignores it (line 1430).
+//! - KD-CB6: an output with no record is removed by the name of the file that was
+//!   written. C removes the name text before the keywords (`src/convrnx.c` lines
+//!   1429-1431): it leaves the empty files whose names have keywords (with `-c` and
+//!   version 2: the GLONASS, QZSS, Galileo, BeiDou and NavIC files), and it removes
+//!   the input when an empty output took the name of the input with `_`.
+
+mod args;
+
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::ConvertInput;
+use rtklib2_formats::convert::scan::scan;
+use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
+use rtklib2_formats::rinex::{NavFileKind, run_date_text};
+use rtklib2_stream::clock::system_time;
+
+use args::{Command, Format, FormatError, OUTPUT_COUNT};
+
+/// The label of each output in the lines of the output names (C `convbin`, lines
+/// 303-311).
+const LABELS: [&str; OUTPUT_COUNT] = [
+    "->rinex obs : ",
+    "->rinex nav : ",
+    "->rinex gnav: ",
+    "->rinex hnav: ",
+    "->rinex qnav: ",
+    "->rinex lnav: ",
+    "->rinex cnav: ",
+    "->rinex inav: ",
+    "->sbas log  : ",
+];
+
+/// The kind of the navigation file at the outputs 1 to 7 (C `ofile[1]` to `ofile[7]`,
+/// `app/consapp/convbin/convbin.c` lines 220-283).
+const NAVIGATION_KINDS: [NavFileKind; 7] = [
+    NavFileKind::Mixed,
+    NavFileKind::Glonass,
+    NavFileKind::Sbas,
+    NavFileKind::Qzss,
+    NavFileKind::Galileo,
+    NavFileKind::BeiDou,
+    NavFileKind::NavIc,
+];
+
+/// The letter of each output in the status line (C `type`, `src/convrnx.c` line 1262:
+/// `ONGHQLCISET`, without the letters `E` and `T`).
+const STATUS_LETTERS: [char; OUTPUT_COUNT] = ['O', 'N', 'G', 'H', 'Q', 'L', 'C', 'I', 'S'];
+
+/// The letter of the time marks in the status line (C `type`, `T`).
+const TIME_MARK_LETTER: char = 'T';
+
+/// Exit code of an input that cannot be read or written (C `EXIT_FAILURE`).
+const EXIT_FAILURE: u8 = 1;
+
+/// The status line shows the end time when it is more than this many seconds after the
+/// start time (C `showstat`, `src/convrnx.c` line 1273).
+const MIN_SPAN_S: f64 = 0.9;
+
+/// Characters of the start time that the end time leaves out: `yyyy/` (C `s+5`, line
+/// 1274).
+const YEAR_TEXT_LEN: usize = 5;
+
+/// Writes a message as C `showmsg` does (`app/consapp/convbin/convbin.c` lines
+/// 185-191): the text, then a CR, or a LF when the text is empty. A failed write is no
+/// error of the program.
+fn show(text: &str) {
+    let end = if text.is_empty() { "\n" } else { "\r" };
+    let _ = write!(std::io::stderr(), "{text}{end}");
+}
+
+/// Shows a message, ends the line and gives the exit code of a failed run (C
+/// `convbin` lines 313-315).
+fn fail(text: &str) -> ExitCode {
+    show(text);
+    crate::say("");
+    ExitCode::from(EXIT_FAILURE)
+}
+
+/// Prints a message to standard error and gives the exit code of a bad option.
+fn usage_error(text: &str) -> ExitCode {
+    crate::say(text);
+    ExitCode::from(crate::EXIT_USAGE)
+}
+
+/// An input file: its path text and its path.
+struct FileInput {
+    name: String,
+    path: PathBuf,
+}
+
+impl ConvertInput for FileInput {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn open(&self) -> std::io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(BufReader::new(File::open(&self.path)?)))
+    }
+}
+
+/// Opens the output files in the order of the outputs (C `openfile`,
+/// `src/convrnx.c` lines 886-915). An output with an empty name is not opened. The
+/// folder of a name is made first; a failure of that is left to the open (C
+/// `createdir`). Gives the text of the error for a file that cannot be opened; the
+/// files opened before stay.
+fn open_outputs(names: &[String]) -> Result<Vec<Option<BufWriter<File>>>, String> {
+    let mut files = Vec::with_capacity(names.len());
+    for name in names {
+        if name.is_empty() {
+            files.push(None);
+            continue;
+        }
+        if let Some(folder) = Path::new(name).parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        match File::create(name) {
+            Ok(file) => files.push(Some(BufWriter::new(file))),
+            Err(_) => return Err(format!("file open error: {name}")),
+        }
+    }
+    Ok(files)
+}
+
+/// The records written to each output, in the order of the outputs. An output that is
+/// not open has 0.
+fn counts_by_output(counts: &WriteCounts, open: &[bool]) -> [usize; OUTPUT_COUNT] {
+    let mut result = [0; OUTPUT_COUNT];
+    let mut navigation = counts.navigation.iter();
+    for (index, is_open) in open.iter().enumerate() {
+        if !is_open {
+            continue;
+        }
+        result[index] = match index {
+            0 => counts.observation,
+            1..=7 => navigation.next().copied().unwrap_or(0),
+            _ => counts.sbas_log,
+        };
+    }
+    result
+}
+
+/// The status line (C `showstat`, `src/convrnx.c` lines 1260-1285): the first and the
+/// last time of the observations when there are some, `: `, then each count above 0
+/// with its letter. C writes a blank after each count except the last letter, `T`.
+fn status_line(
+    span: Option<(Time, Time)>,
+    counts: &[usize; OUTPUT_COUNT],
+    time_marks: usize,
+) -> String {
+    let mut text = String::new();
+    if let Some((first, last)) = span {
+        text.push_str(&first.format(0));
+        if last - first > MIN_SPAN_S {
+            text.push('-');
+            text.push_str(last.format(0).get(YEAR_TEXT_LEN..).unwrap_or(""));
+        }
+    }
+    text.push_str(": ");
+    for (letter, count) in STATUS_LETTERS.iter().zip(counts) {
+        if *count > 0 {
+            text.push_str(&format!("{letter}={count} "));
+        }
+    }
+    if time_marks > 0 {
+        text.push_str(&format!("{TIME_MARK_LETTER}={time_marks}"));
+    }
+    text
+}
+
+/// Runs the command with the arguments after its name. Gives the exit code: 0 after a
+/// conversion and for the help and the version, 1 for a run that fails, 2 for an
+/// option error.
+pub(crate) fn run(args: &[String]) -> ExitCode {
+    let mut config = match args::parse(args) {
+        Err(error) => return usage_error(&error.to_string()),
+        Ok(Command::Help) => {
+            let _ = write!(std::io::stderr(), "{}", args::HELP_TEXT);
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Version) => {
+            crate::say(&crate::version_text());
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Run(config)) => *config,
+    };
+    if config.input.is_empty() {
+        crate::say("no input file");
+        return ExitCode::from(EXIT_FAILURE);
+    }
+    let chosen = if config.format.is_empty() {
+        args::format_of_path(&config.input)
+    } else {
+        args::format_of_name(&config.format)
+    };
+    let format: Format = match chosen {
+        Ok(format) => format,
+        Err(FormatError::Unknown) => {
+            crate::say("input format can not be recognized");
+            return ExitCode::from(EXIT_FAILURE);
+        }
+        Err(FormatError::NotSupported(name)) => {
+            return usage_error(&format!("input format not supported: {name}"));
+        }
+    };
+    if config.outputs.iter().all(Option::is_none) {
+        return usage_error("no output file named");
+    }
+    config.options.program = crate::version_text();
+    config.options.date = run_date_text(system_time());
+    let names: Vec<String> = config
+        .outputs
+        .iter()
+        .map(|name| name.clone().unwrap_or_default())
+        .collect();
+    crate::say(&format!("input file  : {} ({})", config.input, format.text));
+    for (label, name) in LABELS.iter().zip(&names) {
+        if !name.is_empty() {
+            crate::say(&format!("{label}{name}"));
+        }
+    }
+    show("");
+    let input = FileInput {
+        name: config.input.clone(),
+        path: PathBuf::from(&config.input),
+    };
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    let scanned = match scan(&inputs, format.library, &config.options) {
+        Ok(scanned) => scanned,
+        Err(error) => return fail(&error.to_string()),
+    };
+    show("");
+    let mut files = match open_outputs(&names) {
+        Ok(files) => files,
+        Err(text) => return fail(&text),
+    };
+    let open: Vec<bool> = files.iter().map(Option::is_some).collect();
+    let counts = {
+        let mut outputs = RinexOutputs::new();
+        for (index, file) in files.iter_mut().enumerate() {
+            let Some(file) = file else { continue };
+            match index {
+                0 => outputs.observation = Some(file),
+                1..=7 => outputs.navigation.push((NAVIGATION_KINDS[index - 1], file)),
+                _ => outputs.sbas_log = Some(file),
+            }
+        }
+        match write_rinex(&inputs, &scanned, &mut outputs) {
+            Ok(counts) => counts,
+            Err(error) => return fail(&error.to_string()),
+        }
+    };
+    for (name, file) in names.iter().zip(files.iter_mut()) {
+        if let Some(Err(error)) = file.as_mut().map(Write::flush) {
+            return fail(&format!("file write error: {name}: {error}"));
+        }
+    }
+    // Closes the files before they are removed.
+    drop(files);
+    let by_output = counts_by_output(&counts, &open);
+    for (index, name) in names.iter().enumerate() {
+        if open[index] && by_output[index] == 0 && std::fs::remove_file(name).is_err() {
+            crate::say(&format!("file remove error: {name}"));
+        }
+    }
+    let span = (open[0] && by_output[0] > 0)
+        .then_some((scanned.obs_header.first, scanned.obs_header.last));
+    let marks = if open[0] { counts.time_marks } else { 0 };
+    show(&status_line(span, &by_output, marks));
+    crate::say("");
+    ExitCode::SUCCESS
+}

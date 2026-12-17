@@ -2716,6 +2716,7 @@ name = "rtklib2-cli"
 version = "0.1.0"
 dependencies = [
  "rtklib2-core",
+ "rtklib2-formats",
  "rtklib2-stream",
  "signal-hook",
 ]
