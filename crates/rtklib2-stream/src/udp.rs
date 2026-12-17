@@ -9,6 +9,8 @@
 //! delivery, ordering or duplicate protection is added (RFC 768). A server relays
 //! each input block as one write; upstream packet boundaries need not survive.
 //! Kernel loss and discarded receive tails have no observable byte count here.
+//! Payloads above 65507 bytes are refused (RFC 8085 section 1); native limits may
+//! be lower. A short nonempty send fails; no tail is sent as another packet.
 //!
 //! # Known differences from C
 //!
