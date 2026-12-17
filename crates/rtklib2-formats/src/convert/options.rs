@@ -9,8 +9,9 @@
 //! program, not of this module.
 //!
 //! Fields of `rnxopt_t` that are not here: `outtime` and `outleaps` (`-ot`, `-ol`; set by
-//! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by no function of the
-//! library, so they change no output), `staid` (`-c`, the names of the output files),
+//! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by the navigation header
+//! writer of C: `out_time`, `src/rinex.c:2673`, and `out_leaps`, `src/rinex.c:2706`; the
+//! writer of this crate, `write_nav_header`, writes no such line), `staid` (`-c`, the names of the output files),
 //! `trtcm` (`-tr`, the time of an RTCM input), the fields that `convbin` never sets
 //! (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`), and the values that the scan
 //! gives (`tobs`, `nobs`, `tstart`, `tend`: see [`crate::convert::scan`]).
@@ -23,6 +24,9 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
 use super::obstypes::{ObsKinds, SignalMask};
+use crate::Error;
+use crate::error::{REASON_NOT_SUPPORTED, REASON_UNKNOWN_OPTION};
+use crate::ubx::rawx::MULTICODE_OPTION;
 
 /// Format of the raw input. C: `format` of `convrnx`, `STRFMT_*` (`src/rtklib.h`).
 #[non_exhaustive]
@@ -30,6 +34,72 @@ use super::obstypes::{ObsKinds, SignalMask};
 pub enum InputFormat {
     /// u-blox UBX (`STRFMT_UBX`).
     Ubx,
+}
+
+/// The UBX receiver options of C that are words of their own, with the line of
+/// `src/rcv/ublox.c` that reads each (`-INVCP` 351, `-RCVSTDS` 435 and 637, `-EPHALL`
+/// 861, `-GALFNAV` 928, `-GALINAV` 998).
+const UBX_WORDS_NOT_SUPPORTED: [&str; 5] =
+    ["-INVCP", "-RCVSTDS", "-EPHALL", "-GALFNAV", "-GALINAV"];
+
+/// The UBX receiver options of C that start a word and take a value, with the line of
+/// `src/rcv/ublox.c` that reads each (`-TADJ=` 316 and 415, `-MAX_STD_CP=` 424,
+/// `-STD_SLIP=` 429, `-TRKM_ADJ=` 608).
+const UBX_PREFIXES_NOT_SUPPORTED: [&str; 4] =
+    ["-TADJ=", "-MAX_STD_CP=", "-STD_SLIP=", "-TRKM_ADJ="];
+
+impl InputFormat {
+    /// Checks the text of the receiver options (`-ro` of `convbin`) against the options
+    /// that the decoder of this format has.
+    ///
+    /// KD-CS4: for UBX the text is read word by word (ASCII blanks). `-MULTICODE` is the
+    /// only word that the decoder has. The other words of the C UBX decoder (`-TADJ=`,
+    /// `-INVCP`, `-MAX_STD_CP=`, `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or
+    /// words, `-EPHALL`, `-GALFNAV`, `-GALINAV`; `src/rcv/ublox.c` lines 316, 351, 415,
+    /// 424, 429, 435, 608, 637, 861, 928, 998) give [`Error::ReceiverOption`] with the
+    /// reason `not supported`. Any other word, also an option of another decoder and two
+    /// options with no blank between them, gives the reason `unknown option`. C finds each
+    /// option with `strstr` anywhere in the text and ignores the rest (line 433 and the
+    /// lines above). C keeps the text in a buffer of 256 bytes (`src/rtklib.h:1172`, 1273)
+    /// and copies it with no length check (`app/consapp/convbin/convbin.c:472`,
+    /// `src/convrnx.c:202`, 1378), so a text of 256 bytes or more has no defined result in
+    /// C; this function reads a text of any length. Every shorter text that it accepts
+    /// gives the result of C.
+    ///
+    /// ```
+    /// use rtklib2_formats::convert::options::InputFormat;
+    ///
+    /// assert!(InputFormat::Ubx.check_receiver_options("-MULTICODE").is_ok());
+    /// assert!(InputFormat::Ubx.check_receiver_options("-EPHALL").is_err());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ReceiverOption`] for the first word that the decoder does not take.
+    pub fn check_receiver_options(self, text: &str) -> Result<(), Error> {
+        match self {
+            InputFormat::Ubx => {
+                for word in text.split_ascii_whitespace() {
+                    let reason = if word == MULTICODE_OPTION {
+                        continue;
+                    } else if UBX_WORDS_NOT_SUPPORTED.contains(&word)
+                        || UBX_PREFIXES_NOT_SUPPORTED
+                            .iter()
+                            .any(|prefix| word.starts_with(prefix))
+                    {
+                        REASON_NOT_SUPPORTED
+                    } else {
+                        REASON_UNKNOWN_OPTION
+                    };
+                    return Err(Error::ReceiverOption {
+                        word: word.to_owned(),
+                        reason,
+                    });
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// One input of the converter: a name for the header comment and a source of bytes. A
@@ -268,6 +338,37 @@ mod tests {
         (0..length)
             .map(|i| char::from(b'0' + (i % 10) as u8))
             .collect()
+    }
+
+    /// The word and reason of a receiver option error.
+    fn option_error(text: &str) -> Option<(String, &'static str)> {
+        match InputFormat::Ubx.check_receiver_options(text) {
+            Err(Error::ReceiverOption { word, reason }) => Some((word, reason)),
+            Err(other) => panic!("another error: {other}"),
+            Ok(()) => None,
+        }
+    }
+
+    /// Words of the C UBX decoder (`src/rcv/ublox.c` lines 316 to 998) and words that C
+    /// would not find with `strstr`.
+    #[test]
+    fn receiver_options_of_ubx() {
+        for text in ["", "  ", "-MULTICODE", " -MULTICODE	"] {
+            assert_eq!(option_error(text), None, "{text:?}");
+        }
+        for text in ["-EPHALL", "-TADJ=0.1", "-INVCP"] {
+            let (word, reason) = option_error(text).unwrap();
+            assert_eq!((word.as_str(), reason), (text, "not supported"));
+        }
+        for text in ["-MULTICODEX", "-MULTICODE-EPHALL", "-STA=1"] {
+            let (word, reason) = option_error(text).unwrap();
+            assert_eq!((word.as_str(), reason), (text, "unknown option"));
+        }
+        // The first bad word is the one named.
+        assert_eq!(
+            option_error("-MULTICODE -INVCP"),
+            Some(("-INVCP".to_string(), "not supported"))
+        );
     }
 
     // Expected values below are worked by hand from `rnxcomment` (`src/rinex.c:1713-1746`).

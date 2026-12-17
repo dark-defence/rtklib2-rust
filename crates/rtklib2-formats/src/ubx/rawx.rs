@@ -398,7 +398,7 @@ impl CodeChoice {
 }
 
 /// The receiver option that selects [`CodeChoice::Multicode`] (`src/rcv/ublox.c:433`).
-const MULTICODE_OPTION: &str = "-MULTICODE";
+pub(crate) const MULTICODE_OPTION: &str = "-MULTICODE";
 
 /// The decoder of UBX-RXM-RAWX: the C function `decode_rxmrawx`
 /// (`src/rcv/ublox.c:378-547`) with its state. See the module documentation for the
