@@ -99,19 +99,25 @@
 //! keeps the signals of a satellite in the order of their first measurement, one for
 //! each code. The decoder of the converter follows C: one signal for each slot, the
 //! last one, in the order of the slots.
+//! Both modes emit [`CodeSelection::decoder_slots`]. Positioning reads final primary
+//! slots only; extra and overwritten records remain raw values in default mode.
+
 //!
 //! ```
 //! use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
 //! use rtklib2_formats::ubx::Message;
+//! use rtklib2_core::obs::CodeSelection;
 //!
 //! // A message with no measurement: week 2000, time of week 100 s, version 1.
 //! let mut payload = 100.0f64.to_le_bytes().to_vec();
 //! payload.extend(2000u16.to_le_bytes());
 //! payload.extend([18, 0, 0, 1, 0, 0]); // leapS, numMeas, recStat, version, reserved0
 //! let rawx = Rawx::from_payload(&payload).unwrap();
-//! let epoch = RawxDecoder::new().decode(&rawx).unwrap();
+//! let mut epoch = RawxDecoder::new().decode(&rawx).unwrap();
 //! assert_eq!(epoch.time.to_gps_week(), (2000, 100.0));
 //! assert!(epoch.satellites.is_empty());
+//! assert_eq!(epoch.code_selection, Some(CodeSelection::decoder_slots()));
+//! epoch.code_selection = None; // Explicit best available values; raw provenance stays.
 //! ```
 
 use alloc::collections::BTreeMap;

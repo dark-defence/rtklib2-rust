@@ -192,8 +192,9 @@ fn prepare(epoch: &ObsEpoch, systems: &[System]) -> ObsEpoch {
 }
 
 /// The records of an epoch in the C slot layout (C `obsd_t`, `src/rtklib.h:588-603`). The
-/// code of a slot is the code of its pseudorange (C `decode_obsdata`, `src/rinex.c:916-917`:
-/// the code is written only with the pseudorange).
+/// decoder code comes from its source record, independently of pseudorange presence
+/// (`src/rcv/ublox.c:534-541`, `src/rtcm3.c:2248-2270`). RINEX/header and explicit best
+/// mode keep code-from-pseudorange semantics (`decode_obsdata`, `src/rinex.c:916-917`).
 fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
     let selection = epoch.code_selection.as_ref();
     epoch

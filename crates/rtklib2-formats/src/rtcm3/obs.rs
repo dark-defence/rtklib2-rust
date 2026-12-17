@@ -241,7 +241,8 @@ impl Rtcm3Decoder {
     }
 
     /// The epoch under construction as an [`ObsEpoch`]: C `rtcm->obs`. A value of 0 is
-    /// `None`; a slot with no code is left out. The time is the time of the first record,
+    /// `None`; a slot with no code is left out. Actual slot indexes stay on emitted signals,
+    /// including holes and equal codes in different slots. Selection uses decoder slots. The time is the time of the first record,
     /// or the time of the decoder for an empty epoch (C has the time of an earlier epoch).
     pub(super) fn obs_epoch(&self, number: u16) -> Result<ObsEpoch, Error> {
         let time = match self.obs.records.first() {

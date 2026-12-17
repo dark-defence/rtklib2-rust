@@ -5,11 +5,10 @@
 //! The C type `obsd_t` (`src/rtklib.h`) holds fixed arrays per frequency slot
 //! (`P[NFREQ+NEXOBS]`). Here a satellite has a list of signals, each with its code,
 //! and a value that is not in the file is `None`, not `0.0`. A reader keeps every
-//! signal; the choice of a signal is made by the user of the data. There are two
-//! rules. [`SatObs::best_pseudorange`] takes the best code of each satellite. The
-//! [`CodeSelection`] of an epoch (C `set_index`) names one code for each system and
-//! frequency index, and [`SatObs::pseudorange`] and [`SatObs::transmission_pseudorange`]
-//! use it when the epoch has one ([`ObsEpoch::code_selection`]).
+//! signal. [`CodeSelection`] chooses exact retained decoder slots or RINEX header
+//! codes for positioning. [`SatObs::source_signal`] exposes any actual decoder slot,
+//! including extra slots. [`SatObs::best_pseudorange`] and an epoch selection of `None`
+//! choose best available values per satellite and frequency index.
 
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
@@ -24,8 +23,7 @@ const SELECTION_SYSTEMS: usize = 7;
 /// `src/rinex.c:834`.
 const RINEX_LLI_MASK: u8 = 0x03;
 
-/// For each system and frequency index, the one observation code whose values count as
-/// the signal of that index.
+/// Primary positioning slots: exact decoder records or explicit codes per system.
 ///
 /// C: the code of the slot. `set_index` (`src/rinex.c:990-1063`) gives the slot `i` of
 /// each system to the code with the highest priority among the codes of the type list
@@ -48,14 +46,12 @@ const RINEX_LLI_MASK: u8 = 0x03;
 /// A selection that selects nothing (`CodeSelection::default()`, `Some` in
 /// [`ObsEpoch::code_selection`]) gives no pseudorange for any satellite.
 ///
-/// What C does for a decoder of receiver data: it has no type list and no priority;
-/// `decode_rxmrawx` puts each signal into a slot with `sig_idx` (`src/rcv/ublox.c:284-300`,
-/// used at `:534-541`). `sig_idx` sends some codes to extra slots (GPS L2S, Galileo L1B
-/// and L7I, QZSS L2S and L1Z, `:289`, `:292-293`, `:296-297`) and drops a code whose
-/// index is 4 or more (`return (idx<NFREQ)?idx:-1;`, `:299`). Which codes a signal has
-/// depends on the option `-MULTICODE` (`:433`, `:476-479`): without it
-/// `ubx_sig_combined` gives one code for each frequency index. A user who wants the
-/// best code of each satellite sets [`ObsEpoch::code_selection`] to `None`.
+/// Receiver and RTCM decoders use [`CodeSelection::decoder_slots`]. UBX `sig_idx`
+/// (`src/rcv/ublox.c:284-300`, writes at `:534-541`) and RTCM `sigindex` / `save_msm_obs`
+/// (`src/rtcm3.c:2126-2270`) choose actual slots before epoch emission. Some codes have
+/// extra slots despite a primary frequency index. Decoder mode reads only final primary
+/// records, including missing fields and holes; raw extra signals remain available.
+/// Set [`ObsEpoch::code_selection`] to `None` for best available values instead.
 ///
 /// The selection covers the frequency indexes 0 to 3 ([`CodeSelection::FREQUENCY_INDEXES`]).
 ///
@@ -111,7 +107,7 @@ impl CodeSelection {
     }
 
     /// Sets the codes of `system` by the rule of C `set_index` from the codes of a type
-    /// list (all kinds, in list order). Replaces the earlier codes of `system`.
+    /// list (all kinds, in list order). Replaces codes and decoder mode of `system` only.
     ///
     /// For each index below [`CodeSelection::FREQUENCY_INDEXES`], among the listed codes
     /// that have this frequency index for the system ([`Code::frequency_index`]) and a
@@ -157,13 +153,12 @@ pub struct ObsEpoch {
     pub satellites: Vec<SatObs>,
     /// The code selection of the data source for this epoch, or `None`.
     ///
-    /// `None` means the best code of each satellite ([`SatObs::best_pseudorange`]). A
-    /// decoder of receiver data sets `None`. The RINEX reader sets `Some` for each epoch
-    /// of a file of a version later than 2.11 (C `set_index`, `src/rinex.c:990-1063`; the
-    /// test is `ver<=2.11` for the old rule, `src/rinex.c:850`, `:858`) and `None` for
-    /// version 2.11 or earlier. `Some(CodeSelection::default())` selects nothing and so
-    /// gives no pseudorange for any satellite. [`SatObs::pseudorange`] and
-    /// [`SatObs::transmission_pseudorange`] take the field as their argument.
+    /// `None` selects best available values per field and frequency index. UBX and RTCM
+    /// decoders emit `Some(CodeSelection::decoder_slots())`: exact retained primary
+    /// records, with no fallback for missing fields. RINEX versions above 2.11 emit
+    /// header-code selection (C `set_index`, `src/rinex.c:990-1063`); older versions emit
+    /// `None` (`src/rinex.c:850`, `:858`). `Some(CodeSelection::default())` selects
+    /// nothing. Selection changes never remove raw values or source-slot provenance.
     pub code_selection: Option<CodeSelection>,
 }
 
@@ -322,7 +317,11 @@ impl SatObs {
 
     /// The Doppler frequency (Hz) of one frequency index, as stored.
     ///
-    /// With `Some`: the Doppler of the code that the selection gives for the index
+    /// Decoder mode: Doppler of exact source record at this primary slot, with no
+    /// fallback. Header mode: Doppler of code selected for this frequency index
+    /// ([`CodeSelection::code`]).
+    ///
+    /// With header selection: the Doppler of the code that the selection gives for the index
     /// ([`CodeSelection::code`]); `None` when no code is selected or that code has no
     /// Doppler, even when another code of the index has one (C: the slot of the index
     /// holds only the types of the selected code, `src/rinex.c:1034-1036`). With `None`: the
@@ -397,6 +396,8 @@ impl SatObs {
     /// phase type, `:920-921`); then this is the LLI of the signal of the index with the
     /// highest [`Code::priority`] whose bits 0 and 1 are not 0.
     ///
+    /// Decoder mode reads the exact source record directly, also with blank phase.
+    ///
     /// Known difference D14: only the bits 0 and 1 are read. C keeps more bits of a decoder
     /// in the slip flags of the RTK engine (`slip=obs[i].LLI[f]`, `src/rtkpos.c:698`;
     /// `slip[f]|=(uint8_t)slip`, `src/rtkpos.c:719`). RINEX input is equal because the C
@@ -438,7 +439,8 @@ impl SatObs {
 
     /// The pseudorange of one frequency index by a code selection.
     ///
-    /// With `Some`: the selected code of the system of the satellite and the index
+    /// Decoder mode reads the exact primary source slot; missing range stays `None`.
+    /// With header selection: the selected code of the system of the satellite and the index
     /// ([`CodeSelection::code`]) and its pseudorange; `None` when no code is selected or
     /// that code has no value, even when another code of the index has one (C: the slot
     /// of the index is empty). With `None`: [`SatObs::best_pseudorange`].

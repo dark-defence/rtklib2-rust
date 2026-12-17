@@ -18,6 +18,8 @@
 //! 0, `prMes` R8 (pseudorange, m) at 8, `doMes` R4 (Doppler, Hz) at 16, `sv` U1 (PRN) at
 //! 20, `mesQI` U1 at 21 (C does not read it), `cno` I1 (SNR, dB-Hz) at 22, `lli` U1 at 23.
 //!
+//! Epochs use [`CodeSelection::decoder_slots`]; each emitted signal claims slot 0.
+//!
 //! # Rules of the epoch
 //!
 //! - The time is `Time::from_gps_week(week, iTOW * 0.001)` (`src/rcv/ublox.c:326`). Week 0
