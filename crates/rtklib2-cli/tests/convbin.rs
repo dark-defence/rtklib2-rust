@@ -9,7 +9,7 @@ mod common;
 mod convbin;
 mod shared;
 
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use shared::{TempDir, program};
 
@@ -105,6 +105,222 @@ fn assert_file_equals_c(option: &str, path: &Path, reference: &str, inputs: &[&s
 /// C header lines, two empty lines, final status, CR and LF.
 fn expected_stderr(lines: &[String], status: &str) -> String {
     format!("{}\n\n\n{status}\r\n", lines.join("\n"))
+}
+
+/// Copies the public input into the test folder; naming tests write only there.
+fn copy_public_input(dir: &TempDir, name: &str) -> Vec<u8> {
+    let bytes = common::read_bytes("raw/ubx_20080526.ubx");
+    let path = dir.file(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, &bytes).unwrap();
+    bytes
+}
+
+/// Immediate entries in byte order, including folders.
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// C runs dn1 to dn6: names, retained files, bytes and stderr. Empty station files
+/// are removed by KD-CB6 of `../src/convbin/mod.rs`.
+#[test]
+fn default_names_equal_c() {
+    let cases = [
+        (
+            "dn1",
+            [
+                "ubx_20080526.obs",
+                "ubx_20080526.nav",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "ubx_20080526.sbs",
+            ],
+            [
+                "ubx_20080526.obs",
+                "ubx_20080526.nav",
+                "",
+                "ubx_20080526.sbs",
+            ],
+        ),
+        (
+            "dn2",
+            [
+                "ubx_20080526.obs",
+                "ubx_20080526.nav",
+                "ubx_20080526.gnav",
+                "ubx_20080526.hnav",
+                "ubx_20080526.qnav",
+                "ubx_20080526.lnav",
+                "ubx_20080526.cnav",
+                "ubx_20080526.inav",
+                "ubx_20080526.sbs",
+            ],
+            [
+                "ubx_20080526.obs",
+                "ubx_20080526.nav",
+                "ubx_20080526.hnav",
+                "ubx_20080526.sbs",
+            ],
+        ),
+        (
+            "dn3",
+            [
+                "%r%n0.%yO",
+                "%r%n0.%yP",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "%r%n0_%y.sbs",
+            ],
+            ["ABCD1470.08O", "ABCD1470.08P", "", "ABCD1470_08.sbs"],
+        ),
+        (
+            "dn4",
+            [
+                "%r%n0.%yO",
+                "%r%n0.%yN",
+                "%r%n0.%yG",
+                "%r%n0.%yH",
+                "%r%n0.%yQ",
+                "%r%n0.%yL",
+                "%r%n0.%yC",
+                "%r%n0.%yI",
+                "%r%n0_%y.sbs",
+            ],
+            [
+                "ABCD1470.08O",
+                "ABCD1470.08N",
+                "ABCD1470.08H",
+                "ABCD1470_08.sbs",
+            ],
+        ),
+        (
+            "dn5",
+            [
+                "UBX_20080506.obs",
+                "UBX_20080506.nav",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "UBX_20080506.sbs",
+            ],
+            [
+                "UBX_20080506.obs",
+                "UBX_20080506.nav",
+                "",
+                "UBX_20080506.sbs",
+            ],
+        ),
+        (
+            "dn6",
+            ["x.obs", "y.nav", "", "", "", "", "", "", ""],
+            ["x.obs", "y.nav", "", ""],
+        ),
+    ];
+    let labels = [
+        "->rinex obs : ",
+        "->rinex nav : ",
+        "->rinex gnav: ",
+        "->rinex hnav: ",
+        "->rinex qnav: ",
+        "->rinex lnav: ",
+        "->rinex cnav: ",
+        "->rinex inav: ",
+        "->sbas log  : ",
+    ];
+    for (name, header_names, kept_names) in cases {
+        let dir = TempDir::new(&format!("convbin_{name}"));
+        let input = ["testdata", "raw", "ubx_20080526.ubx"].join(&MAIN_SEPARATOR.to_string());
+        let original = copy_public_input(&dir, &input);
+        let pattern = ["testdata", "raw", "UBX_200805*6.UBX"].join(&MAIN_SEPARATOR.to_string());
+        let argument = if name == "dn5" { &pattern } else { &input };
+        let version_2 = matches!(name, "dn2" | "dn4");
+        let version = if version_2 { "2.11" } else { "3.04" };
+        let mut args = vec!["-v", version, "-od", "-os", "-oi", "-d", "out"];
+        if name != "dn5" {
+            args.extend(["-r", "ubx"]);
+        }
+        if matches!(name, "dn3" | "dn4") {
+            args.extend(["-c", "ABCD"]);
+        }
+        let explicit_nav = format!("sub{MAIN_SEPARATOR}y.nav");
+        if name == "dn6" {
+            args.extend(["-o", "x.obs", "-n", &explicit_nav]);
+        }
+        args.push(argument);
+        let mut lines = vec![format!("input file  : {argument} (u-blox UBX)")];
+        for (label, file) in labels
+            .iter()
+            .zip(header_names)
+            .filter(|(_, file)| !file.is_empty())
+        {
+            lines.push(format!("{label}out{MAIN_SEPARATOR}{file}"));
+        }
+        let status = match name {
+            "dn2" | "dn4" => "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18 H=4 S=482 ",
+            "dn6" => "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ",
+            _ => "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 S=482 ",
+        };
+        assert_eq!(
+            run_convbin(&args, &dir.0),
+            (Some(0), String::new(), expected_stderr(&lines, status)),
+            "{name}"
+        );
+        let obs = if version_2 {
+            "ubx_20080526_211.obs"
+        } else {
+            "ubx_20080526_304.obs"
+        };
+        let nav = if version_2 {
+            "ubx_20080526_211.nav"
+        } else {
+            "ubx_20080526_304.nav"
+        };
+        let expected = [
+            ("-o", obs),
+            ("-n", nav),
+            ("-h", "ubx_20080526_211.hnav"),
+            ("-s", "ubx_20080526.sbs"),
+        ];
+        for (file, (option, reference)) in kept_names
+            .iter()
+            .zip(expected)
+            .filter(|(file, _)| !file.is_empty())
+        {
+            assert_file_equals_c(
+                option,
+                &dir.file(&format!("out/{file}")),
+                reference,
+                &[&input],
+            );
+        }
+        let mut kept: Vec<_> = kept_names
+            .into_iter()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        kept.sort();
+        assert_eq!(names_in(&dir.file("out")), kept, "{name}");
+        assert!(
+            std::fs::read(dir.file(&input)).unwrap() == original,
+            "input unchanged: {name}"
+        );
+    }
 }
 
 struct PublicRun {
