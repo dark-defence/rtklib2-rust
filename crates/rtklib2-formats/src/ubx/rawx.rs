@@ -1881,4 +1881,116 @@ pub(crate) mod tests {
         let s = next(&mut d, m);
         assert_eq!((s.phase.is_some(), s.lli), (true, LLI_SLIP));
     }
+
+    // Source-derived: mapping precedes sig_idx, then each accepted write claims its slot
+    // (ublox.c:475-488,534-541). Both raw modes share these slot and lock rules.
+    #[test]
+    fn source_slots_follow_special_combined_and_version_zero_mapping() {
+        for (gnss, sig, slot, combined_slot) in [
+            (GPS, 4, 4, 1),
+            (GALILEO, 1, 4, 0),
+            (GALILEO, 5, 5, 1),
+            (QZSS, 4, 4, 1),
+            (QZSS, 1, 5, 0),
+        ] {
+            let m = RawxMeasurement {
+                sig_id: sig,
+                ..meas(gnss, 2)
+            };
+            assert_eq!(
+                one_with(CodeChoice::Multicode, 1, m.clone())
+                    .unwrap()
+                    .source_slot,
+                Some(slot)
+            );
+            assert_eq!(
+                one_with(CodeChoice::Combined, 1, m.clone())
+                    .unwrap()
+                    .source_slot,
+                Some(combined_slot)
+            );
+            assert_eq!(
+                one_with(CodeChoice::Multicode, 0, m).unwrap().source_slot,
+                Some(0)
+            );
+        }
+    }
+
+    #[test]
+    fn source_slot_follows_a_b_a_arrival_order() {
+        let a = RawxMeasurement {
+            sig_id: 6,
+            ..meas(GPS, 5)
+        };
+        let b = RawxMeasurement {
+            sig_id: 7,
+            pr_m: 22.0e6,
+            ..a.clone()
+        };
+        let last = RawxMeasurement {
+            pr_m: 23.0e6,
+            ..a.clone()
+        };
+        for slot_rule in [false, true] {
+            let mut decoder = RawxDecoder {
+                slot_rule,
+                ..RawxDecoder::new()
+            };
+            let epoch = decoder
+                .decode(&rawx(1, vec![a.clone(), b.clone(), last.clone()]))
+                .unwrap();
+            let sat = &epoch.satellites[0];
+            assert_eq!(sat.signals.len(), if slot_rule { 1 } else { 2 });
+            assert_eq!(sat.source_signal(2).unwrap().code, Code::L5I);
+            assert_eq!(
+                sat.pseudorange(2, epoch.code_selection.as_ref()),
+                Some((Code::L5I, 23.0e6))
+            );
+            if !slot_rule {
+                assert_eq!(sat.signals[1].source_slot, None);
+                assert_eq!(sat.signals[1].pseudorange, Some(22.0e6));
+            }
+        }
+    }
+
+    #[test]
+    fn shared_slot_carries_slip_until_first_valid_phase() {
+        // lockflag is per slot and valid L consumes it (ublox.c:505-516,542).
+        for slot_rule in [false, true] {
+            let mut decoder = RawxDecoder {
+                slot_rule,
+                ..RawxDecoder::new()
+            };
+            let first = RawxMeasurement {
+                sig_id: 6,
+                locktime_ms: 0,
+                cp_valid: false,
+                ..meas(GPS, 5)
+            };
+            let second = RawxMeasurement {
+                sig_id: 7,
+                locktime_ms: 100,
+                ..first.clone()
+            };
+            let blank = decoder
+                .decode(&rawx(1, vec![first, second.clone()]))
+                .unwrap();
+            assert_eq!(blank.satellites[0].source_signal(2).unwrap().phase, None);
+            let valid = RawxMeasurement {
+                sig_id: 6,
+                locktime_ms: 200,
+                cp_valid: true,
+                ..second
+            };
+            let epoch = decoder.decode(&rawx(1, vec![valid.clone()])).unwrap();
+            assert_eq!(epoch.satellites[0].source_signal(2).unwrap().lli, LLI_SLIP);
+            let next = RawxMeasurement {
+                sig_id: 7,
+                locktime_ms: 300,
+                ..valid
+            };
+            let epoch = decoder.decode(&rawx(1, vec![next])).unwrap();
+            assert_eq!(epoch.satellites[0].source_signal(2).unwrap().lli, 0);
+        }
+    }
 }

@@ -470,4 +470,41 @@ mod tests {
         assert_eq!(Rtcm3Decoder::snratio(100.0), 0.0);
         assert_eq!(Rtcm3Decoder::snratio(255.0 * 0.25), 63.75);
     }
+
+    // Source-derived final store: rtcm3.c:256-275,2248-2270. Equal codes in different
+    // slots stay separate; flattening must retain actual indexes and holes.
+    #[test]
+    fn source_slots_keep_all_indexes_and_holes() {
+        let mut decoder = Rtcm3Decoder::new();
+        let index = decoder.obsindex(time(), gps(5)).unwrap();
+        let record = decoder.obs_record(index);
+        for (slot, code) in record.code.iter_mut().enumerate() {
+            *code = Some(Code::L1C);
+            record.pseudorange[slot] = 20.0e6 + slot as f64;
+        }
+        record.code[2] = None;
+        record.lli[0] = 3;
+        record.pseudorange[0] = 0.0;
+        let epoch = decoder.obs_epoch(1077).unwrap();
+        assert_eq!(epoch.code_selection, Some(CodeSelection::decoder_slots()));
+        let satellite = &epoch.satellites[0];
+        assert_eq!(
+            satellite
+                .signals
+                .iter()
+                .map(|signal| signal.source_slot)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(1), Some(3), Some(4), Some(5), Some(6)]
+        );
+        assert_eq!(satellite.source_signal(2), None);
+        assert_eq!(
+            satellite.pseudorange(0, epoch.code_selection.as_ref()),
+            None
+        );
+        assert_eq!(satellite.lli(0, epoch.code_selection.as_ref()), 3);
+        assert_eq!(
+            satellite.source_signal(6).unwrap().pseudorange,
+            Some(20.0e6 + 6.0)
+        );
+    }
 }
