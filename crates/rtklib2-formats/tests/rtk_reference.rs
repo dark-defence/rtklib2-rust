@@ -1995,7 +1995,7 @@ const E23: u8 = 23;
 /// The epochs of `multi_kin` that the test of frequency index 4 solves.
 const INDEX_4_EPOCHS: usize = 20;
 
-/// The epoch with no code selection, as an epoch of a RINEX 2.11 file or of a decoder.
+/// The epoch with explicit best-code selection, as in a RINEX 2.11 file.
 fn without_selection(mut epoch: ObsEpoch) -> ObsEpoch {
     epoch.code_selection = None;
     epoch
@@ -2188,5 +2188,187 @@ fn rtk_a_constraint_row_does_not_count_as_a_double_difference() {
         assert_eq!(rtk.double_differences().len(), 3);
         // 1 row with the constraint (C counts it, the port does not), 0 without
         assert_eq!(rtk.baseline_residuals().len(), rows);
+    }
+}
+
+// Source-derived STR epochs, no claim of RAWX receiver measurements. Keep one selected
+// primary record per band; public RAWX decoder supplies one controlled extra record.
+// C slot writes: ublox.c:284-300,534-541. Existing RINEX sourceNone stays unchanged.
+fn decoder_slot_epoch(
+    mut epoch: ObsEpoch,
+    satellite: Satellite,
+    band: usize,
+    code: Code,
+    slot: usize,
+) -> ObsEpoch {
+    let selection = epoch.code_selection;
+    for sat in &mut epoch.satellites {
+        let system = sat.satellite.system();
+        for signal in &mut sat.signals {
+            signal.source_slot = signal.code.frequency_index(system).filter(|index| {
+                *index < CodeSelection::FREQUENCY_INDEXES
+                    && selection.as_ref().and_then(|s| s.code(system, *index)) == Some(signal.code)
+            });
+        }
+        if sat.satellite == satellite {
+            let mut selected = sat
+                .signals
+                .iter()
+                .find(|signal| {
+                    signal.code.frequency_index(system) == Some(band)
+                        && signal.pseudorange.is_some()
+                })
+                .unwrap()
+                .clone();
+            sat.signals
+                .retain(|signal| signal.code.frequency_index(system) != Some(band));
+            use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder, RawxMeasurement};
+            let (gnss_id, sig_id) = match (system, code) {
+                (System::Gps, Code::L2S) => (0, 4),
+                (System::Galileo, Code::L1B) => (2, 1),
+                (System::Galileo, Code::L7I) => (2, 5),
+                (System::Qzss, Code::L2S) => (5, 4),
+                (System::Qzss, Code::L1Z) => (5, 1),
+                _ => unreachable!(),
+            };
+            let (week, tow) = epoch.time.to_gps_week();
+            // UBX QZSS svId offset (src/rcv/ublox.c:464).
+            const QZSS_PRN_OFFSET: u8 = 192;
+            let sv_id = if system == System::Qzss {
+                satellite.prn() - QZSS_PRN_OFFSET
+            } else {
+                satellite.prn()
+            };
+            let rawx = Rawx {
+                rcv_tow_s: tow,
+                week: u16::try_from(week).unwrap(),
+                leap_s: 18,
+                leap_sec_known: true,
+                clock_reset: false,
+                version: 1,
+                measurements: vec![RawxMeasurement {
+                    pr_m: selected.pseudorange.unwrap_or(0.0),
+                    cp_cycles: selected.phase.unwrap_or(0.0),
+                    do_hz: f64::from(selected.doppler.unwrap_or(0.0) as f32),
+                    gnss_id,
+                    sv_id,
+                    sig_id,
+                    freq_id: 7,
+                    locktime_ms: 1000,
+                    cno_dbhz: selected.snr.unwrap_or(0.0).round() as u8,
+                    pr_std_index: 0,
+                    cp_std_index: 1,
+                    do_std_index: 0,
+                    pr_valid: selected.pseudorange.is_some(),
+                    cp_valid: selected.phase.is_some(),
+                    half_cycle_valid: selected.lli & 2 == 0,
+                    half_cycle_subtracted: selected.lli & 0x40 != 0,
+                }],
+            };
+            let decoded = RawxDecoder::new().decode(&rawx).unwrap();
+            selected = decoded.satellites[0].signals[0].clone();
+            assert_eq!(selected.code, code);
+            assert_eq!(selected.source_slot, Some(slot));
+            sat.signals.push(selected);
+        }
+    }
+    epoch.code_selection = Some(CodeSelection::decoder_slots());
+    epoch
+}
+
+fn primary_source_epoch(mut epoch: ObsEpoch) -> ObsEpoch {
+    for satellite in &mut epoch.satellites {
+        satellite.signals.retain(|signal| {
+            signal
+                .source_slot
+                .is_some_and(|slot| slot < CodeSelection::FREQUENCY_INDEXES)
+        });
+    }
+    epoch
+}
+
+#[test]
+fn decoder_extra_slots_leave_rover_base_results_and_views_equal() {
+    let run = read_rtk_run("multi_kin");
+    for (system, band, code, slot) in [
+        (System::Galileo, 0, Code::L1B, 4),
+        (System::Galileo, 1, Code::L7I, 5),
+        (System::Gps, 1, Code::L2S, 4),
+        (System::Qzss, 0, Code::L1Z, 5),
+        (System::Qzss, 1, Code::L2S, 4),
+    ] {
+        let satellite = if system == System::Galileo {
+            Satellite::new(system, E23).unwrap()
+        } else {
+            run.rover[0]
+                .satellites
+                .iter()
+                .find(|s| s.satellite.system() == system && s.pseudorange(band, None).is_some())
+                .unwrap()
+                .satellite
+        };
+        for change_rover in [true, false] {
+            let mut full = Rtk::new(pair_options(&run)).unwrap();
+            let mut primary = full.clone();
+            let mut best = full.clone();
+            let mut best_primary = full.clone();
+            let mut changed = 0;
+            for index in 0..INDEX_4_EPOCHS {
+                let mut rover = run.rover[index].clone();
+                let mut base = run.engine_base(index);
+                if change_rover {
+                    rover = decoder_slot_epoch(rover, satellite, band, code, slot);
+                } else {
+                    base = decoder_slot_epoch(base, satellite, band, code, slot);
+                }
+                let projected_rover = if change_rover {
+                    primary_source_epoch(rover.clone())
+                } else {
+                    rover.clone()
+                };
+                let projected_base = if change_rover {
+                    base.clone()
+                } else {
+                    primary_source_epoch(base.clone())
+                };
+                let result = full.solve(&rover, &base, &run.base_position, &run.nav);
+                let projected = primary.solve(
+                    &projected_rover,
+                    &projected_base,
+                    &run.base_position,
+                    &run.nav,
+                );
+                assert!(result.is_ok());
+                assert_eq!(result, projected);
+                assert_eq!(full.events(), primary.events());
+                assert_eq!(full.double_differences(), primary.double_differences());
+                assert_eq!(full.baseline_residuals(), primary.baseline_residuals());
+                assert_eq!(full.states(), primary.states());
+                assert_eq!(full.satellites(), primary.satellites());
+                assert_eq!(
+                    pos_solution_lines(&[result.as_ref().unwrap()]),
+                    pos_solution_lines(&[projected.as_ref().unwrap()])
+                );
+                let mut projected_rover = projected_rover;
+                let mut projected_base = projected_base;
+                rover.code_selection = None;
+                base.code_selection = None;
+                projected_rover.code_selection = None;
+                projected_base.code_selection = None;
+                let a = best.solve(&rover, &base, &run.base_position, &run.nav);
+                let b = best_primary.solve(
+                    &projected_rover,
+                    &projected_base,
+                    &run.base_position,
+                    &run.nav,
+                );
+                changed +=
+                    usize::from(a.as_ref().map(|s| s.position) != b.as_ref().map(|s| s.position));
+            }
+            assert_eq!(
+                changed, INDEX_4_EPOCHS,
+                "explicit best mode retains measured reach"
+            );
+        }
     }
 }

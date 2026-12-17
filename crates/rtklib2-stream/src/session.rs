@@ -9,6 +9,9 @@
 //!
 //! It joins the owners [`UbxDecoder`], [`SbasNav`], [`Navigation`] and [`Spp`] and adds no
 //! decoding or positioning logic.
+//! Decoder source selection reaches the engine unchanged: final primary slots count,
+//! including empty slots; raw extra codes never fill them.
+
 //!
 //! # Events
 //!
@@ -88,11 +91,6 @@
 //!   bytes of one read first and then solves the epochs of that read
 //!   (`src/rtksvr.c:697`, `713-727`), so it also uses navigation data that came after
 //!   the epoch in the same read.
-//! * LD10 The engine gets `code_selection` `None`, so each satellite uses its best code of
-//!   index 0 that has a pseudorange. C uses the code in slot 0 (`src/pntpos.c:118`). That
-//!   is E1C with `-MULTICODE` (`src/rcv/ublox.c:192`, `:292`), and E1B or E1C, the later
-//!   one, without it (`src/rcv/ublox.c:245-246`). So a Galileo satellite with E1B and no
-//!   E1C is used here and not by C with `-MULTICODE`.
 //!
 //! Same as C `rtksvr`, different from `rnx2rtkp`: the inputs are not rounded.
 //!
@@ -604,6 +602,7 @@ mod tests {
         SatObs {
             satellite: id.parse().unwrap(),
             signals: vec![SignalObs {
+                source_slot: None,
                 code: Code::L1C,
                 pseudorange: Some(2.0e7),
                 phase: None,
@@ -700,7 +699,7 @@ mod tests {
             .iter()
             .map(|epoch| sorted_spp.solve(epoch, session.navigation()))
             .collect();
-        let mut reversed_spp = Spp::new(options);
+        let mut reversed_spp = Spp::new(options.clone());
         let unsorted: Vec<_> = reversed
             .iter()
             .map(|epoch| reversed_spp.solve(epoch, session.navigation()))
@@ -713,5 +712,74 @@ mod tests {
             "premise A2P: the order changes a result"
         );
         assert_eq!(from_session, sorted);
+
+        // Controlled source slots on real public fields/navigation. Move every primary
+        // range to an extra slot: source mode must fail while explicit best mode solves.
+        let mut source = obs
+            .epochs
+            .iter()
+            .find_map(|epoch| {
+                let mut best = epoch.clone();
+                best.code_selection = None;
+                Spp::new(options.clone())
+                    .solve(&best, session.navigation())
+                    .is_ok()
+                    .then_some(best)
+            })
+            .expect("public fields give a standalone best-code solution");
+        let best_result = Spp::new(options.clone()).solve(&source, session.navigation());
+        for satellite in &mut source.satellites {
+            let system = satellite.satellite.system();
+            for signal in &mut satellite.signals {
+                signal.source_slot = match signal.code.frequency_index(system) {
+                    Some(0) => Some(4),
+                    Some(slot) if slot < rtklib2_core::obs::CodeSelection::FREQUENCY_INDEXES => {
+                        Some(slot)
+                    }
+                    _ => None,
+                };
+            }
+        }
+        source.code_selection = Some(rtklib2_core::obs::CodeSelection::decoder_slots());
+        let source_result = Spp::new(options.clone()).solve(&source, session.navigation());
+        assert!(source_result.is_err());
+        assert!(best_result.is_ok());
+        let mut source_session = UbxSppSession::new(options);
+        source_session.navigation = session.navigation().clone();
+        events.clear();
+        source_session.solve_epoch(source, &mut events);
+        assert_eq!(epoch_results(&events), [source_result]);
+    }
+
+    // Public byte replay, no receiver I/O. Same synthetic C input as formats tests.
+    #[test]
+    fn decoder_slots_reach_session_epoch_events() {
+        let bytes = include_bytes!("../../../testdata/raw/rawx_decoder_slots.ubx");
+        let mut decoder = UbxDecoder::new();
+        let mut raw = Vec::new();
+        decoder.push_bytes(bytes, &mut raw);
+        let epochs: Vec<_> = raw
+            .into_iter()
+            .filter_map(|event| match event {
+                RawEvent::Epoch(epoch) => Some(epoch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(epochs.len(), 2);
+        assert!(epochs[0].satellites.iter().all(|sat| {
+            sat.transmission_pseudorange(epochs[0].code_selection.as_ref())
+                .is_none()
+        }));
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        session.push_bytes(bytes, &mut events);
+        let mut engine = Spp::new(SppOptions::default());
+        let expected: Vec<_> = epochs
+            .iter()
+            .map(|epoch| engine.solve(epoch, session.navigation()))
+            .collect();
+        assert_eq!(epoch_results(&events), expected);
+        assert_eq!(events.len(), 2);
+        assert!(epoch_results(&events).iter().all(Result::is_err));
     }
 }

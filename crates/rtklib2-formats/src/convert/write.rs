@@ -505,6 +505,7 @@ pub(crate) mod tests {
 
     fn signal(code: Code, phase: Option<f64>, lli: u8) -> SignalObs {
         SignalObs {
+            source_slot: None,
             code,
             pseudorange: Some(2.0e7),
             phase,

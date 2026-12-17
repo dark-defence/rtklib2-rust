@@ -46,6 +46,7 @@ use std::panic::catch_unwind;
 
 fn signal(code: Code, pseudorange: Option<f64>, phase: Option<f64>, lli: u8) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code,
         pseudorange,
         phase,
@@ -2782,6 +2783,7 @@ fn full_signal(
     lli: u8,
 ) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code,
         pseudorange: Some(pseudorange),
         phase: Some(phase),
@@ -3355,6 +3357,7 @@ fn scanned_types_304_gives_each_kind_with_a_value() {
 #[test]
 fn scanned_types_304_a_zero_value_sets_no_bit() {
     let signal = SignalObs {
+        source_slot: None,
         code: Code::L1C,
         pseudorange: Some(0.0),
         phase: None,
@@ -3378,6 +3381,7 @@ fn scanned_types_304_adds_a_later_kind_and_reads_every_epoch() {
         vec![signal(Code::L1C, None, Some(110_000_000.25), 0)],
     )];
     let doppler = SignalObs {
+        source_slot: None,
         code: Code::L1C,
         pseudorange: None,
         phase: None,
@@ -4159,6 +4163,7 @@ fn signal_kind_value_follows_the_switch_of_outrnxobsb() {
     // 0.0 and a missing value are no value, for each kind.
     let zero = full_signal(Code::L1C, 0.0, 0.0, 0.0, 0.0, 0);
     let missing = SignalObs {
+        source_slot: None,
         code: Code::L1C,
         pseudorange: None,
         phase: None,

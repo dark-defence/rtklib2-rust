@@ -2039,4 +2039,101 @@ mod tests {
         let inverted = first_signal(&mut inverting_decoder(), &invalid_rate);
         assert_eq!(inverted.doppler, Some(2.627_517_700_195_312_5));
     }
+
+    // Source-derived: sigindex considers all mask signals before cell presence, and
+    // save_msm_obs writes only present cells (rtcm3.c:2126-2162,2214,2248-2270).
+    #[test]
+    fn source_slots_preserve_missing_preferred_cells_and_priority_zero() {
+        for kind in 4..=7 {
+            let mut decoder = gps_decoder();
+            let payload = message(
+                1070 + u16::from(kind),
+                kind,
+                false,
+                515_221_000,
+                0,
+                &[(5, SAT5)],
+                &[2, 3],
+                &[0, 1],
+                &[same_cell(kind)],
+            );
+            let epoch = epoch_of(&mut decoder, &payload);
+            let satellite = &epoch.satellites[0];
+            assert_eq!(satellite.source_signal(0), None);
+            assert_eq!(satellite.source_signal(4).unwrap().code, Code::L1P);
+            assert_eq!(
+                satellite.pseudorange(0, epoch.code_selection.as_ref()),
+                None
+            );
+            let mut decoder = gps_decoder();
+            decoder.set_options(super::super::Rtcm3Options::from_options("-GL1W").unwrap());
+            let payload = message(
+                1070 + u16::from(kind),
+                kind,
+                false,
+                515_221_000,
+                0,
+                &[(5, SAT5)],
+                &[2],
+                &[1],
+                &[same_cell(kind)],
+            );
+            let epoch = epoch_of(&mut decoder, &payload);
+            assert_eq!(epoch.satellites[0].source_signal(0), None);
+            assert_eq!(
+                epoch.satellites[0].source_signal(4).unwrap().code,
+                Code::L1C
+            );
+        }
+    }
+
+    #[test]
+    fn source_slots_keep_late_preferred_signal_and_mixed_equal_codes() {
+        let mut decoder = gps_decoder();
+        decoder.set_options(super::super::Rtcm3Options::from_options("-GL2X").unwrap());
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            0,
+            &[(5, SAT5)],
+            &[10, 17],
+            &[1, 1],
+            &[CELL7, CELL7],
+        );
+        let epoch = epoch_of(&mut decoder, &payload);
+        assert_eq!(
+            epoch.satellites[0].source_signal(1).unwrap().code,
+            Code::L2X
+        );
+        assert_eq!(
+            epoch.satellites[0].source_signal(4).unwrap().code,
+            Code::L2W
+        );
+        let mut decoder = gps_decoder();
+        decoder.set_options(super::super::Rtcm3Options::from_options("-GL1P").unwrap());
+        let payload = message(
+            1077,
+            7,
+            false,
+            515_221_000,
+            1,
+            &[(5, SAT5)],
+            &[2, 3],
+            &[1, 1],
+            &[CELL7, CELL7],
+        );
+        decoder.decode_frame(&payload.frame()).unwrap();
+        let epoch = epoch_of(&mut decoder, &gps_1004(515_221_000, 0, &[5]));
+        let satellite = &epoch.satellites[0];
+        assert_eq!(satellite.source_signal(0).unwrap().code, Code::L1C);
+        assert_eq!(satellite.source_signal(4).unwrap().code, Code::L1C);
+        assert_eq!(satellite.source_signal(0).unwrap().pseudorange, None);
+        assert!(satellite.source_signal(4).unwrap().pseudorange.is_some());
+        assert_eq!(
+            satellite.pseudorange(0, epoch.code_selection.as_ref()),
+            None
+        );
+    }
 }

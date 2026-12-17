@@ -51,6 +51,13 @@ pub fn gmsd7_decoder(options: &str) -> Rtcm3Decoder {
     decoder
 }
 
+/// Existing public navigation of GMSD7, GPS and GLONASS together.
+pub fn gmsd7_navigation() -> Navigation {
+    let mut navigation = read_nav_file(testdata("reference/GMSD7_20121014_211.nav")).unwrap();
+    navigation.merge(read_nav_file(testdata("reference/GMSD7_20121014_211.gnav")).unwrap());
+    navigation
+}
+
 /// All RTCM 3 frames of a byte stream, pushed in pieces of `piece` bytes, and the reader.
 pub fn read_rtcm3_frames(bytes: &[u8], piece: usize) -> (Vec<Rtcm3Frame>, Rtcm3Reader) {
     let mut reader = Rtcm3Reader::new();

@@ -138,6 +138,7 @@ fn only(epoch: &ObsEpoch, prns: &[u8]) -> ObsEpoch {
 
 fn signal(pseudorange: Option<f64>) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code: Code::L1C,
         pseudorange,
         phase: None,

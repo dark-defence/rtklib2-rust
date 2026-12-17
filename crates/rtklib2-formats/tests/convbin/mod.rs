@@ -2445,8 +2445,8 @@ pub fn round_klobuchar(klobuchar: &Klobuchar) -> Klobuchar {
 /// the pseudorange, `L` the phase, `D` the Doppler, `S` the strength), goes through
 /// `round_obs_value`, and is dropped when it is 0.0 before or after the rounding (the
 /// file prints a blank for 0.0 and C reads 0.0 for a blank, which is no value). The LLI
-/// stays as written, and `code_selection` is `None` (version 2.11, as `rawx.rs` gives
-/// it). `None` when the time does not convert.
+/// stays as written, and `code_selection` is `None` for version 2.11. This uses the
+/// per-satellite best-code rule. `None` when the time does not convert.
 pub fn spp_epoch(epoch: &WrittenEpoch, types: &[String]) -> Option<ObsEpoch> {
     let mut satellites: Vec<SatObs> = Vec::new();
     for sat in &epoch.satellites {
@@ -2471,6 +2471,7 @@ pub fn spp_epoch(epoch: &WrittenEpoch, types: &[String]) -> Option<ObsEpoch> {
         for (index, slot) in sat.slots.iter().enumerate() {
             let Some(signal) = slot else { continue };
             let kept_signal = SignalObs {
+                source_slot: None,
                 code: signal.code,
                 pseudorange: kept(signal.pseudorange, taken(b"CP", index)),
                 phase: kept(signal.phase, taken(b"L", index)),

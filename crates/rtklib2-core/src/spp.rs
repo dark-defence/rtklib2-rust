@@ -1040,12 +1040,12 @@ impl Spp {
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
     /// transmission time uses the first slot that has a value: with a code selection of the
-    /// epoch ([`ObsEpoch::code_selection`], files of RINEX 2.12 and later and RINEX 3) the
+    /// epoch ([`ObsEpoch::code_selection`], decoder slots or a RINEX header) the
     /// selected code of the first frequency ([`SatObs::pseudorange`]) and
     /// [`SatObs::transmission_pseudorange`]; a satellite whose selected code has no value is
     /// not used, even when another code of the frequency has one (C: `prange`,
-    /// `src/pntpos.c:123`). Without a selection (older files, receiver decoders) the best
-    /// code of the first frequency is used (see [`CodeSelection`]).
+    /// `src/pntpos.c:123`). Without a selection (older RINEX files or explicit caller
+    /// choice) the best code of the first frequency is used (see [`CodeSelection`]).
     ///
     /// The first solve of the epoch starts at the engine position (0 at the start; the
     /// position of the last converged solve, also of one with a bad geometry, or of the last
@@ -1828,6 +1828,7 @@ mod tests {
             satellites: vec![SatObs {
                 satellite: Satellite::new(System::Galileo, 1).unwrap(),
                 signals: vec![SignalObs {
+                    source_slot: None,
                     code: Code::L1C,
                     pseudorange: Some(2.1e7),
                     phase: None,
@@ -1904,6 +1905,7 @@ mod tests {
         let nav = Navigation::new(Vec::new(), None);
         let mut spp = Spp::new(SppOptions::default());
         let signal = SignalObs {
+            source_slot: None,
             code: Code::L1C,
             pseudorange: Some(2.1e7),
             phase: None,
@@ -3843,6 +3845,7 @@ mod tests {
                 SatObs {
                     satellite: gps(k + 1),
                     signals: vec![SignalObs {
+                        source_slot: None,
                         code: Code::L1C,
                         pseudorange: Some(pr),
                         phase: None,
