@@ -143,3 +143,108 @@ impl HalfCycles {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rtklib2_core::obs::SignalObs;
+    use rtklib2_core::sat::System;
+    use rtklib2_core::signal::Code;
+
+    // The expected values are worked out from the C lines that the comments of the
+    // functions cite. They are no check against a run of C.
+
+    const FORMAT: InputFormat = InputFormat::Ubx;
+
+    fn at(seconds: f64) -> Time {
+        Time::from_gps_week(1481, seconds).unwrap()
+    }
+
+    fn gps(prn: u8) -> Satellite {
+        Satellite::new(System::Gps, prn).unwrap()
+    }
+
+    fn signal(code: Code, phase: Option<f64>, lli: u8) -> SignalObs {
+        SignalObs {
+            code,
+            pseudorange: Some(2.0e7),
+            phase,
+            doppler: None,
+            snr: None,
+            lli,
+        }
+    }
+
+    /// Feeds one GPS L1 C signal with a phase (slot 0) at a time.
+    fn feed(lists: &mut HalfCycles, prn: u8, seconds: f64, phase: Option<f64>, lli: u8) {
+        let signals = vec![signal(Code::L1C, phase, lli)];
+        let satellite = SatObs {
+            satellite: gps(prn),
+            signals,
+        };
+        lists.update(FORMAT, at(seconds), &satellite);
+    }
+
+    fn spans(lists: &HalfCycles, prn: u8) -> &[Span] {
+        &lists.spans[&(gps(prn), 0)]
+    }
+
+    #[test]
+    fn update_follows_the_states_of_c() {
+        let mut lists = HalfCycles::default();
+        let g05 = 5;
+        let phase = Some(1000.0);
+        feed(&mut lists, g05, 1.0, phase, 0); // no list: start one (line 675)
+        assert_eq!(spans(&lists, g05).len(), 1);
+        assert_eq!(spans(&lists, g05)[0].state, SpanState::New);
+        feed(&mut lists, g05, 2.0, None, LLI_HALFC); // no phase: skipped (line 672)
+        assert_eq!(spans(&lists, g05)[0].state, SpanState::New);
+        feed(&mut lists, g05, 3.0, phase, LLI_HALFC); // start only from state New
+        feed(&mut lists, g05, 4.0, phase, LLI_HALFC); // the end moves
+        let first = &spans(&lists, g05)[0];
+        assert_eq!((first.start, first.end), (at(3.0), at(4.0)));
+        assert_eq!(first.state, SpanState::Unresolved);
+        feed(&mut lists, g05, 5.0, phase, LLI_HALFA); // resolved with add, new span
+        feed(&mut lists, g05, 6.0, phase, LLI_HALFC);
+        feed(&mut lists, g05, 7.0, phase, LLI_HALFS); // resolved with subtract
+        feed(&mut lists, g05, 8.0, phase, LLI_HALFC);
+        feed(&mut lists, g05, 9.0, phase, 0); // resolved with no adjust
+        let states: Vec<SpanState> = spans(&lists, g05).iter().map(|s| s.state).collect();
+        let want = [
+            SpanState::Added,
+            SpanState::Subtracted,
+            SpanState::Kept,
+            SpanState::New,
+        ];
+        assert_eq!(states, want);
+        let second = &spans(&lists, g05)[1];
+        assert_eq!((second.start, second.end), (at(6.0), at(6.0)));
+        // "added" with no open span (state New) changes nothing (line 691)
+        feed(&mut lists, g05, 10.0, phase, LLI_HALFA);
+        assert_eq!(spans(&lists, g05).len(), 4);
+        assert_eq!(spans(&lists, g05)[3].state, SpanState::New);
+    }
+
+    #[test]
+    fn a_true_slip_ends_the_open_span() {
+        let mut lists = HalfCycles::default();
+        let phase = Some(1000.0);
+        feed(&mut lists, 5, 1.0, phase, LLI_HALFC);
+        // a slip with "added" or "subtracted" is no true slip (line 679)
+        feed(&mut lists, 5, 2.0, phase, LLI_HALFC | LLI_SLIP | LLI_HALFA);
+        feed(&mut lists, 5, 3.0, phase, LLI_HALFC | LLI_SLIP | LLI_HALFS);
+        let open = &spans(&lists, 5)[0];
+        assert_eq!((open.start, open.end), (at(1.0), at(3.0)));
+        assert_eq!(open.state, SpanState::Unresolved);
+        feed(&mut lists, 5, 4.0, phase, LLI_SLIP); // true slip: state 0, entry kept
+        let reset = &spans(&lists, 5)[0];
+        assert_eq!(
+            (reset.state, reset.start, reset.end),
+            (SpanState::New, at(1.0), at(3.0))
+        );
+        assert_eq!(spans(&lists, 5).len(), 1);
+        feed(&mut lists, 5, 5.0, phase, LLI_HALFC); // from New the start moves again
+        let again = &spans(&lists, 5)[0];
+        assert_eq!((again.start, again.end), (at(5.0), at(5.0)));
+    }
+}
