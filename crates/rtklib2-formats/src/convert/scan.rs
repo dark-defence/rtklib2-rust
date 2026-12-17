@@ -820,17 +820,38 @@ mod tests {
 
     #[test]
     fn scan_refuses_an_option_word_of_c() {
+        use std::cell::Cell;
+
+        struct TrackedInput {
+            input: Bytes,
+            opens: Cell<usize>,
+        }
+
+        impl ConvertInput for TrackedInput {
+            fn name(&self) -> &str {
+                "testdata/raw/ubx_20080526.ubx"
+            }
+
+            fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+                self.opens.set(self.opens.get() + 1);
+                self.input.open()
+            }
+        }
+
         // `-EPHALL` changes the output of C (`src/rcv/ublox.c:861`), so the scan names it
-        // and reads nothing; the same input scans with `-MULTICODE`.
-        let message = rawx(1, vec![meas(0, 5)]);
-        let frame = Frame::new(0x02, 0x15, payload(&message)).unwrap();
-        let input = Bytes(frame.to_bytes());
+        // and opens nothing; the same public log scans with `-MULTICODE`.
+        let input = TrackedInput {
+            input: Bytes(include_bytes!("../../../../testdata/raw/ubx_20080526.ubx").to_vec()),
+            opens: Cell::new(0),
+        };
         let inputs: [&dyn ConvertInput; 1] = [&input];
         let mut options = ConvertOptions {
             receiver_options: "-MULTICODE".to_string(),
             ..ConvertOptions::default()
         };
         assert!(scan(&inputs, InputFormat::Ubx, &options).is_ok());
+        assert!(input.opens.get() > 0);
+        input.opens.set(0);
         options.receiver_options = "-MULTICODE -EPHALL".to_string();
         match scan(&inputs, InputFormat::Ubx, &options) {
             Err(Error::ReceiverOption { word, reason }) => {
@@ -838,6 +859,7 @@ mod tests {
             }
             other => panic!("expected a receiver option error: {:?}", other.map(|_| ())),
         }
+        assert_eq!(input.opens.get(), 0);
     }
 
     #[test]
