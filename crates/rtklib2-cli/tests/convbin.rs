@@ -435,6 +435,47 @@ fn keyword_names_equal_c() {
     }
 }
 
+/// C run si1: suffix preserves the input; written files retain its given name.
+#[test]
+fn output_named_as_input_gets_suffix() {
+    let dir = TempDir::new("convbin_si1");
+    let original = copy_public_input(&dir, "log.ubx");
+    let lines = [
+        "input file  : log.ubx (u-blox UBX)",
+        "->rinex obs : log.ubx",
+        "->rinex nav : log.nav",
+    ]
+    .map(str::to_owned);
+    let status = "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ";
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r", "ubx", "-v", "3.04", "-od", "-os", "-oi", "-o", "log.ubx", "-n", "log.nav",
+                "log.ubx"
+            ],
+            &dir.0
+        ),
+        (Some(0), String::new(), expected_stderr(&lines, status))
+    );
+    assert_file_equals_c(
+        "-o",
+        &dir.file("log.ubx_"),
+        "ubx_20080526_304.obs",
+        &["log.ubx"],
+    );
+    assert_file_equals_c(
+        "-n",
+        &dir.file("log.nav"),
+        "ubx_20080526_304.nav",
+        &["log.ubx"],
+    );
+    assert_eq!(names_in(&dir.0), ["log.nav", "log.ubx", "log.ubx_"]);
+    assert!(
+        std::fs::read(dir.file("log.ubx")).unwrap() == original,
+        "input unchanged"
+    );
+}
+
 struct PublicRun {
     name: &'static str,
     options: &'static [&'static str],
