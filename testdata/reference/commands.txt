@@ -5918,3 +5918,131 @@ permitted convbin runtime date. Full trace and stdout/stderr stay in disposable 
 folders. CRC/epoch counts checked before byte comparison. Whole mixed RTCM input gave
 empty legacy messages under direct stream initialization and is not a primary-choice
 oracle; RINEX2.11 code search is not an empty-primary-slot oracle either.
+
+29. UBX file fragments and rejected frames
+------------------------------------------
+
+Source and license: public UBX log of "Public UBX log and convbin runs", section
+19. RTKLIB-EX commit 62d4677ed8425a4e2748c6d390b500d1afb493fc, BSD-2-Clause,
+Copyright (c) 2007-2020, T. Takasu. Pinned convbin build: section 10. No new raw
+file or C output copy stored. Whole C observation/navigation files are
+ubx_20080526_304.obs and .nav; SBAS log is ubx_20080526.sbs. Field templates,
+units and time scales remain those of sections 10 and 19.
+
+Exact contiguous pieces, original byte coordinates; no byte deleted:
+whole: no cut; boundary: 131072; split: 130800; first: 1; first_100: 100;
+first_three: 100,175; center_three: 130800,130825; complete_first: 280.
+empty_middle: bytes before 100, empty input, bytes from 100.
+bad_checksum: change byte 130660 from 00 to 01, extending SFRB candidate beginning
+130655 into intact RXM-RAW at 130705; candidate checksum fails.
+bad_length: insert b5 62 01 02 before 130705; following original sync becomes
+false candidate length 0x62b5. Damage is controlled, not receiver-emitted.
+
+Run exact block from workspace root. Each pass has fresh folder and relative
+p*.ubx names. Quoted wildcard stays one argument. Only scratch input copies can
+be touched by C output-name removal. All 22 runs exited 0; observation/navigation
+bodies stable across two passes, all input copies unchanged. C epochs:
+whole/boundary/complete_first 242; all other cases 241, including empty_middle.
+All C navigation bodies equal whole C. Whole bodies equal stored u1 files.
+
+python3 -I -B - <<'PY'
+from pathlib import Path
+import hashlib
+import json
+import subprocess
+import tempfile
+
+root = Path.cwd().resolve()
+cbin = root / "reference/bin/convbin"
+source = root / "testdata/raw/ubx_20080526.ubx"
+digest = lambda b: hashlib.sha256(b).hexdigest()
+original = source.read_bytes()
+assert digest(original) == (
+    "8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870"
+)
+assert digest(cbin.read_bytes()) == (
+    "f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863"
+)
+
+cuts = {
+    "whole": (),
+    "boundary": (131072,),
+    "split": (130800,),
+    "first": (1,),
+    "first_100": (100,),
+    "first_three": (100, 175),
+    "center_three": (130800, 130825),
+    "complete_first": (280,),
+}
+cases = {}
+for name, positions in cuts.items():
+    edges = (0,) + positions + (len(original),)
+    cases[name] = [
+        original[a:b] for a, b in zip(edges, edges[1:])
+    ]
+cases["empty_middle"] = [original[:100], b"", original[100:]]
+damaged = bytearray(original)
+assert damaged[130660] == 0
+damaged[130660] = 1
+cases["bad_checksum"] = [bytes(damaged)]
+cases["bad_length"] = [
+    original[:130705] + bytes.fromhex("b5 62 01 02") + original[130705:]
+]
+
+expected_c = {
+    "whole": 242,
+    "boundary": 242,
+    "split": 241,
+    "first": 241,
+    "first_100": 241,
+    "first_three": 241,
+    "center_three": 241,
+    "complete_first": 242,
+    "bad_checksum": 241,
+    "bad_length": 241,
+}
+out = Path(tempfile.mkdtemp(prefix="ubx-framing-", dir="/private/tmp"))
+options = [
+    "-r", "ubx", "-v", "3.04", "-od", "-os", "-oi",
+    "-o", "x.obs", "-n", "x.nav", "-s", "x.sbs", "*.ubx",
+]
+
+def records(name):
+    lines = name.read_bytes().splitlines(keepends=True)
+    end = next(i for i, line in enumerate(lines) if b"END OF HEADER" in line)
+    return b"".join(lines[end + 1:])
+
+rows = []
+first_bodies = {}
+for name, pieces in cases.items():
+    for repeat in (1, 2):
+        folder = out / (name + "-c-" + str(repeat))
+        folder.mkdir()
+        for index, piece in enumerate(pieces):
+            (folder / ("p" + str(index) + ".ubx")).write_bytes(piece)
+        with (folder / "error.log").open("wb") as log:
+            completed = subprocess.run(
+                [str(cbin)] + options, cwd=folder,
+                stdout=log, stderr=subprocess.STDOUT, timeout=60, check=False,
+            )
+        assert completed.returncode == 0, (name, repeat, completed.returncode)
+        obs = records(folder / "x.obs")
+        nav = records(folder / "x.nav")
+        count = sum(line.startswith(b">") for line in obs.splitlines())
+        if name in expected_c:
+            assert count == expected_c[name], (name, repeat, count)
+        if repeat == 1:
+            first_bodies[name] = (obs, nav)
+        else:
+            assert first_bodies[name] == (obs, nav), (name, "unstable body")
+        for index, piece in enumerate(pieces):
+            assert (folder / ("p" + str(index) + ".ubx")).read_bytes() == piece
+        rows.append({
+            "case": name, "pass": repeat, "exit": completed.returncode,
+            "epochs": count, "obs_body_sha256": digest(obs),
+            "nav_body_sha256": digest(nav),
+        })
+(out / "summary.json").write_text(json.dumps(rows, indent=2) + "\n")
+print(out)
+print(json.dumps(rows, indent=2))
+PY
