@@ -128,25 +128,24 @@
 //!   file, and its tag record gets a later tick. With a live input the clock is the
 //!   system clock, and the same holds.
 //! - KD-SV8: the start of the threads. Before the threads start, each output whose
-//!   path is a file or UDP client gets a write of 0 bytes, as in C
-//!   (`src/streamsvr.c` lines 703-708; `str2str` gives every stream a command text,
-//!   `app/consapp/str2str/str2str.c`
-//!   lines 284 and 307, so C makes this write for each stream). It is the first write
-//!   of the file: the swap check of `::S` starts with it, and a time tag file gets its
-//!   first record, at position 0. UDP sends one empty datagram, with zero byte and
-//!   drop counts. It may wait its packet budget and expire without failure
-//!   (KD-UDP3 of [`crate::udp`]). After the input and after each output the server
-//!   waits 100 ms, as C (`src/streamsvr.c` line 706), and once more at the end:
-//!   `str2str` gives the C server one stream more than its outputs, a stream of no
-//!   kind (`str2str.c` line 416, `src/streamsvr.c` lines 585-587), and C waits for it
-//!   too; without `-out` the one output of `str2str` is the standard output
-//!   (`str2str.c` lines 375-378). First read follows these waits and startup writes.
-//!   A sleep or UDP startup write can delay it, so a replay (`::T`) may take more
-//!   records in that first read. C also writes 0 bytes to the input and outputs of
-//!   the remaining kinds, where the write at most starts a connection; here they
-//!   get only the wait. With 4 outputs the stream of no kind of
-//!   C lies past the end of the arrays of `str2str` (`str2str.c` lines 290-296):
-//!   undefined; here it is only the wait.
+//!   path is a file or UDP client gets a write of 0 bytes, as in C (`src/streamsvr.c`
+//!   lines 703-708; `str2str` gives every stream a command text,
+//!   `app/consapp/str2str/str2str.c` lines 284 and 307, so C makes this write for each
+//!   stream). It is the first write of the file: the swap check of `::S` starts with
+//!   it, and a time tag file gets its first record, at position 0. UDP sends one empty
+//!   datagram, with zero byte and drop counts. It may wait its packet budget and
+//!   expire without failure (KD-UDP3 of [`crate::udp`]). After the input and after
+//!   each output the server waits 100 ms, as C (`src/streamsvr.c` line 706), and once
+//!   more at the end: `str2str` gives the C server one stream more than its outputs, a
+//!   stream of no kind (`str2str.c` line 416, `src/streamsvr.c` lines 585-587), and C
+//!   waits for it too; without `-out` the one output of `str2str` is the standard
+//!   output (`str2str.c` lines 375-378). First read follows these waits and startup
+//!   writes. A sleep or UDP startup write can delay it, so a replay (`::T`) may take
+//!   more records in that first read. C also writes 0 bytes to the input and outputs
+//!   of the remaining kinds, where the write at most starts a connection; here they
+//!   get only the wait. With 4 outputs the stream of no kind of C lies past the end of
+//!   the arrays of `str2str` (`str2str.c` lines 290-296): undefined; here it is only
+//!   the wait.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};

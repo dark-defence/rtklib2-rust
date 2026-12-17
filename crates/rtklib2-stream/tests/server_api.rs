@@ -2,11 +2,11 @@
 //! and the fields are set by assignment, then the server relays a file input to file
 //! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
 //! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
-//! block it reads to every output,
-//! `src/streamsvr.c` lines 507-515). Every wait ends at the first moment that the
-//! thing happens and fails after `TIMEOUT`. The test peer is a listener on `127.0.0.1`
-//! port 0. It also checks that the start refuses, before any open, a configuration in
-//! which two paths name one file (KD-SV1 of `rtklib2_stream::server`).
+//! block it reads to every output, `src/streamsvr.c` lines 507-515). Every wait ends
+//! at the first moment that the thing happens and fails after `TIMEOUT`. The test peer
+//! is a listener on `127.0.0.1` port 0. It also checks that the start refuses, before
+//! any open, a configuration in which two paths name one file (KD-SV1 of
+//! `rtklib2_stream::server`).
 
 use std::io::Read;
 use std::net::TcpListener;
