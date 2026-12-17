@@ -119,11 +119,12 @@ fn assert_primary_choice(case: &str, options: &str) {
 #[test]
 fn decoder_default_primary_choice_equals_c() {
     if let Some(folder) = std::env::var_os("RTKLIB2_SLOT_EXPORT") {
-        std::fs::write(
-            std::path::Path::new(&folder).join("choice.rtcm3"),
-            choice_input(),
-        )
-        .unwrap();
+        use std::io::Write;
+        assert!(!folder.is_empty(), "export folder must be nonempty");
+        let folder = std::path::Path::new(&folder);
+        assert!(folder.is_dir(), "export folder must exist");
+        let mut output = std::fs::File::create_new(folder.join("choice.rtcm3")).unwrap();
+        output.write_all(&choice_input()).unwrap();
     }
     assert_primary_choice("default", "");
 }

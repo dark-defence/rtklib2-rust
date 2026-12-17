@@ -712,7 +712,6 @@ pub fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rtklib2_core::obs::{SatObs, SignalObs};
 
     use crate::navmsg::glonass::GlonassNav;
     use crate::navmsg::gps_lnav::GpsLnav;

@@ -461,13 +461,6 @@ fn decoder_slot_epochs() -> Vec<ObsEpoch> {
 
 #[test]
 fn decoder_extra_slots_have_no_transmission_range() {
-    if let Some(folder) = std::env::var_os("RTKLIB2_SLOT_EXPORT") {
-        std::fs::write(
-            std::path::Path::new(&folder).join("choice.ubx"),
-            decoder_slot_frames().concat(),
-        )
-        .unwrap();
-    }
     let epochs = decoder_slot_epochs();
     assert_eq!(epochs.len(), 2);
     assert_eq!(epochs[0].satellites.len(), 5);

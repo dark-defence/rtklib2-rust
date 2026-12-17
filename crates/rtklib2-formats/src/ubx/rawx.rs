@@ -104,7 +104,7 @@
 
 //!
 //! ```
-//! use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
+//! use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder, RawxMeasurement};
 //! use rtklib2_formats::ubx::Message;
 //! use rtklib2_core::obs::CodeSelection;
 //!
@@ -112,12 +112,27 @@
 //! let mut payload = 100.0f64.to_le_bytes().to_vec();
 //! payload.extend(2000u16.to_le_bytes());
 //! payload.extend([18, 0, 0, 1, 0, 0]); // leapS, numMeas, recStat, version, reserved0
-//! let rawx = Rawx::from_payload(&payload).unwrap();
-//! let mut epoch = RawxDecoder::new().decode(&rawx).unwrap();
+//! let mut rawx = Rawx::from_payload(&payload).unwrap();
+//! let epoch = RawxDecoder::new().decode(&rawx).unwrap();
 //! assert_eq!(epoch.time.to_gps_week(), (2000, 100.0));
 //! assert!(epoch.satellites.is_empty());
 //! assert_eq!(epoch.code_selection, Some(CodeSelection::decoder_slots()));
-//! epoch.code_selection = None; // Explicit best available values; raw provenance stays.
+//!
+//! // GPS L2S occupies extra slot 4; positioning has no primary range.
+//! rawx.measurements.push(RawxMeasurement {
+//!     pr_m: 2.0e7, cp_cycles: 1.0e8, do_hz: -1000.0,
+//!     gnss_id: 0, sv_id: 5, sig_id: 4, freq_id: 7,
+//!     locktime_ms: 1000, cno_dbhz: 45,
+//!     pr_std_index: 0, cp_std_index: 1, do_std_index: 0,
+//!     pr_valid: true, cp_valid: true,
+//!     half_cycle_valid: true, half_cycle_subtracted: false,
+//! });
+//! let mut epoch = RawxDecoder::new().decode(&rawx).unwrap();
+//! let satellite = &epoch.satellites[0];
+//! assert_eq!(satellite.transmission_pseudorange(epoch.code_selection.as_ref()), None);
+//! epoch.code_selection = None; // Explicit best available values.
+//! assert_eq!(satellite.transmission_pseudorange(epoch.code_selection.as_ref()), Some(2.0e7));
+//! assert_eq!(satellite.signals[0].source_slot, Some(4)); // Provenance stays.
 //! ```
 
 use alloc::collections::BTreeMap;

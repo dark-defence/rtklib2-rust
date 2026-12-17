@@ -5826,7 +5826,8 @@ code_options: -GL2X -RL1P
 absent_code: -GL1W
 
 Export the measurement-preserving RTCM derivative with the existing frame reader and
-encoder used by the tests (destination folder must already exist):
+encoder used by the tests. Destination folder must exist and must be nonempty path
+text; export uses create_new and refuses an existing choice.rtcm3 without truncation:
 
   RTKLIB2_SLOT_EXPORT="$RUN" cargo test --locked -p rtklib2-formats --test decoder_slots_reference decoder_default_primary_choice_equals_c
 
@@ -5902,11 +5903,7 @@ Controlled valid RAWX input, not a receiver log or coordinate oracle:
 raw/rawx_decoder_slots.ubx, 272 bytes, SHA-256:
 302c0112ad42ccae60fcf5d963ef18850a486e047ba19856787929fc9bb3294c
 Sole byte builder: tests/ubx_decoder.rs, decoder_slot_frames, checked against this file.
-Optional export with the same RTKLIB2_SLOT_EXPORT variable:
-
-  RTKLIB2_SLOT_EXPORT="$RUN" cargo test --locked -p rtklib2-formats --test ubx_decoder decoder_extra_slots_have_no_transmission_range
-
-Copy exported choice.ubx into its own empty folder; run there:
+Copy raw/rawx_decoder_slots.ubx as choice.ubx into its own empty folder; run there:
 
   "$C_BIN/convbin" -r ubx -v 3.04 -od -os -oi -trace 4 -ro '-MULTICODE' -d . -o output.obs -n output.nav choice.ubx > convbin.log 2>&1
 
