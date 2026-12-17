@@ -33,6 +33,7 @@
 )]
 
 mod error;
+mod file_replay;
 mod file_write;
 mod read_result;
 
