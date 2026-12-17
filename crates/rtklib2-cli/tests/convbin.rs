@@ -78,7 +78,6 @@ fn as_c_program(text: &str) -> String {
 /// when a run uses temporary copies or split inputs (C runs of "Runs of convbin for
 /// the command line program" in `testdata/reference/commands.txt`).
 fn assert_file_equals_c(option: &str, path: &Path, reference: &str, inputs: &[&str]) {
-    let written = std::fs::read_to_string(path).expect("written file");
     let mut stored = convbin::stored_text(reference);
     if option != "-s" && !inputs.is_empty() {
         let line = stored
@@ -91,14 +90,20 @@ fn assert_file_equals_c(option: &str, path: &Path, reference: &str, inputs: &[&s
             .collect();
         stored = stored.replacen(&format!("{line}\n"), &comments, 1);
     }
+    assert_text_equals_c(option, path, &stored);
+}
+
+/// Compares stored C text after only the header changes recorded for that C run.
+fn assert_text_equals_c(option: &str, path: &Path, stored: &str) {
+    let written = std::fs::read_to_string(path).expect("written file");
     let difference = if option == "-s" {
-        convbin::log_difference(&written, &stored).map(|line| (line, "log line differs"))
+        convbin::log_difference(&written, stored).map(|line| (line, "log line differs"))
     } else {
         let written = as_c_program(&written);
         if option == "-o" {
-            convbin::obs_file_difference(&written, &stored)
+            convbin::obs_file_difference(&written, stored)
         } else {
-            convbin::nav_file_difference(&written, &stored)
+            convbin::nav_file_difference(&written, stored)
         }
     };
     assert_eq!(difference, None, "{}", path.display());
@@ -899,6 +904,83 @@ fn half_cycle_option_equals_c() {
         ],
         status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ",
     });
+}
+
+/// C run ro1 adds an options COMMENT line to the u1 files. The refused ro2 option
+/// follows KD-CS4 of `rtklib2_formats::convert::options`; no output may be opened.
+#[test]
+fn receiver_options_equal_c() {
+    let dir = TempDir::new("convbin_ro1");
+    let observation = dir.file("x.obs");
+    let navigation = dir.file("x.nav");
+    let obs = observation.to_str().unwrap();
+    let nav = navigation.to_str().unwrap();
+    let lines = [
+        "input file  : testdata/raw/ubx_20080526.ubx (u-blox UBX)".to_owned(),
+        format!("->rinex obs : {obs}"),
+        format!("->rinex nav : {nav}"),
+    ];
+    let status = "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ";
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r",
+                "ubx",
+                "-ro",
+                "-MULTICODE",
+                "-v",
+                "3.04",
+                "-od",
+                "-os",
+                "-oi",
+                "-o",
+                obs,
+                "-n",
+                nav,
+                "testdata/raw/ubx_20080526.ubx"
+            ],
+            &workspace()
+        ),
+        (Some(0), String::new(), expected_stderr(&lines, status))
+    );
+    for (option, path, reference) in [
+        ("-o", &observation, "ubx_20080526_304.obs"),
+        ("-n", &navigation, "ubx_20080526_304.nav"),
+    ] {
+        let stored = convbin::stored_text(reference);
+        let format = stored
+            .lines()
+            .find(|line| line.starts_with("format: "))
+            .unwrap();
+        let with_options = stored.replacen(
+            &format!("{format}\n"),
+            &format!(
+                "{format}\n{}\n",
+                convbin::l80("options: -MULTICODE", "COMMENT")
+            ),
+            1,
+        );
+        assert_text_equals_c(option, path, &with_options);
+    }
+    assert_eq!(names_in(&dir.0), ["x.nav", "x.obs"]);
+
+    let refused = TempDir::new("convbin_ro2");
+    let original = copy_public_input(&refused, "log.ubx");
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r", "ubx", "-ro", "-EPHALL", "-o", "x.obs", "-n", "x.nav", "log.ubx"
+            ],
+            &refused.0
+        ),
+        (
+            Some(2),
+            String::new(),
+            "receiver option '-EPHALL': not supported\n".to_owned()
+        )
+    );
+    assert_eq!(names_in(&refused.0), ["log.ubx"]);
+    assert!(std::fs::read(refused.file("log.ubx")).unwrap() == original);
 }
 
 /// Public C files and final counts, by the stored commands and shared comparisons.
