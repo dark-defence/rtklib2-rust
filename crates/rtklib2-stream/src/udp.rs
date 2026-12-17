@@ -23,7 +23,9 @@
 //!   address; another program's socket options are outside this rule.
 //! - KD-UDP3: output waits at most one stream-timeout budget per whole packet, 10 s
 //!   for `None` or 0. Unsent packets may retry before that deadline; accepted
-//!   packets never retry. Expiry returns 0, message `write timeout`, no Error state.
+//!   packets never retry. Apple send `ENOBUFS` also retries within that budget
+//!   (Apple `sendto(2)`, ERRORS: temporary buffer or output-queue congestion).
+//!   Expiry returns 0, message `write timeout`, no Error state.
 //!   Stream server counts the whole packet once in `dropped` and continues, also
 //!   for file input. Startup empty packet expiry loses zero payload bytes. Stop
 //!   keeps the in-flight packet's original deadline, separate from queue write-out
@@ -50,6 +52,19 @@ use crate::tcp::{deadline_after, io_error, lookup};
 /// Maximum IPv4 UDP payload, RFC 8085 section 1.
 const MAX_PAYLOAD: usize = 65_507;
 const TIMEOUT_TEXT: &str = "write timeout";
+
+/// Retry only unsent UDP output. Apple `sendto(2)` lists ENOBUFS as temporary;
+/// setup failures and datagram reads keep their separate error rules.
+fn output_can_retry(error: &io::Error) -> bool {
+    if is_transient(error.kind()) {
+        return true;
+    }
+    #[cfg(target_vendor = "apple")]
+    if error.raw_os_error() == Some(rustix::io::Errno::NOBUFS.raw_os_error()) {
+        return true;
+    }
+    false
+}
 
 /// Shared UDP activity and first failure.
 #[derive(Debug, Default)]
@@ -122,7 +137,7 @@ impl Status {
                         "incomplete UDP datagram",
                     )));
                 }
-                Err(error) if is_transient(error.kind()) => {
+                Err(error) if output_can_retry(&error) => {
                     let left = deadline.saturating_duration_since(now());
                     if !left.is_zero() {
                         wait(POLL_TIME.min(left));
@@ -352,6 +367,26 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
+    /// Original transient results plus Apple native output congestion.
+    fn transient_errors() -> Vec<io::Error> {
+        let errors = [
+            io::ErrorKind::WouldBlock,
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::TimedOut,
+        ]
+        .into_iter()
+        .map(io::Error::from)
+        .collect::<Vec<_>>();
+        #[cfg(target_vendor = "apple")]
+        let errors = errors
+            .into_iter()
+            .chain([io::Error::from_raw_os_error(
+                rustix::io::Errno::NOBUFS.raw_os_error(),
+            )])
+            .collect();
+        errors
+    }
+
     // C str2str opts[3] (`app/consapp/str2str/str2str.c` line 295).
     #[cfg(target_vendor = "apple")]
     const DEFAULT_BLOCK_SIZE: usize = 32_768;
@@ -477,23 +512,20 @@ mod tests {
     // Expected rule: one complete packet may recover within one fixed budget.
     #[test]
     fn udp_output_recovers_before_deadline() {
-        for kind in [
-            io::ErrorKind::WouldBlock,
-            io::ErrorKind::Interrupted,
-            io::ErrorKind::TimedOut,
-        ] {
-            let payload = b"whole packet";
-            let script = Script::new([Err(kind.into()), Ok(payload.len())]);
-            let mut status = Status::default();
-            assert_eq!(script.write(&mut status, payload).unwrap(), payload.len());
-            assert_eq!(
-                *script.attempts.borrow(),
-                [payload.to_vec(), payload.to_vec()]
-            );
-            assert_eq!(*script.accepted.borrow(), [payload.to_vec()]);
-            assert_eq!(script.waits.borrow().len(), 1);
-            assert_eq!(status.message(), None);
-            assert!(!status.failure.is_set());
+        for payload in [b"whole packet".as_slice(), b""] {
+            for error in transient_errors() {
+                let script = Script::new([Err(error), Ok(payload.len())]);
+                let mut status = Status::default();
+                assert_eq!(script.write(&mut status, payload).unwrap(), payload.len());
+                assert_eq!(
+                    *script.attempts.borrow(),
+                    [payload.to_vec(), payload.to_vec()]
+                );
+                assert_eq!(*script.accepted.borrow(), [payload.to_vec()]);
+                assert_eq!(script.waits.borrow().len(), 1);
+                assert_eq!(status.message(), None);
+                assert!(!status.failure.is_set());
+            }
         }
     }
 
@@ -516,16 +548,23 @@ mod tests {
         assert_eq!(script.write(&mut Status::default(), b"last").unwrap(), 4);
         assert_eq!(script.accepted.borrow().len(), 1);
 
-        let script = Script::new((0..3).map(|_| Err(io::ErrorKind::WouldBlock.into())));
-        let mut status = Status::default();
-        assert_eq!(script.write(&mut status, b"full").unwrap(), 0);
-        assert_eq!(script.attempts.borrow().len(), 3);
-        assert_eq!(
-            script.waits.borrow().last().unwrap().0,
-            Duration::from_millis(5)
-        );
-        assert!(script.accepted.borrow().is_empty());
-        assert_eq!(status.state(), StreamState::Connected);
+        for error in transient_errors() {
+            let script = Script::new((0..3).map(|_| {
+                Err(match error.raw_os_error() {
+                    Some(raw) => io::Error::from_raw_os_error(raw),
+                    None => error.kind().into(),
+                })
+            }));
+            let mut status = Status::default();
+            assert_eq!(script.write(&mut status, b"full").unwrap(), 0);
+            assert_eq!(script.attempts.borrow().len(), 3);
+            assert_eq!(
+                script.waits.borrow().last().unwrap().0,
+                Duration::from_millis(5)
+            );
+            assert!(script.accepted.borrow().is_empty());
+            assert_eq!(status.state(), StreamState::Connected);
+        }
 
         let script = Script::new([Err(io::ErrorKind::WouldBlock.into())]);
         script.late_wake.set(Duration::from_secs(1));
@@ -562,21 +601,35 @@ mod tests {
     #[test]
     fn udp_output_expiry_keeps_next_packet_usable() {
         for first in [b"lost packet".as_slice(), b""] {
-            let script = Script::new([Err(io::ErrorKind::WouldBlock.into()), Ok(4)]);
-            script.late_wake.set(Duration::from_secs(1));
-            let mut status = Status::default();
-            assert_eq!(script.write(&mut status, first).unwrap(), 0);
-            assert_eq!(status.message().as_deref(), Some("write timeout"));
-            assert!(!status.failure.is_set());
-            assert_eq!(status.state(), StreamState::Connected);
-            script
-                .deadline
-                .set(script.now.get() + Duration::from_secs(1));
-            assert_eq!(script.write(&mut status, b"next").unwrap(), 4);
-            assert_eq!(*script.accepted.borrow(), [b"next".to_vec()]);
-            assert_eq!(status.message(), None);
-            assert!(!status.failure.is_set());
+            for error in transient_errors() {
+                let script = Script::new([Err(error), Ok(4)]);
+                script.late_wake.set(Duration::from_secs(1));
+                let mut status = Status::default();
+                assert_eq!(script.write(&mut status, first).unwrap(), 0);
+                assert_eq!(status.message().as_deref(), Some("write timeout"));
+                assert!(!status.failure.is_set());
+                assert_eq!(status.state(), StreamState::Connected);
+                script
+                    .deadline
+                    .set(script.now.get() + Duration::from_secs(1));
+                assert_eq!(script.write(&mut status, b"next").unwrap(), 4);
+                assert_eq!(*script.accepted.borrow(), [b"next".to_vec()]);
+                assert_eq!(status.message(), None);
+                assert!(!status.failure.is_set());
+            }
         }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn udp_apple_enobufs_is_only_output_transient() {
+        let error = || io::Error::from_raw_os_error(rustix::io::Errno::NOBUFS.raw_os_error());
+        assert!(output_can_retry(&error()));
+        assert!(matches!(
+            map_datagram_result(Err(error())),
+            Err(Error::Io(_))
+        ));
+        assert!(!output_can_retry(&io::Error::other("fatal UDP send")));
     }
 
     #[test]

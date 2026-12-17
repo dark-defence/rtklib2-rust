@@ -2935,6 +2935,7 @@ mod tests {
         output: crate::udp::test_support::Output,
         probe: Arc<UdpProbe>,
         expire: VecDeque<bool>,
+        transient_error: fn() -> std::io::Error,
         stop_on_send: Option<Arc<StopSignal>>,
     }
 
@@ -2959,7 +2960,7 @@ mod tests {
                         stop.set(Instant::now(), Duration::ZERO);
                     }
                     if expire {
-                        Err(std::io::ErrorKind::WouldBlock.into())
+                        Err((self.transient_error)())
                     } else {
                         self.probe.accepted.lock().unwrap().push(payload.to_vec());
                         Ok(payload.len())
@@ -2988,6 +2989,7 @@ mod tests {
                 output: crate::udp::test_support::Output::default(),
                 probe: Arc::clone(&probe),
                 expire: expire.into_iter().collect(),
+                transient_error: || std::io::ErrorKind::WouldBlock.into(),
                 stop_on_send: None,
             },
             probe,
@@ -2997,10 +2999,23 @@ mod tests {
     // Packet expiry loses one whole block, including with a file-input queue.
     #[test]
     fn udp_timeout_worker_counts_once_and_continues() {
+        check_udp_timeout_worker(|| std::io::ErrorKind::WouldBlock.into());
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn udp_apple_enobufs_worker_counts_once_and_continues() {
+        check_udp_timeout_worker(|| {
+            std::io::Error::from_raw_os_error(rustix::io::Errno::NOBUFS.raw_os_error())
+        });
+    }
+
+    fn check_udp_timeout_worker(transient_error: fn() -> std::io::Error) {
         let a = b"lost A";
         let b = b"accepted second B";
         let (input, input_probe) = test_stream();
-        let (output, probe) = scripted_udp([false, true, false]);
+        let (mut output, probe) = scripted_udp([false, true, false]);
+        output.transient_error = transient_error;
         let output_path = parse_stream("udpcli://127.0.0.1:9", Direction::Output)
             .unwrap()
             .0;
