@@ -302,6 +302,7 @@ impl<'a> InputStream<'a> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::ubx::nav_time::{NavTimeGps, tests::payload as nav_payload};
     use crate::ubx::rawx::tests::{meas, payload, rawx};
     use crate::ubx::{Frame, Message, rawx::Rawx};
 
@@ -491,4 +492,85 @@ pub(crate) mod tests {
         assert_eq!(stream.next().unwrap_err().kind(), io::ErrorKind::Other);
     }
 
+    #[test]
+    fn zero_event_frame_advances_suffix_without_replaying_nav_time() {
+        // NAV-TIMEGPS flags 3 set raw->time with return 0 (src/rcv/ublox.c:581-584).
+        let nav = Frame::new(
+            NavTimeGps::CLASS,
+            NavTimeGps::ID,
+            nav_payload(10_000, 0, 2000, 3, 16),
+        )
+        .unwrap()
+        .to_bytes();
+        let epoch = epoch_frame();
+        let first = Bytes([nav.clone(), epoch[..4].to_vec()].concat());
+        let tail = Bytes(epoch[4..].to_vec());
+        let options = ConvertOptions::default();
+        let seed = Time::from_gps_week(2000, 5.0).unwrap();
+        let mut scan = InputStream::new(InputFormat::Ubx, &options);
+        scan.set_time(Some(seed));
+        scan.open(&first, 0, 0).unwrap();
+        assert!(scan.next().unwrap().unwrap().is_empty());
+        assert_eq!(scan.decoder.time(), Some(seed + 5.0));
+        assert!(scan.next().unwrap().is_none());
+        scan.close();
+        scan.open(&tail, 1, 0).unwrap();
+        assert_eq!(scan.next().unwrap().unwrap().len(), 1);
+        assert_eq!(scan.frame_origin(), Some((0, nav.len() as u64)));
+        let mut replay = InputStream::new(InputFormat::Ubx, &options);
+        replay.set_time(Some(seed));
+        replay.open(&first, 0, nav.len() as u64).unwrap();
+        assert!(replay.next().unwrap().is_none());
+        assert_eq!(
+            replay.decoder.time(),
+            Some(seed),
+            "discarded NAV time stays excluded"
+        );
+    }
+
+    /// Synthetic outer checksum fault; valid NAV time and epoch wholly inside it.
+    pub(crate) fn rejected_candidate() -> (Vec<u8>, u64) {
+        let inner = Frame::new(
+            NavTimeGps::CLASS,
+            NavTimeGps::ID,
+            nav_payload(10_000, 0, 2000, 3, 16),
+        )
+        .unwrap()
+        .to_bytes();
+        let mut outer = Frame::new(
+            0xff,
+            0xff,
+            [inner.clone(), epoch_frame(), vec![0; 8]].concat(),
+        )
+        .unwrap()
+        .to_bytes();
+        *outer.last_mut().unwrap() ^= 1;
+        (outer, (6 + inner.len()) as u64)
+    }
+
+    #[test]
+    fn rejected_candidate_across_eof_keeps_search_causality() {
+        let options = ConvertOptions::default();
+        let (outer, inner_end) = rejected_candidate();
+        for chunk in [1, READ_CHUNK_BYTES] {
+            let cut = outer.len() - 1;
+            let first = read_input(outer[..cut].to_vec(), chunk);
+            let second = read_input(outer[cut..].to_vec(), chunk);
+            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            stream.open(&first, 0, 0).unwrap();
+            assert!(stream.next().unwrap().is_none());
+            stream.close();
+            stream.open(&second, 1, 0).unwrap();
+            assert!(stream.next().unwrap().unwrap().is_empty());
+            assert_eq!(stream.frame_origin(), Some((0, 0)));
+            assert_eq!(
+                stream.decoder.time(),
+                Some(Time::from_gps_week(2000, 10.0).unwrap())
+            );
+            assert_eq!(stream.reader.stats().bad_checksums, 1);
+            assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+            assert_eq!(stream.frame_origin(), Some((0, inner_end)));
+            assert_eq!(stream.reader.stats().frames, 2);
+        }
+    }
 }

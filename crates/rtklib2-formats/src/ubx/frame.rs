@@ -737,6 +737,29 @@ mod tests {
         assert_eq!(stats.bad_checksums, 0);
     }
 
+    /// MON-VER poll bytes: UBX-22008968 R01 3.2, 3.4, 3.5.2. False start's length
+    /// is 0x62b5: genuine sync lies within rejected header (KD-UF1 of `crate::ubx`).
+    #[test]
+    fn overlong_header_overlaps_a_valid_poll() {
+        let poll = [0xb5, 0x62, 0x0a, 0x04, 0, 0, 0x0e, 0x34];
+        let bytes = [&[0xb5, 0x62, 1, 2][..], &poll].concat();
+        for chunk in [1, 3, bytes.len()] {
+            let mut reader = FrameReader::new();
+            let mut frames = Vec::new();
+            for piece in bytes.chunks(chunk) {
+                reader.push(piece);
+                frames.extend(stream_frames(&mut reader));
+            }
+            assert_eq!(frames, [Frame::poll(0x0a, 0x04)]);
+            let stats = reader.stats();
+            assert_eq!(
+                (stats.frames, stats.too_long, stats.bad_checksums),
+                (1, 1, 0)
+            );
+            assert_eq!(stats.skipped_bytes, 4);
+        }
+    }
+
     // Source: 3.2 and 3.5.2 (a poll has an empty payload); the rustdoc of
     // `FrameReader`.
     #[test]
