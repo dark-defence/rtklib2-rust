@@ -1135,6 +1135,81 @@ mod tests {
         assert_eq!(std::fs::read(&early).unwrap(), b"sentinel");
     }
 
+    /// A deterministic remove failure retains primary failure and both residue paths.
+    #[test]
+    fn reservation_cleanup_reports_failed_removal() {
+        let dir = Temp::new("prepared-cleanup-failure");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let file = dir.0.join("new/file").to_str().unwrap().to_owned();
+        let names = [file.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        prepared.reserve().unwrap();
+        std::fs::write(dir.0.join("new/foreign"), b"keep").unwrap();
+        let failure = OutputFailure::OutputAlias {
+            first: 0,
+            second: 1,
+        };
+        let error = prepared.fail(failure, |owned| {
+            if owned.directory {
+                remove_owned(owned)
+            } else {
+                Err(io::Error::other("remove failed"))
+            }
+        });
+        assert!(matches!(
+            error.failure,
+            OutputFailure::OutputAlias {
+                first: 0,
+                second: 1
+            }
+        ));
+        assert_eq!(error.cleanup, [PathBuf::from(&file), dir.0.join("new")]);
+        assert!(error.to_string().contains("cleanup failed:"));
+        assert!(std::fs::read(&file).unwrap().is_empty());
+        assert_eq!(std::fs::read(dir.0.join("new/foreign")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn reservation_cleanup_leaves_replaced_ownership_untouched() {
+        let dir = Temp::new("prepared-cleanup-replaced");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let file = dir.0.join("new").to_str().unwrap().to_owned();
+        let names = [file.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        prepared.reserve().unwrap();
+        std::fs::rename(&file, dir.0.join("moved")).unwrap();
+        std::fs::write(&file, b"foreign").unwrap();
+        let failure = prepared.check().unwrap_err();
+        assert!(matches!(failure, OutputFailure::Identity { .. }));
+        let error = prepared.fail(failure, remove_owned);
+        assert_eq!(error.cleanup, [PathBuf::from(&file)]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"foreign");
+        assert!(std::fs::read(dir.0.join("moved")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn existing_identity_change_stops_before_output_truncation() {
+        let dir = Temp::new("prepared-existing-replaced");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let old = dir.0.join("old").to_str().unwrap().to_owned();
+        let new = dir.0.join("new").to_str().unwrap().to_owned();
+        std::fs::write(&old, b"sentinel").unwrap();
+        let names = [old.as_str(), new.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        std::fs::rename(&old, dir.0.join("saved")).unwrap();
+        std::fs::write(&old, b"changed").unwrap();
+        let failure = prepared.reserve().unwrap_err();
+        assert!(matches!(failure, OutputFailure::Identity { .. }));
+        let error = prepared.fail(failure, remove_owned);
+        assert!(error.cleanup.is_empty());
+        assert_eq!(std::fs::read(&old).unwrap(), b"changed");
+        assert_eq!(std::fs::read(dir.0.join("saved")).unwrap(), b"sentinel");
+        assert!(!Path::new(&new).exists());
+        let error = create_distinct_outputs(&[], &[&old, "\0"]).unwrap_err();
+        assert!(matches!(error.failure, OutputFailure::Identity { .. }));
+        assert_eq!(std::fs::read(&old).unwrap(), b"changed");
+    }
+
     #[test]
     fn same_file_compares_the_file_itself() {
         let dir = Temp::new("same-file");
