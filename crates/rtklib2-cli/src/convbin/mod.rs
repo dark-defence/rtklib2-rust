@@ -34,6 +34,7 @@
 //!   `input file name is not UTF-8 text: <path>`,
 //!   `output names an input file: <path>`,
 //!   `two outputs name one file: <path> <path>`,
+//!   `file identity error: <path>: <error>`, `file cleanup error: <path>`,
 //!   `file write error: <path>: <error>`, `file remove error: <path>`, library
 //!   errors, and option errors of KD-CB1.
 //! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
@@ -47,11 +48,20 @@
 //!   275). Without `-r`, first file in byte order gives format; C takes first file
 //!   in system order (`app/consapp/convbin/convbin.c` line 644, `expath` with `nmax`
 //!   1).
-//! - KD-CB5: before any output is opened, one that names an input or another output
-//!   is refused with exit 1, compared by `rtklib2_stream::file::same_file`. C compares
-//!   output text only with input text (`src/convrnx.c` line 901): it empties an input
-//!   named by another text or writes two outputs into one file. After an open error
-//!   the outputs opened before stay empty; C wrote their headers (lines 906-912).
+//! - KD-CB5: absent outputs and missing original-path parents are reserved before
+//!   writes by `rtklib2_stream::file::create_distinct_outputs`. Inputs are scanned
+//!   first. No data is written and no existing output is truncated until identities
+//!   pass. An output naming an input or another output, including filesystem case
+//!   and Unicode aliases, is refused with exit 1. C compares output/input text only
+//!   (`src/convrnx.c` line 901), so empties aliased inputs or shares output files.
+//!   Conflicts remove only this run's reservations and new empty parents. Cleanup
+//!   failure reports each remaining path; crash can leave these visible objects.
+//!   Ordinary open failure keeps earlier new outputs empty and removes later
+//!   reservations. Existing outputs stay unchanged while identity is unproved; after
+//!   it passes, an ordinary open failure can leave earlier existing outputs empty.
+//!   C wrote headers before an open failure (lines 906-912). Existing Windows hard
+//!   links, cross-filesystem views and external namespace races remain limits of the
+//!   shared identity owner. Stream server behavior stays unchanged.
 //!   A write error stops the run with exit code 1 (KD-CW2 of
 //!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
 //!   an empty output prints a line and the run goes on; C ignores it (line 1430).
@@ -67,7 +77,7 @@ mod paths;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rtklib2_core::time::Time;
@@ -77,7 +87,7 @@ use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 use rtklib2_formats::rinex::{NavFileKind, run_date_text};
 use rtklib2_stream::clock::system_time;
-use rtklib2_stream::file::same_file;
+use rtklib2_stream::file::{OutputError, OutputFailure, create_distinct_outputs};
 
 use args::{Command, Format, FormatError, OUTPUT_COUNT};
 
@@ -163,27 +173,44 @@ impl ConvertInput for FileInput {
     }
 }
 
-/// Opens the output files in the order of the outputs (C `openfile`,
-/// `src/convrnx.c` lines 886-915). An output with an empty name is not opened. The
-/// folder of a name is made first; a failure of that is left to the open (C
-/// `createdir`). Gives the text of the error for a file that cannot be opened; the
-/// files opened before stay.
-fn open_outputs(names: &[String]) -> Result<Vec<Option<BufWriter<File>>>, String> {
-    let mut files = Vec::with_capacity(names.len());
-    for name in names {
-        if name.is_empty() {
-            files.push(None);
-            continue;
+/// Keeps C output slot order and buffered writers (`openfile`, `src/convrnx.c`
+/// lines 886-915), with identity preparation of KD-CB5 before writing.
+fn open_outputs(
+    names: &[String],
+    inputs: &[&dyn ConvertInput],
+) -> Result<Vec<Option<BufWriter<File>>>, OutputError> {
+    let inputs: Vec<_> = inputs.iter().map(|input| input.name()).collect();
+    let outputs: Vec<_> = names.iter().map(String::as_str).collect();
+    create_distinct_outputs(&inputs, &outputs).map(|files| {
+        files
+            .into_iter()
+            .map(|file| file.map(BufWriter::new))
+            .collect()
+    })
+}
+
+fn output_error(error: OutputError, names: &[String]) -> ExitCode {
+    let text = match &error.failure {
+        OutputFailure::InputAlias { output, .. } => {
+            format!("output names an input file: {}", names[*output])
         }
-        if let Some(folder) = Path::new(name).parent() {
-            let _ = std::fs::create_dir_all(folder);
+        OutputFailure::OutputAlias { first, second } => {
+            format!(
+                "two outputs name one file: {} {}",
+                names[*first], names[*second]
+            )
         }
-        match File::create(name) {
-            Ok(file) => files.push(Some(BufWriter::new(file))),
-            Err(_) => return Err(format!("file open error: {name}")),
+        OutputFailure::Open { output, .. } => format!("file open error: {}", names[*output]),
+        OutputFailure::Identity { path, error } => {
+            format!("file identity error: {}: {error}", path.display())
         }
+        _ => error.to_string(),
+    };
+    let exit = fail(&text);
+    for path in error.cleanup {
+        crate::say(&format!("file cleanup error: {}", path.display()));
     }
-    Ok(files)
+    exit
 }
 
 /// The records written to each output, in the order of the outputs. An output that is
@@ -343,23 +370,9 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             Err(_) => return fail(&format!("no time for output path: {name}")),
         }
     }
-    for (index, name) in names
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| !name.is_empty())
-    {
-        if inputs.iter().any(|input| same_file(name, input.name())) {
-            return fail(&format!("output names an input file: {name}"));
-        }
-        for earlier in names[..index].iter().filter(|name| !name.is_empty()) {
-            if same_file(earlier, name) {
-                return fail(&format!("two outputs name one file: {earlier} {name}"));
-            }
-        }
-    }
-    let mut files = match open_outputs(&names) {
+    let mut files = match open_outputs(&names, &inputs) {
         Ok(files) => files,
-        Err(text) => return fail(&text),
+        Err(error) => return output_error(error, &names),
     };
     let open: Vec<bool> = files.iter().map(Option::is_some).collect();
     let counts = {

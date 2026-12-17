@@ -576,8 +576,8 @@ fn empty_output_with_the_input_name_keeps_the_input() {
     assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
 }
 
-/// File safety property, KD-CB5 of `../src/convbin/mod.rs`: aliases are refused
-/// before any output is opened. Input bytes and the folder entries stay unchanged.
+/// File safety property, KD-CB5 of `../src/convbin/mod.rs`: known aliases refuse
+/// before reservation. Input bytes and folder entries stay unchanged.
 #[test]
 fn same_file_is_refused() {
     for (name, observation, navigation, message) in [
