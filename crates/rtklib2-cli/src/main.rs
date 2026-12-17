@@ -1,8 +1,11 @@
 //! The program `rtklib2`: `rtklib2 <command> [options]`. The command `str2str` relays
-//! a stream to up to four streams.
+//! a stream to up to four streams. The command `convbin` converts a receiver raw data
+//! log to RINEX.
 
 #![forbid(unsafe_code)]
 
+mod convbin;
+mod options;
 mod str2str;
 
 use std::io::Write;
@@ -17,6 +20,7 @@ const MAIN_HELP: &str = "
 
  commands:
    str2str      input data from a stream and output them to up to four streams
+   convbin      convert a receiver raw data log to RINEX
 
  rtklib2 <command> -h prints the help of a command.
  rtklib2 --version prints the version.
@@ -62,6 +66,7 @@ fn main() -> ExitCode {
             let _ = write!(std::io::stderr(), "{MAIN_HELP}");
             ExitCode::SUCCESS
         }
+        Some("convbin") => convbin::run(&args[1..]),
         Some("str2str") => str2str::run(&args[1..]),
         Some(other) => {
             say(&format!("unknown command: {other}"));

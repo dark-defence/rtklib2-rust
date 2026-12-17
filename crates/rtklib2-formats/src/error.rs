@@ -1,5 +1,11 @@
 use std::fmt;
 
+/// Reason of [`Error::ReceiverOption`] for a word the decoder does not know.
+pub(crate) const REASON_UNKNOWN_OPTION: &str = "unknown option";
+
+/// Reason of [`Error::ReceiverOption`] for an option the decoder lacks.
+pub(crate) const REASON_NOT_SUPPORTED: &str = "not supported";
+
 /// Error of the crate `rtklib2-formats`.
 ///
 /// Line numbers start at 1.

@@ -4,14 +4,9 @@
 
 use super::station::STATION_ID_BITS;
 use crate::Error;
+use crate::error::{REASON_NOT_SUPPORTED, REASON_UNKNOWN_OPTION};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::{Code, CodeOptions};
-
-/// The reason for a word that is no option of the RTCM 3 decoder.
-const REASON_UNKNOWN: &str = "unknown option";
-
-/// The reason for an option that the decoder does not have.
-const REASON_NOT_SUPPORTED: &str = "not supported";
 
 /// The reason for a station id that is not a number from 0 to 4095.
 const REASON_STATION: &str = "station id is not a number in 0 to 4095";
@@ -108,7 +103,8 @@ impl Rtcm3Options {
                     }
                     self.station = Some(parse_station(number).ok_or_else(|| fail(REASON_STATION))?);
                 } else {
-                    let (system, text) = code_option(word).ok_or_else(|| fail(REASON_UNKNOWN))?;
+                    let (system, text) =
+                        code_option(word).ok_or_else(|| fail(REASON_UNKNOWN_OPTION))?;
                     let code = Code::from_rinex(text)
                         .filter(|code| code.frequency_index(system).is_some())
                         .ok_or_else(|| fail(REASON_CODE))?;

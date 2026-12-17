@@ -660,6 +660,9 @@ impl ScanResult {
 ///
 /// # Errors
 ///
+/// [`Error::ReceiverOption`] for a word of [`ConvertOptions::receiver_options`] that the
+/// decoder does not take (KD-CS4 of [`InputFormat::check_receiver_options`]).
+///
 /// KD-CS1: [`Error::Io`] when an input cannot be opened or read. C skips an input that it
 /// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
 /// (`input_ubxf` gives -2, `src/rcv/ublox.c:1475`, `1480`, `1488`; loop
@@ -670,6 +673,7 @@ pub fn scan(
     format: InputFormat,
     options: &ConvertOptions,
 ) -> Result<ScanResult, Error> {
+    format.check_receiver_options(&options.receiver_options)?;
     let mut limited = options.clone();
     limited.systems = systems_for_version(options.version, &options.systems);
     limited.frequencies = frequencies_for_version(options.version, options.frequencies);
@@ -812,6 +816,50 @@ mod tests {
         fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
             Ok(Box::new(self.0.as_slice()))
         }
+    }
+
+    #[test]
+    fn scan_refuses_an_option_word_of_c() {
+        use std::cell::Cell;
+
+        struct TrackedInput {
+            input: Bytes,
+            opens: Cell<usize>,
+        }
+
+        impl ConvertInput for TrackedInput {
+            fn name(&self) -> &str {
+                "testdata/raw/ubx_20080526.ubx"
+            }
+
+            fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+                self.opens.set(self.opens.get() + 1);
+                self.input.open()
+            }
+        }
+
+        // `-EPHALL` changes the output of C (`src/rcv/ublox.c:861`), so the scan names it
+        // and opens nothing; the same public log scans with `-MULTICODE`.
+        let input = TrackedInput {
+            input: Bytes(include_bytes!("../../../../testdata/raw/ubx_20080526.ubx").to_vec()),
+            opens: Cell::new(0),
+        };
+        let inputs: [&dyn ConvertInput; 1] = [&input];
+        let mut options = ConvertOptions {
+            receiver_options: "-MULTICODE".to_string(),
+            ..ConvertOptions::default()
+        };
+        assert!(scan(&inputs, InputFormat::Ubx, &options).is_ok());
+        assert!(input.opens.get() > 0);
+        input.opens.set(0);
+        options.receiver_options = "-MULTICODE -EPHALL".to_string();
+        match scan(&inputs, InputFormat::Ubx, &options) {
+            Err(Error::ReceiverOption { word, reason }) => {
+                assert_eq!((word.as_str(), reason), ("-EPHALL", "not supported"));
+            }
+            other => panic!("expected a receiver option error: {:?}", other.map(|_| ())),
+        }
+        assert_eq!(input.opens.get(), 0);
     }
 
     #[test]
