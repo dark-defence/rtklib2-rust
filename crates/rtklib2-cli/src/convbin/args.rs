@@ -83,7 +83,7 @@ pub(crate) const HELP_TEXT: &str = "
 const OUTPUT_OPTIONS: [&str; OUTPUT_COUNT] = ["-o", "-n", "-g", "-h", "-q", "-l", "-b", "-i", "-s"];
 
 /// Number of the output files: observation, navigation (seven kinds) and SBAS log (C
-/// `NOUTFILE`, `src/rtklib.h`).
+/// `NOUTFILE`, `app/consapp/convbin/convbin.c` line 57).
 pub(crate) const OUTPUT_COUNT: usize = 9;
 
 /// The RINEX versions of `-v` that the converter writes, in hundredths.
@@ -127,10 +127,10 @@ const SYSTEM_LETTERS: [(&str, System); 7] = [
 /// The C options that this program does not have (lines 454-458, 536-541, 592-594).
 const UNSUPPORTED: [&str; 4] = ["-tr", "-ot", "-ol", "-trace"];
 
-/// The most GLONASS slots of `--glofcn` (C `i<32`, line 351).
+/// The most GLONASS slots of `--glofcn` (C `i<32`, line 350).
 const GLONASS_SLOTS: usize = 32;
 
-/// The channel numbers that `--glofcn` takes (C line 369).
+/// The channel numbers that `--glofcn` takes (C line 371).
 const GLONASS_CHANNELS: std::ops::RangeInclusive<i32> = -7..=6;
 
 /// What the arguments ask for.
@@ -351,7 +351,7 @@ const OTHER_EXTENSIONS: [(&str, &str); 12] = [
     (".unc", "unicore"),
 ];
 
-/// The extensions of RINEX files that C tests as whole words (lines 662-665).
+/// The extensions of RINEX files that C tests as whole words (lines 664, 667-668).
 const RINEX_EXTENSIONS: [&str; 3] = [".obs", ".rnx", ".nav"];
 
 /// The format of the file `path` by the text from its last `.` (C lines 644-670).
@@ -381,7 +381,7 @@ pub(crate) fn format_of_path(path: &str) -> Result<Format, FormatError> {
     Err(FormatError::Unknown)
 }
 
-/// Bytes of an extension such as `.08o` (C `p+3`, lines 662 and 667-670).
+/// Bytes of an extension such as `.08o` (C `p+3`, lines 665-666 and 669-670).
 const RINEX_YEAR_EXTENSION_BYTES: usize = 4;
 
 /// Reads the arguments after the command name, in order, as C `cmdopts` does

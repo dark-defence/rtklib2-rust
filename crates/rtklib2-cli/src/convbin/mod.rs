@@ -99,7 +99,7 @@ const EXIT_FAILURE: u8 = 1;
 const MIN_SPAN_S: f64 = 0.9;
 
 /// Characters of the start time that the end time leaves out: `yyyy/` (C `s+5`, line
-/// 1274).
+/// 1275).
 const YEAR_TEXT_LEN: usize = 5;
 
 /// Writes a message as C `showmsg` does (`app/consapp/convbin/convbin.c` lines
