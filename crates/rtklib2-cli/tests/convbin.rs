@@ -108,3 +108,62 @@ fn help_and_version() {
     }
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 }
+
+/// Option errors name the bad option or value and write no output file.
+#[test]
+fn option_errors_exit_2() {
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &["-tr", "2009/12/18", "23:07:00"],
+            "option not supported: -tr",
+        ),
+        (&["-ot"], "option not supported: -ot"),
+        (&["-ol"], "option not supported: -ol"),
+        (&["-trace", "2"], "option not supported: -trace"),
+        (&["-r", "rtcm3"], "input format not supported: rtcm3"),
+        (&["-v", "4.00"], "rinex version not supported: 4.00"),
+        (&["-f", "0"], "value of -f is out of range: 0"),
+        (&["-f", "x"], "value of -f is not a whole number: x"),
+        (&["-ti", "x"], "value of -ti is not a number: x"),
+        (
+            &["-ts", "2008/xx/26", "06:00:00"],
+            "value of -ts is not a time: 2008/xx/26 06:00:00",
+        ),
+        (&["-x", "Z99"], "satellite not valid: Z99"),
+        (&["-y", "GPS"], "system not valid: GPS"),
+        (
+            &["-mask", "GL9Z"],
+            "value of -mask: signal mask token 'GL9Z' is not valid",
+        ),
+        (
+            &["-ro", "-EPHALL"],
+            "receiver option '-EPHALL': not supported",
+        ),
+        (&["first.ubx"], "second input file: x.ubx"),
+    ];
+    for (index, (options, message)) in cases.iter().enumerate() {
+        let dir = TempDir::new(&format!("convbin_option_error_{index}"));
+        let mut args = vec!["-r", "ubx", "-o", "out.obs", "-n", "out.nav"];
+        args.extend_from_slice(options);
+        args.push("x.ubx");
+        assert_eq!(
+            run_convbin(&args, &dir.0),
+            (Some(2), String::new(), format!("{message}\n")),
+            "{options:?}"
+        );
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0, "{options:?}");
+    }
+    let dir = TempDir::new("convbin_unsupported_extension");
+    let input = dir.file("x.rtcm3");
+    std::fs::write(&input, b"input stays").unwrap();
+    assert_eq!(
+        run_convbin(&["-o", "out.obs", "-n", "out.nav", "x.rtcm3"], &dir.0),
+        (
+            Some(2),
+            String::new(),
+            "input format not supported: rtcm3\n".to_owned()
+        )
+    );
+    assert_eq!(std::fs::read(input).unwrap(), b"input stays");
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
