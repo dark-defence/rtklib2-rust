@@ -924,4 +924,162 @@ mod tests {
             "value of -f is not a whole number: -1"
         );
     }
+
+    /// Lines 551-560: `-mask` replaces the mask, `-nomask` removes signals from it.
+    #[test]
+    fn masks_as_c() {
+        let mask = config(&["-mask", "GL1C,,SL1C", "-nomask", "SL1C"])
+            .options
+            .mask;
+        assert_eq!(mask, SignalMask::only("GL1C").unwrap());
+        let mask = config(&["-nomask", "GL1C", "-mask", "EL1X"]).options.mask;
+        assert_eq!(mask, SignalMask::only("EL1X").unwrap());
+        let mut expected = SignalMask::new();
+        expected.remove("GL1C").unwrap();
+        assert_eq!(config(&["-nomask", "GL1C"]).options.mask, expected);
+        assert!(error_text(&["-mask", "GL9Z"]).starts_with("value of -mask: "));
+        assert!(error_text(&["-nomask", "GL9Z"]).starts_with("value of -nomask: "));
+    }
+
+    /// Lines 561-572: satellites and systems that C does not know give an error.
+    #[test]
+    fn satellites_and_systems_as_c() {
+        let options = config(&[
+            "-x", "G05", "-x", "G05", "-x", "S29", "-y", "S", "-y", "S", "-y", "R",
+        ])
+        .options;
+        assert_eq!(
+            options.excluded,
+            ["G05", "S29"].map(|text| text.parse().unwrap())
+        );
+        let systems = [
+            System::Gps,
+            System::Galileo,
+            System::Qzss,
+            System::BeiDou,
+            System::Navic,
+        ];
+        assert_eq!(options.systems, systems);
+        for (text, system) in SYSTEM_LETTERS {
+            let options = config(&["-y", text]).options;
+            assert_eq!(options.systems.len(), 6, "{text}");
+            assert!(!options.systems.contains(&system), "{text}");
+        }
+        assert_eq!(error_text(&["-x", "Z99"]), "satellite not valid: Z99");
+        assert_eq!(error_text(&["-y", "GPS"]), "system not valid: GPS");
+        assert_eq!(error_text(&["-y", "g"]), "system not valid: g");
+    }
+
+    fn channels(text: &str) -> (Vec<(u8, i32)>, Vec<String>) {
+        let mut warnings = Vec::new();
+        (glonass_channels(text, &mut warnings), warnings)
+    }
+
+    /// Lines 345-377 and the C run fq1 of section 27 of `testdata/reference/commands.txt`.
+    #[test]
+    fn glonass_channels_as_c() {
+        let (found, warnings) = channels("1,x,,9");
+        assert_eq!(found, [(1, 1)]);
+        assert_eq!(
+            warnings,
+            [
+                "GLONASS R02 fcn invalid 'x'",
+                "GLONASS R04 fcn 9 out of range [-7 to 6]"
+            ]
+        );
+        // `%d` takes blanks before the number, a sign and ignores the text after it.
+        let (found, warnings) = channels("3x, -7,+6");
+        assert_eq!(found, [(1, 3), (2, -7), (3, 6)]);
+        assert!(warnings.is_empty());
+        let (found, warnings) = channels("-7,6,-8,7,-,+,3.5");
+        assert_eq!(found, [(1, -7), (2, 6), (7, 3)]);
+        assert_eq!(warnings.len(), 4);
+        // At most 32 entries.
+        let (found, _) = channels(&["1"; 33].join(","));
+        assert_eq!(found.len(), 32);
+        assert_eq!(found[31], (32, 1));
+        // A number that does not fit an `int` is invalid.
+        let (found, warnings) = channels("99999999999");
+        assert!(found.is_empty());
+        assert_eq!(warnings, ["GLONASS R01 fcn invalid '99999999999'"]);
+        // A later option sets its slots and keeps the others.
+        let mut warnings = Vec::new();
+        let args = strings(&["--glofcn", "1,2", "--glofcn", ",5"]);
+        match parse(&args, &mut warnings) {
+            Ok(Command::Run(config)) => {
+                assert_eq!(config.options.glonass_channels, [(1, 1), (2, 5)]);
+            }
+            other => panic!("not a run: {other:?}"),
+        }
+    }
+
+    /// Lines 454-458, 536-541 and 592-594: the C options that this program does not
+    /// have are an error, with or without a value.
+    #[test]
+    fn options_of_c_that_this_program_does_not_have() {
+        for name in UNSUPPORTED {
+            assert_eq!(error_text(&[name]), format!("option not supported: {name}"));
+            assert_eq!(
+                error_text(&[name, "1", "x.ubx"]),
+                format!("option not supported: {name}")
+            );
+        }
+        assert_eq!(
+            error_text(&["-tr", "2009/12/18", "23:07:00"]),
+            "option not supported: -tr"
+        );
+    }
+
+    /// The help names each option that is read, and none that is refused.
+    #[test]
+    fn help_names_each_option() {
+        let names = [
+            "-ts",
+            "-te",
+            "-ti",
+            "-tt",
+            "-span",
+            "-r",
+            "-ro",
+            "-f",
+            "-hc",
+            "-hm",
+            "-hn",
+            "-ht",
+            "-ho",
+            "-hr",
+            "-ha",
+            "-hp",
+            "-hd",
+            "-v",
+            "-od",
+            "-os",
+            "-oi",
+            "-halfc",
+            "-sortsats",
+            "-mask",
+            "-nomask",
+            "-x",
+            "-y",
+            "--glofcn",
+            "-d",
+            "-o",
+            "-n",
+            "-g",
+            "-h",
+            "-q",
+            "-l",
+            "-b",
+            "-i",
+            "-s",
+        ];
+        for name in names {
+            let line = format!("\n     {name} ");
+            assert!(HELP_TEXT.contains(&line), "{name}");
+        }
+        for name in UNSUPPORTED {
+            assert!(!HELP_TEXT.contains(name), "{name}");
+        }
+        assert!(!HELP_TEXT.contains("rtcm"));
+    }
 }

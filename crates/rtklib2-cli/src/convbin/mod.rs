@@ -384,4 +384,26 @@ mod tests {
             [5, 7, 0, 0, 0, 9, 0, 0, 3]
         );
     }
+
+    /// Lines 295-300: the text after the last folder mark goes after the folder; an
+    /// output with no name stays empty; no folder changes nothing.
+    #[test]
+    fn folder_replaces_the_folder_part() {
+        let mark = MAIN_SEPARATOR;
+        let mut names = ["x.obs".to_owned(), String::new(), format!("sub{mark}y.nav")];
+        in_folder(&mut names, "");
+        assert_eq!(
+            names,
+            ["x.obs".to_owned(), String::new(), format!("sub{mark}y.nav")]
+        );
+        in_folder(&mut names, "out");
+        assert_eq!(
+            names,
+            [
+                format!("out{mark}x.obs"),
+                String::new(),
+                format!("out{mark}y.nav")
+            ]
+        );
+    }
 }
