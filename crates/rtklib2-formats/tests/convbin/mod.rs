@@ -3679,6 +3679,38 @@ pub fn with_input_comments(stored: &str, inputs: &[&str]) -> String {
     stored.replacen(&format!("{line}\n"), &comments, 1)
 }
 
+/// Aligned C u4 split oracle: whole observation records with retained C XYZ line,
+/// whole navigation header with records 10-18. Source: "UBX file fragments and
+/// rejected frames" in `testdata/reference/commands.txt`. Existing bounds apply.
+pub fn ubx_u4_split_files() -> (String, String) {
+    let obs = stored_text("ubx_20080526_u4.obs");
+    let xyz = stored_text("ubx_20080526_u4_split_xyz.txt");
+    assert_eq!(xyz.len(), 81, "C XYZ line includes LF");
+    assert_eq!(xyz.lines().count(), 1, "single C XYZ line");
+    let line = obs
+        .lines()
+        .find(|line| line.contains(APPROX_POSITION_LABEL))
+        .unwrap();
+    let obs = obs.replacen(&format!("{line}\n"), &xyz, 1);
+    let nav = stored_text("ubx_20080526_u4.nav");
+    let (header, records) = header_and_records(&nav).expect("C u4 navigation header");
+    // C aligned split keeps last nine of whole u4's 18 eight-line GPS records.
+    const WHOLE_RECORDS: usize = 18;
+    const FIRST_SPLIT_RECORD: usize = 10;
+    assert_eq!(records.len(), WHOLE_RECORDS * NAV_RECORD_LINES);
+    let nav = header
+        .into_iter()
+        .chain(
+            records
+                .into_iter()
+                .skip((FIRST_SPLIT_RECORD - 1) * NAV_RECORD_LINES),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    (obs, nav)
+}
+
 /// Public-log transformations of "UBX file fragments and rejected frames" in
 /// `testdata/reference/commands.txt`. `selected` is complete-frame metadata only.
 pub struct UbxFramingCase {
@@ -4010,8 +4042,8 @@ fn records_304<'a>(lines: &[&'a str]) -> Option<Vec<(bool, Vec<&'a str>)>> {
     Some(records)
 }
 
-/// The lines of a 3.04 text, without the empty piece after the last LF, split at the end
-/// of the header: the header lines (with `END OF HEADER`) and the rest.
+/// Lines of RINEX text, without empty piece after last LF, split at header end:
+/// header lines (with `END OF HEADER`) and rest.
 fn header_and_records(text: &str) -> Option<(Vec<&str>, Vec<&str>)> {
     let mut lines: Vec<&str> = text.split('\n').collect();
     lines.pop();
