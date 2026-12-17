@@ -179,6 +179,8 @@ pub(crate) struct Config {
     pub(crate) outputs: [Option<String>; OUTPUT_COUNT],
     /// The output folder of `-d`; empty when the option is not given.
     pub(crate) folder: String,
+    /// Station text of `-c`, for output names and path keywords.
+    pub(crate) station: String,
     /// The text of `-r`; empty when the option is not given.
     pub(crate) format: String,
     /// The input file.
@@ -391,6 +393,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut outputs: [Option<String>; OUTPUT_COUNT] = Default::default();
     let mut format = String::new();
     let mut folder = String::new();
+    let mut station = String::new();
     let (mut doppler, mut strength) = (false, false);
     let mut input: Option<String> = None;
     let mut start_date = START_DATE;
@@ -516,6 +519,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 }
             }
             "-d" => folder = value(args, &mut index)?.to_owned(),
+            "-c" => station = value(args, &mut index)?.to_owned(),
             _ if UNSUPPORTED.contains(&name) => {
                 return Err(OptionError(format!("option not supported: {name}")));
             }
@@ -547,6 +551,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         options,
         outputs,
         folder,
+        station,
         format,
         input: input.unwrap_or_default(),
     })))
@@ -594,6 +599,15 @@ mod tests {
         assert_eq!(config.input, "x.ubx");
     }
 
+    /// C lines 580-582: station text kept in full; the last value wins.
+    #[test]
+    fn station_sets_the_name_text() {
+        assert!(config(&[]).station.is_empty());
+        assert_eq!(config(&["-c", "ABCD"]).station, "ABCD");
+        assert_eq!(config(&["-c", "ABCD", "-c", "XY"]).station, "XY");
+        assert!(config(&["-c", ""]).station.is_empty());
+    }
+
     /// Line 599: `-h` with no value is the help; `-h` with a value is an output.
     #[test]
     fn option_h_is_the_help_only_as_the_last_argument() {
@@ -622,6 +636,7 @@ mod tests {
     #[test]
     fn errors_name_the_option_or_the_value() {
         assert_eq!(error_text(&["-o"]), "option needs a value: -o");
+        assert_eq!(error_text(&["-c"]), "option needs a value: -c");
         assert_eq!(error_text(&["-zz"]), "unknown option: -zz");
         assert_eq!(error_text(&["-"]), "unknown option: -");
         assert_eq!(error_text(&["a.ubx", "b.ubx"]), "second input file: b.ubx");
@@ -1065,6 +1080,7 @@ mod tests {
             "-y",
             "--glofcn",
             "-d",
+            "-c",
             "-o",
             "-n",
             "-g",

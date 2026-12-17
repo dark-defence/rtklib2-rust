@@ -2,9 +2,77 @@
 
 //! File lists and output names of `convbin`.
 
+use std::path::MAIN_SEPARATOR;
+
+use rtklib2_core::sat::System;
+
+use super::args::OUTPUT_COUNT;
+
 #[cfg(test)]
 #[path = "../../tests/shared/temp_dir.rs"]
 mod temp_dir;
+
+/// Default extensions and station suffixes, C `convbin` lines 211-293.
+const EXTENSIONS: [(&str, &str); OUTPUT_COUNT] = [
+    ("obs", "O"),
+    ("nav", "N"),
+    ("gnav", "G"),
+    ("hnav", "H"),
+    ("qnav", "Q"),
+    ("lnav", "L"),
+    ("cnav", "C"),
+    ("inav", "I"),
+    ("sbs", "sbs"),
+];
+
+/// Last version with separate default navigation names, C `convbin` line 199.
+const SEPARATE_NAV_VERSION: u16 = 299;
+
+/// C output names before keywords, including `-d` (`convbin` lines 199-300).
+/// Explicit empty names suppress their file and also disable the input defaults.
+pub(super) fn output_names(
+    input: &str,
+    outputs: &[Option<String>; OUTPUT_COUNT],
+    station: &str,
+    folder: &str,
+    version: u16,
+    systems: &[System],
+) -> [String; OUTPUT_COUNT] {
+    let default = outputs.iter().all(Option::is_none);
+    let input = input.replace('*', "0");
+    let stem = input
+        .rsplit_once('.')
+        .map_or(input.as_str(), |(stem, _)| stem);
+    std::array::from_fn(|index| {
+        let (extension, suffix) = EXTENSIONS[index];
+        let mut name = if let Some(name) = &outputs[index] {
+            name.clone()
+        } else if (2..=7).contains(&index) && version > SEPARATE_NAV_VERSION {
+            String::new()
+        } else if !station.is_empty() {
+            if index == OUTPUT_COUNT - 1 {
+                format!("%r%n0_%y.{extension}")
+            } else {
+                let suffix =
+                    if index == 1 && version > SEPARATE_NAV_VERSION && systems != [System::Gps] {
+                        "P"
+                    } else {
+                        suffix
+                    };
+                format!("%r%n0.%y{suffix}")
+            }
+        } else if default {
+            format!("{stem}.{extension}")
+        } else {
+            String::new()
+        };
+        if !folder.is_empty() && !name.is_empty() {
+            let file = name.rsplit(MAIN_SEPARATOR).next().unwrap_or(&name);
+            name = format!("{folder}{MAIN_SEPARATOR}{file}");
+        }
+        name
+    })
+}
 
 /// A matched file name that is not UTF-8, as lossy path text.
 #[derive(Debug)]
@@ -63,6 +131,117 @@ fn path_text(folder: &str, name: &std::ffi::OsStr) -> Result<String, ExpandError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Expected names by hand from C `convbin`, lines 199-294.
+    #[test]
+    fn default_names_as_c() {
+        let absent = Default::default();
+        let systems = [System::Gps, System::Glonass];
+        assert_eq!(
+            output_names("dir/log.ubx", &absent, "", "", 304, &systems),
+            [
+                "dir/log.obs",
+                "dir/log.nav",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "dir/log.sbs",
+            ]
+        );
+        assert_eq!(
+            output_names("dir/log.ubx", &absent, "", "", 211, &systems),
+            [
+                "dir/log.obs",
+                "dir/log.nav",
+                "dir/log.gnav",
+                "dir/log.hnav",
+                "dir/log.qnav",
+                "dir/log.lnav",
+                "dir/log.cnav",
+                "dir/log.inav",
+                "dir/log.sbs",
+            ]
+        );
+        for (input, obs) in [
+            ("log", "log.obs"),
+            ("a.b/log", "a.obs"),
+            ("x*y.ubx", "x0y.obs"),
+        ] {
+            assert_eq!(output_names(input, &absent, "", "", 304, &systems)[0], obs);
+        }
+        assert_eq!(
+            output_names("log.ubx", &absent, "ABCD", "", 304, &systems),
+            [
+                "%r%n0.%yO",
+                "%r%n0.%yP",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "%r%n0_%y.sbs",
+            ]
+        );
+        assert_eq!(
+            output_names("log.ubx", &absent, "ABCD", "", 304, &[System::Gps])[1],
+            "%r%n0.%yN"
+        );
+        assert_eq!(
+            output_names("log.ubx", &absent, "ABCD", "", 211, &systems),
+            [
+                "%r%n0.%yO",
+                "%r%n0.%yN",
+                "%r%n0.%yG",
+                "%r%n0.%yH",
+                "%r%n0.%yQ",
+                "%r%n0.%yL",
+                "%r%n0.%yC",
+                "%r%n0.%yI",
+                "%r%n0_%y.sbs",
+            ]
+        );
+        let mut given: [Option<String>; OUTPUT_COUNT] = Default::default();
+        given[1] = Some("given.nav".to_owned());
+        assert_eq!(
+            output_names("log.ubx", &given, "", "", 211, &systems),
+            ["", "given.nav", "", "", "", "", "", "", "",]
+        );
+        given[1] = Some(String::new());
+        assert!(
+            output_names("log.ubx", &given, "", "", 304, &systems)
+                .iter()
+                .all(String::is_empty)
+        );
+    }
+
+    /// C lines 295-300: folder text replaces the folder of every non-empty name.
+    #[test]
+    fn folder_replaces_the_folder_part() {
+        let mark = MAIN_SEPARATOR;
+        let mut given: [Option<String>; OUTPUT_COUNT] = Default::default();
+        given[0] = Some("x.obs".to_owned());
+        given[1] = Some(String::new());
+        given[2] = Some(format!("sub{mark}y.nav"));
+        let names = output_names("log.ubx", &given, "", "", 304, &[]);
+        assert_eq!(
+            &names[..3],
+            &["x.obs".to_owned(), String::new(), format!("sub{mark}y.nav")]
+        );
+        let names = output_names("log.ubx", &given, "", "out", 304, &[]);
+        assert_eq!(
+            &names[..3],
+            &[
+                format!("out{mark}x.obs"),
+                String::new(),
+                format!("out{mark}y.nav")
+            ]
+        );
+        assert!(names[3..].iter().all(String::is_empty));
+    }
 
     /// Expected names by hand from C `expath`, lines 3374-3401; regular files only.
     #[test]

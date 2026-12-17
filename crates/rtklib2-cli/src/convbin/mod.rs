@@ -30,7 +30,7 @@
 //!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
 //!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
 //!   1415). Messages that C does not have: `input format not supported: <name>`,
-//!   `input file name is not UTF-8 text: <path>`, `no output file named`,
+//!   `input file name is not UTF-8 text: <path>`,
 //!   `file write error: <path>: <error>`, `file remove error: <path>`, the texts of
 //!   library errors, and the option errors of KD-CB1.
 //! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
@@ -58,7 +58,7 @@ mod paths;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rtklib2_core::time::Time;
@@ -150,19 +150,6 @@ impl ConvertInput for FileInput {
 
     fn open(&self) -> std::io::Result<Box<dyn Read + '_>> {
         Ok(Box::new(BufReader::new(File::open(&self.path)?)))
-    }
-}
-
-/// The names of the outputs after `-d`: the text after the last folder mark of a name
-/// goes after the folder and a mark (C `convbin`, lines 295-300). An output with no
-/// name stays empty.
-fn in_folder(names: &mut [String], folder: &str) {
-    if folder.is_empty() {
-        return;
-    }
-    for name in names.iter_mut().filter(|name| !name.is_empty()) {
-        let file = name.rsplit(MAIN_SEPARATOR).next().unwrap_or(name);
-        *name = format!("{folder}{MAIN_SEPARATOR}{file}");
     }
 }
 
@@ -287,17 +274,16 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     {
         return usage_error(&error.to_string());
     }
-    if config.outputs.iter().all(Option::is_none) {
-        return usage_error("no output file named");
-    }
     config.options.program = crate::version_text();
     config.options.date = run_date_text(system_time());
-    let mut names: Vec<String> = config
-        .outputs
-        .iter()
-        .map(|name| name.clone().unwrap_or_default())
-        .collect();
-    in_folder(&mut names, &config.folder);
+    let mut names = paths::output_names(
+        &config.input,
+        &config.outputs,
+        &config.station,
+        &config.folder,
+        config.options.version,
+        &config.options.systems,
+    );
     crate::say(&format!("input file  : {} ({})", config.input, format.text));
     for (label, name) in LABELS.iter().zip(&names) {
         if !name.is_empty() {
@@ -307,7 +293,11 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     show("");
     let mut keywords = KeywordValues::default();
     keywords.time = config.options.start;
-    keywords.rover = "0000".to_owned();
+    keywords.rover = if config.station.is_empty() {
+        "0000".to_owned()
+    } else {
+        config.station.clone()
+    };
     // C `convrnx_s` replaces input keywords before expansion (lines 1302-1314).
     let input_path = match replace_keywords(&config.input, &keywords) {
         Ok(path) => path,
@@ -429,28 +419,6 @@ mod tests {
         assert_eq!(
             counts_by_output(&counts, &open),
             [5, 7, 0, 0, 0, 9, 0, 0, 3]
-        );
-    }
-
-    /// Lines 295-300: the text after the last folder mark goes after the folder; an
-    /// output with no name stays empty; no folder changes nothing.
-    #[test]
-    fn folder_replaces_the_folder_part() {
-        let mark = MAIN_SEPARATOR;
-        let mut names = ["x.obs".to_owned(), String::new(), format!("sub{mark}y.nav")];
-        in_folder(&mut names, "");
-        assert_eq!(
-            names,
-            ["x.obs".to_owned(), String::new(), format!("sub{mark}y.nav")]
-        );
-        in_folder(&mut names, "out");
-        assert_eq!(
-            names,
-            [
-                format!("out{mark}x.obs"),
-                String::new(),
-                format!("out{mark}y.nav")
-            ]
         );
     }
 }
