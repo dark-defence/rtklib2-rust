@@ -78,7 +78,7 @@
 
 use alloc::vec::Vec;
 
-use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -218,7 +218,7 @@ impl RxmRaw {
                 continue; // src/rcv/ublox.c:354-357
             };
             let signal = SignalObs {
-                source_slot: None,
+                source_slot: Some(0),
                 code: Code::L1C, // src/rcv/ublox.c:348
                 pseudorange: measured(record.pseudorange_m),
                 phase: measured(record.phase_cycles),
@@ -235,7 +235,7 @@ impl RxmRaw {
         Some(ObsEpoch {
             time,
             satellites,
-            code_selection: None,
+            code_selection: Some(CodeSelection::decoder_slots()),
         })
     }
 }
@@ -357,7 +357,7 @@ pub(crate) mod tests {
         assert_eq!(
             sat.signals,
             vec![SignalObs {
-                source_slot: None,
+                source_slot: Some(0),
                 code: Code::L1C,
                 pseudorange: Some(20_373_182.25),
                 phase: Some(107_061_767.5),
@@ -454,7 +454,7 @@ pub(crate) mod tests {
                 (
                     phase,
                     SignalObs {
-                        source_slot: None,
+                        source_slot: Some(0),
                         phase: None,
                         ..good.clone()
                     },
@@ -462,7 +462,7 @@ pub(crate) mod tests {
                 (
                     pseudorange,
                     SignalObs {
-                        source_slot: None,
+                        source_slot: Some(0),
                         pseudorange: None,
                         ..good.clone()
                     },
@@ -470,7 +470,7 @@ pub(crate) mod tests {
                 (
                     doppler,
                     SignalObs {
-                        source_slot: None,
+                        source_slot: Some(0),
                         doppler: None,
                         ..good.clone()
                     },

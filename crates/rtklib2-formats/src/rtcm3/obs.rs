@@ -12,7 +12,7 @@ use super::decoder::{Rtcm3Decoder, time_error};
 use crate::Error;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -258,7 +258,7 @@ impl Rtcm3Decoder {
                 signals: (0..SLOTS)
                     .filter_map(|slot| {
                         Some(SignalObs {
-                            source_slot: None,
+                            source_slot: Some(slot),
                             code: record.code[slot]?,
                             pseudorange: value(record.pseudorange[slot]),
                             phase: value(record.phase[slot]),
@@ -273,7 +273,7 @@ impl Rtcm3Decoder {
         Ok(ObsEpoch {
             time,
             satellites,
-            code_selection: None,
+            code_selection: Some(CodeSelection::decoder_slots()),
         })
     }
 }

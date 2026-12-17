@@ -467,25 +467,6 @@ impl ReplayStore {
     }
 }
 
-/// Keeps for each satellite only the signal of slot 0, the one that C `pntpos` uses: the
-/// pseudorange and the code of slot 0 (`obs->P[0]`, `obs->code[0]`, `src/pntpos.c:118`,
-/// `124`); a satellite with no pseudorange there is not used (`src/pntpos.c:123`, `332`).
-/// The slot is the one of the decoder of the format (UBX: C `sig_idx`,
-/// `src/rcv/ublox.c:284-300`), so a Galileo `1B` or a QZSS `1Z` signal is not used. The
-/// record of the satellite stays, as in C.
-fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
-    match format {
-        InputFormat::Ubx => {
-            for satellite in &mut epoch.satellites {
-                let system = satellite.satellite.system();
-                satellite
-                    .signals
-                    .retain(|signal| slot(format, system, signal.code) == Some(0));
-            }
-        }
-    }
-}
-
 /// The approximate position of the header, from the data. C: `setopt_apppos`,
 /// `src/convrnx.c:1243-1258`, called by pass 2 after each observation message while the
 /// position is 0 (`src/convrnx.c:1418-1420`).
@@ -496,7 +477,7 @@ fn slot_0_only(format: InputFormat, epoch: &mut ObsEpoch) {
 /// decoder has none) and with the ionosphere of the end of the scan (`init_raw` does not
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
 /// with the default options and the systems of the converter, from the position 0, on the
-/// signal of slot 0 of each satellite (`slot_0_only`); the first solution that succeeds
+/// retained decoder slots; the first solution that succeeds
 /// gives the position, else it is 0, 0, 0. With [`ConvertOptions::sort_satellites`] an
 /// epoch that passes the hand-over guard and the screen of pass 2 is sorted first (C sorts
 /// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). An SBAS
@@ -554,7 +535,6 @@ fn approx_position(
                                 sort_satellites(&mut epoch); // src/convrnx.c:1083-1085
                             }
                         }
-                        slot_0_only(format, &mut epoch);
                         if changed {
                             navigation = store.navigation();
                             changed = false;
@@ -978,39 +958,5 @@ mod tests {
         assert_eq!(chosen.toe, t1 + 1800.0);
     }
 
-    #[test]
-    fn the_replay_gives_spp_only_slot_0() {
-        // Slots by `sig_idx` (`src/rcv/ublox.c:292`, `297`, `299`): Galileo `1B` and
-        // QZSS `1Z` are extra slots, GPS `1C` is slot 0 and `2L` is slot 1. `pntpos` reads
-        // slot 0 only (`src/pntpos.c:118`, `123`).
-        let signal = |code| SignalObs {
-            source_slot: None,
-            code,
-            pseudorange: Some(21_000_000.0),
-            phase: None,
-            doppler: None,
-            snr: None,
-            lli: 0,
-        };
-        let record = |system, prn, codes: &[Code]| SatObs {
-            satellite: Satellite::new(system, prn).unwrap(),
-            signals: codes.iter().map(|code| signal(*code)).collect(),
-        };
-        let mut epoch = ObsEpoch {
-            time: now(),
-            satellites: vec![
-                record(System::Galileo, 11, &[Code::L1B]),
-                record(System::Qzss, 193, &[Code::L1Z]),
-                record(System::Gps, 5, &[Code::L1C, Code::L2L]),
-            ],
-            code_selection: None,
-        };
-        slot_0_only(InputFormat::Ubx, &mut epoch);
-        let codes: Vec<Vec<Code>> = epoch
-            .satellites
-            .iter()
-            .map(|s| s.signals.iter().map(|g| g.code).collect())
-            .collect();
-        assert_eq!(codes, [vec![], vec![], vec![Code::L1C]]);
-    }
+
 }
