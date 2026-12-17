@@ -51,19 +51,75 @@
 //!   `Err`, the state `Error` and the error text in `message()`; each later `read` and
 //!   `write` gives `Err` of the same kind and text. A part of the bytes may be written
 //!   before the `Err`. C does not check its writes to a time tag file (lines 660-662,
-//!   933-941) and adds the record of a short write. The port gives `Err` when a write
-//!   to the tag file fails, also after the data were written, and a failed write of
-//!   the tag header is an open error with the name of the tag file.
+//!   933-941) or, in the margin of a swap, to the old file and its time tag file (lines
+//!   927 and 945-953), and adds the record of a short write. The port gives `Err` when
+//!   such a write fails, also after the data were written, and a failed write of the
+//!   tag header is an open error with the name of the tag file. In a replay (`::T`) C
+//!   takes a failed read of the time tag file as its end (lines 854-857) and does not
+//!   check the size of the data file that it then takes (lines 858-861); the port gives
+//!   `Err` for both, as for a failed read.
+//! - KD-S10: the limits of a replay (`::T`). C casts the target tick, `(tick - tick of
+//!   the open) * speed + start * 1000`, from `double` to `uint32_t` (`src/stream.c`
+//!   line 848): undefined for a value of -1 or less, as with a negative speed `::x`,
+//!   and for a value of 4294967296 or more (C11 6.3.1.4). The port cuts it to 0 or to
+//!   4294967295, as the conversion instruction of ARM64 does (read, not run). For a
+//!   record position before the read position C reads no byte, but it converts that
+//!   difference from `long` to `int` (lines 874-875): more than 2 GiB before the read
+//!   position the result depends on the compiler, and for a position of 8 bytes of 2^63
+//!   or a little more, negative in C (KD-S13), the difference can overflow, which is
+//!   undefined. The port reads no byte for every such position.
+//! - KD-S11: a bad time tag file of a replay (`::T`): a header that cannot be read,
+//!   that is shorter than 76 bytes, that does not start with `TIMETAG RTKLIB`, or whose
+//!   fraction of a second is not finite or not in 0 to 1 (KD-T3 of
+//!   `rtklib2_formats::timetag`). The open gives [`Error::Open`] with the name of the
+//!   time tag file. C reads such a header and goes on (`src/stream.c` lines 641-651);
+//!   after a short header or a failed read it keeps the time of the clock and gives all
+//!   bytes of the data file at once.
+//! - KD-S12: a failed open at a swap of an output file (`::S`): its data file, its time
+//!   tag file or its folder cannot be made. When the data file cannot be made, C writes
+//!   nothing at that write and at each later write (`src/stream.c` line 919) until a
+//!   write after the margin of the old file gives a swap name other than the failed one
+//!   (lines 760-768 and 911-917). With `::T` the old time tag file stays the current
+//!   one after that failed open (line 624 returns before line 632) and closes with the
+//!   old file after the margin (line 782); the later swap takes it as its old file
+//!   (line 771) and closes it a second time in the same write (lines 915-916):
+//!   undefined. When the time tag file cannot be made, C closes the new data file but
+//!   keeps its pointer (line 635), and the writes from then on use it (undefined). The
+//!   port gives `Err` at that write, the state `Error` and the error text in
+//!   `message()`, and each later `write` gives `Err`, as for KD-S9.
 //! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
 //!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
-//!   Linux, 32-bit Android) `ftell` fails past 2 GiB, and each later tag record gets
-//!   the position -1, all bits set in its 4 or 8 bytes (lines 934-941). On every system
-//!   the port writes the position that C writes where `long` has 64 bits: the true
-//!   position, cut to its low 32 bits in a record of 4 bytes (line 935).
+//!   Linux, 32-bit Android) `ftell` fails past 2 GiB: each later tag record gets the
+//!   position -1, all bits set in its 4 or 8 bytes (lines 934-941), and a replay reads
+//!   no byte past 2 GiB (lines 864 and 874). On 32-bit Linux a C build without large
+//!   file support cannot write the data file past 2 GiB at all, and the C makefile of
+//!   `str2str` asks for none (it sets no `_FILE_OFFSET_BITS=64`). On every system the
+//!   port writes and reads data past 2 GiB, with the positions that C has where `long`
+//!   has 64 bits: the true position, cut to its low 32 bits in a record of 4 bytes
+//!   (line 935). A replay takes the position of a record as such a `long` (line 864): a
+//!   position of 8 bytes of 2^63 or more is negative, as the position -1 of 8 bytes
+//!   that C writes where `long` has 32 bits, and its record gives no byte (lines
+//!   874-878); a position of 4 bytes stays positive, so -1 of 4 bytes is the limit
+//!   4294967295, and the replay reads up to the end of the data file. In a data file of
+//!   more than 4 GiB it stops at the position 4294967295 until a later record or the
+//!   end of the time tag file gives a new limit, as C does where `long` has 64 bits.
+//! - KD-S14: the end of a replay (`::T`). After the end of its time tag file a replay
+//!   reads no record that is added to that file later. The end tick is 4294967295
+//!   (`src/stream.c` line 857), and the compare of line 852 holds for it while the
+//!   target tick is below 2147483648 or is 4294967295: at such a read the replay takes
+//!   the size of the data file again as its limit, so it reads the bytes that are added
+//!   to the data file (lines 857-861); at a target tick from 2147483648 to 4294967294
+//!   it keeps its limit. A read of the data file that ends before the position of its
+//!   record gives the bytes up to that end and the message `end of file`, and no more
+//!   byte is read until the end of the time tag file (lines 879-883). C reads both
+//!   files with `fread` and keeps their end-of-file indicators: by the C standard (C11
+//!   7.21.7.1, 7.21.8.1) a read with the indicator set gives no byte, and only the
+//!   `fseek` of lines 859-861 clears it for the data file (7.21.9.2). Not checked by a
+//!   run of C: a C library that does not keep the indicator reads the added records and
+//!   bytes.
 //!
-//! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP server and caster, UDP, a file path with the swap option `::S`, and an input
-//! file path with `::T` (the replay by its time tag file).
+//! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]: NTRIP
+//! server and caster, and UDP.
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -187,8 +243,8 @@ pub trait ByteStream: Send {
 /// Options of the streams (C `strsetopt`, `src/stream.c` lines 3099-3122).
 ///
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
-/// that is under its limit. The file kinds use `clock`; the TCP kinds use `timeout`
-/// and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
+/// that is under its limit. The file kinds use `clock` and `swap_margin`; the TCP kinds
+/// use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
@@ -205,12 +261,18 @@ pub struct StreamOptions {
     pub rate_window: Duration,
     /// Receive and send buffer size in bytes.
     pub buffer_size: usize,
-    /// File swap margin.
+    /// File swap margin: an output file with `::S` opens its next file this long before
+    /// the time of the swap and closes the old one this long after it, and each write
+    /// in between goes to both files (C `fswapmargin`, `src/stream.c` line 279;
+    /// `writefile`, lines 904-930). C keeps one value in whole seconds for all streams
+    /// (`strsetopt`, line 3121); each options value here has its own, and a part of a
+    /// second counts.
     pub swap_margin: Duration,
     /// Clock of the streams that share this value: clones share it. File streams take
-    /// the time of file names and of time tag files from it. C has one clock for the
-    /// program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when they
-    /// share one clock.
+    /// the time of file names, time tag files and file swaps from it; a replay of a
+    /// file with a time tag file moves it to the time of the replayed record. C has one
+    /// clock for the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal
+    /// only when they share one clock.
     pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
@@ -301,16 +363,22 @@ impl StreamOptions {
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
 /// TCP client; it also uses `options.proxy`. A file takes the time of its keywords and
-/// the time and ticks of its time tag file from `options.clock`; the serial kind uses
-/// no option.
+/// the time and ticks of its time tag file from `options.clock`, and the margin of its
+/// swap from `options.swap_margin`. An input file with `::T` is a replay: it gives the
+/// bytes of the file at the pace of the records of its time tag file, from the start
+/// offset `::+` and at the speed `::x`, and it sets `options.clock` to the start time
+/// of the time tag file at the open and to the time of the record that limits each
+/// read. It sets no time at the end tick 4294967295: at the end of the time tag file
+/// and at a record with that tick (C `readfile` and `timeset`, `src/stream.c` lines 653
+/// and 841-883). The serial kind uses no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file
-///   path has the swap option `::S`, or an input file path has `::T`.
-/// - [`Error::Open`]: an input file is missing, a folder, a file or a time tag file
-///   cannot be made, or the serial port cannot be opened, or the TCP server address
-///   cannot be bound.
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP.
+/// - [`Error::Open`]: an input file is missing; the time tag file of a replay is
+///   missing or cannot be read, or its header is short or bad (KD-S11); a folder, a
+///   file or a time tag file cannot be made; the serial port cannot be opened; or the
+///   TCP server address cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
@@ -349,20 +417,12 @@ pub(crate) fn open_stream_at(
     keyword_time: Time,
 ) -> Result<Box<dyn ByteStream>, Error> {
     match path {
-        StreamPath::File(file) => {
-            if file.swap_hours.is_some() {
-                return Err(Error::Unsupported("file swap"));
-            }
-            if direction == Direction::Input && file.time_tag {
-                return Err(Error::Unsupported("file replay"));
-            }
-            Ok(Box::new(FileStream::open_with(
-                file,
-                direction,
-                options,
-                keyword_time,
-            )?))
-        }
+        StreamPath::File(file) => Ok(Box::new(FileStream::open_with(
+            file,
+            direction,
+            options,
+            keyword_time,
+        )?)),
         StreamPath::Stdio => match direction {
             Direction::Input => Ok(Box::new(StdinStream::new()?)),
             Direction::Output => Ok(Box::new(StdoutStream::new())),
@@ -577,6 +637,8 @@ pub(crate) mod test_support {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    use rtklib2_core::time::Time;
+
     use super::{ACTIVE_WINDOW, StreamState};
 
     /// Asserts `state` of a stream whose last data moved after `before`. Read `state`
@@ -618,6 +680,36 @@ pub(crate) mod test_support {
         pub(crate) fn text(&self) -> &str {
             self.0.to_str().expect("path text")
         }
+    }
+
+    /// The path of the file `name` of `testdata/stream`.
+    pub(crate) fn stream_testdata(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream")
+            .join(name)
+    }
+
+    /// The GPS start time of the made-up time tag file of the public log,
+    /// `testdata/stream/ubx_20080526.ubx.tag`: 2008/05/26 05:59:24.599
+    /// (`testdata/reference/commands.txt`, section 21).
+    pub(crate) fn log_tag_start() -> Time {
+        Time::from_parts(1_211_781_564, 0.599).expect("time")
+    }
+
+    /// The time of a manual clock in tests: a fixed time with no meaning of its own.
+    pub(crate) fn manual_start() -> Time {
+        Time::from_parts(1_700_000_000, 0.0).expect("time")
+    }
+
+    /// Copies a log of `testdata/stream` and its `.tag` file to `name` and `name.tag`
+    /// in the folder `dir`, which must exist.
+    pub(crate) fn copy_replay_files(dir: &Temp, source: &str, name: &str) {
+        std::fs::copy(stream_testdata(source), dir.0.join(name)).expect("copy the log");
+        std::fs::copy(
+            stream_testdata(&format!("{source}.tag")),
+            dir.0.join(format!("{name}.tag")),
+        )
+        .expect("copy the tag file");
     }
 
     impl Drop for Temp {
@@ -843,8 +935,6 @@ mod tests {
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
             ("udpsvr://:5000", Direction::Input, "udpsvr"),
             ("udpcli://host:5000", Direction::Output, "udpcli"),
-            ("file://a::T", Direction::Input, "file replay"),
-            ("file://a::S=1", Direction::Output, "file swap"),
         ];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);
@@ -875,7 +965,7 @@ mod tests {
             clock: Clock::manual(utc, 0),
             ..StreamOptions::default()
         };
-        let cases: [(&str, &[u8], TagFile); 4] = [
+        let cases: [(&str, &[u8], TagFile); 5] = [
             ("t4.ubx::T", &[], Some((PositionSize::Four, 84, 0))),
             (
                 "t8.ubx::T::P=8",
@@ -884,6 +974,8 @@ mod tests {
             ),
             ("s.ubx::+5", &[1, 2], None),
             ("x.ubx::x2", &[1, 2], None),
+            // `::S`: an output with a swap interval opens and writes to its file.
+            ("w.ubx::S=1", &[1, 2], None),
         ];
         for (name, data, tag) in cases {
             let text = format!("{base}/{name}");
@@ -907,7 +999,7 @@ mod tests {
 
     // `::+`, `::x` and `::P` of an input act only with its time tag file (C `readfile`,
     // `src/stream.c` lines 841, 848 and 855): without `::T` the file reads as a plain
-    // file.
+    // file. C uses `::S` only in `writefile` (line 904).
     #[test]
     fn file_options_of_an_input_without_tag_open() {
         use test_support::Temp;
@@ -915,7 +1007,7 @@ mod tests {
         std::fs::create_dir_all(&folder.0).unwrap();
         std::fs::write(folder.0.join("in.ubx"), [9u8, 8, 7]).unwrap();
         let base = folder.text().to_owned();
-        for option in ["::+5", "::x2", "::P=8"] {
+        for option in ["::+5", "::x2", "::P=8", "::S=1"] {
             let text = format!("{base}/in.ubx{option}");
             let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
             let mut stream =
@@ -924,6 +1016,37 @@ mod tests {
             assert_eq!(stream.read(&mut buffer).unwrap(), 3, "{text}");
             assert_eq!(buffer[..3], [9, 8, 7], "{text}");
         }
+    }
+
+    // KD-S12 (C lines 919 and 621-624): the swap at the third second needs the file
+    // `k_0004.ubx`, but a folder has that name. The write gives `Error::Open`, the state
+    // is `Error`, each later write gives `Err`, and the old file keeps its bytes.
+    #[test]
+    fn failed_swap_open_fails_the_stream() {
+        use test_support::Temp;
+        let folder = Temp::new("failed-swap");
+        std::fs::create_dir_all(folder.0.join("k_0004.ubx")).unwrap();
+        let start = Time::from_parts(1_211_781_600, 0.0).expect("time");
+        let clock = Clock::manual(start.gps_to_utc(), 0);
+        let options = StreamOptions {
+            clock: clock.clone(),
+            swap_margin: Duration::from_secs(1),
+            ..StreamOptions::default()
+        };
+        let text = format!("{}/k_%M%S.ubx::S=0.001", folder.text());
+        let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+        let mut stream = open_stream(&path, Direction::Output, &options).expect(&text);
+        clock.advance(100);
+        assert_eq!(stream.write(&[1]).unwrap(), 1);
+        clock.set((start + 3.0).gps_to_utc());
+        match stream.write(&[2]) {
+            Err(Error::Open { path, .. }) => assert!(path.ends_with("k_0004.ubx"), "{path}"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(stream.state(), StreamState::Error);
+        assert!(stream.message().unwrap().contains("k_0004.ubx"));
+        assert!(stream.write(&[3]).is_err());
+        assert_eq!(std::fs::read(folder.0.join("k_0000.ubx")).unwrap(), [1]);
     }
 
     // KD-S7 to KD-S9: the kept failure gives the kind and the text of the first

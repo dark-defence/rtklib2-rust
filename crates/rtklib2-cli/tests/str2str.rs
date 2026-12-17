@@ -454,3 +454,36 @@ fn argument_that_is_not_utf8_text_is_an_option_error() {
         "{lines:?}"
     );
 }
+
+/// The public log of `testdata/stream` with its made-up time tag file
+/// (`testdata/reference/commands.txt`, section 21).
+fn replay_log() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream/ubx_20080526.ubx")
+}
+
+// A replay sets the clock to the start time of the header of its time tag file,
+// 2008/05/26 05:59:24.599 GPST, and C names an output file by that clock at its open
+// (`src/stream.c` lines 653 and 733; run f2 of section 21 opens `swap_055924.ubx`).
+// The status line shows the same clock (`app/consapp/str2str/str2str.c` line 446; run
+// f2 shows "2008/05/26 05:59:25" at the start). Its time of day depends on whether
+// the first read came before it, so only the date is checked.
+#[test]
+fn replay_with_time_tag_to_keyword_file() {
+    let dir = TempDir::new("replay");
+    let log = std::fs::read(replay_log()).unwrap();
+    let input = format!("{}::T::x100", file_text(&replay_log()));
+    let output = file_text(&dir.file("o_%Y%m%d%h%M.ubx"));
+    let mut running = start_str2str(&["-in", &input, "-out", &output, "-d", "100"]);
+    let line = first_status_line(&mut running);
+    assert!(line.starts_with("2008/05/26 "), "{line}");
+    let out = dir.file("o_200805260559.ubx");
+    wait_until("the output has the log", || {
+        file_length(&out) == log.len() as u64
+    });
+    assert!(std::fs::read(&out).unwrap() == log, "bytes of the output");
+    let names: Vec<String> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["o_200805260559.ubx"]);
+}
