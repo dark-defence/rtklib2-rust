@@ -1522,13 +1522,13 @@ src/stream.c	2050	readntripc	Streams, NTRIP, downloads	Planned
 src/stream.c	2078	writentripc	Streams, NTRIP, downloads	Planned				
 src/stream.c	2105	statentripc	Streams, NTRIP, downloads	Planned				
 src/stream.c	2110	statexntripc	Streams, NTRIP, downloads	New				
-src/stream.c	2135	genudp	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpServerStream crates/rtklib2-stream/src/udp.rs::UdpClientStream		missing: system buffer sizes and address reuse (KD-UDP1 and KD-UDP2 of `rtklib2_stream::udp`); no test checks it against C: socket setup	
-src/stream.c	2194	openudpsvr	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/udp.rs::UdpServerStream		path and bind; system buffer sizes and address reuse differ (KD-UDP1 and KD-UDP2 of `rtklib2_stream::udp`); no test checks it against C: path and open	
+src/stream.c	2135	genudp	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpServerStream crates/rtklib2-stream/src/udp.rs::UdpClientStream		missing: receive buffers, send buffers outside Apple output, and address reuse; Apple output never lowers larger buffers (KD-UDP1 and KD-UDP2 of `rtklib2_stream::udp`); no test checks it against C: socket setup	
+src/stream.c	2194	openudpsvr	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/udp.rs::UdpServerStream		path and bind; UDP server system buffers and address reuse keep defaults (KD-UDP1 and KD-UDP2 of `rtklib2_stream::udp`); no test checks it against C: path and open	
 src/stream.c	2211	closeudpsvr	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes UDP server socket	
 src/stream.c	2219	readudpsvr	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpServerStream	crates/rtklib2-stream/tests/udp_stream.rs::udp_server_reads_native_datagrams	no test checks it against C: read	
 src/stream.c	2235	stateudpsvr	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpServerStream		no test checks it against C: state	
 src/stream.c	2240	statexudpsvr	Streams, NTRIP, downloads	New				
-src/stream.c	2254	openudpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/udp.rs::UdpClientStream		path and open; system buffer sizes differ (KD-UDP1 of `rtklib2_stream::udp`); no test checks it against C: path and open	
+src/stream.c	2254	openudpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/udp.rs::UdpClientStream		path and open; receive and non-Apple send buffers keep defaults, Apple output never lowers larger buffers (KD-UDP1 of `rtklib2_stream::udp`); no test checks it against C: path and open	
 src/stream.c	2271	closeudpcli	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes UDP client socket	
 src/stream.c	2279	writeudpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpClientStream	crates/rtklib2-stream/tests/udp_stream.rs::udp_client_sends_one_datagram_per_write	no test checks it against C: write	
 src/stream.c	2288	stateudpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpClientStream		no test checks it against C: state	
