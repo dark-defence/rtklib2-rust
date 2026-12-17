@@ -284,6 +284,15 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
     None
 }
 
+/// Whether two path texts name one regular file, by the file itself (device and inode,
+/// or the canonical path), also a file that does not exist yet (its folder and names).
+/// `false` when a path names no regular file or the system cannot look it up: the open
+/// decides then. The check of the stream server uses the same rule (KD-SV1 of
+/// [`crate::server`]).
+pub fn same_file(first: &str, second: &str) -> bool {
+    matches!((file_id(first), file_id(second)), (Some(a), Some(b)) if a == b)
+}
+
 impl ByteStream for FileStream {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         if self.direction != Direction::Input {
@@ -597,6 +606,30 @@ mod tests {
 
     fn is_existing(id: &Option<FileId>) -> bool {
         matches!(id, Some(FileId::Existing(_)))
+    }
+
+    #[test]
+    fn same_file_compares_the_file_itself() {
+        let dir = Temp::new("same-file");
+        std::fs::create_dir_all(dir.0.join("sub")).unwrap();
+        std::fs::write(dir.0.join("x"), b"x").unwrap();
+        std::fs::write(dir.0.join("y2"), b"y").unwrap();
+        let at = |name: &str| dir.0.join(name).to_str().expect("path text").to_string();
+        // An existing file by two names.
+        assert!(same_file(&at("x"), &at("./x")));
+        // A file that does not exist yet, by two names.
+        assert!(!dir.0.join("y").exists());
+        assert!(same_file(&at("sub/../y"), &at("y")));
+        // Two files, a new file and an old one.
+        assert!(!same_file(&at("x"), &at("y")));
+        assert!(!same_file(&at("x"), &at("y2")));
+        // A folder is no regular file, also with itself.
+        assert!(!same_file(&at("sub"), &at("sub")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.0.join("x"), dir.0.join("link")).unwrap();
+            assert!(same_file(&at("link"), &at("x")));
+        }
     }
 
     #[test]
