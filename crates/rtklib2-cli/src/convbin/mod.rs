@@ -310,3 +310,53 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     crate::say("");
     ExitCode::SUCCESS
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn time(calendar: [f64; 6]) -> Time {
+        Time::from_calendar(calendar).unwrap()
+    }
+
+    /// Status lines of the public runs of C (section 19 of `testdata/reference/commands.txt`
+    /// without the last blank, which C prints: `src/convrnx.c` line 1282).
+    #[test]
+    fn status_line_is_that_of_c() {
+        let first = time([2008.0, 5.0, 26.0, 5.0, 59.0, 25.0]);
+        let last = time([2008.0, 5.0, 26.0, 6.0, 3.0, 26.0]);
+        let mut counts = [0; OUTPUT_COUNT];
+        counts[0] = 242;
+        counts[1] = 22;
+        assert_eq!(
+            status_line(Some((first, last)), &counts, 0),
+            "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 "
+        );
+        counts[3] = 4;
+        counts[8] = 482;
+        assert_eq!(
+            status_line(Some((first, last)), &counts, 8),
+            "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 H=4 S=482 T=8"
+        );
+        // No observation record: no times (run ei2 of section 27).
+        assert_eq!(status_line(None, &[0; OUTPUT_COUNT], 0), ": ");
+        // An end time within 0.9 s of the start time is not shown.
+        assert_eq!(
+            status_line(Some((first, first + 0.5)), &counts, 0),
+            "2008/05/26 05:59:25: O=242 N=22 H=4 S=482 "
+        );
+    }
+
+    #[test]
+    fn counts_follow_the_open_outputs() {
+        let mut counts = WriteCounts::default();
+        counts.observation = 5;
+        counts.navigation = vec![7, 9];
+        counts.sbas_log = 3;
+        let open = [true, true, false, false, false, true, false, false, true];
+        assert_eq!(
+            counts_by_output(&counts, &open),
+            [5, 7, 0, 0, 0, 9, 0, 0, 3]
+        );
+    }
+}

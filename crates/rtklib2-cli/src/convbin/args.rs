@@ -274,3 +274,156 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
         input: input.unwrap_or_default(),
     })))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// Parses `args` to the configuration of a run.
+    fn config(args: &[&str]) -> Config {
+        match parse(&strings(args)) {
+            Ok(Command::Run(config)) => *config,
+            other => panic!("not a run: {other:?}"),
+        }
+    }
+
+    fn error_text(args: &[&str]) -> String {
+        parse(&strings(args)).unwrap_err().to_string()
+    }
+
+    /// C `help` (lines 60-176) starts with an empty line and the word `Synopsis`.
+    #[test]
+    fn help_starts_as_the_help_of_c() {
+        assert!(HELP_TEXT.starts_with("\n Synopsis\n\n rtklib2 convbin [option ...] file\n"));
+        assert!(HELP_TEXT.ends_with("     *.ubx         u-blox LEA-4T/5T/6T/7T/M8T/F9\n"));
+    }
+
+    /// Lines 583-591: each option names its own output; `-o ""` gives an empty name.
+    #[test]
+    fn outputs_set_their_names() {
+        let config = config(&[
+            "-o", "", "-n", "b", "-g", "c", "-h", "d", "-q", "e", "-l", "f", "-b", "g", "-i", "h",
+            "-s", "i", "x.ubx",
+        ]);
+        let names: Vec<_> = config.outputs.iter().map(|name| name.as_deref()).collect();
+        let expected = ["", "b", "c", "d", "e", "f", "g", "h", "i"].map(Some);
+        assert_eq!(names, expected);
+        assert_eq!(config.input, "x.ubx");
+    }
+
+    /// Line 599: `-h` with no value is the help; `-h` with a value is an output.
+    #[test]
+    fn option_h_is_the_help_only_as_the_last_argument() {
+        assert!(matches!(parse(&strings(&["-h"])), Ok(Command::Help)));
+        assert!(matches!(
+            parse(&strings(&["x.ubx", "-h"])),
+            Ok(Command::Help)
+        ));
+        assert!(matches!(parse(&strings(&["--help"])), Ok(Command::Help)));
+        assert!(matches!(
+            parse(&strings(&["--version"])),
+            Ok(Command::Version)
+        ));
+        assert_eq!(
+            config(&["-h", "a.hnav", "x.ubx"]).outputs[3].as_deref(),
+            Some("a.hnav")
+        );
+    }
+
+    #[test]
+    fn errors_name_the_option_or_the_value() {
+        assert_eq!(error_text(&["-o"]), "option needs a value: -o");
+        assert_eq!(error_text(&["-zz"]), "unknown option: -zz");
+        assert_eq!(error_text(&["-"]), "unknown option: -");
+        assert_eq!(error_text(&["a.ubx", "b.ubx"]), "second input file: b.ubx");
+        assert_eq!(
+            error_text(&["-v", "4.00"]),
+            "rinex version not supported: 4.00"
+        );
+        assert_eq!(
+            error_text(&["-v", "abc"]),
+            "value of -v is not a number: abc"
+        );
+    }
+
+    /// Line 525: the version is cut to hundredths by a cast to `int`.
+    #[test]
+    fn version_is_cut_to_hundredths_as_c() {
+        for (text, version) in [
+            ("3.04", 304),
+            ("2.11", 211),
+            ("2.111", 211),
+            ("3.049", 304),
+            ("2.1", 210),
+        ] {
+            assert_eq!(config(&["-v", text]).options.version, version, "{text}");
+        }
+        for text in ["4.0", "3.06", "2.09", "-3.04", "inf", "nan"] {
+            assert!(parse(&strings(&["-v", text])).is_err(), "{text}");
+        }
+    }
+
+    /// Lines 620-641 and 645-670: the formats of C by name and by extension.
+    #[test]
+    fn formats_are_those_of_c() {
+        assert_eq!(format_of_name("ubx").unwrap().text, "u-blox UBX");
+        assert_eq!(format_of_path("a/b.c/log.ubx").unwrap().text, "u-blox UBX");
+        for name in [
+            "rtcm2", "rtcm3", "nov", "sbp", "hemis", "stq", "javad", "nvs", "binex", "rt17", "sbf",
+            "unicore", "rinex",
+        ] {
+            assert_eq!(
+                format_of_name(name).unwrap_err(),
+                FormatError::NotSupported(name)
+            );
+        }
+        for (path, name) in [
+            ("x.rtcm2", "rtcm2"),
+            ("x.rtcm3", "rtcm3"),
+            ("x.gps", "nov"),
+            ("x.sbp", "sbp"),
+            ("x.bin", "hemis"),
+            ("x.stq", "stq"),
+            ("x.jps", "javad"),
+            ("x.bnx", "binex"),
+            ("x.binex", "binex"),
+            ("x.rt17", "rt17"),
+            ("x.sbf", "sbf"),
+            ("x.unc", "unicore"),
+            ("x.obs", "rinex"),
+            ("x.rnx", "rinex"),
+            ("x.nav", "rinex"),
+            ("x.08o", "rinex"),
+            ("x.08O", "rinex"),
+            ("x.08n", "rinex"),
+            ("x.08N", "rinex"),
+        ] {
+            assert_eq!(
+                format_of_path(path).unwrap_err(),
+                FormatError::NotSupported(name),
+                "{path}"
+            );
+        }
+        for path in [
+            "x.o",
+            "x",
+            "dir.x/file",
+            "x.UBX",
+            "x.08g",
+            "x.txt",
+            "x.ubx2",
+        ] {
+            assert_eq!(
+                format_of_path(path).unwrap_err(),
+                FormatError::Unknown,
+                "{path}"
+            );
+        }
+        assert_eq!(format_of_name("xyz").unwrap_err(), FormatError::Unknown);
+        assert_eq!(format_of_name("UBX").unwrap_err(), FormatError::Unknown);
+    }
+}
