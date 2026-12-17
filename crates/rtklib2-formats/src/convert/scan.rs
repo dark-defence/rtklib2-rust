@@ -119,6 +119,8 @@ struct Collected {
     /// For each input: whether a message passed the time tests (`mask`,
     /// `src/convrnx.c:777`).
     with_data: Vec<bool>,
+    /// Required source suffixes for both replays, separate from header metadata.
+    replay_offsets: Vec<Option<u64>>,
     /// The input and the time of each epoch that has satellites and comes before the stop
     /// of the pass. Pass 2 sees these epochs.
     epochs: Vec<(usize, Time)>,
@@ -226,6 +228,7 @@ fn collect(
         seen: Vec::new(),
         codes: BTreeSet::new(),
         with_data: vec![false; inputs.len()],
+        replay_offsets: vec![None; inputs.len()],
         epochs: Vec::new(),
         glonass_table: [0; GLONASS_SLOTS],
         ephemeris_channels: [None; GLONASS_SLOTS],
@@ -242,7 +245,7 @@ fn collect(
         }
     }
     for (index, input) in inputs.iter().enumerate() {
-        stream.open(*input)?;
+        stream.open(*input, index, 0)?;
         while let Some(events) = stream.next()? {
             let time = stream.time();
             for event in &events {
@@ -273,6 +276,19 @@ fn collect(
                 break;
             }
             collected.with_data[index] = true;
+            collected.replay_offsets[index] = Some(0);
+            if let Some((origin, offset)) = stream.frame_origin() {
+                for (i, start) in collected
+                    .replay_offsets
+                    .iter_mut()
+                    .enumerate()
+                    .take(index)
+                    .skip(origin)
+                {
+                    let needed = if i == origin { offset } else { 0 };
+                    *start = Some(start.map_or(needed, |old| old.min(needed)));
+                }
+            }
             for event in &events {
                 if let RawEvent::Epoch(epoch) = event {
                     collected.take_epoch(epoch, &options.systems, format);
@@ -502,10 +518,11 @@ fn approx_position(
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
     for (index, input) in inputs.iter().enumerate() {
-        if !collected.with_data[index] {
+        let Some(offset) = replay_offset(&collected.with_data, &collected.replay_offsets, index)
+        else {
             continue;
-        }
-        stream.open(*input)?;
+        };
+        stream.open(*input, index, offset)?;
         while let Some(events) = stream.next()? {
             if reached_end(stream.time(), options.end, options.tolerance) {
                 stream.stop();
@@ -575,6 +592,7 @@ pub struct ScanResult {
     first_time: Option<Time>,
     /// For each input: whether pass 1 found data in it (C `mask`).
     pub(super) with_data: Vec<bool>,
+    replay_offsets: Vec<Option<u64>>,
     /// C `obs.flag` 5 at the end of pass 1: the last UBX-TIM-TM2 message had a new falling
     /// edge. Pass 2 starts with it, as `init_raw` does not reset the flag
     /// (`src/rcvraw.c:1351-1356`, `src/convrnx.c:1371-1372`).
@@ -584,6 +602,11 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
+    /// Required replay suffix; complete-frame inputs keep original whole-file policy.
+    pub(super) fn replay_offset(&self, index: usize) -> Option<u64> {
+        replay_offset(&self.with_data, &self.replay_offsets, index)
+    }
+
     /// The codes that the data have for each system of the options, with the kinds seen
     /// for each code, in the order of first sight (C `codes` and `types` of `scan_file`,
     /// `src/convrnx.c:756-802`): the epochs in order, the satellites in the order of the
@@ -647,7 +670,8 @@ impl ScanResult {
 /// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
 /// (`input_ubxf` gives -2, `src/rcv/ublox.c:1475`, `1480`, `1488`; loop
 /// `src/convrnx.c:774`) with the data read so far, and goes on with the next input. With
-/// inputs that can be read the results are the same. The errors of [`select_obs_types`].
+/// readable inputs, framing differs as KD-CI2 of [`crate::convert`] and KD-UF1 of
+/// [`crate::ubx`] state. The errors of [`select_obs_types`].
 pub fn scan(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -704,9 +728,19 @@ pub fn scan(
         format,
         first_time: collected.first_time,
         with_data: collected.with_data,
+        replay_offsets: collected.replay_offsets,
         time_mark_pending: collected.time_mark_pending,
         half_cycles: collected.half_cycles,
     })
+}
+
+/// One selection rule for approximate-position replay and pass 2.
+fn replay_offset(with_data: &[bool], offsets: &[Option<u64>], index: usize) -> Option<u64> {
+    if with_data.get(index).copied().unwrap_or(false) {
+        Some(0)
+    } else {
+        offsets.get(index).copied().flatten()
+    }
 }
 
 #[cfg(test)]

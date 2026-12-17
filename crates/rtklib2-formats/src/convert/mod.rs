@@ -15,6 +15,15 @@
 //!
 //! The time rules of the passes, the decoder of the input and the half-cycle correction
 //! are private modules of this one.
+//!
+//! - KD-CI2: UBX inputs are read in given order. Natural EOF retains incomplete
+//!   framing; both replays include required fragment bytes, also from inputs with no
+//!   complete frame. Exact contiguous pieces retain original stream frames, subject
+//!   to converter screens, per-file time seeding and other named differences.
+//!   C `input_ubxf` does not resume a short header/body read at old offset
+//!   (`src/rcv/ublox.c:1473-1489`); it can lose cut frame and later data. Explicit
+//!   end-time stop drops unread bytes. Source comments keep scan's complete-frame
+//!   file selection; fragment dependency alone adds no COMMENT line.
 
 mod halfc;
 mod input;

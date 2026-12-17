@@ -8,6 +8,7 @@
 //! `close_strfile` (`src/convrnx.c:340`), for the UBX format. The decoder and the frame
 //! reader live from the first input to the last, as the raw data of C do, so the state of
 //! the decoder passes from one input to the next.
+//! Byte framing across files differs: KD-CI2 of [`crate::convert`].
 //!
 //! One call of [`InputStream::next`] reads one frame and gives the events that it makes,
 //! as one call of C `input_strfile` decodes one message. The caller can stop after a frame
@@ -65,6 +66,17 @@ use crate::ubx::rawx::{CodeChoice, sig_idx};
 /// Bytes that one read of a source asks for.
 const READ_CHUNK_BYTES: usize = 1 << 16;
 
+/// Original source coordinate at an opened input's start in pushed bytes.
+struct SourceStart {
+    index: usize,
+    pushed: u64,
+    offset: u64,
+}
+
+fn coordinate_error() -> io::Error {
+    io::Error::other("input byte coordinate overflow")
+}
+
 /// The slot of a signal in the observation record of the format: the index that the C
 /// decoder gives the signal (UBX: `sig_idx`, `src/rcv/ublox.c:284-300`). `None`: the
 /// decoder drops the signal.
@@ -79,6 +91,12 @@ pub(crate) struct InputStream<'a> {
     reader: FrameReader,
     decoder: UbxDecoder,
     source: Option<Box<dyn Read + 'a>>,
+    starts: Vec<SourceStart>,
+    pushed: u64,
+    /// End of preceding parser frame, also one with no events; not current sync.
+    search_start: u64,
+    frame_origin: Option<(usize, u64)>,
+    last_input: Option<usize>,
     /// The time of the stream (C `str->time`): see [`InputStream::next`]; `None` is C time 0.
     time: Option<Time>,
     /// The first time that the stream had after a read (C `str->tstart`).
@@ -100,6 +118,11 @@ impl<'a> InputStream<'a> {
             reader: FrameReader::new(),
             decoder,
             source: None,
+            starts: Vec::new(),
+            pushed: 0,
+            search_start: 0,
+            frame_origin: None,
+            last_input: None,
             time: None,
             first_time: None,
         }
@@ -127,13 +150,36 @@ impl<'a> InputStream<'a> {
         &self.decoder
     }
 
-    /// Opens an input from its start; an input that is open is closed first. An input that
+    /// Opens an input at original byte offset; an input that is open is closed first.
+    /// Discarded prefix is never decoded. A short prefix is an I/O error. An input that
     /// cannot be opened is an error (KD-CS1 of [`crate::convert::scan::scan`]). The decoder
     /// takes the time of the stream, when it has one, as the time of the messages until the
     /// next epoch or NAV-SOL or NAV-TIMEGPS message with a valid time (C
     /// `str->raw.time=str->time`, `src/convrnx.c:322`).
-    pub(crate) fn open(&mut self, input: &'a dyn ConvertInput) -> io::Result<()> {
-        self.source = Some(input.open()?);
+    pub(crate) fn open(
+        &mut self,
+        input: &'a dyn ConvertInput,
+        index: usize,
+        offset: u64,
+    ) -> io::Result<()> {
+        self.close();
+        let mut source = input.open()?;
+        if io::copy(&mut source.by_ref().take(offset), &mut io::sink())? != offset {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "short input prefix",
+            ));
+        }
+        if offset != 0 || self.last_input.and_then(|i| i.checked_add(1)) != Some(index) {
+            self.reset_framing();
+        }
+        self.starts.push(SourceStart {
+            index,
+            pushed: self.pushed,
+            offset,
+        });
+        self.last_input = Some(index);
+        self.source = Some(source);
         if let Some(time) = self.time {
             self.decoder.set_time(time); // src/convrnx.c:322
         }
@@ -148,11 +194,25 @@ impl<'a> InputStream<'a> {
     /// Stops the input at the end time: closes it and drops every byte that the reader
     /// holds. C reads a message at a time and no byte of a stopped input
     /// (`src/convrnx.c:1408`, `1423`), so the next input starts at its own first byte.
-    /// [`InputStream::close`] at the end of an input keeps a partial frame, as the raw
-    /// buffer of C does.
+    /// [`InputStream::close`] at natural EOF keeps partial framing: KD-CI2 of
+    /// [`crate::convert`].
     pub(crate) fn stop(&mut self) {
         self.source = None;
+        self.reset_framing();
+    }
+
+    fn reset_framing(&mut self) {
         self.reader = FrameReader::new();
+        self.starts.clear();
+        self.pushed = 0;
+        self.search_start = 0;
+        self.frame_origin = None;
+        self.last_input = None;
+    }
+
+    /// Earliest byte of search span for last returned frame, including empty events.
+    pub(crate) fn frame_origin(&self) -> Option<(usize, u64)> {
+        self.frame_origin
     }
 
     /// Reads the next frame and gives the events that its decoding makes (no event for a
@@ -167,6 +227,27 @@ impl<'a> InputStream<'a> {
         let had_time = self.decoder.time().is_some();
         let frame = loop {
             if let Some(frame) = self.reader.next_frame() {
+                // Rejected outer candidate can reveal earlier buffered inner frame.
+                // Retain full search span to preserve discovery input on replay.
+                let unread =
+                    u64::try_from(self.reader.unread_len()).map_err(|_| coordinate_error())?;
+                let end = self
+                    .pushed
+                    .checked_sub(unread)
+                    .ok_or_else(coordinate_error)?;
+                let start = self
+                    .starts
+                    .iter()
+                    .rev()
+                    .find(|s| s.pushed <= self.search_start)
+                    .ok_or_else(coordinate_error)?;
+                let offset = self
+                    .search_start
+                    .checked_sub(start.pushed)
+                    .and_then(|n| start.offset.checked_add(n))
+                    .ok_or_else(coordinate_error)?;
+                self.frame_origin = Some((start.index, offset));
+                self.search_start = end;
                 break Some(frame);
             }
             if !self.read_chunk()? {
@@ -204,6 +285,10 @@ impl<'a> InputStream<'a> {
             match source.read(&mut chunk) {
                 Ok(0) => return Ok(false),
                 Ok(count) => {
+                    self.pushed = self
+                        .pushed
+                        .checked_add(u64::try_from(count).map_err(|_| coordinate_error())?)
+                        .ok_or_else(coordinate_error)?;
                     self.reader.push(&chunk[..count]);
                     return Ok(true);
                 }
@@ -249,25 +334,24 @@ mod tests {
         let first = Bytes([epoch_frame(), epoch_frame()].concat());
         let second = Bytes(Vec::new());
         let mut stream = InputStream::new(InputFormat::Ubx, &options);
-        stream.open(&first).unwrap();
+        stream.open(&first, 0, 0).unwrap();
         assert!(stream.next().unwrap().is_some());
         stream.stop();
-        stream.open(&second).unwrap();
+        stream.open(&second, 1, 0).unwrap();
         assert!(stream.next().unwrap().is_none());
 
-        // The end of an input inside a frame is not a stop: the raw buffer of C lives on
-        // across inputs (`src/convrnx.c:1398-1424`), so the rest in the next input
-        // completes the frame.
+        // Natural EOF retains split frame: KD-CI2 of `crate::convert`. C input_ubxf
+        // does not resume a short read at old offset (src/rcv/ublox.c:1480-1489).
         let frame = epoch_frame();
         let (head, tail) = frame.split_at(frame.len() / 2);
         let first = Bytes([epoch_frame(), head.to_vec()].concat());
         let second = Bytes(tail.to_vec());
         let mut stream = InputStream::new(InputFormat::Ubx, &options);
-        stream.open(&first).unwrap();
+        stream.open(&first, 0, 0).unwrap();
         assert!(stream.next().unwrap().is_some());
         assert!(stream.next().unwrap().is_none());
         stream.close();
-        stream.open(&second).unwrap();
+        stream.open(&second, 1, 0).unwrap();
         assert!(stream.next().unwrap().is_some());
     }
 }

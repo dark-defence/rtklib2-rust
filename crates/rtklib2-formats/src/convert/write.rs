@@ -31,6 +31,8 @@
 //!
 //! An input that cannot be opened is an error, as in pass 1 (KD-CS1 of
 //! [`crate::convert::scan`]); C skips it (`src/convrnx.c:1402`).
+//! Required UBX fragments follow KD-CI2 of [`crate::convert`]; rejected-frame search
+//! follows KD-UF1 of [`crate::ubx`].
 
 use std::collections::BTreeSet;
 use std::io;
@@ -323,18 +325,18 @@ pub fn write_rinex(
     let mut stream = InputStream::new(format, options);
     stream.set_time(scan.first_time()); // src/convrnx.c:1357
     for (index, input) in inputs.iter().enumerate() {
-        if !scan.with_data.get(index).copied().unwrap_or(false) {
+        let Some(offset) = scan.replay_offset(index) else {
             continue; // src/convrnx.c:1399
-        }
-        stream.open(*input)?;
-        'frames: while let Some(events) = stream.next()? {
+        };
+        stream.open(*input, index, offset)?;
+        while let Some(events) = stream.next()? {
             // C reads `str->time` after the message (`src/convrnx.c:1408`, `1124`).
             let current = stream.time();
+            if reached_end(current, options.end, options.tolerance) {
+                stream.stop(); // src/convrnx.c:1408
+                break;
+            }
             for event in events {
-                if reached_end(current, options.end, options.tolerance) {
-                    stream.stop(); // src/convrnx.c:1408
-                    break 'frames;
-                }
                 match event {
                     RawEvent::Epoch(epoch) => {
                         if let Some(sink) = observation.as_deref_mut() {
