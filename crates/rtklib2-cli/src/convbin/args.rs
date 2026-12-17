@@ -869,4 +869,59 @@ mod tests {
         }
         assert_eq!(error_text(&args), "too many comments: c");
     }
+    /// Lines 428-441: the values before any option is read.
+    #[test]
+    fn defaults_are_those_of_c() {
+        let options = config(&[]).options;
+        assert_eq!(options.version, 304);
+        assert_eq!(options.systems.len(), 7);
+        assert_eq!(options.tolerance, 0.005);
+        assert_eq!(options.frequencies, 6);
+        assert_eq!(options.kinds, ObsKinds::new(true, true, false, false));
+        assert!(!options.ionosphere && !options.half_cycle && !options.sort_satellites);
+        assert!(options.receiver_options.is_empty() && config(&[]).folder.is_empty());
+        assert!(options.glonass_channels.is_empty() && options.excluded.is_empty());
+        assert_eq!(options.mask, SignalMask::new());
+    }
+
+    /// Lines 527-550: the flags, `-ro` and `-d`; `-scan` is ignored (line 542).
+    #[test]
+    fn flags_and_texts_set_the_options() {
+        let config = config(&[
+            "-od",
+            "-os",
+            "-oi",
+            "-halfc",
+            "-sortsats",
+            "-scan",
+            "-ro",
+            "-A",
+            "-ro",
+            "-MULTICODE",
+            "-d",
+            "out",
+        ]);
+        let options = config.options;
+        assert_eq!(options.kinds, ObsKinds::new(true, true, true, true));
+        assert!(options.ionosphere && options.half_cycle && options.sort_satellites);
+        assert_eq!(options.receiver_options, "-MULTICODE");
+        assert_eq!(config.folder, "out");
+    }
+
+    /// Lines 474-476 and 606-612: a number of frequencies above 6 is all of them.
+    #[test]
+    fn frequencies_as_c() {
+        for (text, count) in [("1", 1), ("6", 6), ("7", 7), ("9", 7), ("100", 7)] {
+            assert_eq!(config(&["-f", text]).options.frequencies, count, "{text}");
+        }
+        assert_eq!(error_text(&["-f", "0"]), "value of -f is out of range: 0");
+        assert_eq!(
+            error_text(&["-f", "x"]),
+            "value of -f is not a whole number: x"
+        );
+        assert_eq!(
+            error_text(&["-f", "-1"]),
+            "value of -f is not a whole number: -1"
+        );
+    }
 }
