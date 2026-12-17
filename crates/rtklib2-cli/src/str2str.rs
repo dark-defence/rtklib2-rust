@@ -65,8 +65,9 @@ pub(crate) const HELP_TEXT: &str = "
  usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]
 
  Input data from a stream and divide and output them to multiple streams.
- The input stream can be serial, tcp client, tcp server or a file. The output
- stream can be serial, tcp client, tcp server or a file. rtklib2 str2str is a
+ Input can be serial, tcp client/server, ntrip client, udp server or a file.
+ Output can be serial, tcp client/server, ntrip client, udp client or a file.
+ rtklib2 str2str is a
  resident type application. To stop it, type Ctrl-C in the console if run in
  the foreground or send the signal SIGINT or SIGTERM to a background process.
  To specify the log file use the -log option before a respective -in or -out
@@ -82,6 +83,8 @@ pub(crate) const HELP_TEXT: &str = "
     tcp server   : tcpsvr://:port
     tcp client   : tcpcli://addr[:port]
     ntrip client : ntrip://[user[:passwd]@]addr[:port][/mntpnt]
+    udp server   : udpsvr://:port (only in)
+    udp client   : udpcli://addr:port (only out)
     file         : [file://]path[::T][::+start][::xspeed][::S=swap]
 
  -log file         input log file or output return log file
