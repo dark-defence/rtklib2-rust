@@ -20,10 +20,11 @@
 //!   (`src/rcv/ublox.c:1351-1355`, `src/convrnx.c:1083-1085`), so C writes the mark of an
 //!   older message or none.
 //! - KD-CW4. With [`ConvertOptions::half_cycle`] a signal that the receiver sent with no
-//!   phase keeps no phase. C adds half a cycle to it when it lies in a span that the
-//!   receiver resolved later, and writes a phase of +0.500 or -0.500 cycles where the run
-//!   without the option has a blank (`src/convrnx.c:743-748`: no test that a phase is
-//!   there). The flags are as in C.
+//!   phase keeps no phase. C adds or subtracts half a cycle also for such a signal when
+//!   it lies in a span that the receiver resolved later with half a cycle added or
+//!   subtracted, and writes a phase of +0.500 or -0.500 cycles where the run without the
+//!   option has a blank (`src/convrnx.c:743-748`: no test that a phase is there). The
+//!   flags are as in C.
 //!
 //! The time of an SBAS message, so the time of week of its log line and the `tof` of its
 //! record, comes from the decoder: KD-UD1 of [`crate::ubx::decoder`].

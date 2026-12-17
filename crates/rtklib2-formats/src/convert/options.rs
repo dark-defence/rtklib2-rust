@@ -101,8 +101,8 @@ pub struct ConvertOptions {
     /// the approximate position. The default is `false`: the order of the receiver.
     pub sort_satellites: bool,
     /// Whether the half-cycle correction is on (`halfcyc`, option `-halfc`). Pass 1 lists
-    /// the spans of the half-cycle bit that the receiver resolved later (`scan_file`,
-    /// `src/convrnx.c:805-808`) and pass 2 adds or subtracts the half cycle in them
+    /// the spans of the half-cycle bit and how the receiver resolved them (`scan_file`,
+    /// `src/convrnx.c:805-808`) and pass 2 corrects the epochs of the resolved ones
     /// (`convobs`, `src/convrnx.c:1078-1081`). A signal with no phase keeps no phase:
     /// known difference KD-CW4 of [`crate::convert::write`]. The default is `false`.
     pub half_cycle: bool,

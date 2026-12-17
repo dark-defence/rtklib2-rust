@@ -925,9 +925,9 @@ fn check_time_marks(set: &LocalSet) -> Checked {
 /// file of run 13, after `without_phantom_phases` with the C file of run 2 as the base.
 /// The helper blanks the fields where C writes a half cycle for a signal with no phase
 /// (known difference KD-CW4 of `rtklib2_formats::convert::write`); the library keeps them
-/// blank. C source: `src/convrnx.c:655-754` (the lists and the correction) and
-/// `src/convrnx.c:1078-1081` (the call). One status line with a fixed class text; no
-/// assert or helper shows a value, a line or a count.
+/// blank. C source: `src/convrnx.c:655-754` (the lists and the correction) and the calls
+/// at `src/convrnx.c:805-808` and `1078-1081`. One status line with a fixed class text;
+/// no assert or helper shows a value, a line or a count.
 #[test]
 #[ignore = "local data"]
 fn local_convert_halfc() {

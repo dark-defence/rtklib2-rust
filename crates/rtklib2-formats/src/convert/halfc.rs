@@ -4,8 +4,9 @@
 //!
 //! C: `add_halfc`, `update_halfc` and `resolve_halfc` (`src/convrnx.c:655-754`). Pass 1
 //! keeps for each satellite and slot a list of spans: the epochs with the half-cycle bit
-//! set, and how the receiver resolved them. Pass 2 adds or subtracts half a cycle at the
-//! epochs of a resolved span.
+//! set, and how the receiver resolved them. Pass 2 clears the bit at the epochs of a
+//! resolved span, and adds or subtracts half a cycle there when the receiver resolved it
+//! with "added" or "subtracted".
 
 use std::collections::BTreeMap;
 
@@ -109,10 +110,11 @@ impl HalfCycles {
     }
 
     /// Corrects the phases of an epoch and clears the bits. C: `resolve_halfc`,
-    /// `src/convrnx.c:730-754`. A span that is resolved with "added" or "subtracted"
-    /// corrects the signals of its slot from `start` to `end`, both with the tolerance
-    /// `DTTOL` (lines 740-748), and clears `LLI_HALFC` there (line 749). Every signal
-    /// loses `LLI_HALFA` and `LLI_HALFS` (line 751).
+    /// `src/convrnx.c:730-754`. A resolved span (state 2, 3 or 4; line 739 skips the
+    /// others) acts on the signals of its slot from `start` to `end`, both with the
+    /// tolerance `DTTOL` (lines 740-741): "added" adds and "subtracted" subtracts half a
+    /// cycle (lines 743-748), and each of the three clears `LLI_HALFC` (line 749). Every
+    /// signal loses `LLI_HALFA` and `LLI_HALFS` (line 751).
     ///
     /// A signal with no phase keeps no phase: known difference KD-CW4 of
     /// [`crate::convert::write`].

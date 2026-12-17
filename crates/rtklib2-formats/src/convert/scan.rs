@@ -200,8 +200,8 @@ impl Collected {
     }
 }
 
-/// Pass 1: reads the inputs in order and collects what the headers need. C: `scan_file`,
-/// `src/convrnx.c:756-869`, with the start of `convrnx_s` before it
+/// Pass 1: reads the inputs in order and collects what the headers and pass 2 need. C:
+/// `scan_file`, `src/convrnx.c:756-869`, with the start of `convrnx_s` before it
 /// (`src/convrnx.c:1322-1331`).
 ///
 /// A message is skipped while the time of the input is before the start time, and the
@@ -641,8 +641,9 @@ impl ScanResult {
 /// systems of the result are the limited ones. The steps follow, each as C does them:
 ///
 /// * the scan of the inputs (`scan_file`): skip before the start time, stop at the end
-///   time, the codes and the kinds seen for each system, and the observation types of
-///   [`select_obs_types`];
+///   time, the codes and the kinds seen for each system, with
+///   [`ConvertOptions::half_cycle`] the half-cycle spans that pass 2 uses
+///   (`src/convrnx.c:805-808`), and the observation types of [`select_obs_types`];
 /// * the first and the last time of the epochs that pass 2 writes, and the interval of
 ///   the options;
 /// * the GLONASS slots: the channel of the last GLONASS ephemeris of the slot, else the

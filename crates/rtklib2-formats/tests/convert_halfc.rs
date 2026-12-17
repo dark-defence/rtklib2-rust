@@ -11,10 +11,11 @@
 //! are in `src/convert/halfc.rs`; they are no check against C output.
 //!
 //! One field of the C files is not expected from the library: where the receiver sent no
-//! phase for a signal inside a resolved span, C writes 0.500 or -0.500 cycles and the
-//! library writes no phase (known difference KD-CW4 of `rtklib2_formats::convert::write`).
-//! The helper `without_phantom_phases` blanks these fields in the C text before the
-//! compare, and the test of the helper shows that it blanks nothing else.
+//! phase for a signal inside a span resolved with half a cycle added or subtracted, C
+//! writes 0.500 or -0.500 cycles and the library writes no phase (known difference KD-CW4
+//! of `rtklib2_formats::convert::write`). The helper `without_phantom_phases` blanks
+//! these fields in the C text before the compare, and the test of the helper shows that
+//! it blanks nothing else.
 //!
 //! The runs are on the public log (h1) and on the changed copy (c0 to c3); the options of
 //! each are in section 26 of `testdata/reference/commands.txt`.
