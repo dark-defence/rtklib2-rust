@@ -79,16 +79,17 @@ pub enum Error {
     /// error`, `src/streamsvr.c` line 679; KD-SV1 of [`crate::server`]). Holds the
     /// number of the output, from 1.
     OutputPath(usize),
-    /// Two streams or logs of the server name one file (KD-SV1 of
-    /// [`crate::server`]); an output that names the input file is
+    /// Two streams or logs of the server, or their time tag files, name one file
+    /// (KD-SV1 of [`crate::server`]); an output that names the input file is
     /// [`Error::OutputPath`]. Holds both, the first in the order input, outputs,
-    /// input log, output logs, and the path text of the second.
+    /// input log, output logs, and the name of the file of the second (time
+    /// keywords replaced; `<name>.tag` for a time tag file).
     SameFile {
         /// The first of the two.
         first: FileRole,
         /// The second of the two.
         second: FileRole,
-        /// The path text of the second.
+        /// The name of the file of the second.
         path: String,
     },
     /// A log is given for a file stream or for standard input or output (KD-SV2 of

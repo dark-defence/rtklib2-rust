@@ -45,30 +45,39 @@
 //!   (`readfile` line 835, `statefile` line 788). The port gives `Err`, the state
 //!   `Error` and the error text in `message()`, and each later `read` gives `Err`
 //!   again.
-//! - KD-S9: a failed read or write of a plain file, or a failed write of standard
-//!   output. C gives the count of `fread` or `fwrite`, maybe 0 or a part, and the
-//!   state stays 2 (`readfile` line 879, `writefile` line 921, `statefile` line 788).
-//!   The port gives `Err`, the state `Error` and the error text in `message()`; each
-//!   later `read` and `write` gives `Err` of the same kind and text. A part of the
-//!   bytes may be written before the `Err`.
+//! - KD-S9: a failed read or write of a file, or a failed write of standard output. C
+//!   gives the count of `fread` or `fwrite`, maybe 0 or a part, and the state stays 2
+//!   (`readfile` line 879, `writefile` line 921, `statefile` line 788). The port gives
+//!   `Err`, the state `Error` and the error text in `message()`; each later `read` and
+//!   `write` gives `Err` of the same kind and text. A part of the bytes may be written
+//!   before the `Err`. C does not check its writes to a time tag file (lines 660-662,
+//!   933-941) and adds the record of a short write. The port gives `Err` when a write
+//!   to the tag file fails, also after the data were written, and a failed write of
+//!   the tag header is an open error with the name of the tag file.
+//! - KD-S13: file positions past 2 GiB. C keeps the position of a file in a `long`
+//!   (`ftell`, `src/stream.c` line 922). Where `long` has 32 bits (Windows, 32-bit
+//!   Linux, 32-bit Android) `ftell` fails past 2 GiB, and each later tag record gets
+//!   the position -1, all bits set in its 4 or 8 bytes (lines 934-941). On every system
+//!   the port writes the position that C writes where `long` has 64 bits: the true
+//!   position, cut to its low 32 bits in a record of 4 bytes (line 935).
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]:
-//! NTRIP server and caster, UDP, the file options `::T`, `::+`, `::x`, `::S`, `::P`, and
-//! a file path with a time keyword (`%Y`, `%h` and the others of
-//! `rtklib2_formats::keywords::has_time_keyword`).
+//! NTRIP server and caster, UDP, a file path with the swap option `::S`, and an input
+//! file path with `::T` (the replay by its time tag file).
 
 use std::io;
 use std::time::{Duration, Instant};
+
+use rtklib2_core::time::Time;
 
 use crate::Error;
 use crate::clock::Clock;
 use crate::file::FileStream;
 use crate::ntrip::NtripClientStream;
-use crate::path::{Direction, StreamPath, parse_file_path, without_user_part};
+use crate::path::{Direction, StreamPath, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
-use rtklib2_formats::keywords::has_time_keyword;
 
 /// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
 const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
@@ -178,9 +187,8 @@ pub trait ByteStream: Send {
 /// Options of the streams (C `strsetopt`, `src/stream.c` lines 3099-3122).
 ///
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
-/// that is under its limit. The file kinds of this crate version use no option yet; the
-/// TCP kinds use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of
-/// [`tcp`](crate::tcp)).
+/// that is under its limit. The file kinds use `clock`; the TCP kinds use `timeout`
+/// and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
@@ -199,9 +207,10 @@ pub struct StreamOptions {
     pub buffer_size: usize,
     /// File swap margin.
     pub swap_margin: Duration,
-    /// Clock of the streams that share this value: clones share it. C has one clock for
-    /// the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when
-    /// they share one clock.
+    /// Clock of the streams that share this value: clones share it. File streams take
+    /// the time of file names and of time tag files from it. C has one clock for the
+    /// program (KD-CK3 of [`clock`](crate::clock)). Two values are equal only when they
+    /// share one clock.
     pub clock: Clock,
     /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
@@ -291,22 +300,22 @@ impl StreamOptions {
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
-/// TCP client; it also uses `options.proxy`. The file and serial kinds use no option.
+/// TCP client; it also uses `options.proxy`. A file takes the time of its keywords and
+/// the time and ticks of its time tag file from `options.clock`; the serial kind uses
+/// no option.
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file has
-///   an option other than its default (`::T`, `::+`, `::x`, `::S`, `::P`), or a file
-///   path has a time keyword.
-/// - [`Error::Open`]: an input file is missing, a folder or file cannot be made, or
-///   the serial port cannot be opened, or the TCP server address cannot be bound.
+/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP, a file
+///   path has the swap option `::S`, or an input file path has `::T`.
+/// - [`Error::Open`]: an input file is missing, a folder, a file or a time tag file
+///   cannot be made, or the serial port cannot be opened, or the TCP server address
+///   cannot be bound.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP stream.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
 ///   NTRIP client has a bad proxy text or a bad text in its request.
-/// - [`Error::InvalidPathPart`]: the `path` of a [`StreamPath::File`] that the caller
-///   changed is empty or has a bad `::` option.
 ///
 /// # Example
 ///
@@ -327,22 +336,32 @@ pub fn open_stream(
     direction: Direction,
     options: &StreamOptions,
 ) -> Result<Box<dyn ByteStream>, Error> {
+    // C replaces the time keywords of a file path with the time of the open (`reppath`,
+    // `src/stream.c` lines 613 and 733), in GPS time.
+    open_stream_at(path, direction, options, options.clock.now().utc_to_gps())
+}
+
+/// [`open_stream`] with the time that the keywords of a file path take.
+pub(crate) fn open_stream_at(
+    path: &StreamPath,
+    direction: Direction,
+    options: &StreamOptions,
+    keyword_time: Time,
+) -> Result<Box<dyn ByteStream>, Error> {
     match path {
         StreamPath::File(file) => {
-            // `file.path` holds no `::` (the parser cuts the text at the first `::`, as
-            // C `openfile` line 719), so `parse_file_path` of it gives the defaults. A
-            // field off its default is a file option.
-            if *file != parse_file_path(&file.path)? {
-                return Err(Error::Unsupported("file options"));
+            if file.swap_hours.is_some() {
+                return Err(Error::Unsupported("file swap"));
             }
-            // C replaces the time keywords with the time of the open (`reppath`,
-            // `src/stream.c` line 613); that needs the clock. `%r` and `%b` stay as
-            // they are, as in C (empty rover and base, `src/rtkcmn.c` lines
-            // 3520-3521).
-            if has_time_keyword(&file.path) {
-                return Err(Error::Unsupported("path keywords"));
+            if direction == Direction::Input && file.time_tag {
+                return Err(Error::Unsupported("file replay"));
             }
-            Ok(Box::new(FileStream::open(&file.path, direction)?))
+            Ok(Box::new(FileStream::open_with(
+                file,
+                direction,
+                options,
+                keyword_time,
+            )?))
         }
         StreamPath::Stdio => match direction {
             Direction::Input => Ok(Box::new(StdinStream::new()?)),
@@ -824,11 +843,8 @@ mod tests {
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
             ("udpsvr://:5000", Direction::Input, "udpsvr"),
             ("udpcli://host:5000", Direction::Output, "udpcli"),
-            ("file://a::T", Direction::Input, "file options"),
-            ("file://a::S=1", Direction::Output, "file options"),
-            ("a::+5", Direction::Input, "file options"),
-            ("a::x2", Direction::Input, "file options"),
-            ("a::P=8", Direction::Input, "file options"),
+            ("file://a::T", Direction::Input, "file replay"),
+            ("file://a::S=1", Direction::Output, "file swap"),
         ];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);
@@ -837,6 +853,76 @@ mod tests {
                 Err(other) => panic!("{text}: unexpected {other:?}"),
                 Ok(_) => panic!("{text}: opened"),
             }
+        }
+    }
+
+    // The file options of an output through `open_stream` (C `openfile_`,
+    // `src/stream.c` lines 628-674; `writefile` lines 921-942): with `::T` a write of 0
+    // bytes adds the record (tick 0, position 0) to a tag file of 76 + 8 bytes; with
+    // `::T::P=8` a write of 2 bytes adds a record of 12 bytes with the position 2.
+    // `::+` and `::x` act only in the replay of an input (lines 841 and 848): such an
+    // output is a plain file.
+    #[test]
+    fn file_options_of_an_output_open() {
+        use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, PositionSize, decode_record};
+        use test_support::Temp;
+        // The tag file: position size, file length, position of the record.
+        type TagFile = Option<(PositionSize, usize, u64)>;
+        let folder = Temp::new("output-options");
+        let base = folder.text().to_owned();
+        let utc = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 10.0]).expect("time");
+        let options = StreamOptions {
+            clock: Clock::manual(utc, 0),
+            ..StreamOptions::default()
+        };
+        let cases: [(&str, &[u8], TagFile); 4] = [
+            ("t4.ubx::T", &[], Some((PositionSize::Four, 84, 0))),
+            (
+                "t8.ubx::T::P=8",
+                &[1, 2],
+                Some((PositionSize::Eight, 88, 2)),
+            ),
+            ("s.ubx::+5", &[1, 2], None),
+            ("x.ubx::x2", &[1, 2], None),
+        ];
+        for (name, data, tag) in cases {
+            let text = format!("{base}/{name}");
+            let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+            let mut stream = open_stream(&path, Direction::Output, &options).expect(&text);
+            assert_eq!(stream.write(data).unwrap(), data.len(), "{text}");
+            let file = name.split("::").next().unwrap();
+            assert_eq!(std::fs::read(folder.0.join(file)).unwrap(), data, "{text}");
+            let tag_file = folder.0.join(format!("{file}.tag"));
+            match tag {
+                Some((size, len, position)) => {
+                    let bytes = std::fs::read(&tag_file).unwrap();
+                    assert_eq!(bytes.len(), len, "{text}");
+                    let record = decode_record(&bytes[ENCODED_HEADER_LEN..], size).unwrap();
+                    assert_eq!((record.tick, record.position), (0, position), "{text}");
+                }
+                None => assert!(!tag_file.exists(), "{text}"),
+            }
+        }
+    }
+
+    // `::+`, `::x` and `::P` of an input act only with its time tag file (C `readfile`,
+    // `src/stream.c` lines 841, 848 and 855): without `::T` the file reads as a plain
+    // file.
+    #[test]
+    fn file_options_of_an_input_without_tag_open() {
+        use test_support::Temp;
+        let folder = Temp::new("input-options");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        std::fs::write(folder.0.join("in.ubx"), [9u8, 8, 7]).unwrap();
+        let base = folder.text().to_owned();
+        for option in ["::+5", "::x2", "::P=8"] {
+            let text = format!("{base}/in.ubx{option}");
+            let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
+            let mut stream =
+                open_stream(&path, Direction::Input, &StreamOptions::default()).expect(&text);
+            let mut buffer = [0u8; 8];
+            assert_eq!(stream.read(&mut buffer).unwrap(), 3, "{text}");
+            assert_eq!(buffer[..3], [9, 8, 7], "{text}");
         }
     }
 
@@ -873,24 +959,31 @@ mod tests {
         assert_eq!(other.text(), Some("stream not supported yet: x"));
     }
 
-    // A time keyword in a file path is refused; no file is made. `%r` is no time
-    // keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521).
+    // A time keyword in a file path takes the time of the clock at the open (C
+    // `reppath`, `src/stream.c` line 613; the open time is GPS time, line 733). `%r` is
+    // no time keyword: C leaves it as it is (`src/rtkcmn.c` lines 3520-3521). Expected
+    // name: the GPS time 2008/05/26 05:59:24 written out by hand.
     #[test]
-    fn file_path_with_time_keyword_is_refused() {
+    fn file_path_with_time_keyword_opens() {
         use test_support::Temp;
         let folder = Temp::new("keywords");
-        let options = StreamOptions::default();
+        let gps = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 24.0]).expect("time");
+        let options = StreamOptions {
+            clock: Clock::manual(gps.gps_to_utc(), 0),
+            ..StreamOptions::default()
+        };
         let base = folder.text().to_owned();
-        for direction in [Direction::Input, Direction::Output] {
-            let text = format!("{base}/a_%Y.bin");
-            let (path, _) = crate::path::parse_stream(&text, direction).expect(&text);
-            match open_stream(&path, direction, &options) {
-                Err(Error::Unsupported(name)) => assert_eq!(name, "path keywords"),
-                Err(other) => panic!("unexpected {other:?}"),
-                Ok(_) => panic!("opened"),
-            }
-        }
-        assert!(!folder.0.exists(), "a folder or file was made");
+        let text = format!("{base}/a_%Y%m%d_%h%M%S.bin");
+        let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
+        let mut stream = open_stream(&path, Direction::Output, &options).expect("open");
+        stream.write(&[1, 2]).unwrap();
+        let name = folder.0.join("a_20080526_055924.bin");
+        assert_eq!(std::fs::read(&name).unwrap(), [1, 2]);
+        let (path, _) = crate::path::parse_stream(&text, Direction::Input).expect(&text);
+        let mut stream = open_stream(&path, Direction::Input, &options).expect("open");
+        let mut buffer = [0u8; 4];
+        assert_eq!(stream.read(&mut buffer).unwrap(), 2);
+        assert_eq!(buffer[..2], [1, 2]);
         let text = format!("{base}/b_%r.bin");
         let (path, _) = crate::path::parse_stream(&text, Direction::Output).expect(&text);
         let mut stream = open_stream(&path, Direction::Output, &options).expect("open");
