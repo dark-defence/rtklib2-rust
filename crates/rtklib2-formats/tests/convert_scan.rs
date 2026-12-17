@@ -364,8 +364,9 @@ fn public_approx_position_with_sbas_equals_c() {
 /// The defaults are the values that `convbin` has before it reads an argument
 /// (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, the seven
 /// systems, a tolerance of 0.005 s, six frequencies, a mask that allows every signal and
-/// no header text. The type of the options is `#[non_exhaustive]`, so a program builds it
-/// from the default as this test does.
+/// no header text. The half-cycle correction is off (`rnxopt_t opt={{0}}`,
+/// `app/consapp/convbin/convbin.c:677`). The type of the options is `#[non_exhaustive]`,
+/// so a program builds it from the default as this test does.
 #[test]
 fn default_options_are_the_defaults_of_convbin() {
     let options = ConvertOptions::default();
@@ -377,6 +378,7 @@ fn default_options_are_the_defaults_of_convbin() {
     assert_eq!(options.mask, SignalMask::new());
     assert!(options.excluded.is_empty());
     assert!(!options.sort_satellites);
+    assert!(!options.half_cycle);
     assert_eq!(
         (options.start, options.end, options.interval),
         (None, None, None)
