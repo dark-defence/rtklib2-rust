@@ -23,13 +23,15 @@
 //! row with lines and each row that is more than `STALE_GAP` points above its floor.
 //!
 //! Update mode: with `RTKLIB2_UPDATE_COVERAGE_FLOORS=1` the test first rewrites the file
-//! (sorted). A new source file gets `none` and the note `new`; a gone file loses its
-//! row. With lcov files: a spread (highest minus lowest measured value over the files)
-//! above the slack of the crate gives `none` and the note `timing` (a row that had a
-//! number keeps it and a line is printed); no record or no lines gives `none` and the
-//! note `no lines`; else the new floor is the lowest measured value minus the slack,
-//! rounded down, at least 0, and never lower than the old number. Then the rules run on
-//! the new file.
+//! (sorted). It stops and writes nothing when the old file has a hit of C1 to C3. A new
+//! source file gets `none` and the note `new`; a gone file loses its row. With lcov
+//! files: a spread (highest minus lowest measured value over the files) above the slack
+//! of the crate gives `none` and the note `timing`; no record or no lines gives `none`
+//! and the note `no lines`; else the floor is the lowest measured value minus the slack,
+//! rounded down, at least 0, and never lower than the old number (note `measured` for a
+//! first number). A row that has a number keeps it in the first two cases and a line is
+//! printed; with no lines C5 then fails. So the tool never lowers a floor: a lower floor
+//! is a hand edit. Then the rules run on the new file.
 //!
 //! A floor says that a line ran under some test, not that a test checked its result.
 //! The percent of a file counts the lines of its own unit tests too. Only Linux on
@@ -40,6 +42,7 @@
 
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 mod common;
@@ -331,6 +334,24 @@ fn none_row(path: &str, note: &str) -> Row {
     }
 }
 
+/// The old row when it has a number, with `reason` printed; else a `none` row with
+/// `note`. A row that has a number never loses it here.
+fn kept_or_none(
+    old: Option<&Row>,
+    path: &str,
+    note: &str,
+    reason: String,
+    log: &mut Vec<String>,
+) -> Row {
+    match old {
+        Some(row) if row.floor.is_some() => {
+            log.push(format!("{path}: {reason}, floor kept"));
+            row.clone()
+        }
+        _ => none_row(path, note),
+    }
+}
+
 /// The new row of the source file `path`. `old` is its row in the file, if any. `runs`
 /// are the lcov files, if given. A line for the log goes to `log`.
 fn updated_row(
@@ -345,7 +366,13 @@ fn updated_row(
     let old_floor = old.and_then(|row| row.floor);
     let values: Vec<Option<f64>> = runs.iter().map(|run| measured(run, path)).collect();
     if values.contains(&None) {
-        return none_row(path, NOTE_NO_LINES);
+        return kept_or_none(
+            old,
+            path,
+            NOTE_NO_LINES,
+            "no lines measured".to_string(),
+            log,
+        );
     }
     let lowest = values
         .iter()
@@ -357,16 +384,8 @@ fn updated_row(
         .fold(f64::NEG_INFINITY, |a, b| a.max(*b));
     let slack = slack_of(path);
     if highest - lowest > slack {
-        return match old {
-            Some(row) if row.floor.is_some() => {
-                log.push(format!(
-                    "{path}: spread {:.1} above slack {slack}, floor kept",
-                    highest - lowest
-                ));
-                row.clone()
-            }
-            _ => none_row(path, NOTE_TIMING),
-        };
+        let reason = format!("spread {:.1} above slack {slack}", highest - lowest);
+        return kept_or_none(old, path, NOTE_TIMING, reason, log);
     }
     let candidate = (lowest - slack).floor().max(0.0) as u32;
     let floor = old_floor.map_or(candidate, |number| number.max(candidate));
@@ -420,11 +439,29 @@ fn read_runs() -> Option<Vec<Vec<Record>>> {
     Some(runs)
 }
 
+/// The rows of the old floors file for update mode, or the hits of C1 to C3: update
+/// mode would drop such a row and lose its floor.
+fn old_rows(text: &str) -> Result<Vec<Row>, Vec<String>> {
+    let hits = check_form(text);
+    if hits.is_empty() {
+        Ok(parse_rows(text))
+    } else {
+        Err(hits)
+    }
+}
+
 /// Update mode: rewrites the floors file for `files` and `runs`.
 fn update_file(path: &Path, files: &[String], runs: Option<&[Vec<Record>]>) {
-    let old = fs::read_to_string(path)
-        .map(|text| parse_rows(&text))
-        .unwrap_or_default();
+    let old = match fs::read_to_string(path) {
+        Ok(text) => old_rows(&text).unwrap_or_else(|hits| {
+            panic!(
+                "update stops, fix the floors file by hand first:\n{}",
+                hits.join("\n")
+            )
+        }),
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("cannot read {}: {e}", path.display()),
+    };
     let mut log = Vec::new();
     let rows = update_rows(&old, files, runs, &mut log);
     for line in &log {
@@ -683,4 +720,31 @@ fn rows_for_new_and_gone_files() {
         "path\tfloor\tnote\ncrates/a/src/kept.rs\t7\tmeasured\ncrates/a/src/new.rs\tnone\tnew\n"
     );
     assert!(check_form(&text).is_empty());
+}
+
+#[test]
+fn floor_is_kept_with_no_lines() {
+    let old = row(SAMPLE, Some(70));
+    let no_record: [Vec<Record>; 1] = [Vec::new()];
+    let no_lines = [vec![record(SAMPLE_ABSOLUTE, 0, 0)]];
+    let mut log = Vec::new();
+    for runs in [&no_record, &no_lines] {
+        let kept = updated_row(Some(&old), SAMPLE, Some(runs), &mut log);
+        assert_eq!(kept, old);
+    }
+    assert_eq!(
+        log,
+        vec![format!("{SAMPLE}: no lines measured, floor kept"); 2]
+    );
+    assert_eq!(check_lcov(&[old], &no_record).len(), 1);
+}
+
+#[test]
+fn update_refuses_a_file_with_form_hits() {
+    let good = format!("{HEADER}\na.rs\t80\tx\n");
+    assert_eq!(old_rows(&good).map(|rows| rows.len()), Ok(1));
+    let typo = format!("{HEADER}\na.rs\t8O\tx\n");
+    let hits = old_rows(&typo).expect_err("a floor 8O is a hit");
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].starts_with("floors.tsv:2: C3 "), "{hits:?}");
 }
