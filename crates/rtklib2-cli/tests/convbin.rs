@@ -2,6 +2,7 @@
 //! facts: `testdata/reference/commands.txt`, "Public UBX log and convbin runs".
 //! Help, errors and program text follow known differences KD-CB1, KD-CB2 and KD-CB3
 //! of `../src/convbin/mod.rs`.
+//!
 //! Name and message cases: same command file, "Runs of convbin for the command line
 //! program: output names, keywords, wild-cards, messages".
 

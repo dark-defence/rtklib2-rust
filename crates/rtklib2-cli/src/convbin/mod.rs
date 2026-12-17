@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD
+// 2-Clause license, see LICENSE.
 
 //! The command `convbin`: converts a receiver raw data log to RINEX files and an SBAS
 //! message log, as the C program `convbin` (`app/consapp/convbin/convbin.c`).
@@ -22,18 +23,19 @@
 //!   fixed buffers with no length check (lines 472-523, 581), and cuts `--glofcn` at
 //!   1023 bytes (lines 347-348). A `--glofcn` number that does not fit a C `int` is
 //!   invalid here; C has no defined result.
-//! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints `convbin RTKLIB EX
-//!   2.5.1` (line 596). The help names only the options and the format of this
-//!   program. The program text of the header line `PGM / RUN BY / DATE` is
+//! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints
+//!   `convbin RTKLIB EX 2.5.1` (line 596). Help names only options and format of
+//!   this program. Program text of header line `PGM / RUN BY / DATE` is
 //!   `rtklib2 <version>`; C writes `CONVBIN EX 2.5.1` (line 692).
-//! - KD-CB3: no `scanning:` lines and no status lines while the inputs are read
-//!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
-//!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
-//!   1415). Messages that C does not have: `input format not supported: <name>`,
-//!   `input file name is not UTF-8 text: <path>`, `output names an input file:
-//!   <path>`, `two outputs name one file: <path> <path>`,
-//!   `file write error: <path>: <error>`, `file remove error: <path>`, the texts of
-//!   library errors, and the option errors of KD-CB1.
+//! - KD-CB3: no `scanning:` lines and no status lines while inputs are read
+//!   (`src/convrnx.c` lines 817-824, 1407). Last status line has no `E=` count:
+//!   converter returns no decoder error count (C `n[NOUTFILE]`, line 1415). Messages
+//!   C does not have: `input format not supported: <name>`,
+//!   `input file name is not UTF-8 text: <path>`,
+//!   `output names an input file: <path>`,
+//!   `two outputs name one file: <path> <path>`,
+//!   `file write error: <path>: <error>`, `file remove error: <path>`, library
+//!   errors, and option errors of KD-CB1.
 //! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
 //!   lines 3366-3401) on every system: ASCII case folded, leading dots skipped,
 //!   sorted by bytes. C on Windows (lines 3346-3365, read, not run; Win32
@@ -42,8 +44,9 @@
 //!   regular files are skipped here; C keeps them and reads no data from them.
 //!   A matched file name that is not UTF-8 is an error. All matches are kept; C
 //!   drops matches above 1024 without a message (`MAXEXFILE`, `src/rtklib.h` line
-//!   275). Without `-r`, the first file in byte order gives the format; C takes
-//!   the first file in system order (line 644, `expath` with `nmax` 1).
+//!   275). Without `-r`, first file in byte order gives format; C takes first file
+//!   in system order (`app/consapp/convbin/convbin.c` line 644, `expath` with `nmax`
+//!   1).
 //! - KD-CB5: before any output is opened, one that names an input or another output
 //!   is refused with exit 1, compared by `rtklib2_stream::file::same_file`. C compares
 //!   output text only with input text (`src/convrnx.c` line 901): it empties an input
@@ -331,7 +334,8 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         Err(error) => return fail(&error.to_string()),
     };
     show("");
-    // Output keywords use the start option or the first decoded time (lines 1341-1349).
+    // Output keywords use the start option or the first decoded time (lines
+    // 1341-1349).
     keywords.time = config.options.start.or(scanned.first_time());
     for name in &mut names {
         match replace_keywords(name, &keywords) {
@@ -403,8 +407,9 @@ mod tests {
         Time::from_calendar(calendar).unwrap()
     }
 
-    /// Status lines of the public runs of C (section 19 of `testdata/reference/commands.txt`
-    /// without the last blank, which C prints: `src/convrnx.c` line 1282).
+    /// Status lines of the public runs of C (section 19 of
+    /// `testdata/reference/commands.txt` without the last blank, which C prints:
+    /// `src/convrnx.c` line 1282).
     #[test]
     fn status_line_is_that_of_c() {
         let first = time([2008.0, 5.0, 26.0, 5.0, 59.0, 25.0]);

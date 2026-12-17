@@ -1,5 +1,5 @@
-//! Helpers of the options of the commands: the error type, the value of an option and a
-//! whole number.
+//! Helpers of the options of the commands: the error type, the value of an option
+//! and a whole number.
 
 use std::fmt;
 

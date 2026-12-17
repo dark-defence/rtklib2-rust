@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD
+// 2-Clause license, see LICENSE.
 
 //! The arguments of the command `convbin`: the help text, the options and the input
 //! format (C `cmdopts`, `app/consapp/convbin/convbin.c` lines 425-673).
@@ -78,8 +79,8 @@ pub(crate) const HELP_TEXT: &str = "
      *.ubx         u-blox LEA-4T/5T/6T/7T/M8T/F9
 ";
 
-/// The options that name an output file, in the order of the outputs (C `-o -n -g -h -q
-/// -l -b -i -s`, lines 583-591).
+/// The options that name an output file, in the order of the outputs (C
+/// `-o -n -g -h -q -l -b -i -s`, lines 583-591).
 const OUTPUT_OPTIONS: [&str; OUTPUT_COUNT] = ["-o", "-n", "-g", "-h", "-q", "-l", "-b", "-i", "-s"];
 
 /// Number of the output files: observation, navigation (seven kinds) and SBAS log (C
@@ -197,9 +198,9 @@ pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
     }
 }
 
-/// The number at the start of `text` as C `sscanf` with `%d` reads it: blanks, a sign
-/// and digits; the rest of the text is ignored. A number that does not fit an `int` has
-/// no defined result in C and is not a number here.
+/// The number at the start of `text` as C `sscanf` with `%d` reads it: blanks, a
+/// sign and digits; the rest of the text is ignored. A number that does not fit an
+/// `int` has no defined result in C and is not a number here.
 fn c_int(text: &str) -> Option<i32> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
     let (sign, rest) = match text.as_bytes().first()? {
@@ -239,13 +240,15 @@ pub(crate) fn glonass_channels(text: &str, warnings: &mut Vec<String>) -> Vec<(u
     channels
 }
 
-/// The pieces of `text` between `/`, with no empty piece (C `strtok_r`, lines 489-523).
+/// The pieces of `text` between `/`, with no empty piece (C `strtok_r`, lines
+/// 489-523).
 fn pieces(text: &str) -> impl Iterator<Item = &str> {
     text.split('/').filter(|piece| !piece.is_empty())
 }
 
-/// Reads the numbers of `text`, split at `separator`, into `fields` from its start; the
-/// other fields keep their value (C `sscanf` with `%lf` and a separator, lines 445-446).
+/// Reads the numbers of `text`, split at `separator`, into `fields` from its start;
+/// the other fields keep their value (C `sscanf` with `%lf` and a separator, lines
+/// 445-446).
 fn fill_numbers(
     name: &str,
     text: &str,
@@ -358,9 +361,9 @@ const RINEX_EXTENSIONS: [&str; 3] = [".obs", ".rnx", ".nav"];
 
 /// The format of the file `path` by the text from its last `.` (C lines 644-670).
 ///
-/// A RINEX extension of four characters (`.08o`, `.08N`) tests the last character.
-/// C reads past the end of a shorter text, so there is no result to follow; such a text
-/// gives no format.
+/// A RINEX extension of four characters (`.08o`, `.08N`) tests the last character. C
+/// reads past the end of a shorter text, so there is no result to follow; such a
+/// text gives no format.
 pub(crate) fn format_of_path(path: &str) -> Result<Format, FormatError> {
     let Some(dot) = path.rfind('.') else {
         return Err(FormatError::Unknown);
@@ -452,7 +455,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 }
             }
             "-ha" => {
-                // C reads a third piece into `ant[2]`, which only RTCM station data use.
+                // C reads a third piece into `ant[2]`, which only RTCM station data
+                // use.
                 let fields = options.header.antenna.iter_mut();
                 for (field, piece) in fields.zip(pieces(value(args, &mut index)?)) {
                     *field = piece.to_owned();
@@ -543,7 +547,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     {
         options.end = Some(start + (span * SECONDS_PER_HOUR - SPAN_MARGIN_S));
     }
-    // C writes the position of the header with a norm of 0 as "not given" (line 1418).
+    // C treats header position with zero norm as not given (`src/convrnx.c` line
+    // 1418).
     options.header.approx_position = position.iter().any(|v| *v != 0.0).then_some(position);
     options.header.antenna_delta = delta;
     options.kinds = ObsKinds::new(true, true, doppler, strength);
@@ -734,7 +739,8 @@ mod tests {
     }
 
     /// Lines 444-453: the pieces fill the fields from the start and the other fields
-    /// keep their value, also from an earlier `-ts`; lines 603-604: `-span` sets the end.
+    /// keep their value, also from an earlier `-ts`; lines 603-604: `-span` sets the
+    /// end.
     #[test]
     fn dates_fill_the_fields_as_c() {
         let options = config(&["-ts", "2008/05/26", "06:00:00", "-te", "2009/1", "2"]).options;
@@ -786,7 +792,8 @@ mod tests {
         );
     }
 
-    /// Lines 459-467: `-ti` and `-tt` read numbers; an interval of 0 or less is no interval.
+    /// Lines 459-467: `-ti` and `-tt` read numbers; an interval of 0 or less is no
+    /// interval.
     #[test]
     fn intervals_and_tolerance_are_numbers() {
         let options = config(&["-ti", "2", "-tt", "0.01"]).options;
@@ -856,8 +863,8 @@ mod tests {
         assert_eq!(fields.antenna, ["a", "b"].map(String::from));
     }
 
-    /// Lines 510-523 and 1418: the position and the delta keep their other fields; a
-    /// position of 0 is no position.
+    /// C `app/consapp/convbin/convbin.c` lines 510-523: position and delta keep
+    /// other fields. Zero position means no position (`src/convrnx.c` line 1418).
     #[test]
     fn position_and_delta_as_c() {
         let header = config(&["-hp", "1/2", "-hd", "0.1"]).options.header;
@@ -992,7 +999,8 @@ mod tests {
         (glonass_channels(text, &mut warnings), warnings)
     }
 
-    /// Lines 345-377 and the C run fq1 of section 27 of `testdata/reference/commands.txt`.
+    /// Lines 345-377 and the C run fq1 of section 27 of
+    /// `testdata/reference/commands.txt`.
     #[test]
     fn glonass_channels_as_c() {
         let (found, warnings) = channels("1,x,,9");
