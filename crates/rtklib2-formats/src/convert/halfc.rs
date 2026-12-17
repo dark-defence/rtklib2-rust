@@ -370,4 +370,33 @@ mod tests {
         // C adds 0.5 to a phase of 0.0 here (line 744); the bit is cleared as in C
         assert_eq!(corrected(&added, 102.0, None, LLI_HALFC), (None, 0));
     }
+
+    #[test]
+    fn two_codes_of_one_slot_share_one_list() {
+        // GPS L5 I and L5 Q share slot 2 of `sig_idx` (the index of L5,
+        // `src/rtkcmn.c:618`; `src/rcv/ublox.c:286`, `299`), and C keeps one list for
+        // each satellite and slot (`src/convrnx.c:86`, lines 675-702 and 738)
+        let mut lists = HalfCycles::default();
+        let phase = Some(1000.0);
+        for (seconds, code, lli) in [
+            (100.0, Code::L5I, LLI_HALFC),
+            (104.0, Code::L5I, LLI_HALFC),
+            (105.0, Code::L5Q, LLI_HALFA),
+        ] {
+            let satellite = SatObs {
+                satellite: gps(5),
+                signals: Vec::from([signal(code, phase, lli)]),
+            };
+            lists.update(FORMAT, at(seconds), &satellite);
+        }
+        assert_eq!(lists.spans.len(), 1);
+        assert_eq!(lists.spans[&(gps(5), 2)][0].state, SpanState::Added);
+        // the span of L5 I, resolved by L5 Q, corrects both codes and clears the bit
+        for code in [Code::L5Q, Code::L5I] {
+            let mut data = epoch(102.0, 5, Vec::from([signal(code, phase, LLI_HALFC)]));
+            lists.resolve(FORMAT, &mut data);
+            let got = &data.satellites[0].signals[0];
+            assert_eq!((got.phase, got.lli), (Some(1000.5), 0), "{code:?}");
+        }
+    }
 }
