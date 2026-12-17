@@ -224,17 +224,17 @@ fn decoder_quantized_spp_and_position_text_equal_c() {
                 solved.push(solution);
             }
             // Ordinary RINEX reader has header selection, unchanged by raw provenance.
-            if case == "default" {
-                if let Ok(solution) = ordinary.solve(rounded, &nav) {
-                    common::assert_pos_line(
-                        case,
-                        index,
-                        &solution,
-                        &expected[ordinary_count],
-                        &mut largest,
-                    );
-                    ordinary_count += 1;
-                }
+            if case == "default"
+                && let Ok(solution) = ordinary.solve(rounded, &nav)
+            {
+                common::assert_pos_line(
+                    case,
+                    index,
+                    &solution,
+                    &expected[ordinary_count],
+                    &mut largest,
+                );
+                ordinary_count += 1;
             }
         }
         assert_eq!(solved.len(), count);

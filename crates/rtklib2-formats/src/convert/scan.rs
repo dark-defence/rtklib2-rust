@@ -478,8 +478,8 @@ impl ReplayStore {
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
 /// with the default options and the systems of the converter, from the position 0, on the
 /// retained decoder slots; first successful solution gives the position, else 0, 0, 0.
-/// With [`ConvertOptions::sort_satellites`] an
-/// epoch that passes the hand-over guard and the screen of pass 2 is sorted first (C sorts
+/// With [`ConvertOptions::sort_satellites`] an epoch that passes the hand-over guard and
+/// the screen of pass 2 is sorted first (C sorts
 /// in `convobs` before `setopt_apppos`, `src/convrnx.c:1083-1085`, `1418-1420`). An SBAS
 /// message goes through `convert_sbas` as in pass 2 (`src/convrnx.c:1230`), so an SBAS
 /// satellite is used once a message of type 9 gave its record and SBAS is one of the
