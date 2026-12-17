@@ -153,6 +153,95 @@ fn public_headers_equal_c() {
     }
 }
 
+/// Intact ordered fragments retain whole-C output. Controlled damage retains its
+/// intact observation frames; damaged SBAS message itself is not recovered.
+/// Sources: "UBX file fragments and rejected frames" in `commands.txt`, whole u1.
+fn check_ubx_framing(names: &[&str]) {
+    let bytes = common::read_bytes("raw/ubx_20080526.ubx");
+    for case in convbin::ubx_framing_cases(&bytes)
+        .into_iter()
+        .filter(|case| names.contains(&case.name))
+    {
+        let original = case.pieces.clone();
+        let pieces: Vec<_> = case.pieces.into_iter().map(Bytes).collect();
+        let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
+        let comments = vec!["cut.ubx"; case.selected.len()];
+        let expected_obs =
+            convbin::with_input_comments(&stored_text("ubx_20080526_304.obs"), &comments);
+        let expected_nav =
+            convbin::with_input_comments(&stored_text("ubx_20080526_304.nav"), &comments);
+        let options = run_options(304);
+        let result = scan(&inputs, InputFormat::Ubx, &options).expect("fragment scan");
+        let (obs, nav) = header_texts(&result);
+        assert_c_header(case.name, &obs, &expected_obs);
+        assert_c_header(case.name, &nav, &expected_nav);
+        let written = written_files_of(&inputs, &options, &[NavFileKind::Mixed], true);
+        let epochs = parse_obs_304(&written.observation).expect("fragment observations");
+        assert_eq!(written.counts.observation, 242, "{} write count", case.name);
+        assert_eq!(epochs.epochs.len(), 242, "{} parsed count", case.name);
+        assert_eq!(
+            obs_file_difference(&written.observation, &expected_obs),
+            None,
+            "{} observations",
+            case.name
+        );
+        assert_eq!(
+            nav_file_difference(&written.navigation[0], &expected_nav),
+            None,
+            "{} navigation",
+            case.name
+        );
+        if case.intact {
+            assert_eq!(written.counts.sbas_log, 482, "{} SBAS count", case.name);
+            assert_eq!(
+                written.log.as_deref(),
+                Some(stored_text("ubx_20080526.sbs").as_str()),
+                "{} SBAS bytes",
+                case.name
+            );
+        }
+        assert_eq!(
+            pieces.iter().map(|p| &p.0).collect::<Vec<_>>(),
+            original.iter().collect::<Vec<_>>(),
+            "{} input bytes",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn public_ubx_first_byte_fragment_equals_c() {
+    check_ubx_framing(&["first"]);
+}
+
+#[test]
+fn public_ubx_first_header_fragment_equals_c() {
+    check_ubx_framing(&["first_100"]);
+}
+
+#[test]
+fn public_ubx_three_initial_fragments_equal_c() {
+    check_ubx_framing(&["first_three"]);
+}
+
+#[test]
+fn public_ubx_three_middle_fragments_equal_c() {
+    check_ubx_framing(&["center_three"]);
+}
+
+#[test]
+fn public_ubx_other_framing_cases_equal_c() {
+    check_ubx_framing(&[
+        "whole",
+        "boundary",
+        "split",
+        "complete_first",
+        "empty_middle",
+        "bad_checksum",
+        "bad_length",
+    ]);
+}
+
 /// u7: u4 with the SBAS satellite 129 excluded (`-x S29`; `satid2no` adds 100,
 /// `src/rtkcmn.c:497`) and the SBAS message log (`-s`).
 fn u7_options() -> ConvertOptions {
