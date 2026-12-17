@@ -1,10 +1,12 @@
 //! The arguments of the command `convbin`: the help text, the options and the input
 //! format (C `cmdopts`, `app/consapp/convbin/convbin.c` lines 425-673).
 
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
+use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
 use rtklib2_formats::convert::options::{ConvertOptions, InputFormat, add_comment};
 
-use crate::options::{OptionError, value};
+use crate::options::{OptionError, number, value};
 
 /// Help text of the command (C `help`, `app/consapp/convbin/convbin.c` lines 60-176,
 /// for the options and the format of this program).
@@ -106,6 +108,29 @@ const SECONDS_PER_HOUR: f64 = 3600.0;
 /// 604).
 const SPAN_MARGIN_S: f64 = 1e-3;
 
+/// The most frequencies of `-f`; C takes a larger number as all (`nf>=7`, line 612).
+const MAX_FREQUENCIES: u64 = 7;
+
+/// The systems of `-y`: the letter and the system (C lines 565-572).
+const SYSTEM_LETTERS: [(&str, System); 7] = [
+    ("G", System::Gps),
+    ("R", System::Glonass),
+    ("E", System::Galileo),
+    ("J", System::Qzss),
+    ("S", System::Sbas),
+    ("C", System::BeiDou),
+    ("I", System::Navic),
+];
+
+/// The C options that this program does not have (lines 454-458, 536-541, 592-594).
+const UNSUPPORTED: [&str; 4] = ["-tr", "-ot", "-ol", "-trace"];
+
+/// The most GLONASS slots of `--glofcn` (C `i<32`, line 351).
+const GLONASS_SLOTS: usize = 32;
+
+/// The channel numbers that `--glofcn` takes (C line 369).
+const GLONASS_CHANNELS: std::ops::RangeInclusive<i32> = -7..=6;
+
 /// What the arguments ask for.
 #[derive(Debug)]
 pub(crate) enum Command {
@@ -150,6 +175,8 @@ pub(crate) struct Config {
     /// The names of the output files, in the order of the outputs; `None` when the
     /// option is not given.
     pub(crate) outputs: [Option<String>; OUTPUT_COUNT],
+    /// The output folder of `-d`; empty when the option is not given.
+    pub(crate) folder: String,
     /// The text of `-r`; empty when the option is not given.
     pub(crate) format: String,
     /// The input file.
@@ -164,6 +191,48 @@ pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
             "value of {name} is not a number: {text}"
         ))),
     }
+}
+
+/// The number at the start of `text` as C `sscanf` with `%d` reads it: blanks, a sign
+/// and digits; the rest of the text is ignored. A number that does not fit an `int` has
+/// no defined result in C and is not a number here.
+fn c_int(text: &str) -> Option<i32> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+    let (sign, rest) = match text.as_bytes().first()? {
+        b'-' => ("-", &text[1..]),
+        b'+' => ("", &text[1..]),
+        _ => ("", text),
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    format!("{sign}{}", &rest[..digits]).parse().ok()
+}
+
+/// The GLONASS channels of the text of `--glofcn`, as slot and channel: the entries
+/// split at `,`, the first entry is slot 1 (C `setglofcn`, lines 345-377). An empty
+/// entry is skipped; an entry that is no number or is out of range gives a line in
+/// `warnings` and is skipped.
+pub(crate) fn glonass_channels(text: &str, warnings: &mut Vec<String>) -> Vec<(u8, i32)> {
+    let mut channels = Vec::new();
+    for (index, entry) in text.split(',').take(GLONASS_SLOTS).enumerate() {
+        if entry.is_empty() {
+            continue;
+        }
+        let slot = index + 1;
+        let Some(channel) = c_int(entry) else {
+            warnings.push(format!("GLONASS R{slot:02} fcn invalid '{entry}'"));
+            continue;
+        };
+        match u8::try_from(slot) {
+            Ok(slot) if GLONASS_CHANNELS.contains(&channel) => channels.push((slot, channel)),
+            _ => warnings.push(format!(
+                "GLONASS R{slot:02} fcn {channel} out of range [-7 to 6]"
+            )),
+        }
+    }
+    channels
 }
 
 /// The pieces of `text` between `/`, with no empty piece (C `strtok_r`, lines 489-523).
@@ -224,6 +293,11 @@ fn read_time(
         return Err(error());
     }
     Time::from_calendar(*date).map_err(|_| error())
+}
+
+/// The error of a signal mask text of the option `name`.
+fn mask_error(name: &str, error: &rtklib2_formats::Error) -> OptionError {
+    OptionError(format!("value of {name}: {error}"))
 }
 
 /// The RINEX version of the text of `-v`, in hundredths (C
@@ -310,10 +384,12 @@ const RINEX_YEAR_EXTENSION_BYTES: usize = 4;
 
 /// Reads the arguments after the command name, in order, as C `cmdopts` does
 /// (`app/consapp/convbin/convbin.c` lines 425-601).
-pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
+pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Command, OptionError> {
     let mut options = ConvertOptions::default();
     let mut outputs: [Option<String>; OUTPUT_COUNT] = Default::default();
     let mut format = String::new();
+    let mut folder = String::new();
+    let (mut doppler, mut strength) = (false, false);
     let mut input: Option<String> = None;
     let mut start_date = START_DATE;
     let mut end_date = END_DATE;
@@ -387,6 +463,60 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
                     *field = real(name, piece)?;
                 }
             }
+            "-ro" => options.receiver_options = value(args, &mut index)?.to_owned(),
+            "-f" => {
+                let count: u64 = number(name, value(args, &mut index)?)?;
+                if count == 0 {
+                    return Err(OptionError("value of -f is out of range: 0".to_owned()));
+                }
+                options.frequencies = u8::try_from(count.min(MAX_FREQUENCIES)).unwrap_or(1);
+            }
+            "-od" => doppler = true,
+            "-os" => strength = true,
+            "-oi" => options.ionosphere = true,
+            "-halfc" => options.half_cycle = true,
+            "-sortsats" => options.sort_satellites = true,
+            // C ignores the option (line 542).
+            "-scan" => {}
+            "-mask" => {
+                let text = value(args, &mut index)?;
+                options.mask = SignalMask::only(text).map_err(|e| mask_error(name, &e))?;
+            }
+            "-nomask" => {
+                let text = value(args, &mut index)?;
+                options
+                    .mask
+                    .remove(text)
+                    .map_err(|e| mask_error(name, &e))?;
+            }
+            "-x" => {
+                let text = value(args, &mut index)?;
+                let satellite: Satellite = text
+                    .parse()
+                    .map_err(|_| OptionError(format!("satellite not valid: {text}")))?;
+                if !options.excluded.contains(&satellite) {
+                    options.excluded.push(satellite);
+                }
+            }
+            "-y" => {
+                let text = value(args, &mut index)?;
+                let Some((_, system)) = SYSTEM_LETTERS.iter().find(|(letter, _)| *letter == text)
+                else {
+                    return Err(OptionError(format!("system not valid: {text}")));
+                };
+                options.systems.retain(|other| other != system);
+            }
+            "--glofcn" => {
+                let channels = glonass_channels(value(args, &mut index)?, warnings);
+                for (slot, channel) in channels {
+                    options.glonass_channels.retain(|(other, _)| *other != slot);
+                    options.glonass_channels.push((slot, channel));
+                }
+            }
+            "-d" => folder = value(args, &mut index)?.to_owned(),
+            _ if UNSUPPORTED.contains(&name) => {
+                return Err(OptionError(format!("option not supported: {name}")));
+            }
             "-v" => options.version = rinex_version(value(args, &mut index)?)?,
             "--version" => return Ok(Command::Version),
             "--help" => return Ok(Command::Help),
@@ -410,9 +540,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
     // C writes the position of the header with a norm of 0 as "not given" (line 1418).
     options.header.approx_position = position.iter().any(|v| *v != 0.0).then_some(position);
     options.header.antenna_delta = delta;
+    options.kinds = ObsKinds::new(true, true, doppler, strength);
     Ok(Command::Run(Box::new(Config {
         options,
         outputs,
+        folder,
         format,
         input: input.unwrap_or_default(),
     })))
@@ -428,14 +560,16 @@ mod tests {
 
     /// Parses `args` to the configuration of a run.
     fn config(args: &[&str]) -> Config {
-        match parse(&strings(args)) {
+        match parse(&strings(args), &mut Vec::new()) {
             Ok(Command::Run(config)) => *config,
             other => panic!("not a run: {other:?}"),
         }
     }
 
     fn error_text(args: &[&str]) -> String {
-        parse(&strings(args)).unwrap_err().to_string()
+        parse(&strings(args), &mut Vec::new())
+            .unwrap_err()
+            .to_string()
     }
 
     /// C `help` (lines 60-176) starts with an empty line and the word `Synopsis`.
@@ -461,14 +595,20 @@ mod tests {
     /// Line 599: `-h` with no value is the help; `-h` with a value is an output.
     #[test]
     fn option_h_is_the_help_only_as_the_last_argument() {
-        assert!(matches!(parse(&strings(&["-h"])), Ok(Command::Help)));
         assert!(matches!(
-            parse(&strings(&["x.ubx", "-h"])),
+            parse(&strings(&["-h"]), &mut Vec::new()),
             Ok(Command::Help)
         ));
-        assert!(matches!(parse(&strings(&["--help"])), Ok(Command::Help)));
         assert!(matches!(
-            parse(&strings(&["--version"])),
+            parse(&strings(&["x.ubx", "-h"]), &mut Vec::new()),
+            Ok(Command::Help)
+        ));
+        assert!(matches!(
+            parse(&strings(&["--help"]), &mut Vec::new()),
+            Ok(Command::Help)
+        ));
+        assert!(matches!(
+            parse(&strings(&["--version"]), &mut Vec::new()),
             Ok(Command::Version)
         ));
         assert_eq!(
@@ -506,7 +646,10 @@ mod tests {
             assert_eq!(config(&["-v", text]).options.version, version, "{text}");
         }
         for text in ["4.0", "3.06", "2.09", "-3.04", "inf", "nan"] {
-            assert!(parse(&strings(&["-v", text])).is_err(), "{text}");
+            assert!(
+                parse(&strings(&["-v", text]), &mut Vec::new()).is_err(),
+                "{text}"
+            );
         }
     }
 

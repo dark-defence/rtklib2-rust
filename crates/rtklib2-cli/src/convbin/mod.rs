@@ -45,7 +45,7 @@ mod args;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
 
 use rtklib2_core::time::Time;
@@ -139,6 +139,19 @@ impl ConvertInput for FileInput {
     }
 }
 
+/// The names of the outputs after `-d`: the text after the last folder mark of a name
+/// goes after the folder and a mark (C `convbin`, lines 295-300). An output with no
+/// name stays empty.
+fn in_folder(names: &mut [String], folder: &str) {
+    if folder.is_empty() {
+        return;
+    }
+    for name in names.iter_mut().filter(|name| !name.is_empty()) {
+        let file = name.rsplit(MAIN_SEPARATOR).next().unwrap_or(name);
+        *name = format!("{folder}{MAIN_SEPARATOR}{file}");
+    }
+}
+
 /// Opens the output files in the order of the outputs (C `openfile`,
 /// `src/convrnx.c` lines 886-915). An output with an empty name is not opened. The
 /// folder of a name is made first; a failure of that is left to the open (C
@@ -212,7 +225,12 @@ fn status_line(
 /// conversion and for the help and the version, 1 for a run that fails, 2 for an
 /// option error.
 pub(crate) fn run(args: &[String]) -> ExitCode {
-    let mut config = match args::parse(args) {
+    let mut warnings = Vec::new();
+    let parsed = args::parse(args, &mut warnings);
+    for warning in &warnings {
+        crate::say(warning);
+    }
+    let mut config = match parsed {
         Err(error) => return usage_error(&error.to_string()),
         Ok(Command::Help) => {
             let _ = write!(std::io::stderr(), "{}", args::HELP_TEXT);
@@ -243,16 +261,23 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             return usage_error(&format!("input format not supported: {name}"));
         }
     };
+    if let Err(error) = format
+        .library
+        .check_receiver_options(&config.options.receiver_options)
+    {
+        return usage_error(&error.to_string());
+    }
     if config.outputs.iter().all(Option::is_none) {
         return usage_error("no output file named");
     }
     config.options.program = crate::version_text();
     config.options.date = run_date_text(system_time());
-    let names: Vec<String> = config
+    let mut names: Vec<String> = config
         .outputs
         .iter()
         .map(|name| name.clone().unwrap_or_default())
         .collect();
+    in_folder(&mut names, &config.folder);
     crate::say(&format!("input file  : {} ({})", config.input, format.text));
     for (label, name) in LABELS.iter().zip(&names) {
         if !name.is_empty() {
