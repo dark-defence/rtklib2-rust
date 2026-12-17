@@ -127,7 +127,8 @@ struct Row {
     note: String,
 }
 
-/// The floor field: `none` or an integer from 0 to 100.
+/// The floor field: `none` or an integer from 0 to 100 in plain form (no sign, no
+/// leading zero).
 fn parse_floor(field: &str) -> Option<Option<u32>> {
     if field == NONE {
         return Some(None);
@@ -135,7 +136,7 @@ fn parse_floor(field: &str) -> Option<Option<u32>> {
     field
         .parse::<u32>()
         .ok()
-        .filter(|n| *n <= MAX_FLOOR)
+        .filter(|n| *n <= MAX_FLOOR && n.to_string() == field)
         .map(Some)
 }
 
@@ -320,11 +321,24 @@ fn check_lcov(rows: &[Row], runs: &[Vec<Record>]) -> Vec<String> {
             .flatten()
             .fold(f64::INFINITY, |a, b| a.min(*b));
         if lowest < f64::from(floor) {
-            let text = format!("{} measured {lowest:.1} below floor {floor}", row.path);
+            let text = format!(
+                "{} measured {:.1} below floor {floor}",
+                row.path,
+                shown(lowest)
+            );
             hits.push(hit(row.line, "C6", &text));
         }
     }
     hits
+}
+
+/// Tenths in one point: a printed measured value is cut down to tenths, so a value
+/// below a floor never prints as the floor.
+const TENTHS: f64 = 10.0;
+
+/// `value` cut down to tenths, for text.
+fn shown(value: f64) -> f64 {
+    (value * TENTHS).floor() / TENTHS
 }
 
 /// The slack of the crate that owns `path`, in points of percent.
@@ -499,16 +513,18 @@ fn print_report(rows: &[Row], runs: Option<&[Vec<Record>]>) {
         }
         let lowest = values.iter().fold(f64::INFINITY, |a, b| a.min(*b));
         println!(
-            "{} measured {lowest:.1} floor {}",
+            "{} measured {:.1} floor {}",
             row.path,
+            shown(lowest),
             row.floor.map_or(NONE.to_string(), |n| n.to_string())
         );
         if let Some(floor) = row.floor
             && lowest > f64::from(floor) + STALE_GAP
         {
             println!(
-                "{}: stale, measured {lowest:.1} above floor {floor}",
-                row.path
+                "{}: stale, measured {:.1} above floor {floor}",
+                row.path,
+                shown(lowest)
             );
         }
     }
@@ -634,6 +650,8 @@ fn spread_above_slack_gives_timing() {
     let kept = updated_row(Some(&row(SAMPLE, Some(70))), SAMPLE, Some(&runs), &mut log);
     assert_eq!(kept.floor, Some(70));
     assert_eq!(log.len(), 1);
+    let equal = updated_row(None, SAMPLE, Some(&[run_of(80), run_of(81)]), &mut log);
+    assert_eq!(equal.floor, Some(79));
     let stream = "crates/rtklib2-stream/src/server.rs";
     let stream_runs = [
         vec![record("/w/crates/rtklib2-stream/src/server.rs", 100, 80)],
@@ -704,11 +722,25 @@ fn unsorted_rows_are_a_hit() {
 
 #[test]
 fn none_without_note_is_a_hit() {
-    let text = format!("{HEADER}\na.rs\tnone\t\nb.rs\t101\tx\nc.rs\tnone\tx\nd.rs\t0\t\n");
+    let text = [
+        HEADER,
+        "a.rs\tnone\t",
+        "b.rs\t101\tx",
+        "c.rs\tnone\tx",
+        "d.rs\t0\t",
+        "e.rs\t+5\tx",
+        "f.rs\t05\tx",
+        "g.rs\t100\tx",
+    ]
+    .join("\n");
     let hits = check_form(&text);
-    assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(hits[0].starts_with("floors.tsv:2: C3 "), "{hits:?}");
-    assert!(hits[1].starts_with("floors.tsv:3: C3 "), "{hits:?}");
+    assert_eq!(hits.len(), 4, "{hits:?}");
+    for (hit, line) in hits.iter().zip([2, 3, 6, 7]) {
+        assert!(
+            hit.starts_with(&format!("floors.tsv:{line}: C3 ")),
+            "{hits:?}"
+        );
+    }
 }
 
 #[test]
@@ -721,6 +753,9 @@ fn measure_below_floor_is_a_hit() {
         )]
     );
     assert!(check_lcov(&[row(SAMPLE, None)], &[run_of(0)]).is_empty());
+    let near = [vec![record(SAMPLE_ABSOLUTE, 10_000, 8_596)]];
+    let hits = check_lcov(&[row(SAMPLE, Some(86))], &near);
+    assert!(hits[0].contains("measured 85.9 below floor 86"), "{hits:?}");
 }
 
 #[test]
