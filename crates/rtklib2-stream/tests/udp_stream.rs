@@ -220,3 +220,95 @@ fn udp_unused_directions_and_factory_guards() {
     }
 }
 
+#[test]
+fn udp_oversize_write_fails_without_sending() {
+    let socket = peer();
+    let mut output =
+        UdpClientStream::new("127.0.0.1", socket.local_addr().unwrap().port(), &options()).unwrap();
+    let payload = vec![0; 65_508]; // RFC 8085 section 1: IPv4 maximum is 65507.
+    let Err(Error::Io(first)) = output.write(&payload) else {
+        panic!("expected oversize error");
+    };
+    assert_eq!(first.kind(), ErrorKind::InvalidInput);
+    assert_eq!(first.to_string(), "UDP payload exceeds 65507 bytes");
+    assert_eq!(output.state(), StreamState::Error);
+    assert_eq!(
+        output.message().as_deref(),
+        Some("UDP payload exceeds 65507 bytes")
+    );
+    let Err(Error::Io(next)) = output.write(b"later") else {
+        panic!("expected kept error");
+    };
+    assert_eq!(next.kind(), first.kind());
+    assert_eq!(next.to_string(), first.to_string());
+    no_packet(&socket);
+}
+
+// Rust 1.89 UdpSocket bind/local_addr and socket Drop interface.
+#[test]
+fn udp_bind_failure_and_drop_release_port() {
+    let input = server();
+    let std::net::SocketAddr::V4(address) = input.local_addr().unwrap() else {
+        panic!("IPv4 bind");
+    };
+    let Err(Error::Open { path, error }) = UdpServerStream::bind(address) else {
+        panic!("expected occupied bind error");
+    };
+    assert_eq!(path, address.to_string());
+    assert_eq!(error.kind(), ErrorKind::AddrInUse);
+    drop(input);
+    assert_eq!(
+        UdpServerStream::bind(address)
+            .unwrap()
+            .local_addr()
+            .unwrap(),
+        std::net::SocketAddr::V4(address)
+    );
+}
+
+// Linux udp(7), Apple recvfrom(2), Winsock recvfrom Remarks: native short-buffer rule.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn udp_short_receive_buffer_uses_platform_rule() {
+    let mut input = server();
+    let source = peer();
+    source
+        .send_to(b"packet longer than four", input.local_addr().unwrap())
+        .unwrap();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert_eq!(read_before(&mut input, 4), Some(b"pack".to_vec()));
+        source
+            .send_to(b"next", input.local_addr().unwrap())
+            .unwrap();
+        assert_eq!(read_before(&mut input, 128), Some(b"next".to_vec()));
+        assert_eq!(input.read(&mut [0; 128]).unwrap(), 0);
+    }
+    #[cfg(windows)]
+    {
+        let deadline = Instant::now() + TIMEOUT;
+        let first = loop {
+            match input.read(&mut [0; 4]) {
+                Err(Error::Io(error)) => break error,
+                other => {
+                    assert!(
+                        matches!(other, Ok(0)),
+                        "expected native oversized-message error"
+                    );
+                    assert!(Instant::now() < deadline, "native error guard");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        };
+        // Winsock WSAEMSGSIZE, per recvfrom error table.
+        assert_eq!(first.raw_os_error(), Some(10040));
+        assert_ne!(first.kind(), ErrorKind::UnexpectedEof);
+        assert_eq!(input.state(), StreamState::Error);
+        let Err(Error::Io(next)) = input.read(&mut [0; 128]) else {
+            panic!("expected kept error");
+        };
+        assert_eq!(next.kind(), first.kind());
+        assert_eq!(next.to_string(), first.to_string());
+        assert_eq!(input.write(b"unused after failure").unwrap(), 0);
+    }
+}
