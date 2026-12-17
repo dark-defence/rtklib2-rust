@@ -832,6 +832,102 @@ mod tests {
     }
 
     #[test]
+    fn fragment_replay_keeps_metadata_mask_and_exact_suffix() {
+        use super::super::input::tests::epoch_frame;
+        use crate::ubx::Message;
+        use crate::ubx::nav_time::{NavTimeGps, tests::payload as nav_payload};
+
+        let frame = epoch_frame();
+        let pieces = [
+            Bytes(frame[..1].to_vec()),
+            Bytes(Vec::new()),
+            Bytes(frame[1..4].to_vec()),
+            Bytes(frame[4..].to_vec()),
+        ];
+        let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
+        let options = ConvertOptions::default();
+        let result = collect(&inputs, InputFormat::Ubx, &options).unwrap();
+        assert_eq!(result.with_data, [false, false, false, true]);
+        assert_eq!(result.replay_offsets, [Some(0); 4]);
+        assert_eq!(result.epochs[0].0, 3, "epoch belongs to discovery input");
+
+        // NAV time has no event but ends preceding search span; it is before -ts.
+        // NAV-TIMEGPS flags 3: src/rcv/ublox.c:581-584.
+        let nav = Frame::new(
+            NavTimeGps::CLASS,
+            NavTimeGps::ID,
+            nav_payload(10_000, 0, 2000, 3, 16),
+        )
+        .unwrap()
+        .to_bytes();
+        let first = Bytes([nav.clone(), frame[..4].to_vec()].concat());
+        let tail = Bytes(frame[4..].to_vec());
+        let mut options = options;
+        options.start = Some(Time::from_gps_week(2000, 345_600.0).unwrap());
+        let result = collect(&[&first, &tail], InputFormat::Ubx, &options).unwrap();
+        assert_eq!(result.with_data, [false, true]);
+        assert_eq!(result.replay_offsets, [Some(nav.len() as u64), Some(0)]);
+    }
+
+    #[test]
+    fn both_replays_reopen_first_and_middle_fragments() {
+        use super::super::input::tests::epoch_frame;
+        use super::super::write::{RinexOutputs, write_rinex};
+        use std::{cell::Cell, io};
+
+        struct ReopenInput {
+            bytes: Bytes,
+            opens: Cell<usize>,
+            fail_on: usize,
+        }
+        impl ConvertInput for ReopenInput {
+            fn name(&self) -> &str {
+                "read-only-fragment"
+            }
+            fn open(&self) -> io::Result<Box<dyn io::Read + '_>> {
+                self.opens.set(self.opens.get() + 1);
+                if self.opens.get() == self.fail_on {
+                    return Err(io::Error::other("fragment reopen failure"));
+                }
+                self.bytes.open()
+            }
+        }
+        let frame = epoch_frame();
+        for target in [0, 1] {
+            for supplied_position in [false, true] {
+                let pieces: Vec<_> = [&frame[..1], &frame[1..4], &frame[4..]]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, bytes)| ReopenInput {
+                        bytes: Bytes(bytes.to_vec()),
+                        opens: Cell::new(0),
+                        fail_on: if i == target { 2 } else { usize::MAX },
+                    })
+                    .collect();
+                let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
+                let mut options = ConvertOptions::default();
+                options.header.approx_position = supplied_position.then_some([1.0; 3]);
+                let result = scan(&inputs, InputFormat::Ubx, &options);
+                if supplied_position {
+                    let result = result.unwrap();
+                    assert_eq!(pieces[target].opens.get(), 1, "approximation skipped");
+                    let mut outputs = RinexOutputs::new();
+                    assert!(matches!(
+                        write_rinex(&inputs, &result, &mut outputs),
+                        Err(Error::Io(_))
+                    ));
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::Io(_))),
+                        "approximation reopens fragment"
+                    );
+                }
+                assert_eq!(pieces[target].opens.get(), 2);
+            }
+        }
+    }
+
+    #[test]
     fn scan_refuses_an_option_word_of_c() {
         use std::cell::Cell;
 
