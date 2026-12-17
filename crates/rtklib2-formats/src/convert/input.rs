@@ -300,13 +300,13 @@ impl<'a> InputStream<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ubx::rawx::tests::{meas, payload, rawx};
     use crate::ubx::{Frame, Message, rawx::Rawx};
 
     /// An input over bytes in memory.
-    struct Bytes(Vec<u8>);
+    pub(crate) struct Bytes(pub(crate) Vec<u8>);
 
     impl ConvertInput for Bytes {
         fn name(&self) -> &str {
@@ -319,7 +319,7 @@ mod tests {
     }
 
     /// A frame of UBX-RXM-RAWX with one satellite: it gives one epoch event.
-    fn epoch_frame() -> Vec<u8> {
+    pub(crate) fn epoch_frame() -> Vec<u8> {
         let message = rawx(1, vec![meas(0, 5)]);
         Frame::new(Rawx::CLASS, Rawx::ID, payload(&message))
             .unwrap()
@@ -354,4 +354,141 @@ mod tests {
         stream.open(&second, 1, 0).unwrap();
         assert!(stream.next().unwrap().is_some());
     }
+
+    /// Read-only source with bounded chunks and deterministic I/O faults.
+    pub(crate) struct ReadInput {
+        bytes: Vec<u8>,
+        chunk: usize,
+        interrupt: bool,
+        pub(crate) error_after: Option<usize>,
+        open_error: bool,
+    }
+
+    struct TestReader<'a> {
+        input: &'a ReadInput,
+        read: usize,
+        interrupted: bool,
+    }
+
+    impl Read for TestReader<'_> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.input.interrupt && !self.interrupted {
+                self.interrupted = true;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if self.input.error_after.is_some_and(|n| self.read >= n) {
+                return Err(io::Error::other("test read failure"));
+            }
+            let count = out
+                .len()
+                .min(self.input.chunk)
+                .min(self.input.bytes.len() - self.read);
+            out[..count].copy_from_slice(&self.input.bytes[self.read..self.read + count]);
+            self.read += count;
+            Ok(count)
+        }
+    }
+
+    impl ConvertInput for ReadInput {
+        fn name(&self) -> &str {
+            "read-only"
+        }
+
+        fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+            if self.open_error {
+                return Err(io::Error::other("test open failure"));
+            }
+            Ok(Box::new(TestReader {
+                input: self,
+                read: 0,
+                interrupted: false,
+            }))
+        }
+    }
+
+    pub(crate) fn read_input(bytes: Vec<u8>, chunk: usize) -> ReadInput {
+        ReadInput {
+            bytes,
+            chunk,
+            interrupt: false,
+            error_after: None,
+            open_error: false,
+        }
+    }
+
+    #[test]
+    fn natural_eof_keeps_header_body_and_checksum_fragments() {
+        let frame = epoch_frame();
+        let options = ConvertOptions::default();
+        for cut in 1..frame.len() {
+            let first = Bytes(frame[..cut].to_vec());
+            let second = Bytes(frame[cut..].to_vec());
+            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            stream.open(&first, 0, 0).unwrap();
+            assert!(stream.next().unwrap().is_none(), "cut {cut}");
+            stream.close();
+            stream.open(&second, 1, 0).unwrap();
+            assert_eq!(stream.next().unwrap().unwrap().len(), 1, "cut {cut}");
+            assert_eq!(stream.frame_origin(), Some((0, 0)), "cut {cut}");
+        }
+        let pieces: Vec<_> = frame.iter().map(|b| Bytes(vec![*b])).collect();
+        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        for (index, piece) in pieces.iter().enumerate() {
+            stream.open(piece, index, 0).unwrap();
+            assert_eq!(stream.next().unwrap().is_some(), index + 1 == pieces.len());
+            stream.close();
+        }
+    }
+
+    #[test]
+    fn replay_gap_and_offset_drop_old_framing() {
+        let options = ConvertOptions::default();
+        let frame = epoch_frame();
+        let first = Bytes(frame[..4].to_vec());
+        for (index, offset) in [(2, 0), (1, 1)] {
+            let tail = Bytes([vec![0; offset], frame[4..].to_vec()].concat());
+            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            stream.open(&first, 0, 0).unwrap();
+            assert!(stream.next().unwrap().is_none());
+            stream.close();
+            stream.open(&tail, index, offset as u64).unwrap();
+            assert!(
+                stream.next().unwrap().is_none(),
+                "index {index} offset {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn replay_discard_uses_read_and_propagates_failures() {
+        let options = ConvertOptions::default();
+        let mut input = read_input([vec![0; 9], epoch_frame()].concat(), 1);
+        input.interrupt = true;
+        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        stream.open(&input, 0, 9).unwrap();
+        assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+        assert_eq!(stream.frame_origin(), Some((0, 9)));
+        let mut short = read_input(vec![0; 2], 1);
+        for (open_error, error_after, kind) in [
+            (true, None, io::ErrorKind::Other),
+            (false, Some(1), io::ErrorKind::Other),
+            (false, None, io::ErrorKind::UnexpectedEof),
+        ] {
+            short.open_error = open_error;
+            short.error_after = error_after;
+            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            assert_eq!(stream.open(&short, 0, 3).unwrap_err().kind(), kind);
+        }
+    }
+
+    #[test]
+    fn byte_coordinate_overflow_is_an_io_error() {
+        let input = Bytes(vec![0]);
+        let options = ConvertOptions::default();
+        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        stream.open(&input, 0, 0).unwrap();
+        stream.pushed = u64::MAX;
+        assert_eq!(stream.next().unwrap_err().kind(), io::ErrorKind::Other);
+    }
+
 }
