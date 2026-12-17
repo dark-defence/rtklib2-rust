@@ -840,6 +840,94 @@ fn distinct_output_controls_equal_c() {
     }
 }
 
+#[test]
+fn preparation_open_failure_preserves_existing_output() {
+    let dir = TempDir::new("convbin_prepare_open_error");
+    let original = copy_public_input(&dir, "log.ubx");
+    std::fs::write(dir.file("old.obs"), b"sentinel").unwrap();
+    std::fs::write(dir.file("file"), b"blocker").unwrap();
+    let lines = [
+        "input file  : log.ubx (u-blox UBX)",
+        "->rinex obs : old.obs",
+        "->rinex nav : file/x.nav",
+        "->rinex gnav: later/x.gnav",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        run_convbin(
+            &[
+                "-r",
+                "ubx",
+                "-o",
+                "old.obs",
+                "-n",
+                "file/x.nav",
+                "-g",
+                "later/x.gnav",
+                "log.ubx"
+            ],
+            &dir.0
+        ),
+        (
+            Some(1),
+            String::new(),
+            expected_stderr(&lines, "file open error: file/x.nav")
+        )
+    );
+    assert_eq!(std::fs::read(dir.file("old.obs")).unwrap(), b"sentinel");
+    assert_eq!(std::fs::read(dir.file("file")).unwrap(), b"blocker");
+    assert_eq!(names_in(&dir.0), ["file", "log.ubx", "old.obs"]);
+    assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+}
+
+#[test]
+fn final_open_failure_removes_later_reservations() {
+    for existing in [false, true] {
+        let dir = TempDir::new(&format!("convbin_final_open_error_{existing}"));
+        let original = copy_public_input(&dir, "log.ubx");
+        std::fs::create_dir(dir.file("blocked")).unwrap();
+        std::fs::write(dir.file("blocked/sentinel"), b"keep").unwrap();
+        if existing {
+            std::fs::write(dir.file("ok.obs"), b"sentinel").unwrap();
+        }
+        let lines = [
+            "input file  : log.ubx (u-blox UBX)",
+            "->rinex obs : ok.obs",
+            "->rinex nav : blocked",
+            "->rinex gnav: later/x.gnav",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            run_convbin(
+                &[
+                    "-r",
+                    "ubx",
+                    "-o",
+                    "ok.obs",
+                    "-n",
+                    "blocked",
+                    "-g",
+                    "later/x.gnav",
+                    "log.ubx"
+                ],
+                &dir.0
+            ),
+            (
+                Some(1),
+                String::new(),
+                expected_stderr(&lines, "file open error: blocked")
+            )
+        );
+        assert!(std::fs::read(dir.file("ok.obs")).unwrap().is_empty());
+        assert_eq!(
+            std::fs::read(dir.file("blocked/sentinel")).unwrap(),
+            b"keep"
+        );
+        assert_eq!(names_in(&dir.0), ["blocked", "log.ubx", "ok.obs"]);
+        assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+    }
+}
+
 /// C runs er1 to er5: exact error bytes and no output files.
 #[test]
 fn errors_equal_c() {
