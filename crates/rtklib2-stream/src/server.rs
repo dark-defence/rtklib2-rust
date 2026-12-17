@@ -2924,4 +2924,122 @@ mod tests {
         assert_eq!(tag.len(), ENCODED_HEADER_LEN);
     }
 
+    #[derive(Default)]
+    struct UdpProbe {
+        accepted: Mutex<Vec<Vec<u8>>>,
+        attempts: AtomicUsize,
+        budgets: AtomicUsize,
+    }
+
+    /// Scripted socket uses production UDP transaction; only clock and I/O differ.
+    struct ScriptedUdp {
+        output: crate::udp::test_support::Output,
+        probe: Arc<UdpProbe>,
+        expire: VecDeque<bool>,
+        stop_on_send: Option<Arc<StopSignal>>,
+    }
+
+    impl ByteStream for ScriptedUdp {
+        fn read(&mut self, _buffer: &mut [u8]) -> Result<usize, Error> {
+            Ok(0)
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+            let expire = self.expire.pop_front().expect("extra UDP packet budget");
+            self.probe.budgets.fetch_add(1, Ordering::SeqCst);
+            let now = std::cell::Cell::new(Instant::now());
+            let deadline = now.get() + Duration::from_millis(25);
+            self.output.write_before(
+                bytes,
+                deadline,
+                |payload| {
+                    assert!(now.get() < deadline, "UDP attempt after original deadline");
+                    assert_eq!(payload, bytes);
+                    self.probe.attempts.fetch_add(1, Ordering::SeqCst);
+                    if let Some(stop) = &self.stop_on_send {
+                        stop.set(Instant::now(), Duration::ZERO);
+                    }
+                    if expire {
+                        Err(std::io::ErrorKind::WouldBlock.into())
+                    } else {
+                        self.probe.accepted.lock().unwrap().push(payload.to_vec());
+                        Ok(payload.len())
+                    }
+                },
+                || now.get(),
+                |pause| {
+                    assert!(pause <= deadline.saturating_duration_since(now.get()));
+                    now.set(now.get() + pause);
+                },
+            )
+        }
+
+        fn state(&self) -> StreamState {
+            self.output.state()
+        }
+        fn message(&self) -> Option<String> {
+            self.output.message()
+        }
+    }
+
+    fn scripted_udp(expire: impl IntoIterator<Item = bool>) -> (ScriptedUdp, Arc<UdpProbe>) {
+        let probe = Arc::new(UdpProbe::default());
+        (
+            ScriptedUdp {
+                output: crate::udp::test_support::Output::default(),
+                probe: Arc::clone(&probe),
+                expire: expire.into_iter().collect(),
+                stop_on_send: None,
+            },
+            probe,
+        )
+    }
+
+    // Packet expiry loses one whole block, including with a file-input queue.
+    #[test]
+    fn udp_timeout_worker_counts_once_and_continues() {
+        let a = b"lost A";
+        let b = b"accepted second B";
+        let (input, input_probe) = test_stream();
+        let (output, probe) = scripted_udp([false, true, false]);
+        let output_path = parse_stream("udpcli://127.0.0.1:9", Direction::Output)
+            .unwrap()
+            .0;
+        let mut config =
+            ServerConfig::new(spec("file://input"), vec![StreamSpec::new(output_path)]);
+        config.options.timeout = Some(Duration::from_secs(1));
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![Box::new(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        input_probe.give(a);
+        wait_until("A accounted", || {
+            let status = server.status();
+            status.streams[1].bytes_written + status.streams[1].dropped == a.len() as u64
+        });
+        let after_a = server.status();
+        assert_eq!(after_a.streams[1].bytes_written, 0);
+        assert_eq!(after_a.streams[1].dropped, a.len() as u64);
+        input_probe.give(b);
+        wait_until("both blocks accounted", || {
+            let status = server.status();
+            status.streams[1].bytes_written + status.streams[1].dropped
+                == (a.len() + b.len()) as u64
+        });
+        let status = server.stop();
+        assert_eq!(status.streams[0].bytes_read, (a.len() + b.len()) as u64);
+        assert_eq!(status.streams[1].bytes_written, b.len() as u64);
+        assert_eq!(status.streams[1].dropped, a.len() as u64);
+        assert_ne!(after_a.streams[1].state, StreamState::Error);
+        assert_eq!(after_a.streams[1].message.as_deref(), Some("write timeout"));
+        assert_ne!(status.streams[1].state, StreamState::Error);
+        assert_eq!(status.streams[1].message, None);
+        assert_eq!(*probe.accepted.lock().unwrap(), [Vec::new(), b.to_vec()]);
+        assert_eq!(probe.budgets.load(Ordering::SeqCst), 3);
+        assert_sums(&status, None);
+    }
+
 }

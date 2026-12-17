@@ -294,6 +294,36 @@ impl ByteStream for UdpClientStream {
     }
 }
 
+/// Crate-local test bridge to the production transaction and status lifecycle.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    #[derive(Default)]
+    pub(crate) struct Output(Status);
+
+    impl Output {
+        pub(crate) fn write_before(
+            &mut self,
+            bytes: &[u8],
+            deadline: Instant,
+            send: impl FnMut(&[u8]) -> io::Result<usize>,
+            now: impl FnMut() -> Instant,
+            wait: impl FnMut(Duration),
+        ) -> Result<usize, Error> {
+            self.0.write_before(bytes, || Ok(deadline), send, now, wait)
+        }
+
+        pub(crate) fn state(&self) -> StreamState {
+            self.0.state()
+        }
+
+        pub(crate) fn message(&self) -> Option<String> {
+            self.0.message()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +362,7 @@ mod tests {
                 bytes,
                 || Ok(self.deadline.get()),
                 |bytes| {
+                    assert!(!self.final_send.get(), "send after accepted UDP packet");
                     assert!(
                         self.now.get() < self.deadline.get(),
                         "attempt after original deadline"
