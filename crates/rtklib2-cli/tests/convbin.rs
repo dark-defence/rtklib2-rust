@@ -928,6 +928,109 @@ fn final_open_failure_removes_later_reservations() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_output_paths_follow_the_same_identity_rules() {
+    use std::os::unix::fs::symlink;
+    for (name, first, second) in [
+        ("case", "link/x.obs", "target/X.OBS"),
+        ("unicode", "link/\u{e9}.obs", "target/e\u{301}.obs"),
+        ("distinct", "link/x.obs", "target/y.nav"),
+    ] {
+        let dir = TempDir::new(&format!("convbin_folder_link_{name}"));
+        for prefix in ["", "oracle/"] {
+            std::fs::create_dir_all(dir.file(&format!("{prefix}target"))).unwrap();
+            symlink("target", dir.file(&format!("{prefix}link"))).unwrap();
+        }
+        std::fs::write(dir.file("target/sentinel"), b"keep").unwrap();
+        let alias = output_names_alias(&dir, first, second);
+        check_output_pair(&dir, first, second, alias);
+        assert!(
+            std::fs::symlink_metadata(dir.file("link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(dir.file("target/sentinel")).unwrap(), b"keep");
+        if alias {
+            assert_eq!(names_in(&dir.file("target")), ["sentinel"]);
+        }
+    }
+    for (name, observation, navigation, target) in [
+        ("leaf", "obs-link", "y.nav", "target.obs"),
+        (
+            "later_leaf",
+            "missing/early.obs",
+            "nav-link",
+            "missing/target.nav",
+        ),
+    ] {
+        let dir = TempDir::new(&format!("convbin_leaf_link_{name}"));
+        let link = if name == "leaf" {
+            "obs-link"
+        } else {
+            "nav-link"
+        };
+        symlink(target, dir.file(link)).unwrap();
+        check_output_pair(&dir, observation, navigation, false);
+        assert!(
+            std::fs::symlink_metadata(dir.file(link))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(dir.file(target).is_file());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_link_target_parents_are_not_created() {
+    use std::os::unix::fs::symlink;
+    for (name, target) in [
+        ("deep", "missing/target.obs"),
+        ("up", "missing/../target.obs"),
+    ] {
+        let dir = TempDir::new(&format!("convbin_dangling_{name}"));
+        let original = copy_public_input(&dir, "log.ubx");
+        symlink(target, dir.file("obs-link")).unwrap();
+        let lines = [
+            "input file  : log.ubx (u-blox UBX)",
+            "->rinex obs : obs-link",
+            "->rinex nav : later/y.nav",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            run_convbin(
+                &[
+                    "-r",
+                    "ubx",
+                    "-o",
+                    "obs-link",
+                    "-n",
+                    "later/y.nav",
+                    "log.ubx"
+                ],
+                &dir.0
+            ),
+            (
+                Some(1),
+                String::new(),
+                expected_stderr(&lines, "file open error: obs-link")
+            )
+        );
+        assert!(!dir.file("missing").exists() && !dir.file("later").exists());
+        assert!(!dir.file("target.obs").exists());
+        assert!(
+            std::fs::symlink_metadata(dir.file("obs-link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+    }
+}
+
 /// C runs er1 to er5: exact error bytes and no output files.
 #[test]
 fn errors_equal_c() {
