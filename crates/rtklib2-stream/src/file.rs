@@ -1041,6 +1041,100 @@ mod tests {
         matches!(id, Some(FileId::Existing(_)))
     }
 
+    /// File constructions and standard open/seek behavior supply these properties;
+    /// C has no reservation check.
+    #[test]
+    fn distinct_outputs_keep_slots_and_reserved_handles() {
+        use std::io::{Seek, SeekFrom};
+        let dir = Temp::new("prepared-handles");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let new = dir.0.join("new").to_str().unwrap().to_owned();
+        let old = dir.0.join("old").to_str().unwrap().to_owned();
+        std::fs::write(&old, b"sentinel").unwrap();
+        let names = [new.as_str(), "", old.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        prepared.reserve().unwrap();
+        assert!(std::fs::read(&new).unwrap().is_empty());
+        assert_eq!(std::fs::read(&old).unwrap(), b"sentinel");
+        assert!(prepared.files[1].is_none() && prepared.files[2].is_none());
+        prepared.files[0]
+            .as_mut()
+            .unwrap()
+            .seek(SeekFrom::Start(7))
+            .unwrap();
+        prepared.open_existing().unwrap();
+        assert_eq!(
+            prepared.files[0]
+                .as_mut()
+                .unwrap()
+                .stream_position()
+                .unwrap(),
+            7
+        );
+        assert!(std::fs::read(&old).unwrap().is_empty());
+        drop(prepared);
+        let mut files = create_distinct_outputs(&[], &names).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(files[1].is_none());
+        files[0].as_mut().unwrap().write_all(b"new").unwrap();
+        files[2].as_mut().unwrap().write_all(b"old").unwrap();
+        assert_eq!(std::fs::read(&new).unwrap(), b"new");
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    }
+
+    #[test]
+    fn distinct_outputs_report_slot_indexes_without_creation() {
+        let dir = Temp::new("prepared-indexes");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let input = dir.0.join("input").to_str().unwrap().to_owned();
+        let fresh = dir.0.join("fresh").to_str().unwrap().to_owned();
+        std::fs::write(&input, b"input").unwrap();
+        let error = create_distinct_outputs(&[&input], &[&fresh, "", &input]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::InputAlias {
+                input: 0,
+                output: 2
+            }
+        ));
+        assert!(error.cleanup.is_empty() && !Path::new(&fresh).exists());
+        let error = create_distinct_outputs(&[], &["", &fresh, &fresh]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::OutputAlias {
+                first: 1,
+                second: 2
+            }
+        ));
+        assert!(error.cleanup.is_empty() && !Path::new(&fresh).exists());
+        assert_eq!(std::fs::read(&input).unwrap(), b"input");
+    }
+
+    #[test]
+    fn distinct_outputs_retain_earlier_new_files_on_open_error() {
+        let dir = Temp::new("prepared-open-error");
+        std::fs::create_dir_all(dir.0.join("blocked")).unwrap();
+        let early = dir.0.join("early").to_str().unwrap().to_owned();
+        let blocked = dir.0.join("blocked").to_str().unwrap().to_owned();
+        let late = dir.0.join("later/file").to_str().unwrap().to_owned();
+        let error = create_distinct_outputs(&[], &[&early, &blocked, &late]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::Open { output: 1, .. }
+        ));
+        assert!(error.cleanup.is_empty());
+        assert!(std::fs::read(&early).unwrap().is_empty());
+        assert!(!dir.0.join("later").exists());
+        std::fs::write(&early, b"sentinel").unwrap();
+        let invalid = dir.0.join("early/child").to_str().unwrap().to_owned();
+        let error = create_distinct_outputs(&[], &[&early, &invalid]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::Open { output: 1, .. }
+        ));
+        assert_eq!(std::fs::read(&early).unwrap(), b"sentinel");
+    }
+
     #[test]
     fn same_file_compares_the_file_itself() {
         let dir = Temp::new("same-file");
