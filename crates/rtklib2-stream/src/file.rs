@@ -1,26 +1,30 @@
-//! A plain file as a byte stream.
+//! A file as a byte stream.
 //!
-//! Port of the plain-file part of C `openfile_`, `readfile`, `writefile` and
-//! `statefile` (`src/stream.c` lines 591-676, 817-886, 888-960 and 786). The file
-//! options (time tag file, start, speed, swap) and path keywords are not ported yet:
-//! C also removes an old `<path>.tag` file when it opens a file for output without
-//! `::T` (lines 669-674), and the port does not yet. Known differences from C: KD-S4
-//! and KD-S9 in the [module documentation of `stream`](crate::stream).
+//! Port of C `openfile_`, `readfile`, `writefile` and `statefile` (`src/stream.c`
+//! lines 591-676, 817-886, 888-960 and 786). A path of a stream has the keywords of
+//! the time of its open (line 613). An output file made from a parsed path has the file
+//! options of its output side: the time tag file (`::T`, `::P=`) and the removal of an
+//! old tag file; that code is in the module `file_write`. Known differences from C:
+//! KD-S4, KD-S9 and KD-S13 in the [module documentation of `stream`](crate::stream).
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+use rtklib2_core::time::Time;
+use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
+
 use crate::Error;
-use crate::path::Direction;
+use crate::file_write::OutputFile;
+use crate::path::{Direction, FilePath};
 use crate::read_result::map_read_result;
-use crate::stream::{Activity, ByteStream, Failure, StreamState};
+use crate::stream::{Activity, ByteStream, Failure, StreamOptions, StreamState};
 
 /// Message at the end of a file (C `readfile` line 882 sets `end`; KD-S4).
 const END_TEXT: &str = "end of file";
 
-/// A plain file, open for reading or for writing.
+/// A file, open for reading or for writing.
 ///
 /// At its end a read gives `Ok(0)`, the state stays `Connected` (`Active` within 200 ms
 /// of data) and the message is `end of file` (C `readfile`, `src/stream.c` lines
@@ -30,11 +34,44 @@ const END_TEXT: &str = "end of file";
 /// holds them.
 #[derive(Debug)]
 pub struct FileStream {
-    file: File,
+    handle: Handle,
     direction: Direction,
     activity: Activity,
     failure: Failure,
     at_end: bool,
+}
+
+/// The open file of a stream.
+#[derive(Debug)]
+enum Handle {
+    /// A file with no file option.
+    Plain(File),
+    /// An output file with path keywords and file options.
+    Output(OutputFile),
+}
+
+/// The name of a file at its open: `path` with the time keywords of `keyword_time` (C
+/// `reppath`, `src/stream.c` line 613). `%r` and `%b` stay as they are (empty rover and
+/// base, `src/rtkcmn.c` lines 3520-3521). C takes no time whose whole seconds are 0
+/// (line 3522): then the name is the text of `path`, also with time keywords (lines
+/// 3517 and 3543-3548; line 613 of `src/stream.c` does not test the result).
+pub(crate) fn open_name(path: &str, keyword_time: Time) -> String {
+    let mut values = KeywordValues::default();
+    values.time = (keyword_time.secs() != 0).then_some(keyword_time);
+    // With no time only a time keyword gives an error; C then keeps the text.
+    replace_keywords(path, &values).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Makes the folder of `path` when it is missing, then makes the file or empties an old
+/// one (C `createdir` and `fopen` with mode `wb`, `src/stream.c` lines 616-621).
+pub(crate) fn create_with_folder(path: &str) -> io::Result<File> {
+    if let Some(folder) = Path::new(path).parent() {
+        // The parent of a bare file name is empty: nothing to make.
+        if !folder.as_os_str().is_empty() {
+            std::fs::create_dir_all(folder)?;
+        }
+    }
+    File::create(path)
 }
 
 impl FileStream {
@@ -42,8 +79,9 @@ impl FileStream {
     /// makes the folder of the file when it is missing (C `createdir`, lines 616-618),
     /// then makes the file or empties an old one (C `fopen` mode `wb`, line 619).
     ///
-    /// Path keywords are not replaced and an old `.tag` file is not removed yet (C
-    /// lines 613, 669-674).
+    /// Path keywords are not replaced and no `.tag` file is touched. C removes an old
+    /// `<path>.tag` of every output without `::T` (lines 669-674); the open of
+    /// [`open_stream`](crate::stream::open_stream) does that too.
     ///
     /// # Errors
     ///
@@ -56,23 +94,47 @@ impl FileStream {
         };
         let file = match direction {
             Direction::Input => File::open(path).map_err(open_error)?,
+            Direction::Output => create_with_folder(path).map_err(open_error)?,
+        };
+        Ok(FileStream::new(Handle::Plain(file), direction))
+    }
+
+    /// Opens the file of a parsed path with its file options (C `openfile_`,
+    /// `src/stream.c` lines 591-676). The name has the keywords of `keyword_time` (GPS
+    /// time). An output gets its time tag file and removes an old one (see
+    /// `OutputFile::open`); its tick and time come from `options.clock`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Open`] with the file name when the folder or the file cannot be made or
+    /// opened, and with the name of the tag file when that cannot be made or written.
+    pub(crate) fn open_with(
+        file: &FilePath,
+        direction: Direction,
+        options: &StreamOptions,
+        keyword_time: Time,
+    ) -> Result<FileStream, Error> {
+        let handle = match direction {
+            Direction::Input => {
+                let name = open_name(&file.path, keyword_time);
+                let input = File::open(&name).map_err(|error| Error::Open { path: name, error })?;
+                Handle::Plain(input)
+            }
             Direction::Output => {
-                if let Some(folder) = Path::new(path).parent() {
-                    // The parent of a bare file name is empty: nothing to make.
-                    if !folder.as_os_str().is_empty() {
-                        std::fs::create_dir_all(folder).map_err(open_error)?;
-                    }
-                }
-                File::create(path).map_err(open_error)?
+                Handle::Output(OutputFile::open(file, &options.clock, keyword_time)?)
             }
         };
-        Ok(FileStream {
-            file,
+        Ok(FileStream::new(handle, direction))
+    }
+
+    fn new(handle: Handle, direction: Direction) -> FileStream {
+        FileStream {
+            handle,
             direction,
             activity: Activity::default(),
             failure: Failure::default(),
             at_end: false,
-        })
+        }
     }
 }
 
@@ -202,7 +264,10 @@ impl ByteStream for FileStream {
         if self.at_end {
             return Ok(0);
         }
-        match map_read_result(buffer.len(), self.file.read(buffer), END_TEXT) {
+        let Handle::Plain(file) = &mut self.handle else {
+            return Ok(0);
+        };
+        match map_read_result(buffer.len(), file.read(buffer), END_TEXT) {
             Ok(count) => {
                 self.activity.moved(count);
                 Ok(count)
@@ -222,10 +287,14 @@ impl ByteStream for FileStream {
             return Ok(0);
         }
         self.failure.check()?;
-        match self.file.write_all(bytes) {
-            Ok(()) => {
-                self.activity.moved(bytes.len());
-                Ok(bytes.len())
+        let written = match &mut self.handle {
+            Handle::Plain(file) => file.write_all(bytes).map(|()| bytes.len()),
+            Handle::Output(output) => output.write(bytes),
+        };
+        match written {
+            Ok(count) => {
+                self.activity.moved(count);
+                Ok(count)
             }
             Err(error) => Err(self.failure.keep(Error::Io(error))),
         }
@@ -253,6 +322,17 @@ mod tests {
 
     use super::*;
     use crate::stream::test_support::{Temp, assert_active_since};
+
+    // C `reppath` (`src/rtkcmn.c` lines 3517-3548) takes no time whose whole seconds
+    // are 0 and keeps the text of the path; one second later the keywords take 1970.
+    #[test]
+    fn open_name_keeps_the_text_at_time_zero() {
+        let zero = Time::from_parts(0, 0.5).unwrap();
+        assert_eq!(open_name("a_%Y.ubx", zero), "a_%Y.ubx");
+        assert_eq!(open_name("a_%r.ubx", zero), "a_%r.ubx");
+        let one = Time::from_parts(1, 0.0).unwrap();
+        assert_eq!(open_name("a_%Y.ubx", one), "a_1970.ubx");
+    }
 
     /// Made-up bytes with no repeat of a short period.
     fn sample(len: usize) -> Vec<u8> {

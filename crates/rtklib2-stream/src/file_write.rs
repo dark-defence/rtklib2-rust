@@ -1,0 +1,341 @@
+//! The output side of a file stream: the file name with keywords, the folder, the
+//! removal of an old time tag file and the time tag file.
+//!
+//! Port of the write side of C `openfile_` and of `writefile` (`src/stream.c` lines
+//! 591-676 and 888-960). C also swaps the output file at an interval; the port does
+//! not (the path option `::S` is refused by [`open_stream`](crate::stream::open_stream)).
+//! A failed write gives `Err` and the stream keeps it, and a position past 2 GiB is
+//! written on every system as C writes it where `long` has 64 bits (KD-S9 and KD-S13 of
+//! [`stream`](crate::stream)).
+
+use std::fs::File;
+use std::io::{self, Write};
+
+use rtklib2_core::time::Time;
+use rtklib2_formats::timetag::{PositionSize, TagHeader, TagRecord, encode_header, encode_record};
+
+use crate::Error;
+use crate::clock::Clock;
+use crate::file::{create_with_folder, open_name};
+use crate::path::FilePath;
+
+/// The program name in the header of a time tag file (C `VER_RTKLIB`,
+/// `src/rtklib.h` line 79).
+const TAG_PROGRAM: &str = "EX";
+
+/// The value of `::P=` that gives a 4 byte position; every other value is 8 bytes (C
+/// `size_fpos`, `src/stream.c` lines 710 and 934).
+const FOUR_BYTE_POSITION: u8 = 4;
+
+/// An output file that is open: its data file, its time tag file when it has one, and
+/// the tick of the open.
+#[derive(Debug)]
+pub(crate) struct OutputFile {
+    data: File,
+    tag: Option<TagFile>,
+    /// The tick at the open (C `file->tick`, `src/stream.c` line 603).
+    open_tick: u32,
+    /// The bytes written to the data file (C `ftell`, line 922).
+    position: u64,
+    clock: Clock,
+}
+
+/// The time tag file of an output file.
+#[derive(Debug)]
+struct TagFile {
+    file: File,
+    size: PositionSize,
+}
+
+impl TagFile {
+    /// Writes the record of one write: the tick since the open and the position after
+    /// the write (C lines 932-942).
+    fn record(&mut self, tick: u32, position: u64) -> io::Result<()> {
+        let record = TagRecord {
+            tick,
+            position: tag_position(position, self.size),
+        };
+        let mut bytes = Vec::with_capacity(self.size.record_len());
+        // The position fits `size` after the cut, so there is no error.
+        encode_record(record, self.size, &mut bytes).map_err(io::Error::other)?;
+        self.file.write_all(&bytes)
+    }
+}
+
+/// The position as a record holds it: C cuts it to 4 bytes with a cast (`src/stream.c`
+/// line 935), also past 4 GiB.
+fn tag_position(position: u64, size: PositionSize) -> u64 {
+    match size {
+        PositionSize::Four => u64::from(position as u32),
+        PositionSize::Eight => position,
+    }
+}
+
+impl OutputFile {
+    /// Opens the output file of `file` (C `openfile_`, `src/stream.c` lines 613-624,
+    /// 669-674).
+    ///
+    /// The name is `file.path` with the keywords of `keyword_time` (GPS time; line 613).
+    /// The folder of the file is made and the file is made or emptied. With `::T` the
+    /// file `<name>.tag` is made and gets its header: the program name, the tick of
+    /// `clock` and its time in GPS time (lines 602-603, 632-662). Without `::T` an old
+    /// `<name>.tag` file is removed when it exists. C removes it only when it can open
+    /// it for reading (lines 669-674); here it is removed also when it cannot be read,
+    /// and a folder of that name stays, where C may remove an empty one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Open`] with the file name when the folder or the file cannot be made,
+    /// and with the name of the tag file when that cannot be made or written (C
+    /// `tag open error`, line 633).
+    pub(crate) fn open(
+        file: &FilePath,
+        clock: &Clock,
+        keyword_time: Time,
+    ) -> Result<OutputFile, Error> {
+        let header_time = clock.now().utc_to_gps();
+        let open_tick = clock.tick();
+        let name = open_name(&file.path, keyword_time);
+        let data = create_with_folder(&name).map_err(|error| Error::Open {
+            path: name.clone(),
+            error,
+        })?;
+        let tag_path = format!("{name}.tag");
+        let tag = if file.time_tag {
+            let tag_error = |error| Error::Open {
+                path: tag_path.clone(),
+                error,
+            };
+            let mut tag_file = File::create(&tag_path).map_err(tag_error)?;
+            let header = TagHeader::new(TAG_PROGRAM.to_owned(), open_tick, header_time);
+            tag_file
+                .write_all(&encode_header(&header))
+                .map_err(tag_error)?;
+            let size = if file.tag_position_bytes == FOUR_BYTE_POSITION {
+                PositionSize::Four
+            } else {
+                PositionSize::Eight
+            };
+            Some(TagFile {
+                file: tag_file,
+                size,
+            })
+        } else {
+            // C opens the file and removes it; a missing file is the usual case.
+            let _ = std::fs::remove_file(&tag_path);
+            None
+        };
+        Ok(OutputFile {
+            data,
+            tag,
+            open_tick,
+            position: 0,
+            clock: clock.clone(),
+        })
+    }
+
+    /// Writes `bytes` to the data file and gives their count. With a time tag file it
+    /// adds one record, also for 0 bytes (C `writefile`, lines 921-942).
+    ///
+    /// # Errors
+    ///
+    /// The error of the data file or of the tag file. A part of the bytes may be written
+    /// before it.
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // C takes the tick before the write (line 892).
+        let tick = self.clock.tick();
+        self.data.write_all(bytes)?;
+        self.position += bytes.len() as u64;
+        if let Some(tag) = &mut self.tag {
+            tag.record(tick.wrapping_sub(self.open_tick), self.position)?;
+        }
+        Ok(bytes.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use rtklib2_formats::timetag::{ENCODED_HEADER_LEN, decode_header, decode_record};
+
+    use super::*;
+    use crate::path::parse_file_path;
+    use crate::stream::test_support::Temp;
+
+    /// The public UBX log of the C runs of `str2str` (`testdata/reference/commands.txt`,
+    /// section 21, run f1).
+    fn log() -> Vec<u8> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/stream/ubx_20080526.ubx");
+        std::fs::read(path).expect("log")
+    }
+
+    /// The GPS time 2008/05/26 05:59:24.599 as seconds since 1970 and a fraction: the
+    /// start time of the made-up time tag file `testdata/stream/ubx_20080526.ubx.tag`
+    /// (`testdata/reference/commands.txt`, section 21), which runs f2 and f3 replay.
+    const GPS_SECS: i64 = 1_211_781_564;
+    const GPS_FRAC: f64 = 0.599;
+
+    /// A manual clock whose GPS time is `gps()`, and its tick.
+    fn clock(tick: u32) -> Clock {
+        Clock::manual(gps().gps_to_utc(), tick)
+    }
+
+    fn gps() -> Time {
+        Time::from_parts(GPS_SECS, GPS_FRAC).expect("time")
+    }
+
+    /// Opens `<folder>/<text>`, a file path with its `::` options.
+    fn open(folder: &Path, text: &str, clock: &Clock) -> OutputFile {
+        let file = parse_file_path(&format!("{}/{text}", folder.display())).expect(text);
+        OutputFile::open(&file, clock, gps()).expect(text)
+    }
+
+    /// The records of a time tag file after its header: tick and position.
+    fn records(tag: &[u8], size: PositionSize) -> Vec<(u32, u64)> {
+        tag[ENCODED_HEADER_LEN..]
+            .chunks(size.record_len())
+            .map(|bytes| {
+                let record = decode_record(bytes, size).expect("record");
+                (record.tick, record.position)
+            })
+            .collect()
+    }
+
+    // Run f1 (`str2str` with two outputs `::T` and `::T::P=8`, input `ubx_20080526.ubx`):
+    // tag files of 148 and 184 bytes (a header of 76 bytes and 9 records of 8 or 12
+    // bytes), the header text and zero bytes up to byte 59, the positions 0, 32768 ...
+    // 262144 (the first record is the write of 0 bytes at the start, C
+    // `src/streamsvr.c` lines 703-708), the data equal to the log. The start tick and
+    // the start time are the tick and the GPS time of the clock at the open (C
+    // `src/stream.c` lines 602-603, 657-659).
+    #[test]
+    fn tag_header_and_records_equal_c_run_f1() {
+        let log = log();
+        let folder = Temp::new("f1");
+        let cases = [
+            ("out4.ubx::T", PositionSize::Four, 148),
+            ("out8.ubx::T::P=8", PositionSize::Eight, 184),
+        ];
+        for (text, size, tag_len) in cases {
+            let clock = clock(1000);
+            let mut output = open(&folder.0, text, &clock);
+            assert_eq!(output.write(&[]).unwrap(), 0);
+            clock.advance(100);
+            for block in log.chunks(32768) {
+                assert_eq!(output.write(block).unwrap(), block.len());
+            }
+            let name = text.split("::").next().unwrap();
+            assert_eq!(std::fs::read(folder.0.join(name)).unwrap(), log, "{text}");
+            let tag = std::fs::read(folder.0.join(format!("{name}.tag"))).unwrap();
+            assert_eq!(tag.len(), tag_len, "{text}");
+            let mut text_bytes = [0u8; 60];
+            text_bytes[..17].copy_from_slice(b"TIMETAG RTKLIB EX");
+            assert_eq!(tag[..60], text_bytes, "{text}");
+            assert_eq!(tag[60..64], 1000u32.to_le_bytes(), "{text}");
+            assert_eq!(
+                tag[64..68],
+                u32::try_from(GPS_SECS).unwrap().to_le_bytes(),
+                "{text}"
+            );
+            // The clock holds UTC: the fraction 0.599 goes through `gps_to_utc` and
+            // `utc_to_gps` (14 s in 2008), so its last bits may move.
+            let header = decode_header(&tag).expect("header");
+            assert!((header.start.frac() - GPS_FRAC).abs() < 1e-9, "{text}");
+            let positions: Vec<u64> = records(&tag, size).iter().map(|r| r.1).collect();
+            let expected: Vec<u64> = (0..=8).map(|k| k * 32768).collect();
+            assert_eq!(positions, expected, "{text}");
+            // Ticks count from the open: 0 at the first write, 100 after the advance.
+            assert_eq!(records(&tag, size)[0].0, 0, "{text}");
+            assert_eq!(records(&tag, size)[8].0, 100, "{text}");
+        }
+    }
+
+    // C `writefile` lines 921-942: a write of 0 bytes writes no byte and adds a record.
+    #[test]
+    fn zero_byte_write_adds_a_record() {
+        let folder = Temp::new("zero");
+        let mut output = open(&folder.0, "z.ubx::T", &clock(0));
+        assert_eq!(output.write(&[]).unwrap(), 0);
+        assert_eq!(std::fs::metadata(folder.0.join("z.ubx")).unwrap().len(), 0);
+        let tag = std::fs::read(folder.0.join("z.ubx.tag")).unwrap();
+        assert_eq!(records(&tag, PositionSize::Four), [(0, 0)]);
+    }
+
+    // C `tick-=file->tick` with `uint32_t` ticks (lines 892, 932): the difference wraps.
+    // The tick of the open is 10 below the largest value; 20 ms later the clock has
+    // wrapped to 9, and the record holds 9 - (2^32 - 11) mod 2^32 = 20.
+    #[test]
+    fn record_tick_wraps() {
+        let folder = Temp::new("wrap");
+        let clock = clock(u32::MAX - 10);
+        let mut output = open(&folder.0, "w.ubx::T", &clock);
+        clock.advance(20);
+        output.write(&[1]).unwrap();
+        let tag = std::fs::read(folder.0.join("w.ubx.tag")).unwrap();
+        assert_eq!(records(&tag, PositionSize::Four), [(20, 1)]);
+    }
+
+    // C `fpos_4B=(uint32_t)fpos` (line 935): a position past 4 GiB is cut; 0x1_0000_0005
+    // keeps its low 32 bits, 5. A position of 8 bytes stays.
+    #[test]
+    fn position_cut_to_four_bytes() {
+        assert_eq!(tag_position(0x1_0000_0005, PositionSize::Four), 5);
+        assert_eq!(
+            tag_position(0x1_0000_0005, PositionSize::Eight),
+            0x1_0000_0005
+        );
+    }
+
+    // Run f4: the output `x.ubx` has no `::T`, so an old `x.ubx.tag` is removed (C lines
+    // 669-674); `y.ubx.tag` is another name and stays.
+    #[test]
+    fn old_tag_file_is_removed() {
+        let folder = Temp::new("old-tag");
+        std::fs::create_dir_all(&folder.0).unwrap();
+        std::fs::write(folder.0.join("x.ubx.tag"), b"abc").unwrap();
+        std::fs::write(folder.0.join("y.ubx.tag"), b"abc").unwrap();
+        let mut output = open(&folder.0, "x.ubx", &clock(0));
+        output.write(&[1]).unwrap();
+        assert!(!folder.0.join("x.ubx.tag").exists());
+        assert_eq!(std::fs::read(folder.0.join("y.ubx.tag")).unwrap(), b"abc");
+        // With `::T` the old tag file is emptied and gets a new header (`wb`, line 632).
+        let _output = open(&folder.0, "y.ubx::T", &clock(0));
+        let tag = std::fs::read(folder.0.join("y.ubx.tag")).unwrap();
+        assert_eq!(tag.len(), ENCODED_HEADER_LEN);
+    }
+
+    // Run f4: the keywords of the output name take the time of the open (lines 613,
+    // 616-618) and the folders are made. C writes the time of the clock into the tag
+    // header (line 602), not the keyword time (line 613); the two differ at a swap
+    // (line 912). Here the keyword time is one hour after the clock (GPS time
+    // 2008/05/26 05:59:24.599): name 06:59:24, header 05:59:24.
+    #[test]
+    fn keyword_name_and_folders() {
+        let folder = Temp::new("keywords");
+        let text = "sub/dir/y_%Y%m%d_%h%M%S.ubx::T";
+        let file = parse_file_path(&format!("{}/{text}", folder.0.display())).expect(text);
+        let mut output = OutputFile::open(&file, &clock(0), gps() + 3600.0).expect(text);
+        output.write(&[7]).unwrap();
+        let name = folder.0.join("sub/dir/y_20080526_065924.ubx");
+        assert_eq!(std::fs::read(&name).unwrap(), [7]);
+        let tag = std::fs::read(folder.0.join("sub/dir/y_20080526_065924.ubx.tag")).unwrap();
+        assert_eq!(tag[64..68], u32::try_from(GPS_SECS).unwrap().to_le_bytes());
+    }
+
+    // C `tag open error: <tagpath>` (line 633): a folder with the name of the tag file
+    // makes the open fail with that path.
+    #[test]
+    fn tag_open_error_names_the_tag_file() {
+        let folder = Temp::new("tag-error");
+        std::fs::create_dir_all(folder.0.join("e.ubx.tag")).unwrap();
+        let file = parse_file_path(&format!("{}/e.ubx::T", folder.0.display())).unwrap();
+        match OutputFile::open(&file, &clock(0), gps()) {
+            Err(Error::Open { path, .. }) => {
+                assert_eq!(path, format!("{}/e.ubx.tag", folder.0.display()));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
