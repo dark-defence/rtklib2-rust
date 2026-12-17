@@ -733,6 +733,113 @@ fn filesystem_output_aliases_are_refused() {
     }
 }
 
+/// A later alias preserves existing bytes and removes earlier reservations.
+#[test]
+fn late_output_alias_preserves_existing_bytes() {
+    for (name, first, second) in [
+        ("case", "keep/new/x.gnav", "keep/NEW/X.GNAV"),
+        ("unicode", "keep/new/\u{e9}.gnav", "keep/new/e\u{301}.gnav"),
+    ] {
+        let dir = TempDir::new(&format!("convbin_late_{name}"));
+        let alias = output_names_alias(&dir, first, second);
+        let original = copy_public_input(&dir, "log.ubx");
+        std::fs::create_dir_all(dir.file("keep")).unwrap();
+        std::fs::write(dir.file("keep/sentinel"), b"keep").unwrap();
+        std::fs::write(dir.file("sentinel.obs"), b"sentinel").unwrap();
+        let lines = [
+            "input file  : log.ubx (u-blox UBX)".to_owned(),
+            "->rinex obs : sentinel.obs".to_owned(),
+            "->rinex nav : early.nav".to_owned(),
+            format!("->rinex gnav: {first}"),
+            format!("->rinex hnav: {second}"),
+        ];
+        let status = if alias {
+            format!("two outputs name one file: {first} {second}")
+        } else {
+            "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=18 H=4 ".to_owned()
+        };
+        assert_eq!(
+            run_convbin(
+                &[
+                    "-r",
+                    "ubx",
+                    "-v",
+                    "2.11",
+                    "-od",
+                    "-os",
+                    "-oi",
+                    "-o",
+                    "sentinel.obs",
+                    "-n",
+                    "early.nav",
+                    "-g",
+                    first,
+                    "-h",
+                    second,
+                    "log.ubx"
+                ],
+                &dir.0
+            ),
+            (
+                Some(if alias { 1 } else { 0 }),
+                String::new(),
+                expected_stderr(&lines, &status)
+            )
+        );
+        if alias {
+            assert_eq!(
+                std::fs::read(dir.file("sentinel.obs")).unwrap(),
+                b"sentinel"
+            );
+            assert!(!dir.file("early.nav").exists());
+            assert_eq!(names_in(&dir.file("keep")), ["sentinel"]);
+            assert_eq!(
+                names_in(&dir.0),
+                ["keep", "log.ubx", "oracle", "sentinel.obs"]
+            );
+        } else {
+            assert_file_equals_c(
+                "-o",
+                &dir.file("sentinel.obs"),
+                "ubx_20080526_211.obs",
+                &["log.ubx"],
+            );
+            assert_file_equals_c(
+                "-n",
+                &dir.file("early.nav"),
+                "ubx_20080526_211.nav",
+                &["log.ubx"],
+            );
+            assert_file_equals_c(
+                "-h",
+                &dir.file(second),
+                "ubx_20080526_211.hnav",
+                &["log.ubx"],
+            );
+            assert!(!dir.file(first).exists());
+        }
+        assert_eq!(std::fs::read(dir.file("keep/sentinel")).unwrap(), b"keep");
+        assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+    }
+}
+
+#[test]
+fn distinct_output_controls_equal_c() {
+    for (name, observation, navigation, existing) in [
+        ("ascii", "x.obs", "y.nav", false),
+        ("unicode", "\u{e9}.obs", "\u{e9}.nav", false),
+        ("parents", "a/x.obs", "b/x.obs", false),
+        ("existing", "x.obs", "y.nav", true),
+    ] {
+        let dir = TempDir::new(&format!("convbin_distinct_{name}"));
+        assert!(!output_names_alias(&dir, observation, navigation));
+        if existing {
+            std::fs::write(dir.file(observation), b"sentinel").unwrap();
+        }
+        check_output_pair(&dir, observation, navigation, false);
+    }
+}
+
 /// C runs er1 to er5: exact error bytes and no output files.
 #[test]
 fn errors_equal_c() {
