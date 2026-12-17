@@ -1,0 +1,40 @@
+     3.04           OBSERVATION DATA    M: Mixed            RINEX VERSION / TYPE
+CONVBIN EX 2.5.1                        20261217 160027 UTC PGM / RUN BY / DATE 
+format: RTCM 3                                              COMMENT             
+log: input.rtcm3                                            COMMENT             
+0611                                                        MARKER NAME         
+                                                            MARKER NUMBER       
+                                                            MARKER TYPE         
+                                                            OBSERVER / AGENCY   
+                    TRIMBLE NETR9                           REC # / TYPE / VERS 
+                                                            ANT # / TYPE        
+ -3607663.3754  4147857.5879  3223732.0526                  APPROX POSITION XYZ 
+        0.0000        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+G   13 C1C L1C D1C S1C C2W L2W S2W C2X L2X S2X C5X L5X S5X  SYS / # / OBS TYPES 
+R   10 C1C L1C D1C S1C C1P L1P S1P C2P L2P S2P              SYS / # / OBS TYPES 
+J   19 C1C L1C D1C S1C C1X L1X S1X C1Z L1Z S1Z C2X L2X S2X  SYS / # / OBS TYPES 
+       C5X L5X S5X C6L L6L S6L                              SYS / # / OBS TYPES 
+C   10 C2I L2I D2I S2I C7I L7I S7I C6I L6I S6I              SYS / # / OBS TYPES 
+  2012    10    13    23    59   44.0000000     GPS         TIME OF FIRST OBS   
+  2012    10    14    00    04   00.0000000     GPS         TIME OF LAST OBS    
+G L1C                                                       SYS / PHASE SHIFT   
+G L2W  0.00000                                              SYS / PHASE SHIFT   
+G L2X  0.00000                                              SYS / PHASE SHIFT   
+G L5X  0.00000                                              SYS / PHASE SHIFT   
+R L1C                                                       SYS / PHASE SHIFT   
+R L1P  0.00000                                              SYS / PHASE SHIFT   
+R L2P  0.00000                                              SYS / PHASE SHIFT   
+J L1C                                                       SYS / PHASE SHIFT   
+J L1X  0.00000                                              SYS / PHASE SHIFT   
+J L1Z  0.00000                                              SYS / PHASE SHIFT   
+J L2X  0.00000                                              SYS / PHASE SHIFT   
+J L5X  0.00000                                              SYS / PHASE SHIFT   
+J L6L  0.00000                                              SYS / PHASE SHIFT   
+C L2I                                                       SYS / PHASE SHIFT   
+C L7I                                                       SYS / PHASE SHIFT   
+C L6I                                                       SYS / PHASE SHIFT   
+ 19 R01  1 R02 -4 R03  5 R04  6 R05  1 R06 -4 R07  5 R08 -6 GLONASS SLOT / FRQ #
+    R09 -2 R10 -7 R11  0 R12 -1 R13 -2 R14 -7 R15  0 R16 -1 GLONASS SLOT / FRQ #
+    R17  4 R18 -3 R24  2                                    GLONASS SLOT / FRQ #
+ C1C    0.000 C1P    0.000 C2C    0.000 C2P    0.000        GLONASS COD/PHS/BIS 
+                                                            END OF HEADER       

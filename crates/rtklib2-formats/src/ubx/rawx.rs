@@ -49,14 +49,12 @@
 //!
 //! # Known differences from C
 //!
-//! - K1. The state of C is kept for each frequency slot (`raw->lockt[sat-1][idx]`,
-//!   `src/rcv/ublox.c:503-516`). The default decoder keeps it for each satellite and
-//!   code. The two differ only when two codes of one satellite share a slot (GPS L5 I
-//!   and L5 Q, for example; the slot is the one of `sig_idx`): C then keeps one state for
-//!   both (the later signal reads what the earlier one left), so the LLI of the later
-//!   signal can differ. The decoder of the converter keeps the state for each satellite
-//!   and slot, as C does, and one signal for each slot. The default decoder keeps both
-//!   signals. No source says whether a receiver sends two such signals in one epoch.
+//! - K1. Default raw decoder keeps latest measurement of each distinct code. C keeps
+//!   only final write of each slot (`src/rcv/ublox.c:534-541`). Both decoder modes use
+//!   C state per satellite and actual slot (`src/rcv/ublox.c:503-516`). Overwritten raw
+//!   records keep their values with no source slot; positioning reads final slot owner.
+//!   Converter mode keeps only final records, in slot order. No source establishes
+//!   whether a receiver sends two codes of one satellite sharing one slot per epoch.
 //! - K2. C stops when `obs.data` holds `MAXOBS` satellite records (`n<MAXOBS`,
 //!   `src/rtklib.h:253`, `src/rcv/ublox.c:443`; `n` grows at `src/rcv/ublox.c:532`). There
 //!   is no limit here (the same as known difference K8 of
@@ -75,7 +73,7 @@
 //!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
 //!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
 //!   It differs for a message with such a value, through the slip flag for the next valid
-//!   phase of the signal, and, with the half-cycle correction of the converter, at the
+//!   phase of that slot, and, with half-cycle correction of the converter, at the
 //!   other epochs of a span that such a phase or that slip flag changes (`update_halfc`,
 //!   `src/convrnx.c:672`, `679-703`).
 //!
@@ -101,19 +99,40 @@
 //! keeps the signals of a satellite in the order of their first measurement, one for
 //! each code. The decoder of the converter follows C: one signal for each slot, the
 //! last one, in the order of the slots.
+//! Both modes emit [`CodeSelection::decoder_slots`]. Positioning reads final primary
+//! slots only; extra and overwritten records remain raw values in default mode.
+
 //!
 //! ```
-//! use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder};
+//! use rtklib2_formats::ubx::rawx::{Rawx, RawxDecoder, RawxMeasurement};
 //! use rtklib2_formats::ubx::Message;
+//! use rtklib2_core::obs::CodeSelection;
 //!
 //! // A message with no measurement: week 2000, time of week 100 s, version 1.
 //! let mut payload = 100.0f64.to_le_bytes().to_vec();
 //! payload.extend(2000u16.to_le_bytes());
 //! payload.extend([18, 0, 0, 1, 0, 0]); // leapS, numMeas, recStat, version, reserved0
-//! let rawx = Rawx::from_payload(&payload).unwrap();
+//! let mut rawx = Rawx::from_payload(&payload).unwrap();
 //! let epoch = RawxDecoder::new().decode(&rawx).unwrap();
 //! assert_eq!(epoch.time.to_gps_week(), (2000, 100.0));
 //! assert!(epoch.satellites.is_empty());
+//! assert_eq!(epoch.code_selection, Some(CodeSelection::decoder_slots()));
+//!
+//! // GPS L2S occupies extra slot 4; positioning has no primary range.
+//! rawx.measurements.push(RawxMeasurement {
+//!     pr_m: 2.0e7, cp_cycles: 1.0e8, do_hz: -1000.0,
+//!     gnss_id: 0, sv_id: 5, sig_id: 4, freq_id: 7,
+//!     locktime_ms: 1000, cno_dbhz: 45,
+//!     pr_std_index: 0, cp_std_index: 1, do_std_index: 0,
+//!     pr_valid: true, cp_valid: true,
+//!     half_cycle_valid: true, half_cycle_subtracted: false,
+//! });
+//! let mut epoch = RawxDecoder::new().decode(&rawx).unwrap();
+//! let satellite = &epoch.satellites[0];
+//! assert_eq!(satellite.transmission_pseudorange(epoch.code_selection.as_ref()), None);
+//! epoch.code_selection = None; // Explicit best available values.
+//! assert_eq!(satellite.transmission_pseudorange(epoch.code_selection.as_ref()), Some(2.0e7));
+//! assert_eq!(satellite.signals[0].source_slot, Some(4)); // Provenance stays.
 //! ```
 
 use alloc::collections::BTreeMap;
@@ -346,15 +365,7 @@ impl Message for Rawx {
     }
 }
 
-/// What a state belongs to: a code (default decoder) or a slot of `sig_idx` (slot rule,
-/// as C: `raw->lockt[sat-1][idx]`, `src/rcv/ublox.c:503-516`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum StateKey {
-    Code(Code),
-    Slot(usize),
-}
-
-/// The state that C keeps for a signal of a satellite: `raw->lockt`, `raw->halfc` and
+/// State of one satellite and actual slot: `raw->lockt`, `raw->halfc` and
 /// `raw->lockflag` (`src/rcv/ublox.c:503-516`).
 #[derive(Clone, Copy, Debug, Default)]
 struct SignalState {
@@ -408,7 +419,7 @@ pub(crate) const MULTICODE_OPTION: &str = "-MULTICODE";
 /// receiver.
 #[derive(Clone, Debug, Default)]
 pub struct RawxDecoder {
-    state: BTreeMap<(Satellite, StateKey), SignalState>,
+    state: BTreeMap<(Satellite, usize), SignalState>,
     glonass_channels: BTreeMap<Satellite, i8>,
     /// The choice of the code of a message with a version of 1 or more.
     code_choice: CodeChoice,
@@ -451,10 +462,9 @@ const _: () = assert!(EXTRA_SLOTS >= 2);
 /// Galileo `1B` (`src/rcv/ublox.c:292`), Galileo `7I` (`src/rcv/ublox.c:293`) and QZSS
 /// `1Z` (`src/rcv/ublox.c:297`).
 /// Every other code has its frequency index ([`Code::frequency_index`]) when that is
-/// below `NFREQ` (`src/rcv/ublox.c:299`). The default decoder uses the slot only as a
-/// test of "dropped or not"; the decoder with the slot rule of C also keeps one signal
-/// for each slot, in slot order, and keeps its state for each slot (K1); the default
-/// decoder keeps the state for each satellite and code.
+/// below `NFREQ` (`src/rcv/ublox.c:299`). Both modes retain actual source slots and
+/// keep state per satellite and slot. Default mode also retains overwritten raw codes
+/// without a source slot (K1).
 pub(crate) fn sig_idx(system: System, code: Code) -> Option<usize> {
     match (system, code) {
         (System::Gps, Code::L2S) => Some(NFREQ),
@@ -576,12 +586,7 @@ impl RawxDecoder {
             };
             let half_cycle_subtracted = m.half_cycle_subtracted; // src/rcv/ublox.c:502
 
-            let key = if self.slot_rule {
-                StateKey::Slot(slot)
-            } else {
-                StateKey::Code(code)
-            };
-            let state = self.state.entry((satellite, key)).or_default();
+            let state = self.state.entry((satellite, slot)).or_default();
             // src/rcv/ublox.c:503-506
             let mut slip = m.locktime_ms == 0
                 || m.locktime_ms < state.locktime_ms
@@ -612,6 +617,7 @@ impl RawxDecoder {
             }
 
             let signal = SignalObs {
+                source_slot: Some(slot),
                 code,
                 pseudorange: measured(pseudorange),
                 phase: measured(phase),
@@ -634,29 +640,33 @@ impl RawxDecoder {
                 }
             };
             let signals = &mut satellites[index].signals;
-            let existing = if self.slot_rule {
-                signals
-                    .iter_mut()
-                    .find(|s| sig_idx(system, s.code) == Some(slot))
-            } else {
-                signals.iter_mut().find(|s| s.code == code)
-            };
+            let existing = signals.iter().position(|signal| {
+                if self.slot_rule {
+                    signal.source_slot == Some(slot)
+                } else {
+                    signal.code == code
+                }
+            });
+            // Final write owns this slot, even in A/B/A order with A stored first.
+            for previous in signals.iter_mut().filter(|s| s.source_slot == Some(slot)) {
+                previous.source_slot = None;
+            }
             match existing {
-                Some(existing) => *existing = signal,
+                Some(index) => signals[index] = signal,
                 None => signals.push(signal),
             }
         }
         if self.slot_rule {
-            // C reads the slots in order, 0 to NFREQ+NEXOBS-1 (`src/convrnx.c:788`).
+            // C reads slots in order (`src/convrnx.c:788`).
             for satellite in &mut satellites {
-                let system = satellite.satellite.system();
-                satellite.signals.sort_by_key(|s| sig_idx(system, s.code));
+                satellite.signals.sort_by_key(|signal| signal.source_slot);
             }
         }
+
         Some(ObsEpoch {
             time,
             satellites,
-            code_selection: None,
+            code_selection: Some(CodeSelection::decoder_slots()),
         })
     }
 }
@@ -1285,7 +1295,7 @@ pub(crate) mod tests {
 
     #[test]
     fn lock_time_state_is_kept_for_each_signal() {
-        // The state is per satellite and code: L5 falling does not slip L1.
+        // State is per satellite and slot: L5 falling does not slip L1.
         let mut d = RawxDecoder::new();
         let mut l1 = meas(GPS, 1);
         l1.locktime_ms = 9000;
@@ -1723,9 +1733,9 @@ pub(crate) mod tests {
 
     #[test]
     fn combined_choice_runs_sig_idx_on_the_combined_code() {
-        // `sig_idx` gets the code that was chosen (line 485), and the state is kept for
-        // that code: two signals of one satellite that have one combined code (GPS 2L and
-        // 2S) end as one signal.
+        // `sig_idx` gets chosen code (line 485); state uses satellite and actual slot
+        // (lines 503-516). GPS 2L and 2S have one combined code and slot, so their
+        // later measurement replaces the earlier one.
         let mut l2l = meas(GPS, 1);
         l2l.sig_id = 3;
         let mut l2s = meas(GPS, 1);
@@ -1837,10 +1847,13 @@ pub(crate) mod tests {
             let kept = slot.decode(&rawx(1, measurements.clone())).unwrap();
             let signal = &kept.satellites[0].signals[0];
             assert_eq!((signal.code, signal.lli), (Code::L5Q, LLI_SLIP));
-            // the default decoder has a state of its own for each code: no slip
+            // Default mode retains both raw codes, with the same shared-slot state.
             let both = separate.decode(&rawx(1, measurements)).unwrap();
             let signal = &both.satellites[0].signals[1];
-            assert_eq!((signal.code, signal.lli), (Code::L5Q, 0));
+            assert_eq!((signal.code, signal.lli), (Code::L5Q, LLI_SLIP));
+            assert_eq!(both.satellites[0].signals.len(), 2);
+            assert_eq!(both.satellites[0].signals[0].source_slot, None);
+            assert_eq!(signal.source_slot, Some(2));
         }
     }
 
@@ -1888,5 +1901,117 @@ pub(crate) mod tests {
         m.locktime_ms = 6000;
         let s = next(&mut d, m);
         assert_eq!((s.phase.is_some(), s.lli), (true, LLI_SLIP));
+    }
+
+    // Source-derived: mapping precedes sig_idx, then each accepted write claims its slot
+    // (ublox.c:475-488,534-541). Both raw modes share these slot and lock rules.
+    #[test]
+    fn source_slots_follow_special_combined_and_version_zero_mapping() {
+        for (gnss, sig, slot, combined_slot) in [
+            (GPS, 4, 4, 1),
+            (GALILEO, 1, 4, 0),
+            (GALILEO, 5, 5, 1),
+            (QZSS, 4, 4, 1),
+            (QZSS, 1, 5, 0),
+        ] {
+            let m = RawxMeasurement {
+                sig_id: sig,
+                ..meas(gnss, 2)
+            };
+            assert_eq!(
+                one_with(CodeChoice::Multicode, 1, m.clone())
+                    .unwrap()
+                    .source_slot,
+                Some(slot)
+            );
+            assert_eq!(
+                one_with(CodeChoice::Combined, 1, m.clone())
+                    .unwrap()
+                    .source_slot,
+                Some(combined_slot)
+            );
+            assert_eq!(
+                one_with(CodeChoice::Multicode, 0, m).unwrap().source_slot,
+                Some(0)
+            );
+        }
+    }
+
+    #[test]
+    fn source_slot_follows_a_b_a_arrival_order() {
+        let a = RawxMeasurement {
+            sig_id: 6,
+            ..meas(GPS, 5)
+        };
+        let b = RawxMeasurement {
+            sig_id: 7,
+            pr_m: 22.0e6,
+            ..a.clone()
+        };
+        let last = RawxMeasurement {
+            pr_m: 23.0e6,
+            ..a.clone()
+        };
+        for slot_rule in [false, true] {
+            let mut decoder = RawxDecoder {
+                slot_rule,
+                ..RawxDecoder::new()
+            };
+            let epoch = decoder
+                .decode(&rawx(1, vec![a.clone(), b.clone(), last.clone()]))
+                .unwrap();
+            let sat = &epoch.satellites[0];
+            assert_eq!(sat.signals.len(), if slot_rule { 1 } else { 2 });
+            assert_eq!(sat.source_signal(2).unwrap().code, Code::L5I);
+            assert_eq!(
+                sat.pseudorange(2, epoch.code_selection.as_ref()),
+                Some((Code::L5I, 23.0e6))
+            );
+            if !slot_rule {
+                assert_eq!(sat.signals[1].source_slot, None);
+                assert_eq!(sat.signals[1].pseudorange, Some(22.0e6));
+            }
+        }
+    }
+
+    #[test]
+    fn shared_slot_carries_slip_until_first_valid_phase() {
+        // lockflag is per slot and valid L consumes it (ublox.c:505-516,542).
+        for slot_rule in [false, true] {
+            let mut decoder = RawxDecoder {
+                slot_rule,
+                ..RawxDecoder::new()
+            };
+            let first = RawxMeasurement {
+                sig_id: 6,
+                locktime_ms: 0,
+                cp_valid: false,
+                ..meas(GPS, 5)
+            };
+            let second = RawxMeasurement {
+                sig_id: 7,
+                locktime_ms: 100,
+                ..first.clone()
+            };
+            let blank = decoder
+                .decode(&rawx(1, vec![first, second.clone()]))
+                .unwrap();
+            assert_eq!(blank.satellites[0].source_signal(2).unwrap().phase, None);
+            let valid = RawxMeasurement {
+                sig_id: 6,
+                locktime_ms: 200,
+                cp_valid: true,
+                ..second
+            };
+            let epoch = decoder.decode(&rawx(1, vec![valid.clone()])).unwrap();
+            assert_eq!(epoch.satellites[0].source_signal(2).unwrap().lli, LLI_SLIP);
+            let next = RawxMeasurement {
+                sig_id: 7,
+                locktime_ms: 300,
+                ..valid
+            };
+            let epoch = decoder.decode(&rawx(1, vec![next])).unwrap();
+            assert_eq!(epoch.satellites[0].source_signal(2).unwrap().lli, 0);
+        }
     }
 }

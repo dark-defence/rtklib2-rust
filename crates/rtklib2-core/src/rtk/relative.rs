@@ -192,8 +192,9 @@ fn prepare(epoch: &ObsEpoch, systems: &[System]) -> ObsEpoch {
 }
 
 /// The records of an epoch in the C slot layout (C `obsd_t`, `src/rtklib.h:588-603`). The
-/// code of a slot is the code of its pseudorange (C `decode_obsdata`, `src/rinex.c:916-917`:
-/// the code is written only with the pseudorange).
+/// decoder code comes from its source record, independently of pseudorange presence
+/// (`src/rcv/ublox.c:534-541`, `src/rtcm3.c:2248-2270`). RINEX/header and explicit best
+/// mode keep code-from-pseudorange semantics (`decode_obsdata`, `src/rinex.c:916-917`).
 fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
     let selection = epoch.code_selection.as_ref();
     epoch
@@ -203,7 +204,7 @@ fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
             satellite: sat.satellite,
             receiver,
             time: epoch.time,
-            code: array::from_fn(|f| sat.pseudorange(f, selection).map(|(code, _)| code)),
+            code: array::from_fn(|f| sat.positioning_code(f, selection)),
             phase: array::from_fn(|f| sat.phase(f, selection).map(|(_, value)| value)),
             pseudorange: array::from_fn(|f| sat.pseudorange(f, selection).map(|(_, value)| value)),
             doppler: array::from_fn(|f| sat.doppler(f, selection).map(|(_, value)| value as f32)),
@@ -789,6 +790,7 @@ mod tests {
         SatObs {
             satellite,
             signals: alloc::vec![SignalObs {
+                source_slot: None,
                 code: Code::L1C,
                 pseudorange: Some(pseudorange),
                 phase: None,
@@ -1289,6 +1291,7 @@ mod tests {
         let mut obs = full_record(sat(System::Galileo, 5));
         obs.signals[0].pseudorange = l1c;
         obs.signals.push(SignalObs {
+            source_slot: None,
             code: Code::L8Q,
             pseudorange: Some(l8q),
             phase: None,
@@ -1408,5 +1411,29 @@ mod tests {
         for case in cases {
             assert!(!case.is_finite(), "{case:?}");
         }
+    }
+
+    // Source-derived: UBX/RTCM write code independently of P; RTK reads that code for
+    // phase frequency (ublox.c:534-541, rtcm3.c:2248-2270, rtkpos.c:990-1000).
+    #[test]
+    fn decoder_record_keeps_phase_only_code_and_blank_phase_lli() {
+        let mut epoch = epoch(start(), alloc::vec![record(sat(System::Gps, 5), 21.0e6)]);
+        let mut selected = epoch.satellites[0].signals[0].clone();
+        selected.source_slot = Some(0);
+        selected.pseudorange = None;
+        selected.phase = Some(11.0);
+        selected.lli = 3;
+        epoch.satellites[0].signals.push(selected);
+        epoch.code_selection = Some(CodeSelection::decoder_slots());
+        let record = &records(&epoch, Receiver::Rover)[0];
+        assert_eq!(record.code[0], Some(Code::L1C));
+        assert_eq!(record.pseudorange[0], None);
+        assert_eq!(record.phase[0], Some(11.0));
+        assert_eq!(record.lli[0], 3);
+        epoch.satellites[0].signals[1].phase = None;
+        let record = &records(&epoch, Receiver::Base)[0];
+        assert_eq!(record.code[0], Some(Code::L1C));
+        assert_eq!(record.phase[0], None);
+        assert_eq!(record.lli[0], 3);
     }
 }

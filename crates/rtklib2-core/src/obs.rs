@@ -5,11 +5,10 @@
 //! The C type `obsd_t` (`src/rtklib.h`) holds fixed arrays per frequency slot
 //! (`P[NFREQ+NEXOBS]`). Here a satellite has a list of signals, each with its code,
 //! and a value that is not in the file is `None`, not `0.0`. A reader keeps every
-//! signal; the choice of a signal is made by the user of the data. There are two
-//! rules. [`SatObs::best_pseudorange`] takes the best code of each satellite. The
-//! [`CodeSelection`] of an epoch (C `set_index`) names one code for each system and
-//! frequency index, and [`SatObs::pseudorange`] and [`SatObs::transmission_pseudorange`]
-//! use it when the epoch has one ([`ObsEpoch::code_selection`]).
+//! signal. [`CodeSelection`] chooses exact retained decoder slots or RINEX header
+//! codes for positioning. [`SatObs::source_signal`] exposes any actual decoder slot,
+//! including extra slots. [`SatObs::best_pseudorange`] and an epoch selection of `None`
+//! choose best available values per satellite and frequency index.
 
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
@@ -24,8 +23,7 @@ const SELECTION_SYSTEMS: usize = 7;
 /// `src/rinex.c:834`.
 const RINEX_LLI_MASK: u8 = 0x03;
 
-/// For each system and frequency index, the one observation code whose values count as
-/// the signal of that index.
+/// Primary positioning slots: exact decoder records or explicit codes per system.
 ///
 /// C: the code of the slot. `set_index` (`src/rinex.c:990-1063`) gives the slot `i` of
 /// each system to the code with the highest priority among the codes of the type list
@@ -48,14 +46,12 @@ const RINEX_LLI_MASK: u8 = 0x03;
 /// A selection that selects nothing (`CodeSelection::default()`, `Some` in
 /// [`ObsEpoch::code_selection`]) gives no pseudorange for any satellite.
 ///
-/// What C does for a decoder of receiver data: it has no type list and no priority;
-/// `decode_rxmrawx` puts each signal into a slot with `sig_idx` (`src/rcv/ublox.c:284-300`,
-/// used at `:534-541`). `sig_idx` sends some codes to extra slots (GPS L2S, Galileo L1B
-/// and L7I, QZSS L2S and L1Z, `:289`, `:292-293`, `:296-297`) and drops a code whose
-/// index is 4 or more (`return (idx<NFREQ)?idx:-1;`, `:299`). Which codes a signal has
-/// depends on the option `-MULTICODE` (`:433`, `:476-479`): without it
-/// `ubx_sig_combined` gives one code for each frequency index. A user who wants the
-/// best code of each satellite sets [`ObsEpoch::code_selection`] to `None`.
+/// Receiver and RTCM decoders use [`CodeSelection::decoder_slots`]. UBX `sig_idx`
+/// (`src/rcv/ublox.c:284-300`, writes at `:534-541`) and RTCM `sigindex` / `save_msm_obs`
+/// (`src/rtcm3.c:2126-2270`) choose actual slots before epoch emission. Some codes have
+/// extra slots despite a primary frequency index. Decoder mode reads only final primary
+/// records, including missing fields and holes; raw extra signals remain available.
+/// Set [`ObsEpoch::code_selection`] to `None` for best available values instead.
 ///
 /// The selection covers the frequency indexes 0 to 3 ([`CodeSelection::FREQUENCY_INDEXES`]).
 ///
@@ -74,12 +70,28 @@ const RINEX_LLI_MASK: u8 = 0x03;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CodeSelection {
     codes: [[Option<Code>; CodeSelection::FREQUENCY_INDEXES]; SELECTION_SYSTEMS],
+    source_slots: [bool; SELECTION_SYSTEMS],
 }
 
 impl CodeSelection {
     /// Frequency indexes that a selection covers: 0 to 3 (`NFREQ=4` of the reference
     /// build, `testdata/reference/commands.txt`, build command).
     pub const FREQUENCY_INDEXES: usize = 4;
+
+    /// Selects exact primary decoder slots for every system.
+    ///
+    /// Each satellite supplies its own retained records through [`SignalObs::source_slot`].
+    /// Missing slots and missing fields stay empty; no other raw signal fills them.
+    pub fn decoder_slots() -> Self {
+        Self {
+            codes: [[None; Self::FREQUENCY_INDEXES]; SELECTION_SYSTEMS],
+            source_slots: [true; SELECTION_SYSTEMS],
+        }
+    }
+
+    fn uses_source_slots(&self, system: System) -> bool {
+        self.source_slots[Self::row(system)]
+    }
 
     /// The place of a system in the table: the order of [`System`].
     fn row(system: System) -> usize {
@@ -95,7 +107,7 @@ impl CodeSelection {
     }
 
     /// Sets the codes of `system` by the rule of C `set_index` from the codes of a type
-    /// list (all kinds, in list order). Replaces the earlier codes of `system`.
+    /// list (all kinds, in list order). Replaces codes and decoder mode of `system` only.
     ///
     /// For each index below [`CodeSelection::FREQUENCY_INDEXES`], among the listed codes
     /// that have this frequency index for the system ([`Code::frequency_index`]) and a
@@ -103,6 +115,7 @@ impl CodeSelection {
     /// the first in the list wins (C: `>`, `src/rinex.c:1028`). A code without a
     /// priority is never selected (`ind->pri[j]` must be above 0, `src/rinex.c:1028`).
     pub fn select(&mut self, system: System, listed: &[Code]) {
+        self.source_slots[Self::row(system)] = false;
         let mut chosen = [None; CodeSelection::FREQUENCY_INDEXES];
         for (index, slot) in chosen.iter_mut().enumerate() {
             let mut best: Option<(u8, Code)> = None;
@@ -125,7 +138,8 @@ impl CodeSelection {
     }
 
     /// The selected code of the system and frequency index. `None` when there is none, or
-    /// when `frequency_index` is 4 or more.
+    /// when `frequency_index` is 4 or more. Decoder mode returns `None`: code is per
+    /// satellite.
     pub fn code(&self, system: System, frequency_index: usize) -> Option<Code> {
         *self.codes.get(Self::row(system))?.get(frequency_index)?
     }
@@ -140,13 +154,12 @@ pub struct ObsEpoch {
     pub satellites: Vec<SatObs>,
     /// The code selection of the data source for this epoch, or `None`.
     ///
-    /// `None` means the best code of each satellite ([`SatObs::best_pseudorange`]). A
-    /// decoder of receiver data sets `None`. The RINEX reader sets `Some` for each epoch
-    /// of a file of a version later than 2.11 (C `set_index`, `src/rinex.c:990-1063`; the
-    /// test is `ver<=2.11` for the old rule, `src/rinex.c:850`, `:858`) and `None` for
-    /// version 2.11 or earlier. `Some(CodeSelection::default())` selects nothing and so
-    /// gives no pseudorange for any satellite. [`SatObs::pseudorange`] and
-    /// [`SatObs::transmission_pseudorange`] take the field as their argument.
+    /// `None` selects best available values per field and frequency index. UBX and RTCM
+    /// decoders emit `Some(CodeSelection::decoder_slots())`: exact retained primary
+    /// records, with no fallback for missing fields. RINEX versions above 2.11 emit
+    /// header-code selection (C `set_index`, `src/rinex.c:990-1063`); older versions emit
+    /// `None` (`src/rinex.c:850`, `:858`). `Some(CodeSelection::default())` selects
+    /// nothing. Selection changes never remove raw values or source-slot provenance.
     pub code_selection: Option<CodeSelection>,
 }
 
@@ -164,6 +177,11 @@ pub struct SatObs {
 pub struct SignalObs {
     /// The observation code of the signal.
     pub code: Code,
+    /// Actual retained decoder slot, including extra slots 4 to 6, or `None`.
+    ///
+    /// Overwritten raw records and RINEX records have no source slot. Vector position
+    /// and [`Code::frequency_index`] do not identify this slot.
+    pub source_slot: Option<usize>,
     /// Pseudorange (m).
     pub pseudorange: Option<f64>,
     /// Carrier phase (cycles).
@@ -181,6 +199,36 @@ pub struct SignalObs {
 }
 
 impl SatObs {
+    /// Exact retained record of decoder slot `slot`, even with no measurement values.
+    ///
+    /// Missing slots return `None`; no code or frequency fallback. Decoders give each
+    /// slot at most one claimant. For caller-built duplicate claims, last in vector wins.
+    pub fn source_signal(&self, slot: usize) -> Option<&SignalObs> {
+        self.signals
+            .iter()
+            .rev()
+            .find(|signal| signal.source_slot == Some(slot))
+    }
+
+    fn primary_source_signal(&self, slot: usize) -> Option<&SignalObs> {
+        (slot < CodeSelection::FREQUENCY_INDEXES)
+            .then(|| self.source_signal(slot))
+            .flatten()
+    }
+
+    /// Decoder code remains present without a range. RINEX and explicit best mode keep
+    /// the code-from-pseudorange rule of C `decode_obsdata` (`src/rinex.c:916-917`).
+    pub(crate) fn positioning_code(
+        &self,
+        index: usize,
+        selection: Option<&CodeSelection>,
+    ) -> Option<Code> {
+        if selection.is_some_and(|s| s.uses_source_slots(self.satellite.system())) {
+            return self.primary_source_signal(index).map(|signal| signal.code);
+        }
+        self.pseudorange(index, selection).map(|(code, _)| code)
+    }
+
     /// The pseudorange of the best signal of one frequency index.
     ///
     /// Among the signals whose code has `frequency_index` for the system of the
@@ -199,6 +247,7 @@ impl SatObs {
     /// use rtklib2_core::signal::Code;
     ///
     /// let signal = |code, pseudorange| SignalObs {
+    ///     source_slot: None,
     ///     code,
     ///     pseudorange: Some(pseudorange),
     ///     phase: None,
@@ -255,6 +304,10 @@ impl SatObs {
         selection: &CodeSelection,
         value: impl Fn(&SignalObs) -> Option<f64>,
     ) -> Option<(Code, f64)> {
+        if selection.uses_source_slots(self.satellite.system()) {
+            let signal = self.primary_source_signal(frequency_index)?;
+            return value(signal).map(|found| (signal.code, found));
+        }
         let code = selection.code(self.satellite.system(), frequency_index)?;
         self.signals
             .iter()
@@ -265,7 +318,11 @@ impl SatObs {
 
     /// The Doppler frequency (Hz) of one frequency index, as stored.
     ///
-    /// With `Some`: the Doppler of the code that the selection gives for the index
+    /// Decoder mode: Doppler of exact source record at this primary slot, with no
+    /// fallback. Header mode: Doppler of code selected for this frequency index
+    /// ([`CodeSelection::code`]).
+    ///
+    /// With header selection: the Doppler of the code that the selection gives for the index
     /// ([`CodeSelection::code`]); `None` when no code is selected or that code has no
     /// Doppler, even when another code of the index has one (C: the slot of the index
     /// holds only the types of the selected code, `src/rinex.c:1034-1036`). With `None`: the
@@ -282,6 +339,7 @@ impl SatObs {
     /// let sat = SatObs {
     ///     satellite: Satellite::new(System::Gps, 5)?,
     ///     signals: vec![SignalObs {
+    ///     source_slot: None,
     ///         code: Code::L1C,
     ///         pseudorange: None,
     ///         phase: None,
@@ -339,11 +397,18 @@ impl SatObs {
     /// phase type, `:920-921`); then this is the LLI of the signal of the index with the
     /// highest [`Code::priority`] whose bits 0 and 1 are not 0.
     ///
+    /// Decoder mode reads the exact source record directly, also with blank phase.
+    ///
     /// Known difference D14: only the bits 0 and 1 are read. C keeps more bits of a decoder
     /// in the slip flags of the RTK engine (`slip=obs[i].LLI[f]`, `src/rtkpos.c:698`;
     /// `slip[f]|=(uint8_t)slip`, `src/rtkpos.c:719`). RINEX input is equal because the C
     /// reader masks with 3 (`src/rinex.c:834`).
     pub fn lli(&self, frequency_index: usize, selection: Option<&CodeSelection>) -> u8 {
+        if selection.is_some_and(|s| s.uses_source_slots(self.satellite.system())) {
+            return self
+                .primary_source_signal(frequency_index)
+                .map_or(0, |signal| signal.lli & RINEX_LLI_MASK);
+        }
         if let Some((code, _)) = self.phase(frequency_index, selection) {
             return self
                 .signals
@@ -375,7 +440,8 @@ impl SatObs {
 
     /// The pseudorange of one frequency index by a code selection.
     ///
-    /// With `Some`: the selected code of the system of the satellite and the index
+    /// Decoder mode reads the exact primary source slot; missing range stays `None`.
+    /// With header selection: the selected code of the system of the satellite and the index
     /// ([`CodeSelection::code`]) and its pseudorange; `None` when no code is selected or
     /// that code has no value, even when another code of the index has one (C: the slot
     /// of the index is empty). With `None`: [`SatObs::best_pseudorange`].
@@ -415,6 +481,7 @@ mod tests {
 
     fn signal(code: Code, pseudorange: Option<f64>) -> SignalObs {
         SignalObs {
+            source_slot: None,
             code,
             pseudorange,
             phase: None,
@@ -741,6 +808,7 @@ mod tests {
         doppler: Option<f64>,
     ) -> SignalObs {
         SignalObs {
+            source_slot: None,
             doppler,
             ..signal(code, pseudorange)
         }
@@ -810,6 +878,7 @@ mod tests {
 
     fn full_signal(code: Code, phase: Option<f64>, snr: Option<f64>, lli: u8) -> SignalObs {
         SignalObs {
+            source_slot: None,
             phase,
             snr,
             lli,
@@ -932,5 +1001,88 @@ mod tests {
             let blank = gps5(vec![full_signal(Code::L1C, None, None, lli)]);
             assert_eq!(blank.lli(0, None), expected, "blank {lli:#x}");
         }
+    }
+
+    // Source-derived: C slot stores retain code/LLI without P, ublox.c:534-541;
+    // rtcm3.c:2248-2270. Equal codes in different slots must remain distinct.
+    #[test]
+    fn decoder_slots_read_one_exact_record_for_every_field() {
+        let mut extra = full_signal(Code::L1C, Some(11.0), Some(45.0), 0);
+        extra.source_slot = Some(4);
+        extra.pseudorange = Some(21.0e6);
+        extra.doppler = Some(-100.0);
+        let mut primary = extra.clone();
+        primary.source_slot = Some(0);
+        primary.pseudorange = None;
+        primary.phase = Some(22.0);
+        primary.doppler = None;
+        primary.snr = None;
+        primary.lli = 0x43;
+        let sat = gps5(vec![extra, primary]);
+        let selection = CodeSelection::decoder_slots();
+        assert_eq!(sat.source_signal(0), sat.signals.get(1));
+        assert_eq!(sat.source_signal(4), sat.signals.first());
+        assert_eq!(sat.pseudorange(0, Some(&selection)), None);
+        assert_eq!(sat.phase(0, Some(&selection)), Some((Code::L1C, 22.0)));
+        assert_eq!(sat.doppler(0, Some(&selection)), None);
+        assert_eq!(sat.snr(0, Some(&selection)), None);
+        assert_eq!(sat.lli(0, Some(&selection)), 3);
+        assert_eq!(sat.positioning_code(0, Some(&selection)), Some(Code::L1C));
+        assert_eq!(sat.transmission_pseudorange(Some(&selection)), None);
+        assert_eq!(sat.pseudorange(4, Some(&selection)), None);
+        assert_eq!(sat.best_pseudorange(0), Some((Code::L1C, 21.0e6)));
+        assert_eq!(sat.phase(0, None), Some((Code::L1C, 11.0)));
+        assert_eq!(sat.signals[0].source_slot, Some(4));
+    }
+
+    #[test]
+    fn decoder_slots_keep_blank_phase_lli_code_and_holes() {
+        let mut blank = signal(Code::L2W, None);
+        blank.source_slot = Some(0);
+        blank.lli = 2;
+        let mut extra = signal(Code::L1C, Some(21.0e6));
+        extra.source_slot = Some(6);
+        let sat = gps5(vec![extra, blank]);
+        let selection = CodeSelection::decoder_slots();
+        assert_eq!(sat.source_signal(0).unwrap().code, Code::L2W);
+        assert_eq!(sat.positioning_code(0, Some(&selection)), Some(Code::L2W));
+        assert_eq!(sat.phase(0, Some(&selection)), None);
+        assert_eq!(sat.lli(0, Some(&selection)), 2);
+        for slot in 1..6 {
+            assert_eq!(sat.source_signal(slot), None);
+        }
+        assert!(sat.source_signal(6).is_some());
+        assert_eq!(sat.source_signal(usize::MAX), None);
+        assert_eq!(sat.transmission_pseudorange(Some(&selection)), None);
+        assert_eq!(sat.positioning_code(0, None), Some(Code::L1C));
+        let empty = CodeSelection::default();
+        assert_eq!(sat.positioning_code(0, Some(&empty)), None);
+        assert_eq!(sat.lli(0, Some(&empty)), 0);
+        let untagged = gps5(vec![signal(Code::L1C, Some(22.0e6))]);
+        assert_eq!(untagged.transmission_pseudorange(Some(&selection)), None);
+    }
+
+    #[test]
+    fn decoder_slots_use_actual_index_and_last_duplicate_claim() {
+        let mut a = signal(Code::L2W, Some(20.0e6));
+        a.source_slot = Some(0);
+        let mut b = a.clone();
+        b.pseudorange = Some(22.0e6);
+        let sat = gps5(vec![a, b]);
+        let mut selection = CodeSelection::decoder_slots();
+        let copied = selection;
+        assert_eq!(sat.pseudorange(0, Some(&copied)), Some((Code::L2W, 22.0e6)));
+        assert_eq!(selection.code(System::Gps, 0), None);
+        selection.select(System::Gps, &[Code::L1C]);
+        assert_eq!(selection.code(System::Gps, 0), Some(Code::L1C));
+        assert_eq!(sat.pseudorange(0, Some(&selection)), None);
+        let mut other = sat.clone();
+        other.satellite = Satellite::new(System::Glonass, 1).unwrap();
+        assert_eq!(
+            other.pseudorange(0, Some(&selection)),
+            Some((Code::L2W, 22.0e6))
+        );
+        selection.select(System::Gps, &[]);
+        assert_eq!(selection.code(System::Gps, 0), None);
     }
 }

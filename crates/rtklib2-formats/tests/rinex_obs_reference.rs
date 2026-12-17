@@ -108,6 +108,7 @@ fn stored_file_matches_the_c_trace() {
 
 fn signal(code: Code, pseudorange: f64, phase: f64, lli: u8) -> SignalObs {
     SignalObs {
+        source_slot: None,
         code,
         pseudorange: Some(pseudorange),
         phase: Some(phase),
@@ -190,6 +191,7 @@ fn a_zero_field_is_none() {
     assert_eq!(
         sat.signals,
         vec![SignalObs {
+            source_slot: None,
             code: Code::L2W,
             pseudorange: None,
             phase: Some(43647388.242),
@@ -571,6 +573,7 @@ fn doppler_strength_and_two_lines_of_types() {
     // Version 2.11 (`convcode`, `src/rinex.c:266`): L1, C1, D1 and S1 are 1C; L2, P2,
     // D2 and S2 are 2W; C5 and L5 are 5X. The values are the fields of the data lines.
     let l1c = SignalObs {
+        source_slot: None,
         code: Code::L1C,
         pseudorange: Some(200.0),
         phase: Some(100.0),
@@ -579,6 +582,7 @@ fn doppler_strength_and_two_lines_of_types() {
         lli: 1,
     };
     let l2w = SignalObs {
+        source_slot: None,
         code: Code::L2W,
         pseudorange: Some(400.0),
         phase: Some(300.0),
@@ -587,6 +591,7 @@ fn doppler_strength_and_two_lines_of_types() {
         lli: 4,
     };
     let l5x = SignalObs {
+        source_slot: None,
         code: Code::L5X,
         pseudorange: Some(500.0),
         phase: Some(600.0),
@@ -631,6 +636,7 @@ fn type_names_are_converted_by_version_and_system() {
         sats[0].signals,
         vec![
             SignalObs {
+                source_slot: None,
                 code: Code::L1W,
                 pseudorange: Some(2.0),
                 phase: Some(3.0),
@@ -639,6 +645,7 @@ fn type_names_are_converted_by_version_and_system() {
                 lli: 0,
             },
             SignalObs {
+                source_slot: None,
                 code: Code::L1C,
                 pseudorange: Some(4.0),
                 phase: None,

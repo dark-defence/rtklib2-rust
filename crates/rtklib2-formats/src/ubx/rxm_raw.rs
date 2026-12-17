@@ -18,6 +18,8 @@
 //! 0, `prMes` R8 (pseudorange, m) at 8, `doMes` R4 (Doppler, Hz) at 16, `sv` U1 (PRN) at
 //! 20, `mesQI` U1 at 21 (C does not read it), `cno` I1 (SNR, dB-Hz) at 22, `lli` U1 at 23.
 //!
+//! Epochs use [`CodeSelection::decoder_slots`]; each emitted signal claims slot 0.
+//!
 //! # Rules of the epoch
 //!
 //! - The time is `Time::from_gps_week(week, iTOW * 0.001)` (`src/rcv/ublox.c:326`). Week 0
@@ -78,7 +80,7 @@
 
 use alloc::vec::Vec;
 
-use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -218,6 +220,7 @@ impl RxmRaw {
                 continue; // src/rcv/ublox.c:354-357
             };
             let signal = SignalObs {
+                source_slot: Some(0),
                 code: Code::L1C, // src/rcv/ublox.c:348
                 pseudorange: measured(record.pseudorange_m),
                 phase: measured(record.phase_cycles),
@@ -234,7 +237,7 @@ impl RxmRaw {
         Some(ObsEpoch {
             time,
             satellites,
-            code_selection: None,
+            code_selection: Some(CodeSelection::decoder_slots()),
         })
     }
 }
@@ -356,6 +359,7 @@ pub(crate) mod tests {
         assert_eq!(
             sat.signals,
             vec![SignalObs {
+                source_slot: Some(0),
                 code: Code::L1C,
                 pseudorange: Some(20_373_182.25),
                 phase: Some(107_061_767.5),
@@ -452,6 +456,7 @@ pub(crate) mod tests {
                 (
                     phase,
                     SignalObs {
+                        source_slot: Some(0),
                         phase: None,
                         ..good.clone()
                     },
@@ -459,6 +464,7 @@ pub(crate) mod tests {
                 (
                     pseudorange,
                     SignalObs {
+                        source_slot: Some(0),
                         pseudorange: None,
                         ..good.clone()
                     },
@@ -466,6 +472,7 @@ pub(crate) mod tests {
                 (
                     doppler,
                     SignalObs {
+                        source_slot: Some(0),
                         doppler: None,
                         ..good.clone()
                     },
