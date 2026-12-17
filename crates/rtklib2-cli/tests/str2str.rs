@@ -2,6 +2,8 @@
 //! binary with pipes for standard input and standard error. Every wait polls with a
 //! deadline, except each fixed wait of 1 s that shows that the program still runs.
 
+mod shared;
+
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -9,32 +11,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use shared::{TempDir, program};
+
 /// Longest wait of a test for a file, a line or an exit.
 const DEADLINE: Duration = Duration::from_secs(10);
 /// Pause between two polls.
 const POLL: Duration = Duration::from_millis(20);
-
-/// A folder of the test under the temporary folder, removed at the end.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(test: &str) -> TempDir {
-        let path = std::env::temp_dir().join(format!("rtklib2-cli-{}-{test}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        TempDir(path)
-    }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// The stream text of a file for `-in` or `-out`.
 fn file_text(path: &Path) -> String {
@@ -50,10 +32,6 @@ fn made_up_bytes(length: usize) -> Vec<u8> {
             (state >> 16) as u8
         })
         .collect()
-}
-
-fn program() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_rtklib2"))
 }
 
 /// Polls until `done` is true; panics at the deadline with `what`.
