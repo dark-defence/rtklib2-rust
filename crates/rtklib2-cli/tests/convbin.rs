@@ -711,6 +711,111 @@ fn empty_input_equals_c() {
     }
 }
 
+/// C runs tm1 and tm2: stored time-mark bytes and counts without a trailing blank.
+#[test]
+fn time_marks_equal_c() {
+    for (name, limited, status) in [
+        (
+            "tm1",
+            false,
+            "2008/05/26 05:59:25-05/26 05:59:48: O=24 N=9 T=8",
+        ),
+        ("tm2", true, "2008/05/26 05:59:25-05/26 05:59:40: O=16 T=4"),
+    ] {
+        let dir = TempDir::new(&format!("convbin_{name}"));
+        let original = common::read_bytes("raw/ubx_20080526_tm2.ubx");
+        std::fs::write(dir.file("log.ubx"), &original).unwrap();
+        let mut args = vec!["-r", "ubx", "-v", "3.04", "-o", "x.obs", "-n", "x.nav"];
+        if limited {
+            args.extend(["-te", "2008/05/26", "05:59:41"]);
+        }
+        args.push("log.ubx");
+        let lines = [
+            "input file  : log.ubx (u-blox UBX)",
+            "->rinex obs : x.obs",
+            "->rinex nav : x.nav",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            run_convbin(&args, &dir.0),
+            (Some(0), String::new(), expected_stderr(&lines, status)),
+            "{name}"
+        );
+        if limited {
+            assert!(!std::fs::read(dir.file("x.obs")).unwrap().is_empty());
+            assert_eq!(names_in(&dir.0), ["log.ubx", "x.obs"]);
+        } else {
+            assert_file_equals_c(
+                "-o",
+                &dir.file("x.obs"),
+                "ubx_20080526_tm2_304.obs",
+                &["log.ubx"],
+            );
+            assert_eq!(names_in(&dir.0), ["log.ubx", "x.nav", "x.obs"]);
+        }
+        assert!(std::fs::read(dir.file("log.ubx")).unwrap() == original);
+    }
+}
+
+/// C run u8 keeps an empty navigation output in a read-only folder. Its bytes and
+/// status match C; the removal message follows KD-CB5 of `../src/convbin/mod.rs`.
+/// If this user can create a file there (root), only exit code and status are checked.
+#[cfg(unix)]
+#[test]
+fn removal_failure_keeps_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    // POSIX folder modes: read and search for all; then write for the owner again.
+    const READ_ONLY: u32 = 0o555;
+    const WRITABLE: u32 = 0o755;
+    struct RestoreFolder<'a>(&'a Path);
+    impl Drop for RestoreFolder<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(WRITABLE));
+        }
+    }
+
+    let dir = TempDir::new("convbin_remove_error");
+    copy_public_input(&dir, "log.ubx");
+    let folder = dir.file("h");
+    std::fs::create_dir(&folder).unwrap();
+    let navigation = folder.join("x.hnav");
+    std::fs::write(&navigation, []).unwrap();
+    let restore = RestoreFolder(&folder);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(READ_ONLY)).unwrap();
+    let probe = folder.join("probe");
+    let can_create = std::fs::write(&probe, []).is_ok();
+    if can_create {
+        std::fs::remove_file(probe).unwrap();
+    }
+    let path = navigation.to_str().unwrap();
+    let result = run_convbin(
+        &[
+            "-r", "ubx", "-v", "3.04", "-od", "-os", "-oi", "-o", "x.obs", "-n", "x.nav", "-h",
+            path, "log.ubx",
+        ],
+        &dir.0,
+    );
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(WRITABLE)).unwrap();
+    drop(restore);
+    let lines = [
+        "input file  : log.ubx (u-blox UBX)".to_owned(),
+        "->rinex obs : x.obs".to_owned(),
+        "->rinex nav : x.nav".to_owned(),
+        format!("->rinex hnav: {path}"),
+    ];
+    let status = "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ";
+    let last = if can_create {
+        status.to_owned()
+    } else {
+        assert_file_equals_c("-h", &navigation, "ubx_20080526_304.hnav", &["log.ubx"]);
+        format!("file remove error: {path}\n{status}")
+    };
+    assert_eq!(
+        result,
+        (Some(0), String::new(), expected_stderr(&lines, &last))
+    );
+}
+
 struct PublicRun {
     name: &'static str,
     options: &'static [&'static str],
