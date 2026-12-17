@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Fuzz targets: own workspace and lock file (libFuzzer, nightly compiler).
+exclude = ["crates/rtklib2-fuzz"]
 resolver = "3"
 
 [workspace.package]
