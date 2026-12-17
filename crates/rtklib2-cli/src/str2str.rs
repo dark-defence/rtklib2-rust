@@ -360,7 +360,8 @@ fn handle_signals(stop: &Arc<AtomicBool>) -> std::io::Result<()> {
 
 /// The time of a status line: the UTC time `now` of the clock of the streams, in GPS
 /// time (C `time2str(utc2gpst(timeget()),tstr,0)`, `app/consapp/str2str/str2str.c`
-/// line 446). A replay sets that clock to the time of its records (C `timeset`,
+/// line 446). A replay sets that clock to the start time of its time tag file at the
+/// open and to the time of the record that limits each read (C `timeset`,
 /// `src/stream.c` lines 653 and 872).
 fn status_time(now: Time) -> Time {
     now.utc_to_gps()
@@ -811,6 +812,8 @@ mod tests {
         let file = "\n    file         : [file://]path[::T][::+start][::xspeed][::S=swap]\n";
         assert!(HELP_TEXT.contains(file));
         assert!(HELP_TEXT.contains("\n -f  sec           file swap margin (s) [30]\n"));
+        let order = " -r  msec          reconnect interval (ms) [10000]\n -f  sec  ";
+        assert!(HELP_TEXT.contains(order));
     }
 
     #[test]
