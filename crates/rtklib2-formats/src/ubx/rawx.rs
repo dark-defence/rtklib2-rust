@@ -74,8 +74,10 @@
 //!   passes the tests of line 457, gets `LLI_HALFC` when the half cycle is not valid,
 //!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
 //!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
-//!   It differs for a message with such a value and, through the slip flag, for the
-//!   next valid phase of the signal.
+//!   It differs for a message with such a value, through the slip flag for the next valid
+//!   phase of the signal, and, with the half-cycle correction of the converter, at the
+//!   other epochs of a span that such a phase or that slip flag changes (`update_halfc`,
+//!   `src/convrnx.c:672`, `679-703`).
 //!
 //! # Length of the payload
 //!
