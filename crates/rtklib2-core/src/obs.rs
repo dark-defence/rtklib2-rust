@@ -999,4 +999,87 @@ mod tests {
             assert_eq!(blank.lli(0, None), expected, "blank {lli:#x}");
         }
     }
+
+    // Source-derived: C slot stores retain code/LLI without P, ublox.c:534-541;
+    // rtcm3.c:2248-2270. Equal codes in different slots must remain distinct.
+    #[test]
+    fn decoder_slots_read_one_exact_record_for_every_field() {
+        let mut extra = full_signal(Code::L1C, Some(11.0), Some(45.0), 0);
+        extra.source_slot = Some(4);
+        extra.pseudorange = Some(21.0e6);
+        extra.doppler = Some(-100.0);
+        let mut primary = extra.clone();
+        primary.source_slot = Some(0);
+        primary.pseudorange = None;
+        primary.phase = Some(22.0);
+        primary.doppler = None;
+        primary.snr = None;
+        primary.lli = 0x43;
+        let sat = gps5(vec![extra, primary]);
+        let selection = CodeSelection::decoder_slots();
+        assert_eq!(sat.source_signal(0), sat.signals.get(1));
+        assert_eq!(sat.source_signal(4), sat.signals.first());
+        assert_eq!(sat.pseudorange(0, Some(&selection)), None);
+        assert_eq!(sat.phase(0, Some(&selection)), Some((Code::L1C, 22.0)));
+        assert_eq!(sat.doppler(0, Some(&selection)), None);
+        assert_eq!(sat.snr(0, Some(&selection)), None);
+        assert_eq!(sat.lli(0, Some(&selection)), 3);
+        assert_eq!(sat.positioning_code(0, Some(&selection)), Some(Code::L1C));
+        assert_eq!(sat.transmission_pseudorange(Some(&selection)), None);
+        assert_eq!(sat.pseudorange(4, Some(&selection)), None);
+        assert_eq!(sat.best_pseudorange(0), Some((Code::L1C, 21.0e6)));
+        assert_eq!(sat.phase(0, None), Some((Code::L1C, 11.0)));
+        assert_eq!(sat.signals[0].source_slot, Some(4));
+    }
+
+    #[test]
+    fn decoder_slots_keep_blank_phase_lli_code_and_holes() {
+        let mut blank = signal(Code::L2W, None);
+        blank.source_slot = Some(0);
+        blank.lli = 2;
+        let mut extra = signal(Code::L1C, Some(21.0e6));
+        extra.source_slot = Some(6);
+        let sat = gps5(vec![extra, blank]);
+        let selection = CodeSelection::decoder_slots();
+        assert_eq!(sat.source_signal(0).unwrap().code, Code::L2W);
+        assert_eq!(sat.positioning_code(0, Some(&selection)), Some(Code::L2W));
+        assert_eq!(sat.phase(0, Some(&selection)), None);
+        assert_eq!(sat.lli(0, Some(&selection)), 2);
+        for slot in 1..6 {
+            assert_eq!(sat.source_signal(slot), None);
+        }
+        assert!(sat.source_signal(6).is_some());
+        assert_eq!(sat.source_signal(usize::MAX), None);
+        assert_eq!(sat.transmission_pseudorange(Some(&selection)), None);
+        assert_eq!(sat.positioning_code(0, None), Some(Code::L1C));
+        let empty = CodeSelection::default();
+        assert_eq!(sat.positioning_code(0, Some(&empty)), None);
+        assert_eq!(sat.lli(0, Some(&empty)), 0);
+        let untagged = gps5(vec![signal(Code::L1C, Some(22.0e6))]);
+        assert_eq!(untagged.transmission_pseudorange(Some(&selection)), None);
+    }
+
+    #[test]
+    fn decoder_slots_use_actual_index_and_last_duplicate_claim() {
+        let mut a = signal(Code::L2W, Some(20.0e6));
+        a.source_slot = Some(0);
+        let mut b = a.clone();
+        b.pseudorange = Some(22.0e6);
+        let sat = gps5(vec![a, b]);
+        let mut selection = CodeSelection::decoder_slots();
+        let copied = selection;
+        assert_eq!(sat.pseudorange(0, Some(&copied)), Some((Code::L2W, 22.0e6)));
+        assert_eq!(selection.code(System::Gps, 0), None);
+        selection.select(System::Gps, &[Code::L1C]);
+        assert_eq!(selection.code(System::Gps, 0), Some(Code::L1C));
+        assert_eq!(sat.pseudorange(0, Some(&selection)), None);
+        let mut other = sat.clone();
+        other.satellite = Satellite::new(System::Glonass, 1).unwrap();
+        assert_eq!(
+            other.pseudorange(0, Some(&selection)),
+            Some((Code::L2W, 22.0e6))
+        );
+        selection.select(System::Gps, &[]);
+        assert_eq!(selection.code(System::Gps, 0), None);
+    }
 }

@@ -1411,4 +1411,28 @@ mod tests {
             assert!(!case.is_finite(), "{case:?}");
         }
     }
+
+    // Source-derived: UBX/RTCM write code independently of P; RTK reads that code for
+    // phase frequency (ublox.c:534-541, rtcm3.c:2248-2270, rtkpos.c:990-1000).
+    #[test]
+    fn decoder_record_keeps_phase_only_code_and_blank_phase_lli() {
+        let mut epoch = epoch(start(), alloc::vec![record(sat(System::Gps, 5), 21.0e6)]);
+        let mut selected = epoch.satellites[0].signals[0].clone();
+        selected.source_slot = Some(0);
+        selected.pseudorange = None;
+        selected.phase = Some(11.0);
+        selected.lli = 3;
+        epoch.satellites[0].signals.push(selected);
+        epoch.code_selection = Some(CodeSelection::decoder_slots());
+        let record = &records(&epoch, Receiver::Rover)[0];
+        assert_eq!(record.code[0], Some(Code::L1C));
+        assert_eq!(record.pseudorange[0], None);
+        assert_eq!(record.phase[0], Some(11.0));
+        assert_eq!(record.lli[0], 3);
+        epoch.satellites[0].signals[1].phase = None;
+        let record = &records(&epoch, Receiver::Base)[0];
+        assert_eq!(record.code[0], Some(Code::L1C));
+        assert_eq!(record.phase[0], None);
+        assert_eq!(record.lli[0], 3);
+    }
 }
