@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod options;
 mod str2str;
 
 use std::io::Write;

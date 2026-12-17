@@ -45,7 +45,6 @@
 //!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`; a second that
 //!   prints as 60 goes to the next minute (KD-TX1 of `rtklib2_core::time`).
 
-use std::fmt;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -57,6 +56,8 @@ use rtklib2_stream::Error;
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
 use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
+
+use crate::options::{OptionError, number, value};
 
 /// Help text of the command (C `help`, `app/consapp/str2str/str2str.c` lines 48-121,
 /// for the options of this program).
@@ -118,33 +119,9 @@ pub(crate) struct RunOptions {
     pub(crate) interval: Duration,
 }
 
-/// An error of the options. Holds the message.
-#[derive(Debug, PartialEq)]
-pub(crate) struct OptionError(String);
-
-impl fmt::Display for OptionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 /// The error of a stream path text of the option `name`.
 fn path_error(name: &str, error: Error) -> OptionError {
     OptionError(format!("{name}: {error}"))
-}
-
-/// The value of the option at `args[*index]`; moves `index` to the value.
-fn value<'a>(args: &'a [String], index: &mut usize) -> Result<&'a str, OptionError> {
-    match args.get(*index + 1) {
-        Some(text) => {
-            *index += 1;
-            Ok(text)
-        }
-        None => Err(OptionError(format!(
-            "option needs a value: {}",
-            args[*index]
-        ))),
-    }
 }
 
 /// The log of the next stream from the pending log text: none for an empty text,
@@ -164,17 +141,6 @@ const UNSUPPORTED: [&str; 19] = [
     "-msg", "-sta", "-opt", "-n", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i", "-o",
     "-l", "-t", "-fl", "--daemon", "--deamon",
 ];
-
-/// A whole number of ASCII digits (C reads the options with `atoi`, KD-CL1).
-fn number<T: std::str::FromStr>(name: &str, text: &str) -> Result<T, OptionError> {
-    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    match text.parse::<T>() {
-        Ok(number) if digits => Ok(number),
-        _ => Err(OptionError(format!(
-            "value of {name} is not a whole number: {text}"
-        ))),
-    }
-}
 
 /// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
 fn ignored_log(text: &str) -> String {
