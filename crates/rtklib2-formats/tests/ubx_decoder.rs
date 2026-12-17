@@ -60,6 +60,9 @@ fn rawx_frame(week: u16, tow: f64, measurements: &[[u8; RAWX_MEASUREMENT_LEN]]) 
     payload[..RAWX_WEEK_AT].copy_from_slice(&tow.to_le_bytes());
     payload[RAWX_WEEK_AT..RAWX_WEEK_AT + 2].copy_from_slice(&week.to_le_bytes());
     payload[RAWX_NUM_MEAS_AT] = u8::try_from(measurements.len()).unwrap();
+    payload[10] = 18; // leapS (3.17.6).
+    payload[12] = 1; // recStat: leap seconds valid (3.17.6).
+    payload[13] = 1; // version (3.17.6).
     for measurement in measurements {
         payload.extend_from_slice(measurement);
     }
@@ -408,4 +411,136 @@ fn check_ubx_decoder_matches_oracle(set: &LocalSet) -> Checked {
         "D6 navigation events before the first epoch equal the oracle"
     );
     Ok(())
+}
+
+// Recorded C convbin input and result: commands.txt, "Decoder slots and positioning".
+// Controlled valid RAWX bytes; no receiver or coordinate claim.
+fn decoder_slot_frames() -> Vec<Vec<u8>> {
+    [
+        vec![
+            (0, 5, 4, 1000),
+            (2, 23, 1, 1000),
+            (2, 24, 5, 1000),
+            (5, 2, 4, 1000),
+            (5, 3, 1, 1000),
+        ],
+        vec![(0, 9, 6, 1000), (0, 9, 7, 500)],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, items)| {
+        let measurements: Vec<_> = items
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, (gnss, sv, sig, lock))| {
+                let mut block =
+                    measurement(gnss, sv, 7, 2.0e7 + 1000.0 * index as f64 + ordinal as f64);
+                block[8..16].copy_from_slice(
+                    &(1.0e8 + 100.0 * index as f64 + ordinal as f64).to_le_bytes(),
+                );
+                block[16..20].copy_from_slice(&(-1000.0f32 - ordinal as f32).to_le_bytes());
+                block[22] = sig;
+                block[24..26].copy_from_slice(&u16::to_le_bytes(lock));
+                block[26] = 45;
+                block[28] = 1;
+                block[30] = 7;
+                block
+            })
+            .collect();
+        rawx_frame(2000, 100.0 + index as f64, &measurements)
+    })
+    .collect()
+}
+
+fn decoder_slot_epochs() -> Vec<ObsEpoch> {
+    let mut decoder = UbxDecoder::new();
+    let mut events = Vec::new();
+    decoder.push_bytes(&decoder_slot_frames().concat(), &mut events);
+    split(&events).0
+}
+
+#[test]
+fn decoder_extra_slots_have_no_transmission_range() {
+    if let Some(folder) = std::env::var_os("RTKLIB2_SLOT_EXPORT") {
+        std::fs::write(
+            std::path::Path::new(&folder).join("choice.ubx"),
+            decoder_slot_frames().concat(),
+        )
+        .unwrap();
+    }
+    let epochs = decoder_slot_epochs();
+    assert_eq!(epochs.len(), 2);
+    assert_eq!(epochs[0].satellites.len(), 5);
+    for satellite in &epochs[0].satellites {
+        assert_eq!(satellite.signals.len(), 1, "raw signal retained");
+        assert!(satellite.signals[0].pseudorange.is_some());
+        assert_eq!(
+            satellite.transmission_pseudorange(epochs[0].code_selection.as_ref()),
+            None,
+            "C satposs: no pseudorange in primary slots"
+        );
+    }
+}
+
+#[test]
+fn decoder_shared_slot_matches_c_lli() {
+    use rtklib2_core::signal::Code;
+    let epochs = decoder_slot_epochs();
+    let satellite = &epochs[1].satellites[0];
+    assert_eq!(satellite.signals.len(), 2, "raw codes retained");
+    let q = satellite
+        .signals
+        .iter()
+        .find(|signal| signal.code == Code::L5Q)
+        .unwrap();
+    assert_eq!(q.phase, Some(100000101.0));
+    assert_eq!(q.lli, 1, "C L5Q takes shared slot lock drop");
+    assert_eq!(
+        satellite.phase(2, epochs[1].code_selection.as_ref()),
+        Some((Code::L5Q, 100000101.0))
+    );
+}
+
+#[test]
+fn decoder_source_slots_and_raw_values_equal_c() {
+    use rtklib2_core::obs::CodeSelection;
+    use rtklib2_core::signal::Code;
+    use rtklib2_formats::rinex::read_obs_file;
+    assert_eq!(
+        decoder_slot_frames().concat(),
+        common::read_bytes("raw/rawx_decoder_slots.ubx"),
+        "single frame builder owns C input"
+    );
+    let epochs = decoder_slot_epochs();
+    let c = read_obs_file(common::testdata("reference/decoder_slots/ubx.obs"))
+        .unwrap()
+        .epochs;
+    assert_eq!(c.len(), 2);
+    for (satellite, slot) in epochs[0].satellites.iter().zip([4, 4, 5, 4, 5]) {
+        let c_sat = c[0]
+            .satellites
+            .iter()
+            .find(|sat| sat.satellite == satellite.satellite)
+            .unwrap();
+        let signal = satellite.source_signal(slot).unwrap();
+        let expected = &c_sat.signals[0];
+        assert_eq!(signal.code, expected.code);
+        assert_eq!(signal.pseudorange, expected.pseudorange);
+        assert_eq!(signal.phase, expected.phase);
+        assert_eq!(signal.doppler, expected.doppler);
+        assert_eq!(signal.snr, expected.snr);
+        assert_eq!(signal.lli, expected.lli);
+    }
+    let satellite = &epochs[1].satellites[0];
+    assert_eq!(satellite.signals[0].code, Code::L5I);
+    assert_eq!(satellite.signals[0].source_slot, None);
+    let selected = satellite.source_signal(2).unwrap();
+    let expected = &c[1].satellites[0].signals[0];
+    assert_eq!(selected.code, expected.code);
+    assert_eq!(selected.phase, expected.phase);
+    assert_eq!(selected.lli, expected.lli);
+    assert_eq!(
+        epochs[1].code_selection,
+        Some(CodeSelection::decoder_slots())
+    );
 }
