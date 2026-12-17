@@ -137,3 +137,140 @@ fn decoder_option_primary_choice_equals_c() {
 fn decoder_absent_primary_choice_equals_c() {
     assert_primary_choice("absent_code", "-GL1W");
 }
+
+mod rtk_harness;
+
+// C rnx2rtkp and Rust read the same quantized fields. Raw slot choice remains from
+// the independent raw decode; no C selection is copied into the raw epoch.
+fn quantized(mut raw: ObsEpoch, rounded: &ObsEpoch) -> ObsEpoch {
+    assert_eq!(raw.time, rounded.time);
+    for satellite in &mut raw.satellites {
+        let c_sat = rounded
+            .satellites
+            .iter()
+            .find(|s| s.satellite == satellite.satellite)
+            .unwrap();
+        for signal in &mut satellite.signals {
+            let values = c_sat
+                .signals
+                .iter()
+                .find(|s| s.code == signal.code)
+                .unwrap();
+            let slot = signal.source_slot;
+            *signal = values.clone();
+            signal.source_slot = slot;
+        }
+    }
+    raw
+}
+
+#[test]
+fn decoder_quantized_spp_and_position_text_equal_c() {
+    use rtklib2_core::spp::{Spp, SppOptions};
+    use rtklib2_formats::rinex::read_obs_file;
+    let rounded = read_obs_file(common::testdata("reference/GMSD7_20121014_bdt_304.obs"))
+        .unwrap()
+        .epochs;
+    assert!(
+        rounded
+            .iter()
+            .flat_map(|e| &e.satellites)
+            .flat_map(|s| &s.signals)
+            .all(|s| s.source_slot.is_none())
+    );
+    let nav = common::gmsd7_navigation();
+    for (case, text, count) in [
+        ("default", "", 242),
+        ("code_options", "-GL2X -RL1P", 242),
+        ("absent_code", "-GL1W", 0),
+    ] {
+        let conf = std::fs::read_to_string(common::testdata(&format!(
+            "reference/decoder_slots/{case}/options.conf"
+        )))
+        .unwrap();
+        let conf = common::conf_entries(&conf);
+        assert_eq!(common::conf_value(&conf, "misc-rnxopt1").trim(), text);
+        let mut options = SppOptions::default();
+        options.systems = rtk_harness::navsys_systems(
+            common::conf_value(&conf, "pos1-navsys")
+                .trim()
+                .parse()
+                .unwrap(),
+        );
+        let mut engine = Spp::new(options.clone());
+        let mut ordinary = Spp::new(options);
+        let c_text = std::fs::read_to_string(common::testdata(&format!(
+            "reference/decoder_slots/{case}/output.pos"
+        )))
+        .unwrap();
+        let expected = common::parse_pos_lines(&c_text);
+        assert_eq!(expected.len(), count);
+        let raw = epochs(&common::read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3"), text);
+        assert_eq!(raw.len(), rounded.len());
+        assert_eq!(raw.len(), 257);
+        let mut solved = Vec::new();
+        let mut ordinary_count = 0;
+        let mut largest = common::Largest::default();
+        for (index, (epoch, rounded)) in raw.into_iter().zip(&rounded).enumerate() {
+            let epoch = quantized(epoch, rounded);
+            if let Ok(solution) = engine.solve(&epoch, &nav) {
+                common::assert_pos_line(
+                    case,
+                    index,
+                    &solution,
+                    &expected[solved.len()],
+                    &mut largest,
+                );
+                solved.push(solution);
+            }
+            // Ordinary RINEX reader has header selection, unchanged by raw provenance.
+            if case == "default" {
+                if let Ok(solution) = ordinary.solve(rounded, &nav) {
+                    common::assert_pos_line(
+                        case,
+                        index,
+                        &solution,
+                        &expected[ordinary_count],
+                        &mut largest,
+                    );
+                    ordinary_count += 1;
+                }
+            }
+        }
+        assert_eq!(solved.len(), count);
+        if case == "default" {
+            assert_eq!(ordinary_count, count);
+        }
+        let written = if solved.is_empty() {
+            Vec::new()
+        } else {
+            rtk_harness::pos_solution_lines(&solved.iter().collect::<Vec<_>>())
+        };
+        let c_lines = rtk_harness::pos_solution_text_lines(&c_text);
+        assert_eq!(written.len(), c_lines.len());
+        let mut whole_equal = 0;
+        for (line, c_line) in written.iter().zip(&c_lines) {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let c_fields: Vec<_> = c_line.split_whitespace().collect();
+            assert_eq!(fields.len(), 15);
+            assert_eq!(fields[..7], c_fields[..7], "exact time/coordinates/Q/ns");
+            assert_eq!(fields[13..], c_fields[13..], "exact age/ratio");
+            assert_eq!(
+                line.bytes()
+                    .map(|b| b.is_ascii_whitespace())
+                    .collect::<Vec<_>>(),
+                c_line
+                    .bytes()
+                    .map(|b| b.is_ascii_whitespace())
+                    .collect::<Vec<_>>(),
+                "spacing and CRLF"
+            );
+            whole_equal += usize::from(line == c_line);
+        }
+        println!(
+            "{case}: whole C solution lines {whole_equal}/{count}; deviations use existing print bound"
+        );
+        common::print_largest(&largest);
+    }
+}
+
