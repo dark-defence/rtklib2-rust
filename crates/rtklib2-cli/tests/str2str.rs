@@ -482,10 +482,12 @@ fn udp_peer() -> std::net::UdpSocket {
 
 /// IPv4 UDP payload ceiling, RFC 8085 section 1.
 const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
+/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
 
-fn udp_payload() -> Vec<u8> {
+fn udp_payload(length: usize) -> Vec<u8> {
     std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"))
-        .unwrap()[..4096]
+        .unwrap()[..length]
         .to_vec()
 }
 
@@ -545,7 +547,7 @@ fn udp_input_to_file_runs_and_stops() {
     running.line("start", |line| line == "stream server start");
     first_status_line(&mut running);
     let socket = udp_peer();
-    let data = udp_payload();
+    let data = udp_payload(4096);
     let mut length = 0;
     for packet in data.chunks(512) {
         socket
@@ -567,7 +569,8 @@ fn udp_input_to_file_runs_and_stops() {
 fn udp_file_to_native_peer_runs_and_stops() {
     let dir = TempDir::new("udp_output");
     let input = dir.file("in.bin");
-    let data = udp_payload();
+    let data = udp_payload(DEFAULT_UDP_BLOCK_SIZE);
+    assert_eq!(data.len(), DEFAULT_UDP_BLOCK_SIZE);
     std::fs::write(&input, &data).unwrap();
     let socket = udp_peer();
     let output = format!("udpcli://127.0.0.1:{}", socket.local_addr().unwrap().port());

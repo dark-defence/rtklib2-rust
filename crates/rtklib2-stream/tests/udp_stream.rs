@@ -14,6 +14,8 @@ use rtklib2_stream::udp::{UdpClientStream, UdpServerStream};
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// IPv4 UDP payload ceiling, RFC 8085 section 1; native limits can be lower.
 const MAX_IPV4_PAYLOAD: usize = 65_507;
+/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_BLOCK_SIZE: usize = 32_768;
 
 fn options() -> StreamOptions {
     let mut options = StreamOptions::default();
@@ -78,12 +80,14 @@ fn udp_client_sends_one_datagram_per_write() {
         let (count, _) = socket.recv_from(&mut buffer).unwrap();
         assert_eq!(&buffer[..count], packet);
     }
-    let packet = &data[..10_000];
-    assert_eq!(client.write(packet).unwrap(), packet.len());
-    let (count, _) = socket.recv_from(&mut buffer).unwrap();
-    assert_eq!(count, packet.len(), "one complete datagram");
-    assert_eq!(&buffer[..count], packet);
-    no_packet(&socket);
+    for length in [10_000, DEFAULT_BLOCK_SIZE] {
+        let packet = &data[..length];
+        assert_eq!(client.write(packet).unwrap(), packet.len());
+        let (count, _) = socket.recv_from(&mut buffer).unwrap();
+        assert_eq!(count, packet.len(), "one complete datagram");
+        assert_eq!(&buffer[..count], packet);
+        no_packet(&socket);
+    }
 }
 
 #[test]
@@ -180,10 +184,13 @@ fn open_stream_udp_client_sends_native_datagram() {
         .unwrap()
         .0;
     let mut output = open_stream(&path, Direction::Output, &options()).expect("UDP output factory");
-    assert_eq!(output.write(b"factory output").unwrap(), 14);
-    let mut buffer = [0; 128];
+    let packet = &public_bytes()[..DEFAULT_BLOCK_SIZE];
+    assert_eq!(output.write(packet).unwrap(), DEFAULT_BLOCK_SIZE);
+    let mut buffer = vec![0; MAX_IPV4_PAYLOAD];
     let count = socket.recv_from(&mut buffer).unwrap().0;
-    assert_eq!(&buffer[..count], b"factory output");
+    assert_eq!(count, DEFAULT_BLOCK_SIZE);
+    assert_eq!(&buffer[..count], packet);
+    no_packet(&socket);
 }
 
 #[test]

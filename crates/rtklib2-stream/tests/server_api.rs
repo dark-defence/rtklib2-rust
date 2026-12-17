@@ -494,12 +494,14 @@ fn udp_peer() -> std::net::UdpSocket {
 
 /// IPv4 UDP payload ceiling, RFC 8085 section 1.
 const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
+/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
 
-fn udp_bytes() -> Vec<u8> {
+fn udp_bytes(length: usize) -> Vec<u8> {
     std::fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"),
     )
-    .unwrap()[..4096]
+    .unwrap()[..length]
         .to_vec()
 }
 
@@ -544,7 +546,7 @@ fn udp_output_start_writes_one_empty_datagram() {
         assert_ne!(stream.state, rtklib2_stream::stream::StreamState::Error);
     }
     // One byte cannot be split into several positive TCP reads.
-    let data = &udp_bytes()[..1];
+    let data = &udp_bytes(1);
     let mut input_peer = accept_before(&listener);
     input_peer.set_write_timeout(Some(TIMEOUT)).unwrap();
     input_peer.write_all(data).unwrap();
@@ -590,7 +592,7 @@ fn udp_input_goes_to_file_and_input_log() {
         })
         .expect("free reserved UDP port");
     let source = udp_peer();
-    let data = udp_bytes();
+    let data = udp_bytes(4096);
     let mut expected = Vec::new();
     for packet in data.chunks(512) {
         source
@@ -620,7 +622,8 @@ fn udp_input_goes_to_file_and_input_log() {
 #[test]
 fn udp_file_input_sends_one_positive_datagram() {
     let dir = TempDir::new("udp-output");
-    let data = udp_bytes();
+    let data = udp_bytes(DEFAULT_UDP_BLOCK_SIZE);
+    assert_eq!(data.len(), DEFAULT_UDP_BLOCK_SIZE);
     std::fs::write(dir.path("in.bin"), &data).unwrap();
     let socket = udp_peer();
     let mut config = ServerConfig::new(
