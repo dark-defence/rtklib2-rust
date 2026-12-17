@@ -3,9 +3,13 @@
 //! Help, errors and program text follow known differences KD-CB1, KD-CB2 and KD-CB3
 //! of `../src/convbin/mod.rs`.
 
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod common;
+#[path = "../../rtklib2-formats/tests/convbin/mod.rs"]
+mod convbin;
 mod shared;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use shared::{TempDir, program};
 
@@ -22,6 +26,121 @@ fn run_convbin(args: &[&str], folder: &Path) -> (Option<i32>, String, String) {
         String::from_utf8(output.stdout).expect("standard output text"),
         String::from_utf8(output.stderr).expect("standard error text"),
     )
+}
+
+/// Workspace root, the working folder of the stored public C runs.
+fn workspace() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Width of program text: `%-20.20s` (`src/rinex.c:2301`).
+const PROGRAM_WIDTH: usize = 20;
+
+/// Checks program text and run-date form, then swaps only program text for C text.
+fn as_c_program(text: &str) -> String {
+    let port = format!(
+        "{:<PROGRAM_WIDTH$}",
+        concat!("rtklib2 ", env!("CARGO_PKG_VERSION"))
+    );
+    let c = format!("{:<PROGRAM_WIDTH$}", "CONVBIN EX 2.5.1");
+    let mut found = 0;
+    let swapped = text
+        .split_inclusive('\n')
+        .map(|line| {
+            if !convbin::is_program_line(line) {
+                return line.to_owned();
+            }
+            found += 1;
+            assert_eq!(
+                line.get(..PROGRAM_WIDTH),
+                Some(port.as_str()),
+                "program text"
+            );
+            let date =
+                &line[convbin::RUN_DATE_START..convbin::RUN_DATE_START + convbin::RUN_DATE_WIDTH];
+            let shape: String = date
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect();
+            assert_eq!(shape, "00000000 000000 UTC ", "run date form");
+            let mut swapped = line.to_owned();
+            swapped.replace_range(..PROGRAM_WIDTH, &c);
+            swapped
+        })
+        .collect();
+    assert_eq!(found, 1, "program line count");
+    swapped
+}
+
+/// C header lines, two empty lines, final status, CR and LF.
+fn expected_stderr(lines: &[String], status: &str) -> String {
+    format!("{}\n\n\n{status}\r\n", lines.join("\n"))
+}
+
+struct PublicRun {
+    name: &'static str,
+    options: &'static [&'static str],
+    /// Output option, stderr label, file name and stored C file.
+    files: &'static [(&'static str, &'static str, &'static str, &'static str)],
+    status: &'static str,
+}
+
+/// Public C files and final counts, by the stored commands and shared comparisons.
+#[test]
+fn public_runs_equal_c() {
+    let runs = [PublicRun {
+        name: "u1",
+        options: &["-r", "ubx", "-v", "3.04", "-od", "-os", "-oi"],
+        files: &[
+            (
+                "-o",
+                "->rinex obs : ",
+                "ubx_20080526_304.obs",
+                "ubx_20080526_304.obs",
+            ),
+            (
+                "-n",
+                "->rinex nav : ",
+                "ubx_20080526_304.nav",
+                "ubx_20080526_304.nav",
+            ),
+        ],
+        status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ",
+    }];
+    for run in runs {
+        let dir = TempDir::new(&format!("convbin_{}", run.name));
+        let mut args: Vec<String> = run.options.iter().map(|s| (*s).to_owned()).collect();
+        let mut lines = vec!["input file  : testdata/raw/ubx_20080526.ubx (u-blox UBX)".to_owned()];
+        for (option, label, name, _) in run.files {
+            let output = dir.file(name).to_str().unwrap().to_owned();
+            args.extend([(*option).to_owned(), output.clone()]);
+            lines.push(format!("{label}{output}"));
+        }
+        args.push("testdata/raw/ubx_20080526.ubx".to_owned());
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert_eq!(
+            run_convbin(&args, &workspace()),
+            (Some(0), String::new(), expected_stderr(&lines, run.status)),
+            "{}",
+            run.name
+        );
+        for (option, _, name, reference) in run.files {
+            let written = std::fs::read_to_string(dir.file(name)).expect("written file");
+            let stored = convbin::stored_text(reference);
+            let difference = if *option == "-s" {
+                convbin::log_difference(&written, &stored).map(|line| (line, "log line differs"))
+            } else {
+                let written = as_c_program(&written);
+                if *option == "-o" {
+                    convbin::obs_file_difference(&written, &stored)
+                } else {
+                    convbin::nav_file_difference(&written, &stored)
+                }
+            };
+            assert_eq!(difference, None, "{} {name}", run.name);
+        }
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), run.files.len());
+    }
 }
 
 /// Help exits 0 as C; version text and option errors follow the command rules.
