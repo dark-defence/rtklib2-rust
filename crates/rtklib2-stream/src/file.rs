@@ -237,6 +237,25 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
 struct ResolvedPath {
     target: PathBuf,
     id: Option<FileId>,
+    stamp: Option<FileStamp>,
+}
+
+/// Supplementary change evidence, never a file-equivalence key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    length: u64,
+    created: Option<std::time::SystemTime>,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    fn of(metadata: &Metadata) -> Self {
+        Self {
+            length: metadata.len(),
+            created: metadata.created().ok(),
+            modified: metadata.modified().ok(),
+        }
+    }
 }
 
 fn required_key(path: &Path, metadata: &Metadata) -> io::Result<FileKey> {
@@ -267,6 +286,7 @@ fn resolve_path(path: &str) -> io::Result<ResolvedPath> {
                             return Ok(ResolvedPath {
                                 target: path,
                                 id: None,
+                                stamp: None,
                             });
                         }
                         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -315,7 +335,12 @@ fn resolve_path(path: &str) -> io::Result<ResolvedPath> {
     } else {
         None
     };
-    Ok(ResolvedPath { target: path, id })
+    let stamp = matches!(id, Some(FileId::Existing(_))).then(|| FileStamp::of(&metadata));
+    Ok(ResolvedPath {
+        target: path,
+        id,
+        stamp,
+    })
 }
 
 /// Why ordered output preparation failed. Slot indexes start at zero.
@@ -457,6 +482,7 @@ pub fn create_distinct_outputs(
 struct OwnedPath {
     path: PathBuf,
     key: Option<FileKey>,
+    stamp: Option<FileStamp>,
     directory: bool,
     slot: usize,
 }
@@ -471,7 +497,20 @@ fn remove_owned(owned: &OwnedPath) -> io::Result<()> {
     } else {
         metadata.is_file()
     };
-    if !right_type || owned.key.is_none() || file_key(&owned.path, &metadata) != owned.key {
+    // Own child creation changes directory size and modified time. Only available
+    // creation time supplements the directory key; regular files stay unwritten.
+    let same_stamp = owned.stamp.as_ref().is_some_and(|stamp| {
+        if owned.directory {
+            stamp.created.is_none() || stamp.created == metadata.created().ok()
+        } else {
+            stamp == &FileStamp::of(&metadata)
+        }
+    });
+    if !right_type
+        || !same_stamp
+        || owned.key.is_none()
+        || file_key(&owned.path, &metadata) != owned.key
+    {
         return Err(io::Error::other("cleanup ownership changed"));
     }
     if owned.directory {
@@ -564,7 +603,7 @@ impl<'a> Preparation<'a> {
         }
         for ((name, initial), current) in self.inputs.iter().zip(&self.initial_inputs).zip(&inputs)
         {
-            if initial.id != current.id {
+            if initial.id != current.id || initial.stamp != current.stamp {
                 return Err(identity_error(
                     name,
                     io::Error::other("input identity changed"),
@@ -579,12 +618,17 @@ impl<'a> Preparation<'a> {
                 .owned
                 .iter()
                 .find(|owned| !owned.directory && owned.slot == index);
-            let expected = reserved.map(|owned| owned.key.clone().map(FileId::Existing));
-            let changed = match expected {
-                Some(expected) => expected.is_none() || current.id != expected,
+            let changed = match reserved {
+                Some(owned) => {
+                    let expected = owned.key.clone().map(FileId::Existing);
+                    expected.is_none()
+                        || current.id != expected
+                        || owned.stamp.is_none()
+                        || current.stamp != owned.stamp
+                }
                 None => match &initial.id {
                     Some(FileId::New { .. }) => matches!(current.id, Some(FileId::Existing(_))),
-                    _ => initial.id != current.id,
+                    _ => initial.id != current.id || initial.stamp != current.stamp,
                 },
             };
             if changed {
@@ -612,13 +656,13 @@ impl<'a> Preparation<'a> {
         }
         match result {
             Ok(()) => {
-                let key = std::fs::metadata(folder)
-                    .ok()
-                    .and_then(|info| file_key(folder, &info));
+                let metadata = std::fs::metadata(folder).ok();
+                let key = metadata.as_ref().and_then(|info| file_key(folder, info));
                 let known = key.is_some();
                 self.owned.push(OwnedPath {
                     path: folder.to_owned(),
                     key,
+                    stamp: metadata.as_ref().map(FileStamp::of),
                     directory: true,
                     slot,
                 });
@@ -661,13 +705,14 @@ impl<'a> Preparation<'a> {
                     .open(&resolved.target)
                 {
                     Ok(file) => {
-                        let key = file
-                            .metadata()
-                            .ok()
-                            .and_then(|info| file_key(&resolved.target, &info));
+                        let metadata = file.metadata().ok();
+                        let key = metadata
+                            .as_ref()
+                            .and_then(|info| file_key(&resolved.target, info));
                         self.owned.push(OwnedPath {
                             path: resolved.target.clone(),
                             key,
+                            stamp: metadata.as_ref().map(FileStamp::of),
                             directory: false,
                             slot: index,
                         });
