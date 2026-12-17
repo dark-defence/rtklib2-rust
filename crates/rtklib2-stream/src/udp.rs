@@ -59,14 +59,15 @@ const TIMEOUT_TEXT: &str = "write timeout";
 /// Retry only unsent UDP output. Apple `sendto(2)` lists ENOBUFS as temporary;
 /// setup failures and datagram reads keep their separate error rules.
 fn output_can_retry(error: &io::Error) -> bool {
-    if is_transient(error.kind()) {
-        return true;
-    }
     #[cfg(target_vendor = "apple")]
-    if error.raw_os_error() == Some(rustix::io::Errno::NOBUFS.raw_os_error()) {
-        return true;
+    {
+        is_transient(error.kind())
+            || error.raw_os_error() == Some(rustix::io::Errno::NOBUFS.raw_os_error())
     }
-    false
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        is_transient(error.kind())
+    }
 }
 
 /// Shared UDP activity and first failure.
