@@ -3,9 +3,10 @@
 //!
 //! The made-up frames use the layouts of UBX-22008968 R01: UBX-RXM-RAWX is 3.17.6 and
 //! UBX-RXM-SFRBX is 3.17.9.1. The rules of the routing are the module documentation of
-//! `rtklib2_formats::ubx::decoder`. A test here proves that the decoder and the oracle
-//! agree; both use the same message decoders, so it says nothing about the message
-//! decoders (the tests of those are in `src/ubx/`). The local test is the last one. Each
+//! `rtklib2_formats::ubx::decoder`. Routing checks prove decoder and oracle agree; both
+//! use the same message decoders, so those checks do not prove message decoding.
+//! Recorded C checks also cover RAWX source slots and raw values (`commands.txt`,
+//! "Decoder slots and positioning"). Message unit tests are in `src/ubx/`. Each
 //! assert message of the log checks starts with the id of its check (`D0` to `D6`); search
 //! the id in this file to find the check.
 
