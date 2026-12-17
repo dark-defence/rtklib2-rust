@@ -1,5 +1,9 @@
 path	floor	note
+crates/rtklib2-cli/src/convbin/args.rs	none	new
+crates/rtklib2-cli/src/convbin/mod.rs	none	new
+crates/rtklib2-cli/src/convbin/paths.rs	none	new
 crates/rtklib2-cli/src/main.rs	none	not measured
+crates/rtklib2-cli/src/options.rs	none	new
 crates/rtklib2-cli/src/str2str.rs	none	not measured
 crates/rtklib2-core/src/atmos.rs	none	not measured
 crates/rtklib2-core/src/consts.rs	none	not measured
