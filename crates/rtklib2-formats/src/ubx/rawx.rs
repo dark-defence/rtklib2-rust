@@ -73,7 +73,7 @@
 //!   takes a waiting slip flag (lines 516 and 542, so the next valid phase has none),
 //!   and `convbin` writes `nan` in the RINEX field (`outrnxobsf`, `src/rinex.c:2363`).
 //!   It differs for a message with such a value, through the slip flag for the next valid
-//!   phase of the signal, and, with the half-cycle correction of the converter, at the
+//!   phase of that slot, and, with half-cycle correction of the converter, at the
 //!   other epochs of a span that such a phase or that slip flag changes (`update_halfc`,
 //!   `src/convrnx.c:672`, `679-703`).
 //!
@@ -365,7 +365,7 @@ impl Message for Rawx {
     }
 }
 
-/// The state that C keeps for a signal of a satellite: `raw->lockt`, `raw->halfc` and
+/// State of one satellite and actual slot: `raw->lockt`, `raw->halfc` and
 /// `raw->lockflag` (`src/rcv/ublox.c:503-516`).
 #[derive(Clone, Copy, Debug, Default)]
 struct SignalState {
@@ -1295,7 +1295,7 @@ pub(crate) mod tests {
 
     #[test]
     fn lock_time_state_is_kept_for_each_signal() {
-        // The state is per satellite and code: L5 falling does not slip L1.
+        // State is per satellite and slot: L5 falling does not slip L1.
         let mut d = RawxDecoder::new();
         let mut l1 = meas(GPS, 1);
         l1.locktime_ms = 9000;
