@@ -5626,3 +5626,72 @@ and without -halfc are equal except the run time.
   c3 Pass 1 has no interval screen (lines 775 to 808), so the flag at k 20, which is
      not written, still ends the span of G26. It differs in 11 lines from the run
      with the same options and no -halfc, and has the field of G26 with 0.500.
+
+27. Runs of convbin for the command line program: output names, keywords, wild-cards, messages
+
+This section holds the C output facts that the tests of the command line program
+(rtklib2 convbin) compare with: the names of the output files, keywords in names,
+wild-cards in the input name, the text on standard error and the exit code of C
+convbin. Tool data only. The program, its build, <bin>, <out>, the run time mask and
+the line templates are in section 10; the public log and the template of the runs are
+in section 19; the changed copy of the log that two runs read is in section 25.
+
+Runs
+  Date of the runs: 2026-12-17. Platform: as section 3. Program: build of section 10
+  ("Build of convbin"), SHA-256 as in "Hashes of the programs" there. The programs are
+  called by absolute path. The working folder is the repository root, except in the
+  lines with cd (wc1, si1, si2). <bin> and <out> are as in section 10: <out> is a new
+  empty folder outside the repository, each run writes into its own folder
+  <out>/<run>, and no run writes a file outside <out>. The folders of -d did not exist
+  before the runs. The input path is exactly the path written in the line: convbin
+  writes it into the header line "log:" of every RINEX file and into the first line of
+  the standard error. Run si2 removes its input file; the input is a copy of the log
+  in the folder of the run. The wc1 folder holds the log cut at byte 131072 (in NMEA
+  text, between two frames) into P1.UBX and p2.ubx, a folder p3.ubx, a copy .p0.ubx
+  of the whole log (a name that starts with a dot) and a copy notes.txt.
+
+  dn1 <bin>/convbin -r ubx -v 3.04 -od -os -oi -d <out>/dn1 testdata/raw/ubx_20080526.ubx
+  dn2 <bin>/convbin -r ubx -v 2.11 -od -os -oi -d <out>/dn2 testdata/raw/ubx_20080526.ubx
+  dn3 <bin>/convbin -r ubx -v 3.04 -od -os -oi -c ABCD -d <out>/dn3 testdata/raw/ubx_20080526.ubx
+  dn4 <bin>/convbin -r ubx -v 2.11 -od -os -oi -c ABCD -d <out>/dn4 testdata/raw/ubx_20080526.ubx
+  dn5 <bin>/convbin -v 3.04 -od -os -oi -d <out>/dn5 'testdata/raw/UBX_200805*6.UBX'
+  dn6 <bin>/convbin -r ubx -v 3.04 -od -os -oi -d <out>/dn6 -o x.obs -n sub/y.nav testdata/raw/ubx_20080526.ubx
+  kw1 <bin>/convbin -r ubx -v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S -x S29 -c XY -o '<out>/kw1/%Y%m%d_%h%M%S_%r.obs' -n '<out>/kw1/sub/%H%t_%W_%D_%n_%y.nav' -s '<out>/kw1/%r_log.sbs' testdata/raw/ubx_20080526.ubx
+  kw2 <bin>/convbin -r ubx -v 3.04 -od -os -oi -o '<out>/kw2/sub/%Y%m%d_%h%M%S_%r.obs' -n '<out>/kw2/sub/%n_%W_%D_%y.nav' testdata/raw/ubx_20080526.ubx
+  sm1 <bin>/convbin -r ubx -v 3.04 -od -os -oi -ts 2008/05/26 06:00:00 -te 2008/05/26 06:00:10 -mask GL1C,,SL1C -nomask SL1C -o <out>/sm1/ubx_20080526_m1.obs testdata/raw/ubx_20080526.ubx
+  ro1 <bin>/convbin -r ubx -ro -MULTICODE -v 3.04 -od -os -oi -o <out>/ro1/ro1.obs -n <out>/ro1/ro1.nav testdata/raw/ubx_20080526.ubx
+  ro2 <bin>/convbin -r ubx -ro -EPHALL -v 3.04 -od -os -oi -o <out>/ro2/ro2.obs -n <out>/ro2/ro2.nav testdata/raw/ubx_20080526.ubx
+  fq1 <bin>/convbin -r ubx -v 3.04 -od -os -oi -f 1 --glofcn 1,x,,9 -o <out>/fq1/fq1.obs -n <out>/fq1/fq1.nav testdata/raw/ubx_20080526.ubx
+  wc1 mkdir -p <out>/wc1/p3.ubx && head -c 131072 testdata/raw/ubx_20080526.ubx > <out>/wc1/P1.UBX && tail -c +131073 testdata/raw/ubx_20080526.ubx > <out>/wc1/p2.ubx && cp testdata/raw/ubx_20080526.ubx <out>/wc1/.p0.ubx && cp testdata/raw/ubx_20080526.ubx <out>/wc1/notes.txt
+      (cd <out>/wc1 && <bin>/convbin -r ubx -v 3.04 -od -os -oi -o x.obs -n x.nav -s x.sbs '*.Ubx')
+  si1 mkdir -p <out>/si1 && cp testdata/raw/ubx_20080526.ubx <out>/si1/log.ubx
+      (cd <out>/si1 && <bin>/convbin -r ubx -v 3.04 -od -os -oi -o log.ubx -n log.nav log.ubx)
+  si2 mkdir -p <out>/si2 && cp testdata/raw/ubx_20080526.ubx <out>/si2/log.ubx
+      (cd <out>/si2 && <bin>/convbin -r ubx -v 2.11 -o x.obs -q log.ubx log.ubx)
+  er1 <bin>/convbin -r ubx -o <out>/er1/x.obs 'testdata/raw/ubx_%Y.ubx'
+  er2 <bin>/convbin -r ubx -o <out>/er2/x.obs testdata/raw/none.ubx
+  er3 <bin>/convbin -o <out>/er3/x.obs testdata/raw/none.ubx
+  er4 <bin>/convbin
+  er5 <bin>/convbin -r xyz -o <out>/er5/x.obs testdata/raw/ubx_20080526.ubx
+  er6 <bin>/convbin --version
+  er7 <bin>/convbin -zz
+  er8 <bin>/convbin -r ubx -o
+  er9 <bin>/convbin -h
+  fo1 mkdir -p <out>/fo1 && : > <out>/fo1/file
+      <bin>/convbin -r ubx -o <out>/fo1/ok.obs -n <out>/fo1/file/x.nav testdata/raw/ubx_20080526.ubx
+  ei1 mkdir -p <out>/ei1 && : > <out>/ei1/empty.ubx
+      <bin>/convbin -r ubx -o '<out>/ei1/%Y.obs' <out>/ei1/empty.ubx
+  ei2 mkdir -p <out>/ei2 && : > <out>/ei2/empty.ubx
+      <bin>/convbin -r ubx -o <out>/ei2/x.obs -n <out>/ei2/x.nav <out>/ei2/empty.ubx
+  tm1 <bin>/convbin -r ubx -v 3.04 -o <out>/tm1/tm1.obs -n <out>/tm1/tm1.nav testdata/raw/ubx_20080526_tm2.ubx
+  tm2 <bin>/convbin -r ubx -v 3.04 -te 2008/05/26 05:59:41 -o <out>/tm2/tm2.obs -n <out>/tm2/tm2.nav testdata/raw/ubx_20080526_tm2.ubx
+
+Standard error. Each run is kept as the pieces that end with LF and the last piece,
+which ends with CR. The pieces "scanning: ..." and the progress pieces end with CR and
+are left out. A run that reaches the end has this form: the header lines (each ends
+with LF), LF, LF, the last piece, CR, LF. A run that stops with a message has the
+header lines, the number of LF that "Results" gives, the message, CR, LF. The format
+errors, the missing input name and the version line (er3 to er6) have only lines that
+end with LF. In "Results" the status lines are written without their last blank: C prints
+one blank after each count except T (src/convrnx.c line 1282). <out> stands for the
+folder.
