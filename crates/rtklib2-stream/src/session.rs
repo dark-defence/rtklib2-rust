@@ -28,6 +28,8 @@
 //!   (`src/rtkcmn.c:3121-3127`); the decoder never gives one. One [`Spp`] lives as long as
 //!   the session, so it starts each epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
+//! * A time mark event (UBX-TIM-TM2) is ignored: the session solves epochs and keeps no
+//!   event records.
 //!
 //! The store keeps every Kepler and GLONASS record that it receives, except a duplicate
 //! of a held record (the rule of [`Navigation::insert`]), and removes no record to save

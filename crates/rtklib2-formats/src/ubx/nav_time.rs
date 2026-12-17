@@ -83,18 +83,19 @@ const SOL_TIME_MASK: u8 = 0x0C;
 /// (`src/rcv/ublox.c:581`).
 const TIMEGPS_TIME_MASK: u8 = 0x03;
 
-/// Scale of `iTOW`: C `itow*1E-3` (`src/rcv/ublox.c:563`, `582`).
+/// Scale of `iTOW`: C `itow*1E-3` (`src/rcv/ublox.c:563`, `582`, `1348`).
 const MS_TO_S: f64 = 1e-3;
 
-/// Scale of `fTOW`: C `ftow*1E-9` (`src/rcv/ublox.c:563`, `582`).
+/// Scale of `fTOW`: C `ftow*1E-9` (`src/rcv/ublox.c:563`, `582`, `1348`).
 const NS_TO_S: f64 = 1e-9;
 
 /// The time of the fields: C `gpst2time(week,itow*1E-3+ftow*1E-9)`
-/// (`src/rcv/ublox.c:563`, `582`). It cannot fail for these fields: the time of week is
-/// at most 4294967.295 + 2.148 s, and `Time::from_gps_week` fails only above 1e9 s or
-/// for a value that is not finite.
-fn gps_time(week: u16, itow: u32, ftow: i32) -> Option<Time> {
-    let tow = f64::from(itow) * MS_TO_S + f64::from(ftow) * NS_TO_S;
+/// (`src/rcv/ublox.c:563`, `582`) and `gpst2time(wnF,towMsF*1E-3+towSubMsF*1E-9)`
+/// (`1348`); `ns` is the signed `fTOW` or the unsigned `towSubMsF`. It cannot fail for
+/// these fields: the time of week is at most 4294967.295 + 4.295 s, and
+/// `Time::from_gps_week` fails only above 1e9 s or for a value that is not finite.
+pub(super) fn gps_time(week: u16, ms: u32, ns: f64) -> Option<Time> {
+    let tow = f64::from(ms) * MS_TO_S + ns * NS_TO_S;
     Time::from_gps_week(i32::from(week), tow).ok()
 }
 
@@ -137,7 +138,7 @@ impl NavSol {
         if self.flags & SOL_TIME_MASK != SOL_TIME_MASK {
             return None;
         }
-        gps_time(self.week, self.itow, self.ftow)
+        gps_time(self.week, self.itow, f64::from(self.ftow))
     }
 }
 
@@ -180,7 +181,7 @@ impl NavTimeGps {
         if self.valid & TIMEGPS_TIME_MASK != TIMEGPS_TIME_MASK {
             return None;
         }
-        gps_time(self.week, self.itow, self.ftow)
+        gps_time(self.week, self.itow, f64::from(self.ftow))
     }
 }
 

@@ -15,7 +15,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 72 | 57 | 168 | 297 |
+| **All** | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 73 | 56 | 168 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 7 | 23 | 43 |
@@ -26,7 +26,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Post-processing (rnx2rtkp) | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 5 | 5 |
 | Precise products and antennas | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 15 | 15 |
 | RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
-| RINEX writing, convbin | 🟩🟩🟩🟨🟨🟨🟨🟨🟨⬜ | 4 | 7 | 1 | 12 |
+| RINEX writing, convbin | 🟩🟩🟩🟩🟨🟨🟨🟨🟨⬜ | 5 | 6 | 1 | 12 |
 | RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | RTCM 3 decoding | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 1 | 1 | 1 | 3 |
 | RTCM 3 encoding | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 1 | 0 | 0 | 1 |
@@ -57,16 +57,16 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 223, `Partly`
-195, `Planned` 198, `New` 873, `Out` 240.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 226, `Partly`
+194, `Planned` 197, `New` 872, `Out` 240.
 
-- Ported (72, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (73, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (57, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (56, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
 - Not ported yet (168, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where

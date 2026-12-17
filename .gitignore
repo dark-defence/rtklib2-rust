@@ -34,3 +34,9 @@
 
 # Receiver logs and the C output made from them stay local.
 /testdata-local/
+
+# Output folders of the fuzz tool.
+/crates/rtklib2-fuzz/target/
+/crates/rtklib2-fuzz/corpus/
+/crates/rtklib2-fuzz/artifacts/
+/crates/rtklib2-fuzz/coverage/
