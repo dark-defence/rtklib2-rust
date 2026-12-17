@@ -323,6 +323,118 @@ fn default_names_equal_c() {
     }
 }
 
+/// C runs kw1 and kw2: start time wins; otherwise the first decoded time is used.
+#[test]
+fn keyword_names_equal_c() {
+    for (name, limited) in [("kw1", true), ("kw2", false)] {
+        let dir = TempDir::new(&format!("convbin_{name}"));
+        let input = "testdata/raw/ubx_20080526.ubx";
+        let original = copy_public_input(&dir, input);
+        let mut args = vec!["-r", "ubx"];
+        if limited {
+            args.extend([
+                "-v",
+                "3.03",
+                "-ts",
+                "2008/05/26",
+                "06:00:00",
+                "-span",
+                "0.05",
+                "-tt",
+                "0.01",
+                "-y",
+                "S",
+                "-x",
+                "S29",
+                "-c",
+                "XY",
+            ]);
+        } else {
+            args.extend(["-v", "3.04", "-od", "-os", "-oi"]);
+        }
+        // Output option, stderr label, path pattern, resolved path and stored C file.
+        let files: &[(&str, &str, &str, &str, &str)] = if limited {
+            &[
+                (
+                    "-o",
+                    "->rinex obs : ",
+                    "out/%Y%m%d_%h%M%S_%r.obs",
+                    "out/20080526_060000_XY.obs",
+                    "ubx_20080526_u4.obs",
+                ),
+                (
+                    "-n",
+                    "->rinex nav : ",
+                    "out/sub/%H%t_%W_%D_%n_%y.nav",
+                    "out/sub/g00_1481_1_147_08.nav",
+                    "ubx_20080526_u4.nav",
+                ),
+                (
+                    "-s",
+                    "->sbas log  : ",
+                    "out/%r_log.sbs",
+                    "out/XY_log.sbs",
+                    "ubx_20080526_u7.sbs",
+                ),
+            ]
+        } else {
+            &[
+                (
+                    "-o",
+                    "->rinex obs : ",
+                    "out/sub/%Y%m%d_%h%M%S_%r.obs",
+                    "out/sub/20080526_055924_0000.obs",
+                    "ubx_20080526_304.obs",
+                ),
+                (
+                    "-n",
+                    "->rinex nav : ",
+                    "out/sub/%n_%W_%D_%y.nav",
+                    "out/sub/147_1481_1_08.nav",
+                    "ubx_20080526_304.nav",
+                ),
+            ]
+        };
+        let mut lines = vec![format!("input file  : {input} (u-blox UBX)")];
+        for (option, label, pattern, _, _) in files {
+            args.extend([option, pattern]);
+            lines.push(format!("{label}{pattern}"));
+        }
+        args.push(input);
+        let status = if limited {
+            "2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 S=180 "
+        } else {
+            "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 "
+        };
+        assert_eq!(
+            run_convbin(&args, &dir.0),
+            (Some(0), String::new(), expected_stderr(&lines, status)),
+            "{name}"
+        );
+        for (option, _, _, path, reference) in files {
+            assert_file_equals_c(option, &dir.file(path), reference, &[input]);
+        }
+        let mut root_names = if limited {
+            vec!["20080526_060000_XY.obs", "XY_log.sbs", "sub"]
+        } else {
+            vec!["sub"]
+        };
+        root_names.sort();
+        assert_eq!(names_in(&dir.file("out")), root_names);
+        let mut sub_names = if limited {
+            vec!["g00_1481_1_147_08.nav"]
+        } else {
+            vec!["20080526_055924_0000.obs", "147_1481_1_08.nav"]
+        };
+        sub_names.sort();
+        assert_eq!(names_in(&dir.file("out/sub")), sub_names);
+        assert!(
+            std::fs::read(dir.file(input)).unwrap() == original,
+            "input unchanged: {name}"
+        );
+    }
+}
+
 struct PublicRun {
     name: &'static str,
     options: &'static [&'static str],
