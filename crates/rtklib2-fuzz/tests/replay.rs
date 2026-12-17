@@ -1,8 +1,9 @@
 //! Replay test: runs the harness functions on a stable compiler, with no
-//! libFuzzer. It holds the list of targets together, runs the short inputs
-//! through every target and each stored fuzzer input through its own target,
-//! and holds the `-max_len` of the commands equal to `MAX_INPUT_LEN`. The unit
-//! tests in `src/tests.rs` check that each target reaches its decoder.
+//! libFuzzer. It holds the list of targets together with the manifest, the
+//! files in `fuzz_targets` and the rows of the CI job `fuzz`, runs the short
+//! inputs through every target and each stored fuzzer input through its own
+//! target, and holds the `-max_len` of the commands equal to `MAX_INPUT_LEN`.
+//! The unit tests in `src/tests.rs` check that each target reaches its decoder.
 //!
 //! Stored inputs are in `testdata/fuzz/<target>/` of the repository. A missing
 //! folder holds no input. Names that start with a dot (files of the system, for
@@ -15,6 +16,12 @@ use rtklib2_fuzz::{CONTROL_MARK, MAX_INPUT_LEN, TARGETS};
 
 /// Flag of libFuzzer that sets the largest input.
 const MAX_LEN_FLAG: &str = "-max_len=";
+
+/// The workflow file of CI, from the folder of the crate.
+const CI_WORKFLOW: &str = "../../.github/workflows/ci.yml";
+
+/// Start of a row of the matrix of the CI job `fuzz`.
+const FUZZ_ROW: &str = "- { target: ";
 
 /// A text file.
 fn read_text(path: &Path) -> String {
@@ -144,9 +151,9 @@ fn stored_inputs_give_no_panic() {
 #[test]
 fn max_len_of_the_commands_is_the_limit() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut found = 0;
-    for file in ["src/lib.rs", "../../.github/workflows/ci.yml"] {
+    for file in ["src/lib.rs", CI_WORKFLOW] {
         let text = read_text(&root.join(file));
+        let mut found = 0;
         for (index, _) in text.match_indices(MAX_LEN_FLAG) {
             let digits: String = text[index + MAX_LEN_FLAG.len()..]
                 .chars()
@@ -159,6 +166,21 @@ fn max_len_of_the_commands_is_the_limit() {
             );
             found += 1;
         }
+        assert!(found > 0, "no {MAX_LEN_FLAG} in {file}");
     }
-    assert!(found > 0, "no {MAX_LEN_FLAG} in src/lib.rs and ci.yml");
+}
+
+// The CI job `fuzz` runs the targets of its matrix rows: a target with no row
+// is never fuzzed. A check that the two lists agree, with no outside value.
+#[test]
+fn fuzz_job_of_ci_runs_every_target() {
+    let text = read_text(&Path::new(env!("CARGO_MANIFEST_DIR")).join(CI_WORKFLOW));
+    let mut rows: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(FUZZ_ROW))
+        .map(|rest| rest.split_once(',').map_or(rest, |(name, _)| name).trim())
+        .collect();
+    rows.sort();
+    let names: Vec<&str> = TARGETS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(rows, names, "targets of the CI job fuzz and TARGETS differ");
 }

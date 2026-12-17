@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD
+// 2-Clause license, see LICENSE.
 
 //! The command `convbin`: converts a receiver raw data log to RINEX files and an SBAS
 //! message log, as the C program `convbin` (`app/consapp/convbin/convbin.c`).
@@ -22,18 +23,20 @@
 //!   fixed buffers with no length check (lines 472-523, 581), and cuts `--glofcn` at
 //!   1023 bytes (lines 347-348). A `--glofcn` number that does not fit a C `int` is
 //!   invalid here; C has no defined result.
-//! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints `convbin RTKLIB EX
-//!   2.5.1` (line 596). The help names only the options and the format of this
-//!   program. The program text of the header line `PGM / RUN BY / DATE` is
+//! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints
+//!   `convbin RTKLIB EX 2.5.1` (line 596). Help names only options and format of
+//!   this program. Program text of header line `PGM / RUN BY / DATE` is
 //!   `rtklib2 <version>`; C writes `CONVBIN EX 2.5.1` (line 692).
-//! - KD-CB3: no `scanning:` lines and no status lines while the inputs are read
-//!   (`src/convrnx.c` lines 817-824, 1407). The last status line has no `E=` count:
-//!   the decoders of the library count no message errors (C `n[NOUTFILE]`, line
-//!   1415). Messages that C does not have: `input format not supported: <name>`,
-//!   `input file name is not UTF-8 text: <path>`, `output names an input file:
-//!   <path>`, `two outputs name one file: <path> <path>`,
-//!   `file write error: <path>: <error>`, `file remove error: <path>`, the texts of
-//!   library errors, and the option errors of KD-CB1.
+//! - KD-CB3: no `scanning:` lines and no status lines while inputs are read
+//!   (`src/convrnx.c` lines 817-824, 1407). Last status line has no `E=` count:
+//!   converter returns no decoder error count (C `n[NOUTFILE]`, line 1415). Messages
+//!   C does not have: `input format not supported: <name>`,
+//!   `input file name is not UTF-8 text: <path>`,
+//!   `output names an input file: <path>`,
+//!   `two outputs name one file: <path> <path>`,
+//!   `file identity error: <path>: <error>`, `file cleanup error: <path>`,
+//!   `file write error: <path>: <error>`, `file remove error: <path>`, library
+//!   errors, and option errors of KD-CB1.
 //! - KD-CB4: input files follow C on Linux and macOS (`expath`, `src/rtkcmn.c`
 //!   lines 3366-3401) on every system: ASCII case folded, leading dots skipped,
 //!   sorted by bytes. C on Windows (lines 3346-3365, read, not run; Win32
@@ -42,13 +45,23 @@
 //!   regular files are skipped here; C keeps them and reads no data from them.
 //!   A matched file name that is not UTF-8 is an error. All matches are kept; C
 //!   drops matches above 1024 without a message (`MAXEXFILE`, `src/rtklib.h` line
-//!   275). Without `-r`, the first file in byte order gives the format; C takes
-//!   the first file in system order (line 644, `expath` with `nmax` 1).
-//! - KD-CB5: before any output is opened, one that names an input or another output
-//!   is refused with exit 1, compared by `rtklib2_stream::file::same_file`. C compares
-//!   output text only with input text (`src/convrnx.c` line 901): it empties an input
-//!   named by another text or writes two outputs into one file. After an open error
-//!   the outputs opened before stay empty; C wrote their headers (lines 906-912).
+//!   275). Without `-r`, first file in byte order gives format; C takes first file
+//!   in system order (`app/consapp/convbin/convbin.c` line 644, `expath` with `nmax`
+//!   1).
+//! - KD-CB5: absent outputs and missing original-path parents are reserved before
+//!   writes by `rtklib2_stream::file::create_distinct_outputs`. Inputs are scanned
+//!   first. No data is written and no existing output is truncated until identities
+//!   pass. An output naming an input or another output, including filesystem case
+//!   and Unicode aliases, is refused with exit 1. C compares output/input text only
+//!   (`src/convrnx.c` line 901), so empties aliased inputs or shares output files.
+//!   Conflicts remove only this run's reservations and new empty parents. Cleanup
+//!   failure reports each remaining path; crash can leave these visible objects.
+//!   Ordinary open failure keeps earlier new outputs empty and removes later
+//!   reservations. Existing outputs stay unchanged while identity is unproved; after
+//!   it passes, an ordinary open failure can leave earlier existing outputs empty.
+//!   C wrote headers before an open failure (lines 906-912). Existing Windows hard
+//!   links, cross-filesystem views and external namespace races remain limits of the
+//!   shared identity owner. Stream server behavior stays unchanged.
 //!   A write error stops the run with exit code 1 (KD-CW2 of
 //!   `rtklib2_formats::convert::write`); C ends with exit code 0. A failed removal of
 //!   an empty output prints a line and the run goes on; C ignores it (line 1430).
@@ -64,7 +77,7 @@ mod paths;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rtklib2_core::time::Time;
@@ -74,7 +87,7 @@ use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 use rtklib2_formats::rinex::{NavFileKind, run_date_text};
 use rtklib2_stream::clock::system_time;
-use rtklib2_stream::file::same_file;
+use rtklib2_stream::file::{OutputError, OutputFailure, create_distinct_outputs};
 
 use args::{Command, Format, FormatError, OUTPUT_COUNT};
 
@@ -160,27 +173,44 @@ impl ConvertInput for FileInput {
     }
 }
 
-/// Opens the output files in the order of the outputs (C `openfile`,
-/// `src/convrnx.c` lines 886-915). An output with an empty name is not opened. The
-/// folder of a name is made first; a failure of that is left to the open (C
-/// `createdir`). Gives the text of the error for a file that cannot be opened; the
-/// files opened before stay.
-fn open_outputs(names: &[String]) -> Result<Vec<Option<BufWriter<File>>>, String> {
-    let mut files = Vec::with_capacity(names.len());
-    for name in names {
-        if name.is_empty() {
-            files.push(None);
-            continue;
+/// Keeps C output slot order and buffered writers (`openfile`, `src/convrnx.c`
+/// lines 886-915), with identity preparation of KD-CB5 before writing.
+fn open_outputs(
+    names: &[String],
+    inputs: &[&dyn ConvertInput],
+) -> Result<Vec<Option<BufWriter<File>>>, OutputError> {
+    let inputs: Vec<_> = inputs.iter().map(|input| input.name()).collect();
+    let outputs: Vec<_> = names.iter().map(String::as_str).collect();
+    create_distinct_outputs(&inputs, &outputs).map(|files| {
+        files
+            .into_iter()
+            .map(|file| file.map(BufWriter::new))
+            .collect()
+    })
+}
+
+fn output_error(error: OutputError, names: &[String]) -> ExitCode {
+    let text = match &error.failure {
+        OutputFailure::InputAlias { output, .. } => {
+            format!("output names an input file: {}", names[*output])
         }
-        if let Some(folder) = Path::new(name).parent() {
-            let _ = std::fs::create_dir_all(folder);
+        OutputFailure::OutputAlias { first, second } => {
+            format!(
+                "two outputs name one file: {} {}",
+                names[*first], names[*second]
+            )
         }
-        match File::create(name) {
-            Ok(file) => files.push(Some(BufWriter::new(file))),
-            Err(_) => return Err(format!("file open error: {name}")),
+        OutputFailure::Open { output, .. } => format!("file open error: {}", names[*output]),
+        OutputFailure::Identity { path, error } => {
+            format!("file identity error: {}: {error}", path.display())
         }
+        _ => error.to_string(),
+    };
+    let exit = fail(&text);
+    for path in error.cleanup {
+        crate::say(&format!("file cleanup error: {}", path.display()));
     }
-    Ok(files)
+    exit
 }
 
 /// The records written to each output, in the order of the outputs. An output that is
@@ -331,7 +361,8 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         Err(error) => return fail(&error.to_string()),
     };
     show("");
-    // Output keywords use the start option or the first decoded time (lines 1341-1349).
+    // Output keywords use the start option or the first decoded time (lines
+    // 1341-1349).
     keywords.time = config.options.start.or(scanned.first_time());
     for name in &mut names {
         match replace_keywords(name, &keywords) {
@@ -339,23 +370,9 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             Err(_) => return fail(&format!("no time for output path: {name}")),
         }
     }
-    for (index, name) in names
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| !name.is_empty())
-    {
-        if inputs.iter().any(|input| same_file(name, input.name())) {
-            return fail(&format!("output names an input file: {name}"));
-        }
-        for earlier in names[..index].iter().filter(|name| !name.is_empty()) {
-            if same_file(earlier, name) {
-                return fail(&format!("two outputs name one file: {earlier} {name}"));
-            }
-        }
-    }
-    let mut files = match open_outputs(&names) {
+    let mut files = match open_outputs(&names, &inputs) {
         Ok(files) => files,
-        Err(text) => return fail(&text),
+        Err(error) => return output_error(error, &names),
     };
     let open: Vec<bool> = files.iter().map(Option::is_some).collect();
     let counts = {
@@ -403,8 +420,9 @@ mod tests {
         Time::from_calendar(calendar).unwrap()
     }
 
-    /// Status lines of the public runs of C (section 19 of `testdata/reference/commands.txt`
-    /// without the last blank, which C prints: `src/convrnx.c` line 1282).
+    /// Status lines of the public runs of C (section 19 of
+    /// `testdata/reference/commands.txt` without the last blank, which C prints:
+    /// `src/convrnx.c` line 1282).
     #[test]
     fn status_line_is_that_of_c() {
         let first = time([2008.0, 5.0, 26.0, 5.0, 59.0, 25.0]);

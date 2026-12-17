@@ -11,7 +11,7 @@
 //! `stream`](crate::stream).
 
 use std::ffi::OsString;
-use std::fs::{File, Metadata};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -212,16 +212,6 @@ fn file_key(path: &Path, _metadata: &Metadata) -> Option<FileKey> {
         .map(|path| FileKey { path })
 }
 
-/// `Some(true)`: the path exists (a link is followed); `Some(false)`: not found;
-/// `None`: another error.
-fn exists(path: &Path) -> Option<bool> {
-    match std::fs::metadata(path) {
-        Ok(_) => Some(true),
-        Err(error) if error.kind() == ErrorKind::NotFound => Some(false),
-        Err(_) => None,
-    }
-}
-
 /// Most symbolic links with a missing target that [`file_id`] follows by their text in
 /// one path; the system follows the other links. It is above the most links that Linux
 /// (40, `MAXSYMLINKS` of `include/linux/namei.h`) and macOS (32, `MAXSYMLINKS` of
@@ -234,8 +224,46 @@ const MAX_LINKS: usize = 64;
 /// decides then. On systems other than Unix also `None` when the system cannot give
 /// the canonical path of the file or of its folder. A symbolic link whose target does
 /// not exist yet is followed by its text, as the open follows it.
+/// Missing suffix names keep raw text: filesystem case and Unicode aliases are not
+/// proved until entries exist (KD-SV1 of [`crate::server`]).
 pub(crate) fn file_id(path: &str) -> Option<FileId> {
-    let mut path = std::path::absolute(path).ok()?;
+    resolve_path(path).ok()?.id
+}
+
+/// Shared identity and target text. `None` means a known non-regular target;
+/// lookup failures stay errors. Target keeps missing `..` and dangling-link paths,
+/// because the open still needs each parent on the way.
+#[derive(Debug)]
+struct ResolvedPath {
+    target: PathBuf,
+    id: Option<FileId>,
+    stamp: Option<FileStamp>,
+}
+
+/// Supplementary change evidence, never a file-equivalence key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    length: u64,
+    created: Option<std::time::SystemTime>,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    fn of(metadata: &Metadata) -> Self {
+        Self {
+            length: metadata.len(),
+            created: metadata.created().ok(),
+            modified: metadata.modified().ok(),
+        }
+    }
+}
+
+fn required_key(path: &Path, metadata: &Metadata) -> io::Result<FileKey> {
+    file_key(path, metadata).ok_or_else(|| io::Error::other("file identity unavailable"))
+}
+
+fn resolve_path(path: &str) -> io::Result<ResolvedPath> {
+    let mut path = std::path::absolute(path)?;
     let mut links = 0;
     // `head` is the longest leading part that exists, `names` the rest from the first
     // part that is not found, with `.` dropped and `..` taken off the last name. With
@@ -252,45 +280,495 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
                 _ if !names.is_empty() => names.push(component.as_os_str().to_owned()),
                 _ => {
                     let next = head.join(component);
-                    if exists(&next)? {
-                        head = next;
-                    } else if let Ok(target) = std::fs::read_link(&next) {
-                        // A link whose target does not exist yet: an earlier open can
-                        // make a folder on the way to its target, so its target text
-                        // takes its place, with the rest of the path.
-                        links += 1;
-                        if links > MAX_LINKS {
-                            return None;
+                    match std::fs::metadata(&next) {
+                        Ok(_) => head = next,
+                        Err(error) if error.kind() == ErrorKind::NotADirectory => {
+                            return Ok(ResolvedPath {
+                                target: path,
+                                id: None,
+                                stamp: None,
+                            });
                         }
-                        let rest: PathBuf = path.components().skip(index + 1).collect();
-                        path = head.join(target).join(rest);
-                        continue 'path;
-                    } else {
-                        names.push(component.as_os_str().to_owned());
+                        Err(error) if error.kind() == ErrorKind::NotFound => {
+                            match std::fs::symlink_metadata(&next) {
+                                Err(error) if error.kind() == ErrorKind::NotFound => {
+                                    names.push(component.as_os_str().to_owned());
+                                    continue;
+                                }
+                                Ok(metadata) if metadata.file_type().is_symlink() => {}
+                                Ok(_) => return Err(io::Error::other("file identity changed")),
+                                Err(error) => return Err(error),
+                            }
+                            let target = std::fs::read_link(&next)?;
+                            // Missing link target: an earlier open may make a parent.
+                            // Follow target text with the remaining path.
+                            links += 1;
+                            if links > MAX_LINKS {
+                                return Err(io::Error::other("too many symbolic links"));
+                            }
+                            let rest: PathBuf = path.components().skip(index + 1).collect();
+                            path = head.join(target);
+                            if !rest.as_os_str().is_empty() {
+                                path.push(rest);
+                            }
+                            continue 'path;
+                        }
+                        Err(error) => return Err(error),
                     }
                 }
             }
         }
         break (head, names);
     };
-    let metadata = std::fs::metadata(&head).ok()?;
-    if names.is_empty() {
+    let metadata = std::fs::metadata(&head)?;
+    let id = if names.is_empty() {
         if metadata.is_file() {
-            return file_key(&head, &metadata).map(FileId::Existing);
+            Some(FileId::Existing(required_key(&head, &metadata)?))
+        } else {
+            None
         }
     } else if metadata.is_dir() {
-        return file_key(&head, &metadata).map(|folder| FileId::New { folder, names });
-    }
-    None
+        Some(FileId::New {
+            folder: required_key(&head, &metadata)?,
+            names,
+        })
+    } else {
+        None
+    };
+    let stamp = matches!(id, Some(FileId::Existing(_))).then(|| FileStamp::of(&metadata));
+    Ok(ResolvedPath {
+        target: path,
+        id,
+        stamp,
+    })
 }
 
-/// Whether two path texts name one regular file, by the file itself (device and inode,
-/// or the canonical path), also a file that does not exist yet (its folder and names).
-/// `false` when a path names no regular file or the system cannot look it up: the open
-/// decides then. The check of the stream server uses the same rule (KD-SV1 of
-/// [`crate::server`]).
-pub fn same_file(first: &str, second: &str) -> bool {
-    matches!((file_id(first), file_id(second)), (Some(a), Some(b)) if a == b)
+/// Why ordered output preparation failed. Slot indexes start at zero.
+#[non_exhaustive]
+#[derive(Debug)]
+pub enum OutputFailure {
+    /// An output names an input file.
+    InputAlias {
+        /// Input slot.
+        input: usize,
+        /// Output slot.
+        output: usize,
+    },
+    /// Two outputs name one file.
+    OutputAlias {
+        /// Earlier output slot.
+        first: usize,
+        /// Later output slot.
+        second: usize,
+    },
+    /// Ordinary parent creation or output open failure.
+    Open {
+        /// Output slot.
+        output: usize,
+        /// Operating system error.
+        error: io::Error,
+    },
+    /// Identity could not be established or changed during preparation.
+    Identity {
+        /// Path whose identity is uncertain.
+        path: PathBuf,
+        /// Lookup error or changed-identity explanation.
+        error: io::Error,
+    },
+}
+
+/// Preparation failure and paths that could not be safely cleaned up.
+#[non_exhaustive]
+#[derive(Debug)]
+pub struct OutputError {
+    /// Primary failure, retained even when cleanup fails.
+    pub failure: OutputFailure,
+    /// Remaining owned paths or paths whose ownership changed. No recursive removal.
+    pub cleanup: Vec<PathBuf>,
+}
+
+impl std::fmt::Display for OutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.failure {
+            OutputFailure::InputAlias { input, output } => {
+                write!(f, "output {output} names input {input}")?;
+            }
+            OutputFailure::OutputAlias { first, second } => {
+                write!(f, "outputs {first} and {second} name one file")?;
+            }
+            OutputFailure::Open { output, error } => {
+                write!(f, "output {output} open error: {error}")?;
+            }
+            OutputFailure::Identity { path, error } => {
+                write!(f, "file identity error: {}: {error}", path.display())?;
+            }
+        }
+        for path in &self.cleanup {
+            write!(f, "; cleanup failed: {}", path.display())?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for OutputError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.failure {
+            OutputFailure::Open { error, .. } | OutputFailure::Identity { error, .. } => {
+                Some(error)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Opens distinct ordered outputs without truncating existing files before identity
+/// checks pass. Empty output text disables its slot. Inputs are never opened here.
+///
+/// Missing files are reserved exclusively in their actual parent namespace, so case,
+/// Unicode and creation-time aliases follow the filesystem. Missing original-path
+/// parents are made in slot order. Dangling links are followed; their target parents
+/// are not made unless an original output path needs them. Reserved handles are
+/// returned without reopening; no data is written by this function.
+///
+/// On collision or uncertain identity, closes handles and removes only its own new
+/// files and empty folders, in reverse creation order. Ordinary open failures keep
+/// earlier new files empty; later reservations are removed. Existing files are
+/// unchanged until all identities pass, then opened/truncated in slot order. A
+/// crash or failed cleanup can leave empty reservations and folders.
+///
+/// Existing identity uses device/inode on Unix, canonical paths elsewhere. Existing
+/// Windows hard links, cross-filesystem views and external namespace races remain
+/// limits; see KD-SV1 of [`crate::server`]. Known non-regular paths retain ordinary
+/// open behavior. No stream server policy is changed by this operation.
+///
+/// # Errors
+///
+/// [`OutputError`] gives the primary clash, open or identity failure and every failed
+/// cleanup path. Changed ownership is left untouched and reported as failed cleanup.
+///
+/// ```
+/// use std::io::Write;
+/// use std::path::Path;
+/// use rtklib2_stream::file::create_distinct_outputs;
+///
+/// fn write_output(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
+///     let path = folder.join("out.bin");
+///     let names = [path.to_str().ok_or("path is not UTF-8")?, ""];
+///     let mut files = create_distinct_outputs(&[], &names)?;
+///     if let Some(file) = &mut files[0] {
+///         file.write_all(b"data")?;
+///     }
+///     Ok(())
+/// }
+/// ```
+pub fn create_distinct_outputs(
+    inputs: &[&str],
+    outputs: &[&str],
+) -> Result<Vec<Option<File>>, OutputError> {
+    let mut preparation = Preparation::new(inputs, outputs).map_err(|failure| OutputError {
+        failure,
+        cleanup: Vec::new(),
+    })?;
+    let result = preparation
+        .reserve()
+        .and_then(|()| preparation.open_existing());
+    match result {
+        Ok(()) => Ok(preparation.files),
+        Err(failure) => Err(preparation.fail(failure, remove_owned)),
+    }
+}
+
+/// One exclusively created object; an unavailable key permits no cleanup deletion.
+struct OwnedPath {
+    path: PathBuf,
+    key: Option<FileKey>,
+    stamp: Option<FileStamp>,
+    directory: bool,
+    slot: usize,
+}
+
+fn remove_owned(owned: &OwnedPath) -> io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(&owned.path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    let right_type = if owned.directory {
+        metadata.is_dir()
+    } else {
+        metadata.is_file()
+    };
+    // Own child creation changes directory size and modified time. Only available
+    // creation time supplements the directory key; regular files stay unwritten.
+    let same_stamp = owned.stamp.as_ref().is_some_and(|stamp| {
+        if owned.directory {
+            stamp.created.is_none() || stamp.created == metadata.created().ok()
+        } else {
+            stamp == &FileStamp::of(&metadata)
+        }
+    });
+    if !right_type
+        || !same_stamp
+        || owned.key.is_none()
+        || file_key(&owned.path, &metadata) != owned.key
+    {
+        return Err(io::Error::other("cleanup ownership changed"));
+    }
+    if owned.directory {
+        std::fs::remove_dir(&owned.path)
+    } else {
+        std::fs::remove_file(&owned.path)
+    }
+}
+
+fn identity_error(path: &str, error: io::Error) -> OutputFailure {
+    OutputFailure::Identity {
+        path: PathBuf::from(path),
+        error,
+    }
+}
+
+fn resolve_checked(path: &str) -> Result<ResolvedPath, OutputFailure> {
+    resolve_path(path).map_err(|error| identity_error(path, error))
+}
+
+fn same_id(first: Option<&FileId>, second: Option<&FileId>) -> bool {
+    first.is_some() && first == second
+}
+
+struct Preparation<'a> {
+    inputs: &'a [&'a str],
+    outputs: &'a [&'a str],
+    initial_inputs: Vec<ResolvedPath>,
+    initial_outputs: Vec<Option<ResolvedPath>>,
+    files: Vec<Option<File>>,
+    owned: Vec<OwnedPath>,
+}
+
+impl<'a> Preparation<'a> {
+    fn new(inputs: &'a [&'a str], outputs: &'a [&'a str]) -> Result<Self, OutputFailure> {
+        let initial_inputs = inputs
+            .iter()
+            .map(|name| resolve_checked(name))
+            .collect::<Result<_, _>>()?;
+        let initial_outputs = Self::resolve_outputs(outputs)?;
+        let preparation = Self {
+            inputs,
+            outputs,
+            initial_inputs,
+            initial_outputs,
+            files: outputs.iter().map(|_| None).collect(),
+            owned: Vec::new(),
+        };
+        preparation.check()?;
+        Ok(preparation)
+    }
+
+    fn resolve_outputs(names: &[&str]) -> Result<Vec<Option<ResolvedPath>>, OutputFailure> {
+        names
+            .iter()
+            .map(|name| {
+                if name.is_empty() {
+                    Ok(None)
+                } else {
+                    resolve_checked(name).map(Some)
+                }
+            })
+            .collect()
+    }
+
+    fn check(&self) -> Result<Vec<Option<ResolvedPath>>, OutputFailure> {
+        let inputs = self
+            .inputs
+            .iter()
+            .map(|name| resolve_checked(name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let outputs = Self::resolve_outputs(self.outputs)?;
+        for (second, resolved) in outputs.iter().enumerate() {
+            let Some(resolved) = resolved else { continue };
+            for (input, earlier) in inputs.iter().enumerate() {
+                if same_id(earlier.id.as_ref(), resolved.id.as_ref()) {
+                    return Err(OutputFailure::InputAlias {
+                        input,
+                        output: second,
+                    });
+                }
+            }
+            for (first, earlier) in outputs[..second].iter().enumerate() {
+                if let Some(earlier) = earlier
+                    && same_id(earlier.id.as_ref(), resolved.id.as_ref())
+                {
+                    return Err(OutputFailure::OutputAlias { first, second });
+                }
+            }
+        }
+        for ((name, initial), current) in self.inputs.iter().zip(&self.initial_inputs).zip(&inputs)
+        {
+            if initial.id != current.id || initial.stamp != current.stamp {
+                return Err(identity_error(
+                    name,
+                    io::Error::other("input identity changed"),
+                ));
+            }
+        }
+        for (index, current) in outputs.iter().enumerate() {
+            let (Some(initial), Some(current)) = (&self.initial_outputs[index], current) else {
+                continue;
+            };
+            let reserved = self
+                .owned
+                .iter()
+                .find(|owned| !owned.directory && owned.slot == index);
+            let changed = match reserved {
+                Some(owned) => {
+                    let expected = owned.key.clone().map(FileId::Existing);
+                    expected.is_none()
+                        || current.id != expected
+                        || owned.stamp.is_none()
+                        || current.stamp != owned.stamp
+                }
+                None => match &initial.id {
+                    Some(FileId::New { .. }) => matches!(current.id, Some(FileId::Existing(_))),
+                    _ => initial.id != current.id || initial.stamp != current.stamp,
+                },
+            };
+            if changed {
+                return Err(identity_error(
+                    self.outputs[index],
+                    io::Error::other("output identity changed"),
+                ));
+            }
+        }
+        Ok(outputs)
+    }
+
+    fn make_parent(&mut self, folder: &Path, slot: usize) -> Result<(), OutputFailure> {
+        if folder.as_os_str().is_empty() || folder.is_dir() {
+            return Ok(());
+        }
+        let mut result = std::fs::create_dir(folder);
+        if result
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+            && let Some(parent) = folder.parent()
+        {
+            self.make_parent(parent, slot)?;
+            result = std::fs::create_dir(folder);
+        }
+        match result {
+            Ok(()) => {
+                let metadata = std::fs::metadata(folder).ok();
+                let key = metadata.as_ref().and_then(|info| file_key(folder, info));
+                let known = key.is_some();
+                self.owned.push(OwnedPath {
+                    path: folder.to_owned(),
+                    key,
+                    stamp: metadata.as_ref().map(FileStamp::of),
+                    directory: true,
+                    slot,
+                });
+                if !known {
+                    return Err(OutputFailure::Identity {
+                        path: folder.to_owned(),
+                        error: io::Error::other("folder identity unavailable"),
+                    });
+                }
+                self.check()?;
+                Ok(())
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && folder.is_dir() => Ok(()),
+            Err(error) => {
+                self.check()?;
+                Err(OutputFailure::Open {
+                    output: slot,
+                    error,
+                })
+            }
+        }
+    }
+
+    fn reserve(&mut self) -> Result<(), OutputFailure> {
+        for (index, name) in self.outputs.iter().enumerate() {
+            if name.is_empty() {
+                continue;
+            }
+            if let Some(folder) = Path::new(name).parent() {
+                self.make_parent(folder, index)?;
+            }
+            let resolved = self.check()?;
+            let Some(resolved) = &resolved[index] else {
+                continue;
+            };
+            if matches!(resolved.id, Some(FileId::New { .. })) {
+                match OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&resolved.target)
+                {
+                    Ok(file) => {
+                        let metadata = file.metadata().ok();
+                        let key = metadata
+                            .as_ref()
+                            .and_then(|info| file_key(&resolved.target, info));
+                        self.owned.push(OwnedPath {
+                            path: resolved.target.clone(),
+                            key,
+                            stamp: metadata.as_ref().map(FileStamp::of),
+                            directory: false,
+                            slot: index,
+                        });
+                        self.files[index] = Some(file);
+                        self.check()?;
+                    }
+                    Err(error) => {
+                        self.check()?;
+                        return Err(OutputFailure::Open {
+                            output: index,
+                            error,
+                        });
+                    }
+                }
+            }
+        }
+        self.check()?;
+        Ok(())
+    }
+
+    fn open_existing(&mut self) -> Result<(), OutputFailure> {
+        for (index, name) in self.outputs.iter().enumerate() {
+            if !name.is_empty() && self.files[index].is_none() {
+                self.files[index] = Some(
+                    OpenOptions::new()
+                        .write(true)
+                        .truncate(true)
+                        .open(name)
+                        .map_err(|error| OutputFailure::Open {
+                            output: index,
+                            error,
+                        })?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn fail(
+        mut self,
+        failure: OutputFailure,
+        mut remove: impl FnMut(&OwnedPath) -> io::Result<()>,
+    ) -> OutputError {
+        self.files.clear();
+        let keep_through = match failure {
+            OutputFailure::Open { output, .. } => Some(output),
+            _ => None,
+        };
+        let mut cleanup = Vec::new();
+        for owned in self.owned.iter().rev() {
+            if keep_through.is_none_or(|slot| owned.slot > slot) && remove(owned).is_err() {
+                cleanup.push(owned.path.clone());
+            }
+        }
+        OutputError { failure, cleanup }
+    }
 }
 
 impl ByteStream for FileStream {
@@ -608,6 +1086,175 @@ mod tests {
         matches!(id, Some(FileId::Existing(_)))
     }
 
+    /// File constructions and standard open/seek behavior supply these properties;
+    /// C has no reservation check.
+    #[test]
+    fn distinct_outputs_keep_slots_and_reserved_handles() {
+        use std::io::{Seek, SeekFrom};
+        let dir = Temp::new("prepared-handles");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let new = dir.0.join("new").to_str().unwrap().to_owned();
+        let old = dir.0.join("old").to_str().unwrap().to_owned();
+        std::fs::write(&old, b"sentinel").unwrap();
+        let names = [new.as_str(), "", old.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        prepared.reserve().unwrap();
+        assert!(std::fs::read(&new).unwrap().is_empty());
+        assert_eq!(std::fs::read(&old).unwrap(), b"sentinel");
+        assert!(prepared.files[1].is_none() && prepared.files[2].is_none());
+        prepared.files[0]
+            .as_mut()
+            .unwrap()
+            .seek(SeekFrom::Start(7))
+            .unwrap();
+        prepared.open_existing().unwrap();
+        assert_eq!(
+            prepared.files[0]
+                .as_mut()
+                .unwrap()
+                .stream_position()
+                .unwrap(),
+            7
+        );
+        assert!(std::fs::read(&old).unwrap().is_empty());
+        drop(prepared);
+        let mut files = create_distinct_outputs(&[], &names).unwrap();
+        assert_eq!(files.len(), 3);
+        assert!(files[1].is_none());
+        files[0].as_mut().unwrap().write_all(b"new").unwrap();
+        files[2].as_mut().unwrap().write_all(b"old").unwrap();
+        assert_eq!(std::fs::read(&new).unwrap(), b"new");
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    }
+
+    #[test]
+    fn distinct_outputs_report_slot_indexes_without_creation() {
+        let dir = Temp::new("prepared-indexes");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let input = dir.0.join("input").to_str().unwrap().to_owned();
+        let fresh = dir.0.join("fresh").to_str().unwrap().to_owned();
+        std::fs::write(&input, b"input").unwrap();
+        let error = create_distinct_outputs(&[&input], &[&fresh, "", &input]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::InputAlias {
+                input: 0,
+                output: 2
+            }
+        ));
+        assert!(error.cleanup.is_empty() && !Path::new(&fresh).exists());
+        let error = create_distinct_outputs(&[], &["", &fresh, &fresh]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::OutputAlias {
+                first: 1,
+                second: 2
+            }
+        ));
+        assert!(error.cleanup.is_empty() && !Path::new(&fresh).exists());
+        assert_eq!(std::fs::read(&input).unwrap(), b"input");
+    }
+
+    #[test]
+    fn distinct_outputs_retain_earlier_new_files_on_open_error() {
+        let dir = Temp::new("prepared-open-error");
+        std::fs::create_dir_all(dir.0.join("blocked")).unwrap();
+        let early = dir.0.join("early").to_str().unwrap().to_owned();
+        let blocked = dir.0.join("blocked").to_str().unwrap().to_owned();
+        let late = dir.0.join("later/file").to_str().unwrap().to_owned();
+        let error = create_distinct_outputs(&[], &[&early, &blocked, &late]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::Open { output: 1, .. }
+        ));
+        assert!(error.cleanup.is_empty());
+        assert!(std::fs::read(&early).unwrap().is_empty());
+        assert!(!dir.0.join("later").exists());
+        std::fs::write(&early, b"sentinel").unwrap();
+        let invalid = dir.0.join("early/child").to_str().unwrap().to_owned();
+        let error = create_distinct_outputs(&[], &[&early, &invalid]).unwrap_err();
+        assert!(matches!(
+            error.failure,
+            OutputFailure::Open { output: 1, .. }
+        ));
+        assert_eq!(std::fs::read(&early).unwrap(), b"sentinel");
+    }
+
+    /// A deterministic remove failure retains primary failure and both residue paths.
+    #[test]
+    fn reservation_cleanup_reports_failed_removal() {
+        let dir = Temp::new("prepared-cleanup-failure");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let file = dir.0.join("new/file").to_str().unwrap().to_owned();
+        let names = [file.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        prepared.reserve().unwrap();
+        std::fs::write(dir.0.join("new/foreign"), b"keep").unwrap();
+        let failure = OutputFailure::OutputAlias {
+            first: 0,
+            second: 1,
+        };
+        let error = prepared.fail(failure, |owned| {
+            if owned.directory {
+                remove_owned(owned)
+            } else {
+                Err(io::Error::other("remove failed"))
+            }
+        });
+        assert!(matches!(
+            error.failure,
+            OutputFailure::OutputAlias {
+                first: 0,
+                second: 1
+            }
+        ));
+        assert_eq!(error.cleanup, [PathBuf::from(&file), dir.0.join("new")]);
+        assert!(error.to_string().contains("cleanup failed:"));
+        assert!(std::fs::read(&file).unwrap().is_empty());
+        assert_eq!(std::fs::read(dir.0.join("new/foreign")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn reservation_cleanup_leaves_replaced_ownership_untouched() {
+        let dir = Temp::new("prepared-cleanup-replaced");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let file = dir.0.join("new").to_str().unwrap().to_owned();
+        let names = [file.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        prepared.reserve().unwrap();
+        std::fs::rename(&file, dir.0.join("moved")).unwrap();
+        std::fs::write(&file, b"foreign").unwrap();
+        let failure = prepared.check().unwrap_err();
+        assert!(matches!(failure, OutputFailure::Identity { .. }));
+        let error = prepared.fail(failure, remove_owned);
+        assert_eq!(error.cleanup, [PathBuf::from(&file)]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"foreign");
+        assert!(std::fs::read(dir.0.join("moved")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn existing_identity_change_stops_before_output_truncation() {
+        let dir = Temp::new("prepared-existing-replaced");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let old = dir.0.join("old").to_str().unwrap().to_owned();
+        let new = dir.0.join("new").to_str().unwrap().to_owned();
+        std::fs::write(&old, b"sentinel").unwrap();
+        let names = [old.as_str(), new.as_str()];
+        let mut prepared = Preparation::new(&[], &names).unwrap();
+        std::fs::rename(&old, dir.0.join("saved")).unwrap();
+        std::fs::write(&old, b"changed").unwrap();
+        let failure = prepared.reserve().unwrap_err();
+        assert!(matches!(failure, OutputFailure::Identity { .. }));
+        let error = prepared.fail(failure, remove_owned);
+        assert!(error.cleanup.is_empty());
+        assert_eq!(std::fs::read(&old).unwrap(), b"changed");
+        assert_eq!(std::fs::read(dir.0.join("saved")).unwrap(), b"sentinel");
+        assert!(!Path::new(&new).exists());
+        let error = create_distinct_outputs(&[], &[&old, "\0"]).unwrap_err();
+        assert!(matches!(error.failure, OutputFailure::Identity { .. }));
+        assert_eq!(std::fs::read(&old).unwrap(), b"changed");
+    }
+
     #[test]
     fn same_file_compares_the_file_itself() {
         let dir = Temp::new("same-file");
@@ -615,6 +1262,8 @@ mod tests {
         std::fs::write(dir.0.join("x"), b"x").unwrap();
         std::fs::write(dir.0.join("y2"), b"y").unwrap();
         let at = |name: &str| dir.0.join(name).to_str().expect("path text").to_string();
+        let same_file =
+            |first: &str, second: &str| same_id(file_id(first).as_ref(), file_id(second).as_ref());
         // An existing file by two names.
         assert!(same_file(&at("x"), &at("./x")));
         // A file that does not exist yet, by two names.

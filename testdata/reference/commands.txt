@@ -5702,11 +5702,10 @@ the run that made it)
   It is the file of run sm1. Its header has only the system G with the types C1C L1C
   D1C S1C, TIME OF FIRST OBS 05:59:59.999 and TIME OF LAST OBS 06:00:08.999, and no
   SBAS satellite: -mask GL1C,,SL1C keeps the signal L1C of G and S, and -nomask SL1C
-  takes the signal of S out again (app/consapp/convbin/convbin.c lines 551 to 560;
-  src/convrnx.c lines 321 to 343). No other file of the runs is stored. A result
-  below that says "= name" gives a file equal to the stored file of that name after
-  the run time sed command of section 10 (cmp status 0; the SBAS message logs equal
-  byte for byte).
+  takes the signal of S out again (app/consapp/convbin/convbin.c lines 551 to 560
+  and 321 to 343). No other file of the runs is stored. A result below that says
+  "= name" gives a file equal to the stored file of that name after the run time sed
+  command of section 10 (cmp status 0; the SBAS message logs equal byte for byte).
 
 Results. Exit code, files, last piece of the standard error. Names of the stored
 files: u1 obs and u1 nav are ubx_20080526_304.obs and ubx_20080526_304.nav, u2 obs and

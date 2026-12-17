@@ -9,12 +9,18 @@ on:
   pull_request:
     branches: [main]
   # Why: new advisory can come with no code change. Weekly run on main (time
-  # in UTC); only job "audit" runs on this event.
+  # in UTC); only jobs "audit" and "fuzz" run on this event.
   schedule:
     - cron: '17 4 * * 1'
   # Why: run on a branch with no pull request: gh workflow run CI --ref <branch>
-  # (for example code that only Linux or Windows compiles).
+  # (for example code that only Linux or Windows compiles). With fuzz_seconds
+  # above 0 only jobs "audit" and "fuzz" run.
   workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: "Seconds of fuzzing per target, 1 to 2400. 0: the usual checks, no fuzzing."
+        type: string
+        default: '0'
 
 # Why: newer push to a pull request cancels its older run. Every other run
 # (push to main, weekly, by hand) gets its own group (run id): never waits,
@@ -34,8 +40,9 @@ defaults:
 jobs:
   check:
     name: check (${{ matrix.os }}, ${{ matrix.toolchain }})
-    # Why: weekly run is for job "audit" only.
-    if: github.event_name != 'schedule'
+    # Why: weekly run is for jobs "audit" and "fuzz" only; a by-hand run with
+    # fuzz_seconds above 0 is for them too.
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -171,7 +178,7 @@ jobs:
   # request: format, lints, replay of the stored inputs. It does not fuzz.
   fuzz-harness:
     name: fuzz harness (stable, no fuzzing)
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -184,3 +191,123 @@ jobs:
       - run: cargo fmt --check --manifest-path crates/rtklib2-fuzz/Cargo.toml
       - run: cargo clippy --locked --manifest-path crates/rtklib2-fuzz/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path crates/rtklib2-fuzz/Cargo.toml --no-default-features
+
+  # Why: coverage-guided fuzzing of the decoders that read bytes from outside
+  # (crate rtklib2-fuzz). Weekly on main, 600 s per target; by hand:
+  # gh workflow run CI --ref <branch> -f fuzz_seconds=<n>. A panic, an input
+  # over 5 s or over 2048 MB fails the job; the input and its smaller forms
+  # (when it can shrink) are in the artifact fuzz-<target>. Corpus of each
+  # target: Actions cache, not Git.
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.fuzz_seconds != '0')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: convbin, seeds: "testdata/raw/*" }
+          - { target: ntrip, seeds: "testdata/reference/str2str_ntrip_request_*.txt" }
+          - { target: rinex_nav, seeds: "testdata/rinex/*" }
+          - { target: rinex_obs, seeds: "testdata/rinex/*" }
+          - { target: rtcm3_messages, seeds: "" }
+          - { target: rtcm3_stream, seeds: "testdata/rtcm/*" }
+          - { target: timetag, seeds: "" }
+          - { target: ubx_messages, seeds: "" }
+          - { target: ubx_stream, seeds: "testdata/raw/*" }
+    env:
+      # Why: weekly 600 s; by hand the value as given. GitHub turns an empty
+      # value into the default 0 (usual checks, no fuzz job); a wrong value
+      # fails the step "Check the run length".
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || inputs.fuzz_seconds }}
+      NIGHTLY: nightly-2026-12-01
+      CORPUS: crates/rtklib2-fuzz/corpus/${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the run length
+        run: |
+          case "$FUZZ_SECONDS" in ''|*[^0-9]*) echo "fuzz_seconds is not a number"; exit 1;; esac
+          test "$FUZZ_SECONDS" -ge 1 && test "$FUZZ_SECONDS" -le 2400 || { echo "fuzz_seconds is not in 1 to 2400"; exit 1; }
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal
+      - run: rustc +"$NIGHTLY" -vV
+      - run: cargo +stable install cargo-fuzz --locked --version 0.13.2
+      # Why: cargo fuzz has no --locked; this fails when the lock file is stale.
+      - run: cargo +"$NIGHTLY" metadata --locked --format-version 1 --manifest-path crates/rtklib2-fuzz/Cargo.toml > /dev/null
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ env.CORPUS }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Put the seeds into the corpus
+        env:
+          SEEDS: ${{ matrix.seeds }}
+        run: |
+          mkdir -p "$CORPUS"
+          for f in $SEEDS; do test -f "$f"; cp -- "$f" "$CORPUS/seed-$(basename "$f")"; done
+          if test "${{ matrix.target }}" = ntrip; then
+            req=testdata/reference/str2str_ntrip_request_a.txt
+            {
+              cat -- "$req"
+              printf '\0'
+              sed -n 's|^GET /\([^ ]*\) .*|\1|p' "$req" | tr -d '\r\n'
+              printf '\0'
+              sed -n 's|^Authorization: Basic \([A-Za-z0-9+/=]*\).*|\1|p' "$req" | base64 -d | tr ':' '\0'
+            } > "$CORPUS/seed-ntrip-login"
+          fi
+      - name: Fuzz
+        run: >-
+          cargo +"$NIGHTLY" fuzz run --fuzz-dir crates/rtklib2-fuzz -s none -a
+          ${{ matrix.target }} "$CORPUS"
+          -- -max_total_time="$FUZZ_SECONDS" -timeout=5 -rss_limit_mb=2048 -max_len=65536
+      - name: Minimize the inputs that failed
+        if: failure()
+        run: |
+          for f in crates/rtklib2-fuzz/artifacts/${{ matrix.target }}/*; do
+            test -f "$f" || continue
+            timeout 600 cargo +"$NIGHTLY" fuzz tmin --fuzz-dir crates/rtklib2-fuzz -s none -a ${{ matrix.target }} "$f" -- -timeout=5 -rss_limit_mb=2048 || true
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: crates/rtklib2-fuzz/artifacts/${{ matrix.target }}
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: always()
+        with:
+          path: ${{ env.CORPUS }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Why: line coverage of the library crates and the CLI (cargo-llvm-cov,
+  # Linux only). The test coverage_floors checks each file that has a floor
+  # in testdata/coverage/floors.tsv. The lcov file is the artifact
+  # coverage-lcov; floors are raised from such files, never lowered by tool.
+  coverage:
+    name: coverage (line floors)
+    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component llvm-tools-preview
+      - run: rustup default stable
+      - run: rustc -vV
+      - run: cargo install cargo-llvm-cov --locked --version 0.9.4
+      - run: cargo llvm-cov --locked --workspace --exclude rtklib2-gui --lcov --output-path target/lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: coverage-lcov
+          path: target/lcov.info
+          retention-days: 30
+          if-no-files-found: ignore
+          overwrite: true
+      - run: RTKLIB2_COVERAGE_LCOV="$PWD/target/lcov.info" cargo test --locked -p rtklib2 --test coverage_floors -- --nocapture
