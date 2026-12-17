@@ -88,25 +88,116 @@ struct PublicRun {
 /// Public C files and final counts, by the stored commands and shared comparisons.
 #[test]
 fn public_runs_equal_c() {
-    let runs = [PublicRun {
-        name: "u1",
-        options: &["-r", "ubx", "-v", "3.04", "-od", "-os", "-oi"],
-        files: &[
-            (
-                "-o",
-                "->rinex obs : ",
-                "ubx_20080526_304.obs",
-                "ubx_20080526_304.obs",
-            ),
-            (
-                "-n",
-                "->rinex nav : ",
-                "ubx_20080526_304.nav",
-                "ubx_20080526_304.nav",
-            ),
-        ],
-        status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ",
-    }];
+    let runs = [
+        PublicRun {
+            name: "u1",
+            options: &["-r", "ubx", "-v", "3.04", "-od", "-os", "-oi"],
+            files: &[
+                (
+                    "-o",
+                    "->rinex obs : ",
+                    "ubx_20080526_304.obs",
+                    "ubx_20080526_304.obs",
+                ),
+                (
+                    "-n",
+                    "->rinex nav : ",
+                    "ubx_20080526_304.nav",
+                    "ubx_20080526_304.nav",
+                ),
+            ],
+            status: "2008/05/26 05:59:25-05/26 06:03:26: O=242 N=22 ",
+        },
+        PublicRun {
+            name: "u3",
+            options: &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.04",
+                "-od",
+                "-os",
+                "-oi",
+                "-ts",
+                "2008/05/26",
+                "05:59:30",
+                "-te",
+                "2008/05/26",
+                "06:03:20",
+                "-ti",
+                "2",
+                "-hc",
+                "RTKLIB2_TEST",
+                "-hm",
+                "MARKER",
+                "-hn",
+                "0001",
+                "-ht",
+                "GEODETIC",
+                "-ho",
+                "OBSERVER/AGENCY",
+                "-hr",
+                "0001/RECEIVER/1.0",
+                "-ha",
+                "0001/ANTENNA",
+                "-hp",
+                "1000.0/2000.0/3000.0",
+                "-hd",
+                "0.1/0.2/0.3",
+                "-x",
+                "G05",
+                "-sortsats",
+            ],
+            files: &[
+                (
+                    "-o",
+                    "->rinex obs : ",
+                    "ubx_20080526_u3.obs",
+                    "ubx_20080526_u3.obs",
+                ),
+                (
+                    "-n",
+                    "->rinex nav : ",
+                    "ubx_20080526_u3.nav",
+                    "ubx_20080526_u3.nav",
+                ),
+            ],
+            status: "2008/05/26 05:59:30-05/26 06:03:18: O=115 N=18 ",
+        },
+        PublicRun {
+            name: "u4",
+            options: &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.03",
+                "-ts",
+                "2008/05/26",
+                "06:00:00",
+                "-span",
+                "0.05",
+                "-tt",
+                "0.01",
+                "-y",
+                "S",
+            ],
+            files: &[
+                (
+                    "-o",
+                    "->rinex obs : ",
+                    "ubx_20080526_u4.obs",
+                    "ubx_20080526_u4.obs",
+                ),
+                (
+                    "-n",
+                    "->rinex nav : ",
+                    "ubx_20080526_u4.nav",
+                    "ubx_20080526_u4.nav",
+                ),
+            ],
+            status: "2008/05/26 06:00:00-05/26 06:02:59: O=180 N=18 ",
+        },
+    ];
     for run in runs {
         let dir = TempDir::new(&format!("convbin_{}", run.name));
         let mut args: Vec<String> = run.options.iter().map(|s| (*s).to_owned()).collect();
