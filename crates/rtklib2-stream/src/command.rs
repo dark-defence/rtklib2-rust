@@ -364,14 +364,7 @@ pub(crate) fn execute_into(
             if bytes.is_empty() {
                 return Ok(());
             }
-            let taken = stream
-                .write(&bytes)
-                .inspect_err(|_| {
-                    report.stream_failed = true;
-                })?
-                .min(bytes.len());
-            report.bytes_written += taken as u64;
-            report.bytes_dropped -= taken as u64;
+            let taken = write_bytes(stream, &bytes, report)?;
             if taken != bytes.len() {
                 return Err(Error::CommandExecution("short command write"));
             }
@@ -382,6 +375,21 @@ pub(crate) fn execute_into(
             break;
         }
     }
+}
+
+/// One native control write. Caller owns intended bytes and short-write policy.
+pub(crate) fn write_bytes(
+    stream: &mut dyn ByteStream,
+    bytes: &[u8],
+    report: &mut CommandReport,
+) -> Result<usize, Error> {
+    let taken = stream
+        .write(bytes)
+        .inspect_err(|_| report.stream_failed = true)?
+        .min(bytes.len());
+    report.bytes_written += taken as u64;
+    report.bytes_dropped -= taken as u64;
+    Ok(taken)
 }
 
 /// Overflow-free form of `(phase * cycle_ms) % period_ms == 0`.

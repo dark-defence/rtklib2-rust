@@ -1107,12 +1107,21 @@ impl Worker {
         commands: &[Command],
         control: impl FnMut(Duration) -> Result<(), Error>,
     ) -> bool {
-        let mut report = CommandReport::new(commands);
+        self.control(CommandReport::new(commands), |stream, report| {
+            command::execute_into(stream, commands, control, report);
+        })
+    }
+
+    fn control(
+        &mut self,
+        mut report: CommandReport,
+        execute: impl FnOnce(&mut dyn ByteStream, &mut CommandReport),
+    ) -> bool {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
                 report.error = Some(Error::CommandExecution("stream failed"));
             } else {
-                command::execute_into(self.stream.as_mut(), commands, control, &mut report);
+                execute(self.stream.as_mut(), &mut report);
             }
         }));
         if outcome.is_err() {
