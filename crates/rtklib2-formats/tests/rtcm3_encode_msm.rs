@@ -595,6 +595,11 @@ fn source_slots_keep_history() {
         Some(0),
         "MH explicit slip resets cloned lock"
     );
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 23)][1],
+        Some(-7_163_527),
+        "MH cloned encoder does not share changed phase state"
+    );
     let mut fresh = Rtcm3Encoder::new();
     epoch.satellites[0].signals[0].lli = 2;
     fresh.set_observations(epoch).unwrap();
@@ -664,6 +669,7 @@ fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
     ephemeris.channel = 2;
     epoch.satellites[0].satellite = ephemeris.satellite;
     let sat = ephemeris.satellite;
+    epoch.satellites[0].signals[0].lli = 1;
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch.clone()).unwrap();
     let unknown = fields(&encoder.encode(1087, false).unwrap());
@@ -722,6 +728,7 @@ fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
         "MG no frequency outside physical FDMA range"
     );
     epoch.satellites[0].signals[0].code = Code::L3I;
+    epoch.satellites[0].signals[0].lli = 0;
     epoch.satellites[0].signals[0].phase =
         Some((299_792.458 * 70.0 + 10.0) / (299_792_458.0 / 1_202_025_000.0));
     let mut fixed = Rtcm3Encoder::new();
@@ -1056,4 +1063,138 @@ fn original_msm_reencoding_has_named_field_differences() {
         "MO every changed field has cited C rule"
     );
     println!("MO original-field differences {differences:?}");
+}
+
+#[test]
+fn str1_caller_float_fields_equal_c() {
+    // Same public source, final slots and C oracle. Keep caller's original RINEX f64
+    // D/SNR here: encoder owns cast to C float. Main RINEX adapter separately checks
+    // already-projected C obsd_t input. This gives real source values for float guard.
+    let mut epochs = rinex_epochs(STR1);
+    let raw = rtklib2_formats::rinex::read_obs_file(common::testdata(STR1)).unwrap();
+    let mut changed = 0;
+    for (epoch, raw) in epochs.iter_mut().zip(&raw.epochs) {
+        for record in &mut epoch.satellites {
+            let raw = raw
+                .satellites
+                .iter()
+                .find(|raw| raw.satellite == record.satellite)
+                .unwrap();
+            for signal in &mut record.signals {
+                let raw = raw
+                    .signals
+                    .iter()
+                    .find(|raw| raw.code == signal.code)
+                    .unwrap();
+                changed +=
+                    usize::from(signal.doppler != raw.doppler) + usize::from(signal.snr != raw.snr);
+                signal.doppler = raw.doppler;
+                signal.snr = raw.snr;
+            }
+        }
+    }
+    assert!(changed > 0, "MF public source has f64-to-float witnesses");
+    let (expected, _) =
+        common::read_rtcm3_frames(&common::read_bytes("reference/msm_str1_7.rtcm3"), 19);
+    let mut encoder = history_encoder();
+    seed_str1_channels(&mut encoder);
+    let mut index = 0;
+    for (i, epoch) in epochs.into_iter().enumerate() {
+        encoder.set_observations(epoch).unwrap();
+        encoder.set_issue_of_data_station((i + 1) as u8);
+        for (j, number) in [1077, 1087, 1097, 1117, 1127].into_iter().enumerate() {
+            for actual in encoder.encode_msm(number, j != 4).unwrap() {
+                assert_eq!(
+                    actual.to_bytes(),
+                    expected[index].to_bytes(),
+                    "MF C bytes with public f64 caller D/SNR frame {index}"
+                );
+                index += 1;
+            }
+        }
+    }
+    assert_eq!(index, expected.len(), "MF all C float-input frames");
+    println!("MF source float conversions {changed}; C frames {index}");
+}
+
+#[test]
+fn phase_offset_threshold_and_zero_residual_keep_c_rules() {
+    // C offset reset only above 1171 m (`src/rtcm3e.c:2099-2103`). Expected field
+    // integers from that rule and C P2_31 literal; no stored C claim for derivatives.
+    for (residual, expected) in [(1170.99999, 8388147), (1171.00001, -482)] {
+        let mut epoch = rule_epoch();
+        epoch.satellites[0].signals[0].phase =
+            Some((299_792.458 * 70.0 + residual) / (299_792_458.0 / 1_575_420_000.0));
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_observations(epoch).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 2)][1],
+            Some(expected),
+            "MT C phase offset threshold {residual}"
+        );
+    }
+    let mut epoch = rule_epoch();
+    epoch.satellites[0].signals[0].pseudorange = Some(299_792.458 * 70.0);
+    epoch.satellites[0].signals[0].phase = None;
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch).unwrap();
+    let actual = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        actual.cells[&(1, 2)][0],
+        Some(-524288),
+        "MT zero P residual is C sentinel"
+    );
+    assert_eq!(
+        actual.cells[&(1, 2)][1],
+        Some(-8388608),
+        "MT zero phase residual is C sentinel"
+    );
+}
+
+#[test]
+fn impossible_original_code_split_returns_no_partial_frames() {
+    // Deliberate caller input: every known code in source slots, including unmapped
+    // codes. C caller refuses nsig > 64 (`src/streamsvr.c:247-252`).
+    let mut epoch = rule_epoch();
+    let original = epoch.satellites[0].signals[0].clone();
+    let codes: Vec<_> = ('1'..='9')
+        .flat_map(|band| {
+            ('A'..='Z').filter_map(move |code| Code::from_rinex(&format!("{band}{code}")))
+        })
+        .collect();
+    assert!(
+        codes.len() > 64,
+        "MB source original code count exceeds split capacity"
+    );
+    epoch.satellites = codes
+        .chunks(7)
+        .map(|piece| {
+            convbin::sat_obs(
+                System::Gps,
+                1,
+                piece
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, &code)| {
+                        let mut signal = original.clone();
+                        signal.code = code;
+                        signal.source_slot = Some(slot);
+                        signal
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch).unwrap();
+    assert!(
+        matches!(
+            encoder.encode_msm(1077, false),
+            Err(Error::Rtcm3 {
+                number: 1077,
+                reason: "too many original signal codes for MSM split"
+            })
+        ),
+        "MB impossible split is typed error"
+    );
 }
