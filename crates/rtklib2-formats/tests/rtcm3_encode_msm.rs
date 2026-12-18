@@ -1,5 +1,6 @@
 //! MSM encoder against pinned C str2str/rnx2rtcm outputs. Source and commands:
 //! "MSM encoder reference runs" in `testdata/reference/commands.txt`.
+//!
 //! All ordered bytes, including masks, time, IODS, padding and CRC, must match.
 //! STR1 adapter uses source header slots; UBX uses retained decoder slots.
 //! Each assert message starts with id of its check; search id in this file to find check.
