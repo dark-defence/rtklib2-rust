@@ -3967,4 +3967,57 @@ mod tests {
         );
         assert_eq!(lock(&queue.status).dropped, 0);
     }
+    #[test]
+    fn command_stop_cancels_periodic_wait_before_stop_batch() {
+        let (input, _) = test_stream();
+        let (output, probe) = test_stream();
+        let mut plan = CommandFile::default();
+        let period = Duration::from_secs(60);
+        plan.periodic = vec![
+            (Command::Text("BEFORE".into()), period),
+            (Command::Wait(Duration::from_secs(3)), period),
+            (Command::Text("LATE".into()), period),
+        ];
+        plan.stop = vec![Command::Text("STOP".into())];
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.commands = vec![None, Some(plan)];
+        let server = start_plain(config, input, vec![output]);
+        wait_until("periodic write before wait", || {
+            probe.written() == b"BEFORE\r\n"
+        });
+        let status = server.stop();
+        assert_eq!(probe.written(), b"BEFORE\r\nSTOP\r\n");
+        assert_eq!(status.streams[1].command_bytes_written, 14);
+        assert_eq!(status.streams[1].command_bytes_dropped, 6);
+        assert_sums(&status, None);
+    }
+
+    #[test]
+    fn command_stop_during_native_write_cancels_later_periodic_actions() {
+        let (input, _) = test_stream();
+        let (mut output, probe) = test_stream();
+        let gate = Gate::closed();
+        output.gate = Some((1, Arc::clone(&gate)));
+        let mut plan = CommandFile::default();
+        let period = Duration::from_secs(60);
+        plan.periodic = vec![
+            (Command::Text("INFLIGHT".into()), period),
+            (Command::Text("LATE".into()), period),
+        ];
+        plan.stop = vec![Command::Text("STOP".into())];
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.commands = vec![None, Some(plan)];
+        let server = start_plain(config, input, vec![output]);
+        wait_until("periodic native write", || {
+            probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop = Arc::clone(&server.stop);
+        let handle = std::thread::spawn(move || server.stop());
+        wait_until("stop requested", || stop.is_set());
+        gate.open();
+        let status = handle.join().unwrap();
+        assert_eq!(probe.written(), b"INFLIGHT\r\nSTOP\r\n");
+        assert_eq!(status.streams[1].command_bytes_dropped, 6);
+        assert_sums(&status, None);
+    }
 }
