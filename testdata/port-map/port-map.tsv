@@ -83,13 +83,13 @@ app/consapp/rtkrcv/vt.c	374	vt_printf	Real-time server, rtkrcv	New
 app/consapp/rtkrcv/vt.c	388	vt_chkbrk	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	400	vt_openlog	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	410	vt_closelog	Real-time server, rtkrcv	New				
-app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -x -b -f -h --version and of the file options; missing: options -msg -sta -opt -n -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, stream kinds ntrips ntripc udpsvr udpcli, formats; no test checks it against C: help text	
+app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -x -b -f -h --version and of the file options; missing: options -msg -sta -opt -n -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, stream kinds ntrips ntripc, formats; no test checks it against C: help text	
 app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::handle_signals		stop on SIGINT and SIGTERM, SIGHUP ignored; no test checks it against C: the signals	
 app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the format names	
 app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the stream kinds	
 app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Planned				
 app/consapp/str2str/str2str.c	249	daemonise	Stream server (str2str)	Out			platform code (POSIX fork); the port has no option --daemon	
-app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -x -b -f -h --version, status line, stop by SIGINT and SIGTERM; missing: options -msg -sta -opt -n -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
+app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -x -b -f -h --version, status line, stop by SIGINT and SIGTERM, UDP input/output; missing: options -msg -sta -opt -n -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
 src/convgpx.c	24	outpoint	Solution reading and export	New				
 src/convgpx.c	54	outtrack	Solution reading and export	New				
 src/convgpx.c	87	savegpx	Solution reading and export	New				
@@ -1522,16 +1522,16 @@ src/stream.c	2050	readntripc	Streams, NTRIP, downloads	Planned
 src/stream.c	2078	writentripc	Streams, NTRIP, downloads	Planned				
 src/stream.c	2105	statentripc	Streams, NTRIP, downloads	Planned				
 src/stream.c	2110	statexntripc	Streams, NTRIP, downloads	New				
-src/stream.c	2135	genudp	Streams, NTRIP, downloads	Planned				
-src/stream.c	2194	openudpsvr	Streams, NTRIP, downloads	Planned				
-src/stream.c	2211	closeudpsvr	Streams, NTRIP, downloads	Planned				
-src/stream.c	2219	readudpsvr	Streams, NTRIP, downloads	Planned				
-src/stream.c	2235	stateudpsvr	Streams, NTRIP, downloads	Planned				
+src/stream.c	2135	genudp	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpServerStream crates/rtklib2-stream/src/udp.rs::UdpClientStream		missing: receive buffers, send buffers outside Apple output, and address reuse; Apple output never lowers larger buffers (KD-UDP1 and KD-UDP2 of `rtklib2_stream::udp`); explicit input IPv4 binding differs from C (KD-P8 of `rtklib2_stream::path`); no test checks it against C: socket setup	
+src/stream.c	2194	openudpsvr	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/udp.rs::UdpServerStream		numeric IPv4 input bind, omitted host for all interfaces (KD-P8 of `rtklib2_stream::path`); UDP server system buffers and address reuse keep defaults (KD-UDP1 and KD-UDP2 of `rtklib2_stream::udp`); no test checks it against C: path and open	
+src/stream.c	2211	closeudpsvr	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes UDP server socket	
+src/stream.c	2219	readudpsvr	Streams, NTRIP, downloads	Done	crates/rtklib2-stream/src/udp.rs::UdpServerStream	crates/rtklib2-stream/tests/udp_stream.rs::udp_server_reads_native_datagrams	empty receive and failure rules differ from C (KD-UDP4 of `rtklib2_stream::udp`); no C check for: native failure branches	
+src/stream.c	2235	stateudpsvr	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpServerStream		no test checks it against C: state	
 src/stream.c	2240	statexudpsvr	Streams, NTRIP, downloads	New				
-src/stream.c	2254	openudpcli	Streams, NTRIP, downloads	Planned				
-src/stream.c	2271	closeudpcli	Streams, NTRIP, downloads	Planned				
-src/stream.c	2279	writeudpcli	Streams, NTRIP, downloads	Planned				
-src/stream.c	2288	stateudpcli	Streams, NTRIP, downloads	Planned				
+src/stream.c	2254	openudpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/path.rs::parse_stream crates/rtklib2-stream/src/udp.rs::UdpClientStream		path and open; receive and non-Apple send buffers keep defaults, Apple output never lowers larger buffers (KD-UDP1 of `rtklib2_stream::udp`); no test checks it against C: path and open	
+src/stream.c	2271	closeudpcli	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes UDP client socket	
+src/stream.c	2279	writeudpcli	Streams, NTRIP, downloads	Done	crates/rtklib2-stream/src/udp.rs::UdpClientStream	crates/rtklib2-stream/tests/udp_stream.rs::udp_client_sends_one_datagram_per_write	bounded output wait and failure rules differ from C (KD-UDP3 and KD-UDP4 of `rtklib2_stream::udp`); no C check for: native failure branches	
+src/stream.c	2288	stateudpcli	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/udp.rs::UdpClientStream		no test checks it against C: state	
 src/stream.c	2293	statexudpcli	Streams, NTRIP, downloads	New				
 src/stream.c	2308	decodeftppath	Streams, NTRIP, downloads	New			uses an outside program	
 src/stream.c	2347	nextdltime	Streams, NTRIP, downloads	New			uses an outside program	
@@ -1549,7 +1549,7 @@ src/stream.c	2642	statemembuf	Streams, NTRIP, downloads	New
 src/stream.c	2647	statexmembuf	Streams, NTRIP, downloads	New				
 src/stream.c	2665	strinitcom	Streams, NTRIP, downloads	Out			replaced by Rust means: std::net does the Windows socket start (WSAStartup)	yes
 src/stream.c	2681	strinit	Streams, NTRIP, downloads	Out			replaced by Rust means: a stream exists only after open_stream	yes
-src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::open_stream		missing: ntrips, ntripc, udpsvr and udpcli, membuf, ftp and http; no test checks it against C: open of file, standard input and output, serial, and TCP server and client	yes
+src/stream.c	2805	stropen	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/stream.rs::open_stream		missing: ntrips, ntripc, membuf, ftp and http; no test checks it against C: open of file, standard input and output, serial, and TCP server and client	yes
 src/stream.c	2840	strclose	Streams, NTRIP, downloads	Out			replaced by Rust means: Drop closes the stream	yes
 src/stream.c	2882	strsync	Real-time server, rtkrcv	New			time sync of two replayed files in the real-time server	yes
 src/stream.c	2895	strlock	Streams, NTRIP, downloads	Out			replaced by Rust means: std::sync::Mutex	yes
@@ -1586,7 +1586,7 @@ src/streamsvr.c	425	strconv	Stream server (str2str)	Planned
 src/streamsvr.c	457	periodic_cmd	Stream server (str2str)	Planned				
 src/streamsvr.c	489	strsvrthread	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		relay, logs and relay back; missing: periodic commands, NMEA request, conversion; no test checks it against C: the relay	
 src/streamsvr.c	569	strsvrinit	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::ServerConfig		method new; no test checks it against C: the start values	yes
-src/streamsvr.c	642	strsvrstart	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer	crates/rtklib2-stream/src/server.rs::start_write_gives_the_tag_records_of_c_run_f1	method start; write of 0 bytes to each file output and the waits of 100 ms; missing: start commands, the write of 0 bytes to the input and to streams of other kinds, NMEA cycle and position, converters; no test checks it against C: open of streams and logs, path check	yes
+src/streamsvr.c	642	strsvrstart	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer	crates/rtklib2-stream/src/server.rs::start_write_gives_the_tag_records_of_c_run_f1 crates/rtklib2-stream/tests/server_api.rs::udp_output_start_writes_one_empty_datagram	method start; write of 0 bytes to each file and UDP client output and the waits of 100 ms; missing: start commands, the write of 0 bytes to the input and remaining kinds, NMEA cycle and position, converters; no test checks it against C: open of streams and logs, path check	yes
 src/streamsvr.c	736	strsvrstop	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		method stop; missing: stop commands; no test checks it against C: the stop	yes
 src/streamsvr.c	764	strsvrstat	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::ServerStatus		methods StreamServer::status and ServerStatus::message_text; no test checks it against C: states, counts and message text	yes
 src/streamsvr.c	791	strsvrpeek	Stream server (str2str)	New			no caller in C; library API	

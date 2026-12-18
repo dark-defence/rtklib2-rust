@@ -50,13 +50,14 @@ pub enum Error {
     },
     /// The stream kind or a stream option is not supported yet. Holds its name.
     Unsupported(&'static str),
-    /// A file, a serial device or a TCP server address cannot be opened. Holds its
+    /// A file, serial device or TCP/UDP socket cannot be opened. Holds its
     /// path and the error of the operating system (C `file open error: <path>`,
     /// `src/stream.c` line 622; `<device> open error (<errno>)`, line 467;
-    /// `bind error (<errno>) : <port>`, line 1192).
+    /// `bind error (<errno>) : <port>`, line 1192). UDP also uses this for name
+    /// lookup and required socket-option failures.
     Open {
         /// The path of the file, the device name of the serial port, or the address
-        /// text of the TCP server.
+        /// text of the TCP server or UDP input/output.
         path: String,
         /// The error of the operating system.
         error: std::io::Error,

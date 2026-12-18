@@ -4,6 +4,36 @@
 use rtklib2_stream::path::{Direction, StreamFormat, StreamPath, parse_stream};
 use rtklib2_stream::serial::{FlowControl, Parity, SerialSettings};
 
+// Numeric IPv4/default binding is a typed path value, not a socket open.
+#[test]
+fn udp_bind_host_forms() {
+    use std::net::Ipv4Addr;
+    for (text, expected) in [
+        ("udpsvr://:5000", Ipv4Addr::UNSPECIFIED),
+        ("udpsvr://0.0.0.0:5000", Ipv4Addr::UNSPECIFIED),
+        ("udpsvr://127.0.0.1:5000", Ipv4Addr::LOCALHOST),
+        ("udpsvr://203.0.113.7:5000", Ipv4Addr::new(203, 0, 113, 7)),
+    ] {
+        let (path, format) = parse_stream(text, Direction::Input).unwrap();
+        match path {
+            StreamPath::UdpServer { address, port } => {
+                assert_eq!((address, port), (expected, 5000))
+            }
+            other => panic!("expected typed UDP input: {other:?}"),
+        }
+        assert_eq!(format, None);
+    }
+    let (path, format) = parse_stream("udpsvr://127.0.0.1:5000#rtcm3", Direction::Input).unwrap();
+    assert_eq!(
+        path,
+        StreamPath::UdpServer {
+            address: Ipv4Addr::LOCALHOST,
+            port: 5000
+        }
+    );
+    assert_eq!(format, Some(StreamFormat::Rtcm3));
+}
+
 #[test]
 fn serial_settings_are_built_with_default() {
     let mut settings = SerialSettings::default();

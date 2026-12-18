@@ -1,11 +1,12 @@
 //! Use of the stream server from another crate: a configuration is built with `new`
 //! and the fields are set by assignment, then the server relays a file input to file
-//! outputs and to a TCP client output. Expected values: the relayed bytes equal the
-//! input bytes (C `strsvrthread` writes each block it reads to every output,
-//! `src/streamsvr.c` lines 507-515). Every wait ends at the first moment that the
-//! thing happens and fails after `TIMEOUT`. The test peer is a listener on `127.0.0.1`
-//! port 0. It also checks that the start refuses, before any open, a configuration in
-//! which two paths name one file (KD-SV1 of `rtklib2_stream::server`).
+//! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
+//! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
+//! block it reads to every output, `src/streamsvr.c` lines 507-515). Every wait ends
+//! at the first moment that the thing happens and fails after `TIMEOUT`. The test peer
+//! is a listener on `127.0.0.1` port 0. It also checks that the start refuses, before
+//! any open, a configuration in which two paths name one file (KD-SV1 of
+//! `rtklib2_stream::server`).
 
 use std::io::Read;
 use std::net::TcpListener;
@@ -483,4 +484,174 @@ fn same_device_for_two_outputs_is_allowed() {
     let server = StreamServer::start(config).expect("start");
     let _ = server.stop();
     assert_eq!(std::fs::read(dir.path("in.bin")).expect("input"), data);
+}
+
+fn udp_peer() -> std::net::UdpSocket {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("UDP peer");
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    socket
+}
+
+/// IPv4 UDP payload ceiling, RFC 8085 section 1.
+const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
+/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
+
+fn udp_bytes(length: usize) -> Vec<u8> {
+    std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"),
+    )
+    .unwrap()[..length]
+        .to_vec()
+}
+
+fn udp_output(socket: &std::net::UdpSocket) -> StreamSpec {
+    from_text(
+        &format!("udpcli://127.0.0.1:{}", socket.local_addr().unwrap().port()),
+        Direction::Output,
+    )
+}
+
+fn udp_no_second_packet(socket: &std::net::UdpSocket) {
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        socket.recv_from(&mut [0; 1]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+// C streamsvr.c 703-708, stream.c 2956-2976 and 2279-2285: startup empty send.
+#[test]
+fn udp_output_start_writes_one_empty_datagram() {
+    use std::io::Write;
+    let socket = udp_peer();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let input = from_text(
+        &format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        ),
+        Direction::Input,
+    );
+    let mut config = ServerConfig::new(input, vec![udp_output(&socket)]);
+    config.options.timeout = Some(Duration::from_secs(1));
+    let server = StreamServer::start(config).unwrap();
+    assert_eq!(socket.recv_from(&mut [0; 128]).unwrap().0, 0);
+    let before = server.status();
+    for stream in &before.streams {
+        assert_eq!(
+            (stream.bytes_read, stream.bytes_written, stream.dropped),
+            (0, 0, 0)
+        );
+        assert_ne!(stream.state, rtklib2_stream::stream::StreamState::Error);
+    }
+    // One byte cannot be split into several positive TCP reads.
+    let data = &udp_bytes(1);
+    let mut input_peer = accept_before(&listener);
+    input_peer.set_write_timeout(Some(TIMEOUT)).unwrap();
+    input_peer.write_all(data).unwrap();
+    let mut buffer = [0; 128];
+    let count = socket.recv_from(&mut buffer).unwrap().0;
+    assert_eq!(&buffer[..count], data);
+    wait_until("positive UDP bytes accounted", || {
+        server.status().streams[1].bytes_written == data.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(status.streams[1].bytes_written, data.len() as u64);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(
+        status.streams[1].bytes_written + status.streams[1].dropped,
+        status.streams[0].bytes_read
+    );
+    udp_no_second_packet(&socket);
+}
+
+// Native peer / RFC 768: one input packet becomes one block of identical bytes.
+#[test]
+fn udp_input_goes_to_file_and_input_log() {
+    let dir = TempDir::new("udp-input");
+    let output = dir.path("out.bin");
+    let log = dir.path("input.log");
+    let (server, port) = (0..16)
+        .find_map(|_| {
+            let reservation = udp_peer();
+            let port = reservation.local_addr().unwrap().port();
+            drop(reservation);
+            let mut input = from_text(&format!("udpsvr://127.0.0.1:{port}"), Direction::Input);
+            input.log = Some(spec(&log, Direction::Output).path);
+            let mut config = ServerConfig::new(input, vec![spec(&output, Direction::Output)]);
+            config.options.timeout = Some(Duration::from_secs(1));
+            match StreamServer::start(config) {
+                Ok(server) => Some((server, port)),
+                Err(Error::Open { error, .. }) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    None
+                }
+                Err(error) => panic!("start UDP input: {error}"),
+            }
+        })
+        .expect("free reserved UDP port");
+    let source = udp_peer();
+    let data = udp_bytes(4096);
+    let mut expected = Vec::new();
+    for packet in data.chunks(512) {
+        source
+            .send_to(packet, (std::net::Ipv4Addr::LOCALHOST, port))
+            .unwrap();
+        expected.extend_from_slice(packet);
+        wait_until("UDP input and log accounted", || {
+            let status = server.status();
+            status.streams[1].bytes_written == expected.len() as u64
+                && status.logs[0].as_ref().unwrap().bytes_written == expected.len() as u64
+        });
+    }
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, expected.len() as u64);
+    for stream in [&status.streams[1], status.logs[0].as_ref().unwrap()] {
+        assert_eq!(stream.bytes_written, expected.len() as u64);
+        assert_eq!(stream.dropped, 0);
+        assert_eq!(
+            stream.bytes_written + stream.dropped,
+            status.streams[0].bytes_read
+        );
+    }
+    assert_eq!(std::fs::read(output).unwrap(), expected);
+    assert_eq!(std::fs::read(log).unwrap(), expected);
+}
+
+#[test]
+fn udp_file_input_sends_one_positive_datagram() {
+    let dir = TempDir::new("udp-output");
+    let data = udp_bytes(DEFAULT_UDP_BLOCK_SIZE);
+    assert_eq!(data.len(), DEFAULT_UDP_BLOCK_SIZE);
+    std::fs::write(dir.path("in.bin"), &data).unwrap();
+    let socket = udp_peer();
+    let mut config = ServerConfig::new(
+        spec(&dir.path("in.bin"), Direction::Input),
+        vec![udp_output(&socket)],
+    );
+    config.options.timeout = Some(Duration::from_secs(1));
+    let server = StreamServer::start(config).unwrap();
+    let mut buffer = vec![0; MAX_IPV4_UDP_PAYLOAD];
+    let mut lengths = [0; 2];
+    for count in &mut lengths {
+        *count = socket.recv_from(&mut buffer).unwrap().0;
+        if *count != 0 {
+            assert_eq!(&buffer[..*count], data);
+        }
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [0, data.len()]);
+    wait_until("UDP file bytes accounted", || {
+        server.status().streams[1].bytes_written == data.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(status.streams[1].bytes_written, data.len() as u64);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(
+        status.streams[1].bytes_written + status.streams[1].dropped,
+        status.streams[0].bytes_read
+    );
+    udp_no_second_packet(&socket);
 }
