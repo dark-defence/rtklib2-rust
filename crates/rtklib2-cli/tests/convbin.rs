@@ -1855,7 +1855,7 @@ fn help_and_version() {
     ] {
         assert!(words.contains(&name), "help lacks {name}");
     }
-    for name in ["-tr", "-ot", "-ol", "-trace", "rtcm"] {
+    for name in ["-ot", "-ol", "-trace"] {
         assert!(!help.contains(name), "help names {name}");
     }
     for args in [&["-h"][..], &["x.ubx", "-h"]] {
@@ -1891,13 +1891,13 @@ fn help_and_version() {
 fn option_errors_exit_2() {
     let cases: &[(&[&str], &str)] = &[
         (
-            &["-tr", "2009/12/18", "23:07:00"],
-            "option not supported: -tr",
+            &["-tr", "2009/xx/18", "23:07:00"],
+            "value of -tr is not a time: 2009/xx/18 23:07:00",
         ),
         (&["-ot"], "option not supported: -ot"),
         (&["-ol"], "option not supported: -ol"),
         (&["-trace", "2"], "option not supported: -trace"),
-        (&["-r", "rtcm3"], "input format not supported: rtcm3"),
+        (&["-r", "rtcm2"], "input format not supported: rtcm2"),
         (&["-v", "4.00"], "rinex version not supported: 4.00"),
         (&["-f", "0"], "value of -f is out of range: 0"),
         (&["-f", "x"], "value of -f is not a whole number: x"),
@@ -1931,16 +1931,430 @@ fn option_errors_exit_2() {
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0, "{options:?}");
     }
     let dir = TempDir::new("convbin_unsupported_extension");
-    let input = dir.file("x.rtcm3");
+    let input = dir.file("x.rtcm2");
     std::fs::write(&input, b"input stays").unwrap();
     assert_eq!(
-        run_convbin(&["-o", "out.obs", "-n", "out.nav", "x.rtcm3"], &dir.0),
+        run_convbin(&["-o", "out.obs", "-n", "out.nav", "x.rtcm2"], &dir.0),
         (
             Some(2),
             String::new(),
-            "input format not supported: rtcm3\n".to_owned()
+            "input format not supported: rtcm2\n".to_owned()
         )
     );
     assert_eq!(std::fs::read(input).unwrap(), b"input stays");
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn rtcm_time_sources_equal_c() {
+    use rtklib2_core::time::Time;
+    use rtklib2_formats::timetag::{TagHeader, encode_header};
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, UNIX_EPOCH};
+    let original = common::read_bytes("rtcm/testglo_head_no1020.rtcm3");
+    for row in convbin::rtcm_case_rows("rtcm3_file_time_cases.tsv") {
+        let name = row["case"].as_str();
+        let dir = TempDir::new(&format!("rtcm-time-{name}"));
+        let wildcard = name.starts_with("first_match_");
+        let names = if wildcard {
+            vec!["part_a.rtcm3", "part_b.rtcm3"]
+        } else {
+            vec!["time.rtcm3"]
+        };
+        let bytes = if name == "te_over_tag" {
+            common::read_rtcm3_frames(&original, 4096)
+                .0
+                .iter()
+                .filter(|frame| matches!(frame.number(), 1004 | 1012))
+                .flat_map(|frame| frame.to_bytes())
+                .collect()
+        } else {
+            original.clone()
+        };
+        for (index, input) in names.iter().enumerate() {
+            std::fs::write(dir.file(input), &bytes).unwrap();
+            let modified = if index == 0 {
+                convbin::rtcm_case_time(&row["mtime_utc"])
+            } else {
+                convbin::rtcm_case_time("2020/01/01 00:00:00")
+            };
+            File::options()
+                .write(true)
+                .open(dir.file(input))
+                .unwrap()
+                .set_times(FileTimes::new().set_modified(
+                    UNIX_EPOCH + Duration::new(modified.secs().try_into().unwrap(), 987_654_321),
+                ))
+                .unwrap();
+            if name == "mtime_only" {
+                continue;
+            }
+            let tag_path = dir.file(&format!("{input}.tag"));
+            if name == "tag_unreadable_directory" {
+                std::fs::create_dir(tag_path).unwrap();
+                continue;
+            }
+            let whole: i64 = if index == 1 {
+                1_546_732_799
+            } else {
+                row["tag_whole_s"].parse().unwrap_or(1_357_430_399)
+            };
+            let fraction = match name {
+                "tag_fraction_week" => 1.25,
+                "tag_fraction_nan" => f64::NAN,
+                _ => 0.75,
+            };
+            let mut tag = encode_header(&TagHeader::new(
+                "EX".into(),
+                0,
+                Time::from_parts(whole, 0.0).unwrap(),
+            ))
+            .to_vec();
+            tag[68..].copy_from_slice(&fraction.to_le_bytes());
+            if name == "tag_prefix7" {
+                tag[7..14].copy_from_slice(b"changed");
+            }
+            if name == "tag_bad_prefix" {
+                tag[..7].copy_from_slice(b"BADTAG!");
+            }
+            if matches!(name, "tag_short67" | "tag_minimum68") {
+                tag.truncate(row["tag_bytes"].parse().unwrap());
+            }
+            std::fs::write(tag_path, tag).unwrap();
+        }
+        let mut args = vec![
+            "-r",
+            "rtcm3",
+            "-v",
+            "3.04",
+            "-od",
+            "-os",
+            "-oi",
+            "-o",
+            "time_%Y%m%d_%h%M%S.obs",
+        ];
+        if row["options"] != "-" {
+            args.extend(row["options"].split(';'));
+        }
+        args.push(if wildcard { "part_*.rtcm3" } else { names[0] });
+        let (exit, stdout, stderr) = run_convbin(&args, &dir.0);
+        assert_eq!(exit, Some(row["exit"].parse().unwrap()), "{name}: {stderr}");
+        assert!(stdout.is_empty());
+        let output = dir.file(&row["output_name"]);
+        assert!(output.is_file(), "{name}: C keyword basename");
+        let written = std::fs::read_to_string(output).unwrap();
+        assert_eq!(
+            convbin::observation_body(&written).unwrap(),
+            convbin::rtcm_case_body(&row["body_sha256"]),
+            "{name}: exact C body"
+        );
+        assert!(
+            stderr.contains(&row["status"].replace(',', " ")),
+            "{name}: C status"
+        );
+        if name == "first_match_explicit_a" {
+            let mut no_reference = args.clone();
+            let at = no_reference
+                .iter()
+                .position(|value| *value == "-tr")
+                .unwrap();
+            no_reference.drain(at..at + 3);
+            let (exit, _, stderr) = run_convbin(&no_reference, &dir.0);
+            assert_eq!(exit, Some(0), "first byte-sorted fallback: {stderr}");
+            let written = std::fs::read_to_string(dir.file(&row["output_name"])).unwrap();
+            assert_eq!(
+                convbin::observation_body(&written).unwrap(),
+                convbin::rtcm_case_body(&row["body_sha256"])
+            );
+        }
+    }
+}
+
+#[test]
+fn public_rtcm_formats_equal_c() {
+    for (name, version, date, clock) in [
+        ("testglo", "3.04", "2009/12/18", "23:07:00"),
+        ("testglo", "2.11", "2009/12/18", "23:07:00"),
+        ("GMSD7_20121014", "3.04", "2012/10/13", "23:59:44"),
+        ("GMSD7_20121014", "2.11", "2012/10/13", "23:59:44"),
+        ("GMSD7_20121014_bdt", "3.04", "2012/10/13", "23:59:44"),
+    ] {
+        for explicit in [false, true] {
+            let dir = TempDir::new(&format!("rtcm-public-{name}-{version}-{explicit}"));
+            let input = format!("{name}.rtcm3");
+            std::fs::write(
+                dir.file(&input),
+                common::read_bytes(&format!("rtcm/{input}")),
+            )
+            .unwrap();
+            let mut args = vec![
+                "-tr",
+                date,
+                clock,
+                "-v",
+                version,
+                "-od",
+                "-os",
+                "-oi",
+                "-o",
+                "output.obs",
+                "-n",
+                "output.nav",
+            ];
+            if explicit {
+                args.extend(["-r", "rtcm3"]);
+            }
+            if version == "2.11" {
+                args.extend(["-g", "output.gnav"]);
+            }
+            args.push(&input);
+            let (exit, stdout, stderr) = run_convbin(&args, &dir.0);
+            assert_eq!(exit, Some(0), "{name} {version}: {stderr}");
+            assert!(stdout.is_empty());
+            let suffix = version.replace('.', "");
+            assert_file_equals_c(
+                "-o",
+                &dir.file("output.obs"),
+                &format!("{name}_{suffix}.obs"),
+                &[&input],
+            );
+            assert_file_equals_c(
+                "-n",
+                &dir.file("output.nav"),
+                &format!("{name}_{suffix}.nav"),
+                &[&input],
+            );
+            if version == "2.11" {
+                assert_file_equals_c(
+                    "-g",
+                    &dir.file("output.gnav"),
+                    &format!("{name}_{suffix}.gnav"),
+                    &[&input],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rtcm_time_failure_keeps_files() {
+    use rtklib2_core::time::Time;
+    use rtklib2_formats::timetag::{TagHeader, encode_header};
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, UNIX_EPOCH};
+    let dir = TempDir::new("rtcm-no-time");
+    let original = common::read_bytes("rtcm/testglo_head_no1020.rtcm3");
+    let input = dir.file("input.rtcm3");
+    std::fs::write(&input, &original).unwrap();
+    std::fs::write(dir.file("output.obs"), b"sentinel").unwrap();
+    let zero = Time::from_parts(0, 0.0).unwrap();
+    std::fs::write(
+        dir.file("input.rtcm3.tag"),
+        encode_header(&TagHeader::new("test".into(), 0, zero)),
+    )
+    .unwrap();
+    let file = File::options().write(true).open(&input).unwrap();
+    file.set_times(FileTimes::new().set_modified(UNIX_EPOCH))
+        .unwrap();
+    let (exit, _, stderr) =
+        run_convbin(&["-r", "rtcm3", "-o", "output.obs", "input.rtcm3"], &dir.0);
+    assert_eq!(exit, Some(1));
+    assert!(
+        stderr.ends_with("no time for RTCM 3 data: give -tr\r\n"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(dir.file("output.obs")).unwrap(), b"sentinel");
+    assert_eq!(std::fs::read(&input).unwrap(), original);
+    let (exit, _, stderr) = run_convbin(
+        &[
+            "-r",
+            "rtcm3",
+            "-tr",
+            "2009/12/18",
+            "23:07:00",
+            "-o",
+            "output.obs",
+            "input%Y.rtcm3",
+        ],
+        &dir.0,
+    );
+    assert_eq!(exit, Some(1));
+    assert!(stderr.contains("no time for input file: input%Y.rtcm3"));
+    assert_eq!(std::fs::read(dir.file("output.obs")).unwrap(), b"sentinel");
+    let mtime = convbin::rtcm_case_time("2016/12/31 23:59:50");
+    file.set_times(
+        FileTimes::new()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(mtime.secs().try_into().unwrap())),
+    )
+    .unwrap();
+    let (exit, _, stderr) = run_convbin(
+        &[
+            "-r",
+            "rtcm3",
+            "-od",
+            "-os",
+            "-oi",
+            "-o",
+            "output.obs",
+            "input.rtcm3",
+        ],
+        &dir.0,
+    );
+    assert_eq!(exit, Some(0), "zero tag fallback policy: {stderr}");
+    let row = convbin::rtcm_case_rows("rtcm3_file_time_cases.tsv")
+        .into_iter()
+        .find(|row| row["case"] == "mtime_only")
+        .unwrap();
+    let written = std::fs::read_to_string(dir.file("output.obs")).unwrap();
+    assert_eq!(
+        convbin::observation_body(&written).unwrap(),
+        convbin::rtcm_case_body(&row["body_sha256"])
+    );
+}
+
+#[test]
+fn rtcm_station_options_and_events_equal_c() {
+    let blocks = convbin::stored_text("station_handover_header_cases.txt");
+    for block in blocks.split("case ").skip(1) {
+        let (name, rest) = block.split_once('\n').unwrap();
+        let expected = rest.strip_suffix("end\n").unwrap();
+        let fixture = match name {
+            "zero_position_hp" => "equipment_zero",
+            "bias_only" => "bias",
+            _ => "equipment",
+        };
+        let dir = TempDir::new(&format!("rtcm-station-{name}"));
+        std::fs::write(
+            dir.file("header.rtcm3"),
+            convbin::rtcm_station_case(fixture),
+        )
+        .unwrap();
+        let mut args = vec![
+            "-r",
+            "rtcm3",
+            "-tr",
+            "2009/12/18",
+            "23:07:00",
+            "-od",
+            "-os",
+            "-oi",
+            "-o",
+            "output.obs",
+        ];
+        args.extend(match name {
+            "all_empty" | "station_height" | "bias_only" => vec![],
+            "marker_name" => vec!["-hm", "CUSTOM"],
+            "marker_number" => vec!["-hn", "NUMBER"],
+            "marker_type" => vec!["-ht", "GEODETIC"],
+            "observer" => vec!["-ho", "OBSERVER"],
+            "observer_agency" => vec!["-ho", "OBSERVER/AGENCY"],
+            "receiver_serial" => vec!["-hr", "SERIAL"],
+            "receiver_all" => vec!["-hr", "SERIAL/TYPE/VERSION"],
+            "antenna_serial" => vec!["-ha", "SERIAL"],
+            "antenna_third" => vec!["-ha", "SERIAL/TYPE/7"],
+            "antenna_repeat" => vec!["-ha", "SERIAL/TYPE/7", "-ha", "REPLACED"],
+            "station_over_hp" | "zero_position_hp" => vec!["-hp", "1/2/3"],
+            "option_delta" => vec!["-hd", "1/2/3"],
+            _ => panic!("unknown stored station option case"),
+        });
+        args.push("header.rtcm3");
+        let (exit, _, stderr) = run_convbin(&args, &dir.0);
+        assert_eq!(exit, Some(0), "{name}: {stderr}");
+        let written = as_c_program(&std::fs::read_to_string(dir.file("output.obs")).unwrap());
+        assert_eq!(
+            convbin::rtcm_station_extract(&written),
+            expected,
+            "{name}: exact C fields/events"
+        );
+    }
+}
+
+#[test]
+fn rtcm_input_call_names_and_masks_equal_c() {
+    for row in convbin::rtcm_case_rows("rtcm3_input_call_cases.tsv") {
+        if row["kind"] != "rule" {
+            continue;
+        }
+        let name = row["case"].as_str();
+        let dir = TempDir::new(&format!("rtcm-call-{name}"));
+        for (input, bytes) in convbin::rtcm_input_call_inputs(name) {
+            std::fs::write(dir.file(&input), bytes).unwrap();
+        }
+        let output = if row["present"] == "0" {
+            "call.obs"
+        } else {
+            "call_%Y%m%d_%h%M%S.obs"
+        };
+        let (exit, _, stderr) = run_convbin(
+            &[
+                "-r",
+                "rtcm3",
+                "-tr",
+                "2009/12/18",
+                "23:06:30",
+                "-od",
+                "-os",
+                "-oi",
+                "-o",
+                output,
+                "part_*.rtcm3",
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(row["exit"].parse().unwrap()), "{name}: {stderr}");
+        if row["present"] == "0" {
+            assert!(!dir.file("call.obs").exists(), "C absent output");
+            continue;
+        }
+        let written = std::fs::read_to_string(dir.file(&row["output_name"])).unwrap();
+        assert_eq!(
+            convbin::observation_body(&written).unwrap(),
+            convbin::rtcm_case_body(&row["body_sha256"]),
+            "{name}: C body"
+        );
+        let selected: Vec<_> = written
+            .lines()
+            .filter_map(|line| {
+                line.get(..60)?
+                    .trim_end()
+                    .strip_prefix("log: ")
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(
+            selected.join(","),
+            row["replay_open"],
+            "{name}: C file mask comments"
+        );
+    }
+}
+
+#[test]
+fn ubx_ignores_rtcm_reference_time() {
+    let dir = TempDir::new("ubx-rtcm-reference");
+    copy_public_input(&dir, "input.ubx");
+    std::fs::create_dir(dir.file("input.ubx.tag")).unwrap();
+    let (exit, _, stderr) = run_convbin(
+        &[
+            "-r",
+            "ubx",
+            "-tr",
+            "2019/01/05",
+            "23:59:59",
+            "-od",
+            "-os",
+            "-oi",
+            "-o",
+            "output.obs",
+            "input.ubx",
+        ],
+        &dir.0,
+    );
+    assert_eq!(exit, Some(0), "{stderr}");
+    assert_file_equals_c(
+        "-o",
+        &dir.file("output.obs"),
+        "ubx_20080526_304.obs",
+        &["input.ubx"],
+    );
 }

@@ -16,7 +16,7 @@
 //!   comments than a header holds (C drops the rest), a second input file (C takes the
 //!   last, line 601), a receiver option word that the decoder does not have (KD-CS4 of
 //!   `rtklib2_formats::convert::options`), the C options that this program does not
-//!   have (`-tr`, `-ot`, `-ol`, `-trace`) and a C format other than `ubx`, by `-r` or
+//!   have (`-ot`, `-ol`, `-trace`) and a C format other than `ubx` or `rtcm3`, by `-r` or
 //!   by the file extension. C prints the help and exits 0 for an unknown option and
 //!   an option with no value (lines 599, 178-183). Texts have no length limit; C
 //!   copies `-ro`, `-hm`, `-hn`, `-ht`, `-c` and the pieces of `-ho` to `-hd` into
@@ -71,21 +71,36 @@
 //!   files whose names have keywords (with `-c` and version 2: GLONASS, QZSS,
 //!   Galileo, BeiDou and NavIC files), and removes input when an empty output took
 //!   input name with `_`.
+//! - KD-CB7: RTCM reference time uses `-tr`, `-ts`, `-te`, usable tag, then UTC
+//!   modification time of first byte-sorted expanded input, on every platform.
+//!   Zero tag time falls through; C accepts it and may use CPU time. C file-time
+//!   expansion keeps one directory match before sorting, which can differ even
+//!   on POSIX (`app/consapp/convbin/convbin.c:388`, `614-618`). The MSVC condition
+//!   `gmtime_s != 0` skips successful mtime conversion (same file, 407-418;
+//!   source read only). Unusable sources give an error requesting `-tr` before
+//!   output preparation; no current-week fallback. Copied archives with changed
+//!   mtime can need explicit `-tr`.
 
 mod args;
 mod paths;
 
+#[cfg(test)]
+#[path = "../../tests/shared/temp_dir.rs"]
+mod temp_dir;
+
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::ConvertInput;
+use rtklib2_formats::convert::options::InputFormat;
 use rtklib2_formats::convert::scan::scan;
 use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 use rtklib2_formats::rinex::{NavFileKind, run_date_text};
+use rtklib2_formats::timetag::{FILE_TIME_HEADER_LEN, decode_file_time};
 use rtklib2_stream::clock::system_time;
 use rtklib2_stream::file::{OutputError, OutputFailure, create_distinct_outputs};
 
@@ -171,6 +186,34 @@ impl ConvertInput for FileInput {
     fn open(&self) -> std::io::Result<Box<dyn Read + '_>> {
         Ok(Box::new(BufReader::new(File::open(&self.path)?)))
     }
+}
+
+/// C tag prefix first, then whole-second UTC mtime converted to GPST. Optional
+/// tag I/O failure falls through. No clock and no output access.
+fn file_reference_time(path: &Path) -> Option<Time> {
+    let mut tag = path.as_os_str().to_os_string();
+    tag.push(".tag");
+    let mut prefix = [0; FILE_TIME_HEADER_LEN];
+    if let Ok(mut file) = File::open(PathBuf::from(tag))
+        && file.read_exact(&mut prefix).is_ok()
+        && let Ok(time) = decode_file_time(&prefix)
+        && time.secs() != 0
+    {
+        return Some(time);
+    }
+    let modified = path.metadata().ok()?.modified().ok()?;
+    let seconds = i64::try_from(
+        modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    )
+    .ok()?;
+    let utc = Time::from_parts(seconds, 0.0).ok()?;
+    // Validate calendar range too: C epoch2time accepts 1970..2099.
+    let utc = Time::from_calendar(utc.to_calendar()).ok()?;
+    let time = utc.utc_to_gps();
+    (time.secs() != 0).then_some(time)
 }
 
 /// Keeps C output slot order and buffered writers (`openfile`, `src/convrnx.c`
@@ -352,6 +395,22 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             name,
         })
         .collect();
+    if format.library == InputFormat::Rtcm3 {
+        config.options.rtcm_time = config
+            .options
+            .rtcm_time
+            .filter(|time| time.secs() != 0)
+            .or(config.options.start.filter(|time| time.secs() != 0))
+            .or(config.options.end.filter(|time| time.secs() != 0))
+            .or_else(|| {
+                inputs
+                    .first()
+                    .and_then(|input| file_reference_time(&input.path))
+            });
+        if config.options.rtcm_time.is_none() {
+            return fail("no time for RTCM 3 data: give -tr");
+        }
+    }
     let inputs: Vec<&dyn ConvertInput> = inputs
         .iter()
         .map(|input| input as &dyn ConvertInput)
@@ -418,6 +477,74 @@ mod tests {
 
     fn time(calendar: [f64; 6]) -> Time {
         Time::from_calendar(calendar).unwrap()
+    }
+
+    #[test]
+    fn file_time_matches_c_start() {
+        use rtklib2_formats::timetag::{TagHeader, encode_header};
+        use std::fs::FileTimes;
+        use std::time::{Duration, UNIX_EPOCH};
+        let rows = include_str!("../../../../testdata/reference/rtcm3_file_time_cases.tsv");
+        let row: Vec<_> = rows
+            .lines()
+            .find(|line| line.starts_with("tag_normal\t"))
+            .unwrap()
+            .split('\t')
+            .collect();
+        let parsed = |text: &str| {
+            let values: Vec<f64> = text
+                .split(['/', ' ', ':'])
+                .map(|v| v.parse().unwrap())
+                .collect();
+            Time::from_calendar(values.try_into().unwrap()).unwrap()
+        };
+        let expected = parsed(row[5]);
+        let dir = temp_dir::TempDir::new("rtcm-file-time");
+        let input = dir.file("input.rtcm3");
+        std::fs::write(&input, b"input").unwrap();
+        let tag_time = Time::from_parts(row[2].parse().unwrap(), 0.75).unwrap();
+        std::fs::write(
+            dir.file("input.rtcm3.tag"),
+            encode_header(&TagHeader::new("test".into(), 0, tag_time)),
+        )
+        .unwrap();
+        assert_eq!(
+            file_reference_time(&input),
+            Some(expected),
+            "stored C first stream time"
+        );
+        let mtime = parsed(row[4]);
+        let file = File::options().write(true).open(&input).unwrap();
+        file.set_times(FileTimes::new().set_modified(
+            UNIX_EPOCH + Duration::new(mtime.secs().try_into().unwrap(), 500_000_000),
+        ))
+        .unwrap();
+        std::fs::write(dir.file("input.rtcm3.tag"), b"bad tag").unwrap();
+        let row: Vec<_> = rows
+            .lines()
+            .find(|line| line.starts_with("mtime_only\t"))
+            .unwrap()
+            .split('\t')
+            .collect();
+        assert_eq!(
+            file_reference_time(&input),
+            Some(parsed(row[5])),
+            "stored C mtime control"
+        );
+        let zero = Time::from_parts(0, 0.0).unwrap();
+        std::fs::write(
+            dir.file("input.rtcm3.tag"),
+            encode_header(&TagHeader::new("test".into(), 0, zero)),
+        )
+        .unwrap();
+        assert_eq!(
+            file_reference_time(&input),
+            Some(parsed(row[5])),
+            "zero tag uses valid mtime policy"
+        );
+        file.set_times(FileTimes::new().set_modified(UNIX_EPOCH))
+            .unwrap();
+        assert_eq!(file_reference_time(&input), None, "no usable seed");
     }
 
     /// Status lines of the public runs of C (section 19 of

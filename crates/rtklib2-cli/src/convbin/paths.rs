@@ -10,8 +10,7 @@ use rtklib2_core::sat::System;
 use super::args::OUTPUT_COUNT;
 
 #[cfg(test)]
-#[path = "../../tests/shared/temp_dir.rs"]
-mod temp_dir;
+use super::temp_dir;
 
 /// Default extensions and station suffixes, C `convbin` lines 211-293.
 const EXTENSIONS: [(&str, &str); OUTPUT_COUNT] = [
