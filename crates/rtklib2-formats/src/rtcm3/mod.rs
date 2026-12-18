@@ -69,6 +69,7 @@ mod station_encode;
 
 mod legacy;
 mod obs;
+mod obs_encode;
 
 mod msm;
 mod options;

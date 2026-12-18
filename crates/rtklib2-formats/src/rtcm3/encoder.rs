@@ -121,6 +121,8 @@ pub struct Rtcm3Encoder {
     pub(super) ephemerides: EphemerisTables,
     /// C `rtcm->ephsat`: the satellite of the last stored ephemeris.
     pub(super) ephemeris_satellite: Option<Satellite>,
+    /// Current observations and shared observation encoder state.
+    pub(super) observations: super::obs_encode::ObservationEncoder,
 }
 
 impl Rtcm3Encoder {

@@ -70,6 +70,7 @@ crates/rtklib2-formats/src/rtcm3/legacy.rs	97	measured
 crates/rtklib2-formats/src/rtcm3/mod.rs	none	no lines
 crates/rtklib2-formats/src/rtcm3/msm.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/obs.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/obs_encode.rs	none	new
 crates/rtklib2-formats/src/rtcm3/options.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/station.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/station_encode.rs	98	measured
