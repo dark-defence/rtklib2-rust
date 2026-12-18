@@ -246,6 +246,14 @@ pub trait ByteStream: Send {
         Ok(())
     }
 
+    /// Opt in to bounded serial input reads after a successful wire stop command.
+    /// Default false; this is a policy capability, not a transport type test.
+    /// Wrappers may opt in when each `read` honors the existing short read bound.
+    /// See KD-SV4 of [`crate::server`] for receive limits and flow control.
+    fn supports_serial_stop_read(&self) -> bool {
+        false
+    }
+
     /// State of the stream. [`StreamState::Active`] when data moved in the last 200
     /// ms.
     fn state(&self) -> StreamState;
@@ -636,6 +644,10 @@ impl SerialStream {
 }
 
 impl ByteStream for SerialStream {
+    fn supports_serial_stop_read(&self) -> bool {
+        true
+    }
+
     fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), Error> {
         self.failure.check()?;
         self.port
@@ -1235,6 +1247,7 @@ mod tests {
         #[test]
         fn serial_bytes_arrive_in_order() {
             let (a, _b, mut ours, _device) = open_pair();
+            assert!(ours.supports_serial_stop_read());
             assert_eq!(ours.state(), StreamState::Connected);
             let sent: Vec<u8> = (0..=255).collect();
             a.write_all(&sent).unwrap();

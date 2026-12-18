@@ -89,35 +89,40 @@
 //!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
 //! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
 //!   ordinary live-input reads during output-command completion and one poll after its
-//!   own stop commands, with no ACK wait or guarantee. Control enqueue gets timeout T
-//!   (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses. Periodic
-//!   waits cancel on stop. Native calls keep their stream limits. Then reads end; each
-//!   output and log thread, and the input thread for relay back, writes queued blocks
-//!   for at most the write-out time: timeout of the options (10 s for `None` or 0),
-//!   counted from the call of `stop` or drop. The time is checked before each block,
-//!   so its end cuts no block: each block goes to `write` whole or not at all, and the
-//!   part that `write` does not take is added to `dropped`, as at any other time. The
-//!   blocks that still wait at the end of that time are not written, and their length
-//!   is added to `dropped`. A call that runs at the stop or at the end of that time
-//!   ends with the time limit of its stream, so the stop can take longer: a TCP server
-//!   `write` waits up to the timeout for each client that took a part of the block
-//!   (KD-TC4 of [`crate::tcp`]), so up to 32 times the timeout; a TCP or NTRIP client
-//!   may first look up the host name, with no time limit, and connect, up to the
-//!   timeout (KD-TC2 of [`crate::tcp`]); a serial port writes while the device takes
-//!   bytes and gives up after 3 s in which it takes none (KD-S2 of [`crate::stream`]),
-//!   so one block at a low rate can take far longer than 3 s; a file and standard
-//!   output have no limit. Outside command phase, a block read after stop is not
-//!   written, and its length is added to `dropped`. No output is read back after the
-//!   stop. C writes each block that it reads to every output and to the log before it
-//!   reads the next one (`src/streamsvr.c` lines 507-519), so no block waits at its
-//!   stop. C writes no input block that it reads after the stop (line 507), but in
-//!   that last pass it still reads back from each output and writes those bytes at
-//!   once (lines 527-539 do not check the stop). C waits for its one thread with no
-//!   limit (`strsvrstop`, line 751); on Windows it waits at most 10 s and goes on
-//!   (line 748). An in-flight UDP write keeps its original packet deadline. A queued
-//!   block started before write-out expiry may use its full packet budget and end
-//!   after that expiry; a block already expired gets no UDP write (KD-UDP3 of
-//!   [`crate::udp`]).
+//!   own stop commands. A live input that opts in to serial stop reads and completes
+//!   a stop batch successfully with wire bytes takes its final reads after output stop
+//!   batches. These reads end at the first no-data result or after one existing 10 ms
+//!   poll budget, clipped to the original stop deadline. Positive reads do not renew
+//!   the budget; a read already in flight may take one more short poll. File/stdin
+//!   backpressure still prevents speculative reads. There is no ACK wait or guarantee.
+//!   Control enqueue gets timeout T (10 s for disabled timeout); completion gets T
+//!   plus WAIT/BRATE pauses. Periodic waits cancel on stop. Native calls keep their
+//!   stream limits. Then reads end; each output and log thread, and the input thread
+//!   for relay back, writes queued blocks for at most the write-out time: timeout of
+//!   the options (10 s for `None` or 0), counted from the call of `stop` or drop. The
+//!   time is checked before each block, so its end cuts no block: each block goes to
+//!   `write` whole or not at all, and the part that `write` does not take is added to
+//!   `dropped`, as at any other time. The blocks that still wait at the end of that
+//!   time are not written, and their length is added to `dropped`. A call that runs at
+//!   the stop or at the end of that time ends with the time limit of its stream, so
+//!   the stop can take longer: a TCP server `write` waits up to the timeout for each
+//!   client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to 32
+//!   times the timeout; a TCP or NTRIP client may first look up the host name, with no
+//!   time limit, and connect, up to the timeout (KD-TC2 of [`crate::tcp`]); a serial
+//!   port writes while the device takes bytes and gives up after 3 s in which it takes
+//!   none (KD-S2 of [`crate::stream`]), so one block at a low rate can take far longer
+//!   than 3 s; a file and standard output have no limit. Outside command phase, a
+//!   block read after stop is not written, and its length is added to `dropped`. No
+//!   output is read back after the stop. C writes each block that it reads to every
+//!   output and to the log before it reads the next one (`src/streamsvr.c` lines
+//!   507-519), so no block waits at its stop. C writes no input block that it reads
+//!   after the stop (line 507), but in that last pass it still reads back from each
+//!   output and writes those bytes at once (lines 527-539 do not check the stop). C
+//!   waits for its one thread with no limit (`strsvrstop`, line 751); on Windows it
+//!   waits at most 10 s and goes on (line 748). An in-flight UDP write keeps its
+//!   original packet deadline. A queued block started before write-out expiry may use
+//!   its full packet budget and end after that expiry; a block already expired gets no
+//!   UDP write (KD-UDP3 of [`crate::udp`]).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
@@ -172,7 +177,7 @@ use crate::Error;
 use crate::file::{FileId, file_id, open_name, tag_name};
 use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
-use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
+use crate::stream::{ByteStream, POLL_TIME, StreamOptions, StreamState, open_stream_at};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
 pub(crate) const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
@@ -703,9 +708,9 @@ fn record_command(status: &SharedStatus, report: &CommandReport) {
     }
 }
 
-fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
+fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) -> bool {
     if actions.is_empty() {
-        return;
+        return false;
     }
     let end = match command_deadline(Instant::now(), worker.command_limit, actions) {
         Ok(end) => end,
@@ -719,7 +724,7 @@ fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
                     error: Some(error),
                 },
             );
-            return;
+            return false;
         }
     };
     let stop = Arc::clone(&worker.stop);
@@ -727,7 +732,7 @@ fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
         control_wait(&mut SystemControlClock, duration, end, || {
             !stopping && stop.is_set()
         })
-    });
+    })
 }
 
 fn due_commands(plan: &CommandFile, phase: u128, cycle: Duration) -> Vec<Command> {
@@ -739,15 +744,45 @@ fn due_commands(plan: &CommandFile, phase: u128, cycle: Duration) -> Vec<Command
 }
 
 /// One ordinary input poll, without a new protocol frame or ACK delay.
-fn command_read(worker: &mut Worker, outputs: &[Queue], log: &Option<Queue>, buffer: &mut [u8]) {
+fn command_read(
+    worker: &mut Worker,
+    outputs: &[Queue],
+    log: &Option<Queue>,
+    buffer: &mut [u8],
+) -> usize {
     // File/stdin retain backpressure: no speculative read may enter a full FIFO
     // while this input worker waits for that output's command completion.
     if outputs.iter().any(|queue| queue.wait) {
-        return;
+        return 0;
     }
     let count = worker.read(buffer);
     if count > 0 {
         hand_out(outputs.iter().chain(log), &buffer[..count], false);
+    }
+    count
+}
+
+/// Final serial input window. Positive traffic never extends either bound.
+fn serial_stop_read(
+    worker: &mut Worker,
+    outputs: &[Queue],
+    log: &Option<Queue>,
+    buffer: &mut [u8],
+    clock: &impl ControlClock,
+) {
+    if !worker.connected() {
+        return;
+    }
+    let started = clock.now();
+    let mut now = started;
+    loop {
+        if worker.stop.expired(now) || now.saturating_duration_since(started) >= POLL_TIME {
+            break;
+        }
+        if command_read(worker, outputs, log, buffer) == 0 || !worker.connected() {
+            break;
+        }
+        now = clock.now();
     }
 }
 
@@ -1071,7 +1106,7 @@ impl Worker {
         &mut self,
         commands: &[Command],
         control: impl FnMut(Duration) -> Result<(), Error>,
-    ) {
+    ) -> bool {
         let mut report = CommandReport::new(commands);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
@@ -1087,8 +1122,10 @@ impl Worker {
         if report.stream_failed {
             self.failed = report.error.as_ref().map(ToString::to_string);
         }
+        let sent = report.error.is_none() && report.bytes_dropped == 0 && report.bytes_written > 0;
         record_command(&self.status, &report);
         self.publish();
+        sent
     }
 
     fn work(&mut self, work: Work) {
@@ -1272,21 +1309,38 @@ fn input_loop(
         }
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
     }
+    finish_stop_commands(worker, &outputs, &log, &mut buffer, &SystemControlClock);
+}
+
+fn finish_stop_commands(
+    worker: &mut Worker,
+    outputs: &[Queue],
+    log: &Option<Queue>,
+    buffer: &mut [u8],
+    clock: &impl ControlClock,
+) {
     // Input worker remains sole stream owner. Stop commands precede final data
     // draining; its deadline still starts at the API request, never here.
     if worker.stop.control.load(Ordering::Acquire) {
         let stops = worker.stop.commands.get().cloned().unwrap_or_default();
         let own = stops.first().cloned().unwrap_or_default();
-        execute_local(worker, &own, true);
-        if !own.is_empty() {
-            command_read(worker, &outputs, &log, &mut buffer);
+        let sent = execute_local(worker, &own, true);
+        let serial = sent
+            && !outputs.iter().any(|queue| queue.wait)
+            && worker.stream.supports_serial_stop_read()
+            && worker.connected();
+        if !own.is_empty() && !serial {
+            command_read(worker, outputs, log, buffer);
         }
         for (index, queue) in outputs.iter().enumerate() {
             let actions = stops.get(index + 1).cloned().unwrap_or_default();
             // Read only ordinary input while an output completes its stop batch.
             queue.commands(actions, worker, true, |worker| {
-                command_read(worker, &outputs, &log, &mut buffer)
+                command_read(worker, outputs, log, buffer);
             });
+        }
+        if serial {
+            serial_stop_read(worker, outputs, log, buffer, clock);
         }
         worker.stop.drained.store(true, Ordering::Release);
     }
