@@ -872,3 +872,46 @@ fn command_file_reload_failure_still_stops() {
         assert_eq!(std::fs::read(output).unwrap(), b"DATA");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn command_cli_matches_c_artifacts() {
+    for (name, commands, expected) in [
+        (
+            "text",
+            "oem4_raw_1hz.cmd",
+            &include_bytes!("../../../testdata/reference/str2str_commands_text.bin")[..],
+        ),
+        (
+            "hex",
+            "lifecycle_hex.cmd",
+            &include_bytes!("../../../testdata/reference/str2str_commands_hex.bin")[..],
+        ),
+    ] {
+        let dir = TempDir::new(&format!("command_c_{name}"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream/commands");
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&root.join("relay_payload.bin")),
+            "-out",
+            &file_text(&output),
+            "-c1",
+            root.join(commands).to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        wait_until("complete payload", || {
+            std::fs::read(&output).is_ok_and(|bytes| {
+                bytes.windows(16).any(|window| {
+                    window == include_bytes!("../../../testdata/stream/commands/relay_payload.bin")
+                })
+            })
+        });
+        send_signal(&running, "TERM");
+        let (code, lines) = running.exit();
+        assert_eq!(std::fs::read(output).unwrap(), expected, "{name}");
+        assert_eq!(code, Some(0), "{lines:?}");
+    }
+}
