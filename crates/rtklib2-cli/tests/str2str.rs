@@ -231,8 +231,8 @@ fn nmea_usage_errors_and_help_before_output_open() {
 #[cfg(unix)]
 #[test]
 fn nmea_loss_summary_at_shutdown_stays_nonfatal() {
-    // Read-only file input takes no control bytes. Final summary must report loss
-    // even when the status interval ends after this run.
+    // Read-only file input takes no control bytes. Observe completed request loss,
+    // then require distinct final summary before the stop line.
     for (index, options) in [
         vec!["-n", "1000", "-p", "0", "0", "0"],
         vec!["-n", "0"],
@@ -254,17 +254,26 @@ fn nmea_loss_summary_at_shutdown_stays_nonfatal() {
             "-out",
             &output_text,
             "-d",
-            "60000",
+            "20",
         ];
         args.extend(options);
         let mut running = Running::start(&args, Stdio::null());
-        first_status_line(&mut running);
+        if index == 0 {
+            running.line("completed request loss", |line| {
+                line.starts_with("20") && line.contains("control bytes dropped:")
+            });
+        } else {
+            first_status_line(&mut running);
+        }
         wait_until("data complete", || file_length(&output) == 4);
         send_signal(&running, "TERM");
         let (code, lines) = running.exit();
         assert_eq!(code, Some(0), "{lines:?}");
         assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
         let summary = &lines[lines.len() - 2];
+        if index == 0 {
+            assert!(summary.starts_with("(0) "), "{lines:?}");
+        }
         assert_eq!(
             summary.contains("control bytes dropped:"),
             index == 0,

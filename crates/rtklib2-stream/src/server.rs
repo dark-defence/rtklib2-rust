@@ -10,6 +10,8 @@
 //! Requests use one captured phase tick, with the C initial bias of 1000 ms, and
 //! current UTC at send time. Blocked input or commands can postpone a request.
 //! Replay can move UTC through the shared clock without moving its tick.
+//! GGA UTC before 1970 uses floor division (K4 of
+//! `rtklib2_core::time::Time::to_calendar`).
 //!
 //! # Known differences from C
 //!
@@ -2886,9 +2888,6 @@ mod tests {
             vec![None, None],
         )
         .unwrap();
-        wait_until("first GGA", || {
-            probe.write_calls.load(Ordering::SeqCst) == 1
-        });
         let derived = ecef_to_geodetic(&ecef);
         let expected = gga(&GgaFix::new(
             clock.now().to_calendar(),
@@ -2898,6 +2897,8 @@ mod tests {
             1,
             10,
         ));
+        wait_until("first GGA", || probe.written_len() >= expected.len());
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
         assert_eq!(probe.written(), expected.as_bytes());
         assert!(expected.starts_with("$GPGGA,123456.00,"));
         assert!(
@@ -2906,9 +2907,7 @@ mod tests {
         );
         assert_eq!(expected.matches("\r\n").count(), 1);
         clock.advance(1000);
-        wait_until("second GGA", || {
-            probe.write_calls.load(Ordering::SeqCst) == 2
-        });
+        wait_until("second GGA", || probe.written_len() > expected.len());
         let status = server.stop();
         assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
         assert!(
