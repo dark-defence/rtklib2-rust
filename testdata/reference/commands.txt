@@ -7174,3 +7174,72 @@ stop Text CR LF and raw HEX bytes. No masks or normalization. Sender, public ser
 and CLI tests compare these same raw artifacts. These cases prove lifecycle text,
 HEX and stop bytes; no periodic cadence, WAIT timing or serial reconfiguration claim.
 CR-only and first-line separators use portable Rust grammar, not measured C parity.
+
+32. UBX all ephemerides
+
+Public C output from RTKLIB-EX v2.5.1, commit
+62d4677ed8425a4e2748c6d390b500d1afb493fc. BSD 2-Clause,
+Copyright (c) 2007-2020, T. Takasu. Source and notice: section 19 and LICENSE.
+Input testdata/raw/ubx_20080526.ubx, unchanged byte copy of
+https://github.com/rtklibexplorer/RTKLIB/blob/62d4677ed8425a4e2748c6d390b500d1afb493fc/test/data/rcvraw/ubx_20080526.ubx
+  Size: 262144 bytes
+  SHA-256: 8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
+
+Runs: 2026-12-17, macOS ARM64, platform of section 3. C program str2str,
+section 21 build and flags, no rebuild for these runs.
+  Binary SHA-256: b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+  Working folder: repository root. <bin>: absolute reference/bin path.
+  <run1>, <run2>: separate fresh folders outside repository; each holds its own
+  unchanged input.ubx copy of public input above. Two independent commands:
+
+  <bin>/str2str -in 'file://<run1>/input.ubx#ubx' -msg 1019 -out 'file://<run1>/output.rtcm3#rtcm3' -sta 0 -d 50
+  <bin>/str2str -in 'file://<run2>/input.ubx#ubx' -msg 1019 -out 'file://<run2>/output.rtcm3#rtcm3' -sta 0 -d 50
+
+File endpoints only. Program stays resident at EOF. Each run: wait for full
+262144-byte read in saved status log and output stable for 1 s; send SIGINT to
+owned process, then wait/join. Both exit 0 with "stream server stop". Both
+input copies retain input hash. Both complete outputs byte-equal, no mask.
+C streamsvr.c:114-115 forces -EPHALL; write_nav:311-330 writes each selected
+immediate record. GPS completion: ublox.c:859-871,1297-1303.
+
+Stored result: testdata/reference/ubx_all_ephemerides_1019.rtcm3, complete output
+of first run. Second output verifies repeatability, not concatenated into fixture.
+  Size: 4824 bytes
+  SHA-256: a2fe138c3093ee005893d24939d976556149ca2277784a5f5a44df83baad8d30
+  Census: 72 complete RTCM 3 frames, all 1019, every CRC24Q valid.
+  Distinct complete frames: 18; nine occur once, nine occur seven times.
+
+Binary layout: concatenated ordered RTCM 3 frames. Header byte 0xD3, six
+reserved zero bits, 10-bit payload length in bytes, payload, three-byte CRC24Q
+of header plus payload. First 12 payload bits: message number 1019. Payload
+is GPS ephemeris (encode_type1019, src/rtcm3e.c:817-881): GPS week modulo 1024,
+toe/toc in 16 s steps. Frame header, zero padding and CRC: gen_rtcm3,
+src/rtcm.c:383-421. Keep complete bytes, event order and repeated copies;
+no sort, deduplication, field/date mask, tolerance or RINEX round trip.
+
+Ordered repeat census. IDs assigned on first occurrence. Each row:
+  ID count SHA-256-of-complete-frame
+   1  1 a700b08ce9494d62fae7d1cd2071c4fbee60000de42b24d18fd7ddec2f38127b
+   2  1 59a80c5647767bafdfa250094bc29345319bb37c606aac5b1c7fbac0431c23ab
+   3  1 b01db038944f38fb2d2ba3139cddaecfafed03d3095cf28b92e7dd7f44d01597
+   4  1 c1865ecdc13b2245f8082a0f3eaa92748cde4c0efa758aa782882849c754f3fc
+   5  1 e53f8fbcec5abd4d94e29281ecb06a916013b31136c1e7fa02d332474896deb2
+   6  1 d869c4ac68468499d59fa7db047082f134ef472a3cdb40c544e84c0b8b4f06e4
+   7  1 48a32e4c889148f7f1b0e253e3924d539017b78ec99f75500b2c9d21f1cfa6b5
+   8  1 cfea4eaa8acb2444e303dd57a725da920d076588c2f878fdffbbe33e68cf9719
+   9  1 96c1a58ec481caa7b6ff47f1c6532b4379ca4cb7374b7c000d6772127ef5eea1
+  10  7 d21cc269747b30810a915fd3ed0038b8d2884aeb4491bb18b4e0c62bb8a33fe2
+  11  7 09352e1edb8419b2d0d927f3130d36f18d9b5cf898fcd556578d980b41579d67
+  12  7 fbb32c28bacfaa7c04169d10e8d574fb3ecede8e9db0d374cc199aebedf65f5f
+  13  7 e60f756ec479b54d989e4ac4f7c0ebbcbd4fe66c362f2b6a25169fc413c26c95
+  14  7 2477bc87cd60b8a17d7d601313ec484ef16e00eabc25460793e2cde3d9cc3490
+  15  7 7915580ec17510db77ff90c16e101086b161437a22d5530922506d1884713a0c
+  16  7 e1c80c4e437eeaeb8878adc4d6d187cf8bdeeaf47ac9b016aa3a8d8369b5f24d
+  17  7 99c93e5d7d1af9cea5b5fddac83d498474b7cbef49ffc5fd73008c4d2c590687
+  18  7 4be5348ac1cf3648ecfa18f04f714520184c175322f02cd6f8a4fa7e9894ed91
+
+Frame ID order:
+  1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+  10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
+  10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
+  10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
