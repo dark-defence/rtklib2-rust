@@ -61,7 +61,7 @@ use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
 use rtklib2_stream::command::{CommandFile, CommandSection, parse_command_section};
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
-use rtklib2_stream::server::{NmeaRequest, ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::server::{NmeaRequest, ServerConfig, ServerStatus, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
 
 use crate::options::{OptionError, number, value};
@@ -507,14 +507,11 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     }
     match server.stop_with_commands(stops) {
         Ok(status) => {
-            let summary = status.message_text();
+            let (summary, control_error) = final_control_status(&status);
             if !summary.is_empty() {
                 crate::say(&summary);
             }
-            failed |= status
-                .streams
-                .iter()
-                .any(|stream| stream.command_error.is_some());
+            failed |= control_error;
         }
         Err(error) => {
             crate::say(&error.to_string());
@@ -527,6 +524,17 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Same message owner as regular status; counted request loss alone is nonfatal.
+fn final_control_status(status: &ServerStatus) -> (String, bool) {
+    (
+        status.message_text(),
+        status
+            .streams
+            .iter()
+            .any(|stream| stream.command_error.is_some()),
+    )
 }
 
 /// Read once, selecting sections before command parsing. Stop reload never uses a
@@ -869,6 +877,56 @@ mod tests {
             "ntrip://127.0.0.1:2101/MOUNT",
         ] {
             assert!(HELP_TEXT.contains(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn nmea_final_control_status_distinguishes_loss_from_error() {
+        use rtklib2_stream::stream::ByteStream;
+        struct RequestResult(bool);
+        impl ByteStream for RequestResult {
+            fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+                Ok(0)
+            }
+            fn write(&mut self, _: &[u8]) -> Result<usize, Error> {
+                if self.0 {
+                    Err(std::io::Error::other("test native failure").into())
+                } else {
+                    Ok(0)
+                }
+            }
+            fn state(&self) -> StreamState {
+                StreamState::Connected
+            }
+        }
+        for fail in [false, true] {
+            let spec = |text, direction| StreamSpec::new(parse_stream(text, direction).unwrap().0);
+            let mut config = ServerConfig::new(
+                spec("tcpcli://127.0.0.1:1", Direction::Input),
+                vec![spec("tcpcli://127.0.0.1:2", Direction::Output)],
+            );
+            config.nmea = Some(NmeaRequest {
+                position_ecef: [0.0; 3],
+                cycle: Duration::from_secs(1),
+            });
+            let server = StreamServer::start_streams(
+                config,
+                Box::new(RequestResult(fail)),
+                vec![Box::new(RequestResult(false))],
+                vec![None, None],
+            )
+            .unwrap();
+            // Stop after a generated attempt, without a regular status report.
+            let started = Instant::now();
+            while server.status().streams[0].command_bytes_dropped == 0 {
+                assert!(started.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let status = server.stop();
+            let (summary, control_error) = final_control_status(&status);
+            assert!(summary.contains("control bytes dropped:"));
+            assert_eq!(control_error, fail);
+            assert_eq!(summary.contains("test native failure"), fail);
         }
     }
 
