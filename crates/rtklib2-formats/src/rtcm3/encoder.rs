@@ -73,6 +73,8 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// code changes, station changes and message kinds. Clones have independent history.
 /// Positioning code selection never filters encoder input. No clock is read.
 ///
+/// MSM time fields inherit known difference K4 of [`rtklib2_core::time::Time::to_gps_week`].
+///
 /// ```
 /// use rtklib2_formats::rtcm3::{Rtcm3Encoder, StationInfo};
 ///
