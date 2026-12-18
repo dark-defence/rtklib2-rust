@@ -3,6 +3,7 @@
 //! Shared observation input and channel store of RTCM encoders.
 
 use super::encoder::Rtcm3Encoder;
+use super::msm::{CHANNEL_OFFSET, ISSUE_BITS};
 use super::obs::SLOTS;
 use crate::Error;
 use alloc::collections::BTreeMap;
@@ -62,7 +63,7 @@ impl Rtcm3Encoder {
     /// Sets low three bits of issue of data station (C `seqno`, `src/rtcm3e.c:2160`).
     /// No automatic increment; a new encoder starts at 0.
     pub fn set_issue_of_data_station(&mut self, value: u8) {
-        self.observations.issue = value & 7;
+        self.observations.issue = value & ((1 << ISSUE_BITS) - 1);
     }
 
     /// Stores GLONASS channel without changing last ephemeris satellite.
@@ -78,7 +79,7 @@ impl Rtcm3Encoder {
             });
         }
         // C stores channel + 8 (`src/rtcm3e.c:126-127`).
-        if channel.checked_add(8).is_none() {
+        if channel.checked_add(CHANNEL_OFFSET + 1).is_none() {
             return Err(Error::Rtcm3 {
                 number: 0,
                 reason: "GLONASS channel table offset overflows",
@@ -117,12 +118,14 @@ impl Rtcm3Encoder {
             return -1;
         }
         if let Some(ephemeris) = self.ephemerides.glonass_of(satellite) {
-            return i64::from(ephemeris.channel) + 7;
+            return i64::from(ephemeris.channel) + i64::from(CHANNEL_OFFSET);
         }
         self.observations
             .channels
             .get(&satellite)
-            .filter(|&&channel| i64::from(channel) + 8 > 0)
-            .map_or(-1, |&channel| i64::from(channel) + 7)
+            .filter(|&&channel| i64::from(channel) + i64::from(CHANNEL_OFFSET) + 1 > 0)
+            .map_or(-1, |&channel| {
+                i64::from(channel) + i64::from(CHANNEL_OFFSET)
+            })
     }
 }

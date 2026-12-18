@@ -212,6 +212,9 @@ const TIME_STEP: f64 = 0.001;
 /// The time of BeiDou is 14 s behind GPS time (`tow+=14.0`, `src/rtcm3.c:2300`).
 const BDT_TO_GPST: f64 = 14.0;
 
+/// Issue of data station width (`src/rtcm3e.c:2160`).
+pub(super) const ISSUE_BITS: usize = 3;
+
 /// Width of the fields between the flag "more messages follow" and the masks: IOD station
 /// (3), time steered (7), clock steering (2), external clock (2), smoothing (1) and
 /// smoothing interval (3) (`src/rtcm3.c:2308-2313`).
@@ -336,7 +339,7 @@ const NO_CHANNEL: i32 = -8;
 
 /// Offset of the extended information of a GLONASS satellite to its channel: the field holds
 /// the channel plus 7 (`fcn=ex[i]-7`, `src/rtcm3.c:2236`).
-const CHANNEL_OFFSET: i32 = 7;
+pub(super) const CHANNEL_OFFSET: i32 = 7;
 
 /// The largest extended information that is a channel: 14 and 15 mean "not known"
 /// (`ex[i]<=13`, `src/rtcm3.c:2235`).
@@ -532,10 +535,10 @@ pub(super) const TYPE_MSM_LAST: u16 = 1137;
 
 /// The first number of the messages of each system, in steps of 10: 1071 GPS, 1081 GLONASS,
 /// 1091 Galileo, 1101 SBAS, 1111 QZSS, 1121 BeiDou, 1131 NavIC (`src/rtcm3.c:2792-2840`).
-const SYSTEM_STEP: u16 = 10;
+pub(super) const SYSTEM_STEP: u16 = 10;
 
 /// The systems of the message groups, in the order of the numbers.
-const MSM_SYSTEMS: [System; 7] = [
+pub(super) const MSM_SYSTEMS: [System; 7] = [
     System::Gps,
     System::Glonass,
     System::Galileo,

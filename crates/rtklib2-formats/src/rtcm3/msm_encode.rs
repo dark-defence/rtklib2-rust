@@ -27,8 +27,8 @@ const MAX_FINE_RATE: f64 = 1.6384;
 /// C GLONASS time uses UTC plus 10800 s and 86400 s days (`src/rtcm3e.c:2143-2145`).
 const GLONASS_UTC_OFFSET: f64 = 10_800.0;
 const DAY_SECONDS: f64 = 86_400.0;
-/// Header IODS width (`src/rtcm3e.c:2160`).
-const ISSUE_BITS: usize = 3;
+/// Time field milliseconds (`src/rtcm3e.c:2145-2153,166`).
+const MILLISECONDS_PER_SECOND: f64 = 1000.0;
 
 fn error(number: u16, reason: &'static str) -> Error {
     Error::Rtcm3 { number, reason }
@@ -36,15 +36,15 @@ fn error(number: u16, reason: &'static str) -> Error {
 
 /// Supported dispatch arms, C `encode_rtcm3` (`src/rtcm3e.c:2704-2827`).
 pub(super) fn message(number: u16) -> Option<(System, u8, &'static Layout)> {
-    let system = match number / 10 {
-        107 => System::Gps,
-        108 => System::Glonass,
-        109 => System::Galileo,
-        111 => System::Qzss,
-        112 => System::BeiDou,
-        _ => return None,
-    };
-    let kind = (number % 10) as u8;
+    let offset = number.checked_sub(msm::TYPE_MSM_FIRST)?;
+    let &system = msm::MSM_SYSTEMS.get(usize::from(offset / msm::SYSTEM_STEP))?;
+    if !matches!(
+        system,
+        System::Gps | System::Glonass | System::Galileo | System::Qzss | System::BeiDou
+    ) {
+        return None;
+    }
+    let kind = (offset % msm::SYSTEM_STEP + 1) as u8;
     let layout = match kind {
         1 => &msm::MSM1,
         2 => &msm::MSM2,
@@ -182,7 +182,7 @@ fn round_c(value: f64) -> Option<i32> {
 
 fn frequency(system: System, signal: &SignalObs, fcn: i64) -> f64 {
     if system == System::Glonass {
-        i32::try_from(fcn - 7)
+        i32::try_from(fcn - i64::from(msm::CHANNEL_OFFSET))
             .ok()
             .and_then(|channel| signal.code.glonass_frequency(channel))
     } else {
@@ -339,7 +339,7 @@ fn lock_indicator(lock: f64, extended: bool) -> u32 {
     }
     for (end, add, divisor) in EXTENDED {
         if lock < end {
-            return (((lock * 1000.0) as i64 + add) / divisor) as u32;
+            return (((lock * MILLISECONDS_PER_SECOND) as i64 + add) / divisor) as u32;
         }
     }
     704
@@ -483,18 +483,19 @@ fn frame(
     let tow = time.to_gps_week().1;
     let epoch_ms = if system == System::Glonass {
         ((tow / DAY_SECONDS) as u32) << 27
-            | round_c(tow % DAY_SECONDS * 1000.0)
+            | round_c(tow % DAY_SECONDS * MILLISECONDS_PER_SECOND)
                 .ok_or_else(|| error(number, "invalid observation time"))? as u32
     } else {
-        round_c(tow * 1000.0).ok_or_else(|| error(number, "invalid observation time"))? as u32
+        round_c(tow * MILLISECONDS_PER_SECOND)
+            .ok_or_else(|| error(number, "invalid observation time"))? as u32
     };
     let mut writer = BitWriter::new();
     writer.unsigned(NUMBER_BITS, u32::from(number));
     writer.unsigned(STATION_ID_BITS, u32::from(encoder.station_id));
     writer.unsigned(msm::TIME_OF_WEEK_BITS, epoch_ms);
     writer.unsigned(1, u32::from(sync));
-    writer.unsigned(ISSUE_BITS, u32::from(encoder.observations.issue));
-    writer.unsigned(msm::SKIPPED_FIELD_BITS - ISSUE_BITS, 0);
+    writer.unsigned(msm::ISSUE_BITS, u32::from(encoder.observations.issue));
+    writer.unsigned(msm::SKIPPED_FIELD_BITS - msm::ISSUE_BITS, 0);
     for id in 1..=msm::SATELLITE_IDS {
         writer.unsigned(1, u32::from(index.satellites.contains(&(id as u8))));
     }
