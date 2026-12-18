@@ -626,3 +626,58 @@ fn udp_occupied_input_is_a_start_error() {
     assert!(stderr.contains("open error"), "{stderr}");
     assert!(!output.exists());
 }
+
+
+#[test]
+fn command_startup_errors_leave_existing_output_untouched() {
+    let dir = TempDir::new("command_errors");
+    let output = dir.file("out.bin");
+    std::fs::write(&output, b"KEEP").unwrap();
+    for (name, bytes) in [
+        ("missing", None),
+        ("syntax", Some(&b"PUBLIC\n!UNKNOWN private_body"[..])),
+        ("utf8", Some(&b"\xff"[..])),
+    ] {
+        let command = dir.file(name);
+        if let Some(bytes) = bytes {
+            std::fs::write(&command, bytes).unwrap();
+        }
+        let (code, error) = run_to_end(&[
+            "str2str",
+            "-in",
+            "file://missing-input",
+            "-out",
+            &file_text(&output),
+            "-c1",
+            command.to_str().unwrap(),
+        ]);
+        assert_eq!(code, Some(1), "{error}");
+        assert!(error.contains(command.to_str().unwrap()));
+        assert!(!error.contains("private_body"));
+        assert!(!error.contains("stream server start"));
+        assert_eq!(std::fs::read(&output).unwrap(), b"KEEP");
+    }
+    let (code, error) = run_to_end(&["str2str", "-c4", "file"]);
+    assert_eq!(code, Some(2));
+    assert!(error.contains("absent output 4"));
+    assert_eq!(run_to_end(&["str2str", "-c"]).0, Some(2));
+}
+
+#[test]
+fn command_help_describes_supported_file_sections() {
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    for text in [
+        "-c  file",
+        "-c1 file",
+        "-c2, -c3, -c4",
+        "command file cheat sheet",
+        "!WAIT",
+        "!BRATE",
+        "!HEX",
+        "stop section reread",
+        "!UBX, !STQ and !NVS unsupported",
+    ] {
+        assert!(help.contains(text), "{text}");
+    }
+}
