@@ -78,8 +78,7 @@
 //!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
 //!
 //! Public [`BeidouNav::push`] suppresses records with unchanged `toe`, also when other
-//! fields changed. UBX callers can emit every completed record with
-//! [all ephemerides][all].
+//! fields changed. UBX callers can emit every completed record with [all ephemerides][all].
 //!
 //! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!

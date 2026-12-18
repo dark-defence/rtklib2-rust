@@ -1258,9 +1258,6 @@ pub(crate) mod tests {
         assert_eq!(eph, expected(&raw, 0));
     }
 
-    /// An IODnav of one of the words 1 to 4 that differs from the others gives nothing (C
-    /// `src/rcvraw.c:317-321`), for each of the four words; then a good word and the word 5
-    /// give the event.
     /// Source-rule check, C `decode_inav` (`src/rcv/ublox.c:943-993`). ICD builders
     /// above supply valid pages. Flag keeps validation, type-5 trigger and ionosphere store.
     #[test]
@@ -1394,6 +1391,9 @@ pub(crate) mod tests {
         assert_eq!(send(&mut fresh, 5, &pages[5], 1), first);
     }
 
+    /// An IODnav of one of the words 1 to 4 that differs from the others gives nothing (C
+    /// `src/rcvraw.c:317-321`), for each of the four words; then a good word and the word 5
+    /// give the event.
     #[test]
     fn a_different_iodnav_in_one_word_gives_nothing() {
         let good = raw_b();

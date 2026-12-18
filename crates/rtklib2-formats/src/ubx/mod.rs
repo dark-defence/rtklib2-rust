@@ -28,7 +28,7 @@
 //!
 //! [`decoder::UbxDecoder`] routes bytes or frames to epochs and navigation events.
 //! Default: unchanged ephemerides suppressed. Call
-//! [`decoder::UbxDecoder::set_all_ephemerides`] for every valid completed supported record:
+//! [`decoder::UbxDecoder::set_all_ephemerides`] to emit repeated records:
 //!
 //! ```
 //! use rtklib2_formats::ubx::decoder::UbxDecoder;
