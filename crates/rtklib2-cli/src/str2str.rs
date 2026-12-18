@@ -784,6 +784,95 @@ mod tests {
     }
 
     #[test]
+    fn nmea_position_options_and_last_value_rules() {
+        let expected = [rtklib2_core::consts::RE_WGS84, 0.0, 0.0];
+        for args in [
+            vec!["-p", "0", "0", "0", "-n", "1000"],
+            vec!["-n", "1000", "-px", "6378137", "0", "0"],
+            vec![
+                "-p",
+                "-3e1",
+                "-1.3e2",
+                "+2e2",
+                "-px",
+                "6.378137e6",
+                "0",
+                "0",
+                "-n",
+                "1000",
+            ],
+            vec!["-px", "1", "2", "3", "-n", "1000", "-p", "0", "0", "0"],
+        ] {
+            let (options, _) = run_options(&args);
+            let request = options.config.nmea.unwrap();
+            assert_eq!(request.cycle, Duration::from_secs(1));
+            for (actual, expected) in request.position_ecef.into_iter().zip(expected) {
+                assert!((actual - expected).abs() <= 1e-6);
+            }
+        }
+        for args in [
+            vec!["-n", "0"],
+            vec!["-p", "0", "0", "0"],
+            vec!["-p", "0", "0", "0", "-n", "1000", "-n", "0"],
+            vec!["-n", "1000", "-n", "0"],
+        ] {
+            assert_eq!(run_options(&args).0.config.nmea, None);
+        }
+        for cycle in ["1", "500", "999", "1000", "10000", "2147483647"] {
+            let (options, _) = run_options(&["-n", cycle, "-px", "0", "0", "0"]);
+            options.config.check().unwrap();
+        }
+        assert_eq!(error_of(&["-n", "1"]), "positive -n needs -p or -px");
+    }
+
+    #[test]
+    fn nmea_invalid_values_hide_position_and_help_names_units() {
+        for args in [
+            vec!["-n"],
+            vec!["-n", "-1"],
+            vec!["-n", "1.5"],
+            vec!["-n", "2147483648"],
+            vec!["-n", "9999999999999999999999"],
+        ] {
+            assert!(error_of(&args).contains("-n"));
+        }
+        for name in ["-p", "-px"] {
+            for values in [
+                vec![],
+                vec!["3.125"],
+                vec!["3.125", "4.25"],
+                vec!["3.125", "NaN", "5.5"],
+                vec!["3.125", "4.25", "inf"],
+                vec!["bad", "4.25", "5.5"],
+            ] {
+                let mut args = vec![name];
+                args.extend(values);
+                let error = error_of(&args);
+                assert!(error.contains(name));
+                assert!(!error.contains("3.125") && !error.contains("4.25"));
+            }
+        }
+        let (options, _) = run_options(&["-n", "1000", "-px", "1e308", "1e308", "1e308"]);
+        assert!(matches!(
+            options.config.check(),
+            Err(Error::InvalidNmeaRequest { .. })
+        ));
+        for text in [
+            "-n  msec",
+            "0 disables",
+            "1000 clamps",
+            "-p  lat lon hgt",
+            "ellipsoidal height (m)",
+            "-px x y z",
+            "ECEF position (m)",
+            "Positive -n needs explicit -p or -px",
+            "ntrip://127.0.0.1:2101/MOUNT",
+        ] {
+            assert!(HELP_TEXT.contains(text), "{text}");
+        }
+    }
+
+    #[test]
     fn proxy_option_sets_the_proxy_of_the_stream_options() {
         // C `main` reads `-x` into `proxy` (`app/consapp/str2str/str2str.c` line 363).
         let (options, _) = run_options(&["-x", "127.0.0.1:2101"]);
