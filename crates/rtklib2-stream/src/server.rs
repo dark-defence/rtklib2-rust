@@ -3882,4 +3882,41 @@ mod tests {
         assert_eq!(status.streams[1].command_bytes_written, 6);
         assert_sums(&status, None);
     }
+    #[test]
+    fn command_udp_expiry_counts_once_and_later_action_stays_usable() {
+        let (output, probe) = scripted_udp([true, false]);
+        let mut worker = Worker::new(
+            Box::new(output),
+            WINDOW,
+            Arc::new(StopSignal::default()),
+            false,
+        );
+        execute_local(&mut worker, &[Command::Hex(vec![1, 2, 3])], true);
+        assert_eq!(lock(&worker.status).command_bytes_written, 0);
+        assert_eq!(lock(&worker.status).command_bytes_dropped, 3);
+        assert!(lock(&worker.status).command_error.is_some());
+        assert!(worker.failed.is_none());
+        execute_local(&mut worker, &[Command::Hex(vec![4, 5])], true);
+        assert_eq!(probe.budgets.load(Ordering::SeqCst), 2);
+        assert_eq!(*probe.accepted.lock().unwrap(), [vec![4, 5]]);
+        let status = lock(&worker.status);
+        assert_eq!(status.command_bytes_written, 2);
+        assert_eq!(status.command_bytes_dropped, 3);
+        assert_eq!(status.bytes_written, 0);
+        assert_eq!(status.dropped, 0);
+    }
+
+    #[test]
+    fn command_data_deadline_stays_at_stop_entry() {
+        let (output, probe) = test_stream();
+        let stop = Arc::new(StopSignal::default());
+        let mut worker = Worker::new(boxed(output), WINDOW, Arc::clone(&stop), false);
+        let now = Instant::now();
+        stop.set(now, Duration::ZERO);
+        execute_local(&mut worker, &[Command::Hex(vec![1])], true);
+        worker.deliver(&Arc::from(&b"DATA"[..]));
+        assert_eq!(probe.written(), [1]);
+        assert_eq!(lock(&worker.status).dropped, 4);
+        assert!(stop.expired(now));
+    }
 }
