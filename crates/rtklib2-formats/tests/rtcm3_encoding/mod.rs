@@ -191,3 +191,130 @@ pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
         encoder.set_glonass_ephemeris(ephemeris);
     }
 }
+
+/// Independent wire fields, C array order (`src/rtcm3e.c:2189-2617`). Values stay raw
+/// integers; no encoder conversion, decoder selection or phase tolerance enters checks.
+#[derive(Debug)]
+pub struct MsmFields {
+    pub number: u16,
+    pub station: u32,
+    pub time: u32,
+    pub sync: bool,
+    pub issue: u32,
+    pub flags: u32,
+    pub satellites: BTreeMap<u8, Vec<Option<i32>>>,
+    pub signals: Vec<u8>,
+    pub cells: BTreeMap<(u8, u8), Vec<Option<i32>>>,
+}
+
+/// Reads bits via shared bit accessor, never a second RTCM frame reader.
+struct Fields<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+impl Fields<'_> {
+    fn unsigned(&mut self, width: usize) -> u32 {
+        let mut value = 0;
+        for _ in 0..width {
+            value = (value << 1) | u32::from(common::bit_of(self.bytes, self.at));
+            self.at += 1;
+        }
+        value
+    }
+    fn arrays(&mut self, count: usize, widths: &[(usize, bool)]) -> Vec<Vec<Option<i32>>> {
+        let mut values = vec![vec![None; widths.len()]; count];
+        for (field, &(width, signed)) in widths
+            .iter()
+            .enumerate()
+            .filter(|(_, (width, _))| *width != 0)
+        {
+            for record in &mut values {
+                let raw = self.unsigned(width);
+                record[field] = Some(if signed && raw & (1 << (width - 1)) != 0 {
+                    (raw | (u32::MAX << width)) as i32
+                } else {
+                    raw as i32
+                });
+            }
+        }
+        values
+    }
+}
+
+pub fn fields(frame: &rtklib2_formats::rtcm3::Rtcm3Frame) -> MsmFields {
+    // Header 24 bits; payload starts with message number. Shared reader verifies CRC.
+    let bytes = frame.to_bytes();
+    let (checked, reader) = common::read_rtcm3_frames(&bytes, 13);
+    assert_eq!(checked.len(), 1, "MF complete CRC frame");
+    assert_eq!(reader.stats().bad_crc, 0, "MF CRC");
+    let mut reader = Fields {
+        bytes: &bytes,
+        at: 24,
+    };
+    let number = reader.unsigned(12) as u16;
+    let station = reader.unsigned(12);
+    let time = reader.unsigned(30);
+    let sync = reader.unsigned(1) != 0;
+    let issue = reader.unsigned(3);
+    let flags = reader.unsigned(15);
+    let satellites: Vec<_> = (1..=64).filter(|_| reader.unsigned(1) != 0).collect();
+    let signals: Vec<_> = (1..=32).filter(|_| reader.unsigned(1) != 0).collect();
+    let mut keys = Vec::new();
+    for &satellite in &satellites {
+        for &signal in &signals {
+            if reader.unsigned(1) != 0 {
+                keys.push((satellite, signal));
+            }
+        }
+    }
+    let kind = usize::from(number % 10);
+    let rates = kind == 5 || kind == 7;
+    // Independent C layouts: P, phase, lock, half, CNR, fine rate.
+    const WIDTHS: [[usize; 6]; 7] = [
+        [15, 0, 0, 0, 0, 0],
+        [0, 22, 4, 1, 0, 0],
+        [15, 22, 4, 1, 0, 0],
+        [15, 22, 4, 1, 6, 0],
+        [15, 22, 4, 1, 6, 15],
+        [20, 24, 10, 1, 10, 0],
+        [20, 24, 10, 1, 10, 15],
+    ];
+    let sat_widths = [
+        (if kind >= 4 { 8 } else { 0 }, false),
+        (if rates { 4 } else { 0 }, false),
+        (10, false),
+        (if rates { 14 } else { 0 }, true),
+    ];
+    let sat_values = reader.arrays(satellites.len(), &sat_widths);
+    let cell_widths: Vec<_> = WIDTHS[kind - 1]
+        .iter()
+        .enumerate()
+        .map(|(i, &width)| (width, i < 2 || i == 5))
+        .collect();
+    let cell_values = reader.arrays(keys.len(), &cell_widths);
+    let end = (bytes.len() - 3) * 8;
+    assert!(end - reader.at < 8, "MF only byte padding");
+    while reader.at < end {
+        assert_eq!(reader.unsigned(1), 0, "MF zero padding");
+    }
+    MsmFields {
+        number,
+        station,
+        time,
+        sync,
+        issue,
+        flags,
+        satellites: satellites.into_iter().zip(sat_values).collect(),
+        signals,
+        cells: keys.into_iter().zip(cell_values).collect(),
+    }
+}
+
+pub fn controls(kind: u16) -> Vec<MsmFields> {
+    let (frames, _) = common::read_rtcm3_frames(
+        &common::read_bytes(&format!("reference/msm_cells63_history_{kind}.rtcm3")),
+        31,
+    );
+    assert_eq!(frames.len(), 3, "MC three C control epochs");
+    frames.iter().map(fields).collect()
+}
