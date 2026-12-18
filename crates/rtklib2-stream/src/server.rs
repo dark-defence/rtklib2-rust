@@ -3658,4 +3658,78 @@ mod tests {
         assert!(!stop.expired(ms(now, 9999)));
         assert!(stop.expired(ms(now, 10010)));
     }
+
+    fn command_queue(capacity: usize) -> (Queue, Receiver<Work>, Worker) {
+        let (stream, _) = test_stream();
+        let worker = Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+        let (sender, receiver) = sync_channel(capacity);
+        let queue = Queue {
+            sender,
+            status: Arc::new(Mutex::new(status(None))),
+            wait: false,
+            plan: CommandFile::default(),
+        };
+        (queue, receiver, worker)
+    }
+
+    #[test]
+    fn command_enqueue_expiry_and_disconnection_count_once() {
+        for disconnected in [false, true] {
+            let (queue, receiver, mut input) = command_queue(1);
+            input.command_limit = Duration::from_millis(25);
+            let receiver = if disconnected {
+                drop(receiver);
+                None
+            } else {
+                queue
+                    .sender
+                    .send(Work::Data(Arc::from(&b"DATA"[..])))
+                    .unwrap_or_else(|_| panic!("queue"));
+                Some(receiver)
+            };
+            let now = Instant::now();
+            let mut clock = FakeControlClock::new(now);
+            queue.commands_with(
+                vec![Command::Text("STOP".into())],
+                &mut input,
+                true,
+                &mut |_| {},
+                &mut clock,
+            );
+            let status = lock(&queue.status);
+            assert_eq!(status.command_bytes_dropped, 6);
+            assert_eq!(status.dropped, 0);
+            assert!(status.command_error.is_some());
+            if !disconnected {
+                assert_eq!(clock.now(), ms(now, 25));
+            }
+            drop(receiver);
+        }
+    }
+
+    #[test]
+    fn command_expired_queued_batch_never_runs_later() {
+        let (queue, receiver, mut input) = command_queue(1);
+        input.command_limit = Duration::from_millis(20);
+        let now = Instant::now();
+        queue.commands_with(
+            vec![Command::Text("EXPIRED".into())],
+            &mut input,
+            true,
+            &mut |_| {},
+            &mut FakeControlClock::new(now),
+        );
+        let (output, probe) = test_stream();
+        let mut output = Worker::new(
+            boxed(output),
+            WINDOW,
+            Arc::new(StopSignal::default()),
+            false,
+        );
+        output.status = Arc::clone(&queue.status);
+        output.work(receiver.try_recv().unwrap());
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(lock(&queue.status).command_bytes_dropped, 9);
+        assert_eq!(lock(&queue.status).command_bytes_written, 0);
+    }
 }
