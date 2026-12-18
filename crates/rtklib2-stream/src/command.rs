@@ -287,6 +287,16 @@ pub(crate) fn validate(commands: &[Command]) -> Result<(), Error> {
     Ok(())
 }
 
+pub(crate) fn wait_budget(commands: &[Command]) -> Option<Duration> {
+    commands.iter().try_fold(Duration::ZERO, |sum, command| {
+        sum.checked_add(match command {
+            Command::Wait(duration) => (*duration).min(MAX_WAIT),
+            Command::Baudrate(_) => BAUD_WAIT,
+            _ => Duration::ZERO,
+        })
+    })
+}
+
 /// Send a validated batch once per wire action, in order. Never retry a short write.
 /// The stream's own write limits apply; this function adds no queue deadline.
 ///
@@ -374,6 +384,22 @@ pub(crate) fn execute_into(
     }
 }
 
+/// Overflow-free form of `(phase * cycle_ms) % period_ms == 0`.
+pub(crate) fn due(phase: u128, cycle_ms: u128, period: Duration) -> bool {
+    let modulus = period.as_millis().max(1);
+    // Periods may be caller-built u64 seconds. Repeated doubling avoids overflow.
+    let mut a = phase % modulus;
+    let mut b = cycle_ms % modulus;
+    let mut value = 0;
+    while b != 0 {
+        if b & 1 != 0 {
+            value = (value + a) % modulus;
+        }
+        a = (a + a) % modulus;
+        b >>= 1;
+    }
+    value == 0
+}
 
 #[cfg(test)]
 mod tests {
@@ -596,5 +622,17 @@ mod tests {
         assert!(writer.writes.is_empty());
     }
 
-
+    #[test]
+    fn command_periodic_c_phase_rule_and_overflow() {
+        // Source arithmetic, streamsvr.c 479 and 542, not stored C timing output.
+        let phases: Vec<_> = (0..=200)
+            .filter(|phase| due(*phase, 10, DEFAULT_PERIOD))
+            .collect();
+        assert_eq!(phases, [0, 100, 200]);
+        let phases: Vec<_> = (0..=7)
+            .filter(|phase| due(*phase, 10, Duration::from_millis(15)))
+            .collect();
+        assert_eq!(phases, [0, 3, 6]);
+        assert!(due(u128::MAX, u128::MAX, Duration::from_millis(15)));
+    }
 }

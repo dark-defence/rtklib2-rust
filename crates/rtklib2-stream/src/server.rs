@@ -5,8 +5,8 @@
 //! The server reads the input, writes every block to each output and to the log of
 //! the input, reads back from each connected output into the log of that output, and
 //! writes the read back bytes to the input for the output named by `relay_back`.
-//! Conversion, periodic and start or stop commands, and the NMEA request of C are not
-//! ported.
+//! Receiver command files use [`crate::command`]. Conversion and the NMEA request
+//! of C are not ported.
 //!
 //! # Known differences from C
 //!
@@ -80,10 +80,19 @@
 //!   that waits delays the reads of the input, as in C. C reads and writes all streams
 //!   in one thread (`src/streamsvr.c` lines 503-554), so a write that waits stops the
 //!   input and every output, whatever the input.
+//!   Command batches share the bounded output FIFO and complete before the input
+//!   phase advances. A slow command output can therefore hold the input, as in C;
+//!   ordinary data writes keep the isolation above. One input phase counter owns
+//!   periodic scheduling, starting at zero (`src/streamsvr.c` lines 503 and 542).
 //!   Queue-full protection does not prevent UDP send expiry: after dequeue, an
 //!   entire packet may expire and count once in `dropped`, also with file input
 //!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
-//! - KD-SV4: at the stop the reads end, and then the thread of each output and of each
+//! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
+//!   ordinary live-input reads during output-command completion and one poll after its own
+//!   stop commands, with no ACK wait or guarantee. Control enqueue gets timeout T
+//!   (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses. Periodic
+//!   waits cancel on stop. Native calls keep their stream limits. Then reads end,
+//!   and the thread of each output and of each
 //!   log, and the input thread for the relay back, writes the blocks that wait in its
 //!   queue, for at most the write-out time: the timeout of the options (10 s when it
 //!   is `None` or 0), counted from the call of `stop` or from the drop. The time is
@@ -143,12 +152,16 @@
 //!   writes. A sleep or UDP startup write can delay it, so a replay (`::T`) may take
 //!   more records in that first read. C also writes 0 bytes to the input and outputs
 //!   of the remaining kinds, where the write at most starts a connection; here they
-//!   get only the wait. With 4 outputs the stream of no kind of C lies past the end of
+//!   get only the wait when no start action is configured. A stream with start
+//!   actions gets one empty write, the same wait, then those actions; logs get no
+//!   command I/O. With 4 outputs the stream of no kind of C lies past the end of
 //!   the arrays of `str2str` (`str2str.c` lines 290-296): undefined; here it is only
 //!   the wait.
 
+use crate::command::{self, Command, CommandFile, CommandReport};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
@@ -209,8 +222,11 @@ pub struct ServerConfig {
     pub relay_back: Option<usize>,
     /// The server cycle: the wait of the input thread when there is no data, and the
     /// longest wait of an output or a log thread for a block. A value under 1 ms is
-    /// raised to 1 ms (KD-SV6).
+    /// raised to 1 ms (KD-SV6), except periodic work requires positive whole ms.
     pub cycle: Duration,
+    /// Receiver command plans, input first. Empty vector means no commands.
+    /// A nonempty vector has one entry for each stream. Logs have no plan.
+    pub commands: Vec<Option<CommandFile>>,
 }
 
 impl ServerConfig {
@@ -225,6 +241,7 @@ impl ServerConfig {
             options: StreamOptions::default(),
             relay_back: None,
             cycle: DEFAULT_CYCLE,
+            commands: Vec::new(),
         }
     }
 }
@@ -237,7 +254,8 @@ pub struct StreamStatus {
     pub state: StreamState,
     /// Bytes read from the stream (C `inb`; KD-SV5).
     pub bytes_read: u64,
-    /// Bytes that the stream took in `write` (C `outb`; KD-SV5).
+    /// Data bytes taken in `write` (KD-SV5). C `outb` also includes command bytes;
+    /// compare its total with `bytes_written + command_bytes_written`.
     pub bytes_written: u64,
     /// Bits per second: of the read bytes for the input, of the written bytes for an
     /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
@@ -251,6 +269,12 @@ pub struct StreamStatus {
     /// takes a block when one client takes it (C `writetcpsvr` gives the largest count,
     /// `src/stream.c` lines 1385 and 1389).
     pub dropped: u64,
+    /// Command bytes taken by the stream, separate from data counts and rates.
+    pub command_bytes_written: u64,
+    /// Intended command bytes not taken, counted once per batch.
+    pub command_bytes_dropped: u64,
+    /// First command error; never contains command payload.
+    pub command_error: Option<String>,
     /// Last status text of the stream.
     pub message: Option<String>,
 }
@@ -276,6 +300,9 @@ impl ServerStatus {
         for (index, stream) in self.streams.iter().enumerate() {
             if let Some(message) = stream.message.as_deref().filter(|m| !m.is_empty()) {
                 text.push_str(&format!("({index}) {message} "));
+            }
+            if let Some(error) = &stream.command_error {
+                text.push_str(&format!("({index}) {error} "));
             }
         }
         text
@@ -316,6 +343,9 @@ impl fmt::Display for FileRole {
 /// `app/consapp/str2str/str2str.c` lines 39 and 319).
 const MAX_OUTPUTS: usize = 4;
 
+/// Nanoseconds per whole millisecond.
+const NANOS_PER_MILLISECOND: u32 = 1_000_000;
+
 impl ServerConfig {
     /// Checks the configuration without opening a stream: the number of outputs, the
     /// relay back and the logs (KD-SV2 of [`crate::server`]). [`StreamServer::start`]
@@ -353,6 +383,49 @@ impl ServerConfig {
             {
                 return Err(Error::LogPath(index));
             }
+        }
+        if !self.commands.is_empty() && self.commands.len() != self.outputs.len() + 1 {
+            return Err(Error::CommandCount {
+                expected: self.outputs.len() + 1,
+                given: self.commands.len(),
+            });
+        }
+        let mut periodic = false;
+        let limit = self.options.clone().checked().wait_limit();
+        for plan in self.commands.iter().flatten() {
+            command::validate(&plan.start)?;
+            command::validate(&plan.stop)?;
+            let actions: Vec<_> = plan
+                .periodic
+                .iter()
+                .map(|(action, _)| action.clone())
+                .collect();
+            command::validate(&actions)?;
+            periodic |= !actions.is_empty();
+            for actions in [&plan.start, &plan.stop, &actions] {
+                if !actions.is_empty() {
+                    command_deadline(Instant::now(), limit, actions)?;
+                }
+            }
+            for (_, period) in &plan.periodic {
+                if period.is_zero() || !period.subsec_nanos().is_multiple_of(NANOS_PER_MILLISECOND)
+                {
+                    return Err(Error::CommandConfig(
+                        "period must be positive whole milliseconds",
+                    ));
+                }
+            }
+        }
+        if periodic
+            && (self.cycle.is_zero()
+                || !self
+                    .cycle
+                    .subsec_nanos()
+                    .is_multiple_of(NANOS_PER_MILLISECOND))
+        {
+            return Err(Error::CommandConfig(
+                "periodic cycle must be positive whole milliseconds",
+            ));
         }
         Ok(())
     }
@@ -547,12 +620,258 @@ fn lock(status: &SharedStatus) -> MutexGuard<'_, StreamStatus> {
     status.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Data and control share one bounded, ordered FIFO.
+enum Work {
+    Data(Block),
+    Commands(Arc<CommandBatch>, SyncSender<Instant>),
+}
+
+struct CommandBatch {
+    actions: Vec<Command>,
+    end: Mutex<Instant>,
+    cancelled: AtomicBool,
+    stopping: bool,
+}
+
+/// Time and waits share one boundary for deterministic control tests.
+trait ControlClock {
+    fn now(&self) -> Instant;
+    fn sleep(&mut self, duration: Duration);
+}
+
+struct SystemControlClock;
+impl ControlClock for SystemControlClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn sleep(&mut self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+fn command_deadline(now: Instant, limit: Duration, actions: &[Command]) -> Result<Instant, Error> {
+    command::wait_budget(actions)
+        .and_then(|waits| limit.checked_add(waits))
+        .and_then(|budget| now.checked_add(budget))
+        .ok_or(Error::CommandConfig("command deadline overflow"))
+}
+
+fn control_remaining(now: Instant, end: Instant, cancelled: bool) -> Result<Duration, Error> {
+    if cancelled {
+        return Err(Error::CommandExecution("command cancelled"));
+    }
+    if now >= end {
+        return Err(Error::CommandExecution("command deadline expired"));
+    }
+    Ok(end.duration_since(now))
+}
+
+fn control_wait(
+    clock: &mut impl ControlClock,
+    duration: Duration,
+    end: Instant,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    let target = clock
+        .now()
+        .checked_add(duration)
+        .ok_or(Error::CommandConfig("wait deadline overflow"))?;
+    loop {
+        let now = clock.now();
+        let remaining = control_remaining(now, end, cancelled())?;
+        if now >= target {
+            return Ok(());
+        }
+        clock.sleep(remaining.min(target.duration_since(now)).min(DEFAULT_CYCLE));
+    }
+}
+
+impl CommandBatch {
+    fn wait(&self, duration: Duration, stop: &StopSignal) -> Result<(), Error> {
+        let end = *self.end.lock().unwrap_or_else(PoisonError::into_inner);
+        control_wait(&mut SystemControlClock, duration, end, || {
+            self.cancelled.load(Ordering::Acquire) || (!self.stopping && stop.is_set())
+        })
+    }
+}
+
+fn record_command(status: &SharedStatus, report: &CommandReport) {
+    let mut status = lock(status);
+    status.command_bytes_written += report.bytes_written;
+    status.command_bytes_dropped += report.bytes_dropped;
+    if status.command_error.is_none() {
+        status.command_error = report.error.as_ref().map(ToString::to_string);
+    }
+}
+
+fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
+    if actions.is_empty() {
+        return;
+    }
+    let end = match command_deadline(Instant::now(), worker.command_limit, actions) {
+        Ok(end) => end,
+        Err(error) => {
+            record_command(
+                &worker.status,
+                &CommandReport {
+                    stream_failed: false,
+                    bytes_written: 0,
+                    bytes_dropped: command::wire_bytes(actions),
+                    error: Some(error),
+                },
+            );
+            return;
+        }
+    };
+    let stop = Arc::clone(&worker.stop);
+    worker.command(actions, |duration| {
+        control_wait(&mut SystemControlClock, duration, end, || {
+            !stopping && stop.is_set()
+        })
+    });
+}
+
+fn due_commands(plan: &CommandFile, phase: u128, cycle: Duration) -> Vec<Command> {
+    plan.periodic
+        .iter()
+        .filter(|(_, period)| command::due(phase, cycle.as_millis(), *period))
+        .map(|(action, _)| action.clone())
+        .collect()
+}
+
+/// One ordinary input poll, without a new protocol frame or ACK delay.
+fn command_read(worker: &mut Worker, outputs: &[Queue], log: &Option<Queue>, buffer: &mut [u8]) {
+    // File/stdin retain backpressure: no speculative read may enter a full FIFO
+    // while this input worker waits for that output's command completion.
+    if outputs.iter().any(|queue| queue.wait) {
+        return;
+    }
+    let count = worker.read(buffer);
+    if count > 0 {
+        hand_out(outputs.iter().chain(log), &buffer[..count], false);
+    }
+}
+
+impl Queue {
+    fn commands(
+        &self,
+        actions: Vec<Command>,
+        worker: &mut Worker,
+        stopping: bool,
+        mut service: impl FnMut(&mut Worker),
+    ) {
+        if actions.is_empty() {
+            return;
+        }
+        self.commands_with(
+            actions,
+            worker,
+            stopping,
+            &mut service,
+            &mut SystemControlClock,
+        );
+    }
+
+    fn commands_with(
+        &self,
+        actions: Vec<Command>,
+        worker: &mut Worker,
+        stopping: bool,
+        service: &mut impl FnMut(&mut Worker),
+        clock: &mut impl ControlClock,
+    ) {
+        let result = self.submit_commands(&actions, worker, stopping, service, clock);
+        if let Err((error, queued)) = result {
+            record_command(
+                &self.status,
+                &CommandReport {
+                    stream_failed: false,
+                    bytes_written: 0,
+                    bytes_dropped: if queued {
+                        0
+                    } else {
+                        command::wire_bytes(&actions)
+                    },
+                    error: Some(error),
+                },
+            );
+        }
+    }
+
+    fn submit_commands(
+        &self,
+        actions: &[Command],
+        worker: &mut Worker,
+        stopping: bool,
+        service: &mut impl FnMut(&mut Worker),
+        clock: &mut impl ControlClock,
+    ) -> Result<(), (Error, bool)> {
+        use std::sync::mpsc::{TryRecvError, TrySendError};
+        let enqueue_end = clock
+            .now()
+            .checked_add(worker.command_limit)
+            .ok_or((Error::CommandConfig("enqueue deadline overflow"), false))?;
+        let deadline = command_deadline(clock.now(), worker.command_limit, actions)
+            .map_err(|error| (error, false))?;
+        let batch = Arc::new(CommandBatch {
+            actions: actions.to_vec(),
+            end: Mutex::new(deadline),
+            cancelled: AtomicBool::new(false),
+            stopping,
+        });
+        let (sender, receiver) = sync_channel(1);
+        let mut work = Work::Commands(Arc::clone(&batch), sender);
+        loop {
+            control_remaining(clock.now(), enqueue_end, !stopping && worker.stopped())
+                .map_err(|error| (error, false))?;
+            *batch.end.lock().unwrap_or_else(PoisonError::into_inner) =
+                command_deadline(clock.now(), worker.command_limit, actions)
+                    .map_err(|error| (error, false))?;
+            match self.sender.try_send(work) {
+                Ok(()) => break,
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err((Error::CommandExecution("worker disconnected"), false));
+                }
+                Err(TrySendError::Full(returned)) => work = returned,
+            }
+            service(worker);
+            clock.sleep(DEFAULT_CYCLE.min(enqueue_end.saturating_duration_since(clock.now())));
+        }
+        let end = *batch.end.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match receiver.try_recv() {
+                Ok(completed) => {
+                    if completed < end {
+                        return Ok(());
+                    }
+                    batch.cancelled.store(true, Ordering::Release);
+                    return Err((
+                        Error::CommandExecution("command completed after deadline"),
+                        true,
+                    ));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    return Err((Error::CommandExecution("worker disconnected"), true));
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+            if let Err(error) = control_remaining(clock.now(), end, !stopping && worker.stopped()) {
+                batch.cancelled.store(true, Ordering::Release);
+                return Err((error, true));
+            }
+            service(worker);
+            clock.sleep(DEFAULT_CYCLE.min(end.saturating_duration_since(clock.now())));
+        }
+    }
+}
+
 /// The queue to the worker of one stream or log.
 struct Queue {
-    sender: SyncSender<Block>,
+    sender: SyncSender<Work>,
     status: SharedStatus,
     /// Wait for room in a full queue (a file or standard input), else drop (KD-SV3).
     wait: bool,
+    plan: CommandFile,
 }
 
 impl Queue {
@@ -561,7 +880,7 @@ impl Queue {
     /// be given (the queue is closed, or full and not waiting) adds its length to
     /// `dropped` (KD-SV3).
     fn push(&self, block: &Block) {
-        let block_copy = Arc::clone(block);
+        let block_copy = Work::Data(Arc::clone(block));
         let given = if self.wait {
             self.sender.send(block_copy).is_ok()
         } else {
@@ -613,6 +932,11 @@ struct StopSignal {
     /// The end of the write-out time; `None` inside: no end (the time is too large for
     /// an `Instant`).
     end: OnceLock<Option<Instant>>,
+    /// Server-owned command phase before data draining. Direct worker tests keep
+    /// the original immediate-drain behavior through the default false value.
+    control: AtomicBool,
+    drained: AtomicBool,
+    commands: OnceLock<Vec<Vec<Command>>>,
 }
 
 impl StopSignal {
@@ -625,6 +949,11 @@ impl StopSignal {
     /// True when the stop is set.
     fn is_set(&self) -> bool {
         self.end.get().is_some()
+    }
+
+    fn draining(&self) -> bool {
+        self.is_set()
+            && (!self.control.load(Ordering::Acquire) || self.drained.load(Ordering::Acquire))
     }
 
     /// True when the write-out time has ended at `now`: from its end on, no block is
@@ -644,6 +973,8 @@ struct Worker {
     stop: Arc<StopSignal>,
     /// The input gives its read rate, an output and a log their write rate.
     is_input: bool,
+    commands: CommandFile,
+    command_limit: Duration,
 }
 
 impl Worker {
@@ -659,6 +990,9 @@ impl Worker {
             bytes_written: 0,
             rate_bps: 0,
             dropped: 0,
+            command_bytes_written: 0,
+            command_bytes_dropped: 0,
+            command_error: None,
             message: stream.message(),
         };
         Worker {
@@ -668,6 +1002,8 @@ impl Worker {
             failed: None,
             stop,
             is_input,
+            commands: CommandFile::default(),
+            command_limit: StreamOptions::default().wait_limit(),
         }
     }
 
@@ -730,6 +1066,59 @@ impl Worker {
         }
     }
 
+    fn command(
+        &mut self,
+        commands: &[Command],
+        control: impl FnMut(Duration) -> Result<(), Error>,
+    ) {
+        let mut report = CommandReport::new(commands);
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            if self.failed.is_some() {
+                report.error = Some(Error::CommandExecution("stream failed"));
+            } else {
+                command::execute_into(self.stream.as_mut(), commands, control, &mut report);
+            }
+        }));
+        if outcome.is_err() {
+            self.panicked();
+            report.error = Some(Error::CommandExecution("stream panicked"));
+        }
+        if report.stream_failed {
+            self.failed = report.error.as_ref().map(ToString::to_string);
+        }
+        record_command(&self.status, &report);
+        self.publish();
+    }
+
+    fn work(&mut self, work: Work) {
+        match work {
+            Work::Data(block) => self.deliver(&block),
+            Work::Commands(batch, done) => {
+                let stop = Arc::clone(&self.stop);
+                self.command(&batch.actions, |duration| batch.wait(duration, &stop));
+                let _ = done.try_send(Instant::now());
+            }
+        }
+    }
+
+    fn drop_work(&self, work: Work) {
+        match work {
+            Work::Data(block) => self.drop_block(&block),
+            Work::Commands(batch, done) => {
+                record_command(
+                    &self.status,
+                    &CommandReport {
+                        stream_failed: false,
+                        bytes_written: 0,
+                        bytes_dropped: command::wire_bytes(&batch.actions),
+                        error: Some(Error::CommandExecution("worker ended")),
+                    },
+                );
+                let _ = done.try_send(Instant::now());
+            }
+        }
+    }
+
     /// The stream panicked in a call: no more calls; state `Error`, message
     /// `thread panicked` (after the next `publish`).
     fn panicked(&mut self) {
@@ -776,9 +1165,9 @@ impl Worker {
 
 /// Writes each block of `queue` until it has no sender left; after the end of the
 /// write-out time each block is added to `dropped` (KD-SV4).
-fn write_out(worker: &mut Worker, queue: &Receiver<Block>) {
+fn write_out(worker: &mut Worker, queue: &Receiver<Work>) {
     for block in queue.iter() {
-        worker.deliver(&block);
+        worker.work(block);
     }
 }
 
@@ -797,20 +1186,15 @@ struct ReadBack {
 /// For an output, one read back pass follows each write pass until the stop, also
 /// after a pass with no block (C `src/streamsvr.c` lines 507-539: every block is
 /// written before the read back).
-fn sink_loop(
-    worker: &mut Worker,
-    queue: &Receiver<Block>,
-    cycle: Duration,
-    back: Option<ReadBack>,
-) {
+fn sink_loop(worker: &mut Worker, queue: &Receiver<Work>, cycle: Duration, back: Option<ReadBack>) {
     let mut buffer = [0u8; READ_BACK_SIZE];
-    while !worker.stopped() {
+    while !worker.stop.draining() {
         match queue.recv_timeout(cycle) {
             Ok(first) => {
                 let mut next = Some(first);
                 let mut taken = 0;
                 while let Some(block) = next.take() {
-                    worker.deliver(&block);
+                    worker.work(block);
                     taken += 1;
                     if taken < QUEUE_BLOCKS {
                         next = queue.try_recv().ok();
@@ -821,7 +1205,12 @@ fn sink_loop(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         let Some(back) = &back else { continue };
-        while !worker.stopped() && worker.connected() {
+        let mut reads = 0;
+        while !worker.stopped()
+            && worker.connected()
+            && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
+        {
+            reads += 1;
             let count = worker.read(&mut buffer);
             if count == 0 {
                 break;
@@ -844,13 +1233,14 @@ fn sink_loop(
 /// more after a stop that came while it gave the block.
 fn input_loop(
     worker: &mut Worker,
-    relay: &Receiver<Block>,
+    relay: &Receiver<Work>,
     outputs: Vec<Queue>,
     log: Option<Queue>,
     buffer_size: usize,
     cycle: Duration,
 ) {
     let mut buffer = vec![0u8; buffer_size];
+    let mut phase = 0u128;
     while !worker.stopped() {
         let tick = Instant::now();
         loop {
@@ -865,9 +1255,39 @@ fn input_loop(
         }
         while !worker.stopped() {
             let Ok(block) = relay.try_recv() else { break };
-            worker.deliver(&block);
+            worker.work(block);
+        }
+        if !worker.stopped() {
+            let actions = due_commands(&worker.commands, phase, cycle);
+            execute_local(worker, &actions, false);
+            for queue in &outputs {
+                if worker.stopped() {
+                    break;
+                }
+                let actions = due_commands(&queue.plan, phase, cycle);
+                queue.commands(actions, worker, false, |_| {});
+            }
+            phase = phase.wrapping_add(1);
         }
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
+    }
+    // Input worker remains sole stream owner. Stop commands precede final data
+    // draining; its deadline still starts at the API request, never here.
+    if worker.stop.control.load(Ordering::Acquire) {
+        let stops = worker.stop.commands.get().cloned().unwrap_or_default();
+        let own = stops.first().cloned().unwrap_or_default();
+        execute_local(worker, &own, true);
+        if !own.is_empty() {
+            command_read(worker, &outputs, &log, &mut buffer);
+        }
+        for (index, queue) in outputs.iter().enumerate() {
+            let actions = stops.get(index + 1).cloned().unwrap_or_default();
+            // Read only ordinary input while an output completes its stop batch.
+            queue.commands(actions, worker, true, |worker| {
+                command_read(worker, &outputs, &log, &mut buffer)
+            });
+        }
+        worker.stop.drained.store(true, Ordering::Release);
     }
 }
 
@@ -876,7 +1296,7 @@ fn input_loop(
 /// of an output that output thread; KD-SV4). A panic of the stream sets the state
 /// `Error` and the message `thread panicked`, and each block left after it is counted
 /// as dropped.
-fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: Option<ReadBack>) {
+fn run_sink(mut worker: Worker, queue: Receiver<Work>, cycle: Duration, back: Option<ReadBack>) {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         sink_loop(&mut worker, &queue, cycle, back);
         write_out(&mut worker, &queue);
@@ -886,7 +1306,7 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
         worker.publish();
     }
     for block in queue.iter() {
-        worker.drop_block(&block);
+        worker.drop_work(block);
     }
     publish_last(&mut worker);
 }
@@ -897,7 +1317,7 @@ fn run_sink(mut worker: Worker, queue: Receiver<Block>, cycle: Duration, back: O
 /// dropped.
 fn run_input(
     mut worker: Worker,
-    relay: Receiver<Block>,
+    relay: Receiver<Work>,
     outputs: Vec<Queue>,
     log: Option<Queue>,
     buffer_size: usize,
@@ -911,8 +1331,9 @@ fn run_input(
         worker.panicked();
         worker.publish();
     }
+    worker.stop.drained.store(true, Ordering::Release);
     for block in relay.iter() {
-        worker.drop_block(&block);
+        worker.drop_work(block);
     }
     publish_last(&mut worker);
 }
@@ -949,6 +1370,7 @@ pub struct StreamServer {
     handles: Vec<JoinHandle<()>>,
     streams: Vec<SharedStatus>,
     logs: Vec<Option<SharedStatus>>,
+    stop_commands: Option<Vec<Vec<Command>>>,
 }
 
 impl StreamServer {
@@ -1016,7 +1438,9 @@ impl StreamServer {
     /// output is full (KD-SV3): for a file or standard input it waits, for another
     /// kind it drops the block for that output.
     ///
-    /// Before threads start, each file or UDP client output path in `config` gets
+    /// Configured start actions follow one empty write and the existing 100 ms
+    /// wait, in input/output order. Without start actions, each file or UDP client
+    /// output path in `config` gets
     /// a write of 0 bytes, as in C (KD-SV8): file swap check of `::S` starts with it,
     /// a time tag file gets its first record, and UDP sends one empty packet. UDP
     /// may wait its packet budget; expiry stays usable and loses zero payload bytes
@@ -1060,6 +1484,7 @@ impl StreamServer {
         let options = config.options.checked();
         let cycle = thread_cycle(config.cycle);
         let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
         let worker = |stream, is_input| {
             Worker::new(stream, options.rate_window, Arc::clone(&stop), is_input)
         };
@@ -1069,26 +1494,50 @@ impl StreamServer {
             handles: Vec::new(),
             streams: Vec::new(),
             logs: Vec::new(),
+            stop_commands: Some(
+                (0..count + 1)
+                    .map(|index| {
+                        config
+                            .commands
+                            .get(index)
+                            .and_then(Option::as_ref)
+                            .map_or_else(Vec::new, |plan| plan.stop.clone())
+                    })
+                    .collect(),
+            ),
         };
-        let input_worker = worker(input, true);
+        let mut input_worker = worker(input, true);
         let mut output_workers: Vec<Worker> = outputs
             .into_iter()
             .map(|stream| worker(stream, false))
             .collect();
-        // C writes 0 bytes to each stream and waits 100 ms after each before its thread
-        // starts (`src/streamsvr.c` lines 703-708 and 715); here the write goes to each
-        // file or UDP client output. UDP can wait its packet budget. Last wait is
-        // for the stream of no kind of `str2str` (KD-SV8).
-        std::thread::sleep(START_WAIT);
-        for (output_worker, spec) in output_workers.iter_mut().zip(&config.outputs) {
-            if matches!(
-                spec.path,
-                StreamPath::File(_) | StreamPath::UdpClient { .. }
-            ) {
-                output_worker.start_write();
+        let specs = std::iter::once(&config.input).chain(&config.outputs);
+        for (index, (worker, spec)) in std::iter::once(&mut input_worker)
+            .chain(output_workers.iter_mut())
+            .zip(specs)
+            .enumerate()
+        {
+            worker.command_limit = options.wait_limit();
+            worker.commands = config
+                .commands
+                .get(index)
+                .and_then(Option::as_ref)
+                .cloned()
+                .unwrap_or_default();
+            let actions = worker.commands.start.clone();
+            if !actions.is_empty()
+                || (index != 0
+                    && matches!(
+                        spec.path,
+                        StreamPath::File(_) | StreamPath::UdpClient { .. }
+                    ))
+            {
+                worker.start_write();
             }
             std::thread::sleep(START_WAIT);
+            execute_local(worker, &actions, true);
         }
+        // Final dummy slot of C, without an extra stream (KD-SV8).
         std::thread::sleep(START_WAIT);
         server.streams.push(Arc::clone(&input_worker.status));
         server
@@ -1108,6 +1557,7 @@ impl StreamServer {
                 sender,
                 status: Arc::clone(&log_worker.status),
                 wait: false,
+                plan: CommandFile::default(),
             }));
             server.spawn(move || run_sink(log_worker, receiver, cycle, None))?;
         }
@@ -1120,11 +1570,18 @@ impl StreamServer {
                 sender,
                 status: Arc::clone(&output_worker.status),
                 wait,
+                plan: config
+                    .commands
+                    .get(index + 1)
+                    .and_then(Option::as_ref)
+                    .cloned()
+                    .unwrap_or_default(),
             });
             let relay = (config.relay_back == Some(index + 1)).then(|| Queue {
                 sender: relay_sender.clone(),
                 status: Arc::clone(&input_worker.status),
                 wait: false,
+                plan: CommandFile::default(),
             });
             let back = ReadBack {
                 log: log_queues[index + 1].take(),
@@ -1166,8 +1623,9 @@ impl StreamServer {
         }
     }
 
-    /// Ends the reads, writes the blocks that wait in the queues, closes the streams
-    /// and the logs, and gives the last status.
+    /// Sends configured stop commands, ends reads, writes queued data, closes streams
+    /// and logs, and gives last status. Commands use separate counters; they never
+    /// enter the data conservation sums below.
     ///
     /// The write-out time is the timeout of the options (10 s when `None` or 0),
     /// counted from this call (KD-SV4). Each thread first ends the call that runs at
@@ -1191,7 +1649,45 @@ impl StreamServer {
         self.status()
     }
 
+    /// Stop with fresh stop actions, one list per stream. No configuration stops
+    /// are used when this override is invalid. All workers still close.
+    ///
+    /// # Errors
+    /// [`Error::CommandCount`], [`Error::CommandSyntax`] or [`Error::CommandConfig`]
+    /// for an invalid override, after shutdown with empty stop lists.
+    pub fn stop_with_commands(
+        mut self,
+        commands: Vec<Vec<Command>>,
+    ) -> Result<ServerStatus, Error> {
+        let result = (|| {
+            if commands.len() != self.streams.len() {
+                return Err(Error::CommandCount {
+                    expected: self.streams.len(),
+                    given: commands.len(),
+                });
+            }
+            for actions in &commands {
+                command::validate(actions)?;
+                if !actions.is_empty() {
+                    command_deadline(Instant::now(), self.write_out_time, actions)?;
+                }
+            }
+            Ok(())
+        })();
+        self.stop_commands = Some(if result.is_ok() {
+            commands
+        } else {
+            vec![Vec::new(); self.streams.len()]
+        });
+        self.shutdown();
+        result?;
+        Ok(self.status())
+    }
+
     fn shutdown(&mut self) {
+        if let Some(commands) = self.stop_commands.take() {
+            let _ = self.stop.commands.set(commands);
+        }
         self.stop.set(Instant::now(), self.write_out_time);
         for handle in self.handles.drain(..) {
             let _ = handle.join();
@@ -1218,6 +1714,9 @@ mod tests {
             bytes_written: 0,
             rate_bps: 0,
             dropped: 0,
+            command_bytes_written: 0,
+            command_bytes_dropped: 0,
+            command_error: None,
             message: message.map(str::to_owned),
         }
     }
