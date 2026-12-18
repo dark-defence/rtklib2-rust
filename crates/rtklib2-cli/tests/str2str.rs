@@ -174,6 +174,87 @@ fn first_status_line(running: &mut Running) -> String {
     running.line("status line", |line| line.starts_with("20"))
 }
 
+#[cfg(unix)]
+#[test]
+fn nmea_cli_caster_releases_data_after_gga() {
+    use loopback::{TIMEOUT, accept_before, gga_fields, read_request, read_until};
+    use std::net::TcpListener;
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..512];
+    for (signal, position, mixed) in [
+        ("INT", ["-p", "0", "0", "0"], false),
+        ("TERM", ["-px", "6378137", "0", "0"], true),
+    ] {
+        let dir = TempDir::new(&format!("nmea-caster-{signal}"));
+        let output = dir.file("out.bin");
+        let command = dir.file("receiver.cmd");
+        std::fs::write(&command, "!WAIT 300\nSTART\n@\nSTOP\n@\nPERIODIC # 1000\n").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let input = format!(
+            "ntrip://127.0.0.1:{}/MOUNT",
+            listener.local_addr().unwrap().port()
+        );
+        std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut socket = accept_before(&listener);
+                assert!(read_request(&mut socket).starts_with(b"GET /MOUNT HTTP/1.0\r\n"));
+                socket.set_write_timeout(Some(TIMEOUT)).unwrap();
+                socket.write_all(b"ICY 200 OK\r\n").unwrap();
+                if mixed {
+                    assert_eq!(read_until(&mut socket, b"\r\n", 1024), b"START\r\n");
+                    assert_eq!(read_until(&mut socket, b"\r\n", 1024), b"PERIODIC\r\n");
+                }
+                let fields = gga_fields(&read_until(&mut socket, b"\r\n", 1024));
+                assert_eq!(&fields[2..6], &["0000.0000000", "N", "00000.0000000", "E"]);
+                socket.write_all(data).unwrap();
+                if mixed {
+                    let start = Instant::now();
+                    loop {
+                        assert!(start.elapsed() < TIMEOUT, "stop command deadline");
+                        let line = read_until(&mut socket, b"\r\n", 1024);
+                        if line == b"STOP\r\n" {
+                            break;
+                        }
+                        if line != b"PERIODIC\r\n" {
+                            gga_fields(&line);
+                        }
+                    }
+                }
+            });
+            let output_text = file_text(&output);
+            let mut args = vec![
+                "str2str",
+                "-in",
+                &input,
+                "-out",
+                &output_text,
+                "-n",
+                "1000",
+                "-d",
+                "60000",
+            ];
+            args.extend(position);
+            let command_text = command.to_str().unwrap();
+            if mixed {
+                args.extend(["-c", command_text]);
+            }
+            let mut running = Running::start(&args, Stdio::null());
+            running.line("server start", |line| line == "stream server start");
+            first_status_line(&mut running);
+            wait_until("GGA-gated correction bytes", || {
+                file_length(&output) == data.len() as u64
+            });
+            let stop = Instant::now();
+            send_signal(&running, signal);
+            let (code, lines) = running.exit();
+            assert_eq!(code, Some(0), "{lines:?}");
+            assert!(stop.elapsed() < Duration::from_secs(2), "fast stop");
+            assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+            assert_eq!(std::fs::read(&output).unwrap(), data);
+            peer.join().unwrap();
+        });
+    }
+}
+
 #[test]
 fn file_input_to_two_files() {
     let dir = TempDir::new("two_files");
