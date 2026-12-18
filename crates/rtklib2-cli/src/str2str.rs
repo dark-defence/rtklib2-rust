@@ -377,8 +377,9 @@ fn status_time(now: Time) -> Time {
     now.utc_to_gps()
 }
 
-/// Runs the command with the arguments after its name. Gives the exit code: 0 after a
-/// stop, 1 when the server cannot start, 2 for an option error.
+/// Runs the command with the arguments after its name. Gives exit code: 0 after
+/// successful stop, 1 for startup, reload or runtime command errors, 2 for an option
+/// error.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let mut warnings = Vec::new();
     let result = parse(args, &mut warnings);

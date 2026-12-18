@@ -88,36 +88,36 @@
 //!   entire packet may expire and count once in `dropped`, also with file input
 //!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
 //! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
-//!   ordinary live-input reads during output-command completion and one poll after
-//!   its own stop commands, with no ACK wait or guarantee. Control enqueue gets
-//!   timeout T (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses.
-//!   Periodic waits cancel on stop. Native calls keep their stream limits. Then
-//!   reads end; each output and log thread, and the input thread for relay back,
-//!   writes queued blocks for at most the write-out time: timeout of the options
-//!   (10 s for `None` or 0), counted from the call of `stop` or drop. The time is
-//!   checked before each block, so its end cuts no block: each block goes to `write`
-//!   whole or not at all, and the part that `write` does not take is added to
-//!   `dropped`, as at any other time. The blocks that still wait at the end of that
-//!   time are not written, and their length is added to `dropped`. A call that runs
-//!   at the stop or at the end of that time ends with the time limit of its stream,
-//!   so the stop can take longer: a TCP server `write` waits up to the timeout for
-//!   each client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to
-//!   32 times the timeout; a TCP or NTRIP client may first look up the host name,
-//!   with no time limit, and connect, up to the timeout (KD-TC2 of [`crate::tcp`]); a
-//!   serial port writes while the device takes bytes and gives up after 3 s in which
-//!   it takes none (KD-S2 of [`crate::stream`]), so one block at a low rate can take
-//!   far longer than 3 s; a file and standard output have no limit. A block that a
-//!   thread reads after it has seen the stop is not written, and its length is added
-//!   to `dropped`; no output is read back after the stop. C writes each block that it
-//!   reads to every output and to the log before it reads the next one
-//!   (`src/streamsvr.c` lines 507-519), so no block waits at its stop. C writes no
-//!   input block that it reads after the stop (line 507), but in that last pass it
-//!   still reads back from each output and writes those bytes at once (lines 527-539
-//!   do not check the stop). C waits for its one thread with no limit (`strsvrstop`,
-//!   line 751); on Windows it waits at most 10 s and goes on (line 748).
-//!   An in-flight UDP write keeps its original packet deadline. A queued block
-//!   started before write-out expiry may use its full packet budget and end after
-//!   that expiry; a block already expired gets no UDP write (KD-UDP3 of [`crate::udp`]).
+//!   ordinary live-input reads during output-command completion and one poll after its
+//!   own stop commands, with no ACK wait or guarantee. Control enqueue gets timeout T
+//!   (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses. Periodic
+//!   waits cancel on stop. Native calls keep their stream limits. Then reads end; each
+//!   output and log thread, and the input thread for relay back, writes queued blocks
+//!   for at most the write-out time: timeout of the options (10 s for `None` or 0),
+//!   counted from the call of `stop` or drop. The time is checked before each block,
+//!   so its end cuts no block: each block goes to `write` whole or not at all, and the
+//!   part that `write` does not take is added to `dropped`, as at any other time. The
+//!   blocks that still wait at the end of that time are not written, and their length
+//!   is added to `dropped`. A call that runs at the stop or at the end of that time
+//!   ends with the time limit of its stream, so the stop can take longer: a TCP server
+//!   `write` waits up to the timeout for each client that took a part of the block
+//!   (KD-TC4 of [`crate::tcp`]), so up to 32 times the timeout; a TCP or NTRIP client
+//!   may first look up the host name, with no time limit, and connect, up to the
+//!   timeout (KD-TC2 of [`crate::tcp`]); a serial port writes while the device takes
+//!   bytes and gives up after 3 s in which it takes none (KD-S2 of [`crate::stream`]),
+//!   so one block at a low rate can take far longer than 3 s; a file and standard
+//!   output have no limit. Outside command phase, a block read after stop is not
+//!   written, and its length is added to `dropped`. No output is read back after the
+//!   stop. C writes each block that it reads to every output and to the log before it
+//!   reads the next one (`src/streamsvr.c` lines 507-519), so no block waits at its
+//!   stop. C writes no input block that it reads after the stop (line 507), but in
+//!   that last pass it still reads back from each output and writes those bytes at
+//!   once (lines 527-539 do not check the stop). C waits for its one thread with no
+//!   limit (`strsvrstop`, line 751); on Windows it waits at most 10 s and goes on
+//!   (line 748). An in-flight UDP write keeps its original packet deadline. A queued
+//!   block started before write-out expiry may use its full packet budget and end
+//!   after that expiry; a block already expired gets no UDP write (KD-UDP3 of
+//!   [`crate::udp`]).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
@@ -896,11 +896,13 @@ impl Queue {
     }
 }
 
-/// Gives the `bytes` that a thread read to each of `queues`. A thread that has seen the
-/// stop gives nothing and adds the length to `dropped` of each queue, so the sums of
-/// [`StreamServer::stop`] hold. C writes no input block that it reads after the stop
+/// Gives `bytes` to each queue when `stopped` is false. When `stopped` is true, gives
+/// nothing, adds byte length to every queue's `dropped`, and returns false.
+/// Command-phase live-input polls may pass false, preserving sums of
+/// [`StreamServer::stop`]. C writes no input block that it reads after the stop
 /// (`src/streamsvr.c` line 507), but it writes the bytes that it reads back in that
-/// last pass (lines 527-539); the port does not (KD-SV4). Gives false after the stop.
+/// last pass (lines 527-539); the port does not (KD-SV4). Gives false when `stopped`
+/// is true.
 fn hand_out<'a>(queues: impl IntoIterator<Item = &'a Queue>, bytes: &[u8], stopped: bool) -> bool {
     if stopped {
         for queue in queues {
@@ -1631,10 +1633,10 @@ impl StreamServer {
     /// relay back, writes the blocks of its queue in order; a block that comes after
     /// the end of the write-out time is not written, and its length is added to
     /// `dropped`. A write that starts before that end runs to the time limit of its
-    /// stream, so `stop` can return later. A block that a thread reads after it has
-    /// seen the stop is not written either, and its length is added to `dropped`.
-    /// In-flight UDP keeps its original deadline; queue grace does not renew or
-    /// cut that packet budget (KD-UDP3 of [`crate::udp`]).
+    /// stream, so `stop` can return later. Outside command phase, a block read after
+    /// stop is not written; its length is added to `dropped`. In-flight UDP keeps its
+    /// original deadline; queue grace does not renew or cut that packet budget
+    /// (KD-UDP3 of [`crate::udp`]).
     ///
     /// In the status that it gives, `bytes_written + dropped` is `bytes_read` of the
     /// input for each output and for the log of the input, `bytes_read` of the output
