@@ -374,3 +374,227 @@ pub(crate) fn execute_into(
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stream::StreamState;
+
+    #[derive(Default)]
+    struct Writer {
+        writes: Vec<Vec<u8>>,
+        rates: Vec<u32>,
+        take: Option<usize>,
+        fail: bool,
+    }
+    impl ByteStream for Writer {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+            Ok(0)
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+            self.writes.push(bytes.to_vec());
+            if self.fail {
+                return Err(std::io::Error::other("made-up failure").into());
+            }
+            Ok(self.take.unwrap_or(bytes.len()))
+        }
+        fn state(&self) -> StreamState {
+            StreamState::Connected
+        }
+        fn set_baud_rate(&mut self, rate: u32) -> Result<(), Error> {
+            self.rates.push(rate);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn command_sections_newlines_comments_and_physical_lines() {
+        // Portable grammar, including KD-CM2; CR-only is no C file oracle.
+        for newline in ["\n", "\r", "\r\n", "\r\r\n"] {
+            let text = [
+                "# comment",
+                "  TEXT # literal  ",
+                "@ ignored",
+                "STOP",
+                "@",
+                "P   # 15 trailing",
+                "@",
+                "!UNKNOWN",
+            ]
+            .join(newline);
+            let parsed = parse_command_file(&text).unwrap();
+            assert_eq!(parsed.start, [Command::Text("  TEXT # literal  ".into())]);
+            assert_eq!(parsed.stop, [Command::Text("STOP".into())]);
+            assert_eq!(
+                parsed.periodic,
+                [(Command::Text("P".into()), Duration::from_millis(15))]
+            );
+        }
+        assert_eq!(
+            parse_command_file("@\nSTOP").unwrap().stop,
+            [Command::Text("STOP".into())]
+        );
+        assert!(parse_command_file("").unwrap().start.is_empty());
+        let error =
+            parse_command_section("!UNKNOWN\r\n@\r\n!WAIT -1", CommandSection::Stop).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::CommandSyntax {
+                line: 3,
+                reason: "invalid WAIT"
+            }
+        ));
+        assert!(
+            parse_command_section("!UNKNOWN\n@\nSTOP\n@\n!UNKNOWN", CommandSection::Stop).is_ok()
+        );
+    }
+
+    #[test]
+    fn command_wait_baud_hex_and_period_source_values() {
+        // C defaults/caps: stream.c 3263-3271; HEX low-byte cast: 3215.
+        let parsed = parse_command_file("!WAIT\n!WAIT200\n!WAIT 3001\n!BRATE\n!BRATE9600\n!HEX 00 01 7f 80 ff 0x100 0X1ff 0100 000000ff").unwrap();
+        assert_eq!(
+            parsed.start,
+            [
+                Command::Wait(DEFAULT_WAIT),
+                Command::Wait(Duration::from_millis(200)),
+                Command::Wait(MAX_WAIT),
+                Command::Baudrate(115200),
+                Command::Baudrate(9600),
+                Command::Hex(vec![0, 1, 127, 128, 255, 0, 255, 0, 255])
+            ]
+        );
+        for (suffix, expected) in [
+            ("", 1000),
+            ("#", 1000),
+            ("# no", 1000),
+            ("# 0", 1000),
+            ("# -15", 1000),
+            ("# +15 extra", 15),
+            ("# 15.5", 15),
+        ] {
+            let parsed = parse_command_file(&format!("#\n@\n@\nP {suffix}")).unwrap();
+            assert_eq!(parsed.periodic[0].1, Duration::from_millis(expected));
+        }
+        assert_eq!(
+            parse_command_file("@\n@\nP  ").unwrap().periodic[0].0,
+            Command::Text("P  ".into())
+        );
+        assert!(parse_command_file("@\n@\nP# 2147483648").is_err());
+    }
+
+    #[test]
+    fn command_invalid_escapes_tokens_and_numbers_hide_payload() {
+        for text in [
+            "!UNKNOWN secret",
+            "!UBX CFG-MSG",
+            "!STQ 1",
+            "!NVS 1",
+            "!WAIT -1",
+            "!WAIT 1x",
+            "!BRATE 0",
+            "!BRATE x",
+            "!HEX 12xz",
+            "!HEX -1",
+            "!HEX +1",
+            "!HEX 0x",
+            "!HEX 100000000",
+            "!HEX ff\t01",
+            "A\0B",
+        ] {
+            let error = parse_command_file(text).unwrap_err();
+            assert!(
+                matches!(error, Error::CommandSyntax { line: 1, .. }),
+                "{text}"
+            );
+            assert!(!error.to_string().contains("secret"));
+        }
+        assert!(parse_command_file("!HEX   ").unwrap().start.is_empty());
+        assert_eq!(
+            parse_command_file("!HEXff").unwrap().start,
+            [Command::Hex(vec![255])]
+        );
+    }
+
+    #[test]
+    fn command_safe_limits_before_any_action() {
+        assert!(parse_command_file(&"x".repeat(MAX_TEXT)).is_ok());
+        assert!(parse_command_file(&"x".repeat(MAX_TEXT + 1)).is_err());
+        assert!(parse_command_file(&format!("!HEX {}", "00 ".repeat(MAX_HEX))).is_ok());
+        assert!(parse_command_file(&format!("!HEX {}", "00 ".repeat(MAX_HEX + 1))).is_err());
+        assert!(parse_command_file(&format!("@\n@\nP#{}", " ".repeat(MAX_LINE))).is_err());
+        let section = "#\n".repeat(MAX_SECTION / 2);
+        assert!(parse_command_file(&section).is_ok());
+        assert!(parse_command_file(&(section + "#\n")).is_err());
+        let mut writer = Writer::default();
+        for bad in [
+            Command::Text("x".repeat(MAX_TEXT + 1)),
+            Command::Hex(vec![0; MAX_HEX + 1]),
+            Command::Baudrate(1),
+        ] {
+            let commands = [Command::Text("VALID".into()), bad];
+            let report = send_commands(&mut writer, &commands);
+            assert_eq!(report.bytes_written, 0);
+            assert_eq!(report.bytes_dropped, wire_bytes(&commands));
+            assert!(writer.writes.is_empty());
+        }
+    }
+
+    #[test]
+    fn command_sender_exact_writes_waits_baud_and_literal_text() {
+        let mut writer = Writer::default();
+        let commands = [
+            Command::Text("!literal#".into()),
+            Command::Wait(Duration::from_millis(200)),
+            Command::Baudrate(9600),
+            Command::Hex(vec![0, 128, 255]),
+            Command::Hex(Vec::new()),
+            Command::Wait(Duration::MAX),
+        ];
+        let mut waits = Vec::new();
+        let report = execute(&mut writer, &commands, |duration| {
+            waits.push(duration);
+            Ok(())
+        });
+        assert_eq!(
+            writer.writes,
+            [b"!literal#\r\n".to_vec(), vec![0, 128, 255]]
+        );
+        assert_eq!(writer.rates, [9600]);
+        assert_eq!(
+            waits
+                .into_iter()
+                .filter(|time| !time.is_zero())
+                .collect::<Vec<_>>(),
+            [Duration::from_millis(200), BAUD_WAIT, MAX_WAIT]
+        );
+        assert_eq!(report.bytes_written, 14);
+        assert_eq!(report.bytes_dropped, 0);
+        assert!(report.error.is_none());
+    }
+
+    #[test]
+    fn command_short_native_error_and_cancel_end_batch_once() {
+        let commands = [Command::Text("A".into()), Command::Hex(vec![2, 3])];
+        for (take, fail, written) in [(Some(1), false, 1), (None, true, 0)] {
+            let mut writer = Writer {
+                take,
+                fail,
+                ..Writer::default()
+            };
+            let report = send_commands(&mut writer, &commands);
+            assert_eq!(report.bytes_written, written);
+            assert_eq!(report.bytes_dropped, 5 - written);
+            assert_eq!(writer.writes.len(), 1);
+            assert!(report.error.is_some());
+        }
+        let mut writer = Writer::default();
+        let report = execute(&mut writer, &commands, |_| {
+            Err(Error::CommandExecution("cancelled"))
+        });
+        assert_eq!(report.bytes_dropped, 5);
+        assert!(writer.writes.is_empty());
+    }
+
+
+}
