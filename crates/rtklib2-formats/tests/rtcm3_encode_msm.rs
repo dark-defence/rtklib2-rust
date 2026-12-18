@@ -513,3 +513,144 @@ fn aliases_unmapped_codes_and_first_table_match_keep_c_split() {
     );
     assert!(qzss.satellites.contains_key(&1), "MX QZSS PRN offset");
 }
+
+#[test]
+fn source_slots_keep_history() {
+    // Made-up C rule: slot 0 starts with offset 0; extra slot 6 has explicit slip and
+    // phase residual 1000 m. C ROUND(1000/lambda_L2)*lambda_L2 is 1000.040823973607 m.
+    // Fine phase MSM7 is -292. Code replacement keeps that original slot offset;
+    // compact-index or code-keyed history gives a different phase.
+    let mut epoch = rule_epoch();
+    let mut extra = epoch.satellites[0].signals[0].clone();
+    extra.code = Code::L2P;
+    extra.source_slot = Some(6);
+    extra.phase = Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_227_600_000.0));
+    extra.lli = 3;
+    epoch.satellites[0].signals.push(extra);
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    let first = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        first.cells[&(1, 9)][1],
+        Some(-292),
+        "MH C integer-cycle offset in extra slot"
+    );
+    assert_eq!(first.cells[&(1, 9)][2], Some(0), "MH first-use lock");
+    assert_eq!(first.cells[&(1, 9)][3], Some(1), "MH original half flag");
+    let mut independent = encoder.clone();
+    epoch.time = epoch.time + 30.0;
+    epoch.satellites[0].signals.remove(0);
+    epoch.satellites[0].signals[0].lli = 2;
+    epoch.satellites[0].signals[0].code = Code::L5Q;
+    epoch.satellites[0].signals[0].phase =
+        Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_176_450_000.0));
+    encoder.set_observations(epoch.clone()).unwrap();
+    encoder.set_station_id(611).unwrap();
+    let second = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        second.cells[&(1, 23)][1],
+        Some(-292),
+        "MH hole/code replacement retains slot 6 offset"
+    );
+    assert_eq!(
+        second.cells[&(1, 23)][2],
+        Some(346),
+        "MH C 30-second extended lock"
+    );
+    assert_eq!(
+        encoder.encode(1077, false).unwrap().to_bytes(),
+        encoder.encode(1077, false).unwrap().to_bytes(),
+        "MH repeated kind stable"
+    );
+    let mut empty = epoch.clone();
+    empty.satellites.clear();
+    encoder.set_observations(empty).unwrap();
+    encoder.encode(1071, false).unwrap();
+    epoch.time = epoch.time + 30.0;
+    encoder.set_observations(epoch.clone()).unwrap();
+    let third = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        third.cells[&(1, 23)][2],
+        Some(378),
+        "MH disappears then returns with 60-second lock"
+    );
+    epoch.satellites[0].signals[0].phase = None;
+    encoder.set_observations(epoch.clone()).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 23)][1],
+        Some(-7_163_527),
+        "MH C missing L still subtracts prior offset"
+    );
+    epoch.time = epoch.time - 61.0;
+    encoder.set_observations(epoch.clone()).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 23)][2],
+        Some(0),
+        "MH reversed time lock indicator"
+    );
+    epoch.satellites[0].signals[0].lli = 3;
+    independent.set_observations(epoch.clone()).unwrap();
+    assert_eq!(
+        fields(&independent.encode(1077, false).unwrap()).cells[&(1, 23)][2],
+        Some(0),
+        "MH explicit slip resets cloned lock"
+    );
+    let mut fresh = Rtcm3Encoder::new();
+    epoch.satellites[0].signals[0].lli = 2;
+    fresh.set_observations(epoch).unwrap();
+    assert_eq!(
+        fields(&fresh.encode(1077, false).unwrap()).cells[&(1, 23)][1],
+        Some(-8_388_608),
+        "MH new encoder resets offset"
+    );
+}
+
+#[test]
+fn c_float_boundaries_and_rough_zero_choose_later_slot() {
+    let mut epoch = rule_epoch();
+    epoch.satellites[0].signals[0].snr = Some(31.499_999_99);
+    epoch.satellites[0].signals[0].doppler = Some(-100_000.123_456_789);
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    let actual = fields(&encoder.encode(1075, false).unwrap());
+    // C float D=-100000.125, rough=19029 (invalid 14-bit field), fine=3911.
+    // Without float conversion fine=3908. SNR float=31.5; floor(x+0.5)=32.
+    assert_eq!(
+        actual.satellites[&1][3],
+        Some(-8192),
+        "MF C rough rate overflow"
+    );
+    assert_eq!(
+        actual.cells[&(1, 2)][5],
+        Some(3911),
+        "MF C float Doppler witness"
+    );
+    assert_eq!(actual.cells[&(1, 2)][4], Some(32), "MF C float SNR witness");
+    let mut later = epoch.satellites[0].signals[0].clone();
+    later.source_slot = Some(6);
+    later.code = Code::L2P;
+    later.pseudorange = Some(299_792.458 * 71.0 + 100.0);
+    later.doppler = Some(-9.0);
+    epoch.satellites[0].signals[0].pseudorange = Some(0.01);
+    epoch.satellites[0].signals[0].doppler = Some(-0.01);
+    epoch.satellites[0].signals.push(later);
+    encoder.set_observations(epoch.clone()).unwrap();
+    let actual = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        actual.satellites[&1][0],
+        Some(71),
+        "MF rounded-zero rough P permits later extra slot"
+    );
+    assert_eq!(
+        actual.satellites[&1][3],
+        Some(2),
+        "MF rounded-zero rough rate permits later extra slot"
+    );
+    epoch.satellites[0].signals[0].pseudorange = Some(299_792.458 * 70.0);
+    encoder.set_observations(epoch).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).satellites[&1][0],
+        Some(70),
+        "MF first nonzero rough P wins"
+    );
+}
