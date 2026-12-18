@@ -13,17 +13,16 @@
 //!   3.00 to 3.05 (C writes any number), a satellite of `-x` or a system of `-y` that
 //!   C does not know (C ignores it, lines 562 and 565-572), a token of `-mask` or
 //!   `-nomask` that C skips (KD-OT1 of `rtklib2_formats::convert::obstypes`), more
-//!   comments than a header holds (C drops the rest), a second input file (C takes the
-//!   last, line 601), a receiver option word that the decoder does not have (KD-CS4 of
-//!   `rtklib2_formats::convert::options`), the C options that this program does not
-//!   have (`-ot`, `-ol`, `-trace`) and a C format other than `ubx` or `rtcm3`, by
-//!   `-r` or by the file extension. C prints the help and exits 0 for an unknown
-//!   option and an option with no value (lines 599, 178-183). Texts have no length
-//!   limit; C
-//!   copies `-ro`, `-hm`, `-hn`, `-ht`, `-c` and the pieces of `-ho` to `-hd` into
-//!   fixed buffers with no length check (lines 472-523, 581), and cuts `--glofcn` at
-//!   1023 bytes (lines 347-348). A `--glofcn` number that does not fit a C `int` is
-//!   invalid here; C has no defined result.
+//!   comments than a header holds (C drops the rest), a second input file (C takes
+//!   the last, line 601), a receiver option word that the decoder does not have
+//!   (KD-CS4 of `rtklib2_formats::convert::options`), the C options that this program
+//!   does not have (`-ot`, `-ol`, `-trace`) and a C format other than `ubx` or
+//!   `rtcm3`, by `-r` or by the file extension. C prints the help and exits 0 for an
+//!   unknown option and an option with no value (lines 599, 178-183). Texts have no
+//!   length limit; C copies `-ro`, `-hm`, `-hn`, `-ht`, `-c` and the pieces of `-ho`
+//!   to `-hd` into fixed buffers with no length check (lines 472-523, 581), and cuts
+//!   `--glofcn` at 1023 bytes (lines 347-348). A `--glofcn` number that does not fit
+//!   a C `int` is invalid here; C has no defined result.
 //! - KD-CB2: `--version` prints `rtklib2 <version>`; C prints
 //!   `convbin RTKLIB EX 2.5.1` (line 596). Help names only options and format of
 //!   this program. Program text of header line `PGM / RUN BY / DATE` is
