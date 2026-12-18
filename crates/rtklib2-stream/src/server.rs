@@ -4020,4 +4020,65 @@ mod tests {
         assert_eq!(status.streams[1].command_bytes_dropped, 6);
         assert_sums(&status, None);
     }
+
+    #[test]
+    fn command_stop_full_fifo_with_feedback_and_logs_keeps_data_sums() {
+        let (input, input_probe) = test_stream();
+        let (mut slow, slow_probe) = test_stream();
+        let (fast, fast_probe) = test_stream();
+        let (log, log_probe) = test_stream();
+        let gate = Gate::closed();
+        slow.gate = Some((1, Arc::clone(&gate)));
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        config.relay_back = Some(2);
+        config.outputs[1].log = Some(path("file://return-log"));
+        let mut plan = CommandFile::default();
+        plan.stop.push(Command::Hex(vec![7]));
+        config.commands = vec![None, Some(plan.clone()), Some(plan)];
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(slow), boxed(fast)],
+            vec![None, None, Some(boxed(log))],
+        )
+        .unwrap();
+        fast_probe.give(b"RETURN");
+        wait_until("feedback and log", || {
+            input_probe.written() == b"RETURN" && log_probe.written() == b"RETURN"
+        });
+        input_probe.give_all(blocks(1, QUEUE_BLOCKS + 2).0);
+        wait_until("full slow FIFO", || {
+            input_probe.blocks_read.load(Ordering::SeqCst) == QUEUE_BLOCKS + 2
+        });
+        let stop = Arc::clone(&server.stop);
+        let handle = std::thread::spawn(move || server.stop());
+        wait_until("stop requested", || stop.is_set());
+        gate.open();
+        let status = handle.join().unwrap();
+        assert!(slow_probe.written().ends_with(&[7]));
+        assert!(fast_probe.written().ends_with(&[7]));
+        assert_eq!(log_probe.written(), b"RETURN");
+        assert_sums(&status, Some(2));
+    }
+    #[test]
+    fn command_panic_keeps_completed_actions_and_stops_native_calls() {
+        let (mut output, probe) = test_stream();
+        output.panic_from = Some(2);
+        let mut worker = Worker::new(
+            boxed(output),
+            WINDOW,
+            Arc::new(StopSignal::default()),
+            false,
+        );
+        execute_local(
+            &mut worker,
+            &[Command::Text("A".into()), Command::Text("B".into())],
+            true,
+        );
+        assert_eq!(lock(&worker.status).command_bytes_written, 3);
+        assert_eq!(lock(&worker.status).command_bytes_dropped, 3);
+        execute_local(&mut worker, &[Command::Text("C".into())], true);
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(lock(&worker.status).command_bytes_dropped, 6);
+    }
 }
