@@ -8,18 +8,133 @@
 //! any open, a configuration in which two paths name one file (KD-SV1 of
 //! `rtklib2_stream::server`).
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rtklib2_stream::Error;
 use rtklib2_stream::path::{Direction, parse_stream};
-use rtklib2_stream::server::{FileRole, ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::server::{FileRole, NmeaRequest, ServerConfig, StreamServer, StreamSpec};
 
 mod loopback;
 
-use loopback::{TIMEOUT, accept_before};
+use loopback::{TIMEOUT, accept_before, gga_fields, read_request, read_until};
+
+#[test]
+fn nmea_request_reaches_ntrip_input() {
+    // Synthetic waiting caster; payload comes from the public upstream UBX fixture.
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..512];
+    let dir = TempDir::new("nmea-caster");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::scope(|scope| {
+        let peer = scope.spawn(|| {
+            let mut socket = accept_before(&listener);
+            assert!(read_request(&mut socket).starts_with(b"GET /MOUNT HTTP/1.0\r\n"));
+            socket.set_write_timeout(Some(TIMEOUT)).unwrap();
+            socket.write_all(b"ICY 200 OK\r\n").unwrap();
+            let first = read_until(&mut socket, b"\r\n", 1024);
+            let fields = gga_fields(&first);
+            assert_eq!(&fields[2..6], &["0000.0000000", "N", "00000.0000000", "E"]);
+            // No correction payload is sent before a complete valid GGA.
+            socket.write_all(data).unwrap();
+            let second = gga_fields(&read_until(&mut socket, b"\r\n", 1024));
+            assert_eq!(&second[2..], &fields[2..]);
+            assert_ne!(second[1], fields[1]);
+        });
+        let mut input = from_text(&format!("ntrip://127.0.0.1:{port}/MOUNT"), Direction::Input);
+        input.log = Some(spec(&dir.path("in.log"), Direction::Output).path);
+        let mut config =
+            ServerConfig::new(input, vec![spec(&dir.path("out.bin"), Direction::Output)]);
+        assert_eq!(config.nmea, None);
+        config.nmea = Some(NmeaRequest {
+            position_ecef: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
+            cycle: Duration::from_millis(1),
+        });
+        let server = StreamServer::start(config).unwrap();
+        peer.join().unwrap();
+        wait_until("output and input log", || {
+            let status = server.status();
+            status.streams[1].bytes_written == data.len() as u64
+                && status.logs[0].as_ref().unwrap().bytes_written == data.len() as u64
+        });
+        let status = server.stop();
+        assert_eq!(std::fs::read(dir.path("out.bin")).unwrap(), data);
+        assert_eq!(std::fs::read(dir.path("in.log")).unwrap(), data);
+        assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+        assert_eq!(status.streams[0].bytes_written, 0);
+        assert!(status.streams[0].command_bytes_written > 0);
+        assert!(status.streams[0].command_error.is_none());
+    });
+}
+
+#[test]
+fn nmea_config_default_and_external_build() {
+    use rtklib2_stream::stream::{StreamOptions, open_stream};
+    let dir = TempDir::new("nmea-public-build");
+    std::fs::write(dir.path("in.bin"), b"DATA").unwrap();
+    let input = spec(&dir.path("in.bin"), Direction::Input);
+    let output = spec(&dir.path("out.bin"), Direction::Output);
+    let mut config = ServerConfig::new(input, vec![output]);
+    assert_eq!(config.nmea, None);
+    config.options.clock = rtklib2_stream::clock::Clock::system();
+    config.nmea = Some(NmeaRequest {
+        position_ecef: [0.0; 3],
+        cycle: Duration::from_secs(1),
+    });
+    let options = StreamOptions::default();
+    let input = open_stream(&config.input.path, Direction::Input, &options).unwrap();
+    let output = open_stream(&config.outputs[0].path, Direction::Output, &options).unwrap();
+    let server =
+        StreamServer::start_streams(config, input, vec![output], vec![None, None]).unwrap();
+    wait_until("data and read-only input request loss", || {
+        let status = server.status();
+        status.streams[1].bytes_written == 4 && status.streams[0].command_bytes_dropped > 0
+    });
+    let status = server.stop();
+    assert_eq!(std::fs::read(dir.path("out.bin")).unwrap(), b"DATA");
+    assert_eq!(status.streams[0].command_bytes_written, 0);
+    assert!(status.streams[0].command_error.is_none());
+    assert!(status.message_text().contains("control bytes dropped:"));
+}
+
+#[test]
+fn nmea_invalid_active_settings_preserve_files_before_open() {
+    let dir = TempDir::new("nmea-preopen");
+    for name in ["in.bin", "out.bin", "log.bin"] {
+        std::fs::write(dir.path(name), name.as_bytes()).unwrap();
+    }
+    for (cycle, position_ecef) in [
+        (Duration::from_secs(1), [f64::NAN, 0.0, 0.0]),
+        (Duration::from_secs(1), [f64::MAX; 3]),
+        (Duration::from_millis(i32::MAX as u64 + 1), [0.0; 3]),
+        (Duration::from_secs(1) + Duration::from_nanos(1), [0.0; 3]),
+    ] {
+        let mut network = from_text("tcpcli://127.0.0.1:1", Direction::Output);
+        network.log = Some(spec(&dir.path("log.bin"), Direction::Output).path);
+        let mut config = ServerConfig::new(
+            spec(&dir.path("in.bin"), Direction::Input),
+            vec![
+                spec(&dir.path("out.bin"), Direction::Output),
+                spec(&dir.path("new.bin"), Direction::Output),
+                network,
+            ],
+        );
+        config.nmea = Some(NmeaRequest {
+            position_ecef,
+            cycle,
+        });
+        assert!(matches!(
+            StreamServer::start(config),
+            Err(Error::InvalidNmeaRequest { .. })
+        ));
+        for name in ["in.bin", "out.bin", "log.bin"] {
+            assert_eq!(std::fs::read(dir.path(name)).unwrap(), name.as_bytes());
+        }
+        assert!(!dir.path("new.bin").exists());
+    }
+}
 
 /// Size of the big input, 1 MiB.
 const MIB: usize = 1 << 20;

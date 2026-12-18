@@ -5,8 +5,13 @@
 //! The server reads the input, writes every block to each output and to the log of
 //! the input, reads back from each connected output into the log of that output, and
 //! writes the read back bytes to the input for the output named by `relay_back`.
-//! Receiver command files use [`crate::command`]. Conversion and the NMEA request
-//! of C are not ported.
+//! Receiver command files use [`crate::command`]. [`NmeaRequest`] sends fixed-position
+//! GGA to the input after periodic commands. Conversion is not ported.
+//! Requests use one captured phase tick, with the C initial bias of 1000 ms, and
+//! current UTC at send time. Blocked input or commands can postpone a request.
+//! Replay can move UTC through the shared clock without moving its tick.
+//! GGA UTC before 1970 uses floor division (K4 of
+//! `rtklib2_core::time::Time::to_calendar`).
 //!
 //! # Known differences from C
 //!
@@ -161,6 +166,14 @@
 //!   command I/O. With 4 outputs the stream of no kind of C lies past the end of
 //!   the arrays of `str2str` (`str2str.c` lines 290-296): undefined; here it is only
 //!   the wait.
+//! - KD-NR1: active GGA requests require finite ECEF and geodetic positions and
+//!   whole millisecond cycles in the signed C range. The CLI requires an explicit
+//!   position for a positive cycle. C accepts unchecked values (`str2str.c` lines
+//!   332-353, `src/streamsvr.c` lines 660-662). Request and command bytes have
+//!   separate control counts; request short/zero writes count loss without failure.
+//!   Native control errors stay visible and the CLI exits 1 after clean shutdown.
+//!   C ignores the result (`src/stream.c` lines 3196-3197). Geoid-free GGA height
+//!   has KD-R37-1 of [`rtklib2_formats::nmea`].
 
 use crate::command::{self, Command, CommandFile, CommandReport};
 use std::fmt;
@@ -171,9 +184,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::Time;
+use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
 
 use crate::Error;
+use crate::clock::Clock;
 use crate::file::{FileId, file_id, open_name, tag_name};
 use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
@@ -207,6 +224,98 @@ impl StreamSpec {
     }
 }
 
+/// Fixed-position GGA requests to the input (C `src/streamsvr.c` lines 545-552).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NmeaRequest {
+    /// Fixed ECEF position in metres. Active positions and their geodetic result
+    /// must be finite. Explicit `[0.0; 3]` is allowed.
+    pub position_ecef: [f64; 3],
+    /// Zero disables requests; positive values below 1 s become 1 s. Larger values
+    /// must be whole milliseconds, at most `i32::MAX` ms (known difference KD-NR1
+    /// of [`crate::server`]).
+    pub cycle: Duration,
+}
+
+impl NmeaRequest {
+    fn checked(&self) -> Result<Option<(i32, [f64; 3])>, Error> {
+        if self.cycle.is_zero() {
+            return Ok(None);
+        }
+        let cycle = self.cycle.max(NMEA_MIN_CYCLE);
+        if !cycle.subsec_nanos().is_multiple_of(NANOS_PER_MILLISECOND)
+            || cycle.as_millis() > i32::MAX as u128
+        {
+            return Err(Error::InvalidNmeaRequest {
+                field: "cycle",
+                reason: "needs whole milliseconds up to i32::MAX",
+            });
+        }
+        let position = ecef_to_geodetic(&self.position_ecef);
+        if !self
+            .position_ecef
+            .iter()
+            .chain(&position)
+            .all(|v| v.is_finite())
+        {
+            return Err(Error::InvalidNmeaRequest {
+                field: "position",
+                reason: "ECEF and geodetic values must be finite",
+            });
+        }
+        Ok(Some((cycle.as_millis() as i32, position)))
+    }
+}
+
+/// Least positive request cycle (C `src/streamsvr.c` line 660).
+const NMEA_MIN_CYCLE: Duration = Duration::from_millis(1000);
+
+/// Fixed metadata and C tick state; only the input thread uses this value.
+struct NmeaState {
+    cycle_ms: i32,
+    position: [f64; 3],
+    last_tick: u32,
+    clock: Clock,
+}
+
+impl NmeaState {
+    fn new(request: &NmeaRequest, clock: Clock) -> Result<Option<Self>, Error> {
+        Ok(request.checked()?.map(|(cycle_ms, position)| Self {
+            cycle_ms,
+            position,
+            last_tick: 0,
+            clock,
+        }))
+    }
+
+    fn start(&mut self) {
+        // C `tick_nmea=svr->tick-1000`, `src/streamsvr.c` line 501.
+        self.last_tick = self
+            .clock
+            .tick()
+            .wrapping_sub(NMEA_MIN_CYCLE.as_millis() as u32);
+    }
+
+    fn sentence(&mut self, phase_tick: u32) -> Option<String> {
+        // C signed wrapping comparison and one attempt, lines 545 and 551.
+        if (phase_tick.wrapping_sub(self.last_tick) as i32) < self.cycle_ms {
+            return None;
+        }
+        self.last_tick = phase_tick;
+        let [latitude, longitude, height] = self.position;
+        Some(gga(&GgaFix::new(
+            self.clock.now().to_calendar(),
+            latitude.to_degrees(),
+            longitude.to_degrees(),
+            height,
+            gga_quality(SolutionStatus::Single),
+            NMEA_SATELLITES,
+        )))
+    }
+}
+
+/// C request satellite count (`src/streamsvr.c` line 547).
+const NMEA_SATELLITES: usize = 10;
+
 /// The configuration of a [`StreamServer`].
 ///
 /// Build it with [`ServerConfig::new`] and set the other fields by assignment.
@@ -231,6 +340,8 @@ pub struct ServerConfig {
     /// Receiver command plans, input first. Empty vector means no commands.
     /// A nonempty vector has one entry for each stream. Logs have no plan.
     pub commands: Vec<Option<CommandFile>>,
+    /// Optional fixed-position GGA requests to the input. Disabled by default.
+    pub nmea: Option<NmeaRequest>,
 }
 
 impl ServerConfig {
@@ -246,6 +357,7 @@ impl ServerConfig {
             relay_back: None,
             cycle: DEFAULT_CYCLE,
             commands: Vec::new(),
+            nmea: None,
         }
     }
 }
@@ -258,7 +370,7 @@ pub struct StreamStatus {
     pub state: StreamState,
     /// Bytes read from the stream (C `inb`; KD-SV5).
     pub bytes_read: u64,
-    /// Data bytes taken in `write` (KD-SV5). C `outb` also includes command bytes;
+    /// Data bytes taken in `write` (KD-SV5). C `outb` also includes control bytes;
     /// compare its total with `bytes_written + command_bytes_written`.
     pub bytes_written: u64,
     /// Bits per second: of the read bytes for the input, of the written bytes for an
@@ -273,11 +385,12 @@ pub struct StreamStatus {
     /// takes a block when one client takes it (C `writetcpsvr` gives the largest count,
     /// `src/stream.c` lines 1385 and 1389).
     pub dropped: u64,
-    /// Command bytes taken by the stream, separate from data counts and rates.
+    /// Command-file and generated control bytes taken, separate from data counts
+    /// and rates. Includes GGA requests.
     pub command_bytes_written: u64,
-    /// Intended command bytes not taken, counted once per batch.
+    /// Intended control bytes not taken, counted once per batch or GGA attempt.
     pub command_bytes_dropped: u64,
-    /// First command error; never contains command payload.
+    /// First control error; never contains command or GGA payload.
     pub command_error: Option<String>,
     /// Last status text of the stream.
     pub message: Option<String>,
@@ -307,6 +420,12 @@ impl ServerStatus {
             }
             if let Some(error) = &stream.command_error {
                 text.push_str(&format!("({index}) {error} "));
+            }
+            if stream.command_bytes_dropped > 0 {
+                text.push_str(&format!(
+                    "({index}) control bytes dropped: {} ",
+                    stream.command_bytes_dropped
+                ));
             }
         }
         text
@@ -359,8 +478,11 @@ impl ServerConfig {
     /// # Errors
     ///
     /// [`Error::OutputCount`], [`Error::RelayBack`], [`Error::LogNotAllowed`] or
-    /// [`Error::LogPath`].
+    /// [`Error::LogPath`], command errors or [`Error::InvalidNmeaRequest`].
     pub fn check(&self) -> Result<(), Error> {
+        if let Some(request) = &self.nmea {
+            request.checked()?;
+        }
         if !(1..=MAX_OUTPUTS).contains(&self.outputs.len()) {
             return Err(Error::OutputCount(self.outputs.len()));
         }
@@ -1011,6 +1133,7 @@ struct Worker {
     is_input: bool,
     commands: CommandFile,
     command_limit: Duration,
+    nmea: Option<NmeaState>,
 }
 
 impl Worker {
@@ -1040,6 +1163,7 @@ impl Worker {
             is_input,
             commands: CommandFile::default(),
             command_limit: StreamOptions::default().wait_limit(),
+            nmea: None,
         }
     }
 
@@ -1107,12 +1231,21 @@ impl Worker {
         commands: &[Command],
         control: impl FnMut(Duration) -> Result<(), Error>,
     ) -> bool {
-        let mut report = CommandReport::new(commands);
+        self.control(CommandReport::new(commands), |stream, report| {
+            command::execute_into(stream, commands, control, report);
+        })
+    }
+
+    fn control(
+        &mut self,
+        mut report: CommandReport,
+        execute: impl FnOnce(&mut dyn ByteStream, &mut CommandReport),
+    ) -> bool {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
                 report.error = Some(Error::CommandExecution("stream failed"));
             } else {
-                command::execute_into(self.stream.as_mut(), commands, control, &mut report);
+                execute(self.stream.as_mut(), &mut report);
             }
         }));
         if outcome.is_err() {
@@ -1126,6 +1259,31 @@ impl Worker {
         record_command(&self.status, &report);
         self.publish();
         sent
+    }
+
+    fn request(&mut self, phase_tick: Option<u32>) {
+        if self.stopped() {
+            return;
+        }
+        let Some(sentence) = self
+            .nmea
+            .as_mut()
+            .zip(phase_tick)
+            .and_then(|(request, tick)| request.sentence(tick))
+        else {
+            return;
+        };
+        let report = CommandReport {
+            stream_failed: false,
+            bytes_written: 0,
+            bytes_dropped: sentence.len() as u64,
+            error: None,
+        };
+        self.control(report, |stream, report| {
+            if let Err(error) = command::write_bytes(stream, sentence.as_bytes(), report) {
+                report.error = Some(error);
+            }
+        });
     }
 
     fn work(&mut self, work: Work) {
@@ -1279,8 +1437,12 @@ fn input_loop(
 ) {
     let mut buffer = vec![0u8; buffer_size];
     let mut phase = 0u128;
+    if let Some(request) = &mut worker.nmea {
+        request.start();
+    }
     while !worker.stopped() {
         let tick = Instant::now();
+        let request_tick = worker.nmea.as_ref().map(|request| request.clock.tick());
         loop {
             let count = worker.read(&mut buffer);
             if count == 0 {
@@ -1307,6 +1469,7 @@ fn input_loop(
             }
             phase = phase.wrapping_add(1);
         }
+        worker.request(request_tick);
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
     }
     finish_stop_commands(worker, &outputs, &log, &mut buffer, &SystemControlClock);
@@ -1561,6 +1724,12 @@ impl StreamServer {
             ),
         };
         let mut input_worker = worker(input, true);
+        input_worker.nmea = config
+            .nmea
+            .as_ref()
+            .map(|request| NmeaState::new(request, options.clock.clone()))
+            .transpose()?
+            .flatten();
         let mut output_workers: Vec<Worker> = outputs
             .into_iter()
             .map(|stream| worker(stream, false))
@@ -1839,6 +2008,65 @@ mod tests {
 
     fn config(input: &str, outputs: &[&str]) -> ServerConfig {
         ServerConfig::new(spec(input), outputs.iter().map(|o| spec(o)).collect())
+    }
+
+    #[test]
+    fn nmea_config_cycle_and_finite_rules() {
+        let mut config = config("tcpcli://127.0.0.1:2101", &["file://a"]);
+        assert_eq!(config.nmea, None);
+        for (cycle, expected) in [
+            (Duration::ZERO, None),
+            (Duration::from_nanos(1), Some(1000)),
+            (Duration::from_millis(1), Some(1000)),
+            (Duration::from_millis(500), Some(1000)),
+            (Duration::from_millis(999), Some(1000)),
+            (Duration::from_millis(1000), Some(1000)),
+            (Duration::from_millis(10000), Some(10000)),
+            (Duration::from_millis(i32::MAX as u64), Some(i32::MAX)),
+        ] {
+            let request = NmeaRequest {
+                position_ecef: [0.0; 3],
+                cycle,
+            };
+            assert_eq!(request.checked().unwrap().map(|(ms, _)| ms), expected);
+            config.nmea = Some(request);
+            config.check().unwrap();
+        }
+        for cycle in [
+            Duration::from_secs(1) + Duration::from_nanos(1),
+            Duration::from_millis(i32::MAX as u64 + 1),
+            Duration::MAX,
+        ] {
+            config.nmea.as_mut().unwrap().cycle = cycle;
+            assert!(matches!(
+                config.check(),
+                Err(Error::InvalidNmeaRequest { field: "cycle", .. })
+            ));
+        }
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            for slot in 0..3 {
+                let mut position_ecef = [0.0; 3];
+                position_ecef[slot] = value;
+                config.nmea = Some(NmeaRequest {
+                    position_ecef,
+                    cycle: NMEA_MIN_CYCLE,
+                });
+                let error = config.check().unwrap_err();
+                assert!(matches!(
+                    error,
+                    Error::InvalidNmeaRequest {
+                        field: "position",
+                        ..
+                    }
+                ));
+                assert_eq!(
+                    error.to_string(),
+                    "NMEA request position: ECEF and geodetic values must be finite"
+                );
+                config.nmea.as_mut().unwrap().cycle = Duration::ZERO;
+                config.check().unwrap();
+            }
+        }
     }
 
     #[test]
@@ -2236,11 +2464,15 @@ mod tests {
         Half,
     }
 
+    type WriteHook = Box<dyn FnMut(&[u8]) + Send>;
+
     struct TestStream {
         probe: Arc<Probe>,
         state: StreamState,
         message: Option<String>,
         take: Take,
+        takes: VecDeque<Take>,
+        write_hook: Option<WriteHook>,
         fail_write: bool,
         /// `write` call number `k` and later panic.
         panic_from: Option<usize>,
@@ -2327,6 +2559,9 @@ mod tests {
         fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
             let call = self.probe.write_calls.fetch_add(1, Ordering::SeqCst) + 1;
             self.probe.events.lock().unwrap().push('w');
+            if let Some(hook) = &mut self.write_hook {
+                hook(bytes);
+            }
             if let Some((first, gate)) = &self.gate
                 && call >= *first
             {
@@ -2339,7 +2574,7 @@ mod tests {
             if self.fail_write {
                 return Err(Error::Io(std::io::Error::other("test failure")));
             }
-            let count = match self.take {
+            let count = match self.takes.pop_front().unwrap_or(self.take) {
                 Take::All => bytes.len(),
                 Take::Nothing => 0,
                 Take::Half => bytes.len() / 2,
@@ -2377,6 +2612,8 @@ mod tests {
             state: StreamState::Connected,
             message: None,
             take: Take::All,
+            takes: VecDeque::new(),
+            write_hook: None,
             fail_write: false,
             panic_from: None,
             gate: None,
@@ -2391,6 +2628,417 @@ mod tests {
 
     fn boxed(stream: TestStream) -> Box<dyn ByteStream> {
         Box::new(stream)
+    }
+
+    fn nmea_settings(cycle: Duration) -> NmeaRequest {
+        NmeaRequest {
+            position_ecef: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
+            cycle,
+        }
+    }
+
+    fn nmea_clock(tick: u32) -> Clock {
+        Clock::manual(
+            Time::from_calendar([2026.0, 12.0, 18.0, 12.0, 34.0, 56.0]).unwrap(),
+            tick,
+        )
+    }
+
+    fn set_nmea(worker: &mut Worker, clock: Clock, cycle: Duration) {
+        worker.nmea = NmeaState::new(&nmea_settings(cycle), clock).unwrap();
+        worker.nmea.as_mut().unwrap().start();
+    }
+
+    #[test]
+    fn nmea_control_counts_short_zero_and_error() {
+        // Made-up writer faults: each request owns one attempt, never a tail retry.
+        for take in [Take::All, Take::Nothing, Take::Half] {
+            let (mut stream, probe) = test_stream();
+            stream.takes = [take, Take::All].into();
+            let mut worker =
+                Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+            let clock = nmea_clock(0);
+            set_nmea(&mut worker, clock.clone(), NMEA_MIN_CYCLE);
+            worker.request(Some(0));
+            let length = gga(&GgaFix::new(
+                clock.now().to_calendar(),
+                0.0,
+                0.0,
+                0.0,
+                1,
+                10,
+            ))
+            .len() as u64;
+            let written = probe.written_len() as u64;
+            let status = lock(&worker.status).clone();
+            assert_eq!(status.command_bytes_written, written);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                length
+            );
+            assert_eq!(
+                (status.bytes_written, status.dropped, status.rate_bps),
+                (0, 0, 0)
+            );
+            assert!(worker.failed.is_none() && status.command_error.is_none());
+            let text = ServerStatus {
+                streams: vec![status],
+                logs: vec![None],
+            }
+            .message_text();
+            assert_eq!(text.contains("control bytes dropped:"), written != length);
+            worker.request(Some(1));
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+            clock.advance(1000);
+            worker.request(Some(1000));
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+            let status = lock(&worker.status);
+            assert_eq!(status.command_bytes_written, written + length);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                2 * length
+            );
+        }
+        for panic in [false, true] {
+            let (mut stream, probe) = test_stream();
+            stream.fail_write = !panic;
+            stream.panic_from = panic.then_some(1);
+            let mut worker =
+                Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+            let clock = nmea_clock(0);
+            set_nmea(&mut worker, clock.clone(), NMEA_MIN_CYCLE);
+            worker.request(Some(0));
+            let first = worker.failed.clone();
+            assert!(first.is_some());
+            let length = lock(&worker.status).command_bytes_dropped;
+            assert!(length > 0);
+            worker.request(Some(1000));
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(worker.failed, first);
+            assert_eq!(lock(&worker.status).command_bytes_dropped, 2 * length);
+            assert!(lock(&worker.status).command_error.is_some());
+        }
+    }
+
+    #[test]
+    fn nmea_stops_without_an_extra_request() {
+        let (input, probe) = test_stream();
+        let stop = Arc::new(StopSignal::default());
+        let mut worker = Worker::new(boxed(input), WINDOW, stop.clone(), true);
+        set_nmea(&mut worker, nmea_clock(0), NMEA_MIN_CYCLE);
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        let end = *stop.end.get().unwrap();
+        worker.request(Some(0));
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(lock(&worker.status).command_bytes_dropped, 0);
+        assert_eq!(
+            worker.nmea.as_ref().unwrap().last_tick,
+            0u32.wrapping_sub(1000)
+        );
+        assert_eq!(*stop.end.get().unwrap(), end);
+    }
+
+    #[test]
+    fn nmea_follows_periodic_and_uses_send_time() {
+        let clock = nmea_clock(0);
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (mut input, _) = test_stream();
+        let (mut output, _) = test_stream();
+        for (stream, advance) in [(&mut input, 0), (&mut output, 2500)] {
+            let order = Arc::clone(&order);
+            let clock = clock.clone();
+            stream.write_hook = Some(Box::new(move |bytes| {
+                order.lock().unwrap().push(bytes.to_vec());
+                clock.advance(advance);
+            }));
+        }
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.nmea = Some(nmea_settings(NMEA_MIN_CYCLE));
+        config.options.clock = clock;
+        config.commands = ["I", "O"]
+            .map(|text| {
+                Some(CommandFile {
+                    periodic: vec![(Command::Text(text.into()), NMEA_MIN_CYCLE)],
+                    ..CommandFile::default()
+                })
+            })
+            .into();
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("ordered request", || order.lock().unwrap().len() >= 3);
+        let _ = server.stop();
+        let order = order.lock().unwrap();
+        assert_eq!(&order[..2], &[b"I\r\n".to_vec(), b"O\r\n".to_vec()]);
+        assert!(order[2].starts_with(b"$GPGGA,123458.50,"));
+
+        // Fake WAIT moves UTC during a batch, after phase tick capture.
+        let (stream, probe) = test_stream();
+        let mut worker = Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+        let clock = nmea_clock(0);
+        set_nmea(&mut worker, clock.clone(), NMEA_MIN_CYCLE);
+        let tick = clock.tick();
+        assert!(worker.command(
+            &[Command::Wait(Duration::from_secs(2)), Command::Hex(vec![7])],
+            |wait| {
+                clock.advance(wait.as_millis() as u64);
+                Ok(())
+            }
+        ));
+        worker.request(Some(tick));
+        assert!(probe.written()[1..].starts_with(b"$GPGGA,123458.00,"));
+        assert_eq!(worker.nmea.as_ref().unwrap().last_tick, tick);
+    }
+
+    #[test]
+    fn nmea_schedule_follows_c_ticks() {
+        // Made-up ticks; C initial bias and signed predicate, streamsvr.c:501,545.
+        for (start, cycle, phases) in [
+            (
+                0,
+                1000,
+                vec![
+                    (0, true),
+                    (999, false),
+                    (1000, true),
+                    (1010, false),
+                    (2033, true),
+                    (7000, true),
+                    (7001, false),
+                ],
+            ),
+            (
+                2000,
+                10000,
+                vec![
+                    (2000, false),
+                    (10999, false),
+                    (11000, true),
+                    (20999, false),
+                    (21000, true),
+                ],
+            ),
+            (
+                u32::MAX - 499,
+                1000,
+                vec![
+                    (u32::MAX - 499, true),
+                    (499, false),
+                    (500, true),
+                    (499, false),
+                    (500u32.wrapping_add(1 << 31), false),
+                    (1500, true),
+                ],
+            ),
+        ] {
+            let mut request = NmeaState::new(
+                &nmea_settings(Duration::from_millis(cycle)),
+                nmea_clock(start),
+            )
+            .unwrap()
+            .unwrap();
+            request.start();
+            for (tick, expected) in phases {
+                assert_eq!(
+                    request.sentence(tick).is_some(),
+                    expected,
+                    "start {start}, cycle {cycle}, tick {tick}"
+                );
+                if expected {
+                    assert_eq!(request.last_tick, tick);
+                }
+            }
+        }
+        let clock = nmea_clock(0);
+        let mut request = NmeaState::new(&nmea_settings(NMEA_MIN_CYCLE), clock.clone())
+            .unwrap()
+            .unwrap();
+        request.start();
+        assert!(request.sentence(0).is_some());
+        clock.set(clock.now() + 3600.0);
+        assert_eq!(clock.tick(), 0);
+        assert!(request.sentence(clock.tick()).is_none());
+        clock.advance(1000);
+        let line = request.sentence(clock.tick()).unwrap();
+        assert!(line.starts_with("$GPGGA,133457.00,"), "{line}");
+    }
+
+    #[test]
+    fn nmea_request_has_c_fields_through_start_streams() {
+        // Composition with the separately C-checked writer; no independent C vector.
+        let clock = nmea_clock(42);
+        let position = [-31.8f64.to_radians(), -130.4f64.to_radians(), 123.5];
+        let ecef = rtklib2_core::coord::geodetic_to_ecef(&position);
+        let (input, probe) = test_stream();
+        let (output, out_probe) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.clock = clock.clone();
+        config.nmea = Some(NmeaRequest {
+            position_ecef: ecef,
+            cycle: NMEA_MIN_CYCLE,
+        });
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        let derived = ecef_to_geodetic(&ecef);
+        let expected = gga(&GgaFix::new(
+            clock.now().to_calendar(),
+            derived[0].to_degrees(),
+            derived[1].to_degrees(),
+            derived[2],
+            1,
+            10,
+        ));
+        wait_until("first GGA", || probe.written_len() >= expected.len());
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(probe.written(), expected.as_bytes());
+        assert!(expected.starts_with("$GPGGA,123456.00,"));
+        assert!(
+            expected.contains(",S,")
+                && expected.contains(",W,1,10,1.0,123.500,M,0.000,M,0.0,0000*")
+        );
+        assert_eq!(expected.matches("\r\n").count(), 1);
+        clock.advance(1000);
+        wait_until("second GGA", || probe.written_len() > expected.len());
+        let status = server.stop();
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        assert!(
+            probe
+                .written()
+                .windows(17)
+                .any(|s| s == b"$GPGGA,123457.00,")
+        );
+        assert_eq!(
+            status.streams[0].command_bytes_written,
+            probe.written_len() as u64
+        );
+        assert_eq!(status.streams[0].bytes_written, 0);
+        assert_eq!(status.streams[1].bytes_written, 0);
+        assert!(out_probe.written().is_empty());
+    }
+
+    #[test]
+    fn nmea_startup_bias_begins_after_start_actions() {
+        let clock = nmea_clock(0);
+        let (mut input, probe) = test_stream();
+        let advanced = clock.clone();
+        input.write_hook = Some(Box::new(move |bytes| {
+            if bytes == b"START\r\n" {
+                advanced.advance(5000);
+            }
+        }));
+        let (output, _) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.clock = clock.clone();
+        config.nmea = Some(nmea_settings(Duration::from_secs(10)));
+        config.commands = vec![
+            Some(CommandFile {
+                start: vec![Command::Text("START".into())],
+                ..CommandFile::default()
+            }),
+            None,
+        ];
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("first input phase", || {
+            probe.empty_reads.load(Ordering::SeqCst) > 0
+        });
+        assert_eq!(clock.tick(), 5000);
+        clock.advance(8999);
+        let before = probe.empty_reads.load(Ordering::SeqCst);
+        wait_until("phase before request boundary", || {
+            probe.empty_reads.load(Ordering::SeqCst) > before
+        });
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        clock.advance(1);
+        wait_until("biased request boundary", || {
+            probe.write_calls.load(Ordering::SeqCst) == 3
+        });
+        let _ = server.stop();
+        assert!(probe.written().starts_with(b"START\r\n$GPGGA,123510.00,"));
+    }
+
+    #[test]
+    fn nmea_invalid_caller_config_makes_no_stream_calls() {
+        let (input, probe) = test_stream();
+        let (output, out_probe) = test_stream();
+        probe.panic_state.store(true, Ordering::SeqCst);
+        out_probe.panic_state.store(true, Ordering::SeqCst);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.nmea = Some(NmeaRequest {
+            position_ecef: [f64::NAN; 3],
+            cycle: NMEA_MIN_CYCLE,
+        });
+        assert!(matches!(
+            StreamServer::start_streams(
+                config,
+                boxed(input),
+                vec![boxed(output)],
+                vec![None, None]
+            ),
+            Err(Error::InvalidNmeaRequest { .. })
+        ));
+        for probe in [probe, out_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn nmea_inflight_stop_keeps_deadline_and_sends_only_stop_afterward() {
+        let (mut input, probe) = test_stream();
+        let gate = Gate::closed();
+        input.gate = Some((1, gate.clone()));
+        let (output, _) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.nmea = Some(nmea_settings(NMEA_MIN_CYCLE));
+        config.options.clock = nmea_clock(0);
+        config.commands = vec![
+            Some(CommandFile {
+                stop: vec![Command::Hex(vec![7])],
+                ..CommandFile::default()
+            }),
+            None,
+        ];
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("in-flight GGA", || {
+            probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop = server.stop.clone();
+        let stopped = std::thread::spawn(move || server.stop());
+        wait_until("stop during GGA write", || stop.is_set());
+        let end = *stop.end.get().unwrap();
+        gate.open();
+        let status = stopped.join().unwrap();
+        assert_eq!(*stop.end.get().unwrap(), end);
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        let written = probe.written();
+        assert!(written.starts_with(b"$GPGGA,123456.00,") && written.ends_with(b"\r\n\x07"));
+        assert_eq!(
+            status.streams[0].command_bytes_written,
+            written.len() as u64
+        );
+        assert_eq!(status.streams[0].command_bytes_dropped, 0);
     }
 
     const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
@@ -4350,6 +4998,101 @@ mod tests {
         assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
         assert_eq!(lock(&input.status).command_bytes_written, 1);
         assert_eq!(lock(&input.status).command_bytes_dropped, 1);
+    }
+
+    #[test]
+    fn nmea_success_cannot_enable_serial_read_without_own_stop_success() {
+        for (actions, expected_reads) in [
+            (Vec::new(), 0),
+            (vec![Command::Wait(Duration::ZERO)], 1),
+            (vec![Command::Hex(vec![7])], 1),
+        ] {
+            let (mut stream, probe) = test_stream();
+            stream.serial_stop_read = true;
+            stream.takes = [Take::All, Take::Nothing].into();
+            probe.give_all(vec![vec![1]; 4]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands.set(vec![actions]).unwrap();
+            let mut input = Worker::new(boxed(stream), WINDOW, stop.clone(), true);
+            set_nmea(&mut input, nmea_clock(0), NMEA_MIN_CYCLE);
+            input.request(Some(0));
+            assert!(lock(&input.status).command_bytes_written > 0);
+            stop.set(Instant::now(), WRITE_OUT_ROOM);
+            finish_stop_commands(
+                &mut input,
+                &[],
+                &None,
+                &mut [0; 16],
+                &StopReadClock::new(Instant::now()),
+            );
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+        }
+    }
+
+    #[test]
+    fn nmea_loss_does_not_suppress_fresh_serial_stop_success() {
+        let (mut stream, probe) = test_stream();
+        stream.serial_stop_read = true;
+        stream.takes = [Take::Nothing, Take::All].into();
+        probe.give_all(vec![vec![1]; 3]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        let mut input = Worker::new(boxed(stream), WINDOW, stop.clone(), true);
+        let clock = nmea_clock(0);
+        set_nmea(&mut input, clock.clone(), NMEA_MIN_CYCLE);
+        input.request(Some(0));
+        let loss = lock(&input.status).command_bytes_dropped;
+        assert!(loss > 0 && lock(&input.status).command_error.is_none());
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        let end = *stop.end.get().unwrap();
+        finish_stop_commands(
+            &mut input,
+            &[],
+            &None,
+            &mut [0; 16],
+            &StopReadClock::new(Instant::now()),
+        );
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(lock(&input.status).command_bytes_written, 1);
+        assert_eq!(lock(&input.status).command_bytes_dropped, loss);
+        clock.advance(1000);
+        input.request(Some(clock.tick()));
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(*stop.end.get().unwrap(), end);
+    }
+
+    #[test]
+    fn nmea_native_failure_prevents_stop_write_and_read() {
+        let (mut stream, probe) = test_stream();
+        stream.serial_stop_read = true;
+        stream.fail_write = true;
+        probe.give_all(vec![vec![1]; 3]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        let mut input = Worker::new(boxed(stream), WINDOW, stop.clone(), true);
+        set_nmea(&mut input, nmea_clock(0), NMEA_MIN_CYCLE);
+        input.request(Some(0));
+        let first = input.failed.clone();
+        assert!(first.is_some());
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        finish_stop_commands(
+            &mut input,
+            &[],
+            &None,
+            &mut [0; 16],
+            &StopReadClock::new(Instant::now()),
+        );
+        input.request(Some(1000));
+        assert_eq!(input.failed, first);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -19,6 +19,7 @@
 //!   (its format number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads
 //!   a number with `atoi`, and ignores a bad `-b` and a log for a file stream
 //!   (`src/streamsvr.c` lines 533 and 699).
+//!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
@@ -55,11 +56,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rtklib2_core::coord::geodetic_to_ecef;
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
 use rtklib2_stream::command::{CommandFile, CommandSection, parse_command_section};
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
-use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::server::{NmeaRequest, ServerConfig, ServerStatus, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
 
 use crate::options::{OptionError, number, value};
@@ -103,8 +105,15 @@ pub(crate) const HELP_TEXT: &str = "
  -b  str_no        relay back messages from output str to input str [no]
  -c  file          input receiver command file
  -c1 file          output 1 command file (-c2, -c3, -c4 for outputs 2 to 4)
+ -n  msec          GGA request cycle (ms), 0 disables [0]; positive below 1000 clamps
+ -p  lat lon hgt   fixed latitude/longitude (deg), ellipsoidal height (m)
+ -px x y z         fixed ECEF position (m); last -p or -px wins
  --version         print version
  -h                print help
+
+ Positive -n needs explicit -p or -px. GGA goes to the input after periodic commands.
+ Example: rtklib2 str2str -in ntrip://127.0.0.1:2101/MOUNT -n 10000
+          -p 0 0 0 -out file://corrections.bin
 
  command file cheat sheet:
    # begins a comment at column zero; empty lines ignored
@@ -160,10 +169,31 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 }
 
 /// The C options that this program does not have (`str2str.c` lines 311-368).
-const UNSUPPORTED: [&str; 14] = [
-    "-msg", "-sta", "-opt", "-n", "-p", "-px", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon",
-    "--deamon",
+const UNSUPPORTED: [&str; 11] = [
+    "-msg", "-sta", "-opt", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
 ];
+
+/// Three finite position values. Errors name the option, never position values.
+fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], OptionError> {
+    let mut position = [0.0; 3];
+    for component in &mut position {
+        let text = args
+            .get(*index + 1)
+            .ok_or_else(|| OptionError::missing_value(name))?;
+        *component = text
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| OptionError(format!("value of {name} needs three finite numbers")))?;
+        *index += 1;
+    }
+    if name == "-p" {
+        position[0] = position[0].to_radians();
+        position[1] = position[1].to_radians();
+        position = geodetic_to_ecef(&position);
+    }
+    Ok(position)
+}
 
 /// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
 fn ignored_log(text: &str) -> String {
@@ -183,6 +213,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut relay_back = None;
     let mut proxy = String::new();
     let mut command_paths = vec![None; STATUS_SLOTS];
+    let mut nmea_cycle = 0u32;
+    let mut nmea_position = None;
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -219,6 +251,15 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
             "-r" => reconnect = Some(number(name, value(args, &mut index)?)?),
             "-f" => swap_margin = Some(number(name, value(args, &mut index)?)?),
             "-d" => interval = number(name, value(args, &mut index)?)?,
+            "-n" => {
+                nmea_cycle = number(name, value(args, &mut index)?)?;
+                if nmea_cycle > i32::MAX as u32 {
+                    return Err(OptionError(
+                        "value of -n exceeds i32::MAX milliseconds".into(),
+                    ));
+                }
+            }
+            "-p" | "-px" => nmea_position = Some(position(args, &mut index, name)?),
             "-b" => {
                 let output: usize = number(name, value(args, &mut index)?)?;
                 relay_back = (output != 0).then_some(output);
@@ -272,6 +313,13 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     // An empty text is no proxy, as C `*proxyaddr` (`src/stream.c` line 1795).
     config.options.proxy = Some(proxy).filter(|text| !text.is_empty());
     config.relay_back = relay_back;
+    if nmea_cycle > 0 {
+        config.nmea = Some(NmeaRequest {
+            position_ecef: nmea_position
+                .ok_or_else(|| OptionError("positive -n needs -p or -px".into()))?,
+            cycle: Duration::from_millis(nmea_cycle.into()),
+        });
+    }
     Ok(Command::Run(Box::new(RunOptions {
         config,
         interval: Duration::from_millis(interval),
@@ -459,12 +507,11 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     }
     match server.stop_with_commands(stops) {
         Ok(status) => {
-            for (index, stream) in status.streams.iter().enumerate() {
-                if let Some(error) = &stream.command_error {
-                    crate::say(&format!("stream {index}: {error}"));
-                    failed = true;
-                }
+            let (summary, control_error) = final_control_status(&status);
+            if !summary.is_empty() {
+                crate::say(&summary);
             }
+            failed |= control_error;
         }
         Err(error) => {
             crate::say(&error.to_string());
@@ -477,6 +524,17 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Same message owner as regular status; counted request loss alone is nonfatal.
+fn final_control_status(status: &ServerStatus) -> (String, bool) {
+    (
+        status.message_text(),
+        status
+            .streams
+            .iter()
+            .any(|stream| stream.command_error.is_some()),
+    )
 }
 
 /// Read once, selecting sections before command parsing. Stop reload never uses a
@@ -723,14 +781,152 @@ mod tests {
         // C options of `main` that this program does not have
         // (`app/consapp/str2str/str2str.c` lines 318-368).
         let names = [
-            "-msg", "-sta", "-opt", "-n", "-p", "-px", "-a", "-i", "-o", "-l", "-t", "-fl",
-            "--daemon", "--deamon",
+            "-msg", "-sta", "-opt", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
         ];
         for name in names {
             assert_eq!(
                 error_of(&[name, "1004"]),
                 format!("option not supported yet: {name}")
             );
+        }
+    }
+
+    #[test]
+    fn nmea_position_options_and_last_value_rules() {
+        let expected = [rtklib2_core::consts::RE_WGS84, 0.0, 0.0];
+        for args in [
+            vec!["-p", "0", "0", "0", "-n", "1000"],
+            vec!["-n", "1000", "-px", "6378137", "0", "0"],
+            vec![
+                "-p",
+                "-3e1",
+                "-1.3e2",
+                "+2e2",
+                "-px",
+                "6.378137e6",
+                "0",
+                "0",
+                "-n",
+                "1000",
+            ],
+            vec!["-px", "1", "2", "3", "-n", "1000", "-p", "0", "0", "0"],
+        ] {
+            let (options, _) = run_options(&args);
+            let request = options.config.nmea.unwrap();
+            assert_eq!(request.cycle, Duration::from_secs(1));
+            for (actual, expected) in request.position_ecef.into_iter().zip(expected) {
+                assert!((actual - expected).abs() <= 1e-6);
+            }
+        }
+        for args in [
+            vec!["-n", "0"],
+            vec!["-p", "0", "0", "0"],
+            vec!["-p", "0", "0", "0", "-n", "1000", "-n", "0"],
+            vec!["-n", "1000", "-n", "0"],
+        ] {
+            assert_eq!(run_options(&args).0.config.nmea, None);
+        }
+        for cycle in ["1", "500", "999", "1000", "10000", "2147483647"] {
+            let (options, _) = run_options(&["-n", cycle, "-px", "0", "0", "0"]);
+            options.config.check().unwrap();
+        }
+        assert_eq!(error_of(&["-n", "1"]), "positive -n needs -p or -px");
+    }
+
+    #[test]
+    fn nmea_invalid_values_hide_position_and_help_names_units() {
+        for args in [
+            vec!["-n"],
+            vec!["-n", "-1"],
+            vec!["-n", "1.5"],
+            vec!["-n", "2147483648"],
+            vec!["-n", "9999999999999999999999"],
+        ] {
+            assert!(error_of(&args).contains("-n"));
+        }
+        for name in ["-p", "-px"] {
+            for values in [
+                vec![],
+                vec!["3.125"],
+                vec!["3.125", "4.25"],
+                vec!["3.125", "NaN", "5.5"],
+                vec!["3.125", "4.25", "inf"],
+                vec!["bad", "4.25", "5.5"],
+            ] {
+                let mut args = vec![name];
+                args.extend(values);
+                let error = error_of(&args);
+                assert!(error.contains(name));
+                assert!(!error.contains("3.125") && !error.contains("4.25"));
+            }
+        }
+        let (options, _) = run_options(&["-n", "1000", "-px", "1e308", "1e308", "1e308"]);
+        assert!(matches!(
+            options.config.check(),
+            Err(Error::InvalidNmeaRequest { .. })
+        ));
+        for text in [
+            "-n  msec",
+            "0 disables",
+            "1000 clamps",
+            "-p  lat lon hgt",
+            "ellipsoidal height (m)",
+            "-px x y z",
+            "ECEF position (m)",
+            "Positive -n needs explicit -p or -px",
+            "ntrip://127.0.0.1:2101/MOUNT",
+        ] {
+            assert!(HELP_TEXT.contains(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn nmea_final_control_status_distinguishes_loss_from_error() {
+        use rtklib2_stream::stream::ByteStream;
+        struct RequestResult(bool);
+        impl ByteStream for RequestResult {
+            fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+                Ok(0)
+            }
+            fn write(&mut self, _: &[u8]) -> Result<usize, Error> {
+                if self.0 {
+                    Err(std::io::Error::other("test native failure").into())
+                } else {
+                    Ok(0)
+                }
+            }
+            fn state(&self) -> StreamState {
+                StreamState::Connected
+            }
+        }
+        for fail in [false, true] {
+            let spec = |text, direction| StreamSpec::new(parse_stream(text, direction).unwrap().0);
+            let mut config = ServerConfig::new(
+                spec("tcpcli://127.0.0.1:1", Direction::Input),
+                vec![spec("tcpcli://127.0.0.1:2", Direction::Output)],
+            );
+            config.nmea = Some(NmeaRequest {
+                position_ecef: [0.0; 3],
+                cycle: Duration::from_secs(1),
+            });
+            let server = StreamServer::start_streams(
+                config,
+                Box::new(RequestResult(fail)),
+                vec![Box::new(RequestResult(false))],
+                vec![None, None],
+            )
+            .unwrap();
+            // Stop after a generated attempt, without a regular status report.
+            let started = Instant::now();
+            while server.status().streams[0].command_bytes_dropped == 0 {
+                assert!(started.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let status = server.stop();
+            let (summary, control_error) = final_control_status(&status);
+            assert!(summary.contains("control bytes dropped:"));
+            assert_eq!(control_error, fail);
+            assert_eq!(summary.contains("test native failure"), fail);
         }
     }
 

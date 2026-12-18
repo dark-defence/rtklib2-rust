@@ -22,7 +22,7 @@ use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream
 )]
 mod loopback;
 
-use loopback::TIMEOUT;
+use loopback::{TIMEOUT, read_request};
 
 /// Reconnect interval of the tests (start value, untested).
 const RECONNECT: Duration = Duration::from_millis(50);
@@ -58,21 +58,6 @@ fn listener() -> TcpListener {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     listener.set_nonblocking(true).expect("non-blocking");
     listener
-}
-
-/// Reads the request: up to and including the empty line that ends it, or the bytes
-/// that came before a close or a silence of `TIMEOUT`. The caller compares them.
-fn read_request(stream: &mut TcpStream) -> Vec<u8> {
-    stream.set_read_timeout(Some(TIMEOUT)).expect("timeout");
-    let mut request = Vec::new();
-    let mut byte = [0u8; 1];
-    while !request.ends_with(b"\r\n\r\n") {
-        match stream.read(&mut byte) {
-            Ok(1) => request.push(byte[0]),
-            _ => break,
-        }
-    }
-    request
 }
 
 /// Calls `read` of the client until a connection comes to `listener`, as the client

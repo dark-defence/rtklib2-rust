@@ -175,6 +175,196 @@ fn first_status_line(running: &mut Running) -> String {
 }
 
 #[test]
+fn nmea_positive_cycle_needs_position() {
+    let dir = TempDir::new("nmea-missing-position");
+    let output = dir.file("out.bin");
+    std::fs::write(&output, b"KEEP").unwrap();
+    let (code, stderr) = run_to_end(&["str2str", "-n", "1000", "-out", &file_text(&output)]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("positive -n needs -p or -px"), "{stderr}");
+    assert_eq!(std::fs::read(output).unwrap(), b"KEEP");
+    assert!(!stderr.contains("stream server start"));
+}
+
+#[test]
+fn nmea_usage_errors_and_help_before_output_open() {
+    let dir = TempDir::new("nmea-usage");
+    for (index, options) in [
+        vec!["-n"],
+        vec!["-n", "-1"],
+        vec!["-n", "1.5"],
+        vec!["-n", "2147483648"],
+        vec!["-n", "99999999999999999999"],
+        vec!["-p"],
+        vec!["-px", "3.125", "4.25"],
+        vec!["-p", "3.125", "NaN", "5.5"],
+        vec!["-px", "inf", "0", "0"],
+        vec!["-n", "1000", "-px", "1e308", "1e308", "1e308"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = dir.file(&format!("out-{index}.bin"));
+        std::fs::write(&output, b"KEEP").unwrap();
+        let text = file_text(&output);
+        let mut args = vec!["str2str", "-out", &text];
+        args.extend(options);
+        let (code, stderr) = run_to_end(&args);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(!stderr.contains("3.125") && !stderr.contains("4.25"));
+        assert!(!stderr.contains("stream server start"));
+        assert_eq!(std::fs::read(&output).unwrap(), b"KEEP");
+    }
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    for text in [
+        "-n  msec",
+        "0 disables",
+        "ellipsoidal height (m)",
+        "-px x y z",
+        "Positive -n needs explicit -p or -px",
+    ] {
+        assert!(help.contains(text), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nmea_loss_summary_at_shutdown_stays_nonfatal() {
+    // Read-only file input takes no control bytes. Observe completed request loss,
+    // then require distinct final summary before the stop line.
+    for (index, options) in [
+        vec!["-n", "1000", "-p", "0", "0", "0"],
+        vec!["-n", "0"],
+        vec!["-px", "0", "0", "0"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = TempDir::new(&format!("nmea-final-{index}"));
+        let input = dir.file("in.bin");
+        let output = dir.file("out.bin");
+        std::fs::write(&input, b"DATA").unwrap();
+        let input_text = file_text(&input);
+        let output_text = file_text(&output);
+        let mut args = vec![
+            "str2str",
+            "-in",
+            &input_text,
+            "-out",
+            &output_text,
+            "-d",
+            "20",
+        ];
+        args.extend(options);
+        let mut running = Running::start(&args, Stdio::null());
+        if index == 0 {
+            running.line("completed request loss", |line| {
+                line.starts_with("20") && line.contains("control bytes dropped:")
+            });
+        } else {
+            first_status_line(&mut running);
+        }
+        wait_until("data complete", || file_length(&output) == 4);
+        send_signal(&running, "TERM");
+        let (code, lines) = running.exit();
+        assert_eq!(code, Some(0), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        let summary = &lines[lines.len() - 2];
+        if index == 0 {
+            assert!(summary.starts_with("(0) "), "{lines:?}");
+        }
+        assert_eq!(
+            summary.contains("control bytes dropped:"),
+            index == 0,
+            "{lines:?}"
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"DATA");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nmea_cli_caster_releases_data_after_gga() {
+    use loopback::{TIMEOUT, accept_before, gga_fields, read_request, read_until};
+    use std::net::TcpListener;
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..512];
+    for (signal, position, mixed) in [
+        ("INT", ["-p", "0", "0", "0"], false),
+        ("TERM", ["-px", "6378137", "0", "0"], true),
+    ] {
+        let dir = TempDir::new(&format!("nmea-caster-{signal}"));
+        let output = dir.file("out.bin");
+        let command = dir.file("receiver.cmd");
+        std::fs::write(&command, "!WAIT 300\nSTART\n@\nSTOP\n@\nPERIODIC # 1000\n").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let input = format!(
+            "ntrip://127.0.0.1:{}/MOUNT",
+            listener.local_addr().unwrap().port()
+        );
+        std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut socket = accept_before(&listener);
+                assert!(read_request(&mut socket).starts_with(b"GET /MOUNT HTTP/1.0\r\n"));
+                socket.set_write_timeout(Some(TIMEOUT)).unwrap();
+                socket.write_all(b"ICY 200 OK\r\n").unwrap();
+                if mixed {
+                    assert_eq!(read_until(&mut socket, b"\r\n", 1024), b"START\r\n");
+                    assert_eq!(read_until(&mut socket, b"\r\n", 1024), b"PERIODIC\r\n");
+                }
+                let fields = gga_fields(&read_until(&mut socket, b"\r\n", 1024));
+                assert_eq!(&fields[2..6], &["0000.0000000", "N", "00000.0000000", "E"]);
+                socket.write_all(data).unwrap();
+                if mixed {
+                    let start = Instant::now();
+                    loop {
+                        assert!(start.elapsed() < TIMEOUT, "stop command deadline");
+                        let line = read_until(&mut socket, b"\r\n", 1024);
+                        if line == b"STOP\r\n" {
+                            break;
+                        }
+                        if line != b"PERIODIC\r\n" {
+                            gga_fields(&line);
+                        }
+                    }
+                }
+            });
+            let output_text = file_text(&output);
+            let mut args = vec![
+                "str2str",
+                "-in",
+                &input,
+                "-out",
+                &output_text,
+                "-n",
+                "1000",
+                "-d",
+                "60000",
+            ];
+            args.extend(position);
+            let command_text = command.to_str().unwrap();
+            if mixed {
+                args.extend(["-c", command_text]);
+            }
+            let mut running = Running::start(&args, Stdio::null());
+            running.line("server start", |line| line == "stream server start");
+            first_status_line(&mut running);
+            wait_until("GGA-gated correction bytes", || {
+                file_length(&output) == data.len() as u64
+            });
+            let stop = Instant::now();
+            send_signal(&running, signal);
+            let (code, lines) = running.exit();
+            assert_eq!(code, Some(0), "{lines:?}");
+            assert!(stop.elapsed() < Duration::from_secs(2), "fast stop");
+            assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+            assert_eq!(std::fs::read(&output).unwrap(), data);
+            peer.join().unwrap();
+        });
+    }
+}
+
+#[test]
 fn file_input_to_two_files() {
     let dir = TempDir::new("two_files");
     let bytes = made_up_bytes(1 << 20);
