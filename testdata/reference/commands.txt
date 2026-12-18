@@ -6313,7 +6313,7 @@ Input call table
 Inventory and counts
   convert_rtcm3_manifest.tsv is canonical tab-separated inventory, LF. Header:
     case kind path present bytes sha256 records
-  Forty-five rows: 44 present, one absent fallback artifact. case owns recipe;
+  Forty-six rows: 45 present, one absent fallback artifact. case owns recipe;
   path is repository-relative. Reused source can appear under several run cases.
   Present rows carry actual bytes and raw SHA-256; absent rows use 0, -, 0.
   Manifest never lists/hashes itself. records depends on kind:
@@ -6780,6 +6780,23 @@ Reproduce
             return len(data.splitlines()) - 1
         if data.startswith(b'case '):
             return len(re.findall(rb'^case ', data, re.M))
+        if data.startswith(b'body_sha256\tbytes\n'):
+            cursor, blocks, previous = len(b'body_sha256\tbytes\n'), 0, b''
+            while cursor < len(data):
+                end = data.index(b'\n', cursor)
+                key, raw_size = data[cursor:end].split(b'\t')
+                assert re.fullmatch(rb'[0-9a-f]{64}', key) and key > previous
+                assert re.fullmatch(rb'[0-9]+', raw_size)
+                size = int(raw_size)
+                cursor = end + 1
+                assert 0 < size <= len(data) - cursor
+                value = data[cursor:cursor + size]
+                assert value.endswith(b'\n') and sha(value).encode() == key
+                cursor += size
+                blocks += 1
+                previous = key
+            assert cursor == len(data)
+            return blocks
         return 1
 
 
@@ -6872,6 +6889,7 @@ Reproduce
     for filename in sorted(path.name for path in data.iterdir() if path.suffix == '.obs' and path.name not in ['testglo_211.obs', 'GMSD7_20121014_211.obs']):
         entry(Path(filename).stem, 'observation', 'testdata/reference/' + filename)
     entry('station_header_groups', 'extract', 'testdata/reference/station_handover_header_cases.txt')
+    entry('case_bodies', 'extract', 'testdata/reference/rtcm3_case_bodies.txt')
     entry('time_sources', 'tsv', 'testdata/reference/rtcm3_file_time_cases.tsv')
     entry('input_calls', 'tsv', 'testdata/reference/rtcm3_input_call_cases.tsv')
     entry('station_fallback', 'observation', 'testdata/reference/station_handover_fallback_304.obs', present=False)
@@ -6891,3 +6909,165 @@ Reproduce
     (FIRST / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({key: value for key, value in report.items() if key != 'status'}))
     # converter verify end
+
+Observation bodies selected by TSV keys
+  rtcm3_case_bodies.txt stores nine exact C observation bodies selected by the
+  body_sha256 fields above. Ten nonempty unique keys occur across both tables:
+  48257 raw bytes. Existing testglo_head_no1020_304.obs supplies key
+  2ebfe13b0e2f4f81fcf1cfa0c5d533fa4d47bcd9383045e8fcced2d79966a0bb,
+  its complete 9966-byte body after END OF HEADER. The other nine bodies use
+  38291 raw bytes. Each key matches identical C bytes in both saved captures.
+  Keys select stored bytes; exact comparison needs no SHA implementation in
+  the library or tests. A dash still means empty or absent body. Information
+  rows keep their existing meaning; no failed-seek parity rule is added.
+
+  Format: first LF line is literal "body_sha256", tab, "bytes", LF. Then nine
+  blocks in lexical key order. Block metadata: unique lowercase 64-hex key,
+  tab, unsigned decimal byte count, LF. Exactly that many raw body bytes follow,
+  including final LF. Next block starts immediately: no separator, trimming,
+  escaping or regenerated observation text. End of ninth body is terminal EOF.
+  Read metadata and body through strict checked bounds.
+
+  Observation bytes retain GPST epochs, printed fields, flags and original
+  spaces/LF, with templates of section 10. Only full RINEX header is omitted.
+  Both saved captures match every TSV key and its exact bytes. Existing clean
+  no-1020 body supplies reused key; no duplicate copy in this file. Source,
+  BSD-2-Clause terms and public/controlled data labels remain those above.
+
+  Stored file: 38938 bytes, SHA-256
+  0647b2e5092a24cb9236f62cabcee720dd8daa91f7ea4c75efaafc11a4257869.
+  Manifest kind extract, records 9: each key is one block. Add row:
+    case_bodies	extract	testdata/reference/rtcm3_case_bodies.txt	1	38938	0647b2e5092a24cb9236f62cabcee720dd8daa91f7ea4c75efaafc11a4257869	9
+
+  Reproduce from two existing capture folders; no C call. Set RECORD to this
+  commands.txt, CAPTURE_A and CAPTURE_B to the saved a/b capture folders, OUT
+  to a new empty extraction folder outside repository. Script checks every
+  source key, byte equality, final LF, ordering, exact lengths and terminal EOF.
+  It writes body file, manifest-row.tsv and scratch evidence.json. Both capture
+  orders give identical body file and manifest row.
+
+    sed -n '/^    # converter case bodies begin$/,/^    # converter case bodies end$/p' "$RECORD" | sed '1d;$d;s/^    //' > "$OUT/extract_case_bodies.py"
+    python3 -I "$OUT/extract_case_bodies.py" "$CAPTURE_A" "$CAPTURE_B" "$OUT" > "$OUT/extract.log" 2>&1
+
+    # converter case bodies begin
+    from pathlib import Path
+    import csv
+    import hashlib
+    import json
+    import re
+    import sys
+
+    A, B, OUT = map(lambda value: Path(value).resolve(), sys.argv[1:4])
+    REUSED = '2ebfe13b0e2f4f81fcf1cfa0c5d533fa4d47bcd9383045e8fcced2d79966a0bb'
+    OUT.mkdir(parents=True, exist_ok=True)
+
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+
+    def body(data):
+        assert data.startswith(b'     3.04')
+        offset = 0
+        for line in data.splitlines(keepends=True):
+            offset += len(line)
+            if line[60:80].strip() == b'END OF HEADER':
+                assert line.endswith(b'\n')
+                value = data[offset:]
+                assert value and value.endswith(b'\n')
+                return value
+        raise AssertionError('missing C header boundary')
+
+
+    def collect(folder):
+        bodies = {}
+        cases = {}
+        rows = 0
+        empty = []
+        for name, prefix in [('rtcm3_file_time_cases.tsv', 'time_'), ('rtcm3_input_call_cases.tsv', 'input_')]:
+            with (folder / 'data' / name).open(newline='') as file:
+                table = list(csv.DictReader(file, delimiter='\t'))
+            for row in table:
+                rows += 1
+                case = prefix + row['case']
+                key = row['body_sha256']
+                if key == '-':
+                    empty.append(case)
+                    continue
+                assert re.fullmatch('[0-9a-f]{64}', key)
+                filename = row['output_name']
+                assert filename.endswith('.obs') and Path(filename).name == filename
+                value = body((folder / case / 'out' / filename).read_bytes())
+                assert sha(value) == key
+                if key in bodies:
+                    assert bodies[key] == value
+                bodies[key] = value
+                cases.setdefault(key, []).append(case)
+        reused = body((folder / 'data' / 'testglo_head_no1020_304.obs').read_bytes())
+        assert sha(reused) == REUSED and bodies[REUSED] == reused
+        return bodies, cases, rows, empty
+
+
+    first, cases_a, rows_a, empty_a = collect(A)
+    second, cases_b, rows_b, empty_b = collect(B)
+    assert first == second and cases_a == cases_b
+    assert rows_a == rows_b == 24 and empty_a == empty_b
+    assert len(first) == 10 and sum(map(len, first.values())) == 48257
+    keys = sorted(set(first) - {REUSED})
+    assert len(keys) == 9
+    packed = bytearray(b'body_sha256\tbytes\n')
+    for key in keys:
+        value = first[key]
+        packed += key.encode('ascii') + b'\t' + str(len(value)).encode('ascii') + b'\n'
+        packed += value
+
+
+    def unpack(data):
+        header = b'body_sha256\tbytes\n'
+        assert data.startswith(header)
+        cursor = len(header)
+        values = {}
+        previous = ''
+        while cursor < len(data):
+            stop = data.index(b'\n', cursor)
+            line = data[cursor:stop]
+            assert re.fullmatch(rb'[0-9a-f]{64}\t[0-9]+', line)
+            raw_key, raw_count = line.split(b'\t')
+            key, count = raw_key.decode('ascii'), int(raw_count)
+            assert key > previous and count > 0
+            cursor = stop + 1
+            assert count <= len(data) - cursor
+            value = data[cursor:cursor + count]
+            assert value.endswith(b'\n') and sha(value) == key
+            values[key] = value
+            cursor += count
+            previous = key
+        assert cursor == len(data)
+        return values
+
+
+    assert unpack(packed) == {key: first[key] for key in keys}
+    target = OUT / 'rtcm3_case_bodies.txt'
+    with target.open('xb') as file:
+        file.write(packed)
+    assert target.read_bytes() == packed
+    manifest = ['case_bodies', 'extract', 'testdata/reference/rtcm3_case_bodies.txt', '1', str(len(packed)), sha(packed), '9']
+    (OUT / 'manifest-row.tsv').write_text('\t'.join(manifest) + '\n')
+    evidence = {
+        'source_captures': [str(A), str(B)],
+        'table_rows_each': rows_a,
+        'empty_or_absent_cases': empty_a,
+        'unique_nonempty_keys': len(first),
+        'unique_body_bytes': sum(map(len, first.values())),
+        'reused_key': REUSED,
+        'reused_body_bytes': len(first[REUSED]),
+        'stored_keys': len(keys),
+        'stored_raw_body_bytes': sum(len(first[key]) for key in keys),
+        'packed_bytes': len(packed),
+        'packed_sha256': sha(packed),
+        'bodies': [{'key': key, 'bytes': len(first[key]), 'stored': key != REUSED, 'cases': cases_a[key]} for key in sorted(first)],
+        'checks': ['both C captures equal by key and exact bytes', 'every source TSV key equals raw C body SHA256', 'existing no-1020 body supplies reused key', 'body bytes include final LF', 'metadata sorted unique lowercase hex', 'strict lengths and terminal EOF', 'packed bytes round-trip exactly'],
+    }
+    (OUT / 'evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
+    print('\t'.join(manifest))
+    # converter case bodies end
