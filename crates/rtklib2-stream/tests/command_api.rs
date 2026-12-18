@@ -2,7 +2,7 @@
 //! "Receiver command files and stream shutdown", cases commands_text/commands_hex.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,13 @@ struct Memory {
 struct MemoryStream {
     memory: Arc<Memory>,
     input: VecDeque<u8>,
+    stop_input: Option<StopInput>,
+    release: Option<Arc<AtomicBool>>,
+}
+struct StopInput {
+    ready: Arc<AtomicBool>,
+    reads: Arc<AtomicUsize>,
+    chunks: VecDeque<Vec<u8>>,
 }
 impl Drop for MemoryStream {
     fn drop(&mut self) {
@@ -43,6 +50,13 @@ impl Drop for MemoryStream {
 }
 impl ByteStream for MemoryStream {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        if let Some(stop) = &mut self.stop_input
+            && stop.ready.load(Ordering::SeqCst)
+        {
+            stop.reads.fetch_add(1, Ordering::SeqCst);
+            self.input
+                .extend(stop.chunks.pop_front().unwrap_or_default());
+        }
         let count = buffer.len().min(self.input.len());
         for byte in &mut buffer[..count] {
             *byte = self.input.pop_front().unwrap();
@@ -55,6 +69,11 @@ impl ByteStream for MemoryStream {
             "write after close"
         );
         self.memory.bytes.lock().unwrap().extend_from_slice(bytes);
+        if !bytes.is_empty()
+            && let Some(release) = &self.release
+        {
+            release.store(true, Ordering::SeqCst);
+        }
         Ok(bytes.len())
     }
     fn state(&self) -> StreamState {
@@ -67,9 +86,28 @@ fn memory_stream(input: &[u8]) -> (MemoryStream, Arc<Memory>) {
         MemoryStream {
             memory: Arc::clone(&memory),
             input: input.iter().copied().collect(),
+            stop_input: None,
+            release: None,
         },
         memory,
     )
+}
+
+/// A caller-owned wrapper explicitly choosing the serial stop-read policy.
+struct SerialPolicy(MemoryStream);
+impl ByteStream for SerialPolicy {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.0.read(buffer)
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.0.write(bytes)
+    }
+    fn state(&self) -> StreamState {
+        self.0.state()
+    }
+    fn supports_serial_stop_read(&self) -> bool {
+        true
+    }
 }
 fn config() -> ServerConfig {
     let spec = |text, direction| StreamSpec::new(parse_stream(text, direction).unwrap().0);
@@ -181,4 +219,63 @@ fn command_periodic_through_public_caller_opened_streams() {
     assert!(bytes.ends_with(b"\x07STOP\r\n"));
     assert_eq!(status.streams[1].command_bytes_written, 14);
     assert_eq!(status.streams[1].bytes_written, PAYLOAD.len() as u64);
+}
+
+#[test]
+fn serial_stop_read_public_capability_and_configured_flow_control() {
+    for (input_path, capable, waiting) in [
+        ("serial://test", false, false),
+        ("tcpcli://127.0.0.1:12345", true, false),
+        ("file://input", true, true),
+        ("", true, true),
+    ] {
+        // Supplied objects do all I/O; no configured transport is opened.
+        let mut config = config();
+        config.input.path = parse_stream(input_path, Direction::Input).unwrap().0;
+        config.cycle = Duration::from_nanos(1);
+        let mut plan = CommandFile::default();
+        plan.stop.push(Command::Text("STOP".into()));
+        config.commands = vec![Some(plan), None];
+        let ready = Arc::new(AtomicBool::new(false));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (mut input, input_memory) = memory_stream(&[]);
+        assert!(!input.supports_serial_stop_read());
+        input.release = Some(Arc::clone(&ready));
+        input.stop_input = Some(StopInput {
+            ready,
+            reads: Arc::clone(&reads),
+            chunks: [b"ordinary".to_vec()].into(),
+        });
+        let input: Box<dyn ByteStream> = if capable {
+            Box::new(SerialPolicy(input))
+        } else {
+            Box::new(input)
+        };
+        assert_eq!(input.supports_serial_stop_read(), capable);
+        let (output, output_memory) = memory_stream(&[]);
+        let server =
+            StreamServer::start_streams(config, input, vec![Box::new(output)], vec![None, None])
+                .unwrap();
+        let status = server.stop();
+        let expected = if waiting { &b""[..] } else { &b"ordinary"[..] };
+        assert_eq!(
+            *output_memory.bytes.lock().unwrap(),
+            expected,
+            "{input_path}"
+        );
+        assert_eq!(*input_memory.bytes.lock().unwrap(), b"STOP\r\n");
+        assert_eq!(status.streams[0].command_bytes_written, 6);
+        assert_eq!(status.streams[0].command_bytes_dropped, 0);
+        assert_eq!(status.streams[0].bytes_read, expected.len() as u64);
+        assert_eq!(status.streams[1].bytes_written, expected.len() as u64);
+        assert_eq!(status.streams[1].dropped, 0);
+        let polls = reads.load(Ordering::SeqCst);
+        if waiting || !capable {
+            assert_eq!(polls, usize::from(!waiting));
+        } else {
+            assert!((1..=2).contains(&polls));
+        }
+        assert!(input_memory.closed.load(Ordering::SeqCst));
+        assert!(output_memory.closed.load(Ordering::SeqCst));
+    }
 }
