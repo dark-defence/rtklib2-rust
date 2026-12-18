@@ -4352,4 +4352,146 @@ mod tests {
         assert_eq!(lock(&input.status).command_bytes_dropped, 1);
     }
 
+    #[test]
+    fn serial_stop_read_fresh_result_rejects_failed_batches() {
+        for kind in [
+            "short", "native", "panic", "cancel", "invalid", "wait", "baud", "empty",
+        ] {
+            let (mut stream, probe) = test_stream();
+            if kind == "short" {
+                stream.take = Take::Half;
+            }
+            stream.fail_write = kind == "native";
+            stream.panic_from = (kind == "panic").then_some(1);
+            let mut worker =
+                Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+            let actions = match kind {
+                "invalid" => vec![Command::Baudrate(1)],
+                "wait" => vec![Command::Wait(Duration::ZERO)],
+                "baud" => vec![Command::Baudrate(9600)],
+                "empty" => vec![Command::Hex(Vec::new())],
+                _ => vec![Command::Hex(vec![1, 2])],
+            };
+            let sent = worker.command(&actions, |_| {
+                if kind == "cancel" {
+                    Err(Error::CommandExecution("cancelled"))
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(!sent, "{kind}");
+            if kind == "native" || kind == "panic" {
+                assert_eq!(worker.read(&mut [0; 8]), 0);
+                assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_failed_stop_keeps_only_the_old_poll() {
+        for kind in ["short", "native", "panic", "invalid", "deadline", "closed"] {
+            let (mut stream, probe) = test_stream();
+            stream.serial_stop_read = true;
+            if kind == "short" {
+                stream.take = Take::Half;
+            }
+            stream.fail_write = kind == "native";
+            stream.panic_from = (kind == "panic").then_some(1);
+            if kind == "closed" {
+                *probe.state.lock().unwrap() = Some(StreamState::Closed);
+            }
+            probe.give_all(vec![vec![1]; 8]);
+            let mut actions = vec![Command::Hex(vec![7, 8])];
+            if kind == "invalid" {
+                actions.insert(0, Command::Baudrate(1));
+            }
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands.set(vec![actions]).unwrap();
+            stop.set(Instant::now(), WRITE_OUT_ROOM);
+            let mut input = Worker::new(boxed(stream), WINDOW, stop, true);
+            if kind == "deadline" {
+                input.command_limit = Duration::ZERO;
+            }
+            finish_stop_commands(
+                &mut input,
+                &[],
+                &None,
+                &mut [0; 16],
+                &StopReadClock::new(Instant::now()),
+            );
+            let failed = kind == "native" || kind == "panic";
+            assert_eq!(
+                probe.read_calls.load(Ordering::SeqCst),
+                usize::from(!failed)
+            );
+            let status = lock(&input.status);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                2
+            );
+            assert_eq!(
+                status.command_bytes_dropped,
+                match kind {
+                    "short" => 1,
+                    "closed" => 0,
+                    _ => 2,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_native_error_and_disconnect_end_window() {
+        for failure in [true, false] {
+            let (mut stream, probe) = test_stream();
+            let clock = StopReadClock::new(Instant::now());
+            stream.serial_stop_read = true;
+            stream.read_clock = Some((clock.clone(), vec![Duration::from_millis(1); 8].into()));
+            if failure {
+                stream.fail_read_from = Some(2);
+            } else {
+                stream.close_after_read = Some(2);
+            }
+            probe.give_all(vec![vec![1]; 8]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands
+                .set(vec![vec![Command::Hex(vec![7])]])
+                .unwrap();
+            stop.set(clock.now(), WRITE_OUT_ROOM);
+            let mut input = Worker::new(boxed(stream), WINDOW, stop, true);
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 2);
+            assert_eq!(input.failed.is_some(), failure);
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_full_or_waiting_queues_preserve_flow_policy() {
+        for waiting in [false, true] {
+            let (mut input, probe, clock) =
+                stop_read_input([b"new".to_vec()], [Duration::from_millis(1); 2]);
+            let (mut queue, receiver, _) = command_queue(1);
+            queue.wait = waiting;
+            queue
+                .sender
+                .send(Work::Data(Arc::from(&b"old"[..])))
+                .unwrap_or_else(|_| panic!("queue"));
+            finish_stop_commands(
+                &mut input,
+                std::slice::from_ref(&queue),
+                &None,
+                &mut [0; 16],
+                &clock,
+            );
+            assert_eq!(
+                probe.read_calls.load(Ordering::SeqCst),
+                if waiting { 0 } else { 2 }
+            );
+            assert_eq!(lock(&queue.status).dropped, if waiting { 0 } else { 3 });
+            assert!(matches!(receiver.try_recv(),Ok(Work::Data(bytes)) if &*bytes==b"old"));
+        }
+    }
+
 }
