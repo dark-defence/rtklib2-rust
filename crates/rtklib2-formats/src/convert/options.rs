@@ -57,9 +57,9 @@ impl InputFormat {
     /// KD-CS4: for UBX the text is read word by word (ASCII blanks). `-MULTICODE` is the
     /// only word accepted here. Public UBX [all ephemerides][all] setting does not enable
     /// `-EPHALL` here. Other words of C UBX decoder (`-TADJ=`, `-INVCP`, `-MAX_STD_CP=`,
-    /// `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or
-    /// words, `-EPHALL`, `-GALFNAV`, `-GALINAV`; `src/rcv/ublox.c` lines 316, 351, 415,
-    /// 424, 429, 435, 608, 637, 861, 928, 998) give [`Error::ReceiverOption`] with the
+    /// `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or words, `-EPHALL`,
+    /// `-GALFNAV`, `-GALINAV`; `src/rcv/ublox.c` lines 316, 351, 415, 424,
+    /// 429, 435, 608, 637, 861, 928, 998) give [`Error::ReceiverOption`] with the
     /// reason `not supported`. Any other word, also an option of another decoder and two
     /// options with no blank between them, gives the reason `unknown option`. C finds each
     /// option with `strstr` anywhere in the text and ignores the rest (line 433 and the
