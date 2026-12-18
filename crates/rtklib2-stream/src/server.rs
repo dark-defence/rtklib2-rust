@@ -2619,6 +2619,154 @@ mod tests {
         Box::new(stream)
     }
 
+    fn nmea_settings(cycle: Duration) -> NmeaRequest {
+        NmeaRequest {
+            position_ecef: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
+            cycle,
+        }
+    }
+
+    fn nmea_clock(tick: u32) -> Clock {
+        Clock::manual(
+            Time::from_calendar([2026.0, 12.0, 18.0, 12.0, 34.0, 56.0]).unwrap(),
+            tick,
+        )
+    }
+
+    #[test]
+    fn nmea_schedule_follows_c_ticks() {
+        // Made-up ticks; C initial bias and signed predicate, streamsvr.c:501,545.
+        for (start, cycle, phases) in [
+            (
+                0,
+                1000,
+                vec![
+                    (0, true),
+                    (999, false),
+                    (1000, true),
+                    (1010, false),
+                    (2033, true),
+                    (7000, true),
+                    (7001, false),
+                ],
+            ),
+            (
+                2000,
+                10000,
+                vec![
+                    (2000, false),
+                    (10999, false),
+                    (11000, true),
+                    (20999, false),
+                    (21000, true),
+                ],
+            ),
+            (
+                u32::MAX - 499,
+                1000,
+                vec![
+                    (u32::MAX - 499, true),
+                    (499, false),
+                    (500, true),
+                    (499, false),
+                    (500u32.wrapping_add(1 << 31), false),
+                    (1500, true),
+                ],
+            ),
+        ] {
+            let mut request = NmeaState::new(
+                &nmea_settings(Duration::from_millis(cycle)),
+                nmea_clock(start),
+            )
+            .unwrap()
+            .unwrap();
+            request.start();
+            for (tick, expected) in phases {
+                assert_eq!(
+                    request.sentence(tick).is_some(),
+                    expected,
+                    "start {start}, cycle {cycle}, tick {tick}"
+                );
+                if expected {
+                    assert_eq!(request.last_tick, tick);
+                }
+            }
+        }
+        let clock = nmea_clock(0);
+        let mut request = NmeaState::new(&nmea_settings(NMEA_MIN_CYCLE), clock.clone())
+            .unwrap()
+            .unwrap();
+        request.start();
+        assert!(request.sentence(0).is_some());
+        clock.set(clock.now() + 3600.0);
+        assert_eq!(clock.tick(), 0);
+        assert!(request.sentence(clock.tick()).is_none());
+        clock.advance(1000);
+        let line = request.sentence(clock.tick()).unwrap();
+        assert!(line.starts_with("$GPGGA,133457.00,"), "{line}");
+    }
+
+    #[test]
+    fn nmea_request_has_c_fields_through_start_streams() {
+        // Composition with the separately C-checked writer; no independent C vector.
+        let clock = nmea_clock(42);
+        let position = [-31.8f64.to_radians(), -130.4f64.to_radians(), 123.5];
+        let ecef = rtklib2_core::coord::geodetic_to_ecef(&position);
+        let (input, probe) = test_stream();
+        let (output, out_probe) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.clock = clock.clone();
+        config.nmea = Some(NmeaRequest {
+            position_ecef: ecef,
+            cycle: NMEA_MIN_CYCLE,
+        });
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("first GGA", || {
+            probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let derived = ecef_to_geodetic(&ecef);
+        let expected = gga(&GgaFix::new(
+            clock.now().to_calendar(),
+            derived[0].to_degrees(),
+            derived[1].to_degrees(),
+            derived[2],
+            1,
+            10,
+        ));
+        assert_eq!(probe.written(), expected.as_bytes());
+        assert!(expected.starts_with("$GPGGA,123456.00,"));
+        assert!(
+            expected.contains(",S,")
+                && expected.contains(",W,1,10,1.0,123.500,M,0.000,M,0.0,0000*")
+        );
+        assert_eq!(expected.matches("\r\n").count(), 1);
+        clock.advance(1000);
+        wait_until("second GGA", || {
+            probe.write_calls.load(Ordering::SeqCst) == 2
+        });
+        let status = server.stop();
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        assert!(
+            probe
+                .written()
+                .windows(17)
+                .any(|s| s == b"$GPGGA,123457.00,")
+        );
+        assert_eq!(
+            status.streams[0].command_bytes_written,
+            probe.written_len() as u64
+        );
+        assert_eq!(status.streams[0].bytes_written, 0);
+        assert_eq!(status.streams[1].bytes_written, 0);
+        assert!(out_probe.written().is_empty());
+    }
+
     const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
     const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
 
