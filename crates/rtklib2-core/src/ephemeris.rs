@@ -366,6 +366,13 @@ fn kepler_constants(system: System) -> Option<(f64, f64)> {
 }
 
 impl Ephemeris {
+    /// Whether this is a Galileo F/NAV record: bit 1 or bit 8 of `code` is set.
+    /// Records of other systems return `false`. C uses this set in `cmpeph` and
+    /// `uniqeph` (`src/rtkcmn.c:2964-2966`, `2988-2991`).
+    pub fn is_galileo_fnav(&self) -> bool {
+        self.satellite.system() == System::Galileo && self.code & GALILEO_FNAV_BITS != 0
+    }
+
     /// Satellite clock bias (s) at `time`, without the relativity correction and
     /// without the group delay. `time` is the time by the satellite clock (GPS time).
     ///
@@ -739,19 +746,18 @@ fn compare_ephemeris(a: &Ephemeris, b: &Ephemeris) -> Ordering {
         .cmp(&b.ttr.secs())
         .then_with(|| a.toe.secs().cmp(&b.toe.secs()))
         .then_with(|| a.satellite.cmp(&b.satellite))
-        .then_with(|| galileo_set(a).cmp(&galileo_set(b)))
-}
-
-/// The set of a Galileo record: 1 for F/NAV (bit 1 or bit 8 of `code`), else 0. Every
-/// record of another system gives 0. C: `src/rtkcmn.c:2965` and `2989-2990`.
-fn galileo_set(eph: &Ephemeris) -> u8 {
-    u8::from(eph.satellite.system() == System::Galileo && eph.code & GALILEO_FNAV_BITS != 0)
+        .then_with(|| a.is_galileo_fnav().cmp(&b.is_galileo_fnav()))
 }
 
 /// The key that makes two records duplicates (known difference D11): the satellite, the
 /// whole seconds of `toe`, `iode` and the Galileo set.
-fn duplicate_key(eph: &Ephemeris) -> (Satellite, i64, i32, u8) {
-    (eph.satellite, eph.toe.secs(), eph.iode, galileo_set(eph))
+fn duplicate_key(eph: &Ephemeris) -> (Satellite, i64, i32, bool) {
+    (
+        eph.satellite,
+        eph.toe.secs(),
+        eph.iode,
+        eph.is_galileo_fnav(),
+    )
 }
 
 /// Order of two GLONASS records as C `cmpgeph` (`src/rtkcmn.c:3008-3013`): whole seconds
@@ -2695,6 +2701,33 @@ mod tests {
 
     const INAV: i32 = 517;
     const FNAV: i32 = 258;
+
+    /// Independent bit vectors from C `cmpeph` and `uniqeph`
+    /// (`src/rtkcmn.c:2964-2966`, `2988-2991`).
+    #[test]
+    fn galileo_fnav_classification_uses_either_source_bit() {
+        let time = week_time(0.0);
+        for (satellite, code, expected) in [
+            ("E05", 0, false),
+            ("E05", 2, true),
+            ("E05", 256, true),
+            ("E05", 258, true),
+            ("E05", 1, false),
+            ("E05", 4, false),
+            ("E05", 512, false),
+            ("E05", 517, false),
+            ("G05", 2, false),
+            ("G05", 256, false),
+        ] {
+            let mut record = with_satellite(plain(5, 1, time, time), satellite);
+            record.code = code;
+            assert_eq!(
+                record.is_galileo_fnav(),
+                expected,
+                "{satellite} code {code}"
+            );
+        }
+    }
 
     /// Source `seleph`, `src/ephemeris.c:454-460`: a Galileo record with `toe` equal to
     /// the time or after it is skipped; a record 1 s before is chosen, although the

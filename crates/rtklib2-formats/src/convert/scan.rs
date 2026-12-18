@@ -470,7 +470,7 @@ fn navigation_header(
 /// the C array, from `convert_sbas` as in pass 2 (`src/convrnx.c:1230`).
 #[derive(Default)]
 struct ReplayStore {
-    ephemerides: BTreeMap<(u8, Satellite), Ephemeris>,
+    ephemerides: BTreeMap<(bool, Satellite), Ephemeris>,
     decoder_order: bool,
     glonass: BTreeMap<Satellite, GlonassEphemeris>,
     klobuchar: Option<Klobuchar>,
@@ -486,10 +486,7 @@ impl ReplayStore {
                     return false;
                 }
                 // Primary array before F/NAV (src/rtcm3.c:1369,1374,1450,1455).
-                let set = u8::from(
-                    record.satellite.system() == System::Galileo
-                        && record.code & ((1 << 1) | (1 << 8)) != 0,
-                );
+                let set = record.is_galileo_fnav();
                 self.ephemerides.insert((set, record.satellite), record);
             }
             NavEvent::GlonassEphemeris(record) => {

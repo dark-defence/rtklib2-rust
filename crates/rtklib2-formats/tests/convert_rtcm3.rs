@@ -263,7 +263,7 @@ fn channel_sources_equal_c() {
         ("testglo_head_with1020", vec![(8, 0)]),
         (
             "GMSD7_bdt_head_no_fcn",
-            vec![(13, 0), (14, 0), (15, 0), (17, 0), (18, 0), (23, 0)],
+            vec![(13, 0), (14, 0), (15, 0), (17, 0), (18, 0), (24, 0)],
         ),
     ] {
         let relative = format!("rtcm/{name}.rtcm3");
