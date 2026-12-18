@@ -3919,4 +3919,52 @@ mod tests {
         assert_eq!(lock(&worker.status).dropped, 4);
         assert!(stop.expired(now));
     }
+    #[test]
+    fn command_service_preserves_file_backpressure_and_live_accounting() {
+        for file in [true, false] {
+            let (mut queue, receiver, mut input) = command_queue(1);
+            queue.wait = file;
+            queue
+                .sender
+                .send(Work::Data(Arc::from(&b"QUEUED"[..])))
+                .unwrap_or_else(|_| panic!("queue"));
+            let (stream, probe) = test_stream();
+            probe.give(b"NEW");
+            input.stream = boxed(stream);
+            let mut buffer = [0; 16];
+            command_read(&mut input, std::slice::from_ref(&queue), &None, &mut buffer);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), usize::from(!file));
+            assert_eq!(input.counter.read_bytes, if file { 0 } else { 3 });
+            assert_eq!(lock(&queue.status).dropped, if file { 0 } else { 3 });
+            assert!(matches!(receiver.try_recv(),Ok(Work::Data(bytes)) if &*bytes==b"QUEUED"));
+            if file {
+                assert_eq!(probe.to_read.lock().unwrap().len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn command_late_completion_is_error_at_original_budget() {
+        let (queue, receiver, mut input) = command_queue(1);
+        input.command_limit = Duration::from_millis(20);
+        let now = Instant::now();
+        let mut service = |_: &mut Worker| {
+            if let Ok(Work::Commands(batch, done)) = receiver.try_recv() {
+                let end = *batch.end.lock().unwrap();
+                done.try_send(end).unwrap();
+            }
+        };
+        queue.commands_with(
+            vec![Command::Hex(vec![7])],
+            &mut input,
+            true,
+            &mut service,
+            &mut FakeControlClock::new(now),
+        );
+        assert_eq!(
+            lock(&queue.status).command_error.as_deref(),
+            Some("command failed: command completed after deadline")
+        );
+        assert_eq!(lock(&queue.status).dropped, 0);
+    }
 }
