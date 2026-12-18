@@ -363,8 +363,7 @@ fn write_satellites(
     let rough = |range: f64| round_c(range / msm::RANGE_MS / P2_10).unwrap_or(0) as u32;
     if kind >= 4 {
         for value in satellites {
-            let int = if value.range == 0.0
-                || value.range < 0.0
+            let int = if value.range <= 0.0
                 || value.range > msm::RANGE_MS * f64::from(msm::RANGE_INVALID)
             {
                 msm::RANGE_INVALID
@@ -665,5 +664,27 @@ mod tests {
         );
         assert_eq!(round_c(f64::INFINITY), None);
         assert_eq!(round_c(f64::from(i32::MAX) + 1.0), None);
+    }
+
+    /// C fine rate uses unsigned low bits, including +16384 at exact positive guard
+    /// endpoint (`src/rtcm3e.c:2414-2423`). Signed writer would force its sign bit off.
+    #[test]
+    fn fine_rate_endpoint_keeps_unsigned_low_bits() {
+        use crate::navmsg::bits::get_bitu;
+        const RATE_AT: usize = 15 + 22 + 4 + 1 + 6;
+        for (rate, expected) in [
+            (1.6384, 16384),
+            (1.6383, 16383),
+            (-1.6383, 16385),
+            (0.0, 16384),
+        ] {
+            let mut writer = BitWriter::new();
+            let cell = CellValues {
+                rate,
+                ..CellValues::default()
+            };
+            write_cells(&mut writer, &msm::MSM5, &[cell]);
+            assert_eq!(get_bitu(&writer.into_bytes(), RATE_AT, 15), Some(expected));
+        }
     }
 }
