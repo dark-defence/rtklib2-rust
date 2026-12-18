@@ -10,9 +10,9 @@
 //!   format on an output, and the errors of the configuration check (a fifth
 //!   `-out`, a `-b` that names no output, a `-log` for a file stream or for standard
 //!   input or output, or a command file naming an absent output). C takes argument
-//!   bytes as they are, prints the help
-//!   and exits 0 on an unknown option, an option with no value and a fifth `-out`
-//!   (`app/consapp/str2str/str2str.c` lines 140, 319 and 373), ignores an argument
+//!   bytes as given, prints help and exits 0 on an unknown option, an option with
+//!   no value and a fifth `-out` (`app/consapp/str2str/str2str.c` lines 140, 319 and
+//!   373), ignores an argument
 //!   that does not start with `-` (line 373), exits 1 on a stream path with an
 //!   unknown scheme (lines 200-202, 313 and 320) and leaves the other parts of a path
 //!   to the open of the stream, converts to RTCM 3 or exits 1 on a format on an

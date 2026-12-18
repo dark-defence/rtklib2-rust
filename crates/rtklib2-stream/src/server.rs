@@ -93,9 +93,8 @@
 //!   timeout T (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses.
 //!   Periodic waits cancel on stop. Native calls keep their stream limits. Then
 //!   reads end; each output and log thread, and the input thread for relay back,
-//!   writes the blocks that wait in its
-//!   queue, for at most the write-out time: the timeout of the options (10 s when it
-//!   is `None` or 0), counted from the call of `stop` or from the drop. The time is
+//!   writes queued blocks for at most the write-out time: timeout of the options
+//!   (10 s for `None` or 0), counted from the call of `stop` or drop. The time is
 //!   checked before each block, so its end cuts no block: each block goes to `write`
 //!   whole or not at all, and the part that `write` does not take is added to
 //!   `dropped`, as at any other time. The blocks that still wait at the end of that
@@ -1441,8 +1440,8 @@ impl StreamServer {
     /// Configured start actions follow one empty write and the existing 100 ms
     /// wait, in input/output order. Without start actions, each file or UDP client
     /// output path in `config` gets a write of 0 bytes, as in C (KD-SV8): file swap
-    /// check of `::S` starts with it,
-    /// a time tag file gets its first record, and UDP sends one empty packet. UDP
+    /// check of `::S` starts with it, a time tag file gets its first record, and UDP
+    /// sends one empty packet. UDP
     /// may wait its packet budget; expiry stays usable and loses zero payload bytes
     /// (KD-UDP3 of [`crate::udp`]). The call also waits 100 ms after
     /// the input, after each output and once more, as C, so it takes at least 100 ms
