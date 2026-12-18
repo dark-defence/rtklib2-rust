@@ -3732,4 +3732,91 @@ mod tests {
         assert_eq!(lock(&queue.status).command_bytes_dropped, 9);
         assert_eq!(lock(&queue.status).command_bytes_written, 0);
     }
+
+    #[test]
+    fn command_pending_completion_cancelled_by_stop_without_new_budget() {
+        let (queue, receiver, mut input) = command_queue(1);
+        let now = Instant::now();
+        let mut clock = FakeControlClock::new(now);
+        clock.stop_after_sleep = Some(Arc::clone(&input.stop));
+        queue.commands_with(
+            vec![Command::Wait(Duration::from_secs(3)), Command::Hex(vec![7])],
+            &mut input,
+            false,
+            &mut |_| {},
+            &mut clock,
+        );
+        assert_eq!(clock.now(), ms(now, 10));
+        let (output, probe) = test_stream();
+        let mut output = Worker::new(boxed(output), WINDOW, Arc::clone(&input.stop), false);
+        output.status = Arc::clone(&queue.status);
+        output.work(receiver.try_recv().unwrap());
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(lock(&queue.status).command_bytes_dropped, 1);
+    }
+
+    #[test]
+    fn command_failed_panicked_and_short_workers_complete_control() {
+        for kind in ["failed", "panic", "short"] {
+            let (queue, receiver, mut input) = command_queue(1);
+            let (mut output, probe) = test_stream();
+            output.fail_write = kind == "failed";
+            output.panic_from = (kind == "panic").then_some(1);
+            if kind == "short" {
+                output.take = Take::Half;
+            }
+            let mut output = Worker::new(boxed(output), WINDOW, Arc::clone(&input.stop), false);
+            output.status = Arc::clone(&queue.status);
+            let mut service = |_: &mut Worker| {
+                if let Ok(work) = receiver.try_recv() {
+                    output.work(work);
+                }
+            };
+            queue.commands_with(
+                vec![Command::Text("AB".into()), Command::Text("CD".into())],
+                &mut input,
+                true,
+                &mut service,
+                &mut FakeControlClock::new(Instant::now()),
+            );
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+            let status = lock(&queue.status);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                8
+            );
+            assert!(status.command_error.is_some());
+            assert_eq!(status.bytes_written, 0);
+            assert_eq!(status.dropped, 0);
+        }
+    }
+
+    #[test]
+    fn command_configuration_preserves_no_command_extremes() {
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.timeout = Some(Duration::MAX);
+        assert!(config.check().is_ok());
+        config.commands = vec![None];
+        assert!(matches!(config.check(), Err(Error::CommandCount { .. })));
+        config.options.timeout = None;
+        config.commands = vec![
+            None,
+            Some(command::parse_command_file("START\n@\nSTOP").unwrap()),
+        ];
+        config.cycle = Duration::from_micros(1);
+        assert!(config.check().is_ok());
+        config.commands[1]
+            .as_mut()
+            .unwrap()
+            .periodic
+            .push((Command::Hex(vec![1]), Duration::from_millis(15)));
+        assert!(matches!(config.check(), Err(Error::CommandConfig(_))));
+        config.cycle = Duration::from_millis(10);
+        assert!(config.check().is_ok());
+        assert_eq!(
+            due_commands(config.commands[1].as_ref().unwrap(), 0, config.cycle),
+            [Command::Hex(vec![1])]
+        );
+        assert!(due_commands(config.commands[1].as_ref().unwrap(), 1, config.cycle).is_empty());
+    }
 }
