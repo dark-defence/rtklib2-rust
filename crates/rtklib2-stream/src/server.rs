@@ -2924,6 +2924,79 @@ mod tests {
         assert!(out_probe.written().is_empty());
     }
 
+    #[test]
+    fn nmea_startup_bias_begins_after_start_actions() {
+        let clock = nmea_clock(0);
+        let (mut input, probe) = test_stream();
+        let advanced = clock.clone();
+        input.write_hook = Some(Box::new(move |bytes| {
+            if bytes == b"START\r\n" {
+                advanced.advance(5000);
+            }
+        }));
+        let (output, _) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.options.clock = clock.clone();
+        config.nmea = Some(nmea_settings(Duration::from_secs(10)));
+        config.commands = vec![
+            Some(CommandFile {
+                start: vec![Command::Text("START".into())],
+                ..CommandFile::default()
+            }),
+            None,
+        ];
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("first input phase", || {
+            probe.empty_reads.load(Ordering::SeqCst) > 0
+        });
+        assert_eq!(clock.tick(), 5000);
+        clock.advance(8999);
+        let before = probe.empty_reads.load(Ordering::SeqCst);
+        wait_until("phase before request boundary", || {
+            probe.empty_reads.load(Ordering::SeqCst) > before
+        });
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        clock.advance(1);
+        wait_until("biased request boundary", || {
+            probe.write_calls.load(Ordering::SeqCst) == 3
+        });
+        let _ = server.stop();
+        assert!(probe.written().starts_with(b"START\r\n$GPGGA,123510.00,"));
+    }
+
+    #[test]
+    fn nmea_invalid_caller_config_makes_no_stream_calls() {
+        let (input, probe) = test_stream();
+        let (output, out_probe) = test_stream();
+        probe.panic_state.store(true, Ordering::SeqCst);
+        out_probe.panic_state.store(true, Ordering::SeqCst);
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.nmea = Some(NmeaRequest {
+            position_ecef: [f64::NAN; 3],
+            cycle: NMEA_MIN_CYCLE,
+        });
+        assert!(matches!(
+            StreamServer::start_streams(
+                config,
+                boxed(input),
+                vec![boxed(output)],
+                vec![None, None]
+            ),
+            Err(Error::InvalidNmeaRequest { .. })
+        ));
+        for probe in [probe, out_probe] {
+            assert!(probe.dropped.load(Ordering::SeqCst));
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
     const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
     const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
 
