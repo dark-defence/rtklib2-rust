@@ -174,6 +174,106 @@ fn first_status_line(running: &mut Running) -> String {
     running.line("status line", |line| line.starts_with("20"))
 }
 
+#[test]
+fn nmea_positive_cycle_needs_position() {
+    let dir = TempDir::new("nmea-missing-position");
+    let output = dir.file("out.bin");
+    std::fs::write(&output, b"KEEP").unwrap();
+    let (code, stderr) = run_to_end(&["str2str", "-n", "1000", "-out", &file_text(&output)]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("positive -n needs -p or -px"), "{stderr}");
+    assert_eq!(std::fs::read(output).unwrap(), b"KEEP");
+    assert!(!stderr.contains("stream server start"));
+}
+
+#[test]
+fn nmea_usage_errors_and_help_before_output_open() {
+    let dir = TempDir::new("nmea-usage");
+    for (index, options) in [
+        vec!["-n"],
+        vec!["-n", "-1"],
+        vec!["-n", "1.5"],
+        vec!["-n", "2147483648"],
+        vec!["-n", "99999999999999999999"],
+        vec!["-p"],
+        vec!["-px", "3.125", "4.25"],
+        vec!["-p", "3.125", "NaN", "5.5"],
+        vec!["-px", "inf", "0", "0"],
+        vec!["-n", "1000", "-px", "1e308", "1e308", "1e308"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = dir.file(&format!("out-{index}.bin"));
+        std::fs::write(&output, b"KEEP").unwrap();
+        let text = file_text(&output);
+        let mut args = vec!["str2str", "-out", &text];
+        args.extend(options);
+        let (code, stderr) = run_to_end(&args);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(!stderr.contains("3.125") && !stderr.contains("4.25"));
+        assert!(!stderr.contains("stream server start"));
+        assert_eq!(std::fs::read(&output).unwrap(), b"KEEP");
+    }
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    for text in [
+        "-n  msec",
+        "0 disables",
+        "ellipsoidal height (m)",
+        "-px x y z",
+        "Positive -n needs explicit -p or -px",
+    ] {
+        assert!(help.contains(text), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nmea_loss_summary_at_shutdown_stays_nonfatal() {
+    // Read-only file input takes no control bytes. Final summary must report loss
+    // even when the status interval ends after this run.
+    for (index, options) in [
+        vec!["-n", "1000", "-p", "0", "0", "0"],
+        vec!["-n", "0"],
+        vec!["-px", "0", "0", "0"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = TempDir::new(&format!("nmea-final-{index}"));
+        let input = dir.file("in.bin");
+        let output = dir.file("out.bin");
+        std::fs::write(&input, b"DATA").unwrap();
+        let input_text = file_text(&input);
+        let output_text = file_text(&output);
+        let mut args = vec![
+            "str2str",
+            "-in",
+            &input_text,
+            "-out",
+            &output_text,
+            "-d",
+            "60000",
+        ];
+        args.extend(options);
+        let mut running = Running::start(&args, Stdio::null());
+        first_status_line(&mut running);
+        wait_until("data complete", || file_length(&output) == 4);
+        send_signal(&running, "TERM");
+        let (code, lines) = running.exit();
+        assert_eq!(code, Some(0), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        let summary = &lines[lines.len() - 2];
+        assert_eq!(
+            summary.contains("control bytes dropped:"),
+            index == 0,
+            "{lines:?}"
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"DATA");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn nmea_cli_caster_releases_data_after_gga() {
