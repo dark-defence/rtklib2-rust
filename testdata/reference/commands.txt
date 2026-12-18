@@ -7243,3 +7243,127 @@ Frame ID order:
   10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
   10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
   10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
+
+
+33. MSM encoder reference runs
+
+Source and tools
+  Public inputs only. RTKLIB-EX v2.5.1, commit
+  62d4677ed8425a4e2748c6d390b500d1afb493fc. Program builds and flags: section 10
+  (convbin), section 21 (str2str), section 22 (rnx2rtcm). Existing macOS ARM64
+  programs used without rebuild. All calls use absolute reference/bin paths.
+  Program SHA-256:
+    str2str  b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+    convbin  f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863
+    rnx2rtcm 4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f
+
+  testdata/raw/ubx_20080526.ubx, 262144 bytes:
+    8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
+    Unchanged C test/data/rcvraw input. Source, BSD-2-Clause notice and original
+    convbin run u1: section 19. Copyright (c) 2007-2020, T. Takasu.
+  testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, 2034390 bytes:
+    ba8b8c857f18cb25069b69268bad570f3655860e7a3fa4b27ac9db9c2ab5cad0
+  testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx, 1901070 bytes:
+    f3c38e63e75ee58abdaf0b27eea80267d085864b1a4333042b4a250158ef31a8
+    Unchanged Geoscience Australia STR1 data. Attribution, source URLs, CC BY 4.0
+    terms and unpacking: section 8. Geoscience Australia provides these data
+    without guarantee. History inputs below are changed copies, not received
+    epochs with 64 active cells. Other source fields keep original text precision.
+  testdata/rtcm/testglo.rtcm3, 57931 bytes:
+    71fd42a954536dc001bea7f1e046233daaa1c8f056712571b43c33d010d5ce47
+    Source and terms: section 20. First 1005 at zero-based byte 58, 25 bytes.
+    All 19 copies equal. Preserved whole-frame SHA-256:
+    436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446
+    Station 0, ITRF 0. Signed XYZ integers -38692975138, 34365713345,
+    37173693757 in 0.0001 m units (src/rtcm3.c:460-495).
+
+  Date of runs: 2026-12-18. Each call uses fresh outside-tree inputs and outputs;
+  full stdout/stderr retained outside Git. Only file endpoints. No clock-scheduled
+  station output. str2str waits for 242 complete CRC-valid frames, then receives
+  SIGINT on its own child process. Deadline 30 s; exit 0 required. -msg precedes
+  -out; -d 50 controls status text, not output count. rnx2rtcm reads whole files;
+  no -ts, whose seconds destination is wrong at util/rnx2rtcm/rnx2rtcm.c:303-305.
+
+Stored files
+  Paths below are in testdata/reference/. Sizes are bytes; hashes are SHA-256 of
+  stored copy, including first-run time in each .obs file.
+  msm_cells63_history.rnx 13395 26ac7d0e5973eed6e0fa86b9b0e5117c9ff1796dd732b82be712f9bc3c9d865a
+  msm_cells63_history_1.rtcm3 522 4bbe451767c6b0f041b0eeee7c48be463c44cf61a5cd395855b18df31970fb69
+  msm_cells63_history_4.rtcm3 1350 eb6519e3fc2ccacbd5c0249df3f970674bc88642b99f189d9e634c5df679fcbb
+  msm_cells63_history_7.rtcm3 2214 6f558c4fd0e90fed316b9e12c0ef3fc75c310f5d9cb6985f1d00b3d6a78d923f
+  msm_cells64_history.rnx 13395 d555b52bcace334f9c2ebd0e5b762e5c79a17e608aa438ff8a5477140e270daf
+  msm_str1_1.rtcm3 84613 02f2faac9b9867e0c34139da95909d55260a98b53e53f1fe397fae151949d1d8
+  msm_str1_2.rtcm3 124877 edfdce4a4fa58e7ba2d403969a2aaf7c5921f92c0a238200f24fd9109a56f1ce
+  msm_str1_3.rtcm3 175085 ef1479592e4f4aeeaf7910219dc186c314664df3f2d2a37e77756b24f70cf12d
+  msm_str1_4.rtcm3 201602 3ebd0db9145c21cc2c993906c46547a086f6649ebbc9eb7c2422b9943f9c16d5
+  msm_str1_5.rtcm3 265529 e1736488e71afae994d4983cb4b1dd181dba66ac9ceec3e5e836a04cb82a2101
+  msm_str1_6.rtcm3 258431 e9020cd634845ccee460986b75857304b255bff290da2d77c8712adae14d7a6e
+  msm_str1_7.rtcm3 322476 f77a03aed2b030bd4316b8dd427c41c14bcd4a21e36a408233651ceec3a7a09a
+  msm_ubx_1.rtcm3 13794 35a654c04388d544f03e342f0bc786a6b2023280f4de3525d65e31d2a0a672f9
+  msm_ubx_2.rtcm3 16940 ca64b45ef3207830bd986c4b726d57a42eeec14c0f37a03ef7a8e7f044b44f06
+  msm_ubx_3.rtcm3 21054 d6a99accf929b77926731ced95154223b2042d7676fbd0fa0930b6cfa8ac3577
+  msm_ubx_4.rtcm3 24926 0721fe6e1bd19e97cdc6614bcbd674b48d2a5d181ccff9c768180bb9ef204c4a
+  msm_ubx_4_304.obs 128589 12d9a205f34809e9fd3ebd6c38a35cd6d241163f93eeec7d2159b9c0349335d8
+  msm_ubx_5.rtcm3 33880 a1b9df22a9f147cf436c4505b5e0cacc41feaade65a045bb08b372bf1b0c5480
+  msm_ubx_6.rtcm3 29524 2bfbed54902d0bbd57af7e5655274ca2b03ae627a5e5ce6eeaedafe44f55423d
+  msm_ubx_7.rtcm3 38478 dd15d8cbc931f72a340637ced868ac2059eb95199baf72cc285fc9c90af475d0
+  msm_ubx_7_304.obs 163437 f23a34537ec3a3275885a91403750c0e9470c0e4d819719429c607d0f0f5f30b
+  msm_ubx_station0_4.rtcm3 24926 b5bf1726f37b123cfcaaa96795db6d670c4cb24cb072ef1d6840e9cfbd86babf
+  msm_ubx_station0_7.rtcm3 38478 4d3acbfcb134414ae7cb4236b6172c2346fbdc3371ea14d3743848b32b17973f
+
+Normal byte runs
+  msm_ubx_1.rtcm3 through msm_ubx_7.rtcm3: GPS numbers 1071 through 1077,
+  station 611, IODS 0. Each file has 242 ordered frames and 2178 GPS records,
+  one 1C signal (MSM ID 2). Max 9 GPS satellites, rectangle/active count 9.
+  Source contains 242 RXM-RAW frames and 842 RXM-SFRB frames, with no bad UBX
+  checksum. It has 2178 GPS and 484 SBAS records; max 11 total records per epoch.
+  Final incomplete UBX frame: 18 of 50 bytes at offset 262126, excluded. It is
+  RXM-RAW, not RAWX. GPS: two missing phases, no missing P/D/SNR, no nonfinite
+  field. Original GPS LLI low two-bit counts: 0=2147, 2=27, 3=4.
+
+  msm_str1_1.rtcm3 through msm_str1_7.rtcm3: numbers 1070+k, 1080+k, 1090+k,
+  1110+k, 1120+k, in that requested order, station 611. All seven kinds keep
+  same ordered masks and pieces: 817 frames per kind, 120 epochs per system.
+  Each valid source satellite occurs once in its system's pieces. IODS is source
+  epoch index 1..120 modulo 8, not one increment per frame. Intermediate split
+  pieces have sync 1; each system's last piece has sync 1 except BeiDou, sync 0.
+  Max piece rectangle 60; max active 53. Max source records/epoch 58, or 57 after
+  existing C BeiDou PRN limit 50. No input exceeds caller limit 96. C56 has 120
+  source records outside that limit; 120 NavIC records lie outside requested
+  five-system output. Neither is a lost supported MSM cell.
+
+  System  frames/kind split epochs/kind active cells/kind union MSM signal IDs
+  GPS     217         97                6491              2 4 10 16 23 31
+  GLONASS 120         0                 4425              2 3 8 9 15
+  Galileo 120         0                 4064              2 11 15 19 23
+  QZSS    120         0                 3120              2 6 16 23 26 31
+  BeiDou  240         120               8700              2 8 14 23 25 31
+
+  Each epoch has distinct coded source counts G/R/E/J/C = 6/5/5/6/6. GPS split
+  epochs have unsplit union rectangles 66 or 72; BeiDou 96, 102 or 108. First
+  piece: 10 satellites, 6 signals, width 60. Remaining piece recomputes masks;
+  BeiDou has 6..8 satellites and 5 signals in its last piece. Real source has no
+  GPS alias code of 1Y/1M/1N/2D/2Y/2M/2N and no unmapped coded field. GLONASS
+  channels from resulting MSM7 info: R01=1, R02=-4, R03=5, R09=-2, R14=-7,
+  R15=0, R16=-1, R17=4, R18=-3, R19=3, R24=2. No unknown FCN field. These are
+  measured output; input channel state comes from ordered source navigation,
+  not from these expected bytes. rnx2rtcm seeds each PRN's last sorted nav entry
+  (util/rnx2rtcm/rnx2rtcm.c:219-227); header FCN is fallback.
+
+  Raw header-field blanks, before source-slot projection and after C PRN limit:
+  System  P     L     D     SNR   phase LLI low two bits (0 / 1)
+  GPS     1579  1616  1473  1579  6706 / 19
+  GLONASS 1210  1279  1210  1210  5597 / 38
+  Galileo 536   630   536   536   4595 / 5
+  QZSS    1200  1200  1200  1200  4320 / 0
+  BeiDou  3576  4002  3576  3576  12255 / 21
+  No nonfinite source number. Blank counts count header fields, not wire cells.
+  C retains code only through its pseudorange branch (src/rinex.c:914-925).
+
+  No normal run reaches active 64 or sparse rectangle 64. Recorded GMSD7 and its
+  BDT copy from section 20 each have 1028 complete MSM7 frames, max rectangle 48,
+  max active 28, no split. Final 302 of 368 bytes excluded. Neither is a fresh
+  encoder byte oracle: original clock fields, offsets and lock history differ.
+  Named unhit cases: RAWX, unknown GLONASS FCN, GPS aliases, unmapped codes,
+  more than 96 source records, nonfinite measurements, overflow endpoints and
+  rounding ties. Boundary cases below are labeled derivatives.
