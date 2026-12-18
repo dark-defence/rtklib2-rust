@@ -2633,6 +2633,99 @@ mod tests {
         )
     }
 
+    fn set_nmea(worker: &mut Worker, clock: Clock, cycle: Duration) {
+        worker.nmea = NmeaState::new(&nmea_settings(cycle), clock).unwrap();
+        worker.nmea.as_mut().unwrap().start();
+    }
+
+    #[test]
+    fn nmea_control_counts_short_zero_and_error() {
+        // Made-up writer faults: each request owns one attempt, never a tail retry.
+        for take in [Take::All, Take::Nothing, Take::Half] {
+            let (mut stream, probe) = test_stream();
+            stream.take = take;
+            let mut worker =
+                Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+            let clock = nmea_clock(0);
+            set_nmea(&mut worker, clock.clone(), NMEA_MIN_CYCLE);
+            worker.request(Some(0));
+            let length = gga(&GgaFix::new(
+                clock.now().to_calendar(),
+                0.0,
+                0.0,
+                0.0,
+                1,
+                10,
+            ))
+            .len() as u64;
+            let written = probe.written_len() as u64;
+            let status = lock(&worker.status).clone();
+            assert_eq!(status.command_bytes_written, written);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                length
+            );
+            assert_eq!(
+                (status.bytes_written, status.dropped, status.rate_bps),
+                (0, 0, 0)
+            );
+            assert!(worker.failed.is_none() && status.command_error.is_none());
+            let text = ServerStatus {
+                streams: vec![status],
+                logs: vec![None],
+            }
+            .message_text();
+            assert_eq!(text.contains("control bytes dropped:"), written != length);
+            worker.request(Some(1));
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+            clock.advance(1000);
+            worker.request(Some(1000));
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+            let status = lock(&worker.status);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                2 * length
+            );
+        }
+        for panic in [false, true] {
+            let (mut stream, probe) = test_stream();
+            stream.fail_write = !panic;
+            stream.panic_from = panic.then_some(1);
+            let mut worker =
+                Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+            let clock = nmea_clock(0);
+            set_nmea(&mut worker, clock.clone(), NMEA_MIN_CYCLE);
+            worker.request(Some(0));
+            let first = worker.failed.clone();
+            assert!(first.is_some());
+            let length = lock(&worker.status).command_bytes_dropped;
+            assert!(length > 0);
+            worker.request(Some(1000));
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(worker.failed, first);
+            assert_eq!(lock(&worker.status).command_bytes_dropped, 2 * length);
+            assert!(lock(&worker.status).command_error.is_some());
+        }
+    }
+
+    #[test]
+    fn nmea_stops_without_an_extra_request() {
+        let (input, probe) = test_stream();
+        let stop = Arc::new(StopSignal::default());
+        let mut worker = Worker::new(boxed(input), WINDOW, stop.clone(), true);
+        set_nmea(&mut worker, nmea_clock(0), NMEA_MIN_CYCLE);
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        let end = *stop.end.get().unwrap();
+        worker.request(Some(0));
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(lock(&worker.status).command_bytes_dropped, 0);
+        assert_eq!(
+            worker.nmea.as_ref().unwrap().last_tick,
+            0u32.wrapping_sub(1000)
+        );
+        assert_eq!(*stop.end.get().unwrap(), end);
+    }
+
     #[test]
     fn nmea_schedule_follows_c_ticks() {
         // Made-up ticks; C initial bias and signed predicate, streamsvr.c:501,545.
