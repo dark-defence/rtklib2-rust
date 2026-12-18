@@ -2650,7 +2650,7 @@ mod tests {
         // Made-up writer faults: each request owns one attempt, never a tail retry.
         for take in [Take::All, Take::Nothing, Take::Half] {
             let (mut stream, probe) = test_stream();
-            stream.take = take;
+            stream.takes = [take, Take::All].into();
             let mut worker =
                 Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
             let clock = nmea_clock(0);
@@ -2689,6 +2689,7 @@ mod tests {
             worker.request(Some(1000));
             assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
             let status = lock(&worker.status);
+            assert_eq!(status.command_bytes_written, written + length);
             assert_eq!(
                 status.command_bytes_written + status.command_bytes_dropped,
                 2 * length
@@ -4880,6 +4881,101 @@ mod tests {
         assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
         assert_eq!(lock(&input.status).command_bytes_written, 1);
         assert_eq!(lock(&input.status).command_bytes_dropped, 1);
+    }
+
+    #[test]
+    fn nmea_success_cannot_enable_serial_read_without_own_stop_success() {
+        for (actions, expected_reads) in [
+            (Vec::new(), 0),
+            (vec![Command::Wait(Duration::ZERO)], 1),
+            (vec![Command::Hex(vec![7])], 1),
+        ] {
+            let (mut stream, probe) = test_stream();
+            stream.serial_stop_read = true;
+            stream.takes = [Take::All, Take::Nothing].into();
+            probe.give_all(vec![vec![1]; 4]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands.set(vec![actions]).unwrap();
+            let mut input = Worker::new(boxed(stream), WINDOW, stop.clone(), true);
+            set_nmea(&mut input, nmea_clock(0), NMEA_MIN_CYCLE);
+            input.request(Some(0));
+            assert!(lock(&input.status).command_bytes_written > 0);
+            stop.set(Instant::now(), WRITE_OUT_ROOM);
+            finish_stop_commands(
+                &mut input,
+                &[],
+                &None,
+                &mut [0; 16],
+                &StopReadClock::new(Instant::now()),
+            );
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+        }
+    }
+
+    #[test]
+    fn nmea_loss_does_not_suppress_fresh_serial_stop_success() {
+        let (mut stream, probe) = test_stream();
+        stream.serial_stop_read = true;
+        stream.takes = [Take::Nothing, Take::All].into();
+        probe.give_all(vec![vec![1]; 3]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        let mut input = Worker::new(boxed(stream), WINDOW, stop.clone(), true);
+        let clock = nmea_clock(0);
+        set_nmea(&mut input, clock.clone(), NMEA_MIN_CYCLE);
+        input.request(Some(0));
+        let loss = lock(&input.status).command_bytes_dropped;
+        assert!(loss > 0 && lock(&input.status).command_error.is_none());
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        let end = *stop.end.get().unwrap();
+        finish_stop_commands(
+            &mut input,
+            &[],
+            &None,
+            &mut [0; 16],
+            &StopReadClock::new(Instant::now()),
+        );
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(lock(&input.status).command_bytes_written, 1);
+        assert_eq!(lock(&input.status).command_bytes_dropped, loss);
+        clock.advance(1000);
+        input.request(Some(clock.tick()));
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(*stop.end.get().unwrap(), end);
+    }
+
+    #[test]
+    fn nmea_native_failure_prevents_stop_write_and_read() {
+        let (mut stream, probe) = test_stream();
+        stream.serial_stop_read = true;
+        stream.fail_write = true;
+        probe.give_all(vec![vec![1]; 3]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        let mut input = Worker::new(boxed(stream), WINDOW, stop.clone(), true);
+        set_nmea(&mut input, nmea_clock(0), NMEA_MIN_CYCLE);
+        input.request(Some(0));
+        let first = input.failed.clone();
+        assert!(first.is_some());
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        finish_stop_commands(
+            &mut input,
+            &[],
+            &None,
+            &mut [0; 16],
+            &StopReadClock::new(Instant::now()),
+        );
+        input.request(Some(1000));
+        assert_eq!(input.failed, first);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
