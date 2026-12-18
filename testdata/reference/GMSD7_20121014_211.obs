@@ -1,0 +1,16 @@
+     2.11           OBSERVATION DATA    M: Mixed            RINEX VERSION / TYPE
+CONVBIN EX 2.5.1                        20261218 115455 UTC PGM / RUN BY / DATE 
+format: RTCM 3                                              COMMENT             
+log: testdata/rtcm/GMSD7_20121014.rtcm3                     COMMENT             
+0611                                                        MARKER NAME         
+                                                            MARKER NUMBER       
+                                                            OBSERVER / AGENCY   
+                    TRIMBLE NETR9                           REC # / TYPE / VERS 
+                                                            ANT # / TYPE        
+        0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
+        0.0000        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+     1     1                                                WAVELENGTH FACT L1/2
+     0                                                      # / TYPES OF OBSERV 
+  2012    10    13    23    59   58.0000000     GPS         TIME OF FIRST OBS   
+  2012    10    14    00    04   14.0000000     GPS         TIME OF LAST OBS    
+                                                            END OF HEADER       
