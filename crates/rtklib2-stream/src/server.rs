@@ -89,35 +89,40 @@
 //!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
 //! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
 //!   ordinary live-input reads during output-command completion and one poll after its
-//!   own stop commands, with no ACK wait or guarantee. Control enqueue gets timeout T
-//!   (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses. Periodic
-//!   waits cancel on stop. Native calls keep their stream limits. Then reads end; each
-//!   output and log thread, and the input thread for relay back, writes queued blocks
-//!   for at most the write-out time: timeout of the options (10 s for `None` or 0),
-//!   counted from the call of `stop` or drop. The time is checked before each block,
-//!   so its end cuts no block: each block goes to `write` whole or not at all, and the
-//!   part that `write` does not take is added to `dropped`, as at any other time. The
-//!   blocks that still wait at the end of that time are not written, and their length
-//!   is added to `dropped`. A call that runs at the stop or at the end of that time
-//!   ends with the time limit of its stream, so the stop can take longer: a TCP server
-//!   `write` waits up to the timeout for each client that took a part of the block
-//!   (KD-TC4 of [`crate::tcp`]), so up to 32 times the timeout; a TCP or NTRIP client
-//!   may first look up the host name, with no time limit, and connect, up to the
-//!   timeout (KD-TC2 of [`crate::tcp`]); a serial port writes while the device takes
-//!   bytes and gives up after 3 s in which it takes none (KD-S2 of [`crate::stream`]),
-//!   so one block at a low rate can take far longer than 3 s; a file and standard
-//!   output have no limit. Outside command phase, a block read after stop is not
-//!   written, and its length is added to `dropped`. No output is read back after the
-//!   stop. C writes each block that it reads to every output and to the log before it
-//!   reads the next one (`src/streamsvr.c` lines 507-519), so no block waits at its
-//!   stop. C writes no input block that it reads after the stop (line 507), but in
-//!   that last pass it still reads back from each output and writes those bytes at
-//!   once (lines 527-539 do not check the stop). C waits for its one thread with no
-//!   limit (`strsvrstop`, line 751); on Windows it waits at most 10 s and goes on
-//!   (line 748). An in-flight UDP write keeps its original packet deadline. A queued
-//!   block started before write-out expiry may use its full packet budget and end
-//!   after that expiry; a block already expired gets no UDP write (KD-UDP3 of
-//!   [`crate::udp`]).
+//!   own stop commands. A live input that opts in to serial stop reads and completes
+//!   a stop batch successfully with wire bytes takes its final reads after output stop
+//!   batches. These reads end at the first no-data result or after one existing 10 ms
+//!   poll budget, clipped to the original stop deadline. Positive reads do not renew
+//!   the budget; a read already in flight may take one more short poll. File/stdin
+//!   backpressure still prevents speculative reads. There is no ACK wait or guarantee.
+//!   Control enqueue gets timeout T (10 s for disabled timeout); completion gets T
+//!   plus WAIT/BRATE pauses. Periodic waits cancel on stop. Native calls keep their
+//!   stream limits. Then reads end; each output and log thread, and the input thread
+//!   for relay back, writes queued blocks for at most the write-out time: timeout of
+//!   the options (10 s for `None` or 0), counted from the call of `stop` or drop. The
+//!   time is checked before each block, so its end cuts no block: each block goes to
+//!   `write` whole or not at all, and the part that `write` does not take is added to
+//!   `dropped`, as at any other time. The blocks that still wait at the end of that
+//!   time are not written, and their length is added to `dropped`. A call that runs at
+//!   the stop or at the end of that time ends with the time limit of its stream, so
+//!   the stop can take longer: a TCP server `write` waits up to the timeout for each
+//!   client that took a part of the block (KD-TC4 of [`crate::tcp`]), so up to 32
+//!   times the timeout; a TCP or NTRIP client may first look up the host name, with no
+//!   time limit, and connect, up to the timeout (KD-TC2 of [`crate::tcp`]); a serial
+//!   port writes while the device takes bytes and gives up after 3 s in which it takes
+//!   none (KD-S2 of [`crate::stream`]), so one block at a low rate can take far longer
+//!   than 3 s; a file and standard output have no limit. Outside command phase, a
+//!   block read after stop is not written, and its length is added to `dropped`. No
+//!   output is read back after the stop. C writes each block that it reads to every
+//!   output and to the log before it reads the next one (`src/streamsvr.c` lines
+//!   507-519), so no block waits at its stop. C writes no input block that it reads
+//!   after the stop (line 507), but in that last pass it still reads back from each
+//!   output and writes those bytes at once (lines 527-539 do not check the stop). C
+//!   waits for its one thread with no limit (`strsvrstop`, line 751); on Windows it
+//!   waits at most 10 s and goes on (line 748). An in-flight UDP write keeps its
+//!   original packet deadline. A queued block started before write-out expiry may use
+//!   its full packet budget and end after that expiry; a block already expired gets no
+//!   UDP write (KD-UDP3 of [`crate::udp`]).
 //! - KD-SV5: byte counts and rates are `u64` and do not wrap. C keeps them in
 //!   `uint32_t` (`src/rtklib.h` lines 1283-1284) and gives them as `int` (`strsum`,
 //!   `src/stream.c` lines 3088-3096).
@@ -172,7 +177,7 @@ use crate::Error;
 use crate::file::{FileId, file_id, open_name, tag_name};
 use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
-use crate::stream::{ByteStream, StreamOptions, StreamState, open_stream_at};
+use crate::stream::{ByteStream, POLL_TIME, StreamOptions, StreamState, open_stream_at};
 
 /// Server cycle, 10 ms (`opts[4]`, `app/consapp/str2str/str2str.c` line 295).
 pub(crate) const DEFAULT_CYCLE: Duration = Duration::from_millis(10);
@@ -703,9 +708,9 @@ fn record_command(status: &SharedStatus, report: &CommandReport) {
     }
 }
 
-fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
+fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) -> bool {
     if actions.is_empty() {
-        return;
+        return false;
     }
     let end = match command_deadline(Instant::now(), worker.command_limit, actions) {
         Ok(end) => end,
@@ -719,7 +724,7 @@ fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
                     error: Some(error),
                 },
             );
-            return;
+            return false;
         }
     };
     let stop = Arc::clone(&worker.stop);
@@ -727,7 +732,7 @@ fn execute_local(worker: &mut Worker, actions: &[Command], stopping: bool) {
         control_wait(&mut SystemControlClock, duration, end, || {
             !stopping && stop.is_set()
         })
-    });
+    })
 }
 
 fn due_commands(plan: &CommandFile, phase: u128, cycle: Duration) -> Vec<Command> {
@@ -739,15 +744,45 @@ fn due_commands(plan: &CommandFile, phase: u128, cycle: Duration) -> Vec<Command
 }
 
 /// One ordinary input poll, without a new protocol frame or ACK delay.
-fn command_read(worker: &mut Worker, outputs: &[Queue], log: &Option<Queue>, buffer: &mut [u8]) {
+fn command_read(
+    worker: &mut Worker,
+    outputs: &[Queue],
+    log: &Option<Queue>,
+    buffer: &mut [u8],
+) -> usize {
     // File/stdin retain backpressure: no speculative read may enter a full FIFO
     // while this input worker waits for that output's command completion.
     if outputs.iter().any(|queue| queue.wait) {
-        return;
+        return 0;
     }
     let count = worker.read(buffer);
     if count > 0 {
         hand_out(outputs.iter().chain(log), &buffer[..count], false);
+    }
+    count
+}
+
+/// Final serial input window. Positive traffic never extends either bound.
+fn serial_stop_read(
+    worker: &mut Worker,
+    outputs: &[Queue],
+    log: &Option<Queue>,
+    buffer: &mut [u8],
+    clock: &impl ControlClock,
+) {
+    if !worker.connected() {
+        return;
+    }
+    let started = clock.now();
+    let mut now = started;
+    loop {
+        if worker.stop.expired(now) || now.saturating_duration_since(started) >= POLL_TIME {
+            break;
+        }
+        if command_read(worker, outputs, log, buffer) == 0 || !worker.connected() {
+            break;
+        }
+        now = clock.now();
     }
 }
 
@@ -1071,7 +1106,7 @@ impl Worker {
         &mut self,
         commands: &[Command],
         control: impl FnMut(Duration) -> Result<(), Error>,
-    ) {
+    ) -> bool {
         let mut report = CommandReport::new(commands);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
@@ -1087,8 +1122,10 @@ impl Worker {
         if report.stream_failed {
             self.failed = report.error.as_ref().map(ToString::to_string);
         }
+        let sent = report.error.is_none() && report.bytes_dropped == 0 && report.bytes_written > 0;
         record_command(&self.status, &report);
         self.publish();
+        sent
     }
 
     fn work(&mut self, work: Work) {
@@ -1272,21 +1309,38 @@ fn input_loop(
         }
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
     }
+    finish_stop_commands(worker, &outputs, &log, &mut buffer, &SystemControlClock);
+}
+
+fn finish_stop_commands(
+    worker: &mut Worker,
+    outputs: &[Queue],
+    log: &Option<Queue>,
+    buffer: &mut [u8],
+    clock: &impl ControlClock,
+) {
     // Input worker remains sole stream owner. Stop commands precede final data
     // draining; its deadline still starts at the API request, never here.
     if worker.stop.control.load(Ordering::Acquire) {
         let stops = worker.stop.commands.get().cloned().unwrap_or_default();
         let own = stops.first().cloned().unwrap_or_default();
-        execute_local(worker, &own, true);
-        if !own.is_empty() {
-            command_read(worker, &outputs, &log, &mut buffer);
+        let sent = execute_local(worker, &own, true);
+        let serial = sent
+            && !outputs.iter().any(|queue| queue.wait)
+            && worker.stream.supports_serial_stop_read()
+            && worker.connected();
+        if !own.is_empty() && !serial {
+            command_read(worker, outputs, log, buffer);
         }
         for (index, queue) in outputs.iter().enumerate() {
             let actions = stops.get(index + 1).cloned().unwrap_or_default();
             // Read only ordinary input while an output completes its stop batch.
             queue.commands(actions, worker, true, |worker| {
-                command_read(worker, &outputs, &log, &mut buffer)
+                command_read(worker, outputs, log, buffer);
             });
+        }
+        if serial {
+            serial_stop_read(worker, outputs, log, buffer, clock);
         }
         worker.stop.drained.store(true, Ordering::Release);
     }
@@ -2194,6 +2248,10 @@ mod tests {
         gate: Option<(usize, Arc<Gate>)>,
         /// Each `read` waits until the gate is open.
         read_gate: Option<Arc<Gate>>,
+        serial_stop_read: bool,
+        read_clock: Option<(StopReadClock, VecDeque<Duration>)>,
+        fail_read_from: Option<usize>,
+        close_after_read: Option<usize>,
     }
 
     /// A gate that a test holds closed to make `write` wait.
@@ -2232,8 +2290,21 @@ mod tests {
     }
 
     impl ByteStream for TestStream {
+        fn supports_serial_stop_read(&self) -> bool {
+            self.serial_stop_read
+        }
+
         fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
-            self.probe.read_calls.fetch_add(1, Ordering::SeqCst);
+            let call = self.probe.read_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some((clock, steps)) = &mut self.read_clock {
+                clock.advance(steps.pop_front().unwrap_or_default());
+            }
+            if self.fail_read_from.is_some_and(|first| call >= first) {
+                return Err(std::io::Error::other("test read failure").into());
+            }
+            if self.close_after_read.is_some_and(|last| call >= last) {
+                *self.probe.state.lock().unwrap() = Some(StreamState::Closed);
+            }
             self.probe.events.lock().unwrap().push('r');
             self.probe.read_sizes.lock().unwrap().push(buffer.len());
             if let Some(gate) = &self.read_gate {
@@ -2310,6 +2381,10 @@ mod tests {
             panic_from: None,
             gate: None,
             read_gate: None,
+            serial_stop_read: false,
+            read_clock: None,
+            fail_read_from: None,
+            close_after_read: None,
         };
         (stream, probe)
     }
@@ -4081,5 +4156,494 @@ mod tests {
         execute_local(&mut worker, &[Command::Text("C".into())], true);
         assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
         assert_eq!(lock(&worker.status).command_bytes_dropped, 6);
+    }
+    #[derive(Clone)]
+    struct StopReadClock(Arc<Mutex<Instant>>);
+    impl StopReadClock {
+        fn new(time: Instant) -> Self {
+            Self(Arc::new(Mutex::new(time)))
+        }
+        fn advance(&self, duration: Duration) {
+            *self.0.lock().unwrap() += duration;
+        }
+    }
+    impl ControlClock for StopReadClock {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+        fn sleep(&mut self, _: Duration) {
+            panic!("stop receive does not sleep");
+        }
+    }
+
+    fn stop_read_input(
+        chunks: impl IntoIterator<Item = Vec<u8>>,
+        steps: impl IntoIterator<Item = Duration>,
+    ) -> (Worker, Arc<Probe>, StopReadClock) {
+        let (mut stream, probe) = test_stream();
+        let clock = StopReadClock::new(Instant::now());
+        stream.serial_stop_read = true;
+        stream.read_clock = Some((clock.clone(), steps.into_iter().collect()));
+        probe.give_all(chunks);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(clock.now(), WRITE_OUT_ROOM);
+        (Worker::new(boxed(stream), WINDOW, stop, true), probe, clock)
+    }
+
+    fn collect_stop_data(
+        queue: &Queue,
+        receiver: &Receiver<Work>,
+        stop: &Arc<StopSignal>,
+    ) -> (Worker, Arc<Probe>) {
+        let (stream, probe) = test_stream();
+        let mut worker = Worker::new(boxed(stream), WINDOW, Arc::clone(stop), false);
+        worker.status = Arc::clone(&queue.status);
+        for item in receiver.try_iter() {
+            worker.work(item);
+        }
+        (worker, probe)
+    }
+
+    #[test]
+    fn serial_stop_read_captures_split_input_until_no_data() {
+        // Opt-in policy: made-up ordinary chunks, split bytes, then no data.
+        let (mut input, probe, clock) = stop_read_input(
+            [b"other".to_vec(), b"la".to_vec(), b"ter".to_vec()],
+            [Duration::from_millis(1); 4],
+        );
+        let (output, received, _) = command_queue(QUEUE_BLOCKS);
+        let (log, logged, _) = command_queue(QUEUE_BLOCKS);
+        let log = Some(log);
+        let mut buffer = [0; 32];
+        finish_stop_commands(
+            &mut input,
+            std::slice::from_ref(&output),
+            &log,
+            &mut buffer,
+            &clock,
+        );
+        let (out, out_probe) = collect_stop_data(&output, &received, &input.stop);
+        let (log_worker, log_probe) =
+            collect_stop_data(log.as_ref().unwrap(), &logged, &input.stop);
+        assert_eq!(out_probe.written(), b"otherlater");
+        assert_eq!(log_probe.written(), b"otherlater");
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(input.counter.read_bytes, 10);
+        assert_eq!(lock(&out.status).bytes_written, 10);
+        assert_eq!(lock(&log_worker.status).bytes_written, 10);
+        assert_eq!(lock(&log_worker.status).command_bytes_written, 0);
+        assert_eq!(lock(&input.status).command_bytes_written, 1);
+        assert_eq!(lock(&input.status).command_bytes_dropped, 0);
+        assert!(input.stop.draining());
+        drop(out);
+        drop(log_worker);
+        drop(input);
+        assert!(probe.dropped.load(Ordering::SeqCst));
+        assert!(out_probe.dropped.load(Ordering::SeqCst));
+        assert!(log_probe.dropped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn serial_stop_read_budget_never_renews_and_zero_ends_it() {
+        for (step, available, expected_reads) in [(POLL_TIME / 4, 32, 4), (Duration::ZERO, 0, 1)] {
+            let (mut input, probe, clock) =
+                stop_read_input(vec![vec![1]; available], vec![step; available + 1]);
+            let start = clock.now();
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+            assert_eq!(
+                clock.now().duration_since(start),
+                if available == 0 {
+                    Duration::ZERO
+                } else {
+                    POLL_TIME
+                }
+            );
+        }
+        // Two legal short reads cross the window; a third may not begin.
+        let (mut input, probe, clock) = stop_read_input(vec![vec![1]; 8], [POLL_TIME * 3 / 4; 8]);
+        finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn serial_stop_read_uses_original_deadline_without_grace() {
+        for (limit, expected_reads) in [(Duration::ZERO, 0), (POLL_TIME / 4, 3)] {
+            let (mut input, probe, clock) =
+                stop_read_input(vec![vec![1]; 32], [Duration::from_millis(1); 32]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands
+                .set(vec![vec![Command::Hex(vec![7])]])
+                .unwrap();
+            stop.set(clock.now(), limit);
+            input.stop = stop;
+            let end = *input.stop.end.get().unwrap();
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+            assert_eq!(*input.stop.end.get().unwrap(), end);
+        }
+        let (mut input, probe, clock) = stop_read_input(vec![vec![1]; 4], [POLL_TIME; 4]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(clock.now(), POLL_TIME / 2);
+        input.stop = stop;
+        finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn serial_stop_read_no_commands_no_wire_and_default_policy() {
+        for (commands, expected_reads) in [
+            (Vec::new(), 0),
+            (vec![Command::Hex(Vec::new())], 1),
+            (vec![Command::Wait(Duration::ZERO)], 1),
+        ] {
+            let (mut input, probe, clock) =
+                stop_read_input(vec![vec![1]; 8], [Duration::from_millis(1); 8]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands.set(vec![commands]).unwrap();
+            stop.set(clock.now(), WRITE_OUT_ROOM);
+            input.stop = stop;
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+        }
+        let (mut stream, probe) = test_stream();
+        stream.serial_stop_read = false;
+        probe.give_all(vec![vec![1]; 8]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        let mut input = Worker::new(boxed(stream), WINDOW, stop, true);
+        finish_stop_commands(
+            &mut input,
+            &[],
+            &None,
+            &mut [0; 16],
+            &StopReadClock::new(Instant::now()),
+        );
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn serial_stop_read_fresh_success_ignores_latched_error() {
+        let (mut input, probe, clock) =
+            stop_read_input(vec![vec![1]; 3], [Duration::from_millis(1); 4]);
+        assert!(
+            !input.command(&[Command::Hex(vec![8])], |_| Err(Error::CommandExecution(
+                "cancelled"
+            )))
+        );
+        assert!(lock(&input.status).command_error.is_some());
+        finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(lock(&input.status).command_bytes_written, 1);
+        assert_eq!(lock(&input.status).command_bytes_dropped, 1);
+    }
+
+    #[test]
+    fn serial_stop_read_fresh_result_rejects_failed_batches() {
+        for kind in [
+            "short", "native", "panic", "cancel", "invalid", "wait", "baud", "empty",
+        ] {
+            let (mut stream, probe) = test_stream();
+            if kind == "short" {
+                stream.take = Take::Half;
+            }
+            stream.fail_write = kind == "native";
+            stream.panic_from = (kind == "panic").then_some(1);
+            let mut worker =
+                Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+            let actions = match kind {
+                "invalid" => vec![Command::Baudrate(1)],
+                "wait" => vec![Command::Wait(Duration::ZERO)],
+                "baud" => vec![Command::Baudrate(9600)],
+                "empty" => vec![Command::Hex(Vec::new())],
+                _ => vec![Command::Hex(vec![1, 2])],
+            };
+            let sent = worker.command(&actions, |_| {
+                if kind == "cancel" {
+                    Err(Error::CommandExecution("cancelled"))
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(!sent, "{kind}");
+            if kind == "native" || kind == "panic" {
+                assert_eq!(worker.read(&mut [0; 8]), 0);
+                assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_failed_stop_keeps_only_the_old_poll() {
+        for kind in ["short", "native", "panic", "invalid", "deadline", "closed"] {
+            let (mut stream, probe) = test_stream();
+            stream.serial_stop_read = true;
+            if kind == "short" {
+                stream.take = Take::Half;
+            }
+            stream.fail_write = kind == "native";
+            stream.panic_from = (kind == "panic").then_some(1);
+            if kind == "closed" {
+                *probe.state.lock().unwrap() = Some(StreamState::Closed);
+            }
+            probe.give_all(vec![vec![1]; 8]);
+            let mut actions = vec![Command::Hex(vec![7, 8])];
+            if kind == "invalid" {
+                actions.insert(0, Command::Baudrate(1));
+            }
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands.set(vec![actions]).unwrap();
+            stop.set(Instant::now(), WRITE_OUT_ROOM);
+            let mut input = Worker::new(boxed(stream), WINDOW, stop, true);
+            if kind == "deadline" {
+                input.command_limit = Duration::ZERO;
+            }
+            finish_stop_commands(
+                &mut input,
+                &[],
+                &None,
+                &mut [0; 16],
+                &StopReadClock::new(Instant::now()),
+            );
+            let failed = kind == "native" || kind == "panic";
+            assert_eq!(
+                probe.read_calls.load(Ordering::SeqCst),
+                usize::from(!failed)
+            );
+            let status = lock(&input.status);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                2
+            );
+            assert_eq!(
+                status.command_bytes_dropped,
+                match kind {
+                    "short" => 1,
+                    "closed" => 0,
+                    _ => 2,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_native_error_and_disconnect_end_window() {
+        for failure in [true, false] {
+            let (mut stream, probe) = test_stream();
+            let clock = StopReadClock::new(Instant::now());
+            stream.serial_stop_read = true;
+            stream.read_clock = Some((clock.clone(), vec![Duration::from_millis(1); 8].into()));
+            if failure {
+                stream.fail_read_from = Some(2);
+            } else {
+                stream.close_after_read = Some(2);
+            }
+            probe.give_all(vec![vec![1]; 8]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands
+                .set(vec![vec![Command::Hex(vec![7])]])
+                .unwrap();
+            stop.set(clock.now(), WRITE_OUT_ROOM);
+            let mut input = Worker::new(boxed(stream), WINDOW, stop, true);
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 2);
+            assert_eq!(input.failed.is_some(), failure);
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_full_or_waiting_queues_preserve_flow_policy() {
+        for waiting in [false, true] {
+            let (mut input, probe, clock) =
+                stop_read_input([b"new".to_vec()], [Duration::from_millis(1); 2]);
+            let (mut queue, receiver, _) = command_queue(1);
+            queue.wait = waiting;
+            queue
+                .sender
+                .send(Work::Data(Arc::from(&b"old"[..])))
+                .unwrap_or_else(|_| panic!("queue"));
+            finish_stop_commands(
+                &mut input,
+                std::slice::from_ref(&queue),
+                &None,
+                &mut [0; 16],
+                &clock,
+            );
+            assert_eq!(
+                probe.read_calls.load(Ordering::SeqCst),
+                if waiting { 0 } else { 2 }
+            );
+            assert_eq!(lock(&queue.status).dropped, if waiting { 0 } else { 3 });
+            assert!(matches!(receiver.try_recv(),Ok(Work::Data(bytes)) if &*bytes==b"old"));
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_waits_for_output_stops_despite_output_failure() {
+        struct AfterStopsClock {
+            clock: StopReadClock,
+            order: Arc<Mutex<Vec<usize>>>,
+            input: Arc<Probe>,
+            supplied: AtomicBool,
+        }
+        impl ControlClock for AfterStopsClock {
+            fn now(&self) -> Instant {
+                assert_eq!(*self.order.lock().unwrap(), [0, 1]);
+                if !self.supplied.swap(true, Ordering::SeqCst) {
+                    self.input
+                        .give_all([b"other".to_vec(), b"la".to_vec(), b"ter".to_vec()]);
+                }
+                self.clock.now()
+            }
+            fn sleep(&mut self, _: Duration) {
+                panic!("stop receive does not sleep");
+            }
+        }
+        let (mut input, probe, clock) = stop_read_input([], [Duration::from_millis(1); 64]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![
+                vec![Command::Hex(vec![7])],
+                vec![Command::Hex(vec![8])],
+                vec![Command::Hex(vec![9])],
+            ])
+            .unwrap();
+        stop.set(clock.now(), WRITE_OUT_ROOM);
+        input.stop = Arc::clone(&stop);
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut outputs = Vec::new();
+        let mut handles = Vec::new();
+        for index in 0..2 {
+            let (queue, receiver, _) = command_queue(QUEUE_BLOCKS);
+            let (mut stream, out_probe) = test_stream();
+            stream.fail_write = index == 0;
+            let mut worker = Worker::new(boxed(stream), WINDOW, Arc::clone(&stop), false);
+            worker.status = Arc::clone(&queue.status);
+            let order = Arc::clone(&order);
+            let input_probe = Arc::clone(&probe);
+            handles.push(std::thread::spawn(move || {
+                for work in receiver {
+                    if matches!(work, Work::Commands(..)) {
+                        assert_eq!(input_probe.written(), [7]);
+                        order.lock().unwrap().push(index);
+                    }
+                    worker.work(work);
+                }
+                (worker, out_probe)
+            }));
+            outputs.push(queue);
+        }
+        let clock = AfterStopsClock {
+            clock,
+            order,
+            input: Arc::clone(&probe),
+            supplied: AtomicBool::new(false),
+        };
+        finish_stop_commands(&mut input, &outputs, &None, &mut [0; 32], &clock);
+        assert_eq!(input.counter.read_bytes, 10);
+        assert!(clock.supplied.load(Ordering::SeqCst));
+        drop(outputs);
+        for (index, handle) in handles.into_iter().enumerate() {
+            let (worker, out_probe) = handle.join().unwrap();
+            let status = lock(&worker.status);
+            assert_eq!(status.bytes_written + status.dropped, 10);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                1
+            );
+            if index == 0 {
+                assert_eq!(status.dropped, 10);
+                assert!(status.command_error.is_some());
+            } else {
+                assert_eq!(out_probe.written(), b"\x09otherlater");
+                assert!(status.command_error.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_full_and_disconnected_logs_count_each_byte_once() {
+        for disconnected in [false, true] {
+            let (mut input, _, clock) =
+                stop_read_input([b"new".to_vec()], [Duration::from_millis(1); 2]);
+            let (output, received, _) = command_queue(QUEUE_BLOCKS);
+            let (log, logged, _) = command_queue(1);
+            let logged = if disconnected {
+                drop(logged);
+                None
+            } else {
+                log.sender
+                    .send(Work::Data(Arc::from(&b"old"[..])))
+                    .unwrap_or_else(|_| panic!("queue"));
+                Some(logged)
+            };
+            let log = Some(log);
+            finish_stop_commands(
+                &mut input,
+                std::slice::from_ref(&output),
+                &log,
+                &mut [0; 16],
+                &clock,
+            );
+            let (out, probe) = collect_stop_data(&output, &received, &input.stop);
+            assert_eq!(probe.written(), b"new");
+            assert_eq!(lock(&out.status).bytes_written, input.counter.read_bytes);
+            assert_eq!(lock(&log.as_ref().unwrap().status).dropped, 3);
+            assert_eq!(lock(&input.status).command_bytes_written, 1);
+            if let Some(logged) = logged {
+                assert!(matches!(logged.try_recv(),Ok(Work::Data(bytes)) if &*bytes==b"old"));
+            }
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_late_data_gets_no_new_write_out_grace() {
+        let (mut input, probe, clock) = stop_read_input([b"late".to_vec()], [POLL_TIME]);
+        // Put both fake receive bounds before real time, so delivery is expired.
+        *clock.0.lock().unwrap() -= WRITE_OUT_ROOM;
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(clock.now(), POLL_TIME / 2);
+        input.stop = stop;
+        let end = *input.stop.end.get().unwrap();
+        let (output, received, _) = command_queue(QUEUE_BLOCKS);
+        let (log, logged, _) = command_queue(QUEUE_BLOCKS);
+        let log = Some(log);
+        finish_stop_commands(
+            &mut input,
+            std::slice::from_ref(&output),
+            &log,
+            &mut [0; 16],
+            &clock,
+        );
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*input.stop.end.get().unwrap(), end);
+        for (queue, receiver) in [(&output, &received), (log.as_ref().unwrap(), &logged)] {
+            let (worker, sink) = collect_stop_data(queue, receiver, &input.stop);
+            assert!(sink.written().is_empty());
+            assert_eq!(lock(&worker.status).dropped, input.counter.read_bytes);
+            assert_eq!(lock(&worker.status).bytes_written, 0);
+            assert_eq!(lock(&worker.status).command_bytes_dropped, 0);
+        }
     }
 }
