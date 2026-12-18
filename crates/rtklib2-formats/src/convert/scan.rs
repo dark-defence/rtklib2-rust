@@ -119,6 +119,8 @@ struct Collected {
     /// For each input: whether a message passed the time tests (`mask`,
     /// `src/convrnx.c:777`).
     with_data: Vec<bool>,
+    /// Required source suffixes for both replays, separate from header metadata.
+    replay_offsets: Vec<Option<u64>>,
     /// The input and the time of each epoch that has satellites and comes before the stop
     /// of the pass. Pass 2 sees these epochs.
     epochs: Vec<(usize, Time)>,
@@ -226,6 +228,7 @@ fn collect(
         seen: Vec::new(),
         codes: BTreeSet::new(),
         with_data: vec![false; inputs.len()],
+        replay_offsets: vec![None; inputs.len()],
         epochs: Vec::new(),
         glonass_table: [0; GLONASS_SLOTS],
         ephemeris_channels: [None; GLONASS_SLOTS],
@@ -242,7 +245,7 @@ fn collect(
         }
     }
     for (index, input) in inputs.iter().enumerate() {
-        stream.open(*input)?;
+        stream.open(*input, index, 0)?;
         while let Some(events) = stream.next()? {
             let time = stream.time();
             for event in &events {
@@ -273,6 +276,19 @@ fn collect(
                 break;
             }
             collected.with_data[index] = true;
+            collected.replay_offsets[index] = Some(0);
+            if let Some((origin, offset)) = stream.frame_origin() {
+                for (i, start) in collected
+                    .replay_offsets
+                    .iter_mut()
+                    .enumerate()
+                    .take(index)
+                    .skip(origin)
+                {
+                    let needed = if i == origin { offset } else { 0 };
+                    *start = Some(start.map_or(needed, |old| old.min(needed)));
+                }
+            }
             for event in &events {
                 if let RawEvent::Epoch(epoch) = event {
                     collected.take_epoch(epoch, &options.systems, format);
@@ -502,10 +518,11 @@ fn approx_position(
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
     for (index, input) in inputs.iter().enumerate() {
-        if !collected.with_data[index] {
+        let Some(offset) = replay_offset(&collected.with_data, &collected.replay_offsets, index)
+        else {
             continue;
-        }
-        stream.open(*input)?;
+        };
+        stream.open(*input, index, offset)?;
         while let Some(events) = stream.next()? {
             if reached_end(stream.time(), options.end, options.tolerance) {
                 stream.stop();
@@ -575,6 +592,7 @@ pub struct ScanResult {
     first_time: Option<Time>,
     /// For each input: whether pass 1 found data in it (C `mask`).
     pub(super) with_data: Vec<bool>,
+    replay_offsets: Vec<Option<u64>>,
     /// C `obs.flag` 5 at the end of pass 1: the last UBX-TIM-TM2 message had a new falling
     /// edge. Pass 2 starts with it, as `init_raw` does not reset the flag
     /// (`src/rcvraw.c:1351-1356`, `src/convrnx.c:1371-1372`).
@@ -584,6 +602,11 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
+    /// Required replay suffix; complete-frame inputs keep original whole-file policy.
+    pub(super) fn replay_offset(&self, index: usize) -> Option<u64> {
+        replay_offset(&self.with_data, &self.replay_offsets, index)
+    }
+
     /// The codes that the data have for each system of the options, with the kinds seen
     /// for each code, in the order of first sight (C `codes` and `types` of `scan_file`,
     /// `src/convrnx.c:756-802`): the epochs in order, the satellites in the order of the
@@ -647,7 +670,8 @@ impl ScanResult {
 /// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
 /// (`input_ubxf` gives -2, `src/rcv/ublox.c:1475`, `1480`, `1488`; loop
 /// `src/convrnx.c:774`) with the data read so far, and goes on with the next input. With
-/// inputs that can be read the results are the same. The errors of [`select_obs_types`].
+/// readable inputs, framing differs as KD-CI2 of [`crate::convert`] and KD-UF1 of
+/// [`crate::ubx`] state. The errors of [`select_obs_types`].
 pub fn scan(
     inputs: &[&dyn ConvertInput],
     format: InputFormat,
@@ -704,9 +728,19 @@ pub fn scan(
         format,
         first_time: collected.first_time,
         with_data: collected.with_data,
+        replay_offsets: collected.replay_offsets,
         time_mark_pending: collected.time_mark_pending,
         half_cycles: collected.half_cycles,
     })
+}
+
+/// One selection rule for approximate-position replay and pass 2.
+fn replay_offset(with_data: &[bool], offsets: &[Option<u64>], index: usize) -> Option<u64> {
+    if with_data.get(index).copied().unwrap_or(false) {
+        Some(0)
+    } else {
+        offsets.get(index).copied().flatten()
+    }
 }
 
 #[cfg(test)]
@@ -794,6 +828,217 @@ mod tests {
 
         fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
             Ok(Box::new(self.0.as_slice()))
+        }
+    }
+
+    #[test]
+    fn fragment_replay_keeps_metadata_mask_and_exact_suffix() {
+        use super::super::input::tests::epoch_frame;
+        use crate::ubx::Message;
+        use crate::ubx::nav_time::{NavTimeGps, tests::payload as nav_payload};
+
+        let frame = epoch_frame();
+        let pieces = [
+            Bytes(frame[..1].to_vec()),
+            Bytes(Vec::new()),
+            Bytes(frame[1..4].to_vec()),
+            Bytes(frame[4..].to_vec()),
+        ];
+        let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
+        let options = ConvertOptions::default();
+        let result = collect(&inputs, InputFormat::Ubx, &options).unwrap();
+        assert_eq!(result.with_data, [false, false, false, true]);
+        assert_eq!(result.replay_offsets, [Some(0); 4]);
+        assert_eq!(result.epochs[0].0, 3, "epoch belongs to discovery input");
+
+        // NAV time has no event but ends preceding search span; it is before -ts.
+        // NAV-TIMEGPS flags 3: src/rcv/ublox.c:581-584.
+        let nav = Frame::new(
+            NavTimeGps::CLASS,
+            NavTimeGps::ID,
+            nav_payload(10_000, 0, 2000, 3, 16),
+        )
+        .unwrap()
+        .to_bytes();
+        let first = Bytes([nav.clone(), frame[..4].to_vec()].concat());
+        let tail = Bytes(frame[4..].to_vec());
+        let mut options = options;
+        options.start = Some(Time::from_gps_week(2000, 345_600.0).unwrap());
+        let result = collect(&[&first, &tail], InputFormat::Ubx, &options).unwrap();
+        assert_eq!(result.with_data, [false, true]);
+        assert_eq!(result.replay_offsets, [Some(nav.len() as u64), Some(0)]);
+        let seed = options.start.map(|start| start - 1.0);
+        let mut replay = InputStream::new(InputFormat::Ubx, &options);
+        replay.set_time(seed);
+        let offset = replay_offset(&result.with_data, &result.replay_offsets, 0).unwrap();
+        replay.open(&first, 0, offset).unwrap();
+        assert!(
+            replay.next().unwrap().is_none(),
+            "skipped zero-event NAV stays excluded"
+        );
+        assert_eq!(
+            replay.decoder().time(),
+            seed,
+            "prefix cannot set decoder time"
+        );
+    }
+
+    #[test]
+    fn both_replays_reopen_first_and_middle_fragments() {
+        use super::super::input::tests::epoch_frame;
+        use super::super::write::{RinexOutputs, write_rinex};
+        use std::{cell::Cell, io};
+
+        struct ReopenInput {
+            bytes: Bytes,
+            opens: Cell<usize>,
+            fail_on: usize,
+        }
+        impl ConvertInput for ReopenInput {
+            fn name(&self) -> &str {
+                "read-only-fragment"
+            }
+            fn open(&self) -> io::Result<Box<dyn io::Read + '_>> {
+                self.opens.set(self.opens.get() + 1);
+                if self.opens.get() == self.fail_on {
+                    return Err(io::Error::other("fragment reopen failure"));
+                }
+                self.bytes.open()
+            }
+        }
+        let frame = epoch_frame();
+        for target in [0, 1] {
+            for supplied_position in [false, true] {
+                let pieces: Vec<_> = [&frame[..1], &frame[1..4], &frame[4..]]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, bytes)| ReopenInput {
+                        bytes: Bytes(bytes.to_vec()),
+                        opens: Cell::new(0),
+                        fail_on: if i == target { 2 } else { usize::MAX },
+                    })
+                    .collect();
+                let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
+                let mut options = ConvertOptions::default();
+                options.header.approx_position = supplied_position.then_some([1.0; 3]);
+                let result = scan(&inputs, InputFormat::Ubx, &options);
+                if supplied_position {
+                    let result = result.unwrap();
+                    assert_eq!(pieces[target].opens.get(), 1, "approximation skipped");
+                    let mut outputs = RinexOutputs::new();
+                    assert!(matches!(
+                        write_rinex(&inputs, &result, &mut outputs),
+                        Err(Error::Io(_))
+                    ));
+                } else {
+                    assert!(
+                        matches!(result, Err(Error::Io(_))),
+                        "approximation reopens fragment"
+                    );
+                }
+                assert_eq!(pieces[target].opens.get(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_candidate_discovery_replays_earlier_buffered_frames() {
+        use super::super::input::tests::{read_input, rejected_candidate};
+        use super::super::write::{RinexOutputs, write_rinex};
+        use crate::rinex::read_obs;
+
+        let (bytes, _) = rejected_candidate();
+        let cut = bytes.len() - 1;
+        for chunk in [1, bytes.len()] {
+            let first = read_input(bytes[..cut].to_vec(), chunk);
+            let tail = read_input(bytes[cut..].to_vec(), chunk);
+            let inputs: [&dyn ConvertInput; 2] = [&first, &tail];
+            let options = ConvertOptions::default();
+            let collected = collect(&inputs, InputFormat::Ubx, &options).unwrap();
+            assert_eq!(collected.with_data, [false, true]);
+            assert_eq!(collected.replay_offsets, [Some(0), Some(0)]);
+            assert_eq!(
+                collected.epochs[0].0, 1,
+                "discovery input owns earlier inner epoch"
+            );
+            let result = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+            let mut output = Vec::new();
+            let mut outputs = RinexOutputs::new();
+            outputs.observation = Some(&mut output);
+            let counts = write_rinex(&inputs, &result, &mut outputs).unwrap();
+            drop(outputs);
+            let parsed = read_obs(output.as_slice()).unwrap();
+            assert_eq!(counts.observation, 1);
+            assert_eq!(parsed.epochs.len(), 1);
+            assert_eq!(parsed.epochs[0].time.to_gps_week(), (2000, 345_600.0));
+        }
+    }
+
+    #[test]
+    fn pass_two_stops_after_empty_event_frame_before_next_read() {
+        use super::super::input::tests::{Bytes, epoch_frame, read_input};
+        use super::super::write::{RinexOutputs, write_rinex};
+
+        let options = ConvertOptions::default();
+        let original = Bytes(epoch_frame());
+        let mut result = scan(&[&original], InputFormat::Ubx, &options).unwrap();
+        // Seeded stream time reaches stop already; unknown valid poll has no event.
+        // C checks stop for every message call (src/convrnx.c:1405-1408).
+        result.options.end = result.first_time;
+        let poll = Frame::poll(0x0a, 0x04).to_bytes();
+        let mut input = read_input(poll.clone(), poll.len());
+        input.error_after = Some(poll.len());
+        let counts = write_rinex(&[&input], &result, &mut RinexOutputs::new()).unwrap();
+        assert_eq!(counts.observation, 0, "stop before faulting next read");
+    }
+
+    #[test]
+    fn fragment_replay_preserves_handover_equal_times_and_interval() {
+        use super::super::write::{RinexOutputs, write_rinex};
+        use crate::rinex::read_obs;
+        use crate::ubx::{Message, rawx::Rawx};
+
+        // C refuses only time < previous - tolerance, retaining equal times, then
+        // screens interval (src/convrnx.c:1050-1057). Input times are whole seconds.
+        let frame = |tow| {
+            let mut message = rawx(1, vec![meas(0, 5)]);
+            message.rcv_tow_s = tow;
+            Frame::new(Rawx::CLASS, Rawx::ID, payload(&message))
+                .unwrap()
+                .to_bytes()
+        };
+        let base = 345_600.0;
+        let a = frame(base);
+        let b = frame(base + 1.0);
+        let first = Bytes([a.clone(), b.clone()].concat());
+        let middle = Bytes(a[..4].to_vec());
+        let last = Bytes([a[4..].to_vec(), b, frame(base + 2.0)].concat());
+        let inputs: [&dyn ConvertInput; 3] = [&first, &middle, &last];
+        for (interval, seconds) in [
+            (None, vec![0.0, 1.0, 1.0, 2.0]),
+            (Some(2.0), vec![0.0, 2.0]),
+        ] {
+            let mut options = ConvertOptions {
+                interval,
+                ..ConvertOptions::default()
+            };
+            options.header.approx_position = Some([1.0; 3]);
+            let scan = scan(&inputs, InputFormat::Ubx, &options).unwrap();
+            let mut bytes = Vec::new();
+            let mut outputs = RinexOutputs::new();
+            outputs.observation = Some(&mut bytes);
+            let counts = write_rinex(&inputs, &scan, &mut outputs).unwrap();
+            drop(outputs);
+            let parsed = read_obs(bytes.as_slice()).unwrap();
+            let times: Vec<_> = parsed
+                .epochs
+                .iter()
+                .map(|e| e.time.to_gps_week().1 - base)
+                .collect();
+            assert_eq!(times, seconds);
+            assert_eq!(counts.observation, seconds.len());
+            assert_eq!(scan.obs_header.first, parsed.epochs.first().unwrap().time);
+            assert_eq!(scan.obs_header.last, parsed.epochs.last().unwrap().time);
         }
     }
 

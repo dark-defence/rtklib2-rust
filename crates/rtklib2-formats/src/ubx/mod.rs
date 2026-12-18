@@ -26,6 +26,14 @@
 //! `rxm_raw`, `rxm_sfrb`, `nav_time` and `tim`; each module documents the messages
 //! that it decodes.
 //!
+//! - KD-UF1: after length above [`MAX_PAYLOAD`] or wrong checksum, [`FrameReader`]
+//!   searches one byte after rejected first sync byte. C discards six header bytes
+//!   after length failure, and whole candidate before checksum rejection
+//!   (`src/rcv/ublox.c:1447-1458`, `1480-1492`, `1374-1377`). Shared byte decoder,
+//!   converter and session can retain checksum-valid frames inside rejected bytes.
+//!   An incomplete candidate within limit still waits for declared length. Damaged
+//!   payload is not repaired.
+//!
 //! ```
 //! use rtklib2_formats::ubx::{Frame, FrameReader};
 //!

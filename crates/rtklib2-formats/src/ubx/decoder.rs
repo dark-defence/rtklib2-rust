@@ -45,9 +45,9 @@
 //! # C and the known differences
 //!
 //! C: `input_ubxf` (`src/rcv/ublox.c:1466`) syncs on the frame start, reads the frame and
-//! calls `decode_ubx`; [`FrameReader`] does this work on the bytes. The GLONASS channel
-//! comes from the RAWX messages (`src/rcv/ublox.c:472-474`), see
-//! [`RawxDecoder::glonass_channel`].
+//! calls `decode_ubx`; [`FrameReader`] does this work on bytes, with rejected-frame
+//! search difference KD-UF1 of [`crate::ubx`]. GLONASS channel comes from RAWX messages
+//! (`src/rcv/ublox.c:472-474`), see [`RawxDecoder::glonass_channel`].
 //!
 //! * KD-UD1 SFRBX or RXM-SFRB (GPS or SBAS) before the first time (an epoch of RAWX or
 //!   RXM-RAW, or a NAV-SOL or NAV-TIMEGPS message with a valid time) waits (KD-UD2),

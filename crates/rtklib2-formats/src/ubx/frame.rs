@@ -188,11 +188,8 @@ pub struct ReaderStats {
 /// an error and no input makes a panic.
 ///
 /// A frame starts at 0xb5 0x62. After a length above [`MAX_PAYLOAD`] or a wrong
-/// checksum the reader searches again from the byte after the 0xb5. The C reader
-/// drops the 6 header bytes after a length error (`input_ubx`, `src/rcv/ublox.c:1447-1451`,
-/// then `sync_ubx`, 1397-1401, needs a new 0xb5 0x62) and the whole frame after a
-/// checksum error (`decode_ubx`, `src/rcv/ublox.c:1374-1377`). This is a deliberate
-/// difference: a good frame inside the bytes of a false start is not lost.
+/// checksum the reader searches again from the byte after the 0xb5: KD-UF1 of
+/// [`crate::ubx`]. A checksum-valid frame inside rejected bytes can be retained.
 ///
 /// A false start with a length that is not above [`MAX_PAYLOAD`] holds the reader
 /// until that many bytes have come, as in C.
@@ -276,6 +273,11 @@ impl FrameReader {
     /// The counters of the reader.
     pub fn stats(&self) -> ReaderStats {
         self.stats
+    }
+
+    /// Bytes after the last returned frame or skipped byte.
+    pub(crate) fn unread_len(&self) -> usize {
+        self.buf.len() - self.start
     }
 
     /// Drops `count` bytes that are not part of a frame.
@@ -682,8 +684,7 @@ mod tests {
     }
 
     /// A frame with a wrong checksum whose payload holds a good frame: the reader
-    /// returns the good frame (deliberate difference from C, which drops the whole
-    /// frame).
+    /// returns good frame (KD-UF1 of `crate::ubx`; C drops whole candidate).
     #[test]
     fn bad_checksum_frame_that_holds_a_good_frame() {
         let inner = Frame::poll(0x0a, 0x04);
@@ -734,6 +735,29 @@ mod tests {
         let stats = reader.stats();
         assert_eq!((stats.too_long, stats.skipped_bytes), (1, 6));
         assert_eq!(stats.bad_checksums, 0);
+    }
+
+    /// MON-VER poll bytes: UBX-22008968 R01 3.2, 3.4, 3.5.2. False start's length
+    /// is 0x62b5: genuine sync lies within rejected header (KD-UF1 of `crate::ubx`).
+    #[test]
+    fn overlong_header_overlaps_a_valid_poll() {
+        let poll = [0xb5, 0x62, 0x0a, 0x04, 0, 0, 0x0e, 0x34];
+        let bytes = [&[0xb5, 0x62, 1, 2][..], &poll].concat();
+        for chunk in [1, 3, bytes.len()] {
+            let mut reader = FrameReader::new();
+            let mut frames = Vec::new();
+            for piece in bytes.chunks(chunk) {
+                reader.push(piece);
+                frames.extend(stream_frames(&mut reader));
+            }
+            assert_eq!(frames, [Frame::poll(0x0a, 0x04)]);
+            let stats = reader.stats();
+            assert_eq!(
+                (stats.frames, stats.too_long, stats.bad_checksums),
+                (1, 1, 0)
+            );
+            assert_eq!(stats.skipped_bytes, 4);
+        }
     }
 
     // Source: 3.2 and 3.5.2 (a poll has an empty payload); the rustdoc of

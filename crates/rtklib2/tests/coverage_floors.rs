@@ -26,14 +26,15 @@
 //!
 //! Update mode: with `RTKLIB2_UPDATE_COVERAGE_FLOORS=1` the test first rewrites the file
 //! (sorted). It stops and writes nothing when the old file has a hit of C1 to C3. A new
-//! source file gets `none` and the note `new`; a gone file loses its row. With lcov
-//! files: a spread (highest minus lowest measured value over the files) above the slack
-//! of the crate gives `none` and the note `timing`; no record or no lines gives `none`
-//! and the note `no lines`; else the floor is the lowest measured value minus the slack,
-//! rounded down, at least 0, and never lower than the old number (note `measured` for a
-//! first number). A row that has a number keeps it in the first two cases and a line is
-//! printed; with no lines C5 then fails. So the tool never lowers a floor: a lower floor
-//! is a hand edit. Then the rules run on the new file.
+//! source file gets `none` and the note `new`; a gone file loses its row. Each removed
+//! numbered row prints its path and old floor. With lcov files: a spread (highest minus
+//! lowest measured value over the files) above the slack of the crate gives `none` and
+//! the note `timing`; no record or no lines gives `none` and the note `no lines`; else
+//! the floor is the lowest measured value minus the slack, rounded down, at least 0,
+//! and never lower than the old number (note `measured` for a first number). A row that
+//! has a number keeps it in the first two cases and a line is printed; with no lines
+//! C5 then fails. So the tool never lowers a floor: a lower floor is a hand edit. Then
+//! the rules run on the new file.
 //!
 //! A floor says that a line ran under some test, not that a test checked its result.
 //! The percent of a file counts the lines of its own unit tests too. Only Linux on
@@ -427,13 +428,24 @@ fn updated_row(
     }
 }
 
-/// The new rows for the source files `files`, sorted by path. Rows of gone files drop.
+/// New rows for source files `files`, sorted by path. Gone rows drop; each removed
+/// numbered row logs its path and old floor.
 fn update_rows(
     old: &[Row],
     files: &[String],
     runs: Option<&[Vec<Record>]>,
     log: &mut Vec<String>,
 ) -> Vec<Row> {
+    for row in old {
+        if let Some(floor) = row.floor
+            && !files.contains(&row.path)
+        {
+            log.push(format!(
+                "{}: source removed, previous floor {floor}",
+                row.path
+            ));
+        }
+    }
     files
         .iter()
         .map(|path| updated_row(old.iter().find(|row| &row.path == path), path, runs, log))
@@ -762,23 +774,36 @@ fn measure_below_floor_is_a_hit() {
 fn rows_for_new_and_gone_files() {
     let old = vec![
         row("crates/a/src/gone.rs", Some(5)),
+        none_row("crates/a/src/gone_none.rs", NOTE_NEW),
+        row("crates/a/src/gone_zero.rs", Some(0)),
         row("crates/a/src/kept.rs", Some(7)),
     ];
     let files = vec![
         "crates/a/src/kept.rs".to_string(),
         "crates/a/src/new.rs".to_string(),
     ];
-    let mut log = Vec::new();
-    let rows = update_rows(&old, &files, None, &mut log);
-    assert_eq!(rows[0].floor, Some(7));
-    assert_eq!((rows[1].floor, rows[1].note.as_str()), (None, NOTE_NEW));
-    assert_eq!(rows.len(), 2);
-    let text = render(&rows);
-    assert_eq!(
-        text,
-        "path\tfloor\tnote\ncrates/a/src/kept.rs\t7\tmeasured\ncrates/a/src/new.rs\tnone\tnew\n"
-    );
-    assert!(check_form(&text).is_empty());
+    let runs = [vec![
+        record("/w/crates/a/src/kept.rs", 100, 8),
+        record("/w/crates/a/src/new.rs", 100, 3),
+    ]];
+    let expected_text = [
+        "path\tfloor\tnote\ncrates/a/src/kept.rs\t7\tmeasured\ncrates/a/src/new.rs\tnone\tnew\n",
+        "path\tfloor\tnote\ncrates/a/src/kept.rs\t7\tmeasured\ncrates/a/src/new.rs\t2\tmeasured\n",
+    ];
+    let mut logs = Vec::new();
+    for (runs, expected) in [None, Some(runs.as_slice())].into_iter().zip(expected_text) {
+        let mut log = Vec::new();
+        let rows = update_rows(&old, &files, runs, &mut log);
+        let text = render(&rows);
+        assert_eq!(text, expected);
+        assert!(check_form(&text).is_empty());
+        logs.push(log);
+    }
+    let expected_log = vec![
+        "crates/a/src/gone.rs: source removed, previous floor 5",
+        "crates/a/src/gone_zero.rs: source removed, previous floor 0",
+    ];
+    assert_eq!(logs, [expected_log.clone(), expected_log]);
 }
 
 #[test]
