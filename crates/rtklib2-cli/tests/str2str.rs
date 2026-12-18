@@ -70,6 +70,7 @@ struct Running {
     lines: Receiver<String>,
     /// Lines that `line` took.
     seen: Vec<String>,
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Running {
@@ -85,7 +86,7 @@ impl Running {
             .unwrap();
         let stderr = child.stderr.take().unwrap();
         let (sender, lines) = channel();
-        std::thread::spawn(move || {
+        let stderr_reader = std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if sender.send(line).is_err() {
                     return;
@@ -96,6 +97,7 @@ impl Running {
             child,
             lines,
             seen: Vec::new(),
+            stderr_reader: Some(stderr_reader),
         }
     }
 
@@ -138,6 +140,7 @@ impl Running {
                 Err(RecvTimeoutError::Timeout) => panic!("deadline: end of standard error"),
             }
         }
+        self.stderr_reader.take().unwrap().join().unwrap();
         (status.code(), lines)
     }
 }
@@ -146,6 +149,9 @@ impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(reader) = self.stderr_reader.take() {
+            let _ = reader.join();
+        }
     }
 }
 
@@ -466,4 +472,157 @@ fn replay_with_time_tag_to_keyword_file() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(names, ["o_200805260559.ubx"]);
+}
+
+fn udp_peer() -> std::net::UdpSocket {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(DEADLINE)).unwrap();
+    socket
+}
+
+/// IPv4 UDP payload ceiling, RFC 8085 section 1.
+const MAX_IPV4_UDP_PAYLOAD: usize = 65_507;
+/// Default C/Rust stream block (`app/consapp/str2str/str2str.c` line 295).
+const DEFAULT_UDP_BLOCK_SIZE: usize = 32_768;
+
+fn udp_payload(length: usize) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"))
+        .unwrap()[..length]
+        .to_vec()
+}
+
+#[cfg(unix)]
+fn udp_stop(running: &mut Running) {
+    send_signal(running, "INT");
+    let (code, lines) = running.exit();
+    assert_eq!(code, Some(0), "{lines:?}");
+    assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+}
+
+#[test]
+fn udp_help_and_wrong_direction_errors() {
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    assert!(help.contains("udpsvr://[addr]:port (only in)"));
+    assert!(help.contains("numeric IPv4"));
+    assert!(help.contains("127.0.0.1"));
+    assert!(help.contains("udpcli://addr:port (only out)"));
+    assert!(help.contains("ntrip client"));
+    for (flag, text, error) in [
+        (
+            "-in",
+            "udpcli://127.0.0.1:9",
+            "stream udpcli cannot be used as input",
+        ),
+        (
+            "-out",
+            "udpsvr://127.0.0.1:9",
+            "stream udpsvr cannot be used as output",
+        ),
+    ] {
+        let (code, stderr) = run_to_end(&["str2str", flag, text]);
+        assert_eq!(code, Some(2));
+        assert!(stderr.contains(error), "{stderr}");
+        assert!(!stderr.contains("stream server start"));
+    }
+}
+
+// RFC 768 / native UDP interface: public log slices keep exact bytes.
+#[test]
+fn udp_input_to_file_runs_and_stops() {
+    let dir = TempDir::new("udp_input");
+    let reservation = udp_peer();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let out = dir.file("out.bin");
+    let input = format!("udpsvr://127.0.0.1:{port}");
+    let mut running = start_str2str(&[
+        "-in",
+        &input,
+        "-out",
+        &file_text(&out),
+        "-s",
+        "1000",
+        "-d",
+        "100",
+    ]);
+    running.line("start", |line| line == "stream server start");
+    first_status_line(&mut running);
+    let socket = udp_peer();
+    let data = udp_payload(4096);
+    let mut length = 0;
+    for packet in data.chunks(512) {
+        socket
+            .send_to(packet, (std::net::Ipv4Addr::LOCALHOST, port))
+            .unwrap();
+        length += packet.len();
+        wait_until("UDP bytes in file", || file_length(&out) == length as u64);
+    }
+    let line = running.line("UDP positive status", |line| {
+        line.contains(&format!("{} B", data.len()))
+    });
+    assert!(line.contains("[CC---]"), "{line}");
+    #[cfg(unix)]
+    udp_stop(&mut running);
+    assert_eq!(std::fs::read(out).unwrap(), data);
+}
+
+#[test]
+fn udp_file_to_native_peer_runs_and_stops() {
+    let dir = TempDir::new("udp_output");
+    let input = dir.file("in.bin");
+    let data = udp_payload(DEFAULT_UDP_BLOCK_SIZE);
+    assert_eq!(data.len(), DEFAULT_UDP_BLOCK_SIZE);
+    std::fs::write(&input, &data).unwrap();
+    let socket = udp_peer();
+    let output = format!("udpcli://127.0.0.1:{}", socket.local_addr().unwrap().port());
+    let mut running = start_str2str(&[
+        "-in",
+        &file_text(&input),
+        "-out",
+        &output,
+        "-s",
+        "1000",
+        "-d",
+        "100",
+    ]);
+    running.line("start", |line| line == "stream server start");
+    first_status_line(&mut running);
+    let mut buffer = vec![0; MAX_IPV4_UDP_PAYLOAD];
+    let mut lengths = [0; 2];
+    for count in &mut lengths {
+        *count = socket.recv_from(&mut buffer).unwrap().0;
+        if *count != 0 {
+            assert_eq!(&buffer[..*count], data);
+        }
+    }
+    lengths.sort_unstable();
+    assert_eq!(lengths, [0, data.len()]);
+    let line = running.line("UDP positive status", |line| {
+        line.contains(&format!("{} B", data.len()))
+    });
+    assert!(line.contains("[CC---]"), "{line}");
+    #[cfg(unix)]
+    udp_stop(&mut running);
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        socket.recv_from(&mut buffer).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn udp_occupied_input_is_a_start_error() {
+    let dir = TempDir::new("udp_occupied");
+    let occupied = udp_peer();
+    let input = format!(
+        "udpsvr://127.0.0.1:{}",
+        occupied.local_addr().unwrap().port()
+    );
+    let output = dir.file("out.bin");
+    let (code, stderr) = run_to_end(&["str2str", "-in", &input, "-out", &file_text(&output)]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("stream server start error"), "{stderr}");
+    assert!(stderr.contains("open error"), "{stderr}");
+    assert!(!output.exists());
 }

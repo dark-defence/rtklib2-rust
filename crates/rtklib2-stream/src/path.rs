@@ -54,8 +54,11 @@
 //!   `::` option (`sscanf`, `stream.c` lines 705-711). This parser gives
 //!   [`Error::InvalidPathPart`]. `::P=` takes only 4 or 8.
 //! - KD-P8: C ignores a user, a password, a mountpoint and a string in `tcpsvr`,
-//!   `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them), a host in
-//!   `udpsvr`, and a host in `ntripc`. This parser gives [`Error::InvalidPathPart`].
+//!   `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them), and a host
+//!   in `ntripc`. This parser gives [`Error::InvalidPathPart`]. C also ignores a UDP
+//!   input host (`stream.c` lines 2201 and 2208) and binds every IPv4 interface
+//!   (line 2164). Rust accepts a numeric IPv4 input host and binds it; omitted host
+//!   means every IPv4 interface. A hostname or IPv6 there gives `InvalidPathPart`.
 //!   C `tcpsvr` binds to a host that the text gives (`stream.c` lines 1180-1190). A
 //!   host in a `tcpsvr` text gives [`Error::InvalidPathPart`]; [`StreamPath::TcpServer`]
 //!   has no host, so its server listens on every address. C needs a port for `tcpsvr`,
@@ -80,6 +83,7 @@
 //!   [`Error::InvalidSerialSetting`].
 
 use std::fmt;
+use std::net::Ipv4Addr;
 
 use crate::Error;
 use crate::serial::{FlowControl, Parity, SerialSettings, char_size, stop_bits};
@@ -154,8 +158,10 @@ pub enum StreamPath {
     NtripServer(NtripPath),
     /// NTRIP caster, `ntripc://[user:passwd@][:port]/mntpnt[:srctbl]` (output only).
     NtripCaster(NtripPath),
-    /// UDP server, `udpsvr://:port` (input only).
+    /// UDP server, `udpsvr://[addr]:port` (input only; KD-P8).
     UdpServer {
+        /// Numeric IPv4 bind address. Omitted host means [`Ipv4Addr::UNSPECIFIED`].
+        address: Ipv4Addr,
         /// Port to listen on.
         port: u16,
     },
@@ -290,6 +296,8 @@ impl fmt::Display for Direction {
 /// stays in the path. No `://` means a file; an empty text (after the format) or
 /// `file://` means standard input or output. Schemes: `serial`, `tcpsvr`, `tcpcli`,
 /// `ntrip`, `ntrips`, `ntripc`, `file`, `udpsvr`, `udpcli`.
+/// UDP input accepts an optional numeric IPv4 bind address; omitted host means
+/// every IPv4 interface (KD-P8). `udpsvr://127.0.0.1:5000` limits input to this host.
 ///
 /// Known differences from C are in the [module documentation](self).
 ///
@@ -373,8 +381,14 @@ fn parse_body(body: &str) -> Result<StreamPath, Error> {
             Ok(StreamPath::TcpClient { host, port })
         }
         "udpsvr" => {
-            let (_, port) = plain_tcp(rest, false)?;
-            Ok(StreamPath::UdpServer { port })
+            let parts = plain_parts(rest)?;
+            let address = if parts.host.is_empty() {
+                Ipv4Addr::UNSPECIFIED
+            } else {
+                parts.host.parse().map_err(|_| part_error("host", ""))?
+            };
+            let port = parse_port(parts.port)?;
+            Ok(StreamPath::UdpServer { address, port })
         }
         "udpcli" => {
             let (host, port) = plain_tcp(rest, true)?;
@@ -495,21 +509,15 @@ fn split_tcp_path(path: &str) -> TcpParts<'_> {
     }
 }
 
-/// Path of `tcpsvr`, `tcpcli`, `udpsvr` and `udpcli`: `[addr]:port`. A server has no
+/// Path of `tcpsvr`, `tcpcli` and `udpcli`: `[addr]:port`. A TCP server has no
 /// host; a client needs one. Gives the host and the port.
 ///
 /// Also reads the NTRIP proxy text, as C `opentcpcli` does (`src/stream.c` lines 1471,
 /// 1797-1800; KD-NC4 of [`crate::ntrip`]).
 pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Error> {
-    let parts = split_tcp_path(text);
+    let parts = plain_parts(text)?;
     // The part name is enough: the host is empty, or a host where none is allowed;
     // no error shows the user part.
-    if !parts.user.is_empty() || !parts.password.is_empty() {
-        return Err(part_error("user and password", ""));
-    }
-    if !parts.mountpoint.is_empty() || !parts.extra.is_empty() {
-        return Err(part_error("mountpoint", parts.mountpoint));
-    }
     if need_host && parts.host.is_empty() {
         return Err(part_error("host", ""));
     }
@@ -518,6 +526,18 @@ pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Er
     }
     let port = parse_port(parts.port)?;
     Ok((parts.host.to_owned(), port))
+}
+
+/// Rejects nonempty user/password and mount/string parts of plain socket paths.
+fn plain_parts(text: &str) -> Result<TcpParts<'_>, Error> {
+    let parts = split_tcp_path(text);
+    if !parts.user.is_empty() || !parts.password.is_empty() {
+        return Err(part_error("user and password", ""));
+    }
+    if !parts.mountpoint.is_empty() || !parts.extra.is_empty() {
+        return Err(part_error("mountpoint", parts.mountpoint));
+    }
+    Ok(parts)
 }
 
 /// The part of a TCP or NTRIP text after its last `@`, the whole text when it has none:
@@ -1088,7 +1108,10 @@ mod tests {
         );
         assert_eq!(
             path("udpsvr://:65535", Direction::Input),
-            StreamPath::UdpServer { port: 65535 }
+            StreamPath::UdpServer {
+                address: Ipv4Addr::UNSPECIFIED,
+                port: 65535
+            }
         );
         assert_eq!(
             path("udpcli://192.0.2.7:1", Direction::Output),
@@ -1100,6 +1123,96 @@ mod tests {
         // Both directions are fine for tcpsvr and tcpcli.
         assert!(parse_stream("tcpsvr://:5000", Direction::Input).is_ok());
         assert!(parse_stream("tcpcli://h:5", Direction::Output).is_ok());
+    }
+
+    // Bind grammar and omitted-host default of KD-P8; no socket opened.
+    #[test]
+    fn udp_bind_host_forms() {
+        for (text, address) in [
+            ("udpsvr://:5000", Ipv4Addr::UNSPECIFIED),
+            ("udpsvr://0.0.0.0:5000", Ipv4Addr::UNSPECIFIED),
+            ("udpsvr://127.0.0.1:5000", Ipv4Addr::LOCALHOST),
+            ("udpsvr://203.0.113.7:5000", Ipv4Addr::new(203, 0, 113, 7)),
+        ] {
+            assert_eq!(
+                path(text, Direction::Input),
+                StreamPath::UdpServer {
+                    address,
+                    port: 5000
+                }
+            );
+        }
+        assert_eq!(
+            ok("udpsvr://127.0.0.1:5000#ubx", Direction::Input).1,
+            Some(StreamFormat::Ubx)
+        );
+        // Empty parsed parts retain their existing meaning, including markers.
+        for text in [
+            "udpsvr://@:5",
+            "udpsvr://@127.0.0.1:5/",
+            "udpsvr://127.0.0.1:5/:",
+        ] {
+            assert!(parse_stream(text, Direction::Input).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn udp_bind_host_errors() {
+        for text in [
+            "udpsvr://localhost:5",
+            "udpsvr://127.0.0:5",
+            "udpsvr://127.0.0.256:5",
+            "udpsvr://127.00.0.1:5",
+            "udpsvr:// 127.0.0.1:5",
+            "udpsvr://[::1]:5",
+            "udpsvr://2001:db8::1:5",
+            "udpsvr://host:bad",
+        ] {
+            assert!(matches!(parse_stream(text, Direction::Input),
+                Err(Error::InvalidPathPart { part: "host", text }) if text.is_empty()));
+        }
+        for (suffix, expected) in [
+            ("", ""),
+            (":", ""),
+            (":0", "0"),
+            (":65536", "65536"),
+            (":bad", ""),
+        ] {
+            assert!(
+                matches!(parse_stream(&format!("udpsvr://127.0.0.1{suffix}"), Direction::Input),
+                Err(Error::InvalidPort(text)) if text == expected)
+            );
+        }
+        for (text, expected_part, expected_text) in [
+            ("udpsvr://user:pw@127.0.0.1:0", "user and password", ""),
+            ("udpsvr://:pw@127.0.0.1:5", "user and password", ""),
+            ("udpsvr://127.0.0.1:bad/m", "mountpoint", "m"),
+            ("udpsvr://127.0.0.1:5/:text", "mountpoint", ""),
+        ] {
+            match parse_stream(text, Direction::Input) {
+                Err(Error::InvalidPathPart { part, text }) => {
+                    assert_eq!((part, text.as_str()), (expected_part, expected_text))
+                }
+                other => panic!("expected sanitized part error: {other:?}"),
+            }
+        }
+        for text in ["udpsvr://:5", "udpsvr://127.0.0.1:5"] {
+            assert!(matches!(
+                parse_stream(text, Direction::Output),
+                Err(Error::DirectionNotAllowed {
+                    scheme: "udpsvr",
+                    direction: Direction::Output
+                })
+            ));
+        }
+        assert!(parse_stream("udpcli://127.0.0.1:5", Direction::Output).is_ok());
+        assert!(matches!(
+            parse_stream("udpcli://127.0.0.1:5", Direction::Input),
+            Err(Error::DirectionNotAllowed {
+                scheme: "udpcli",
+                direction: Direction::Input
+            })
+        ));
     }
 
     #[test]
@@ -1130,6 +1243,7 @@ mod tests {
         }
         for text in [
             "tcpsvr://host:5000",
+            "tcpsvr://127.0.0.1:5000",
             "tcpcli://:5000",
             "tcpcli://u:p@h:5",
             "tcpcli://h:5/m",

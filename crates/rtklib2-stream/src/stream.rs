@@ -1,5 +1,5 @@
 //! The byte stream interface and the stream kinds file, standard input and output,
-//! serial port, TCP server, TCP client and NTRIP client.
+//! serial port, TCP server, TCP client, NTRIP client and UDP.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
 //! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
@@ -119,9 +119,10 @@
 //!   bytes.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]: NTRIP
-//! server and caster, and UDP.
+//! server and caster.
 
 use std::io;
+use std::net::SocketAddrV4;
 use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
@@ -134,6 +135,7 @@ use crate::path::{Direction, StreamPath, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
+use crate::udp::{UdpClientStream, UdpServerStream};
 
 /// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
 const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
@@ -199,6 +201,8 @@ pub enum StreamState {
 ///   end gives `Ok(0)` and stays [`StreamState::Connected`] (`Active` within 200 ms of
 ///   data); [`message`] is `end of file` from then on, and bytes that are added to the
 ///   file later are not read (KD-S4).
+/// - UDP has no EOF: a zero-length datagram also gives `Ok(0)` without a state
+///   change. Each read takes at most one packet; see [`udp`](crate::udp).
 ///
 /// A stream opened for output gives `Ok(0)` from `read`, and a stream opened for input
 /// gives `Ok(0)` from `write`, with no change of the state (C `strread` line 2914 and
@@ -223,6 +227,8 @@ pub trait ByteStream: Send {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error>;
 
     /// Writes `bytes` and gives how many were taken.
+    /// UDP takes the whole packet or gives 0 on send-budget expiry without failure;
+    /// the caller owns the unsent bytes (KD-UDP3 of [`udp`](crate::udp)).
     ///
     /// # Errors
     ///
@@ -245,6 +251,8 @@ pub trait ByteStream: Send {
 /// Build with `StreamOptions::default()` and set the fields. [`checked`] raises a value
 /// that is under its limit. The file kinds use `clock` and `swap_margin`; the TCP kinds
 /// use `timeout` and `reconnect`, not `buffer_size` (KD-TC1 of [`tcp`](crate::tcp)).
+/// UDP output uses `timeout` and, on Apple, raises its system send buffer to
+/// `buffer_size` when smaller (KD-UDP1 of [`udp`](crate::udp)).
 ///
 /// [`checked`]: StreamOptions::checked
 #[non_exhaustive]
@@ -254,12 +262,17 @@ pub struct StreamOptions {
     /// it as the longest wait of a connect and of the rest of a block, 10 s when
     /// `None` or 0 (KD-TC2 and KD-TC4 of [`tcp`](crate::tcp)). The stream server writes
     /// its queues this long at most at the stop (KD-SV4 of [`server`](crate::server)).
+    /// UDP output uses the same bounded wait per whole packet, also when the
+    /// inactivity timeout is disabled (KD-UDP3 of [`udp`](crate::udp)).
     pub timeout: Option<Duration>,
     /// Interval to reconnect.
     pub reconnect: Duration,
     /// Averaging time of the data rate.
     pub rate_window: Duration,
     /// Receive and send buffer size in bytes.
+    /// On Apple, UDP output raises its system send buffer to this value when
+    /// smaller; it never lowers it. Direct 0 keeps the current buffer. Other UDP
+    /// system buffers keep defaults (KD-UDP1 of [`udp`](crate::udp)).
     pub buffer_size: usize,
     /// File swap margin: an output file with `::S` opens its next file this long before
     /// the time of the swap and closes the old one this long after it, and each write
@@ -348,6 +361,7 @@ impl StreamOptions {
     /// or 0. The TCP kinds wait this long at most for a connect and for the rest of a
     /// block (KD-TC2 and KD-TC4 of [`tcp`](crate::tcp)), and the stream server writes
     /// its queues this long at most at the stop (KD-SV4 of [`server`](crate::server)).
+    /// UDP output waits this long per packet (KD-UDP3 of [`udp`](crate::udp)).
     pub(crate) fn wait_limit(&self) -> Duration {
         self.nonzero_timeout().unwrap_or(DEFAULT_TIMEOUT)
     }
@@ -371,16 +385,21 @@ impl StreamOptions {
 /// read. It sets no time at the end tick 4294967295: at the end of the time tag file
 /// and at a record with that tick (C `readfile` and `timeset`, `src/stream.c` lines 653
 /// and 841-883). The serial kind uses no option.
+/// [`StreamPath::UdpServer`] binds its typed IPv4 input address; omitted URL host
+/// means every IPv4 interface (KD-P8 of [`path`](crate::path)).
+/// [`StreamPath::UdpClient`] resolves an IPv4 output now and sends one datagram per
+/// write (module [`udp`](crate::udp)).
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server, NTRIP caster or UDP.
+/// - [`Error::Unsupported`]: the kind is NTRIP server or NTRIP caster.
 /// - [`Error::Open`]: an input file is missing; the time tag file of a replay is
 ///   missing or cannot be read, or its header is short or bad (KD-S11); a folder, a
 ///   file or a time tag file cannot be made; the serial port cannot be opened; or the
-///   TCP server address cannot be bound.
+///   TCP/UDP address cannot be bound, or UDP lookup/socket setup fails.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
-///   of `options` is too large for a TCP stream.
+///   of `options` is too large for a TCP or UDP stream.
+/// - [`Error::DirectionNotAllowed`]: UDP server output or UDP client input.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
 ///   NTRIP client has a bad proxy text or a bad text in its request.
@@ -438,8 +457,22 @@ pub(crate) fn open_stream_at(
         StreamPath::NtripClient(path) => Ok(Box::new(NtripClientStream::new(path, options)?)),
         StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
         StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
-        StreamPath::UdpServer { .. } => Err(Error::Unsupported("udpsvr")),
-        StreamPath::UdpClient { .. } => Err(Error::Unsupported("udpcli")),
+        StreamPath::UdpServer { address, port } => match direction {
+            Direction::Input => Ok(Box::new(UdpServerStream::bind(SocketAddrV4::new(
+                *address, *port,
+            ))?)),
+            Direction::Output => Err(Error::DirectionNotAllowed {
+                scheme: "udpsvr",
+                direction,
+            }),
+        },
+        StreamPath::UdpClient { host, port } => match direction {
+            Direction::Output => Ok(Box::new(UdpClientStream::new(host, *port, options)?)),
+            Direction::Input => Err(Error::DirectionNotAllowed {
+                scheme: "udpcli",
+                direction,
+            }),
+        },
     }
 }
 
@@ -933,8 +966,6 @@ mod tests {
         let cases = [
             ("ntrips://:pw@host/MNT", Direction::Output, "ntrips"),
             ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
-            ("udpsvr://:5000", Direction::Input, "udpsvr"),
-            ("udpcli://host:5000", Direction::Output, "udpcli"),
         ];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);

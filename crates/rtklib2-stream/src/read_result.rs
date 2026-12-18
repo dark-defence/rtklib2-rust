@@ -31,15 +31,24 @@ pub(crate) fn map_read_result(
             ErrorKind::UnexpectedEof,
             eof_text.to_owned(),
         ))),
+        other => map_datagram_result(other),
+    }
+}
+
+/// No-data errors shared by reads and unsent UDP datagrams.
+pub(crate) fn is_transient(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+    )
+}
+
+/// Maps one datagram receive; an empty datagram is data of length zero, never EOF
+/// (RFC 8085 section 5; std `UdpSocket::recv_from`).
+pub(crate) fn map_datagram_result(result: std::io::Result<usize>) -> Result<usize, Error> {
+    match result {
         Ok(count) => Ok(count),
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
-            ) =>
-        {
-            Ok(0)
-        }
+        Err(error) if is_transient(error.kind()) => Ok(0),
         Err(error) => Err(Error::Io(error)),
     }
 }
@@ -47,6 +56,23 @@ pub(crate) fn map_read_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn udp_datagram_result_keeps_zero() {
+        assert_eq!(map_datagram_result(Ok(0)).unwrap(), 0);
+        assert_eq!(map_datagram_result(Ok(7)).unwrap(), 7);
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::Interrupted,
+            ErrorKind::TimedOut,
+        ] {
+            assert_eq!(map_datagram_result(Err(kind.into())).unwrap(), 0);
+        }
+        let Err(Error::Io(error)) = map_datagram_result(Err(ErrorKind::BrokenPipe.into())) else {
+            panic!("expected I/O error");
+        };
+        assert_eq!(error.kind(), ErrorKind::BrokenPipe);
+    }
 
     // Hand-made results; source of the cases: serial2 0.2.39
     // `src/sys/unix/mod.rs` 246-263 and `src/sys/windows/mod.rs` 235-236; std
