@@ -4578,4 +4578,72 @@ mod tests {
         }
     }
 
+    #[test]
+    fn serial_stop_read_full_and_disconnected_logs_count_each_byte_once() {
+        for disconnected in [false, true] {
+            let (mut input, _, clock) =
+                stop_read_input([b"new".to_vec()], [Duration::from_millis(1); 2]);
+            let (output, received, _) = command_queue(QUEUE_BLOCKS);
+            let (log, logged, _) = command_queue(1);
+            let logged = if disconnected {
+                drop(logged);
+                None
+            } else {
+                log.sender
+                    .send(Work::Data(Arc::from(&b"old"[..])))
+                    .unwrap_or_else(|_| panic!("queue"));
+                Some(logged)
+            };
+            let log = Some(log);
+            finish_stop_commands(
+                &mut input,
+                std::slice::from_ref(&output),
+                &log,
+                &mut [0; 16],
+                &clock,
+            );
+            let (out, probe) = collect_stop_data(&output, &received, &input.stop);
+            assert_eq!(probe.written(), b"new");
+            assert_eq!(lock(&out.status).bytes_written, input.counter.read_bytes);
+            assert_eq!(lock(&log.as_ref().unwrap().status).dropped, 3);
+            assert_eq!(lock(&input.status).command_bytes_written, 1);
+            if let Some(logged) = logged {
+                assert!(matches!(logged.try_recv(),Ok(Work::Data(bytes)) if &*bytes==b"old"));
+            }
+        }
+    }
+
+    #[test]
+    fn serial_stop_read_late_data_gets_no_new_write_out_grace() {
+        let (mut input, probe, clock) = stop_read_input([b"late".to_vec()], [POLL_TIME]);
+        // Put both fake receive bounds before real time, so delivery is expired.
+        *clock.0.lock().unwrap() -= WRITE_OUT_ROOM;
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(clock.now(), POLL_TIME / 2);
+        input.stop = stop;
+        let end = *input.stop.end.get().unwrap();
+        let (output, received, _) = command_queue(QUEUE_BLOCKS);
+        let (log, logged, _) = command_queue(QUEUE_BLOCKS);
+        let log = Some(log);
+        finish_stop_commands(
+            &mut input,
+            std::slice::from_ref(&output),
+            &log,
+            &mut [0; 16],
+            &clock,
+        );
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*input.stop.end.get().unwrap(), end);
+        for (queue, receiver) in [(&output, &received), (log.as_ref().unwrap(), &logged)] {
+            let (worker, sink) = collect_stop_data(queue, receiver, &input.stop);
+            assert!(sink.written().is_empty());
+            assert_eq!(lock(&worker.status).dropped, input.counter.read_bytes);
+            assert_eq!(lock(&worker.status).bytes_written, 0);
+            assert_eq!(lock(&worker.status).command_bytes_dropped, 0);
+        }
+    }
 }
