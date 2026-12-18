@@ -715,10 +715,9 @@ pub struct SatState {
     pub health: u32,
     /// Group delay of the first record of the satellite in the order of the store
     /// (earliest `ttr` in sorted mode; given order for a decoder snapshot; for GLONASS
-    /// earliest `tof`), as C `gettgd` takes it (`src/pntpos.c:78-94`). It is not the
-    /// group delay of the record that
-    /// [`Navigation::select`] (for GLONASS [`Navigation::select_glonass`]) chose for the
-    /// time.
+    /// earliest `tof`), as C `gettgd` takes it (`src/pntpos.c:78-94`). It is not the group
+    /// delay of the record that [`Navigation::select`] (for GLONASS
+    /// [`Navigation::select_glonass`]) chose for the time.
     ///
     /// For a store that grows during a live session (see [`Navigation::insert`]) it is
     /// the earliest record that the store holds at the time of the call.
@@ -1079,11 +1078,10 @@ impl Navigation {
     /// is before `time` (C skips a record with `timediff(nav->eph[i].toe,time)>=0.0`,
     /// `src/ephemeris.c:458`).
     /// The candidate with the smallest difference wins; on a tie the later record of the
-    /// list wins, including decoder snapshot order. C `seleph` can choose between
-    /// Galileo I/NAV and F/NAV records (`getseleph`); `rnx2rtkp` never sets this choice,
-    /// and here it is fixed to "any
-    /// record" (`0`). Gives `None` when there is no candidate, when `time` is NaN, and
-    /// for GLONASS and SBAS ([`Navigation::select_glonass`] and
+    /// list wins, including decoder snapshot order. C `seleph` can choose between Galileo
+    /// I/NAV and F/NAV records (`getseleph`); `rnx2rtkp` never sets this choice, and here
+    /// it is fixed to "any record" (`0`). Gives `None` when there is no candidate, when
+    /// `time` is NaN, and for GLONASS and SBAS ([`Navigation::select_glonass`] and
     /// [`Navigation::select_sbas`] serve them).
     pub fn select(&self, satellite: Satellite, time: Time) -> Option<&Ephemeris> {
         let system = satellite.system();

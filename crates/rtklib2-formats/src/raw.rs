@@ -2,8 +2,9 @@
 //!
 //! A raw decoder takes the bytes of a log or of a stream of one receiver format and
 //! gives [`RawEvent`] values: observation epochs, navigation data, stations and time
-//! marks. The session of `rtklib2-stream` uses it. So the routing from bytes to events has one owner
-//! per format. The first owner is [`UbxDecoder`](crate::ubx::decoder::UbxDecoder).
+//! marks. The session of `rtklib2-stream` uses it. So the routing from bytes to events
+//! has one owner per format. The first owner is
+//! [`UbxDecoder`](crate::ubx::decoder::UbxDecoder).
 //!
 //! C: `input_raw` and `input_rawf` (`src/rcvraw.c`) pick the decoder by format; the
 //! result of a call is a code, and the data stay in `raw_t`. Here the data come as events.

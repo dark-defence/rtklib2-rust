@@ -13,9 +13,8 @@
 //! writer of C: `out_time`, `src/rinex.c:2673`, and `out_leaps`, `src/rinex.c:2706`; the
 //! writer of this crate, `write_nav_header`, writes no such line), `staid` (`-c`, the
 //! names of the output files), the fields that `convbin` never sets (`tunit`, `autopos`,
-//! `phshift`, `sep_nav`, `glo_cp_bias`), and the
-//! values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`: see
-//! [`crate::convert::scan`]).
+//! `phshift`, `sep_nav`, `glo_cp_bias`), and the values that the scan gives (`tobs`,
+//! `nobs`, `tstart`, `tend`: see [`crate::convert::scan`]).
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
