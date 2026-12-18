@@ -465,8 +465,8 @@ fn navigation_header(
 /// last message (`raw->nav.ion_gps`, `src/rcv/ublox.c:886`). A record that repeats the
 /// held one gives no event (`src/rcv/ublox.c:861-866`), so the held one stays. The UBX
 /// decoder gives no Galileo F/NAV record; RTCM keeps both sets, primary before
-/// F/NAV, in decoder array order. The SBAS
-/// records are those of the decoder store too (`raw->nav.seph`): the current and the
+/// F/NAV, in decoder array order. The SBAS records are those of the decoder store too
+/// (`raw->nav.seph`): the current and the
 /// previous record of each PRN, in the order of the C array, from `convert_sbas` as in
 /// pass 2 (`src/convrnx.c:1230`).
 #[derive(Default)]

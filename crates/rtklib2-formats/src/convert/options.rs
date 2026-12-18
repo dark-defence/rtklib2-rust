@@ -12,8 +12,8 @@
 //! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by the navigation header
 //! writer of C: `out_time`, `src/rinex.c:2673`, and `out_leaps`, `src/rinex.c:2706`; the
 //! writer of this crate, `write_nav_header`, writes no such line), `staid` (`-c`, the
-//! names of the output files), the fields that
-//! `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`), and the
+//! names of the output files), the fields that `convbin` never sets (`tunit`, `autopos`,
+//! `phshift`, `sep_nav`, `glo_cp_bias`), and the
 //! values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`: see
 //! [`crate::convert::scan`]).
 //!

@@ -224,6 +224,7 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
 /// [`decode_header`] instead.
 ///
 /// # Errors
+///
 /// [`Error::TimeTag`] for fewer than 68 bytes or a different prefix.
 pub fn decode_file_time(bytes: &[u8]) -> Result<Time, Error> {
     if bytes.len() < FILE_TIME_HEADER_LEN {
