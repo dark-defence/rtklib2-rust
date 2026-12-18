@@ -83,13 +83,13 @@ app/consapp/rtkrcv/vt.c	374	vt_printf	Real-time server, rtkrcv	New
 app/consapp/rtkrcv/vt.c	388	vt_chkbrk	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	400	vt_openlog	Real-time server, rtkrcv	New				
 app/consapp/rtkrcv/vt.c	410	vt_closelog	Real-time server, rtkrcv	New				
-app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -x -b -f -h --version and of the file options; missing: options -msg -sta -opt -n -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, stream kinds ntrips ntripc, formats; no test checks it against C: help text	
+app/consapp/str2str/str2str.c	136	printhelp	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::HELP_TEXT		help text of the options -in -out -log -s -r -d -x -b -f -h --version and of the file and command options; missing: options -msg -sta -opt -n -p -px -a -i -o -l -t -fl --daemon, stream kinds ntrips ntripc, formats; no test checks it against C: help text	
 app/consapp/str2str/str2str.c	143	sigfunc	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::handle_signals		stop on SIGINT and SIGTERM, SIGHUP ignored; no test checks it against C: the signals	
 app/consapp/str2str/str2str.c	148	decodefmt	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the format names	
 app/consapp/str2str/str2str.c	176	decodepath	Stream server (str2str)	Partly	crates/rtklib2-stream/src/path.rs::parse_stream		no test checks it against C: the stream kinds	
-app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Planned				
+app/consapp/str2str/str2str.c	208	readcmd	Stream server (str2str)	Done	crates/rtklib2-stream/src/command.rs::parse_command_file	crates/rtklib2-stream/tests/command_api.rs::command_lifecycle_matches_c_bytes	start, stop and periodic sections; portable separators and bounded section errors differ from C	
 app/consapp/str2str/str2str.c	249	daemonise	Stream server (str2str)	Out			platform code (POSIX fork); the port has no option --daemon	
-app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -x -b -f -h --version, status line, stop by SIGINT and SIGTERM, UDP input/output; missing: options -msg -sta -opt -n -c -c1 -c2 -c3 -c4 -p -px -a -i -o -l -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
+app/consapp/str2str/str2str.c	282	main	Stream server (str2str)	Partly	crates/rtklib2-cli/src/str2str.rs::run		options -in -out -log -s -r -d -x -b -f -h --version, status line, stop by SIGINT and SIGTERM, UDP input/output, command files and stop-section reload; missing: options -msg -sta -opt -n -p -px -a -i -o -l -t -fl --daemon, format conversion; no test checks it against C: options, status line and stop	
 src/convgpx.c	24	outpoint	Solution reading and export	New				
 src/convgpx.c	54	outtrack	Solution reading and export	New				
 src/convgpx.c	87	savegpx	Solution reading and export	New				
@@ -1565,9 +1565,9 @@ src/stream.c	3152	strsetdir	Streams, NTRIP, downloads	New			uses an outside prog
 src/stream.c	3163	strsetproxy	Streams, NTRIP, downloads	Done	crates/rtklib2-stream/src/stream.rs::StreamOptions	crates/rtklib2-stream/tests/ntrip_stream.rs::request_equals_c_str2str		yes
 src/stream.c	3174	strgettime	Real-time server, rtkrcv	New			time sync of two replayed files in the real-time server	yes
 src/stream.c	3189	strsendnmea	Streams, NTRIP, downloads	Planned				yes
-src/stream.c	3200	gen_hex	Streams, NTRIP, downloads	Planned			the !UBX, !STQ and !NVS lines are not ported	
-src/stream.c	3220	set_brate	Streams, NTRIP, downloads	Planned			the !UBX, !STQ and !NVS lines are not ported	
-src/stream.c	3245	strsendcmd	Streams, NTRIP, downloads	Planned			the !UBX, !STQ and !NVS lines are not ported	yes
+src/stream.c	3200	gen_hex	Streams, NTRIP, downloads	Done	crates/rtklib2-stream/src/command.rs::parse_action	crates/rtklib2-stream/tests/command_api.rs::command_lifecycle_matches_c_bytes	literal-space words, optional hex prefix and low byte; invalid or oversized input rejected before send	
+src/stream.c	3220	set_brate	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/serial.rs::SerialPort		host baud setting in place; no test checks it against C: serial close/reopen and configuration	
+src/stream.c	3245	strsendcmd	Streams, NTRIP, downloads	Partly	crates/rtklib2-stream/src/command.rs::send_commands	crates/rtklib2-stream/tests/command_api.rs::command_lifecycle_matches_c_bytes	text, HEX, WAIT and BRATE; missing: UBX, STQ and NVS generators; no C check for waits and serial reconfiguration	yes
 src/streamsvr.c	39	is_obsmsg	Stream server (str2str)	Planned				
 src/streamsvr.c	48	is_navmsg	Stream server (str2str)	Planned				
 src/streamsvr.c	54	is_stamsg	Stream server (str2str)	Planned				
@@ -1583,11 +1583,11 @@ src/streamsvr.c	333	nextsat	Stream server (str2str)	Planned
 src/streamsvr.c	365	write_nav_cycle	Stream server (str2str)	Planned				
 src/streamsvr.c	398	write_sta_cycle	Stream server (str2str)	Planned				
 src/streamsvr.c	425	strconv	Stream server (str2str)	Planned				
-src/streamsvr.c	457	periodic_cmd	Stream server (str2str)	Planned				
-src/streamsvr.c	489	strsvrthread	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		relay, logs and relay back; missing: periodic commands, NMEA request, conversion; no test checks it against C: the relay	
+src/streamsvr.c	457	periodic_cmd	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::due_commands		single input-phase schedule, including nonmultiple periods; no test checks it against C: periodic cadence	
+src/streamsvr.c	489	strsvrthread	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		relay, logs, relay back and periodic command scheduling; missing: NMEA request, conversion; no test checks it against C: the relay	
 src/streamsvr.c	569	strsvrinit	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::ServerConfig		method new; no test checks it against C: the start values	yes
-src/streamsvr.c	642	strsvrstart	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer	crates/rtklib2-stream/src/server.rs::start_write_gives_the_tag_records_of_c_run_f1 crates/rtklib2-stream/tests/server_api.rs::udp_output_start_writes_one_empty_datagram	method start; write of 0 bytes to each file and UDP client output and the waits of 100 ms; missing: start commands, the write of 0 bytes to the input and remaining kinds, NMEA cycle and position, converters; no test checks it against C: open of streams and logs, path check	yes
-src/streamsvr.c	736	strsvrstop	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer		method stop; missing: stop commands; no test checks it against C: the stop	yes
+src/streamsvr.c	642	strsvrstart	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::StreamServer	crates/rtklib2-stream/src/server.rs::start_write_gives_the_tag_records_of_c_run_f1 crates/rtklib2-stream/tests/server_api.rs::udp_output_start_writes_one_empty_datagram crates/rtklib2-stream/tests/command_api.rs::command_lifecycle_matches_c_bytes	method start; write of 0 bytes to each file and UDP client output and the waits of 100 ms; start commands on configured streams; missing: the write of 0 bytes to the input and remaining kinds, NMEA cycle and position, converters; no test checks it against C: open of streams and logs, path check	yes
+src/streamsvr.c	736	strsvrstop	Stream server (str2str)	Done	crates/rtklib2-stream/src/server.rs::StreamServer	crates/rtklib2-stream/tests/command_api.rs::command_lifecycle_matches_c_bytes	worker-owned stop commands, then bounded queue write-out and close; command and data counts separate	yes
 src/streamsvr.c	764	strsvrstat	Stream server (str2str)	Partly	crates/rtklib2-stream/src/server.rs::ServerStatus		methods StreamServer::status and ServerStatus::message_text; no test checks it against C: states, counts and message text	yes
 src/streamsvr.c	791	strsvrpeek	Stream server (str2str)	New			no caller in C; library API	
 src/tides.c	32	step2lon_	Earth models, geoid, datums	Planned			earth tides	

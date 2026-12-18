@@ -90,6 +90,7 @@ crates/rtklib2-formats/src/ubx/rxm_sfrb.rs	99	measured
 crates/rtklib2-formats/src/ubx/sfrbx.rs	97	measured
 crates/rtklib2-formats/src/ubx/tim.rs	99	measured
 crates/rtklib2-stream/src/clock.rs	91	measured
+crates/rtklib2-stream/src/command.rs	none	new
 crates/rtklib2-stream/src/error.rs	46	measured
 crates/rtklib2-stream/src/file.rs	90	measured
 crates/rtklib2-stream/src/file_replay.rs	93	measured
