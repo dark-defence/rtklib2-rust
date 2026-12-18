@@ -6199,13 +6199,19 @@ Scratch station variants, from same recipe
 
 Station header extracts
   station_handover_header_cases.txt: sixteen named blocks, each "case <name>",
-  eight verbatim C header lines, then "end". All-empty and partial marker,
+  eight verbatim C header lines and two complete seven-line flag-3 blocks,
+  then "end". All-empty and partial marker,
   observer, receiver and antenna groups; third antenna piece and repeat; -hp;
   nonzero/zero option delta; zero station position; 1230-only station metadata.
-  Header input keeps first two A epochs. Convert copied 1005 to 1006 and append
-  raw height 12345 (1.2345 m); copy 1033 from str2str_station_a and set ID 1.
-  Place both messages before and after first epoch. Zero-position case clears
-  only XYZ. Bias-only case replaces them with 1230. Exact options in script.
+  Header input keeps all six A/B/A epochs. Convert copied 1005 to 1006 and
+  append raw height 12345 (1.2345 m); copy 1033 from str2str_station_a and set
+  each segment ID. Place both messages before and after each segment first
+  epoch. Zero-position case clears only XYZ. Bias-only case replaces them with
+  1230. Exact options in script. Each case has two site events; their nonempty
+  equipment fields retain raw station text even when header options differ.
+  All-empty header normalizes antenna descriptor with igsanttype; both event
+  blocks keep raw descriptor in their 20-character field and copied serial.
+  Thirty-two stored site events.
   RTCM gives no nonempty observer/agency, marker number/type or nonzero XYZ/ENU
   antenna delta here. Those unobserved decoder paths have no C fixture claim.
   CLI cannot set only third antenna token: strtok_r skips empty pieces. That
@@ -6316,7 +6322,8 @@ Inventory and counts
     navigation: serialized ephemeris records
     extract: named blocks; existing standalone native header is one block
     tsv: data rows, excluding one header
-  Hashes/counts come from copied first run or unchanged reused artifacts.
+  Hashes/counts describe stored bytes. Existing RINEX copies must match fresh
+  C output after date mask; inventory keeps their stored raw date bytes.
   Seven existing section-20 RINEX files remain byte-identical after date mask.
   Added full-run C status: t1 O=186,N=27; t2 O=186,N=15,G=12;
   g1 O=257,N=31; g2 O=257,N=15,G=16; d1 O=257,N=31.
@@ -6330,11 +6337,13 @@ Reproduce
   convbin path, SCRATCH to a new empty folder outside repository. This block
   extracts scripts below, performs two isolated captures, verifies all file sets
   and creates inventory. C progress never prints. Copy only files of a/data to
-  matching rtcm/ or reference/ testdata paths; do not replace reused artifacts.
+  matching rtcm/ or reference/ testdata paths. Keep existing RINEX when equal
+  after date mask; inventory hashes those stored bytes. Copy changed controlled
+  extracts or missing data only; preserve unchanged reused artifacts.
   Actual script results: 55 captures each, 59 unchanged input-copy hashes each,
   60 complete RINEX file pairs equal after section-10 date mask; seven reused
   RINEX files equal. Four raw derivatives and three extracted/table artifacts
-  equal byte for byte. Inventory hashes keep first-run date bytes.
+  equal byte for byte. Missing stored RINEX uses first-capture date bytes.
 
     sed -n '/^    # converter capture begin$/,/^    # converter capture end$/p' "$ROOT/testdata/reference/commands.txt" | sed '1d;$d;s/^    //' > "$SCRATCH/capture_rtcm3.py"
     sed -n '/^    # converter verify begin$/,/^    # converter verify end$/p' "$ROOT/testdata/reference/commands.txt" | sed '1d;$d;s/^    //' > "$SCRATCH/verify_rtcm3.py"
@@ -6515,11 +6524,16 @@ Reproduce
 
 
     def header_input(zero=False, bias_only=False):
-        if bias_only:
-            meta = patch(bias, [(36, 12, 1)])
-        else:
-            meta = station(0, zero=zero, height=True) + patch(equipment, [(36, 12, 1)])
-        return meta + epoch_at(0) + meta + epoch_at(1)
+        result = b''
+        for index in range(6):
+            if index in (0, 2, 4):
+                identity = (1, 1, 2, 2, 1, 1)[index]
+                meta = patch(bias, [(36, 12, identity)]) if bias_only else station(index, zero=zero, height=True) + patch(equipment, [(36, 12, identity)])
+                result += meta
+            result += epoch_at(index)
+            if index in (0, 2, 4):
+                result += meta
+        return result
 
 
     results = {}
@@ -6623,8 +6637,13 @@ Reproduce
     extract = ''
     for name, options in groups.items():
         files, _ = run('header_' + name, {'header.rtcm3': header_input(zero=name == 'zero_position_hp', bias_only=name == 'bias_only')}, TR + options)
+        lines = files['output.obs'].decode().splitlines()
         extract += 'case ' + name + '\n'
-        extract += ''.join(line + '\n' for line in files['output.obs'].decode().splitlines() if line[60:].strip() in labels)
+        boundary = next(i for i, line in enumerate(lines) if 'END OF HEADER' in line)
+        extract += ''.join(line + '\n' for line in lines[:boundary] if line[60:].strip() in labels)
+        for index, line in enumerate(lines[boundary + 1:], boundary + 1):
+            if line == ' ' * 31 + '3  6':
+                extract += ''.join(item + '\n' for item in lines[index:index + 7])
         extract += 'end\n'
     (DATA / 'station_handover_header_cases.txt').write_text(extract)
 
@@ -6808,6 +6827,16 @@ Reproduce
     assert count('observation', (data / 'station_handover_screened_304.obs').read_bytes()) == 2
     reset = (data / 'GMSD7_bdt_head_no_fcn_304.obs').read_bytes()
     assert any(line[:3] == b'  0' and b'GLONASS SLOT / FRQ #' in line for line in reset.splitlines())
+    headers = (data / 'station_handover_header_cases.txt').read_text()
+    assert len(re.findall(r'^ {31}3  6$', headers, re.M)) == 32
+    assert len(re.findall(r'^EVENT: NEW SITE OCCUPATION', headers, re.M)) == 32
+    blocks = {block.splitlines()[0]: block.splitlines()[1:-1] for block in headers.split('case ')[1:]}
+    assert len(blocks) == 16 and all(len(block) == 22 for block in blocks.values())
+    plain_antenna = blocks['all_empty'][5]
+    event_antenna = blocks['all_empty'][12]
+    assert plain_antenna[:60] != event_antenna[:60]
+    assert 'ANT-SN-0042' in plain_antenna and 'ANT-SN-0042' in event_antenna
+    assert event_antenna[20:40] == 'ANTENNA DESCRIPTOR W'
 
     rows = []
 
@@ -6815,6 +6844,10 @@ Reproduce
     def entry(case, kind, relative, present=True):
         replacement = data / Path(relative).name
         source = replacement if replacement.is_file() else ROOT / relative
+        stored = ROOT / relative
+        if replacement.is_file() and stored.is_file() and kind in ('observation', 'navigation'):
+            assert mask(stored.read_bytes()) == mask(replacement.read_bytes()), relative
+            source = stored
         if present:
             content = source.read_bytes()
             rows.append([case, kind, relative, 1, len(content), sha(content), count(kind, content)])

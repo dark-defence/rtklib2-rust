@@ -7,6 +7,20 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case marker_name
 CUSTOM                                                      MARKER NAME         
@@ -16,6 +30,20 @@ CUSTOM                                                      MARKER NAME
 RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case marker_number
@@ -27,6 +55,20 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case marker_type
                                                             MARKER NAME         
@@ -36,6 +78,20 @@ GEODETIC                                                    MARKER TYPE
 RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case observer
@@ -47,6 +103,20 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case observer_agency
 0001                                                        MARKER NAME         
@@ -56,6 +126,20 @@ OBSERVER            AGENCY                                  OBSERVER / AGENCY
 RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case receiver_serial
@@ -67,6 +151,20 @@ SERIAL                                                      REC # / TYPE / VERS
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case receiver_all
 0001                                                        MARKER NAME         
@@ -76,6 +174,20 @@ case receiver_all
 SERIAL              TYPE                VERSION             REC # / TYPE / VERS 
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case antenna_serial
@@ -87,6 +199,20 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 SERIAL                                                      ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case antenna_third
 0001                                                        MARKER NAME         
@@ -96,6 +222,20 @@ case antenna_third
 RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
 SERIAL              TYPE                                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case antenna_repeat
@@ -107,6 +247,20 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 REPLACED            TYPE                                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case station_over_hp
 0001                                                        MARKER NAME         
@@ -116,6 +270,20 @@ case station_over_hp
 RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case option_delta
@@ -127,6 +295,20 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
         1.0000        2.0000        3.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case station_height
 0001                                                        MARKER NAME         
@@ -136,6 +318,20 @@ case station_height
 RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
  -3869297.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869296.5138  3436571.3345  3717369.3757                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+ -3869297.5138  3436573.3345  3717369.3757                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case zero_position_hp
@@ -147,12 +343,40 @@ RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS
 ANT-SN-0042         ANTENNA         DESC                    ANT # / TYPE        
         1.0000        2.0000        3.0000                  APPROX POSITION XYZ 
         1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0002                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+        0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+0001                                                        MARKER NAME         
+RX-SN-0007          RECEIVER TYPE TEXT  1.2.3               REC # / TYPE / VERS 
+ANT-SN-0042         ANTENNA DESCRIPTOR W                    ANT # / TYPE        
+        0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
+        1.2345        0.0000        0.0000                  ANTENNA: DELTA H/E/N
 end
 case bias_only
                                                             MARKER NAME         
                                                             MARKER NUMBER       
                                                             MARKER TYPE         
                                                             OBSERVER / AGENCY   
+                                                            REC # / TYPE / VERS 
+                                                            ANT # / TYPE        
+        0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
+        0.0000        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+                                                            MARKER NAME         
+                                                            REC # / TYPE / VERS 
+                                                            ANT # / TYPE        
+        0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
+        0.0000        0.0000        0.0000                  ANTENNA: DELTA H/E/N
+                               3  6
+EVENT: NEW SITE OCCUPATION                                  COMMENT             
+                                                            MARKER NAME         
                                                             REC # / TYPE / VERS 
                                                             ANT # / TYPE        
         0.0000        0.0000        0.0000                  APPROX POSITION XYZ 
