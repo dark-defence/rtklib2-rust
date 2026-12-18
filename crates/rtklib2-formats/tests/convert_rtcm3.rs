@@ -202,6 +202,15 @@ fn public_rtcm_files_equal_c() {
             None,
             "{name} {version}"
         );
+        let inventory = convbin::rtcm_reference_entry(&format!("{name}_{version}.obs"));
+        assert_eq!(inventory["present"], "1", "C retains observation output");
+        if inventory["records"] != "0" {
+            assert_eq!(
+                result.counts.observation,
+                inventory["records"].parse::<usize>().unwrap(),
+                "C epoch inventory"
+            );
+        }
         for (index, extension) in if version == 211 {
             vec!["nav", "gnav"]
         } else {
@@ -215,6 +224,12 @@ fn public_rtcm_files_equal_c() {
                 convbin::nav_file_difference(&result.navigation[index], &stored),
                 None,
                 "{name} {version} {extension}"
+            );
+            let inventory = convbin::rtcm_reference_entry(&format!("{name}_{version}.{extension}"));
+            assert_eq!(
+                result.counts.navigation[index],
+                inventory["records"].parse::<usize>().unwrap(),
+                "C navigation inventory"
             );
         }
         if name == "GMSD7_20121014" && version == 211 {
@@ -394,4 +409,89 @@ fn input_call_boundaries_equal_c() {
             row["case"]
         );
     }
+}
+
+#[test]
+fn missing_reference_is_rejected_before_input_open() {
+    use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
+    struct Closed(std::cell::Cell<usize>);
+    impl ConvertInput for Closed {
+        fn name(&self) -> &str {
+            "closed.rtcm3"
+        }
+        fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+            self.0.set(self.0.get() + 1);
+            Err(std::io::Error::other("test open error"))
+        }
+    }
+    let input = Closed(std::cell::Cell::new(0));
+    let mut options = ConvertOptions::default();
+    let error =
+        rtklib2_formats::convert::scan::scan(&[&input], InputFormat::Rtcm3, &options).unwrap_err();
+    assert!(matches!(
+        error,
+        rtklib2_formats::Error::Rtcm3 {
+            number: 0,
+            reason: "no time for RTCM 3 data: give -tr"
+        }
+    ));
+    assert_eq!(input.0.get(), 0);
+    options.rtcm_time = Some(legacy_time());
+    assert!(matches!(
+        rtklib2_formats::convert::scan::scan(&[&input], InputFormat::Rtcm3, &options),
+        Err(rtklib2_formats::Error::Io(_))
+    ));
+    assert_eq!(input.0.get(), 1);
+}
+
+#[test]
+fn stored_body_pack_has_checked_bounds_and_unique_keys() {
+    let key = "a".repeat(64);
+    let valid = format!("body_sha256\tbytes\n{key}\t7\nsample\n");
+    assert_eq!(
+        convbin::parse_rtcm_case_bodies(&valid).unwrap()[key.as_str()],
+        "sample\n"
+    );
+    for broken in [
+        valid[..valid.len() - 1].to_owned(),
+        format!("{valid}{key}\t7\nsample\n"),
+        format!("{valid}tail"),
+        format!("body_sha256\tbytes\n{key}\t999999999999999999999999999\n"),
+    ] {
+        assert!(convbin::parse_rtcm_case_bodies(&broken).is_none());
+    }
+}
+
+#[test]
+fn canonical_rtcm_inventory_keeps_present_and_absent_artifacts() {
+    let rows = convbin::rtcm_case_rows("convert_rtcm3_manifest.tsv");
+    assert_eq!(rows.len(), 46, "canonical C inventory");
+    let root = common::testdata("").parent().unwrap().to_path_buf();
+    let mut keys = std::collections::BTreeSet::new();
+    let mut absent = 0;
+    for row in rows {
+        assert!(keys.insert((
+            row["case"].clone(),
+            row["kind"].clone(),
+            row["path"].clone()
+        )));
+        let file = root.join(&row["path"]);
+        if row["present"] == "0" {
+            absent += 1;
+            assert!(!file.exists());
+            assert_eq!(
+                (&row["bytes"], &row["sha256"], &row["records"]),
+                (&"0".into(), &"-".into(), &"0".into())
+            );
+        } else {
+            assert_eq!(row["present"], "1");
+            assert_eq!(
+                std::fs::metadata(file).unwrap().len(),
+                row["bytes"].parse::<u64>().unwrap(),
+                "C artifact byte size"
+            );
+            assert_eq!(row["sha256"].len(), 64);
+        }
+    }
+    assert_eq!(absent, 1, "unreached C station fallback stays absent");
 }

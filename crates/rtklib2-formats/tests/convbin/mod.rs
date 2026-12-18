@@ -4143,6 +4143,15 @@ pub fn rtcm_case_time(text: &str) -> Time {
     Time::from_calendar(fields.try_into().unwrap()).unwrap()
 }
 
+/// Canonical C inventory entry for one reference path, including absence and counts.
+pub fn rtcm_reference_entry(name: &str) -> BTreeMap<String, String> {
+    let path = format!("testdata/reference/{name}");
+    rtcm_case_rows("convert_rtcm3_manifest.tsv")
+        .into_iter()
+        .find(|row| row["path"] == path)
+        .expect("reference inventory entry")
+}
+
 /// Byte recipes of stored C input-call table, using public legacy epoch unchanged.
 pub fn rtcm_input_call_inputs(case: &str) -> Vec<(String, Vec<u8>)> {
     let bytes = crate::common::read_bytes("rtcm/testglo_head_no1020.rtcm3");

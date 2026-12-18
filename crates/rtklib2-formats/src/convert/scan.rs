@@ -11,12 +11,12 @@
 //! types, the first and the last time of the epochs that pass 2 writes, the interval, the
 //! GLONASS slots, the comments, the ionosphere and the approximate position.
 //!
-//! The scan decodes the inputs as C does: one decoder, one message at a time, and the
-//! time of the decoder after a frame that gives an epoch, or navigation data while the
-//! decoder had a time, as the time of the input (C `str->time`, `src/convrnx.c:283-284`;
-//! at some frames this differs from C: known difference KD-CI1 of `convert/input.rs`). It
-//! skips the messages before the start time and stops at the end time, with the time
-//! tolerance of the options.
+//! UBX returns one frame per call, with stream-time differences in KD-CI1 of
+//! `convert/input.rs`. RTCM returns at a positive/error result, EOF or net 4096
+//! bytes, with KD-RC1 recovery limit of [`crate::rtcm3::Rtcm3Reader`]. Only positive
+//! RTCM results copy decoder time and active station ID. Both formats skip before
+//! start and stop at end with configured tolerance. RTCM final metadata replay
+//! continues after first position success; its decoder starts fresh.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -691,10 +691,11 @@ impl ScanResult {
     }
 
     /// The first time of the stream (C `str->tstart`). C takes it for the keywords of the
-    /// output paths when the options have no start time (`src/convrnx.c:1343`). With a
-    /// start time it is that time less 1 s when the first message of the inputs gives no
-    /// time (`src/convrnx.c:1325`, `298-300`); `None` when the options have no start time
-    /// and no input gave a time.
+    /// output paths when the options have no start time (`src/convrnx.c:1343`).
+    /// UBX start time is seeded less 1 s when first message gives no time
+    /// (`src/convrnx.c:1325`, `298-300`). RTCM starts at `rtcm_time`, then `start`,
+    /// then `end`, without subtracting 1 s; first C-call boundary captures stream
+    /// time, including budget/EOF. No library file metadata or clock lookup.
     pub fn first_time(&self) -> Option<Time> {
         self.first_time
     }
@@ -721,12 +722,16 @@ impl ScanResult {
 ///   (`src/convrnx.c:805-808`), and the observation types of [`select_obs_types`];
 /// * the first and the last time of the epochs that pass 2 writes, and the interval of
 ///   the options;
-/// * the GLONASS slots: the channel of the last GLONASS ephemeris of the slot, else the
-///   channel of the options, else the channel that the receiver reported;
-/// * the comments: those of the options, `format: u-blox UBX`, `options: ...` for
+/// * GLONASS slots: UBX uses last ephemeris, then option, then reported channel.
+///   RTCM uses final fresh-pass decoder ephemeris, then its observation table;
+///   scan-only user table is not restored after C `init_rtcm` reset;
+/// * comments: options, RTCM station list when selected, `format: ...`, `options: ...` for
 ///   receiver options, and `log: ...` for each input that had data;
 /// * the ionosphere (when the options ask for it): the values at the end of the scan;
-/// * the approximate position, when `options.header.approx_position` is `None`: the
+/// * RTCM station fields with C grouped option gates; nonzero station position
+///   overrides option position. Otherwise approximate position comes from the
+///   first successful solve when no nonzero position was supplied;
+/// * the approximate position, when needed: the
 ///   first single point solution of pass 2 of C (`setopt_apppos`,
 ///   `src/convrnx.c:1243-1258`, called at `1418-1420`), with the store of the C decoder
 ///   (one record for each satellite, the last one; for SBAS the current and the previous
@@ -737,6 +742,8 @@ impl ScanResult {
 ///
 /// [`Error::ReceiverOption`] for a word of [`ConvertOptions::receiver_options`] that the
 /// decoder does not take (KD-CS4 of [`InputFormat::check_receiver_options`]).
+/// [`Error::Rtcm3`] with number 0 when RTCM has no reference, start or end time,
+/// before any input is opened.
 ///
 /// KD-CS1: [`Error::Io`] when an input cannot be opened or read. C skips an input that it
 /// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
@@ -751,6 +758,9 @@ pub fn scan(
 ) -> Result<ScanResult, Error> {
     format.check_receiver_options(&options.receiver_options)?;
     let mut limited = options.clone();
+    if format == InputFormat::Ubx {
+        limited.rtcm_time = None;
+    }
     limited.systems = systems_for_version(options.version, &options.systems);
     limited.frequencies = frequencies_for_version(options.version, options.frequencies);
     let collected = collect(inputs, format, &limited)?;
