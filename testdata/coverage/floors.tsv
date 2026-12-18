@@ -1,107 +1,107 @@
 path	floor	note
-crates/rtklib2-cli/src/convbin/args.rs	none	new
-crates/rtklib2-cli/src/convbin/mod.rs	none	new
-crates/rtklib2-cli/src/convbin/paths.rs	none	new
-crates/rtklib2-cli/src/main.rs	none	not measured
-crates/rtklib2-cli/src/options.rs	none	new
-crates/rtklib2-cli/src/str2str.rs	none	not measured
-crates/rtklib2-core/src/atmos.rs	none	not measured
-crates/rtklib2-core/src/consts.rs	none	not measured
-crates/rtklib2-core/src/coord.rs	none	not measured
-crates/rtklib2-core/src/ephemeris.rs	none	not measured
-crates/rtklib2-core/src/ephemeris/glonass.rs	none	not measured
-crates/rtklib2-core/src/ephemeris/sbas.rs	none	not measured
-crates/rtklib2-core/src/ephemeris/str1_data.rs	none	not measured
-crates/rtklib2-core/src/error.rs	none	not measured
-crates/rtklib2-core/src/geometry.rs	none	not measured
-crates/rtklib2-core/src/lib.rs	none	not measured
-crates/rtklib2-core/src/math.rs	none	not measured
-crates/rtklib2-core/src/obs.rs	none	not measured
-crates/rtklib2-core/src/rtk.rs	none	not measured
-crates/rtklib2-core/src/rtk/atmosphere.rs	none	not measured
-crates/rtklib2-core/src/rtk/filter.rs	none	not measured
-crates/rtklib2-core/src/rtk/interpolation.rs	none	not measured
-crates/rtklib2-core/src/rtk/relative.rs	none	not measured
-crates/rtklib2-core/src/rtk/residuals.rs	none	not measured
-crates/rtklib2-core/src/rtk/slip.rs	none	not measured
-crates/rtklib2-core/src/rtk/state.rs	none	not measured
-crates/rtklib2-core/src/rtk/update.rs	none	not measured
-crates/rtklib2-core/src/sat.rs	none	not measured
-crates/rtklib2-core/src/signal.rs	none	not measured
-crates/rtklib2-core/src/spp.rs	none	not measured
-crates/rtklib2-core/src/time.rs	none	not measured
-crates/rtklib2-formats/src/convert/halfc.rs	none	new
-crates/rtklib2-formats/src/convert/input.rs	none	not measured
-crates/rtklib2-formats/src/convert/mod.rs	none	not measured
-crates/rtklib2-formats/src/convert/obstypes.rs	none	not measured
-crates/rtklib2-formats/src/convert/options.rs	none	not measured
-crates/rtklib2-formats/src/convert/sbas.rs	none	not measured
-crates/rtklib2-formats/src/convert/scan.rs	none	not measured
-crates/rtklib2-formats/src/convert/screen.rs	none	not measured
-crates/rtklib2-formats/src/convert/write.rs	none	not measured
-crates/rtklib2-formats/src/error.rs	none	not measured
-crates/rtklib2-formats/src/keywords.rs	none	not measured
-crates/rtklib2-formats/src/lib.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/beidou.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/bits.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/galileo_inav.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/glonass.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/gps_lnav.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/mod.rs	none	not measured
-crates/rtklib2-formats/src/navmsg/sbas.rs	none	not measured
-crates/rtklib2-formats/src/nmea.rs	none	not measured
-crates/rtklib2-formats/src/ntrip.rs	none	not measured
-crates/rtklib2-formats/src/pos.rs	none	not measured
-crates/rtklib2-formats/src/raw.rs	none	not measured
-crates/rtklib2-formats/src/rinex/header_text.rs	none	not measured
-crates/rtklib2-formats/src/rinex/mod.rs	none	not measured
-crates/rtklib2-formats/src/rinex/nav.rs	none	not measured
-crates/rtklib2-formats/src/rinex/obs.rs	none	not measured
-crates/rtklib2-formats/src/rinex/obs_type.rs	none	not measured
-crates/rtklib2-formats/src/rinex/write_nav.rs	none	not measured
-crates/rtklib2-formats/src/rinex/write_obs.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/decoder.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/encoder.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/eph.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/eph_encode.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/frame.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/legacy.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/mod.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/msm.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/obs.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/options.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/station.rs	none	not measured
-crates/rtklib2-formats/src/rtcm3/station_encode.rs	none	not measured
-crates/rtklib2-formats/src/timetag.rs	none	not measured
-crates/rtklib2-formats/src/ubx/ack.rs	none	not measured
-crates/rtklib2-formats/src/ubx/cfg.rs	none	not measured
-crates/rtklib2-formats/src/ubx/cfg/keys.rs	none	not measured
-crates/rtklib2-formats/src/ubx/decoder.rs	none	not measured
-crates/rtklib2-formats/src/ubx/frame.rs	none	not measured
-crates/rtklib2-formats/src/ubx/ids.rs	none	not measured
-crates/rtklib2-formats/src/ubx/mod.rs	none	not measured
-crates/rtklib2-formats/src/ubx/mon.rs	none	not measured
-crates/rtklib2-formats/src/ubx/nav.rs	none	not measured
-crates/rtklib2-formats/src/ubx/nav_sat.rs	none	not measured
-crates/rtklib2-formats/src/ubx/nav_time.rs	none	not measured
-crates/rtklib2-formats/src/ubx/rawx.rs	none	not measured
-crates/rtklib2-formats/src/ubx/rxm_raw.rs	none	not measured
-crates/rtklib2-formats/src/ubx/rxm_sfrb.rs	none	not measured
-crates/rtklib2-formats/src/ubx/sfrbx.rs	none	not measured
-crates/rtklib2-formats/src/ubx/tim.rs	none	not measured
-crates/rtklib2-stream/src/clock.rs	none	not measured
-crates/rtklib2-stream/src/error.rs	none	not measured
-crates/rtklib2-stream/src/file.rs	none	not measured
-crates/rtklib2-stream/src/file_replay.rs	none	new
-crates/rtklib2-stream/src/file_write.rs	none	new
-crates/rtklib2-stream/src/lib.rs	none	not measured
-crates/rtklib2-stream/src/ntrip.rs	none	not measured
-crates/rtklib2-stream/src/path.rs	none	not measured
-crates/rtklib2-stream/src/read_result.rs	none	not measured
-crates/rtklib2-stream/src/serial.rs	none	not measured
-crates/rtklib2-stream/src/server.rs	none	not measured
-crates/rtklib2-stream/src/session.rs	none	not measured
-crates/rtklib2-stream/src/stdio.rs	none	not measured
-crates/rtklib2-stream/src/stream.rs	none	not measured
-crates/rtklib2-stream/src/tcp.rs	none	not measured
-crates/rtklib2/src/lib.rs	none	not measured
+crates/rtklib2-cli/src/convbin/args.rs	98	measured
+crates/rtklib2-cli/src/convbin/mod.rs	95	measured
+crates/rtklib2-cli/src/convbin/paths.rs	99	measured
+crates/rtklib2-cli/src/main.rs	91	measured
+crates/rtklib2-cli/src/options.rs	99	measured
+crates/rtklib2-cli/src/str2str.rs	97	measured
+crates/rtklib2-core/src/atmos.rs	99	measured
+crates/rtklib2-core/src/consts.rs	none	no lines
+crates/rtklib2-core/src/coord.rs	97	measured
+crates/rtklib2-core/src/ephemeris.rs	98	measured
+crates/rtklib2-core/src/ephemeris/glonass.rs	99	measured
+crates/rtklib2-core/src/ephemeris/sbas.rs	99	measured
+crates/rtklib2-core/src/ephemeris/str1_data.rs	none	no lines
+crates/rtklib2-core/src/error.rs	81	measured
+crates/rtklib2-core/src/geometry.rs	99	measured
+crates/rtklib2-core/src/lib.rs	none	no lines
+crates/rtklib2-core/src/math.rs	99	measured
+crates/rtklib2-core/src/obs.rs	98	measured
+crates/rtklib2-core/src/rtk.rs	99	measured
+crates/rtklib2-core/src/rtk/atmosphere.rs	98	measured
+crates/rtklib2-core/src/rtk/filter.rs	99	measured
+crates/rtklib2-core/src/rtk/interpolation.rs	99	measured
+crates/rtklib2-core/src/rtk/relative.rs	98	measured
+crates/rtklib2-core/src/rtk/residuals.rs	98	measured
+crates/rtklib2-core/src/rtk/slip.rs	98	measured
+crates/rtklib2-core/src/rtk/state.rs	98	measured
+crates/rtklib2-core/src/rtk/update.rs	99	measured
+crates/rtklib2-core/src/sat.rs	99	measured
+crates/rtklib2-core/src/signal.rs	98	measured
+crates/rtklib2-core/src/spp.rs	98	measured
+crates/rtklib2-core/src/time.rs	99	measured
+crates/rtklib2-formats/src/convert/halfc.rs	98	measured
+crates/rtklib2-formats/src/convert/input.rs	93	measured
+crates/rtklib2-formats/src/convert/mod.rs	none	no lines
+crates/rtklib2-formats/src/convert/obstypes.rs	98	measured
+crates/rtklib2-formats/src/convert/options.rs	98	measured
+crates/rtklib2-formats/src/convert/sbas.rs	96	measured
+crates/rtklib2-formats/src/convert/scan.rs	95	measured
+crates/rtklib2-formats/src/convert/screen.rs	99	measured
+crates/rtklib2-formats/src/convert/write.rs	95	measured
+crates/rtklib2-formats/src/error.rs	62	measured
+crates/rtklib2-formats/src/keywords.rs	98	measured
+crates/rtklib2-formats/src/lib.rs	none	no lines
+crates/rtklib2-formats/src/navmsg/beidou.rs	98	measured
+crates/rtklib2-formats/src/navmsg/bits.rs	98	measured
+crates/rtklib2-formats/src/navmsg/galileo_inav.rs	97	measured
+crates/rtklib2-formats/src/navmsg/glonass.rs	98	measured
+crates/rtklib2-formats/src/navmsg/gps_lnav.rs	98	measured
+crates/rtklib2-formats/src/navmsg/mod.rs	none	no lines
+crates/rtklib2-formats/src/navmsg/sbas.rs	99	measured
+crates/rtklib2-formats/src/nmea.rs	97	measured
+crates/rtklib2-formats/src/ntrip.rs	98	measured
+crates/rtklib2-formats/src/pos.rs	97	measured
+crates/rtklib2-formats/src/raw.rs	99	measured
+crates/rtklib2-formats/src/rinex/header_text.rs	97	measured
+crates/rtklib2-formats/src/rinex/mod.rs	99	measured
+crates/rtklib2-formats/src/rinex/nav.rs	95	measured
+crates/rtklib2-formats/src/rinex/obs.rs	96	measured
+crates/rtklib2-formats/src/rinex/obs_type.rs	97	measured
+crates/rtklib2-formats/src/rinex/write_nav.rs	98	measured
+crates/rtklib2-formats/src/rinex/write_obs.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/decoder.rs	93	measured
+crates/rtklib2-formats/src/rtcm3/encoder.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/eph.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/eph_encode.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/frame.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/legacy.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/mod.rs	none	no lines
+crates/rtklib2-formats/src/rtcm3/msm.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/obs.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/options.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/station.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/station_encode.rs	98	measured
+crates/rtklib2-formats/src/timetag.rs	99	measured
+crates/rtklib2-formats/src/ubx/ack.rs	99	measured
+crates/rtklib2-formats/src/ubx/cfg.rs	98	measured
+crates/rtklib2-formats/src/ubx/cfg/keys.rs	99	measured
+crates/rtklib2-formats/src/ubx/decoder.rs	95	measured
+crates/rtklib2-formats/src/ubx/frame.rs	98	measured
+crates/rtklib2-formats/src/ubx/ids.rs	99	measured
+crates/rtklib2-formats/src/ubx/mod.rs	99	measured
+crates/rtklib2-formats/src/ubx/mon.rs	98	measured
+crates/rtklib2-formats/src/ubx/nav.rs	99	measured
+crates/rtklib2-formats/src/ubx/nav_sat.rs	98	measured
+crates/rtklib2-formats/src/ubx/nav_time.rs	99	measured
+crates/rtklib2-formats/src/ubx/rawx.rs	98	measured
+crates/rtklib2-formats/src/ubx/rxm_raw.rs	98	measured
+crates/rtklib2-formats/src/ubx/rxm_sfrb.rs	99	measured
+crates/rtklib2-formats/src/ubx/sfrbx.rs	97	measured
+crates/rtklib2-formats/src/ubx/tim.rs	99	measured
+crates/rtklib2-stream/src/clock.rs	91	measured
+crates/rtklib2-stream/src/error.rs	46	measured
+crates/rtklib2-stream/src/file.rs	90	measured
+crates/rtklib2-stream/src/file_replay.rs	93	measured
+crates/rtklib2-stream/src/file_write.rs	94	measured
+crates/rtklib2-stream/src/lib.rs	none	no lines
+crates/rtklib2-stream/src/ntrip.rs	93	measured
+crates/rtklib2-stream/src/path.rs	93	measured
+crates/rtklib2-stream/src/read_result.rs	89	measured
+crates/rtklib2-stream/src/serial.rs	90	measured
+crates/rtklib2-stream/src/server.rs	94	measured
+crates/rtklib2-stream/src/session.rs	92	measured
+crates/rtklib2-stream/src/stdio.rs	85	measured
+crates/rtklib2-stream/src/stream.rs	90	measured
+crates/rtklib2-stream/src/tcp.rs	91	measured
+crates/rtklib2/src/lib.rs	none	no lines
