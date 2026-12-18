@@ -3857,11 +3857,12 @@ pub struct Written {
 /// SBAS message log when `with_log` is set.
 pub fn written_files_of(
     inputs: &[&dyn ConvertInput],
+    format: InputFormat,
     options: &ConvertOptions,
     kinds: &[NavFileKind],
     with_log: bool,
 ) -> Written {
-    let result = scan(inputs, InputFormat::Ubx, options).expect("scan");
+    let result = scan(inputs, format, options).expect("scan");
     let mut obs = Vec::new();
     let mut navs: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
     let mut sbas_log = Vec::new();

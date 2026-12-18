@@ -148,8 +148,9 @@ pub struct HeaderFields {
     pub agency: String,
     /// Receiver number, type and version (`rec`).
     pub receiver: [String; 3],
-    /// Antenna number and type (`ant`).
-    pub antenna: [String; 2],
+    /// Antenna number, type and setup text (`ant`). Only first two are printed;
+    /// any nonempty piece blocks the station antenna group.
+    pub antenna: [String; 3],
     /// Approximate position, ECEF (m) (`apppos`). `None` lets the converter find it from
     /// the data (`setopt_apppos`, `src/convrnx.c:1243-1258`).
     pub approx_position: Option<[f64; 3]>,

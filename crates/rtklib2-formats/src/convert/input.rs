@@ -62,7 +62,7 @@ use rtklib2_core::sat::System;
 use super::options::{ConvertInput, ConvertOptions, InputFormat};
 use crate::Error;
 use crate::raw::{RawDecoder, RawEvent};
-use crate::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Reader};
+use crate::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Reader, StationInfo};
 use crate::ubx::FrameReader;
 use crate::ubx::decoder::UbxDecoder;
 use crate::ubx::rawx::{CodeChoice, sig_idx};
@@ -125,6 +125,7 @@ pub(crate) struct InputStream<'a> {
     time: Option<Time>,
     /// The first time that the stream had after a read (C `str->tstart`).
     first_time: Option<Time>,
+    station_id: Option<u16>,
 }
 
 impl<'a> InputStream<'a> {
@@ -164,6 +165,7 @@ impl<'a> InputStream<'a> {
             last_input: None,
             time: None,
             first_time: None,
+            station_id: None,
         })
     }
 
@@ -203,6 +205,34 @@ impl<'a> InputStream<'a> {
         match &self.state {
             InputState::Ubx { decoder, .. } => decoder.galileo_ionosphere().map(|values| values.ai),
             InputState::Rtcm3 { .. } => None,
+        }
+    }
+
+    pub(crate) fn station_id(&self) -> Option<u16> {
+        self.station_id
+    }
+
+    pub(crate) fn station(&self) -> Option<&StationInfo> {
+        match &self.state {
+            InputState::Rtcm3 { decoder, .. } => Some(decoder.station()),
+            InputState::Ubx { .. } => None,
+        }
+    }
+
+    pub(crate) fn seed_glonass_channels(&mut self, channels: &[(u8, i32)]) {
+        if let InputState::Rtcm3 { decoder, .. } = &mut self.state {
+            decoder.set_glonass_channels(channels);
+        }
+    }
+
+    /// Final header precedence: decoder ephemeris before observation table.
+    pub(crate) fn final_glonass_channel(&self, satellite: Satellite) -> Option<i32> {
+        match &self.state {
+            InputState::Rtcm3 { decoder, .. } => decoder
+                .glonass_ephemeris(satellite.prn())
+                .map(|record| record.channel)
+                .or_else(|| decoder.glonass_channel(satellite)),
+            InputState::Ubx { decoder, .. } => decoder.glonass_channel(satellite),
         }
     }
 
@@ -378,6 +408,7 @@ impl<'a> InputStream<'a> {
                         let failed = decoder.push_frame(&frame, &mut events).is_err();
                         if !events.is_empty() {
                             self.time = decoder.time();
+                            self.station_id = Some(decoder.station_id());
                         }
                         let ends_call = failed || !events.is_empty();
                         (ends_call.then_some(events), true)
@@ -539,6 +570,60 @@ pub(crate) mod tests {
         assert!(
             stream.next().unwrap().is_none(),
             "unread second frame discarded"
+        );
+    }
+
+    #[test]
+    fn rtcm_station_id_copies_only_positive_result_and_stop_accounts_unread() {
+        let frame = station_frame();
+        let mut payload = vec![0; 19];
+        crate::navmsg::bits::set_bitu(&mut payload, 0, 12, 1005).unwrap();
+        crate::navmsg::bits::set_bitu(&mut payload, 12, 12, 612).unwrap();
+        let other = Rtcm3Frame::from_payload(&payload).unwrap().to_bytes();
+        let input = Bytes([frame.clone(), other, vec![0; 100]].concat());
+        let mut stream = InputStream::new(InputFormat::Rtcm3, &ConvertOptions::default()).unwrap();
+        stream.open(&input, 0, 0).unwrap();
+        assert_eq!(stream.station_id(), None);
+        assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+        assert_eq!(stream.station_id(), Some(611));
+        assert!(stream.next().unwrap().unwrap().is_empty(), "wrong ID error");
+        let InputState::Rtcm3 {
+            reader,
+            decoder,
+            cursor,
+        } = &stream.state
+        else {
+            panic!("format")
+        };
+        assert_eq!(
+            decoder.station_id(),
+            0,
+            "decoder error resets its active ID"
+        );
+        assert_eq!(
+            stream.station_id(),
+            Some(611),
+            "stream ID is not copied on error"
+        );
+        let read = stream.pushed;
+        let discard = read - cursor;
+        let returned = 2 * frame.len() as u64;
+        assert_eq!(
+            read,
+            reader.stats().skipped_bytes + returned + reader.pending_len() as u64
+        );
+        stream.stop().unwrap();
+        let InputState::Rtcm3 { reader, .. } = &stream.state else {
+            panic!("format")
+        };
+        assert_eq!(
+            read,
+            reader.stats().skipped_bytes + returned + reader.pending_len() as u64 + discard
+        );
+        assert_eq!(
+            reader.stats().skipped_bytes,
+            0,
+            "discard is not parser skip"
         );
     }
 

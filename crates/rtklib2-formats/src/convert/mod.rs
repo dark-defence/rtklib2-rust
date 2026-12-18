@@ -34,5 +34,6 @@ pub mod options;
 mod sbas;
 pub mod scan;
 mod screen;
+mod stations;
 
 pub mod write;

@@ -225,6 +225,24 @@ impl Rtcm3Decoder {
         }
     }
 
+    /// Scan-only user table, before observations (`src/convrnx.c:1327-1330`).
+    pub(crate) fn set_glonass_channels(&mut self, entries: &[(u8, i32)]) {
+        for &(prn, channel) in entries {
+            let Some(place) = usize::from(prn)
+                .checked_sub(1)
+                .and_then(|i| self.obs.glo_fcn.get_mut(i))
+            else {
+                continue;
+            };
+            if let Some(value) = channel
+                .checked_add(GLO_FCN_OFFSET)
+                .and_then(|v| u8::try_from(v).ok())
+            {
+                *place = value;
+            }
+        }
+    }
+
     /// The channel number of a GLONASS satellite that an observation message gave, or
     /// `None` when none gave it and for a satellite that is not GLONASS. The first value
     /// stays: C keeps it in `nav.glo_fcn` (`src/rtklib.h:890`; `src/rtcm3.c:670-672`,

@@ -843,7 +843,7 @@ mod tests {
             fields.receiver,
             ["0001", "RECEIVER", "1.0"].map(String::from)
         );
-        assert_eq!(fields.antenna, ["0001", "ANTENNA"].map(String::from));
+        assert_eq!(fields.antenna, ["0001", "ANTENNA", ""].map(String::from));
         // Empty pieces are dropped (`strtok_r`): `/AGENCY` is the observer.
         let fields = config(&["-ho", "/AGENCY"]).options.header;
         assert_eq!(
@@ -858,9 +858,9 @@ mod tests {
         );
         let fields = config(&["-hr", "a//b/c/d"]).options.header;
         assert_eq!(fields.receiver, ["a", "b", "c"].map(String::from));
-        // The third piece of `-ha` goes to `ant[2]`, which the header does not hold.
+        // Third piece blocks station antenna metadata; RINEX prints first two only.
         let fields = config(&["-ha", "a/b/c"]).options.header;
-        assert_eq!(fields.antenna, ["a", "b"].map(String::from));
+        assert_eq!(fields.antenna, ["a", "b", "c"].map(String::from));
     }
 
     /// C `app/consapp/convbin/convbin.c` lines 510-523: position and delta keep

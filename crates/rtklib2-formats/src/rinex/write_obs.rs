@@ -692,9 +692,14 @@ fn write_glonass_bias(out: &mut impl Write, header: &ObsHeader) -> Result<(), Er
 }
 
 /// Position or delta line: three `%14.4f` values, 18 blanks. C: `src/rinex.c:2322-2327`.
-fn write_vector_line(out: &mut impl Write, values: [f64; 3], label: &str) -> Result<(), Error> {
+fn write_vector_line(
+    out: &mut impl Write,
+    values: [f64; 3],
+    label: &str,
+    header: bool,
+) -> Result<(), Error> {
     for value in values {
-        let kept = if value.abs() < COORDINATE_LIMIT {
+        let kept = if !header || value.abs() < COORDINATE_LIMIT {
             value
         } else {
             0.0
@@ -703,6 +708,54 @@ fn write_vector_line(out: &mut impl Write, values: [f64; 3], label: &str) -> Res
     }
     write!(out, "{:18}", "")?;
     write_label(out, label)?;
+    Ok(())
+}
+
+/// Shared equipment fields; only ordinary header normalizes antenna descriptor.
+fn write_equipment(out: &mut impl Write, header: &ObsHeader, normalize: bool) -> Result<(), Error> {
+    for text in &header.receiver {
+        write_text_field(out, text, SHORT_FIELD_WIDTH)?;
+    }
+    write_label(out, LABEL_RECEIVER)?;
+    write_text_field(out, &header.antenna[0], SHORT_FIELD_WIDTH)?;
+    let antenna = if normalize {
+        igs_antenna_type(&header.antenna[1])
+    } else {
+        header.antenna[1].clone()
+    };
+    write_text_field(out, &antenna, SHORT_FIELD_WIDTH)?;
+    write_text_field(out, "", SHORT_FIELD_WIDTH)?;
+    write_label(out, LABEL_ANTENNA)?;
+    Ok(())
+}
+
+/// New-site event (`src/convrnx.c:948-989`): blank epoch time, flag 3 and six
+/// declared lines. Missing segment keeps C's short two-line body.
+pub(crate) fn write_obs_station_event(
+    out: &mut impl Write,
+    version: u16,
+    header: Option<&ObsHeader>,
+    id: u16,
+) -> Result<(), Error> {
+    const FLAG: u8 = 3;
+    const LINES: usize = 6;
+    const WIDTH_3: usize = 31;
+    const WIDTH_2: usize = 28;
+    let width = if version >= VERSION_3_FIRST {
+        WIDTH_3
+    } else {
+        WIDTH_2
+    };
+    writeln!(out, "{:width$}{FLAG}{LINES:3}", "")?;
+    write_content_line(out, "EVENT: NEW SITE OCCUPATION", LABEL_COMMENT)?;
+    let Some(header) = header else {
+        write_content_line(out, &format!("{id:04}"), LABEL_MARKER_NAME)?;
+        return Ok(());
+    };
+    write_content_line(out, &header.marker_name, LABEL_MARKER_NAME)?;
+    write_equipment(out, header, false)?;
+    write_vector_line(out, header.approx_position, LABEL_POSITION, false)?;
+    write_vector_line(out, header.antenna_delta, LABEL_DELTA, false)?;
     Ok(())
 }
 
@@ -749,20 +802,9 @@ pub fn write_obs_header(out: &mut impl Write, header: &ObsHeader) -> Result<(), 
     write_text_field(out, &header.observer, SHORT_FIELD_WIDTH)?;
     write_text_field(out, &header.agency, LONG_FIELD_WIDTH)?;
     write_label(out, LABEL_OBSERVER)?;
-    for text in &header.receiver {
-        write_text_field(out, text, SHORT_FIELD_WIDTH)?;
-    }
-    write_label(out, LABEL_RECEIVER)?;
-    write_text_field(out, &header.antenna[0], SHORT_FIELD_WIDTH)?;
-    write_text_field(
-        out,
-        &igs_antenna_type(&header.antenna[1]),
-        SHORT_FIELD_WIDTH,
-    )?;
-    write_text_field(out, "", SHORT_FIELD_WIDTH)?;
-    write_label(out, LABEL_ANTENNA)?;
-    write_vector_line(out, header.approx_position, LABEL_POSITION)?;
-    write_vector_line(out, header.antenna_delta, LABEL_DELTA)?;
+    write_equipment(out, header, true)?;
+    write_vector_line(out, header.approx_position, LABEL_POSITION, true)?;
+    write_vector_line(out, header.antenna_delta, LABEL_DELTA, true)?;
     if version <= VERSION_2_LAST {
         write!(out, "{:6}{:6}{:48}", 1, 1, "")?;
         write_label(out, LABEL_WAVELENGTH)?;
