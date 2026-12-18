@@ -71,14 +71,19 @@
 //!   (`src/rcvraw.c:341-354`) are kept as C keeps them, in one value for the decoder (C
 //!   `raw->nav.ion_gal`, `src/rcv/ublox.c:982`), not as an event: see
 //!   [`GalileoInav::ionosphere`].
-//! - KE4: the receiver options `-EPHALL`, `-GALFNAV` and `-GALINAV` (`src/rcv/ublox.c:928`,
-//!   `985-989`, `998`) are not ported. The decoder works as C without them.
+//! - KE4: Galileo selection options are not ported. C `-GALFNAV` skips I/NAV
+//!   (`src/rcv/ublox.c:928`); `-GALINAV` skips F/NAV (`src/rcv/ublox.c:998`).
 //! - KE6: `iodc` is 0, as the rustdoc of the core type says and as the RINEX reader gives
 //!   for Galileo. C sets it to IODnav (`src/rcvraw.c:327`).
 //!
 //! Not a difference: `code` is 513 (the bits 0 and 9) also for a page of E5b-I, because C
 //! sets the bit 0 for every I/NAV page (`src/rcv/ublox.c:979`); and the 12-bit GST week is
 //! not resolved for the rollover of 4096 weeks, as in C.
+//!
+//! Public [`GalileoInav::push`] suppresses unchanged records. UBX callers can emit every
+//! completed I/NAV record with [all ephemerides][all].
+//!
+//! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
 //! # Time
 //!
@@ -464,6 +469,15 @@ impl GalileoInav {
         satellite: Satellite,
         words: &[u32; WORDS_PER_PAGE],
     ) -> Option<NavEvent> {
+        self.push_with_all_ephemerides(satellite, words, false)
+    }
+
+    pub(crate) fn push_with_all_ephemerides(
+        &mut self,
+        satellite: Satellite,
+        words: &[u32; WORDS_PER_PAGE],
+        all_ephemerides: bool,
+    ) -> Option<NavEvent> {
         if satellite.system() != System::Galileo {
             return None;
         }
@@ -541,6 +555,7 @@ impl GalileoInav {
             self.ionosphere = Some(ionosphere);
         }
         if let Some(last) = &state.last
+            && !all_ephemerides
             && eph.iode == last.iode
             && eph.toe - last.toe == 0.0
             && eph.toc - last.toc == 0.0

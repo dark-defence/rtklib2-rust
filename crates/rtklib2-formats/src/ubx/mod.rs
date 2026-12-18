@@ -26,6 +26,17 @@
 //! `rxm_raw`, `rxm_sfrb`, `nav_time` and `tim`; each module documents the messages
 //! that it decodes.
 //!
+//! [`decoder::UbxDecoder`] routes bytes or frames to epochs and navigation events.
+//! Default: unchanged ephemerides suppressed. Call
+//! [`decoder::UbxDecoder::set_all_ephemerides`] for every valid completed supported record:
+//!
+//! ```
+//! use rtklib2_formats::ubx::decoder::UbxDecoder;
+//!
+//! let mut decoder = UbxDecoder::new();
+//! decoder.set_all_ephemerides(true);
+//! ```
+//!
 //! - KD-UF1: after length above [`MAX_PAYLOAD`] or wrong checksum, [`FrameReader`]
 //!   searches one byte after rejected first sync byte. C discards six header bytes
 //!   after length failure, and whole candidate before checksum rejection

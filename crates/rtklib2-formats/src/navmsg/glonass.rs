@@ -52,7 +52,11 @@
 //!   `src/rcv/ublox.c:1160-1164`): no type of the library holds them.
 //! - KG4: a time before 1980 follows the floor division of `Time::to_gps_week` of
 //!   `rtklib2-core`. C truncates toward zero there.
-//! - KG5: there is no option `-EPHALL`: the `iode` rule always applies.
+//!
+//! Public [`GlonassNav::push`] suppresses records with unchanged `iode`. UBX callers can
+//! emit every completed record with [all ephemerides][all].
+//!
+//! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
 //! The receiver time comes from the caller, as C `raw->time`: the day of the times of a
 //! record is the UTC day of `time`.
@@ -257,6 +261,17 @@ impl GlonassNav {
         channel: i32,
         time: Time,
     ) -> Option<NavEvent> {
+        self.push_with_all_ephemerides(satellite, words, channel, time, false)
+    }
+
+    pub(crate) fn push_with_all_ephemerides(
+        &mut self,
+        satellite: Satellite,
+        words: &[u32; WORDS_PER_STRING],
+        channel: i32,
+        time: Time,
+        all_ephemerides: bool,
+    ) -> Option<NavEvent> {
         let mut buff = [0_u8; STRING_BYTES];
         for (bytes, word) in buff.as_chunks_mut::<WORD_BYTES>().0.iter_mut().zip(words) {
             *bytes = word.to_be_bytes();
@@ -292,7 +307,7 @@ impl GlonassNav {
             return None;
         }
         ephemeris.channel = channel;
-        if state.iode == Some(ephemeris.iode) {
+        if !all_ephemerides && state.iode == Some(ephemeris.iode) {
             return None;
         }
         state.iode = Some(ephemeris.iode);

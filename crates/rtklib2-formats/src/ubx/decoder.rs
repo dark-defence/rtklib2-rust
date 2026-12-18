@@ -187,6 +187,18 @@ impl UbxDecoder {
         }
     }
 
+    /// Emits every valid completed supported ephemeris when `enabled` is true, as C
+    /// with `-EPHALL` (`src/rcv/ublox.c:861`, `985`, `1100`, `1152`). Default: false,
+    /// suppress records whose comparison fields equal last record of that satellite.
+    /// Supports GPS/QZSS LNAV, Galileo I/NAV, BeiDou D1/D2 and GLONASS.
+    ///
+    /// Changes only suppression flag. Keeps buffers, stored records, time, counters
+    /// and waiting messages. Waiting messages use flag when decoded. Turning false
+    /// compares next record against most recent decoded record, including enabled mode.
+    pub fn set_all_ephemerides(&mut self, enabled: bool) {
+        self.sfrbx.set_all_ephemerides(enabled);
+    }
+
     /// Appends the events of one frame to `out`. For a caller that cuts the frames itself.
     /// This is the one place of the routing; `push_bytes` calls it.
     pub fn push_frame(&mut self, frame: &Frame, out: &mut Vec<RawEvent>) {

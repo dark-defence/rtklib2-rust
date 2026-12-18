@@ -24,6 +24,11 @@
 //!   (`src/rcvraw.c:1215-1237`); both are called by `decode_frame`
 //!   (`src/rcvraw.c:1282`).
 //!
+//! Public [`GpsLnav::push`] suppresses unchanged records. UBX callers can emit every
+//! completed record with [all ephemerides][all].
+//!
+//! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
+//!
 //! The checked source of every bit position and scale factor is the C code at the
 //! reference commit: `decode_frame_eph` (`src/rcvraw.c:1015-1093`), `decode_frame_ion`
 //! (`src/rcvraw.c:1215-1237`) and the scale literals of `src/rtklib.h:534-557`. The
@@ -445,6 +450,16 @@ impl GpsLnav {
         words: &[u32; WORDS_PER_SUBFRAME],
         time: Time,
     ) -> Option<NavEvent> {
+        self.push_with_all_ephemerides(satellite, words, time, false)
+    }
+
+    pub(crate) fn push_with_all_ephemerides(
+        &mut self,
+        satellite: Satellite,
+        words: &[u32; WORDS_PER_SUBFRAME],
+        time: Time,
+        all_ephemerides: bool,
+    ) -> Option<NavEvent> {
         if satellite.system() != System::Gps && satellite.system() != System::Qzss {
             return None;
         }
@@ -474,6 +489,7 @@ impl GpsLnav {
         if id == SUBFRAME_ID_EPH_TRIGGER {
             let eph = decode_ephemeris(buffer, satellite, time)?;
             if let Some(last) = self.last.get(&satellite.prn())
+                && !all_ephemerides
                 && eph.iode == last.iode
                 && eph.iodc == last.iodc
                 && eph.toe - last.toe == 0.0

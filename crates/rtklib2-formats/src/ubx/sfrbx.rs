@@ -193,8 +193,13 @@ impl Message for Sfrbx {
 
 /// Decoder of the navigation data of UBX-RXM-SFRBX messages. It keeps the state that
 /// the subframes of one satellite need over time.
+/// Default: suppress unchanged ephemerides. UBX [all ephemerides][all] setting
+/// enables every completed supported ephemeris through byte and frame routes.
+///
+/// [all]: super::decoder::UbxDecoder::set_all_ephemerides
 #[derive(Clone, Debug, Default)]
 pub struct SfrbxDecoder {
+    all_ephemerides: bool,
     gps: GpsLnav,
     glonass: GlonassNav,
     galileo: GalileoInav,
@@ -205,6 +210,10 @@ impl SfrbxDecoder {
     /// A decoder with no data.
     pub fn new() -> SfrbxDecoder {
         SfrbxDecoder::default()
+    }
+
+    pub(crate) fn set_all_ephemerides(&mut self, enabled: bool) {
+        self.all_ephemerides = enabled;
     }
 
     /// The last Galileo ionosphere values, see
@@ -292,7 +301,11 @@ impl SfrbxDecoder {
                     id: ID_SFRBX,
                     reason: "too few words for a BeiDou subframe",
                 })?;
-            return Ok(self.beidou.push(satellite, words));
+            return Ok(self.beidou.push_with_all_ephemerides(
+                satellite,
+                words,
+                self.all_ephemerides,
+            ));
         }
         if system == System::Galileo {
             // E6 gives 0 before the length test (`src/rcv/ublox.c:1220-1224`).
@@ -311,7 +324,11 @@ impl SfrbxDecoder {
             if sfrbx.sig_id == GALILEO_SIG_ID_E5A {
                 return Ok(None);
             }
-            return Ok(self.galileo.push(satellite, words));
+            return Ok(self.galileo.push_with_all_ephemerides(
+                satellite,
+                words,
+                self.all_ephemerides,
+            ));
         }
         if system == System::Glonass {
             let words: &[u32; WORDS_PER_STRING] = sfrbx
@@ -324,7 +341,13 @@ impl SfrbxDecoder {
                     reason: "too few words for a GLONASS string",
                 })?;
             let channel = i32::from(sfrbx.freq_id) - GLONASS_FREQ_ID_OFFSET;
-            return Ok(self.glonass.push(satellite, words, channel, time));
+            return Ok(self.glonass.push_with_all_ephemerides(
+                satellite,
+                words,
+                channel,
+                time,
+                self.all_ephemerides,
+            ));
         }
         let words: &[u32; WORDS_PER_SUBFRAME] = sfrbx
             .words
@@ -335,7 +358,9 @@ impl SfrbxDecoder {
                 id: ID_SFRBX,
                 reason: "too few words for a GPS subframe",
             })?;
-        Ok(self.gps.push(satellite, words, time))
+        Ok(self
+            .gps
+            .push_with_all_ephemerides(satellite, words, time, self.all_ephemerides))
     }
 }
 

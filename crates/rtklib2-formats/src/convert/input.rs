@@ -27,8 +27,9 @@
 //!   GEO satellite (KB3 of [`crate::navmsg::beidou`]); a new F/NAV ephemeris of Galileo
 //!   (KE2 of [`crate::navmsg::galileo_inav`]); an ephemeris that C gives again with the
 //!   receiver option `-EPHALL` (`src/rcv/ublox.c:861`, `985`, `1100`, `1152`), which the
-//!   UBX decoder does not read; a malformed RAWX or RXM-RAW frame that C still takes (K3
-//!   of [`crate::ubx::rawx`], KD-U6-1 of [`crate::ubx::rxm_raw`]). They give an event
+//!   converter refuses (its UBX decoder keeps default suppression); a malformed RAWX or
+//!   RXM-RAW frame that C still takes (K3 of [`crate::ubx::rawx`], KD-U6-1 of
+//!   [`crate::ubx::rxm_raw`]). They give an event
 //!   here and C does not count them: an I/NAV ephemeris of Galileo with the receiver
 //!   option `-GALFNAV` (`src/rcv/ublox.c:928`); a BeiDou record or D1 ionosphere that C
 //!   loses after the page 102 of a GEO satellite (KB3). The two times differ only from
