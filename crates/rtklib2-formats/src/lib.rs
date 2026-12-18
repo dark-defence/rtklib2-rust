@@ -16,7 +16,8 @@
 //! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
 //! [`rinex::write_sbas_ephemeris`]); no file, no clock. Module [`rtcm3`] also writes the
 //! frames of RTCM 3 ([`rtcm3::Rtcm3Frame::to_bytes`]) and encodes the station and
-//! ephemeris messages ([`rtcm3::Rtcm3Encoder`]).
+//! ephemeris messages and MSM1 to MSM7 of GPS, GLONASS, Galileo, QZSS and BeiDou
+//! ([`rtcm3::Rtcm3Encoder`]).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

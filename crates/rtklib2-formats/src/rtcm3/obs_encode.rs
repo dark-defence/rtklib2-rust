@@ -8,12 +8,14 @@ use crate::Error;
 use alloc::collections::BTreeMap;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::time::Time;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ObservationEncoder {
     pub(super) epoch: Option<ObsEpoch>,
     pub(super) channels: BTreeMap<Satellite, i32>,
     pub(super) issue: u8,
+    pub(super) history: History,
 }
 
 /// Validates final source slots before replacing input or writing history.
@@ -84,5 +86,43 @@ impl Rtcm3Encoder {
         }
         self.observations.channels.insert(satellite, channel);
         Ok(())
+    }
+}
+
+/// C `cp` and `lltime`, keyed by satellite and original observation slot.
+pub(super) type History = BTreeMap<(Satellite, usize), SlotHistory>;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct SlotHistory {
+    pub(super) phase_offset: f64,
+    pub(super) lock_start: Option<Time>,
+}
+
+impl SlotHistory {
+    /// C `locktime_d` (`src/rtcm3e.c:110-114`), also shared with legacy lock time.
+    pub(super) fn lock_elapsed(&mut self, time: Time, slip: bool) -> f64 {
+        let start = self.lock_start.get_or_insert(time);
+        if start.secs() == 0 || slip {
+            *start = time;
+        }
+        time - *start
+    }
+}
+
+impl Rtcm3Encoder {
+    /// C `fcn_glo` (`src/rtcm3e.c:116-130`): channel plus 7, or -1.
+    /// Wide addition keeps defined low field bits at integer limits.
+    pub(super) fn fcn_glo(&self, satellite: Satellite) -> i64 {
+        if satellite.system() != System::Glonass {
+            return -1;
+        }
+        if let Some(ephemeris) = self.ephemerides.glonass_of(satellite) {
+            return i64::from(ephemeris.channel) + 7;
+        }
+        self.observations
+            .channels
+            .get(&satellite)
+            .filter(|&&channel| i64::from(channel) + 8 > 0)
+            .map_or(-1, |&channel| i64::from(channel) + 7)
     }
 }
