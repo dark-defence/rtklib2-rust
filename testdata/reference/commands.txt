@@ -7577,3 +7577,127 @@ Reproduce C outputs
   1070+k on copied 63-cell input. Whole command arrays are below. No full-64 C run.
     sed -n '/^    # msm replay begin$/,/^    # msm replay end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/replay_msm.py
     python3 -B -I <out>/replay_msm.py <tree> <bin> <out>/replay
+    # msm replay begin
+    from pathlib import Path
+    import hashlib, json, signal, subprocess, sys, time
+
+    root, binary, scratch = map(Path, sys.argv[1:])
+    assert root.is_absolute() and binary.is_absolute() and scratch.is_absolute()
+    scratch.mkdir(parents=True, exist_ok=False)
+    expected = {'str2str': 'b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd',
+                'convbin': 'f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863',
+                'rnx2rtcm': '4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f'}
+    for name, digest in expected.items():
+        assert hashlib.sha256((binary / name).read_bytes()).hexdigest() == digest
+    raw = (root / 'testdata/raw/ubx_20080526.ubx').read_bytes()
+    obs = (root / 'testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx').read_bytes()
+    nav = (root / 'testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx').read_bytes()
+    history = (root / 'testdata/reference/msm_cells63_history.rnx').read_bytes()
+    station = (root / 'testdata/rtcm/testglo.rtcm3').read_bytes()[58:83]
+    assert hashlib.sha256(station).hexdigest() == '436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446'
+    def crc24q(data):
+        value = 0
+        for byte in data:
+            value ^= byte << 16
+            for _ in range(8):
+                value <<= 1
+                if value & 0x1000000:
+                    value ^= 0x1864CFB
+        return value & 0xffffff
+    def frame_count(data):
+        index = count = 0
+        while index < len(data):
+            assert data[index] == 0xd3
+            if index + 3 > len(data):
+                return None
+            assert data[index + 1] & 0xfc == 0
+            size = 6 + ((data[index + 1] & 3) << 8) + data[index + 2]
+            if index + size > len(data):
+                return None
+            frame = data[index:index + size]
+            assert crc24q(frame[:-3]) == int.from_bytes(frame[-3:], 'big')
+            index += size
+            count += 1
+        return count
+    assert frame_count(station) == 1
+    runs = []
+    def one(label, tool, args, inputs, count=None):
+        folder = scratch / label
+        folder.mkdir()
+        for name, data in inputs.items():
+            (folder / name).write_bytes(data)
+        argv = [str(binary / tool)] + [str(value).replace('{run}', str(folder)) for value in args]
+        with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
+            process = subprocess.Popen(argv, cwd=folder, stdout=stdout, stderr=stderr)
+            try:
+                if tool == 'str2str':
+                    end = time.monotonic() + 30
+                    while time.monotonic() < end:
+                        path = folder / 'output.rtcm3'
+                        found = frame_count(path.read_bytes()) if path.exists() else None
+                        assert found is None or found <= count
+                        if found == count:
+                            break
+                        assert process.poll() is None
+                        time.sleep(.025)
+                    else:
+                        raise RuntimeError('frame deadline')
+                    process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=30) == 0
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGINT)
+                    process.wait(timeout=10)
+        if count is not None:
+            assert frame_count((folder / 'output.rtcm3').read_bytes()) == count
+        output = 'output.obs' if tool == 'convbin' else 'output.rtcm3'
+        actual = sorted(path.name for path in folder.iterdir())
+        assert actual == sorted([*inputs, output, 'stdout.log', 'stderr.log'])
+        logs = {name: (folder / name).read_bytes() for name in ('stdout.log', 'stderr.log')}
+        runs.append({'command': argv, 'cwd': str(folder), 'exit': process.returncode,
+                     'files': actual, 'log_sha256': {name: hashlib.sha256(data).hexdigest() for name, data in logs.items()}})
+        return folder
+    def masked(data):
+        return b''.join(line[:40] + b' ' * 20 + line[60:] if b'PGM / RUN BY / DATE' in line else line
+                        for line in data.splitlines(keepends=True))
+    outputs = {}
+    for attempt in ('a', 'b'):
+        for kind in range(1, 8):
+            folder = one(f'ubx_{attempt}{kind}', 'str2str',
+                         ['-in', 'file://{run}/input.ubx#ubx', '-msg', 1070 + kind,
+                          '-out', 'file://{run}/output.rtcm3#rtcm3', '-sta', 611, '-d', 50], {'input.ubx': raw}, 242)
+            outputs[f'msm_ubx_{kind}.rtcm3', attempt] = (folder / 'output.rtcm3').read_bytes()
+            folder = one(f'str1_{attempt}{kind}', 'rnx2rtcm',
+                         ['-sta', 611, '-typ', ','.join(str(base + kind) for base in (1070, 1080, 1090, 1110, 1120)),
+                          '-out', '{run}/output.rtcm3', '{run}/input.rnx', '{run}/input.nav'],
+                         {'input.rnx': obs, 'input.nav': nav}, 817)
+            outputs[f'msm_str1_{kind}.rtcm3', attempt] = (folder / 'output.rtcm3').read_bytes()
+        for kind in (4, 7):
+            folder = one(f'station0_{attempt}{kind}', 'str2str',
+                         ['-in', 'file://{run}/input.ubx#ubx', '-msg', 1070 + kind,
+                          '-out', 'file://{run}/output.rtcm3#rtcm3', '-sta', 0, '-d', 50], {'input.ubx': raw}, 242)
+            data = (folder / 'output.rtcm3').read_bytes()
+            outputs[f'msm_ubx_station0_{kind}.rtcm3', attempt] = data
+            folder = one(f'readback_{attempt}{kind}', 'convbin',
+                         ['-r', 'rtcm3', '-tr', '2008/05/26', '05:59:24', '-v', '3.04', '-od', '-os', '-oi',
+                          '-y', 'S', '-hp', '1000/2000/3000', '-o', '{run}/output.obs', '-n', '{run}/output.nav', 'input.rtcm3'],
+                         {'input.rtcm3': station + data})
+            assert not (folder / 'output.nav').exists()
+            assert sorted(path.name for path in folder.iterdir()) == ['input.rtcm3', 'output.obs', 'stderr.log', 'stdout.log']
+            outputs[f'msm_ubx_{kind}_304.obs', attempt] = (folder / 'output.obs').read_bytes()
+        for kind in (1, 4, 7):
+            folder = one(f'history_{attempt}{kind}', 'rnx2rtcm',
+                         ['-sta', 611, '-typ', 1070 + kind, '-out', '{run}/output.rtcm3', '{run}/input.rnx'],
+                         {'input.rnx': history}, 3)
+            outputs[f'msm_cells63_history_{kind}.rtcm3', attempt] = (folder / 'output.rtcm3').read_bytes()
+    for (name, attempt), data in outputs.items():
+        expected_data = (root / 'testdata/reference' / name).read_bytes()
+        if name.endswith('.obs'):
+            assert masked(data) == masked(expected_data)
+            assert masked(data) == masked(outputs[name, 'a'])
+        else:
+            assert data == expected_data == outputs[name, 'a']
+    (scratch / 'replay.json').write_text(json.dumps(runs, indent=2) + '\n')
+    assert len(runs) == 42
+    print('PASS: 42 C exits 0; 21 output pairs equal; RINEX runtime mask only.')
+    # msm replay end
