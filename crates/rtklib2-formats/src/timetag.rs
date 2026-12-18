@@ -50,6 +50,10 @@ const START_TIME_LEN: usize = 12;
 /// Length of the encoded header: header block and start time.
 pub const ENCODED_HEADER_LEN: usize = HEADER_LEN + START_TIME_LEN;
 
+/// Prefix read by C `get_filetime`: header block and whole seconds only
+/// (`app/consapp/convbin/convbin.c:393-396`).
+pub const FILE_TIME_HEADER_LEN: usize = HEADER_LEN + TIME_TIME_LEN;
+
 /// Bytes of `tick_f` at the end of the header block (`src/stream.c:657`).
 const TICK_LEN: usize = 4;
 
@@ -176,6 +180,14 @@ fn take<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
     out
 }
 
+/// Reads whole seconds and checks the supplied fraction after the length check.
+fn decode_start_time(bytes: &[u8], fraction: f64) -> Result<Time, Error> {
+    let seconds = u32::from_le_bytes(take(bytes, HEADER_LEN));
+    Time::from_parts(i64::from(seconds), fraction).map_err(|_| Error::TimeTag {
+        reason: "start time fraction is not in 0.0..=1.0",
+    })
+}
+
 /// Decodes the header from the first 76 bytes of a tag file.
 ///
 /// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`;
@@ -199,16 +211,38 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     let rest = rest.strip_prefix(b" ").unwrap_or(rest);
     let program = String::from_utf8_lossy(rest).into_owned();
     let start_tick = u32::from_le_bytes(take(bytes, TEXT_LEN));
-    let time_time = u32::from_le_bytes(take(bytes, HEADER_LEN));
     let time_sec = f64::from_le_bytes(take(bytes, HEADER_LEN + TIME_TIME_LEN));
-    let start = Time::from_parts(i64::from(time_time), time_sec).map_err(|_| Error::TimeTag {
-        reason: "start time fraction is not in 0.0..=1.0",
-    })?;
+    let start = decode_start_time(bytes, time_sec)?;
     Ok(TagHeader {
         program,
         start_tick,
         start,
     })
+}
+
+/// Converter file reference time from first 68 bytes of a tag file.
+///
+/// C `get_filetime` checks only seven bytes `TIMETAG`, then reads little-endian
+/// `u32` at 64..68 as GPST whole seconds (`app/consapp/convbin/convbin.c:393-398`).
+/// Bytes after 68, including fraction, are ignored. Zero is structurally valid;
+/// caller decides whether it supplies a usable seed. Strict replay uses
+/// [`decode_header`] instead.
+///
+/// # Errors
+///
+/// [`Error::TimeTag`] for fewer than 68 bytes or a different prefix.
+pub fn decode_file_time(bytes: &[u8]) -> Result<Time, Error> {
+    if bytes.len() < FILE_TIME_HEADER_LEN {
+        return Err(Error::TimeTag {
+            reason: "file-time prefix is shorter than 68 bytes",
+        });
+    }
+    if !bytes.starts_with(b"TIMETAG") {
+        return Err(Error::TimeTag {
+            reason: "text does not start with TIMETAG",
+        });
+    }
+    decode_start_time(bytes, 0.0)
 }
 
 /// Appends one record to `out`: tick and position, little endian (`src/stream.c:933-941`).

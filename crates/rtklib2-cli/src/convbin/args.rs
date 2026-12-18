@@ -31,12 +31,15 @@ pub(crate) const HELP_TEXT: &str = "
      file         input receiver binary log file
      -ts y/m/d h:m:s  start time [all]
      -te y/m/d h:m:s  end time [all]
+     -tr y/m/d h:m:s  RTCM reference time in GPST (not a time screen)
      -ti tint     observation data interval (s) [all]
      -tt ttol     observation data epoch tolerance (s) [0.005]
      -span span   time span (h) [all]
      -r format    log format type
                   ubx  = ublox LEA-4T/5T/6T/7T/M8T/F9
-     -ro opt      receiver options
+                  rtcm3 = RTCM 3
+     -ro opt      UBX: -MULTICODE; RTCM: -STA=n -EPHALL -GALINAV -GALFNAV,
+                  -INVPRR -GLss -RLss -ELss -JLss -SLss -CLss -ILss
      -f freq      number of frequencies [all]
      -hc comment  rinex header: comment line
      -hm marker   rinex header: marker name
@@ -44,7 +47,7 @@ pub(crate) const HELP_TEXT: &str = "
      -ht marktype rinex header: marker type
      -ho observ   rinex header: observer name and agency separated by /
      -hr rec      rinex header: receiver number, type and version separated by /
-     -ha ant      rinex header: antenna number and type separated by /
+     -ha ant      rinex header: antenna number/type/setup separated by /
      -hp pos      rinex header: approx position x/y/z separated by /
      -hd delta    rinex header: antenna delta h/e/n separated by /
      -v ver       rinex version [3.04]
@@ -77,6 +80,11 @@ pub(crate) const HELP_TEXT: &str = "
  If receiver type is not specified, type is recognized by the input
  file extension as follows.
      *.ubx         u-blox LEA-4T/5T/6T/7T/M8T/F9
+     *.rtcm3       RTCM 3
+
+ RTCM time: -tr, then -ts, -te, first expanded input's usable .tag,
+ then UTC file modification time on every system. Tags use whole seconds.
+ No usable time: give -tr. Copied archives with changed mtime can need -tr.
 ";
 
 /// The options that name an output file, in the order of the outputs (C
@@ -100,6 +108,9 @@ const START_DATE: [f64; 6] = [1980.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
 /// The date of `-te` before any value is read (C `epe`, line 428).
 const END_DATE: [f64; 6] = [2037.0, 12.0, 31.0, 0.0, 0.0, 0.0];
+
+/// Initial RTCM date of C (`app/consapp/convbin/convbin.c:429`).
+const REFERENCE_DATE: [f64; 6] = [2010.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
 /// Index of the hour in a date of six fields.
 const TIME_FIELD: usize = 3;
@@ -126,7 +137,7 @@ const SYSTEM_LETTERS: [(&str, System); 7] = [
 ];
 
 /// The C options that this program does not have (lines 454-458, 536-541, 592-594).
-const UNSUPPORTED: [&str; 4] = ["-tr", "-ot", "-ol", "-trace"];
+const UNSUPPORTED: [&str; 3] = ["-ot", "-ol", "-trace"];
 
 /// The most GLONASS slots of `--glofcn` (C `i<32`, line 350).
 const GLONASS_SLOTS: usize = 32;
@@ -159,6 +170,11 @@ pub(crate) struct Format {
 const UBX: Format = Format {
     library: InputFormat::Ubx,
     text: "u-blox UBX",
+};
+
+const RTCM3: Format = Format {
+    library: InputFormat::Rtcm3,
+    text: "RTCM 3",
 };
 
 /// Why a format name or an input name gives no format.
@@ -320,15 +336,17 @@ fn rinex_version(text: &str) -> Result<u16, OptionError> {
 
 /// The C formats that this program does not have, by the name of `-r` (C lines
 /// 620-641).
-const OTHER_FORMATS: [&str; 12] = [
-    "rtcm2", "rtcm3", "nov", "sbp", "hemis", "stq", "javad", "nvs", "binex", "rt17", "sbf",
-    "unicore",
+const OTHER_FORMATS: [&str; 11] = [
+    "rtcm2", "nov", "sbp", "hemis", "stq", "javad", "nvs", "binex", "rt17", "sbf", "unicore",
 ];
 
 /// The format with the name `name` of the option `-r` (C lines 620-641).
 pub(crate) fn format_of_name(name: &str) -> Result<Format, FormatError> {
     if name == "ubx" {
         return Ok(UBX);
+    }
+    if name == "rtcm3" {
+        return Ok(RTCM3);
     }
     if name == "rinex" {
         return Err(FormatError::NotSupported("rinex"));
@@ -341,9 +359,8 @@ pub(crate) fn format_of_name(name: &str) -> Result<Format, FormatError> {
 
 /// The extensions of the C formats that this program does not have, with the format
 /// name, in the order of C (lines 645-670).
-const OTHER_EXTENSIONS: [(&str, &str); 12] = [
+const OTHER_EXTENSIONS: [(&str, &str); 11] = [
     (".rtcm2", "rtcm2"),
-    (".rtcm3", "rtcm3"),
     (".gps", "nov"),
     (".sbp", "sbp"),
     (".bin", "hemis"),
@@ -371,6 +388,9 @@ pub(crate) fn format_of_path(path: &str) -> Result<Format, FormatError> {
     let extension = &path[dot..];
     if extension == ".ubx" {
         return Ok(UBX);
+    }
+    if extension == ".rtcm3" {
+        return Ok(RTCM3);
     }
     if let Some((_, name)) = OTHER_EXTENSIONS.iter().find(|(text, _)| *text == extension) {
         return Err(FormatError::NotSupported(name));
@@ -401,6 +421,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut input: Option<String> = None;
     let mut start_date = START_DATE;
     let mut end_date = END_DATE;
+    let mut reference_date = REFERENCE_DATE;
     let mut span = 0.0;
     let mut position = [0.0; 3];
     let mut delta = [0.0; 3];
@@ -418,12 +439,12 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         }
         match name {
             "-r" => format = value(args, &mut index)?.to_owned(),
-            "-ts" | "-te" => {
+            "-ts" | "-te" | "-tr" => {
                 let (date_text, time_text) = two_values(args, &mut index)?;
-                let (date, time) = if name == "-ts" {
-                    (&mut start_date, &mut options.start)
-                } else {
-                    (&mut end_date, &mut options.end)
+                let (date, time) = match name {
+                    "-ts" => (&mut start_date, &mut options.start),
+                    "-te" => (&mut end_date, &mut options.end),
+                    _ => (&mut reference_date, &mut options.rtcm_time),
                 };
                 *time = Some(read_time(name, date_text, time_text, date)?);
             }
@@ -588,7 +609,7 @@ mod tests {
     #[test]
     fn help_starts_as_the_help_of_c() {
         assert!(HELP_TEXT.starts_with("\n Synopsis\n\n rtklib2 convbin [option ...] file\n"));
-        assert!(HELP_TEXT.ends_with("     *.ubx         u-blox LEA-4T/5T/6T/7T/M8T/F9\n"));
+        assert!(HELP_TEXT.contains("     *.rtcm3       RTCM 3\n"));
     }
 
     /// Lines 583-591: each option names its own output; `-o ""` gives an empty name.
@@ -679,9 +700,14 @@ mod tests {
     #[test]
     fn formats_are_those_of_c() {
         assert_eq!(format_of_name("ubx").unwrap().text, "u-blox UBX");
+        assert_eq!(format_of_name("rtcm3").unwrap().library, InputFormat::Rtcm3);
+        assert_eq!(
+            format_of_path("x.rtcm3").unwrap().library,
+            InputFormat::Rtcm3
+        );
         assert_eq!(format_of_path("a/b.c/log.ubx").unwrap().text, "u-blox UBX");
         for name in [
-            "rtcm2", "rtcm3", "nov", "sbp", "hemis", "stq", "javad", "nvs", "binex", "rt17", "sbf",
+            "rtcm2", "nov", "sbp", "hemis", "stq", "javad", "nvs", "binex", "rt17", "sbf",
             "unicore", "rinex",
         ] {
             assert_eq!(
@@ -691,7 +717,6 @@ mod tests {
         }
         for (path, name) in [
             ("x.rtcm2", "rtcm2"),
-            ("x.rtcm3", "rtcm3"),
             ("x.gps", "nov"),
             ("x.sbp", "sbp"),
             ("x.bin", "hemis"),
@@ -843,7 +868,7 @@ mod tests {
             fields.receiver,
             ["0001", "RECEIVER", "1.0"].map(String::from)
         );
-        assert_eq!(fields.antenna, ["0001", "ANTENNA"].map(String::from));
+        assert_eq!(fields.antenna, ["0001", "ANTENNA", ""].map(String::from));
         // Empty pieces are dropped (`strtok_r`): `/AGENCY` is the observer.
         let fields = config(&["-ho", "/AGENCY"]).options.header;
         assert_eq!(
@@ -858,9 +883,9 @@ mod tests {
         );
         let fields = config(&["-hr", "a//b/c/d"]).options.header;
         assert_eq!(fields.receiver, ["a", "b", "c"].map(String::from));
-        // The third piece of `-ha` goes to `ant[2]`, which the header does not hold.
+        // Third piece blocks station antenna metadata; RINEX prints first two only.
         let fields = config(&["-ha", "a/b/c"]).options.header;
-        assert_eq!(fields.antenna, ["a", "b"].map(String::from));
+        assert_eq!(fields.antenna, ["a", "b", "c"].map(String::from));
     }
 
     /// C `app/consapp/convbin/convbin.c` lines 510-523: position and delta keep
@@ -1050,8 +1075,8 @@ mod tests {
             );
         }
         assert_eq!(
-            error_text(&["-tr", "2009/12/18", "23:07:00"]),
-            "option not supported: -tr"
+            config(&["-tr", "2012", "1"]).options.rtcm_time,
+            Some(time([2012.0, 1.0, 1.0, 1.0, 0.0, 0.0]))
         );
     }
 
@@ -1059,6 +1084,7 @@ mod tests {
     #[test]
     fn help_names_each_option() {
         let names = [
+            "-tr",
             "-ts",
             "-te",
             "-ti",
@@ -1106,6 +1132,6 @@ mod tests {
         for name in UNSUPPORTED {
             assert!(!HELP_TEXT.contains(name), "{name}");
         }
-        assert!(!HELP_TEXT.contains("rtcm"));
+        assert!(HELP_TEXT.contains("rtcm3"));
     }
 }

@@ -38,6 +38,7 @@ crates/rtklib2-formats/src/convert/options.rs	98	measured
 crates/rtklib2-formats/src/convert/sbas.rs	96	measured
 crates/rtklib2-formats/src/convert/scan.rs	95	measured
 crates/rtklib2-formats/src/convert/screen.rs	99	measured
+crates/rtklib2-formats/src/convert/stations.rs	none	new
 crates/rtklib2-formats/src/convert/write.rs	95	measured
 crates/rtklib2-formats/src/error.rs	62	measured
 crates/rtklib2-formats/src/keywords.rs	98	measured

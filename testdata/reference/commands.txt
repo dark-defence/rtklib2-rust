@@ -4554,7 +4554,7 @@ Runs
       Run d1 is on the changed copy: with the BeiDou time of the input 14 s earlier, the
       time that C makes (src/rtcm3.c line 2300) is the time of the other systems, so the
       epoch keeps GPS, GLONASS, QZSS and BeiDou. -tr is the same as in g1. The navigation
-      file of d1 is not stored.
+      file of d1 is stored in section 30.
 
   Trace runs. The working folder is <out>/f1 (f1) or <out>/f2 (f2), a new empty folder
   outside the repository, because convbin writes the trace file convbin.trace into the
@@ -4583,7 +4583,8 @@ the time of the first run)
   testglo_211.nav          9435    39dccbe3e2540681d36dcccfc648d3011e474cbf0dd17f6907be619d4b515cc6
   testglo_304.obs          309371  0537f63ce2e4ab2bca1c2c40f6e766c2a8450228fc4db800163096fc37babe0e
   testglo_rtcm3_frames.txt 3788    abbe3a728874273b5042c4b7a41c6a00d0ce252345d65fee69bdf4f4f184b72c
-  Not stored: testglo_304.nav and GMSD7_20121014_304.nav (the test reader has no parser
+  Omitted from this original set; stored in section 30: testglo_304.nav and
+  GMSD7_20121014_304.nav (the test reader has no parser
   of the G and R records of a 3.04 navigation file, Nav304Text in
   tests/convbin/mod.rs), testglo_211.obs and GMSD7_20121014_211.obs (the GMSD7 file has
   0 types and no data; the testglo file is not read by a test of the RTCM 3 decoder). The
@@ -6127,6 +6128,949 @@ and other-build/target 1e-4 m print-step bound plus 1e-9 slack remain unchanged.
 Navigation retains existing exact mode or one-print-step comparison. No relaxed
 header, observation or navigation check.
 
+
+30. Converter RTCM input, time reference and station events
+----------------------------------------------------------
+
+Public C data only. Runs: 2026-12-18, macOS ARM64, program and build flags of
+section 10. C source commit 62d4677ed8425a4e2748c6d390b500d1afb493fc.
+convbin SHA-256:
+f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863
+Each capture checks program hash. Every call uses its absolute path, copies
+public input into its own folder, supplies -d out for a new empty output folder,
+and saves all stdout/stderr. Full progress and traces stay outside Git. Only selected
+trace fields below enter the stored tables. No network or receiver input.
+
+Source and terms
+  testglo.rtcm3, GMSD7_20121014.rtcm3 and its BDT-corrected copy: section 20,
+  BSD-2-Clause, Copyright (c) 2007-2020, T. Takasu. GMSD data: JAXA for IGS;
+  source, citation and IGS terms as section 20. Equipment and bias messages:
+  existing controlled public files str2str_station_a.rtcm3 and station_in_b.rtcm3,
+  section 21, same package license. Derivatives below keep that notice through
+  LICENSE. No new download. Changed copies and damaged streams below are
+  controlled cases, not recorded station handovers, unknown channels or faults.
+
+Raw recipes
+  Shared CRC-24Q and bit helpers come from section 20's BDT script. One frame
+  walker below selects CRC-valid frames; offsets count bytes from zero.
+  All measurements and chronological epoch fields stay copied unless named.
+
+  testglo_head_no1020.rtcm3:
+    First six complete legacy epochs: source bytes 201..1988, twelve 1004/1012
+    frames, GPS tow 515220..515225 s. Keep original preceding 1005 and 1019;
+    drop 1020 and the 58-byte noise prefix. Fourteen frames, 1880 bytes.
+  testglo_head_with1020.rtcm3:
+    Same observations and preceding metadata, including original R08 1020.
+    Change its channel field at full frame bits 42..46 to encoded 3, meaning
+    -4, and rebuild CRC. Fifteen frames, 1931 bytes. Deliberately inconsistent
+    metadata: legacy R08 stays +6; --glofcn supplies user 0. C final header
+    gives R08 -4, while no-1020 gives +6. Entire observation bodies match.
+  station_handover.rtcm3:
+    Same six observation epochs. Station IDs at full frame bits 36..47 become
+    1,1,2,2,1,1. Insert copied 1005 before and after each segment's first epoch.
+    B position adds 10000 raw units to X; returning A adds 20000 to Y. Coordinate
+    fields start at full frame bits 58,98,138, each signed 38 bits, 0.0001 m.
+    Rebuild changed CRCs. Eighteen frames, 1938 bytes. Three distinct snapshots.
+  GMSD7_bdt_head_no_fcn.rtcm3:
+    First six complete mixed MSM epochs of the BDT copy, through source byte
+    6096. Remove 1020 if present. For every 1087, set each satellite's four-bit
+    extended info to 15 and rebuild CRC; masks, cells and measured fields stay.
+    Header size: 193 + nsat*nsig bits; extended info starts after nsat eight-bit
+    ranges (rtcm3.c 2307..2344,2567..2572). Twenty-five frames, 6097 bytes.
+    C accepts extended channel info only through 13 (2235). Supply user channel
+    0 for R13,R14,R15,R17,R18,R24 in scan. Fresh pass 2 has no channel table;
+    final GLONASS SLOT / FRQ # count is 0. No 1020 masks this result.
+
+Scratch station variants, from same recipe
+  handover_screened: -ti 3 keeps seconds 00 and 03. First B epoch at 02 is
+  screened; next kept B epoch gets event and phase slips. Two written epochs.
+  handover_empty: third epoch's 1004 and 1012 keep their headers with nsat=0,
+  truncate measured payload and rebuild CRC. Empty complete epoch still starts
+  B segment. Next nonempty B epoch gets event; five written epochs.
+  handover_late: omit early 1005; after epochs 0 and 2 insert copied 1230 with
+  matching ID; after epochs 1 and 4 insert corresponding 1005. C retains saved
+  station name independently of active ID; late switches also give two station
+  ID errors. Six written epochs, two site events; final C status O=6,E=2.
+  station_handover_fallback_304.obs is absent by design, present=0 in inventory.
+  Normal decoded input supplies a scan segment for each kept write epoch;
+  no allowed decoder input reached missing selected segment. No C output
+  manufactured for short fallback arm (convrnx.c 949..956). Its source rule
+  remains separate from measured C event bytes.
+
+Station header extracts
+  station_handover_header_cases.txt: sixteen named blocks, each "case <name>",
+  eight verbatim C header lines and two complete seven-line flag-3 blocks,
+  then "end". All-empty and partial marker,
+  observer, receiver and antenna groups; third antenna piece and repeat; -hp;
+  nonzero/zero option delta; zero station position; 1230-only station metadata.
+  Header input keeps all six A/B/A epochs. Convert copied 1005 to 1006 and
+  append raw height 12345 (1.2345 m); copy 1033 from str2str_station_a and set
+  each segment ID. Place both messages before and after each segment first
+  epoch. Zero-position case clears only XYZ. Bias-only case replaces them with
+  1230. Exact options in script. Each case has two site events; their nonempty
+  equipment fields retain raw station text even when header options differ.
+  All-empty header normalizes antenna descriptor with igsanttype; both event
+  blocks keep raw descriptor in their 20-character field and copied serial.
+  Thirty-two stored site events.
+  RTCM gives no nonempty observer/agency, marker number/type or nonzero XYZ/ENU
+  antenna delta here. Those unobserved decoder paths have no C fixture claim.
+  CLI cannot set only third antenna token: strtok_r skips empty pieces. That
+  library-only option gate has a source rule, not a measured CLI-only-third run.
+  Numeric station fields: metres, three %14.4f fields, columns 1..42. Other
+  labels and text widths: section 10; C rinex.c 2308..2327. Header antenna
+  descriptor uses igsanttype; site event keeps raw descriptor.
+
+Site event layout
+  Whole handover files retain every event line. convrnx.c 952..989: blank-time
+  epoch line, flag 3, count 6; then COMMENT, MARKER NAME, REC # / TYPE / VERS,
+  ANT # / TYPE, APPROX POSITION XYZ, ANTENNA: DELTA H/E/N. Epoch prefix has
+  31 blanks in 3.04 or 28 in 2.11, then "%d%3d". Text lines are 80 columns;
+  receiver has 3 fields of 20, antenna has 2 fields of 20 and 20 blanks.
+  Position/delta use metres and three %14.4f fields. Observation epoch times
+  are GPST. Site event itself has no printed time. First station has no event.
+  Later kept station changes set LLI slip on each present phase before write.
+  Base 3.04/2.11 and empty/late cases have two site events; screened has one.
+
+Header rewrite control
+  --glofcn 0,0,0,0,0,0,0,0,0 on no-1020 input gives raw C rewrite artifact.
+  Control has no user table, identical input and final retained six FCNs.
+  Both final headers end at byte 2025. Raw bytes [2025,2106) are one stale
+  81-byte END OF HEADER line: 60 blanks, label, 7 blanks, LF. First observation
+  starts at 2106 raw, 2025 control. Entire bodies from that epoch match exactly,
+  SHA-256 2ebfe13b0e2f4f81fcf1cfa0c5d533fa4d47bcd9383045e8fcced2d79966a0bb.
+  Final headers match after date mask. No observation or arbitrary header mask.
+  Cause: convrnx.c 927..929 rewrites shorter header without moving body;
+  rinex.c 2183..2208 emits one FCN line per eight channels.
+
+Time table
+  rtcm3_file_time_cases.tsv: header, sixteen tab-separated rows, LF. Fields:
+    case                  descriptive recipe name
+    options               exact extra argv tokens joined by semicolon; - means none
+    tag_whole_s           controlled little-endian u32 GPST seconds since 1970,
+                          bytes 64..67 of first byte-sorted input tag, or -
+    tag_bytes             controlled tag byte count, or - for absent/unreadable
+    mtime_utc             controlled first input UTC date and whole second
+    first_stream_gpst     first C input_strfile time trace, yyyy/mm/dd hh:mm:ss.sss
+    first_epoch_gpst      first C observation epoch, yyyy mm dd hh mm ss.sssssss
+    epochs                serialized C observation epoch count
+    first_epoch_satellites serialized count in first C epoch, or 0
+    body_sha256           SHA-256 of exact C bytes after first END OF HEADER, or -
+    output_name           actual output basename, or - for absent
+    present               1 if actual observation file exists, else 0
+    exit                  C process exit code
+    status                final C count tokens, comma-separated; - means no count
+  first_stream_gpst is trace output, not a direct resolved-seed print. A positive
+  message may move decoder time before that first trace. Controlled tag/mtime
+  values are input metadata, not fields that C prints. Printed times are GPST.
+  All ordinary copies use no-1020 input; te_over_tag uses only twelve observation
+  frames so station metadata at seed equal to -te does not stop scan first.
+  Normal tag: TIMETAG RTKLIB EX, tick 0, whole 1357430399, fraction .75.
+  Tests keep only first seven prefix bytes, cut to 68 or 67, alter prefix, use
+  fraction 1.25 across week boundary or NaN, or use a directory as unreadable tag.
+  Fixed mtime: 2016/12/31 23:59:50.987654321 UTC. C truncates fraction and converts
+  to 2017/01/01 00:00:07 GPST. Later tag: whole 1546732799 (2019/01/05 23:59:59
+  GPST). Prefix/fraction contract follows convbin.c 393..398, not replay parser.
+  Zero tag: C accepts zero then may use CPU time; no clock-dependent C value is
+  stored. Portable time policy treats zero as unusable, tries valid mtime, then
+  requires -tr before output preparation if no usable time exists.
+  Wildcard input is part_*.rtcm3, excluding .tag files. A/B have normal/later tag,
+  A fixed mtime above, B mtime 2020/01/01 00:00:00 UTC. Individual tag controls
+  and wildcard explicit -tr A and -tr B give independent stable expected values.
+  Portable policy chooses first byte-sorted expanded input, A. C get_filetime
+  uses expath limit 1 before sorting (convbin.c 388; rtkcmn.c 3360..3393); raw
+  directory enumeration may choose B. No C directory-order expectation stored.
+
+Input call table
+  rtcm3_input_call_cases.tsv: header, eight rows, LF. Shared fields above retain
+  their meaning. Extra fields:
+    kind                  rule for successful within-input rewinds; information
+                          for cross_file_bad_crc, without C parity claim
+    replay_open           actual ordered pass-2 open_strfile relative names, comma
+                          separated; - means no input reopened
+    scan_types            ordered C input_strfile return values; 1 epoch, 0 budget,
+                          -2 EOF; commas separate values
+    crc_errors_all_passes  number of anchored C parity-error trace lines
+    rewind_bytes_i        trace pairs "rewind byte count / C loop i", semicolon
+                          separated, all passes; - means no rewind
+    requested_seek_target controlled/source-derived current-file target byte,
+                          not a measured seek return or measured file position
+  Reference seed 2009/12/18 23:06:30 GPST; first complete source epoch at 23:07:00.
+  unknown_short: one valid eight-byte message 4095, no epoch, false mask.
+  positive_before_budget: ten unknown frames followed by complete first epoch.
+  Partial cases put 4095,4076,3911 zero bytes before first epoch: first 4096-byte
+  return cuts first GPS frame after 1,20,185 bytes (header, payload, CRC).
+  CRC case: 3900 zeros, then 406-byte bad outer candidate containing whole first
+  epoch at byte 12. C rewinds 405 bytes within input, recovers epoch once per pass.
+  false_mask_prefix: first five bytes of epoch in part_a, suffix in part_b. Scan
+  keeps consumed partial state; pass 2 opens only part_b. Output first epoch has
+  six satellites, versus 17 in ordinary complete-input control. No prefix rescue.
+  cross_file_bad_crc: same outer candidate split after 32 bytes. Current suffix
+  has 374 bytes, requested rewind 405: target -31. C trace reports loop i=-32,
+  but never reports fseek return. Captured C has no replay opens or output. This
+  is information about this run, not portable failed-seek behavior or an oracle
+  for buffered recovery. Reader safety/state rule remains separate.
+
+Inventory and counts
+  convert_rtcm3_manifest.tsv is canonical tab-separated inventory, LF. Header:
+    case kind path present bytes sha256 records
+  Forty-six rows: 45 present, one absent fallback artifact. case owns recipe;
+  path is repository-relative. Reused source can appear under several run cases.
+  Present rows carry actual bytes and raw SHA-256; absent rows use 0, -, 0.
+  Manifest never lists/hashes itself. records depends on kind:
+    rtcm: CRC-valid returned frames, including unknown messages
+    observation: serialized observation epochs, excluding site event blocks
+    navigation: serialized ephemeris records
+    extract: named blocks; existing standalone native header is one block
+    tsv: data rows, excluding one header
+  Hashes/counts describe stored bytes. Existing RINEX copies must match fresh
+  C output after date mask; inventory keeps their stored raw date bytes.
+  Seven existing section-20 RINEX files remain byte-identical after date mask.
+  Added full-run C status: t1 O=186,N=27; t2 O=186,N=15,G=12;
+  g1 O=257,N=31; g2 O=257,N=15,G=16; d1 O=257,N=31.
+  g2 2.11 observation file is PRESENT: 1296 bytes, 16 header lines, zero types,
+  no body, zero serialized epochs. C reports 257 attempted epochs nonetheless
+  (rinex.c 2505, convrnx.c 1097,1430). Do not use status O as serialized count.
+  Reused receiver-option and native-positioning evidence: sections 23 and 28.
+
+Reproduce
+  Set ROOT to absolute repository root, C to absolute approved hash-checked
+  convbin path, SCRATCH to a new empty folder outside repository. This block
+  extracts scripts below, performs two isolated captures, verifies all file sets
+  and creates inventory. C progress never prints. Copy only files of a/data to
+  matching rtcm/ or reference/ testdata paths. Keep existing RINEX when equal
+  after date mask; inventory hashes those stored bytes. Copy changed controlled
+  extracts or missing data only; preserve unchanged reused artifacts.
+  Actual script results: 55 captures each, 59 unchanged input-copy hashes each,
+  60 complete RINEX file pairs equal after section-10 date mask; seven reused
+  RINEX files equal. Four raw derivatives and three extracted/table artifacts
+  equal byte for byte. Missing stored RINEX uses first-capture date bytes.
+
+    sed -n '/^    # converter capture begin$/,/^    # converter capture end$/p' "$ROOT/testdata/reference/commands.txt" | sed '1d;$d;s/^    //' > "$SCRATCH/capture_rtcm3.py"
+    sed -n '/^    # converter verify begin$/,/^    # converter verify end$/p' "$ROOT/testdata/reference/commands.txt" | sed '1d;$d;s/^    //' > "$SCRATCH/verify_rtcm3.py"
+    python3 -I "$SCRATCH/capture_rtcm3.py" "$ROOT" "$SCRATCH/a" "$C" > "$SCRATCH/a.log" 2>&1
+    python3 -I "$SCRATCH/capture_rtcm3.py" "$ROOT" "$SCRATCH/b" "$C" > "$SCRATCH/b.log" 2>&1
+    python3 -I "$SCRATCH/verify_rtcm3.py" "$ROOT" "$SCRATCH/a" "$SCRATCH/b" > "$SCRATCH/verify.log" 2>&1
+
+    # converter capture begin
+    from pathlib import Path
+    import csv
+    import datetime as dt
+    import hashlib
+    import json
+    import os
+    import re
+    import shutil
+    import struct
+    import subprocess
+    import sys
+
+    ROOT = Path(sys.argv[1]).resolve()
+    RUN = Path(sys.argv[2]).resolve()
+    C = Path(sys.argv[3])
+    assert C.is_absolute()
+    assert hashlib.sha256(C.read_bytes()).hexdigest() == 'f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863'
+    RUN.mkdir()
+    DATA = RUN / 'data'
+    DATA.mkdir()
+    record = ROOT / 'testdata/reference/commands.txt'
+    block = record.read_text().split('    # script begin\n')[1].split('    # script end')[0]
+    exec('\n'.join(line[4:] for line in block.splitlines()).split('src,dst=')[0])
+
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+
+    def frames(data):
+        result = []
+        i = 0
+        while i + 6 <= len(data):
+            if data[i] != 0xD3:
+                i += 1
+                continue
+            size = 6 + ((data[i + 1] & 3) << 8) + data[i + 2]
+            frame = data[i:i + size]
+            if len(frame) != size:
+                break
+            if crc24q(frame[:-3]) != int.from_bytes(frame[-3:], 'big'):
+                i += 1
+                continue
+            result.append((i, getbitu(frame, 24, 12), frame))
+            i += size
+        return result
+
+
+    def patch(frame, fields):
+        result = bytearray(frame)
+        for pos, width, value in fields:
+            setbitu(result, pos, width, value % (1 << width))
+        result[-3:] = crc24q(result[:-3]).to_bytes(3, 'big')
+        return bytes(result)
+
+
+    def envelope(payload):
+        head = bytes([0xD3, len(payload) >> 8, len(payload) & 255]) + payload
+        return head + crc24q(head).to_bytes(3, 'big')
+
+
+    def header_only(frame):
+        data = bytearray(frame[:11])
+        setbitu(data, 79 if getbitu(data, 24, 12) == 1004 else 76, 5, 0)
+        return envelope(data[3:])
+
+
+    original = (ROOT / 'testdata/rtcm/testglo.rtcm3').read_bytes()
+    assert sha(original) == '71fd42a954536dc001bea7f1e046233daaa1c8f056712571b43c33d010d5ce47'
+    legacy = frames(original)
+    epochs = []
+    pending = []
+    for _, number, frame in legacy:
+        if number not in (1004, 1012):
+            continue
+        pending.append(frame)
+        if getbitu(frame, 78 if number == 1004 else 75, 1) == 0:
+            epochs.append(pending)
+            pending = []
+        if len(epochs) == 6:
+            break
+    assert len(epochs) == 6 and all(len(epoch) == 2 for epoch in epochs)
+    assert [getbitu(epoch[0], 48, 30) for epoch in epochs] == list(range(515220000, 515226000, 1000))
+    position = legacy[0][2]
+    assert legacy[0][:2] == (58, 1005)
+    prefix = [(n, f) for off, n, f in legacy if off < 201]
+    no1020 = b''.join(f for n, f in prefix if n != 1020) + b''.join(sum(epochs, []))
+    with1020 = b''.join(patch(f, [(42, 5, 3)]) if n == 1020 and getbitu(f, 36, 6) == 8 else f for n, f in prefix) + b''.join(sum(epochs, []))
+
+
+    def station(index, zero=False, height=False):
+        identity = (1, 1, 2, 2, 1, 1)[index]
+        values = [(36, 12, identity)]
+        if zero:
+            values += [(bit, 38, 0) for bit in (58, 98, 138)]
+        elif index in (2, 3):
+            values.append((58, 38, getbitu(position, 58, 38) + 10000))
+        elif index in (4, 5):
+            values.append((98, 38, getbitu(position, 98, 38) + 20000))
+        result = patch(position, values)
+        if height:
+            payload = bytearray(result[3:-3]) + bytearray(2)
+            setbitu(payload, 0, 12, 1006)
+            setbitu(payload, 152, 16, 12345)
+            result = envelope(payload)
+        return result
+
+
+    def epoch_at(index, empty=False):
+        identity = (1, 1, 2, 2, 1, 1)[index]
+        return b''.join(patch(header_only(f) if empty else f, [(36, 12, identity)]) for f in epochs[index])
+
+
+    handover = b''
+    empty = b''
+    for index in range(6):
+        first = index in (0, 2, 4)
+        if first:
+            handover += station(index)
+            empty += station(index)
+        handover += epoch_at(index)
+        empty += epoch_at(index, empty=index == 2)
+        if first:
+            handover += station(index)
+            empty += station(index)
+
+    bdt = (ROOT / 'testdata/rtcm/GMSD7_20121014_bdt.rtcm3').read_bytes()
+    assert sha(bdt) == '8a9ce51288f506abb03ae0fb64137ad0bc7c2cc1ed0dd94e2f8aac516db7fbaa'
+    msm = []
+    completed = 0
+    for _, number, frame in frames(bdt):
+        if number == 1020:
+            continue
+        if number == 1087:
+            nsat = sum(getbitu(frame, bit, 1) for bit in range(97, 161))
+            nsig = sum(getbitu(frame, bit, 1) for bit in range(161, 193))
+            start = 193 + nsat * nsig + nsat * 8
+            frame = patch(frame, [(start + 4 * k, 4, 15) for k in range(nsat)])
+        msm.append(frame)
+        if number in (1077, 1087, 1117, 1127) and not getbitu(frame, 78, 1):
+            completed += 1
+        if completed == 6:
+            break
+    assert completed == 6
+    derived = {
+        'station_handover.rtcm3': handover,
+        'testglo_head_no1020.rtcm3': no1020,
+        'testglo_head_with1020.rtcm3': with1020,
+        'GMSD7_bdt_head_no_fcn.rtcm3': b''.join(msm),
+    }
+    for name, data in derived.items():
+        (DATA / name).write_bytes(data)
+
+    raw_counts = {sha(data): len(frames(data)) for data in derived.values()}
+    for name in ['testglo.rtcm3', 'GMSD7_20121014.rtcm3', 'GMSD7_20121014_bdt.rtcm3', 'str2str_station_a.rtcm3', 'station_in_b.rtcm3']:
+        raw_bytes = (ROOT / 'testdata/rtcm' / name).read_bytes()
+        raw_counts[sha(raw_bytes)] = len(frames(raw_bytes))
+    (RUN / 'raw_frame_counts.json').write_text(json.dumps(raw_counts, indent=2) + '\n')
+
+    source = frames((ROOT / 'testdata/rtcm/str2str_station_a.rtcm3').read_bytes())
+    equipment = next(f for _, n, f in source if n == 1033)
+    bias = next(f for _, n, f in frames((ROOT / 'testdata/rtcm/station_in_b.rtcm3').read_bytes()) if n == 1230)
+    late = b''
+    for index in range(6):
+        late += epoch_at(index)
+        if index in (0, 2):
+            late += patch(bias, [(36, 12, (1, 1, 2, 2, 1, 1)[index])])
+        if index in (1, 4):
+            late += station(index)
+
+
+    def header_input(zero=False, bias_only=False):
+        result = b''
+        for index in range(6):
+            if index in (0, 2, 4):
+                identity = (1, 1, 2, 2, 1, 1)[index]
+                meta = patch(bias, [(36, 12, identity)]) if bias_only else station(index, zero=zero, height=True) + patch(equipment, [(36, 12, identity)])
+                result += meta
+            result += epoch_at(index)
+            if index in (0, 2, 4):
+                result += meta
+        return result
+
+
+    results = {}
+    inputs_checked = 0
+
+
+    def run(name, inputs, options, obs='output.obs', nav=None, gnav=None, times=None, tags=None):
+        global inputs_checked
+        case = RUN / name
+        case.mkdir()
+        output = case / 'out'
+        output.mkdir()
+        assert not list(output.iterdir())
+        before = {}
+        for relative, data in inputs.items():
+            target = case / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            if times and relative in times:
+                os.utime(target, ns=(times[relative], times[relative]))
+            before[relative] = sha(data)
+        if tags:
+            for relative, data in tags.items():
+                target = case / (relative + '.tag')
+                if data is None:
+                    target.mkdir()
+                else:
+                    target.write_bytes(data)
+        args = [str(C), '-r', 'rtcm3', '-v', '3.04', '-od', '-os', '-oi', '-trace', '4', '-d', 'out', '-o', obs]
+        if nav:
+            args += ['-n', nav]
+        if gnav:
+            args += ['-g', gnav]
+        args += options
+        args.append(next(iter(inputs)) if len(inputs) == 1 else 'part_*.rtcm3')
+        (case / 'argv.json').write_text(json.dumps(args, indent=2) + '\n')
+        with (case / 'progress.log').open('wb') as log:
+            code = subprocess.run(args, cwd=case, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
+        assert code == 0, (name, 'exit', code)
+        assert before == {relative: sha((case / relative).read_bytes()) for relative in inputs}, name
+        inputs_checked += len(inputs)
+        trace = (case / 'convbin.trace').read_text()
+        calls = re.findall(r'^4 input_strfile: time=(\S+ \S+) type=(-?\d+)$', trace, re.M)
+        assert calls, name
+        scan, replay = trace.split('3 openfile:\n', 1)
+        opened = re.findall(r'^3 open_strfile: file=(.+)$', replay, re.M)
+        files = {f.name: f.read_bytes() for f in output.iterdir()}
+        log = (case / 'progress.log').read_bytes().decode('ascii', 'replace')
+        status = re.findall(r'(?<![A-Z])([ONGHQLCISET])=(\d+)', log.split('\r')[-2] if log.endswith('\r\n') else log.split('\r')[-1])
+        if not status:
+            tail = re.split(r'[\r\n]', log)
+            status = next((re.findall(r'(?<![A-Z])([ONGHQLCISET])=(\d+)', x) for x in reversed(tail) if re.search(r'[ONGHQLCISET]=\d+', x)), [])
+        summary = {
+            'case': name, 'exit': code, 'first_stream_gpst': calls[0][0],
+            'scan_calls': re.findall(r'^4 input_strfile: time=(\S+ \S+) type=(-?\d+)$', scan, re.M),
+            'replay_open': opened, 'files': sorted(files), 'status': ','.join(k + '=' + v for k, v in status) or '-',
+            'bad_crc': len(re.findall(r'^2 rtcm3 parity error:', trace, re.M)),
+            'rewinds': re.findall(r'^4 rewind buff +([0-9]+) bytes, i=(-?[0-9]+)$', trace, re.M),
+        }
+        results[name] = (files, summary)
+        (case / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        return files, summary
+
+
+    old = {
+        't1': ('testglo', '3.04', '2009/12/18', '23:07:00'),
+        't2': ('testglo', '2.11', '2009/12/18', '23:07:00'),
+        'g1': ('GMSD7_20121014', '3.04', '2012/10/13', '23:59:44'),
+        'g2': ('GMSD7_20121014', '2.11', '2012/10/13', '23:59:44'),
+        'd1': ('GMSD7_20121014_bdt', '3.04', '2012/10/13', '23:59:44'),
+    }
+    for name, (base, version, date, time) in old.items():
+        stem = base + '_' + version.replace('.', '')
+        relative = 'testdata/rtcm/' + base + '.rtcm3'
+        run(name, {relative: (ROOT / relative).read_bytes()}, ['-tr', date, time, '-v', version], stem + '.obs', stem + '.nav', stem + '.gnav' if version == '2.11' else None)
+
+    TR = ['-tr', '2009/12/18', '23:07:00']
+    input_handover = {'testdata/rtcm/station_handover.rtcm3': handover}
+    run('handover_304', input_handover, TR, 'station_handover_304.obs')
+    run('handover_211', input_handover, TR + ['-v', '2.11'], 'station_handover_211.obs')
+    run('handover_screened', input_handover, TR + ['-ti', '3'], 'station_handover_screened_304.obs')
+    run('handover_empty', {'empty.rtcm3': empty}, TR, 'station_handover_empty_304.obs')
+    run('handover_late', {'late.rtcm3': late}, TR, 'station_handover_late_304.obs')
+    run('channel_table', {'testdata/rtcm/testglo_head_no1020.rtcm3': no1020}, TR, 'testglo_head_no1020_304.obs')
+    run('channel_ephemeris', {'testdata/rtcm/testglo_head_with1020.rtcm3': with1020}, TR + ['--glofcn', ',,,,,,,0'], 'testglo_head_with1020_304.obs')
+    run('channel_reset', {'testdata/rtcm/GMSD7_bdt_head_no_fcn.rtcm3': derived['GMSD7_bdt_head_no_fcn.rtcm3']}, ['-tr', '2012/10/13', '23:59:44', '--glofcn', ',,,,,,,,,,,,0,0,0,,0,0,,,,,,0'], 'GMSD7_bdt_head_no_fcn_304.obs')
+    run('header_shrink_raw', {'testdata/rtcm/testglo_head_no1020.rtcm3': no1020}, TR + ['--glofcn', '0,0,0,0,0,0,0,0,0'], 'testglo_header_shrink_raw_304.obs')
+    run('header_shrink_control', {'testdata/rtcm/testglo_head_no1020.rtcm3': no1020}, TR, 'testglo_header_shrink_control_304.obs')
+
+    groups = {
+        'all_empty': [], 'marker_name': ['-hm', 'CUSTOM'],
+        'marker_number': ['-hn', 'NUMBER'], 'marker_type': ['-ht', 'GEODETIC'],
+        'observer': ['-ho', 'OBSERVER'], 'observer_agency': ['-ho', 'OBSERVER/AGENCY'],
+        'receiver_serial': ['-hr', 'SERIAL'], 'receiver_all': ['-hr', 'SERIAL/TYPE/VERSION'],
+        'antenna_serial': ['-ha', 'SERIAL'], 'antenna_third': ['-ha', 'SERIAL/TYPE/7'],
+        'antenna_repeat': ['-ha', 'SERIAL/TYPE/7', '-ha', 'REPLACED'],
+        'station_over_hp': ['-hp', '1/2/3'], 'option_delta': ['-hd', '1/2/3'],
+        'station_height': ['-hd', '0/0/0'], 'zero_position_hp': ['-hp', '1/2/3'], 'bias_only': [],
+    }
+    labels = ('MARKER NAME', 'MARKER NUMBER', 'MARKER TYPE', 'OBSERVER / AGENCY', 'REC # / TYPE / VERS', 'ANT # / TYPE', 'APPROX POSITION XYZ', 'ANTENNA: DELTA H/E/N')
+    extract = ''
+    for name, options in groups.items():
+        files, _ = run('header_' + name, {'header.rtcm3': header_input(zero=name == 'zero_position_hp', bias_only=name == 'bias_only')}, TR + options)
+        lines = files['output.obs'].decode().splitlines()
+        extract += 'case ' + name + '\n'
+        boundary = next(i for i, line in enumerate(lines) if 'END OF HEADER' in line)
+        extract += ''.join(line + '\n' for line in lines[:boundary] if line[60:].strip() in labels)
+        for index, line in enumerate(lines[boundary + 1:], boundary + 1):
+            if line == ' ' * 31 + '3  6':
+                extract += ''.join(item + '\n' for item in lines[index:index + 7])
+        extract += 'end\n'
+    (DATA / 'station_handover_header_cases.txt').write_text(extract)
+
+
+    def stamp(text):
+        return int(dt.datetime.fromisoformat(text).replace(tzinfo=dt.timezone.utc).timestamp())
+
+
+    def tag(whole, fraction=0.75, prefix=b'TIMETAG RTKLIB EX'):
+        return prefix.ljust(60, b'\0') + struct.pack('<IId', 0, whole, fraction)
+
+
+    def observation_fields(obs):
+        if obs is None:
+            return ['-', 0, 0, '-']
+        boundary = obs.index(b'END OF HEADER')
+        body = obs[obs.index(b'\n', boundary) + 1:]
+        epoch_lines = [line for line in body.decode().splitlines() if line.startswith('> ')]
+        first = epoch_lines[0][2:29].strip() if epoch_lines else '-'
+        satellites = int(epoch_lines[0][32:35]) if epoch_lines else 0
+        return [first, len(epoch_lines), satellites, sha(body)]
+
+
+    mtime = stamp('2016-12-31T23:59:50') * 1000000000 + 987654321
+    tag_whole = stamp('2013-01-05T23:59:59')
+    time_cases = {
+        'tr_over_all': (['-tr', '2009/12/18', '23:07:00', '-ts', '2009/12/18', '23:07:01', '-te', '2009/12/18', '23:07:06'], tag(tag_whole)),
+        'ts_over_te_tag': (['-ts', '2009/12/18', '23:07:00', '-te', '2016/12/31', '23:59:59'], tag(tag_whole)),
+        'te_over_tag': (['-te', '2009/12/18', '23:07:06'], tag(tag_whole)),
+        'span_before_fallback': (['-ts', '2009/12/18', '23:07:00', '-span', '0.001'], tag(tag_whole)),
+        'tag_normal': ([], tag(tag_whole)),
+        'tag_later_week': ([], tag(stamp('2019-01-05T23:59:59'))),
+        'tag_prefix7': ([], tag(tag_whole, prefix=b'TIMETAGchanged')),
+        'tag_minimum68': ([], tag(tag_whole)[:68]),
+        'tag_fraction_week': ([], tag(tag_whole, fraction=1.25)),
+        'tag_fraction_nan': ([], tag(tag_whole, fraction=float('nan'))),
+        'tag_short67': ([], tag(tag_whole)[:67]),
+        'tag_bad_prefix': ([], tag(tag_whole, prefix=b'BADTAG!')),
+        'tag_unreadable_directory': ([], None),
+        'mtime_only': ([], b''),
+    }
+    time_rows = []
+    for name, (options, tag_data) in time_cases.items():
+        tags = {} if name == 'mtime_only' else {'time.rtcm3': tag_data}
+        data = b''.join(sum(epochs, [])) if name == 'te_over_tag' else no1020
+        files, summary = run('time_' + name, {'time.rtcm3': data}, options, 'time_%Y%m%d_%h%M%S.obs', times={'time.rtcm3': mtime}, tags=tags)
+        obs = next((data for filename, data in files.items() if filename.endswith('.obs')), None)
+        tag_value = int.from_bytes(tag_data[64:68], 'little') if tag_data is not None and len(tag_data) >= 68 and tags else '-'
+        time_rows.append([name, ';'.join(options) or '-', str(tag_value), str(len(tag_data)) if tag_data is not None and tags else '-', '2016/12/31 23:59:50', summary['first_stream_gpst']] + observation_fields(obs) + [','.join(files) or '-', int(obs is not None), summary['exit'], summary['status']])
+    for name, date in [('a', '2013/01/05'), ('b', '2019/01/05')]:
+        files, summary = run('time_first_match_explicit_' + name, {'part_a.rtcm3': no1020, 'part_b.rtcm3': no1020}, ['-tr', date, '23:59:59'], 'time_%Y%m%d_%h%M%S.obs', times={'part_a.rtcm3': mtime, 'part_b.rtcm3': stamp('2020-01-01T00:00:00') * 1000000000}, tags={'part_a.rtcm3': tag(tag_whole), 'part_b.rtcm3': tag(stamp('2019-01-05T23:59:59'))})
+        obs = next(data for filename, data in files.items() if filename.endswith('.obs'))
+        time_rows.append(['first_match_explicit_' + name, '-tr;' + date + ';23:59:59', str(tag_whole), '76', '2016/12/31 23:59:50', summary['first_stream_gpst']] + observation_fields(obs) + [','.join(files), 1, summary['exit'], summary['status']])
+    with (DATA / 'rtcm3_file_time_cases.tsv').open('w', newline='') as file:
+        writer = csv.writer(file, delimiter='\t', lineterminator='\n')
+        writer.writerow(['case', 'options', 'tag_whole_s', 'tag_bytes', 'mtime_utc', 'first_stream_gpst', 'first_epoch_gpst', 'epochs', 'first_epoch_satellites', 'body_sha256', 'output_name', 'present', 'exit', 'status'])
+        writer.writerows(time_rows)
+
+    one_epoch = b''.join(epochs[0])
+    unknown = envelope(bytes.fromhex('fff0'))
+    outer = bytearray(envelope(bytes(400)))
+    outer[12:12 + len(one_epoch)] = one_epoch
+    outer[-3:] = (crc24q(outer[:-3]) ^ 1).to_bytes(3, 'big')
+    input_cases = {
+        'unknown_short': {'part_a.rtcm3': unknown},
+        'positive_before_budget': {'part_a.rtcm3': unknown * 10 + one_epoch},
+        'partial_header_budget': {'part_a.rtcm3': bytes(4095) + one_epoch},
+        'partial_payload_budget': {'part_a.rtcm3': bytes(4076) + one_epoch},
+        'partial_crc_budget': {'part_a.rtcm3': bytes(4096 - len(epochs[0][0]) + 1) + one_epoch},
+        'crc_rewind_budget': {'part_a.rtcm3': bytes(3900) + outer},
+        'false_mask_prefix': {'part_a.rtcm3': one_epoch[:5], 'part_b.rtcm3': one_epoch[5:]},
+        'cross_file_bad_crc': {'part_a.rtcm3': bytes(outer[:32]), 'part_b.rtcm3': bytes(outer[32:])},
+    }
+    input_rows = []
+    for name, inputs in input_cases.items():
+        obs_name = 'call.obs' if name in ('unknown_short', 'cross_file_bad_crc') else 'call_%Y%m%d_%h%M%S.obs'
+        files, summary = run('input_' + name, inputs, ['-tr', '2009/12/18', '23:06:30'], obs_name)
+        obs = next((data for filename, data in files.items() if filename.endswith('.obs')), None)
+        input_rows.append([name, 'information' if name == 'cross_file_bad_crc' else 'rule', summary['first_stream_gpst']] + observation_fields(obs) + [','.join(summary['replay_open']) or '-', ','.join(files) or '-', int(obs is not None), summary['exit'], summary['status'], ','.join(t for _, t in summary['scan_calls']), summary['bad_crc'], ';'.join('/'.join(x) for x in summary['rewinds']) or '-', -31 if name == 'cross_file_bad_crc' else '-'])
+    with (DATA / 'rtcm3_input_call_cases.tsv').open('w', newline='') as file:
+        writer = csv.writer(file, delimiter='\t', lineterminator='\n')
+        writer.writerow(['case', 'kind', 'first_stream_gpst', 'first_epoch_gpst', 'epochs', 'first_epoch_satellites', 'body_sha256', 'replay_open', 'output_name', 'present', 'exit', 'status', 'scan_types', 'crc_errors_all_passes', 'rewind_bytes_i', 'requested_seek_target'])
+        writer.writerows(input_rows)
+
+    kept = {
+        't1': ['testglo_304.nav'], 't2': ['testglo_211.obs'],
+        'g1': ['GMSD7_20121014_304.nav'], 'g2': ['GMSD7_20121014_211.obs'],
+        'd1': ['GMSD7_20121014_bdt_304.nav'],
+    }
+    for name in ['handover_304', 'handover_211', 'handover_screened', 'handover_empty', 'handover_late', 'channel_table', 'channel_ephemeris', 'channel_reset', 'header_shrink_raw', 'header_shrink_control']:
+        kept[name] = list(results[name][0])
+    for name, filenames in kept.items():
+        for filename in filenames:
+            (DATA / filename).write_bytes(results[name][0][filename])
+    (RUN / 'all_summaries.json').write_text(json.dumps({name: summary for name, (_, summary) in results.items()}, indent=2) + '\n')
+    print('captures', len(results), 'input_hash_checks', inputs_checked, 'kept_data_files', len(list(DATA.iterdir())))
+    # converter capture end
+    # converter verify begin
+    from pathlib import Path
+    import csv
+    import hashlib
+    import json
+    import re
+    import sys
+
+    ROOT, FIRST, SECOND = map(lambda value: Path(value).resolve(), sys.argv[1:4])
+    raw_counts = json.loads((FIRST / 'raw_frame_counts.json').read_text())
+    assert raw_counts == json.loads((SECOND / 'raw_frame_counts.json').read_text())
+
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+
+    def mask(data):
+        return b''.join(line[:40] + line[60:] if line.rstrip().endswith(b'PGM / RUN BY / DATE') else line for line in data.splitlines(keepends=True))
+
+
+    def body(data):
+        start = data.index(b'END OF HEADER')
+        return data[data.index(b'\n', start) + 1:]
+
+
+    def count(kind, data):
+        if kind == 'rtcm':
+            return raw_counts[sha(data)]
+        if kind == 'observation':
+            text = body(data).decode()
+            return len(re.findall(r'^> ', text, re.M)) if data.startswith(b'     3.') else len(re.findall(r'^ \d{2} \d{2} \d{2} \d{2} \d{2} .*  0', text, re.M))
+        if kind == 'navigation':
+            text = body(data).decode()
+            return len(re.findall(r'^[GREJCSI]\d{2} ', text, re.M)) if data.startswith(b'     3.') else len(re.findall(r'^ *\d{1,2} \d{2} \d{2} \d{2} ', text, re.M))
+        if kind == 'tsv':
+            return len(data.splitlines()) - 1
+        if data.startswith(b'case '):
+            return len(re.findall(rb'^case ', data, re.M))
+        if data.startswith(b'body_sha256\tbytes\n'):
+            cursor, blocks, previous = len(b'body_sha256\tbytes\n'), 0, b''
+            while cursor < len(data):
+                end = data.index(b'\n', cursor)
+                key, raw_size = data[cursor:end].split(b'\t')
+                assert re.fullmatch(rb'[0-9a-f]{64}', key) and key > previous
+                assert re.fullmatch(rb'[0-9]+', raw_size)
+                size = int(raw_size)
+                cursor = end + 1
+                assert 0 < size <= len(data) - cursor
+                value = data[cursor:cursor + size]
+                assert value.endswith(b'\n') and sha(value).encode() == key
+                cursor += size
+                blocks += 1
+                previous = key
+            assert cursor == len(data)
+            return blocks
+        return 1
+
+
+    summaries = [json.loads((folder / 'all_summaries.json').read_text()) for folder in (FIRST, SECOND)]
+    assert summaries[0] == summaries[1]
+    reused = {'testglo_304.obs', 'testglo_211.nav', 'testglo_211.gnav', 'GMSD7_20121014_304.obs', 'GMSD7_20121014_211.nav', 'GMSD7_20121014_211.gnav', 'GMSD7_20121014_bdt_304.obs'}
+    rinex_pairs = 0
+    old_pairs = 0
+    for name in summaries[0]:
+        a = {file.name: file.read_bytes() for file in (FIRST / name / 'out').iterdir()}
+        b = {file.name: file.read_bytes() for file in (SECOND / name / 'out').iterdir()}
+        assert a.keys() == b.keys(), name
+        for filename in a:
+            assert mask(a[filename]) == mask(b[filename]), (name, filename)
+            rinex_pairs += 1
+            existing = ROOT / 'testdata/reference' / filename
+            if name in ('t1', 't2', 'g1', 'g2', 'd1') and filename in reused:
+                assert mask(existing.read_bytes()) == mask(a[filename]), filename
+                old_pairs += 1
+
+    for file in (FIRST / 'data').iterdir():
+        if file.name == 'convert_rtcm3_manifest.tsv':
+            continue
+        other = SECOND / 'data' / file.name
+        assert mask(file.read_bytes()) == mask(other.read_bytes()), file.name
+
+    data = FIRST / 'data'
+    plain = (data / 'testglo_head_no1020_304.obs').read_bytes()
+    eph = (data / 'testglo_head_with1020_304.obs').read_bytes()
+    assert body(plain) == body(eph)
+    assert b'R08  6' in plain and b'R08 -4' in eph
+    raw = (data / 'testglo_header_shrink_raw_304.obs').read_bytes()
+    control = (data / 'testglo_header_shrink_control_304.obs').read_bytes()
+    stale = b' ' * 60 + b'END OF HEADER' + b' ' * 7 + b'\n'
+    assert body(raw) == stale + body(control)
+    assert mask(raw[:len(raw) - len(body(raw))]) == mask(control[:len(control) - len(body(control))])
+    assert len(stale) == 81 and len(raw) - len(control) == 81
+    assert count('observation', control) == 6
+    assert body(plain) == body(control)
+    g2 = (data / 'GMSD7_20121014_211.obs').read_bytes()
+    assert len(g2) == 1296 and len(g2.splitlines()) == 16 and body(g2) == b''
+    assert any(line[:6] == b'     0' and b'# / TYPES OF OBSERV' in line for line in g2.splitlines())
+    assert count('observation', (data / 'station_handover_211.obs').read_bytes()) == 6
+    assert count('observation', (data / 'station_handover_empty_304.obs').read_bytes()) == 5
+    assert count('observation', (data / 'station_handover_screened_304.obs').read_bytes()) == 2
+    reset = (data / 'GMSD7_bdt_head_no_fcn_304.obs').read_bytes()
+    assert any(line[:3] == b'  0' and b'GLONASS SLOT / FRQ #' in line for line in reset.splitlines())
+    headers = (data / 'station_handover_header_cases.txt').read_text()
+    assert len(re.findall(r'^ {31}3  6$', headers, re.M)) == 32
+    assert len(re.findall(r'^EVENT: NEW SITE OCCUPATION', headers, re.M)) == 32
+    blocks = {block.splitlines()[0]: block.splitlines()[1:-1] for block in headers.split('case ')[1:]}
+    assert len(blocks) == 16 and all(len(block) == 22 for block in blocks.values())
+    plain_antenna = blocks['all_empty'][5]
+    event_antenna = blocks['all_empty'][12]
+    assert plain_antenna[:60] != event_antenna[:60]
+    assert 'ANT-SN-0042' in plain_antenna and 'ANT-SN-0042' in event_antenna
+    assert event_antenna[20:40] == 'ANTENNA DESCRIPTOR W'
+
+    rows = []
+
+
+    def entry(case, kind, relative, present=True):
+        replacement = data / Path(relative).name
+        source = replacement if replacement.is_file() else ROOT / relative
+        stored = ROOT / relative
+        if replacement.is_file() and stored.is_file() and kind in ('observation', 'navigation'):
+            assert mask(stored.read_bytes()) == mask(replacement.read_bytes()), relative
+            source = stored
+        if present:
+            content = source.read_bytes()
+            rows.append([case, kind, relative, 1, len(content), sha(content), count(kind, content)])
+        else:
+            assert not source.exists(), relative
+            rows.append([case, kind, relative, 0, 0, '-', 0])
+
+
+    for run, case, raw_name, outputs in [
+        ('t1', 'public_testglo_304', 'testglo', ['testglo_304.obs', 'testglo_304.nav']),
+        ('t2', 'public_testglo_211', 'testglo', ['testglo_211.obs', 'testglo_211.nav', 'testglo_211.gnav']),
+        ('g1', 'public_GMSD7_304', 'GMSD7_20121014', ['GMSD7_20121014_304.obs', 'GMSD7_20121014_304.nav']),
+        ('g2', 'public_GMSD7_211', 'GMSD7_20121014', ['GMSD7_20121014_211.obs', 'GMSD7_20121014_211.nav', 'GMSD7_20121014_211.gnav']),
+        ('d1', 'public_GMSD7_bdt_304', 'GMSD7_20121014_bdt', ['GMSD7_20121014_bdt_304.obs', 'GMSD7_20121014_bdt_304.nav']),
+    ]:
+        entry(case, 'rtcm', 'testdata/rtcm/' + raw_name + '.rtcm3')
+        for filename in outputs:
+            entry(case, 'observation' if filename.endswith('.obs') else 'navigation', 'testdata/reference/' + filename)
+
+    for filename in ['station_handover.rtcm3', 'testglo_head_no1020.rtcm3', 'testglo_head_with1020.rtcm3', 'GMSD7_bdt_head_no_fcn.rtcm3']:
+        entry(Path(filename).stem, 'rtcm', 'testdata/rtcm/' + filename)
+    for filename in sorted(path.name for path in data.iterdir() if path.suffix == '.obs' and path.name not in ['testglo_211.obs', 'GMSD7_20121014_211.obs']):
+        entry(Path(filename).stem, 'observation', 'testdata/reference/' + filename)
+    entry('station_header_groups', 'extract', 'testdata/reference/station_handover_header_cases.txt')
+    entry('case_bodies', 'extract', 'testdata/reference/rtcm3_case_bodies.txt')
+    entry('time_sources', 'tsv', 'testdata/reference/rtcm3_file_time_cases.tsv')
+    entry('input_calls', 'tsv', 'testdata/reference/rtcm3_input_call_cases.tsv')
+    entry('station_fallback', 'observation', 'testdata/reference/station_handover_fallback_304.obs', present=False)
+    for case, filename in [('station_equipment_source', 'str2str_station_a.rtcm3'), ('station_bias_source', 'station_in_b.rtcm3')]:
+        entry(case, 'rtcm', 'testdata/rtcm/' + filename)
+    for filename in ['GMSD7_20121014_bdt_head_211.obs', 'GMSD7_20121014_bdt_head_codes_211.obs', 'GMSD7_20121014_bdt_head_invprr_304.obs', 'testglo_211_ephall.nav', 'testglo_211_ephall.gnav']:
+        entry(Path(filename).stem, 'observation' if filename.endswith('.obs') else 'navigation', 'testdata/reference/' + filename)
+    for case in ['default', 'code_options', 'absent_code']:
+        entry('decoder_slots_' + case, 'extract', 'testdata/reference/decoder_slots/' + case + '/native-header.txt')
+    assert len({(row[0], row[1], row[2]) for row in rows}) == len(rows)
+    rows.sort(key=lambda row: row[:3])
+    with (data / 'convert_rtcm3_manifest.tsv').open('w', newline='') as file:
+        writer = csv.writer(file, delimiter='\t', lineterminator='\n')
+        writer.writerow(['case', 'kind', 'path', 'present', 'bytes', 'sha256', 'records'])
+        writer.writerows(rows)
+    report = {'captures_each': len(summaries[0]), 'rinex_pairs': rinex_pairs, 'existing_rinex_pairs': old_pairs, 'manifest_rows': len(rows), 'present': sum(row[3] for row in rows), 'absent': sum(not row[3] for row in rows), 'data_files': len(list(data.iterdir())), 'shrink_stale_start': len(raw) - len(body(raw)), 'shrink_stale_end': len(raw) - len(body(raw)) + 81, 'shrink_body_sha256': sha(body(control)), 'status': {name: summary['status'] for name, summary in summaries[0].items()}}
+    (FIRST / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps({key: value for key, value in report.items() if key != 'status'}))
+    # converter verify end
+
+Observation bodies selected by TSV keys
+  rtcm3_case_bodies.txt stores nine exact C observation bodies selected by the
+  body_sha256 fields above. Ten nonempty unique keys occur across both tables:
+  48257 raw bytes. Existing testglo_head_no1020_304.obs supplies key
+  2ebfe13b0e2f4f81fcf1cfa0c5d533fa4d47bcd9383045e8fcced2d79966a0bb,
+  its complete 9966-byte body after END OF HEADER. The other nine bodies use
+  38291 raw bytes. Each key matches identical C bytes in both saved captures.
+  Keys select stored bytes; exact comparison needs no SHA implementation in
+  the library or tests. A dash still means empty or absent body. Information
+  rows keep their existing meaning; no failed-seek parity rule is added.
+
+  Format: first LF line is literal "body_sha256", tab, "bytes", LF. Then nine
+  blocks in lexical key order. Block metadata: unique lowercase 64-hex key,
+  tab, unsigned decimal byte count, LF. Exactly that many raw body bytes follow,
+  including final LF. Next block starts immediately: no separator, trimming,
+  escaping or regenerated observation text. End of ninth body is terminal EOF.
+  Read metadata and body through strict checked bounds.
+
+  Observation bytes retain GPST epochs, printed fields, flags and original
+  spaces/LF, with templates of section 10. Only full RINEX header is omitted.
+  Both saved captures match every TSV key and its exact bytes. Existing clean
+  no-1020 body supplies reused key; no duplicate copy in this file. Source,
+  BSD-2-Clause terms and public/controlled data labels remain those above.
+
+  Stored file: 38938 bytes, SHA-256
+  0647b2e5092a24cb9236f62cabcee720dd8daa91f7ea4c75efaafc11a4257869.
+  Manifest kind extract, records 9: each key is one block. Add row:
+    case_bodies	extract	testdata/reference/rtcm3_case_bodies.txt	1	38938	0647b2e5092a24cb9236f62cabcee720dd8daa91f7ea4c75efaafc11a4257869	9
+
+  Reproduce from two existing capture folders; no C call. Set RECORD to this
+  commands.txt, CAPTURE_A and CAPTURE_B to the saved a/b capture folders, OUT
+  to a new empty extraction folder outside repository. Script checks every
+  source key, byte equality, final LF, ordering, exact lengths and terminal EOF.
+  It writes body file, manifest-row.tsv and scratch evidence.json. Both capture
+  orders give identical body file and manifest row.
+
+    sed -n '/^    # converter case bodies begin$/,/^    # converter case bodies end$/p' "$RECORD" | sed '1d;$d;s/^    //' > "$OUT/extract_case_bodies.py"
+    python3 -I "$OUT/extract_case_bodies.py" "$CAPTURE_A" "$CAPTURE_B" "$OUT" > "$OUT/extract.log" 2>&1
+
+    # converter case bodies begin
+    from pathlib import Path
+    import csv
+    import hashlib
+    import json
+    import re
+    import sys
+
+    A, B, OUT = map(lambda value: Path(value).resolve(), sys.argv[1:4])
+    REUSED = '2ebfe13b0e2f4f81fcf1cfa0c5d533fa4d47bcd9383045e8fcced2d79966a0bb'
+    OUT.mkdir(parents=True, exist_ok=True)
+
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+
+    def body(data):
+        assert data.startswith(b'     3.04')
+        offset = 0
+        for line in data.splitlines(keepends=True):
+            offset += len(line)
+            if line[60:80].strip() == b'END OF HEADER':
+                assert line.endswith(b'\n')
+                value = data[offset:]
+                assert value and value.endswith(b'\n')
+                return value
+        raise AssertionError('missing C header boundary')
+
+
+    def collect(folder):
+        bodies = {}
+        cases = {}
+        rows = 0
+        empty = []
+        for name, prefix in [('rtcm3_file_time_cases.tsv', 'time_'), ('rtcm3_input_call_cases.tsv', 'input_')]:
+            with (folder / 'data' / name).open(newline='') as file:
+                table = list(csv.DictReader(file, delimiter='\t'))
+            for row in table:
+                rows += 1
+                case = prefix + row['case']
+                key = row['body_sha256']
+                if key == '-':
+                    empty.append(case)
+                    continue
+                assert re.fullmatch('[0-9a-f]{64}', key)
+                filename = row['output_name']
+                assert filename.endswith('.obs') and Path(filename).name == filename
+                value = body((folder / case / 'out' / filename).read_bytes())
+                assert sha(value) == key
+                if key in bodies:
+                    assert bodies[key] == value
+                bodies[key] = value
+                cases.setdefault(key, []).append(case)
+        reused = body((folder / 'data' / 'testglo_head_no1020_304.obs').read_bytes())
+        assert sha(reused) == REUSED and bodies[REUSED] == reused
+        return bodies, cases, rows, empty
+
+
+    first, cases_a, rows_a, empty_a = collect(A)
+    second, cases_b, rows_b, empty_b = collect(B)
+    assert first == second and cases_a == cases_b
+    assert rows_a == rows_b == 24 and empty_a == empty_b
+    assert len(first) == 10 and sum(map(len, first.values())) == 48257
+    keys = sorted(set(first) - {REUSED})
+    assert len(keys) == 9
+    packed = bytearray(b'body_sha256\tbytes\n')
+    for key in keys:
+        value = first[key]
+        packed += key.encode('ascii') + b'\t' + str(len(value)).encode('ascii') + b'\n'
+        packed += value
+
+
+    def unpack(data):
+        header = b'body_sha256\tbytes\n'
+        assert data.startswith(header)
+        cursor = len(header)
+        values = {}
+        previous = ''
+        while cursor < len(data):
+            stop = data.index(b'\n', cursor)
+            line = data[cursor:stop]
+            assert re.fullmatch(rb'[0-9a-f]{64}\t[0-9]+', line)
+            raw_key, raw_count = line.split(b'\t')
+            key, count = raw_key.decode('ascii'), int(raw_count)
+            assert key > previous and count > 0
+            cursor = stop + 1
+            assert count <= len(data) - cursor
+            value = data[cursor:cursor + count]
+            assert value.endswith(b'\n') and sha(value) == key
+            values[key] = value
+            cursor += count
+            previous = key
+        assert cursor == len(data)
+        return values
+
+
+    assert unpack(packed) == {key: first[key] for key in keys}
+    target = OUT / 'rtcm3_case_bodies.txt'
+    with target.open('xb') as file:
+        file.write(packed)
+    assert target.read_bytes() == packed
+    manifest = ['case_bodies', 'extract', 'testdata/reference/rtcm3_case_bodies.txt', '1', str(len(packed)), sha(packed), '9']
+    (OUT / 'manifest-row.tsv').write_text('\t'.join(manifest) + '\n')
+    evidence = {
+        'source_captures': [str(A), str(B)],
+        'table_rows_each': rows_a,
+        'empty_or_absent_cases': empty_a,
+        'unique_nonempty_keys': len(first),
+        'unique_body_bytes': sum(map(len, first.values())),
+        'reused_key': REUSED,
+        'reused_body_bytes': len(first[REUSED]),
+        'stored_keys': len(keys),
+        'stored_raw_body_bytes': sum(len(first[key]) for key in keys),
+        'packed_bytes': len(packed),
+        'packed_sha256': sha(packed),
+        'bodies': [{'key': key, 'bytes': len(first[key]), 'stored': key != REUSED, 'cases': cases_a[key]} for key in sorted(first)],
+        'checks': ['both C captures equal by key and exact bytes', 'every source TSV key equals raw C body SHA256', 'existing no-1020 body supplies reused key', 'body bytes include final LF', 'metadata sorted unique lowercase hex', 'strict lengths and terminal EOF', 'packed bytes round-trip exactly'],
+    }
+    (OUT / 'evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
+    print('\t'.join(manifest))
+    # converter case bodies end
 31. Receiver command files and stream shutdown
 
 Cases commands_text and commands_hex. Reference program: str2str, source and build

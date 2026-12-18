@@ -28,7 +28,7 @@ use convbin::{
     Bytes, FileInput, at, line_of, log_difference, nav_file_difference, obs_file_difference,
     run_options, stored_text, with_marks_of, written_files_of,
 };
-use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
+use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
 use rtklib2_formats::rinex::{NavFileKind, read_obs_file};
 
 /// The path text of the input of the C runs, as the header comment `log:` has it.
@@ -98,7 +98,7 @@ fn public_nav_time_files_equal_c() {
     let inputs: [&dyn ConvertInput; 1] = [&copy];
     let mixed = [NavFileKind::Mixed];
 
-    let written = written_files_of(&inputs, &run_options(304), &mixed, true);
+    let written = written_files_of(&inputs, InputFormat::Ubx, &run_options(304), &mixed, true);
     let stored_obs = stored_text("ubx_20080526_nav.obs");
     if let Some((line, what)) = obs_file_difference(&written.observation, &stored_obs) {
         panic!(
@@ -124,7 +124,7 @@ fn public_nav_time_files_equal_c() {
 
     let mut options: ConvertOptions = run_options(304);
     options.end = Some(at(5.0, 59.0, 49.0));
-    let written = written_files_of(&inputs, &options, &mixed, true);
+    let written = written_files_of(&inputs, InputFormat::Ubx, &options, &mixed, true);
     assert_log_equal(
         "n2",
         "ubx_20080526_nav_n2.sbs",
@@ -156,7 +156,7 @@ fn public_nav_time_before_the_first_epoch_equals_c() {
     ] {
         let input = Bytes(bytes[start..].to_vec());
         let inputs: [&dyn ConvertInput; 1] = [&input];
-        let written = written_files_of(&inputs, &run_options(304), &mixed, true);
+        let written = written_files_of(&inputs, InputFormat::Ubx, &run_options(304), &mixed, true);
         assert_log_equal(run, file, written.log.as_deref().unwrap());
         assert_counts(run, &written, (79, 20, log_lines));
     }
@@ -186,7 +186,13 @@ fn tm2_options(version: u16) -> ConvertOptions {
 fn tm2_run(options: &ConvertOptions) -> convbin::Written {
     let copy = tm2_copy();
     let inputs: [&dyn ConvertInput; 1] = [&copy];
-    written_files_of(&inputs, options, &[NavFileKind::Mixed], false)
+    written_files_of(
+        &inputs,
+        InputFormat::Ubx,
+        options,
+        &[NavFileKind::Mixed],
+        false,
+    )
 }
 
 /// The observation file of a run against the stored C file; a failure names the run and

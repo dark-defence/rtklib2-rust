@@ -11,12 +11,12 @@
 //! types, the first and the last time of the epochs that pass 2 writes, the interval, the
 //! GLONASS slots, the comments, the ionosphere and the approximate position.
 //!
-//! The scan decodes the inputs as C does: one decoder, one message at a time, and the
-//! time of the decoder after a frame that gives an epoch, or navigation data while the
-//! decoder had a time, as the time of the input (C `str->time`, `src/convrnx.c:283-284`;
-//! at some frames this differs from C: known difference KD-CI1 of `convert/input.rs`). It
-//! skips the messages before the start time and stops at the end time, with the time
-//! tolerance of the options.
+//! UBX returns one frame per call, with stream-time differences in KD-CI1 of
+//! `convert/input.rs`. RTCM returns at a positive/error result, EOF or net 4096
+//! bytes, with KD-RC1 recovery limit of [`crate::rtcm3::Rtcm3Reader`]. Only positive
+//! RTCM results copy decoder time and active station ID. Both formats skip before
+//! start and stop at end with configured tolerance. RTCM final metadata replay
+//! continues after first position success; its decoder starts fresh.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,12 +34,14 @@ use super::obstypes::{ObsKinds, select_obs_types};
 use super::options::{ConvertInput, ConvertOptions, InputFormat, add_comment};
 use super::sbas::{SbasState, convert_sbas};
 use super::screen::{before_start, is_handover_duplicate, reached_end, screen_time};
+use super::stations::StationList;
 use super::write::sort_satellites;
 use crate::Error;
 use crate::navmsg::NavEvent;
-use crate::raw::{RawDecoder, RawEvent};
+use crate::raw::RawEvent;
 use crate::rinex::write_obs::RNX_SYSTEMS;
 use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
+use crate::rtcm3::StationInfo;
 
 /// Systems of C `sys_GRS` that every RINEX version of the converter has: GPS, GLONASS and
 /// SBAS (`src/convrnx.c:1470`).
@@ -138,6 +140,8 @@ struct Collected {
     time_mark_pending: bool,
     /// The half-cycle spans, with the option `half_cycle` (C `str->halfc`).
     half_cycles: Option<HalfCycles>,
+    stations: StationList,
+    final_station: StationInfo,
 }
 
 impl Collected {
@@ -220,10 +224,21 @@ fn collect(
     format: InputFormat,
     options: &ConvertOptions,
 ) -> Result<Collected, Error> {
-    let mut stream = InputStream::new(format, options);
-    if let Some(start) = options.start {
-        stream.set_time(Some(start - 1.0)); // src/convrnx.c:1325
+    let mut stream = InputStream::new(format, options)?;
+    match format {
+        InputFormat::Ubx => stream.set_time(options.start.map(|start| start - 1.0)),
+        InputFormat::Rtcm3 => stream.set_time(Some(
+            options
+                .rtcm_time
+                .or(options.start)
+                .or(options.end)
+                .ok_or(Error::Rtcm3 {
+                    number: 0,
+                    reason: "no time for RTCM 3 data: give -tr",
+                })?,
+        )),
     }
+    stream.seed_glonass_channels(&options.glonass_channels);
     let mut collected = Collected {
         seen: Vec::new(),
         codes: BTreeSet::new(),
@@ -237,6 +252,8 @@ fn collect(
         first_time: None,
         time_mark_pending: false,
         half_cycles: options.half_cycle.then(HalfCycles::default),
+        stations: StationList::default(),
+        final_station: StationInfo::default(),
     };
     for &(slot_number, channel) in &options.glonass_channels {
         let slot = usize::from(slot_number).checked_sub(1);
@@ -256,7 +273,7 @@ fn collect(
                     RawEvent::TimeMark(mark) => {
                         collected.time_mark_pending = mark.falling_edge.is_some();
                     }
-                    RawEvent::Epoch(_) => {}
+                    RawEvent::Epoch(_) | RawEvent::Station(_) => {}
                 }
             }
             let stop = reached_end(time, options.end, options.tolerance);
@@ -272,7 +289,7 @@ fn collect(
                 continue;
             }
             if stop {
-                stream.stop();
+                stream.stop()?;
                 break;
             }
             collected.with_data[index] = true;
@@ -293,16 +310,21 @@ fn collect(
                 if let RawEvent::Epoch(epoch) = event {
                     collected.take_epoch(epoch, &options.systems, format);
                 }
+                if let (Some(id), Some(time)) = (stream.station_id(), time) {
+                    match event {
+                        RawEvent::Epoch(_) => collected.stations.update(id, time),
+                        RawEvent::Station(station) => collected.stations.update_info(id, station),
+                        _ => {}
+                    }
+                }
             }
         }
         stream.close();
     }
     collected.finish_glonass(&stream);
-    collected.galileo = stream
-        .decoder()
-        .galileo_ionosphere()
-        .map(|values| values.ai);
+    collected.galileo = stream.galileo_ionosphere();
     collected.first_time = stream.first_time();
+    collected.final_station = stream.station().cloned().unwrap_or_default();
     Ok(collected)
 }
 
@@ -315,8 +337,7 @@ impl Collected {
             let satellite = u8::try_from(index + 1)
                 .ok()
                 .and_then(|prn| Satellite::new(System::Glonass, prn).ok());
-            let channel =
-                satellite.and_then(|satellite| stream.decoder().glonass_channel(satellite));
+            let channel = satellite.and_then(|satellite| stream.glonass_channel(satellite));
             if let (0, Some(channel)) = (*place, channel) {
                 *place = channel + GLONASS_CHANNEL_OFFSET;
             }
@@ -332,6 +353,7 @@ impl Collected {
 fn format_text(format: InputFormat) -> &'static str {
     match format {
         InputFormat::Ubx => "u-blox UBX",
+        InputFormat::Rtcm3 => "RTCM 3",
     }
 }
 
@@ -442,14 +464,14 @@ fn navigation_header(
 /// `raw->nav.geph[prn-1]`, `src/rcv/ublox.c:1155`), and the GPS Klobuchar values of the
 /// last message (`raw->nav.ion_gps`, `src/rcv/ublox.c:886`). A record that repeats the
 /// held one gives no event (`src/rcv/ublox.c:861-866`), so the held one stays. The UBX
-/// decoder gives no Galileo F/NAV record, so the second set of C
-/// (`raw->nav.eph[sat-1+MAXSAT]`, `src/rcv/ublox.c:1041`) has no place here. The SBAS
-/// records are those of the decoder store too (`raw->nav.seph`): the current and the
-/// previous record of each PRN, in the order of the C array, from `convert_sbas` as in
-/// pass 2 (`src/convrnx.c:1230`).
+/// decoder gives no Galileo F/NAV record; RTCM keeps both sets, primary before F/NAV, in
+/// decoder array order. The SBAS records are those of the decoder store too
+/// (`raw->nav.seph`): the current and the previous record of each PRN, in the order of
+/// the C array, from `convert_sbas` as in pass 2 (`src/convrnx.c:1230`).
 #[derive(Default)]
 struct ReplayStore {
-    ephemerides: BTreeMap<Satellite, Ephemeris>,
+    ephemerides: BTreeMap<(bool, Satellite), Ephemeris>,
+    decoder_order: bool,
     glonass: BTreeMap<Satellite, GlonassEphemeris>,
     klobuchar: Option<Klobuchar>,
     sbas: SbasState,
@@ -460,7 +482,12 @@ impl ReplayStore {
     fn take(&mut self, event: NavEvent) -> bool {
         match event {
             NavEvent::Ephemeris(record) => {
-                self.ephemerides.insert(record.satellite, record);
+                if record.satellite.system() == System::Sbas {
+                    return false;
+                }
+                // Primary array before F/NAV (src/rtcm3.c:1369,1374,1450,1455).
+                let set = record.is_galileo_fnav();
+                self.ephemerides.insert((set, record.satellite), record);
             }
             NavEvent::GlonassEphemeris(record) => {
                 self.glonass.insert(record.satellite, record);
@@ -473,8 +500,14 @@ impl ReplayStore {
 
     /// The store as the navigation data of the single point solution.
     fn navigation(&self) -> Navigation {
-        let mut navigation =
-            Navigation::new(self.ephemerides.values().cloned().collect(), self.klobuchar);
+        let records = self.ephemerides.values().cloned().collect();
+        let mut navigation = if self.decoder_order {
+            let mut navigation = Navigation::new(Vec::new(), self.klobuchar);
+            navigation.replace_ephemerides(records);
+            navigation
+        } else {
+            Navigation::new(records, self.klobuchar)
+        };
         for record in self.glonass.values() {
             navigation.insert_glonass(record.clone());
         }
@@ -483,7 +516,12 @@ impl ReplayStore {
     }
 }
 
-/// The approximate position of the header, from the data. C: `setopt_apppos`,
+struct ReplayResult {
+    position: [f64; 3],
+    glonass_table: [i32; GLONASS_SLOTS],
+}
+
+/// Approximate position and final metadata from one replay. C: `setopt_apppos`,
 /// `src/convrnx.c:1243-1258`, called by pass 2 after each observation message while the
 /// position is 0 (`src/convrnx.c:1418-1420`).
 ///
@@ -492,8 +530,10 @@ impl ReplayStore {
 /// store: they start with no record (C clears the ephemerides after the scan, and the new
 /// decoder has none) and with the ionosphere of the end of the scan (`init_raw` does not
 /// reset it, `src/rcvraw.c:1300-1380`). For each epoch a new single point solution runs
-/// with the default options and the systems of the converter, from the position 0, on the
-/// retained decoder slots; first successful solution gives the position, else 0, 0, 0.
+/// with default options and converter systems, from position 0, on retained decoder
+/// slots. First success gives position. UBX returns then; RTCM continues decoding
+/// for final header channels, with a fresh table and no scan-only user seed.
+/// Nonzero station position suppresses solving, while metadata replay still runs.
 /// With [`ConvertOptions::sort_satellites`] an epoch that passes the hand-over guard and
 /// the screen of pass 2 is sorted first (C sorts in `convobs` before `setopt_apppos`,
 /// `src/convrnx.c:1083-1085`, `1418-1420`). An SBAS message goes through `convert_sbas`
@@ -505,15 +545,18 @@ fn approx_position(
     format: InputFormat,
     options: &ConvertOptions,
     collected: &Collected,
-) -> Result<[f64; 3], Error> {
-    let mut stream = InputStream::new(format, options);
+) -> Result<ReplayResult, Error> {
+    let mut stream = InputStream::new(format, options)?;
     stream.set_time(collected.first_time); // src/convrnx.c:1357
     let mut store = ReplayStore {
         klobuchar: collected.klobuchars.gps,
+        decoder_order: format == InputFormat::Rtcm3,
         ..ReplayStore::default()
     };
     let mut navigation = store.navigation();
     let mut changed = false;
+    let mut position = options.header.approx_position.unwrap_or([0.0; 3]);
+    let mut positioned = position.iter().map(|value| value * value).sum::<f64>() > 0.0;
     let mut guard = None;
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
@@ -525,7 +568,7 @@ fn approx_position(
         stream.open(*input, index, offset)?;
         while let Some(events) = stream.next()? {
             if reached_end(stream.time(), options.end, options.tolerance) {
-                stream.stop();
+                stream.stop()?;
                 break;
             }
             for event in events {
@@ -535,8 +578,11 @@ fn approx_position(
                         changed |= convert_sbas(options, &mut [], None, &mut store.sbas, &message)?;
                     }
                     RawEvent::Navigation(event) => changed |= store.take(event),
-                    RawEvent::TimeMark(_) => {}
+                    RawEvent::TimeMark(_) | RawEvent::Station(_) => {}
                     RawEvent::Epoch(mut epoch) => {
+                        if positioned {
+                            continue;
+                        }
                         if options.sort_satellites
                             && !epoch.satellites.is_empty()
                             && !is_handover_duplicate(epoch.time, guard, options.tolerance)
@@ -559,7 +605,14 @@ fn approx_position(
                         // A new engine for each epoch: C starts `pntpos` from `sol.rr`=0.
                         let mut spp = Spp::new(spp_options.clone());
                         if let Ok(solution) = spp.solve(&epoch, &navigation) {
-                            return Ok(solution.position);
+                            position = solution.position;
+                            positioned = true;
+                            if format == InputFormat::Ubx {
+                                return Ok(ReplayResult {
+                                    position,
+                                    glonass_table: collected.glonass_table,
+                                });
+                            }
                         }
                     }
                 }
@@ -567,7 +620,21 @@ fn approx_position(
         }
         stream.close();
     }
-    Ok([0.0; 3])
+    let mut glonass_table = collected.glonass_table;
+    if format == InputFormat::Rtcm3 {
+        glonass_table = [0; GLONASS_SLOTS];
+        for (index, entry) in glonass_table.iter_mut().enumerate() {
+            if let Ok(satellite) = Satellite::new(System::Glonass, (index + 1) as u8)
+                && let Some(channel) = stream.final_glonass_channel(satellite)
+            {
+                *entry = channel + GLONASS_CHANNEL_OFFSET;
+            }
+        }
+    }
+    Ok(ReplayResult {
+        position,
+        glonass_table,
+    })
 }
 
 /// The header values that pass 1 gives.
@@ -599,6 +666,7 @@ pub struct ScanResult {
     pub(super) time_mark_pending: bool,
     /// The half-cycle spans of pass 1; `None` without the option `half_cycle`.
     pub(super) half_cycles: Option<HalfCycles>,
+    pub(super) stations: StationList,
 }
 
 impl ScanResult {
@@ -619,10 +687,11 @@ impl ScanResult {
     }
 
     /// The first time of the stream (C `str->tstart`). C takes it for the keywords of the
-    /// output paths when the options have no start time (`src/convrnx.c:1343`). With a
-    /// start time it is that time less 1 s when the first message of the inputs gives no
-    /// time (`src/convrnx.c:1325`, `298-300`); `None` when the options have no start time
-    /// and no input gave a time.
+    /// output paths when the options have no start time (`src/convrnx.c:1343`).
+    /// UBX start time is seeded less 1 s when first message gives no time
+    /// (`src/convrnx.c:1325`, `298-300`). RTCM starts at `rtcm_time`, then `start`,
+    /// then `end`, without subtracting 1 s; first C-call boundary captures stream
+    /// time, including budget/EOF. No library file metadata or clock lookup.
     pub fn first_time(&self) -> Option<Time> {
         self.first_time
     }
@@ -649,12 +718,16 @@ impl ScanResult {
 ///   (`src/convrnx.c:805-808`), and the observation types of [`select_obs_types`];
 /// * the first and the last time of the epochs that pass 2 writes, and the interval of
 ///   the options;
-/// * the GLONASS slots: the channel of the last GLONASS ephemeris of the slot, else the
-///   channel of the options, else the channel that the receiver reported;
-/// * the comments: those of the options, `format: u-blox UBX`, `options: ...` for
+/// * GLONASS slots: UBX uses last ephemeris, then option, then reported channel.
+///   RTCM uses final fresh-pass decoder ephemeris, then its observation table;
+///   scan-only user table is not restored after C `init_rtcm` reset;
+/// * comments: options, RTCM station list when selected, `format: ...`, `options: ...` for
 ///   receiver options, and `log: ...` for each input that had data;
 /// * the ionosphere (when the options ask for it): the values at the end of the scan;
-/// * the approximate position, when `options.header.approx_position` is `None`: the
+/// * RTCM station fields with C grouped option gates; nonzero station position
+///   overrides option position. Otherwise approximate position comes from the
+///   first successful solve when no nonzero position was supplied;
+/// * the approximate position, when needed: the
 ///   first single point solution of pass 2 of C (`setopt_apppos`,
 ///   `src/convrnx.c:1243-1258`, called at `1418-1420`), with the store of the C decoder
 ///   (one record for each satellite, the last one; for SBAS the current and the previous
@@ -665,6 +738,8 @@ impl ScanResult {
 ///
 /// [`Error::ReceiverOption`] for a word of [`ConvertOptions::receiver_options`] that the
 /// decoder does not take (KD-CS4 of [`InputFormat::check_receiver_options`]).
+/// [`Error::Rtcm3`] with number 0 when RTCM has no reference, start or end time,
+/// before any input is opened.
 ///
 /// KD-CS1: [`Error::Io`] when an input cannot be opened or read. C skips an input that it
 /// cannot open (`src/convrnx.c:771-773`), ends an input at a read error as at its end
@@ -679,6 +754,9 @@ pub fn scan(
 ) -> Result<ScanResult, Error> {
     format.check_receiver_options(&options.receiver_options)?;
     let mut limited = options.clone();
+    if format == InputFormat::Ubx {
+        limited.rtcm_time = None;
+    }
     limited.systems = systems_for_version(options.version, &options.systems);
     limited.frequencies = frequencies_for_version(options.version, options.frequencies);
     let collected = collect(inputs, format, &limited)?;
@@ -691,6 +769,13 @@ pub fn scan(
         limited.kinds,
     )?;
     let (first, last) = written_times(&collected, &limited);
+    if format == InputFormat::Rtcm3 {
+        limited.header = collected.stations.initial_fields(
+            &limited.header,
+            limited.start,
+            &collected.final_station,
+        );
+    }
     let comments = header_comments(inputs, format, &limited, &collected.with_data);
     let fields = &limited.header;
     let mut header = ObsHeader::new(limited.version, types, first, last);
@@ -704,11 +789,17 @@ pub fn scan(
     header.observer = fields.observer.clone();
     header.agency = fields.agency.clone();
     header.receiver = fields.receiver.clone();
-    header.antenna = fields.antenna.clone();
-    header.approx_position = match fields.approx_position {
-        Some(position) => position,
-        None => approx_position(inputs, format, &limited, &collected)?,
+    header.antenna = [fields.antenna[0].clone(), fields.antenna[1].clone()];
+    let replay = if format == InputFormat::Rtcm3 || fields.approx_position.is_none() {
+        Some(approx_position(inputs, format, &limited, &collected)?)
+    } else {
+        None
     };
+    header.approx_position = replay
+        .as_ref()
+        .map(|result| result.position)
+        .or(fields.approx_position)
+        .unwrap_or([0.0; 3]);
     header.antenna_delta = fields.antenna_delta;
     header.systems = limited.systems.clone();
     header.masked = collected
@@ -718,7 +809,10 @@ pub fn scan(
         .copied()
         .collect();
     header.interval = limited.interval.filter(|interval| *interval > 0.0);
-    header.glonass_slots = glonass_slots(&collected.glonass_table, &limited.systems);
+    let glonass_table = replay
+        .as_ref()
+        .map_or(&collected.glonass_table, |result| &result.glonass_table);
+    header.glonass_slots = glonass_slots(glonass_table, &limited.systems);
     header.excluded = limited.excluded.clone();
     Ok(ScanResult {
         obs_header: header,
@@ -731,6 +825,7 @@ pub fn scan(
         replay_offsets: collected.replay_offsets,
         time_mark_pending: collected.time_mark_pending,
         half_cycles: collected.half_cycles,
+        stations: collected.stations,
     })
 }
 
@@ -868,7 +963,7 @@ mod tests {
         assert_eq!(result.with_data, [false, true]);
         assert_eq!(result.replay_offsets, [Some(nav.len() as u64), Some(0)]);
         let seed = options.start.map(|start| start - 1.0);
-        let mut replay = InputStream::new(InputFormat::Ubx, &options);
+        let mut replay = InputStream::new(InputFormat::Ubx, &options).unwrap();
         replay.set_time(seed);
         let offset = replay_offset(&result.with_data, &result.replay_offsets, 0).unwrap();
         replay.open(&first, 0, offset).unwrap();
@@ -877,7 +972,7 @@ mod tests {
             "skipped zero-event NAV stays excluded"
         );
         assert_eq!(
-            replay.decoder().time(),
+            replay.decoder_time(),
             seed,
             "prefix cannot set decoder time"
         );
@@ -1200,6 +1295,53 @@ mod tests {
             .select_glonass(base.satellite, t1 + 60.0)
             .unwrap();
         assert_eq!(chosen.toe, t1 + 1800.0);
+    }
+
+    #[test]
+    fn rtcm_replay_keeps_both_galileo_sets_and_safe_sbas_drop() {
+        // Source rules: C primary array then F/NAV (src/rtcm3.c:1374,1455),
+        // later tie wins (src/ephemeris.c:462), first delay (src/pntpos.c:89-92).
+        let mut inav = gps_record(5);
+        inav.satellite = Satellite::new(System::Galileo, 5).unwrap();
+        inav.code = (1 << 0) | (1 << 2) | (1 << 9);
+        inav.ttr = inav.toe + 20.0;
+        inav.group_delay = rtklib2_core::ephemeris::GroupDelay::Galileo {
+            e1_e5a: 1e-9,
+            e1_e5b: 2e-9,
+        };
+        let mut fnav = inav.clone();
+        fnav.code = (1 << 1) | (1 << 8);
+        fnav.ttr = inav.toe + 10.0;
+        fnav.group_delay = rtklib2_core::ephemeris::GroupDelay::Galileo {
+            e1_e5a: 3e-9,
+            e1_e5b: 0.0,
+        };
+        let mut store = ReplayStore {
+            decoder_order: true,
+            ..ReplayStore::default()
+        };
+        store.take(NavEvent::Ephemeris(fnav.clone()));
+        store.take(NavEvent::Ephemeris(inav.clone()));
+        let navigation = store.navigation();
+        assert_eq!(navigation.ephemerides(), [inav.clone(), fnav.clone()]);
+        assert_eq!(
+            navigation.select(inav.satellite, inav.toe + 100.0),
+            Some(&fnav)
+        );
+        assert_eq!(
+            navigation
+                .satellite_state(inav.satellite, inav.toe + 100.0, 2.0e7)
+                .unwrap()
+                .group_delay,
+            inav.group_delay
+        );
+        let mut sbas = inav;
+        sbas.satellite = Satellite::new(System::Sbas, 120).unwrap();
+        assert!(
+            !store.take(NavEvent::Ephemeris(sbas)),
+            "safe drop: KD-CW5 of crate::convert::write"
+        );
+        assert_eq!(store.navigation(), navigation);
     }
 
     // Recorded C native attempts and header, commands.txt: Decoder slots and positioning.

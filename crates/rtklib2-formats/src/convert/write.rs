@@ -12,6 +12,15 @@
 //!
 //! Known differences from C:
 //!
+//! - KD-C1: headers are written once with final values. C rewrites them at close
+//!   (`src/convrnx.c:917-933`); fewer final GLONASS channels can shorten header
+//!   (`src/rinex.c:2183-2206`) and leave stale header bytes before observations.
+//!   This writer keeps one clean header and the full observation body.
+//! - KD-CW5: generic SBAS `Ephemeris` events from RTCM 1019 are skipped by
+//!   navigation writing and approximate-position storage. C initializes `nav.seph`
+//!   NULL with zero records (`src/rtcm.c:108`, `118`), then dereferences it in
+//!   `convnav` (`src/convrnx.c:1142-1148`). This source-read undefined C path has
+//!   no output oracle. UBX SBAS-message decoding keeps its existing path.
 //! - KD-CW2. A write error of an output, also of the SBAS log, stops pass 2 with
 //!   [`crate::Error::Io`]. C ignores the errors of `fprintf` and goes on.
 //! - KD-CW3. With [`ConvertOptions::sort_satellites`] the time mark record holds the mark
@@ -48,10 +57,12 @@ use super::options::{ConvertInput, ConvertOptions, InputFormat};
 use super::sbas::{SbasState, convert_sbas};
 use super::scan::ScanResult;
 use super::screen::{is_handover_duplicate, reached_end, screen_time, screent};
+use super::stations::StationList;
 use crate::Error;
 use crate::navmsg::NavEvent;
 use crate::raw::{RawEvent, TimeMark};
 use crate::rinex::header_text::VERSION_2_LAST;
+use crate::rinex::write_obs::write_obs_station_event;
 use crate::rinex::{
     NavFileKind, NavHeader, ObsHeader, write_ephemeris, write_glonass_ephemeris, write_nav_header,
     write_obs_epoch_with_mark, write_obs_header,
@@ -72,7 +83,7 @@ pub(crate) fn save_slips(slips: &mut Slips, format: InputFormat, epoch: &ObsEpoc
             if signal.lli & LLI_SLIP == 0 {
                 continue;
             }
-            if let Some(slot) = slot(format, system, signal.code) {
+            if let Some(slot) = slot(format, system, signal) {
                 slips.0.insert((satellite.satellite, slot));
             }
         }
@@ -89,7 +100,7 @@ pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut 
             if signal.phase.is_none() {
                 continue;
             }
-            let Some(slot) = slot(format, system, signal.code) else {
+            let Some(slot) = slot(format, system, signal) else {
                 continue;
             };
             if slips.0.remove(&(satellite.satellite, slot)) {
@@ -179,6 +190,13 @@ struct ObsState {
     guard: Option<Time>,
     count: usize,
     marks: MarkState,
+    station_id: Option<u16>,
+}
+
+#[derive(Default)]
+struct EpochMetadata<'a> {
+    half_cycles: Option<&'a HalfCycles>,
+    station: Option<(u16, Time, &'a StationList)>,
 }
 
 /// Writes one epoch to the observation file. C: `convobs`, `src/convrnx.c:1038-1098`:
@@ -195,7 +213,7 @@ fn convert_epoch(
     header: &ObsHeader,
     state: &mut ObsState,
     sink: &mut dyn io::Write,
-    half_cycles: Option<&HalfCycles>,
+    metadata: EpochMetadata<'_>,
     mut epoch: ObsEpoch,
 ) -> Result<(), Error> {
     if epoch.satellites.is_empty() {
@@ -216,7 +234,25 @@ fn convert_epoch(
         return Ok(());
     }
     restore_slips(&mut state.slips, format, &mut epoch);
-    if let Some(half_cycles) = half_cycles {
+    if let Some((id, time, stations)) = metadata.station
+        && state.station_id != Some(id)
+    {
+        if state.station_id.is_some() {
+            let metadata = stations.event_header(id, time, header);
+            let mut text = String::new();
+            write_obs_station_event(&mut text, header.version, metadata.as_ref(), id)?;
+            sink.write_all(text.as_bytes())?;
+            for satellite in &mut epoch.satellites {
+                for signal in &mut satellite.signals {
+                    if signal.phase.is_some() {
+                        signal.lli |= LLI_SLIP;
+                    }
+                }
+            }
+        }
+        state.station_id = Some(id);
+    }
+    if let Some(half_cycles) = metadata.half_cycles {
         half_cycles.resolve(format, &mut epoch); // src/convrnx.c:1078-1081
     }
     if options.sort_satellites {
@@ -322,7 +358,7 @@ pub fn write_rinex(
     // The flag of pass 1 stays (src/rcvraw.c:1351-1356, src/convrnx.c:1371-1372).
     state.marks.flag = scan.time_mark_pending;
     let mut sbas = SbasState::default();
-    let mut stream = InputStream::new(format, options);
+    let mut stream = InputStream::new(format, options)?;
     stream.set_time(scan.first_time()); // src/convrnx.c:1357
     for (index, input) in inputs.iter().enumerate() {
         let Some(offset) = scan.replay_offset(index) else {
@@ -333,7 +369,7 @@ pub fn write_rinex(
             // C reads `str->time` after the message (`src/convrnx.c:1408`, `1124`).
             let current = stream.time();
             if reached_end(current, options.end, options.tolerance) {
-                stream.stop(); // src/convrnx.c:1408
+                stream.stop()?; // src/convrnx.c:1408
                 break;
             }
             for event in events {
@@ -346,7 +382,13 @@ pub fn write_rinex(
                                 &scan.obs_header,
                                 &mut state,
                                 sink,
-                                scan.half_cycles.as_ref(),
+                                EpochMetadata {
+                                    half_cycles: scan.half_cycles.as_ref(),
+                                    station: stream
+                                        .station_id()
+                                        .zip(current)
+                                        .map(|(id, time)| (id, time, &scan.stations)),
+                                },
                                 epoch,
                             )?;
                         }
@@ -363,6 +405,7 @@ pub fn write_rinex(
                     RawEvent::Navigation(event) => {
                         convert_navigation(options, &mut targets, current, &event)?;
                     }
+                    RawEvent::Station(_) => {}
                     RawEvent::TimeMark(mark) => {
                         // C `decode_timtm2`, `src/rcv/ublox.c:1346-1357`; also with no
                         // observation output, as `convobs` returns at
@@ -450,9 +493,7 @@ pub(crate) fn convert_navigation(
         _ => return Ok(()),
     };
     let system = satellite.system();
-    // C writes the SBAS record of `nav->seph` here (`src/convrnx.c:1142-1151`). No decoder
-    // of the converter gives an SBAS record as an `Ephemeris` (SBAS comes as
-    // `NavEvent::SbasMessage`), so the branch has no input.
+    // Generic RTCM SBAS Kepler record has no SBAS store: KD-CW5 in this module doc.
     if system == System::Sbas {
         return Ok(());
     }
@@ -578,6 +619,35 @@ pub(crate) mod tests {
         let mut with_phase = epoch(vec![one(g05, vec![signal(Code::L2L, Some(1.0), 0)])]);
         restore_slips(&mut slips, format, &mut with_phase);
         assert_eq!(with_phase.satellites[0].signals[0].lli, LLI_SLIP);
+    }
+
+    #[test]
+    fn rtcm_slips_follow_source_slots_with_equal_codes() {
+        // C save_slips/rest_slips key by slot, not code (src/convrnx.c:1005-1017).
+        let satellite = sat(System::Gps, 5);
+        let at_slot = |slot, lli| {
+            let mut value = signal(Code::L1C, Some(1.0), lli);
+            value.source_slot = Some(slot);
+            value
+        };
+        let mut slips = Slips::default();
+        save_slips(
+            &mut slips,
+            InputFormat::Rtcm3,
+            &epoch(vec![one(satellite, vec![at_slot(4, LLI_SLIP)])]),
+        );
+        // Unslipped slot first: a code-derived slot would consume the flag there.
+        let mut next = epoch(vec![one(satellite, vec![at_slot(0, 0), at_slot(4, 0)])]);
+        restore_slips(&mut slips, InputFormat::Rtcm3, &mut next);
+        assert_eq!(
+            next.satellites[0]
+                .signals
+                .iter()
+                .map(|s| (s.source_slot, s.lli))
+                .collect::<Vec<_>>(),
+            [(Some(0), 0), (Some(4), LLI_SLIP)]
+        );
+        assert!(slips.0.is_empty());
     }
 
     #[test]
@@ -773,8 +843,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_sbas_kepler_record_writes_nothing() {
-        // The SBAS branch of `convnav` (`src/convrnx.c:1142-1151`) has no input: an
-        // `Ephemeris` of an SBAS satellite gives no error and no text.
+        // Defined safe drop, source-read C undefined path: KD-CW5 in this module doc.
         let event = NavEvent::Ephemeris(kepler_record(System::Sbas, 120));
         let cases = [
             (211, vec![NavFileKind::Mixed, NavFileKind::Sbas]),
@@ -852,7 +921,7 @@ pub(crate) mod tests {
                 &header,
                 &mut state,
                 &mut text,
-                None,
+                EpochMetadata::default(),
                 epoch,
             )
             .unwrap();

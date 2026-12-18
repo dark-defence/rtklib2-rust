@@ -75,7 +75,7 @@ impl HalfCycles {
             if signal.phase.is_none() {
                 continue;
             }
-            let Some(slot) = slot(format, system, signal.code) else {
+            let Some(slot) = slot(format, system, signal) else {
                 continue;
             };
             let spans = self.spans.entry((satellite.satellite, slot)).or_default();
@@ -123,7 +123,7 @@ impl HalfCycles {
         for satellite in &mut epoch.satellites {
             let system = satellite.satellite.system();
             for signal in &mut satellite.signals {
-                let spans = slot(format, system, signal.code)
+                let spans = slot(format, system, signal)
                     .and_then(|slot| self.spans.get(&(satellite.satellite, slot)));
                 for span in spans.into_iter().flatten().rev() {
                     let correction = match span.state {
@@ -226,6 +226,35 @@ mod tests {
         feed(&mut lists, g05, 10.0, phase, LLI_HALFA);
         assert_eq!(spans(&lists, g05).len(), 4);
         assert_eq!(spans(&lists, g05)[3].state, SpanState::New);
+    }
+
+    #[test]
+    fn rtcm_half_cycles_keep_holes_and_equal_code_slots_separate() {
+        let mut lists = HalfCycles::default();
+        let item = |slot, lli| {
+            let mut item = signal(Code::L1C, Some(1000.0), lli);
+            item.source_slot = Some(slot);
+            item
+        };
+        let satellite = |lli| SatObs {
+            satellite: gps(5),
+            signals: vec![item(4, lli)],
+        };
+        lists.update(InputFormat::Rtcm3, at(1.0), &satellite(LLI_HALFC));
+        lists.update(InputFormat::Rtcm3, at(2.0), &satellite(LLI_HALFA));
+        let mut epoch = ObsEpoch {
+            time: at(1.0),
+            satellites: vec![SatObs {
+                satellite: gps(5),
+                signals: vec![item(4, LLI_HALFC), item(0, LLI_HALFC)],
+            }],
+            code_selection: None,
+        };
+        lists.resolve(InputFormat::Rtcm3, &mut epoch);
+        assert_eq!(epoch.satellites[0].signals[0].phase, Some(1000.5));
+        assert_eq!(epoch.satellites[0].signals[0].lli, 0);
+        assert_eq!(epoch.satellites[0].signals[1].phase, Some(1000.0));
+        assert_eq!(epoch.satellites[0].signals[1].lli, LLI_HALFC);
     }
 
     #[test]
