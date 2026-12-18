@@ -227,15 +227,37 @@ impl Rtcm3Reader {
     /// The next frame with a good CRC, or `None` when the bytes pushed so far hold no
     /// complete frame.
     pub fn next_frame(&mut self) -> Option<Rtcm3Frame> {
+        self.next_frame_through(self.pending_len())
+    }
+
+    /// Bytes not retired by the parser, including a consumed incomplete prefix.
+    pub(crate) fn pending_len(&self) -> usize {
+        self.buf.len() - self.start
+    }
+
+    /// Drop only unread tail after a converter stop. Parser counters exclude these
+    /// discarded bytes; the caller owns their accounting.
+    pub(crate) fn retain_pending_prefix(&mut self, keep: usize) -> bool {
+        if keep > self.pending_len() {
+            return false;
+        }
+        self.buf.truncate(self.start + keep);
+        true
+    }
+
+    /// Existing parser with a fixed visible endpoint. CRC rewind never moves this
+    /// fence; the converter can stop within header, payload or CRC bytes.
+    pub(crate) fn next_frame_through(&mut self, available: usize) -> Option<Rtcm3Frame> {
+        let end = self.start + available.min(self.pending_len());
         loop {
-            let pending = &self.buf[self.start..];
+            let pending = &self.buf[self.start..end];
             let Some(offset) = pending.iter().position(|&b| b == PREAMBLE) else {
                 let all = pending.len();
                 self.skip(all);
                 return None;
             };
             self.skip(offset);
-            let pending = &self.buf[self.start..];
+            let pending = &self.buf[self.start..end];
             if pending.len() < HEADER_LEN {
                 return None;
             }
@@ -278,6 +300,42 @@ impl Rtcm3Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_visibility_keeps_crc_rewind_and_unread_tail_separate() {
+        let first = Rtcm3Frame::from_payload(&[0x3f, 0x50]).unwrap().to_bytes();
+        let last = Rtcm3Frame::from_payload(&payload_of(19))
+            .unwrap()
+            .to_bytes();
+        let mut outer = Rtcm3Frame::from_payload(&[first.clone(), last.clone()].concat())
+            .unwrap()
+            .to_bytes();
+        *outer.last_mut().unwrap() ^= 1;
+        let mut reader = Rtcm3Reader::new();
+        reader.push(&outer);
+        assert!(reader.next_frame_through(outer.len() - 1).is_none());
+        assert_eq!(reader.stats().bad_crc, 0, "unseen CRC stays unread");
+        assert_eq!(reader.next_frame().unwrap().number(), 1013);
+        assert_eq!(reader.stats().bad_crc, 1);
+        for visible in [1, 3, last.len() - 1] {
+            let mut bounded = reader.clone();
+            assert!(bounded.next_frame_through(visible).is_none());
+            assert_eq!(bounded.stats().frames, 1, "no frame beyond fixed fence");
+            let skipped = bounded.stats().skipped_bytes;
+            assert!(bounded.retain_pending_prefix(visible));
+            assert_eq!(bounded.pending_len(), visible);
+            assert_eq!(bounded.stats().skipped_bytes, skipped);
+            assert!(!bounded.retain_pending_prefix(visible + 1));
+            bounded.push(&last[visible..]);
+            assert_eq!(bounded.next_frame().unwrap().to_bytes(), last);
+            assert_eq!(bounded.stats().frames, 2);
+        }
+        assert_eq!(
+            reader.next_frame_through(last.len()).unwrap().to_bytes(),
+            last
+        );
+        assert_eq!(reader.stats().frames, 2);
+    }
 
     /// A made-up payload of `n` bytes that starts with the message number 1005 (0x3ED:
     /// bits 0011 1110 1101, then the 4 bits 0000 of the second byte).

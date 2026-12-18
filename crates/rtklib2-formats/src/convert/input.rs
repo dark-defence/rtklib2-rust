@@ -1,22 +1,23 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The input of the converter: one decoder over the bytes of the inputs, one message at a
-//! time.
+//! Converter input: one reader and decoder over ordered sources.
 //!
 //! C: the stream file of the converter, `gen_strfile` (`src/convrnx.c:165`),
 //! `input_strfile` (`src/convrnx.c:260`), `open_strfile` (`src/convrnx.c:306`) and
-//! `close_strfile` (`src/convrnx.c:340`), for the UBX format. The decoder and the frame
+//! `close_strfile` (`src/convrnx.c:340`), for UBX and RTCM 3. The decoder and the frame
 //! reader live from the first input to the last, as the raw data of C do, so the state of
 //! the decoder passes from one input to the next.
 //! Byte framing across files differs: KD-CI2 of [`crate::convert`].
 //!
-//! One call of [`InputStream::next`] reads one frame and gives the events that it makes,
-//! as one call of C `input_strfile` decodes one message. The caller can stop after a frame
-//! and the decoder holds no later one.
+//! UBX returns one frame per call, also with no event. RTCM follows `input_rtcm3f`
+//! (`src/rtcm.c:334-350`): stop at a positive/error result, EOF or net 4096 bytes.
+//! Consumed incomplete RTCM framing survives ordinary opens and end-time stops;
+//! unread bytes are discarded at a stop. CRC recovery follows the successful
+//! within-input rewind limit of KD-RC1 in [`crate::rtcm3::Rtcm3Reader`].
 //!
 //! Known difference from C:
 //!
-//! - KD-CI1. C sets the stream time after each message of type 1 or more
+//! - KD-CI1. For UBX, C sets the stream time after each message of type 1 or more
 //!   (`src/convrnx.c:283-284`). This stream sets it after a frame that gives an epoch
 //!   event, or a navigation event while the decoder had a time. The TRK frames aside,
 //!   which this library does not read (C takes epochs, navigation data and the time from
@@ -54,17 +55,23 @@ use std::io::{self, Read};
 
 use rtklib2_core::time::Time;
 
+use rtklib2_core::obs::SignalObs;
+use rtklib2_core::sat::Satellite;
 use rtklib2_core::sat::System;
-use rtklib2_core::signal::Code;
 
 use super::options::{ConvertInput, ConvertOptions, InputFormat};
-use crate::raw::RawEvent;
+use crate::Error;
+use crate::raw::{RawDecoder, RawEvent};
+use crate::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Reader};
 use crate::ubx::FrameReader;
 use crate::ubx::decoder::UbxDecoder;
 use crate::ubx::rawx::{CodeChoice, sig_idx};
 
 /// Bytes that one read of a source asks for.
 const READ_CHUNK_BYTES: usize = 1 << 16;
+
+/// Net bytes per C RTCM file call (`src/rtcm.c:341`).
+const RTCM_CALL_BYTES: u64 = 4096;
 
 /// Original source coordinate at an opened input's start in pushed bytes.
 struct SourceStart {
@@ -79,17 +86,34 @@ fn coordinate_error() -> io::Error {
 
 /// The slot of a signal in the observation record of the format: the index that the C
 /// decoder gives the signal (UBX: `sig_idx`, `src/rcv/ublox.c:284-300`). `None`: the
-/// decoder drops the signal.
-pub(crate) fn slot(format: InputFormat, system: System, code: Code) -> Option<usize> {
+/// decoder drops the signal. RTCM uses retained source slots, including holes and extras.
+pub(crate) fn slot(format: InputFormat, system: System, signal: &SignalObs) -> Option<usize> {
     match format {
-        InputFormat::Ubx => sig_idx(system, code),
+        InputFormat::Ubx => sig_idx(system, signal.code),
+        InputFormat::Rtcm3 => signal.source_slot,
     }
+}
+
+/// One active format-specific reader/decoder pair. Byte adapters on the decoders stay idle.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one decoder per conversion; no per-frame allocation"
+)]
+enum InputState {
+    Ubx {
+        reader: FrameReader,
+        decoder: UbxDecoder,
+    },
+    Rtcm3 {
+        reader: Rtcm3Reader,
+        decoder: Rtcm3Decoder,
+        cursor: u64,
+    },
 }
 
 /// The decoder, the reader and the open source of the converter input.
 pub(crate) struct InputStream<'a> {
-    reader: FrameReader,
-    decoder: UbxDecoder,
+    state: InputState,
     source: Option<Box<dyn Read + 'a>>,
     starts: Vec<SourceStart>,
     pushed: u64,
@@ -109,14 +133,29 @@ impl<'a> InputStream<'a> {
     /// `sig_idx`, the last one, in slot order (`src/rcv/ublox.c:534-541`), and the lock state
     /// of each slot (`src/rcv/ublox.c:503-516`), so every pass sees the codes, values and
     /// LLI of the epochs of C (K1 of `crate::ubx::rawx`).
-    pub(crate) fn new(format: InputFormat, options: &ConvertOptions) -> InputStream<'a> {
-        let choice = CodeChoice::from_options(&options.receiver_options);
-        let decoder = match format {
-            InputFormat::Ubx => UbxDecoder::with_slot_rule(choice),
+    pub(crate) fn new(
+        format: InputFormat,
+        options: &ConvertOptions,
+    ) -> Result<InputStream<'a>, Error> {
+        let state = match format {
+            InputFormat::Ubx => InputState::Ubx {
+                reader: FrameReader::new(),
+                decoder: UbxDecoder::with_slot_rule(CodeChoice::from_options(
+                    &options.receiver_options,
+                )),
+            },
+            InputFormat::Rtcm3 => {
+                let mut decoder = Rtcm3Decoder::new();
+                decoder.set_options(Rtcm3Options::from_options(&options.receiver_options)?);
+                InputState::Rtcm3 {
+                    reader: Rtcm3Reader::new(),
+                    decoder,
+                    cursor: 0,
+                }
+            }
         };
-        InputStream {
-            reader: FrameReader::new(),
-            decoder,
+        Ok(InputStream {
+            state,
             source: None,
             starts: Vec::new(),
             pushed: 0,
@@ -125,7 +164,7 @@ impl<'a> InputStream<'a> {
             last_input: None,
             time: None,
             first_time: None,
-        }
+        })
     }
 
     /// Sets the time of the stream (C `str->time=...`, `src/convrnx.c:1325`, `1357`).
@@ -144,10 +183,27 @@ impl<'a> InputStream<'a> {
         self.first_time
     }
 
-    /// The decoder, for the values that it keeps (the GLONASS channels, the Galileo
-    /// ionosphere).
-    pub(crate) fn decoder(&self) -> &UbxDecoder {
-        &self.decoder
+    /// Decoder time; UBX can move it without moving converter stream time.
+    #[cfg(test)]
+    pub(crate) fn decoder_time(&self) -> Option<Time> {
+        match &self.state {
+            InputState::Ubx { decoder, .. } => decoder.time(),
+            InputState::Rtcm3 { decoder, .. } => decoder.time(),
+        }
+    }
+
+    pub(crate) fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
+        match &self.state {
+            InputState::Ubx { decoder, .. } => decoder.glonass_channel(satellite),
+            InputState::Rtcm3 { decoder, .. } => decoder.glonass_channel(satellite),
+        }
+    }
+
+    pub(crate) fn galileo_ionosphere(&self) -> Option<[f64; 3]> {
+        match &self.state {
+            InputState::Ubx { decoder, .. } => decoder.galileo_ionosphere().map(|values| values.ai),
+            InputState::Rtcm3 { .. } => None,
+        }
     }
 
     /// Opens an input at original byte offset; an input that is open is closed first.
@@ -170,18 +226,23 @@ impl<'a> InputStream<'a> {
                 "short input prefix",
             ));
         }
-        if offset != 0 || self.last_input.and_then(|i| i.checked_add(1)) != Some(index) {
-            self.reset_framing();
+        if matches!(self.state, InputState::Ubx { .. }) {
+            if offset != 0 || self.last_input.and_then(|i| i.checked_add(1)) != Some(index) {
+                self.reset_framing();
+            }
+            self.starts.push(SourceStart {
+                index,
+                pushed: self.pushed,
+                offset,
+            });
+            self.last_input = Some(index);
         }
-        self.starts.push(SourceStart {
-            index,
-            pushed: self.pushed,
-            offset,
-        });
-        self.last_input = Some(index);
         self.source = Some(source);
         if let Some(time) = self.time {
-            self.decoder.set_time(time); // src/convrnx.c:322
+            match &mut self.state {
+                InputState::Ubx { decoder, .. } => decoder.set_time(time),
+                InputState::Rtcm3 { decoder, .. } => decoder.set_time(time),
+            } // src/convrnx.c:315,322
         }
         Ok(())
     }
@@ -191,18 +252,35 @@ impl<'a> InputStream<'a> {
         self.source = None;
     }
 
-    /// Stops the input at the end time: closes it and drops every byte that the reader
-    /// holds. C reads a message at a time and no byte of a stopped input
-    /// (`src/convrnx.c:1408`, `1423`), so the next input starts at its own first byte.
-    /// [`InputStream::close`] at natural EOF keeps partial framing: KD-CI2 of
-    /// [`crate::convert`].
-    pub(crate) fn stop(&mut self) {
+    /// End-time stop closes source and drops unread bytes. UBX resets framing;
+    /// RTCM retains only consumed incomplete prefix, as C keeps `nbyte`
+    /// (`src/rtcm.c:285-296`, `src/convrnx.c:1408`, `1423`). Natural EOF keeps
+    /// partial framing; UBX follows KD-CI2 of [`crate::convert`].
+    pub(crate) fn stop(&mut self) -> io::Result<()> {
         self.source = None;
-        self.reset_framing();
+        if let InputState::Rtcm3 { reader, cursor, .. } = &mut self.state {
+            let start = self
+                .pushed
+                .checked_sub(u64::try_from(reader.pending_len()).map_err(|_| coordinate_error())?)
+                .ok_or_else(coordinate_error)?;
+            let keep = cursor
+                .checked_sub(start)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(coordinate_error)?;
+            if !reader.retain_pending_prefix(keep) {
+                return Err(coordinate_error());
+            }
+            self.pushed = *cursor;
+        } else {
+            self.reset_framing();
+        }
+        Ok(())
     }
 
     fn reset_framing(&mut self) {
-        self.reader = FrameReader::new();
+        if let InputState::Ubx { reader, .. } = &mut self.state {
+            *reader = FrameReader::new();
+        }
         self.starts.clear();
         self.pushed = 0;
         self.search_start = 0;
@@ -215,59 +293,123 @@ impl<'a> InputStream<'a> {
         self.frame_origin
     }
 
-    /// Reads the next frame and gives the events that its decoding makes (no event for a
+    /// UBX reads the next frame and gives the events that its decoding makes (no event for a
     /// message that gives none), or `None` at the end of the input. After a frame that
     /// gives an epoch event, or a navigation event while the decoder had a time before the
     /// frame, the time of the stream is the time of the decoder: C sets `str->time` to
     /// `raw->time` after each message of type 1 or more (`src/convrnx.c:283-284`); a
     /// message that waits for the first time has the C time 0 there, so it sets none
     /// (KD-CI1, module doc). A read error is an error (KD-CS1 of
-    /// [`crate::convert::scan::scan`]).
+    /// [`crate::convert::scan::scan`]). RTCM returns at a nonzero result or the
+    /// 4096-byte/EOF boundary; only positive results copy decoder time.
     pub(crate) fn next(&mut self) -> io::Result<Option<Vec<RawEvent>>> {
-        let had_time = self.decoder.time().is_some();
-        let frame = loop {
-            if let Some(frame) = self.reader.next_frame() {
-                // Rejected outer candidate can reveal earlier buffered inner frame.
-                // Retain full search span to preserve discovery input on replay.
-                let unread =
-                    u64::try_from(self.reader.unread_len()).map_err(|_| coordinate_error())?;
-                let end = self
-                    .pushed
-                    .checked_sub(unread)
-                    .ok_or_else(coordinate_error)?;
-                let start = self
-                    .starts
-                    .iter()
-                    .rev()
-                    .find(|s| s.pushed <= self.search_start)
-                    .ok_or_else(coordinate_error)?;
-                let offset = self
-                    .search_start
-                    .checked_sub(start.pushed)
-                    .and_then(|n| start.offset.checked_add(n))
-                    .ok_or_else(coordinate_error)?;
-                self.frame_origin = Some((start.index, offset));
-                self.search_start = end;
-                break Some(frame);
+        let target = match &self.state {
+            InputState::Ubx { .. } => None,
+            InputState::Rtcm3 { cursor, .. } => Some(
+                cursor
+                    .checked_add(RTCM_CALL_BYTES)
+                    .ok_or_else(coordinate_error)?,
+            ),
+        };
+        let events = loop {
+            let (events, parsed) = match &mut self.state {
+                InputState::Ubx { reader, decoder } => {
+                    if let Some(frame) = reader.next_frame() {
+                        let unread =
+                            u64::try_from(reader.unread_len()).map_err(|_| coordinate_error())?;
+                        let end = self
+                            .pushed
+                            .checked_sub(unread)
+                            .ok_or_else(coordinate_error)?;
+                        let start = self
+                            .starts
+                            .iter()
+                            .rev()
+                            .find(|s| s.pushed <= self.search_start)
+                            .ok_or_else(coordinate_error)?;
+                        let offset = self
+                            .search_start
+                            .checked_sub(start.pushed)
+                            .and_then(|n| start.offset.checked_add(n))
+                            .ok_or_else(coordinate_error)?;
+                        self.frame_origin = Some((start.index, offset));
+                        self.search_start = end;
+                        let had_time = decoder.time().is_some();
+                        let mut events = Vec::new();
+                        decoder.push_frame(&frame, &mut events);
+                        if events.iter().any(|event| {
+                            matches!(event, RawEvent::Epoch(_))
+                                || had_time && matches!(event, RawEvent::Navigation(_))
+                        }) {
+                            self.time = decoder.time();
+                        }
+                        (Some(events), true)
+                    } else {
+                        (None, false)
+                    }
+                }
+                InputState::Rtcm3 {
+                    reader,
+                    decoder,
+                    cursor,
+                } => {
+                    let target = target.ok_or_else(coordinate_error)?;
+                    let pending =
+                        u64::try_from(reader.pending_len()).map_err(|_| coordinate_error())?;
+                    let start = self
+                        .pushed
+                        .checked_sub(pending)
+                        .ok_or_else(coordinate_error)?;
+                    let visible = target
+                        .checked_sub(start)
+                        .ok_or_else(coordinate_error)?
+                        .min(pending);
+                    if let Some(frame) = reader.next_frame_through(
+                        usize::try_from(visible).map_err(|_| coordinate_error())?,
+                    ) {
+                        *cursor = self
+                            .pushed
+                            .checked_sub(
+                                u64::try_from(reader.pending_len())
+                                    .map_err(|_| coordinate_error())?,
+                            )
+                            .ok_or_else(coordinate_error)?;
+                        let mut events = Vec::new();
+                        let failed = decoder.push_frame(&frame, &mut events).is_err();
+                        if !events.is_empty() {
+                            self.time = decoder.time();
+                        }
+                        let ends_call = failed || !events.is_empty();
+                        (ends_call.then_some(events), true)
+                    } else {
+                        *cursor = self.pushed.min(target);
+                        if *cursor == target {
+                            break Some(Vec::new());
+                        }
+                        (None, false)
+                    }
+                }
+            };
+            if events.is_some() {
+                break events;
             }
-            if !self.read_chunk()? {
+            if parsed {
+                continue;
+            }
+            let count = match target {
+                Some(target) => usize::try_from(
+                    target
+                        .checked_sub(self.pushed)
+                        .ok_or_else(coordinate_error)?,
+                )
+                .map_err(|_| coordinate_error())?
+                .min(READ_CHUNK_BYTES),
+                None => READ_CHUNK_BYTES,
+            };
+            if !self.read_chunk(count)? {
                 break None;
             }
         };
-        let events = frame.map(|frame| {
-            let mut events = Vec::new();
-            self.decoder.push_frame(&frame, &mut events);
-            events
-        });
-        let sets_time = |event: &RawEvent| match event {
-            RawEvent::Epoch(_) => true,
-            RawEvent::Navigation(_) => had_time,
-            // C type 0 (src/rcv/ublox.c:1363): no stream time.
-            RawEvent::TimeMark(_) | RawEvent::Station(_) => false,
-        };
-        if events.iter().flatten().any(sets_time) {
-            self.time = self.decoder.time();
-        }
         if self.first_time.is_none() {
             self.first_time = self.time;
         }
@@ -276,11 +418,11 @@ impl<'a> InputStream<'a> {
 
     /// Reads bytes of the source into the frame reader; `false` at the end of the input or
     /// when no input is open.
-    fn read_chunk(&mut self) -> io::Result<bool> {
+    fn read_chunk(&mut self, limit: usize) -> io::Result<bool> {
         let Some(source) = self.source.as_mut() else {
             return Ok(false);
         };
-        let mut chunk = vec![0; READ_CHUNK_BYTES];
+        let mut chunk = vec![0; limit];
         loop {
             match source.read(&mut chunk) {
                 Ok(0) => return Ok(false),
@@ -289,7 +431,10 @@ impl<'a> InputStream<'a> {
                         .pushed
                         .checked_add(u64::try_from(count).map_err(|_| coordinate_error())?)
                         .ok_or_else(coordinate_error)?;
-                    self.reader.push(&chunk[..count]);
+                    match &mut self.state {
+                        InputState::Ubx { reader, .. } => reader.push(&chunk[..count]),
+                        InputState::Rtcm3 { reader, .. } => reader.push(&chunk[..count]),
+                    }
                     return Ok(true);
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -302,6 +447,7 @@ impl<'a> InputStream<'a> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::rtcm3::Rtcm3Frame;
     use crate::ubx::nav_time::{NavTimeGps, tests::payload as nav_payload};
     use crate::ubx::rawx::tests::{meas, payload, rawx};
     use crate::ubx::{Frame, Message, rawx::Rawx};
@@ -327,6 +473,120 @@ pub(crate) mod tests {
             .to_bytes()
     }
 
+    /// Valid 1005, station 611, remaining fields zero (`src/rtcm3.c:466-494`).
+    fn station_frame() -> Vec<u8> {
+        let mut payload = vec![0; 19];
+        crate::navmsg::bits::set_bitu(&mut payload, 0, 12, 1005).unwrap();
+        crate::navmsg::bits::set_bitu(&mut payload, 12, 12, 611).unwrap();
+        Rtcm3Frame::from_payload(&payload).unwrap().to_bytes()
+    }
+
+    #[test]
+    fn rtcm_budget_distinguishes_eof_and_nonzero_at_exact_boundary() {
+        let options = ConvertOptions::default();
+        let good = station_frame();
+        let short = Rtcm3Frame::from_payload(&[0x3e, 0xd0]).unwrap().to_bytes();
+        for (frame, length, event_count, bad) in [
+            (Vec::new(), 4095, None, 0),
+            (Vec::new(), 4096, Some(0), 0),
+            (good, 4096, Some(1), 0),
+            (short, 4096, Some(0), 1),
+        ] {
+            let input = Bytes([vec![0; length - frame.len()], frame].concat());
+            let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+            stream.open(&input, 0, 0).unwrap();
+            assert_eq!(stream.next().unwrap().map(|e| e.len()), event_count);
+            assert!(stream.next().unwrap().is_none());
+            let InputState::Rtcm3 { decoder, .. } = &stream.state else {
+                panic!("format")
+            };
+            assert_eq!(decoder.stats().bad_messages, bad);
+        }
+    }
+
+    #[test]
+    fn rtcm_stop_and_index_gap_keep_only_consumed_incomplete_prefix() {
+        let options = ConvertOptions::default();
+        let frame = station_frame();
+        for prefix in [1, 8, frame.len() - 1] {
+            let first = Bytes(
+                [
+                    vec![0; 4096 - prefix],
+                    frame[..prefix].to_vec(),
+                    frame.clone(),
+                ]
+                .concat(),
+            );
+            let tail = Bytes(frame[prefix..].to_vec());
+            let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+            stream.open(&first, 0, 0).unwrap();
+            assert!(stream.next().unwrap().unwrap().is_empty());
+            stream.stop().unwrap();
+            stream.open(&tail, 4, 0).unwrap();
+            assert!(matches!(
+                stream.next().unwrap().unwrap().as_slice(),
+                [RawEvent::Station(_)]
+            ));
+            assert!(stream.next().unwrap().is_none());
+        }
+        let first = Bytes([frame.clone(), frame].concat());
+        let empty = Bytes(Vec::new());
+        let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+        stream.open(&first, 0, 0).unwrap();
+        assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+        stream.stop().unwrap();
+        stream.open(&empty, 1, 0).unwrap();
+        assert!(
+            stream.next().unwrap().is_none(),
+            "unread second frame discarded"
+        );
+    }
+
+    #[test]
+    fn rtcm_crc_rewind_does_not_slide_budget_through_queued_data() {
+        let options = ConvertOptions::default();
+        let frame = station_frame();
+        let mut payload = [vec![0x3f, 0x50], frame.clone(), vec![0; 500]].concat();
+        let mut outer = Rtcm3Frame::from_payload(&payload).unwrap().to_bytes();
+        *outer.last_mut().unwrap() ^= 1;
+        let inner_end = 4000 + 3 + 2 + frame.len();
+        let third_end = inner_end + 4096;
+        let unknown = Rtcm3Frame::from_payload(&[0x3f, 0x50]).unwrap().to_bytes();
+        payload = [vec![0; 4000], outer, unknown].concat();
+        payload.resize(third_end - 1, 0);
+        payload.extend(&frame);
+        payload.resize(9000, 0);
+        let input = Bytes(payload);
+        let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+        stream.open(&input, 0, 0).unwrap();
+        assert!(stream.next().unwrap().unwrap().is_empty());
+        assert_eq!(
+            stream.next().unwrap().unwrap().len(),
+            1,
+            "inner positive after rewind"
+        );
+        assert!(
+            stream.next().unwrap().unwrap().is_empty(),
+            "fixed target inside queued header"
+        );
+        let InputState::Rtcm3 { cursor, reader, .. } = &stream.state else {
+            panic!("format")
+        };
+        assert_eq!(*cursor, third_end as u64);
+        assert_eq!(
+            reader.stats().frames,
+            2,
+            "queued next frame still undecoded"
+        );
+        assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+        let InputState::Rtcm3 { cursor, reader, .. } = &mut stream.state else {
+            panic!("format")
+        };
+        assert_eq!(reader.stats().bad_crc, 1);
+        *cursor = u64::MAX;
+        assert!(stream.next().is_err(), "checked call target");
+    }
+
     #[test]
     fn a_stopped_input_gives_no_more_frames() {
         // C reads one message at a time and no byte after the stop (`src/convrnx.c:1408`,
@@ -334,10 +594,10 @@ pub(crate) mod tests {
         let options = ConvertOptions::default();
         let first = Bytes([epoch_frame(), epoch_frame()].concat());
         let second = Bytes(Vec::new());
-        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
         stream.open(&first, 0, 0).unwrap();
         assert!(stream.next().unwrap().is_some());
-        stream.stop();
+        stream.stop().unwrap();
         stream.open(&second, 1, 0).unwrap();
         assert!(stream.next().unwrap().is_none());
 
@@ -347,7 +607,7 @@ pub(crate) mod tests {
         let (head, tail) = frame.split_at(frame.len() / 2);
         let first = Bytes([epoch_frame(), head.to_vec()].concat());
         let second = Bytes(tail.to_vec());
-        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
         stream.open(&first, 0, 0).unwrap();
         assert!(stream.next().unwrap().is_some());
         assert!(stream.next().unwrap().is_none());
@@ -424,7 +684,7 @@ pub(crate) mod tests {
         for cut in 1..frame.len() {
             let first = Bytes(frame[..cut].to_vec());
             let second = Bytes(frame[cut..].to_vec());
-            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
             stream.open(&first, 0, 0).unwrap();
             assert!(stream.next().unwrap().is_none(), "cut {cut}");
             stream.close();
@@ -433,7 +693,7 @@ pub(crate) mod tests {
             assert_eq!(stream.frame_origin(), Some((0, 0)), "cut {cut}");
         }
         let pieces: Vec<_> = frame.iter().map(|b| Bytes(vec![*b])).collect();
-        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
         for (index, piece) in pieces.iter().enumerate() {
             stream.open(piece, index, 0).unwrap();
             assert_eq!(stream.next().unwrap().is_some(), index + 1 == pieces.len());
@@ -448,7 +708,7 @@ pub(crate) mod tests {
         let first = Bytes(frame[..4].to_vec());
         for (index, offset) in [(2, 0), (1, 1)] {
             let tail = Bytes([vec![0; offset], frame[4..].to_vec()].concat());
-            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
             stream.open(&first, 0, 0).unwrap();
             assert!(stream.next().unwrap().is_none());
             stream.close();
@@ -465,7 +725,7 @@ pub(crate) mod tests {
         let options = ConvertOptions::default();
         let mut input = read_input([vec![0; 9], epoch_frame()].concat(), 1);
         input.interrupt = true;
-        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
         stream.open(&input, 0, 9).unwrap();
         assert_eq!(stream.next().unwrap().unwrap().len(), 1);
         assert_eq!(stream.frame_origin(), Some((0, 9)));
@@ -477,7 +737,7 @@ pub(crate) mod tests {
         ] {
             short.open_error = open_error;
             short.error_after = error_after;
-            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
             assert_eq!(stream.open(&short, 0, 3).unwrap_err().kind(), kind);
         }
     }
@@ -486,7 +746,7 @@ pub(crate) mod tests {
     fn byte_coordinate_overflow_is_an_io_error() {
         let input = Bytes(vec![0]);
         let options = ConvertOptions::default();
-        let mut stream = InputStream::new(InputFormat::Ubx, &options);
+        let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
         stream.open(&input, 0, 0).unwrap();
         stream.pushed = u64::MAX;
         assert_eq!(stream.next().unwrap_err().kind(), io::ErrorKind::Other);
@@ -507,22 +767,22 @@ pub(crate) mod tests {
         let tail = Bytes(epoch[4..].to_vec());
         let options = ConvertOptions::default();
         let seed = Time::from_gps_week(2000, 5.0).unwrap();
-        let mut scan = InputStream::new(InputFormat::Ubx, &options);
+        let mut scan = InputStream::new(InputFormat::Ubx, &options).unwrap();
         scan.set_time(Some(seed));
         scan.open(&first, 0, 0).unwrap();
         assert!(scan.next().unwrap().unwrap().is_empty());
-        assert_eq!(scan.decoder.time(), Some(seed + 5.0));
+        assert_eq!(scan.decoder_time(), Some(seed + 5.0));
         assert!(scan.next().unwrap().is_none());
         scan.close();
         scan.open(&tail, 1, 0).unwrap();
         assert_eq!(scan.next().unwrap().unwrap().len(), 1);
         assert_eq!(scan.frame_origin(), Some((0, nav.len() as u64)));
-        let mut replay = InputStream::new(InputFormat::Ubx, &options);
+        let mut replay = InputStream::new(InputFormat::Ubx, &options).unwrap();
         replay.set_time(Some(seed));
         replay.open(&first, 0, nav.len() as u64).unwrap();
         assert!(replay.next().unwrap().is_none());
         assert_eq!(
-            replay.decoder.time(),
+            replay.decoder_time(),
             Some(seed),
             "discarded NAV time stays excluded"
         );
@@ -556,7 +816,7 @@ pub(crate) mod tests {
             let cut = outer.len() - 1;
             let first = read_input(outer[..cut].to_vec(), chunk);
             let second = read_input(outer[cut..].to_vec(), chunk);
-            let mut stream = InputStream::new(InputFormat::Ubx, &options);
+            let mut stream = InputStream::new(InputFormat::Ubx, &options).unwrap();
             stream.open(&first, 0, 0).unwrap();
             assert!(stream.next().unwrap().is_none());
             stream.close();
@@ -564,13 +824,25 @@ pub(crate) mod tests {
             assert!(stream.next().unwrap().unwrap().is_empty());
             assert_eq!(stream.frame_origin(), Some((0, 0)));
             assert_eq!(
-                stream.decoder.time(),
+                stream.decoder_time(),
                 Some(Time::from_gps_week(2000, 10.0).unwrap())
             );
-            assert_eq!(stream.reader.stats().bad_checksums, 1);
+            assert_eq!(
+                match &stream.state {
+                    InputState::Ubx { reader, .. } => reader.stats().bad_checksums,
+                    _ => 0,
+                },
+                1
+            );
             assert_eq!(stream.next().unwrap().unwrap().len(), 1);
             assert_eq!(stream.frame_origin(), Some((0, inner_end)));
-            assert_eq!(stream.reader.stats().frames, 2);
+            assert_eq!(
+                match &stream.state {
+                    InputState::Ubx { reader, .. } => reader.stats().frames,
+                    _ => 0,
+                },
+                2
+            );
         }
     }
 }

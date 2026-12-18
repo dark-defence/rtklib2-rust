@@ -37,7 +37,7 @@ use super::screen::{before_start, is_handover_duplicate, reached_end, screen_tim
 use super::write::sort_satellites;
 use crate::Error;
 use crate::navmsg::NavEvent;
-use crate::raw::{RawDecoder, RawEvent};
+use crate::raw::RawEvent;
 use crate::rinex::write_obs::RNX_SYSTEMS;
 use crate::rinex::{NavFileKind, NavHeader, NavIonosphere, ObsHeader};
 
@@ -220,9 +220,19 @@ fn collect(
     format: InputFormat,
     options: &ConvertOptions,
 ) -> Result<Collected, Error> {
-    let mut stream = InputStream::new(format, options);
-    if let Some(start) = options.start {
-        stream.set_time(Some(start - 1.0)); // src/convrnx.c:1325
+    let mut stream = InputStream::new(format, options)?;
+    match format {
+        InputFormat::Ubx => stream.set_time(options.start.map(|start| start - 1.0)),
+        InputFormat::Rtcm3 => stream.set_time(Some(
+            options
+                .rtcm_time
+                .or(options.start)
+                .or(options.end)
+                .ok_or(Error::Rtcm3 {
+                    number: 0,
+                    reason: "no time for RTCM 3 data: give -tr",
+                })?,
+        )),
     }
     let mut collected = Collected {
         seen: Vec::new(),
@@ -272,7 +282,7 @@ fn collect(
                 continue;
             }
             if stop {
-                stream.stop();
+                stream.stop()?;
                 break;
             }
             collected.with_data[index] = true;
@@ -298,10 +308,7 @@ fn collect(
         stream.close();
     }
     collected.finish_glonass(&stream);
-    collected.galileo = stream
-        .decoder()
-        .galileo_ionosphere()
-        .map(|values| values.ai);
+    collected.galileo = stream.galileo_ionosphere();
     collected.first_time = stream.first_time();
     Ok(collected)
 }
@@ -315,8 +322,7 @@ impl Collected {
             let satellite = u8::try_from(index + 1)
                 .ok()
                 .and_then(|prn| Satellite::new(System::Glonass, prn).ok());
-            let channel =
-                satellite.and_then(|satellite| stream.decoder().glonass_channel(satellite));
+            let channel = satellite.and_then(|satellite| stream.glonass_channel(satellite));
             if let (0, Some(channel)) = (*place, channel) {
                 *place = channel + GLONASS_CHANNEL_OFFSET;
             }
@@ -332,6 +338,7 @@ impl Collected {
 fn format_text(format: InputFormat) -> &'static str {
     match format {
         InputFormat::Ubx => "u-blox UBX",
+        InputFormat::Rtcm3 => "RTCM 3",
     }
 }
 
@@ -506,7 +513,7 @@ fn approx_position(
     options: &ConvertOptions,
     collected: &Collected,
 ) -> Result<[f64; 3], Error> {
-    let mut stream = InputStream::new(format, options);
+    let mut stream = InputStream::new(format, options)?;
     stream.set_time(collected.first_time); // src/convrnx.c:1357
     let mut store = ReplayStore {
         klobuchar: collected.klobuchars.gps,
@@ -525,7 +532,7 @@ fn approx_position(
         stream.open(*input, index, offset)?;
         while let Some(events) = stream.next()? {
             if reached_end(stream.time(), options.end, options.tolerance) {
-                stream.stop();
+                stream.stop()?;
                 break;
             }
             for event in events {
@@ -868,7 +875,7 @@ mod tests {
         assert_eq!(result.with_data, [false, true]);
         assert_eq!(result.replay_offsets, [Some(nav.len() as u64), Some(0)]);
         let seed = options.start.map(|start| start - 1.0);
-        let mut replay = InputStream::new(InputFormat::Ubx, &options);
+        let mut replay = InputStream::new(InputFormat::Ubx, &options).unwrap();
         replay.set_time(seed);
         let offset = replay_offset(&result.with_data, &result.replay_offsets, 0).unwrap();
         replay.open(&first, 0, offset).unwrap();
@@ -877,7 +884,7 @@ mod tests {
             "skipped zero-event NAV stays excluded"
         );
         assert_eq!(
-            replay.decoder().time(),
+            replay.decoder_time(),
             seed,
             "prefix cannot set decoder time"
         );

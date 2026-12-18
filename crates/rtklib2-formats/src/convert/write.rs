@@ -72,7 +72,7 @@ pub(crate) fn save_slips(slips: &mut Slips, format: InputFormat, epoch: &ObsEpoc
             if signal.lli & LLI_SLIP == 0 {
                 continue;
             }
-            if let Some(slot) = slot(format, system, signal.code) {
+            if let Some(slot) = slot(format, system, signal) {
                 slips.0.insert((satellite.satellite, slot));
             }
         }
@@ -89,7 +89,7 @@ pub(crate) fn restore_slips(slips: &mut Slips, format: InputFormat, epoch: &mut 
             if signal.phase.is_none() {
                 continue;
             }
-            let Some(slot) = slot(format, system, signal.code) else {
+            let Some(slot) = slot(format, system, signal) else {
                 continue;
             };
             if slips.0.remove(&(satellite.satellite, slot)) {
@@ -322,7 +322,7 @@ pub fn write_rinex(
     // The flag of pass 1 stays (src/rcvraw.c:1351-1356, src/convrnx.c:1371-1372).
     state.marks.flag = scan.time_mark_pending;
     let mut sbas = SbasState::default();
-    let mut stream = InputStream::new(format, options);
+    let mut stream = InputStream::new(format, options)?;
     stream.set_time(scan.first_time()); // src/convrnx.c:1357
     for (index, input) in inputs.iter().enumerate() {
         let Some(offset) = scan.replay_offset(index) else {
@@ -333,7 +333,7 @@ pub fn write_rinex(
             // C reads `str->time` after the message (`src/convrnx.c:1408`, `1124`).
             let current = stream.time();
             if reached_end(current, options.end, options.tolerance) {
-                stream.stop(); // src/convrnx.c:1408
+                stream.stop()?; // src/convrnx.c:1408
                 break;
             }
             for event in events {
@@ -579,6 +579,34 @@ pub(crate) mod tests {
         let mut with_phase = epoch(vec![one(g05, vec![signal(Code::L2L, Some(1.0), 0)])]);
         restore_slips(&mut slips, format, &mut with_phase);
         assert_eq!(with_phase.satellites[0].signals[0].lli, LLI_SLIP);
+    }
+
+    #[test]
+    fn rtcm_slips_follow_source_slots_with_equal_codes() {
+        // C save_slips/rest_slips key by slot, not code (src/convrnx.c:1005-1017).
+        let satellite = sat(System::Gps, 5);
+        let at_slot = |slot, lli| {
+            let mut value = signal(Code::L1C, Some(1.0), lli);
+            value.source_slot = Some(slot);
+            value
+        };
+        let mut slips = Slips::default();
+        save_slips(
+            &mut slips,
+            InputFormat::Rtcm3,
+            &epoch(vec![one(satellite, vec![at_slot(4, LLI_SLIP)])]),
+        );
+        let mut next = epoch(vec![one(satellite, vec![at_slot(4, 0), at_slot(0, 0)])]);
+        restore_slips(&mut slips, InputFormat::Rtcm3, &mut next);
+        assert_eq!(
+            next.satellites[0]
+                .signals
+                .iter()
+                .map(|s| s.lli)
+                .collect::<Vec<_>>(),
+            [LLI_SLIP, 0]
+        );
+        assert!(slips.0.is_empty());
     }
 
     #[test]

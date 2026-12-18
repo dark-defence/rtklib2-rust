@@ -75,7 +75,7 @@ impl HalfCycles {
             if signal.phase.is_none() {
                 continue;
             }
-            let Some(slot) = slot(format, system, signal.code) else {
+            let Some(slot) = slot(format, system, signal) else {
                 continue;
             };
             let spans = self.spans.entry((satellite.satellite, slot)).or_default();
@@ -123,7 +123,7 @@ impl HalfCycles {
         for satellite in &mut epoch.satellites {
             let system = satellite.satellite.system();
             for signal in &mut satellite.signals {
-                let spans = slot(format, system, signal.code)
+                let spans = slot(format, system, signal)
                     .and_then(|slot| self.spans.get(&(satellite.satellite, slot)));
                 for span in spans.into_iter().flatten().rev() {
                     let correction = match span.state {
