@@ -7367,3 +7367,127 @@ Normal byte runs
   Named unhit cases: RAWX, unknown GLONASS FCN, GPS aliases, unmapped codes,
   more than 96 source records, nonfinite measurements, overflow endpoints and
   rounding ties. Boundary cases below are labeled derivatives.
+
+Matched station and read-back
+  msm_ubx_station0_4.rtcm3 and msm_ubx_station0_7.rtcm3 use same UBX calls with
+  -sta 0. Only station bits and CRC differ from station-611 files. Prefix exact
+  recorded 1005 above to each station-0 file, call copied input input.rtcm3 and
+  run convbin in its own folder. -tr 2008/05/26 05:59:24 fixes decoder epoch;
+  -hp 1000/2000/3000 supplies nonzero apppos, so no header SPP. The recorded 1005
+  replaces apppos for final header XYZ (src/convrnx.c:578-579,1418-1419).
+  This is no receiver-position equality claim. -y S excludes SBAS. Each read-back
+  has 242 GPST epochs, 2178 GPS records and both original missing phases. It has
+  final C status O=242, with other counters zero (src/convrnx.c:1260-1284).
+  No navigation record; C removes empty output.nav. Station 0 is matched input,
+  not a negative station-ID rejection test. Raw UBX convbin reruns also keep GPS
+  tokens equal to stored section-19 u1. Header input names are relative.
+
+  All outputs repeated twice in fresh folders. Binary pairs equal byte for byte.
+  RINEX pairs equal after masking only columns 41..60 of PGM / RUN BY / DATE,
+  as section 10. C read-back token comparisons use no numerical tolerance.
+  Against u1: SNR exact; MSM4 has no Doppler. MSM7 maximum printed D difference
+  0.001 Hz. P maxima 0.009 m (MSM4), 0.001 m (MSM7). Phase can move 402 whole
+  cycles through C integer-cycle offsets; modulo-one maxima 0.002/0.001 cycle.
+  Nine first-use LLI 0 become 1; two slips on missing phases carry to next valid
+  phase. Wire-field reconstruction gives every printed P/L/D/SNR token and LLI
+  exactly (src/rtcm3.c:244-248,2254-2268; src/convrnx.c:1000-1018;
+  src/rinex.c:2357-2371). Whole-cycle errors must still fail C field checks.
+
+  Source-preservation bounds only: RANGE_MS=299792.458 m,
+  lambda=299792458/1575420000 m. P steps are RANGE_MS times 2^-24 / 2^-29;
+  phase steps are RANGE_MS times 2^-29 / 2^-31, divided by lambda for cycles.
+  Two printed F14.3 inputs add 0.001 output unit to half wire step. Result:
+  kind  P bound vs u1 (m)     phase modulo-one bound vs u1 (cycle)
+  4     0.009934511482715607   0.002467224210500717
+  7     0.0012792034838348626  0.0013668060526251793
+  Exact binary source has only one 0.0005 print term. MSM7 D bound against exact
+  binary32 source: 0.00005 m/s divided by lambda, plus half maximum adjacent
+  binary32 spacing of decoded D, plus 0.0005 Hz printing. Against u1, add another
+  0.0005 Hz print term. Sources: src/rtcm3e.c:2260-2347,2406-2423.
+
+History input derivation
+  msm_cells64_history.rnx and msm_cells63_history.rnx copy actual STR1 G28
+  fields at GPST 2026-10-27 00:00:00, 00:00:30, 00:01:00 to G01..G16.
+  Types: C/L/D/S for 1C, 2W, 2L, 5Q. Each 16-character source field retained,
+  except G01 C1C numeric 14 columns and G16 L5Q LLI digit. The 64 case blanks
+  G01 C1C P only at middle epoch: active 64,63,64. Control blanks it at all
+  three: active 63,63,63. Final G16/5Q LLI is derived 3,2,2, not receiver flags.
+  Rectangle stays 16 times 4=64. Signal IDs 2,10,16,23; target C source slot 2;
+  code slots 1C=0,2W=1,5Q=2,2L=4 (src/rinex.c:990-1048, NFREQ=4,NEXOBS=3).
+  Target has slip plus half at first epoch and only half thereafter. Its phase
+  offset and lock start must survive next epochs and an MSM1-only first call.
+
+  C controls msm_cells63_history_1.rtcm3, _4.rtcm3 and _7.rtcm3 each have three
+  GPS frames, station 611, sync 0, IODS 1,2,3; TOW 172800000,172830000,172860000
+  ms. Each has 63 initialized cells. Both runs equal; every field checked with
+  original values/flags/time/slot. Final G16/5Q has active ID 63. Its integers:
+  MSM1 epoch  fine P  rough modulo
+       1      7590    920
+       2      6757    907
+       3      -4774   895
+  MSM4 epoch  fine P  fine L   lock half CNR rough integer rough modulo
+       1      7590    137      0    1    35  80            920
+       2      6757    -25920   10   1    35  80            907
+       3      -4774   -396312  11   1    35  80            895
+  MSM7 epoch  fine P  fine L    lock half CNR rough integer/modulo rate fine rate
+       1      242892  546       0    1    561 80/920               -129 -668
+       2      216239  -103681   346  1    568 80/907               -126 2829
+       3      -152770 -1585250  378  1    564 80/895               -122 -2392
+  GPS extended satellite info is 0. Compact and extended scales differ; retain
+  these C integers, not modulo-one phase comparisons.
+
+  C src/rtcm3e.c:2024-2025 enumerates active cells 1..64; line 2089 skips 64,
+  losing numeric fields and history while leaving metadata uninitialized.
+  No full-64 C frame or its metadata is stored or accepted as golden. The 64-case
+  RINEX is source input only. Valid 63-cell controls supply all seven layouts:
+    1: modulo and compact P from C MSM1.
+    2: modulo from C MSM1, compact L/lock/half from C MSM4.
+    3: C MSM1 P/modulo plus C MSM4 L/lock/half.
+    4: C MSM4 fields.
+    5: C MSM4 compact fields plus C MSM7 info/rough rate/fine rate.
+    6: C MSM7 fields without info or rates.
+    7: C MSM7 fields.
+  For full epochs, omitted control G01/1C uses identical copied G02/1C. G01's
+  other fields and rough values equal complete G02 control; sparse middle G01
+  compares directly. Original 1C LLI=0; phase-minus-rough 135.533,120.985,-85.844 m
+  stays inside 1171 m, so omitted middle slot causes no phase-offset reset and
+  keeps same lock start. Compare every cell and next epoch exactly. Cell 64 has
+  no special C-loss switch or split at 63; rectangles above 64 keep caller split.
+
+
+File templates and units
+  RINEX 3.04 .rnx/.obs: header labels in columns 61..80, types from SYS / # / OBS
+  TYPES with continuation lines. Epoch and satellite templates: section 10 (c,d).
+  Epoch time is GPST; .obs spans 2008-05-26 05:59:24.999 to 06:03:25.999. Each
+  observation field is F14.3 plus one LLI character plus one final flag character;
+  blank numeric field means absent. P is m, L is cycles, D is Hz, S is dB-Hz.
+  MSM4 read-back types C1C,L1C,S1C; MSM7 adds D1C. Source 16-character derivative
+  fields and final flag characters stay unchanged apart from named edits.
+
+  RTCM binary: 0xd3, six zero reserved bits, 10-bit payload length in bytes,
+  payload, three-byte CRC-24Q. Payload starts with number u12, station u12,
+  epoch u30, sync u1, IODS u3, reserved u7, clock u2, external clock u2, smoothing
+  u1, interval u3. Epoch unit ms: GPST TOW for GPS/Galileo/QZSS; BDT TOW for
+  BeiDou; GLONASS has UTC+3 day-of-week in high 3 bits and day ms in low 27.
+  Satellite mask 64 bits, signal mask 32 bits, then row-major cell mask of
+  nsat times nsig bits. IDs ascend; signal field arrays include active cells
+  only. Each field occupies one array before next field, not interleaved cells.
+  Satellite arrays, in order (n=nsat):
+    MSM1/2/3: rough modulo u10[n], units 1/1024 ms.
+    MSM4/6: rough integer u8[n] (ms), rough modulo u10[n].
+    MSM5/7: integer u8[n], info u4[n], modulo u10[n], rough rate i14[n] (m/s).
+  Cell arrays in order (m=active):
+    MSM1: P i15[m].
+    MSM2: L i22[m], lock u4[m], half u1[m].
+    MSM3: P i15[m], L i22[m], lock u4[m], half u1[m].
+    MSM4/5: P i15[m], L i22[m], lock u4[m], half u1[m], CNR u6[m].
+    MSM6/7: P i20[m], L i24[m], lock u10[m], half u1[m], CNR u10[m].
+    MSM5/7 append fine rate i15[m], units 0.0001 m/s.
+  i is two's-complement signed, u unsigned. P15 step RANGE_MS times 2^-24 m;
+  P20 2^-29; L22 2^-29; L24 2^-31. L is residual phase range after integer-cycle
+  offset, in m. Lock fields are compact/extended indicators from elapsed seconds
+  (src/rtcm3e.c:144-191), half is (original LLI & 2)!=0, CNR steps 1 or
+  0.0625 dB-Hz. GLONASS info is FCN+7, 15 unknown; other systems 0. Missing
+  integer range=255, rough rate=-8192, P15=-16384, P20=-524288, L22=-2097152,
+  L24=-8388608, fine rate=-16384. Trailing payload pad bits zero, fewer than 8.
+  Sources: src/rtcm3e.c:2117-2425,2428-2617. C arrays and rounding stay exact.
