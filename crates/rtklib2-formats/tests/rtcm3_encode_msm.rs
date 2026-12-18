@@ -654,3 +654,83 @@ fn c_float_boundaries_and_rough_zero_choose_later_slot() {
         "MF first nonzero rough P wins"
     );
 }
+
+#[test]
+fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
+    let mut epoch = rule_epoch();
+    let nav =
+        rtklib2_formats::rinex::read_nav_file(common::testdata(rtcm3_encoding::STR1_NAV)).unwrap();
+    let mut ephemeris = nav.glonass_ephemerides()[0].clone();
+    ephemeris.channel = 2;
+    epoch.satellites[0].satellite = ephemeris.satellite;
+    let sat = ephemeris.satellite;
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    let unknown = fields(&encoder.encode(1087, false).unwrap());
+    assert_eq!(
+        unknown.satellites[&sat.prn()][1],
+        Some(15),
+        "MG unknown FDMA info"
+    );
+    assert_eq!(
+        unknown.cells[&(sat.prn(), 2)][1],
+        Some(-8_388_608),
+        "MG unknown FDMA phase invalid"
+    );
+    encoder.set_glonass_channel(sat, -4).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1087, false).unwrap()).satellites[&sat.prn()][1],
+        Some(3),
+        "MG table fallback channel plus 7"
+    );
+    encoder.set_glonass_ephemeris(ephemeris);
+    let last = encoder.encode(1020, false).unwrap().to_bytes();
+    encoder.set_glonass_channel(sat, -7).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1087, false).unwrap()).satellites[&sat.prn()][1],
+        Some(9),
+        "MG ephemeris wins table conflict"
+    );
+    assert_eq!(
+        encoder.encode(1020, false).unwrap().to_bytes(),
+        last,
+        "MG channel setter keeps last ephemeris satellite"
+    );
+    assert!(
+        matches!(
+            encoder.set_glonass_channel(convbin::satellite(System::Gps, 1), 0),
+            Err(Error::Rtcm3 { number: 0, .. })
+        ),
+        "MG wrong channel system"
+    );
+    assert!(
+        encoder.set_glonass_channel(sat, i32::MAX).is_err(),
+        "MG undefined C table addition rejected"
+    );
+    let mut table = Rtcm3Encoder::new();
+    table.set_glonass_channel(sat, 24).unwrap();
+    table.set_observations(epoch.clone()).unwrap();
+    let invalid = fields(&table.encode(1087, false).unwrap());
+    assert_eq!(
+        invalid.satellites[&sat.prn()][1],
+        Some(15),
+        "MG legacy channel 24 retains low four FCN bits"
+    );
+    assert_eq!(
+        invalid.cells[&(sat.prn(), 2)][1],
+        Some(-8_388_608),
+        "MG no frequency outside physical FDMA range"
+    );
+    epoch.satellites[0].signals[0].code = Code::L3I;
+    epoch.satellites[0].signals[0].phase =
+        Some((299_792.458 * 70.0 + 10.0) / (299_792_458.0 / 1_202_025_000.0));
+    let mut fixed = Rtcm3Encoder::new();
+    fixed.set_observations(epoch).unwrap();
+    let fixed = fields(&fixed.encode(1087, false).unwrap());
+    assert_eq!(fixed.satellites[&sat.prn()][1], Some(15), "MG G3 no FCN");
+    assert_eq!(
+        fixed.cells[&(sat.prn(), 14)][1],
+        Some(71634),
+        "MG C fixed G3 carrier works without FCN"
+    );
+}

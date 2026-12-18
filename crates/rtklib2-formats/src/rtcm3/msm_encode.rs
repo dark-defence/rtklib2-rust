@@ -598,3 +598,71 @@ impl Rtcm3Encoder {
         Ok(frames)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmsg::bits::{P2_24, P2_29, P2_31};
+
+    /// C thresholds and truncation, `src/rtcm3e.c:144-191`.
+    #[test]
+    fn lock_thresholds_keep_strict_comparisons_and_truncation() {
+        let compact = [
+            0.032, 0.064, 0.128, 0.256, 0.512, 1.024, 2.048, 4.096, 8.192, 16.384, 32.768, 65.536,
+            131.072, 262.144, 524.288,
+        ];
+        for (i, threshold) in compact.into_iter().enumerate() {
+            assert_eq!(lock_indicator(threshold - 0.000_001, false), i as u32);
+            assert_eq!(lock_indicator(threshold, false), i as u32 + 1);
+        }
+        for (seconds, expected) in [
+            (0.0, 0),
+            (0.0639, 63),
+            (0.064, 64),
+            (0.1279, 95),
+            (0.128, 96),
+            (30.0, 346),
+            (60.0, 378),
+            (67108.864, 704),
+            (-1.0, 0),
+        ] {
+            assert_eq!(lock_indicator(seconds, true), expected);
+        }
+    }
+
+    /// C sentinel and guard endpoints (`src/rtcm3e.c:2260-2347`). Negative halves use
+    /// floor(x+0.5). Integer-domain/nonfinite guards apply before casts.
+    #[test]
+    fn fine_fields_keep_c_zero_endpoints_and_negative_half() {
+        for (bits, step, bound) in [
+            (15, P2_24, MAX_FINE_P),
+            (20, P2_29, MAX_FINE_P),
+            (22, P2_29, MAX_FINE_PHASE),
+            (24, P2_31, MAX_FINE_PHASE),
+        ] {
+            assert_eq!(fine_range(0.0, bits, step, bound), msm::invalid_field(bits));
+            assert_ne!(
+                fine_range(bound, bits, step, bound),
+                msm::invalid_field(bits)
+            );
+            assert_eq!(
+                fine_range(bound + 0.000_001, bits, step, bound),
+                msm::invalid_field(bits)
+            );
+            assert_eq!(
+                fine_range(-bound - 0.000_001, bits, step, bound),
+                msm::invalid_field(bits)
+            );
+            assert_eq!(
+                fine_range(f64::NAN, bits, step, bound),
+                msm::invalid_field(bits)
+            );
+        }
+        assert_eq!(
+            fine_range(-msm::RANGE_MS * P2_29 / 2.0, 22, P2_29, MAX_FINE_PHASE),
+            0
+        );
+        assert_eq!(round_c(f64::INFINITY), None);
+        assert_eq!(round_c(f64::from(i32::MAX) + 1.0), None);
+    }
+}
