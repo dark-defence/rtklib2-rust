@@ -5,8 +5,11 @@
 //! The server reads the input, writes every block to each output and to the log of
 //! the input, reads back from each connected output into the log of that output, and
 //! writes the read back bytes to the input for the output named by `relay_back`.
-//! Receiver command files use [`crate::command`]. Conversion and the NMEA request
-//! of C are not ported.
+//! Receiver command files use [`crate::command`]. [`NmeaRequest`] sends fixed-position
+//! GGA to the input after periodic commands. Conversion is not ported.
+//! Requests use one captured phase tick, with the C initial bias of 1000 ms, and
+//! current UTC at send time. Blocked input or commands can postpone a request.
+//! Replay can move UTC through the shared clock without moving its tick.
 //!
 //! # Known differences from C
 //!
@@ -180,9 +183,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::Time;
+use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
 
 use crate::Error;
+use crate::clock::Clock;
 use crate::file::{FileId, file_id, open_name, tag_name};
 use crate::file_replay::read_tag_header;
 use crate::path::{Direction, StreamPath};
@@ -261,6 +267,53 @@ impl NmeaRequest {
 /// Least positive request cycle (C `src/streamsvr.c` line 660).
 const NMEA_MIN_CYCLE: Duration = Duration::from_millis(1000);
 
+/// Fixed metadata and C tick state; only the input thread uses this value.
+struct NmeaState {
+    cycle_ms: i32,
+    position: [f64; 3],
+    last_tick: u32,
+    clock: Clock,
+}
+
+impl NmeaState {
+    fn new(request: &NmeaRequest, clock: Clock) -> Result<Option<Self>, Error> {
+        Ok(request.checked()?.map(|(cycle_ms, position)| Self {
+            cycle_ms,
+            position,
+            last_tick: 0,
+            clock,
+        }))
+    }
+
+    fn start(&mut self) {
+        // C `tick_nmea=svr->tick-1000`, `src/streamsvr.c` line 501.
+        self.last_tick = self
+            .clock
+            .tick()
+            .wrapping_sub(NMEA_MIN_CYCLE.as_millis() as u32);
+    }
+
+    fn sentence(&mut self, phase_tick: u32) -> Option<String> {
+        // C signed wrapping comparison and one attempt, lines 545 and 551.
+        if (phase_tick.wrapping_sub(self.last_tick) as i32) < self.cycle_ms {
+            return None;
+        }
+        self.last_tick = phase_tick;
+        let [latitude, longitude, height] = self.position;
+        Some(gga(&GgaFix::new(
+            self.clock.now().to_calendar(),
+            latitude.to_degrees(),
+            longitude.to_degrees(),
+            height,
+            gga_quality(SolutionStatus::Single),
+            NMEA_SATELLITES,
+        )))
+    }
+}
+
+/// C request satellite count (`src/streamsvr.c` line 547).
+const NMEA_SATELLITES: usize = 10;
+
 /// The configuration of a [`StreamServer`].
 ///
 /// Build it with [`ServerConfig::new`] and set the other fields by assignment.
@@ -330,9 +383,10 @@ pub struct StreamStatus {
     /// takes a block when one client takes it (C `writetcpsvr` gives the largest count,
     /// `src/stream.c` lines 1385 and 1389).
     pub dropped: u64,
-    /// Command bytes taken by the stream, separate from data counts and rates.
+    /// Command-file and generated control bytes taken, separate from data counts
+    /// and rates. Includes GGA requests.
     pub command_bytes_written: u64,
-    /// Intended command bytes not taken, counted once per batch.
+    /// Intended control bytes not taken, counted once per batch or GGA attempt.
     pub command_bytes_dropped: u64,
     /// First command error; never contains command payload.
     pub command_error: Option<String>,
@@ -364,6 +418,12 @@ impl ServerStatus {
             }
             if let Some(error) = &stream.command_error {
                 text.push_str(&format!("({index}) {error} "));
+            }
+            if stream.command_bytes_dropped > 0 {
+                text.push_str(&format!(
+                    "({index}) control bytes dropped: {} ",
+                    stream.command_bytes_dropped
+                ));
             }
         }
         text
@@ -1071,6 +1131,7 @@ struct Worker {
     is_input: bool,
     commands: CommandFile,
     command_limit: Duration,
+    nmea: Option<NmeaState>,
 }
 
 impl Worker {
@@ -1100,6 +1161,7 @@ impl Worker {
             is_input,
             commands: CommandFile::default(),
             command_limit: StreamOptions::default().wait_limit(),
+            nmea: None,
         }
     }
 
@@ -1195,6 +1257,31 @@ impl Worker {
         record_command(&self.status, &report);
         self.publish();
         sent
+    }
+
+    fn request(&mut self, phase_tick: Option<u32>) {
+        if self.stopped() {
+            return;
+        }
+        let Some(sentence) = self
+            .nmea
+            .as_mut()
+            .zip(phase_tick)
+            .and_then(|(request, tick)| request.sentence(tick))
+        else {
+            return;
+        };
+        let report = CommandReport {
+            stream_failed: false,
+            bytes_written: 0,
+            bytes_dropped: sentence.len() as u64,
+            error: None,
+        };
+        self.control(report, |stream, report| {
+            if let Err(error) = command::write_bytes(stream, sentence.as_bytes(), report) {
+                report.error = Some(error);
+            }
+        });
     }
 
     fn work(&mut self, work: Work) {
@@ -1348,8 +1435,12 @@ fn input_loop(
 ) {
     let mut buffer = vec![0u8; buffer_size];
     let mut phase = 0u128;
+    if let Some(request) = &mut worker.nmea {
+        request.start();
+    }
     while !worker.stopped() {
         let tick = Instant::now();
+        let request_tick = worker.nmea.as_ref().map(|request| request.clock.tick());
         loop {
             let count = worker.read(&mut buffer);
             if count == 0 {
@@ -1376,6 +1467,7 @@ fn input_loop(
             }
             phase = phase.wrapping_add(1);
         }
+        worker.request(request_tick);
         std::thread::sleep(cycle.saturating_sub(tick.elapsed()));
     }
     finish_stop_commands(worker, &outputs, &log, &mut buffer, &SystemControlClock);
@@ -1630,6 +1722,12 @@ impl StreamServer {
             ),
         };
         let mut input_worker = worker(input, true);
+        input_worker.nmea = config
+            .nmea
+            .as_ref()
+            .map(|request| NmeaState::new(request, options.clock.clone()))
+            .transpose()?
+            .flatten();
         let mut output_workers: Vec<Worker> = outputs
             .into_iter()
             .map(|stream| worker(stream, false))
