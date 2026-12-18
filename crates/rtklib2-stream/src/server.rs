@@ -4494,4 +4494,88 @@ mod tests {
         }
     }
 
+    #[test]
+    fn serial_stop_read_waits_for_output_stops_despite_output_failure() {
+        struct AfterStopsClock {
+            clock: StopReadClock,
+            order: Arc<Mutex<Vec<usize>>>,
+            input: Arc<Probe>,
+            supplied: AtomicBool,
+        }
+        impl ControlClock for AfterStopsClock {
+            fn now(&self) -> Instant {
+                assert_eq!(*self.order.lock().unwrap(), [0, 1]);
+                if !self.supplied.swap(true, Ordering::SeqCst) {
+                    self.input
+                        .give_all([b"other".to_vec(), b"la".to_vec(), b"ter".to_vec()]);
+                }
+                self.clock.now()
+            }
+            fn sleep(&mut self, _: Duration) {
+                panic!("stop receive does not sleep");
+            }
+        }
+        let (mut input, probe, clock) = stop_read_input([], [Duration::from_millis(1); 64]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![
+                vec![Command::Hex(vec![7])],
+                vec![Command::Hex(vec![8])],
+                vec![Command::Hex(vec![9])],
+            ])
+            .unwrap();
+        stop.set(clock.now(), WRITE_OUT_ROOM);
+        input.stop = Arc::clone(&stop);
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut outputs = Vec::new();
+        let mut handles = Vec::new();
+        for index in 0..2 {
+            let (queue, receiver, _) = command_queue(QUEUE_BLOCKS);
+            let (mut stream, out_probe) = test_stream();
+            stream.fail_write = index == 0;
+            let mut worker = Worker::new(boxed(stream), WINDOW, Arc::clone(&stop), false);
+            worker.status = Arc::clone(&queue.status);
+            let order = Arc::clone(&order);
+            let input_probe = Arc::clone(&probe);
+            handles.push(std::thread::spawn(move || {
+                for work in receiver {
+                    if matches!(work, Work::Commands(..)) {
+                        assert_eq!(input_probe.written(), [7]);
+                        order.lock().unwrap().push(index);
+                    }
+                    worker.work(work);
+                }
+                (worker, out_probe)
+            }));
+            outputs.push(queue);
+        }
+        let clock = AfterStopsClock {
+            clock,
+            order,
+            input: Arc::clone(&probe),
+            supplied: AtomicBool::new(false),
+        };
+        finish_stop_commands(&mut input, &outputs, &None, &mut [0; 32], &clock);
+        assert_eq!(input.counter.read_bytes, 10);
+        assert!(clock.supplied.load(Ordering::SeqCst));
+        drop(outputs);
+        for (index, handle) in handles.into_iter().enumerate() {
+            let (worker, out_probe) = handle.join().unwrap();
+            let status = lock(&worker.status);
+            assert_eq!(status.bytes_written + status.dropped, 10);
+            assert_eq!(
+                status.command_bytes_written + status.command_bytes_dropped,
+                1
+            );
+            if index == 0 {
+                assert_eq!(status.dropped, 10);
+                assert!(status.command_error.is_some());
+            } else {
+                assert_eq!(out_probe.written(), b"\x09otherlater");
+                assert!(status.command_error.is_none());
+            }
+        }
+    }
+
 }
