@@ -52,13 +52,14 @@ const UBX_PREFIXES_NOT_SUPPORTED: [&str; 4] =
 
 impl InputFormat {
     /// Checks the text of the receiver options (`-ro` of `convbin`) against the options
-    /// that the decoder of this format has.
+    /// that the converter accepts for this format.
     ///
     /// KD-CS4: for UBX the text is read word by word (ASCII blanks). `-MULTICODE` is the
-    /// only word that the decoder has. The other words of the C UBX decoder (`-TADJ=`,
-    /// `-INVCP`, `-MAX_STD_CP=`, `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or
-    /// words, `-EPHALL`, `-GALFNAV`, `-GALINAV`; `src/rcv/ublox.c` lines 316, 351, 415,
-    /// 424, 429, 435, 608, 637, 861, 928, 998) give [`Error::ReceiverOption`] with the
+    /// only word accepted here. Public UBX [all ephemerides][all] setting does not enable
+    /// `-EPHALL` here. Other words of C UBX decoder (`-TADJ=`, `-INVCP`, `-MAX_STD_CP=`,
+    /// `-STD_SLIP=`, `-RCVSTDS`, `-TRKM_ADJ=` as prefixes or words, `-EPHALL`,
+    /// `-GALFNAV`, `-GALINAV`; `src/rcv/ublox.c` lines 316, 351, 415, 424,
+    /// 429, 435, 608, 637, 861, 928, 998) give [`Error::ReceiverOption`] with the
     /// reason `not supported`. Any other word, also an option of another decoder and two
     /// options with no blank between them, gives the reason `unknown option`. C finds each
     /// option with `strstr` anywhere in the text and ignores the rest (line 433 and the
@@ -74,6 +75,8 @@ impl InputFormat {
     /// assert!(InputFormat::Ubx.check_receiver_options("-MULTICODE").is_ok());
     /// assert!(InputFormat::Ubx.check_receiver_options("-EPHALL").is_err());
     /// ```
+    ///
+    /// [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
     ///
     /// # Errors
     ///

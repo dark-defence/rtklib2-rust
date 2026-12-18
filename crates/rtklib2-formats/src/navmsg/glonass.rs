@@ -52,7 +52,11 @@
 //!   `src/rcv/ublox.c:1160-1164`): no type of the library holds them.
 //! - KG4: a time before 1980 follows the floor division of `Time::to_gps_week` of
 //!   `rtklib2-core`. C truncates toward zero there.
-//! - KG5: there is no option `-EPHALL`: the `iode` rule always applies.
+//!
+//! Public [`GlonassNav::push`] suppresses records with unchanged `iode`. UBX callers can
+//! emit every completed record with [all ephemerides][all].
+//!
+//! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
 //! The receiver time comes from the caller, as C `raw->time`: the day of the times of a
 //! record is the UTC day of `time`.
@@ -257,6 +261,17 @@ impl GlonassNav {
         channel: i32,
         time: Time,
     ) -> Option<NavEvent> {
+        self.push_with_all_ephemerides(satellite, words, channel, time, false)
+    }
+
+    pub(crate) fn push_with_all_ephemerides(
+        &mut self,
+        satellite: Satellite,
+        words: &[u32; WORDS_PER_STRING],
+        channel: i32,
+        time: Time,
+        all_ephemerides: bool,
+    ) -> Option<NavEvent> {
         let mut buff = [0_u8; STRING_BYTES];
         for (bytes, word) in buff.as_chunks_mut::<WORD_BYTES>().0.iter_mut().zip(words) {
             *bytes = word.to_be_bytes();
@@ -292,7 +307,7 @@ impl GlonassNav {
             return None;
         }
         ephemeris.channel = channel;
-        if state.iode == Some(ephemeris.iode) {
+        if !all_ephemerides && state.iode == Some(ephemeris.iode) {
             return None;
         }
         state.iode = Some(ephemeris.iode);
@@ -1077,6 +1092,115 @@ pub(crate) mod tests {
     }
 
     // ---- Records ---------------------------------------------------------------------
+
+    /// Source-rule check, C `decode_gnav` (`src/rcv/ublox.c:1127-1158`). ICD builders
+    /// above supply valid strings. Flag bypasses IODE suppression only.
+    #[test]
+    fn all_ephemerides_glonass() {
+        use crate::raw::RawEvent;
+        use crate::ubx::decoder::UbxDecoder;
+        use crate::ubx::sfrbx::{Sfrbx, tests::payload};
+        use crate::ubx::{Frame, Message};
+
+        let send = |decoder: &mut UbxDecoder, slot, string: &Str, frame_id| {
+            let mut bytes = payload(6, slot, &words(&string.buffer(frame_id, 0)));
+            bytes[3] = 4; // freqId 4 gives channel -3 (UBX 3.17.9.1).
+            let frame = Frame::new(Sfrbx::CLASS, Sfrbx::ID, bytes).unwrap();
+            let mut events = Vec::new();
+            decoder.push_frame(&frame, &mut events);
+            events
+        };
+        let all = strings(&raw_b());
+        let mut direct = GlonassNav::new();
+        let first = event_of(push_all(&mut direct, sat(5), &all, FRAME, now()));
+        assert_fields(&first, &raw_b(), -3);
+        assert!(
+            push_all(&mut direct, sat(5), &all, FRAME, now())
+                .iter()
+                .all(Option::is_none)
+        );
+        let mut decoder = UbxDecoder::new();
+        decoder.set_time(now());
+        for string in &all[..3] {
+            assert!(send(&mut decoder, 5, string, FRAME).is_empty());
+        }
+        let first = vec![RawEvent::Navigation(NavEvent::GlonassEphemeris(first))];
+        assert_eq!(send(&mut decoder, 5, &all[3], FRAME), first);
+        assert!(send(&mut decoder, 5, &all[3], FRAME).is_empty());
+        decoder.set_all_ephemerides(true);
+        for _ in 0..2 {
+            assert_eq!(send(&mut decoder, 5, &all[3], FRAME), first);
+        }
+        let changed = Raw {
+            taun: (false, raw_b().taun.1 + 1),
+            ..raw_b()
+        };
+        let changed_strings = strings(&changed);
+        decoder.set_all_ephemerides(false);
+        assert!(send(&mut decoder, 5, &changed_strings[3], FRAME).is_empty());
+        assert!(
+            push_all(&mut direct, sat(5), &changed_strings, FRAME, now())
+                .iter()
+                .all(Option::is_none)
+        );
+        decoder.set_all_ephemerides(true);
+        let changed_event = send(&mut decoder, 5, &changed_strings[3], FRAME);
+        let [RawEvent::Navigation(NavEvent::GlonassEphemeris(eph))] = changed_event.as_slice()
+        else {
+            panic!("equal IODE with changed clock must emit");
+        };
+        assert_fields(eph, &changed, -3);
+        assert_ne!(changed_event, first);
+
+        let zero = strings(&Raw { tb: 0, ..raw_b() });
+        let fresh = event_of(push_all(
+            &mut GlonassNav::new(),
+            sat(5),
+            &zero,
+            FRAME,
+            now(),
+        ));
+        assert_eq!(fresh.iode, 0);
+        for string in &zero[..3] {
+            assert!(send(&mut decoder, 5, string, FRAME).is_empty());
+        }
+        assert_eq!(send(&mut decoder, 5, &zero[3], FRAME).len(), 1);
+        decoder.set_all_ephemerides(false);
+        assert!(send(&mut decoder, 5, &zero[3], FRAME).is_empty());
+        for string in &all[..3] {
+            assert!(send(&mut decoder, 5, string, FRAME).is_empty());
+        }
+        assert_eq!(send(&mut decoder, 5, &all[3], FRAME), first);
+
+        decoder.set_all_ephemerides(true);
+        assert!(send(&mut decoder, 5, &all[3], OTHER_FRAME).is_empty());
+        decoder.set_all_ephemerides(false);
+        for string in &all[..3] {
+            assert!(send(&mut decoder, 5, string, OTHER_FRAME).is_empty());
+        }
+        assert!(send(&mut decoder, 5, &all[3], OTHER_FRAME).is_empty());
+        decoder.set_all_ephemerides(true);
+        assert_eq!(send(&mut decoder, 5, &all[3], OTHER_FRAME), first);
+        let mut broken = all[3].clone();
+        broken.flip(20);
+        assert!(send(&mut decoder, 5, &broken, FRAME).is_empty());
+        for number in [0, 5] {
+            let mut string = all[3].clone();
+            string.put(84, 4, number);
+            string.hamming();
+            assert!(send(&mut decoder, 5, &string, OTHER_FRAME).is_empty());
+        }
+        let other = strings(&Raw { slot: 6, ..raw_b() });
+        for string in &other {
+            assert!(send(&mut decoder, 5, string, OTHER_FRAME).is_empty());
+        }
+        for string in &other[..3] {
+            assert!(send(&mut decoder, 6, string, FRAME).is_empty());
+        }
+        assert_eq!(send(&mut decoder, 6, &other[3], FRAME).len(), 1);
+        decoder.set_all_ephemerides(false);
+        assert!(send(&mut decoder, 6, &other[3], FRAME).is_empty());
+    }
 
     #[test]
     fn a_record_is_made_at_string_4_and_only_when_new() {

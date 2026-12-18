@@ -76,9 +76,11 @@
 //!   to 5.
 //! - KB4: a subframe id outside 1 to 5 gives `None` here (`Ok(None)` in `SfrbxDecoder`). C
 //!   returns -1, an error (`src/rcv/ublox.c:1062-1065`). `convbin` skips both.
-//! - KB6: the receiver option `-EPHALL` (`src/rcv/ublox.c:1100`) is not ported. The decoder
-//!   works as C without it: a record with the `toe` of the last record gives `None`, also when
-//!   other values changed.
+//!
+//! Public [`BeidouNav::push`] suppresses records with unchanged `toe`, also when other
+//! fields changed. UBX callers can emit every completed record with [all ephemerides][all].
+//!
+//! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
 //! Not a difference: the subframes of B1I and B2I of one satellite share one buffer (C has one
 //! row set for each satellite); the new-record rule uses the `toe` only (the GPS rule uses more
@@ -774,7 +776,7 @@ impl BeidouNav {
     /// - the result is a [`NavEvent::Ephemeris`] when the subframes or pages are consistent
     ///   (their numbers, their times of week and `toc` equal to `toe`, see the module
     ///   documentation) and the `toe` of the record differs from the `toe` of the last record
-    ///   of the satellite (`src/rcv/ublox.c:1100-1107`, KB6).
+    ///   of the satellite (`src/rcv/ublox.c:1100-1107`).
     ///
     /// The rows that no subframe replaced stay in the buffer. This is the C memory of earlier
     /// messages, and the decoder keeps it as C does.
@@ -782,6 +784,15 @@ impl BeidouNav {
         &mut self,
         satellite: Satellite,
         words: &[u32; WORDS_PER_SUBFRAME],
+    ) -> Option<NavEvent> {
+        self.push_with_all_ephemerides(satellite, words, false)
+    }
+
+    pub(crate) fn push_with_all_ephemerides(
+        &mut self,
+        satellite: Satellite,
+        words: &[u32; WORDS_PER_SUBFRAME],
+        all_ephemerides: bool,
     ) -> Option<NavEvent> {
         if satellite.system() != System::BeiDou {
             return None;
@@ -842,6 +853,7 @@ impl BeidouNav {
         };
         // C: `timediff(eph.toe,raw->nav.eph[sat-1].toe)==0.0` (`src/rcv/ublox.c:1101`).
         if let Some(last) = &state.last
+            && !all_ephemerides
             && eph.toe - last.toe == 0.0
         {
             return None;
@@ -1793,6 +1805,140 @@ pub(crate) mod tests {
         assert_d2(&ephemeris(push(&mut decoder, 4, &rows.words(9))), &raw, 4);
         // the PRN 3 got no record from it either
         assert!(push(&mut decoder, 3, &utc.words(0)).is_none());
+    }
+
+    /// Source-rule check, C `decode_cnav` (`src/rcv/ublox.c:1061-1107`). Existing
+    /// D1/D2 builders supply source-defined rows. No RF occurrence claim.
+    #[test]
+    fn all_ephemerides_beidou() {
+        use crate::raw::RawEvent;
+        use crate::ubx::decoder::UbxDecoder;
+        use crate::ubx::sfrbx::{Sfrbx, tests::payload};
+        use crate::ubx::{Frame, Message};
+
+        let send = |decoder: &mut UbxDecoder, prn, words: &[u32; 10]| {
+            let frame = Frame::new(Sfrbx::CLASS, Sfrbx::ID, payload(3, prn, words)).unwrap();
+            let mut events = Vec::new();
+            decoder.push_frame(&frame, &mut events);
+            events
+        };
+        for geo in [false, true] {
+            let (prn, count) = if geo { (3, 10) } else { (8, 3) };
+            let (rows, changed, newer, mut bad, f0, sow1) = if geo {
+                let raw = d2_raw(Variant::A);
+                let changed = D2Raw {
+                    f0: raw.f0 + 1,
+                    ..raw.clone()
+                };
+                let newer = D2Raw {
+                    toe: raw.toe + 1,
+                    toc: raw.toc + 1,
+                    ..changed.clone()
+                };
+                (
+                    d2_rows(&raw),
+                    d2_rows(&changed),
+                    d2_rows(&newer),
+                    d2_rows(&raw),
+                    changed.f0,
+                    raw.sow1,
+                )
+            } else {
+                let raw = d1_raw(Variant::A);
+                let changed = D1Raw {
+                    f0: raw.f0 + 1,
+                    ..raw.clone()
+                };
+                let newer = D1Raw {
+                    toe: raw.toe + 1,
+                    toc: raw.toc + 1,
+                    ..changed.clone()
+                };
+                (
+                    d1_rows(&raw),
+                    d1_rows(&changed),
+                    d1_rows(&newer),
+                    d1_rows(&raw),
+                    changed.f0,
+                    raw.sow1,
+                )
+            };
+            let mut direct = BeidouNav::new();
+            for row in 0..count - 1 {
+                assert!(direct.push(sat(prn), &rows.words(row)).is_none());
+            }
+            assert!(direct.push(sat(prn), &rows.words(count - 1)).is_some());
+            assert!(direct.push(sat(prn), &rows.words(count - 1)).is_none());
+            for row in 0..count {
+                assert!(direct.push(sat(prn), &changed.words(row)).is_none());
+            }
+            let mut decoder = UbxDecoder::new();
+            decoder.set_time(gps_time(40, 5000.0));
+            for row in 0..count - 1 {
+                assert!(send(&mut decoder, prn, &rows.words(row)).is_empty());
+            }
+            let first = send(&mut decoder, prn, &rows.words(count - 1));
+            assert_eq!(first.len(), 1);
+            assert!(send(&mut decoder, prn, &rows.words(count - 1)).is_empty());
+            decoder.set_all_ephemerides(true);
+            for _ in 0..2 {
+                assert_eq!(send(&mut decoder, prn, &rows.words(count - 1)), first);
+            }
+            for row in 0..count - 1 {
+                assert!(send(&mut decoder, prn, &changed.words(row)).is_empty());
+                assert!(
+                    direct
+                        .push_with_all_ephemerides(sat(prn), &changed.words(row), true)
+                        .is_none()
+                );
+            }
+            let changed_event = send(&mut decoder, prn, &changed.words(count - 1));
+            let [RawEvent::Navigation(NavEvent::Ephemeris(eph))] = changed_event.as_slice() else {
+                panic!("equal toe with changed clock must emit");
+            };
+            assert_eq!(eph.f0, scaled(f0, -33));
+            assert_ne!(changed_event, first);
+            assert!(
+                direct
+                    .push_with_all_ephemerides(sat(prn), &changed.words(count - 1), true)
+                    .is_some()
+            );
+            assert_eq!(
+                direct.satellites[&prn].last.as_ref().unwrap().f0,
+                scaled(f0, -33)
+            );
+            decoder.set_all_ephemerides(false);
+            assert!(send(&mut decoder, prn, &changed.words(count - 1)).is_empty());
+
+            decoder.set_all_ephemerides(true);
+            for row in 0..count - 1 {
+                assert!(send(&mut decoder, prn, &newer.words(row)).is_empty());
+            }
+            assert_eq!(send(&mut decoder, prn, &newer.words(count - 1)).len(), 1);
+            decoder.set_all_ephemerides(false);
+            assert!(send(&mut decoder, prn, &newer.words(count - 1)).is_empty());
+            for row in 0..count - 1 {
+                assert!(send(&mut decoder, prn, &rows.words(row)).is_empty());
+                assert!(send(&mut decoder, prn + 1, &rows.words(row)).is_empty());
+            }
+            assert_eq!(send(&mut decoder, prn, &rows.words(count - 1)), first);
+            assert_eq!(send(&mut decoder, prn + 1, &rows.words(count - 1)).len(), 1);
+
+            decoder.set_all_ephemerides(true);
+            bad.put_fixed(&sow(if geo { 2 } else { 1 }), sow1 + 7);
+            for row in 0..count {
+                assert!(send(&mut decoder, prn, &bad.words(row)).is_empty());
+            }
+            bad.put_fixed(&[(count - 1, 15, 3)], 0);
+            assert!(send(&mut decoder, prn, &bad.words(count - 1)).is_empty());
+            if geo {
+                bad.put_fixed(&[(count - 1, 15, 3)], 1);
+                for page in [0, 11] {
+                    bad.put_fixed(&[(count - 1, 42, 4)], page);
+                    assert!(send(&mut decoder, prn, &bad.words(count - 1)).is_empty());
+                }
+            }
+        }
     }
 
     /// C 1100-1102: the same frames again give `None`; a new `toe` (and `toc`) gives an

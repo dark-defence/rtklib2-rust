@@ -71,14 +71,19 @@
 //!   (`src/rcvraw.c:341-354`) are kept as C keeps them, in one value for the decoder (C
 //!   `raw->nav.ion_gal`, `src/rcv/ublox.c:982`), not as an event: see
 //!   [`GalileoInav::ionosphere`].
-//! - KE4: the receiver options `-EPHALL`, `-GALFNAV` and `-GALINAV` (`src/rcv/ublox.c:928`,
-//!   `985-989`, `998`) are not ported. The decoder works as C without them.
+//! - KE4: Galileo selection options are not ported. C `-GALFNAV` skips I/NAV
+//!   (`src/rcv/ublox.c:928`); `-GALINAV` skips F/NAV (`src/rcv/ublox.c:998`).
 //! - KE6: `iodc` is 0, as the rustdoc of the core type says and as the RINEX reader gives
 //!   for Galileo. C sets it to IODnav (`src/rcvraw.c:327`).
 //!
 //! Not a difference: `code` is 513 (the bits 0 and 9) also for a page of E5b-I, because C
 //! sets the bit 0 for every I/NAV page (`src/rcv/ublox.c:979`); and the 12-bit GST week is
 //! not resolved for the rollover of 4096 weeks, as in C.
+//!
+//! Public [`GalileoInav::push`] suppresses unchanged records. UBX callers can emit every
+//! completed I/NAV record with [all ephemerides][all].
+//!
+//! [all]: crate::ubx::decoder::UbxDecoder::set_all_ephemerides
 //!
 //! # Time
 //!
@@ -464,6 +469,15 @@ impl GalileoInav {
         satellite: Satellite,
         words: &[u32; WORDS_PER_PAGE],
     ) -> Option<NavEvent> {
+        self.push_with_all_ephemerides(satellite, words, false)
+    }
+
+    pub(crate) fn push_with_all_ephemerides(
+        &mut self,
+        satellite: Satellite,
+        words: &[u32; WORDS_PER_PAGE],
+        all_ephemerides: bool,
+    ) -> Option<NavEvent> {
         if satellite.system() != System::Galileo {
             return None;
         }
@@ -541,6 +555,7 @@ impl GalileoInav {
             self.ionosphere = Some(ionosphere);
         }
         if let Some(last) = &state.last
+            && !all_ephemerides
             && eph.iode == last.iode
             && eph.toe - last.toe == 0.0
             && eph.toc - last.toc == 0.0
@@ -1241,6 +1256,139 @@ pub(crate) mod tests {
             _ => panic!("no event for a new IODnav"),
         };
         assert_eq!(eph, expected(&raw, 0));
+    }
+
+    /// Source-rule check, C `decode_inav` (`src/rcv/ublox.c:943-993`). ICD builders
+    /// above supply valid pages. Flag keeps validation, type-5 trigger and ionosphere store.
+    #[test]
+    fn all_ephemerides_galileo() {
+        use crate::raw::RawEvent;
+        use crate::ubx::decoder::UbxDecoder;
+        use crate::ubx::sfrbx::{Sfrbx, tests::payload};
+        use crate::ubx::{Frame, Message};
+
+        let send = |decoder: &mut UbxDecoder, sv: u8, words: &[u32; WORDS_PER_PAGE], sig| {
+            let mut bytes = payload(2, sv, words);
+            bytes[2] = sig;
+            let frame = Frame::new(Sfrbx::CLASS, Sfrbx::ID, bytes).unwrap();
+            let mut events = Vec::new();
+            decoder.push_frame(&frame, &mut events);
+            events
+        };
+        let pages = pages_in_order('b', 5);
+        let mut direct = GalileoInav::new();
+        assert_eq!(
+            only_last(feed(&mut direct, galileo(5), &pages)),
+            expected(&raw_b(), 0)
+        );
+        assert!(
+            feed(&mut direct, galileo(5), &pages)
+                .iter()
+                .all(Option::is_none)
+        );
+        let mut decoder = UbxDecoder::new();
+        decoder.set_time(crate::navmsg::gps_lnav::tests::now());
+        for words in &pages[..5] {
+            assert!(send(&mut decoder, 5, words, 1).is_empty());
+        }
+        let first = vec![RawEvent::Navigation(NavEvent::Ephemeris(expected(
+            &raw_b(),
+            0,
+        )))];
+        assert_eq!(send(&mut decoder, 5, &pages[5], 1), first);
+        assert!(send(&mut decoder, 5, &pages[5], 1).is_empty());
+        decoder.set_all_ephemerides(true);
+        for _ in 0..2 {
+            assert_eq!(send(&mut decoder, 5, &pages[5], 5), first);
+        }
+        for words in &pages[..5] {
+            assert!(send(&mut decoder, 5, words, 1).is_empty());
+        }
+
+        let changed = Raw {
+            toc: raw_b().toc + 1,
+            ..raw_b()
+        };
+        assert!(send(&mut decoder, 5, &page(&word(4, &changed)), 1).is_empty());
+        let changed_event = vec![RawEvent::Navigation(NavEvent::Ephemeris(expected(
+            &changed, 0,
+        )))];
+        assert_eq!(send(&mut decoder, 5, &pages[5], 1), changed_event);
+        decoder.set_all_ephemerides(false);
+        assert!(send(&mut decoder, 5, &pages[5], 1).is_empty());
+        assert!(send(&mut decoder, 5, &pages[3], 1).is_empty());
+        assert_eq!(send(&mut decoder, 5, &pages[5], 1), first);
+
+        // C stores ionosphere values before duplicate suppression.
+        let ion = Raw {
+            ion: (1, 2, 3),
+            storm: 0,
+            ..raw_b()
+        };
+        let ion_page = page(&word(5, &ion));
+        assert!(send(&mut decoder, 5, &ion_page, 1).is_empty());
+        assert_eq!(
+            decoder.galileo_ionosphere(),
+            Some(expected_ionosphere(&ion))
+        );
+        decoder.set_all_ephemerides(true);
+        assert_eq!(send(&mut decoder, 5, &ion_page, 1), first);
+
+        let mut broken = page_bits(&word(5, &raw_b()), Variant::default());
+        broken[EVEN_DATA_FROM] = !broken[EVEN_DATA_FROM];
+        assert!(send(&mut decoder, 5, &words_of(&broken), 1).is_empty());
+        for variant in [
+            Variant {
+                even_flag: true,
+                ..Variant::default()
+            },
+            Variant {
+                odd_flag: true,
+                ..Variant::default()
+            },
+            Variant {
+                alert_even: true,
+                ..Variant::default()
+            },
+            Variant {
+                alert_odd: true,
+                ..Variant::default()
+            },
+        ] {
+            let invalid = words_of(&page_bits(&word(5, &raw_b()), variant));
+            assert!(send(&mut decoder, 5, &invalid, 1).is_empty());
+        }
+        let inconsistent = Raw {
+            iod: raw_b().iod + 1,
+            ..raw_b()
+        };
+        assert!(send(&mut decoder, 5, &page(&word(2, &inconsistent)), 1).is_empty());
+        assert!(send(&mut decoder, 5, &pages[5], 1).is_empty());
+        assert!(send(&mut decoder, 5, &pages[1], 1).is_empty());
+        assert_eq!(send(&mut decoder, 5, &pages[5], 1), first);
+        // F/NAV remains skipped; neither signal selection option added.
+        assert!(send(&mut decoder, 5, &pages[5], 3).is_empty());
+
+        let other = pages_in_order('b', 6);
+        assert!(send(&mut decoder, 5, &other[3], 1).is_empty());
+        assert!(send(&mut decoder, 5, &other[5], 1).is_empty());
+        for words in &other[..5] {
+            assert!(send(&mut decoder, 6, words, 1).is_empty());
+        }
+        assert_eq!(send(&mut decoder, 6, &other[5], 1).len(), 1);
+        decoder.set_all_ephemerides(false);
+        assert!(send(&mut decoder, 6, &other[5], 1).is_empty());
+
+        let mut fresh = UbxDecoder::new();
+        fresh.set_time(crate::navmsg::gps_lnav::tests::now());
+        fresh.set_all_ephemerides(true);
+        for words in &pages[..4] {
+            assert!(send(&mut fresh, 5, words, 1).is_empty());
+        }
+        assert!(send(&mut fresh, 5, &pages[5], 1).is_empty());
+        assert!(fresh.galileo_ionosphere().is_none());
+        assert!(send(&mut fresh, 5, &pages[4], 1).is_empty());
+        assert_eq!(send(&mut fresh, 5, &pages[5], 1), first);
     }
 
     /// An IODnav of one of the words 1 to 4 that differs from the others gives nothing (C
