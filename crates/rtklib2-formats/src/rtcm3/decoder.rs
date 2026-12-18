@@ -6,7 +6,7 @@ use super::eph::{
     EphemerisTables, TYPE_1019, TYPE_1020, TYPE_1042, TYPE_1042_DRAFT, TYPE_1044, TYPE_1045,
     TYPE_1046,
 };
-use super::frame::Rtcm3Frame;
+use super::frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
 use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
 use super::msm::{TYPE_MSM_FIRST, TYPE_MSM_LAST};
 use super::obs::ObsState;
@@ -16,7 +16,10 @@ use super::station::{
 };
 use crate::Error;
 use crate::navmsg::NavEvent;
+use crate::raw::{RawDecoder, RawEvent};
+use alloc::vec::Vec;
 use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::Time;
 
 /// The reason of an error for a message that needs the time when the decoder has none.
@@ -24,6 +27,17 @@ pub(super) const REASON_NO_TIME: &str = "time of the decoder is not set";
 
 /// The reason of an error for a time that is out of range.
 const REASON_TIME: &str = "time out of range";
+
+/// Byte-adapter counters. Direct [`Rtcm3Decoder::decode_frame`] errors remain typed
+/// results; only the event adapter counts them.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rtcm3Stats {
+    /// Frame-reader counters of [`RawDecoder::push_bytes`].
+    pub reader: ReaderStats,
+    /// Complete frames whose message decoder returned an error, including missing time.
+    pub bad_messages: u64,
+}
 
 /// The error of message `number` whose time cannot be made.
 pub(super) fn time_error(number: u16) -> Error {
@@ -109,6 +123,8 @@ pub struct Rtcm3Decoder {
     pub(super) obs: ObsState,
     /// C `rtcm->nav.eph` and `rtcm->nav.geph`: the last ephemeris of each satellite.
     pub(super) ephemerides: EphemerisTables,
+    reader: Rtcm3Reader,
+    bad_messages: u64,
 }
 
 impl Rtcm3Decoder {
@@ -158,6 +174,40 @@ impl Rtcm3Decoder {
         &self.station
     }
 
+    /// Active station ID (C `rtcm->staid`), initially 0. Observation messages can
+    /// change it without changing the saved station name of [`Self::station`].
+    pub fn station_id(&self) -> u16 {
+        self.station_id
+    }
+
+    /// Counters of the byte/event adapter. Frame-only decoding leaves reader counts zero.
+    pub fn stats(&self) -> Rtcm3Stats {
+        Rtcm3Stats {
+            reader: self.reader.stats(),
+            bad_messages: self.bad_messages,
+        }
+    }
+
+    /// Shared frame-to-event route; malformed messages end a converter input call.
+    pub(crate) fn push_frame(
+        &mut self,
+        frame: &Rtcm3Frame,
+        out: &mut Vec<RawEvent>,
+    ) -> Result<(), Error> {
+        let event = match self.decode_frame(frame) {
+            Ok(Rtcm3Output::NoData) => return Ok(()),
+            Ok(Rtcm3Output::Epoch(epoch)) => RawEvent::Epoch(epoch),
+            Ok(Rtcm3Output::Navigation(event)) => RawEvent::Navigation(event),
+            Ok(Rtcm3Output::Station(station)) => RawEvent::Station(station),
+            Err(error) => {
+                self.bad_messages += 1;
+                return Err(error);
+            }
+        };
+        out.push(event);
+        Ok(())
+    }
+
     /// Decodes one frame: C `decode_rtcm3` (`src/rtcm3.c:2726-2882`). C returns -1 for a
     /// bad message, 0 for no data, 1 for a complete observation epoch, 2 for a new
     /// ephemeris and 5 for a station message; these are `Err`, [`Rtcm3Output::NoData`],
@@ -199,6 +249,22 @@ impl Rtcm3Decoder {
             return false;
         }
         true
+    }
+}
+
+impl RawDecoder for Rtcm3Decoder {
+    /// Append events in frame order. Set reference time first; missing-time and malformed
+    /// message errors count in [`Rtcm3Stats::bad_messages`]. CRC recovery follows
+    /// KD-RC1 of [`Rtcm3Reader`], including its within-input C-rewind limit.
+    fn push_bytes(&mut self, bytes: &[u8], out: &mut Vec<RawEvent>) {
+        self.reader.push(bytes);
+        while let Some(frame) = self.reader.next_frame() {
+            let _ = self.push_frame(&frame, out);
+        }
+    }
+
+    fn glonass_channel(&self, satellite: Satellite) -> Option<i32> {
+        Rtcm3Decoder::glonass_channel(self, satellite)
     }
 }
 
@@ -279,5 +345,51 @@ mod tests {
             decoder.time().map(Time::to_gps_week),
             Some((1562, 515_220.0))
         );
+    }
+
+    #[test]
+    fn byte_adapter_appends_station_and_counts_malformed_messages() {
+        // C station 611, then short 1005 gives a length error. Reader CRC faults
+        // recover at the next byte: KD-RC1 of `crate::rtcm3::Rtcm3Reader`.
+        let frame = frame_1005(611);
+        let short = Rtcm3Frame::from_payload(&[0x3e, 0xd0]).unwrap();
+        let mut bad_crc = frame.to_bytes();
+        *bad_crc.last_mut().unwrap() ^= 1;
+        let bytes = [bad_crc, short.to_bytes(), frame.to_bytes()].concat();
+        let mut decoder = Rtcm3Decoder::new();
+        let mut events = vec![RawEvent::TimeMark(crate::raw::TimeMark::new(None, false))];
+        for byte in bytes {
+            decoder.push_bytes(&[byte], &mut events);
+        }
+        assert_eq!(events.len(), 2);
+        assert!(
+            matches!(&events[1], RawEvent::Station(station) if station.station_id == Some(611))
+        );
+        assert_eq!(decoder.station_id(), 611);
+        assert_eq!(decoder.stats().reader.frames, 2);
+        assert_eq!(decoder.stats().reader.bad_crc, 1);
+        assert_eq!(decoder.stats().bad_messages, 1);
+        assert!(decoder.decode_frame(&short).is_err());
+        assert_eq!(decoder.stats().bad_messages, 1, "direct errors stay typed");
+    }
+
+    #[test]
+    fn byte_adapter_counts_missing_time_without_clock_fallback() {
+        let mut payload = [0; 8];
+        set_bitu(&mut payload, 0, 12, 1001).unwrap();
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(matches!(
+            decoder.decode_frame(&frame),
+            Err(Error::Rtcm3 {
+                reason: REASON_NO_TIME,
+                ..
+            })
+        ));
+        let mut events = Vec::new();
+        decoder.push_bytes(&frame.to_bytes(), &mut events);
+        assert_eq!(decoder.stats().bad_messages, 1);
+        assert!(events.is_empty());
+        assert!(decoder.time().is_none());
     }
 }

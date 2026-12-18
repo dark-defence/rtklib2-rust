@@ -366,6 +366,13 @@ fn kepler_constants(system: System) -> Option<(f64, f64)> {
 }
 
 impl Ephemeris {
+    /// Whether this is a Galileo F/NAV record: bit 1 or bit 8 of `code` is set.
+    /// Records of other systems return `false`. C uses this set in `cmpeph` and
+    /// `uniqeph` (`src/rtkcmn.c:2964-2966`, `2988-2991`).
+    pub fn is_galileo_fnav(&self) -> bool {
+        self.satellite.system() == System::Galileo && self.code & GALILEO_FNAV_BITS != 0
+    }
+
     /// Satellite clock bias (s) at `time`, without the relativity correction and
     /// without the group delay. `time` is the time by the satellite clock (GPS time).
     ///
@@ -593,6 +600,8 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// [`Navigation::new`] sorts the records and removes duplicates (see there for the
 /// known difference D11 from C `uniqeph`); [`Navigation::insert`] and
 /// [`Navigation::merge`] add records with the same rules.
+/// [`Navigation::replace_ephemerides`] keeps a decoder snapshot in its given order;
+/// the next [`Navigation::insert`] or merge restores the sorted, unique list.
 /// [`Navigation::select`] chooses the record for a satellite and a time as C
 /// `seleph` does, and [`Navigation::satellite_state`] gives the satellite position
 /// and clock at the signal transmission time as C `satposs` does.
@@ -669,12 +678,22 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// assert!((state.variance - 5.76).abs() < 1e-3);
 /// # Ok::<(), rtklib2_core::Error>(())
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Navigation {
     ephemerides: Vec<Ephemeris>,
+    ephemerides_sorted: bool,
     glonass: Vec<GlonassEphemeris>,
     sbas: Vec<SbasEphemeris>,
     klobuchar: Option<Klobuchar>,
+}
+
+impl PartialEq for Navigation {
+    fn eq(&self, other: &Self) -> bool {
+        self.ephemerides == other.ephemerides
+            && self.glonass == other.glonass
+            && self.sbas == other.sbas
+            && self.klobuchar == other.klobuchar
+    }
 }
 
 /// Satellite state at the signal transmission time, from [`Navigation::satellite_state`].
@@ -702,10 +721,10 @@ pub struct SatState {
     /// Satellite health of the selected record; 0 is healthy.
     pub health: u32,
     /// Group delay of the first record of the satellite in the order of the store
-    /// (the earliest `ttr`; for GLONASS the earliest `tof`), as C `gettgd` takes it
-    /// (`src/pntpos.c:78-94`). It is not the group delay of the record that
-    /// [`Navigation::select`] (for GLONASS [`Navigation::select_glonass`]) chose for the
-    /// time.
+    /// (earliest `ttr` in sorted mode; given order for a decoder snapshot; for GLONASS
+    /// earliest `tof`), as C `gettgd` takes it (`src/pntpos.c:78-94`). It is not the group
+    /// delay of the record that [`Navigation::select`] (for GLONASS
+    /// [`Navigation::select_glonass`]) chose for the time.
     ///
     /// For a store that grows during a live session (see [`Navigation::insert`]) it is
     /// the earliest record that the store holds at the time of the call.
@@ -727,19 +746,18 @@ fn compare_ephemeris(a: &Ephemeris, b: &Ephemeris) -> Ordering {
         .cmp(&b.ttr.secs())
         .then_with(|| a.toe.secs().cmp(&b.toe.secs()))
         .then_with(|| a.satellite.cmp(&b.satellite))
-        .then_with(|| galileo_set(a).cmp(&galileo_set(b)))
-}
-
-/// The set of a Galileo record: 1 for F/NAV (bit 1 or bit 8 of `code`), else 0. Every
-/// record of another system gives 0. C: `src/rtkcmn.c:2965` and `2989-2990`.
-fn galileo_set(eph: &Ephemeris) -> u8 {
-    u8::from(eph.satellite.system() == System::Galileo && eph.code & GALILEO_FNAV_BITS != 0)
+        .then_with(|| a.is_galileo_fnav().cmp(&b.is_galileo_fnav()))
 }
 
 /// The key that makes two records duplicates (known difference D11): the satellite, the
 /// whole seconds of `toe`, `iode` and the Galileo set.
-fn duplicate_key(eph: &Ephemeris) -> (Satellite, i64, i32, u8) {
-    (eph.satellite, eph.toe.secs(), eph.iode, galileo_set(eph))
+fn duplicate_key(eph: &Ephemeris) -> (Satellite, i64, i32, bool) {
+    (
+        eph.satellite,
+        eph.toe.secs(),
+        eph.iode,
+        eph.is_galileo_fnav(),
+    )
 }
 
 /// Order of two GLONASS records as C `cmpgeph` (`src/rtkcmn.c:3008-3013`): whole seconds
@@ -910,6 +928,7 @@ impl Navigation {
         sort_unique(&mut ephemerides, compare_ephemeris, duplicate_key);
         Navigation {
             ephemerides,
+            ephemerides_sorted: true,
             glonass: Vec::new(),
             sbas: Vec::new(),
             klobuchar,
@@ -928,6 +947,10 @@ impl Navigation {
     /// that adds a record when a message is complete. It needs time linear in the number
     /// of records.
     pub fn insert(&mut self, ephemeris: Ephemeris) {
+        if !self.ephemerides_sorted {
+            sort_unique(&mut self.ephemerides, compare_ephemeris, duplicate_key);
+            self.ephemerides_sorted = true;
+        }
         insert_unique(
             &mut self.ephemerides,
             ephemeris,
@@ -1014,6 +1037,7 @@ impl Navigation {
         all.extend(other.ephemerides);
         sort_unique(&mut all, compare_ephemeris, duplicate_key);
         self.ephemerides = all;
+        self.ephemerides_sorted = true;
         let mut all = core::mem::take(&mut self.glonass);
         all.extend(other.glonass);
         sort_unique(&mut all, compare_glonass, glonass_duplicate_key);
@@ -1029,7 +1053,8 @@ impl Navigation {
         }
     }
 
-    /// The Kepler records after sorting and removal of duplicates.
+    /// Kepler records: sorted and unique, or in decoder order after
+    /// [`Navigation::replace_ephemerides`].
     pub fn ephemerides(&self) -> &[Ephemeris] {
         &self.ephemerides
     }
@@ -1059,10 +1084,10 @@ impl Navigation {
     /// is before `time` (C skips a record with `timediff(nav->eph[i].toe,time)>=0.0`,
     /// `src/ephemeris.c:458`).
     /// The candidate with the smallest difference wins; on a tie the later record of the
-    /// sorted list wins. C `seleph` can choose between Galileo I/NAV and F/NAV records
-    /// (`getseleph`); `rnx2rtkp` never sets this choice, and here it is fixed to "any
-    /// record" (`0`). Gives `None` when there is no candidate, when `time` is NaN, and
-    /// for GLONASS and SBAS ([`Navigation::select_glonass`] and
+    /// list wins, including decoder snapshot order. C `seleph` can choose between Galileo
+    /// I/NAV and F/NAV records (`getseleph`); `rnx2rtkp` never sets this choice, and here
+    /// it is fixed to "any record" (`0`). Gives `None` when there is no candidate, when
+    /// `time` is NaN, and for GLONASS and SBAS ([`Navigation::select_glonass`] and
     /// [`Navigation::select_sbas`] serve them).
     pub fn select(&self, satellite: Satellite, time: Time) -> Option<&Ephemeris> {
         let system = satellite.system();
@@ -1143,6 +1168,20 @@ impl Navigation {
     /// records sorts the list again; a merge with a store that has none keeps it.
     pub fn replace_sbas(&mut self, records: Vec<SbasEphemeris>) {
         self.sbas = records;
+    }
+
+    /// Replaces Kepler records in given order, without sorting or removing duplicates.
+    ///
+    /// A decoder snapshot follows C `nav.eph`: primary records in satellite order,
+    /// then Galileo F/NAV records (`src/rtcm3.c:1374`, `1455`). A tie in
+    /// [`Navigation::select`] uses the later record; first-record group delay uses
+    /// the first (`src/ephemeris.c:451-462`, `src/pntpos.c:89-92`).
+    /// [`Navigation::insert`] normalizes this list once before adding a record;
+    /// [`Navigation::merge`] also restores the sorted, unique contract of `new`.
+    /// Cloning keeps the given order and mode.
+    pub fn replace_ephemerides(&mut self, records: Vec<Ephemeris>) {
+        self.ephemerides = records;
+        self.ephemerides_sorted = false;
     }
 
     /// The frequency channel number of a GLONASS satellite: the channel of the first
@@ -2663,6 +2702,33 @@ mod tests {
     const INAV: i32 = 517;
     const FNAV: i32 = 258;
 
+    /// Independent bit vectors from C `cmpeph` and `uniqeph`
+    /// (`src/rtkcmn.c:2964-2966`, `2988-2991`).
+    #[test]
+    fn galileo_fnav_classification_uses_either_source_bit() {
+        let time = week_time(0.0);
+        for (satellite, code, expected) in [
+            ("E05", 0, false),
+            ("E05", 2, true),
+            ("E05", 256, true),
+            ("E05", 258, true),
+            ("E05", 1, false),
+            ("E05", 4, false),
+            ("E05", 512, false),
+            ("E05", 517, false),
+            ("G05", 2, false),
+            ("G05", 256, false),
+        ] {
+            let mut record = with_satellite(plain(5, 1, time, time), satellite);
+            record.code = code;
+            assert_eq!(
+                record.is_galileo_fnav(),
+                expected,
+                "{satellite} code {code}"
+            );
+        }
+    }
+
     /// Source `seleph`, `src/ephemeris.c:454-460`: a Galileo record with `toe` equal to
     /// the time or after it is skipped; a record 1 s before is chosen, although the
     /// record at the time is nearer. A GPS record with `toe` equal to the time is chosen
@@ -2759,6 +2825,61 @@ mod tests {
                 assert_eq!(codes, vec![first, second], "ttr {inav_ttr} {fnav_ttr}");
             }
         }
+    }
+
+    /// Decoder array order differs from `cmpeph`: I/NAV comes before F/NAV even
+    /// when its transmission time is later. Sources: `src/rtcm3.c:1374`, `1455`,
+    /// `src/ephemeris.c:451-462` and `src/pntpos.c:89-92`.
+    #[test]
+    fn decoder_snapshot_preserves_tie_and_first_delay_until_insert_or_merge() {
+        let time = week_time(300_000.0);
+        let toe = time - 100.0;
+        let mut inav = galileo_record(1, toe, week_time(20.0), INAV);
+        let mut fnav = galileo_record(2, toe, week_time(10.0), FNAV);
+        inav.group_delay = GroupDelay::Galileo {
+            e1_e5a: 1e-9,
+            e1_e5b: 2e-9,
+        };
+        fnav.group_delay = GroupDelay::Galileo {
+            e1_e5a: 3e-9,
+            e1_e5b: 0.0,
+        };
+        let records = vec![inav.clone(), fnav.clone(), fnav.clone()];
+        let mut snapshot = Navigation::new(Vec::new(), None);
+        snapshot.replace_ephemerides(records.clone());
+        for nav in [&snapshot, &snapshot.clone()] {
+            assert_eq!(nav.ephemerides(), records);
+            assert_eq!(nav.select(sat_of("E05"), time).unwrap().code, FNAV);
+            assert_eq!(
+                nav.satellite_state(sat_of("E05"), time, 2.0e7)
+                    .unwrap()
+                    .group_delay,
+                inav.group_delay
+            );
+        }
+        let extra = plain(6, 3, toe, week_time(15.0));
+        let expected = Navigation::new([records.clone(), vec![extra.clone()]].concat(), None);
+        let mut inserted = snapshot.clone();
+        inserted.insert(extra.clone());
+        assert_eq!(
+            inserted, expected,
+            "insert normalizes before partition search"
+        );
+        let mut merged = snapshot.clone();
+        merged.merge(Navigation::new(vec![extra.clone()], None));
+        assert_eq!(merged, expected, "snapshot on left");
+        let mut merged = Navigation::new(vec![extra], None);
+        merged.merge(snapshot);
+        assert_eq!(merged, expected, "snapshot on right");
+        assert_eq!(expected.ephemerides().len(), 3, "duplicate removed");
+        let mut same_data = Navigation::new(Vec::new(), None);
+        same_data.replace_ephemerides(Vec::new());
+        assert_eq!(same_data, Navigation::new(Vec::new(), None));
+        same_data.replace_ephemerides(expected.ephemerides().to_vec());
+        assert_eq!(
+            same_data, expected,
+            "cache mode does not change data equality"
+        );
     }
 
     /// Two records of one GPS satellite with the same `toe` and `iode` are duplicates;

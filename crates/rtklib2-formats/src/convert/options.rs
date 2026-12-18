@@ -12,10 +12,9 @@
 //! `convbin`, `app/consapp/convbin/convbin.c:536-541`, and read by the navigation header
 //! writer of C: `out_time`, `src/rinex.c:2673`, and `out_leaps`, `src/rinex.c:2706`; the
 //! writer of this crate, `write_nav_header`, writes no such line), `staid` (`-c`, the
-//! names of the output files), `trtcm` (`-tr`, the time of an RTCM input), the fields that
-//! `convbin` never sets (`tunit`, `autopos`, `phshift`, `sep_nav`, `glo_cp_bias`), and the
-//! values that the scan gives (`tobs`, `nobs`, `tstart`, `tend`: see
-//! [`crate::convert::scan`]).
+//! names of the output files), the fields that `convbin` never sets (`tunit`, `autopos`,
+//! `phshift`, `sep_nav`, `glo_cp_bias`), and the values that the scan gives (`tobs`,
+//! `nobs`, `tstart`, `tend`: see [`crate::convert::scan`]).
 //!
 //! [`ConvertOptions::default`] gives the values that `convbin` has before it reads an
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
@@ -35,6 +34,8 @@ use crate::ubx::rawx::MULTICODE_OPTION;
 pub enum InputFormat {
     /// u-blox UBX (`STRFMT_UBX`).
     Ubx,
+    /// RTCM 3 (`STRFMT_RTCM3`), with an explicit reference time for partial dates.
+    Rtcm3,
 }
 
 /// The UBX receiver options of C that are words of their own, with the line of
@@ -79,6 +80,7 @@ impl InputFormat {
     /// [`Error::ReceiverOption`] for the first word that the decoder does not take.
     pub fn check_receiver_options(self, text: &str) -> Result<(), Error> {
         match self {
+            InputFormat::Rtcm3 => crate::rtcm3::Rtcm3Options::from_options(text).map(|_| ()),
             InputFormat::Ubx => {
                 for word in text.split_ascii_whitespace() {
                     let reason = if word == MULTICODE_OPTION {
@@ -145,8 +147,9 @@ pub struct HeaderFields {
     pub agency: String,
     /// Receiver number, type and version (`rec`).
     pub receiver: [String; 3],
-    /// Antenna number and type (`ant`).
-    pub antenna: [String; 2],
+    /// Antenna number, type and setup text (`ant`). Only first two are printed;
+    /// any nonempty piece blocks the station antenna group.
+    pub antenna: [String; 3],
     /// Approximate position, ECEF (m) (`apppos`). `None` lets the converter find it from
     /// the data (`setopt_apppos`, `src/convrnx.c:1243-1258`).
     pub approx_position: Option<[f64; 3]>,
@@ -181,6 +184,9 @@ pub struct ConvertOptions {
     pub start: Option<Time>,
     /// End time (`te`); `None` keeps all up to the end of the input.
     pub end: Option<Time>,
+    /// RTCM 3 reference time in GPST (`trtcm`, `-tr`). It does not screen epochs.
+    /// The library uses this, then `start`, then `end`; no file metadata or clock.
+    pub rtcm_time: Option<Time>,
     /// Interval of the epochs to write (s) (`tint`); `None` or 0 keeps all.
     pub interval: Option<f64>,
     /// Tolerance of the time tests (s) (`ttol`). 0 or less gives the default 0.025 s in
@@ -229,6 +235,7 @@ impl Default for ConvertOptions {
             half_cycle: false,
             start: None,
             end: None,
+            rtcm_time: None,
             interval: None,
             tolerance: DEFAULT_TOLERANCE_S,
             frequencies: DEFAULT_FREQUENCIES,

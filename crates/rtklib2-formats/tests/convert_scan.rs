@@ -75,7 +75,7 @@ fn u3_options() -> ConvertOptions {
         "RECEIVER".to_string(),
         "1.0".to_string(),
     ];
-    fields.antenna = ["0001".to_string(), "ANTENNA".to_string()];
+    fields.antenna = ["0001".to_string(), "ANTENNA".to_string(), String::new()];
     fields.approx_position = Some([1000.0, 2000.0, 3000.0]);
     fields.antenna_delta = [0.1, 0.2, 0.3];
     options.excluded = vec![Satellite::new(System::Gps, 5).unwrap()];
@@ -108,7 +108,7 @@ fn written_files(
 ) -> convbin::Written {
     let log = public_log();
     let inputs: [&dyn ConvertInput; 1] = [&log];
-    written_files_of(&inputs, options, kinds, with_log)
+    written_files_of(&inputs, InputFormat::Ubx, options, kinds, with_log)
 }
 
 /// The header texts of a scan: the observation header, then the navigation header.
@@ -175,7 +175,13 @@ fn check_ubx_framing(names: &[&str]) {
         let (obs, nav) = header_texts(&result);
         assert_c_header(case.name, &obs, &expected_obs);
         assert_c_header(case.name, &nav, &expected_nav);
-        let written = written_files_of(&inputs, &options, &[NavFileKind::Mixed], true);
+        let written = written_files_of(
+            &inputs,
+            InputFormat::Ubx,
+            &options,
+            &[NavFileKind::Mixed],
+            true,
+        );
         let epochs = parse_obs_304(&written.observation).expect("fragment observations");
         assert_eq!(written.counts.observation, 242, "{} write count", case.name);
         assert_eq!(epochs.epochs.len(), 242, "{} parsed count", case.name);
@@ -286,7 +292,13 @@ fn public_ubx_window_fragments_equal_c() {
         let expected_nav = convbin::with_input_comments(&expected.1, &["cut.ubx"]);
         assert_c_header(stem, &obs, &expected_obs);
         assert_c_header(stem, &nav, &expected_nav);
-        let written = written_files_of(&inputs, &options, &[NavFileKind::Mixed], false);
+        let written = written_files_of(
+            &inputs,
+            InputFormat::Ubx,
+            &options,
+            &[NavFileKind::Mixed],
+            false,
+        );
         assert_eq!(written.counts.observation, count, "{stem} count");
         assert_eq!(
             written.counts.navigation,

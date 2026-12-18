@@ -795,7 +795,7 @@ impl Rtcm3Decoder {
     }
 
     /// The stored GLONASS record of the slot `slot`, C `nav.geph[slot-1]`.
-    pub(super) fn glonass_ephemeris(&self, slot: u8) -> Option<&GlonassEphemeris> {
+    pub(crate) fn glonass_ephemeris(&self, slot: u8) -> Option<&GlonassEphemeris> {
         self.ephemerides.glonass.get(&slot)
     }
 

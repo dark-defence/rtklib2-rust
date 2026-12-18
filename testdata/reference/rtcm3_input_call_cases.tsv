@@ -1,0 +1,9 @@
+case	kind	first_stream_gpst	first_epoch_gpst	epochs	first_epoch_satellites	body_sha256	replay_open	output_name	present	exit	status	scan_types	crc_errors_all_passes	rewind_bytes_i	requested_seek_target
+unknown_short	rule	2009/12/18 23:06:30.000	-	0	0	-	-	-	0	0	-	-2	0	-	-
+positive_before_budget	rule	2009/12/18 23:07:00.000	2009 12 18 23 07 00.0000000	1	17	83609a01514d66bf0886c4a159688380b6377bfe8172436ec4aa7623d4ffa8fb	part_a.rtcm3	call_20091218_230700.obs	1	0	O=1	1,-2	0	-	-
+partial_header_budget	rule	2009/12/18 23:06:30.000	2009 12 18 23 07 00.0000000	1	17	83609a01514d66bf0886c4a159688380b6377bfe8172436ec4aa7623d4ffa8fb	part_a.rtcm3	call_20091218_230630.obs	1	0	O=1	0,1,-2	0	-	-
+partial_payload_budget	rule	2009/12/18 23:06:30.000	2009 12 18 23 07 00.0000000	1	17	83609a01514d66bf0886c4a159688380b6377bfe8172436ec4aa7623d4ffa8fb	part_a.rtcm3	call_20091218_230630.obs	1	0	O=1	0,1,-2	0	-	-
+partial_crc_budget	rule	2009/12/18 23:06:30.000	2009 12 18 23 07 00.0000000	1	17	83609a01514d66bf0886c4a159688380b6377bfe8172436ec4aa7623d4ffa8fb	part_a.rtcm3	call_20091218_230630.obs	1	0	O=1	0,1,-2	0	-	-
+crc_rewind_budget	rule	2009/12/18 23:06:30.000	2009 12 18 23 07 00.0000000	1	17	83609a01514d66bf0886c4a159688380b6377bfe8172436ec4aa7623d4ffa8fb	part_a.rtcm3	call_20091218_230630.obs	1	0	O=1	0,1,-2	2	405/-196;405/-196	-
+false_mask_prefix	rule	2009/12/18 23:06:30.000	2009 12 18 23 07 00.0000000	1	6	330d66c6cb197fd17d8a0f4966ea89f496587120dc4aec147a3efb1d19da63aa	part_b.rtcm3	call_20091218_230630.obs	1	0	O=1	-2,1,-2	0	-	-
+cross_file_bad_crc	information	2009/12/18 23:06:30.000	-	0	0	-	-	-	0	0	-	-2,-2	1	405/-32	-31

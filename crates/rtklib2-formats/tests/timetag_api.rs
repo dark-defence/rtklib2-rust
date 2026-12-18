@@ -3,8 +3,8 @@
 
 use rtklib2_core::time::Time;
 use rtklib2_formats::timetag::{
-    ENCODED_HEADER_LEN, PositionSize, TagHeader, TagRecord, decode_header, decode_record,
-    encode_header, encode_record,
+    ENCODED_HEADER_LEN, FILE_TIME_HEADER_LEN, PositionSize, TagHeader, TagRecord, decode_file_time,
+    decode_header, decode_record, encode_header, encode_record,
 };
 
 #[test]
@@ -32,4 +32,26 @@ fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(decode_record(&out, PositionSize::Eight)?, record);
     assert!(encode_record(record, PositionSize::Four, &mut out).is_err());
     Ok(())
+}
+
+#[test]
+fn converter_file_time_and_replay_have_distinct_contracts() {
+    // get_filetime reads 68 bytes and seven prefix bytes, with no fraction
+    // (app/consapp/convbin/convbin.c:393-398). Replay reads all 76 bytes.
+    let start = Time::from_calendar([2013.0, 1.0, 5.0, 23.0, 59.0, 59.75]).unwrap();
+    let mut bytes = encode_header(&TagHeader::new("test".into(), 0, start));
+    let whole = Time::from_parts(start.secs(), 0.0).unwrap();
+    assert_eq!(decode_file_time(&bytes).unwrap(), whole);
+    assert_eq!(
+        decode_file_time(&bytes[..FILE_TIME_HEADER_LEN]).unwrap(),
+        whole
+    );
+    assert!(decode_header(&bytes[..FILE_TIME_HEADER_LEN]).is_err());
+    bytes[7..14].copy_from_slice(b"xxxxxxx");
+    bytes[68..].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert_eq!(decode_file_time(&bytes).unwrap(), whole);
+    assert!(decode_header(&bytes).is_err());
+    assert!(decode_file_time(&bytes[..67]).is_err());
+    bytes[0] = b'X';
+    assert!(decode_file_time(&bytes).is_err());
 }

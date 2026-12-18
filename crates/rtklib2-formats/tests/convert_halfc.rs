@@ -27,7 +27,7 @@ use convbin::{
     FileInput, at, line_of, obs_file_difference, run_options, stored_text, without_phantom_phases,
     written_files_of,
 };
-use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
+use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
 
 /// The header of a made-up observation text: only the end label matters.
 fn header() -> String {
@@ -211,7 +211,7 @@ fn public_half_cycles_equal_c() {
             path: common::testdata(run.input.1),
         };
         let inputs: [&dyn ConvertInput; 1] = [&input];
-        let written = written_files_of(&inputs, &run.options, &[], false);
+        let written = written_files_of(&inputs, InputFormat::Ubx, &run.options, &[], false);
         let stored = stored_text(run.stored);
         let expected = match run.base {
             Some(base) => {

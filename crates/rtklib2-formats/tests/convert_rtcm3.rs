@@ -1,0 +1,497 @@
+//! RTCM converter and raw adapter against stored C outputs. Sources and changed
+//! public inputs: `commands.txt`, "Converter RTCM input, time reference and station events".
+
+mod common;
+mod convbin;
+
+use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::InputFormat;
+use rtklib2_formats::raw::{RawDecoder, RawEvent};
+use rtklib2_formats::rinex::NavFileKind;
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output};
+
+/// Reference time of the public legacy runs in `commands.txt`.
+fn legacy_time() -> Time {
+    Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap()
+}
+
+#[test]
+fn decoder_routes_in_input_order() {
+    let bytes = common::read_bytes("rtcm/testglo.rtcm3");
+    let (frames, _) = common::read_rtcm3_frames(&bytes, 4096);
+    let trace = convbin::stored_text("testglo_rtcm3_frames.txt");
+    assert_eq!(frames.len(), trace.lines().count(), "stored C frame list");
+    let stored = convbin::stored_text("testglo_304.obs");
+    let expected_epochs = convbin::parse_obs_304(&stored).unwrap();
+    let mut direct = Rtcm3Decoder::new();
+    direct.set_time(legacy_time());
+    let expected: Vec<_> = frames
+        .iter()
+        .filter_map(|frame| match direct.decode_frame(frame).unwrap() {
+            Rtcm3Output::Epoch(epoch) => Some(RawEvent::Epoch(epoch)),
+            Rtcm3Output::Navigation(event) => Some(RawEvent::Navigation(event)),
+            Rtcm3Output::Station(station) => Some(RawEvent::Station(station)),
+            Rtcm3Output::NoData => None,
+            _ => panic!("unexpected output"),
+        })
+        .collect();
+    for piece in [1, 23, bytes.len()] {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(legacy_time());
+        let sentinel = RawEvent::TimeMark(rtklib2_formats::raw::TimeMark::new(None, false));
+        let mut events = vec![sentinel.clone()];
+        for chunk in bytes.chunks(piece) {
+            decoder.push_bytes(chunk, &mut events);
+        }
+        assert_eq!(events[0], sentinel, "append contract");
+        assert_eq!(&events[1..], expected, "split/direct route property");
+        let epochs: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                RawEvent::Epoch(epoch) => Some(epoch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            epochs.len(),
+            expected_epochs.epochs.len(),
+            "stored C epochs"
+        );
+        assert_eq!(epochs[0].satellites.len(), 17, "first C epoch count");
+        assert_eq!(epochs[0].time, legacy_time(), "first C epoch time");
+        let RawEvent::Station(station) = &events[1] else {
+            panic!("C first frame is station 1005");
+        };
+        assert_eq!(
+            format!("{:04}", station.station_id.unwrap()),
+            convbin::header_value(&stored, "MARKER NAME")
+                .unwrap()
+                .trim(),
+            "stored C station name"
+        );
+        assert!(matches!(events[2], RawEvent::Navigation(_)));
+        assert!(matches!(events[3], RawEvent::Navigation(_)));
+        assert!(matches!(events[4], RawEvent::Epoch(_)));
+        assert_eq!(decoder.stats().reader.frames as usize, frames.len());
+        assert_eq!(decoder.stats().bad_messages, 0);
+    }
+}
+
+#[test]
+fn station_segments_equal_c() {
+    let input = convbin::FileInput {
+        name: "testdata/rtcm/station_handover.rtcm3".to_owned(),
+        path: common::testdata("rtcm/station_handover.rtcm3"),
+    };
+    for version in [211, 304] {
+        let mut options = convbin::run_options(version);
+        options.rtcm_time = Some(legacy_time());
+        let result = convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &[], false);
+        let stored = convbin::stored_text(&format!("station_handover_{version}.obs"));
+        convbin::assert_same_text("station segments", &result.observation, &stored);
+        assert_eq!(result.counts.observation, 6, "C complete epochs");
+    }
+    for (case, input_case, interval) in [
+        ("screened", None, Some(3.0)),
+        ("empty", Some("empty"), None),
+        ("late", Some("late"), None),
+    ] {
+        let mut options = convbin::run_options(304);
+        options.rtcm_time = Some(legacy_time());
+        options.interval = interval;
+        let stored = convbin::stored_text(&format!("station_handover_{case}_304.obs"));
+        let bytes = input_case
+            .map(convbin::rtcm_station_case)
+            .map(convbin::Bytes);
+        let source: &dyn rtklib2_formats::convert::options::ConvertInput =
+            bytes.as_ref().map_or(&input as _, |bytes| bytes as _);
+        let result = convbin::written_files_of(&[source], InputFormat::Rtcm3, &options, &[], false);
+        let expected = if input_case.is_some() {
+            convbin::with_input_comments(&stored, &[source.name()])
+        } else {
+            stored
+        };
+        convbin::assert_same_text(case, &result.observation, &expected);
+    }
+}
+
+#[test]
+fn station_option_groups_equal_c() {
+    let blocks = convbin::stored_text("station_handover_header_cases.txt");
+    for block in blocks.split("case ").skip(1) {
+        let (name, rest) = block.split_once('\n').unwrap();
+        let expected = rest.strip_suffix("end\n").unwrap();
+        let fixture = match name {
+            "zero_position_hp" => "equipment_zero",
+            "bias_only" => "bias",
+            _ => "equipment",
+        };
+        let source = convbin::Bytes(convbin::rtcm_station_case(fixture));
+        let mut options = convbin::run_options(304);
+        options.rtcm_time = Some(legacy_time());
+        let fields = &mut options.header;
+        match name {
+            "all_empty" | "station_height" | "bias_only" => {}
+            "marker_name" => fields.marker_name = "CUSTOM".into(),
+            "marker_number" => fields.marker_number = "NUMBER".into(),
+            "marker_type" => fields.marker_type = "GEODETIC".into(),
+            "observer" => fields.observer = "OBSERVER".into(),
+            "observer_agency" => {
+                fields.observer = "OBSERVER".into();
+                fields.agency = "AGENCY".into();
+            }
+            "receiver_serial" => fields.receiver[0] = "SERIAL".into(),
+            "receiver_all" => fields.receiver = ["SERIAL", "TYPE", "VERSION"].map(String::from),
+            "antenna_serial" => fields.antenna[0] = "SERIAL".into(),
+            "antenna_third" => fields.antenna = ["SERIAL", "TYPE", "7"].map(String::from),
+            "antenna_repeat" => fields.antenna = ["REPLACED", "TYPE", "7"].map(String::from),
+            "station_over_hp" | "zero_position_hp" => {
+                fields.approx_position = Some([1.0, 2.0, 3.0])
+            }
+            "option_delta" => fields.antenna_delta = [1.0, 2.0, 3.0],
+            _ => panic!("unknown stored station option case"),
+        }
+        let result =
+            convbin::written_files_of(&[&source], InputFormat::Rtcm3, &options, &[], false);
+        assert_eq!(
+            convbin::rtcm_station_extract(&result.observation),
+            expected,
+            "{name}: exact C header/event fields"
+        );
+    }
+}
+
+#[test]
+fn public_rtcm_files_equal_c() {
+    for (name, version, reference) in [
+        ("testglo", 304, legacy_time()),
+        ("testglo", 211, legacy_time()),
+        (
+            "GMSD7_20121014",
+            304,
+            Time::from_calendar(common::GMSD7_START_TIME).unwrap(),
+        ),
+        (
+            "GMSD7_20121014",
+            211,
+            Time::from_calendar(common::GMSD7_START_TIME).unwrap(),
+        ),
+        (
+            "GMSD7_20121014_bdt",
+            304,
+            Time::from_calendar(common::GMSD7_START_TIME).unwrap(),
+        ),
+    ] {
+        let relative = format!("rtcm/{name}.rtcm3");
+        let input = convbin::FileInput {
+            name: format!("testdata/{relative}"),
+            path: common::testdata(&relative),
+        };
+        let mut options = convbin::run_options(version);
+        options.rtcm_time = Some(reference);
+        let kinds = if version == 211 {
+            vec![NavFileKind::Mixed, NavFileKind::Glonass]
+        } else {
+            vec![NavFileKind::Mixed]
+        };
+        let result =
+            convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &kinds, false);
+        let stored = convbin::stored_text(&format!("{name}_{version}.obs"));
+        assert_eq!(
+            convbin::obs_file_difference(&result.observation, &stored),
+            None,
+            "{name} {version}"
+        );
+        let inventory = convbin::rtcm_reference_entry(&format!("{name}_{version}.obs"));
+        assert_eq!(inventory["present"], "1", "C retains observation output");
+        if inventory["records"] != "0" {
+            assert_eq!(
+                result.counts.observation,
+                inventory["records"].parse::<usize>().unwrap(),
+                "C epoch inventory"
+            );
+        }
+        for (index, extension) in if version == 211 {
+            vec!["nav", "gnav"]
+        } else {
+            vec!["nav"]
+        }
+        .into_iter()
+        .enumerate()
+        {
+            let stored = convbin::stored_text(&format!("{name}_{version}.{extension}"));
+            assert_eq!(
+                convbin::nav_file_difference(&result.navigation[index], &stored),
+                None,
+                "{name} {version} {extension}"
+            );
+            let inventory = convbin::rtcm_reference_entry(&format!("{name}_{version}.{extension}"));
+            assert_eq!(
+                result.counts.navigation[index],
+                inventory["records"].parse::<usize>().unwrap(),
+                "C navigation inventory"
+            );
+        }
+        if name == "GMSD7_20121014" && version == 211 {
+            assert!(
+                stored
+                    .lines()
+                    .last()
+                    .unwrap()
+                    .ends_with("END OF HEADER       "),
+                "C header-only output ends at header"
+            );
+            assert_eq!(
+                convbin::header_value(&result.observation, "# / TYPES OF OBSERV")
+                    .unwrap()
+                    .trim(),
+                "0",
+                "C zero observation types"
+            );
+            assert_eq!(
+                result.counts.observation, 257,
+                "C reported O count differs from serialized records"
+            );
+        }
+    }
+}
+
+#[test]
+fn channel_sources_equal_c() {
+    for (name, slots) in [
+        ("testglo_head_no1020", vec![]),
+        ("testglo_head_with1020", vec![(8, 0)]),
+        (
+            "GMSD7_bdt_head_no_fcn",
+            vec![(13, 0), (14, 0), (15, 0), (17, 0), (18, 0), (24, 0)],
+        ),
+    ] {
+        let relative = format!("rtcm/{name}.rtcm3");
+        let input = convbin::FileInput {
+            name: format!("testdata/{relative}"),
+            path: common::testdata(&relative),
+        };
+        let mut options = convbin::run_options(304);
+        options.rtcm_time = Some(if name.starts_with("GMSD") {
+            Time::from_calendar(common::GMSD7_START_TIME).unwrap()
+        } else {
+            legacy_time()
+        });
+        options.glonass_channels = slots;
+        let result = convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &[], false);
+        let stored = convbin::stored_text(&format!("{name}_304.obs"));
+        convbin::assert_same_text(name, &result.observation, &stored);
+    }
+}
+
+#[test]
+fn header_rewrite_difference_is_bounded() {
+    let input = convbin::FileInput {
+        name: "testdata/rtcm/testglo_head_no1020.rtcm3".into(),
+        path: common::testdata("rtcm/testglo_head_no1020.rtcm3"),
+    };
+    let mut options = convbin::run_options(304);
+    options.rtcm_time = Some(legacy_time());
+    options.glonass_channels = (1..=9).map(|slot| (slot, 0)).collect();
+    let result = convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &[], false);
+    let clean = convbin::stored_text("testglo_header_shrink_control_304.obs");
+    let raw = convbin::stored_text("testglo_header_shrink_raw_304.obs");
+    convbin::assert_same_text("clean final header", &result.observation, &clean);
+    let body = convbin::observation_body(&clean).unwrap();
+    let broken = convbin::observation_body(&raw).unwrap();
+    assert_eq!(clean.len() - body.len(), 2025, "measured C header end");
+    assert_eq!(&broken[..81], format!("{:60}END OF HEADER{:7}\n", "", ""));
+    assert_eq!(
+        &broken[81..],
+        body,
+        "full C bodies equal after precise stale span"
+    );
+}
+
+#[test]
+fn slot_provenance_reaches_rinex_and_slips() {
+    let input = convbin::FileInput {
+        name: "testdata/rtcm/GMSD7_20121014_bdt.rtcm3".into(),
+        path: common::testdata("rtcm/GMSD7_20121014_bdt.rtcm3"),
+    };
+    for (version, receiver, stored) in [
+        (211, "", "GMSD7_20121014_bdt_head_211.obs"),
+        (211, "-GL2X -RL1P", "GMSD7_20121014_bdt_head_codes_211.obs"),
+        (304, "-INVPRR", "GMSD7_20121014_bdt_head_invprr_304.obs"),
+    ] {
+        let mut options = convbin::run_options(version);
+        options.rtcm_time = Some(Time::from_calendar(common::GMSD7_START_TIME).unwrap());
+        options.end = Some(options.rtcm_time.unwrap() + 9.0);
+        options.receiver_options = receiver.into();
+        let result = convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &[], false);
+        assert_eq!(
+            convbin::obs_file_difference(&result.observation, &convbin::stored_text(stored)),
+            None,
+            "{receiver}"
+        );
+    }
+    for (case, receiver) in [
+        ("default", ""),
+        ("code_options", "-GL2X -RL1P"),
+        ("absent_code", "-GL1W"),
+    ] {
+        let input = convbin::FileInput {
+            name: "input.rtcm3".into(),
+            path: input.path.clone(),
+        };
+        let mut options = convbin::run_options(304);
+        options.rtcm_time = Some(Time::from_calendar(common::GMSD7_START_TIME).unwrap());
+        options.receiver_options = receiver.into();
+        let scan =
+            rtklib2_formats::convert::scan::scan(&[&input], InputFormat::Rtcm3, &options).unwrap();
+        let mut written = String::new();
+        rtklib2_formats::rinex::write_obs_header(&mut written, &scan.obs_header).unwrap();
+        convbin::assert_c_header(
+            case,
+            &written,
+            &convbin::stored_text(&format!("decoder_slots/{case}/native-header.txt")),
+        );
+    }
+}
+
+#[test]
+fn input_call_boundaries_equal_c() {
+    for row in convbin::rtcm_case_rows("rtcm3_input_call_cases.tsv") {
+        if row["kind"] != "rule" {
+            continue;
+        }
+        struct Input(String, Vec<u8>);
+        impl rtklib2_formats::convert::options::ConvertInput for Input {
+            fn name(&self) -> &str {
+                &self.0
+            }
+            fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+                Ok(Box::new(self.1.as_slice()))
+            }
+        }
+        let values: Vec<_> = convbin::rtcm_input_call_inputs(&row["case"])
+            .into_iter()
+            .map(|(name, bytes)| Input(name, bytes))
+            .collect();
+        let inputs: Vec<&dyn rtklib2_formats::convert::options::ConvertInput> =
+            values.iter().map(|value| value as _).collect();
+        let mut options = convbin::run_options(304);
+        options.rtcm_time = Some(convbin::rtcm_case_time("2009/12/18 23:06:30"));
+        let scan =
+            rtklib2_formats::convert::scan::scan(&inputs, InputFormat::Rtcm3, &options).unwrap();
+        assert_eq!(
+            scan.first_time(),
+            Some(convbin::rtcm_case_time(&row["first_stream_gpst"])),
+            "{}: C first call",
+            row["case"]
+        );
+        let result = convbin::written_files_of(&inputs, InputFormat::Rtcm3, &options, &[], false);
+        if row["present"] == "0" {
+            assert_eq!(result.counts.observation, 0);
+            continue;
+        }
+        assert_eq!(
+            convbin::observation_body(&result.observation).unwrap(),
+            convbin::rtcm_case_body(&row["body_sha256"]),
+            "{}: exact C body",
+            row["case"]
+        );
+        let comments: Vec<_> = scan
+            .obs_header
+            .comments
+            .iter()
+            .filter_map(|line| line.strip_prefix("log: "))
+            .collect();
+        assert_eq!(
+            comments.join(","),
+            row["replay_open"],
+            "{}: C mask",
+            row["case"]
+        );
+    }
+}
+
+#[test]
+fn missing_reference_is_rejected_before_input_open() {
+    use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions};
+    struct Closed(std::cell::Cell<usize>);
+    impl ConvertInput for Closed {
+        fn name(&self) -> &str {
+            "closed.rtcm3"
+        }
+        fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+            self.0.set(self.0.get() + 1);
+            Err(std::io::Error::other("test open error"))
+        }
+    }
+    let input = Closed(std::cell::Cell::new(0));
+    let mut options = ConvertOptions::default();
+    let error =
+        rtklib2_formats::convert::scan::scan(&[&input], InputFormat::Rtcm3, &options).unwrap_err();
+    assert!(matches!(
+        error,
+        rtklib2_formats::Error::Rtcm3 {
+            number: 0,
+            reason: "no time for RTCM 3 data: give -tr"
+        }
+    ));
+    assert_eq!(input.0.get(), 0);
+    options.rtcm_time = Some(legacy_time());
+    assert!(matches!(
+        rtklib2_formats::convert::scan::scan(&[&input], InputFormat::Rtcm3, &options),
+        Err(rtklib2_formats::Error::Io(_))
+    ));
+    assert_eq!(input.0.get(), 1);
+}
+
+#[test]
+fn stored_body_pack_has_checked_bounds_and_unique_keys() {
+    let key = "a".repeat(64);
+    let valid = format!("body_sha256\tbytes\n{key}\t7\nsample\n");
+    assert_eq!(
+        convbin::parse_rtcm_case_bodies(&valid).unwrap()[key.as_str()],
+        "sample\n"
+    );
+    for broken in [
+        valid[..valid.len() - 1].to_owned(),
+        format!("{valid}{key}\t7\nsample\n"),
+        format!("{valid}tail"),
+        format!("body_sha256\tbytes\n{key}\t999999999999999999999999999\n"),
+    ] {
+        assert!(convbin::parse_rtcm_case_bodies(&broken).is_none());
+    }
+}
+
+#[test]
+fn canonical_rtcm_inventory_keeps_present_and_absent_artifacts() {
+    let rows = convbin::rtcm_case_rows("convert_rtcm3_manifest.tsv");
+    assert_eq!(rows.len(), 46, "canonical C inventory");
+    let root = common::testdata("").parent().unwrap().to_path_buf();
+    let mut keys = std::collections::BTreeSet::new();
+    let mut absent = 0;
+    for row in rows {
+        assert!(keys.insert((
+            row["case"].clone(),
+            row["kind"].clone(),
+            row["path"].clone()
+        )));
+        let file = root.join(&row["path"]);
+        if row["present"] == "0" {
+            absent += 1;
+            assert!(!file.exists());
+            assert_eq!(
+                (&row["bytes"], &row["sha256"], &row["records"]),
+                (&"0".into(), &"-".into(), &"0".into())
+            );
+        } else {
+            assert_eq!(row["present"], "1");
+            assert_eq!(
+                std::fs::metadata(file).unwrap().len(),
+                row["bytes"].parse::<u64>().unwrap(),
+                "C artifact byte size"
+            );
+            assert_eq!(row["sha256"].len(), 64);
+        }
+    }
+    assert_eq!(absent, 1, "unreached C station fallback stays absent");
+}

@@ -3857,11 +3857,12 @@ pub struct Written {
 /// SBAS message log when `with_log` is set.
 pub fn written_files_of(
     inputs: &[&dyn ConvertInput],
+    format: InputFormat,
     options: &ConvertOptions,
     kinds: &[NavFileKind],
     with_log: bool,
 ) -> Written {
-    let result = scan(inputs, InputFormat::Ubx, options).expect("scan");
+    let result = scan(inputs, format, options).expect("scan");
     let mut obs = Vec::new();
     let mut navs: Vec<Vec<u8>> = kinds.iter().map(|_| Vec::new()).collect();
     let mut sbas_log = Vec::new();
@@ -4044,15 +4045,310 @@ fn records_304<'a>(lines: &[&'a str]) -> Option<Vec<(bool, Vec<&'a str>)>> {
 
 /// Lines of RINEX text, without empty piece after last LF, split at header end:
 /// header lines (with `END OF HEADER`) and rest.
+pub fn observation_body(text: &str) -> Option<&str> {
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        offset += line.len();
+        if line
+            .get(LABEL_AT..)
+            .is_some_and(|rest| rest.starts_with(END_LABEL))
+        {
+            return text.get(offset..);
+        }
+    }
+    None
+}
+
 fn header_and_records(text: &str) -> Option<(Vec<&str>, Vec<&str>)> {
+    let body = observation_body(text)?;
     let mut lines: Vec<&str> = text.split('\n').collect();
     lines.pop();
-    let end = lines.iter().position(|line| {
-        line.get(LABEL_AT..)
-            .is_some_and(|rest| rest.starts_with(END_LABEL))
-    })? + 1;
+    let end = lines.len().checked_sub(body.lines().count())?;
     let records = lines.split_off(end);
     Some((lines, records))
+}
+
+/// Strict length-framed C bodies. Keys are opaque selectors, never computed from port.
+pub fn parse_rtcm_case_bodies(text: &str) -> Option<BTreeMap<&str, &str>> {
+    let prefix = "body_sha256\tbytes\n";
+    let mut cursor = text.strip_prefix(prefix).map(|_| prefix.len())?;
+    let mut previous = "";
+    let mut values = BTreeMap::new();
+    while cursor < text.len() {
+        let end = cursor.checked_add(text.get(cursor..)?.find('\n')?)?;
+        let (key, count) = text.get(cursor..end)?.split_once('\t')?;
+        if key.len() != 64
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || key <= previous
+            || count.is_empty()
+            || !count.bytes().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let count = count.parse::<usize>().ok()?;
+        cursor = end.checked_add(1)?;
+        let end = cursor.checked_add(count)?;
+        let body = text.get(cursor..end)?;
+        if count == 0 || !body.ends_with('\n') {
+            return None;
+        }
+        values.insert(key, body);
+        previous = key;
+        cursor = end;
+    }
+    Some(values)
+}
+
+/// Exact C bytes selected by body_sha256 in converter time/input tables.
+pub fn rtcm_case_body(key: &str) -> String {
+    if key == "2ebfe13b0e2f4f81fcf1cfa0c5d533fa4d47bcd9383045e8fcced2d79966a0bb" {
+        return observation_body(&stored_text("testglo_head_no1020_304.obs"))
+            .unwrap()
+            .to_owned();
+    }
+    let text = stored_text("rtcm3_case_bodies.txt");
+    let values = parse_rtcm_case_bodies(&text).expect("strict C body artifact");
+    assert_eq!(values.len(), 9, "stored body block count");
+    values.get(key).expect("stored C body key").to_string()
+}
+
+/// C table rows by field name; keeps one parser for both library and command tests.
+pub fn rtcm_case_rows(name: &str) -> Vec<BTreeMap<String, String>> {
+    let text = stored_text(name);
+    let mut lines = text.lines();
+    let fields: Vec<_> = lines.next().unwrap().split('\t').collect();
+    assert_eq!(fields.iter().collect::<BTreeSet<_>>().len(), fields.len());
+    lines
+        .map(|line| {
+            let values: Vec<_> = line.split('\t').collect();
+            assert_eq!(fields.len(), values.len(), "C table field count");
+            fields
+                .iter()
+                .zip(values)
+                .map(|(key, value)| (key.to_string(), value.to_owned()))
+                .collect()
+        })
+        .collect()
+}
+
+/// GPST/UTC calendar field text of the C tables; scale comes from named column.
+pub fn rtcm_case_time(text: &str) -> Time {
+    let fields: Vec<f64> = text
+        .split(['/', ' ', ':'])
+        .filter(|v| !v.is_empty())
+        .map(|v| v.parse().unwrap())
+        .collect();
+    Time::from_calendar(fields.try_into().unwrap()).unwrap()
+}
+
+/// Canonical C inventory entry for one reference path, including absence and counts.
+pub fn rtcm_reference_entry(name: &str) -> BTreeMap<String, String> {
+    let path = format!("testdata/reference/{name}");
+    rtcm_case_rows("convert_rtcm3_manifest.tsv")
+        .into_iter()
+        .find(|row| row["path"] == path)
+        .expect("reference inventory entry")
+}
+
+/// Byte recipes of stored C input-call table, using public legacy epoch unchanged.
+pub fn rtcm_input_call_inputs(case: &str) -> Vec<(String, Vec<u8>)> {
+    let bytes = crate::common::read_bytes("rtcm/testglo_head_no1020.rtcm3");
+    let frames = crate::common::read_rtcm3_frames(&bytes, 4096).0;
+    let first: Vec<_> = frames
+        .iter()
+        .filter(|frame| matches!(frame.number(), 1004 | 1012))
+        .take(2)
+        .map(|frame| frame.to_bytes())
+        .collect();
+    let epoch = first.concat();
+    let unknown = rtklib2_formats::rtcm3::Rtcm3Frame::from_payload(&[0xff, 0xf0])
+        .unwrap()
+        .to_bytes();
+    let mut payload = vec![0; 400];
+    payload[9..9 + epoch.len()].copy_from_slice(&epoch);
+    let mut outer = rtklib2_formats::rtcm3::Rtcm3Frame::from_payload(&payload)
+        .unwrap()
+        .to_bytes();
+    *outer.last_mut().unwrap() ^= 1;
+    let parts = match case {
+        "unknown_short" => vec![unknown],
+        "positive_before_budget" => vec![[unknown.repeat(10), epoch].concat()],
+        "partial_header_budget" => vec![[vec![0; 4095], epoch].concat()],
+        "partial_payload_budget" => vec![[vec![0; 4076], epoch].concat()],
+        "partial_crc_budget" => vec![[vec![0; 4096 - first[0].len() + 1], epoch].concat()],
+        "crc_rewind_budget" => vec![[vec![0; 3900], outer].concat()],
+        "false_mask_prefix" => vec![epoch[..5].to_vec(), epoch[5..].to_vec()],
+        "cross_file_bad_crc" => vec![outer[..32].to_vec(), outer[32..].to_vec()],
+        _ => panic!("unknown stored input case"),
+    };
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, bytes)| {
+            (
+                format!("part_{}.rtcm3", char::from(b'a' + index as u8)),
+                bytes,
+            )
+        })
+        .collect()
+}
+
+/// Controlled frame-field edit; frame owner rebuilds length and CRC.
+fn fixture_bits(bytes: &mut [u8], first: usize, width: usize, value: u64) {
+    assert!(width <= 64 && first + width <= bytes.len() * 8);
+    for bit in 0..width {
+        let at = first + bit;
+        let mask = 1 << (7 - at % 8);
+        bytes[at / 8] = (bytes[at / 8] & !mask) | (((value >> (width - 1 - bit)) as u8 & 1) * mask);
+    }
+}
+
+fn patched_rtcm(
+    frame: &rtklib2_formats::rtcm3::Rtcm3Frame,
+    fields: &[(usize, usize, u64)],
+) -> Vec<u8> {
+    let mut payload = frame.payload().to_vec();
+    for &(bit, width, value) in fields {
+        fixture_bits(&mut payload, bit - 24, width, value);
+    }
+    rtklib2_formats::rtcm3::Rtcm3Frame::from_payload(&payload)
+        .unwrap()
+        .to_bytes()
+}
+
+/// Station edge recipes of `commands.txt`; copied measurements, explicit metadata edits.
+pub fn rtcm_station_case(case: &str) -> Vec<u8> {
+    let frames = crate::common::read_rtcm3_frames(
+        &crate::common::read_bytes("rtcm/station_handover.rtcm3"),
+        4096,
+    )
+    .0;
+    let epochs: Vec<_> = frames
+        .iter()
+        .filter(|frame| matches!(frame.number(), 1004 | 1012))
+        .collect();
+    let stations: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame.number() == 1005)
+        .step_by(2)
+        .collect();
+    let equipment = crate::common::read_rtcm3_frames(
+        &crate::common::read_bytes("rtcm/str2str_station_a.rtcm3"),
+        4096,
+    )
+    .0
+    .into_iter()
+    .find(|frame| frame.number() == 1033)
+    .unwrap();
+    let bias = crate::common::read_rtcm3_frames(
+        &crate::common::read_bytes("rtcm/station_in_b.rtcm3"),
+        4096,
+    )
+    .0
+    .into_iter()
+    .find(|frame| frame.number() == 1230)
+    .unwrap();
+    let mut result = Vec::new();
+    for index in 0..6 {
+        let id = [1, 1, 2, 2, 1, 1][index];
+        let first = index % 2 == 0;
+        let mut metadata = Vec::new();
+        if case == "bias" {
+            metadata = patched_rtcm(&bias, &[(36, 12, id)]);
+        } else if matches!(case, "equipment" | "equipment_zero") {
+            let mut payload = stations[index / 2].payload().to_vec();
+            if case == "equipment_zero" {
+                for bit in [34, 74, 114] {
+                    fixture_bits(&mut payload, bit, 38, 0);
+                }
+            }
+            payload.resize(payload.len() + 2, 0);
+            fixture_bits(&mut payload, 0, 12, 1006);
+            fixture_bits(&mut payload, 152, 16, 12345);
+            metadata = rtklib2_formats::rtcm3::Rtcm3Frame::from_payload(&payload)
+                .unwrap()
+                .to_bytes();
+            metadata.extend(patched_rtcm(&equipment, &[(36, 12, id)]));
+        } else {
+            assert!(matches!(case, "empty" | "late"));
+        }
+        if first && case != "late" {
+            if case == "empty" {
+                result.extend(stations[index / 2].to_bytes());
+            } else {
+                result.extend(&metadata);
+            }
+        }
+        for frame in &epochs[index * 2..index * 2 + 2] {
+            if case == "empty" && index == 2 {
+                let mut payload = frame.payload()[..8].to_vec();
+                fixture_bits(
+                    &mut payload,
+                    if frame.number() == 1004 { 55 } else { 52 },
+                    5,
+                    0,
+                );
+                result.extend(
+                    rtklib2_formats::rtcm3::Rtcm3Frame::from_payload(&payload)
+                        .unwrap()
+                        .to_bytes(),
+                );
+            } else {
+                result.extend(frame.to_bytes());
+            }
+        }
+        if case == "late" {
+            if matches!(index, 0 | 2) {
+                result.extend(patched_rtcm(&bias, &[(36, 12, id)]));
+            }
+            if matches!(index, 1 | 4) {
+                result.extend(stations[index / 2].to_bytes());
+            }
+        } else if first {
+            if case == "empty" {
+                result.extend(stations[index / 2].to_bytes());
+            } else {
+                result.extend(&metadata);
+            }
+        }
+    }
+    result
+}
+
+/// Verbatim header field and site-event extracts, same selection as stored C recipe.
+pub fn rtcm_station_extract(text: &str) -> String {
+    let body = observation_body(text).unwrap();
+    let header = &text[..text.len() - body.len()];
+    let labels = [
+        "MARKER NAME",
+        "MARKER NUMBER",
+        "MARKER TYPE",
+        "OBSERVER / AGENCY",
+        "REC # / TYPE / VERS",
+        "ANT # / TYPE",
+        "APPROX POSITION XYZ",
+        "ANTENNA: DELTA H/E/N",
+    ];
+    let mut kept = String::new();
+    for line in header.split_inclusive('\n') {
+        if line
+            .get(60..)
+            .is_some_and(|label| labels.contains(&label.trim()))
+        {
+            kept.push_str(line);
+        }
+    }
+    let lines: Vec<_> = body.split_inclusive('\n').collect();
+    for (index, line) in lines.iter().enumerate() {
+        if *line == "                               3  6\n" {
+            for line in lines.get(index..index + 7).unwrap() {
+                kept.push_str(line);
+            }
+        }
+    }
+    kept
 }
 
 /// The 3.04 text `epochs` with the time mark records of the 3.04 text `marks` in their

@@ -73,7 +73,7 @@ mod obs;
 mod msm;
 mod options;
 
-pub use decoder::{Rtcm3Decoder, Rtcm3Output};
+pub use decoder::{Rtcm3Decoder, Rtcm3Output, Rtcm3Stats};
 pub use encoder::Rtcm3Encoder;
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
 pub use options::Rtcm3Options;
