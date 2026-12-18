@@ -263,7 +263,7 @@ impl<'a> InputStream<'a> {
             RawEvent::Epoch(_) => true,
             RawEvent::Navigation(_) => had_time,
             // C type 0 (src/rcv/ublox.c:1363): no stream time.
-            RawEvent::TimeMark(_) => false,
+            RawEvent::TimeMark(_) | RawEvent::Station(_) => false,
         };
         if events.iter().flatten().any(sets_time) {
             self.time = self.decoder.time();

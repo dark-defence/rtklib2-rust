@@ -363,6 +363,7 @@ pub fn write_rinex(
                     RawEvent::Navigation(event) => {
                         convert_navigation(options, &mut targets, current, &event)?;
                     }
+                    RawEvent::Station(_) => {}
                     RawEvent::TimeMark(mark) => {
                         // C `decode_timtm2`, `src/rcv/ublox.c:1346-1357`; also with no
                         // observation output, as `convobs` returns at

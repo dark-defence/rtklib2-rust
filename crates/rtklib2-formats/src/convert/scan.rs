@@ -256,7 +256,7 @@ fn collect(
                     RawEvent::TimeMark(mark) => {
                         collected.time_mark_pending = mark.falling_edge.is_some();
                     }
-                    RawEvent::Epoch(_) => {}
+                    RawEvent::Epoch(_) | RawEvent::Station(_) => {}
                 }
             }
             let stop = reached_end(time, options.end, options.tolerance);
@@ -535,7 +535,7 @@ fn approx_position(
                         changed |= convert_sbas(options, &mut [], None, &mut store.sbas, &message)?;
                     }
                     RawEvent::Navigation(event) => changed |= store.take(event),
-                    RawEvent::TimeMark(_) => {}
+                    RawEvent::TimeMark(_) | RawEvent::Station(_) => {}
                     RawEvent::Epoch(mut epoch) => {
                         if options.sort_satellites
                             && !epoch.satellites.is_empty()

@@ -186,7 +186,10 @@ pub struct ReaderStats {
 /// Known differences from C:
 ///
 /// - KD-RC1: after a wrong CRC the reader searches again from the byte after the 0xD3, as
-///   the C file reader does (`input_rtcm3f`, `src/rtcm.c:343-347`). The C stream reader
+///   the C file reader does when its rewind succeeds within the current input
+///   (`input_rtcm3f`, `src/rtcm.c:343-347`). A candidate spanning files can request a
+///   seek before the current file; C does not check that seek's return. Buffered
+///   recovery here makes no C parity claim for that case. The C stream reader
 ///   drops the whole frame (`src/rtcm.c:296-302`). A good frame inside the bytes of a false
 ///   start is not lost.
 /// - KD-RC2: a frame with a good CRC and a payload under 2 bytes (for example the

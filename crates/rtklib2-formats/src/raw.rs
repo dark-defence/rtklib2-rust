@@ -1,7 +1,7 @@
 //! The events of a raw receiver decoder and the trait of such a decoder.
 //!
 //! A raw decoder takes the bytes of a log or of a stream of one receiver format and
-//! gives [`RawEvent`] values: observation epochs, navigation data and time marks. The
+//! gives [`RawEvent`] values: observation epochs, navigation data, stations and time marks. The
 //! session of `rtklib2-stream` uses it. So the routing from bytes to events has one owner
 //! per format. The first owner is [`UbxDecoder`](crate::ubx::decoder::UbxDecoder).
 //!
@@ -15,6 +15,7 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::Time;
 
 use crate::navmsg::NavEvent;
+use crate::rtcm3::StationInfo;
 
 /// One result of a raw decoder, in the order of the input.
 ///
@@ -31,6 +32,9 @@ pub enum RawEvent {
     Epoch(ObsEpoch),
     /// One result of a navigation message decoder.
     Navigation(NavEvent),
+    /// Station metadata after an RTCM station message (C type 5). This is not a
+    /// RINEX flag-5 time mark.
+    Station(StationInfo),
     /// One time mark message (UBX-TIM-TM2); it does not move the time of the decoder
     /// (C type 0).
     TimeMark(TimeMark),
@@ -66,8 +70,8 @@ pub trait RawDecoder {
     /// cleared. The result does not depend on how the stream is split into pieces.
     fn push_bytes(&mut self, bytes: &[u8], out: &mut Vec<RawEvent>);
 
-    /// The GLONASS frequency channel number (-7 to 6) that the receiver reported for a
-    /// satellite, or `None` when it reported none. The converter needs it for the header
-    /// line `GLONASS SLOT / FRQ #`.
+    /// GLONASS frequency channel reported for a satellite, or `None`. UBX reports
+    /// -7 to 6; RTCM legacy observations can report -7 to 24. This is the observation
+    /// table, before the converter header's ephemeris precedence.
     fn glonass_channel(&self, satellite: Satellite) -> Option<i32>;
 }
