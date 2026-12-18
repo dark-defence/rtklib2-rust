@@ -2248,6 +2248,10 @@ mod tests {
         gate: Option<(usize, Arc<Gate>)>,
         /// Each `read` waits until the gate is open.
         read_gate: Option<Arc<Gate>>,
+        serial_stop_read: bool,
+        read_clock: Option<(StopReadClock, VecDeque<Duration>)>,
+        fail_read_from: Option<usize>,
+        close_after_read: Option<usize>,
     }
 
     /// A gate that a test holds closed to make `write` wait.
@@ -2286,8 +2290,21 @@ mod tests {
     }
 
     impl ByteStream for TestStream {
+        fn supports_serial_stop_read(&self) -> bool {
+            self.serial_stop_read
+        }
+
         fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
-            self.probe.read_calls.fetch_add(1, Ordering::SeqCst);
+            let call = self.probe.read_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some((clock, steps)) = &mut self.read_clock {
+                clock.advance(steps.pop_front().unwrap_or_default());
+            }
+            if self.fail_read_from.is_some_and(|first| call >= first) {
+                return Err(std::io::Error::other("test read failure").into());
+            }
+            if self.close_after_read.is_some_and(|last| call >= last) {
+                *self.probe.state.lock().unwrap() = Some(StreamState::Closed);
+            }
             self.probe.events.lock().unwrap().push('r');
             self.probe.read_sizes.lock().unwrap().push(buffer.len());
             if let Some(gate) = &self.read_gate {
@@ -2364,6 +2381,10 @@ mod tests {
             panic_from: None,
             gate: None,
             read_gate: None,
+            serial_stop_read: false,
+            read_clock: None,
+            fail_read_from: None,
+            close_after_read: None,
         };
         (stream, probe)
     }
@@ -4136,4 +4157,94 @@ mod tests {
         assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
         assert_eq!(lock(&worker.status).command_bytes_dropped, 6);
     }
+    #[derive(Clone)]
+    struct StopReadClock(Arc<Mutex<Instant>>);
+    impl StopReadClock {
+        fn new(time: Instant) -> Self {
+            Self(Arc::new(Mutex::new(time)))
+        }
+        fn advance(&self, duration: Duration) {
+            *self.0.lock().unwrap() += duration;
+        }
+    }
+    impl ControlClock for StopReadClock {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+        fn sleep(&mut self, _: Duration) {
+            panic!("stop receive does not sleep");
+        }
+    }
+
+    fn stop_read_input(
+        chunks: impl IntoIterator<Item = Vec<u8>>,
+        steps: impl IntoIterator<Item = Duration>,
+    ) -> (Worker, Arc<Probe>, StopReadClock) {
+        let (mut stream, probe) = test_stream();
+        let clock = StopReadClock::new(Instant::now());
+        stream.serial_stop_read = true;
+        stream.read_clock = Some((clock.clone(), steps.into_iter().collect()));
+        probe.give_all(chunks);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(clock.now(), WRITE_OUT_ROOM);
+        (Worker::new(boxed(stream), WINDOW, stop, true), probe, clock)
+    }
+
+    fn collect_stop_data(
+        queue: &Queue,
+        receiver: &Receiver<Work>,
+        stop: &Arc<StopSignal>,
+    ) -> (Worker, Arc<Probe>) {
+        let (stream, probe) = test_stream();
+        let mut worker = Worker::new(boxed(stream), WINDOW, Arc::clone(stop), false);
+        worker.status = Arc::clone(&queue.status);
+        for item in receiver.try_iter() {
+            worker.work(item);
+        }
+        (worker, probe)
+    }
+
+    #[test]
+    fn serial_stop_read_captures_split_input_until_no_data() {
+        // Opt-in policy: made-up ordinary chunks, split bytes, then no data.
+        let (mut input, probe, clock) = stop_read_input(
+            [b"other".to_vec(), b"la".to_vec(), b"ter".to_vec()],
+            [Duration::from_millis(1); 4],
+        );
+        let (output, received, _) = command_queue(QUEUE_BLOCKS);
+        let (log, logged, _) = command_queue(QUEUE_BLOCKS);
+        let log = Some(log);
+        let mut buffer = [0; 32];
+        finish_stop_commands(
+            &mut input,
+            std::slice::from_ref(&output),
+            &log,
+            &mut buffer,
+            &clock,
+        );
+        let (out, out_probe) = collect_stop_data(&output, &received, &input.stop);
+        let (log_worker, log_probe) =
+            collect_stop_data(log.as_ref().unwrap(), &logged, &input.stop);
+        assert_eq!(out_probe.written(), b"otherlater");
+        assert_eq!(log_probe.written(), b"otherlater");
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(input.counter.read_bytes, 10);
+        assert_eq!(lock(&out.status).bytes_written, 10);
+        assert_eq!(lock(&log_worker.status).bytes_written, 10);
+        assert_eq!(lock(&log_worker.status).command_bytes_written, 0);
+        assert_eq!(lock(&input.status).command_bytes_written, 1);
+        assert_eq!(lock(&input.status).command_bytes_dropped, 0);
+        assert!(input.stop.draining());
+        drop(out);
+        drop(log_worker);
+        drop(input);
+        assert!(probe.dropped.load(Ordering::SeqCst));
+        assert!(out_probe.dropped.load(Ordering::SeqCst));
+        assert!(log_probe.dropped.load(Ordering::SeqCst));
+    }
+
 }
