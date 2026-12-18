@@ -229,6 +229,35 @@ mod tests {
     }
 
     #[test]
+    fn rtcm_half_cycles_keep_holes_and_equal_code_slots_separate() {
+        let mut lists = HalfCycles::default();
+        let item = |slot, lli| {
+            let mut item = signal(Code::L1C, Some(1000.0), lli);
+            item.source_slot = Some(slot);
+            item
+        };
+        let satellite = |lli| SatObs {
+            satellite: gps(5),
+            signals: vec![item(4, lli)],
+        };
+        lists.update(InputFormat::Rtcm3, at(1.0), &satellite(LLI_HALFC));
+        lists.update(InputFormat::Rtcm3, at(2.0), &satellite(LLI_HALFA));
+        let mut epoch = ObsEpoch {
+            time: at(1.0),
+            satellites: vec![SatObs {
+                satellite: gps(5),
+                signals: vec![item(4, LLI_HALFC), item(0, LLI_HALFC)],
+            }],
+            code_selection: None,
+        };
+        lists.resolve(InputFormat::Rtcm3, &mut epoch);
+        assert_eq!(epoch.satellites[0].signals[0].phase, Some(1000.5));
+        assert_eq!(epoch.satellites[0].signals[0].lli, 0);
+        assert_eq!(epoch.satellites[0].signals[1].phase, Some(1000.0));
+        assert_eq!(epoch.satellites[0].signals[1].lli, LLI_HALFC);
+    }
+
+    #[test]
     fn a_true_slip_ends_the_open_span() {
         let mut lists = HalfCycles::default();
         let phase = Some(1000.0);

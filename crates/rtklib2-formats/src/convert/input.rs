@@ -631,45 +631,83 @@ pub(crate) mod tests {
     fn rtcm_crc_rewind_does_not_slide_budget_through_queued_data() {
         let options = ConvertOptions::default();
         let frame = station_frame();
-        let mut payload = [vec![0x3f, 0x50], frame.clone(), vec![0; 500]].concat();
+        let payload = [vec![0x3f, 0x50], frame.clone(), vec![0; 500]].concat();
         let mut outer = Rtcm3Frame::from_payload(&payload).unwrap().to_bytes();
         *outer.last_mut().unwrap() ^= 1;
         let inner_end = 4000 + 3 + 2 + frame.len();
         let third_end = inner_end + 4096;
         let unknown = Rtcm3Frame::from_payload(&[0x3f, 0x50]).unwrap().to_bytes();
-        payload = [vec![0; 4000], outer, unknown].concat();
-        payload.resize(third_end - 1, 0);
-        payload.extend(&frame);
-        payload.resize(9000, 0);
-        let input = Bytes(payload);
-        let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
-        stream.open(&input, 0, 0).unwrap();
-        assert!(stream.next().unwrap().unwrap().is_empty());
-        assert_eq!(
-            stream.next().unwrap().unwrap().len(),
-            1,
-            "inner positive after rewind"
-        );
-        assert!(
-            stream.next().unwrap().unwrap().is_empty(),
-            "fixed target inside queued header"
-        );
-        let InputState::Rtcm3 { cursor, reader, .. } = &stream.state else {
-            panic!("format")
-        };
-        assert_eq!(*cursor, third_end as u64);
-        assert_eq!(
-            reader.stats().frames,
-            2,
-            "queued next frame still undecoded"
-        );
-        assert_eq!(stream.next().unwrap().unwrap().len(), 1);
-        let InputState::Rtcm3 { cursor, reader, .. } = &mut stream.state else {
-            panic!("format")
-        };
-        assert_eq!(reader.stats().bad_crc, 1);
-        *cursor = u64::MAX;
-        assert!(stream.next().is_err(), "checked call target");
+        for prefix in [0, 1, 8, frame.len() - 1] {
+            let mut payload = [vec![0; 4000], outer.clone(), unknown.clone()].concat();
+            payload.resize(
+                if prefix == 0 {
+                    third_end + 10
+                } else {
+                    third_end - prefix
+                },
+                0,
+            );
+            payload.extend(&frame);
+            payload.resize(9000, 0);
+            let input = Bytes(payload);
+            let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+            stream.open(&input, 0, 0).unwrap();
+            assert!(stream.next().unwrap().unwrap().is_empty());
+            assert_eq!(
+                stream.next().unwrap().unwrap().len(),
+                1,
+                "inner positive after rewind"
+            );
+            assert!(
+                stream.next().unwrap().unwrap().is_empty(),
+                "fixed target inside queued noise/header/payload/CRC"
+            );
+            let InputState::Rtcm3 { cursor, reader, .. } = &stream.state else {
+                panic!("format")
+            };
+            assert_eq!(*cursor, third_end as u64);
+            assert_eq!(
+                reader.stats().frames,
+                2,
+                "queued next frame still undecoded"
+            );
+            assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+            let InputState::Rtcm3 { cursor, reader, .. } = &mut stream.state else {
+                panic!("format")
+            };
+            assert_eq!(reader.stats().bad_crc, 1);
+            *cursor = u64::MAX;
+            assert!(stream.next().is_err(), "checked call target");
+        }
+    }
+
+    #[test]
+    fn cross_file_crc_recovery_holds_buffer_contract_without_seek_parity() {
+        // Controlled corruption, no C failed-seek oracle. Retained prefix can
+        // precede current source; only reader recovery and bounded I/O checked.
+        let frame = station_frame();
+        let mut payload = vec![0; 400];
+        payload[9..9 + frame.len()].copy_from_slice(&frame);
+        let mut outer = Rtcm3Frame::from_payload(&payload).unwrap().to_bytes();
+        *outer.last_mut().unwrap() ^= 1;
+        let options = ConvertOptions::default();
+        for chunk in [1, READ_CHUNK_BYTES] {
+            let first = read_input(outer[..32].to_vec(), chunk);
+            let tail = read_input(outer[32..].to_vec(), chunk);
+            let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+            stream.open(&first, 0, 0).unwrap();
+            assert!(stream.next().unwrap().is_none());
+            stream.close();
+            stream.open(&tail, 1, 0).unwrap();
+            assert_eq!(stream.next().unwrap().unwrap().len(), 1);
+            assert!(stream.next().unwrap().is_none());
+            let InputState::Rtcm3 { reader, .. } = &stream.state else {
+                panic!("format")
+            };
+            assert_eq!(reader.stats().bad_crc, 1);
+            assert_eq!(reader.stats().frames, 1);
+            assert_eq!(stream.pushed, outer.len() as u64);
+        }
     }
 
     #[test]

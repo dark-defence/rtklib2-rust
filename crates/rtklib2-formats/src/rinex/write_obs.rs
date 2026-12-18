@@ -1124,6 +1124,23 @@ fn write_epoch_line(
 mod tests {
     use super::*;
 
+    #[test]
+    fn missing_station_segment_keeps_c_short_event_form() {
+        // Source rule only: src/convrnx.c:952-956. No stored C input reaches
+        // missing segment; declared count remains six with two body lines.
+        for (version, width) in [(211, 28), (304, 31)] {
+            let mut text = String::new();
+            write_obs_station_event(&mut text, version, None, 7).unwrap();
+            assert_eq!(
+                text,
+                format!(
+                    "{:width$}3  6\n{:<60}{:<20}\n0007{:56}{:<20}\n",
+                    "", "EVENT: NEW SITE OCCUPATION", "COMMENT", "", "MARKER NAME"
+                )
+            );
+        }
+    }
+
     /// By hand from `src/rinex.c:192-198` (`sat2code`) with `MINPRNQZS` 193
     /// (`src/rtklib.h:195`) and SBAS offset 100 (`src/rinex.c:195`). Row: system, C PRN,
     /// id that format of its line gives.

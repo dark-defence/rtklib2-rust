@@ -372,4 +372,24 @@ mod tests {
         assert!(decoder.decode_frame(&short).is_err());
         assert_eq!(decoder.stats().bad_messages, 1, "direct errors stay typed");
     }
+
+    #[test]
+    fn byte_adapter_counts_missing_time_without_clock_fallback() {
+        let mut payload = [0; 8];
+        set_bitu(&mut payload, 0, 12, 1001).unwrap();
+        let frame = Rtcm3Frame::from_payload(&payload).unwrap();
+        let mut decoder = Rtcm3Decoder::new();
+        assert!(matches!(
+            decoder.decode_frame(&frame),
+            Err(Error::Rtcm3 {
+                reason: REASON_NO_TIME,
+                ..
+            })
+        ));
+        let mut events = Vec::new();
+        decoder.push_bytes(&frame.to_bytes(), &mut events);
+        assert_eq!(decoder.stats().bad_messages, 1);
+        assert!(events.is_empty());
+        assert!(decoder.time().is_none());
+    }
 }

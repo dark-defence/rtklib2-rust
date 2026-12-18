@@ -178,7 +178,7 @@ mod tests {
         // zero delta, so this direct mapping check claims no recorded delta case.
         let station = StationInfo {
             antenna_descriptor: "TYPE".into(),
-            position: [6_378_137.0, 0.0, 0.0],
+            position: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
             delta_type: DeltaType::Xyz,
             delta: [1.0, 2.0, 3.0],
             antenna_height: 9.0,
