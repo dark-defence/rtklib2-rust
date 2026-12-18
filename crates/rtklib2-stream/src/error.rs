@@ -126,7 +126,7 @@ pub enum Error {
     CommandConfig(&'static str),
     /// Cancelled, expired, failed or short command batch. Holds fixed reason only.
     CommandExecution(&'static str),
-    /// Invalid active input GGA request. Holds fixed field and reason, never values.
+    /// Invalid active GGA request. Holds fixed field and reason, never values.
     InvalidNmeaRequest {
         /// Invalid field: `cycle` or `position`.
         field: &'static str,

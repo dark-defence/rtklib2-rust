@@ -368,7 +368,7 @@ pub struct StreamStatus {
     pub state: StreamState,
     /// Bytes read from the stream (C `inb`; KD-SV5).
     pub bytes_read: u64,
-    /// Data bytes taken in `write` (KD-SV5). C `outb` also includes command bytes;
+    /// Data bytes taken in `write` (KD-SV5). C `outb` also includes control bytes;
     /// compare its total with `bytes_written + command_bytes_written`.
     pub bytes_written: u64,
     /// Bits per second: of the read bytes for the input, of the written bytes for an
@@ -388,7 +388,7 @@ pub struct StreamStatus {
     pub command_bytes_written: u64,
     /// Intended control bytes not taken, counted once per batch or GGA attempt.
     pub command_bytes_dropped: u64,
-    /// First command error; never contains command payload.
+    /// First control error; never contains command or GGA payload.
     pub command_error: Option<String>,
     /// Last status text of the stream.
     pub message: Option<String>,
@@ -2462,13 +2462,15 @@ mod tests {
         Half,
     }
 
+    type WriteHook = Box<dyn FnMut(&[u8]) + Send>;
+
     struct TestStream {
         probe: Arc<Probe>,
         state: StreamState,
         message: Option<String>,
         take: Take,
         takes: VecDeque<Take>,
-        write_hook: Option<Box<dyn FnMut(&[u8]) + Send>>,
+        write_hook: Option<WriteHook>,
         fail_write: bool,
         /// `write` call number `k` and later panic.
         panic_from: Option<usize>,
