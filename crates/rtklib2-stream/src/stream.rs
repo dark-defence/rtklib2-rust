@@ -236,6 +236,15 @@ pub trait ByteStream: Send {
     /// `Err` the stream has failed, as for `read`.
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Error>;
 
+    /// Change host baud rate. Nonserial streams do nothing; the command sender
+    /// still applies its BRATE wait (KD-CM3 of [`crate::command`]).
+    ///
+    /// # Errors
+    /// Serial configuration errors follow the permanent stream failure contract.
+    fn set_baud_rate(&mut self, _baud_rate: u32) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// State of the stream. [`StreamState::Active`] when data moved in the last 200
     /// ms.
     fn state(&self) -> StreamState;
@@ -626,6 +635,13 @@ impl SerialStream {
 }
 
 impl ByteStream for SerialStream {
+    fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), Error> {
+        self.failure.check()?;
+        self.port
+            .set_baud_rate(baud_rate)
+            .map_err(|error| self.failure.keep(error))
+    }
+
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         self.failure.check()?;
         match self.port.read(buffer) {

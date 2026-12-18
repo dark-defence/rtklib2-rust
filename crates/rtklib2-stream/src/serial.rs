@@ -234,6 +234,18 @@ impl SerialPort {
         })
     }
 
+    /// Change only host baud rate, keeping frame, flow and timeouts. No buffers
+    /// discarded (KD-CM3 of [`crate::command`]).
+    ///
+    /// # Errors
+    /// [`Error::Io`] when the port refuses the new configuration.
+    pub fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), Error> {
+        let mut settings = self.inner.get_configuration()?;
+        settings.set_baud_rate(baud_rate)?;
+        self.inner.set_configuration(&settings)?;
+        Ok(())
+    }
+
     /// Reads bytes into `buffer` and returns how many were read.
     ///
     /// - `Ok(n)` with `n > 0`: data.
@@ -418,6 +430,32 @@ mod tests {
             let ours =
                 SerialPort::open(&path, &SerialSettings::default()).expect("open of the pty path");
             (a, b, ours)
+        }
+
+        #[test]
+        fn pty_baud_change_keeps_frame_flow_and_timeouts() {
+            let (_a, _b, mut ours) = open_pair();
+            let before = ours.inner.get_configuration().unwrap();
+            let read_timeout = ours.inner.get_read_timeout().unwrap();
+            let write_timeout = ours.inner.get_write_timeout().unwrap();
+            ours.set_baud_rate(9600).unwrap();
+            let after = ours.inner.get_configuration().unwrap();
+            assert_eq!(after.get_baud_rate().unwrap(), 9600);
+            assert_eq!(
+                after.get_char_size().unwrap(),
+                before.get_char_size().unwrap()
+            );
+            assert_eq!(after.get_parity().unwrap(), before.get_parity().unwrap());
+            assert_eq!(
+                after.get_stop_bits().unwrap(),
+                before.get_stop_bits().unwrap()
+            );
+            assert_eq!(
+                after.get_flow_control().unwrap(),
+                before.get_flow_control().unwrap()
+            );
+            assert_eq!(ours.inner.get_read_timeout().unwrap(), read_timeout);
+            assert_eq!(ours.inner.get_write_timeout().unwrap(), write_timeout);
         }
 
         #[test]
