@@ -2358,3 +2358,185 @@ fn ubx_ignores_rtcm_reference_time() {
         &["input.ubx"],
     );
 }
+
+/// Built-command receiver options, using C runs o1 to o6 of section 23 in
+/// `commands.txt`. Full navigation or observation text remains the oracle.
+#[test]
+fn rtcm_receiver_options_equal_c() {
+    let dir = TempDir::new("rtcm-receiver-options");
+    let input = "testglo.rtcm3";
+    std::fs::write(dir.file(input), common::read_bytes("rtcm/testglo.rtcm3")).unwrap();
+    let (exit, _, stderr) = run_convbin(
+        &[
+            "-r",
+            "rtcm3",
+            "-tr",
+            "2009/12/18",
+            "23:07:00",
+            "-v",
+            "2.11",
+            "-od",
+            "-os",
+            "-oi",
+            "-ro",
+            "-EPHALL",
+            "-n",
+            "all.nav",
+            "-g",
+            "all.gnav",
+            input,
+        ],
+        &dir.0,
+    );
+    assert_eq!(exit, Some(0), "{stderr}");
+    for (option, name) in [("-n", "nav"), ("-g", "gnav")] {
+        assert_file_equals_c(
+            option,
+            &dir.file(&format!("all.{name}")),
+            &format!("testglo_211_ephall.{name}"),
+            &[input],
+        );
+    }
+    let input = "GMSD7_20121014_bdt.rtcm3";
+    std::fs::write(
+        dir.file(input),
+        common::read_bytes(&format!("rtcm/{input}")),
+    )
+    .unwrap();
+    for (version, receiver, stored) in [
+        (
+            "2.11",
+            "-GL2X -RL1P",
+            "GMSD7_20121014_bdt_head_codes_211.obs",
+        ),
+        ("3.04", "-INVPRR", "GMSD7_20121014_bdt_head_invprr_304.obs"),
+    ] {
+        let (exit, _, stderr) = run_convbin(
+            &[
+                "-r",
+                "rtcm3",
+                "-tr",
+                "2012/10/13",
+                "23:59:44",
+                "-te",
+                "2012/10/13",
+                "23:59:53",
+                "-v",
+                version,
+                "-od",
+                "-os",
+                "-oi",
+                "-ro",
+                receiver,
+                "-o",
+                "option.obs",
+                input,
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(0), "{receiver}: {stderr}");
+        assert_file_equals_c("-o", &dir.file("option.obs"), stored, &[input]);
+    }
+}
+
+/// The stored C lists of runs o2 and o3 retain satellite, time of clock, IODnav
+/// and data source. Parse the real command's navigation with the shared owner.
+#[test]
+fn rtcm_galileo_options_equal_c_lists() {
+    let dir = TempDir::new("rtcm-galileo-options");
+    std::fs::write(
+        dir.file("input.rtcm3"),
+        common::read_bytes("reference/rnx2rtcm_eph.rtcm3"),
+    )
+    .unwrap();
+    for (receiver, list) in [
+        ("-EPHALL -GALINAV", "rnx2rtcm_eph_inav_e.txt"),
+        ("-GALFNAV", "rnx2rtcm_eph_fnav_e.txt"),
+    ] {
+        let (exit, _, stderr) = run_convbin(
+            &[
+                "-r",
+                "rtcm3",
+                "-tr",
+                "2026/10/27",
+                "00:00:00",
+                "-ro",
+                receiver,
+                "-n",
+                "output.nav",
+                "input.rtcm3",
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(0), "{receiver}: {stderr}");
+        let written = std::fs::read_to_string(dir.file("output.nav")).unwrap();
+        let records = convbin::parse_nav_304(&written).unwrap().galileo;
+        let stored = convbin::stored_text(list);
+        let expected: Vec<_> = stored.lines().collect();
+        assert_eq!(records.len(), expected.len(), "C Galileo list count");
+        for (record, line) in records.iter().zip(expected) {
+            assert_eq!(line.len(), 61, "C list width");
+            assert_eq!(format!("E{:02}", record.prn), &line[..3]);
+            let toc: Vec<f64> = line[4..23]
+                .split_whitespace()
+                .map(|field| field.parse().unwrap())
+                .collect();
+            assert_eq!(record.toc.as_slice(), toc);
+            for (index, field) in [(3, &line[23..42]), (20, &line[42..61])] {
+                assert_eq!(
+                    record.values[index].value,
+                    convbin::parse_nav_value(field.trim()).unwrap().value,
+                    "C IODnav or data source"
+                );
+            }
+        }
+    }
+}
+
+/// C runs s1 and s2 in section 23: another station writes no observation file;
+/// accepting station 611 keeps the complete d1 observation body.
+#[test]
+fn rtcm_station_receiver_option_reaches_command() {
+    let dir = TempDir::new("rtcm-station-option");
+    std::fs::write(
+        dir.file("input.rtcm3"),
+        common::read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3"),
+    )
+    .unwrap();
+    for station in ["-STA=612", "-STA=611"] {
+        let (exit, _, stderr) = run_convbin(
+            &[
+                "-r",
+                "rtcm3",
+                "-tr",
+                "2012/10/13",
+                "23:59:44",
+                "-od",
+                "-os",
+                "-oi",
+                "-ro",
+                station,
+                "-o",
+                "station.obs",
+                "-n",
+                "station.nav",
+                "input.rtcm3",
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(0), "{station}: {stderr}");
+        assert!(dir.file("station.nav").is_file());
+        if station == "-STA=612" {
+            assert!(
+                !dir.file("station.obs").exists(),
+                "C s1 has no observations"
+            );
+        } else {
+            let written = std::fs::read_to_string(dir.file("station.obs")).unwrap();
+            assert_eq!(
+                convbin::observation_body(&written),
+                convbin::observation_body(&convbin::stored_text("GMSD7_20121014_bdt_304.obs"))
+            );
+        }
+    }
+}
