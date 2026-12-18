@@ -3819,4 +3819,67 @@ mod tests {
         );
         assert!(due_commands(config.commands[1].as_ref().unwrap(), 1, config.cycle).is_empty());
     }
+
+    #[test]
+    fn command_start_stop_preserves_data_and_log_sums() {
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let (log, log_probe) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.input.log = Some(path("file://log"));
+        config.commands = vec![
+            Some(command::parse_command_file("IN\n@\nENDIN").unwrap()),
+            Some(command::parse_command_file("OUT\n@\nENDOUT").unwrap()),
+        ];
+        input_probe.give(b"DATA");
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![Some(boxed(log)), None],
+        )
+        .unwrap();
+        wait_until("data and log", || {
+            output_probe.written() == b"OUT\r\nDATA" && log_probe.written() == b"DATA"
+        });
+        let status = server.stop();
+        assert_eq!(input_probe.written(), b"IN\r\nENDIN\r\n");
+        assert_eq!(output_probe.written(), b"OUT\r\nDATAENDOUT\r\n");
+        assert_eq!(log_probe.written(), b"DATA");
+        assert_eq!(status.streams[0].command_bytes_written, 11);
+        assert_eq!(status.streams[1].command_bytes_written, 13);
+        assert_sums(&status, None);
+        for probe in [&input_probe, &output_probe] {
+            let events = probe.events.lock().unwrap();
+            assert_eq!(&events[..2], "ww");
+        }
+    }
+
+    #[test]
+    fn command_full_fifo_preserves_data_before_stop_and_feedback() {
+        let (input, input_probe) = test_stream();
+        let (mut output, output_probe) = test_stream();
+        let gate = Gate::closed();
+        output.gate = Some((1, Arc::clone(&gate)));
+        let mut config = config("file://in", &[OUTPUT_TEXT]);
+        config.commands = vec![
+            None,
+            Some(command::parse_command_file("#\n@\nSTOP").unwrap()),
+        ];
+        let server = start_plain(config, input, vec![output]);
+        input_probe.give_all(blocks(1, QUEUE_BLOCKS + 2).0);
+        wait_until("full output", || {
+            input_probe.blocks_read.load(Ordering::SeqCst) == QUEUE_BLOCKS + 2
+        });
+        let stop = Arc::clone(&server.stop);
+        let handle = std::thread::spawn(move || server.stop());
+        wait_until("stop requested", || stop.is_set());
+        gate.open();
+        let status = handle.join().unwrap();
+        let mut expected = blocks(1, QUEUE_BLOCKS + 2).1;
+        expected.extend_from_slice(b"STOP\r\n");
+        assert_eq!(output_probe.written(), expected);
+        assert_eq!(status.streams[1].command_bytes_written, 6);
+        assert_sums(&status, None);
+    }
 }
