@@ -60,7 +60,7 @@ const NFREQ: usize = CodeSelection::FREQUENCY_INDEXES;
 const NEXOBS: usize = SLOTS - NFREQ;
 
 /// Signal ids of a message: the width of the signal mask (`src/rtcm3.c:2318-2321`).
-const SIGNAL_IDS: usize = 32;
+pub(super) const SIGNAL_IDS: usize = 32;
 
 /// The signal ids of each system: the text of the RINEX code of each id from 1 to 32, `""` for
 /// an id that has no signal. C: `msm_sig_gps` (`src/rtcm3.c:83-88`), `msm_sig_glo` (89-95),
@@ -204,7 +204,7 @@ const DAY_OF_WEEK_BITS: usize = 3;
 const TIME_OF_DAY_BITS: usize = 27;
 
 /// Width of the time of week of the other systems (`src/rtcm3.c:2299`, `2304`).
-const TIME_OF_WEEK_BITS: usize = 30;
+pub(super) const TIME_OF_WEEK_BITS: usize = 30;
 
 /// Step of the time fields in s (`*0.001`, `src/rtcm3.c:2295`, `2299`, `2304`).
 const TIME_STEP: f64 = 0.001;
@@ -212,17 +212,20 @@ const TIME_STEP: f64 = 0.001;
 /// The time of BeiDou is 14 s behind GPS time (`tow+=14.0`, `src/rtcm3.c:2300`).
 const BDT_TO_GPST: f64 = 14.0;
 
+/// Issue of data station width (`src/rtcm3e.c:2160`).
+pub(super) const ISSUE_BITS: usize = 3;
+
 /// Width of the fields between the flag "more messages follow" and the masks: IOD station
 /// (3), time steered (7), clock steering (2), external clock (2), smoothing (1) and
 /// smoothing interval (3) (`src/rtcm3.c:2308-2313`).
-const SKIPPED_FIELD_BITS: usize = 3 + 7 + 2 + 2 + 1 + 3;
+pub(super) const SKIPPED_FIELD_BITS: usize = 3 + 7 + 2 + 2 + 1 + 3;
 
 /// Number of satellite ids and of signal ids of the masks (`src/rtcm3.c:2314-2321`).
-const SATELLITE_IDS: usize = 64;
+pub(super) const SATELLITE_IDS: usize = 64;
 
 /// The most cells (satellite and signal pairs) of a message (`h->nsat*h->nsig>64`,
 /// `src/rtcm3.c:2330`).
-const MAX_CELLS: usize = 64;
+pub(super) const MAX_CELLS: usize = 64;
 
 /// Size of the header in bits from the start of the station id, 157 (`i+157`,
 /// `src/rtcm3.c:2290`).
@@ -325,7 +328,7 @@ impl Rtcm3Decoder {
 
 /// The number added to the satellite id of QZSS to get the PRN: `MINPRNQZS-1`
 /// (`src/rtcm3.c:2219`).
-const QZSS_PRN_OFFSET: u16 = 192;
+pub(super) const QZSS_PRN_OFFSET: u16 = 192;
 
 /// The number added to the satellite id of SBAS to get the PRN: `MINPRNSBS-1`
 /// (`src/rtcm3.c:2220`).
@@ -336,7 +339,7 @@ const NO_CHANNEL: i32 = -8;
 
 /// Offset of the extended information of a GLONASS satellite to its channel: the field holds
 /// the channel plus 7 (`fcn=ex[i]-7`, `src/rtcm3.c:2236`).
-const CHANNEL_OFFSET: i32 = 7;
+pub(super) const CHANNEL_OFFSET: i32 = 7;
 
 /// The largest extended information that is a channel: 14 and 15 mean "not known"
 /// (`ex[i]<=13`, `src/rtcm3.c:2235`).
@@ -532,10 +535,10 @@ pub(super) const TYPE_MSM_LAST: u16 = 1137;
 
 /// The first number of the messages of each system, in steps of 10: 1071 GPS, 1081 GLONASS,
 /// 1091 Galileo, 1101 SBAS, 1111 QZSS, 1121 BeiDou, 1131 NavIC (`src/rtcm3.c:2792-2840`).
-const SYSTEM_STEP: u16 = 10;
+pub(super) const SYSTEM_STEP: u16 = 10;
 
 /// The systems of the message groups, in the order of the numbers.
-const MSM_SYSTEMS: [System; 7] = [
+pub(super) const MSM_SYSTEMS: [System; 7] = [
     System::Gps,
     System::Glonass,
     System::Galileo,
@@ -546,20 +549,20 @@ const MSM_SYSTEMS: [System; 7] = [
 ];
 
 /// Range of a satellite in 1 ms of light: `RANGE_MS` (`src/rtcm3.c:57`).
-const RANGE_MS: f64 = CLIGHT * 0.001;
+pub(super) const RANGE_MS: f64 = CLIGHT * 0.001;
 
 /// The range field that stands for "invalid" (`rng!=255`, `src/rtcm3.c:2390`).
-const RANGE_INVALID: u32 = 255;
+pub(super) const RANGE_INVALID: u32 = 255;
 
 /// Widths of the fields (`src/rtcm3.c:2386-2417`, `2443-2485`): the rough range, the extended
 /// information, the fine range, the rate of the satellite, the fine rate of a cell and the
 /// half-cycle flag.
-const RANGE_BITS: usize = 8;
-const EXTENDED_BITS: usize = 4;
-const RANGE_FINE_BITS: usize = 10;
-const RATE_BITS: usize = 14;
-const FINE_RATE_BITS: usize = 15;
-const HALF_BITS: usize = 1;
+pub(super) const RANGE_BITS: usize = 8;
+pub(super) const EXTENDED_BITS: usize = 4;
+pub(super) const RANGE_FINE_BITS: usize = 10;
+pub(super) const RATE_BITS: usize = 14;
+pub(super) const FINE_RATE_BITS: usize = 15;
+pub(super) const HALF_BITS: usize = 1;
 
 /// Unit of the fine range: 2^-10 of `RANGE_MS` (`P2_10`, `src/rtcm3.c:59`).
 const RANGE_FINE_STEP: f64 = P2_10;
@@ -568,31 +571,31 @@ const RANGE_FINE_STEP: f64 = P2_10;
 const RATE_STEP: f64 = 1.0;
 
 /// Unit of the fine rate of a cell, m/s (`rrv*0.0001`, `src/rtcm3.c:2480`, `2606`).
-const FINE_RATE_STEP: f64 = 0.0001;
+pub(super) const FINE_RATE_STEP: f64 = 0.0001;
 
 /// The field widths and units of one of the messages MSM4 to MSM7 (the four C decoders differ
 /// only in these).
-struct Layout {
+pub(super) struct Layout {
     /// Width of the pseudorange field of a cell and its unit (times `RANGE_MS`).
-    pseudorange_bits: usize,
-    pseudorange_step: f64,
+    pub(super) pseudorange_bits: usize,
+    pub(super) pseudorange_step: f64,
     /// Width of the phase range field of a cell and its unit (times `RANGE_MS`).
-    phase_bits: usize,
-    phase_step: f64,
+    pub(super) phase_bits: usize,
+    pub(super) phase_step: f64,
     /// Width of the lock time field.
-    lock_bits: usize,
+    pub(super) lock_bits: usize,
     /// Width of the signal to noise field and its unit.
-    cnr_bits: usize,
-    cnr_step: f64,
+    pub(super) cnr_bits: usize,
+    pub(super) cnr_step: f64,
     /// The message has the extended information and the phase range rates (MSM5, MSM7).
-    rates: bool,
+    pub(super) rates: bool,
     /// The option `-INVPRR` changes the sign of the rates: MSM7 only (C `src/rtcm3.c:2582`,
     /// `2607`; `decode_msm5` has no such test).
     invertible_rates: bool,
 }
 
 /// MSM4: `decode_msm4` (`src/rtcm3.c:2367-2419`).
-const MSM4: Layout = Layout {
+pub(super) const MSM4: Layout = Layout {
     pseudorange_bits: 15,
     pseudorange_step: P2_24,
     phase_bits: 22,
@@ -604,14 +607,32 @@ const MSM4: Layout = Layout {
     invertible_rates: false,
 };
 
+/// Compact layouts, C `encode_msm1` to `encode_msm3` (`src/rtcm3e.c:2428-2497`).
+/// Zero width means no field. All use rough modulo only.
+pub(super) const MSM1: Layout = Layout {
+    phase_bits: 0,
+    lock_bits: 0,
+    cnr_bits: 0,
+    ..MSM4
+};
+pub(super) const MSM2: Layout = Layout {
+    pseudorange_bits: 0,
+    cnr_bits: 0,
+    ..MSM4
+};
+pub(super) const MSM3: Layout = Layout {
+    cnr_bits: 0,
+    ..MSM4
+};
+
 /// MSM5: `decode_msm5` (`src/rtcm3.c:2421-2487`).
-const MSM5: Layout = Layout {
+pub(super) const MSM5: Layout = Layout {
     rates: true,
     ..MSM4
 };
 
 /// MSM6: `decode_msm6` (`src/rtcm3.c:2489-2541`).
-const MSM6: Layout = Layout {
+pub(super) const MSM6: Layout = Layout {
     pseudorange_bits: 20,
     pseudorange_step: P2_29,
     phase_bits: 24,
@@ -624,7 +645,7 @@ const MSM6: Layout = Layout {
 };
 
 /// MSM7: `decode_msm7` (`src/rtcm3.c:2543-2615`).
-const MSM7: Layout = Layout {
+pub(super) const MSM7: Layout = Layout {
     rates: true,
     invertible_rates: true,
     ..MSM6
@@ -651,7 +672,7 @@ impl Layout {
 
 /// The value of a signed field that means "invalid": the most negative one (`-16384` for 15
 /// bits, `-2097152` for 22, `-8192` for 14, `-524288` for 20, `-8388608` for 24).
-fn invalid_field(bits: usize) -> i32 {
+pub(super) fn invalid_field(bits: usize) -> i32 {
     -(1 << (bits - 1))
 }
 

@@ -7243,3 +7243,461 @@ Frame ID order:
   10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
   10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
   10 11 12 13 14 15 16 17 18 10 11 12 13 14 15 16 17 18
+
+
+33. MSM encoder reference runs
+
+Source and tools
+  Public inputs only. RTKLIB-EX v2.5.1, commit
+  62d4677ed8425a4e2748c6d390b500d1afb493fc. Program builds and flags: section 10
+  (convbin), section 21 (str2str), section 22 (rnx2rtcm). Existing macOS ARM64
+  programs used without rebuild. All calls use absolute reference/bin paths.
+  Program SHA-256:
+    str2str  b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+    convbin  f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863
+    rnx2rtcm 4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f
+
+  testdata/raw/ubx_20080526.ubx, 262144 bytes:
+    8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
+    Unchanged C test/data/rcvraw input. Source, BSD-2-Clause notice and original
+    convbin run u1: section 19. Copyright (c) 2007-2020, T. Takasu.
+  testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, 2034390 bytes:
+    ba8b8c857f18cb25069b69268bad570f3655860e7a3fa4b27ac9db9c2ab5cad0
+  testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx, 1901070 bytes:
+    f3c38e63e75ee58abdaf0b27eea80267d085864b1a4333042b4a250158ef31a8
+    Unchanged Geoscience Australia STR1 data. Attribution, source URLs, CC BY 4.0
+    terms and unpacking: section 8. Geoscience Australia provides these data
+    without guarantee. History inputs below are changed copies, not received
+    epochs with 64 active cells. Other source fields keep original text precision.
+  testdata/rtcm/testglo.rtcm3, 57931 bytes:
+    71fd42a954536dc001bea7f1e046233daaa1c8f056712571b43c33d010d5ce47
+    Source and terms: section 20. First 1005 at zero-based byte 58, 25 bytes.
+    All 19 copies equal. Preserved whole-frame SHA-256:
+    436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446
+    Station 0, ITRF 0. Signed XYZ integers -38692975138, 34365713345,
+    37173693757 in 0.0001 m units (src/rtcm3.c:460-495).
+
+  Date of runs: 2026-12-18. Each call uses fresh outside-tree inputs and outputs;
+  full stdout/stderr retained outside Git. Only file endpoints. No clock-scheduled
+  station output. str2str waits for 242 complete CRC-valid frames, then receives
+  SIGINT on its own child process. Deadline 30 s; exit 0 required. -msg precedes
+  -out; -d 50 controls status text, not output count. rnx2rtcm reads whole files;
+  no -ts, whose seconds destination is wrong at util/rnx2rtcm/rnx2rtcm.c:303-305.
+
+Stored files
+  Paths below are in testdata/reference/. Sizes are bytes; hashes are SHA-256 of
+  stored copy, including first-run time in each .obs file.
+  msm_cells63_history.rnx 13395 26ac7d0e5973eed6e0fa86b9b0e5117c9ff1796dd732b82be712f9bc3c9d865a
+  msm_cells63_history_1.rtcm3 522 4bbe451767c6b0f041b0eeee7c48be463c44cf61a5cd395855b18df31970fb69
+  msm_cells63_history_4.rtcm3 1350 eb6519e3fc2ccacbd5c0249df3f970674bc88642b99f189d9e634c5df679fcbb
+  msm_cells63_history_7.rtcm3 2214 6f558c4fd0e90fed316b9e12c0ef3fc75c310f5d9cb6985f1d00b3d6a78d923f
+  msm_cells64_history.rnx 13395 d555b52bcace334f9c2ebd0e5b762e5c79a17e608aa438ff8a5477140e270daf
+  msm_str1_1.rtcm3 84613 02f2faac9b9867e0c34139da95909d55260a98b53e53f1fe397fae151949d1d8
+  msm_str1_2.rtcm3 124877 edfdce4a4fa58e7ba2d403969a2aaf7c5921f92c0a238200f24fd9109a56f1ce
+  msm_str1_3.rtcm3 175085 ef1479592e4f4aeeaf7910219dc186c314664df3f2d2a37e77756b24f70cf12d
+  msm_str1_4.rtcm3 201602 3ebd0db9145c21cc2c993906c46547a086f6649ebbc9eb7c2422b9943f9c16d5
+  msm_str1_5.rtcm3 265529 e1736488e71afae994d4983cb4b1dd181dba66ac9ceec3e5e836a04cb82a2101
+  msm_str1_6.rtcm3 258431 e9020cd634845ccee460986b75857304b255bff290da2d77c8712adae14d7a6e
+  msm_str1_7.rtcm3 322476 f77a03aed2b030bd4316b8dd427c41c14bcd4a21e36a408233651ceec3a7a09a
+  msm_ubx_1.rtcm3 13794 35a654c04388d544f03e342f0bc786a6b2023280f4de3525d65e31d2a0a672f9
+  msm_ubx_2.rtcm3 16940 ca64b45ef3207830bd986c4b726d57a42eeec14c0f37a03ef7a8e7f044b44f06
+  msm_ubx_3.rtcm3 21054 d6a99accf929b77926731ced95154223b2042d7676fbd0fa0930b6cfa8ac3577
+  msm_ubx_4.rtcm3 24926 0721fe6e1bd19e97cdc6614bcbd674b48d2a5d181ccff9c768180bb9ef204c4a
+  msm_ubx_4_304.obs 128589 12d9a205f34809e9fd3ebd6c38a35cd6d241163f93eeec7d2159b9c0349335d8
+  msm_ubx_5.rtcm3 33880 a1b9df22a9f147cf436c4505b5e0cacc41feaade65a045bb08b372bf1b0c5480
+  msm_ubx_6.rtcm3 29524 2bfbed54902d0bbd57af7e5655274ca2b03ae627a5e5ce6eeaedafe44f55423d
+  msm_ubx_7.rtcm3 38478 dd15d8cbc931f72a340637ced868ac2059eb95199baf72cc285fc9c90af475d0
+  msm_ubx_7_304.obs 163437 f23a34537ec3a3275885a91403750c0e9470c0e4d819719429c607d0f0f5f30b
+  msm_ubx_station0_4.rtcm3 24926 b5bf1726f37b123cfcaaa96795db6d670c4cb24cb072ef1d6840e9cfbd86babf
+  msm_ubx_station0_7.rtcm3 38478 4d3acbfcb134414ae7cb4236b6172c2346fbdc3371ea14d3743848b32b17973f
+
+Normal byte runs
+  msm_ubx_1.rtcm3 through msm_ubx_7.rtcm3: GPS numbers 1071 through 1077,
+  station 611, IODS 0. Each file has 242 ordered frames and 2178 GPS records,
+  one 1C signal (MSM ID 2). Max 9 GPS satellites, rectangle/active count 9.
+  Source contains 242 RXM-RAW frames and 842 RXM-SFRB frames, with no bad UBX
+  checksum. It has 2178 GPS and 484 SBAS records; max 11 total records per epoch.
+  Final incomplete UBX frame: 18 of 50 bytes at offset 262126, excluded. It is
+  RXM-RAW, not RAWX. GPS: two missing phases, no missing P/D/SNR, no nonfinite
+  field. Original GPS LLI low two-bit counts: 0=2147, 2=27, 3=4.
+
+  msm_str1_1.rtcm3 through msm_str1_7.rtcm3: numbers 1070+k, 1080+k, 1090+k,
+  1110+k, 1120+k, in that requested order, station 611. All seven kinds keep
+  same ordered masks and pieces: 817 frames per kind, 120 epochs per system.
+  Each valid source satellite occurs once in its system's pieces. IODS is source
+  epoch index 1..120 modulo 8, not one increment per frame. Intermediate split
+  pieces have sync 1; each system's last piece has sync 1 except BeiDou, sync 0.
+  Max piece rectangle 60; max active 53. Max source records/epoch 58, or 57 after
+  existing C BeiDou PRN limit 50. No input exceeds caller limit 96. C56 has 120
+  source records outside that limit; 120 NavIC records lie outside requested
+  five-system output. Neither is a lost supported MSM cell.
+
+  System  frames/kind split epochs/kind active cells/kind union MSM signal IDs
+  GPS     217         97                6491              2 4 10 16 23 31
+  GLONASS 120         0                 4425              2 3 8 9 15
+  Galileo 120         0                 4064              2 11 15 19 23
+  QZSS    120         0                 3120              2 6 16 23 26 31
+  BeiDou  240         120               8700              2 8 14 23 25 31
+
+  Each epoch has distinct coded source counts G/R/E/J/C = 6/5/5/6/6. GPS split
+  epochs have unsplit union rectangles 66 or 72; BeiDou 96, 102 or 108. First
+  piece: 10 satellites, 6 signals, width 60. Remaining piece recomputes masks;
+  BeiDou has 6..8 satellites and 5 signals in its last piece. Real source has no
+  GPS alias code of 1Y/1M/1N/2D/2Y/2M/2N and no unmapped coded field. GLONASS
+  channels from resulting MSM7 info: R01=1, R02=-4, R03=5, R09=-2, R14=-7,
+  R15=0, R16=-1, R17=4, R18=-3, R19=3, R24=2. No unknown FCN field. These are
+  measured output; input channel state comes from ordered source navigation,
+  not from these expected bytes. rnx2rtcm seeds each PRN's last sorted nav entry
+  (util/rnx2rtcm/rnx2rtcm.c:219-227); header FCN is fallback.
+
+  Raw header-field blanks, before source-slot projection and after C PRN limit:
+  System  P     L     D     SNR   phase LLI low two bits (0 / 1)
+  GPS     1579  1616  1473  1579  6706 / 19
+  GLONASS 1210  1279  1210  1210  5597 / 38
+  Galileo 536   630   536   536   4595 / 5
+  QZSS    1200  1200  1200  1200  4320 / 0
+  BeiDou  3576  4002  3576  3576  12255 / 21
+  No nonfinite source number. Blank counts count header fields, not wire cells.
+  C retains code only through its pseudorange branch (src/rinex.c:914-925).
+
+  No normal run reaches active 64 or sparse rectangle 64. Recorded GMSD7 and its
+  BDT copy from section 20 each have 1028 complete MSM7 frames, max rectangle 48,
+  max active 28, no split. Final 302 of 368 bytes excluded. Neither is a fresh
+  encoder byte oracle: original clock fields, offsets and lock history differ.
+  Named unhit cases: RAWX, unknown GLONASS FCN, GPS aliases, unmapped codes,
+  more than 96 source records, nonfinite measurements, overflow endpoints and
+  rounding ties. Boundary cases below are labeled derivatives.
+
+Matched station and read-back
+  msm_ubx_station0_4.rtcm3 and msm_ubx_station0_7.rtcm3 use same UBX calls with
+  -sta 0. Only station bits and CRC differ from station-611 files. Prefix exact
+  recorded 1005 above to each station-0 file, call copied input input.rtcm3 and
+  run convbin in its own folder. -tr 2008/05/26 05:59:24 fixes decoder epoch;
+  -hp 1000/2000/3000 supplies nonzero apppos, so no header SPP. The recorded 1005
+  replaces apppos for final header XYZ (src/convrnx.c:578-579,1418-1419).
+  This is no receiver-position equality claim. -y S excludes SBAS. Each read-back
+  has 242 GPST epochs, 2178 GPS records and both original missing phases. It has
+  final C status O=242, with other counters zero (src/convrnx.c:1260-1284).
+  No navigation record; C removes empty output.nav. Station 0 is matched input,
+  not a negative station-ID rejection test. Raw UBX convbin reruns also keep GPS
+  tokens equal to stored section-19 u1. Header input names are relative.
+
+  All outputs repeated twice in fresh folders. Binary pairs equal byte for byte.
+  RINEX pairs equal after masking only columns 41..60 of PGM / RUN BY / DATE,
+  as section 10. C read-back token comparisons use no numerical tolerance.
+  Against u1: SNR exact; MSM4 has no Doppler. MSM7 maximum printed D difference
+  0.001 Hz. P maxima 0.009 m (MSM4), 0.001 m (MSM7). Phase can move 402 whole
+  cycles through C integer-cycle offsets; modulo-one maxima 0.002/0.001 cycle.
+  Nine first-use LLI 0 become 1; two slips on missing phases carry to next valid
+  phase. Wire-field reconstruction gives every printed P/L/D/SNR token and LLI
+  exactly (src/rtcm3.c:244-248,2254-2268; src/convrnx.c:1000-1018;
+  src/rinex.c:2357-2371). Whole-cycle errors must still fail C field checks.
+
+  Source-preservation bounds only: RANGE_MS=299792.458 m,
+  lambda=299792458/1575420000 m. P steps are RANGE_MS times 2^-24 / 2^-29;
+  phase steps are RANGE_MS times 2^-29 / 2^-31, divided by lambda for cycles.
+  Two printed F14.3 inputs add 0.001 output unit to half wire step. Result:
+  kind  P bound vs u1 (m)     phase modulo-one bound vs u1 (cycle)
+  4     0.009934511482715607   0.002467224210500717
+  7     0.0012792034838348626  0.0013668060526251793
+  Exact binary source has only one 0.0005 print term. MSM7 D bound against exact
+  binary32 source: 0.00005 m/s divided by lambda, plus half maximum adjacent
+  binary32 spacing of decoded D, plus 0.0005 Hz printing. Against u1, add another
+  0.0005 Hz print term. Sources: src/rtcm3e.c:2260-2347,2406-2423.
+
+History input derivation
+  msm_cells64_history.rnx and msm_cells63_history.rnx copy actual STR1 G28
+  fields at GPST 2026-10-27 00:00:00, 00:00:30, 00:01:00 to G01..G16.
+  Types: C/L/D/S for 1C, 2W, 2L, 5Q. Each 16-character source field retained,
+  except G01 C1C numeric 14 columns and G16 L5Q LLI digit. The 64 case blanks
+  G01 C1C P only at middle epoch: active 64,63,64. Control blanks it at all
+  three: active 63,63,63. Final G16/5Q LLI is derived 3,2,2, not receiver flags.
+  Rectangle stays 16 times 4=64. Signal IDs 2,10,16,23; target C source slot 2;
+  code slots 1C=0,2W=1,5Q=2,2L=4 (src/rinex.c:990-1048, NFREQ=4,NEXOBS=3).
+  Target has slip plus half at first epoch and only half thereafter. Its phase
+  offset and lock start must survive next epochs and an MSM1-only first call.
+
+  C controls msm_cells63_history_1.rtcm3, _4.rtcm3 and _7.rtcm3 each have three
+  GPS frames, station 611, sync 0, IODS 1,2,3; TOW 172800000,172830000,172860000
+  ms. Each has 63 initialized cells. Both runs equal; every field checked with
+  original values/flags/time/slot. Final G16/5Q has active ID 63. Its integers:
+  MSM1 epoch  fine P  rough modulo
+       1      7590    920
+       2      6757    907
+       3      -4774   895
+  MSM4 epoch  fine P  fine L   lock half CNR rough integer rough modulo
+       1      7590    137      0    1    35  80            920
+       2      6757    -25920   10   1    35  80            907
+       3      -4774   -396312  11   1    35  80            895
+  MSM7 epoch  fine P  fine L    lock half CNR rough integer/modulo rate fine rate
+       1      242892  546       0    1    561 80/920               -129 -668
+       2      216239  -103681   346  1    568 80/907               -126 2829
+       3      -152770 -1585250  378  1    564 80/895               -122 -2392
+  GPS extended satellite info is 0. Compact and extended scales differ; retain
+  these C integers, not modulo-one phase comparisons.
+
+  C src/rtcm3e.c:2024-2025 enumerates active cells 1..64; line 2089 skips 64,
+  losing numeric fields and history while leaving metadata uninitialized.
+  No full-64 C frame or its metadata is stored or accepted as golden. The 64-case
+  RINEX is source input only. Valid 63-cell controls supply all seven layouts:
+    1: modulo and compact P from C MSM1.
+    2: modulo from C MSM1, compact L/lock/half from C MSM4.
+    3: C MSM1 P/modulo plus C MSM4 L/lock/half.
+    4: C MSM4 fields.
+    5: C MSM4 compact fields plus C MSM7 info/rough rate/fine rate.
+    6: C MSM7 fields without info or rates.
+    7: C MSM7 fields.
+  For full epochs, omitted control G01/1C uses identical copied G02/1C. G01's
+  other fields and rough values equal complete G02 control; sparse middle G01
+  compares directly. Original 1C LLI=0; phase-minus-rough 135.533,120.985,-85.844 m
+  stays inside 1171 m, so omitted middle slot causes no phase-offset reset and
+  keeps same lock start. Compare every cell and next epoch exactly. Cell 64 has
+  no special C-loss switch or split at 63; rectangles above 64 keep caller split.
+
+
+File templates and units
+  RINEX 3.04 .rnx/.obs: header labels in columns 61..80, types from SYS / # / OBS
+  TYPES with continuation lines. Epoch and satellite templates: section 10 (c,d).
+  Epoch time is GPST; .obs spans 2008-05-26 05:59:24.999 to 06:03:25.999. Each
+  observation field is F14.3 plus one LLI character plus one final flag character;
+  blank numeric field means absent. P is m, L is cycles, D is Hz, S is dB-Hz.
+  MSM4 read-back types C1C,L1C,S1C; MSM7 adds D1C. Source 16-character derivative
+  fields and final flag characters stay unchanged apart from named edits.
+
+  RTCM binary: 0xd3, six zero reserved bits, 10-bit payload length in bytes,
+  payload, three-byte CRC-24Q. Payload starts with number u12, station u12,
+  epoch u30, sync u1, IODS u3, reserved u7, clock u2, external clock u2, smoothing
+  u1, interval u3. Epoch unit ms: GPST TOW for GPS/Galileo/QZSS; BDT TOW for
+  BeiDou; GLONASS has UTC+3 day-of-week in high 3 bits and day ms in low 27.
+  Satellite mask 64 bits, signal mask 32 bits, then row-major cell mask of
+  nsat times nsig bits. IDs ascend; signal field arrays include active cells
+  only. Each field occupies one array before next field, not interleaved cells.
+  Satellite arrays, in order (n=nsat):
+    MSM1/2/3: rough modulo u10[n], units 1/1024 ms.
+    MSM4/6: rough integer u8[n] (ms), rough modulo u10[n].
+    MSM5/7: integer u8[n], info u4[n], modulo u10[n], rough rate i14[n] (m/s).
+  Cell arrays in order (m=active):
+    MSM1: P i15[m].
+    MSM2: L i22[m], lock u4[m], half u1[m].
+    MSM3: P i15[m], L i22[m], lock u4[m], half u1[m].
+    MSM4/5: P i15[m], L i22[m], lock u4[m], half u1[m], CNR u6[m].
+    MSM6/7: P i20[m], L i24[m], lock u10[m], half u1[m], CNR u10[m].
+    MSM5/7 append fine rate i15[m], units 0.0001 m/s.
+  i is two's-complement signed, u unsigned. P15 step RANGE_MS times 2^-24 m;
+  P20 2^-29; L22 2^-29; L24 2^-31. L is residual phase range after integer-cycle
+  offset, in m. Lock fields are compact/extended indicators from elapsed seconds
+  (src/rtcm3e.c:144-191), half is (original LLI & 2)!=0, CNR steps 1 or
+  0.0625 dB-Hz. GLONASS info is FCN+7, 15 unknown; other systems 0. Missing
+  integer range=255, rough rate=-8192, P15=-16384, P20=-524288, L22=-2097152,
+  L24=-8388608, fine rate=-16384. Trailing payload pad bits zero, fewer than 8.
+  Sources: src/rtcm3e.c:2117-2425,2428-2617. C arrays and rounding stay exact.
+
+Reproduce history inputs
+  <tree>: absolute product checkout. <out>: fresh absolute outside-tree folder.
+  Extract following block, remove four leading spaces, run twice with distinct
+  output folders, then cmp both .rnx pairs with stored files:
+    sed -n '/^    # msm derive begin$/,/^    # msm derive end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/derive_msm.py
+    python3 -B -I <out>/derive_msm.py <tree> <out>/derived_a
+    python3 -B -I <out>/derive_msm.py <tree> <out>/derived_b
+    # msm derive begin
+    from decimal import Decimal
+    from pathlib import Path
+    import sys
+
+    root, out = map(Path, sys.argv[1:])
+    out.mkdir(parents=True, exist_ok=False)
+    source = root / 'testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx'
+    lines = source.read_text('ascii').splitlines()
+    codes = ['1C', '2W', '2L', '5Q']
+    types = [field + code for code in codes for field in 'CLDS']
+    source_types = []
+    continuation = False
+    for line in lines:
+        if 'SYS / # / OBS TYPES' in line:
+            if line[0] != ' ':
+                continuation = line[0] == 'G'
+            if continuation:
+                source_types.extend(line[7:60].split())
+        if 'END OF HEADER' in line:
+            break
+    selected = []
+    epoch = None
+    for line in lines:
+        if line.startswith('>'):
+            if len(selected) == 3:
+                break
+            epoch = line.split()[1:7]
+        elif epoch is not None and line.startswith('G28'):
+            fields = {name: line[3 + 16 * i:3 + 16 * (i + 1)].ljust(16)
+                      for i, name in enumerate(source_types)}
+            assert all(Decimal(fields[name][:14]) != 0 for name in types)
+            assert fields['L1C'][14] in (' ', '0')
+            selected.append((epoch, fields))
+    assert len(selected) == 3
+    assert [item[0] for item in selected] == [
+        ['2026', '10', '27', '00', '00', '0.0000000'],
+        ['2026', '10', '27', '00', '00', '30.0000000'],
+        ['2026', '10', '27', '00', '01', '0.0000000']]
+    def header(text, label):
+        assert len(text) <= 60
+        return text.ljust(60) + label + '\n'
+    head = lines[0][:40] + 'G' + lines[0][41:] + '\n'
+    for text in ['PUBLIC STR1 DERIVATIVE; NOT A RECEIVER RECORD.',
+                 'G28 VALUES COPIED TO G01-G16 AT THREE SOURCE EPOCHS.',
+                 'G16 L5Q LLI CHANGED TO 3, 2, 2 FOR PHASE/LOCK HISTORY.',
+                 '64 CASE: G01 C1C P BLANK ONLY AT MIDDLE EPOCH.',
+                 '63 CONTROL: G01 C1C P BLANK AT EVERY EPOCH.']:
+        head += header(text, 'COMMENT')
+    head += header('MSM CELL HISTORY', 'MARKER NAME')
+    head += next(line + '\n' for line in lines if 'APPROX POSITION XYZ' in line)
+    for i in range(0, len(types), 13):
+        prefix = f'G  {len(types):3d} ' if i == 0 else '       '
+        head += header(prefix + ' '.join(types[i:i + 13]), 'SYS / # / OBS TYPES')
+    head += header('', 'END OF HEADER')
+    for active in (63, 64):
+        text = head
+        for i, (epoch, fields) in enumerate(selected):
+            text += f'> {" ".join(epoch[:5])} {Decimal(epoch[5]):10.7f}  0 16\n'
+            for satellite in range(1, 17):
+                values = [fields[name] for name in types]
+                if satellite == 1 and (active == 63 or i == 1):
+                    values[0] = ' ' * 14 + values[0][14:]
+                if satellite == 16:
+                    j = types.index('L5Q')
+                    values[j] = values[j][:14] + str([3, 2, 2][i]) + values[j][15:]
+                text += f'G{satellite:02d}' + ''.join(values) + '\n'
+        (out / f'msm_cells{active}_history.rnx').write_text(text, 'ascii')
+    # msm derive end
+
+Reproduce C outputs
+  <bin>: absolute main checkout reference/bin. Each script invocation needs fresh
+  scratch folder. It expands one str2str -msg 1070+k before -out for each kind;
+  station 611 normal and station 0 for matched read-back. rnx2rtcm requests
+  1070+k,1080+k,1090+k,1110+k,1120+k on copied STR1 obs/nav; history requests one
+  1070+k on copied 63-cell input. Whole command arrays are below. No full-64 C run.
+    sed -n '/^    # msm replay begin$/,/^    # msm replay end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/replay_msm.py
+    python3 -B -I <out>/replay_msm.py <tree> <bin> <out>/replay
+    # msm replay begin
+    from pathlib import Path
+    import hashlib, json, signal, subprocess, sys, time
+
+    root, binary, scratch = map(Path, sys.argv[1:])
+    assert root.is_absolute() and binary.is_absolute() and scratch.is_absolute()
+    scratch.mkdir(parents=True, exist_ok=False)
+    expected = {'str2str': 'b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd',
+                'convbin': 'f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863',
+                'rnx2rtcm': '4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f'}
+    for name, digest in expected.items():
+        assert hashlib.sha256((binary / name).read_bytes()).hexdigest() == digest
+    raw = (root / 'testdata/raw/ubx_20080526.ubx').read_bytes()
+    obs = (root / 'testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx').read_bytes()
+    nav = (root / 'testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx').read_bytes()
+    history = (root / 'testdata/reference/msm_cells63_history.rnx').read_bytes()
+    station = (root / 'testdata/rtcm/testglo.rtcm3').read_bytes()[58:83]
+    assert hashlib.sha256(station).hexdigest() == '436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446'
+    def crc24q(data):
+        value = 0
+        for byte in data:
+            value ^= byte << 16
+            for _ in range(8):
+                value <<= 1
+                if value & 0x1000000:
+                    value ^= 0x1864CFB
+        return value & 0xffffff
+    def frame_count(data):
+        index = count = 0
+        while index < len(data):
+            assert data[index] == 0xd3
+            if index + 3 > len(data):
+                return None
+            assert data[index + 1] & 0xfc == 0
+            size = 6 + ((data[index + 1] & 3) << 8) + data[index + 2]
+            if index + size > len(data):
+                return None
+            frame = data[index:index + size]
+            assert crc24q(frame[:-3]) == int.from_bytes(frame[-3:], 'big')
+            index += size
+            count += 1
+        return count
+    assert frame_count(station) == 1
+    runs = []
+    def one(label, tool, args, inputs, count=None):
+        folder = scratch / label
+        folder.mkdir()
+        for name, data in inputs.items():
+            (folder / name).write_bytes(data)
+        argv = [str(binary / tool)] + [str(value).replace('{run}', str(folder)) for value in args]
+        with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
+            process = subprocess.Popen(argv, cwd=folder, stdout=stdout, stderr=stderr)
+            try:
+                if tool == 'str2str':
+                    end = time.monotonic() + 30
+                    while time.monotonic() < end:
+                        path = folder / 'output.rtcm3'
+                        found = frame_count(path.read_bytes()) if path.exists() else None
+                        assert found is None or found <= count
+                        if found == count:
+                            break
+                        assert process.poll() is None
+                        time.sleep(.025)
+                    else:
+                        raise RuntimeError('frame deadline')
+                    process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=30) == 0
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGINT)
+                    process.wait(timeout=10)
+        if count is not None:
+            assert frame_count((folder / 'output.rtcm3').read_bytes()) == count
+        output = 'output.obs' if tool == 'convbin' else 'output.rtcm3'
+        actual = sorted(path.name for path in folder.iterdir())
+        assert actual == sorted([*inputs, output, 'stdout.log', 'stderr.log'])
+        logs = {name: (folder / name).read_bytes() for name in ('stdout.log', 'stderr.log')}
+        runs.append({'command': argv, 'cwd': str(folder), 'exit': process.returncode,
+                     'files': actual, 'log_sha256': {name: hashlib.sha256(data).hexdigest() for name, data in logs.items()}})
+        return folder
+    def masked(data):
+        return b''.join(line[:40] + b' ' * 20 + line[60:] if b'PGM / RUN BY / DATE' in line else line
+                        for line in data.splitlines(keepends=True))
+    outputs = {}
+    for attempt in ('a', 'b'):
+        for kind in range(1, 8):
+            folder = one(f'ubx_{attempt}{kind}', 'str2str',
+                         ['-in', 'file://{run}/input.ubx#ubx', '-msg', 1070 + kind,
+                          '-out', 'file://{run}/output.rtcm3#rtcm3', '-sta', 611, '-d', 50], {'input.ubx': raw}, 242)
+            outputs[f'msm_ubx_{kind}.rtcm3', attempt] = (folder / 'output.rtcm3').read_bytes()
+            folder = one(f'str1_{attempt}{kind}', 'rnx2rtcm',
+                         ['-sta', 611, '-typ', ','.join(str(base + kind) for base in (1070, 1080, 1090, 1110, 1120)),
+                          '-out', '{run}/output.rtcm3', '{run}/input.rnx', '{run}/input.nav'],
+                         {'input.rnx': obs, 'input.nav': nav}, 817)
+            outputs[f'msm_str1_{kind}.rtcm3', attempt] = (folder / 'output.rtcm3').read_bytes()
+        for kind in (4, 7):
+            folder = one(f'station0_{attempt}{kind}', 'str2str',
+                         ['-in', 'file://{run}/input.ubx#ubx', '-msg', 1070 + kind,
+                          '-out', 'file://{run}/output.rtcm3#rtcm3', '-sta', 0, '-d', 50], {'input.ubx': raw}, 242)
+            data = (folder / 'output.rtcm3').read_bytes()
+            outputs[f'msm_ubx_station0_{kind}.rtcm3', attempt] = data
+            folder = one(f'readback_{attempt}{kind}', 'convbin',
+                         ['-r', 'rtcm3', '-tr', '2008/05/26', '05:59:24', '-v', '3.04', '-od', '-os', '-oi',
+                          '-y', 'S', '-hp', '1000/2000/3000', '-o', '{run}/output.obs', '-n', '{run}/output.nav', 'input.rtcm3'],
+                         {'input.rtcm3': station + data})
+            assert not (folder / 'output.nav').exists()
+            assert sorted(path.name for path in folder.iterdir()) == ['input.rtcm3', 'output.obs', 'stderr.log', 'stdout.log']
+            outputs[f'msm_ubx_{kind}_304.obs', attempt] = (folder / 'output.obs').read_bytes()
+        for kind in (1, 4, 7):
+            folder = one(f'history_{attempt}{kind}', 'rnx2rtcm',
+                         ['-sta', 611, '-typ', 1070 + kind, '-out', '{run}/output.rtcm3', '{run}/input.rnx'],
+                         {'input.rnx': history}, 3)
+            outputs[f'msm_cells63_history_{kind}.rtcm3', attempt] = (folder / 'output.rtcm3').read_bytes()
+    for (name, attempt), data in outputs.items():
+        expected_data = (root / 'testdata/reference' / name).read_bytes()
+        if name.endswith('.obs'):
+            assert masked(data) == masked(expected_data)
+            assert masked(data) == masked(outputs[name, 'a'])
+        else:
+            assert data == expected_data == outputs[name, 'a']
+    (scratch / 'replay.json').write_text(json.dumps(runs, indent=2) + '\n')
+    assert len(runs) == 42
+    print('PASS: 42 C exits 0; 21 output pairs equal; RINEX runtime mask only.')
+    # msm replay end
