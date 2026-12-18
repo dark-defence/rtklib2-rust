@@ -780,3 +780,95 @@ fn input_command_stop_on_signals() {
         assert_eq!(std::fs::read(output).unwrap(), b"DATA");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn command_file_reload_before_signal_stop() {
+    use std::io::Read;
+    let dir = TempDir::new("command_reload");
+    std::fs::write(dir.file("in.bin"), b"DATA").unwrap();
+    let commands = dir.file("commands.cmd");
+    std::fs::write(&commands, b"START\n@\nOLD\n@\n!HEX 07 # 60000\n").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let output = format!(
+        "tcpcli://127.0.0.1:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let mut running = start_str2str(&[
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &output,
+        "-c1",
+        commands.to_str().unwrap(),
+        "-d",
+        "20",
+    ]);
+    first_status_line(&mut running);
+    let mut peer = loopback::accept_before(&listener);
+    peer.set_read_timeout(Some(DEADLINE)).unwrap();
+    let mut prefix = [0; 12];
+    peer.read_exact(&mut prefix).unwrap();
+    assert_eq!(&prefix, b"START\r\nDATA\x07");
+    std::fs::write(&commands, b"NEVER\n@\nNEW\n@\n!HEX ff\n").unwrap();
+    send_signal(&running, "TERM");
+    let mut got = Vec::new();
+    peer.read_to_end(&mut got).unwrap();
+    let (code, lines) = running.exit();
+    assert_eq!(got, b"NEW\r\n");
+    assert_eq!(code, Some(0), "{lines:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn command_file_reload_failure_still_stops() {
+    use std::io::Read;
+    for mode in ["missing", "malformed", "utf8"] {
+        let dir = TempDir::new(&format!("command_reload_{mode}"));
+        std::fs::write(dir.file("in.bin"), b"DATA").unwrap();
+        let bad = dir.file("bad.cmd");
+        std::fs::write(&bad, b"#\n@\nOLD\n@").unwrap();
+        std::fs::write(dir.file("good.cmd"), b"#\n@\nGOOD\n@").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_path = format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&dir.file("in.bin")),
+            "-out",
+            &file_text(&output),
+            "-out",
+            &peer_path,
+            "-c1",
+            bad.to_str().unwrap(),
+            "-c2",
+            dir.file("good.cmd").to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut peer = loopback::accept_before(&listener);
+        peer.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut data = [0; 4];
+        peer.read_exact(&mut data).unwrap();
+        match mode {
+            "missing" => std::fs::remove_file(&bad).unwrap(),
+            "malformed" => std::fs::write(&bad, b"#\n@\nVALID\n!UNKNOWN secret_body\n@").unwrap(),
+            _ => std::fs::write(&bad, b"\xff").unwrap(),
+        }
+        send_signal(&running, "TERM");
+        let mut stop = Vec::new();
+        peer.read_to_end(&mut stop).unwrap();
+        let (code, lines) = running.exit();
+        assert_eq!(stop, b"GOOD\r\n");
+        assert_eq!(code, Some(1), "{lines:?}");
+        let errors = lines.join("\n");
+        assert!(errors.contains(bad.to_str().unwrap()));
+        assert!(!errors.contains("secret_body"));
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        assert_eq!(std::fs::read(output).unwrap(), b"DATA");
+    }
+}
