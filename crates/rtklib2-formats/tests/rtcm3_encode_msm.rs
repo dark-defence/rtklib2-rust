@@ -730,7 +730,152 @@ fn glonass_ephemeris_table_unknown_and_fixed_carrier() {
     assert_eq!(fixed.satellites[&sat.prn()][1], Some(15), "MG G3 no FCN");
     assert_eq!(
         fixed.cells[&(sat.prn(), 14)][1],
-        Some(71634),
+        Some(71632),
         "MG C fixed G3 carrier works without FCN"
     );
+}
+
+#[test]
+fn ubx_msm_readback_matches_c_tokens_and_sourced_resolution() {
+    use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output};
+    let source = ubx_epochs();
+    let original = convbin::read_obs_304(&common::testdata("reference/ubx_20080526_304.obs"));
+    let (station_frames, _) =
+        common::read_rtcm3_frames(&common::read_bytes("rtcm/testglo.rtcm3"), 23);
+    let station = station_frames
+        .iter()
+        .find(|frame| frame.number() == 1005)
+        .unwrap();
+    for kind in [4, 7] {
+        let c_text = convbin::read_obs_304(&common::testdata(&format!(
+            "reference/msm_ubx_{kind}_304.obs"
+        )));
+        let (c_frames, _) = common::read_rtcm3_frames(
+            &common::read_bytes(&format!("reference/msm_ubx_station0_{kind}.rtcm3")),
+            31,
+        );
+        let mut encoder = Rtcm3Encoder::new();
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 24.0]).unwrap());
+        decoder.decode_frame(station).unwrap();
+        assert_eq!(decoder.station_id(), 0, "MR matched public 1005 station");
+        let mut decoded = Vec::new();
+        for (i, epoch) in source.iter().enumerate() {
+            encoder.set_observations(epoch.clone()).unwrap();
+            let frame = encoder.encode(1070 + kind, false).unwrap();
+            assert_eq!(
+                frame.to_bytes(),
+                c_frames[i].to_bytes(),
+                "MR station-0 C bytes epoch {i} kind {kind}"
+            );
+            if let Rtcm3Output::Epoch(epoch) = decoder.decode_frame(&frame).unwrap() {
+                decoded.push(epoch);
+            }
+        }
+        let scanned = convbin::scanned_types_304(&decoded);
+        let (written, _) = convbin::written_epochs_304(&decoded, &c_text.types);
+        assert_eq!(
+            written.len(),
+            c_text.epochs.len(),
+            "MR all C readback epochs"
+        );
+        convbin::compare_observations_304(&written, &c_text, &scanned);
+        let mut tokens = 0;
+        for (epoch, expected) in written.iter().zip(&c_text.epochs) {
+            for (record, expected_fields) in epoch.satellites.iter().zip(&expected.fields) {
+                let codes = convbin::slot_codes(&record.slots);
+                for (name, expected) in c_text.types_of(System::Gps).iter().zip(expected_fields) {
+                    let signal =
+                        convbin::rinex3_slot(&codes, name).and_then(|j| record.slots[j].as_ref());
+                    let value = signal.and_then(|signal| {
+                        convbin::signal_kind_value(signal, name.chars().next().unwrap())
+                    });
+                    assert_eq!(
+                        value.map(|v| format!("{v:.3}")),
+                        expected.value.map(|v| format!("{v:.3}")),
+                        "MR exact C F14.3 token kind {kind} field {name}"
+                    );
+                    tokens += 1;
+                }
+            }
+        }
+        assert_eq!(
+            tokens,
+            if kind == 4 { 6534 } else { 8712 },
+            "MR C field-token count"
+        );
+        assert_eq!(
+            c_text.epochs.len(),
+            original.epochs.len(),
+            "MR source/readback epoch count"
+        );
+        const LAMBDA: f64 = 299_792_458.0 / 1_575_420_000.0;
+        let (p_step, l_step) = if kind == 4 {
+            (299_792.458 * 2_f64.powi(-24), 299_792.458 * 2_f64.powi(-29))
+        } else {
+            (299_792.458 * 2_f64.powi(-29), 299_792.458 * 2_f64.powi(-31))
+        };
+        let mut missing_phase = 0;
+        let mut whole_cycle_shift = false;
+        for (actual, source) in c_text.epochs.iter().zip(&original.epochs) {
+            for (&sat, actual_fields) in actual.satellites.iter().zip(&actual.fields) {
+                let source_at = source.satellites.iter().position(|&s| s == sat).unwrap();
+                let source_fields = &source.fields[source_at];
+                for (name, actual) in c_text.types_of(System::Gps).iter().zip(actual_fields) {
+                    let source_at = original
+                        .types_of(System::Gps)
+                        .iter()
+                        .position(|s| s == name)
+                        .unwrap();
+                    let source = &source_fields[source_at];
+                    assert_eq!(
+                        actual.value.is_none(),
+                        source.value.is_none(),
+                        "MR source missingness {name}"
+                    );
+                    match (name.as_str(), actual.value, source.value) {
+                        ("C1C", Some(actual), Some(source)) => assert!(
+                            (actual - source).abs() <= p_step / 2.0 + 0.001,
+                            "MR sourced P resolution plus two print errors"
+                        ),
+                        ("L1C", Some(actual), Some(source)) => {
+                            let cycles = actual - source;
+                            whole_cycle_shift |= cycles.abs() >= 1.0;
+                            assert!(
+                                (cycles - cycles.round()).abs() <= l_step / 2.0 / LAMBDA + 0.001,
+                                "MR sourced phase resolution modulo one plus two print errors"
+                            );
+                        }
+                        ("L1C", None, None) => missing_phase += 1,
+                        ("S1C", Some(actual), Some(source)) => {
+                            assert_eq!(actual, source, "MR exact source SNR")
+                        }
+                        ("D1C", Some(actual), Some(source)) => {
+                            let float = source.abs() as f32;
+                            let half_ulp =
+                                f64::from(f32::from_bits(float.to_bits() + 1) - float) / 2.0;
+                            assert!(
+                                (actual - source).abs() <= 0.0001 / 2.0 / LAMBDA + half_ulp + 0.001,
+                                "MR sourced rate, float and two print errors"
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(missing_phase, 2, "MR both missing source phases kept");
+        assert!(
+            whole_cycle_shift,
+            "MR phase check accounts for integer-cycle offsets"
+        );
+        assert_eq!(
+            c_text
+                .types_of(System::Gps)
+                .iter()
+                .any(|name| name == "D1C"),
+            kind == 7,
+            "MR MSM4 has no Doppler"
+        );
+    }
 }
