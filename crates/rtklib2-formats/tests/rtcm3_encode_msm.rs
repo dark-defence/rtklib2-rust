@@ -879,3 +879,181 @@ fn ubx_msm_readback_matches_c_tokens_and_sourced_resolution() {
         );
     }
 }
+
+#[test]
+fn undefined_numeric_inputs_are_missing_without_history_or_output_leaks() {
+    let mut epoch = rule_epoch();
+    let signal = &mut epoch.satellites[0].signals[0];
+    signal.pseudorange = Some(f64::INFINITY);
+    signal.phase = Some(f64::NAN);
+    signal.doppler = Some(f64::NEG_INFINITY);
+    signal.snr = Some(f64::MAX);
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    let actual = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        actual.satellites[&1],
+        vec![Some(255), Some(0), Some(0), Some(0)],
+        "MN undefined source has missing rough range"
+    );
+    assert_eq!(
+        actual.cells[&(1, 2)],
+        vec![
+            Some(-524288),
+            Some(-8388608),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(-16384)
+        ],
+        "MN all nonfinite measurements missing, code keeps cell"
+    );
+    let mut valid = rule_epoch();
+    valid.satellites[0].signals[0].snr = Some(127.5);
+    encoder.set_observations(valid.clone()).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1074, false).unwrap()).cells[&(1, 2)][4],
+        Some(0),
+        "MN CNR low bits after ROUND, no saturation"
+    );
+    valid.time = valid.time + f64::NAN;
+    encoder.set_observations(valid).unwrap();
+    let mut untouched = encoder.clone();
+    assert!(
+        matches!(
+            encoder.encode_msm(1077, false),
+            Err(Error::Rtcm3 { number: 1077, .. })
+        ),
+        "MN nonfinite time typed error"
+    );
+    let valid = rule_epoch();
+    encoder.set_observations(valid.clone()).unwrap();
+    untouched.set_observations(valid).unwrap();
+    assert_eq!(
+        encoder.encode(1077, false).unwrap().to_bytes(),
+        untouched.encode(1077, false).unwrap().to_bytes(),
+        "MN failed call commits no history"
+    );
+}
+
+#[test]
+fn original_msm_reencoding_has_named_field_differences() {
+    use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Output};
+    use std::collections::BTreeMap;
+    let (frames, _) =
+        common::read_rtcm3_frames(&common::read_bytes("rtcm/GMSD7_20121014.rtcm3"), 73);
+    let mut decoder = common::gmsd7_decoder("");
+    let mut encoder = Rtcm3Encoder::new();
+    let mut differences: BTreeMap<String, usize> = BTreeMap::new();
+    let mut compared = 0;
+    for original in frames
+        .iter()
+        .filter(|frame| matches!(frame.number(), 1077 | 1087 | 1097 | 1117 | 1127))
+    {
+        // Observe one original frame at a time. Only multiple-message bit is cleared;
+        // source values/clock/IODS/lock fields and fixed historical anchor stay intact.
+        let mut payload = original.payload().to_vec();
+        const SYNC_PAYLOAD_BIT: usize = 12 + 12 + 30;
+        payload[SYNC_PAYLOAD_BIT / 8] &= !(1 << (7 - SYNC_PAYLOAD_BIT % 8));
+        let one = Rtcm3Frame::from_payload(&payload).unwrap();
+        let Rtcm3Output::Epoch(epoch) = decoder.decode_frame(&one).unwrap() else {
+            panic!("MO original frame epoch")
+        };
+        let original = fields(&one);
+        encoder.set_station_id(original.station as u16).unwrap();
+        for record in &epoch.satellites {
+            if let Some(channel) =
+                rtklib2_formats::raw::RawDecoder::glonass_channel(&decoder, record.satellite)
+            {
+                encoder
+                    .set_glonass_channel(record.satellite, channel)
+                    .unwrap();
+            }
+        }
+        encoder.set_observations(epoch).unwrap();
+        let actual = fields(&encoder.encode(original.number, false).unwrap());
+        assert_eq!(actual.time, original.time, "MO historical time is retained");
+        assert_eq!(actual.signals, original.signals, "MO original signal mask");
+        assert_eq!(
+            actual.satellites.keys().collect::<Vec<_>>(),
+            original.satellites.keys().collect::<Vec<_>>(),
+            "MO original satellite mask"
+        );
+        assert_eq!(
+            actual.cells.keys().collect::<Vec<_>>(),
+            original.cells.keys().collect::<Vec<_>>(),
+            "MO original cell mask"
+        );
+        if actual.issue != original.issue {
+            *differences.entry("IODS".into()).or_default() += 1;
+        }
+        for (name, shift, mask) in [
+            ("reserved", 8, 127),
+            ("clock steering", 6, 3),
+            ("external clock", 4, 3),
+            ("smoothing", 3, 1),
+            ("smoothing interval", 0, 7),
+        ] {
+            if (actual.flags >> shift) & mask != (original.flags >> shift) & mask {
+                *differences.entry(name.into()).or_default() += 1;
+            }
+        }
+        for (sat, value) in &actual.satellites {
+            for (i, (actual, original)) in value.iter().zip(&original.satellites[sat]).enumerate() {
+                if actual != original {
+                    *differences.entry(format!("satellite-{i}")).or_default() += 1;
+                }
+            }
+        }
+        for (key, value) in &actual.cells {
+            // C chooses nearest rough grid from first retained nonzero P, not original
+            // receiver rough field (`src/rtcm3e.c:2051-2053`). Any changed fine P must
+            // cancel rough-grid change exactly, in 2^-29 ms integer units.
+            let old = &original.cells[key];
+            if value[0] != Some(-524288) && old[0] != Some(-524288) {
+                let a = &actual.satellites[&key.0];
+                let b = &original.satellites[&key.0];
+                let units = |sat: &[Option<i32>], p: Option<i32>| {
+                    ((i64::from(sat[0].unwrap()) << 10) + i64::from(sat[2].unwrap())) * (1 << 19)
+                        + i64::from(p.unwrap())
+                };
+                assert_eq!(
+                    units(a, value[0]),
+                    units(b, old[0]),
+                    "MO rough-grid rebasing keeps exact P"
+                );
+            }
+            for (i, (actual, original)) in value.iter().zip(&original.cells[key]).enumerate() {
+                if actual != original {
+                    *differences.entry(format!("cell-{i}")).or_default() += 1;
+                }
+            }
+        }
+        compared += 1;
+    }
+    assert_eq!(compared, 1028, "MO all complete original MSM7 frames");
+    // Phase integer-cycle offsets and regenerated lock follow C history rules
+    // (`src/rtcm3e.c:2097-2112`). Header clock fields are reset (`2161-2165`).
+    // Rate fields cross C float D; this input has no changed rate integer.
+    let allowed = [
+        "IODS",
+        "reserved",
+        "clock steering",
+        "external clock",
+        "smoothing",
+        "smoothing interval",
+        "satellite-2",
+        "cell-0",
+        "cell-1",
+        "cell-2",
+        "satellite-3",
+        "cell-5",
+    ];
+    assert!(
+        differences
+            .keys()
+            .all(|name| allowed.contains(&name.as_str())),
+        "MO every changed field has cited C rule"
+    );
+    println!("MO original-field differences {differences:?}");
+}
