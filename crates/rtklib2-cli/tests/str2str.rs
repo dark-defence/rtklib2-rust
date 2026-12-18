@@ -627,6 +627,9 @@ fn udp_occupied_input_is_a_start_error() {
     assert!(!output.exists());
 }
 
+#[cfg(unix)]
+#[path = "../../rtklib2-stream/tests/loopback/mod.rs"]
+mod loopback;
 
 #[test]
 fn command_startup_errors_leave_existing_output_untouched() {
@@ -679,5 +682,101 @@ fn command_help_describes_supported_file_sections() {
         "!UBX, !STQ and !NVS unsupported",
     ] {
         assert!(help.contains(text), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_stop_on_signals_to_tcp_output() {
+    use std::io::Read;
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("command_signal_{signal}"));
+        let payload = include_bytes!("../../../testdata/stream/commands/relay_payload.bin");
+        std::fs::write(dir.file("in.bin"), payload).unwrap();
+        std::fs::write(dir.file("commands.cmd"), b"# command check\n@\nSTOP\n@\n").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_path = format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&dir.file("in.bin")),
+            "-out",
+            &file_text(&output),
+            "-out",
+            &peer_path,
+            "-c2",
+            dir.file("commands.cmd").to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut peer = loopback::accept_before(&listener);
+        peer.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut got = vec![0; payload.len()];
+        peer.read_exact(&mut got).unwrap();
+        assert_eq!(got, payload);
+        wait_until("file payload", || {
+            file_length(&output) == payload.len() as u64
+        });
+        let before = Instant::now();
+        send_signal(&running, signal);
+        let mut stop = Vec::new();
+        peer.read_to_end(&mut stop).unwrap();
+        let (code, lines) = running.exit();
+        assert!(
+            before.elapsed() < Duration::from_secs(2),
+            "{signal}: stop exceeds 2 s"
+        );
+        assert_eq!(stop, b"STOP\r\n");
+        assert_eq!(code, Some(0), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        assert_eq!(std::fs::read(output).unwrap(), payload);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn input_command_stop_on_signals() {
+    use std::io::Read;
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("input_command_{signal}"));
+        std::fs::write(dir.file("commands.cmd"), b"START\n@\nSTOP\n@").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let input = format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &input,
+            "-out",
+            &file_text(&output),
+            "-c",
+            dir.file("commands.cmd").to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut peer = loopback::accept_before(&listener);
+        peer.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut start = [0; 7];
+        peer.read_exact(&mut start).unwrap();
+        assert_eq!(&start, b"START\r\n");
+        peer.write_all(b"DATA").unwrap();
+        wait_until("file data", || file_length(&output) == 4);
+        let before = Instant::now();
+        send_signal(&running, signal);
+        let mut stop = Vec::new();
+        peer.read_to_end(&mut stop).unwrap();
+        let (code, lines) = running.exit();
+        assert!(before.elapsed() < Duration::from_secs(2), "{signal}");
+        assert_eq!(stop, b"STOP\r\n");
+        assert_eq!(code, Some(0), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        assert_eq!(std::fs::read(output).unwrap(), b"DATA");
     }
 }
