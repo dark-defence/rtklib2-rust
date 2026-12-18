@@ -2467,6 +2467,8 @@ mod tests {
         state: StreamState,
         message: Option<String>,
         take: Take,
+        takes: VecDeque<Take>,
+        write_hook: Option<Box<dyn FnMut(&[u8]) + Send>>,
         fail_write: bool,
         /// `write` call number `k` and later panic.
         panic_from: Option<usize>,
@@ -2553,6 +2555,9 @@ mod tests {
         fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
             let call = self.probe.write_calls.fetch_add(1, Ordering::SeqCst) + 1;
             self.probe.events.lock().unwrap().push('w');
+            if let Some(hook) = &mut self.write_hook {
+                hook(bytes);
+            }
             if let Some((first, gate)) = &self.gate
                 && call >= *first
             {
@@ -2565,7 +2570,7 @@ mod tests {
             if self.fail_write {
                 return Err(Error::Io(std::io::Error::other("test failure")));
             }
-            let count = match self.take {
+            let count = match self.takes.pop_front().unwrap_or(self.take) {
                 Take::All => bytes.len(),
                 Take::Nothing => 0,
                 Take::Half => bytes.len() / 2,
@@ -2603,6 +2608,8 @@ mod tests {
             state: StreamState::Connected,
             message: None,
             take: Take::All,
+            takes: VecDeque::new(),
+            write_hook: None,
             fail_write: false,
             panic_from: None,
             gate: None,
@@ -2724,6 +2731,62 @@ mod tests {
             0u32.wrapping_sub(1000)
         );
         assert_eq!(*stop.end.get().unwrap(), end);
+    }
+
+    #[test]
+    fn nmea_follows_periodic_and_uses_send_time() {
+        let clock = nmea_clock(0);
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (mut input, _) = test_stream();
+        let (mut output, _) = test_stream();
+        for (stream, advance) in [(&mut input, 0), (&mut output, 2500)] {
+            let order = Arc::clone(&order);
+            let clock = clock.clone();
+            stream.write_hook = Some(Box::new(move |bytes| {
+                order.lock().unwrap().push(bytes.to_vec());
+                clock.advance(advance);
+            }));
+        }
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.nmea = Some(nmea_settings(NMEA_MIN_CYCLE));
+        config.options.clock = clock;
+        config.commands = ["I", "O"]
+            .map(|text| {
+                Some(CommandFile {
+                    periodic: vec![(Command::Text(text.into()), NMEA_MIN_CYCLE)],
+                    ..CommandFile::default()
+                })
+            })
+            .into();
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("ordered request", || order.lock().unwrap().len() >= 3);
+        let _ = server.stop();
+        let order = order.lock().unwrap();
+        assert_eq!(&order[..2], &[b"I\r\n".to_vec(), b"O\r\n".to_vec()]);
+        assert!(order[2].starts_with(b"$GPGGA,123458.50,"));
+
+        // Fake WAIT moves UTC during a batch, after phase tick capture.
+        let (stream, probe) = test_stream();
+        let mut worker = Worker::new(boxed(stream), WINDOW, Arc::new(StopSignal::default()), true);
+        let clock = nmea_clock(0);
+        set_nmea(&mut worker, clock.clone(), NMEA_MIN_CYCLE);
+        let tick = clock.tick();
+        assert!(worker.command(
+            &[Command::Wait(Duration::from_secs(2)), Command::Hex(vec![7])],
+            |wait| {
+                clock.advance(wait.as_millis() as u64);
+                Ok(())
+            }
+        ));
+        worker.request(Some(tick));
+        assert!(probe.written()[1..].starts_with(b"$GPGGA,123458.00,"));
+        assert_eq!(worker.nmea.as_ref().unwrap().last_tick, tick);
     }
 
     #[test]
