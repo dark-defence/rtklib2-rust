@@ -233,3 +233,135 @@ fn sparse_width_sixty_four_keeps_all_cells() {
         }
     }
 }
+
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SignalObs};
+use rtklib2_core::sat::System;
+use rtklib2_core::signal::Code;
+use rtklib2_core::time::Time;
+use rtklib2_formats::Error;
+
+/// Made-up field rules, C `src/rtcm3e.c:2051-2055,2093-2112`. Rough grid is 70 ms;
+/// P residual 100 m and phase residual 10 m are inside C bounds, away from zero.
+fn rule_epoch() -> ObsEpoch {
+    const RANGE_MS: f64 = 299_792.458;
+    let rough = RANGE_MS * 70.0;
+    let signal = SignalObs {
+        code: Code::L1C,
+        source_slot: Some(0),
+        pseudorange: Some(rough + 100.0),
+        phase: Some((rough + 10.0) / (299_792_458.0 / 1_575_420_000.0)),
+        doppler: Some(-100.0),
+        snr: Some(42.0),
+        lli: 0,
+    };
+    ObsEpoch {
+        time: Time::from_gps_week(2400, 1000.0).unwrap(),
+        satellites: vec![convbin::sat_obs(System::Gps, 1, vec![signal])],
+        code_selection: None,
+    }
+}
+
+#[test]
+fn nonempty_epoch_without_source_slots_is_an_error() {
+    let mut epoch = rule_epoch();
+    let mut encoder = Rtcm3Encoder::default();
+    encoder.set_observations(epoch.clone()).unwrap();
+    let before = encoder.encode(1077, false).unwrap().to_bytes();
+    epoch.satellites[0].signals[0].source_slot = None;
+    assert!(
+        matches!(
+            encoder.set_observations(epoch.clone()),
+            Err(Error::Rtcm3 {
+                number: 0,
+                reason: "observations need final source slots"
+            })
+        ),
+        "MA missing source slots"
+    );
+    epoch.satellites[0].signals[0].source_slot = Some(7);
+    assert!(
+        matches!(
+            encoder.set_observations(epoch),
+            Err(Error::Rtcm3 { number: 0, .. })
+        ),
+        "MA invalid source slot"
+    );
+    assert_eq!(
+        encoder.encode(1077, false).unwrap().to_bytes(),
+        before,
+        "MA invalid input keeps old observation/history"
+    );
+}
+
+#[test]
+fn external_construction_empty_epoch_and_typed_errors() {
+    let mut encoder = Rtcm3Encoder::new();
+    assert!(
+        matches!(
+            encoder.encode(1071, false),
+            Err(Error::Rtcm3 {
+                number: 1071,
+                reason: "no current observation input"
+            })
+        ),
+        "MA absent input"
+    );
+    for number in [1070, 1078, 1101, 1107, 1131, 1137, 9999] {
+        assert!(
+            matches!(encoder.encode_msm(number, false), Err(Error::Rtcm3 { number: found, .. }) if found == number),
+            "MA unsupported MSM number"
+        );
+        assert!(
+            encoder.encode(number, false).is_err(),
+            "MA unsupported one frame"
+        );
+    }
+    let mut epoch = rule_epoch();
+    epoch.satellites.clear();
+    encoder.set_observations(epoch).unwrap();
+    encoder.set_issue_of_data_station(255);
+    for number in [1071, 1082, 1093, 1114, 1125, 1076, 1077] {
+        let empty = fields(&encoder.encode(number, true).unwrap());
+        assert!(
+            empty.cells.is_empty() && empty.satellites.is_empty(),
+            "MA valid empty masks"
+        );
+        assert!(empty.sync, "MA outer sync true");
+        assert_eq!(empty.issue, 7, "MA IODS low three bits");
+        assert_eq!(
+            encoder.encode_msm(number, false).unwrap().len(),
+            1,
+            "MA empty system emits one frame"
+        );
+    }
+}
+
+#[test]
+fn positioning_choice_raw_records_and_final_claims_do_not_filter_input() {
+    let epoch = rinex_epochs("reference/msm_cells64_history.rnx").remove(0);
+    let mut first = history_encoder();
+    first.set_observations(epoch.clone()).unwrap();
+    let expected = first.encode(1077, false).unwrap().to_bytes();
+    for selection in [
+        None,
+        Some(CodeSelection::default()),
+        Some(CodeSelection::decoder_slots()),
+    ] {
+        let mut input = epoch.clone();
+        input.code_selection = selection;
+        let mut raw = input.satellites[0].signals[0].clone();
+        raw.source_slot = None;
+        raw.pseudorange = Some(1.0);
+        input.satellites[0].signals.push(raw.clone());
+        let final_claim = input.satellites[0].signals[0].clone();
+        raw.source_slot = final_claim.source_slot;
+        input.satellites[0].signals.insert(0, raw);
+        let mut encoder = history_encoder();
+        encoder.set_observations(input).unwrap();
+        assert_eq!(
+            encoder.encode(1077, false).unwrap().to_bytes(),
+            expected,
+            "MP raw-only and overwritten records ignored, positioning choice ignored"
+        );
+    }
+}
