@@ -69,6 +69,73 @@ fn nmea_request_reaches_ntrip_input() {
     });
 }
 
+#[test]
+fn nmea_config_default_and_external_build() {
+    use rtklib2_stream::stream::{StreamOptions, open_stream};
+    let dir = TempDir::new("nmea-public-build");
+    std::fs::write(dir.path("in.bin"), b"DATA").unwrap();
+    let input = spec(&dir.path("in.bin"), Direction::Input);
+    let output = spec(&dir.path("out.bin"), Direction::Output);
+    let mut config = ServerConfig::new(input, vec![output]);
+    assert_eq!(config.nmea, None);
+    config.options.clock = rtklib2_stream::clock::Clock::system();
+    config.nmea = Some(NmeaRequest {
+        position_ecef: [0.0; 3],
+        cycle: Duration::from_secs(1),
+    });
+    let options = StreamOptions::default();
+    let input = open_stream(&config.input.path, Direction::Input, &options).unwrap();
+    let output = open_stream(&config.outputs[0].path, Direction::Output, &options).unwrap();
+    let server =
+        StreamServer::start_streams(config, input, vec![output], vec![None, None]).unwrap();
+    wait_until("data and read-only input request loss", || {
+        let status = server.status();
+        status.streams[1].bytes_written == 4 && status.streams[0].command_bytes_dropped > 0
+    });
+    let status = server.stop();
+    assert_eq!(std::fs::read(dir.path("out.bin")).unwrap(), b"DATA");
+    assert_eq!(status.streams[0].command_bytes_written, 0);
+    assert!(status.streams[0].command_error.is_none());
+    assert!(status.message_text().contains("control bytes dropped:"));
+}
+
+#[test]
+fn nmea_invalid_active_settings_preserve_files_before_open() {
+    let dir = TempDir::new("nmea-preopen");
+    for name in ["in.bin", "out.bin", "log.bin"] {
+        std::fs::write(dir.path(name), name.as_bytes()).unwrap();
+    }
+    for (cycle, position_ecef) in [
+        (Duration::from_secs(1), [f64::NAN, 0.0, 0.0]),
+        (Duration::from_secs(1), [f64::MAX; 3]),
+        (Duration::from_millis(i32::MAX as u64 + 1), [0.0; 3]),
+        (Duration::from_secs(1) + Duration::from_nanos(1), [0.0; 3]),
+    ] {
+        let mut network = from_text("tcpcli://127.0.0.1:1", Direction::Output);
+        network.log = Some(spec(&dir.path("log.bin"), Direction::Output).path);
+        let mut config = ServerConfig::new(
+            spec(&dir.path("in.bin"), Direction::Input),
+            vec![
+                spec(&dir.path("out.bin"), Direction::Output),
+                spec(&dir.path("new.bin"), Direction::Output),
+                network,
+            ],
+        );
+        config.nmea = Some(NmeaRequest {
+            position_ecef,
+            cycle,
+        });
+        assert!(matches!(
+            StreamServer::start(config),
+            Err(Error::InvalidNmeaRequest { .. })
+        ));
+        for name in ["in.bin", "out.bin", "log.bin"] {
+            assert_eq!(std::fs::read(dir.path(name)).unwrap(), name.as_bytes());
+        }
+        assert!(!dir.path("new.bin").exists());
+    }
+}
+
 /// Size of the big input, 1 MiB.
 const MIB: usize = 1 << 20;
 
