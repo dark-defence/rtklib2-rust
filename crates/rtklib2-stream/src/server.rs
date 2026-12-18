@@ -4247,4 +4247,109 @@ mod tests {
         assert!(log_probe.dropped.load(Ordering::SeqCst));
     }
 
+    #[test]
+    fn serial_stop_read_budget_never_renews_and_zero_ends_it() {
+        for (step, available, expected_reads) in [(POLL_TIME / 4, 32, 4), (Duration::ZERO, 0, 1)] {
+            let (mut input, probe, clock) =
+                stop_read_input(vec![vec![1]; available], vec![step; available + 1]);
+            let start = clock.now();
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+            assert_eq!(
+                clock.now().duration_since(start),
+                if available == 0 {
+                    Duration::ZERO
+                } else {
+                    POLL_TIME
+                }
+            );
+        }
+        // Two legal short reads cross the window; a third may not begin.
+        let (mut input, probe, clock) = stop_read_input(vec![vec![1]; 8], [POLL_TIME * 3 / 4; 8]);
+        finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn serial_stop_read_uses_original_deadline_without_grace() {
+        for (limit, expected_reads) in [(Duration::ZERO, 0), (POLL_TIME / 4, 3)] {
+            let (mut input, probe, clock) =
+                stop_read_input(vec![vec![1]; 32], [Duration::from_millis(1); 32]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands
+                .set(vec![vec![Command::Hex(vec![7])]])
+                .unwrap();
+            stop.set(clock.now(), limit);
+            input.stop = stop;
+            let end = *input.stop.end.get().unwrap();
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+            assert_eq!(*input.stop.end.get().unwrap(), end);
+        }
+        let (mut input, probe, clock) = stop_read_input(vec![vec![1]; 4], [POLL_TIME; 4]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(clock.now(), POLL_TIME / 2);
+        input.stop = stop;
+        finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn serial_stop_read_no_commands_no_wire_and_default_policy() {
+        for (commands, expected_reads) in [
+            (Vec::new(), 0),
+            (vec![Command::Hex(Vec::new())], 1),
+            (vec![Command::Wait(Duration::ZERO)], 1),
+        ] {
+            let (mut input, probe, clock) =
+                stop_read_input(vec![vec![1]; 8], [Duration::from_millis(1); 8]);
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(true, Ordering::Release);
+            stop.commands.set(vec![commands]).unwrap();
+            stop.set(clock.now(), WRITE_OUT_ROOM);
+            input.stop = stop;
+            finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), expected_reads);
+        }
+        let (mut stream, probe) = test_stream();
+        stream.serial_stop_read = false;
+        probe.give_all(vec![vec![1]; 8]);
+        let stop = Arc::new(StopSignal::default());
+        stop.control.store(true, Ordering::Release);
+        stop.commands
+            .set(vec![vec![Command::Hex(vec![7])]])
+            .unwrap();
+        stop.set(Instant::now(), WRITE_OUT_ROOM);
+        let mut input = Worker::new(boxed(stream), WINDOW, stop, true);
+        finish_stop_commands(
+            &mut input,
+            &[],
+            &None,
+            &mut [0; 16],
+            &StopReadClock::new(Instant::now()),
+        );
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn serial_stop_read_fresh_success_ignores_latched_error() {
+        let (mut input, probe, clock) =
+            stop_read_input(vec![vec![1]; 3], [Duration::from_millis(1); 4]);
+        assert!(
+            !input.command(&[Command::Hex(vec![8])], |_| Err(Error::CommandExecution(
+                "cancelled"
+            )))
+        );
+        assert!(lock(&input.status).command_error.is_some());
+        finish_stop_commands(&mut input, &[], &None, &mut [0; 16], &clock);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(lock(&input.status).command_bytes_written, 1);
+        assert_eq!(lock(&input.status).command_bytes_dropped, 1);
+    }
+
 }
