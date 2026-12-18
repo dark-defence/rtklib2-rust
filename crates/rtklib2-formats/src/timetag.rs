@@ -180,6 +180,14 @@ fn take<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
     out
 }
 
+/// Reads whole seconds and checks the supplied fraction after the length check.
+fn decode_start_time(bytes: &[u8], fraction: f64) -> Result<Time, Error> {
+    let seconds = u32::from_le_bytes(take(bytes, HEADER_LEN));
+    Time::from_parts(i64::from(seconds), fraction).map_err(|_| Error::TimeTag {
+        reason: "start time fraction is not in 0.0..=1.0",
+    })
+}
+
 /// Decodes the header from the first 76 bytes of a tag file.
 ///
 /// Errors (KD-T3): fewer than 76 bytes; text not starting with `TIMETAG RTKLIB`;
@@ -203,11 +211,8 @@ pub fn decode_header(bytes: &[u8]) -> Result<TagHeader, Error> {
     let rest = rest.strip_prefix(b" ").unwrap_or(rest);
     let program = String::from_utf8_lossy(rest).into_owned();
     let start_tick = u32::from_le_bytes(take(bytes, TEXT_LEN));
-    let time_time = u32::from_le_bytes(take(bytes, HEADER_LEN));
     let time_sec = f64::from_le_bytes(take(bytes, HEADER_LEN + TIME_TIME_LEN));
-    let start = Time::from_parts(i64::from(time_time), time_sec).map_err(|_| Error::TimeTag {
-        reason: "start time fraction is not in 0.0..=1.0",
-    })?;
+    let start = decode_start_time(bytes, time_sec)?;
     Ok(TagHeader {
         program,
         start_tick,
@@ -237,11 +242,7 @@ pub fn decode_file_time(bytes: &[u8]) -> Result<Time, Error> {
             reason: "text does not start with TIMETAG",
         });
     }
-    Time::from_parts(i64::from(u32::from_le_bytes(take(bytes, HEADER_LEN))), 0.0).map_err(|_| {
-        Error::TimeTag {
-            reason: "invalid file time",
-        }
-    })
+    decode_start_time(bytes, 0.0)
 }
 
 /// Appends one record to `out`: tick and position, little endian (`src/stream.c:933-941`).
