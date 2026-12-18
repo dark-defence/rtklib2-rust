@@ -396,6 +396,121 @@ mod tests {
         Frame::new(RxmSfrb::CLASS, RxmSfrb::ID, sfrb_payload(7, prn, words)).unwrap()
     }
 
+    /// Source-rule check: C gates (`src/rcv/ublox.c:859-871`, `1297-1303`) and
+    /// documented first-time queue policy. Setter changes flag only, at decode time.
+    #[test]
+    fn all_ephemerides_setter_keeps_waiting_and_defaults() {
+        let (sf1, sf2, sf3, ion) = sample_words();
+        let sfrbx_frame = |words: &[u32; 10]| {
+            Frame::new(
+                Sfrbx::CLASS,
+                Sfrbx::ID,
+                sfrbx_payload(0, SUBFRAME_PRN, words),
+            )
+            .unwrap()
+        };
+        let frames = [
+            sfrb_frame(SUBFRAME_PRN, &sf1),
+            sfrbx_frame(&sf2),
+            sfrb_frame(SUBFRAME_PRN, &sf3),
+            sfrbx_frame(&sf3),
+            sfrb_frame(SUBFRAME_PRN, &ion),
+            early_sbas_frame(),
+        ];
+        let kinds = |events: &[RawEvent]| -> Vec<_> {
+            events
+                .iter()
+                .map(|event| match event {
+                    RawEvent::Navigation(NavEvent::Ephemeris(_)) => "ephemeris",
+                    RawEvent::Navigation(NavEvent::Klobuchar(_)) => "ionosphere",
+                    RawEvent::Navigation(NavEvent::SbasMessage(_)) => "SBAS",
+                    RawEvent::Epoch(_) => "epoch",
+                    _ => "other",
+                })
+                .collect()
+        };
+        for mut decoder in [
+            UbxDecoder::new(),
+            UbxDecoder::default(),
+            UbxDecoder::with_code_choice(CodeChoice::Combined),
+            UbxDecoder::with_slot_rule(CodeChoice::Multicode),
+        ] {
+            let mut events = Vec::new();
+            for frame in &frames {
+                decoder.push_frame(frame, &mut events);
+            }
+            assert!(events.is_empty());
+            decoder.push_frame(&raw_frame(RAW_WEEK, &[SUBFRAME_PRN]), &mut events);
+            assert_eq!(kinds(&events), ["ephemeris", "ionosphere", "SBAS", "epoch"]);
+            events.clear();
+            let before = (decoder.stats(), decoder.time());
+            decoder.set_all_ephemerides(true);
+            decoder.set_all_ephemerides(false);
+            assert_eq!((decoder.stats(), decoder.time()), before);
+            decoder.push_frame(&frames[2], &mut events);
+            assert!(events.is_empty());
+        }
+        for mut decoder in [SfrbxDecoder::new(), SfrbxDecoder::default()] {
+            let mut count = 0;
+            for words in [sf1, sf2, sf3, sf3] {
+                let message = Sfrbx::from_payload(&sfrbx_payload(0, SUBFRAME_PRN, &words)).unwrap();
+                count += usize::from(
+                    decoder
+                        .decode(&message, crate::navmsg::gps_lnav::tests::now())
+                        .unwrap()
+                        .is_some(),
+                );
+            }
+            assert_eq!(count, 1);
+        }
+        for enabled in [false, true] {
+            let mut decoder = UbxDecoder::new();
+            let mut events = Vec::new();
+            for frame in &frames {
+                decoder.push_frame(frame, &mut events);
+            }
+            let before = (decoder.stats(), decoder.time(), decoder.waiting.len());
+            decoder.set_all_ephemerides(true);
+            decoder.set_all_ephemerides(enabled);
+            assert_eq!(
+                (decoder.stats(), decoder.time(), decoder.waiting.len()),
+                before
+            );
+            assert!(events.is_empty());
+            assert!(decoder.galileo_ionosphere().is_none());
+            decoder.push_frame(&raw_frame(RAW_WEEK, &[SUBFRAME_PRN]), &mut events);
+            let expected = if enabled {
+                vec!["ephemeris", "ephemeris", "ionosphere", "SBAS", "epoch"]
+            } else {
+                vec!["ephemeris", "ionosphere", "SBAS", "epoch"]
+            };
+            assert_eq!(kinds(&events), expected);
+            assert!(decoder.waiting.is_empty());
+            events.clear();
+            decoder.set_all_ephemerides(true);
+            for frame in &frames[2..4] {
+                decoder.push_frame(frame, &mut events);
+            }
+            assert_eq!(kinds(&events), ["ephemeris", "ephemeris"]);
+            events.clear();
+            decoder.set_all_ephemerides(false);
+            decoder.push_frame(&frames[2], &mut events);
+            assert!(events.is_empty());
+            decoder.set_all_ephemerides(true);
+            let bad_before = decoder.stats().bad_messages;
+            for frame in [
+                Frame::new(0xff, 0xff, Vec::new()).unwrap(),
+                Frame::new(Sfrbx::CLASS, Sfrbx::ID, Vec::new()).unwrap(),
+                Frame::new(Sfrbx::CLASS, Sfrbx::ID, sfrbx_payload(99, 5, &sf3)).unwrap(),
+                sfrbx_frame(&[0; 10]),
+            ] {
+                decoder.push_frame(&frame, &mut events);
+            }
+            assert!(events.is_empty());
+            assert_eq!(decoder.stats().bad_messages, bad_before + 1);
+        }
+    }
+
     /// The choice of the code goes to the RXM-RAWX decoder: GPS `sigId` 3 is `2L` with
     /// `Multicode` (the default) and `2X` with `Combined` (`src/rcv/ublox.c:475-479`).
     #[test]
