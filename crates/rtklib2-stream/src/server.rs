@@ -1437,15 +1437,14 @@ impl StreamServer {
     /// output is full (KD-SV3): for a file or standard input it waits, for another
     /// kind it drops the block for that output.
     ///
-    /// Configured start actions follow one empty write and the existing 100 ms
-    /// wait, in input/output order. Without start actions, each file or UDP client
-    /// output path in `config` gets a write of 0 bytes, as in C (KD-SV8): file swap
-    /// check of `::S` starts with it, a time tag file gets its first record, and UDP
-    /// sends one empty packet. UDP
-    /// may wait its packet budget; expiry stays usable and loses zero payload bytes
-    /// (KD-UDP3 of [`crate::udp`]). The call also waits 100 ms after
-    /// the input, after each output and once more, as C, so it takes at least 100 ms
-    /// times the number of outputs plus 2.
+    /// Configured start actions follow one empty write and the existing 100 ms wait,
+    /// in input/output order. Without start actions, each file or UDP client output
+    /// path in `config` gets a write of 0 bytes, as in C (KD-SV8): file swap check of
+    /// `::S` starts with it, a time tag file gets its first record, and UDP sends one
+    /// empty packet. UDP may wait its packet budget; expiry stays usable and loses
+    /// zero payload bytes (KD-UDP3 of [`crate::udp`]). The call also waits 100 ms
+    /// after the input, after each output and once more, as C, so it takes at least
+    /// 100 ms times the number of outputs plus 2.
     ///
     /// When a stream panics in a call, its thread makes no more calls: the status of
     /// that stream or log gets the state [`StreamState::Error`] and the message
