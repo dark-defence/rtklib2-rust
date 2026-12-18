@@ -19,6 +19,7 @@
 //!   (its format number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads
 //!   a number with `atoi`, and ignores a bad `-b` and a log for a file stream
 //!   (`src/streamsvr.c` lines 533 and 699).
+//!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
@@ -55,11 +56,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rtklib2_core::coord::geodetic_to_ecef;
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
 use rtklib2_stream::command::{CommandFile, CommandSection, parse_command_section};
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
-use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::server::{NmeaRequest, ServerConfig, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
 
 use crate::options::{OptionError, number, value};
@@ -103,8 +105,15 @@ pub(crate) const HELP_TEXT: &str = "
  -b  str_no        relay back messages from output str to input str [no]
  -c  file          input receiver command file
  -c1 file          output 1 command file (-c2, -c3, -c4 for outputs 2 to 4)
+ -n  msec          GGA request cycle (ms), 0 disables [0]; positive below 1000 clamps
+ -p  lat lon hgt   fixed latitude/longitude (deg), ellipsoidal height (m)
+ -px x y z         fixed ECEF position (m); last -p or -px wins
  --version         print version
  -h                print help
+
+ Positive -n needs explicit -p or -px. GGA goes to the input after periodic commands.
+ Example: rtklib2 str2str -in ntrip://127.0.0.1:2101/MOUNT -n 10000
+          -p 0 0 0 -out file://corrections.bin
 
  command file cheat sheet:
    # begins a comment at column zero; empty lines ignored
@@ -160,10 +169,31 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 }
 
 /// The C options that this program does not have (`str2str.c` lines 311-368).
-const UNSUPPORTED: [&str; 14] = [
-    "-msg", "-sta", "-opt", "-n", "-p", "-px", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon",
-    "--deamon",
+const UNSUPPORTED: [&str; 11] = [
+    "-msg", "-sta", "-opt", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
 ];
+
+/// Three finite position values. Errors name the option, never position values.
+fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], OptionError> {
+    let mut position = [0.0; 3];
+    for component in &mut position {
+        let text = args
+            .get(*index + 1)
+            .ok_or_else(|| OptionError::missing_value(name))?;
+        *component = text
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| OptionError(format!("value of {name} needs three finite numbers")))?;
+        *index += 1;
+    }
+    if name == "-p" {
+        position[0] = position[0].to_radians();
+        position[1] = position[1].to_radians();
+        position = geodetic_to_ecef(&position);
+    }
+    Ok(position)
+}
 
 /// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
 fn ignored_log(text: &str) -> String {
@@ -183,6 +213,8 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut relay_back = None;
     let mut proxy = String::new();
     let mut command_paths = vec![None; STATUS_SLOTS];
+    let mut nmea_cycle = 0u32;
+    let mut nmea_position = None;
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -219,6 +251,15 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
             "-r" => reconnect = Some(number(name, value(args, &mut index)?)?),
             "-f" => swap_margin = Some(number(name, value(args, &mut index)?)?),
             "-d" => interval = number(name, value(args, &mut index)?)?,
+            "-n" => {
+                nmea_cycle = number(name, value(args, &mut index)?)?;
+                if nmea_cycle > i32::MAX as u32 {
+                    return Err(OptionError(
+                        "value of -n exceeds i32::MAX milliseconds".into(),
+                    ));
+                }
+            }
+            "-p" | "-px" => nmea_position = Some(position(args, &mut index, name)?),
             "-b" => {
                 let output: usize = number(name, value(args, &mut index)?)?;
                 relay_back = (output != 0).then_some(output);
@@ -272,6 +313,13 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     // An empty text is no proxy, as C `*proxyaddr` (`src/stream.c` line 1795).
     config.options.proxy = Some(proxy).filter(|text| !text.is_empty());
     config.relay_back = relay_back;
+    if nmea_cycle > 0 {
+        config.nmea = Some(NmeaRequest {
+            position_ecef: nmea_position
+                .ok_or_else(|| OptionError("positive -n needs -p or -px".into()))?,
+            cycle: Duration::from_millis(nmea_cycle.into()),
+        });
+    }
     Ok(Command::Run(Box::new(RunOptions {
         config,
         interval: Duration::from_millis(interval),
@@ -459,12 +507,14 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     }
     match server.stop_with_commands(stops) {
         Ok(status) => {
-            for (index, stream) in status.streams.iter().enumerate() {
-                if let Some(error) = &stream.command_error {
-                    crate::say(&format!("stream {index}: {error}"));
-                    failed = true;
-                }
+            let summary = status.message_text();
+            if !summary.is_empty() {
+                crate::say(&summary);
             }
+            failed |= status
+                .streams
+                .iter()
+                .any(|stream| stream.command_error.is_some());
         }
         Err(error) => {
             crate::say(&error.to_string());
@@ -723,8 +773,7 @@ mod tests {
         // C options of `main` that this program does not have
         // (`app/consapp/str2str/str2str.c` lines 318-368).
         let names = [
-            "-msg", "-sta", "-opt", "-n", "-p", "-px", "-a", "-i", "-o", "-l", "-t", "-fl",
-            "--daemon", "--deamon",
+            "-msg", "-sta", "-opt", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
         ];
         for name in names {
             assert_eq!(
