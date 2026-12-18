@@ -3580,4 +3580,82 @@ mod tests {
         assert_eq!(lock(&worker.status).dropped, (a.len() + b.len()) as u64);
         assert!(probe.accepted.lock().unwrap().is_empty());
     }
+    struct FakeControlClock {
+        time: Instant,
+        sleeps: Vec<Duration>,
+        stop_after_sleep: Option<Arc<StopSignal>>,
+    }
+    impl FakeControlClock {
+        fn new(time: Instant) -> Self {
+            Self {
+                time,
+                sleeps: Vec::new(),
+                stop_after_sleep: None,
+            }
+        }
+    }
+    impl ControlClock for FakeControlClock {
+        fn now(&self) -> Instant {
+            self.time
+        }
+        fn sleep(&mut self, duration: Duration) {
+            self.time += duration;
+            self.sleeps.push(duration);
+            if let Some(stop) = &self.stop_after_sleep {
+                stop.set(self.time, Duration::from_secs(10));
+            }
+        }
+    }
+
+    #[test]
+    fn command_control_deadlines_and_poll_with_fake_time() {
+        let now = Instant::now();
+        for (timeout, limit) in [
+            (None, 10000),
+            (Some(Duration::ZERO), 10000),
+            (Some(Duration::from_millis(500)), 1000),
+            (Some(Duration::from_secs(3)), 3000),
+        ] {
+            let options = StreamOptions {
+                timeout,
+                ..StreamOptions::default()
+            }
+            .checked();
+            let actions = [
+                Command::Wait(Duration::MAX),
+                Command::Baudrate(9600),
+                Command::Text("X".into()),
+            ];
+            let end = command_deadline(now, options.wait_limit(), &actions).unwrap();
+            assert_eq!(end.duration_since(now), Duration::from_millis(limit + 3500));
+        }
+        assert!(command_deadline(now, Duration::MAX, &[]).is_err());
+        let mut clock = FakeControlClock::new(now);
+        control_wait(&mut clock, Duration::from_millis(25), ms(now, 30), || false).unwrap();
+        assert_eq!(
+            clock.sleeps,
+            [
+                Duration::from_millis(10),
+                Duration::from_millis(10),
+                Duration::from_millis(5)
+            ]
+        );
+        assert!(
+            control_wait(&mut clock, Duration::from_millis(20), ms(now, 30), || false).is_err()
+        );
+        assert_eq!(clock.now(), ms(now, 30));
+        assert!(control_remaining(now, ms(now, 30), true).is_err());
+        assert!(control_remaining(ms(now, 30), ms(now, 30), false).is_err());
+        let stop = Arc::new(StopSignal::default());
+        let mut clock = FakeControlClock::new(now);
+        clock.stop_after_sleep = Some(Arc::clone(&stop));
+        assert!(
+            control_wait(&mut clock, Duration::from_secs(3), ms(now, 4000), || stop
+                .is_set())
+            .is_err()
+        );
+        assert_eq!(clock.now(), ms(now, 10));
+        assert!(!stop.expired(ms(now, 9999)));
+        assert!(stop.expired(ms(now, 10010)));
+    }
 }
