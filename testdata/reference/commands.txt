@@ -7491,3 +7491,89 @@ File templates and units
   integer range=255, rough rate=-8192, P15=-16384, P20=-524288, L22=-2097152,
   L24=-8388608, fine rate=-16384. Trailing payload pad bits zero, fewer than 8.
   Sources: src/rtcm3e.c:2117-2425,2428-2617. C arrays and rounding stay exact.
+
+Reproduce history inputs
+  <tree>: absolute product checkout. <out>: fresh absolute outside-tree folder.
+  Extract following block, remove four leading spaces, run twice with distinct
+  output folders, then cmp both .rnx pairs with stored files:
+    sed -n '/^    # msm derive begin$/,/^    # msm derive end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/derive_msm.py
+    python3 -B -I <out>/derive_msm.py <tree> <out>/derived_a
+    python3 -B -I <out>/derive_msm.py <tree> <out>/derived_b
+    # msm derive begin
+    from decimal import Decimal
+    from pathlib import Path
+    import sys
+
+    root, out = map(Path, sys.argv[1:])
+    out.mkdir(parents=True, exist_ok=False)
+    source = root / 'testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx'
+    lines = source.read_text('ascii').splitlines()
+    codes = ['1C', '2W', '2L', '5Q']
+    types = [field + code for code in codes for field in 'CLDS']
+    source_types = []
+    continuation = False
+    for line in lines:
+        if 'SYS / # / OBS TYPES' in line:
+            if line[0] != ' ':
+                continuation = line[0] == 'G'
+            if continuation:
+                source_types.extend(line[7:60].split())
+        if 'END OF HEADER' in line:
+            break
+    selected = []
+    epoch = None
+    for line in lines:
+        if line.startswith('>'):
+            if len(selected) == 3:
+                break
+            epoch = line.split()[1:7]
+        elif epoch is not None and line.startswith('G28'):
+            fields = {name: line[3 + 16 * i:3 + 16 * (i + 1)].ljust(16)
+                      for i, name in enumerate(source_types)}
+            assert all(Decimal(fields[name][:14]) != 0 for name in types)
+            assert fields['L1C'][14] in (' ', '0')
+            selected.append((epoch, fields))
+    assert len(selected) == 3
+    assert [item[0] for item in selected] == [
+        ['2026', '10', '27', '00', '00', '0.0000000'],
+        ['2026', '10', '27', '00', '00', '30.0000000'],
+        ['2026', '10', '27', '00', '01', '0.0000000']]
+    def header(text, label):
+        assert len(text) <= 60
+        return text.ljust(60) + label + '\n'
+    head = lines[0][:40] + 'G' + lines[0][41:] + '\n'
+    for text in ['PUBLIC STR1 DERIVATIVE; NOT A RECEIVER RECORD.',
+                 'G28 VALUES COPIED TO G01-G16 AT THREE SOURCE EPOCHS.',
+                 'G16 L5Q LLI CHANGED TO 3, 2, 2 FOR PHASE/LOCK HISTORY.',
+                 '64 CASE: G01 C1C P BLANK ONLY AT MIDDLE EPOCH.',
+                 '63 CONTROL: G01 C1C P BLANK AT EVERY EPOCH.']:
+        head += header(text, 'COMMENT')
+    head += header('MSM CELL HISTORY', 'MARKER NAME')
+    head += next(line + '\n' for line in lines if 'APPROX POSITION XYZ' in line)
+    for i in range(0, len(types), 13):
+        prefix = f'G  {len(types):3d} ' if i == 0 else '       '
+        head += header(prefix + ' '.join(types[i:i + 13]), 'SYS / # / OBS TYPES')
+    head += header('', 'END OF HEADER')
+    for active in (63, 64):
+        text = head
+        for i, (epoch, fields) in enumerate(selected):
+            text += f'> {" ".join(epoch[:5])} {Decimal(epoch[5]):10.7f}  0 16\n'
+            for satellite in range(1, 17):
+                values = [fields[name] for name in types]
+                if satellite == 1 and (active == 63 or i == 1):
+                    values[0] = ' ' * 14 + values[0][14:]
+                if satellite == 16:
+                    j = types.index('L5Q')
+                    values[j] = values[j][:14] + str([3, 2, 2][i]) + values[j][15:]
+                text += f'G{satellite:02d}' + ''.join(values) + '\n'
+        (out / f'msm_cells{active}_history.rnx').write_text(text, 'ascii')
+    # msm derive end
+
+Reproduce C outputs
+  <bin>: absolute main checkout reference/bin. Each script invocation needs fresh
+  scratch folder. It expands one str2str -msg 1070+k before -out for each kind;
+  station 611 normal and station 0 for matched read-back. rnx2rtcm requests
+  1070+k,1080+k,1090+k,1110+k,1120+k on copied STR1 obs/nav; history requests one
+  1070+k on copied 63-cell input. Whole command arrays are below. No full-64 C run.
+    sed -n '/^    # msm replay begin$/,/^    # msm replay end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/replay_msm.py
+    python3 -B -I <out>/replay_msm.py <tree> <bin> <out>/replay
