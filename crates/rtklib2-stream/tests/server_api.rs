@@ -655,3 +655,34 @@ fn udp_file_input_sends_one_positive_datagram() {
     );
     udp_no_second_packet(&socket);
 }
+
+#[test]
+fn udp_configured_start_sends_existing_empty_then_command_packet() {
+    use rtklib2_stream::command::parse_command_file;
+    let dir = TempDir::new("udp-command-start");
+    std::fs::write(dir.path("in.bin"), b"").unwrap();
+    let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let port = peer.local_addr().unwrap().port();
+    let mut config = ServerConfig::new(
+        spec(&dir.path("in.bin"), Direction::Input),
+        vec![from_text(
+            &format!("udpcli://127.0.0.1:{port}"),
+            Direction::Output,
+        )],
+    );
+    config.commands = vec![None, Some(parse_command_file("!HEX 01 02").unwrap())];
+    let server = StreamServer::start(config).unwrap();
+    let mut packet = [0; 16];
+    let mut received = Vec::new();
+    for _ in 0..2 {
+        let count = peer.recv(&mut packet).unwrap();
+        received.push(packet[..count].to_vec());
+    }
+    received.sort();
+    assert_eq!(received, [Vec::new(), vec![1, 2]]);
+    let status = server.stop();
+    assert_eq!(status.streams[1].bytes_written, 0);
+    assert_eq!(status.streams[1].command_bytes_written, 2);
+    assert_eq!(status.streams[1].command_bytes_dropped, 0);
+}

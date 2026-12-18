@@ -108,12 +108,36 @@ pub enum Error {
         /// The number that was given.
         given: usize,
     },
+    /// Invalid command; physical source line and fixed reason, never payload.
+    CommandSyntax {
+        /// Physical line, counted from 1.
+        line: usize,
+        /// Fixed diagnostic text.
+        reason: &'static str,
+    },
+    /// Number of command plans differs from the stream count.
+    CommandCount {
+        /// Needed count, input first.
+        expected: usize,
+        /// Supplied count.
+        given: usize,
+    },
+    /// Invalid cycle or overflowing command deadline. Holds fixed reason only.
+    CommandConfig(&'static str),
+    /// Cancelled, expired, failed or short command batch. Holds fixed reason only.
+    CommandExecution(&'static str),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(error) => write!(f, "input or output error: {error}"),
+            Error::CommandSyntax { line, reason } => write!(f, "command line {line}: {reason}"),
+            Error::CommandCount { expected, given } => {
+                write!(f, "command count {given}, expected {expected}")
+            }
+            Error::CommandConfig(reason) => write!(f, "command configuration: {reason}"),
+            Error::CommandExecution(reason) => write!(f, "command failed: {reason}"),
             Error::UnknownScheme(scheme) => write_with(f, "unknown stream scheme", scheme),
             Error::InvalidPort(text) => write_with(f, "port is not a number from 1 to 65535", text),
             Error::InvalidSerialSetting { setting, value } => {

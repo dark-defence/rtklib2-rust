@@ -93,7 +93,7 @@ const DEFAULT_SERIAL_BAUD_RATE: u32 = 115_200;
 
 /// Baud rates of a serial text: the list `br` of Linux and Windows (`src/stream.c`
 /// lines 370-373 and 352-355).
-const SERIAL_BAUD_RATES: [u32; 13] = [
+pub(crate) const SERIAL_BAUD_RATES: [u32; 13] = [
     300, 600, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800, 921_600,
 ];
 
