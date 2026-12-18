@@ -2053,15 +2053,23 @@ fn rtcm_time_sources_equal_c() {
             "{name}: C status"
         );
         if name == "first_match_explicit_a" {
+            let fallback = TempDir::new("rtcm-time-first-match-fallback");
             let mut no_reference = args.clone();
             let at = no_reference
                 .iter()
                 .position(|value| *value == "-tr")
                 .unwrap();
             no_reference.drain(at..at + 3);
-            let (exit, _, stderr) = run_convbin(&no_reference, &dir.0);
+            no_reference.splice(0..0, ["-d", fallback.0.to_str().unwrap()]);
+            let (exit, stdout, stderr) = run_convbin(&no_reference, &dir.0);
             assert_eq!(exit, Some(0), "first byte-sorted fallback: {stderr}");
-            let written = std::fs::read_to_string(dir.file(&row["output_name"])).unwrap();
+            assert!(stdout.is_empty());
+            let names: Vec<_> = std::fs::read_dir(&fallback.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            assert_eq!(names, [row["output_name"].as_str()], "C fallback basename");
+            let written = std::fs::read_to_string(fallback.file(&row["output_name"])).unwrap();
             assert_eq!(
                 convbin::observation_body(&written).unwrap(),
                 convbin::rtcm_case_body(&row["body_sha256"])

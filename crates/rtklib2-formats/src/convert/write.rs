@@ -636,15 +636,16 @@ pub(crate) mod tests {
             InputFormat::Rtcm3,
             &epoch(vec![one(satellite, vec![at_slot(4, LLI_SLIP)])]),
         );
-        let mut next = epoch(vec![one(satellite, vec![at_slot(4, 0), at_slot(0, 0)])]);
+        // Unslipped slot first: a code-derived slot would consume the flag there.
+        let mut next = epoch(vec![one(satellite, vec![at_slot(0, 0), at_slot(4, 0)])]);
         restore_slips(&mut slips, InputFormat::Rtcm3, &mut next);
         assert_eq!(
             next.satellites[0]
                 .signals
                 .iter()
-                .map(|s| s.lli)
+                .map(|s| (s.source_slot, s.lli))
                 .collect::<Vec<_>>(),
-            [LLI_SLIP, 0]
+            [(Some(0), 0), (Some(4), LLI_SLIP)]
         );
         assert!(slips.0.is_empty());
     }
