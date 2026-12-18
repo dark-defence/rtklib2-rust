@@ -81,15 +81,7 @@ fn as_c_program(text: &str) -> String {
 fn assert_file_equals_c(option: &str, path: &Path, reference: &str, inputs: &[&str]) {
     let mut stored = convbin::stored_text(reference);
     if option != "-s" && !inputs.is_empty() {
-        let line = stored
-            .lines()
-            .find(|line| line.starts_with("log: "))
-            .expect("input comment");
-        let comments: String = inputs
-            .iter()
-            .map(|input| format!("{}\n", convbin::l80(&format!("log: {input}"), "COMMENT")))
-            .collect();
-        stored = stored.replacen(&format!("{line}\n"), &comments, 1);
+        stored = convbin::with_input_comments(&stored, inputs);
     }
     assert_text_equals_c(option, path, &stored);
 }
@@ -122,6 +114,113 @@ fn copy_public_input(dir: &TempDir, name: &str) -> Vec<u8> {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, &bytes).unwrap();
     bytes
+}
+
+/// Built-command framing path; whole C u1 is oracle for intact records. Header
+/// COMMENT lists retain complete-frame selection, including fragment-only inputs.
+/// Sources: "UBX file fragments and rejected frames" in `commands.txt`.
+#[test]
+fn ubx_file_fragments_and_rejected_frames_equal_c() {
+    let original = common::read_bytes("raw/ubx_20080526.ubx");
+    for case in convbin::ubx_framing_cases(&original) {
+        let dir = TempDir::new(&format!("ubx-framing-{}", case.name));
+        let names: Vec<_> = (0..case.pieces.len())
+            .map(|i| format!("p{i}.ubx"))
+            .collect();
+        for (name, bytes) in names.iter().zip(&case.pieces) {
+            std::fs::write(dir.file(name), bytes).unwrap();
+        }
+        let (exit, stdout, stderr) = run_convbin(
+            &[
+                "-r", "ubx", "-v", "3.04", "-od", "-os", "-oi", "-o", "x.obs", "-n", "x.nav", "-s",
+                "x.sbs", "*.ubx",
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(0), "{} exit: {stderr}", case.name);
+        assert!(stdout.is_empty(), "{} stdout", case.name);
+        assert!(stderr.contains("O=242"), "{} status: {stderr}", case.name);
+        let selected: Vec<_> = case.selected.iter().map(|&i| names[i].as_str()).collect();
+        assert_file_equals_c("-o", &dir.file("x.obs"), "ubx_20080526_304.obs", &selected);
+        assert_file_equals_c("-n", &dir.file("x.nav"), "ubx_20080526_304.nav", &selected);
+        let obs = std::fs::read_to_string(dir.file("x.obs")).unwrap();
+        assert_eq!(
+            convbin::parse_obs_304(&obs).unwrap().epochs.len(),
+            242,
+            "{} parsed count",
+            case.name
+        );
+        if case.intact {
+            assert_file_equals_c("-s", &dir.file("x.sbs"), "ubx_20080526.sbs", &[]);
+        }
+        for (name, bytes) in names.iter().zip(&case.pieces) {
+            assert_eq!(
+                std::fs::read(dir.file(name)).unwrap(),
+                *bytes,
+                "{} input {name}",
+                case.name
+            );
+        }
+    }
+}
+
+/// u4 prefix excluded by -ts: whole observations, aligned C XYZ and nine navigation
+/// records. Complete C oracle composition belongs to convbin::ubx_u4_split_files.
+#[test]
+fn ubx_window_split_equals_aligned_c() {
+    let bytes = common::read_bytes("raw/ubx_20080526.ubx");
+    let (obs, nav) = convbin::ubx_u4_split_files();
+    let obs = convbin::with_input_comments(&obs, &["p1.ubx"]);
+    let nav = convbin::with_input_comments(&nav, &["p1.ubx"]);
+    for cut in [36961, 36965] {
+        let dir = TempDir::new(&format!("ubx-window-{cut}"));
+        let pieces = convbin::ubx_fragments(&bytes, &[cut]);
+        for (i, piece) in pieces.iter().enumerate() {
+            std::fs::write(dir.file(&format!("p{i}.ubx")), piece).unwrap();
+        }
+        let (exit, stdout, stderr) = run_convbin(
+            &[
+                "-r",
+                "ubx",
+                "-v",
+                "3.03",
+                "-ts",
+                "2008/05/26",
+                "06:00:00",
+                "-span",
+                "0.05",
+                "-tt",
+                "0.01",
+                "-y",
+                "S",
+                "-o",
+                "x.obs",
+                "-n",
+                "x.nav",
+                "*.ubx",
+            ],
+            &dir.0,
+        );
+        assert_eq!(exit, Some(0), "cut {cut}: {stderr}");
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("O=180 N=9"), "cut {cut}: {stderr}");
+        assert_text_equals_c("-o", &dir.file("x.obs"), &obs);
+        assert_text_equals_c("-n", &dir.file("x.nav"), &nav);
+        let written = std::fs::read_to_string(dir.file("x.obs")).unwrap();
+        assert_eq!(
+            rtklib2_formats::rinex::read_obs(written.as_bytes())
+                .unwrap()
+                .epochs
+                .len(),
+            180
+        );
+        for (i, piece) in pieces.iter().enumerate() {
+            assert_eq!(
+                std::fs::read(dir.file(&format!("p{i}.ubx"))).unwrap(),
+                *piece
+            );
+        }
+    }
 }
 
 /// Immediate entries in byte order, including folders.

@@ -5918,3 +5918,211 @@ permitted convbin runtime date. Full trace and stdout/stderr stay in disposable 
 folders. CRC/epoch counts checked before byte comparison. Whole mixed RTCM input gave
 empty legacy messages under direct stream initialization and is not a primary-choice
 oracle; RINEX2.11 code search is not an empty-primary-slot oracle either.
+
+29. UBX file fragments and rejected frames
+------------------------------------------
+
+Source and license: public UBX log of "Public UBX log and convbin runs", section
+19. RTKLIB-EX commit 62d4677ed8425a4e2748c6d390b500d1afb493fc, BSD-2-Clause,
+Copyright (c) 2007-2020, T. Takasu. Pinned convbin build: section 10. No new raw
+file or C output copy stored. Whole C observation/navigation files are
+ubx_20080526_304.obs and .nav; SBAS log is ubx_20080526.sbs. Field templates,
+units and time scales remain those of sections 10 and 19.
+
+Exact contiguous pieces, original byte coordinates; no byte deleted:
+whole: no cut; boundary: 131072; split: 130800; first: 1; first_100: 100;
+first_three: 100,175; center_three: 130800,130825; complete_first: 280.
+empty_middle: bytes before 100, empty input, bytes from 100.
+bad_checksum: change byte 130660 from 00 to 01, extending SFRB candidate beginning
+130655 into intact RXM-RAW at 130705; candidate checksum fails.
+bad_length: insert b5 62 01 02 before 130705; following original sync becomes
+false candidate length 0x62b5. Damage is controlled, not receiver-emitted.
+
+Run exact block from workspace root. Each pass has fresh folder and relative
+p*.ubx names. Quoted wildcard stays one argument. Only scratch input copies can
+be touched by C output-name removal. All 22 runs exited 0; observation/navigation
+bodies stable across two passes, all input copies unchanged. C epochs:
+whole/boundary/complete_first 242; all other cases 241, including empty_middle.
+All C navigation bodies equal whole C. Whole bodies equal stored u1 files.
+
+python3 -I -B - <<'PY'
+from pathlib import Path
+import hashlib
+import json
+import subprocess
+import tempfile
+
+root = Path.cwd().resolve()
+cbin = root / "reference/bin/convbin"
+source = root / "testdata/raw/ubx_20080526.ubx"
+digest = lambda b: hashlib.sha256(b).hexdigest()
+original = source.read_bytes()
+assert digest(original) == (
+    "8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870"
+)
+assert digest(cbin.read_bytes()) == (
+    "f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863"
+)
+
+cuts = {
+    "whole": (),
+    "boundary": (131072,),
+    "split": (130800,),
+    "first": (1,),
+    "first_100": (100,),
+    "first_three": (100, 175),
+    "center_three": (130800, 130825),
+    "complete_first": (280,),
+}
+cases = {}
+for name, positions in cuts.items():
+    edges = (0,) + positions + (len(original),)
+    cases[name] = [
+        original[a:b] for a, b in zip(edges, edges[1:])
+    ]
+cases["empty_middle"] = [original[:100], b"", original[100:]]
+damaged = bytearray(original)
+assert damaged[130660] == 0
+damaged[130660] = 1
+cases["bad_checksum"] = [bytes(damaged)]
+cases["bad_length"] = [
+    original[:130705] + bytes.fromhex("b5 62 01 02") + original[130705:]
+]
+
+expected_c = {
+    "whole": 242,
+    "boundary": 242,
+    "split": 241,
+    "first": 241,
+    "first_100": 241,
+    "first_three": 241,
+    "center_three": 241,
+    "complete_first": 242,
+    "bad_checksum": 241,
+    "bad_length": 241,
+}
+out = Path(tempfile.mkdtemp(prefix="ubx-framing-", dir="/private/tmp"))
+options = [
+    "-r", "ubx", "-v", "3.04", "-od", "-os", "-oi",
+    "-o", "x.obs", "-n", "x.nav", "-s", "x.sbs", "*.ubx",
+]
+
+def records(name):
+    lines = name.read_bytes().splitlines(keepends=True)
+    end = next(i for i, line in enumerate(lines) if b"END OF HEADER" in line)
+    return b"".join(lines[end + 1:])
+
+rows = []
+first_bodies = {}
+for name, pieces in cases.items():
+    for repeat in (1, 2):
+        folder = out / (name + "-c-" + str(repeat))
+        folder.mkdir()
+        for index, piece in enumerate(pieces):
+            (folder / ("p" + str(index) + ".ubx")).write_bytes(piece)
+        with (folder / "error.log").open("wb") as log:
+            completed = subprocess.run(
+                [str(cbin)] + options, cwd=folder,
+                stdout=log, stderr=subprocess.STDOUT, timeout=60, check=False,
+            )
+        assert completed.returncode == 0, (name, repeat, completed.returncode)
+        obs = records(folder / "x.obs")
+        nav = records(folder / "x.nav")
+        count = sum(line.startswith(b">") for line in obs.splitlines())
+        if name in expected_c:
+            assert count == expected_c[name], (name, repeat, count)
+        if repeat == 1:
+            first_bodies[name] = (obs, nav)
+        else:
+            assert first_bodies[name] == (obs, nav), (name, "unstable body")
+        for index, piece in enumerate(pieces):
+            assert (folder / ("p" + str(index) + ".ubx")).read_bytes() == piece
+        rows.append({
+            "case": name, "pass": repeat, "exit": completed.returncode,
+            "epochs": count, "obs_body_sha256": digest(obs),
+            "nav_body_sha256": digest(nav),
+        })
+(out / "summary.json").write_text(json.dumps(rows, indent=2) + "\n")
+print(out)
+print(json.dumps(rows, indent=2))
+PY
+
+C input_ubxf does not resume a short header or body read at old offset
+(src/rcv/ublox.c:1473-1489). Short body leaves nbyte=6; next file overwrites header.
+Short header has another state, so no general one-epoch loss count is implied.
+Rust retains contiguous fragments through scan, approximate-position replay and
+writing: KD-CI2 of rtklib2_formats::convert. All intact cases retain whole C's
+242 exact observation epochs, 22 navigation records and complete 482-line SBAS
+log under existing comparison bounds. Parser reconstruction remains subject to
+converter screens and per-file time seeding. Original whole input stays unchanged.
+
+Complete-frame source COMMENT lists retained by Rust (names with .ubx suffix):
+whole p0; boundary/split/complete_first p0,p1; first/first_100 p1;
+first_three/empty_middle p2; center_three p0,p2; damaged cases p0.
+Fragment dependency alone adds no COMMENT line. C differs for first_three
+(p1,p2) and center_three (p0,p1,p2); its lost framing is not a metadata oracle.
+Default full-stream cases use stored whole headers with only these input COMMENT
+changes, program text of command, runtime date rules of section 10, and existing
+numeric print bounds. Scan first/last times and actual written epochs agree.
+
+C split SBAS is not a complete-stream oracle: split shifts two timestamps by -1 s;
+first_100/first_three/empty_middle shift two by +1 s; center_three shifts two by
+-1 s. Complete Rust SBAS bytes for intact cases use stored whole log, not counts
+alone. Damaged bad_checksum gives 481 messages in C and Rust; damaged message
+itself is not restored. No whole damaged-SBAS equality claim.
+
+Rejected-frame search retains existing one-byte restart: KD-UF1 of
+rtklib2_formats::ubx. C drops six header bytes after length failure and whole
+candidate before checksum rejection (src/rcv/ublox.c:1447-1458,1480-1492,1374-1377).
+Controlled damaged derivatives retain 242 intact observation epochs in Rust,
+versus 241 in C; no guarantee for arbitrary corruption or damaged payload repair.
+Within-limit incomplete candidates still wait for declared bytes.
+
+Time-window checks use u3/u4 options of section 19. Prefix-only cuts are within
+first accepted RXM-RAW header, after four bytes: u3 byte 4965 (frame 4961),
+u4 byte 36965 (frame 36961). Tolerance includes epoch 1 ms before -ts. Earlier
+complete frames of dependency input remain excluded during suffix replay.
+u3 keeps whole C's 115 observation epochs, 18 navigation records and full headers.
+
+u4 aligned C controls, unchanged public input and pinned binary above. Fresh folder
+per case and repeat. Files p0.ubx then p1.ubx if split, no padding or changed byte:
+whole: p0 original; aligned: original[:36961], original[36961:];
+inside: original[:36965], original[36965:]; suffix: p0 original[36961:].
+Slice [36961,36965) is b5 62 02 10. Run in each folder, literal quoted wildcard;
+C_BIN is absolute reference/bin path of section 10:
+
+  "$C_BIN/convbin" -r ubx -v 3.03 -ts 2008/05/26 06:00:00 -span 0.05 -tt 0.01 -y S -o x.obs -n x.nav '*.ubx'
+
+Eight exits 0, outputs byte-identical between two repeats, inputs unchanged.
+Whole/aligned/inside/suffix C observation counts: 180/180/179/180.
+GPS navigation records: 18/9/9/9. Aligned/suffix observation bodies equal whole C;
+aligned/inside/suffix navigation bodies equal each other. Inside C's lost epoch
+is not expected Rust output. Both Rust library and built command retain 180.
+
+C scans before setting each file's mask (src/convrnx.c:775-777); fresh replay skips
+masked inputs (1371-1378,1399). Approximate position is attempted after type 1 with
+no start-time gate around that call (1418-1420); navigation start is widened by
+dtoe (1122-1124). Whole eligible input therefore carries earlier data that a masked
+prefix omits. First successful positioning epoch was not traced. Keep original
+unsplit u4 control against whole XYZ and all 18 navigation records.
+
+Aligned C OBS differs from whole only at XYZ after program/date/input comments:
+-3869303.4293 3436556.6919 3717356.9060 m.
+Verbatim line 11 of aligned C x.obs, including LF, stored as
+ubx_20080526_u4_split_xyz.txt: 81 bytes, SHA-256
+671d59cae9b9b2b3b4cefd9f2c0cb438dbe612a70f7ae8f730eaa156767e3d38
+Repeated aligned control has identical line. Full retained aligned control:
+x.obs 70119 bytes, SHA-256
+8d36ce28afb3c881075fed97d29ab92468d7f688917dc83d40985a9e05879070
+x.nav 5895 bytes, SHA-256
+7c4ab7dfc1be9b311e9f88a2ffc2039679d716ad9c1273148c40b53581fe9397
+Aligned navigation body is exactly existing whole-u4 records 10-18, one-based,
+eight lines per GPS record, 5490 bytes, SHA-256
+23798f979931268db42c5cd8da6fbc8299e8fab6539dc1c8e3104ecd2048e616
+No new position calculated for expected values, no copied whole fixture. Shared
+ubx_u4_split_files test helper composes full OBS/NAV from these C bytes. Aligned
+and inside source comments list p1.ubx only; dependency prefix adds no comment.
+Fields, units and time scales remain section 19; original host-release exact XYZ
+and other-build/target 1e-4 m print-step bound plus 1e-9 slack remain unchanged.
+Navigation retains existing exact mode or one-print-step comparison. No relaxed
+header, observation or navigation check.

@@ -3666,6 +3666,112 @@ pub fn stored_text(name: &str) -> String {
     std::fs::read_to_string(stored(name)).expect("stored C file")
 }
 
+/// Replaces input COMMENT lines only; all other stored C header fields stay.
+pub fn with_input_comments(stored: &str, inputs: &[&str]) -> String {
+    let line = stored
+        .lines()
+        .find(|line| line.starts_with("log: "))
+        .expect("input comment");
+    let comments: String = inputs
+        .iter()
+        .map(|input| format!("{}\n", l80(&format!("log: {input}"), "COMMENT")))
+        .collect();
+    stored.replacen(&format!("{line}\n"), &comments, 1)
+}
+
+/// Aligned C u4 split oracle: whole observation records with retained C XYZ line,
+/// whole navigation header with records 10-18. Source: "UBX file fragments and
+/// rejected frames" in `testdata/reference/commands.txt`. Existing bounds apply.
+pub fn ubx_u4_split_files() -> (String, String) {
+    let obs = stored_text("ubx_20080526_u4.obs");
+    let xyz = stored_text("ubx_20080526_u4_split_xyz.txt");
+    assert_eq!(xyz.len(), 81, "C XYZ line includes LF");
+    assert_eq!(xyz.lines().count(), 1, "single C XYZ line");
+    let line = obs
+        .lines()
+        .find(|line| line.contains(APPROX_POSITION_LABEL))
+        .unwrap();
+    let obs = obs.replacen(&format!("{line}\n"), &xyz, 1);
+    let nav = stored_text("ubx_20080526_u4.nav");
+    let (header, records) = header_and_records(&nav).expect("C u4 navigation header");
+    // C aligned split keeps last nine of whole u4's 18 eight-line GPS records.
+    const WHOLE_RECORDS: usize = 18;
+    const FIRST_SPLIT_RECORD: usize = 10;
+    assert_eq!(records.len(), WHOLE_RECORDS * NAV_RECORD_LINES);
+    let nav = header
+        .into_iter()
+        .chain(
+            records
+                .into_iter()
+                .skip((FIRST_SPLIT_RECORD - 1) * NAV_RECORD_LINES),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    (obs, nav)
+}
+
+/// Public-log transformations of "UBX file fragments and rejected frames" in
+/// `testdata/reference/commands.txt`. `selected` is complete-frame metadata only.
+pub struct UbxFramingCase {
+    pub name: &'static str,
+    pub pieces: Vec<Vec<u8>>,
+    pub selected: &'static [usize],
+    pub intact: bool,
+}
+
+/// Exact contiguous cuts or listed controlled damage; no measurements are made here.
+pub fn ubx_framing_cases(bytes: &[u8]) -> Vec<UbxFramingCase> {
+    let cuts: &[(&str, &[usize], &[usize])] = &[
+        ("whole", &[], &[0]),
+        ("boundary", &[131072], &[0, 1]),
+        ("split", &[130800], &[0, 1]),
+        ("first", &[1], &[1]),
+        ("first_100", &[100], &[1]),
+        ("first_three", &[100, 175], &[2]),
+        ("center_three", &[130800, 130825], &[0, 2]),
+        ("complete_first", &[280], &[0, 1]),
+        ("empty_middle", &[100, 100], &[2]),
+    ];
+    let mut cases: Vec<_> = cuts
+        .iter()
+        .map(|&(name, cuts, selected)| UbxFramingCase {
+            name,
+            pieces: ubx_fragments(bytes, cuts),
+            selected,
+            intact: true,
+        })
+        .collect();
+    let mut checksum = bytes.to_vec();
+    assert_eq!(checksum[130660], 0, "public false-candidate length byte");
+    checksum[130660] = 1;
+    cases.push(UbxFramingCase {
+        name: "bad_checksum",
+        pieces: vec![checksum],
+        selected: &[0],
+        intact: false,
+    });
+    cases.push(UbxFramingCase {
+        name: "bad_length",
+        pieces: vec![[&bytes[..130705], &[0xb5, 0x62, 1, 2], &bytes[130705..]].concat()],
+        selected: &[0],
+        intact: false,
+    });
+    cases
+}
+
+/// Contiguous pieces; repeated cuts keep empty intermediate sources.
+pub fn ubx_fragments(bytes: &[u8], cuts: &[usize]) -> Vec<Vec<u8>> {
+    let edges: Vec<_> = std::iter::once(0)
+        .chain(cuts.iter().copied())
+        .chain(std::iter::once(bytes.len()))
+        .collect();
+    edges
+        .windows(2)
+        .map(|w| bytes[w[0]..w[1]].to_vec())
+        .collect()
+}
+
 /// Whether line is program line.
 pub fn is_program_line(line: &str) -> bool {
     line.get(LABEL_AT..)
@@ -3936,8 +4042,8 @@ fn records_304<'a>(lines: &[&'a str]) -> Option<Vec<(bool, Vec<&'a str>)>> {
     Some(records)
 }
 
-/// The lines of a 3.04 text, without the empty piece after the last LF, split at the end
-/// of the header: the header lines (with `END OF HEADER`) and the rest.
+/// Lines of RINEX text, without empty piece after last LF, split at header end:
+/// header lines (with `END OF HEADER`) and rest.
 fn header_and_records(text: &str) -> Option<(Vec<&str>, Vec<&str>)> {
     let mut lines: Vec<&str> = text.split('\n').collect();
     lines.pop();
