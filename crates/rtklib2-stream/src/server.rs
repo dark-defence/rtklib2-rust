@@ -2997,6 +2997,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nmea_inflight_stop_keeps_deadline_and_sends_only_stop_afterward() {
+        let (mut input, probe) = test_stream();
+        let gate = Gate::closed();
+        input.gate = Some((1, gate.clone()));
+        let (output, _) = test_stream();
+        let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        config.nmea = Some(nmea_settings(NMEA_MIN_CYCLE));
+        config.options.clock = nmea_clock(0);
+        config.commands = vec![
+            Some(CommandFile {
+                stop: vec![Command::Hex(vec![7])],
+                ..CommandFile::default()
+            }),
+            None,
+        ];
+        let server = StreamServer::start_streams(
+            config,
+            boxed(input),
+            vec![boxed(output)],
+            vec![None, None],
+        )
+        .unwrap();
+        wait_until("in-flight GGA", || {
+            probe.write_calls.load(Ordering::SeqCst) == 1
+        });
+        let stop = server.stop.clone();
+        let stopped = std::thread::spawn(move || server.stop());
+        wait_until("stop during GGA write", || stop.is_set());
+        let end = *stop.end.get().unwrap();
+        gate.open();
+        let status = stopped.join().unwrap();
+        assert_eq!(*stop.end.get().unwrap(), end);
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 2);
+        let written = probe.written();
+        assert!(written.starts_with(b"$GPGGA,123456.00,") && written.ends_with(b"\r\n\x07"));
+        assert_eq!(
+            status.streams[0].command_bytes_written,
+            written.len() as u64
+        );
+        assert_eq!(status.streams[0].command_bytes_dropped, 0);
+    }
+
     const INPUT_TEXT: &str = "tcpcli://127.0.0.1:2101";
     const OUTPUT_TEXT: &str = "tcpcli://127.0.0.1:2102";
 
