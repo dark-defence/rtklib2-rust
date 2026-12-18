@@ -284,6 +284,19 @@ impl Rtcm3Decoder {
 mod tests {
     use super::*;
 
+    #[test]
+    fn raw_channel_getter_keeps_the_legacy_field_range() {
+        // Five bits less 7: -7 through 24 (src/rtcm3.c:670-672).
+        let mut decoder = Rtcm3Decoder::new();
+        for (prn, channel) in [(1, -7), (2, 6), (3, 24)] {
+            decoder.store_glonass_channel(prn, channel);
+            assert_eq!(
+                crate::raw::RawDecoder::glonass_channel(&decoder, glonass(prn)),
+                Some(channel)
+            );
+        }
+    }
+
     fn glonass(prn: u8) -> Satellite {
         Satellite::new(System::Glonass, prn).unwrap()
     }
