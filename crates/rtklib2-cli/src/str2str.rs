@@ -7,18 +7,18 @@
 //!   argument that is not UTF-8 text, an unknown option (also an argument that does
 //!   not start with `-`), an option with no value, a number that is not a whole
 //!   number, a bad stream path, a C option that this program does not have yet, a
-//!   format on an output, and the errors of the configuration check (a fifth
-//!   `-out`, a `-b` that names no output, a `-log` for a file stream or for standard
-//!   input or output). C takes the bytes of an argument as they are, prints the help
-//!   and exits 0 on an unknown option, an option with no value and a fifth `-out`
-//!   (`app/consapp/str2str/str2str.c` lines 140, 319 and 373), ignores an argument
-//!   that does not start with `-` (line 373), exits 1 on a stream path with an
-//!   unknown scheme (lines 200-202, 313 and 320) and leaves the other parts of a path
-//!   to the open of the stream, converts to RTCM 3 or exits 1 on a format on an
-//!   output (lines 382-395) but relays `#rtcm2` with no conversion (its format
-//!   number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads a number with
-//!   `atoi`, and ignores a bad `-b` and a log for a file stream (`src/streamsvr.c`
-//!   lines 533 and 699).
+//!   format on an output, and the errors of the configuration check (a fifth `-out`,
+//!   a `-b` that names no output, a `-log` for a file stream or for standard input
+//!   or output, or a command file naming an absent output). C takes argument bytes
+//!   as given, prints help and exits 0 on an unknown option, an option with no value
+//!   and a fifth `-out` (`app/consapp/str2str/str2str.c` lines 140, 319 and 373),
+//!   ignores an argument that does not start with `-` (line 373), exits 1 on a
+//!   stream path with an unknown scheme (lines 200-202, 313 and 320) and leaves the
+//!   other parts of a path to the open of the stream, converts to RTCM 3 or exits 1
+//!   on a format on an output (lines 382-395) but relays `#rtcm2` with no conversion
+//!   (its format number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads
+//!   a number with `atoi`, and ignores a bad `-b` and a log for a file stream
+//!   (`src/streamsvr.c` lines 533 and 699).
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
@@ -37,7 +37,11 @@
 //!   so with an output that takes no data the stop can take that long and more;
 //!   blocks left after that time are not written (KD-SV4 of `rtklib2_stream::server`).
 //!   A failure to set the signal handlers stops the program with exit code 1 before
-//!   the line `stream server start`; C does not check `signal`.
+//!   the line `stream server start`; C does not check `signal`. Command-file errors
+//!   at startup stop before stream opens. Stop sections reload from disk; failed
+//!   reloads supply no stop actions for that stream, still close every worker, and
+//!   exit 1. Runtime command errors also exit 1 after clean shutdown; C silently
+//!   ignores missing command files (`str2str.c` lines 208-213 and 452-456).
 //! - KD-CL4: with `-d` under 5 ms the program waits `-d` ms between two status lines;
 //!   C on Windows waits 1 ms (`src/rtkcmn.c` line 2072). The message of a status
 //!   line has no length limit; C writes it into a buffer of 1024 bytes with no bound
@@ -53,6 +57,7 @@ use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
 use rtklib2_stream::Error;
+use rtklib2_stream::command::{CommandFile, CommandSection, parse_command_section};
 use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
 use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
@@ -96,8 +101,20 @@ pub(crate) const HELP_TEXT: &str = "
  -d  msec          status interval (ms) [5000]
  -x  proxy_addr    http/ntrip proxy address [no]
  -b  str_no        relay back messages from output str to input str [no]
+ -c  file          input receiver command file
+ -c1 file          output 1 command file (-c2, -c3, -c4 for outputs 2 to 4)
  --version         print version
  -h                print help
+
+ command file cheat sheet:
+   # begins a comment at column zero; empty lines ignored
+   @ separates start, stop and periodic sections at column zero
+   !WAIT [ms] sleeps (default 100, max 3000 ms)
+   !BRATE [rate] sets host baud rate (default 115200), then waits 500 ms
+   !HEX words sends hex bytes; optional 0x prefix, low byte of each word
+   other text sends with CR LF; !UBX, !STQ and !NVS unsupported
+   periodic line may end with # period_ms (default 1000)
+   stop section reread on SIGINT or SIGTERM; file errors still close streams
 ";
 
 /// Default status interval in ms (`dispint`, `app/consapp/str2str/str2str.c` line
@@ -122,6 +139,7 @@ pub(crate) struct RunOptions {
     pub(crate) config: ServerConfig,
     /// The wait between two status lines.
     pub(crate) interval: Duration,
+    command_paths: Vec<Option<String>>,
 }
 
 /// The error of a stream path text of the option `name`.
@@ -142,9 +160,9 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 }
 
 /// The C options that this program does not have (`str2str.c` lines 311-368).
-const UNSUPPORTED: [&str; 19] = [
-    "-msg", "-sta", "-opt", "-n", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a", "-i", "-o",
-    "-l", "-t", "-fl", "--daemon", "--deamon",
+const UNSUPPORTED: [&str; 14] = [
+    "-msg", "-sta", "-opt", "-n", "-p", "-px", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon",
+    "--deamon",
 ];
 
 /// A warning text for a log that no stream takes (C, `str2str.c` lines 329 and 380).
@@ -164,6 +182,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     let mut interval = DEFAULT_INTERVAL_MS;
     let mut relay_back = None;
     let mut proxy = String::new();
+    let mut command_paths = vec![None; STATUS_SLOTS];
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
@@ -205,6 +224,17 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 relay_back = (output != 0).then_some(output);
             }
             "-x" => proxy = value(args, &mut index)?.to_owned(),
+            "-c" | "-c1" | "-c2" | "-c3" | "-c4" => {
+                let slot = match name {
+                    "-c" => 0,
+                    "-c1" => 1,
+                    "-c2" => 2,
+                    "-c3" => 3,
+                    _ => 4,
+                };
+                let path = value(args, &mut index)?;
+                command_paths[slot] = Some(path.to_owned()).filter(|path| !path.is_empty());
+            }
             "-h" => return Ok(Command::Help),
             "--version" => return Ok(Command::Version),
             _ if UNSUPPORTED.contains(&name) => {
@@ -221,6 +251,14 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     } else if !log.is_empty() {
         warnings.push(ignored_log(&log));
     }
+    for (slot, path) in command_paths.iter().enumerate().skip(outputs.len() + 1) {
+        if path.is_some() {
+            return Err(OptionError(format!(
+                "command file names absent output {slot}"
+            )));
+        }
+    }
+    command_paths.truncate(outputs.len() + 1);
     let mut config = ServerConfig::new(input, outputs);
     if let Some(ms) = timeout {
         config.options.timeout = Some(Duration::from_millis(ms));
@@ -237,6 +275,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     Ok(Command::Run(Box::new(RunOptions {
         config,
         interval: Duration::from_millis(interval),
+        command_paths,
     })))
 }
 
@@ -338,15 +377,16 @@ fn status_time(now: Time) -> Time {
     now.utc_to_gps()
 }
 
-/// Runs the command with the arguments after its name. Gives the exit code: 0 after a
-/// stop, 1 when the server cannot start, 2 for an option error.
+/// Runs the command with the arguments after its name. Gives exit code: 0 after
+/// successful stop, 1 for startup, reload or runtime command errors, 2 for an option
+/// error.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let mut warnings = Vec::new();
     let result = parse(args, &mut warnings);
     for warning in &warnings {
         crate::say(warning);
     }
-    let options = match result {
+    let mut options = match result {
         Err(error) => return usage_error(&error.to_string()),
         Ok(Command::Help) => {
             let _ = write!(std::io::stderr(), "{HELP_TEXT}");
@@ -360,6 +400,13 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     };
     if let Err(error) = options.config.check() {
         return usage_error(&error.to_string());
+    }
+    match startup_commands(&options.command_paths) {
+        Ok(commands) => options.config.commands = commands,
+        Err(error) => {
+            crate::say(&error);
+            return ExitCode::FAILURE;
+        }
     }
     let stop = Arc::new(AtomicBool::new(false));
     if let Err(error) = handle_signals(&stop) {
@@ -394,9 +441,69 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             break;
         }
     }
-    let _status = server.stop();
+    let mut failed = false;
+    let mut stops = Vec::new();
+    for path in &options.command_paths {
+        let actions = match path {
+            None => Vec::new(),
+            Some(path) => match read_commands(path, &[CommandSection::Stop]) {
+                Ok(plan) => plan.stop,
+                Err(error) => {
+                    crate::say(&error);
+                    failed = true;
+                    Vec::new()
+                }
+            },
+        };
+        stops.push(actions);
+    }
+    match server.stop_with_commands(stops) {
+        Ok(status) => {
+            for (index, stream) in status.streams.iter().enumerate() {
+                if let Some(error) = &stream.command_error {
+                    crate::say(&format!("stream {index}: {error}"));
+                    failed = true;
+                }
+            }
+        }
+        Err(error) => {
+            crate::say(&error.to_string());
+            failed = true;
+        }
+    }
     crate::say("stream server stop");
-    ExitCode::SUCCESS
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Read once, selecting sections before command parsing. Stop reload never uses a
+/// saved startup copy (C `str2str.c` lines 427-429 and 452-456).
+fn read_commands(path: &str, sections: &[CommandSection]) -> Result<CommandFile, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("command file {path}: {error}"))?;
+    let mut result = CommandFile::default();
+    for section in sections {
+        let plan = parse_command_section(&text, *section)
+            .map_err(|error| format!("command file {path}: {error}"))?;
+        result.start.extend(plan.start);
+        result.stop.extend(plan.stop);
+        result.periodic.extend(plan.periodic);
+    }
+    Ok(result)
+}
+
+fn startup_commands(paths: &[Option<String>]) -> Result<Vec<Option<CommandFile>>, String> {
+    paths
+        .iter()
+        .map(|path| {
+            path.as_ref()
+                .map(|path| read_commands(path, &[CommandSection::Start, CommandSection::Periodic]))
+                .transpose()
+        })
+        .collect()
 }
 
 /// Prints an option error and gives the exit code of a bad option.
@@ -616,8 +723,8 @@ mod tests {
         // C options of `main` that this program does not have
         // (`app/consapp/str2str/str2str.c` lines 318-368).
         let names = [
-            "-msg", "-sta", "-opt", "-n", "-c", "-c1", "-c2", "-c3", "-c4", "-p", "-px", "-a",
-            "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
+            "-msg", "-sta", "-opt", "-n", "-p", "-px", "-a", "-i", "-o", "-l", "-t", "-fl",
+            "--daemon", "--deamon",
         ];
         for name in names {
             assert_eq!(
@@ -800,5 +907,43 @@ mod tests {
         let clock = Time::from_parts(1_700_000_000, 0.0).unwrap();
         let line = status_line(status_time(clock), &[], 0, 0, "");
         assert!(line.starts_with("2023/11/14 22:13:38 ["), "{line}");
+    }
+    #[test]
+    fn command_paths_all_five_slots_repeat_clear_and_default_stdout() {
+        let (options, _) = run_options(&[
+            "-c",
+            "input.cmd",
+            "-c1",
+            "a",
+            "-c2",
+            "b",
+            "-c3",
+            "c",
+            "-c4",
+            "d",
+            "-out",
+            "a",
+            "-out",
+            "b",
+            "-out",
+            "c",
+            "-out",
+            "d",
+        ]);
+        assert_eq!(
+            options.command_paths,
+            ["input.cmd", "a", "b", "c", "d"].map(|text| Some(text.to_owned()))
+        );
+        let (options, _) = run_options(&["-c", "old", "-c", "new", "-c1", "out", "-c1", ""]);
+        assert_eq!(options.command_paths, [Some("new".into()), None]);
+        assert_eq!(options.config.outputs[0].path, StreamPath::Stdio);
+        assert!(options.config.commands.is_empty());
+        assert_eq!(
+            error_of(&["-c3", "file"]),
+            "command file names absent output 3"
+        );
+        for name in ["-c", "-c1", "-c2", "-c3", "-c4"] {
+            assert!(error_of(&[name]).contains(name));
+        }
     }
 }

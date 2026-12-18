@@ -1,0 +1,184 @@
+//! Public receiver-command API. Byte oracles: `commands.txt`, section
+//! "Receiver command files and stream shutdown", cases commands_text/commands_hex.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rtklib2_stream::Error;
+use rtklib2_stream::command::{Command, CommandFile, parse_command_file, send_commands};
+use rtklib2_stream::path::{Direction, parse_stream};
+use rtklib2_stream::server::{ServerConfig, StreamServer, StreamSpec};
+use rtklib2_stream::stream::{ByteStream, StreamState};
+
+const PAYLOAD: &[u8] = include_bytes!("../../../testdata/stream/commands/relay_payload.bin");
+const CASES: [(&str, &str, &[u8]); 2] = [
+    (
+        "commands_text",
+        include_str!("../../../testdata/stream/commands/oem4_raw_1hz.cmd"),
+        include_bytes!("../../../testdata/reference/str2str_commands_text.bin"),
+    ),
+    (
+        "commands_hex",
+        include_str!("../../../testdata/stream/commands/lifecycle_hex.cmd"),
+        include_bytes!("../../../testdata/reference/str2str_commands_hex.bin"),
+    ),
+];
+const DEADLINE: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct Memory {
+    bytes: Mutex<Vec<u8>>,
+    closed: AtomicBool,
+}
+struct MemoryStream {
+    memory: Arc<Memory>,
+    input: VecDeque<u8>,
+}
+impl Drop for MemoryStream {
+    fn drop(&mut self) {
+        self.memory.closed.store(true, Ordering::SeqCst);
+    }
+}
+impl ByteStream for MemoryStream {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        let count = buffer.len().min(self.input.len());
+        for byte in &mut buffer[..count] {
+            *byte = self.input.pop_front().unwrap();
+        }
+        Ok(count)
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        assert!(
+            !self.memory.closed.load(Ordering::SeqCst),
+            "write after close"
+        );
+        self.memory.bytes.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn state(&self) -> StreamState {
+        StreamState::Connected
+    }
+}
+fn memory_stream(input: &[u8]) -> (MemoryStream, Arc<Memory>) {
+    let memory = Arc::new(Memory::default());
+    (
+        MemoryStream {
+            memory: Arc::clone(&memory),
+            input: input.iter().copied().collect(),
+        },
+        memory,
+    )
+}
+fn config() -> ServerConfig {
+    let spec = |text, direction| StreamSpec::new(parse_stream(text, direction).unwrap().0);
+    ServerConfig::new(
+        spec("file://input", Direction::Input),
+        vec![spec("file://output", Direction::Output)],
+    )
+}
+fn start(mut config: ServerConfig, plan: CommandFile) -> (StreamServer, Arc<Memory>, Arc<Memory>) {
+    config.commands = vec![None, Some(plan)];
+    let (input, input_memory) = memory_stream(PAYLOAD);
+    let (output, output_memory) = memory_stream(&[]);
+    let server = StreamServer::start_streams(
+        config,
+        Box::new(input),
+        vec![Box::new(output)],
+        vec![None, None],
+    )
+    .unwrap();
+    let before = Instant::now();
+    while server.status().streams[1].bytes_written != PAYLOAD.len() as u64 {
+        assert!(before.elapsed() < DEADLINE, "relay deadline");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    (server, input_memory, output_memory)
+}
+
+#[test]
+fn command_lifecycle_matches_c_bytes() {
+    for (name, text, expected) in CASES {
+        let plan = parse_command_file(text).unwrap();
+        let (server, input, output) = start(config(), plan);
+        let status = server.stop();
+        // First result assertion compares the stored whole C output.
+        assert_eq!(*output.bytes.lock().unwrap(), expected, "{name}");
+        assert_eq!(status.streams[1].bytes_written, PAYLOAD.len() as u64);
+        assert_eq!(
+            status.streams[1].command_bytes_written,
+            (expected.len() - PAYLOAD.len()) as u64
+        );
+        assert_eq!(status.streams[1].command_bytes_dropped, 0);
+        assert!(input.closed.load(Ordering::SeqCst));
+        assert!(output.closed.load(Ordering::SeqCst));
+    }
+}
+
+#[test]
+fn command_sender_matches_same_c_artifacts() {
+    for (name, text, expected) in CASES {
+        let plan = parse_command_file(text).unwrap();
+        let (mut output, memory) = memory_stream(&[]);
+        let start = send_commands(&mut output, &plan.start);
+        output.write(PAYLOAD).unwrap();
+        let stop = send_commands(&mut output, &plan.stop);
+        assert_eq!(*memory.bytes.lock().unwrap(), expected, "{name}");
+        assert!(start.error.is_none());
+        assert!(stop.error.is_none());
+    }
+}
+
+#[test]
+fn command_default_drop_and_fresh_override_send_once() {
+    for mode in ["drop", "override", "invalid"] {
+        let mut plan = CommandFile::default();
+        plan.stop.push(Command::Text("OLD".into()));
+        let (server, input, output) = start(config(), plan);
+        match mode {
+            "drop" => drop(server),
+            "override" => {
+                server
+                    .stop_with_commands(vec![Vec::new(), vec![Command::Text("NEW".into())]])
+                    .unwrap();
+            }
+            _ => {
+                assert!(matches!(
+                    server.stop_with_commands(Vec::new()),
+                    Err(Error::CommandCount { .. })
+                ));
+            }
+        }
+        let mut expected = PAYLOAD.to_vec();
+        match mode {
+            "drop" => expected.extend_from_slice(b"OLD\r\n"),
+            "override" => expected.extend_from_slice(b"NEW\r\n"),
+            _ => {}
+        }
+        assert_eq!(*output.bytes.lock().unwrap(), expected, "{mode}");
+        assert!(input.closed.load(Ordering::SeqCst));
+        assert!(output.closed.load(Ordering::SeqCst));
+    }
+}
+
+#[test]
+fn command_periodic_through_public_caller_opened_streams() {
+    let mut plan = CommandFile::default();
+    plan.start.push(Command::Text("START".into()));
+    plan.periodic
+        .push((Command::Hex(vec![7]), Duration::from_secs(60)));
+    plan.stop.push(Command::Text("STOP".into()));
+    let (server, _, output) = start(config(), plan);
+    let before = Instant::now();
+    while server.status().streams[1].command_bytes_written < 8 {
+        assert!(before.elapsed() < DEADLINE, "phase zero");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let status = server.stop();
+    let bytes = output.bytes.lock().unwrap();
+    assert!(bytes.starts_with(b"START\r\n"));
+    assert!(bytes.ends_with(b"\x07STOP\r\n"));
+    assert_eq!(status.streams[1].command_bytes_written, 14);
+    assert_eq!(status.streams[1].bytes_written, PAYLOAD.len() as u64);
+}

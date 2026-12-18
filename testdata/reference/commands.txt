@@ -7071,3 +7071,106 @@ Observation bodies selected by TSV keys
     (OUT / 'evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
     print('\t'.join(manifest))
     # converter case bodies end
+31. Receiver command files and stream shutdown
+
+Cases commands_text and commands_hex. Reference program: str2str, source and build
+in section 21, commit 62d4677ed8425a4e2748c6d390b500d1afb493fc. Binary SHA-256:
+b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd.
+Platform: macOS 27.0.1 (26A434), arm64, Apple clang 21.0.0, as section 3.
+File input and file output only. No receiver configuration or network in these runs.
+
+Inputs under testdata/stream/commands/:
+  relay_payload.bin: first 16 bytes of testdata/raw/ubx_20080526.ubx, copied without
+  decoding. Raw relay prefix, not a complete GNSS-frame claim. Source, license and
+  notice as section 19: RTKLIB-EX test/data/rcvraw/ubx_20080526.ubx at reference commit,
+  BSD 2-Clause, Copyright (c) 2007-2020, T. Takasu.
+  16 bytes, SHA-256 e56d965188b03c800299518a6e717d9e3daa16f7d0c802b757a52c1eb27b1b66
+
+  oem4_raw_1hz.cmd: exact copy of data/cmd/oem4_raw_1hz.cmd at reference commit:
+  https://github.com/rtklibexplorer/RTKLIB/blob/62d4677ed8425a4e2748c6d390b500d1afb493fc/data/cmd/oem4_raw_1hz.cmd
+  BSD 2-Clause, Copyright (c) 2007-2020, T. Takasu; notice as section 19.
+  Upstream start/stop text with CR CR LF and CR LF, sent only to a file.
+  229 bytes, SHA-256 e04650c257fab99e1ce795537611280117a8e9ad943d35d6114fa8e6f30a2169
+
+  lifecycle_hex.cmd: made-up safe command file, repository license. Exact UTF-8
+  text below, LF after each line. HEX words check optional prefixes and low-byte
+  casts within uint32; no receiver-message claim.
+  107 bytes, SHA-256 22e8ff1d28a266d213a7464b80979cd969e0dd02bbe4f92cc3365a9936f7ef11
+
+# File and loopback command check.
+START
+!HEX 00 01 7f 80 ff 0x100 0X1ff 0100 000000ff
+@
+STOP
+!HEX 02 03
+@
+
+Capture argv (absolute paths after expanding <bin>, <run>, <out>); working folder
+is repository root. Each run has fresh input copies and an empty output folder:
+  commands_text:
+    <bin>/str2str -in file://<run>/relay_payload.bin -out file://<out>/str2str_commands_text.bin -c1 <run>/oem4_raw_1hz.cmd -d 50
+  commands_hex:
+    <bin>/str2str -in file://<run>/relay_payload.bin -out file://<out>/str2str_commands_hex.bin -c1 <run>/lifecycle_hex.cmd -d 50
+
+Successful repeated-capture procedure below. <tree> is checkout with these fixtures;
+<bin>/str2str is approved absolute program path in main checkout's reference/bin/.
+<scratch> is a fresh, owned folder. Complete stdout/stderr kept in each run folder.
+No fixed sleep decides readiness: first runtime status after C clears its startup
+signal flag plus full payload in output, then SIGTERM to this process only.
+
+python3 - <tree> <bin>/str2str <scratch> <<'PY'
+from pathlib import Path
+import hashlib, re, shutil, signal, subprocess, sys, time
+root, binary, scratch = map(Path, sys.argv[1:])
+assert binary.is_absolute()
+assert hashlib.sha256(binary.read_bytes()).hexdigest() == 'b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd'
+fixtures = root / 'testdata/stream/commands'
+payload = (fixtures / 'relay_payload.bin').read_bytes()
+for case, command in [('commands_text', 'oem4_raw_1hz.cmd'), ('commands_hex', 'lifecycle_hex.cmd')]:
+    outputs = []
+    for run in (1, 2):
+        folder = scratch / f'{case}_{run}'
+        folder.mkdir(parents=True)
+        shutil.copyfile(fixtures / 'relay_payload.bin', folder / 'relay_payload.bin')
+        shutil.copyfile(fixtures / command, folder / command)
+        out = folder / 'out'
+        out.mkdir()
+        output = out / f'str2str_{case}.bin'
+        argv = [str(binary), '-in', f'file://{folder}/relay_payload.bin', '-out', f'file://{output}', '-c1', str(folder / command), '-d', '50']
+        with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
+            process = subprocess.Popen(argv, cwd=root, stdout=stdout, stderr=stderr)
+            try:
+                end = time.monotonic() + 8
+                while time.monotonic() < end:
+                    assert process.poll() is None
+                    status = (folder / 'stderr.log').read_bytes()
+                    data = output.read_bytes() if output.exists() else b''
+                    if re.search(rb'^\d{4}/\d\d/\d\d .+\[.+\].+\bB\b', status, re.M) and payload in data:
+                        break
+                    time.sleep(.01)
+                else:
+                    raise RuntimeError('readiness deadline')
+                process.send_signal(signal.SIGTERM)
+                assert process.wait(timeout=8) == 0
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        assert (folder / 'stderr.log').read_text().rstrip().endswith('stream server stop')
+        outputs.append(output.read_bytes())
+    assert outputs[0] == outputs[1]
+    assert outputs[0] == (root / f'testdata/reference/str2str_{case}.bin').read_bytes()
+PY
+
+Both runs of each case exited 0; final status line: stream server stop. Each had one
+runtime status line between start and stop. Repeated raw output equal byte for byte:
+  testdata/reference/str2str_commands_text.bin
+    221 bytes, SHA-256 4db0d14a6ad6f7c032a63961685724051085cb467b59195fc873974ba7ffe687
+  testdata/reference/str2str_commands_hex.bin
+    40 bytes, SHA-256 13a5ff584dfbc3ad04bc0a36cd50f290b53ab8628cab9d7d125d85df0ad589d0
+
+Output shape: start Text CR LF and raw HEX bytes, exact 16-byte relay payload, then
+stop Text CR LF and raw HEX bytes. No masks or normalization. Sender, public server
+and CLI tests compare these same raw artifacts. These cases prove lifecycle text,
+HEX and stop bytes; no periodic cadence, WAIT timing or serial reconfiguration claim.
+CR-only and first-line separators use portable Rust grammar, not measured C parity.

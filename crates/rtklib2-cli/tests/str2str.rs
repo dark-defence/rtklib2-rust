@@ -626,3 +626,292 @@ fn udp_occupied_input_is_a_start_error() {
     assert!(stderr.contains("open error"), "{stderr}");
     assert!(!output.exists());
 }
+
+#[cfg(unix)]
+#[path = "../../rtklib2-stream/tests/loopback/mod.rs"]
+mod loopback;
+
+#[test]
+fn command_startup_errors_leave_existing_output_untouched() {
+    let dir = TempDir::new("command_errors");
+    let output = dir.file("out.bin");
+    std::fs::write(&output, b"KEEP").unwrap();
+    for (name, bytes) in [
+        ("missing", None),
+        ("syntax", Some(&b"PUBLIC\n!UNKNOWN private_body"[..])),
+        ("utf8", Some(&b"\xff"[..])),
+    ] {
+        let command = dir.file(name);
+        if let Some(bytes) = bytes {
+            std::fs::write(&command, bytes).unwrap();
+        }
+        let (code, error) = run_to_end(&[
+            "str2str",
+            "-in",
+            "file://missing-input",
+            "-out",
+            &file_text(&output),
+            "-c1",
+            command.to_str().unwrap(),
+        ]);
+        assert_eq!(code, Some(1), "{error}");
+        assert!(error.contains(command.to_str().unwrap()));
+        assert!(!error.contains("private_body"));
+        assert!(!error.contains("stream server start"));
+        assert_eq!(std::fs::read(&output).unwrap(), b"KEEP");
+    }
+    let (code, error) = run_to_end(&["str2str", "-c4", "file"]);
+    assert_eq!(code, Some(2));
+    assert!(error.contains("absent output 4"));
+    assert_eq!(run_to_end(&["str2str", "-c"]).0, Some(2));
+}
+
+#[test]
+fn command_help_describes_supported_file_sections() {
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    for text in [
+        "-c  file",
+        "-c1 file",
+        "-c2, -c3, -c4",
+        "command file cheat sheet",
+        "!WAIT",
+        "!BRATE",
+        "!HEX",
+        "stop section reread",
+        "!UBX, !STQ and !NVS unsupported",
+    ] {
+        assert!(help.contains(text), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_stop_on_signals_to_tcp_output() {
+    use std::io::Read;
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("command_signal_{signal}"));
+        let payload = include_bytes!("../../../testdata/stream/commands/relay_payload.bin");
+        std::fs::write(dir.file("in.bin"), payload).unwrap();
+        std::fs::write(dir.file("commands.cmd"), b"# command check\n@\nSTOP\n@\n").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_path = format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&dir.file("in.bin")),
+            "-out",
+            &file_text(&output),
+            "-out",
+            &peer_path,
+            "-c2",
+            dir.file("commands.cmd").to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut peer = loopback::accept_before(&listener);
+        peer.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut got = vec![0; payload.len()];
+        peer.read_exact(&mut got).unwrap();
+        assert_eq!(got, payload);
+        wait_until("file payload", || {
+            file_length(&output) == payload.len() as u64
+        });
+        let before = Instant::now();
+        send_signal(&running, signal);
+        let mut stop = Vec::new();
+        peer.read_to_end(&mut stop).unwrap();
+        let (code, lines) = running.exit();
+        assert!(
+            before.elapsed() < Duration::from_secs(2),
+            "{signal}: stop exceeds 2 s"
+        );
+        assert_eq!(stop, b"STOP\r\n");
+        assert_eq!(code, Some(0), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        assert_eq!(std::fs::read(output).unwrap(), payload);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn input_command_stop_on_signals() {
+    use std::io::Read;
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("input_command_{signal}"));
+        std::fs::write(dir.file("commands.cmd"), b"START\n@\nSTOP\n@").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let input = format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &input,
+            "-out",
+            &file_text(&output),
+            "-c",
+            dir.file("commands.cmd").to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut peer = loopback::accept_before(&listener);
+        peer.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut start = [0; 7];
+        peer.read_exact(&mut start).unwrap();
+        assert_eq!(&start, b"START\r\n");
+        peer.write_all(b"DATA").unwrap();
+        wait_until("file data", || file_length(&output) == 4);
+        let before = Instant::now();
+        send_signal(&running, signal);
+        let mut stop = Vec::new();
+        peer.read_to_end(&mut stop).unwrap();
+        let (code, lines) = running.exit();
+        assert!(before.elapsed() < Duration::from_secs(2), "{signal}");
+        assert_eq!(stop, b"STOP\r\n");
+        assert_eq!(code, Some(0), "{lines:?}");
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        assert_eq!(std::fs::read(output).unwrap(), b"DATA");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_file_reload_before_signal_stop() {
+    use std::io::Read;
+    let dir = TempDir::new("command_reload");
+    std::fs::write(dir.file("in.bin"), b"DATA").unwrap();
+    let commands = dir.file("commands.cmd");
+    std::fs::write(&commands, b"START\n@\nOLD\n@\n!HEX 07 # 60000\n").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let output = format!(
+        "tcpcli://127.0.0.1:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let mut running = start_str2str(&[
+        "-in",
+        &file_text(&dir.file("in.bin")),
+        "-out",
+        &output,
+        "-c1",
+        commands.to_str().unwrap(),
+        "-d",
+        "20",
+    ]);
+    first_status_line(&mut running);
+    let mut peer = loopback::accept_before(&listener);
+    peer.set_read_timeout(Some(DEADLINE)).unwrap();
+    let mut prefix = [0; 12];
+    peer.read_exact(&mut prefix).unwrap();
+    assert_eq!(&prefix, b"START\r\nDATA\x07");
+    std::fs::write(&commands, b"NEVER\n@\nNEW\n@\n!HEX ff\n").unwrap();
+    send_signal(&running, "TERM");
+    let mut got = Vec::new();
+    peer.read_to_end(&mut got).unwrap();
+    let (code, lines) = running.exit();
+    assert_eq!(got, b"NEW\r\n");
+    assert_eq!(code, Some(0), "{lines:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn command_file_reload_failure_still_stops() {
+    use std::io::Read;
+    for mode in ["missing", "malformed", "utf8"] {
+        let dir = TempDir::new(&format!("command_reload_{mode}"));
+        std::fs::write(dir.file("in.bin"), b"DATA").unwrap();
+        let bad = dir.file("bad.cmd");
+        std::fs::write(&bad, b"#\n@\nOLD\n@").unwrap();
+        std::fs::write(dir.file("good.cmd"), b"#\n@\nGOOD\n@").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer_path = format!(
+            "tcpcli://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&dir.file("in.bin")),
+            "-out",
+            &file_text(&output),
+            "-out",
+            &peer_path,
+            "-c1",
+            bad.to_str().unwrap(),
+            "-c2",
+            dir.file("good.cmd").to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut peer = loopback::accept_before(&listener);
+        peer.set_read_timeout(Some(DEADLINE)).unwrap();
+        let mut data = [0; 4];
+        peer.read_exact(&mut data).unwrap();
+        match mode {
+            "missing" => std::fs::remove_file(&bad).unwrap(),
+            "malformed" => std::fs::write(&bad, b"#\n@\nVALID\n!UNKNOWN secret_body\n@").unwrap(),
+            _ => std::fs::write(&bad, b"\xff").unwrap(),
+        }
+        send_signal(&running, "TERM");
+        let mut stop = Vec::new();
+        peer.read_to_end(&mut stop).unwrap();
+        let (code, lines) = running.exit();
+        assert_eq!(stop, b"GOOD\r\n");
+        assert_eq!(code, Some(1), "{lines:?}");
+        let errors = lines.join("\n");
+        assert!(errors.contains(bad.to_str().unwrap()));
+        assert!(!errors.contains("secret_body"));
+        assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+        assert_eq!(std::fs::read(output).unwrap(), b"DATA");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_cli_matches_c_artifacts() {
+    for (name, commands, expected) in [
+        (
+            "text",
+            "oem4_raw_1hz.cmd",
+            &include_bytes!("../../../testdata/reference/str2str_commands_text.bin")[..],
+        ),
+        (
+            "hex",
+            "lifecycle_hex.cmd",
+            &include_bytes!("../../../testdata/reference/str2str_commands_hex.bin")[..],
+        ),
+    ] {
+        let dir = TempDir::new(&format!("command_c_{name}"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stream/commands");
+        let output = dir.file("out.bin");
+        let mut running = start_str2str(&[
+            "-in",
+            &file_text(&root.join("relay_payload.bin")),
+            "-out",
+            &file_text(&output),
+            "-c1",
+            root.join(commands).to_str().unwrap(),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        wait_until("complete payload", || {
+            std::fs::read(&output).is_ok_and(|bytes| {
+                bytes.windows(16).any(|window| {
+                    window == include_bytes!("../../../testdata/stream/commands/relay_payload.bin")
+                })
+            })
+        });
+        send_signal(&running, "TERM");
+        let (code, lines) = running.exit();
+        assert_eq!(std::fs::read(output).unwrap(), expected, "{name}");
+        assert_eq!(code, Some(0), "{lines:?}");
+    }
+}
