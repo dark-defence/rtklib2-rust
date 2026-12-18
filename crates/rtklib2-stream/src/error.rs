@@ -126,6 +126,13 @@ pub enum Error {
     CommandConfig(&'static str),
     /// Cancelled, expired, failed or short command batch. Holds fixed reason only.
     CommandExecution(&'static str),
+    /// Invalid active input GGA request. Holds fixed field and reason, never values.
+    InvalidNmeaRequest {
+        /// Invalid field: `cycle` or `position`.
+        field: &'static str,
+        /// Fixed diagnostic text.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -138,6 +145,9 @@ impl fmt::Display for Error {
             }
             Error::CommandConfig(reason) => write!(f, "command configuration: {reason}"),
             Error::CommandExecution(reason) => write!(f, "command failed: {reason}"),
+            Error::InvalidNmeaRequest { field, reason } => {
+                write!(f, "NMEA request {field}: {reason}")
+            }
             Error::UnknownScheme(scheme) => write_with(f, "unknown stream scheme", scheme),
             Error::InvalidPort(text) => write_with(f, "port is not a number from 1 to 65535", text),
             Error::InvalidSerialSetting { setting, value } => {

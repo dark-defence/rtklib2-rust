@@ -161,6 +161,14 @@
 //!   command I/O. With 4 outputs the stream of no kind of C lies past the end of
 //!   the arrays of `str2str` (`str2str.c` lines 290-296): undefined; here it is only
 //!   the wait.
+//! - KD-NR1: active GGA requests require finite ECEF and geodetic positions and
+//!   whole millisecond cycles in the signed C range. The CLI requires an explicit
+//!   position for a positive cycle. C accepts unchecked values (`str2str.c` lines
+//!   332-353, `src/streamsvr.c` lines 660-662). Request and command bytes have
+//!   separate control counts; request short/zero writes count loss without failure.
+//!   Native control errors stay visible and the CLI exits 1 after clean shutdown.
+//!   C ignores the result (`src/stream.c` lines 3196-3197). Geoid-free GGA height
+//!   has KD-R37-1 of [`rtklib2_formats::nmea`].
 
 use crate::command::{self, Command, CommandFile, CommandReport};
 use std::fmt;
@@ -171,6 +179,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rtklib2_core::coord::ecef_to_geodetic;
 use rtklib2_core::time::Time;
 
 use crate::Error;
@@ -207,6 +216,51 @@ impl StreamSpec {
     }
 }
 
+/// Fixed-position GGA requests to the input (C `src/streamsvr.c` lines 545-552).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NmeaRequest {
+    /// Fixed ECEF position in metres. Active positions and their geodetic result
+    /// must be finite. Explicit `[0.0; 3]` is allowed.
+    pub position_ecef: [f64; 3],
+    /// Zero disables requests; positive values below 1 s become 1 s. Larger values
+    /// must be whole milliseconds, at most `i32::MAX` ms (known difference KD-NR1
+    /// of [`crate::server`]).
+    pub cycle: Duration,
+}
+
+impl NmeaRequest {
+    fn checked(&self) -> Result<Option<(i32, [f64; 3])>, Error> {
+        if self.cycle.is_zero() {
+            return Ok(None);
+        }
+        let cycle = self.cycle.max(NMEA_MIN_CYCLE);
+        if !cycle.subsec_nanos().is_multiple_of(NANOS_PER_MILLISECOND)
+            || cycle.as_millis() > i32::MAX as u128
+        {
+            return Err(Error::InvalidNmeaRequest {
+                field: "cycle",
+                reason: "needs whole milliseconds up to i32::MAX",
+            });
+        }
+        let position = ecef_to_geodetic(&self.position_ecef);
+        if !self
+            .position_ecef
+            .iter()
+            .chain(&position)
+            .all(|v| v.is_finite())
+        {
+            return Err(Error::InvalidNmeaRequest {
+                field: "position",
+                reason: "ECEF and geodetic values must be finite",
+            });
+        }
+        Ok(Some((cycle.as_millis() as i32, position)))
+    }
+}
+
+/// Least positive request cycle (C `src/streamsvr.c` line 660).
+const NMEA_MIN_CYCLE: Duration = Duration::from_millis(1000);
+
 /// The configuration of a [`StreamServer`].
 ///
 /// Build it with [`ServerConfig::new`] and set the other fields by assignment.
@@ -231,6 +285,8 @@ pub struct ServerConfig {
     /// Receiver command plans, input first. Empty vector means no commands.
     /// A nonempty vector has one entry for each stream. Logs have no plan.
     pub commands: Vec<Option<CommandFile>>,
+    /// Optional fixed-position GGA requests to the input. Disabled by default.
+    pub nmea: Option<NmeaRequest>,
 }
 
 impl ServerConfig {
@@ -246,6 +302,7 @@ impl ServerConfig {
             relay_back: None,
             cycle: DEFAULT_CYCLE,
             commands: Vec::new(),
+            nmea: None,
         }
     }
 }
@@ -359,8 +416,11 @@ impl ServerConfig {
     /// # Errors
     ///
     /// [`Error::OutputCount`], [`Error::RelayBack`], [`Error::LogNotAllowed`] or
-    /// [`Error::LogPath`].
+    /// [`Error::LogPath`], command errors or [`Error::InvalidNmeaRequest`].
     pub fn check(&self) -> Result<(), Error> {
+        if let Some(request) = &self.nmea {
+            request.checked()?;
+        }
         if !(1..=MAX_OUTPUTS).contains(&self.outputs.len()) {
             return Err(Error::OutputCount(self.outputs.len()));
         }
@@ -1848,6 +1908,65 @@ mod tests {
 
     fn config(input: &str, outputs: &[&str]) -> ServerConfig {
         ServerConfig::new(spec(input), outputs.iter().map(|o| spec(o)).collect())
+    }
+
+    #[test]
+    fn nmea_config_cycle_and_finite_rules() {
+        let mut config = config("tcpcli://127.0.0.1:2101", &["file://a"]);
+        assert_eq!(config.nmea, None);
+        for (cycle, expected) in [
+            (Duration::ZERO, None),
+            (Duration::from_nanos(1), Some(1000)),
+            (Duration::from_millis(1), Some(1000)),
+            (Duration::from_millis(500), Some(1000)),
+            (Duration::from_millis(999), Some(1000)),
+            (Duration::from_millis(1000), Some(1000)),
+            (Duration::from_millis(10000), Some(10000)),
+            (Duration::from_millis(i32::MAX as u64), Some(i32::MAX)),
+        ] {
+            let request = NmeaRequest {
+                position_ecef: [0.0; 3],
+                cycle,
+            };
+            assert_eq!(request.checked().unwrap().map(|(ms, _)| ms), expected);
+            config.nmea = Some(request);
+            config.check().unwrap();
+        }
+        for cycle in [
+            Duration::from_secs(1) + Duration::from_nanos(1),
+            Duration::from_millis(i32::MAX as u64 + 1),
+            Duration::MAX,
+        ] {
+            config.nmea.as_mut().unwrap().cycle = cycle;
+            assert!(matches!(
+                config.check(),
+                Err(Error::InvalidNmeaRequest { field: "cycle", .. })
+            ));
+        }
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            for slot in 0..3 {
+                let mut position_ecef = [0.0; 3];
+                position_ecef[slot] = value;
+                config.nmea = Some(NmeaRequest {
+                    position_ecef,
+                    cycle: NMEA_MIN_CYCLE,
+                });
+                let error = config.check().unwrap_err();
+                assert!(matches!(
+                    error,
+                    Error::InvalidNmeaRequest {
+                        field: "position",
+                        ..
+                    }
+                ));
+                assert_eq!(
+                    error.to_string(),
+                    "NMEA request position: ECEF and geodetic values must be finite"
+                );
+                config.nmea.as_mut().unwrap().cycle = Duration::ZERO;
+                config.check().unwrap();
+            }
+        }
     }
 
     #[test]
