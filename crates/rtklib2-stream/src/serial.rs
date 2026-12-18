@@ -238,6 +238,7 @@ impl SerialPort {
     /// discarded (KD-CM3 of [`crate::command`]).
     ///
     /// # Errors
+    ///
     /// [`Error::Io`] when the port refuses the new configuration.
     pub fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), Error> {
         let mut settings = self.inner.get_configuration()?;

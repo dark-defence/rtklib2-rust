@@ -11,9 +11,9 @@
 //! [`ntrip`] has the NTRIP 1.0 client, also as a stream. [`tcp`] has the TCP server
 //! and client streams. [`udp`] has IPv4 datagram input and output. [`server`] has the
 //! stream server: one input, up to four outputs, logs and relay back. [`command`]
-//! parses and sends receiver command files at start, stop and periodic phases. [`clock`] has
-//! the clock of the streams: the time in UTC with an offset, and a tick in
-//! milliseconds.
+//! parses and sends receiver command files at start, stop and periodic phases.
+//! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
+//! tick in milliseconds.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of

@@ -240,6 +240,7 @@ pub trait ByteStream: Send {
     /// still applies its BRATE wait (KD-CM3 of [`crate::command`]).
     ///
     /// # Errors
+    ///
     /// Serial configuration errors follow the permanent stream failure contract.
     fn set_baud_rate(&mut self, _baud_rate: u32) -> Result<(), Error> {
         Ok(())

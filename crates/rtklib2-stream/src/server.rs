@@ -88,12 +88,12 @@
 //!   entire packet may expire and count once in `dropped`, also with file input
 //!   (KD-UDP3 of [`crate::udp`]). No block is requeued after its write.
 //! - KD-SV4: at the stop, worker-owned stop commands run first. The input may take
-//!   ordinary live-input reads during output-command completion and one poll after its own
-//!   stop commands, with no ACK wait or guarantee. Control enqueue gets timeout T
-//!   (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses. Periodic
-//!   waits cancel on stop. Native calls keep their stream limits. Then reads end,
-//!   and the thread of each output and of each
-//!   log, and the input thread for the relay back, writes the blocks that wait in its
+//!   ordinary live-input reads during output-command completion and one poll after
+//!   its own stop commands, with no ACK wait or guarantee. Control enqueue gets
+//!   timeout T (10 s for disabled timeout); completion gets T plus WAIT/BRATE pauses.
+//!   Periodic waits cancel on stop. Native calls keep their stream limits. Then
+//!   reads end; each output and log thread, and the input thread for relay back,
+//!   writes the blocks that wait in its
 //!   queue, for at most the write-out time: the timeout of the options (10 s when it
 //!   is `None` or 0), counted from the call of `stop` or from the drop. The time is
 //!   checked before each block, so its end cuts no block: each block goes to `write`
@@ -1440,8 +1440,8 @@ impl StreamServer {
     ///
     /// Configured start actions follow one empty write and the existing 100 ms
     /// wait, in input/output order. Without start actions, each file or UDP client
-    /// output path in `config` gets
-    /// a write of 0 bytes, as in C (KD-SV8): file swap check of `::S` starts with it,
+    /// output path in `config` gets a write of 0 bytes, as in C (KD-SV8): file swap
+    /// check of `::S` starts with it,
     /// a time tag file gets its first record, and UDP sends one empty packet. UDP
     /// may wait its packet budget; expiry stays usable and loses zero payload bytes
     /// (KD-UDP3 of [`crate::udp`]). The call also waits 100 ms after
@@ -1653,6 +1653,7 @@ impl StreamServer {
     /// are used when this override is invalid. All workers still close.
     ///
     /// # Errors
+    ///
     /// [`Error::CommandCount`], [`Error::CommandSyntax`] or [`Error::CommandConfig`]
     /// for an invalid override, after shutdown with empty stop lists.
     pub fn stop_with_commands(
