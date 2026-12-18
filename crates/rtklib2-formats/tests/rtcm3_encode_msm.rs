@@ -365,3 +365,151 @@ fn positioning_choice_raw_records_and_final_claims_do_not_filter_input() {
         );
     }
 }
+
+#[test]
+fn epoch_split_keeps_cells_and_sync() {
+    // Derived sparse 13-by-5 rectangle: 17 active cells. Source G01 last, so pieces
+    // have different masks. C splits by original code count, never active count
+    // (`src/streamsvr.c:242-272`). No receiver occurrence claim.
+    let source = rinex_epochs("reference/msm_cells64_history.rnx").remove(0);
+    let mut epoch = source.clone();
+    epoch.satellites.truncate(13);
+    for record in epoch.satellites.iter_mut().skip(1) {
+        record.signals.truncate(1);
+    }
+    let mut fifth = epoch.satellites[0].signals[0].clone();
+    fifth.code = Code::L1P;
+    fifth.source_slot = Some(6);
+    epoch.satellites[0].signals.push(fifth);
+    epoch.satellites.rotate_left(1);
+    let mut encoder = history_encoder();
+    encoder.set_observations(epoch).unwrap();
+    let mut before_error = encoder.clone();
+    assert!(
+        matches!(
+            encoder.encode(1077, false),
+            Err(Error::Rtcm3 {
+                number: 1077,
+                reason: "too many satellites and signals"
+            })
+        ),
+        "MB sparse width 65 must reject low-level encode"
+    );
+    for outer in [false, true] {
+        let actual = encoder.encode_msm(1077, outer).unwrap();
+        let expected = before_error.encode_msm(1077, outer).unwrap();
+        assert_eq!(
+            actual.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(),
+            expected.iter().map(|f| f.to_bytes()).collect::<Vec<_>>(),
+            "MB failed call keeps history"
+        );
+        assert_eq!(
+            actual.len(),
+            2,
+            "MB C rectangle split despite only 17 active cells"
+        );
+        let first = fields(&actual[0]);
+        let last = fields(&actual[1]);
+        assert_eq!(
+            first.satellites.keys().copied().collect::<Vec<_>>(),
+            (2..=13).collect::<Vec<_>>(),
+            "MB C source-order piece"
+        );
+        assert_eq!(
+            last.satellites.keys().copied().collect::<Vec<_>>(),
+            vec![1],
+            "MB C final source piece"
+        );
+        assert_eq!(
+            (first.signals.len(), last.signals.len()),
+            (1, 5),
+            "MB piece-specific signal masks"
+        );
+        assert_eq!(
+            first.cells.len() + last.cells.len(),
+            17,
+            "MB all source cells once"
+        );
+        assert!(first.sync, "MB nonfinal sync true");
+        assert_eq!(last.sync, outer, "MB final inherits outer sync");
+    }
+    let mut too_many = source;
+    too_many.satellites = vec![too_many.satellites[0].clone(); 97];
+    encoder.set_observations(too_many).unwrap();
+    assert!(
+        matches!(
+            encoder.encode_msm(1077, false),
+            Err(Error::Rtcm3 { number: 1077, .. })
+        ),
+        "MB no silent truncation above 96 source records"
+    );
+    assert!(
+        encoder.encode(1077, false).is_ok(),
+        "MB low-level API has no caller MAXOBS cap"
+    );
+}
+
+#[test]
+fn aliases_unmapped_codes_and_first_table_match_keep_c_split() {
+    let mut epoch = rule_epoch();
+    let original = epoch.satellites[0].signals[0].clone();
+    epoch.satellites = (1..=17)
+        .map(|prn| {
+            let signals = [Code::L1P, Code::L1Y, Code::L1M, Code::L3I]
+                .iter()
+                .enumerate()
+                .map(|(slot, &code)| {
+                    let mut signal = original.clone();
+                    signal.code = code;
+                    signal.source_slot = Some(slot);
+                    signal
+                })
+                .collect();
+            convbin::sat_obs(System::Gps, prn, signals)
+        })
+        .collect();
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch).unwrap();
+    let single = fields(&encoder.encode(1077, false).unwrap());
+    assert_eq!(
+        single.signals,
+        vec![3],
+        "MX GPS aliases map to first 1P id; unmapped 3I omitted"
+    );
+    assert_eq!(
+        single.cells.len(),
+        17,
+        "MX alias collisions form one cell per satellite"
+    );
+    let split = encoder.encode_msm(1077, false).unwrap();
+    assert_eq!(
+        split.len(),
+        2,
+        "MX all four original codes count for C split"
+    );
+    assert_eq!(
+        fields(&split[0]).satellites.len(),
+        16,
+        "MX C first piece 64/4"
+    );
+    assert_eq!(
+        fields(&split[1])
+            .satellites
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![17],
+        "MX source-order tail"
+    );
+    let mut qzss = rule_epoch();
+    qzss.satellites[0].satellite = convbin::satellite(System::Qzss, 193);
+    qzss.satellites[0].signals[0].code = Code::L1E;
+    encoder.set_observations(qzss).unwrap();
+    let qzss = fields(&encoder.encode(1117, false).unwrap());
+    assert_eq!(
+        qzss.signals,
+        vec![3],
+        "MX duplicate QZSS 1E table entry uses first id"
+    );
+    assert!(qzss.satellites.contains_key(&1), "MX QZSS PRN offset");
+}
