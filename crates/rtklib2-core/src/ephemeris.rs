@@ -671,13 +671,22 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// assert!((state.variance - 5.76).abs() < 1e-3);
 /// # Ok::<(), rtklib2_core::Error>(())
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Navigation {
     ephemerides: Vec<Ephemeris>,
     ephemerides_sorted: bool,
     glonass: Vec<GlonassEphemeris>,
     sbas: Vec<SbasEphemeris>,
     klobuchar: Option<Klobuchar>,
+}
+
+impl PartialEq for Navigation {
+    fn eq(&self, other: &Self) -> bool {
+        self.ephemerides == other.ephemerides
+            && self.glonass == other.glonass
+            && self.sbas == other.sbas
+            && self.klobuchar == other.klobuchar
+    }
 }
 
 /// Satellite state at the signal transmission time, from [`Navigation::satellite_state`].
@@ -2832,6 +2841,14 @@ mod tests {
         merged.merge(snapshot);
         assert_eq!(merged, expected, "snapshot on right");
         assert_eq!(expected.ephemerides().len(), 3, "duplicate removed");
+        let mut same_data = Navigation::new(Vec::new(), None);
+        same_data.replace_ephemerides(Vec::new());
+        assert_eq!(same_data, Navigation::new(Vec::new(), None));
+        same_data.replace_ephemerides(expected.ephemerides().to_vec());
+        assert_eq!(
+            same_data, expected,
+            "cache mode does not change data equality"
+        );
     }
 
     /// Two records of one GPS satellite with the same `toe` and `iode` are duplicates;
