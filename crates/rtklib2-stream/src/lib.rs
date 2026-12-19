@@ -14,6 +14,7 @@
 //! [`command`] parses and sends receiver command files at start, stop and periodic
 //! phases. Server sends fixed-position GGA requests to its input and converts UBX
 //! or RTCM 3 to RTCM 3 per output, with raw relay routes alongside.
+//!
 //! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
 //! tick in milliseconds.
 //!

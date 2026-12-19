@@ -120,8 +120,8 @@
 //!   none (KD-S2 of [`crate::stream`]), so one block at a low rate can take far longer
 //!   than 3 s; a file and standard output have no limit. Outside command phase, a
 //!   block read after stop is not written: raw routes add its length to `dropped`,
-//!   conversion routes to `discarded_input_bytes`. No
-//!   output is read back after the stop. C writes each block that it reads to every
+//!   conversion routes to `discarded_input_bytes`. No output is read back after stop.
+//!   C writes each block that it reads to every
 //!   output and to the log before it reads the next one (`src/streamsvr.c` lines
 //!   507-519), so no block waits at its stop. C writes no input block that it reads
 //!   after the stop (line 507), but in that last pass it still reads back from each
@@ -2052,16 +2052,16 @@ impl StreamServer {
     /// `dropped`. A write that starts before that end runs to the time limit of its
     /// stream, so `stop` can return later. Outside command phase, a block read after
     /// stop is not written; raw routes count its length in `dropped`, conversion
-    /// routes in `discarded_input_bytes`. In-flight UDP keeps its
-    /// original deadline; queue grace does not renew or cut that packet budget
+    /// routes in `discarded_input_bytes`. In-flight UDP keeps its original deadline;
+    /// queue grace does not renew or cut that packet budget
     /// (KD-UDP3 of [`crate::udp`]).
     ///
     /// For raw outputs and input logs, `bytes_written + dropped` equals input
     /// `bytes_read`. Converted outputs have `stats.generated_bytes = bytes_written +
     /// dropped`, and accepted plus discarded input equals input `bytes_read`.
-    /// Log output sums equal `bytes_read` of the output
-    /// for the log of an output, and `bytes_read` of the relay back output for the
-    /// input (0 with no relay back). Only a panic of a stream can break these sums
+    /// Return-log sums equal output `bytes_read`; input write/drop sums equal
+    /// `bytes_read` of the relay back output (0 with no relay back).
+    /// Only a panic of a stream can break these sums
     /// ([`StreamServer::start_streams`]).
     #[must_use]
     pub fn stop(mut self) -> ServerStatus {

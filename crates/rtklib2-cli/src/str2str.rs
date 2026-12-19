@@ -15,11 +15,14 @@
 //!   ignores an argument that does not start with `-` (line 373), exits 1 on a
 //!   stream path with an unknown scheme (lines 200-202, 313 and 320) and leaves the
 //!   other parts of a path to the open of the stream, converts to RTCM 3 or exits 1
-//!   on a format on an output (lines 382-395) but relays `#rtcm2` with no conversion
-//!   (its format number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads
+//!   on an unsupported output format (lines 382-395), but relays `#rtcm2` without
+//!   conversion (its format number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads
 //!   a number with `atoi`, and ignores a bad `-b` and a log for a file stream
 //!   (`src/streamsvr.c` lines 533 and 699).
 //!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
+//!   Conversion validates UBX/RTCM 3 input, RTCM 3 output and settings before opens
+//!   (KD-CV1 of `rtklib2_formats::rtcm3`); encoding failure retains valid prefix and
+//!   exits 1 after stop (KD-CV2 there). Received damage stays counted and nonfatal.
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
@@ -58,9 +61,11 @@ use std::time::{Duration, Instant};
 
 use rtklib2_core::coord::geodetic_to_ecef;
 use rtklib2_core::time::Time;
+use rtklib2_formats::convert::options::InputFormat;
+use rtklib2_formats::rtcm3::{Rtcm3ConvertConfig, StationInfo};
 use rtklib2_stream::Error;
 use rtklib2_stream::command::{CommandFile, CommandSection, parse_command_section};
-use rtklib2_stream::path::{Direction, StreamPath, parse_file_path, parse_stream};
+use rtklib2_stream::path::{Direction, StreamFormat, StreamPath, parse_file_path, parse_stream};
 use rtklib2_stream::server::{NmeaRequest, ServerConfig, ServerStatus, StreamServer, StreamSpec};
 use rtklib2_stream::stream::StreamState;
 
@@ -90,6 +95,24 @@ pub(crate) const HELP_TEXT: &str = "
 
  -in  stream       input  stream path
  -out stream       output stream path
+ -msg list         messages for later outputs only [1004,1019], ordered duplicates kept
+ -sta id           local station ID 1..4095; 0 copies remote station [0]
+ -opt text         receiver options; converter always enables all ephemerides
+ -a descriptor,serial,setup  antenna metadata; signed setup writes low 8 bits
+ -i type,version,serial      receiver metadata; first three nonempty comma fields
+ -o east north up  antenna delta (m ENU); does not set antenna height
+
+ Output #rtcm3 converts final input #ubx or #rtcm3. No output format relays raw bytes.
+ Observation periods number(seconds) use GPST TOW. Station/navigation cycles use ticks,
+ only after positive input blocks; no input means no output. Station zero period is 30 s.
+ Bad received messages count nonfatal loss. Encoding failure keeps valid prefix,
+ reports accepted/discarded input and generated/written/dropped bytes, then exits 1
+ after SIGINT/SIGTERM. Invalid settings exit 2 before stream opens.
+ File example: rtklib2 str2str -in file://input.ubx#ubx -msg 1004,1019
+               -out file://base.rtcm3#rtcm3 -out file://raw.ubx
+ Local caster: rtklib2 str2str -in '#ubx'
+               -out ntripc://user:pw@127.0.0.1:2101/MOUNT:RTCM3#rtcm3
+ Connect GET clients before sending UBX bytes on stdin.
 
   stream path
     serial       : serial://port[:brate[:bsize[:parity[:stopb[:fctr]]]]]
@@ -113,11 +136,12 @@ pub(crate) const HELP_TEXT: &str = "
  -c1 file          output 1 command file (-c2, -c3, -c4 for outputs 2 to 4)
  -n  msec          GGA request cycle (ms), 0 disables [0]; positive below 1000 clamps
  -p  lat lon hgt   fixed latitude/longitude (deg), ellipsoidal height (m)
- -px x y z         fixed ECEF position (m); last -p or -px wins
+ -px x y z         fixed ECEF position (m) for GGA and station; last -p or -px wins
  --version         print version
  -h                print help
 
- Positive -n needs explicit -p or -px. GGA goes to the input after periodic commands.
+ Positive -n needs explicit -p or -px. Position works with -n 0 or absent.
+ GGA goes to the input after periodic commands. All scalar numbers must be finite.
  Example: rtklib2 str2str -in ntrip://127.0.0.1:2101/MOUNT -n 10000
           -p 0 0 0 -out file://corrections.bin
 
@@ -175,9 +199,7 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 }
 
 /// The C options that this program does not have (`str2str.c` lines 311-368).
-const UNSUPPORTED: [&str; 11] = [
-    "-msg", "-sta", "-opt", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
-];
+const UNSUPPORTED: [&str; 5] = ["-l", "-t", "-fl", "--daemon", "--deamon"];
 
 /// Three finite position values. Errors name the option, never position values.
 fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], OptionError> {
@@ -210,6 +232,12 @@ fn ignored_log(text: &str) -> String {
 /// (`app/consapp/str2str/str2str.c` lines 311-380). Warnings go to `warnings`.
 pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Command, OptionError> {
     let mut input = StreamSpec::new(StreamPath::Stdio);
+    let mut input_format = None;
+    let mut output_formats = Vec::new();
+    let mut messages = "1004,1019".to_owned();
+    let mut station_id = None;
+    let mut receiver_options = String::new();
+    let mut station = StationInfo::default();
     let mut outputs: Vec<StreamSpec> = Vec::new();
     let mut log = String::new();
     let mut timeout: Option<u64> = None;
@@ -227,8 +255,9 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         match name {
             "-in" => {
                 let text = value(args, &mut index)?;
-                let (path, _format) =
+                let (path, format) =
                     parse_stream(text, Direction::Input).map_err(|e| path_error(name, e))?;
+                input_format = format;
                 input = StreamSpec::new(path);
                 input.log = take_log(&mut log)?;
             }
@@ -236,16 +265,47 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                 let text = value(args, &mut index)?;
                 let (path, format) =
                     parse_stream(text, Direction::Output).map_err(|e| path_error(name, e))?;
-                if format.is_some() {
-                    return Err(OptionError(format!(
-                        "format conversion not supported yet: output {}",
-                        outputs.len() + 1
-                    )));
-                }
+                output_formats.push((format, messages.clone()));
                 let mut spec = StreamSpec::new(path);
                 spec.log = take_log(&mut log)?;
                 outputs.push(spec);
             }
+            "-msg" => messages = value(args, &mut index)?.to_owned(),
+            "-opt" => receiver_options = value(args, &mut index)?.to_owned(),
+            "-sta" => {
+                let text = value(args, &mut index)?;
+                let id = text
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|id| *id <= 4095)
+                    .ok_or_else(|| {
+                        OptionError("value of -sta needs an integer from 0 to 4095".into())
+                    })?;
+                station_id = (id != 0).then_some(id);
+            }
+            "-a" => {
+                let text = value(args, &mut index)?;
+                let mut fields = text.split(',').filter(|field| !field.is_empty()).take(3);
+                station.antenna_descriptor = fields.next().unwrap_or_default().into();
+                station.antenna_serial = fields.next().unwrap_or_default().into();
+                station.antenna_setup = fields
+                    .next()
+                    .map(|text| {
+                        text.parse::<i32>().map(|setup| setup as u8).map_err(|_| {
+                            OptionError("value of -a setup needs a signed 32-bit integer".into())
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or(0);
+            }
+            "-i" => {
+                let text = value(args, &mut index)?;
+                let mut fields = text.split(',').filter(|field| !field.is_empty()).take(3);
+                station.receiver_type = fields.next().unwrap_or_default().into();
+                station.receiver_version = fields.next().unwrap_or_default().into();
+                station.receiver_serial = fields.next().unwrap_or_default().into();
+            }
+            "-o" => station.delta = position(args, &mut index, name)?,
             "-log" => {
                 let text = value(args, &mut index)?;
                 if !log.is_empty() {
@@ -295,6 +355,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         let mut spec = StreamSpec::new(StreamPath::Stdio);
         spec.log = take_log(&mut log)?;
         outputs.push(spec);
+        output_formats.push((None, messages));
     } else if !log.is_empty() {
         warnings.push(ignored_log(&log));
     }
@@ -306,7 +367,39 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         }
     }
     command_paths.truncate(outputs.len() + 1);
+    station.position = nmea_position.unwrap_or_default();
+    let conversions = output_formats
+        .into_iter()
+        .enumerate()
+        .map(|(index, (format, messages))| {
+            let error =
+                |reason: &str| OptionError(format!("output {} conversion: {reason}", index + 1));
+            match format {
+                None => Ok(None),
+                Some(StreamFormat::Rtcm3) => {
+                    let input = match input_format {
+                        Some(StreamFormat::Ubx) => InputFormat::Ubx,
+                        Some(StreamFormat::Rtcm3) => InputFormat::Rtcm3,
+                        _ => return Err(error("input needs #ubx or #rtcm3")),
+                    };
+                    Rtcm3ConvertConfig::new(
+                        input,
+                        &messages,
+                        station_id,
+                        &receiver_options,
+                        station.clone(),
+                    )
+                    .map(Some)
+                    .map_err(|e| error(&e.to_string()))
+                }
+                _ => Err(error("output format needs #rtcm3")),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut config = ServerConfig::new(input, outputs);
+    if conversions.iter().any(Option::is_some) {
+        config.conversions = conversions;
+    }
     if let Some(ms) = timeout {
         config.options.timeout = Some(Duration::from_millis(ms));
     }
@@ -536,10 +629,13 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 fn final_control_status(status: &ServerStatus) -> (String, bool) {
     (
         status.message_text(),
-        status
-            .streams
-            .iter()
-            .any(|stream| stream.command_error.is_some()),
+        status.streams.iter().any(|stream| {
+            stream.command_error.is_some()
+                || stream
+                    .conversion
+                    .as_ref()
+                    .is_some_and(|c| c.error.is_some())
+        }),
     )
 }
 
@@ -786,9 +882,7 @@ mod tests {
     fn options_not_supported_yet() {
         // C options of `main` that this program does not have
         // (`app/consapp/str2str/str2str.c` lines 318-368).
-        let names = [
-            "-msg", "-sta", "-opt", "-a", "-i", "-o", "-l", "-t", "-fl", "--daemon", "--deamon",
-        ];
+        let names = ["-l", "-t", "-fl", "--daemon", "--deamon"];
         for name in names {
             assert_eq!(
                 error_of(&[name, "1004"]),
@@ -986,16 +1080,146 @@ mod tests {
     fn path_and_format_errors() {
         assert_eq!(
             error_of(&["-out", "tcpsvr://:2101#rtcm3"]),
-            "format conversion not supported yet: output 1"
+            "output 1 conversion: input needs #ubx or #rtcm3"
         );
         assert_eq!(
             error_of(&["-out", "tcpsvr://:1", "-out", "tcpsvr://:2#ubx"]),
-            "format conversion not supported yet: output 2"
+            "output 2 conversion: output format needs #rtcm3"
         );
         assert_eq!(
             error_of(&["-in", "xx://y"]),
             "-in: unknown stream scheme: xx"
         );
+    }
+
+    #[test]
+    fn conversion_message_snapshots_final_input_and_metadata() {
+        let (options, _) = run_options(&[
+            "-msg",
+            "1005(0.0001)",
+            "-out",
+            "#rtcm3",
+            "-msg",
+            "1006(0.0001)",
+            "-out",
+            "file://second#rtcm3",
+            "-out",
+            "file://raw",
+            "-msg",
+            "1007(0.0001),1033(0.0001)",
+            "-out",
+            "file://equipment#rtcm3",
+            "-msg",
+            "invalid-unused",
+            "-in",
+            "#nov",
+            "-in",
+            "#ubx",
+            "-sta",
+            "611",
+            "-n",
+            "0",
+            "-px",
+            "1000",
+            "2000",
+            "3000",
+            "-o",
+            "1",
+            "2",
+            "3",
+            "-a",
+            ",ANT,,SER,-1,ignored",
+            "-i",
+            ",TYPE,,VERSION,SERIAL,ignored",
+        ]);
+        assert!(options.config.nmea.is_none());
+        assert_eq!(options.config.conversions.len(), 4);
+        let now = Time::from_gps_week(2400, 1000.0).unwrap();
+        for (index, number) in [(0, 1005), (1, 1006)] {
+            let mut converter = rtklib2_formats::rtcm3::Rtcm3Converter::new(
+                options.config.conversions[index].clone().unwrap(),
+                0,
+            );
+            let mut frames = Vec::new();
+            converter.push(&[0], now, 0, &mut frames).unwrap();
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].number(), number);
+            let mut decoder = rtklib2_formats::rtcm3::Rtcm3Decoder::new();
+            decoder.decode_frame(&frames[0]).unwrap();
+            assert_eq!(decoder.station_id(), 611);
+            assert_eq!(decoder.station().position, [1000.0, 2000.0, 3000.0]);
+            assert_eq!(decoder.station().antenna_height, 0.0);
+        }
+        assert!(options.config.conversions[2].is_none());
+        let mut converter = rtklib2_formats::rtcm3::Rtcm3Converter::new(
+            options.config.conversions[3].clone().unwrap(),
+            0,
+        );
+        let mut frames = Vec::new();
+        converter.push(&[0], now, 0, &mut frames).unwrap();
+        let mut decoder = rtklib2_formats::rtcm3::Rtcm3Decoder::new();
+        for frame in frames {
+            decoder.decode_frame(&frame).unwrap();
+        }
+        let station = decoder.station();
+        assert_eq!(station.antenna_descriptor, "ANT");
+        assert_eq!(station.antenna_serial, "SER");
+        assert_eq!(station.antenna_setup, 255);
+        assert_eq!(station.receiver_type, "TYPE");
+        assert_eq!(station.receiver_version, "VERSION");
+        assert_eq!(station.receiver_serial, "SERIAL");
+        assert!(
+            run_options(&["-in", "#ubx"])
+                .0
+                .config
+                .conversions
+                .is_empty()
+        );
+        assert!(HELP_TEXT.contains("no input means no output"));
+        assert!(HELP_TEXT.contains("Station zero period is 30 s"));
+    }
+
+    #[test]
+    fn conversion_preflight_errors_are_scalar_and_safe() {
+        for (message, entry) in [
+            ("", 1),
+            ("1004,", 2),
+            ("1004,,1019", 2),
+            ("1004,secret", 2),
+            ("1005(NaN)", 1),
+            ("1005(2147483.648)", 1),
+        ] {
+            let error = error_of(&["-in", "#ubx", "-msg", message, "-out", "#rtcm3"]);
+            assert!(error.contains(&format!("message entry {entry}:")));
+            assert!(!error.contains("secret"));
+        }
+        let messages = std::iter::repeat_n("1004", 33)
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(
+            error_of(&["-in", "#ubx", "-msg", &messages, "-out", "#rtcm3"])
+                .contains("message entry 33:")
+        );
+        for args in [
+            vec!["-sta", "4096"],
+            vec!["-sta", "1.5"],
+            vec!["-sta", "secret"],
+            vec!["-a", "ANT,SER,2147483648"],
+            vec!["-a", "ANT,SER,1x"],
+            vec!["-o", "NaN", "0", "0"],
+            vec!["-o", "0", "secret", "0"],
+        ] {
+            let error = error_of(&args);
+            assert!(!error.contains("secret"));
+            assert!(!error.contains("2147483648"));
+        }
+        assert!(
+            error_of(&["-in", "#ubx", "-opt", "secret", "-out", "#rtcm3"])
+                .contains("invalid conversion receiver options")
+        );
+        for name in ["-msg", "-sta", "-opt", "-a", "-i", "-o"] {
+            assert!(error_of(&[name]).contains(name));
+        }
     }
 
     #[test]
