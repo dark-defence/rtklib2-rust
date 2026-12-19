@@ -1,8 +1,9 @@
-//! The main crate of `rtklib2`, a Rust rewrite of RTKLIB.
+//! This crate provides GNSS positioning, data formats and byte streams in Rust.
+//! It is based on RTKLIB.
 //!
-//! This is the crate that users add to their projects. It re-exports the modules of
-//! `rtklib2-core` and the modules `pos` and `rinex` of `rtklib2-formats`, so one
-//! dependency is enough for the work below.
+//! Add `rtklib2` to use the library through one dependency. It re-exports all public
+//! modules of `rtklib2-core` and `rtklib2-formats`, plus the whole `rtklib2-stream`
+//! crate as [`stream`].
 //!
 //! # What it can do now
 //!
@@ -24,9 +25,24 @@
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
 //!   [`rinex::write_glonass_ephemeris`]).
 //!
-//! The other modules of `rtklib2-formats` (for example RTCM 3 and u-blox UBX) and the
-//! crate `rtklib2-stream` (for example serial port, TCP, NTRIP and file streams) are not
-//! re-exported here; add those crates to use them.
+//! - Decode u-blox UBX bytes into observations and navigation data
+//!   ([`ubx::decoder::UbxDecoder`], [`raw::RawDecoder`]). Decode satellite navigation
+//!   messages with [`navmsg`].
+//! - Read and write RTCM 3 frames and messages
+//!   ([`rtcm3::Rtcm3Decoder`], [`rtcm3::Rtcm3Encoder`]).
+//! - Write NMEA GGA sentences ([`nmea::gga`]), replace path keywords
+//!   ([`keywords::replace_keywords`]) and read or write time-tag bytes ([`timetag`]).
+//! - Build and parse NTRIP 1.0 protocol messages without I/O ([`ntrip`]). Use
+//!   [`stream::ntrip`] for NTRIP connections.
+//! - Convert raw receiver data to RINEX. Scan inputs for header values, then write
+//!   records ([`convert::scan::scan`], [`convert::write::write_rinex`]).
+//! - Read and write byte streams through [`stream::stream::ByteStream`]. Choose
+//!   [`stream::serial`], [`stream::tcp`], [`stream::udp`], [`stream::file`] or
+//!   [`stream::stdio`]. Parse stream paths with [`stream::path::parse_stream`].
+//! - Run a stream server with raw relay or RTCM 3 conversion per output
+//!   ([`stream::server::StreamServer`]). Send receiver commands with
+//!   [`stream::command`] and share stream time with [`stream::clock::Clock`].
+//! - Feed u-blox bytes into a live SPP session ([`stream::session::UbxSppSession`]).
 //!
 //! The tests compare the solutions with the stored output of the C program RTKLIB-EX
 //! epoch by epoch: for the single point position GPS data and one hour of the station
@@ -51,12 +67,13 @@
 //!
 //! # Errors
 //!
-//! The readers return an error for a line or a field that C skips or reads as 0.0
-//! (a difference from C); use `?` to pass it on. [`CoreError`] is the error of the
-//! engines and [`FormatsError`] is the error of the readers and the writers. An epoch
-//! that has no solution gives an `Err` from [`spp::Spp::solve`] or [`rtk::Rtk::solve`];
-//! it is not a failure of the run, the epoch gets no line in the `.pos` file (as in the
-//! C program).
+//! The RINEX readers can return an error where C skips a line or reads a field as 0.0.
+//! Use `?` to pass it on. [`CoreError`] is the error of the engines.
+//! [`FormatsError`] covers formats and data conversion. [`StreamError`] covers stream
+//! paths, I/O and the server. It is the same type as [`stream::Error`].
+//! An epoch with no solution gives an `Err` from [`spp::Spp::solve`] or
+//! [`rtk::Rtk::solve`]. Skip that epoch when writing the `.pos` file and continue
+//! with the next epoch, as C does.
 //!
 //! # Example
 //!
@@ -151,4 +168,10 @@ pub use rtklib2_core::{
     atmos, consts, coord, ephemeris, geometry, obs, rtk, sat, signal, spp, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
-pub use rtklib2_formats::{pos, rinex};
+pub use rtklib2_formats::{
+    convert, keywords, navmsg, nmea, ntrip, pos, raw, rinex, rtcm3, timetag, ubx,
+};
+#[doc(inline)]
+pub use rtklib2_stream as stream;
+#[doc(no_inline)]
+pub use rtklib2_stream::Error as StreamError;
