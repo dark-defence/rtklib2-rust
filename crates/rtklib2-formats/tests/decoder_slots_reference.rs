@@ -2,10 +2,12 @@
 //! `testdata/reference/commands.txt`, "Decoder slots and positioning".
 
 mod common;
+pub mod rtcm3_encoding;
 
+use rtcm3_encoding::choice_input;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::signal::Code;
-use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Output, Rtcm3Reader};
+use rtklib2_formats::rtcm3::Rtcm3Output;
 
 fn epochs(bytes: &[u8], options: &str) -> Vec<ObsEpoch> {
     let mut decoder = common::gmsd7_decoder(options);
@@ -17,24 +19,6 @@ fn epochs(bytes: &[u8], options: &str) -> Vec<ObsEpoch> {
             _ => None,
         })
         .collect()
-}
-
-// Original GPS/GLO measurements. Clear only continuation bit 54 of each payload;
-// existing frame encoder writes CRC. Each system message completes one epoch.
-fn choice_input() -> Vec<u8> {
-    let mut reader = Rtcm3Reader::new();
-    reader.push(&common::read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3"));
-    let mut bytes = Vec::new();
-    while let Some(frame) = reader.next_frame() {
-        if matches!(frame.number(), 1077 | 1087) {
-            let mut payload = frame.payload().to_vec();
-            const CONTINUATION: usize = 54;
-            payload[CONTINUATION / 8] &= !(1 << (7 - CONTINUATION % 8));
-            bytes.extend(Rtcm3Frame::from_payload(&payload).unwrap().to_bytes());
-        }
-    }
-    assert_eq!(bytes.len(), 155445, "documented derivative length");
-    bytes
 }
 
 // C code indicators: encode_type1004, encode_type1012 and to_code1/to_code2,

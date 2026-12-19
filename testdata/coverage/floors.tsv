@@ -67,6 +67,7 @@ crates/rtklib2-formats/src/rtcm3/eph.rs	97	measured
 crates/rtklib2-formats/src/rtcm3/eph_encode.rs	97	measured
 crates/rtklib2-formats/src/rtcm3/frame.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/legacy.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/legacy_encode.rs	none	new
 crates/rtklib2-formats/src/rtcm3/mod.rs	none	no lines
 crates/rtklib2-formats/src/rtcm3/msm.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/msm_encode.rs	none	new

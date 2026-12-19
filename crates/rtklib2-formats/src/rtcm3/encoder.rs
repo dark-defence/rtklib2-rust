@@ -64,6 +64,12 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// `rtcm->nav.eph` and `rtcm->nav.geph` for `rtcm->ephsat`. They give [`Error::Rtcm3`] where C
 /// writes no frame: no record, or a satellite of another system.
 ///
+/// Legacy messages 1001 to 1004 encode GPS/SBAS; 1009 to 1012 encode GLONASS.
+/// They read exact source slots 0 and 1 and keep the first 31 eligible records in source
+/// order, without splitting (`src/rtcm3e.c:66,366-525,629-790`). Unknown GLONASS channels
+/// are skipped before count and history updates. Every kind updates both lock slots,
+/// including L1-only kinds; MSM phase offsets and IODS stay unchanged.
+///
 /// MSM1 to MSM7 encode GPS, GLONASS, Galileo, QZSS and BeiDou observations. Call
 /// [`Self::set_observations`] with final source slots, then [`Self::encode`] for one
 /// frame (satellite-mask count times signal-mask count at most 64), or
@@ -73,7 +79,8 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// code changes, station changes and message kinds. Clones have independent history.
 /// Positioning code selection never filters encoder input. No clock is read.
 ///
-/// MSM time fields inherit known difference K4 of [`rtklib2_core::time::Time::to_gps_week`].
+/// Observation time fields inherit known difference K4 of
+/// [`rtklib2_core::time::Time::to_gps_week`], including times before the GPS epoch.
 ///
 /// ```
 /// use rtklib2_formats::rtcm3::{Rtcm3Encoder, StationInfo};
@@ -85,6 +92,34 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// encoder.set_station_id(611).unwrap();
 /// let frame = encoder.encode(1005, false).unwrap();
 /// assert_eq!(frame.to_bytes().len(), 25);
+/// ```
+///
+/// Caller-built observation example with declared source slot 0. Decoder epochs already
+/// supply source slots; a signal code alone does not identify a slot.
+///
+/// ```
+/// use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
+/// use rtklib2_core::signal::Code;
+/// use rtklib2_core::time::Time;
+/// use rtklib2_formats::rtcm3::Rtcm3Encoder;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let signal = SignalObs {
+///     code: Code::L1C, source_slot: Some(0), pseudorange: Some(21_000_000.0),
+///     phase: None, doppler: None, snr: Some(45.0), lli: 0,
+/// };
+/// let epoch = ObsEpoch {
+///     time: Time::from_gps_week(2400, 1000.0)?,
+///     satellites: vec![SatObs { satellite: "G01".parse()?, signals: vec![signal] }],
+///     code_selection: None,
+/// };
+/// let mut encoder = Rtcm3Encoder::new();
+/// encoder.set_observations(epoch)?;
+/// let frame = encoder.encode(1004, false)?;
+/// let bytes = frame.to_bytes();
+/// assert_eq!(frame.number(), 1004);
+/// assert!(!bytes.is_empty());
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// Known differences from C:
@@ -127,10 +162,12 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 ///   (`2089`): its values become invalid, metadata may be uninitialized, and later epochs
 ///   miss its state update. Rust processes cell 64 with the same rules as cells 1–63.
 ///   Rectangle width above 64 still requires split; sparse width 64 is distinct.
-/// - KD-RW10: nonfinite observation values are missing. A rounded value outside C `int`
-///   is missing too; C casts are undefined (`src/rtcm3e.c:62,2052-2055,2100,2389-2400`).
-///   A phase-offset reset with zero wavelength keeps offset zero, resets lock and writes
-///   invalid fine phase; C divides zero by zero there (`2092,2099-2100`). GLONASS channel
+/// - KD-RW10: nonfinite observation values are missing. In MSM, a rounded value outside
+///   C `int` is missing too; C casts are undefined
+///   (`src/rtcm3e.c:62,2052-2055,2100,2389-2400`). Legacy casts outside C `int` give
+///   [`Error::Rtcm3`] with no frame or history change (`104-107,259-285,307-336`).
+///   In MSM, a phase-offset reset with zero wavelength keeps offset zero, resets lock and
+///   writes invalid fine phase; C divides zero by zero there (`2092,2099-2100`). GLONASS channel
 ///   addition uses wide integers for defined low field bits, as KD-RW7 does.
 #[derive(Clone, Debug, Default)]
 pub struct Rtcm3Encoder {
@@ -215,12 +252,18 @@ impl Rtcm3Encoder {
     /// (C `encode_rtcm3` and `gen_rtcm3`, `src/rtcm.c:383-421`).
     ///
     /// `sync` is the multiple message bit of observation messages (C `sync` of
-    /// `gen_rtcm3`); station and ephemeris messages do not write it.
+    /// `gen_rtcm3`): true means another requested observation message follows. Station
+    /// and ephemeris messages do not write it.
     ///
     /// Gives [`Error::Rtcm3`] for a number with no encoder, for an ephemeris message with no
     /// record to write or with a value of KD-RW7, for a station position that messages 1005
-    /// and 1006 cannot write (KD-RW2), and for a payload above 1023 bytes.
+    /// and 1006 cannot write (KD-RW2), for absent observation input or undefined legacy
+    /// casts (KD-RW10), and for a payload above 1023 bytes. Errors keep observation
+    /// input and history unchanged; a stored empty epoch writes an empty header.
     pub fn encode(&mut self, number: u16, sync: bool) -> Result<Rtcm3Frame, Error> {
+        if super::legacy_encode::message(number).is_some() {
+            return self.encode_legacy(number, sync);
+        }
         if super::msm_encode::message(number).is_some() {
             return self.encode_msm_single(number, sync);
         }
