@@ -2504,8 +2504,15 @@ mod tests {
         let (in_log, in_log_probe) = test_stream();
         let (out_log, out_log_probe) = test_stream();
         output_probe.give(b"RETURN");
-        input_probe.give_all(CONVERSION_INPUT.chunks(97).map(<[u8]>::to_vec));
+        input_probe.give(CONVERSION_INPUT);
         let mut settings = config("file://in", &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        // Bound read blocks below log FIFO capacity, independent of thread progress.
+        assert!(
+            CONVERSION_INPUT
+                .len()
+                .div_ceil(settings.options.buffer_size)
+                < QUEUE_BLOCKS
+        );
         settings.relay_back = Some(1);
         settings.commands = vec![
             Some(CommandFile {
