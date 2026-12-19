@@ -61,6 +61,7 @@ crates/rtklib2-formats/src/rinex/obs.rs	96	measured
 crates/rtklib2-formats/src/rinex/obs_type.rs	97	measured
 crates/rtklib2-formats/src/rinex/write_nav.rs	98	measured
 crates/rtklib2-formats/src/rinex/write_obs.rs	97	measured
+crates/rtklib2-formats/src/rtcm3/convert.rs	none	new
 crates/rtklib2-formats/src/rtcm3/decoder.rs	93	measured
 crates/rtklib2-formats/src/rtcm3/encoder.rs	97	measured
 crates/rtklib2-formats/src/rtcm3/eph.rs	97	measured

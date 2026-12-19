@@ -18,6 +18,8 @@
 //! frames of RTCM 3 ([`rtcm3::Rtcm3Frame::to_bytes`]) and encodes the station and
 //! ephemeris messages, legacy observations 1001 to 1004 and 1009 to 1012, and MSM1
 //! to MSM7 of GPS, GLONASS, Galileo, QZSS and BeiDou ([`rtcm3::Rtcm3Encoder`]).
+//! [`rtcm3::Rtcm3Converter`] converts UBX or RTCM 3 byte blocks to ordered RTCM frames
+//! with caller-supplied GPST and ticks, without I/O.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

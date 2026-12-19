@@ -31,6 +31,22 @@
 //! plus MSM1 to MSM7 for GPS, GLONASS, Galileo, QZSS and BeiDou as frames;
 //! [`Rtcm3Frame::to_bytes`] gives its bytes with the CRC-24Q.
 //!
+//! [`Rtcm3ConvertConfig`] compiles an ordered output list. [`Rtcm3Converter`] converts
+//! UBX or RTCM 3 byte blocks with caller-supplied GPST and ticks, preserving independent
+//! output history. It forces all ephemerides and supports every encoded number above.
+//! No input block means no cycle call in a stream server; explicit converter calls,
+//! including empty calls, check cycles after event output.
+//!
+//! - KD-CV1: conversion lists require 1 to 32 complete supported entries, finite periods,
+//!   and cyclic milliseconds that fit signed 32-bit integers after truncation. Invalid
+//!   entries give typed errors with original one-based comma position. C `strconvnew`
+//!   skips bad text, accepts partial scans and stops after 32 (`src/streamsvr.c:87-99`).
+//!   Receiver-option errors contain fixed reasons, never caller values.
+//! - KD-CV2: an encoding failure returns a typed error with a complete generated prefix
+//!   and scalar counters. Bad received frames/messages count and decoding continues;
+//!   unavailable navigation records produce no frame. C silently skips failed writes
+//!   (`src/streamsvr.c:301,324,389,416`).
+//!
 //! Known differences from C (each has its text in the rustdoc of the item):
 //!
 //! - KD-RC1, KD-RC2: [`Rtcm3Reader`].
@@ -60,6 +76,7 @@
 //! }
 //! ```
 
+mod convert;
 mod decoder;
 mod encoder;
 mod eph;
@@ -77,6 +94,7 @@ mod msm;
 mod msm_encode;
 mod options;
 
+pub use convert::{ConverterStats, Rtcm3ConvertConfig, Rtcm3Converter};
 pub use decoder::{Rtcm3Decoder, Rtcm3Output, Rtcm3Stats};
 pub use encoder::Rtcm3Encoder;
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
