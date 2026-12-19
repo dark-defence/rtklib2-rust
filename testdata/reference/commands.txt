@@ -7855,7 +7855,7 @@ Runs, order and clocks
   G18 first legacy fields: PRN=18, code1=0, P0=14399867, phase0=-11723,
   lock0=5, ambiguity=67, CNR0=196, code2=0, difference=-8192,
   phase1=-524288, lock1=0, CNR1=0. Same-epoch MSM cell satellite 18/signal 2:
-  fineP=-151296, fineL=-647101, lock263, half=0, CNR=784, fineRate=-1010.
+  fineP=-151296, fineL=-647101, lock=263, half=0, CNR=784, fineRate=-1010.
   A fresh separate legacy lock map would give first legacy lock0=0. This
   delayed positive witness distinguishes shared starts from same-epoch calls.
 
@@ -7882,10 +7882,10 @@ Source slots, channels and options
     GLO    1    121  140  121  121   121      11
   Every eligible legacy record still counted, even with no primary values.
   27 STR1 GPS/GLO records have both primary slots empty and extra values;
-  no eligible record has all seven slots empty.
+  no eligible default record has all seven slots empty.
   Both lock slots updated on every eligible record, including L1-only kinds.
   Nonzero output lock0/lock1 counts: default 1004 1328/1324; default 1012
-  1108/1108. Indicator127 occurs: 1004 878/877; 1012 701/717.
+  1108/1108. Indicator 127 occurs: 1004 878/877; 1012 701/717.
 
   450 source GLO ephemerides, all retained by C sort/unique. Sort tof, toe,
   satellite; last entry per PRN seeds encoder. Every observed GLO record finds
@@ -7901,6 +7901,15 @@ Source slots, channels and options
   legacy_str1_rl2p_1012 adds -rnxopt '-RL2P'. GLO slot1 becomes 2P;
   slot4=1P, 2C rejected. 954 L2 class1 records, 946 with valid P1 difference
   and phase; 173 slot1 blanks. No changed measurement text.
+
+  Option-only source census: all seven C slots, including LLI, empty in exactly
+  24 GPS records under -GL1W and 15 GLO records under -RL2P. No default or other
+  system record there loses every slot. C drops negative slot positions but
+  retains satellite (src/rinex.c:842-850,914-931,1003-1051). A separate derived
+  option encoder input keeps that satellite, order and time with empty signals;
+  every eligible value/LLI checked absent first. Original RINEX and default raw
+  projection stay unchanged; other raw-only signals stay. No source slot guessed.
+  Product still rejects nonempty unlabelled observations with a typed error.
 
   New C classes: default 1004 L1=0 (1345), L2=3 (1239), L2=0 (106);
   default 1012 L1/L2=0 (1127). Reused section-28 code_options control has
@@ -8000,16 +8009,17 @@ Measured branches and limits
   CNR half ties: GPS 9/3 and GLO 5/1 for slots0/1 after f32 cast. No phase half tie,
   phase fold, negative fmod argument, exact163.82 or outside-threshold P1 case
   observed. Default valid differences: GPS1239, GLO984; invalid106/143.
-  -RL2P valid differences953; 946 also valid phase. Source missing P0 and
+  -RL2P valid differences 953; 946 also valid phase. Source missing P0 and
   present L2 explains invalid controls. Rounding evidence does not imply every
   exact binary boundary occurs on received data.
-  Unobserved: first 31 truncation, eligible all-slots-empty record, unknown/table
-  GLO fallback/conflict/above 6 channel, GLO P0 without code, GPS code classes1/2
+  Unobserved in default inputs: first 31 truncation and eligible records with all
+  seven slots empty. Other unobserved branches: unknown/table GLO fallback, conflict
+  or channel above 6, GLO P0 without code, GPS code classes 1/2
   on L2, reverse/fractional lock time, source code replacement in same slot,
   empty requested family in new whole-byte oracles, integer overflow, CNR low-bit
-  wrap, negative range, nonfinite input and phase/fmod endpoints. Section28
+  wrap, negative range, nonfinite input and phase/fmod endpoints. Section 28
   controls retain their separately recorded empty-family/absent-code evidence.
-  No new derivative assigned to hide unobserved cases. These byte oracles are
+  No new stored derivative assigned to hide unobserved cases. These byte oracles are
   defined C output, never Rust-generated expected frames.
 
 Reproduce
