@@ -290,10 +290,17 @@ fn ntripc_existing_get_client() {
             }
             sent
         });
-        let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
-        settings.port = address.port();
-        settings.user = "user".into();
-        settings.password = "pw".into();
+        let (StreamPath::NtripClient(path), _) = parse_stream(
+            &format!("ntrip://user:pw@{address}/MOUNT"),
+            Direction::Input,
+        )
+        .unwrap() else {
+            panic!("client path")
+        };
+        let mut settings = NtripSettings::new(path.host, path.mountpoint);
+        settings.port = path.port.expect("explicit caster port");
+        settings.user = path.user;
+        settings.password = path.password;
         let mut client = NtripClient::connect(&settings, TIMEOUT).unwrap();
         let mut bytes = Vec::new();
         wait(|| {

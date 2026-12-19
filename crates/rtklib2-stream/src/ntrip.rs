@@ -2668,8 +2668,16 @@ pub(crate) mod caster_tests {
         state.poll(&mut slots);
         assert!(slots[0].as_ref().unwrap().phase.ready());
         assert_eq!(script.lock().unwrap().written, ICY);
-        state.password = "pw".into();
-        state.user.clear();
+        let (StreamPath::NtripCaster(path), _) = crate::path::parse_stream(
+            "ntripc://:pw@127.0.0.1/MOUNT:RTCM3",
+            crate::path::Direction::Output,
+        )
+        .unwrap() else {
+            panic!("caster path")
+        };
+        let (_, options) = settings();
+        state = CasterState::new(&path, &options).unwrap();
+        assert!(state.user.is_empty());
         let token = rtklib2_formats::ntrip::base64_encode(b":pw");
         let request =
             format!("GET /MOUNT HTTP/1.0\r\nAuthorization: Basic {token}\r\nUser-Agent: x\r\n");
@@ -3017,10 +3025,11 @@ pub(crate) mod caster_tests {
             );
         }
         // Dynamic address text is redacted too, even when it matches password.
-        path.password = "127".into();
         let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let error =
-            NtripCasterStream::bind(held.local_addr().unwrap(), &path, &options).unwrap_err();
+        let address = held.local_addr().unwrap();
+        path.password = address.port().to_string();
+        let error = NtripCasterStream::bind(address, &path, &options).unwrap_err();
+        assert!(matches!(&error, Error::Open { path, .. } if path.contains("[redacted]")));
         assert!(
             !format!("{error:?} {error}").contains(&path.password),
             "bind diagnostic leak"
