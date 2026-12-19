@@ -1,4 +1,4 @@
-//! NTRIP 1.0 GET clients, source tables and SOURCE upload streams.
+//! NTRIP 1.0 GET clients, source tables, SOURCE uploads and a GET caster.
 //!
 //! The message code (request texts, answers, source table, base64) is
 //! [`rtklib2_formats::ntrip`]; this module only runs it over TCP. [`NtripClient`] is
@@ -121,26 +121,48 @@
 //!
 //! Source message rules inherit KD-N1, KD-N3, KD-N5 and KD-N6 of
 //! [`rtklib2_formats::ntrip`], and shared TCP address/connect limits of [`crate::tcp`].
+//!
+//! - KD-CAS1: incomplete GET requests wait up to 5 s from accept, without resetting
+//!   for dripped bytes. C closes missing parts at once (`src/stream.c:1968-1973`);
+//!   parser rules remain KD-N2 of [`rtklib2_formats::ntrip`].
+//! - KD-CAS2: complete replies and data use one bounded write budget per client,
+//!   including initial backpressure; failure closes only that client. C sends replies
+//!   once; short ICY can authorize, data may block (`src/stream.c:1948-1949`,
+//!   2003, 2010-2012, 2089-2097). TCP buffer/chunk limits remain in [`crate::tcp`].
+//! - KD-CAS3: write count is largest accepted prefix across clients, including prefix
+//!   before failure, counted once per input block. C returns last client's count
+//!   (`src/stream.c:2089`, 2102, 2984-2986). Healthy payload bytes stay unchanged.
+//! - KD-CAS4: status counts authorized clients immediately; idle outputs progress
+//!   requests and closure. C copies earlier TCP state and gates return reads on it
+//!   (`src/stream.c:2023`, `src/streamsvr.c:530`). Pre-join bytes have no replay.
+//! - KD-CAS5: CR, LF or NUL in configured mountpoint/table text fails before bind;
+//!   error names field only. C interpolates text (`src/stream.c:1938-1946`).
+//!
+//! Caster URL bind address follows KD-P8 of [`crate::path`]: optional numeric IPv4,
+//! omitted host means all IPv4 interfaces. Use `127.0.0.1` for local clients only.
+//! C ignores caster host (`src/stream.c:1893`, 1905). No SOURCE ingestion, NTRIP 2.0,
+//! TLS, proxy service, multiple mountpoints, replay or delivery acknowledgement.
 
 use std::io::Read;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{
-    Answer, DEFAULT_CLIENT_PORT, DEFAULT_SERVER_PORT, MAX_ANSWER, client_answer, client_request,
-    parse_source_table, proxy_url, server_answer, server_request, source_table_body,
-    source_table_complete,
+    Answer, CasterDecision, DEFAULT_CLIENT_PORT, DEFAULT_SERVER_PORT, MAX_ANSWER, caster_decision,
+    client_answer, client_request, parse_source_table, proxy_url, server_answer, server_request,
+    source_table_answer, source_table_body, source_table_complete,
 };
 
 pub use rtklib2_formats::ntrip::{Refusal, SourceTableEntry};
 
 use crate::Error;
+use crate::clock::Clock;
 use crate::path::{NtripPath, plain_tcp, without_user_part};
 use crate::read_result::map_read_result;
-use crate::stream::{Activity, ByteStream, POLL_TIME, StreamOptions, StreamState};
+use crate::stream::{Activity, ByteStream, Failure, POLL_TIME, StreamOptions, StreamState};
 use crate::tcp::{
-    MIN_READ_TIMEOUT, Reconnect, TcpClientStream, deadline_after, io_error, tcp_connect,
-    write_before,
+    Client, MIN_READ_TIMEOUT, Reconnect, ServerSocket, ServerSockets, TcpClientStream, TimedWrite,
+    deadline_after, io_error, read_clients, send_counted, tcp_connect, write_before,
 };
 
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
@@ -639,6 +661,27 @@ impl Transport for TcpClientStream {
     }
 }
 
+/// Redact before escaping; never expose dynamic protocol text through diagnostics.
+fn safe_text(text: String, password: &str) -> String {
+    let text = if password.is_empty() || !text.contains(password) {
+        text
+    } else {
+        text.replace(password, "[redacted]")
+    };
+    if !text.chars().any(char::is_control) {
+        return text;
+    }
+    let mut safe = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() {
+            safe.extend(ch.escape_unicode());
+        } else {
+            safe.push(ch);
+        }
+    }
+    safe
+}
+
 /// One owner of stream request phases, answer accumulation, tail and retry policy.
 struct StreamCore<T> {
     tcp: T,
@@ -698,23 +741,7 @@ impl<T: Transport> StreamCore<T> {
         let Some(password) = &self.password else {
             return text;
         };
-        let text = if password.is_empty() || !text.contains(password) {
-            text
-        } else {
-            text.replace(password, "[redacted]")
-        };
-        if !text.chars().any(char::is_control) {
-            return text;
-        }
-        let mut safe = String::with_capacity(text.len());
-        for ch in text.chars() {
-            if ch.is_control() {
-                safe.extend(ch.escape_unicode());
-            } else {
-                safe.push(ch);
-            }
-        }
-        safe
+        safe_text(text, password)
     }
 
     fn debug(&self, f: &mut std::fmt::Formatter<'_>, name: &str) -> std::fmt::Result {
@@ -1018,6 +1045,306 @@ impl ByteStream for NtripServerStream {
     }
     fn message(&self) -> Option<String> {
         self.core.message()
+    }
+}
+
+/// Maximum pending request age. Independent of application write/inactivity options.
+const CASTER_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Wire compatibility value from C `send_srctbl`, `src/stream.c:1941`, and rtklib.h.
+const CASTER_SERVER: &str = "RTKLIB EX 2.5.1";
+
+enum CasterPhase {
+    Pending { since: Instant, request: Vec<u8> },
+    Ready,
+}
+
+impl CasterPhase {
+    fn pending(now: Instant) -> Self {
+        Self::Pending {
+            since: now,
+            request: Vec::new(),
+        }
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
+/// One owner of caster decisions, application counts and status, native or scripted.
+struct CasterState {
+    mountpoint: String,
+    user: String,
+    password: String,
+    table: String,
+    clock: Clock,
+    timeout: Duration,
+    activity: Activity,
+}
+
+impl CasterState {
+    fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
+        for (part, text) in [
+            ("mountpoint", &path.mountpoint),
+            ("source table", &path.extra),
+        ] {
+            if (part == "mountpoint" && text.is_empty()) || text.contains(['\r', '\n', '\0']) {
+                return Err(Error::InvalidPathPart {
+                    part,
+                    text: String::new(),
+                });
+            }
+        }
+        let timeout = options.wait_limit();
+        deadline_after(timeout)?;
+        Ok(Self {
+            mountpoint: path.mountpoint.clone(),
+            user: path.user.clone(),
+            password: path.password.clone(),
+            table: path.extra.clone(),
+            clock: options.clock.clone(),
+            timeout,
+            activity: Activity::default(),
+        })
+    }
+
+    fn poll<S: ServerSocket>(&mut self, slots: &mut [Option<Client<S, CasterPhase>>]) {
+        for slot in slots.iter_mut() {
+            if let Some(client) = slot
+                && !self.pending(client)
+            {
+                *slot = None;
+            }
+        }
+        self.refresh(slots);
+    }
+
+    /// One bounded request read per pending client. Request tail is dropped, as C.
+    fn pending<S: ServerSocket>(&self, client: &mut Client<S, CasterPhase>) -> bool {
+        let CasterPhase::Pending { since, request } = &mut client.phase else {
+            return true;
+        };
+        if client.socket.now().saturating_duration_since(*since) >= CASTER_REQUEST_TIMEOUT {
+            return false;
+        }
+        let start = request.len();
+        if start >= MAX_ANSWER {
+            return false;
+        }
+        request.resize(MAX_ANSWER, 0);
+        let result = map_read_result(
+            MAX_ANSWER - start,
+            client.socket.read(&mut request[start..]),
+            DISCONNECTED,
+        );
+        let count = match result {
+            Ok(count) => count,
+            Err(_) => return false,
+        };
+        request.truncate(start + count);
+        if client.socket.now().saturating_duration_since(*since) >= CASTER_REQUEST_TIMEOUT {
+            return false;
+        }
+        if count == 0 {
+            return true;
+        }
+        let (answer, accept) =
+            match caster_decision(request, &self.mountpoint, &self.user, &self.password) {
+                CasterDecision::NeedMore => return true,
+                CasterDecision::Accept { answer } => (answer, true),
+                CasterDecision::Reject { answer } => (answer, false),
+                CasterDecision::SendSourceTable => (
+                    source_table_answer(
+                        &self.mountpoint,
+                        &self.table,
+                        CASTER_SERVER,
+                        &self.clock.now().format(0),
+                    ),
+                    false,
+                ),
+                _ => return false,
+            };
+        let (_, result) = send_counted(&mut client.socket, &answer, self.timeout);
+        if result.is_err() || !accept {
+            return false;
+        }
+        client.phase = CasterPhase::Ready;
+        true
+    }
+
+    fn read<S: ServerSocket>(
+        &mut self,
+        slots: &mut [Option<Client<S, CasterPhase>>],
+        buffer: &mut [u8],
+    ) -> usize {
+        let (count, _) = read_clients(slots, buffer, CasterPhase::ready);
+        self.activity.moved(count);
+        self.refresh(slots);
+        count
+    }
+
+    fn write<S: ServerSocket>(
+        &mut self,
+        slots: &mut [Option<Client<S, CasterPhase>>],
+        bytes: &[u8],
+    ) -> usize {
+        let mut largest = 0;
+        for slot in slots.iter_mut() {
+            let Some(client) = slot.as_mut().filter(|client| client.phase.ready()) else {
+                continue;
+            };
+            // Observe FIN before a send without consuming return bytes.
+            if client.read(&mut [0; 1], true).is_err() {
+                *slot = None;
+                continue;
+            }
+            let (count, result) = send_counted(&mut client.socket, bytes, self.timeout);
+            largest = largest.max(count);
+            if result.is_err() {
+                *slot = None;
+            }
+        }
+        self.activity.moved(largest);
+        self.refresh(slots);
+        largest
+    }
+
+    fn refresh<S>(&mut self, slots: &[Option<Client<S, CasterPhase>>]) {
+        if !slots.iter().flatten().any(|client| client.phase.ready()) {
+            self.activity = Activity::default();
+        }
+    }
+
+    fn state<S>(&self, slots: &[Option<Client<S, CasterPhase>>]) -> StreamState {
+        if slots.iter().flatten().any(|client| client.phase.ready()) {
+            self.activity.state(StreamState::Connected)
+        } else {
+            StreamState::Waiting
+        }
+    }
+}
+
+/// One-mountpoint NTRIP 1.0 GET caster, output and client return reads.
+///
+/// At most 32 pending/authorized clients share slots with their own request state.
+/// Each read/write accepts peers and progresses requests. Only complete ICY replies
+/// authorize application data. Refusal/table replies close after complete send or
+/// failure. Reads return first positive authorized slot; request-read tails are lost.
+/// Pending requests expire 5 s after accept. Authorized clients have no inactivity
+/// timeout. Protocol bytes never count as application data. Drop closes all sockets.
+///
+/// A read may write a reply, bounded by the options timeout for each client. Data
+/// writes have the same per-client budget (10 s for None/0); one call can use 32
+/// budgets. Failed clients close independently. Return count is largest accepted
+/// application prefix, including progress before failure; no replay or acknowledgement.
+/// Known differences KD-CAS1 to KD-CAS5 and bind rules: module documentation.
+/// Debug/status omit credentials, raw requests and table configuration. Basic is
+/// encoding, not encryption. No TLS; use only a trusted network.
+pub struct NtripCasterStream {
+    sockets: ServerSockets<CasterPhase>,
+    data: CasterState,
+    failure: Failure,
+}
+
+impl NtripCasterStream {
+    /// Bind explicit address, including port 0. `path` supplies credentials,
+    /// mountpoint/table only; its host and port never override `address`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidPathPart`] for empty mountpoint or CR/LF/NUL in mountpoint/table;
+    /// [`Error::Io`] for unrepresentable timeout or socket setup; [`Error::Open`] for
+    /// failed bind. Configuration/timeout checks precede binding; diagnostics redact
+    /// configured password and never show protocol text.
+    pub fn bind(
+        address: SocketAddr,
+        path: &NtripPath,
+        options: &StreamOptions,
+    ) -> Result<Self, Error> {
+        let data = CasterState::new(path, options)?;
+        let sockets = ServerSockets::bind(address).map_err(|error| match error {
+            Error::Open {
+                path: endpoint,
+                error,
+            } => Error::Open {
+                path: safe_text(endpoint, &path.password),
+                error: std::io::Error::new(error.kind(), "caster bind failed"),
+            },
+            Error::Io(error) => io_error(error.kind(), "caster socket setup failed"),
+            other => other,
+        })?;
+        Ok(Self {
+            sockets,
+            data,
+            failure: Failure::default(),
+        })
+    }
+
+    /// Actual listening address. Useful after binding port 0.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when system cannot return address.
+    pub fn local_addr(&self) -> Result<SocketAddr, Error> {
+        self.sockets
+            .local_addr()
+            .map_err(|_| io_error(std::io::ErrorKind::Other, "caster address unavailable"))
+    }
+
+    fn accept_failed(&mut self, error: &std::io::Error) -> Error {
+        self.failure
+            .keep(io_error(error.kind(), "caster accept failed"))
+    }
+
+    fn poll(&mut self) -> Result<(), Error> {
+        self.failure.check()?;
+        if let Err(error) = self
+            .sockets
+            .accept_clients(true, |socket| CasterPhase::pending(TimedWrite::now(socket)))
+        {
+            return Err(self.accept_failed(&error));
+        }
+        self.data.poll(&mut self.sockets.slots);
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for NtripCasterStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NtripCasterStream").finish_non_exhaustive()
+    }
+}
+
+impl ByteStream for NtripCasterStream {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.poll()?;
+        let count = self.data.read(&mut self.sockets.slots, buffer);
+        if count == 0 {
+            std::thread::sleep(POLL_TIME);
+        }
+        Ok(count)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.poll()?;
+        Ok(self.data.write(&mut self.sockets.slots, bytes))
+    }
+
+    fn state(&self) -> StreamState {
+        if self.failure.is_set() {
+            StreamState::Error
+        } else {
+            self.data.state(&self.sockets.slots)
+        }
+    }
+
+    fn message(&self) -> Option<String> {
+        let text = self
+            .failure
+            .text()
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.sockets.message(CasterPhase::ready));
+        Some(safe_text(text, &self.data.password))
     }
 }
 
@@ -1995,5 +2322,726 @@ pub(crate) mod source_tests {
             .push_back(b"OK\r\n".to_vec());
         assert_eq!(source.write(b"B").unwrap(), 0);
         assert_eq!(source.state(), StreamState::Waiting);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod caster_tests {
+    use super::*;
+    use crate::path::StreamPath;
+    use crate::tcp::{MAX_CLIENTS, NoWait, WRITE_CHUNK};
+    use std::collections::VecDeque;
+    use std::io::{ErrorKind, Write};
+    use std::sync::{Arc, Mutex};
+
+    const REQUEST: &[u8] =
+        include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt");
+    const ICY: &[u8] = b"ICY 200 OK\r\n";
+    const UNAUTHORIZED: &[u8] = b"HTTP/1.0 401 Unauthorized\r\n";
+    type Slots = Vec<Option<Client<FakeSocket, CasterPhase>>>;
+
+    pub(crate) struct Script {
+        now: Instant,
+        pub(crate) incoming: VecDeque<std::io::Result<Vec<u8>>>,
+        pub(crate) sends: VecDeque<(Duration, std::io::Result<usize>)>,
+        pub(crate) written: Vec<u8>,
+        writes: Vec<usize>,
+        pub(crate) reads: usize,
+        modes: Vec<bool>,
+        timeouts: Vec<Duration>,
+        restore_fails: bool,
+        drops: usize,
+    }
+
+    pub(crate) struct FakeSocket(Arc<Mutex<Script>>);
+
+    impl Read for FakeSocket {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let mut s = self.0.lock().unwrap();
+            s.reads += 1;
+            if buffer.is_empty() {
+                return Ok(0);
+            }
+            let bytes = s
+                .incoming
+                .pop_front()
+                .unwrap_or_else(|| Err(ErrorKind::WouldBlock.into()))?;
+            let count = bytes.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&bytes[..count]);
+            if count < bytes.len() {
+                s.incoming.push_front(Ok(bytes[count..].to_vec()));
+            }
+            Ok(count)
+        }
+    }
+    impl Write for FakeSocket {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let mut s = self.0.lock().unwrap();
+            assert!(s.writes.len() < 100, "bounded native writes");
+            s.writes.push(bytes.len());
+            let (after, result) = s
+                .sends
+                .pop_front()
+                .unwrap_or((Duration::ZERO, Ok(bytes.len())));
+            s.now += after;
+            let count = result?.min(bytes.len());
+            s.written.extend_from_slice(&bytes[..count]);
+            Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl TimedWrite for FakeSocket {
+        fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+            self.0.lock().unwrap().timeouts.push(timeout);
+            Ok(())
+        }
+        fn now(&self) -> Instant {
+            self.0.lock().unwrap().now
+        }
+    }
+    impl NoWait for FakeSocket {
+        fn set_no_wait(&mut self, mode: bool) -> std::io::Result<()> {
+            let mut s = self.0.lock().unwrap();
+            s.modes.push(mode);
+            if mode && s.restore_fails {
+                Err(ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+    impl ServerSocket for FakeSocket {
+        fn peek(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let s = self.0.lock().unwrap();
+            match s.incoming.front() {
+                Some(Ok(bytes)) => {
+                    let count = bytes.len().min(buffer.len());
+                    buffer[..count].copy_from_slice(&bytes[..count]);
+                    Ok(count)
+                }
+                Some(Err(error)) => Err(error.kind().into()),
+                None => Err(ErrorKind::WouldBlock.into()),
+            }
+        }
+    }
+    impl Drop for FakeSocket {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().drops += 1;
+        }
+    }
+
+    fn socket(
+        bytes: Option<Vec<u8>>,
+        ready: bool,
+    ) -> (Option<Client<FakeSocket, CasterPhase>>, Arc<Mutex<Script>>) {
+        let now = Instant::now();
+        let script = Arc::new(Mutex::new(Script {
+            now,
+            incoming: bytes.into_iter().map(Ok).collect(),
+            sends: VecDeque::new(),
+            written: Vec::new(),
+            writes: Vec::new(),
+            reads: 0,
+            modes: Vec::new(),
+            timeouts: Vec::new(),
+            restore_fails: false,
+            drops: 0,
+        }));
+        let client = Client {
+            socket: FakeSocket(Arc::clone(&script)),
+            address: "127.0.0.1".into(),
+            phase: if ready {
+                CasterPhase::Ready
+            } else {
+                CasterPhase::pending(now)
+            },
+        };
+        (Some(client), script)
+    }
+    fn settings() -> (NtripPath, StreamOptions) {
+        let (StreamPath::NtripCaster(path), _) = crate::path::parse_stream(
+            "ntripc://user:pw@127.0.0.1/MOUNT:RTCM3",
+            crate::path::Direction::Output,
+        )
+        .unwrap() else {
+            panic!("caster path")
+        };
+        let options = StreamOptions {
+            timeout: Some(Duration::from_millis(100)),
+            clock: Clock::manual(
+                rtklib2_core::time::Time::from_calendar([2026., 1., 2., 3., 4., 5.]).unwrap(),
+                0,
+            ),
+            ..StreamOptions::default()
+        };
+        (path, options)
+    }
+    fn state() -> CasterState {
+        let (path, options) = settings();
+        CasterState::new(&path, &options).unwrap()
+    }
+    fn scripts(script: &Arc<Mutex<Script>>, entries: &[(u64, Result<usize, ErrorKind>)]) {
+        script
+            .lock()
+            .unwrap()
+            .sends
+            .extend(entries.iter().map(|(ms, result)| {
+                (
+                    Duration::from_millis(*ms),
+                    result.map_err(std::io::Error::from),
+                )
+            }));
+    }
+
+    pub(crate) struct Harness {
+        state: CasterState,
+        slots: Slots,
+    }
+
+    impl Harness {
+        pub(crate) fn add_client(&mut self) -> Arc<Mutex<Script>> {
+            assert!(self.slots.len() < MAX_CLIENTS);
+            let (client, script) = socket(Some(REQUEST.to_vec()), false);
+            self.slots.push(client);
+            script
+        }
+        pub(crate) fn clear(&mut self) {
+            self.slots.clear();
+        }
+    }
+    struct HarnessStream(Arc<Mutex<Harness>>);
+    impl ByteStream for HarnessStream {
+        fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+            let mut h = self.0.lock().unwrap();
+            let Harness { state, slots } = &mut *h;
+            state.poll(slots);
+            Ok(state.read(slots, buffer))
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+            let mut h = self.0.lock().unwrap();
+            let Harness { state, slots } = &mut *h;
+            state.poll(slots);
+            Ok(state.write(slots, bytes))
+        }
+        fn state(&self) -> StreamState {
+            let h = self.0.lock().unwrap();
+            h.state.state(&h.slots)
+        }
+    }
+    pub(crate) fn scripted_caster() -> (Box<dyn ByteStream>, Arc<Mutex<Harness>>) {
+        let harness = Arc::new(Mutex::new(Harness {
+            state: state(),
+            slots: Vec::new(),
+        }));
+        (Box::new(HarnessStream(Arc::clone(&harness))), harness)
+    }
+
+    #[test]
+    fn ntripc_protocol_owner_boundaries() {
+        let mut state = state();
+        let (client, script) = socket(Some(b"GET /MOUNT HTTP/1.0\r\n".to_vec()), false);
+        let mut slots = vec![client];
+        state.poll(&mut slots);
+        assert_eq!(state.state(&slots), StreamState::Waiting);
+        script.lock().unwrap().incoming.push_back(Ok(
+            b"Authorization: Basic dXNlcjpwdw==\r\nUser-Agent: test\r".to_vec(),
+        ));
+        state.poll(&mut slots);
+        assert!(script.lock().unwrap().written.is_empty());
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Ok(b"\n".to_vec()));
+        state.poll(&mut slots);
+        assert!(slots[0].as_ref().unwrap().phase.ready());
+        assert_eq!(script.lock().unwrap().written, ICY);
+        for (request, ready, answer) in [
+            (REQUEST.to_vec(), true, ICY),
+            (
+                String::from_utf8(REQUEST.to_vec())
+                    .unwrap()
+                    .replace("HTTP/1.0", "HTTP/1.1")
+                    .into_bytes(),
+                true,
+                ICY,
+            ),
+            (
+                b"GET /MOUNT HTTP/2.0\r\nUser-Agent: x\r\n".to_vec(),
+                false,
+                &[][..],
+            ),
+            (
+                b"GET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n".to_vec(),
+                false,
+                UNAUTHORIZED,
+            ),
+            (
+                b"GET /MOUNT HTTP/1.0\r\nuser-agent: x\r\n".to_vec(),
+                false,
+                &[],
+            ),
+            (
+                b"\0GET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n".to_vec(),
+                false,
+                &[],
+            ),
+            (
+                b"SOURCE pw MOUNT\r\nSource-Agent: NTRIP test\r\nSTR: RTCM3\r\n\r\n".to_vec(),
+                false,
+                &[],
+            ),
+        ] {
+            let (client, script) = socket(Some(request), false);
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            assert_eq!(slots[0].as_ref().is_some_and(|c| c.phase.ready()), ready);
+            assert_eq!(script.lock().unwrap().written, answer);
+            if !ready && slots[0].is_some() {
+                script.lock().unwrap().now += CASTER_REQUEST_TIMEOUT;
+                state.poll(&mut slots);
+                assert!(slots[0].is_none());
+            }
+        }
+        for size in [MAX_ANSWER - 1, MAX_ANSWER] {
+            let mut bytes = REQUEST.to_vec();
+            bytes.resize(size, b' ');
+            let (client, script) = socket(Some(bytes), false);
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            assert_eq!(slots[0].is_some(), size < MAX_ANSWER);
+            assert_eq!(script.lock().unwrap().reads, 1);
+            assert_eq!(
+                script.lock().unwrap().written.len(),
+                if size < MAX_ANSWER { ICY.len() } else { 0 }
+            );
+        }
+        // Missing auth at complete agent line rejects; later auth cannot repair it.
+        let (client, script) = socket(
+            Some(b"GET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n".to_vec()),
+            false,
+        );
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Ok(REQUEST.to_vec()));
+        let mut slots = vec![client];
+        state.poll(&mut slots);
+        assert!(slots[0].is_none());
+        assert_eq!(script.lock().unwrap().reads, 1);
+    }
+
+    #[test]
+    fn ntripc_literal_table_date_and_authentication() {
+        // C source-read bytes: stream.c:1938-1946. Independent literal, no C-run claim.
+        let expected = b"SOURCETABLE 200 OK\r\nServer: RTKLIB EX 2.5.1\r\nDate: 2026/01/02 03:04:05 UTC\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 33\r\n\r\nSTR;MOUNT;RTCM3\r\nENDSOURCETABLE\r\n";
+        let mut state = state();
+        for request in [
+            include_bytes!("../../../testdata/reference/str2str_ntrip_request_c.txt").as_slice(),
+            b"GET /OTHER HTTP/1.0\r\nUser-Agent: x\r\n",
+        ] {
+            let (client, script) = socket(Some(request.to_vec()), false);
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            assert!(slots[0].is_none());
+            assert_eq!(script.lock().unwrap().written, expected);
+        }
+        state.clock.advance(1000);
+        state.table = "é".into();
+        let (client, script) = socket(Some(b"GET / HTTP/1.0\r\nUser-Agent: x\r\n".to_vec()), false);
+        state.poll(&mut [client]);
+        let s = script.lock().unwrap();
+        let text = std::str::from_utf8(&s.written).unwrap();
+        assert!(text.contains("Date: 2026/01/02 03:04:06 UTC\r\n"));
+        assert!(text.contains("Content-Length: 30\r\n"));
+        assert!(text.ends_with("STR;MOUNT;é\r\nENDSOURCETABLE\r\n"));
+        drop(s);
+        state.password.clear();
+        let (client, script) = socket(
+            Some(b"xGET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n".to_vec()),
+            false,
+        );
+        let mut slots = vec![client];
+        state.poll(&mut slots);
+        assert!(slots[0].as_ref().unwrap().phase.ready());
+        assert_eq!(script.lock().unwrap().written, ICY);
+        state.password = "pw".into();
+        state.user.clear();
+        let token = rtklib2_formats::ntrip::base64_encode(b":pw");
+        let request =
+            format!("GET /MOUNT HTTP/1.0\r\nAuthorization: Basic {token}\r\nUser-Agent: x\r\n");
+        let (client, _) = socket(Some(request.into_bytes()), false);
+        let mut slots = vec![client];
+        state.poll(&mut slots);
+        assert!(slots[0].as_ref().unwrap().phase.ready());
+    }
+
+    #[test]
+    fn ntripc_request_timeout_and_slots() {
+        for reason in 0..5 {
+            let mut state = state();
+            let (client, script) = socket(Some(b"GET /MOUNT HTTP/1.0\r\n".to_vec()), false);
+            let mut slots: Slots = (0..MAX_CLIENTS).map(|_| None).collect();
+            slots[7] = client;
+            state.poll(&mut slots);
+            script.lock().unwrap().now += CASTER_REQUEST_TIMEOUT - Duration::from_nanos(1);
+            script
+                .lock()
+                .unwrap()
+                .incoming
+                .push_back(Ok(b"Authorization:".to_vec()));
+            state.poll(&mut slots);
+            assert!(slots[7].is_some());
+            match reason {
+                0 => script.lock().unwrap().incoming.push_back(Ok(Vec::new())),
+                1 => script
+                    .lock()
+                    .unwrap()
+                    .incoming
+                    .push_back(Err(ErrorKind::ConnectionReset.into())),
+                2 => script.lock().unwrap().now += Duration::from_nanos(1),
+                3 => {
+                    slots[7].as_mut().unwrap().phase =
+                        CasterPhase::pending(script.lock().unwrap().now);
+                    script
+                        .lock()
+                        .unwrap()
+                        .incoming
+                        .push_back(Ok(REQUEST.to_vec()));
+                    scripts(&script, &[(0, Ok(3)), (0, Err(ErrorKind::WouldBlock))]);
+                }
+                _ => {
+                    slots[7].as_mut().unwrap().phase = CasterPhase::Ready;
+                    scripts(&script, &[(0, Err(ErrorKind::BrokenPipe))]);
+                }
+            }
+            if reason == 4 {
+                assert_eq!(state.write(&mut slots, b"DATA"), 0);
+            } else {
+                state.poll(&mut slots);
+            }
+            assert!(slots[7].is_none(), "closed slot");
+            assert_eq!(script.lock().unwrap().drops, 1);
+            assert_eq!(state.state(&slots), StreamState::Waiting);
+            let (replacement, next) = socket(Some(b"GET /MOUNT HTTP/1.0\r\n".to_vec()), false);
+            slots[7] = replacement;
+            state.poll(&mut slots);
+            assert_eq!(state.write(&mut slots, b"OLD"), 0);
+            assert!(next.lock().unwrap().written.is_empty());
+            next.lock().unwrap().incoming.push_back(Ok(
+                b"Authorization: Basic dXNlcjpwdw==\r\nUser-Agent: x\r\n".to_vec(),
+            ));
+            state.poll(&mut slots);
+            assert_eq!(state.write(&mut slots, b"NEW"), 3);
+            assert_eq!(next.lock().unwrap().written, b"ICY 200 OK\r\nNEW");
+        }
+    }
+
+    #[test]
+    fn ntripc_bounded_reply_and_data() {
+        let mut state = state();
+        for result in [
+            Err(ErrorKind::Interrupted),
+            Err(ErrorKind::WouldBlock),
+            Err(ErrorKind::BrokenPipe),
+            Ok(0),
+        ] {
+            let (client, script) = socket(Some(REQUEST.to_vec()), false);
+            scripts(&script, &[(0, Ok(3)), (0, result)]);
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            let interrupted = result == Err(ErrorKind::Interrupted);
+            assert_eq!(slots[0].is_some(), interrupted);
+            assert_eq!(
+                state.write(&mut slots, b"DATA"),
+                if interrupted { 4 } else { 0 }
+            );
+            let s = script.lock().unwrap();
+            assert_eq!(
+                s.modes,
+                if interrupted {
+                    vec![false, true, false, true]
+                } else {
+                    vec![false, true]
+                }
+            );
+            assert_eq!(
+                s.written,
+                if interrupted {
+                    b"ICY 200 OK\r\nDATA".as_slice()
+                } else {
+                    &ICY[..3]
+                }
+            );
+        }
+        // One original deadline, chunk cap, no renewed budget after short/interrupt.
+        let (client, script) = socket(None, true);
+        scripts(
+            &script,
+            &[
+                (30, Ok(WRITE_CHUNK)),
+                (40, Err(ErrorKind::Interrupted)),
+                (30, Ok(5)),
+            ],
+        );
+        let mut slots = vec![client];
+        assert_eq!(
+            state.write(&mut slots, &vec![7; 3 * WRITE_CHUNK]),
+            WRITE_CHUNK + 5
+        );
+        assert!(slots[0].is_none());
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes, [WRITE_CHUNK; 3]);
+        assert_eq!(s.timeouts, [100, 70, 30].map(Duration::from_millis));
+        assert_eq!(s.modes, [false, true]);
+        drop(s);
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::TimedOut,
+            ErrorKind::BrokenPipe,
+        ] {
+            let (client, script) = socket(None, true);
+            scripts(&script, &[(100, Err(kind))]);
+            let mut slots = vec![client];
+            assert_eq!(state.write(&mut slots, b"DATA"), 0);
+            assert!(slots[0].is_none());
+            assert_eq!(script.lock().unwrap().modes, [false, true]);
+        }
+        for timeout in [None, Some(Duration::ZERO)] {
+            let (path, mut options) = settings();
+            options.timeout = timeout;
+            let mut state = CasterState::new(&path, &options).unwrap();
+            let (client, script) = socket(Some(REQUEST.to_vec()), false);
+            state.poll(&mut [client]);
+            assert_eq!(script.lock().unwrap().timeouts, [Duration::from_secs(10)]);
+        }
+    }
+
+    #[test]
+    fn ntripc_read_contract_and_return_tail() {
+        let mut state = state();
+        let mut request = REQUEST.to_vec();
+        request.extend_from_slice(b"SYNTHETIC\r\n");
+        let (first, script) = socket(Some(request), false);
+        let (second, other) = socket(None, true);
+        let mut slots = vec![first, second];
+        state.poll(&mut slots);
+        let mut buffer = [0; 64];
+        assert_eq!(state.read(&mut slots, &mut buffer), 0);
+        assert_eq!(state.state(&slots), StreamState::Connected);
+        assert_eq!(state.read(&mut slots, &mut []), 0);
+        assert!(slots.iter().all(Option::is_some));
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Ok(b"SYNTHETIC\r\n".to_vec()));
+        assert_eq!(state.read(&mut slots, &mut buffer), 11);
+        assert_eq!(&buffer[..11], b"SYNTHETIC\r\n");
+        assert_eq!(state.read(&mut slots, &mut buffer), 0);
+        other
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Ok(b"SECOND".to_vec()));
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Ok(b"FIRST".to_vec()));
+        assert_eq!(state.read(&mut slots, &mut buffer), 5);
+        assert_eq!(&buffer[..5], b"FIRST");
+        assert_eq!(state.read(&mut slots, &mut buffer), 6);
+        assert_eq!(&buffer[..6], b"SECOND");
+        script.lock().unwrap().incoming.push_back(Ok(Vec::new()));
+        state.read(&mut slots, &mut buffer);
+        assert!(slots[0].is_none() && slots[1].is_some());
+        other
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Err(ErrorKind::ConnectionReset.into()));
+        state.read(&mut slots, &mut buffer);
+        assert_eq!(state.state(&slots), StreamState::Waiting);
+    }
+    #[test]
+    fn ntripc_complete_refusal_table_budget_and_restored_mode() {
+        let mut state = state();
+        for (request, expected) in [
+            (
+                b"GET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n".as_slice(),
+                UNAUTHORIZED,
+            ),
+            (
+                b"GET /OTHER HTTP/1.0\r\nUser-Agent: x\r\n".as_slice(),
+                b"SOURCETABLE 200 OK\r\n".as_slice(),
+            ),
+        ] {
+            let (client, script) = socket(Some(request.to_vec()), false);
+            scripts(
+                &script,
+                &[(10, Ok(3)), (20, Err(ErrorKind::Interrupted)), (10, Ok(2))],
+            );
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            assert!(slots[0].is_none());
+            let s = script.lock().unwrap();
+            assert!(s.written.starts_with(expected));
+            assert_eq!(s.modes, [false, true]);
+            assert_eq!(s.timeouts, [100, 90, 70, 60].map(Duration::from_millis));
+        }
+        state.table = "T".repeat(3 * WRITE_CHUNK);
+        let (client, script) = socket(Some(b"GET / HTTP/1.0\r\nUser-Agent: x\r\n".to_vec()), false);
+        scripts(&script, &[(60, Ok(WRITE_CHUNK)), (40, Ok(3))]);
+        state.poll(&mut [client]);
+        let s = script.lock().unwrap();
+        assert_eq!(s.written.len(), WRITE_CHUNK + 3);
+        assert_eq!(s.writes, [WRITE_CHUNK; 2]);
+        assert_eq!(s.timeouts, [100, 40].map(Duration::from_millis));
+        assert_eq!(s.modes, [false, true]);
+        drop(s);
+        let (client, script) = socket(None, true);
+        script.lock().unwrap().restore_fails = true;
+        let mut slots = vec![client];
+        assert_eq!(state.write(&mut slots, b"DATA"), 4);
+        assert!(slots[0].is_none());
+        assert_eq!(script.lock().unwrap().modes, [false, true]);
+        let (client, script) = socket(None, true);
+        let mut slots = vec![client];
+        assert_eq!(state.write(&mut slots, &[]), 0);
+        assert!(script.lock().unwrap().writes.is_empty());
+        assert!(script.lock().unwrap().modes.is_empty());
+    }
+
+    #[test]
+    fn ntripc_protocol_first_authorization_nul_and_absolute_url() {
+        let mut state = state();
+        let token = rtklib2_formats::ntrip::base64_encode(b"user:wrong");
+        for auth in [
+            format!("Authorization: Basic {token}\r\nAuthorization: Basic dXNlcjpwdw==\r\n"),
+            format!("authorization: Basic dXNlcjpwdw==\r\nAuthorization: Basic {token}\r\n"),
+        ] {
+            let request = format!("GET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n{auth}");
+            let (client, script) = socket(Some(request.into_bytes()), false);
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            assert!(slots[0].is_none());
+            assert_eq!(script.lock().unwrap().written, UNAUTHORIZED);
+        }
+        for request in [
+            include_bytes!("../../../testdata/reference/str2str_ntrip_request_b.txt").as_slice(),
+            include_bytes!("../../../testdata/reference/str2str_ntrip_request_d.txt").as_slice(),
+        ] {
+            let (client, script) = socket(Some(request.to_vec()), false);
+            let mut slots = vec![client];
+            state.poll(&mut slots);
+            assert!(slots[0].is_none());
+            assert!(
+                script
+                    .lock()
+                    .unwrap()
+                    .written
+                    .starts_with(b"SOURCETABLE 200 OK\r\n")
+            );
+        }
+        let mut request = REQUEST.to_vec();
+        request.extend_from_slice(b"\0untrusted GET tail");
+        let (client, script) = socket(Some(request), false);
+        let mut slots = vec![client];
+        state.poll(&mut slots);
+        assert!(slots[0].as_ref().unwrap().phase.ready());
+        assert_eq!(script.lock().unwrap().written, ICY);
+        let (client, script) = socket(Some(vec![b'x'; MAX_ANSWER - 1]), false);
+        let mut slots = vec![client];
+        state.poll(&mut slots);
+        assert!(slots[0].is_some());
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(Ok(b"xx".to_vec()));
+        state.poll(&mut slots);
+        state.poll(&mut slots);
+        assert!(slots[0].is_none());
+        let s = script.lock().unwrap();
+        assert_eq!(s.reads, 2);
+        assert_eq!(
+            s.incoming.front().as_ref().unwrap().as_ref().unwrap().len(),
+            1
+        );
+        assert!(s.written.is_empty());
+    }
+
+    #[test]
+    fn ntripc_credentials_hidden_and_accept_failure_is_permanent() {
+        let (mut path, options) = settings();
+        let secret = ["hid", "den"].concat();
+        path.password = secret.clone();
+        path.user = secret.clone();
+        path.mountpoint = secret.clone();
+        path.extra = secret.clone();
+        let token = rtklib2_formats::ntrip::base64_encode(format!("{secret}:{secret}").as_bytes());
+        let mut caster =
+            NtripCasterStream::bind("127.0.0.1:0".parse().unwrap(), &path, &options).unwrap();
+        let error = std::io::Error::new(
+            ErrorKind::ConnectionAborted,
+            format!("{secret} {token}\r\n"),
+        );
+        let first = caster.accept_failed(&error);
+        let mut values = vec![
+            format!("{caster:?}"),
+            format!("{caster:#?}"),
+            first.to_string(),
+            format!("{first:?}"),
+            caster.message().unwrap(),
+        ];
+        assert_eq!(caster.state(), StreamState::Error);
+        for _ in 0..2 {
+            for result in [caster.read(&mut [0; 8]), caster.write(b"DATA")] {
+                let error = result.unwrap_err();
+                assert!(
+                    matches!(&error, Error::Io(error) if error.kind() == ErrorKind::ConnectionAborted)
+                );
+                values.push(error.to_string());
+            }
+        }
+        for value in values {
+            assert!(!value.contains(&secret), "password leak");
+            assert!(!value.contains(&token), "encoded credential leak");
+            assert!(
+                !value.contains('\r') && !value.contains('\n'),
+                "control leak"
+            );
+        }
+        // Dynamic address text is redacted too, even when it matches password.
+        path.password = "127".into();
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let error =
+            NtripCasterStream::bind(held.local_addr().unwrap(), &path, &options).unwrap_err();
+        assert!(
+            !format!("{error:?} {error}").contains(&path.password),
+            "bind diagnostic leak"
+        );
+    }
+    #[test]
+    fn ntripc_write_observes_eof_or_error_and_preserves_healthy_peer() {
+        for kind in [None, Some(ErrorKind::ConnectionReset)] {
+            let mut state = state();
+            let (closed, failed) = socket(None, true);
+            failed.lock().unwrap().incoming.push_back(match kind {
+                None => Ok(Vec::new()),
+                Some(kind) => Err(kind.into()),
+            });
+            let (healthy, received) = socket(None, true);
+            let mut slots = vec![closed, healthy];
+            assert_eq!(state.write(&mut slots, b"DATA"), 4);
+            assert!(slots[0].is_none() && slots[1].is_some());
+            assert!(failed.lock().unwrap().written.is_empty());
+            assert_eq!(failed.lock().unwrap().drops, 1);
+            assert_eq!(received.lock().unwrap().written, b"DATA");
+        }
     }
 }

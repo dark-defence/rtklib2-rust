@@ -56,7 +56,7 @@
 //!   the same. A lookup at each call would ask the name server up to 100 times a
 //!   second (one call each poll time of 10 ms).
 
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -74,7 +74,7 @@ const GROW_NUMERATOR: u128 = 5;
 const GROW_DENOMINATOR: u128 = 4;
 
 /// Most clients of a TCP server (`MAXCLI`, `src/stream.c` line 104).
-const MAX_CLIENTS: usize = 32;
+pub(crate) const MAX_CLIENTS: usize = 32;
 
 /// Text of the server message with no client (`updatetcpsvr`, `src/stream.c` line
 /// 1282).
@@ -289,6 +289,24 @@ pub(crate) fn send_block<S: NoWait>(
     Ok(bytes.len())
 }
 
+/// A complete bounded send from no-wait mode, including initial backpressure.
+/// Restore no-wait mode on every path; retain accepted prefix after any error.
+pub(crate) fn send_counted<S: NoWait>(
+    socket: &mut S,
+    bytes: &[u8],
+    timeout: Duration,
+) -> (usize, Result<(), Error>) {
+    if bytes.is_empty() {
+        return (0, Ok(()));
+    }
+    let (count, result) = match socket.set_no_wait(false) {
+        Ok(()) => write_counted(socket, timeout, bytes),
+        Err(error) => (0, Err(Error::Io(error))),
+    };
+    let restored = socket.set_no_wait(true).map_err(Error::Io);
+    (count, result.and(restored))
+}
+
 /// The addresses of a host name or an address text, in the order of the system. The
 /// lookup has no time limit (KD-TC2). The client uses it apart from the connect, so a
 /// name error is told from a connect error (C `gentcp` lines 1201-1209 against
@@ -442,11 +460,125 @@ impl Reconnect {
 /// One accepted client of the server. `S` is the socket: a `TcpStream`, or a fake in
 /// the unit tests.
 #[derive(Debug)]
-struct Client<S = TcpStream> {
+pub(crate) struct Client<S = TcpStream, P = ()> {
     /// The socket, in no-wait mode.
-    socket: S,
+    pub(crate) socket: S,
     /// The IP address text of the peer, without the port (C `inet_ntoa`, line 1317).
-    address: String,
+    pub(crate) address: String,
+    pub(crate) phase: P,
+}
+
+/// Native receive boundary, also used by deterministic server tests.
+pub(crate) trait ServerSocket: NoWait + Read {
+    fn peek(&mut self, buffer: &mut [u8]) -> std::io::Result<usize>;
+}
+
+impl ServerSocket for TcpStream {
+    fn peek(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        TcpStream::peek(self, buffer)
+    }
+}
+
+impl<S: ServerSocket, P> Client<S, P> {
+    pub(crate) fn read(&mut self, buffer: &mut [u8], peek: bool) -> Result<usize, Error> {
+        let result = if peek {
+            self.socket.peek(buffer)
+        } else {
+            self.socket.read(buffer)
+        };
+        map_read_result(buffer.len(), result, DISCONNECTED_TEXT)
+    }
+}
+
+/// First positive selected slot wins. Observed EOF/error frees that slot now.
+pub(crate) fn read_clients<S: ServerSocket, P>(
+    slots: &mut [Option<Client<S, P>>],
+    buffer: &mut [u8],
+    selected: impl Fn(&P) -> bool,
+) -> (usize, bool) {
+    let mut closed = false;
+    for slot in slots {
+        let Some(client) = slot.as_mut().filter(|client| selected(&client.phase)) else {
+            continue;
+        };
+        match client.read(buffer, false) {
+            Ok(0) => {}
+            Ok(count) => return (count, closed),
+            Err(_) => {
+                *slot = None;
+                closed = true;
+            }
+        }
+    }
+    (0, closed)
+}
+
+/// Shared listener and connection slots. Protocol metadata dies with its socket.
+#[derive(Debug)]
+pub(crate) struct ServerSockets<P> {
+    listener: TcpListener,
+    pub(crate) slots: Vec<Option<Client<TcpStream, P>>>,
+}
+
+impl<P> ServerSockets<P> {
+    pub(crate) fn bind(address: SocketAddr) -> Result<Self, Error> {
+        let listener = TcpListener::bind(address).map_err(|error| Error::Open {
+            path: address.to_string(),
+            error,
+        })?;
+        listener.set_nonblocking(true)?;
+        let mut slots = Vec::with_capacity(MAX_CLIENTS);
+        slots.resize_with(MAX_CLIENTS, || None);
+        Ok(Self { listener, slots })
+    }
+
+    pub(crate) fn local_addr(&self) -> Result<SocketAddr, Error> {
+        Ok(self.listener.local_addr()?)
+    }
+
+    /// `finite` also bounds setup failures and interrupted accepts for protocol peers.
+    pub(crate) fn accept_clients(
+        &mut self,
+        finite: bool,
+        mut phase: impl FnMut(&TcpStream) -> P,
+    ) -> std::io::Result<()> {
+        let mut attempts = 0;
+        while let Some(index) = self.slots.iter().position(Option::is_none) {
+            if finite && attempts >= MAX_CLIENTS {
+                break;
+            }
+            attempts += 1;
+            match self.listener.accept() {
+                Ok((socket, peer)) => {
+                    // Accepted socket mode differs by system. Always set it.
+                    if socket.set_nonblocking(true).is_err() {
+                        continue;
+                    }
+                    let _ = set_socket_options(&socket);
+                    self.slots[index] = Some(Client {
+                        phase: phase(&socket),
+                        socket,
+                        address: peer.ip().to_string(),
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn message(&self, selected: impl Fn(&P) -> bool) -> String {
+        let mut clients = self.slots.iter().flatten().filter(|c| selected(&c.phase));
+        match clients.next() {
+            None => WAITING_MESSAGE.to_owned(),
+            Some(first) => match clients.count() {
+                0 => first.address.clone(),
+                others => format!("{} clients", others + 1),
+            },
+        }
+    }
 }
 
 /// Writes `bytes` to each client in slot order with [`send_block`] and closes each
@@ -483,9 +615,7 @@ fn write_clients<S: NoWait>(
 /// [module documentation](self).
 #[derive(Debug)]
 pub struct TcpServerStream {
-    listener: TcpListener,
-    /// The 32 client slots (C `cli[MAXCLI]`).
-    slots: Vec<Option<Client>>,
+    sockets: ServerSockets<()>,
     message: String,
     /// Longest wait for the rest of a block (KD-TC4).
     timeout: Duration,
@@ -505,18 +635,11 @@ impl TcpServerStream {
     /// - [`Error::Io`]: the listener cannot be set to no-wait mode, or the timeout is
     ///   too large for an `Instant`.
     pub fn bind(address: SocketAddr, options: &StreamOptions) -> Result<Self, Error> {
-        let listener = TcpListener::bind(address).map_err(|error| Error::Open {
-            path: address.to_string(),
-            error,
-        })?;
-        listener.set_nonblocking(true)?;
+        let sockets = ServerSockets::bind(address)?;
         let timeout = options.wait_limit();
         deadline_after(timeout)?;
-        let mut slots = Vec::with_capacity(MAX_CLIENTS);
-        slots.resize_with(MAX_CLIENTS, || None);
         Ok(TcpServerStream {
-            listener,
-            slots,
+            sockets,
             message: WAITING_MESSAGE.to_owned(),
             timeout,
             activity: Activity::default(),
@@ -530,33 +653,15 @@ impl TcpServerStream {
     ///
     /// [`Error::Io`] when the system gives no address.
     pub fn local_addr(&self) -> Result<SocketAddr, Error> {
-        Ok(self.listener.local_addr()?)
+        self.sockets.local_addr()
     }
 
     /// Accepts the clients that wait, while a slot is free (C `waittcpsvr` line 1332,
     /// `accsock` lines 1298-1304: with 32 clients nothing is accepted and the others
     /// wait in the listen queue).
     fn accept_clients(&mut self) -> Result<(), Error> {
-        while let Some(index) = self.slots.iter().position(Option::is_none) {
-            match self.listener.accept() {
-                Ok((socket, peer)) => {
-                    // Some systems keep the mode of the listener in the new socket,
-                    // some do not: set it. A socket that cannot be set is dropped.
-                    if socket.set_nonblocking(true).is_err() {
-                        continue;
-                    }
-                    // C only writes a message that `updatetcpsvr` overwrites in the
-                    // same call (`accsock` line 1313, `waittcpsvr` line 1334).
-                    let _ = set_socket_options(&socket);
-                    self.slots[index] = Some(Client {
-                        socket,
-                        address: peer.ip().to_string(),
-                    });
-                }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) => return Err(self.accept_failed(&error)),
-            }
+        if let Err(error) = self.sockets.accept_clients(false, |_| ()) {
+            return Err(self.accept_failed(&error));
         }
         self.update_message();
         Ok(())
@@ -570,12 +675,7 @@ impl TcpServerStream {
 
     /// Makes the message from the clients (C `updatetcpsvr`, lines 1275-1286).
     fn update_message(&mut self) {
-        let count = self.slots.iter().flatten().count();
-        self.message = match self.slots.iter().flatten().next() {
-            None => WAITING_MESSAGE.to_owned(),
-            Some(client) if count == 1 => client.address.clone(),
-            Some(_) => format!("{count} clients"),
-        };
+        self.message = self.sockets.message(|_| true);
     }
 }
 
@@ -591,25 +691,7 @@ impl ByteStream for TcpServerStream {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
         self.failure.check()?;
         self.accept_clients()?;
-        let mut closed = false;
-        let mut count = 0;
-        for slot in &mut self.slots {
-            let Some(client) = slot.as_mut() else {
-                continue;
-            };
-            let result = std::io::Read::read(&mut client.socket, buffer);
-            match map_read_result(buffer.len(), result, DISCONNECTED_TEXT) {
-                Ok(0) => {}
-                Ok(read) => {
-                    count = read;
-                    break;
-                }
-                Err(_) => {
-                    *slot = None;
-                    closed = true;
-                }
-            }
-        }
+        let (count, closed) = read_clients(&mut self.sockets.slots, buffer, |_| true);
         if closed {
             self.update_message();
         }
@@ -635,7 +717,7 @@ impl ByteStream for TcpServerStream {
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
         self.failure.check()?;
         self.accept_clients()?;
-        let (largest, closed) = write_clients(&mut self.slots, bytes, self.timeout);
+        let (largest, closed) = write_clients(&mut self.sockets.slots, bytes, self.timeout);
         if closed {
             self.update_message();
         }
@@ -648,7 +730,7 @@ impl ByteStream for TcpServerStream {
     fn state(&self) -> StreamState {
         if self.failure.is_set() {
             StreamState::Error
-        } else if self.slots.iter().all(Option::is_none) {
+        } else if self.sockets.slots.iter().all(Option::is_none) {
             StreamState::Waiting
         } else {
             self.activity.state(StreamState::Connected)
@@ -1218,7 +1300,7 @@ mod tests {
             a.write_all(b"aa").expect("write");
             // Wait until both bytes are in the sockets, with no read of the server.
             let end = Instant::now() + WAIT_LIMIT;
-            for client in server.slots.iter().take(2).flatten() {
+            for client in server.sockets.slots.iter().take(2).flatten() {
                 let mut byte = [0u8; 1];
                 while client.socket.peek(&mut byte).is_err() {
                     assert!(Instant::now() < end, "data did not arrive");
@@ -1270,7 +1352,7 @@ mod tests {
             let (mut server, address) = new_server();
             let _client = TcpStream::connect(address).expect("connect");
             assert!(read_until_message(&mut server, "127.0.0.1"));
-            let client = server.slots[0].as_ref().expect("slot");
+            let client = server.sockets.slots[0].as_ref().expect("slot");
             assert!(client.socket.nodelay().expect("nodelay"));
             let mut byte = [0u8; 1];
             let error = (&client.socket).read(&mut byte).expect_err("no data");
@@ -1540,6 +1622,7 @@ mod tests {
             Some(Client {
                 socket: FakeSocket::new(script, Duration::ZERO),
                 address: String::new(),
+                phase: (),
             })
         };
         let full = || vec![Err(ErrorKind::WouldBlock.into())];
