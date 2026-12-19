@@ -1131,6 +1131,8 @@ struct Worker {
     stop: Arc<StopSignal>,
     /// The input gives its read rate, an output and a log their write rate.
     is_input: bool,
+    /// SOURCE outputs need handshake/retry progress even without input data.
+    poll_source: bool,
     commands: CommandFile,
     command_limit: Duration,
     nmea: Option<NmeaState>,
@@ -1161,6 +1163,7 @@ impl Worker {
             failed: None,
             stop,
             is_input,
+            poll_source: false,
             commands: CommandFile::default(),
             command_limit: StreamOptions::default().wait_limit(),
             nmea: None,
@@ -1244,6 +1247,8 @@ impl Worker {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
                 report.error = Some(Error::CommandExecution("stream failed"));
+            } else if self.poll_source && self.stopped() && !self.connected() {
+                report.error = Some(Error::CommandExecution("source disconnected"));
             } else {
                 execute(self.stream.as_mut(), &mut report);
             }
@@ -1324,7 +1329,9 @@ impl Worker {
     /// Writes `block`, or adds its length to `dropped` when the write-out time of the
     /// stop has ended (KD-SV4).
     fn deliver(&mut self, block: &Block) {
-        if self.stop.expired(Instant::now()) {
+        if self.stop.expired(Instant::now())
+            || (self.poll_source && self.stopped() && !self.connected())
+        {
             self.drop_block(block);
         } else {
             self.write(block);
@@ -1381,7 +1388,8 @@ struct ReadBack {
 /// of the write-out time of the stop is not written but counted as dropped (KD-SV4).
 /// For an output, one read back pass follows each write pass until the stop, also
 /// after a pass with no block (C `src/streamsvr.c` lines 507-539: every block is
-/// written before the read back).
+/// written before the read back). Waiting/refused SOURCE outputs get one nonwaiting
+/// progress read per cycle (KD-NS4 of [`crate::ntrip`]); stop disables this polling.
 fn sink_loop(worker: &mut Worker, queue: &Receiver<Work>, cycle: Duration, back: Option<ReadBack>) {
     let mut buffer = [0u8; READ_BACK_SIZE];
     while !worker.stop.draining() {
@@ -1401,20 +1409,26 @@ fn sink_loop(worker: &mut Worker, queue: &Receiver<Work>, cycle: Duration, back:
             Err(RecvTimeoutError::Disconnected) => break,
         }
         let Some(back) = &back else { continue };
-        let mut reads = 0;
-        while !worker.stopped()
-            && worker.connected()
-            && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
-        {
-            reads += 1;
-            let count = worker.read(&mut buffer);
-            if count == 0 {
-                break;
-            }
-            let queues = back.log.iter().chain(&back.relay);
-            if !hand_out(queues, &buffer[..count], worker.stopped()) {
-                break;
-            }
+        read_back(worker, back, &mut buffer);
+    }
+}
+
+/// One paced output read pass. A zero result ends this cycle.
+fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
+    let mut reads = 0;
+    while !worker.stopped()
+        && worker.failed.is_none()
+        && (worker.connected() || (worker.poll_source && reads == 0))
+        && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
+    {
+        reads += 1;
+        let count = worker.read(buffer);
+        if count == 0 {
+            break;
+        }
+        let queues = back.log.iter().chain(&back.relay);
+        if !hand_out(queues, &buffer[..count], worker.stopped()) {
+            break;
         }
     }
 }
@@ -1740,6 +1754,7 @@ impl StreamServer {
             .zip(specs)
             .enumerate()
         {
+            worker.poll_source = index != 0 && matches!(spec.path, StreamPath::NtripServer(_));
             worker.command_limit = options.wait_limit();
             worker.commands = config
                 .commands

@@ -1,5 +1,5 @@
 //! The byte stream interface and the stream kinds file, standard input and output,
-//! serial port, TCP server, TCP client, NTRIP client and UDP.
+//! serial port, TCP server, TCP client, NTRIP client/source and UDP.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
 //! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
@@ -119,7 +119,7 @@
 //!   bytes.
 //!
 //! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]: NTRIP
-//! server and caster.
+//! caster.
 
 use std::io;
 use std::net::SocketAddrV4;
@@ -130,7 +130,7 @@ use rtklib2_core::time::Time;
 use crate::Error;
 use crate::clock::Clock;
 use crate::file::FileStream;
-use crate::ntrip::NtripClientStream;
+use crate::ntrip::{NtripClientStream, NtripServerStream};
 use crate::path::{Direction, StreamPath, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
@@ -228,7 +228,9 @@ pub trait ByteStream: Send {
 
     /// Writes `bytes` and gives how many were taken.
     /// UDP takes the whole packet or gives 0 on send-budget expiry without failure;
-    /// the caller owns the unsent bytes (KD-UDP3 of [`udp`](crate::udp)).
+    /// the caller owns the unsent bytes (KD-UDP3 of [`udp`](crate::udp)). SOURCE
+    /// returns its accepted prefix after transport failure and retries the connection;
+    /// it never replays application data (KD-NS3 of [`ntrip`](crate::ntrip)).
     ///
     /// # Errors
     ///
@@ -305,12 +307,13 @@ pub struct StreamOptions {
     /// clock for the program (KD-CK3 of [`clock`](crate::clock)). Two values are equal
     /// only when they share one clock.
     pub clock: Clock,
-    /// HTTP proxy for the NTRIP client as `addr:port`; `None` or an empty text: no
+    /// TCP proxy for NTRIP client/source as `addr:port`; `None` or empty text: no
     /// proxy (the test of `*proxyaddr`, `src/stream.c` line 1795). C has one value for
     /// every stream (`proxyaddr`, `strsetproxy`, lines 3163-3168); here each options
     /// value has its own (KD-NC4 of [`ntrip`](crate::ntrip)). The text is read as a TCP
     /// client text of [`path`](crate::path): no user, no password. The `Debug` text
-    /// shows only the part after the last `@`.
+    /// shows only the part after the last `@`. GET includes the caster URL; SOURCE
+    /// changes only its TCP destination.
     pub proxy: Option<String>,
 }
 
@@ -394,7 +397,9 @@ impl StreamOptions {
 /// [`StreamPath::TcpClient`] connects at its first read or write (module
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
-/// TCP client; it also uses `options.proxy`. A file takes the time of its keywords and
+/// TCP client; it also uses `options.proxy`. [`StreamPath::NtripServer`] is an output
+/// [`NtripServerStream`] with the same options and default port 80. SOURCE sends its
+/// password in plain text, with no TLS. A file takes the time of its keywords and
 /// the time and ticks of its time tag file from `options.clock`, and the margin of its
 /// swap from `options.swap_margin`. An input file with `::T` is a replay: it gives the
 /// bytes of the file at the pace of the records of its time tag file, from the start
@@ -410,17 +415,17 @@ impl StreamOptions {
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP server or NTRIP caster.
+/// - [`Error::Unsupported`]: the kind is NTRIP caster.
 /// - [`Error::Open`]: an input file is missing; the time tag file of a replay is
 ///   missing or cannot be read, or its header is short or bad (KD-S11); a folder, a
 ///   file or a time tag file cannot be made; the serial port cannot be opened; or the
 ///   TCP/UDP address cannot be bound, or UDP lookup/socket setup fails.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP or UDP stream.
-/// - [`Error::DirectionNotAllowed`]: UDP server output or UDP client input.
+/// - [`Error::DirectionNotAllowed`]: UDP server output, UDP client input or source input.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
-///   NTRIP client has a bad proxy text or a bad text in its request.
+///   NTRIP client/source has a bad proxy text or a bad text in its request.
 ///
 /// # Example
 ///
@@ -473,7 +478,13 @@ pub(crate) fn open_stream_at(
             Ok(Box::new(TcpClientStream::new(host, *port, options)?))
         }
         StreamPath::NtripClient(path) => Ok(Box::new(NtripClientStream::new(path, options)?)),
-        StreamPath::NtripServer(_) => Err(Error::Unsupported("ntrips")),
+        StreamPath::NtripServer(path) => match direction {
+            Direction::Output => Ok(Box::new(NtripServerStream::new(path, options)?)),
+            Direction::Input => Err(Error::DirectionNotAllowed {
+                scheme: "ntrips",
+                direction,
+            }),
+        },
         StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
         StreamPath::UdpServer { address, port } => match direction {
             Direction::Input => Ok(Box::new(UdpServerStream::bind(SocketAddrV4::new(
@@ -992,10 +1003,7 @@ mod tests {
     #[test]
     fn unsupported_kinds() {
         let options = StreamOptions::default();
-        let cases = [
-            ("ntrips://:pw@host/MNT", Direction::Output, "ntrips"),
-            ("ntripc://:2101/MNT", Direction::Output, "ntripc"),
-        ];
+        let cases = [("ntripc://:2101/MNT", Direction::Output, "ntripc")];
         for (text, direction, name) in cases {
             let (path, _) = crate::path::parse_stream(text, direction).expect(text);
             match open_stream(&path, direction, &options) {
