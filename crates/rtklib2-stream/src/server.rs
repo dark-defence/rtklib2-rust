@@ -121,8 +121,8 @@
 //!   than 3 s; a file and standard output have no limit. Outside command phase, a
 //!   block read after stop is not written: raw routes add its length to `dropped`,
 //!   conversion routes to `discarded_input_bytes`. No output is read back after stop.
-//!   C writes each block that it reads to every
-//!   output and to the log before it reads the next one (`src/streamsvr.c` lines
+//!   C writes each block to every output and to the log before reading the next one
+//!   (`src/streamsvr.c` lines
 //!   507-519), so no block waits at its stop. C writes no input block that it reads
 //!   after the stop (line 507), but in that last pass it still reads back from each
 //!   output and writes those bytes at once (lines 527-539 do not check the stop). C
@@ -2052,9 +2052,8 @@ impl StreamServer {
     /// `dropped`. A write that starts before that end runs to the time limit of its
     /// stream, so `stop` can return later. Outside command phase, a block read after
     /// stop is not written; raw routes count its length in `dropped`, conversion
-    /// routes in `discarded_input_bytes`. In-flight UDP keeps its original deadline;
-    /// queue grace does not renew or cut that packet budget
-    /// (KD-UDP3 of [`crate::udp`]).
+    /// routes in `discarded_input_bytes`. UDP keeps its original packet deadline,
+    /// without renewal or a cut by queue grace (KD-UDP3 of [`crate::udp`]).
     ///
     /// For raw outputs and input logs, `bytes_written + dropped` equals input
     /// `bytes_read`. Converted outputs have `stats.generated_bytes = bytes_written +

@@ -16,8 +16,8 @@
 //!   stream path with an unknown scheme (lines 200-202, 313 and 320) and leaves the
 //!   other parts of a path to the open of the stream, converts to RTCM 3 or exits 1
 //!   on an unsupported output format (lines 382-395), but relays `#rtcm2` without
-//!   conversion (its format number is 0, `src/rtklib.h` line 485, so line 383 skips it), reads
-//!   a number with `atoi`, and ignores a bad `-b` and a log for a file stream
+//!   conversion (its format number is 0, `src/rtklib.h` line 485, so line 383 skips
+//!   it), reads a number with `atoi`, and ignores a bad `-b` and log for a file stream
 //!   (`src/streamsvr.c` lines 533 and 699).
 //!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //!   Conversion validates UBX/RTCM 3 input, RTCM 3 output and settings before opens
