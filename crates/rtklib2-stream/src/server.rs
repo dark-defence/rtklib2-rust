@@ -122,9 +122,8 @@
 //!   block read after stop is not written: raw routes add its length to `dropped`,
 //!   conversion routes to `discarded_input_bytes`. No output is read back after stop.
 //!   C writes each block to every output and to the log before reading the next one
-//!   (`src/streamsvr.c` lines
-//!   507-519), so no block waits at its stop. C writes no input block that it reads
-//!   after the stop (line 507), but in that last pass it still reads back from each
+//!   (`src/streamsvr.c` lines 507-519), so no block waits at its stop. C writes no
+//!   input block that it reads after stop (line 507), but still reads back from each
 //!   output and writes those bytes at once (lines 527-539 do not check the stop). C
 //!   waits for its one thread with no limit (`strsvrstop`, line 751); on Windows it
 //!   waits at most 10 s and goes on (line 748). An in-flight UDP write keeps its
