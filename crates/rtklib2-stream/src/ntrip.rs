@@ -1418,3 +1418,225 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    /// Scripted native boundary; time and I/O results are explicit policy inputs.
+    pub(crate) struct Script {
+        pub now: Instant,
+        pub socket: bool,
+        pub eof: bool,
+        pub fail_connect: bool,
+        pub prepare_advance: Duration,
+        pub prepare_calls: usize,
+        pub incoming: VecDeque<Vec<u8>>,
+        pub takes: VecDeque<(usize, bool)>,
+        pub writes: Vec<Vec<u8>>,
+        pub attempts: usize,
+        pub probes: usize,
+        pub reads: usize,
+        message: Option<String>,
+    }
+
+    struct ScriptedTransport {
+        script: Arc<Mutex<Script>>,
+        reconnect: Reconnect,
+    }
+
+    impl ByteStream for ScriptedTransport {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+            panic!("source used the reconnecting GET read");
+        }
+        fn write(&mut self, _: &[u8]) -> Result<usize, Error> {
+            panic!("source used the no-wait GET write");
+        }
+        fn state(&self) -> StreamState {
+            if self.connected() {
+                StreamState::Connected
+            } else {
+                StreamState::Waiting
+            }
+        }
+        fn message(&self) -> Option<String> {
+            self.script.lock().unwrap().message.clone()
+        }
+    }
+
+    impl Transport for ScriptedTransport {
+        fn connected(&self) -> bool {
+            self.script.lock().unwrap().socket
+        }
+        fn prepare(&mut self) -> bool {
+            let mut s = self.script.lock().unwrap();
+            s.prepare_calls += 1;
+            let after = s.prepare_advance;
+            s.now += after;
+            if s.socket {
+                if self.reconnect.inactive(s.now) {
+                    s.socket = false;
+                    s.message = Some("timeout".into());
+                    self.reconnect.disconnected(s.now);
+                    return false;
+                }
+                return true;
+            }
+            if !self.reconnect.may_connect(s.now) {
+                return false;
+            }
+            s.attempts += 1;
+            if std::mem::take(&mut s.fail_connect) {
+                s.message = Some("connect error".into());
+                return false;
+            }
+            s.socket = true;
+            self.reconnect.connected(s.now);
+            true
+        }
+        fn read_now(&mut self, buffer: &mut [u8], peek: bool) -> usize {
+            let mut s = self.script.lock().unwrap();
+            if peek {
+                s.probes += 1;
+            } else {
+                s.reads += 1;
+            }
+            let result = if buffer.is_empty() {
+                Ok(0)
+            } else if let Some(bytes) = s.incoming.front_mut() {
+                let n = buffer.len().min(bytes.len());
+                buffer[..n].copy_from_slice(&bytes[..n]);
+                if !peek {
+                    bytes.drain(..n);
+                    if bytes.is_empty() {
+                        s.incoming.pop_front();
+                    }
+                }
+                Ok(n)
+            } else if s.eof {
+                Ok(0)
+            } else {
+                Err(std::io::ErrorKind::WouldBlock.into())
+            };
+            match map_read_result(buffer.len(), result, DISCONNECTED) {
+                Ok(n) => {
+                    if !peek {
+                        self.reconnect.moved(n, s.now);
+                    }
+                    n
+                }
+                Err(_) => {
+                    s.socket = false;
+                    s.message = Some(DISCONNECTED.into());
+                    self.reconnect.disconnected(s.now);
+                    0
+                }
+            }
+        }
+        fn write_bounded(&mut self, bytes: &[u8]) -> usize {
+            if bytes.is_empty() {
+                return 0;
+            }
+            let mut s = self.script.lock().unwrap();
+            let (n, close) = s.takes.pop_front().unwrap_or((bytes.len(), false));
+            let n = n.min(bytes.len());
+            s.writes.push(bytes[..n].to_vec());
+            self.reconnect.moved(n, s.now);
+            if close {
+                s.socket = false;
+                s.message = Some("send error".into());
+                self.reconnect.disconnected(s.now);
+            }
+            n
+        }
+        fn disconnect(&mut self, message: String) {
+            let mut s = self.script.lock().unwrap();
+            s.socket = false;
+            s.message = Some(message);
+            self.reconnect.disconnected(s.now);
+        }
+        fn set_message(&mut self, message: String) {
+            self.script.lock().unwrap().message = Some(message);
+        }
+        fn reconnect(&mut self) -> &mut Reconnect {
+            &mut self.reconnect
+        }
+        fn now(&self) -> Instant {
+            self.script.lock().unwrap().now
+        }
+    }
+
+    fn core() -> (StreamCore<ScriptedTransport>, Arc<Mutex<Script>>) {
+        let script = Arc::new(Mutex::new(Script {
+            now: Instant::now(),
+            socket: false,
+            eof: false,
+            fail_connect: false,
+            prepare_advance: Duration::ZERO,
+            prepare_calls: 0,
+            incoming: VecDeque::new(),
+            takes: VecDeque::new(),
+            writes: Vec::new(),
+            attempts: 0,
+            probes: 0,
+            reads: 0,
+            message: None,
+        }));
+        let options = StreamOptions {
+            reconnect: Duration::from_millis(50),
+            timeout: None,
+            ..StreamOptions::default()
+        };
+        let tcp = ScriptedTransport {
+            script: Arc::clone(&script),
+            reconnect: Reconnect::new(&options),
+        };
+        let stream = StreamCore {
+            tcp,
+            request: server_request("MOUNT", "pw", "RTCM3", "test").unwrap(),
+            tcp_host: "127.0.0.1".into(),
+            mountpoint: "MOUNT".into(),
+            password: Some("pw".into()),
+            phase: Phase::Request,
+            buffer: Vec::new(),
+            saved: Vec::new(),
+            refused: false,
+            activity: Activity::default(),
+        };
+        (stream, script)
+    }
+
+    #[test]
+    fn ntrips_answer_fragments_tail_and_no_pre_ok_replay() {
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"prefix O".to_vec());
+        assert_eq!(source.write(b"LOST").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        assert_eq!(source.write(b"LOST AGAIN").unwrap(), 0);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"K\r\nabcdef".to_vec());
+        let mut bytes = [0; 2];
+        assert_eq!(source.read(&mut bytes).unwrap(), 2);
+        assert_eq!(&bytes, b"ab");
+        script.lock().unwrap().incoming.push_back(b"later".to_vec());
+        assert_eq!(source.write(b"NEW").unwrap(), 3);
+        let mut got = Vec::new();
+        for _ in 0..5 {
+            let n = source.read(&mut bytes).unwrap();
+            got.extend_from_slice(&bytes[..n]);
+        }
+        assert_eq!(got, b"cdeflater");
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 2);
+        assert_eq!(s.writes[1], b"NEW");
+    }
+}
