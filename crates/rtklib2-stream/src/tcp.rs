@@ -115,6 +115,11 @@ pub(crate) fn deadline_after(timeout: Duration) -> Result<Instant, Error> {
 pub(crate) trait TimedWrite: Write {
     /// Sets the longest wait of one write.
     fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()>;
+
+    /// Monotonic time at this same writer boundary.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 impl TimedWrite for TcpStream {
@@ -136,7 +141,7 @@ pub(crate) fn write_before<W: TimedWrite>(
 ) -> Result<(), Error> {
     let mut sent = 0;
     while sent < bytes.len() {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.saturating_duration_since(writer.now());
         if left.is_zero() {
             return Err(io_error(std::io::ErrorKind::TimedOut, "write timeout"));
         }
@@ -163,6 +168,54 @@ pub(crate) fn write_before<W: TimedWrite>(
         }
     }
     Ok(())
+}
+
+/// Counts accepted bytes without changing the shared write loop or its deadline.
+struct Progress<'a, W> {
+    writer: &'a mut W,
+    accepted: usize,
+}
+
+impl<W: TimedWrite> Write for Progress<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let count = self.writer.write(bytes)?;
+        self.accepted += count;
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+impl<W: TimedWrite> TimedWrite for Progress<'_, W> {
+    fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        self.writer.set_timeout(timeout)
+    }
+
+    fn now(&self) -> Instant {
+        self.writer.now()
+    }
+}
+
+/// One bounded transaction and its accepted prefix, including progress before error.
+pub(crate) fn write_counted<W: TimedWrite>(
+    writer: &mut W,
+    budget: Duration,
+    bytes: &[u8],
+) -> (usize, Result<(), Error>) {
+    let Some(deadline) = writer.now().checked_add(budget) else {
+        return (
+            0,
+            Err(io_error(ErrorKind::InvalidInput, "timeout is too large")),
+        );
+    };
+    let mut progress = Progress {
+        writer,
+        accepted: 0,
+    };
+    let result = write_before(&mut progress, deadline, bytes);
+    (progress.accepted, result)
 }
 
 /// A socket that can switch between no-wait and waiting writes: the socket, or a fake
@@ -690,7 +743,7 @@ impl TcpClientStream {
     /// interval has passed since the last disconnect or failed lookup (KD-TC9). A name
     /// error and a connect error give `address error (<host>)` and
     /// `connect error (<error text>)` (C lines 1202 and 1445) and no `Err`.
-    fn ready(&mut self) -> bool {
+    pub(crate) fn ready(&mut self) -> bool {
         let now = Instant::now();
         if self.socket.is_some() {
             if self.reconnect.inactive(now) {
@@ -734,6 +787,60 @@ impl TcpClientStream {
                 false
             }
         }
+    }
+
+    /// Nonwaiting read or positive-size health peek of this connection only. Never
+    /// connects. Restores blocking mode even after EOF or a native error.
+    pub(crate) fn read_prepared(&mut self, buffer: &mut [u8], peek: bool) -> usize {
+        use std::io::Read;
+        let Some(socket) = self.socket.as_mut() else {
+            return 0;
+        };
+        let result = (|| -> Result<usize, Error> {
+            socket.set_nonblocking(true)?;
+            let read = if peek {
+                socket.peek(buffer)
+            } else {
+                socket.read(buffer)
+            };
+            let restored = socket.set_nonblocking(false);
+            let count = map_read_result(buffer.len(), read, DISCONNECTED_TEXT)?;
+            restored?;
+            Ok(count)
+        })();
+        match result {
+            Ok(count) => {
+                if !peek {
+                    self.reconnect.moved(count, Instant::now());
+                    self.activity.moved(count);
+                }
+                count
+            }
+            Err(error) => {
+                let message = match error {
+                    Error::Io(error) if error.kind() == ErrorKind::UnexpectedEof => {
+                        DISCONNECTED_TEXT.to_owned()
+                    }
+                    other => format!("recv error ({other})"),
+                };
+                self.disconnect(message);
+                0
+            }
+        }
+    }
+
+    /// Bounded write on this prepared socket only. Incomplete writes close it; the
+    /// accepted prefix remains visible to the source data counter.
+    pub(crate) fn write_prepared(&mut self, bytes: &[u8]) -> usize {
+        let Some(socket) = self.socket.as_mut() else {
+            return 0;
+        };
+        let (count, result) = write_counted(socket, self.connect_timeout, bytes);
+        self.reconnect.moved(count, Instant::now());
+        if let Err(error) = result {
+            self.disconnect(format!("send error ({error})"));
+        }
+        count
     }
 }
 
