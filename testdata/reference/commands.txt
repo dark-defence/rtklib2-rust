@@ -8316,6 +8316,9 @@ Input recipe
   convert_navigation_replay: rnx2rtcm_eph first GPS 1019 at byte 402, PRN 5;
   exact copy, exact repeat, PRN field changed to 40 with new CRC, original.
   Deliberate SBAS metadata case; no claim of SBAS RF reception.
+  GPS toe starts at serialized bit 36+276=312, from eighteen C field widths
+  before toe (src/rtcm3.c:813-834). Replay source toe is 180000 s, checked
+  directly with this offset before week selection.
 
   convert_cycle_blocks: four 32768-byte blocks. Each starts same 784-byte
   concatenation of source frames below, then zero padding. No nav field edit.
@@ -9008,6 +9011,9 @@ Reproduce derivatives, C pairs and field census
     SECOND = 1000000
     DAY = 86400 * SECOND
     WEEK = 7 * DAY
+    # decode_type1019 fields before toe (src/rtcm3.c:813-834).
+    GPS_TOE_BIT = 24 + 12 + sum((6,10,4,2,14,8,16,8,16,22,10,16,16,
+                               32,16,32,16,32))
 
     def gpst(value):
         value = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
@@ -9096,7 +9102,7 @@ Reproduce derivatives, C pairs and field census
     def nav_week(frame, current, anchor):
         number=bits(frame,24,12)
         if number==1019:
-            week_at,width,toe_at,step=42,10,294,16
+            week_at,width,toe_at,step=42,10,GPS_TOE_BIT,16
         elif number==1044:
             toe_at=36+sum((4,16,8,16,22,8,16,16,32,16,32,16,32))
             week_at=toe_at+sum((16,16,32,16,32,16,32,24,14,2))
@@ -9198,10 +9204,14 @@ Reproduce derivatives, C pairs and field census
         assert len(replay_frames) == 4 and len(set(f for _, _, f in replay_frames)) == 1
         assert bits(replay_frames[0][2],36,6) == 5
         replay_source=scan((TREE/'testdata/rtcm/convert_navigation_replay.rtcm3').read_bytes(),True)[0][0][2]
+        assert GPS_TOE_BIT == 312
+        replay_toe_seconds=bits(replay_source,GPS_TOE_BIT,16)*16
+        assert replay_toe_seconds == 180000
         replay_anchor=gpst(records['navigation_replay_a']['launch_utc_before'])
         pos,width,week=nav_week(replay_source,replay_anchor,replay_anchor)
         assert bits(replay_frames[0][2],pos,width)==week
-        report['navigation_replay'] = {'frames':4,'distinct':1,'output_prns':[5,5,5,5], 'input_prns':[5,5,40,5]}
+        report['navigation_replay'] = {'frames':4,'distinct':1,'output_prns':[5,5,5,5], 'input_prns':[5,5,40,5],
+                                       'source_toe_seconds':replay_toe_seconds}
         history = {}
         for name in ('cells63_history_7','cells63_history_mixed'):
             frames = scan(output(name),True)[0]
