@@ -1753,4 +1753,119 @@ mod source_tests {
         assert_eq!(s.writes[0], s.writes[1]);
         assert_eq!(s.writes[2], b"D");
     }
+
+    #[test]
+    fn ntrips_partial_request_and_data_close_without_replay() {
+        let (mut source, script) = core();
+        script.lock().unwrap().takes.push_back((3, true));
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.phase, Phase::Request);
+        assert!(!script.lock().unwrap().socket);
+        assert_eq!(script.lock().unwrap().writes[0], b"SOU");
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(script.lock().unwrap().writes.len(), 1);
+        advance(&script);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        source.write(&[]).unwrap();
+        script.lock().unwrap().takes.push_back((2, true));
+        assert_eq!(source.write(b"CDEF").unwrap(), 2);
+        assert_eq!(source.state(), StreamState::Waiting);
+        advance(&script);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"NEW").unwrap(), 3);
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 5);
+        assert_eq!(s.writes[1], s.writes[3]);
+        assert_eq!(s.writes[2], b"CD");
+        assert_eq!(s.writes[4], b"NEW");
+    }
+
+    #[test]
+    fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\nOLD".to_vec());
+        source.write(&[]).unwrap();
+        for _ in 0..8 {
+            script.lock().unwrap().takes.push_back((0, true));
+            source.write(b"X").unwrap();
+            assert_eq!(source.saved, b"OLD");
+            advance(&script);
+            script
+                .lock()
+                .unwrap()
+                .incoming
+                .push_back(b"ERROR - ignored\r\nOK\r\n".to_vec());
+            assert_eq!(source.write(b"NEW").unwrap(), 3);
+            assert_eq!(source.saved, b"OLD");
+            assert!(source.buffer.is_empty());
+        }
+        script.lock().unwrap().takes.push_back((0, true));
+        source.write(b"X").unwrap();
+        advance(&script);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"ERROR - ignored\r\nOK\r\nLATER".to_vec());
+        assert_eq!(source.write(b"NEW").unwrap(), 3);
+        assert!(source.buffer.is_empty());
+        assert_eq!(script.lock().unwrap().incoming.front().unwrap(), b"LATER");
+        let mut bytes = [0; 20];
+        assert_eq!(source.read(&mut bytes).unwrap(), 3);
+        assert_eq!(&bytes[..3], b"OLD");
+        assert_eq!(source.read(&mut bytes).unwrap(), 5);
+        assert_eq!(&bytes[..5], b"LATER");
+    }
+
+    #[test]
+    fn ntrips_parser_boundaries_and_credentials_hidden() {
+        let secret = ["hid", "den"].concat();
+        for answer in [
+            b"ERROR - Bad Mountpoint\r\n".to_vec(),
+            format!("ERROR {secret}\x1b\n\r\n").into_bytes(),
+            format!("ERROR {secret}\0OK\r\n").into_bytes(),
+            [b"ERROR ".as_slice(), &[b'x'; 26]].concat(),
+            vec![b'x'; MAX_ANSWER],
+        ] {
+            let (mut source, script) = core();
+            source.password = Some(secret.clone());
+            script.lock().unwrap().incoming.push_back(answer);
+            assert_eq!(source.write(b"A").unwrap(), 0);
+            assert!(matches!(
+                source.state(),
+                StreamState::Error | StreamState::Waiting
+            ));
+            let message = source.message().unwrap();
+            assert!(!message.contains(&secret), "credential leak");
+            assert!(!message.chars().any(char::is_control), "control leak");
+            assert!(source.buffer.is_empty());
+        }
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"ERROR partial".to_vec());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b" OK\r\ntail".to_vec());
+        assert_eq!(source.write(b"B").unwrap(), 1);
+        assert_eq!(source.buffer, b"tail");
+    }
 }
