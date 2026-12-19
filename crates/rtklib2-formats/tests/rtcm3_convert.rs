@@ -3,8 +3,8 @@
 //! `testdata/reference/commands.txt`. Integer, basic float, sqrt and time-table paths
 //! only; complete byte comparisons hold on every target and build.
 //!
-//! Known differences KD-RE6 of `rtcm3::Rtcm3Decoder` and KD-RW8 of
-//! `rtcm3::Rtcm3Encoder`: independently correct only expected 1020 M/ln from source
+//! See KD-RE6 in module documentation of `rtcm3/eph.rs`, and KD-RW8 of
+//! `rtklib2_formats::rtcm3::Rtcm3Encoder`. Correct only expected 1020 M/ln from source
 //! bits, then recalculate expected CRC. Stored C bytes stay unchanged.
 
 mod common;
@@ -541,6 +541,7 @@ fn conversion_message_schedule_matches_c_rules() {
     assert!(Rtcm3ConvertConfig::new(InputFormat::Ubx, "1005", None, "", invalid_station).is_err());
 
     // C is_tint, DTTOL=0.025; input time changes, injected tick stays fixed.
+    // Week extension rounds 99975 ms below lower boundary (`src/rtcm3.c:206-208`).
     for (tow, due) in [
         (99_974, false),
         (99_975, false),
