@@ -2,9 +2,9 @@
 //!
 //! Port of the C stream server `strsvrinit`, `strsvrstart`, `strsvrthread`,
 //! `strsvrstop` and `strsvrstat` (`src/streamsvr.c` lines 569, 642, 489, 736 and 764).
-//! The server reads the input, writes every block to each output and to the log of
-//! the input, reads back from each connected output into the log of that output, and
-//! writes the read back bytes to the input for the output named by `relay_back`.
+//! Server routes each positive input block to raw outputs or per-output converters,
+//! then queues complete generated frames. Input log keeps raw bytes. Bytes read back
+//! from outputs go unchanged to their logs and, for `relay_back`, to the input.
 //! Receiver command files use [`crate::command`]. [`NmeaRequest`] sends fixed-position
 //! GGA to the input after periodic commands. Per-output [`ServerConfig::conversions`]
 //! re-encode UBX or RTCM 3 to RTCM 3, before queue admission. Reverse bytes, logs and
@@ -393,7 +393,8 @@ pub struct ConversionStatus {
     /// Accepted input, generated frames/bytes, damage and encoding failures.
     pub stats: ConverterStats,
     /// Unaccepted bytes: post-stop reads, failed-route blocks and same-block suffix
-    /// after an encoding error. Together with `stats.input_bytes`, equals input read.
+    /// after an encoding error. After joined stop, these plus `stats.input_bytes`
+    /// equal input bytes read, except when a worker panics.
     pub discarded_input_bytes: u64,
     /// First conversion error, with output number and fixed encoder reason only.
     pub error: Option<String>,
@@ -403,7 +404,8 @@ pub struct ConversionStatus {
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct StreamStatus {
-    /// State of the stream (C `strstat`, `src/stream.c` line 3002).
+    /// Native stream state (C `strstat`, `src/stream.c` line 3002), or `Error` after
+    /// a latched conversion failure even while valid prefix drains.
     pub state: StreamState,
     /// Bytes read from the stream (C `inb`; KD-SV5).
     pub bytes_read: u64,
@@ -413,10 +415,12 @@ pub struct StreamStatus {
     /// Bits per second: of the read bytes for the input, of the written bytes for an
     /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
     pub rate_bps: u64,
-    /// Bytes that this stream did not take. For an output or a log: blocks dropped
+    /// Data bytes this stream did not take. Converted outputs count serialized
+    /// generated frames; unaccepted input stays in `conversion.discarded_input_bytes`.
+    /// Raw outputs and logs count original blocks. Includes blocks dropped
     /// while its queue was full (KD-SV3), the part of a block that its `write` did not
     /// take (the whole block when `write` gave `Err`), each block after an `Err` or a
-    /// panic of its thread, blocks that a thread read after it saw the stop, and blocks
+    /// panic of its thread, raw blocks read after stop, and blocks
     /// that still waited in its queue at the end of the write-out time of the stop
     /// (KD-SV4). For the input: the same for the bytes of the relay back. A TCP server
     /// takes a block when one client takes it (C `writetcpsvr` gives the largest count,
@@ -447,9 +451,10 @@ pub struct ServerStatus {
 }
 
 impl ServerStatus {
-    /// The status texts of the streams as C `strsvrstat` joins them (`src/streamsvr.c`
-    /// line 780): `(<i>) <message> ` for each stream `i` (0 is the input) whose
-    /// message is not empty, joined with nothing.
+    /// Native status texts use C `strsvrstat` numbering (`src/streamsvr.c` line 780):
+    /// `(<i>) <message> `, input 0, skipping empty messages. Also includes control
+    /// errors/loss, conversion input/generated/written/drop/damage totals and first
+    /// safe encoding error. Conversion failures remain visible after drain.
     #[must_use]
     pub fn message_text(&self) -> String {
         let mut text = String::new();
@@ -923,7 +928,8 @@ fn due_commands(plan: &CommandFile, phase: u128, cycle: Duration) -> Vec<Command
         .collect()
 }
 
-/// One ordinary input poll, without a new protocol frame or ACK delay.
+/// One eligible command-phase poll. Positive reads use forward routing even after
+/// stop, with the original output deadline; no added protocol frame or ACK delay.
 fn command_read(
     worker: &mut Worker,
     outputs: &[Queue],
@@ -1113,8 +1119,9 @@ impl Queue {
 
 /// Gives `bytes` to each queue when `stopped` is false. When `stopped` is true, gives
 /// nothing, adds byte length to every queue's `dropped`, and returns false.
-/// Command-phase live-input polls may pass false, preserving sums of
-/// [`StreamServer::stop`]. C writes no input block that it reads after the stop
+/// Raw output-return bytes use this path for logs and relay back. Forward input,
+/// including eligible command-phase reads, uses its per-output routing owner.
+/// C writes no input block that it reads after the stop
 /// (`src/streamsvr.c` line 507), but it writes the bytes that it reads back in that
 /// last pass (lines 527-539); the port does not (KD-SV4). Gives false when `stopped`
 /// is true.
@@ -1747,8 +1754,9 @@ pub struct StreamServer {
 }
 
 impl StreamServer {
-    /// Checks `config`, compares the files of its paths, then opens the paths and
-    /// starts the server.
+    /// Checks `config`, prepares fresh per-output converters, compares files, then
+    /// opens paths and starts workers. Converter ticks come from configured clock
+    /// before any open, startup wait or start action.
     ///
     /// 1. [`ServerConfig::check`].
     /// 2. The file check (KD-SV1): an output whose path is the input path or names the
@@ -1765,8 +1773,8 @@ impl StreamServer {
     ///    opened before it, and its time tag file, is made or emptied already, and an
     ///    old `.tag` file of such a file without `::T` is removed, as in C
     ///    (`src/streamsvr.c` lines 691-695, `src/stream.c` lines 616-674).
-    /// 4. The start of the threads by [`start_streams`](StreamServer::start_streams):
-    ///    first a write of 0 bytes to each file or UDP client output, then the waits
+    /// 4. Shared startup, also used by [`StreamServer::start_streams`]: first a write
+    ///    of 0 bytes to each file or UDP client output, then the waits
     ///    of C: 100 ms after input, each output and once more (KD-SV8). UDP startup
     ///    write may also wait its packet budget (KD-UDP3 of [`crate::udp`]).
     ///
@@ -1810,7 +1818,8 @@ impl StreamServer {
     /// fields of `config` are only checked ([`ServerConfig::check`]). The kind of
     /// `config.input.path` sets what the input thread does when the queue of an
     /// output is full (KD-SV3): for a file or standard input it waits, for another
-    /// kind it drops the block for that output.
+    /// kind it drops the block for that output. Fresh converter state captures
+    /// configured clock tick before startup I/O; no converter is reset afterward.
     ///
     /// Configured start actions follow one empty write and the existing 100 ms wait,
     /// in input/output order. Without start actions, each file or UDP client output
@@ -2121,6 +2130,10 @@ impl Drop for StreamServer {
 }
 
 #[cfg(test)]
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod conversion_test_data;
+
+#[cfg(test)]
 mod tests {
     use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
 
@@ -2308,17 +2321,7 @@ mod tests {
         input.conversions.push(None);
         // Defined RXM-RAW interface fields: valid record with legacy ambiguity
         // outside signed encoder range. Damaged input would be nonfatal instead.
-        let mut payload = vec![0; 32];
-        payload[..4].copy_from_slice(&100_000_i32.to_le_bytes());
-        payload[4..6].copy_from_slice(&2400_i16.to_le_bytes());
-        payload[6] = 1;
-        payload[8..16].copy_from_slice(&100_f64.to_le_bytes());
-        payload[16..24].copy_from_slice(&1e15_f64.to_le_bytes());
-        payload[28] = 1;
-        payload[30] = 45;
-        let bad = rtklib2_formats::ubx::Frame::new(2, 0x10, payload)
-            .unwrap()
-            .to_bytes();
+        let bad = conversion_test_data::legacy_ambiguity_overflow_ubx();
         let mut block = CONVERSION_INPUT.to_vec();
         block.extend(&bad);
         block.extend([0; 17]);

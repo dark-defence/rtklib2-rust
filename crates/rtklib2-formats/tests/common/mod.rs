@@ -33,6 +33,22 @@ pub fn read_bytes(relative: &str) -> Vec<u8> {
     std::fs::read(testdata(relative)).expect("test file")
 }
 
+/// Artificial RXM-RAW input: valid framing and finite measurements, with legacy
+/// ambiguity outside signed encoder range. Expected output and errors stay in callers.
+pub fn legacy_ambiguity_overflow_ubx() -> Vec<u8> {
+    let mut payload = vec![0; 32];
+    payload[..4].copy_from_slice(&100_000_i32.to_le_bytes());
+    payload[4..6].copy_from_slice(&2400_i16.to_le_bytes());
+    payload[6] = 1;
+    payload[8..16].copy_from_slice(&100_f64.to_le_bytes());
+    payload[16..24].copy_from_slice(&1e15_f64.to_le_bytes());
+    payload[28] = 1;
+    payload[30] = 45;
+    rtklib2_formats::ubx::Frame::new(2, 0x10, payload)
+        .expect("valid artificial RXM-RAW frame")
+        .to_bytes()
+}
+
 /// The bit `index` of a byte slice, bit 0 first (the most significant bit of byte 0).
 pub fn bit_of(bytes: &[u8], index: usize) -> u8 {
     bytes[index / 8] >> (7 - index % 8) & 1

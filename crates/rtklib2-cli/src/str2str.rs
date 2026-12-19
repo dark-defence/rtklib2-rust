@@ -1,15 +1,14 @@
-//! The command `str2str`: relays the bytes of one input stream to up to four output
-//! streams, as the C program `str2str` (`app/consapp/str2str/str2str.c`).
+//! The command `str2str`: relays one input to up to four outputs, with per-output
+//! UBX/RTCM 3 conversion to RTCM 3, as C (`app/consapp/str2str/str2str.c`).
 //!
 //! # Known differences from C
 //!
-//! - KD-CL1: an option error stops the program with exit code 2 and a message: an
-//!   argument that is not UTF-8 text, an unknown option (also an argument that does
-//!   not start with `-`), an option with no value, a number that is not a whole
-//!   number, a bad stream path, a C option that this program does not have yet, a
-//!   format on an output, and the errors of the configuration check (a fifth `-out`,
-//!   a `-b` that names no output, a `-log` for a file stream or for standard input
-//!   or output, or a command file naming an absent output). C takes argument bytes
+//! - KD-CL1: an option error stops with exit code 2 and a message: arguments that
+//!   are not UTF-8 text, unknown options (including arguments without initial `-`),
+//!   missing values, invalid scalar numbers, bad stream paths, unsupported C options
+//!   or output formats, invalid conversion settings, or configuration errors: fifth
+//!   `-out`, `-b` naming no output, invalid `-log`, or a command file naming an absent
+//!   output. C takes argument bytes
 //!   as given, prints help and exits 0 on an unknown option, an option with no value
 //!   and a fifth `-out` (`app/consapp/str2str/str2str.c` lines 140, 319 and 373),
 //!   ignores an argument that does not start with `-` (line 373), exits 1 on a
@@ -22,7 +21,9 @@
 //!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //!   Conversion validates UBX/RTCM 3 input, RTCM 3 output and settings before opens
 //!   (KD-CV1 of `rtklib2_formats::rtcm3`); encoding failure retains valid prefix and
-//!   exits 1 after stop (KD-CV2 there). Received damage stays counted and nonfatal.
+//!   exits 1 after stop (KD-CV2 of `rtklib2_formats::rtcm3`). Received damage stays
+//!   counted and nonfatal. File identity and open failures keep startup exit 1;
+//!   identity rejection happens before any stream opens or file truncation.
 //! - KD-CL2: `--version` prints `rtklib2 <version>`. C prints
 //!   `str2str RTKLIB EX 2.5.1` (`app/consapp/str2str/str2str.c` line 370). The help
 //!   text names only the options of this program, also `-d`, which the C help does
@@ -525,8 +526,8 @@ fn status_time(now: Time) -> Time {
 }
 
 /// Runs the command with the arguments after its name. Gives exit code: 0 after
-/// successful stop, 1 for startup, reload or runtime command errors, 2 for an option
-/// error.
+/// successful stop, 1 for startup, reload, runtime command or encoding errors,
+/// 2 for option or configuration errors.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let mut warnings = Vec::new();
     let result = parse(args, &mut warnings);

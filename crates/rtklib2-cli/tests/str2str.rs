@@ -4,6 +4,10 @@
 
 mod shared;
 
+#[cfg(unix)]
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod conversion_common;
+
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -1622,17 +1626,7 @@ fn conversion_cli_runtime_failure_drains_prefix_and_exits_one() {
     let dir = TempDir::new("convert-error");
     let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
     let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
-    let mut payload = vec![0; 32];
-    payload[..4].copy_from_slice(&100_000_i32.to_le_bytes());
-    payload[4..6].copy_from_slice(&2400_i16.to_le_bytes());
-    payload[6] = 1;
-    payload[8..16].copy_from_slice(&100_f64.to_le_bytes());
-    payload[16..24].copy_from_slice(&1e15_f64.to_le_bytes());
-    payload[28] = 1;
-    payload[30] = 45;
-    let bad = rtklib2_formats::ubx::Frame::new(2, 0x10, payload)
-        .unwrap()
-        .to_bytes();
+    let bad = conversion_common::legacy_ambiguity_overflow_ubx();
     let mut input = source.to_vec();
     input.extend(&bad);
     input.extend([0; 17]);
