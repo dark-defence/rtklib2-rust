@@ -817,7 +817,6 @@ fn udp_occupied_input_is_a_start_error() {
     assert!(!output.exists());
 }
 
-#[cfg(unix)]
 #[path = "../../rtklib2-stream/tests/loopback/mod.rs"]
 mod loopback;
 
@@ -1103,5 +1102,143 @@ fn command_cli_matches_c_artifacts() {
         let (code, lines) = running.exit();
         assert_eq!(std::fs::read(output).unwrap(), expected, "{name}");
         assert_eq!(code, Some(0), "{lines:?}");
+    }
+}
+
+#[test]
+fn ntrips_help_direction_and_credentials() {
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    for expected in [
+        "ntrip client/source",
+        "ntrips://:pw@caster[:port]/mountpoint[:STR]",
+        "port 80",
+        "plain text",
+        "no TLS",
+    ] {
+        assert!(help.contains(expected), "missing source help");
+    }
+    let (code, error) = run_to_end(&["str2str", "-in", "ntrips://:pw@127.0.0.1:1234/MOUNT"]);
+    assert_ne!(code, Some(0));
+    assert!(error.contains("ntrips") && error.contains("input"));
+    let secret = ["hid", "den"].concat();
+    for (url, proxy) in [
+        (
+            format!("ntrips://:{secret}\r@127.0.0.1:1234/MOUNT"),
+            String::new(),
+        ),
+        (
+            "ntrips://:pw@127.0.0.1:1234/MOUNT".into(),
+            format!("127.0.0.1:1234/{secret}"),
+        ),
+        (
+            "ntrips://:pw@127.0.0.1:1234/MOUNT".into(),
+            format!("127.0.0.1:{secret}"),
+        ),
+    ] {
+        let (code, error) = run_to_end(&["str2str", "-out", &url, "-x", &proxy]);
+        assert_ne!(code, Some(0));
+        assert!(!error.contains(&secret), "CLI credential leak");
+        assert!(!error.contains('\r'), "CLI control leak");
+    }
+}
+
+fn ntrips_cli_request(listener: &std::net::TcpListener) -> std::net::TcpStream {
+    let mut peer = loopback::accept_before(listener);
+    let request = loopback::read_request(&mut peer);
+    assert_eq!(
+        request,
+        loopback::with_port_agent(include_bytes!(
+            "../../../testdata/reference/str2str_ntrips_request_a.txt"
+        ))
+    );
+    peer.set_read_timeout(Some(DEADLINE)).unwrap();
+    peer
+}
+
+fn ntrips_cli_ready(running: &mut Running) {
+    running.line("source ready", |line| {
+        line.starts_with("20")
+            && line
+                .split_once('[')
+                .is_some_and(|(_, states)| states.as_bytes().get(1) == Some(&b'C'))
+    });
+}
+
+#[test]
+fn ntrips_cli_upload_and_reconnect() {
+    use std::io::Read;
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("source-cli-{signal}"));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "ntrips://user:pw@127.0.0.1:{}/MOUNT:RTCM3",
+            listener.local_addr().unwrap().port()
+        );
+        let direct = dir.file("direct.bin");
+        let mut running = start_str2str(&[
+            "-out",
+            &url,
+            "-out",
+            &file_text(&direct),
+            "-s",
+            "1000",
+            "-r",
+            "1000",
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        let mut first = ntrips_cli_request(&listener);
+        first.write_all(b"OK\r\n").unwrap();
+        ntrips_cli_ready(&mut running);
+        let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..4096];
+        let (a, b) = data.split_at(2048);
+        assert_ne!(a, b);
+        running.child.stdin.as_mut().unwrap().write_all(a).unwrap();
+        let mut received = vec![0; a.len()];
+        first.read_exact(&mut received).unwrap();
+        assert_eq!(received, a);
+        wait_until("source direct first block", || {
+            file_length(&direct) == a.len() as u64
+        });
+        drop(first);
+        let mut refused = ntrips_cli_request(&listener);
+        refused.write_all(b"ERROR - Bad Password\r\n").unwrap();
+        running.line("source refusal visible", |line| {
+            line.contains("ERROR - Bad Password")
+                && line
+                    .split_once('[')
+                    .is_some_and(|(_, states)| states.as_bytes().get(1) == Some(&b'E'))
+        });
+        drop(refused);
+        let mut second = ntrips_cli_request(&listener);
+        second.write_all(b"OK\r\n").unwrap();
+        ntrips_cli_ready(&mut running);
+        running.child.stdin.as_mut().unwrap().write_all(b).unwrap();
+        second.read_exact(&mut received).unwrap();
+        assert_eq!(received, b);
+        wait_until("source direct full payload", || {
+            file_length(&direct) == data.len() as u64
+        });
+        #[cfg(unix)]
+        {
+            send_signal(&running, signal);
+            let (code, lines) = running.exit();
+            assert_eq!(
+                code,
+                Some(0),
+                "recoverable source failure became exit error"
+            );
+            assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+            assert!(
+                !lines
+                    .iter()
+                    .any(|line| line.contains("SOURCE pw") || line.contains("user:pw")),
+                "CLI wire credential leak"
+            );
+        }
+        drop(running);
+        assert_eq!(std::fs::read(direct).unwrap(), data);
     }
 }

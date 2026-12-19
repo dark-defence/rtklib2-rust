@@ -73,7 +73,7 @@ pub(crate) const HELP_TEXT: &str = "
 
  Input data from a stream and divide and output them to multiple streams.
  Input can be serial, tcp client/server, ntrip client, udp server or a file.
- Output can be serial, tcp client/server, ntrip client, udp client or a file.
+ Output can be serial, tcp client/server, ntrip client/source, udp client or a file.
  rtklib2 str2str is a
  resident type application. To stop it, type Ctrl-C in the console if run in
  the foreground or send the signal SIGINT or SIGTERM to a background process.
@@ -81,6 +81,9 @@ pub(crate) const HELP_TEXT: &str = "
  option, and the streams should have separate log files. If the options -in
  or -out are omitted then stdin for input or stdout for output are used.
  Command options are as follows.
+
+ SOURCE output: ntrips://:pw@caster[:port]/mountpoint[:STR]
+ Default SOURCE port 80. Password is plain text; no TLS.
 
  -in  stream       input  stream path
  -out stream       output stream path

@@ -1131,6 +1131,8 @@ struct Worker {
     stop: Arc<StopSignal>,
     /// The input gives its read rate, an output and a log their write rate.
     is_input: bool,
+    /// SOURCE outputs need handshake/retry progress even without input data.
+    poll_source: bool,
     commands: CommandFile,
     command_limit: Duration,
     nmea: Option<NmeaState>,
@@ -1161,6 +1163,7 @@ impl Worker {
             failed: None,
             stop,
             is_input,
+            poll_source: false,
             commands: CommandFile::default(),
             command_limit: StreamOptions::default().wait_limit(),
             nmea: None,
@@ -1244,6 +1247,8 @@ impl Worker {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
                 report.error = Some(Error::CommandExecution("stream failed"));
+            } else if self.poll_source && self.stopped() && !self.connected() {
+                report.error = Some(Error::CommandExecution("source disconnected"));
             } else {
                 execute(self.stream.as_mut(), &mut report);
             }
@@ -1324,7 +1329,9 @@ impl Worker {
     /// Writes `block`, or adds its length to `dropped` when the write-out time of the
     /// stop has ended (KD-SV4).
     fn deliver(&mut self, block: &Block) {
-        if self.stop.expired(Instant::now()) {
+        if self.stop.expired(Instant::now())
+            || (self.poll_source && self.stopped() && !self.connected())
+        {
             self.drop_block(block);
         } else {
             self.write(block);
@@ -1381,7 +1388,8 @@ struct ReadBack {
 /// of the write-out time of the stop is not written but counted as dropped (KD-SV4).
 /// For an output, one read back pass follows each write pass until the stop, also
 /// after a pass with no block (C `src/streamsvr.c` lines 507-539: every block is
-/// written before the read back).
+/// written before the read back). Waiting/refused SOURCE outputs get one nonwaiting
+/// progress read per cycle (KD-NS4 of [`crate::ntrip`]); stop disables this polling.
 fn sink_loop(worker: &mut Worker, queue: &Receiver<Work>, cycle: Duration, back: Option<ReadBack>) {
     let mut buffer = [0u8; READ_BACK_SIZE];
     while !worker.stop.draining() {
@@ -1401,20 +1409,26 @@ fn sink_loop(worker: &mut Worker, queue: &Receiver<Work>, cycle: Duration, back:
             Err(RecvTimeoutError::Disconnected) => break,
         }
         let Some(back) = &back else { continue };
-        let mut reads = 0;
-        while !worker.stopped()
-            && worker.connected()
-            && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
-        {
-            reads += 1;
-            let count = worker.read(&mut buffer);
-            if count == 0 {
-                break;
-            }
-            let queues = back.log.iter().chain(&back.relay);
-            if !hand_out(queues, &buffer[..count], worker.stopped()) {
-                break;
-            }
+        read_back(worker, back, &mut buffer);
+    }
+}
+
+/// One paced output read pass. A zero result ends this cycle.
+fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
+    let mut reads = 0;
+    while !worker.stopped()
+        && worker.failed.is_none()
+        && (worker.connected() || (worker.poll_source && reads == 0))
+        && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
+    {
+        reads += 1;
+        let count = worker.read(buffer);
+        if count == 0 {
+            break;
+        }
+        let queues = back.log.iter().chain(&back.relay);
+        if !hand_out(queues, &buffer[..count], worker.stopped()) {
+            break;
         }
     }
 }
@@ -1740,6 +1754,7 @@ impl StreamServer {
             .zip(specs)
             .enumerate()
         {
+            worker.poll_source = index != 0 && matches!(spec.path, StreamPath::NtripServer(_));
             worker.command_limit = options.wait_limit();
             worker.commands = config
                 .commands
@@ -5388,5 +5403,150 @@ mod tests {
             assert_eq!(lock(&worker.status).bytes_written, 0);
             assert_eq!(lock(&worker.status).command_bytes_dropped, 0);
         }
+    }
+
+    #[test]
+    fn ntrips_worker_counts_once_through_start_streams() {
+        let (input, input_probe) = test_stream();
+        let (source, script) = crate::ntrip::source_tests::scripted_source();
+        let output = StreamSpec::new(
+            parse_stream("ntrips://:pw@127.0.0.1:2102/MOUNT", Direction::Output)
+                .unwrap()
+                .0,
+        );
+        let config = ServerConfig::new(spec(INPUT_TEXT), vec![output]);
+        let server =
+            StreamServer::start_streams(config, boxed(input), vec![source], vec![None, None])
+                .unwrap();
+        input_probe.give(b"AAAA");
+        wait_until("pre-OK drop", || server.status().streams[1].dropped == 4);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        wait_until("source ready", || {
+            matches!(
+                server.status().streams[1].state,
+                StreamState::Connected | StreamState::Active
+            )
+        });
+        input_probe.give(b"BBB");
+        wait_until("ready block", || {
+            server.status().streams[1].bytes_written == 3
+        });
+        script.lock().unwrap().takes.push_back((2, true));
+        input_probe.give(b"CCCCC");
+        wait_until("prefix counted", || {
+            let status = server.status();
+            status.streams[1].bytes_written == 5 && status.streams[1].dropped == 7
+        });
+        {
+            let mut s = script.lock().unwrap();
+            s.now += Duration::from_millis(50);
+            s.incoming.push_back(b"OK\r\n".to_vec());
+        }
+        wait_until("source recovered", || {
+            matches!(
+                server.status().streams[1].state,
+                StreamState::Connected | StreamState::Active
+            )
+        });
+        input_probe.give(b"DD");
+        wait_until("recovered block", || {
+            server.status().streams[1].bytes_written == 7
+        });
+        let status = server.stop();
+        assert_eq!(status.streams[0].bytes_read, 14);
+        assert_eq!(status.streams[1].bytes_written, 7);
+        assert_eq!(status.streams[1].dropped, 7);
+        assert_eq!(status.streams[1].command_bytes_written, 0);
+        assert_eq!(status.streams[1].command_bytes_dropped, 0);
+        assert!(status.streams[1].command_error.is_none());
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 5);
+        assert_eq!(s.writes[0], s.writes[3]);
+        assert_eq!(s.writes[1], b"BBB");
+        assert_eq!(s.writes[2], b"CC");
+        assert_eq!(s.writes[4], b"DD");
+    }
+
+    #[test]
+    fn ntrips_idle_one_poll_per_cycle_and_no_getter_io() {
+        let (mut output, probe) = test_stream();
+        output.state = StreamState::Waiting;
+        let mut worker = Worker::new(
+            boxed(output),
+            WINDOW,
+            Arc::new(StopSignal::default()),
+            false,
+        );
+        worker.poll_source = true;
+        let back = ReadBack {
+            log: None,
+            relay: None,
+        };
+        worker.publish();
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+        for count in 1..=2 {
+            read_back(&mut worker, &back, &mut [0; 8]);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), count);
+        }
+        worker.stop.set(Instant::now(), Duration::from_secs(10));
+        read_back(&mut worker, &back, &mut [0; 8]);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 2);
+        for failed in [false, true] {
+            let (mut output, probe) = test_stream();
+            output.state = StreamState::Error;
+            let mut worker = Worker::new(
+                boxed(output),
+                WINDOW,
+                Arc::new(StopSignal::default()),
+                false,
+            );
+            worker.poll_source = true;
+            if failed {
+                worker.panicked();
+            } else {
+                worker.failed = Some("failed".into());
+            }
+            read_back(&mut worker, &back, &mut [0; 8]);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn ntrips_stop_disconnected_data_and_controls_do_not_connect() {
+        for phase in [false, true] {
+            let (source, script) = crate::ntrip::source_tests::scripted_source();
+            let stop = Arc::new(StopSignal::default());
+            stop.control.store(phase, Ordering::Release);
+            let mut worker = Worker::new(source, WINDOW, Arc::clone(&stop), false);
+            worker.poll_source = true;
+            stop.set(Instant::now(), Duration::from_secs(10));
+            worker.deliver(&Arc::from(b"DATA".as_slice()));
+            worker.command(&[Command::Text("STOP".into())], |_| Ok(()));
+            assert_eq!(script.lock().unwrap().attempts, 0);
+            let status = lock(&worker.status);
+            assert_eq!(status.dropped, 4);
+            assert_eq!(status.command_bytes_written, 0);
+            assert_eq!(status.command_bytes_dropped, 6);
+            assert!(status.command_error.is_some());
+        }
+        let (source, script) = crate::ntrip::source_tests::scripted_source();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        let stop = Arc::new(StopSignal::default());
+        let mut worker = Worker::new(source, WINDOW, Arc::clone(&stop), false);
+        worker.poll_source = true;
+        worker.read(&mut [0; 8]);
+        assert!(worker.connected());
+        stop.set(Instant::now(), Duration::ZERO);
+        worker.deliver(&Arc::from(b"EXPIRED".as_slice()));
+        assert_eq!(script.lock().unwrap().writes.len(), 1);
+        assert_eq!(lock(&worker.status).dropped, 7);
     }
 }

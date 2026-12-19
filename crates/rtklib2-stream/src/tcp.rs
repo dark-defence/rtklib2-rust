@@ -33,7 +33,7 @@
 //! - KD-TC5: an error text holds the text of the std error. C prints a number
 //!   (for example `accept error (<n>)`, `accsock` line 1306).
 //! - KD-TC6: `TcpClientStream` tries each address of the host name in order, IPv4 and
-//!   IPv6, until one connects (the same rule as KD-NC5 of the `ntrip` module). C takes
+//!   IPv6, until one connects (same rule as KD-NC5 of [`crate::ntrip`]). C takes
 //!   the first IPv4 address (`gentcp` lines 1170, 1201 and 1211).
 //! - KD-TC7: a failed `accept` that is not "no client waiting": from then on `read`
 //!   and `write` give `Err`, the state is [`StreamState::Error`] and `message()` is
@@ -115,6 +115,11 @@ pub(crate) fn deadline_after(timeout: Duration) -> Result<Instant, Error> {
 pub(crate) trait TimedWrite: Write {
     /// Sets the longest wait of one write.
     fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()>;
+
+    /// Monotonic time at this same writer boundary.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 impl TimedWrite for TcpStream {
@@ -136,7 +141,7 @@ pub(crate) fn write_before<W: TimedWrite>(
 ) -> Result<(), Error> {
     let mut sent = 0;
     while sent < bytes.len() {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.saturating_duration_since(writer.now());
         if left.is_zero() {
             return Err(io_error(std::io::ErrorKind::TimedOut, "write timeout"));
         }
@@ -163,6 +168,54 @@ pub(crate) fn write_before<W: TimedWrite>(
         }
     }
     Ok(())
+}
+
+/// Counts accepted bytes without changing the shared write loop or its deadline.
+struct Progress<'a, W> {
+    writer: &'a mut W,
+    accepted: usize,
+}
+
+impl<W: TimedWrite> Write for Progress<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let count = self.writer.write(bytes)?;
+        self.accepted += count;
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+impl<W: TimedWrite> TimedWrite for Progress<'_, W> {
+    fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+        self.writer.set_timeout(timeout)
+    }
+
+    fn now(&self) -> Instant {
+        self.writer.now()
+    }
+}
+
+/// One bounded transaction and its accepted prefix, including progress before error.
+pub(crate) fn write_counted<W: TimedWrite>(
+    writer: &mut W,
+    budget: Duration,
+    bytes: &[u8],
+) -> (usize, Result<(), Error>) {
+    let Some(deadline) = writer.now().checked_add(budget) else {
+        return (
+            0,
+            Err(io_error(ErrorKind::InvalidInput, "timeout is too large")),
+        );
+    };
+    let mut progress = Progress {
+        writer,
+        accepted: 0,
+    };
+    let result = write_before(&mut progress, deadline, bytes);
+    (progress.accepted, result)
 }
 
 /// A socket that can switch between no-wait and waiting writes: the socket, or a fake
@@ -690,7 +743,7 @@ impl TcpClientStream {
     /// interval has passed since the last disconnect or failed lookup (KD-TC9). A name
     /// error and a connect error give `address error (<host>)` and
     /// `connect error (<error text>)` (C lines 1202 and 1445) and no `Err`.
-    fn ready(&mut self) -> bool {
+    pub(crate) fn ready(&mut self) -> bool {
         let now = Instant::now();
         if self.socket.is_some() {
             if self.reconnect.inactive(now) {
@@ -734,6 +787,60 @@ impl TcpClientStream {
                 false
             }
         }
+    }
+
+    /// Nonwaiting read or positive-size health peek of this connection only. Never
+    /// connects. Restores blocking mode even after EOF or a native error.
+    pub(crate) fn read_prepared(&mut self, buffer: &mut [u8], peek: bool) -> usize {
+        use std::io::Read;
+        let Some(socket) = self.socket.as_mut() else {
+            return 0;
+        };
+        let result = (|| -> Result<usize, Error> {
+            socket.set_nonblocking(true)?;
+            let read = if peek {
+                socket.peek(buffer)
+            } else {
+                socket.read(buffer)
+            };
+            let restored = socket.set_nonblocking(false);
+            let count = map_read_result(buffer.len(), read, DISCONNECTED_TEXT)?;
+            restored?;
+            Ok(count)
+        })();
+        match result {
+            Ok(count) => {
+                if !peek {
+                    self.reconnect.moved(count, Instant::now());
+                    self.activity.moved(count);
+                }
+                count
+            }
+            Err(error) => {
+                let message = match error {
+                    Error::Io(error) if error.kind() == ErrorKind::UnexpectedEof => {
+                        DISCONNECTED_TEXT.to_owned()
+                    }
+                    other => format!("recv error ({other})"),
+                };
+                self.disconnect(message);
+                0
+            }
+        }
+    }
+
+    /// Bounded write on this prepared socket only. Incomplete writes close it; the
+    /// accepted prefix remains visible to the source data counter.
+    pub(crate) fn write_prepared(&mut self, bytes: &[u8]) -> usize {
+        let Some(socket) = self.socket.as_mut() else {
+            return 0;
+        };
+        let (count, result) = write_counted(socket, self.connect_timeout, bytes);
+        self.reconnect.moved(count, Instant::now());
+        if let Err(error) = result {
+            self.disconnect(format!("send error ({error})"));
+        }
+        count
     }
 }
 
@@ -1555,5 +1662,129 @@ mod tests {
                 "{timeout:?}"
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod source_write_tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct ClockWriter {
+        now: Instant,
+        script: VecDeque<(Duration, std::io::Result<usize>)>,
+        writes: Vec<usize>,
+        timeouts: Vec<Duration>,
+    }
+
+    impl Write for ClockWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.writes.push(bytes.len());
+            assert!(self.writes.len() < 10, "unbounded write loop");
+            let (after, result) = self
+                .script
+                .pop_front()
+                .expect("unexpected extra native write");
+            self.now += after;
+            result.map(|count| count.min(bytes.len()))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl TimedWrite for ClockWriter {
+        fn set_timeout(&mut self, timeout: Duration) -> std::io::Result<()> {
+            self.timeouts.push(timeout);
+            Ok(())
+        }
+        fn now(&self) -> Instant {
+            self.now
+        }
+    }
+
+    fn writer(script: Vec<(u64, std::io::Result<usize>)>) -> ClockWriter {
+        ClockWriter {
+            now: Instant::now(),
+            script: script
+                .into_iter()
+                .map(|(ms, result)| (Duration::from_millis(ms), result))
+                .collect(),
+            writes: Vec::new(),
+            timeouts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn ntrips_write_deadline_and_progress() {
+        let mut writer = writer(vec![
+            (30, Ok(WRITE_CHUNK)),
+            (40, Err(ErrorKind::Interrupted.into())),
+            (30, Ok(5)),
+        ]);
+        let (count, result) = write_counted(
+            &mut writer,
+            Duration::from_millis(100),
+            &vec![0; 3 * WRITE_CHUNK],
+        );
+        assert_eq!(count, WRITE_CHUNK + 5);
+        assert!(matches!(result, Err(Error::Io(error)) if error.kind() == ErrorKind::TimedOut));
+        assert_eq!(writer.writes, [WRITE_CHUNK; 3]);
+        assert_eq!(writer.timeouts, [100, 70, 30].map(Duration::from_millis));
+        assert!(writer.script.is_empty());
+    }
+
+    #[test]
+    fn ntrips_write_error_prefix_empty_and_late_success() {
+        for kind in [
+            ErrorKind::WouldBlock,
+            ErrorKind::TimedOut,
+            ErrorKind::BrokenPipe,
+        ] {
+            let mut writer = writer(vec![(0, Ok(3)), (0, Err(kind.into()))]);
+            let (count, result) =
+                write_counted(&mut writer, Duration::from_millis(100), b"abcdefgh");
+            assert_eq!(count, 3);
+            let expected = if kind == ErrorKind::WouldBlock {
+                ErrorKind::TimedOut
+            } else {
+                kind
+            };
+            assert!(matches!(result, Err(Error::Io(error)) if error.kind() == expected));
+            assert_eq!(writer.writes, [8, 5]);
+        }
+        let mut zero = writer(vec![(0, Ok(2)), (0, Ok(0))]);
+        let (count, result) = write_counted(&mut zero, Duration::from_millis(100), b"abcd");
+        assert_eq!(count, 2);
+        assert!(matches!(result, Err(Error::Io(error)) if error.kind() == ErrorKind::WriteZero));
+        let mut empty = writer(Vec::new());
+        assert!(
+            write_counted(&mut empty, Duration::from_millis(100), &[])
+                .1
+                .is_ok()
+        );
+        assert!(empty.writes.is_empty() && empty.timeouts.is_empty());
+        let mut late = writer(vec![(101, Ok(4))]);
+        let (count, result) = write_counted(&mut late, Duration::from_millis(100), b"abcd");
+        assert_eq!(count, 4);
+        assert!(result.is_ok());
+        for offset in [0, 1] {
+            let mut expired = writer(Vec::new());
+            let deadline = expired.now - Duration::from_millis(offset);
+            assert!(write_before(&mut expired, deadline, b"x").is_err());
+            assert!(expired.writes.is_empty() && expired.timeouts.is_empty());
+        }
+    }
+
+    #[test]
+    fn ntrips_none_and_zero_budget_is_ten_seconds() {
+        for timeout in [None, Some(Duration::ZERO)] {
+            let options = StreamOptions {
+                timeout,
+                ..StreamOptions::default()
+            };
+            let mut writer = writer(vec![(0, Ok(1))]);
+            assert_eq!(write_counted(&mut writer, options.wait_limit(), b"x").0, 1);
+            assert_eq!(writer.timeouts, [Duration::from_secs(10)]);
+        }
     }
 }

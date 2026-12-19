@@ -7701,3 +7701,56 @@ Reproduce C outputs
     assert len(runs) == 42
     print('PASS: 42 C exits 0; 21 output pairs equal; RINEX runtime mask only.')
     # msm replay end
+
+
+34. NTRIP source requests
+
+Source, license and input: sections 1 and 19. Program: str2str, built again with
+section 21 command from repository root; <ref> = reference/RTKLIB-EX,
+<bin> = reference/bin. Runs on 2026-12-19, platform of section 3. Program SHA-256:
+  b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+
+<bin> below is absolute. Working folder: repository root. <out> is a fresh empty
+folder outside Git for each run. Both physical endpoints use 127.0.0.1:24101.
+Listener is C TCP input, source is C NTRIP output. Listener sends no answer.
+Case b replaces physical target with loopback proxy before lookup; caster.invalid
+is not contacted (openntrip, src/stream.c:1794-1800). No outside network.
+
+  a listener: <bin>/str2str -in tcpsvr://127.0.0.1:24101 -out file://<out>/str2str_ntrips_request_a.txt -s 60000 -r 60000 -d 100
+    source:   <bin>/str2str -in file://testdata/raw/ubx_20080526.ubx -out ntrips://user:pw@127.0.0.1:24101/MOUNT:RTCM3 -s 60000 -r 60000 -d 100
+  b listener: <bin>/str2str -in tcpsvr://127.0.0.1:24101 -out file://<out>/str2str_ntrips_request_b.txt -s 60000 -r 60000 -d 100
+    source:   <bin>/str2str -in file://testdata/raw/ubx_20080526.ubx -out ntrips://caster.invalid/MOUNT -x 127.0.0.1:24101 -s 60000 -r 60000 -d 100
+
+Start listener first; wait for its output file. Start source. Redirect both output
+streams of each process to local logs. Wait until request file is nonempty and
+unchanged for 2 s, with a 30 s outer guard. Stop own source with SIGINT, join, then
+stop own listener with SIGINT and join. Require exit 0 from both. On any failure,
+stop and join own processes. Never kill another process if port is occupied.
+
+Each case run twice in fresh folders: all eight exits 0; each pair byte-equal.
+Each capture holds exactly one complete request, no body. No state or timing result
+is inferred from capture. Stored outputs:
+  str2str_ntrips_request_a.txt  68 bytes  SHA-256 f7a00085f3e0b818cbada967993881206d2fd35f4fecf0f0a5693080b8e82a96
+  str2str_ntrips_request_b.txt  61 bytes  SHA-256 a36097abb05dcfe123f98f4290d9c084a13fbc44d7bfbf58b58f5e492807a795
+
+Templates (each line ends CR LF; final empty line included). <empty> means no
+text after required space:
+  a: SOURCE pw MOUNT
+     Source-Agent: NTRIP RTKLIB/EX_2.5.1
+     STR: RTCM3
+
+  b: SOURCE  MOUNT
+     Source-Agent: NTRIP RTKLIB/EX_2.5.1
+     STR: <empty>
+
+C reqntrip_s (src/stream.c:1592-1609) ignores username. Only artificial credential
+user/pw is used. Agent mapping in Rust request tests is KD-NC2 of
+rtklib2_stream::ntrip; all other bytes compare exactly.
+
+Loopback SOURCE peer command data: testdata/stream/ntrips_peer.cmd. First-party text
+under repository LICENSE, no start/stop action, periodic input text OK at 100 ms.
+Four LF-terminated lines; SHA-256 528d8baaec9f99763b4640aefb39a599e057ba72ce58856055ce1fbca874abb5.
+C str2str readcmd (app/consapp/str2str/str2str.c:216-244) takes section 2 for periodic
+input actions (427-429). periodic_cmd (src/streamsvr.c:468-480, 540-542) strips #100;
+strsendcmd (src/stream.c:3287-3288) sends OK and CR LF through TCP server output.
+This nonauthenticating test peer is not a full caster. It may send repeated OK.
