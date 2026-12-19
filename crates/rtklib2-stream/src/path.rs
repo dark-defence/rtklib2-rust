@@ -461,7 +461,8 @@ fn parse_port(text: &str) -> Result<u16, Error> {
 /// Parts of a TCP or NTRIP path.
 struct TcpParts<'a> {
     user: &'a str,
-    password: &'a str,
+    /// None for omitted field; Some for an explicit field, including empty.
+    password: Option<&'a str>,
     host: &'a str,
     port: &'a str,
     mountpoint: &'a str,
@@ -493,10 +494,12 @@ fn split_tcp_path(path: &str) -> TcpParts<'_> {
     let (user, password, rest) = match head.rfind('@') {
         Some(index) => {
             let info = &head[..index];
-            let (user, password) = info.split_once(':').unwrap_or((info, ""));
+            let (user, password) = info
+                .split_once(':')
+                .map_or((info, None), |(user, password)| (user, Some(password)));
             (user, password, &head[index + 1..])
         }
-        None => ("", "", head),
+        None => ("", None, head),
     };
     let (host, port) = rest.split_once(':').unwrap_or((rest, ""));
     TcpParts {
@@ -531,7 +534,7 @@ pub(crate) fn plain_tcp(text: &str, need_host: bool) -> Result<(String, u16), Er
 /// Rejects nonempty user/password and mount/string parts of plain socket paths.
 fn plain_parts(text: &str) -> Result<TcpParts<'_>, Error> {
     let parts = split_tcp_path(text);
-    if !parts.user.is_empty() || !parts.password.is_empty() {
+    if !parts.user.is_empty() || parts.password.is_some_and(|password| !password.is_empty()) {
         return Err(part_error("user and password", ""));
     }
     if !parts.mountpoint.is_empty() || !parts.extra.is_empty() {
@@ -567,7 +570,7 @@ fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<Ntri
     };
     Ok(NtripPath {
         user: parts.user.to_owned(),
-        password: parts.password.to_owned(),
+        password: parts.password.map(str::to_owned).unwrap_or_default(),
         host: parts.host.to_owned(),
         port,
         port_text: parts.port.to_owned(),
@@ -1257,6 +1260,59 @@ mod tests {
                 matches!(result, Err(Error::InvalidPathPart { .. })),
                 "{text}: {result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn ntrip_password_presence_and_public_values() {
+        let cases = [
+            ("host:2101/MNT:str", "", None, ""),
+            ("user@host:2101/MNT:str", "user", None, ""),
+            ("@host:2101/MNT:str", "", None, ""),
+            ("user:@host:2101/MNT:str", "user", Some(""), ""),
+            (":@host:2101/MNT:str", "", Some(""), ""),
+            ("user:pw@host:2101/MNT:str", "user", Some("pw"), "pw"),
+            (":pw@host:2101/MNT:str", "", Some("pw"), "pw"),
+            ("user:p:q@host:2101/MNT:str", "user", Some("p:q"), "p:q"),
+            (
+                "user:p@ss:w@rd@host:2101/MNT:str",
+                "user",
+                Some("p@ss:w@rd"),
+                "p@ss:w@rd",
+            ),
+            ("user:p/q@host:2101/MNT:str", "user", Some("p/q"), "p/q"),
+        ];
+        for (text, user, password, public_password) in cases {
+            let parts = split_tcp_path(text);
+            assert_eq!(parts.user, user);
+            assert_eq!(parts.password, password);
+            assert_eq!(
+                (parts.host, parts.port, parts.mountpoint, parts.extra),
+                ("host", "2101", "MNT", "str")
+            );
+            let public = ntrip_path(text, true, false).unwrap();
+            assert_eq!(public.user, user);
+            assert_eq!(public.password, public_password);
+        }
+    }
+
+    #[test]
+    fn tcp_and_proxy_empty_password_fields() {
+        for text in ["host:2101", "@host:2101", ":@host:2101"] {
+            assert_eq!(plain_tcp(text, true).unwrap(), ("host".to_owned(), 2101));
+        }
+        for text in [":2101", "@:2101", ":@:2101"] {
+            assert_eq!(plain_tcp(text, false).unwrap(), (String::new(), 2101));
+        }
+        for text in [
+            "user@host:2101",
+            "user:@host:2101",
+            "user:pw@host:2101",
+            ":pw@host:2101",
+        ] {
+            assert!(matches!(plain_tcp(text, true),
+                Err(Error::InvalidPathPart { part: "user and password", text })
+                    if text.is_empty()));
         }
     }
 
