@@ -1608,6 +1608,10 @@ mod source_tests {
         (stream, script)
     }
 
+
+    fn advance(script: &Arc<Mutex<Script>>) {
+        script.lock().unwrap().now += Duration::from_millis(50);
+    }
     #[test]
     fn ntrips_answer_fragments_tail_and_no_pre_ok_replay() {
         let (mut source, script) = core();
@@ -1638,5 +1642,115 @@ mod source_tests {
         let s = script.lock().unwrap();
         assert_eq!(s.writes.len(), 2);
         assert_eq!(s.writes[1], b"NEW");
+    }
+
+    #[test]
+    fn ntrips_refusal_retry_boundary_and_failed_connect_clear_error() {
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"ERROR - Bad Password\r\n".to_vec());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Error);
+        assert_eq!(source.message().as_deref(), Some("ERROR - Bad Password"));
+        {
+            let mut s = script.lock().unwrap();
+            s.now += Duration::from_millis(49);
+            // A second time observation would cross the retry boundary.
+            s.prepare_advance = Duration::from_millis(1);
+        }
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Error);
+        assert_eq!(script.lock().unwrap().attempts, 1);
+        assert_eq!(script.lock().unwrap().prepare_calls, 1);
+        {
+            let mut s = script.lock().unwrap();
+            s.prepare_advance = Duration::ZERO;
+            s.now += Duration::from_millis(1);
+            s.fail_connect = true;
+        }
+        assert_eq!(source.write(b"C").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        assert_eq!(script.lock().unwrap().attempts, 2);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"D").unwrap(), 1);
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 3);
+        assert_eq!(s.writes[0], s.writes[1]);
+        assert_eq!(s.writes[2], b"D");
+    }
+
+    #[test]
+    fn ntrips_close_in_read_and_write_and_before_ok() {
+        for ready in [false, true] {
+            for write_only in [false, true] {
+                let (mut source, script) = core();
+                if ready {
+                    script
+                        .lock()
+                        .unwrap()
+                        .incoming
+                        .push_back(b"OK\r\n".to_vec());
+                }
+                source.write(&[]).unwrap();
+                assert_eq!(
+                    source.state(),
+                    if ready {
+                        StreamState::Connected
+                    } else {
+                        StreamState::Waiting
+                    }
+                );
+                if ready {
+                    assert_eq!(source.read(&mut []).unwrap(), 0);
+                    assert_eq!(source.read(&mut [0; 3]).unwrap(), 0);
+                    assert_eq!(source.state(), StreamState::Connected);
+                }
+                script.lock().unwrap().eof = true;
+                let calls = script.lock().unwrap().writes.len();
+                let n = if write_only {
+                    source.write(b"MUST NOT SEND").unwrap()
+                } else {
+                    source.read(&mut [0; 3]).unwrap()
+                };
+                assert_eq!(n, 0);
+                assert_eq!(source.state(), StreamState::Waiting);
+                assert_eq!(source.message().as_deref(), Some(DISCONNECTED));
+                assert_eq!(script.lock().unwrap().writes.len(), calls);
+            }
+        }
+    }
+
+    #[test]
+    fn ntrips_new_connection_clears_answer_and_sends_fresh_request() {
+        let (mut source, script) = core();
+        script.lock().unwrap().incoming.push_back(b"O".to_vec());
+        source.write(b"A").unwrap();
+        script.lock().unwrap().eof = true;
+        source.write(b"B").unwrap();
+        assert!(source.buffer.is_empty());
+        advance(&script);
+        {
+            let mut s = script.lock().unwrap();
+            s.eof = false;
+            s.incoming.push_back(b"K\r\n".to_vec());
+        }
+        assert_eq!(source.write(b"C").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"D").unwrap(), 1);
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes[0], s.writes[1]);
+        assert_eq!(s.writes[2], b"D");
     }
 }
