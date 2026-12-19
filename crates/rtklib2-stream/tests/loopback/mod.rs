@@ -90,3 +90,45 @@ pub fn gga_fields(line: &[u8]) -> Vec<String> {
     assert!(time[4..].parse::<f64>().unwrap() < 60.0);
     fields
 }
+
+/// C agent in stored requests (`NTRIP_AGENT`, `src/stream.c:108`).
+#[allow(dead_code, reason = "TCP-only peers need no stored request mapping")]
+const C_AGENT: &str = "RTKLIB/EX_2.5.1";
+
+/// The request of the stored C run with the agent text of the port (the one known
+/// difference of the request).
+#[allow(dead_code, reason = "TCP-only peers need no stored request mapping")]
+pub fn with_port_agent(c_request: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8(c_request.to_vec()).expect("text");
+    let port_agent = format!("rtklib2/{}", env!("CARGO_PKG_VERSION"));
+    assert!(text.contains(C_AGENT));
+    text.replace(C_AGENT, &port_agent).into_bytes()
+}
+
+/// Drive a SOURCE stream until its request reaches a loopback listener. No connection
+/// or incomplete request returns the bytes seen, for stored-output assertions.
+#[allow(dead_code, reason = "GET/TCP peers need no SOURCE driver")]
+pub fn source_peer(
+    source: &mut dyn rtklib2_stream::stream::ByteStream,
+    listener: &TcpListener,
+) -> Option<(TcpStream, Vec<u8>)> {
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    loop {
+        source.read(&mut [0u8; 1]).expect("source read");
+        match listener.accept() {
+            Ok((mut socket, _)) => {
+                socket.set_nonblocking(false).unwrap();
+                let request = read_request(&mut socket);
+                return Some((socket, request));
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                if start.elapsed() >= TIMEOUT {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => panic!("source accept failed"),
+        }
+    }
+}

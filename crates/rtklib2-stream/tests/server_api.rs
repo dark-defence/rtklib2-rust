@@ -1,6 +1,7 @@
 //! Use of the stream server from another crate: a configuration is built with `new`
 //! and the fields are set by assignment, then the server relays a file input to file
 //! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
+//! SOURCE output checks cover idle handshakes, retries, loss, return log and relay.
 //! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
 //! block it reads to every output, `src/streamsvr.c` lines 507-515). Every wait ends
 //! at the first moment that the thing happens and fails after `TIMEOUT`. The test peer
@@ -800,4 +801,175 @@ fn udp_configured_start_sends_existing_empty_then_command_packet() {
     assert_eq!(status.streams[1].bytes_written, 0);
     assert_eq!(status.streams[1].command_bytes_written, 2);
     assert_eq!(status.streams[1].command_bytes_dropped, 0);
+}
+
+fn ntrips_config(listener: &TcpListener, input: StreamSpec) -> ServerConfig {
+    let port = listener.local_addr().unwrap().port();
+    let output = from_text(
+        &format!("ntrips://user:pw@127.0.0.1:{port}/MOUNT:RTCM3"),
+        Direction::Output,
+    );
+    let mut config = ServerConfig::new(input, vec![output]);
+    config.options.timeout = Some(Duration::from_secs(1));
+    config.options.reconnect = Duration::from_secs(1);
+    config
+}
+
+fn ntrips_request(listener: &TcpListener) -> std::net::TcpStream {
+    let peer = loopback::try_accept_before(listener);
+    let (peer, actual) = match peer {
+        Some(mut peer) => {
+            let actual = read_request(&mut peer);
+            (Some(peer), actual)
+        }
+        None => (None, Vec::new()),
+    };
+    let expected = loopback::with_port_agent(include_bytes!(
+        "../../../testdata/reference/str2str_ntrips_request_a.txt"
+    ));
+    assert_eq!(actual, expected, "stored C SOURCE request");
+    peer.unwrap()
+}
+
+fn ntrips_ready(server: &StreamServer) -> bool {
+    matches!(
+        server.status().streams[1].state,
+        rtklib2_stream::stream::StreamState::Connected
+            | rtklib2_stream::stream::StreamState::Active
+    )
+}
+
+#[test]
+fn ntrips_idle_handshake_and_reconnect() {
+    let dir = TempDir::new("source-idle");
+    std::fs::write(dir.path("in.bin"), []).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = ntrips_config(&listener, spec(&dir.path("in.bin"), Direction::Input));
+    let server = StreamServer::start(config).unwrap();
+    let mut first = ntrips_request(&listener);
+    first.write_all(b"OK\r\n").unwrap();
+    wait_until("idle source ready", || ntrips_ready(&server));
+    drop(first);
+    wait_until("idle source lost", || {
+        server.status().streams[1].message.as_deref() == Some("disconnected")
+    });
+    let mut second = ntrips_request(&listener);
+    second.write_all(b"OK\r\n").unwrap();
+    wait_until("idle source retry ready", || ntrips_ready(&server));
+    let status = server.stop();
+    assert_eq!(status.streams[0].bytes_read, 0);
+    assert_eq!(status.streams[1].bytes_written, 0);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(status.streams[1].command_bytes_written, 0);
+    assert!(status.streams[1].command_error.is_none());
+}
+
+#[test]
+fn ntrips_final_pre_ok_block_stays_dropped() {
+    let dir = TempDir::new("source-final-block");
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..512];
+    std::fs::write(dir.path("in.bin"), data).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = ntrips_config(&listener, spec(&dir.path("in.bin"), Direction::Input));
+    let server = StreamServer::start(config).unwrap();
+    let mut peer = ntrips_request(&listener);
+    wait_until("final pre-OK block dropped", || {
+        let status = server.status();
+        status.streams[0].message.as_deref() == Some("end of file")
+            && status.streams[1].dropped == data.len() as u64
+    });
+    peer.write_all(b"OK\r\n").unwrap();
+    wait_until("ready after input EOF", || ntrips_ready(&server));
+    let status = server.stop();
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut body = Vec::new();
+    peer.read_to_end(&mut body).unwrap();
+    assert!(body.is_empty(), "pre-OK data replayed");
+    assert_eq!(status.streams[1].bytes_written, 0);
+    assert_eq!(status.streams[1].dropped, data.len() as u64);
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+}
+
+#[test]
+fn ntrips_paced_input_return_log_and_relay() {
+    let dir = TempDir::new("source-return");
+    let source_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let input_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let input = from_text(
+        &format!(
+            "tcpcli://127.0.0.1:{}",
+            input_listener.local_addr().unwrap().port()
+        ),
+        Direction::Input,
+    );
+    let mut config = ntrips_config(&source_listener, input);
+    config.outputs[0].log = Some(spec(&dir.path("return.log"), Direction::Output).path);
+    config
+        .outputs
+        .push(spec(&dir.path("direct.bin"), Direction::Output));
+    config.relay_back = Some(1);
+    let server = StreamServer::start(config).unwrap();
+    let mut input_peer = accept_before(&input_listener);
+    let mut source_peer = ntrips_request(&source_listener);
+    source_peer.write_all(b"OK\r\nTAIL").unwrap();
+    wait_until("paced source ready", || ntrips_ready(&server));
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..4096];
+    input_peer.write_all(data).unwrap();
+    source_peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut body = vec![0; data.len()];
+    source_peer.read_exact(&mut body).unwrap();
+    assert_eq!(body, data);
+    source_peer.write_all(b"LATER").unwrap();
+    input_peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut returned = [0; 9];
+    input_peer.read_exact(&mut returned).unwrap();
+    assert_eq!(&returned, b"TAILLATER");
+    wait_until("return log persisted", || {
+        let status = server.status();
+        status.logs[1].as_ref().unwrap().bytes_written == 9
+            && status.streams[2].bytes_written == data.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(std::fs::read(dir.path("return.log")).unwrap(), b"TAILLATER");
+    assert_eq!(std::fs::read(dir.path("direct.bin")).unwrap(), data);
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(status.streams[0].bytes_written, 9);
+    assert_eq!(status.streams[1].bytes_read, 9);
+    assert_eq!(status.streams[1].bytes_written, data.len() as u64);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(status.streams[1].command_bytes_written, 0);
+}
+
+#[test]
+fn ntrips_refusal_retries_without_worker_failure() {
+    let dir = TempDir::new("source-refusal");
+    std::fs::write(dir.path("in.bin"), []).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = ntrips_config(&listener, spec(&dir.path("in.bin"), Direction::Input));
+    let server = StreamServer::start(config).unwrap();
+    for answer in [
+        b"ERROR - Bad Password\r\n".as_slice(),
+        b"ERROR pw\x1b\n\r\n",
+    ] {
+        let mut peer = ntrips_request(&listener);
+        peer.write_all(answer).unwrap();
+        wait_until("visible source refusal", || {
+            server.status().streams[1].state == rtklib2_stream::stream::StreamState::Error
+        });
+        let message = server.status().streams[1].message.clone().unwrap();
+        assert!(!message.contains("pw"), "status credential leak");
+        assert!(
+            !message.chars().any(char::is_control),
+            "status control leak"
+        );
+    }
+    let mut peer = ntrips_request(&listener);
+    peer.write_all(b"OK\r\n").unwrap();
+    wait_until("source recovered from refusal", || ntrips_ready(&server));
+    let status = server.stop();
+    assert!(status.streams[1].command_error.is_none());
+    assert_eq!(
+        status.streams[1].bytes_written + status.streams[1].dropped,
+        0
+    );
 }

@@ -1,9 +1,11 @@
-//! NTRIP 1.0 client: source table, one connection, and a stream that connects again.
+//! NTRIP 1.0 GET clients, source tables and SOURCE upload streams.
 //!
 //! The message code (request texts, answers, source table, base64) is
 //! [`rtklib2_formats::ntrip`]; this module only runs it over TCP. [`NtripClient`] is
 //! the blocking client for one connection. [`NtripClientStream`] is the same client as
 //! a [`ByteStream`]: it connects and asks again after a close, as C `str2str` does.
+//! [`NtripServerStream`] uploads bytes with SOURCE, default port 80 (`NTRIP_SVR_PORT`,
+//! `src/stream.c:110`); request `reqntrip_s` (1592), answer `rspntrip_s` (1640).
 //!
 //! C source: `src/stream.c` at the reference commit. `openntrip` (line 1767) reads the
 //! caster address, the default port and the proxy; it opens no connection
@@ -20,8 +22,9 @@
 //!
 //! # Passwords
 //!
-//! NTRIP 1.0 sends the password base64 coded, not encrypted. The password is in no
-//! `Debug`, `Display`, error text or log of this module.
+//! GET credentials use base64 through Basic; base64 is not encryption. SOURCE sends its
+//! password in plain text. There is no TLS. Use only a trusted network. Source status
+//! and Debug omit credentials, raw answers and STR text.
 //!
 //! # Known differences from C
 //!
@@ -32,9 +35,9 @@
 //!   in C (`rspntrip_c` has no `ERROR` branch, 1686-1731), so both wait for more bytes;
 //!   when the caster then closes, C connects again and this client gives `Err` of kind
 //!   `UnexpectedEof`.
-//! - KD-NC2: agent text is `rtklib2/<crate version>` (request line `User-Agent: NTRIP
-//!   rtklib2/<version>`). C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`,
-//!   `src/stream.c:108`).
+//! - KD-NC2: agent text is `rtklib2/<crate version>` in GET `User-Agent` and SOURCE
+//!   `Source-Agent`, after `NTRIP `. C writes `RTKLIB/EX_2.5.1` (`NTRIP_AGENT`,
+//!   `src/stream.c:108`, requests 1599 and 1618).
 //! - KD-NC3: [`source_table`] has no C function. The C table readers (program
 //!   `srctblbrows` and the NTRIP button of the TCP option dialog,
 //!   `app/qtapp/srctblbrows_qt/browsmain.cpp:46-83`,
@@ -55,10 +58,10 @@
 //!   `opentcpcli` reads it (`decodetcppath`, 1471, 1797-1800), by the rules of a
 //!   `tcpcli` text of [`crate::path`]: `addr:port`, the first `:` splits, a port is
 //!   needed (C `port error`, 1472-1476). A user, a password or a mountpoint in the text
-//!   gives an error (C ignores them; KD-P8 there); a port is ASCII digits, 1 to 65535
-//!   (KD-P11 there). The request URL is `http://<caster>:<port>` (1789-1796);
-//!   [`NtripClientStream`] writes the port text of its path as typed (`02101` stays
-//!   `02101`), as C does (1792).
+//!   gives an error (C ignores them; KD-P8 of [`crate::path`]); a port is ASCII digits,
+//!   1 to 65535 (KD-P11 of [`crate::path`]). GET URL is `http://<caster>:<port>`
+//!   (1789-1796); [`NtripClientStream`] keeps typed port text (`02101` stays `02101`),
+//!   as C does (1792). SOURCE includes no proxy URL.
 //! - KD-NC5: the client tries each address of the host name in order, IPv4 and IPv6,
 //!   until one connects; `timeout` is for all of them together. C makes an IPv4 socket
 //!   and takes the first address of `gethostbyname` (`src/stream.c` lines 1159, 1170,
@@ -75,8 +78,8 @@
 //!   `src/stream.c:1126-1147`): it sends what the socket takes now, maybe nothing or a
 //!   part, and the rest is lost. C sets the socket buffers to `buffsize`, 32768 bytes
 //!   by default (`src/stream.c:275`, 1032-1033; `strsetopt` changes it, 3120); the
-//!   port keeps the sizes of the system.
-//! - KD-NC8: after a good answer, the state of [`NtripClientStream`] is
+//!   port keeps the sizes of the system. Automatic SOURCE progress uses KD-NS3.
+//! - KD-NC8: after a good answer, the state of either automatic NTRIP stream is
 //!   [`StreamState::Waiting`] as soon as its TCP connection is lost. C `statentrip`
 //!   gives the NTRIP state 2 (connect) until the next `readntrip` or `writentrip` call,
 //!   where `waitntrip` sets it to 0 (`src/stream.c:1745`, 1851). Only the state
@@ -94,14 +97,39 @@
 //!   mountpoint request (`tirecon*5/4`, `src/stream.c:1710`) is exact integer
 //!   milliseconds here, up to `u64::MAX`. C computes it in `int`, which overflows above
 //!   429496729 ms (undefined behaviour in C). No byte differs.
+//! - KD-NS1: SOURCE refusal gives recoverable `Error` until the next retry attempt.
+//!   C resets NTRIP/TCP state to 0 (`src/stream.c:1657-1665`, 1851). Bad Password and
+//!   Bad Mountpoint remain recognizable; other peer ERROR text is suppressed. Dynamic
+//!   status text redacts the password before escaping control characters.
+//! - KD-NS2: incomplete source answers clear on disconnect. C `waitntrip` resets state
+//!   without clearing `nb` (`src/stream.c:1745`). Old answer bytes cannot authorize a
+//!   fresh connection. This defensive case has no real caster recording. Completed
+//!   return data stays separate, bounded by `MAX_ANSWER`. With a saved tail, a new
+//!   handshake peeks its answer and consumes only through OK; new return bytes stay
+//!   on the socket until read, so write-only reconnects cannot grow a receive queue.
+//! - KD-NS3: each source request or ready data write uses one bounded budget, at most
+//!   32768 bytes per native write; incomplete transactions close. Data returns its
+//!   accepted prefix and drops remainder, with no replay or delivery acknowledgement.
+//!   None/0 limits each wait to 10 s. C nonwaiting send can lose a suffix without count
+//!   (`src/stream.c:1126-1147`, 1598-1607, 1840-1846). Inactivity uses the shared TCP
+//!   rule; KD-NC6 applies only to the one-connection client.
+//! - KD-NS4: source read and write probe observable EOF without consuming return data.
+//!   Waiting/Error source outputs also progress once per idle server cycle. C write
+//!   does not probe the read side; output reads require state >=2 (`src/stream.c:1844`,
+//!   `src/streamsvr.c:529-531`). Pre-OK application bytes still drop without replay.
+//!   Unread native data can hide EOF. No universal shutdown/lookup time is claimed.
+//!
+//! Source message rules inherit KD-N1, KD-N3, KD-N5 and KD-N6 of
+//! [`rtklib2_formats::ntrip`], and shared TCP address/connect limits of [`crate::tcp`].
 
 use std::io::Read;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{
-    Answer, DEFAULT_CLIENT_PORT, MAX_ANSWER, client_answer, client_request, parse_source_table,
-    proxy_url, source_table_body, source_table_complete,
+    Answer, DEFAULT_CLIENT_PORT, DEFAULT_SERVER_PORT, MAX_ANSWER, client_answer, client_request,
+    parse_source_table, proxy_url, server_answer, server_request, source_table_body,
+    source_table_complete,
 };
 
 pub use rtklib2_formats::ntrip::{Refusal, SourceTableEntry};
@@ -111,7 +139,8 @@ use crate::path::{NtripPath, plain_tcp, without_user_part};
 use crate::read_result::map_read_result;
 use crate::stream::{Activity, ByteStream, POLL_TIME, StreamOptions, StreamState};
 use crate::tcp::{
-    MIN_READ_TIMEOUT, TcpClientStream, deadline_after, io_error, tcp_connect, write_before,
+    MIN_READ_TIMEOUT, Reconnect, TcpClientStream, deadline_after, io_error, tcp_connect,
+    write_before,
 };
 
 /// Default read timeout of [`NtripSettings::new`]: 50 ms (start value, untested).
@@ -318,34 +347,58 @@ fn read_table<S: TimedRead>(
     }
 }
 
-/// TCP target and request of a client (C `openntrip`, `src/stream.c` lines 1788-1798,
-/// and `reqntrip_c`, line 1611). With a proxy the TCP target is the proxy and the
-/// request holds the caster URL with `port_text` as given (C keeps the port text, lines
-/// 1792 and 1796); an empty `port_text` gives port 2101 (lines 1789-1791). One function
-/// for [`NtripClient`], [`source_table`] and [`NtripClientStream`].
+/// Shared TCP target/request preparation for one-connection GET and both stream
+/// roles (C `openntrip`, `src/stream.c:1788-1800`). Proxy replaces TCP destination;
+/// only GET includes an absolute URL, keeping typed client port text (1792, 1796).
 fn target_and_request(
     settings: &NtripSettings,
     port_text: &str,
     mountpoint: &str,
     proxy: Option<&str>,
+    source_text: Option<&str>,
 ) -> Result<((String, u16), Vec<u8>), Error> {
+    // Validate source fields before proxy parsing or any socket work.
+    let source = source_text
+        .map(|text| {
+            server_request(mountpoint, &settings.password, text, &settings.agent)
+                .map_err(Error::NtripRequest)
+        })
+        .transpose()?;
     let (target, url) = match proxy {
         Some(text) => {
             // C reads the proxy text as a `tcpcli` text (KD-NC4).
-            let target = plain_tcp(text, true)?;
-            let url = proxy_url(&settings.host, Some(port_text), DEFAULT_CLIENT_PORT);
-            (target, Some(url))
+            let target = plain_tcp(text, true).map_err(|error| {
+                if source.is_none() {
+                    return error;
+                }
+                match error {
+                    Error::InvalidPathPart { part, .. } => Error::InvalidPathPart {
+                        part,
+                        text: String::new(),
+                    },
+                    Error::InvalidPort(_) => Error::InvalidPort(String::new()),
+                    other => other,
+                }
+            })?;
+            let url = source
+                .is_none()
+                .then(|| proxy_url(&settings.host, Some(port_text), DEFAULT_CLIENT_PORT));
+            (target, url)
         }
         None => ((settings.host.clone(), settings.port), None),
     };
-    let request = client_request(
-        mountpoint,
-        &settings.user,
-        &settings.password,
-        &settings.agent,
-        url.as_deref(),
-    )
-    .map_err(Error::NtripRequest)?;
+    let request = if let Some(request) = source {
+        request
+    } else {
+        client_request(
+            mountpoint,
+            &settings.user,
+            &settings.password,
+            &settings.agent,
+            url.as_deref(),
+        )
+        .map_err(Error::NtripRequest)?
+    };
     Ok((target, request))
 }
 
@@ -363,6 +416,7 @@ fn handshake(
         &settings.port.to_string(),
         mountpoint,
         settings.proxy.as_deref(),
+        None,
     )?;
     let mut stream = tcp_connect(&host, port, deadline)?;
     write_before(&mut stream, deadline, &request)?;
@@ -529,92 +583,225 @@ enum Phase {
 /// reconnect interval), KD-N3 and KD-N6 of [`rtklib2_formats::ntrip`] (answer text),
 /// and the ones of [`TcpClientStream`] in [`crate::tcp`].
 pub struct NtripClientStream {
-    tcp: TcpClientStream,
-    /// The request, made once at open.
-    request: Vec<u8>,
-    /// Host of the TCP connection, for the status text (C `svr.saddr`).
-    tcp_host: String,
-    mountpoint: String,
-    phase: Phase,
-    /// Answer bytes, then the bytes that came with the answer (C `ntrip->buff`).
-    buffer: Vec<u8>,
-    activity: Activity,
+    core: StreamCore<TcpClientStream>,
 }
 
-impl std::fmt::Debug for NtripClientStream {
-    // The request is left out: its `Authorization` line holds the password, only base64
-    // coded.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NtripClientStream")
-            .field("tcp", &self.tcp)
-            .field("tcp_host", &self.tcp_host)
-            .field("mountpoint", &self.mountpoint)
-            .field("phase", &self.phase)
-            .field("buffered", &self.buffer.len())
-            .field("activity", &self.activity)
-            .finish_non_exhaustive()
+/// NTRIP 1.0 SOURCE upload with automatic reconnect, as a [`ByteStream`].
+///
+/// Build from a parsed output path and [`StreamOptions`]. Default port is 80. The
+/// username is ignored. A proxy changes only the TCP destination. SOURCE sends its
+/// password in plain text; there is no TLS. Use only a trusted network.
+///
+/// Calls before OK drop application bytes. Ready writes report the accepted prefix;
+/// the remaining suffix is dropped, without replay. Reads retain post-OK return data.
+/// Request/answer traffic does not count as application activity. Known differences
+/// KD-NS1 to KD-NS4 and inherited message rules are in this module documentation.
+/// `Debug` omits request, response, password and STR text.
+pub struct NtripServerStream {
+    core: StreamCore<TcpClientStream>,
+}
+
+/// Private connection boundary shared by native transport and deterministic tests.
+trait Transport: ByteStream {
+    fn connected(&self) -> bool;
+    fn prepare(&mut self) -> bool;
+    fn read_now(&mut self, buffer: &mut [u8], peek: bool) -> usize;
+    fn write_bounded(&mut self, bytes: &[u8]) -> usize;
+    fn disconnect(&mut self, message: String);
+    fn set_message(&mut self, message: String);
+    fn reconnect(&mut self) -> &mut Reconnect;
+    fn now(&self) -> Instant {
+        Instant::now()
     }
 }
 
-impl NtripClientStream {
-    /// Makes the stream. It connects at its first `read` or `write`. The default port
-    /// is 2101; `options.proxy` makes the connection go to the proxy.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::InvalidPathPart`] and [`Error::InvalidPort`] for a bad proxy text,
-    /// [`Error::NtripRequest`] when a text of the request holds a CR, an LF or a 0 byte,
-    /// [`Error::Io`] when the timeout of `options` is too large.
-    pub fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
+impl Transport for TcpClientStream {
+    fn connected(&self) -> bool {
+        self.is_connected()
+    }
+    fn prepare(&mut self) -> bool {
+        self.ready()
+    }
+    fn read_now(&mut self, buffer: &mut [u8], peek: bool) -> usize {
+        self.read_prepared(buffer, peek)
+    }
+    fn write_bounded(&mut self, bytes: &[u8]) -> usize {
+        self.write_prepared(bytes)
+    }
+    fn disconnect(&mut self, message: String) {
+        self.disconnect(message);
+    }
+    fn set_message(&mut self, message: String) {
+        self.set_message(message);
+    }
+    fn reconnect(&mut self) -> &mut Reconnect {
+        self.reconnect_mut()
+    }
+}
+
+/// One owner of stream request phases, answer accumulation, tail and retry policy.
+struct StreamCore<T> {
+    tcp: T,
+    request: Vec<u8>,
+    tcp_host: String,
+    mountpoint: String,
+    /// None is GET; Some is SOURCE and holds its redaction text.
+    password: Option<String>,
+    phase: Phase,
+    buffer: Vec<u8>,
+    /// Actual return bytes from a completed source session, never answer bytes.
+    saved: Vec<u8>,
+    refused: bool,
+    activity: Activity,
+}
+
+impl StreamCore<TcpClientStream> {
+    fn new(path: &NtripPath, options: &StreamOptions, source: bool) -> Result<Self, Error> {
         let mut settings = NtripSettings::new(&path.host, &path.mountpoint);
-        settings.port = path.port.unwrap_or(DEFAULT_CLIENT_PORT);
+        settings.port = path.port.unwrap_or(if source {
+            DEFAULT_SERVER_PORT
+        } else {
+            DEFAULT_CLIENT_PORT
+        });
         settings.user.clone_from(&path.user);
         settings.password.clone_from(&path.password);
         let proxy = options.proxy.as_deref().filter(|text| !text.is_empty());
-        let ((tcp_host, tcp_port), request) =
-            target_and_request(&settings, &path.port_text, &settings.mountpoint, proxy)?;
-        Ok(NtripClientStream {
+        let ((tcp_host, tcp_port), request) = target_and_request(
+            &settings,
+            &path.port_text,
+            &settings.mountpoint,
+            proxy,
+            source.then_some(path.extra.as_str()),
+        )?;
+        Ok(Self {
             tcp: TcpClientStream::new(&tcp_host, tcp_port, options)?,
             request,
             tcp_host,
             mountpoint: settings.mountpoint,
+            password: source.then_some(settings.password),
             phase: Phase::Request,
             buffer: Vec::new(),
+            saved: Vec::new(),
+            refused: false,
             activity: Activity::default(),
         })
     }
+}
 
-    /// Sends the request and reads the answer as far as the TCP connection allows (C
-    /// `waitntrip`, line 1736). Gives true when the answer is good.
-    ///
-    /// As C, a write that takes only a part of the request, or none, keeps the phase,
-    /// so the next call sends the whole request again (`reqntrip_c`, line 1632); answer
-    /// bytes of a lost connection stay in the buffer before the next answer (line 1745
-    /// does not clear `nb`).
+impl<T: Transport> StreamCore<T> {
+    fn source(&self) -> bool {
+        self.password.is_some()
+    }
+
+    /// Redact raw password before escaping dynamic text, including endpoint text.
+    fn safe(&self, text: String) -> String {
+        let Some(password) = &self.password else {
+            return text;
+        };
+        let text = if password.is_empty() || !text.contains(password) {
+            text
+        } else {
+            text.replace(password, "[redacted]")
+        };
+        if !text.chars().any(char::is_control) {
+            return text;
+        }
+        let mut safe = String::with_capacity(text.len());
+        for ch in text.chars() {
+            if ch.is_control() {
+                safe.extend(ch.escape_unicode());
+            } else {
+                safe.push(ch);
+            }
+        }
+        safe
+    }
+
+    fn debug(&self, f: &mut std::fmt::Formatter<'_>, name: &str) -> std::fmt::Result {
+        f.debug_struct(name)
+            .field("tcp_host", &self.safe(self.tcp_host.clone()))
+            .field("phase", &self.phase)
+            .field("buffered", &(self.buffer.len() + self.saved.len()))
+            .finish_non_exhaustive()
+    }
+
+    /// Source answer bytes belong to one TCP connection. Saved data stays separate.
+    fn lost(&mut self) {
+        if self.source() {
+            if self.phase == Phase::Ready {
+                self.saved.append(&mut self.buffer);
+            }
+            self.buffer.clear();
+        }
+        self.phase = Phase::Request;
+    }
+
     fn wait(&mut self) -> bool {
-        // A lost TCP connection starts again with the request (line 1745).
-        if !self.tcp.is_connected() {
-            self.phase = Phase::Request;
+        if !self.tcp.connected() {
+            self.lost();
+        }
+        if self.source() {
+            let now = self.tcp.now();
+            if self.phase == Phase::Request {
+                if !self.tcp.reconnect().may_connect(now) {
+                    return false;
+                }
+                self.refused = false;
+                self.activity = Activity::default();
+            }
+            // Prepare checks inactivity too. It may connect only in Request phase.
+            if !self.tcp.prepare() {
+                if !self.tcp.connected() {
+                    self.lost();
+                }
+                return false;
+            }
         }
         if self.phase == Phase::Request {
-            let sent = self.tcp.write(&self.request);
-            if !matches!(sent, Ok(count) if count == self.request.len()) {
+            let sent = if self.source() {
+                self.tcp.write_bounded(&self.request)
+            } else {
+                self.tcp.write(&self.request).unwrap_or(0)
+            };
+            if sent != self.request.len() || !self.tcp.connected() {
+                if self.source() {
+                    self.lost();
+                }
                 return false;
             }
             self.phase = Phase::Answer;
         }
         if self.phase == Phase::Answer {
-            // C reads at most `NTRIP_MAXRSP-nb-1` bytes into its buffer (line 1755).
             let start = self.buffer.len();
             let room = MAX_ANSWER.saturating_sub(start);
             if room == 0 {
-                // A full buffer ends the answer (KD-NC9): a read into no room gives 0
-                // at once and would not wait.
-                return self.end_answer(OVERFLOW_TEXT.to_owned());
+                return self.end_answer(OVERFLOW_TEXT.to_owned(), false);
             }
             self.buffer.resize(start + room, 0);
-            let count = self.tcp.read(&mut self.buffer[start..]).unwrap_or(0);
+            let count = if self.source() && !self.saved.is_empty() {
+                // Inspect the full available answer for OK priority, but leave new
+                // return bytes native while an older saved tail still needs reading.
+                let available = self.tcp.read_now(&mut self.buffer[start..], true);
+                let end = start + available;
+                let take = match server_answer(&self.buffer[..end]) {
+                    Answer::Stream { header_len } => header_len.saturating_sub(start),
+                    _ => available,
+                };
+                if take == 0 {
+                    0
+                } else {
+                    self.tcp
+                        .read_now(&mut self.buffer[start..start + take], false)
+                }
+            } else if self.source() {
+                self.tcp.read_now(&mut self.buffer[start..], false)
+            } else {
+                self.tcp.read(&mut self.buffer[start..]).unwrap_or(0)
+            };
             self.buffer.truncate(start + count);
+            if !self.tcp.connected() && self.source() {
+                self.lost();
+            }
             if count == 0 {
                 return false;
             }
@@ -623,109 +810,214 @@ impl NtripClientStream {
         true
     }
 
-    /// Tests the answer bytes (C `rspntrip_c`, line 1679). Gives true when the answer
-    /// is good.
+    /// Protocol module owns status precedence and all text/size boundaries.
     fn judge_answer(&mut self) -> bool {
-        let answer = client_answer(&self.buffer, !self.mountpoint.is_empty());
+        let answer = if self.source() {
+            server_answer(&self.buffer)
+        } else {
+            client_answer(&self.buffer, !self.mountpoint.is_empty())
+        };
         let message = match answer {
             Answer::NeedMore => return false,
             Answer::Stream { header_len } => {
-                // The answer goes; the bytes after it are stream data (lines 1686-1694).
                 self.buffer.drain(..header_len);
                 self.phase = Phase::Ready;
                 self.tcp
                     .set_message(format!("{}/{}", self.tcp_host, self.mountpoint));
-                self.tcp.reconnect_mut().reset_interval();
+                if !self.source() {
+                    self.tcp.reconnect().reset_interval();
+                }
                 return true;
             }
             Answer::SourceTable { .. } => {
-                // The whole answer stays in the buffer (lines 1697-1702).
                 self.phase = Phase::Ready;
                 self.tcp.set_message(SOURCE_TABLE_TEXT.to_owned());
                 return true;
             }
             Answer::Refused(Refusal::NoMountpoint) => {
-                self.tcp.reconnect_mut().grow();
+                self.tcp.reconnect().grow();
                 NO_MOUNTPOINT_TEXT.to_owned()
             }
             Answer::Refused(Refusal::TooLong) => OVERFLOW_TEXT.to_owned(),
-            // The HTTP text of the caster (lines 1714-1722).
+            Answer::Refused(refusal) if self.source() => {
+                let message = match refusal {
+                    Refusal::BadPassword => "ERROR - Bad Password",
+                    Refusal::BadMountpoint => "ERROR - Bad Mountpoint",
+                    _ => "ERROR - source refused",
+                };
+                return self.end_answer(message.to_owned(), true);
+            }
             Answer::Refused(refusal) => refusal.to_string(),
-            // An answer kind that C does not have: wait for more bytes, as C does for
-            // no known text (line 1733); a full buffer ends the answer in `wait`.
             _ => return false,
         };
-        self.end_answer(message)
+        self.end_answer(message, false)
     }
 
-    /// Ends the answer: drops its bytes, keeps `message`, closes the TCP connection and
-    /// starts the reconnect wait (C lines 1706-1712, 1719-1722 and 1727-1730). Gives
-    /// false: the answer is not good.
-    fn end_answer(&mut self, message: String) -> bool {
+    fn end_answer(&mut self, message: String, refused: bool) -> bool {
         self.buffer.clear();
         self.phase = Phase::Request;
+        self.refused = refused;
         self.tcp.disconnect(message);
         false
     }
+
+    /// Positive-size peek observes EOF without consuming return bytes.
+    fn healthy(&mut self) -> bool {
+        self.tcp.read_now(&mut [0u8; 1], true);
+        if !self.tcp.connected() {
+            self.lost();
+            return false;
+        }
+        true
+    }
 }
 
-impl ByteStream for NtripClientStream {
-    /// Reads bytes (C `readntrip`, line 1816). Sends the request and reads the answer
-    /// first. Gives `Ok(0)` until the answer is good. Then the bytes that came with
-    /// the answer come first, and then the TCP stream data. A close by the caster
-    /// gives `Ok(0)`, the message `disconnected` and the state `Waiting`; the next
-    /// calls connect again and send the request again.
+impl NtripClientStream {
+    /// Makes a GET stream; first read/write connects. Default port 2101.
+    ///
+    /// # Errors
+    ///
+    /// Bad proxy: [`Error::InvalidPathPart`] or [`Error::InvalidPort`]. Invalid request
+    /// field: [`Error::NtripRequest`]. Unrepresentable timeout: [`Error::Io`].
+    pub fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
+        Ok(Self {
+            core: StreamCore::new(path, options, false)?,
+        })
+    }
+}
+
+impl NtripServerStream {
+    /// Makes a SOURCE output; first read/write connects. Default port 80. Empty or
+    /// absent proxy means direct connection. No application replay after failure.
+    ///
+    /// # Errors
+    ///
+    /// Bad proxy: [`Error::InvalidPathPart`] or [`Error::InvalidPort`], with field-only
+    /// text. CR, LF or NUL in request fields: [`Error::NtripRequest`]. A timeout too
+    /// large for an [`Instant`]: [`Error::Io`], before lookup or connect.
+    pub fn new(path: &NtripPath, options: &StreamOptions) -> Result<Self, Error> {
+        Ok(Self {
+            core: StreamCore::new(path, options, true)?,
+        })
+    }
+}
+
+impl std::fmt::Debug for NtripClientStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.core.debug(f, "NtripClientStream")
+    }
+}
+
+impl std::fmt::Debug for NtripServerStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.core.debug(f, "NtripServerStream")
+    }
+}
+
+impl<T: Transport> ByteStream for StreamCore<T> {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        if self.source() && !self.tcp.connected() {
+            self.lost();
+        }
+        if self.source() && !self.saved.is_empty() {
+            let count = buffer.len().min(self.saved.len());
+            buffer[..count].copy_from_slice(&self.saved[..count]);
+            self.saved.drain(..count);
+            self.activity.moved(count);
+            return Ok(count);
+        }
         if !self.wait() {
-            if self.phase == Phase::Request {
-                // No wait happened: keep the poll time of the read contract.
+            if !self.source() && self.phase == Phase::Request {
                 std::thread::sleep(POLL_TIME);
             }
             return Ok(0);
         }
+        if self.source() && !self.healthy() {
+            return Ok(0);
+        }
         let count = if self.buffer.is_empty() {
-            self.tcp.read(buffer)?
+            if self.source() {
+                self.tcp.read_now(buffer, false)
+            } else {
+                self.tcp.read(buffer)?
+            }
         } else {
-            // The bytes of the answer buffer come first (lines 1822-1835).
             let count = buffer.len().min(self.buffer.len());
             buffer[..count].copy_from_slice(&self.buffer[..count]);
             self.buffer.drain(..count);
             count
         };
+        if self.source() && !self.tcp.connected() {
+            self.lost();
+        }
         self.activity.moved(count);
         Ok(count)
     }
 
-    /// Writes bytes (C `writentrip`, line 1840): sends the request and reads the
-    /// answer first, gives `Ok(0)` until the answer is good, then writes to the TCP
-    /// stream with no wait.
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
         if !self.wait() {
             return Ok(0);
         }
-        let count = self.tcp.write(bytes)?;
+        let count = if self.source() {
+            if !self.healthy() {
+                return Ok(0);
+            }
+            let count = self.tcp.write_bounded(bytes);
+            if !self.tcp.connected() {
+                self.lost();
+            }
+            count
+        } else {
+            self.tcp.write(bytes)?
+        };
         self.activity.moved(count);
         Ok(count)
     }
 
-    /// The TCP state until the request is sent; `Waiting` while the answer is open
-    /// and when the TCP connection is lost (KD-NC8); then `Connected`, or `Active` when
-    /// data moved in the last 200 ms (C `statentrip`, line 1849).
     fn state(&self) -> StreamState {
+        if self.refused {
+            return StreamState::Error;
+        }
         match self.phase {
             Phase::Request => self.tcp.state(),
             Phase::Answer => StreamState::Waiting,
-            Phase::Ready if !self.tcp.is_connected() => StreamState::Waiting,
+            Phase::Ready if !self.tcp.connected() => StreamState::Waiting,
             Phase::Ready => self.activity.state(StreamState::Connected),
         }
     }
 
-    /// The last status text of the TCP and the NTRIP layer (one text, as in C): the
-    /// caster and the mountpoint as `host/mountpoint` after a good answer,
-    /// `source table received`, an answer text of the caster,
-    /// `no mountp. reconnect...`, `response overflow`, or a text of the TCP stream.
     fn message(&self) -> Option<String> {
-        self.tcp.message()
+        self.tcp.message().map(|text| self.safe(text))
+    }
+}
+
+impl ByteStream for NtripClientStream {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.core.read(buffer)
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.core.write(bytes)
+    }
+    fn state(&self) -> StreamState {
+        self.core.state()
+    }
+    fn message(&self) -> Option<String> {
+        self.core.message()
+    }
+}
+
+impl ByteStream for NtripServerStream {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.core.read(buffer)
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        self.core.write(bytes)
+    }
+    fn state(&self) -> StreamState {
+        self.core.state()
+    }
+    fn message(&self) -> Option<String> {
+        self.core.message()
     }
 }
 
@@ -775,18 +1067,18 @@ mod tests {
         // C `openntrip`: `http://`, the caster address, port 2101 if none (1789-1796).
         let options = with_proxy("127.0.0.1:3128");
         let stream = NtripClientStream::new(&path("caster.example", "MNT"), &options).unwrap();
-        let text = String::from_utf8(stream.request).unwrap();
+        let text = String::from_utf8(stream.core.request).unwrap();
         assert!(text.starts_with("GET http://caster.example:2101/MNT HTTP/1.0\r\n"));
-        assert_eq!(stream.tcp_host, "127.0.0.1");
+        assert_eq!(stream.core.tcp_host, "127.0.0.1");
     }
 
     #[test]
     fn empty_proxy_text_is_no_proxy() {
         let stream =
             NtripClientStream::new(&path("caster.example", "MNT"), &with_proxy("")).unwrap();
-        let text = String::from_utf8(stream.request).unwrap();
+        let text = String::from_utf8(stream.core.request).unwrap();
         assert!(text.starts_with("GET /MNT HTTP/1.0\r\n"));
-        assert_eq!(stream.tcp_host, "caster.example");
+        assert_eq!(stream.core.tcp_host, "caster.example");
     }
 
     #[test]
@@ -807,12 +1099,12 @@ mod tests {
             })
         });
         assert!(accepted.is_some(), "no connection");
-        assert_eq!(stream.phase, Phase::Answer);
-        stream.buffer = vec![b'x'; MAX_ANSWER];
+        assert_eq!(stream.core.phase, Phase::Answer);
+        stream.core.buffer = vec![b'x'; MAX_ANSWER];
         assert_eq!(stream.read(&mut bytes).unwrap(), 0);
         assert_eq!(stream.message().as_deref(), Some("response overflow"));
-        assert!(stream.buffer.is_empty());
-        assert_eq!(stream.phase, Phase::Request);
+        assert!(stream.core.buffer.is_empty());
+        assert_eq!(stream.core.phase, Phase::Request);
         assert_eq!(stream.state(), StreamState::Waiting);
     }
 
@@ -826,8 +1118,8 @@ mod tests {
         let stream = NtripClientStream::new(&caster, &StreamOptions::default()).unwrap();
         let coded = rtklib2_formats::ntrip::base64_encode(format!("user:{secret}").as_bytes());
         // The request holds the coded password, so the checks below can fail.
-        assert!(String::from_utf8_lossy(&stream.request).contains(&coded));
-        let request_list = format!("{:?}", stream.request);
+        assert!(String::from_utf8_lossy(&stream.core.request).contains(&coded));
+        let request_list = format!("{:?}", stream.core.request);
         for text in [format!("{stream:?}"), format!("{stream:#?}")] {
             assert!(!text.contains(&request_list), "{text}");
             assert!(!text.contains(&secret), "{text}");
@@ -1126,5 +1418,582 @@ mod tests {
             let expected_unread: &[u8] = if over_limit { b"x" } else { b"" };
             assert_eq!(unread.unwrap(), expected_unread);
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod source_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    /// Scripted native boundary; time and I/O results are explicit policy inputs.
+    pub(crate) struct Script {
+        pub now: Instant,
+        pub socket: bool,
+        pub eof: bool,
+        pub fail_connect: bool,
+        pub prepare_advance: Duration,
+        pub prepare_calls: usize,
+        pub incoming: VecDeque<Vec<u8>>,
+        pub takes: VecDeque<(usize, bool)>,
+        pub writes: Vec<Vec<u8>>,
+        pub attempts: usize,
+        pub probes: usize,
+        pub reads: usize,
+        message: Option<String>,
+    }
+
+    struct ScriptedTransport {
+        script: Arc<Mutex<Script>>,
+        reconnect: Reconnect,
+    }
+
+    impl ByteStream for ScriptedTransport {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+            panic!("source used the reconnecting GET read");
+        }
+        fn write(&mut self, _: &[u8]) -> Result<usize, Error> {
+            panic!("source used the no-wait GET write");
+        }
+        fn state(&self) -> StreamState {
+            if self.connected() {
+                StreamState::Connected
+            } else {
+                StreamState::Waiting
+            }
+        }
+        fn message(&self) -> Option<String> {
+            self.script.lock().unwrap().message.clone()
+        }
+    }
+
+    impl Transport for ScriptedTransport {
+        fn connected(&self) -> bool {
+            self.script.lock().unwrap().socket
+        }
+        fn prepare(&mut self) -> bool {
+            let mut s = self.script.lock().unwrap();
+            s.prepare_calls += 1;
+            let after = s.prepare_advance;
+            s.now += after;
+            if s.socket {
+                if self.reconnect.inactive(s.now) {
+                    s.socket = false;
+                    s.message = Some("timeout".into());
+                    self.reconnect.disconnected(s.now);
+                    return false;
+                }
+                return true;
+            }
+            if !self.reconnect.may_connect(s.now) {
+                return false;
+            }
+            s.attempts += 1;
+            if std::mem::take(&mut s.fail_connect) {
+                s.message = Some("connect error".into());
+                return false;
+            }
+            s.socket = true;
+            self.reconnect.connected(s.now);
+            true
+        }
+        fn read_now(&mut self, buffer: &mut [u8], peek: bool) -> usize {
+            let mut s = self.script.lock().unwrap();
+            if peek {
+                s.probes += 1;
+            } else {
+                s.reads += 1;
+            }
+            let result = if buffer.is_empty() {
+                Ok(0)
+            } else if let Some(bytes) = s.incoming.front_mut() {
+                let n = buffer.len().min(bytes.len());
+                buffer[..n].copy_from_slice(&bytes[..n]);
+                if !peek {
+                    bytes.drain(..n);
+                    if bytes.is_empty() {
+                        s.incoming.pop_front();
+                    }
+                }
+                Ok(n)
+            } else if s.eof {
+                Ok(0)
+            } else {
+                Err(std::io::ErrorKind::WouldBlock.into())
+            };
+            match map_read_result(buffer.len(), result, DISCONNECTED) {
+                Ok(n) => {
+                    if !peek {
+                        self.reconnect.moved(n, s.now);
+                    }
+                    n
+                }
+                Err(_) => {
+                    s.socket = false;
+                    s.message = Some(DISCONNECTED.into());
+                    self.reconnect.disconnected(s.now);
+                    0
+                }
+            }
+        }
+        fn write_bounded(&mut self, bytes: &[u8]) -> usize {
+            if bytes.is_empty() {
+                return 0;
+            }
+            let mut s = self.script.lock().unwrap();
+            let (n, close) = s.takes.pop_front().unwrap_or((bytes.len(), false));
+            let n = n.min(bytes.len());
+            s.writes.push(bytes[..n].to_vec());
+            self.reconnect.moved(n, s.now);
+            if close {
+                s.socket = false;
+                s.message = Some("send error".into());
+                self.reconnect.disconnected(s.now);
+            }
+            n
+        }
+        fn disconnect(&mut self, message: String) {
+            let mut s = self.script.lock().unwrap();
+            s.socket = false;
+            s.message = Some(message);
+            self.reconnect.disconnected(s.now);
+        }
+        fn set_message(&mut self, message: String) {
+            self.script.lock().unwrap().message = Some(message);
+        }
+        fn reconnect(&mut self) -> &mut Reconnect {
+            &mut self.reconnect
+        }
+        fn now(&self) -> Instant {
+            self.script.lock().unwrap().now
+        }
+    }
+
+    fn core() -> (StreamCore<ScriptedTransport>, Arc<Mutex<Script>>) {
+        let script = Arc::new(Mutex::new(Script {
+            now: Instant::now(),
+            socket: false,
+            eof: false,
+            fail_connect: false,
+            prepare_advance: Duration::ZERO,
+            prepare_calls: 0,
+            incoming: VecDeque::new(),
+            takes: VecDeque::new(),
+            writes: Vec::new(),
+            attempts: 0,
+            probes: 0,
+            reads: 0,
+            message: None,
+        }));
+        let options = StreamOptions {
+            reconnect: Duration::from_millis(50),
+            timeout: None,
+            ..StreamOptions::default()
+        };
+        let tcp = ScriptedTransport {
+            script: Arc::clone(&script),
+            reconnect: Reconnect::new(&options),
+        };
+        let stream = StreamCore {
+            tcp,
+            request: include_bytes!("../../../testdata/reference/str2str_ntrips_request_b.txt")
+                .to_vec(),
+            tcp_host: "127.0.0.1".into(),
+            mountpoint: "MOUNT".into(),
+            password: Some(String::new()),
+            phase: Phase::Request,
+            buffer: Vec::new(),
+            saved: Vec::new(),
+            refused: false,
+            activity: Activity::default(),
+        };
+        (stream, script)
+    }
+
+    pub(crate) fn scripted_source() -> (Box<dyn ByteStream>, Arc<Mutex<Script>>) {
+        let (source, script) = core();
+        (Box::new(source), script)
+    }
+
+    fn advance(script: &Arc<Mutex<Script>>) {
+        script.lock().unwrap().now += Duration::from_millis(50);
+    }
+
+    #[test]
+    fn ntrips_answer_fragments_tail_and_no_pre_ok_replay() {
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"prefix O".to_vec());
+        assert_eq!(source.write(b"LOST").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        assert_eq!(source.write(b"LOST AGAIN").unwrap(), 0);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"K\r\nabcdef".to_vec());
+        let mut bytes = [0; 2];
+        assert_eq!(source.read(&mut bytes).unwrap(), 2);
+        assert_eq!(&bytes, b"ab");
+        script.lock().unwrap().incoming.push_back(b"later".to_vec());
+        assert_eq!(source.write(b"NEW").unwrap(), 3);
+        let mut got = Vec::new();
+        for _ in 0..5 {
+            let n = source.read(&mut bytes).unwrap();
+            got.extend_from_slice(&bytes[..n]);
+        }
+        assert_eq!(got, b"cdeflater");
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 2);
+        assert_eq!(s.writes[1], b"NEW");
+    }
+
+    #[test]
+    fn ntrips_refusal_retry_boundary_and_failed_connect_clear_error() {
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"ERROR - Bad Password\r\n".to_vec());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Error);
+        assert_eq!(source.message().as_deref(), Some("ERROR - Bad Password"));
+        {
+            let mut s = script.lock().unwrap();
+            s.now += Duration::from_millis(49);
+            // A second time observation would cross the retry boundary.
+            s.prepare_advance = Duration::from_millis(1);
+        }
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Error);
+        assert_eq!(script.lock().unwrap().attempts, 1);
+        assert_eq!(script.lock().unwrap().prepare_calls, 1);
+        {
+            let mut s = script.lock().unwrap();
+            s.prepare_advance = Duration::ZERO;
+            s.now += Duration::from_millis(1);
+            s.fail_connect = true;
+        }
+        assert_eq!(source.write(b"C").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        assert_eq!(script.lock().unwrap().attempts, 2);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"D").unwrap(), 1);
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 3);
+        assert_eq!(s.writes[0], s.writes[1]);
+        assert_eq!(s.writes[2], b"D");
+    }
+
+    #[test]
+    fn ntrips_close_in_read_and_write_and_before_ok() {
+        for ready in [false, true] {
+            for write_only in [false, true] {
+                let (mut source, script) = core();
+                if ready {
+                    script
+                        .lock()
+                        .unwrap()
+                        .incoming
+                        .push_back(b"OK\r\n".to_vec());
+                }
+                source.write(&[]).unwrap();
+                assert_eq!(
+                    source.state(),
+                    if ready {
+                        StreamState::Connected
+                    } else {
+                        StreamState::Waiting
+                    }
+                );
+                if ready {
+                    assert_eq!(source.read(&mut []).unwrap(), 0);
+                    assert_eq!(source.read(&mut [0; 3]).unwrap(), 0);
+                    assert_eq!(source.state(), StreamState::Connected);
+                }
+                script.lock().unwrap().eof = true;
+                let calls = script.lock().unwrap().writes.len();
+                let n = if write_only {
+                    source.write(b"MUST NOT SEND").unwrap()
+                } else {
+                    source.read(&mut [0; 3]).unwrap()
+                };
+                assert_eq!(n, 0);
+                assert_eq!(source.state(), StreamState::Waiting);
+                assert_eq!(source.message().as_deref(), Some(DISCONNECTED));
+                assert_eq!(script.lock().unwrap().writes.len(), calls);
+            }
+        }
+    }
+
+    #[test]
+    fn ntrips_new_connection_clears_answer_and_sends_fresh_request() {
+        let (mut source, script) = core();
+        script.lock().unwrap().incoming.push_back(b"O".to_vec());
+        source.write(b"A").unwrap();
+        script.lock().unwrap().eof = true;
+        source.write(b"B").unwrap();
+        assert!(source.buffer.is_empty());
+        advance(&script);
+        {
+            let mut s = script.lock().unwrap();
+            s.eof = false;
+            s.incoming.push_back(b"K\r\n".to_vec());
+        }
+        assert_eq!(source.write(b"C").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"D").unwrap(), 1);
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes[0], s.writes[1]);
+        assert_eq!(s.writes[2], b"D");
+    }
+
+    #[test]
+    fn ntrips_partial_request_and_data_close_without_replay() {
+        let (mut source, script) = core();
+        script.lock().unwrap().takes.push_back((3, true));
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.phase, Phase::Request);
+        assert!(!script.lock().unwrap().socket);
+        assert_eq!(script.lock().unwrap().writes[0], b"SOU");
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(script.lock().unwrap().writes.len(), 1);
+        advance(&script);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        source.write(&[]).unwrap();
+        script.lock().unwrap().takes.push_back((2, true));
+        assert_eq!(source.write(b"CDEF").unwrap(), 2);
+        assert_eq!(source.state(), StreamState::Waiting);
+        advance(&script);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"NEW").unwrap(), 3);
+        let s = script.lock().unwrap();
+        assert_eq!(s.writes.len(), 5);
+        assert_eq!(s.writes[1], s.writes[3]);
+        assert_eq!(s.writes[2], b"CD");
+        assert_eq!(s.writes[4], b"NEW");
+    }
+
+    #[test]
+    fn ntrips_saved_tail_bounded_through_write_only_reconnects() {
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\nOLD".to_vec());
+        source.write(&[]).unwrap();
+        for _ in 0..8 {
+            script.lock().unwrap().takes.push_back((0, true));
+            source.write(b"X").unwrap();
+            assert_eq!(source.saved, b"OLD");
+            advance(&script);
+            script
+                .lock()
+                .unwrap()
+                .incoming
+                .push_back(b"ERROR - ignored\r\nOK\r\n".to_vec());
+            assert_eq!(source.write(b"NEW").unwrap(), 3);
+            assert_eq!(source.saved, b"OLD");
+            assert!(source.buffer.is_empty());
+        }
+        script.lock().unwrap().takes.push_back((0, true));
+        source.write(b"X").unwrap();
+        advance(&script);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"ERROR - ignored\r\nOK\r\nLATER".to_vec());
+        assert_eq!(source.write(b"NEW").unwrap(), 3);
+        assert!(source.buffer.is_empty());
+        assert_eq!(script.lock().unwrap().incoming.front().unwrap(), b"LATER");
+        let mut bytes = [0; 20];
+        assert_eq!(source.read(&mut bytes).unwrap(), 3);
+        assert_eq!(&bytes[..3], b"OLD");
+        assert_eq!(source.read(&mut bytes).unwrap(), 5);
+        assert_eq!(&bytes[..5], b"LATER");
+    }
+
+    #[test]
+    fn ntrips_parser_boundaries_and_credentials_hidden() {
+        let secret = ["hid", "den"].concat();
+        for answer in [
+            b"ERROR - Bad Mountpoint\r\n".to_vec(),
+            format!("ERROR {secret}\x1b\n\r\n").into_bytes(),
+            format!("ERROR {secret}\0OK\r\n").into_bytes(),
+            [b"ERROR ".as_slice(), &[b'x'; 26]].concat(),
+            vec![b'x'; MAX_ANSWER],
+        ] {
+            let (mut source, script) = core();
+            source.password = Some(secret.clone());
+            script.lock().unwrap().incoming.push_back(answer);
+            assert_eq!(source.write(b"A").unwrap(), 0);
+            assert!(matches!(
+                source.state(),
+                StreamState::Error | StreamState::Waiting
+            ));
+            let message = source.message().unwrap();
+            assert!(!message.contains(&secret), "credential leak");
+            assert!(!message.chars().any(char::is_control), "control leak");
+            assert!(source.buffer.is_empty());
+        }
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"ERROR partial".to_vec());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b" OK\r\ntail".to_vec());
+        assert_eq!(source.write(b"B").unwrap(), 1);
+        assert_eq!(source.buffer, b"tail");
+    }
+
+    #[test]
+    fn ntrips_constructor_fields_defaults_and_diagnostics() {
+        use crate::path::{Direction, StreamPath, parse_stream};
+        let secret = ["hid", "den"].concat();
+        for (port, expected) in [("", 80), (":1234", 1234)] {
+            let (StreamPath::NtripServer(path), _) = parse_stream(
+                &format!("ntrips://user:pw@127.0.0.1{port}/MOUNT:RTCM3"),
+                Direction::Output,
+            )
+            .unwrap() else {
+                panic!("path kind")
+            };
+            let source = NtripServerStream::new(&path, &StreamOptions::default()).unwrap();
+            assert!(format!("{:?}", source.core.tcp).contains(&format!("port: {expected},")));
+        }
+        let (StreamPath::NtripServer(mut path), _) =
+            parse_stream("ntrips://127.0.0.1/MOUNT", Direction::Output).unwrap()
+        else {
+            panic!("path kind")
+        };
+        for field in ["password", "mountpoint", "STR"] {
+            for bad in ['\r', '\n', '\0'] {
+                let mut path = path.clone();
+                let target = match field {
+                    "password" => &mut path.password,
+                    "mountpoint" => &mut path.mountpoint,
+                    _ => &mut path.extra,
+                };
+                *target = format!("{secret}{bad}");
+                let error = NtripServerStream::new(&path, &StreamOptions::default()).unwrap_err();
+                assert!(matches!(error, Error::NtripRequest(_)));
+                assert!(
+                    !format!("{error:?} {error}").contains(&secret),
+                    "field leak"
+                );
+            }
+        }
+        path.password = secret.clone();
+        path.host = secret.clone();
+        path.mountpoint = secret.clone();
+        path.extra = secret.clone();
+        let source = NtripServerStream::new(&path, &StreamOptions::default()).unwrap();
+        for text in [format!("{source:?}"), format!("{source:#?}")] {
+            assert!(!text.contains(&secret), "debug leak");
+            assert!(!text.contains("SOURCE"), "request leak");
+        }
+        for proxy in [
+            format!("127.0.0.1:123/{secret}"),
+            format!("127.0.0.1:{secret}"),
+        ] {
+            let options = StreamOptions {
+                proxy: Some(proxy),
+                ..StreamOptions::default()
+            };
+            let error = NtripServerStream::new(&path, &options).unwrap_err();
+            assert!(matches!(
+                error,
+                Error::InvalidPathPart { .. } | Error::InvalidPort(_)
+            ));
+            assert!(
+                !format!("{error:?} {error}").contains(&secret),
+                "proxy leak"
+            );
+        }
+        let options = StreamOptions {
+            timeout: Some(Duration::MAX),
+            ..StreamOptions::default()
+        };
+        assert!(matches!(
+            NtripServerStream::new(&path, &options),
+            Err(Error::Io(_))
+        ));
+    }
+
+    #[test]
+    fn ntrips_answer_size_and_nul_boundaries() {
+        // C read cap is 32767 (src/stream.c:1755); formats module owns earlier refusal.
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(vec![b'x'; MAX_ANSWER - 1]);
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        assert_eq!(source.buffer.len(), MAX_ANSWER - 1);
+        script.lock().unwrap().incoming.push_back(vec![b'x']);
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.message().as_deref(), Some("response overflow"));
+        assert!(source.buffer.is_empty());
+        assert!(!script.lock().unwrap().socket);
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back([b"ERROR ".as_slice(), &[b'x'; 25]].concat());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script.lock().unwrap().incoming.push_back(vec![b'x']);
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Error);
+        assert_eq!(source.message().as_deref(), Some("ERROR - source refused"));
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"prefix\0OK\r\n".to_vec());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
     }
 }

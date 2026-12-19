@@ -22,12 +22,10 @@ use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream
 )]
 mod loopback;
 
-use loopback::{TIMEOUT, read_request};
+use loopback::{TIMEOUT, read_request, with_port_agent};
 
 /// Reconnect interval of the tests (start value, untested).
 const RECONNECT: Duration = Duration::from_millis(50);
-/// The agent text of C in the stored requests (`NTRIP_AGENT`, `src/stream.c` line 108).
-const C_AGENT: &str = "RTKLIB/EX_2.5.1";
 /// A stream is active this long after data moved (`TINTACT`, `src/stream.c` line 101).
 const ACTIVE_WINDOW: Duration = Duration::from_millis(200);
 
@@ -111,15 +109,6 @@ fn read_while(
 fn stored(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/reference");
     std::fs::read(path.join(name)).expect("stored C request")
-}
-
-/// The request of the stored C run with the agent text of the port (the one known
-/// difference of the request).
-fn with_port_agent(c_request: &[u8]) -> Vec<u8> {
-    let text = String::from_utf8(c_request.to_vec()).expect("text");
-    let port_agent = format!("rtklib2/{}", env!("CARGO_PKG_VERSION"));
-    assert!(text.contains(C_AGENT));
-    text.replace(C_AGENT, &port_agent).into_bytes()
 }
 
 #[test]
