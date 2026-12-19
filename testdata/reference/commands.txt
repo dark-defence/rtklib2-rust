@@ -7754,3 +7754,506 @@ C str2str readcmd (app/consapp/str2str/str2str.c:216-244) takes section 2 for pe
 input actions (427-429). periodic_cmd (src/streamsvr.c:468-480, 540-542) strips #100;
 strsendcmd (src/stream.c:3287-3288) sends OK and CR LF through TCP server output.
 This nonauthenticating test peer is not a full caster. It may send repeated OK.
+
+35. Legacy encoder reference runs
+
+Source and tools
+  Public inputs only. RTKLIB-EX v2.5.1, commit
+  62d4677ed8425a4e2748c6d390b500d1afb493fc. Builds, flags, absolute program
+  paths and platform: sections 10, 21, 22 and 33. Existing macOS ARM64 programs;
+  no rebuild in these runs. SHA-256 checked before and after each two-run set:
+    str2str  b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+    convbin  f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863
+    rnx2rtcm 4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f
+
+  Inputs unchanged from section 33:
+    testdata/raw/ubx_20080526.ubx, 262144 bytes
+      8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870
+    testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, 2034390 bytes
+      ba8b8c857f18cb25069b69268bad570f3655860e7a3fa4b27ac9db9c2ab5cad0
+    testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx, 1901070 bytes
+      f3c38e63e75ee58abdaf0b27eea80267d085864b1a4333042b4a250158ef31a8
+    testdata/rtcm/testglo.rtcm3, 57931 bytes
+      71fd42a954536dc001bea7f1e046233daaa1c8f056712571b43c33d010d5ce47
+  UBX/testglo source, BSD-2-Clause and Copyright (c) 2007-2020, T. Takasu:
+  sections 19 and 20. STR1 source, Geoscience Australia and IGS attribution,
+  CC BY 4.0 and both recorded GA license statements: section 8. No new input,
+  download or input change. Read-back u1 baseline: section 19.
+
+  Runs: 2026-12-19. Fresh public input copies and output folder per call.
+  File endpoints only. All 42 calls of each two-run set exited 0. No timeout or
+  partial output accepted. Each binary pair equal byte for byte; both RINEX
+  pairs equal after masking only columns 41..60 of PGM / RUN BY / DATE. Whole
+  frames checked: preamble, reserved bits, length, message, zero padding, CRC24Q.
+  Each individual GPS/GLO kind has its own direct C output, including 1001,
+  1003, 1009 and 1011, whose C decoders read only headers.
+
+Stored files
+  Paths below are in testdata/reference/. Sizes are bytes; SHA-256 includes
+  first-run runtime date in each stored .obs file.
+  legacy_str1_1001.rtcm3 11455 b41c7a7b434912a752846e40487427ae656e2cd4eeb86bbf52447fee16aeac02
+  legacy_str1_1002.rtcm3 14145 3e84239613adb968f65f02ecbfdaecbaeac6b1572185602ea3ef91f480c84d79
+  legacy_str1_1003.rtcm3 18708 885fe4eea621bbdce0932f41ca750ba293f592b6fc51241d7259834f2cf8b97f
+  legacy_str1_1004.rtcm3 22743 b7ccb0bdca342e0e705938663c89c6a3e6a443e84c9dbcb01151cce1fd63da4c
+  legacy_str1_1009.rtcm3 10696 e5be4f77e1a9922205b4f421a6a82c5014719e6b9e412464a570f9cd3a09e626
+  legacy_str1_1010.rtcm3 12830 374d3fa1dd254e8380e6e6662108967f76e60be895bd4c5d81c08c254377a954
+  legacy_str1_1011.rtcm3 16739 36d3fca1d35b2d9f0655ec4df539b87cc6a1de1014469acf10b4c4a0439d3951
+  legacy_str1_1012.rtcm3 20000 7c9732c3103c14c588fa924285522a6ee04227134b25d61300edf771f0464b35
+  legacy_str1_chain.rtcm3 127316 ec8c09a7e95daa48e55e51710240e070c6ac887424515e0578f3f2e3cb81b887
+  legacy_str1_dual.rtcm3 42768 e8ad34f659972ac030577203e5218c595cf10dc0edd59a603726a4f5c27a2a38
+  legacy_str1_dual_304.obs 255984 f02defe7f231243acbac51de49c690cf2a29643719079a20589b00a06c16a8fc
+  legacy_str1_gl1w_1004.rtcm3 22743 3019d50e6a01912fac22a544857baec0806653f25197e95f4ce848985233ed92
+  legacy_str1_mixed.rtcm3 327508 aa9fc21048eea85d49dfb967cbfccb292eb8c921dd0f76a6a201054f35b6d513
+  legacy_str1_rl2p_1012.rtcm3 20000 75024c4bebd8a92f3ecee1e1343d9191080376a09f6e1e88b4942d89dd891470
+  legacy_ubx_1001.rtcm3 22748 34945b765c0cd421c7847026574a21e4b1d5dfff5a103002c42e048368b5218d
+  legacy_ubx_1002.rtcm3 28072 548f354428523e99f39c9b6aa38383d8c068a091afa63da9d5abee01e4649b54
+  legacy_ubx_1003.rtcm3 37026 4a2b015ef5f1ead6727167990c5a7f86fc528f111e28c6195bbc1385a80f99e4
+  legacy_ubx_1004.rtcm3 45012 aac5ef574a6ea24e7c5ca12731a81830ca4bf6599c7bb37cf856acdae15a6337
+  legacy_ubx_1004_304.obs 128589 89ff8816d34d8be7028f02cd3e2f7537de7813fadb6a1a6e01ef815592d05561
+  legacy_ubx_mixed.rtcm3 42942 286d6f4cb64fb17e4ecf5bc35f7ececfa5923624b6fe0185bbf32b95887d79c3
+  legacy_ubx_station0_1004.rtcm3 45012 b63d5cb6fae98b201c66ed57e557b8d34c14c6b05f04bb29a4fbe2f06831972f
+
+Runs, order and clocks
+  Each legacy_ubx_1001/1002/1003/1004 file: station 611, 242 frames, 2662
+  ordered records (2178 GPS, 484 SBAS), 11 per epoch. Raw order retained, even
+  when SBAS lies between GPS records. SBAS 129/137 have wire PRN 49/57.
+  Source: 242 complete RXM-RAW frames, 842 RXM-SFRB, no bad UBX checksum;
+  152266 other bytes skipped. Final incomplete frame: 18 of 50 bytes at 262126.
+  No RAWX or dual-frequency measurement. Source GPS week 1481, GPST TOW
+  107964.999 through 108205.999 s, one-second grid. Every legacy header has
+  exact corresponding integer milliseconds. Sync 0 for each single-kind run.
+  str2str remains resident at EOF. Count all source RAW epochs and scheduled
+  messages, wait for complete flushed CRC-valid frames, then SIGINT only that
+  child PID and wait for exit 0. Deadline 30 s. -msg precedes -out; -d 50 is
+  status delay. No clock-scheduled station output.
+
+  Each legacy_str1 single-kind file: station 611, 120 frames, GPST
+  2026-10-27 00:00:00 through 00:59:30, 30-second grid, sync 0.
+  GPS kinds each have 1345 records, max 12/frame; GLO each 1127, max 11/frame.
+  Source has 6398 records. C drops 120 C56 records under its BeiDou PRN limit,
+  leaving 6278: G=1345 R=1127 E=920 J=720 C=2046 I=120. Legacy GPS ignores
+  non-GPS/SBAS; legacy GLO ignores non-GLO. No 31-record cap reached; no eligible
+  record lost at cap. No empty frame in new individual, chain or mixed runs.
+  rnx2rtcm reads whole copied observation/nav files; no -ts.
+
+  legacy_str1_chain: requested 1001,1002,1003,1004,1009,1010,1011,1012 in this
+  order each epoch; 960 frames. First seven sync 1, final 1012 sync 0.
+  legacy_str1_mixed: requested 1077,1001,1004,1077,1087,1009,1012,1087 on one
+  common C state; 1154 frames: 434 of 1077, 240 of 1087, 120 each of the four
+  requested legacy kinds. GPS MSM requests split in 97 source epochs. Each
+  epoch's last GLO MSM frame sync 0; all preceding frames sync 1. IODS source
+  epoch index 1..120 modulo 8, including repeated MSM requests. Legacy leaves
+  it unchanged. No active-64 C oracle.
+
+  legacy_ubx_mixed: requested 1077,1004(10), station 611. C interval rule is
+  fmod(TOW+DTTOL,10)<=2*DTTOL, DTTOL=.025 s for this build
+  (src/streamsvr.c:59-62; src/rtklib.h:257-260). 266 frames: 242 MSM7 plus
+  24 legacy 1004. At scheduled epochs MSM sync 1 then legacy sync 0; at other
+  epochs MSM sync 0. First legacy is zero-based frame 6 at TOW 107969999 ms.
+  Five earlier epochs had MSM only; same-epoch MSM immediately precedes it.
+  G18 raw LLI bit 0 clear throughout this prefix. First MSM TOW 107964999 ms.
+  G18 first legacy fields: PRN=18, code1=0, P0=14399867, phase0=-11723,
+  lock0=5, ambiguity=67, CNR0=196, code2=0, difference=-8192,
+  phase1=-524288, lock1=0, CNR1=0. Same-epoch MSM cell satellite 18/signal 2:
+  fineP=-151296, fineL=-647101, lock263, half=0, CNR=784, fineRate=-1010.
+  A fresh separate legacy lock map would give first legacy lock0=0. This
+  delayed positive witness distinguishes shared starts from same-epoch calls.
+
+Source slots, channels and options
+  C readrnxobs/decode_obsdata, sortobs, then rnx2rtcm epoch grouping.
+  RINEX3 slot projection follows set_index priority, first tie, extra codes in
+  header order, NFREQ=4/NEXOBS=3 (src/rinex.c:990-1048). Code stored only when
+  the C pseudorange branch runs, including nonzero field LLI with blank value
+  (914-925). D/SNR cross float storage first. Raw-only signals never fill holes.
+  Default projected source code counts, slots 0..6:
+    GPS  1319 1239 800 0 1239 1280 614
+    GLO  1104 1006 315 0 1046 954 0
+  Default maps: GPS 1C/2W/5Q/none/1W/2L/1L; GLO
+  1C/2C/3Q/none/1P/2P/none. No measured GPS/GLO raw-only code in default
+  input; empty primary slots stay empty. UBX has slot0=1C on all 2662 records,
+  no extra slots; 2 absent L0; slot1 P/L/SNR/code all absent. Original UBX slot0
+  has 4 slips and 31 half flags; legacy has no half-cycle bit.
+
+  Default source primary blanks (zero is absent), per satellite record:
+    family slot   P    L    D   SNR  code   LLI bit0 set
+    GPS    0     26   93   26   26    26       6
+    GPS    1    106  107  106  106   106       7
+    GLO    0     23   46   23   23    23       9
+    GLO    1    121  140  121  121   121      11
+  Every eligible legacy record still counted, even with no primary values.
+  27 STR1 GPS/GLO records have both primary slots empty and extra values;
+  no eligible record has all seven slots empty.
+  Both lock slots updated on every eligible record, including L1-only kinds.
+  Nonzero output lock0/lock1 counts: default 1004 1328/1324; default 1012
+  1108/1108. Indicator127 occurs: 1004 878/877; 1012 701/717.
+
+  450 source GLO ephemerides, all retained by C sort/unique. Sort tof, toe,
+  satellite; last entry per PRN seeds encoder. Every observed GLO record finds
+  matching ephemeris; 1127 eph hits, 0 table-only, 0 unknown. Source header has
+  8 channel entries, all agree with nav. Output channels: R01=1 R02=-4 R03=5
+  R09=-2 R14=-7 R15=0 R16=-1 R17=4 R18=-3 R19=3 R24=2. No positive channel
+  above 6, invalid channel or eph/table conflict observed.
+
+  legacy_str1_gl1w_1004 adds -rnxopt '-GL1W'. GPS slot0 becomes 1W; slots
+  1/2/4 are 2W/5Q/2L. Other L1 codes rejected by explicit priority; default
+  remains unchanged. 1239 L1 class1 records with nonzero P and absent phase;
+  106 blank slot0. Source header has C1W/S1W, no L1W. No invented L1W phase.
+  legacy_str1_rl2p_1012 adds -rnxopt '-RL2P'. GLO slot1 becomes 2P;
+  slot4=1P, 2C rejected. 954 L2 class1 records, 946 with valid P1 difference
+  and phase; 173 slot1 blanks. No changed measurement text.
+
+  New C classes: default 1004 L1=0 (1345), L2=3 (1239), L2=0 (106);
+  default 1012 L1/L2=0 (1127). Reused section-28 code_options control has
+  1542 nonzero GLO L1 class records; it remains a field control with its
+  recorded input/clock limits. Each old control has 514 frames per kind and
+  514 empty other-family frames. It is not a new whole-byte encoder replay.
+
+Read-back and source preservation
+  legacy_ubx_station0_1004 uses same UBX command with -sta 0. Only station
+  bits and CRC differ from station 611. Prefix exact recorded 1005 at testglo
+  bytes 58..82: 25 bytes, station 0, all 19 original copies equal, SHA-256
+  436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446.
+  No coordinate re-encoding. convbin input named input.rtcm3 in own folder.
+  -tr 2008/05/26 05:59:24 fixes week. -hp 1000/2000/3000 avoids header SPP;
+  -y S excludes SBAS. 1005 supplies final recorded XYZ. No position-accuracy
+  claim. Read-back: 242 epochs, 2178 GPS records, 2176 nonblank phase fields,
+  2178 P and SNR, no D. 6534 numeric/blank tokens checked from wire, plus LLI:
+  15 phase fields have LLI1, including flags on missing phase and slip carry.
+
+  legacy_str1_dual requests 1005,1004,1012, station 611: 241 frames, one 1005
+  then ordered GPS/GLO pairs. -tr 2026/10/27 00:00:00 fixes date. Same -hp,
+  -y S, 3.04 and output flags. 120 epochs, 1345 GPS+1127 GLO records.
+  14832 numeric/blank tokens checked from wire, plus LLI; nonblank P=4646,
+  phase=4536, SNR=4668; 74 phase LLI1 fields. 22 GLO L2 source P/L pairs
+  are invalid because P0 absent. Their CNR remains; no silent record exclusion.
+  Final convbin status O=242 or O=120, all other counters zero; no nav record,
+  empty output.nav removed. Full logs stay outside Git.
+
+  Read-back values reconstructed from defined C wire fields: P0 step and
+  ambiguity, valid P1 difference, phase plus C adjcp, lock and convbin slip carry,
+  CNR. Sources: src/rtcm3.c:235-248,429-449,731-753;
+  src/convrnx.c:1000-1018. Exact token equality; no numerical tolerance here.
+  Source-preservation checks below are separate and only for valid ordinary
+  fields. Original flags need not survive; matched C flags stay exact.
+
+  Measured max P error vs stored u1 or STR1: 0.010000001639127731 m.
+  Max phase circular error modulo 1500 cycles: u1 0.0020000040531158447;
+  STR1 GPS L1 0.0010000169277191162, GPS L2 0.0010000020265579224,
+  GLO L1/L2 0.0010000020265579224. SNR maxima: u1 0, STR1 .125 dB-Hz.
+  Against exact UBX binary source: P .00998549535870552 m, phase
+  .001791238784790039 cycle. Source/read-back epoch milliseconds equal.
+  No claim of absolute carrier-phase truth; C preserves modulo 1500 cycles.
+
+  Bounds: P0/P1 .01 m half step plus print terms, not two .01 terms for P1.
+  With two F14.3 files use .011 m plus E_P. Exact binary source uses .0105 m
+  plus E_P. Phase circular distance to nearest multiple of 1500: at most
+  .00025/lambda cycles plus E_L and .001 cycle for two prints (.0005 for one).
+  CNR bound .125 dB-Hz plus same print terms; add actual f32 conversion only
+  against input that did not already cross C float storage. lambda is CLIGHT
+  divided by family carrier frequency. eps=f64::EPSILON,
+  gamma(n)=n*eps/(1-n*eps), U=299792.458 m GPS or 599584.916 m GLO:
+    E_P=gamma(32)*(abs(P)+abs(P0c)+U+1 metre)
+    E_L=gamma(64)*(abs(L)+abs(P0c)/lambda+1500 cycles+1 cycle)
+  P0c is reconstructed quantized P0. Use both reconstruction path magnitudes.
+  Every compared P/L finite and magnitude below 1e9 in printed units. These
+  bounds cover normal finite arithmetic, not overflow, sentinel or wire wrap.
+  Time half step .0005 s plus print terms; two seven-decimal prints add 1e-7 s.
+  Sources: src/rtcm3e.c:259-285,307-336; src/rtcm3.c:429-449,731-753;
+  CLIGHT/frequency constants src/rtklib.h:89,103-113; RINEX F14.3 writer
+  src/rinex.c:2357-2371. No trigonometry, pow/log or SPP enters encoded field
+  or decoded read-back arithmetic.
+
+Wire and text templates
+  Frame: D3, reserved6=0, payload_length10 in bytes, payload, CRC24Q24.
+  Payload header: message12 station12 time30(GPS) or27(GLO), sync1 count5
+  smooth1 interval3. GPS time is GPST TOW milliseconds. GLO is UTC+3 hours
+  TOD milliseconds from same source epoch. Smoothing/interval always 0.
+  Record starts PRN6 code1(1), plus GLO FCN+7(5). P0 unsigned24(GPS) or25
+  (GLO), .02 m; phase0 signed20, .0005 m relative to P0c; lock0 unsigned7
+  C indicator. Extended kinds add ambiguity unsigned8(GPS) or7(GLO), units U,
+  then CNR0 unsigned8 at .25 dB-Hz. Dual kinds add code2 unsigned2,
+  P1-P0c signed14 at .02 m, phase1 signed20 at .0005 m, lock1 unsigned7;
+  extended dual adds CNR1 unsigned8. Record widths 1001/1002/1003/1004:
+  58/74/101/125; 1009/1010/1011/1012:64/79/107/130 bits. Byte-end pad zero.
+  Invalid signed phase=-524288; invalid P1 difference=-8192. Lock indicator
+  follows bands 24,72,168,360,744,937 s and saturates127; integer seconds truncate.
+  Code1 GPS0=C/A,1=P(Y); GLO0=C/A,1=P. GPS code2:0=C/A or L2C,1=P(Y),
+  2=cross-correlated P(Y),3=correlated P/Y; GLO0=C/A,1=P. Default code values
+  also map to0 as src/rtcm3e.c:193-237. No D or half-cycle field.
+
+  RINEX3.04 header uses columns 61..80 as labels. SYS / # / OBS TYPES gives
+  each system's ordered fields. Epoch line: > YYYY MM DD hh mm ss.sssssss
+  flag satellite_count; time GPST. Data line: satellite ID3 then each field
+  numeric14 with .3 decimals, LLI1, strength/std1. Blank numeric is missing;
+  C pseudorange metres, L phase cycles, S dB-Hz. LLI is phase lock flag, not
+  source half-cycle proof. No D fields in these two read-backs. Writer applies
+  fmod(value,1e9); compare normalization explicitly for larger input values.
+
+Measured branches and limits
+  Every defined legacy source field matched C in all 19 binary files, 357748
+  field comparisons; header/time/count/order/padding/CRC checked separately.
+  Defaults contain missing P/L/SNR, GPS/SBAS records, GLO physical channels,
+  source slips, positive/saturated locks and both sync values. All chosen source
+  values finite. Source-arithmetic census with separate f64 operations gives
+  P0 scaled half ties GPS 3/GLO 2; C has same rounded field integers. This is
+  derived source classification, not an instrumented C intermediate trace.
+  CNR half ties: GPS 9/3 and GLO 5/1 for slots0/1 after f32 cast. No phase half tie,
+  phase fold, negative fmod argument, exact163.82 or outside-threshold P1 case
+  observed. Default valid differences: GPS1239, GLO984; invalid106/143.
+  -RL2P valid differences953; 946 also valid phase. Source missing P0 and
+  present L2 explains invalid controls. Rounding evidence does not imply every
+  exact binary boundary occurs on received data.
+  Unobserved: first 31 truncation, eligible all-slots-empty record, unknown/table
+  GLO fallback/conflict/above 6 channel, GLO P0 without code, GPS code classes1/2
+  on L2, reverse/fractional lock time, source code replacement in same slot,
+  empty requested family in new whole-byte oracles, integer overflow, CNR low-bit
+  wrap, negative range, nonfinite input and phase/fmod endpoints. Section28
+  controls retain their separately recorded empty-family/absent-code evidence.
+  No new derivative assigned to hide unobserved cases. These byte oracles are
+  defined C output, never Rust-generated expected frames.
+
+Reproduce
+  Set <tree> to absolute product checkout, <bin> to approved main checkout's
+  absolute reference/bin, and <out> to a fresh absolute outside-tree folder.
+  Script below gives all argv/cwd, bounded stop, expected count and compare rules.
+  It writes full stdout/stderr per C call and runs.json/outputs.json in scratch.
+  Last argument selects existing stored files for comparison. Missing files are
+  created there only when explicitly preparing a fresh output set.
+  Source census: decode public RAW using src/rcv/ublox.c:302-375; project STR1
+  with rules above; parse all fields with templates above and source histories.
+  Compare complete request order, code classes, primary/extra/raw-only counts,
+  missing P/L/SNR/LLI, GLO source, cap/skips, sync, locks, folds and thresholds.
+  For read-back compare both C runs with only permitted runtime mask, then
+  reconstruct every wire token/LLI and apply stated source-preservation bounds.
+  Public Rust adapters use shared rtcm3_encoding::ubx_epochs/rinex_epochs and
+  seed_str1_channels; overrides change explicit priority only. No expected
+  output byte supplies source observation, slot, channel or clock.
+    sed -n '/^    # legacy replay begin$/,/^    # legacy replay end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/replay_legacy.py
+    python3 -B -I <out>/replay_legacy.py <tree> <bin> <out>/replay <tree>/testdata/reference
+    # legacy replay begin
+    from pathlib import Path
+    from collections import Counter
+    import hashlib
+    import json
+    import math
+    import signal
+    import struct
+    import subprocess
+    import sys
+    import time
+
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+
+    def crc24q(data):
+        value = 0
+        for byte in data:
+            value ^= byte << 16
+            for _ in range(8):
+                value <<= 1
+                if value & 0x1000000:
+                    value ^= 0x1864CFB
+        return value & 0xffffff
+
+
+    def frames(data, partial=False):
+        result = []
+        at = 0
+        while at < len(data):
+            assert data[at] == 0xd3, ('preamble', at)
+            if at + 3 > len(data):
+                assert partial
+                return None
+            assert data[at + 1] & 0xfc == 0, ('reserved', at)
+            size = 6 + ((data[at + 1] & 3) << 8) + data[at + 2]
+            if at + size > len(data):
+                assert partial
+                return None
+            frame = data[at:at + size]
+            assert crc24q(frame[:-3]) == int.from_bytes(frame[-3:], 'big'), ('crc', at)
+            result.append(frame)
+            at += size
+        return result
+
+
+    def bits(data, at, width):
+        return (int.from_bytes(data, 'big') >> (len(data) * 8 - at - width)) & ((1 << width) - 1)
+
+
+    def raw_epochs(data):
+        result = []
+        counts = Counter()
+        at = 0
+        skipped = 0
+        while at < len(data):
+            sync = data.find(b'\xb5\x62', at)
+            if sync < 0:
+                skipped += len(data) - at
+                at = len(data)
+                break
+            skipped += sync - at
+            at = sync
+            if at + 6 > len(data):
+                break
+            size = 8 + int.from_bytes(data[at + 4:at + 6], 'little')
+            if at + size > len(data):
+                break
+            frame = data[at:at + size]
+            a = b = 0
+            for byte in frame[2:-2]:
+                a = (a + byte) & 255
+                b = (b + a) & 255
+            assert frame[-2:] == bytes([a, b]), ('UBX checksum', at)
+            key = '%02x-%02x' % (frame[2], frame[3])
+            counts[key] += 1
+            if key == '02-10':
+                p = frame[6:-2]
+                tow, week, nsat = struct.unpack_from('<IHB', p)
+                assert week and len(p) == 8 + nsat * 24
+                records = []
+                for index in range(nsat):
+                    L, P, D, prn, quality, snr, lli = struct.unpack_from('<ddfBBbB', p, 8 + 24 * index)
+                    assert 1 <= prn <= 32 or 120 <= prn <= 158
+                    records.append({'sat': ('S' if prn >= 120 else 'G') + str(prn).zfill(2),
+                                    'slots': [{'code': '1C', 'P': P, 'L': L, 'D': D, 'S': float(snr), 'LLI': lli}] +
+                                             [{'code': '', 'P': 0., 'L': 0., 'D': 0., 'S': 0., 'LLI': 0} for _ in range(6)]})
+                result.append({'week': week, 'tow': tow * .001, 'records': records})
+            at += size
+        assert len(result) == 242
+        return result, {'frame_types': dict(counts), 'skipped_bytes': skipped, 'incomplete_offset': at, 'incomplete_bytes': len(data) - at}
+
+
+    def masked(data):
+        return b''.join(line[:40] + b' ' * 20 + line[60:] if b'PGM / RUN BY / DATE' in line else line
+                        for line in data.splitlines(keepends=True))
+
+
+    def replay(root, binary, scratch, stored):
+        assert all(path.is_absolute() for path in (root, binary, scratch, stored))
+        scratch.mkdir(parents=True, exist_ok=False)
+        stored.mkdir(parents=True, exist_ok=True)
+        expected = {'str2str': 'b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd',
+                    'convbin': 'f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863',
+                    'rnx2rtcm': '4ba4f229ce2aa68ac828b55eff96add5f7ab5ff665dca49dd38b7f0a5200e25f'}
+        for name, digest in expected.items():
+            assert sha((binary / name).read_bytes()) == digest, ('program hash', name)
+        raw = (root / 'testdata/raw/ubx_20080526.ubx').read_bytes()
+        obs = (root / 'testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx').read_bytes()
+        nav = (root / 'testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx').read_bytes()
+        source_epochs, source_counts = raw_epochs(raw)
+        (scratch / 'ubx_source.json').write_text(json.dumps({'counts': source_counts, 'epochs': source_epochs}, indent=2) + '\n')
+        scheduled = [epoch for epoch in source_epochs if math.fmod(epoch['tow'] + .025, 10.) <= .05]
+        original = (root / 'testdata/rtcm/testglo.rtcm3').read_bytes()
+        station = original[58:83]
+        assert len(frames(station)) == 1 and bits(station, 24, 12) == 1005
+        assert original.count(station) == 19
+        assert bits(station, 36, 12) == 0 and sha(station) == '436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446'
+        runs = []
+        outputs = {}
+
+        def one(label, tool, args, inputs, count=None):
+            folder = scratch / label
+            folder.mkdir()
+            for name, data in inputs.items():
+                (folder / name).write_bytes(data)
+            argv = [str(binary / tool)] + [str(value).replace('{run}', str(folder)) for value in args]
+            start = time.monotonic()
+            with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
+                process = subprocess.Popen(argv, cwd=folder, stdout=stdout, stderr=stderr)
+                try:
+                    if tool == 'str2str':
+                        end = start + 30
+                        while time.monotonic() < end:
+                            path = folder / 'output.rtcm3'
+                            found = frames(path.read_bytes(), partial=True) if path.exists() else None
+                            assert found is None or len(found) <= count, ('too many frames', label)
+                            if found is not None and len(found) == count:
+                                break
+                            assert process.poll() is None, ('early process exit', label)
+                            time.sleep(.025)
+                        else:
+                            raise RuntimeError(('frame deadline', label))
+                        process.send_signal(signal.SIGINT)
+                    assert process.wait(timeout=30) == 0, ('exit', label, process.returncode)
+                finally:
+                    if process.poll() is None:
+                        process.send_signal(signal.SIGINT)
+                        process.wait(timeout=10)
+            elapsed = time.monotonic() - start
+            output = folder / ('output.obs' if tool == 'convbin' else 'output.rtcm3')
+            data = output.read_bytes()
+            decoded = None if tool == 'convbin' else frames(data)
+            if count is not None:
+                assert len(decoded) == count, ('frame count', label, len(decoded), count)
+            actual = sorted(path.name for path in folder.iterdir())
+            assert actual == sorted([*inputs, output.name, 'stdout.log', 'stderr.log']), ('unexpected file', label, actual)
+            logs = {name: (folder / name).read_bytes() for name in ('stdout.log', 'stderr.log')}
+            runs.append({'command': argv, 'cwd': str(folder), 'exit': process.returncode,
+                         'seconds': elapsed, 'files': actual, 'output_bytes': len(data), 'sha256': sha(data),
+                         'frames': len(decoded) if decoded is not None else None,
+                         'frame_types': dict(Counter(str(bits(frame, 24, 12)) for frame in decoded)) if decoded is not None else None,
+                         'log_sha256': {name: sha(value) for name, value in logs.items()}})
+            (scratch / 'runs.json').write_text(json.dumps(runs, indent=2) + '\n')
+            print(json.dumps({'case': label, 'exit': process.returncode, 'seconds': elapsed, 'bytes': len(data), 'frames': len(decoded) if decoded is not None else None}), flush=True)
+            return data
+
+        def ubx(attempt, label, messages, station_id=611):
+            count = len(source_epochs) + len(scheduled) if '(' in messages else len(source_epochs)
+            return one(f'{label}_{attempt}', 'str2str',
+                       ['-in', 'file://{run}/input.ubx#ubx', '-msg', messages,
+                        '-out', 'file://{run}/output.rtcm3#rtcm3', '-sta', station_id, '-d', 50], {'input.ubx': raw}, count)
+
+        def rinex(attempt, label, messages, count, option=None):
+            args = ['-sta', 611, '-typ', messages, '-out', '{run}/output.rtcm3']
+            if option:
+                args += ['-rnxopt', option]
+            args += ['{run}/input.rnx', '{run}/input.nav']
+            return one(f'{label}_{attempt}', 'rnx2rtcm', args, {'input.rnx': obs, 'input.nav': nav}, count)
+
+        def readback(attempt, label, data, date, epoch):
+            return one(f'{label}_{attempt}', 'convbin',
+                       ['-r', 'rtcm3', '-tr', date, epoch, '-v', '3.04', '-od', '-os', '-oi',
+                        '-y', 'S', '-hp', '1000/2000/3000', '-o', '{run}/output.obs', '-n', '{run}/output.nav', 'input.rtcm3'],
+                       {'input.rtcm3': data})
+
+        for attempt in ('a', 'b'):
+            for kind in (1001, 1002, 1003, 1004):
+                name = f'legacy_ubx_{kind}'
+                outputs[name + '.rtcm3', attempt] = ubx(attempt, name, str(kind))
+            for kind in (1001, 1002, 1003, 1004, 1009, 1010, 1011, 1012):
+                name = f'legacy_str1_{kind}'
+                outputs[name + '.rtcm3', attempt] = rinex(attempt, name, str(kind), 120)
+            outputs['legacy_str1_chain.rtcm3', attempt] = rinex(attempt, 'legacy_str1_chain', '1001,1002,1003,1004,1009,1010,1011,1012', 960)
+            outputs['legacy_str1_mixed.rtcm3', attempt] = rinex(attempt, 'legacy_str1_mixed', '1077,1001,1004,1077,1087,1009,1012,1087', 1154)
+            outputs['legacy_ubx_mixed.rtcm3', attempt] = ubx(attempt, 'legacy_ubx_mixed', '1077,1004(10)')
+            outputs['legacy_str1_gl1w_1004.rtcm3', attempt] = rinex(attempt, 'legacy_str1_gl1w_1004', '1004', 120, '-GL1W')
+            outputs['legacy_str1_rl2p_1012.rtcm3', attempt] = rinex(attempt, 'legacy_str1_rl2p_1012', '1012', 120, '-RL2P')
+            outputs['legacy_ubx_station0_1004.rtcm3', attempt] = ubx(attempt, 'legacy_ubx_station0_1004', '1004', 0)
+            outputs['legacy_ubx_1004_304.obs', attempt] = readback(attempt, 'legacy_ubx_readback', station + outputs['legacy_ubx_station0_1004.rtcm3', attempt], '2008/05/26', '05:59:24')
+            outputs['legacy_str1_dual.rtcm3', attempt] = rinex(attempt, 'legacy_str1_dual', '1005,1004,1012', 241)
+            outputs['legacy_str1_dual_304.obs', attempt] = readback(attempt, 'legacy_str1_readback', outputs['legacy_str1_dual.rtcm3', attempt], '2026/10/27', '00:00:00')
+        summary = []
+        for name in sorted({name for name, attempt in outputs}):
+            a, b = outputs[name, 'a'], outputs[name, 'b']
+            assert (masked(a) == masked(b)) if name.endswith('.obs') else a == b, ('replay mismatch', name)
+            destination = stored / name
+            if destination.exists():
+                prior = destination.read_bytes()
+                assert (masked(a) == masked(prior)) if name.endswith('.obs') else a == prior
+            else:
+                with destination.open('xb') as stream:
+                    stream.write(a)
+            summary.append({'path': name, 'bytes': len(a), 'sha256': sha(a), 'pair_equal': True,
+                            'mask_runtime': name.endswith('.obs')})
+        for name, digest in expected.items():
+            assert sha((binary / name).read_bytes()) == digest, ('program changed', name)
+        (scratch / 'outputs.json').write_text(json.dumps(summary, indent=2) + '\n')
+        assert len(runs) == 42 and len(summary) == 21
+        print(json.dumps({'result': 'PASS', 'calls': len(runs), 'pairs': len(summary), 'scheduled_legacy_epochs': len(scheduled), 'total_C_seconds': sum(row['seconds'] for row in runs)}), flush=True)
+
+
+    if __name__ == '__main__':
+        replay(*map(Path, sys.argv[1:]))
+    # legacy replay end
