@@ -3,10 +3,10 @@
 use crate::common;
 use rtklib2_core::obs::{CodeSelection, ObsEpoch};
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::signal::Code;
+use rtklib2_core::signal::{Code, CodeOptions};
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
-use rtklib2_formats::rtcm3::Rtcm3Encoder;
+use rtklib2_formats::rtcm3::{Rtcm3Encoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::decoder::UbxDecoder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,7 +61,7 @@ fn header_types(text: &str) -> BTreeMap<System, Vec<String>> {
 
 /// C `set_index` (`src/rinex.c:990-1048`): priority first, first tie, then extra codes
 /// in header order. Uses core code tables, not encoder tables or expected MSM bytes.
-fn source_slots(system: System, types: &[String]) -> BTreeMap<Code, usize> {
+fn source_slots(system: System, types: &[String], options: &CodeOptions) -> BTreeMap<Code, usize> {
     let codes: Vec<_> = types
         .iter()
         .filter_map(|name| Code::from_rinex(&name[1..]))
@@ -71,7 +71,7 @@ fn source_slots(system: System, types: &[String]) -> BTreeMap<Code, usize> {
         let mut best = None;
         let mut priority = 0;
         for &code in &codes {
-            let rank = code.priority(system).unwrap_or(0);
+            let rank = code.priority_with(system, options).unwrap_or(0);
             if code.frequency_index(system) == Some(slot) && rank > priority {
                 best = Some(code);
                 priority = rank;
@@ -82,9 +82,9 @@ fn source_slots(system: System, types: &[String]) -> BTreeMap<Code, usize> {
         }
     }
     for slot in CodeSelection::FREQUENCY_INDEXES..CodeSelection::FREQUENCY_INDEXES + EXTRA {
-        let next = codes
-            .iter()
-            .find(|code| !slots.contains_key(code) && code.priority(system).unwrap_or(0) > 0);
+        let next = codes.iter().find(|code| {
+            !slots.contains_key(code) && code.priority_with(system, options).unwrap_or(0) > 0
+        });
         if let Some(&code) = next {
             slots.insert(code, slot);
         } else {
@@ -94,13 +94,19 @@ fn source_slots(system: System, types: &[String]) -> BTreeMap<Code, usize> {
     slots
 }
 
-/// Blank pseudorange with nonzero field LLI still sets C code (`src/rinex.c:914-917`).
-/// Reads flag byte only; existing reader owns numeric fields.
-fn coded_blank_flags(
+#[derive(Default)]
+struct SourceFlags {
+    coded: BTreeSet<Code>,
+    phase: BTreeSet<Code>,
+}
+
+/// Blank pseudorange with field LLI still sets C code (`src/rinex.c:914-921`).
+/// Reads C/L flag bytes only; existing RINEX reader owns every numeric value.
+fn source_flags(
     text: &str,
     types: &BTreeMap<System, Vec<String>>,
-) -> Vec<BTreeMap<Satellite, BTreeSet<Code>>> {
-    let mut epochs: Vec<BTreeMap<Satellite, BTreeSet<Code>>> = Vec::new();
+) -> Vec<BTreeMap<Satellite, SourceFlags>> {
+    let mut epochs: Vec<BTreeMap<Satellite, SourceFlags>> = Vec::new();
     for line in text
         .lines()
         .skip_while(|line| !line.contains("END OF HEADER"))
@@ -122,19 +128,24 @@ fn coded_blank_flags(
         for (i, name) in types
             .iter()
             .enumerate()
-            .filter(|(_, name)| name.starts_with('C'))
+            .filter(|(_, name)| name.starts_with(['C', 'L']))
         {
             if line
                 .as_bytes()
                 .get(SATELLITE_WIDTH + i * VALUE_WIDTH + LLI_COLUMN)
-                .is_some_and(|&lli| lli.is_ascii_digit() && lli != b'0')
+                .is_some_and(|&lli| lli.is_ascii_digit() && (lli - b'0') & 3 != 0)
             {
-                epochs
+                let flags = epochs
                     .last_mut()
                     .expect("MS source epoch")
                     .entry(sat)
-                    .or_default()
-                    .insert(Code::from_rinex(&name[1..]).expect("MS source code"));
+                    .or_default();
+                let code = Code::from_rinex(&name[1..]).expect("MS source code");
+                if name.starts_with('C') {
+                    flags.coded.insert(code);
+                } else {
+                    flags.phase.insert(code);
+                }
             }
         }
     }
@@ -144,12 +155,17 @@ fn coded_blank_flags(
 /// C `readrnxobs`/`decode_obsdata`, then `sortobs` and epoch grouping in `rnx2rtcm`.
 /// Keeps raw records. Only final C-coded source slots get provenance.
 pub fn rinex_epochs(relative: &str) -> Vec<ObsEpoch> {
+    rinex_epochs_with_options(relative, &CodeOptions::default())
+}
+
+/// Source projection with explicit C code priorities; default path stays unchanged.
+pub fn rinex_epochs_with_options(relative: &str, options: &CodeOptions) -> Vec<ObsEpoch> {
     let text = std::fs::read_to_string(common::testdata(relative)).expect("MS source RINEX");
     let types = header_types(&text);
-    let flags = coded_blank_flags(&text, &types);
+    let flags = source_flags(&text, &types);
     let slots: BTreeMap<_, _> = types
         .iter()
-        .map(|(&system, types)| (system, source_slots(system, types)))
+        .map(|(&system, types)| (system, source_slots(system, types, options)))
         .collect();
     let mut source = read_obs_file(common::testdata(relative)).expect("MS source RINEX values");
     assert_eq!(source.version, 3.04, "MS projection is RINEX 3.04");
@@ -161,13 +177,48 @@ pub fn rinex_epochs(relative: &str) -> Vec<ObsEpoch> {
                 let coded = signal.pseudorange.is_some_and(|p| p != 0.0)
                     || flags
                         .get(&record.satellite)
-                        .is_some_and(|codes| codes.contains(&signal.code));
+                        .is_some_and(|flags| flags.coded.contains(&signal.code));
                 signal.source_slot = coded
                     .then(|| slots[&record.satellite.system()].get(&signal.code).copied())
                     .flatten();
                 signal.doppler = signal.doppler.map(|d| f64::from(d as f32));
                 signal.snr = signal.snr.map(|s| f64::from(s as f32));
                 signal.lli &= 3;
+            }
+            if *options != CodeOptions::default()
+                && !record.signals.is_empty()
+                && record
+                    .signals
+                    .iter()
+                    .all(|signal| signal.source_slot.is_none())
+            {
+                let allowed = &slots[&record.satellite.system()];
+                assert!(
+                    record
+                        .signals
+                        .iter()
+                        .filter(|signal| allowed.contains_key(&signal.code))
+                        .all(|signal| {
+                            [signal.pseudorange, signal.phase, signal.doppler, signal.snr]
+                                .into_iter()
+                                .all(|v| v.is_none_or(|v| v == 0.0))
+                                && signal.lli == 0
+                        }),
+                    "MS override empty C slots lose no eligible value"
+                );
+                assert!(
+                    flags.get(&record.satellite).is_none_or(|flags| {
+                        flags
+                            .coded
+                            .iter()
+                            .chain(&flags.phase)
+                            .all(|code| !allowed.contains_key(code))
+                    }),
+                    "MS override empty C slots lose no eligible LLI"
+                );
+                // C keeps satellite after rejecting all slot positions. Derived option
+                // input omits rejected raw signals (`src/rinex.c:842-850,914-931`).
+                record.signals.clear();
             }
         }
     }
@@ -176,7 +227,7 @@ pub fn rinex_epochs(relative: &str) -> Vec<ObsEpoch> {
 
 /// Last retained GLONASS ephemeris in C tof/toe/satellite order wins
 /// (`src/rtkcmn.c:3008-3033`, `util/rnx2rtcm/rnx2rtcm.c:219-227`).
-pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
+pub fn str1_glonass_ephemerides() -> Vec<rtklib2_core::ephemeris::GlonassEphemeris> {
     let nav = read_nav_file(common::testdata(STR1_NAV)).expect("MS source navigation");
     let mut glonass = nav.glonass_ephemerides().to_vec();
     assert_eq!(glonass.len(), 450, "MS source GLONASS records");
@@ -187,7 +238,11 @@ pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
             ephemeris.satellite,
         )
     });
-    for ephemeris in glonass {
+    glonass
+}
+
+pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
+    for ephemeris in str1_glonass_ephemerides() {
         encoder.set_glonass_ephemeris(ephemeris);
     }
 }
@@ -221,6 +276,14 @@ impl Fields<'_> {
         }
         value
     }
+    fn signed(&mut self, width: usize) -> i32 {
+        let raw = self.unsigned(width);
+        if raw & (1 << (width - 1)) != 0 {
+            (raw | (u32::MAX << width)) as i32
+        } else {
+            raw as i32
+        }
+    }
     fn arrays(&mut self, count: usize, widths: &[(usize, bool)]) -> Vec<Vec<Option<i32>>> {
         let mut values = vec![vec![None; widths.len()]; count];
         for (field, &(width, signed)) in widths
@@ -229,15 +292,113 @@ impl Fields<'_> {
             .filter(|(_, (width, _))| *width != 0)
         {
             for record in &mut values {
-                let raw = self.unsigned(width);
-                record[field] = Some(if signed && raw & (1 << (width - 1)) != 0 {
-                    (raw | (u32::MAX << width)) as i32
+                record[field] = Some(if signed {
+                    self.signed(width)
                 } else {
-                    raw as i32
+                    self.unsigned(width) as i32
                 });
             }
         }
         values
+    }
+}
+
+/// Independent legacy wire fields (`src/rtcm3e.c:339-525,629-790`). Stored integers
+/// distinguish absent layout fields from invalid encoded values. Record order stays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyFields {
+    pub number: u16,
+    pub station: u32,
+    pub time: u32,
+    pub sync: bool,
+    pub smoothing: u32,
+    pub interval: u32,
+    pub records: Vec<LegacySatellite>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacySatellite {
+    pub prn: u32,
+    pub code: u32,
+    pub fcn: Option<u32>,
+    pub pseudorange: u32,
+    pub phase: i32,
+    pub lock: u32,
+    pub ambiguity: Option<u32>,
+    pub cnr: Option<u32>,
+    pub l2: Option<LegacyL2>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyL2 {
+    pub code: u32,
+    pub difference: i32,
+    pub phase: i32,
+    pub lock: u32,
+    pub cnr: Option<u32>,
+}
+
+pub fn legacy_fields(frame: &Rtcm3Frame) -> LegacyFields {
+    let bytes = frame.to_bytes();
+    let (checked, reader) = common::read_rtcm3_frames(&bytes, 13);
+    assert_eq!(checked.len(), 1, "LF complete CRC frame");
+    assert_eq!(reader.stats().bad_crc, 0, "LF CRC");
+    let mut r = Fields {
+        bytes: &bytes,
+        at: 24,
+    };
+    let number = r.unsigned(12) as u16;
+    let station = r.unsigned(12);
+    let glonass = number >= 1009;
+    let extended = number.is_multiple_of(2);
+    let dual = matches!(number, 1003 | 1004 | 1011 | 1012);
+    let time = r.unsigned(if glonass { 27 } else { 30 });
+    let sync = r.unsigned(1) != 0;
+    let count = r.unsigned(5);
+    let smoothing = r.unsigned(1);
+    let interval = r.unsigned(3);
+    let mut records = Vec::new();
+    for _ in 0..count {
+        let prn = r.unsigned(6);
+        let code = r.unsigned(1);
+        let fcn = glonass.then(|| r.unsigned(5));
+        let pseudorange = r.unsigned(if glonass { 25 } else { 24 });
+        let phase = r.signed(20);
+        let lock = r.unsigned(7);
+        let ambiguity = extended.then(|| r.unsigned(if glonass { 7 } else { 8 }));
+        let cnr = extended.then(|| r.unsigned(8));
+        let l2 = dual.then(|| LegacyL2 {
+            code: r.unsigned(2),
+            difference: r.signed(14),
+            phase: r.signed(20),
+            lock: r.unsigned(7),
+            cnr: extended.then(|| r.unsigned(8)),
+        });
+        records.push(LegacySatellite {
+            prn,
+            code,
+            fcn,
+            pseudorange,
+            phase,
+            lock,
+            ambiguity,
+            cnr,
+            l2,
+        });
+    }
+    let end = (bytes.len() - 3) * 8;
+    assert!(end - r.at < 8, "LF only byte padding");
+    while r.at < end {
+        assert_eq!(r.unsigned(1), 0, "LF zero padding");
+    }
+    LegacyFields {
+        number,
+        station,
+        time,
+        sync,
+        smoothing,
+        interval,
+        records,
     }
 }
 
@@ -317,4 +478,22 @@ pub fn controls(kind: u16) -> Vec<MsmFields> {
     );
     assert_eq!(frames.len(), 3, "MC three C control epochs");
     frames.iter().map(fields).collect()
+}
+
+// Original GPS/GLO measurements. Clear only continuation bit 54 of each payload;
+// existing frame encoder writes CRC. Each system message completes one epoch.
+pub fn choice_input() -> Vec<u8> {
+    let mut reader = Rtcm3Reader::new();
+    reader.push(&common::read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3"));
+    let mut bytes = Vec::new();
+    while let Some(frame) = reader.next_frame() {
+        if matches!(frame.number(), 1077 | 1087) {
+            let mut payload = frame.payload().to_vec();
+            const CONTINUATION: usize = 54;
+            payload[CONTINUATION / 8] &= !(1 << (7 - CONTINUATION % 8));
+            bytes.extend(Rtcm3Frame::from_payload(&payload).unwrap().to_bytes());
+        }
+    }
+    assert_eq!(bytes.len(), 155445, "documented derivative length");
+    bytes
 }

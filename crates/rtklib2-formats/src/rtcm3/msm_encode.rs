@@ -3,11 +3,11 @@
 
 //! MSM masks, fields and complete caller split. All kinds update shared slot history.
 
-use super::encoder::{Rtcm3Encoder, round_i64};
+use super::encoder::Rtcm3Encoder;
 use super::frame::{NUMBER_BITS, Rtcm3Frame};
 use super::msm::{self, Layout};
-use super::obs::SLOTS;
-use super::obs_encode::History;
+use super::obs::{DAY, GLONASS_TIME_OFFSET, SLOTS};
+use super::obs_encode::{History, float_value, round_c, value};
 use super::station::STATION_ID_BITS;
 use crate::Error;
 use crate::navmsg::bits::{BitWriter, P2_10};
@@ -25,9 +25,6 @@ const MAX_OBSERVATIONS: usize = 96;
 const MAX_FINE_P: f64 = 292.7;
 const MAX_FINE_PHASE: f64 = 1171.0;
 const MAX_FINE_RATE: f64 = 1.6384;
-/// C GLONASS time uses UTC plus 10800 s and 86400 s days (`src/rtcm3e.c:2143-2145`).
-const GLONASS_UTC_OFFSET: f64 = 10_800.0;
-const DAY_SECONDS: f64 = 86_400.0;
 /// Time field milliseconds (`src/rtcm3e.c:2145-2153,166`).
 const MILLISECONDS_PER_SECOND: f64 = 1000.0;
 
@@ -167,18 +164,6 @@ struct CellValues {
     lock: f64,
     half: u32,
     cnr: f64,
-}
-
-/// Finite input; private C zero-as-missing convention (`src/rtcm3e.c:2093-2095`).
-fn value(value: Option<f64>) -> f64 {
-    value.filter(|x| x.is_finite()).unwrap_or(0.0)
-}
-fn float_value(input: Option<f64>) -> f64 {
-    value(input.map(|x| f64::from(x as f32)))
-}
-/// Guard C `ROUND` cast to `int` (`src/rtcm3e.c:62`).
-fn round_c(value: f64) -> Option<i32> {
-    i32::try_from(round_i64(value)?).ok()
 }
 
 fn frequency(system: System, signal: &SignalObs, fcn: i64) -> f64 {
@@ -476,14 +461,14 @@ fn frame(
         .ok_or_else(|| error(number, "no current observation input"))?;
     let index = Index::new(number, system, records)?;
     let time = match system {
-        System::Glonass => epoch.time.gps_to_utc() + GLONASS_UTC_OFFSET,
+        System::Glonass => epoch.time.gps_to_utc() + GLONASS_TIME_OFFSET,
         System::BeiDou => epoch.time.gps_to_bdt(),
         _ => epoch.time,
     };
     let tow = time.to_gps_week().1;
     let epoch_ms = if system == System::Glonass {
-        ((tow / DAY_SECONDS) as u32) << 27
-            | round_c(tow % DAY_SECONDS * MILLISECONDS_PER_SECOND)
+        ((tow / DAY) as u32) << 27
+            | round_c(tow % DAY * MILLISECONDS_PER_SECOND)
                 .ok_or_else(|| error(number, "invalid observation time"))? as u32
     } else {
         round_c(tow * MILLISECONDS_PER_SECOND)

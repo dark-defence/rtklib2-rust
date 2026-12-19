@@ -27,9 +27,9 @@
 //!
 //! [`Rtcm3Encoder`] holds the state of the C `rtcm_t` for encoding and writes the station
 //! messages 1005, 1006, 1007, 1008, 1033 and 1230 and the ephemeris messages 1019, 1020,
-//! 1042, 1044, 1045 and 1046, plus MSM1 to MSM7 for GPS, GLONASS, Galileo, QZSS and
-//! BeiDou as frames; [`Rtcm3Frame::to_bytes`] gives its bytes with the
-//! CRC-24Q.
+//! 1042, 1044, 1045 and 1046, legacy observations 1001 to 1004 and 1009 to 1012,
+//! plus MSM1 to MSM7 for GPS, GLONASS, Galileo, QZSS and BeiDou as frames;
+//! [`Rtcm3Frame::to_bytes`] gives its bytes with the CRC-24Q.
 //!
 //! Known differences from C (each has its text in the rustdoc of the item):
 //!
@@ -69,6 +69,7 @@ mod station;
 mod station_encode;
 
 mod legacy;
+mod legacy_encode;
 mod obs;
 mod obs_encode;
 
