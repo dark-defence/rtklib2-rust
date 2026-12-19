@@ -278,10 +278,11 @@ impl Rtcm3Encoder {
             })
             .take(MAX_SATELLITES)
             .collect();
+        let header_time = self.observations.header_time.unwrap_or(epoch.time);
         let time = if message.layout.glonass {
-            epoch.time.gps_to_utc() + GLONASS_TIME_OFFSET
+            header_time.gps_to_utc() + GLONASS_TIME_OFFSET
         } else {
-            epoch.time
+            header_time
         };
         let tow = time.to_gps_week().1;
         let time = if message.layout.glonass {

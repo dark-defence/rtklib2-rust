@@ -452,7 +452,7 @@ impl Rtcm3Converter {
                     self.time = Some(epoch.time);
                 }
                 let time = self.time.unwrap_or(epoch.time);
-                self.encoder.set_observations(epoch)?;
+                self.encoder.set_conversion_observations(epoch, time)?;
                 let last = self
                     .config
                     .messages

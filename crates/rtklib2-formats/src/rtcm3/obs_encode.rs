@@ -15,6 +15,9 @@ use rtklib2_core::time::Time;
 #[derive(Clone, Debug, Default)]
 pub(super) struct ObservationEncoder {
     pub(super) epoch: Option<ObsEpoch>,
+    /// Current stream time for headers; records keep their own time for history
+    /// (`src/streamsvr.c:185-202`; `src/rtcm3e.c:349-357,2105,2141-2158`).
+    pub(super) header_time: Option<Time>,
     pub(super) channels: BTreeMap<Satellite, i32>,
     pub(super) issue: u8,
     pub(super) history: History,
@@ -55,9 +58,29 @@ impl Rtcm3Encoder {
     /// including holes and extra slots. Raw records and positioning selection stay intact.
     /// Gives [`Error::Rtcm3`] with number 0 for missing or out-of-range slots. On error,
     /// current input and history stay unchanged. A stored empty epoch is valid input.
+    /// Headers and history use `epoch.time`; any stream header override is cleared.
     pub fn set_observations(&mut self, epoch: ObsEpoch) -> Result<(), Error> {
+        self.set_observation_input(epoch, None)
+    }
+
+    /// Stream transfer keeps current header time separate from retained record time.
+    /// Validation failure changes neither time, observations nor encoder history.
+    pub(super) fn set_conversion_observations(
+        &mut self,
+        epoch: ObsEpoch,
+        header_time: Time,
+    ) -> Result<(), Error> {
+        self.set_observation_input(epoch, Some(header_time))
+    }
+
+    fn set_observation_input(
+        &mut self,
+        epoch: ObsEpoch,
+        header_time: Option<Time>,
+    ) -> Result<(), Error> {
         validate(&epoch)?;
         self.observations.epoch = Some(epoch);
+        self.observations.header_time = header_time;
         Ok(())
     }
 
@@ -149,4 +172,79 @@ pub(super) fn float_value(input: Option<f64>) -> f64 {
 /// Guard C `ROUND` cast to `int` (`src/rtcm3e.c:62`).
 pub(super) fn round_c(value: f64) -> Option<i32> {
     i32::try_from(round_i64(value)?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmsg::bits::get_bitu;
+    use rtklib2_core::obs::{SatObs, SignalObs};
+    use rtklib2_core::signal::Code;
+
+    fn assert_history(actual: &History, expected: &History) {
+        assert_eq!(actual.len(), expected.len());
+        for (key, before) in expected {
+            let after = &actual[key];
+            assert_eq!(after.phase_offset, before.phase_offset);
+            assert_eq!(after.lock_start, before.lock_start);
+        }
+    }
+
+    #[test]
+    fn conversion_observation_input_is_atomic_and_direct_setter_clears_header_time() {
+        let time = Time::from_gps_week(2400, 1000.0).unwrap();
+        let epoch = ObsEpoch {
+            time,
+            satellites: vec![SatObs {
+                satellite: Satellite::new(System::Gps, 3).unwrap(),
+                signals: vec![SignalObs {
+                    code: Code::L1C,
+                    source_slot: Some(0),
+                    pseudorange: Some(21_000_000.0),
+                    phase: Some(110_000_000.0),
+                    doppler: None,
+                    snr: Some(45.0),
+                    lli: 0,
+                }],
+            }],
+            code_selection: None,
+        };
+        let mut encoder = Rtcm3Encoder::new();
+        assert!(encoder.observations.header_time.is_none());
+        encoder
+            .set_conversion_observations(epoch.clone(), time + 17.0)
+            .unwrap();
+        let encoded = encoder.encode(1004, false).unwrap();
+        assert_eq!(get_bitu(encoded.buff(), 48, 30), Some(1_017_000));
+        encoder.encode_msm(1077, false).unwrap();
+        let saved = encoder.observations.clone();
+        for (slot, conversion) in [
+            (None, false),
+            (Some(SLOTS), false),
+            (None, true),
+            (Some(SLOTS), true),
+        ] {
+            let mut invalid = epoch.clone();
+            invalid.satellites[0].signals[0].source_slot = slot;
+            let result = if conversion {
+                encoder.set_conversion_observations(invalid, time + 35.0)
+            } else {
+                encoder.set_observations(invalid)
+            };
+            assert!(result.is_err());
+            assert_eq!(encoder.observations.epoch, saved.epoch);
+            assert_eq!(encoder.observations.header_time, saved.header_time);
+            assert_history(&encoder.observations.history, &saved.history);
+        }
+        encoder.set_observations(epoch.clone()).unwrap();
+        assert!(encoder.observations.header_time.is_none());
+        assert_eq!(encoder.observations.epoch, Some(epoch));
+        assert_history(&encoder.observations.history, &saved.history);
+        for number in [1004, 1074, 1077] {
+            let direct = encoder.encode(number, false).unwrap();
+            assert_eq!(get_bitu(direct.buff(), 48, 30), Some(1_000_000));
+        }
+        let direct_split = encoder.encode_msm(1077, false).unwrap();
+        assert_eq!(get_bitu(direct_split[0].buff(), 48, 30), Some(1_000_000));
+    }
 }
