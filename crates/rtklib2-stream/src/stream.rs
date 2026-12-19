@@ -422,7 +422,8 @@ impl StreamOptions {
 ///   TCP/UDP address cannot be bound, or UDP lookup/socket setup fails.
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP or UDP stream.
-/// - [`Error::DirectionNotAllowed`]: UDP server output, UDP client input or source input.
+/// - [`Error::DirectionNotAllowed`]: UDP server output, UDP client input or SOURCE
+///   input.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
 ///   NTRIP client/source has a bad proxy text or a bad text in its request.

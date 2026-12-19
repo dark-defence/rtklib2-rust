@@ -33,7 +33,7 @@
 //! - KD-TC5: an error text holds the text of the std error. C prints a number
 //!   (for example `accept error (<n>)`, `accsock` line 1306).
 //! - KD-TC6: `TcpClientStream` tries each address of the host name in order, IPv4 and
-//!   IPv6, until one connects (the same rule as KD-NC5 of the `ntrip` module). C takes
+//!   IPv6, until one connects (same rule as KD-NC5 of [`crate::ntrip`]). C takes
 //!   the first IPv4 address (`gentcp` lines 1170, 1201 and 1211).
 //! - KD-TC7: a failed `accept` that is not "no client waiting": from then on `read`
 //!   and `write` give `Err`, the state is [`StreamState::Error`] and `message()` is
