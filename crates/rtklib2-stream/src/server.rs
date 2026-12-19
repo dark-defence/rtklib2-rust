@@ -1579,14 +1579,13 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
     }
 }
 
-/// The loop of the input; the thread keeps `relay` after it. Read blocks and give each
-/// to every output and to the log (C `src/streamsvr.c` lines 507-522), write the read
-/// back bytes to the input (lines 533-535), wait the rest of the cycle (line 553). The
-/// stop is checked after the read, as C does (line 507): a block that is read after
-/// the stop goes to no queue, and its length is added to `dropped` of each output and
-/// of the log (KD-SV4), so each block that is read is in the counts of every output
-/// and of the log. It is checked again after a block is given, so the thread reads no
-/// more after a stop that came while it gave the block.
+/// Input loop routes accepted positive blocks from ordinary reads to outputs and
+/// the raw input log (C `src/streamsvr.c:507-522`). It writes relay-back bytes
+/// (533-535), then waits for the rest of the cycle (553). Stop is checked after
+/// the read, as C does (507). Rejected blocks enter no queue. Raw outputs and the
+/// input log count rejected bytes in `dropped`. Converted outputs use
+/// `discarded_input_bytes` (KD-SV4). A check after routing prevents another read
+/// when stop came during routing.
 fn input_loop(
     worker: &mut Worker,
     relay: &Receiver<Work>,
