@@ -3,8 +3,9 @@
 //! differs (KD-NC2 of `rtklib2_stream::ntrip`). Other cases use synthetic peer events;
 //! opaque payload comes from the public upstream UBX fixture. No outside network.
 
+use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rtklib2_stream::Error;
 use rtklib2_stream::command::{Command, parse_command_file};
@@ -14,7 +15,7 @@ use rtklib2_stream::stream::{ByteStream, StreamOptions, StreamState, open_stream
 
 #[allow(dead_code, reason = "source peer serves between stream calls")]
 mod loopback;
-use loopback::{source_peer, with_port_agent};
+use loopback::{TIMEOUT, source_peer, with_port_agent};
 
 fn options(proxy: Option<String>) -> StreamOptions {
     let mut options = StreamOptions::default();
@@ -29,6 +30,13 @@ fn source(text: &str, proxy: Option<String>) -> Box<dyn ByteStream> {
     open_stream(&path, Direction::Output, &options(proxy)).unwrap()
 }
 
+fn wait(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < TIMEOUT, "source progress guard");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
 
 #[test]
 fn ntrips_external_construction_and_factory() {
@@ -84,6 +92,89 @@ fn ntrips_request_equals_c() {
             .unwrap_or_default();
         assert_eq!(actual, with_port_agent(stored), "stored C SOURCE request");
     }
+}
+
+#[test]
+fn ntrips_answer_tail_payload_and_write_side_probe_preserves_return_data() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut source = source(&format!("ntrips://:pw@127.0.0.1:{port}/MOUNT"), None);
+    let (mut peer, request) = source_peer(source.as_mut(), &listener).unwrap();
+    assert!(request.ends_with(b"\r\n\r\n"));
+    assert_eq!(source.write(b"LOST").unwrap(), 0);
+    peer.write_all(b"unknown O").unwrap();
+    assert_eq!(source.write(b"ALSO LOST").unwrap(), 0);
+    peer.write_all(b"K\r\nTAIL").unwrap();
+    wait(|| {
+        source.write(&[]).unwrap();
+        source.state() == StreamState::Connected
+    });
+    peer.write_all(b"LATER").unwrap();
+    let payload = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..4096];
+    assert_eq!(source.write(payload).unwrap(), payload.len());
+    peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut received = vec![0; payload.len()];
+    peer.read_exact(&mut received).unwrap();
+    assert_eq!(received, payload);
+    let mut back = Vec::new();
+    wait(|| {
+        let mut chunk = [0; 2];
+        let count = source.read(&mut chunk).unwrap();
+        back.extend_from_slice(&chunk[..count]);
+        back.len() == 9
+    });
+    assert_eq!(back, b"TAILLATER");
+    assert_eq!(source.read(&mut []).unwrap(), 0);
+    assert_eq!(source.read(&mut [0; 2]).unwrap(), 0);
+    assert!(matches!(
+        source.state(),
+        StreamState::Connected | StreamState::Active
+    ));
+}
+
+#[test]
+fn ntrips_refusal_and_native_close_reconnect() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut source = source(&format!("ntrips://:pw@127.0.0.1:{port}/MOUNT"), None);
+    for refusal in [
+        b"ERROR - Bad Password\r\n".as_slice(),
+        b"ERROR - Bad Mountpoint\r\n",
+        b"ERROR pw\x1b\n\r\n",
+    ] {
+        let (mut peer, request) = source_peer(source.as_mut(), &listener).unwrap();
+        assert!(request.starts_with(b"SOURCE pw MOUNT\r\n"));
+        peer.write_all(refusal).unwrap();
+        wait(|| {
+            source.read(&mut [0; 2]).unwrap();
+            source.state() == StreamState::Error
+        });
+        let message = source.message().unwrap();
+        assert!(!message.contains("pw"), "credential leak");
+        assert!(!message.chars().any(char::is_control), "control leak");
+    }
+    let (mut peer, request) = source_peer(source.as_mut(), &listener).unwrap();
+    peer.write_all(b"OK\r\n").unwrap();
+    wait(|| {
+        source.write(&[]).unwrap();
+        source.state() == StreamState::Connected
+    });
+    drop(peer);
+    wait(|| {
+        source.write(&[]).unwrap();
+        source.state() == StreamState::Waiting
+    });
+    assert!(source.message().is_some());
+    let (peer, again) = source_peer(source.as_mut(), &listener).unwrap();
+    assert_eq!(again, request);
+    // Native EOF before OK also returns to Waiting and permits another request.
+    peer.shutdown(std::net::Shutdown::Both).unwrap();
+    wait(|| {
+        source.read(&mut [0; 1]).unwrap();
+        source.message().as_deref() == Some("disconnected")
+    });
+    let (_, again) = source_peer(source.as_mut(), &listener).unwrap();
+    assert_eq!(again, request);
 }
 
 #[test]
