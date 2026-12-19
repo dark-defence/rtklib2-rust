@@ -24,7 +24,7 @@
 //!
 //! GET credentials use base64 through Basic; base64 is not encryption. SOURCE sends its
 //! password in plain text. There is no TLS. Use only a trusted network. Source status
-//! and Debug omit credentials, raw answers and STR text. GET behavior stays unchanged.
+//! and Debug omit credentials, raw answers and STR text.
 //!
 //! # Known differences from C
 //!
@@ -380,8 +380,10 @@ fn target_and_request(
                     other => other,
                 }
             })?;
-            let url = proxy_url(&settings.host, Some(port_text), DEFAULT_CLIENT_PORT);
-            (target, Some(url))
+            let url = source
+                .is_none()
+                .then(|| proxy_url(&settings.host, Some(port_text), DEFAULT_CLIENT_PORT));
+            (target, url)
         }
         None => ((settings.host.clone(), settings.port), None),
     };
