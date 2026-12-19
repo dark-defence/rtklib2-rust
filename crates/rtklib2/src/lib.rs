@@ -173,4 +173,5 @@ pub use rtklib2_formats::{
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;
+#[doc(no_inline)]
 pub use rtklib2_stream::Error as StreamError;
