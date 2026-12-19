@@ -2338,6 +2338,12 @@ pub(crate) mod caster_tests {
         include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt");
     const ICY: &[u8] = b"ICY 200 OK\r\n";
     const UNAUTHORIZED: &[u8] = b"HTTP/1.0 401 Unauthorized\r\n";
+    /// Pending request policy: 5 s from accept, even while bytes arrive.
+    const PENDING_REQUEST_AGE: Duration = Duration::from_secs(5);
+    /// C rejects requests at NTRIP_MAXRSP-1 bytes (`src/stream.c:111`, 1962).
+    const C_REQUEST_REFUSAL_BYTES: usize = 32_767;
+    /// Finite loopback peer guard, independent of the pending request policy.
+    const PEER_GUARD: Duration = Duration::from_secs(10);
     type Slots = Vec<Option<Client<FakeSocket, CasterPhase>>>;
 
     pub(crate) struct Script {
@@ -2600,23 +2606,26 @@ pub(crate) mod caster_tests {
             assert_eq!(slots[0].as_ref().is_some_and(|c| c.phase.ready()), ready);
             assert_eq!(script.lock().unwrap().written, answer);
             if !ready && slots[0].is_some() {
-                script.lock().unwrap().now += CASTER_REQUEST_TIMEOUT;
+                script.lock().unwrap().now += PENDING_REQUEST_AGE;
                 state.poll(&mut slots);
                 assert!(slots[0].is_none());
             }
         }
-        for size in [MAX_ANSWER - 1, MAX_ANSWER] {
+        for (size, accepted, answer) in [
+            (C_REQUEST_REFUSAL_BYTES - 1, true, ICY),
+            (C_REQUEST_REFUSAL_BYTES, false, &[][..]),
+        ] {
             let mut bytes = REQUEST.to_vec();
             bytes.resize(size, b' ');
             let (client, script) = socket(Some(bytes), false);
             let mut slots = vec![client];
             state.poll(&mut slots);
-            assert_eq!(slots[0].is_some(), size < MAX_ANSWER);
-            assert_eq!(script.lock().unwrap().reads, 1);
-            assert_eq!(
-                script.lock().unwrap().written.len(),
-                if size < MAX_ANSWER { ICY.len() } else { 0 }
-            );
+            assert_eq!(slots[0].is_some(), accepted);
+            state.poll(&mut slots);
+            let s = script.lock().unwrap();
+            assert_eq!(s.reads, 1);
+            assert_eq!(s.written, answer);
+            assert!(s.incoming.is_empty());
         }
         // Missing auth at complete agent line rejects; later auth cannot repair it.
         let (client, script) = socket(
@@ -2695,7 +2704,7 @@ pub(crate) mod caster_tests {
             let mut slots: Slots = (0..MAX_CLIENTS).map(|_| None).collect();
             slots[7] = client;
             state.poll(&mut slots);
-            script.lock().unwrap().now += CASTER_REQUEST_TIMEOUT - Duration::from_nanos(1);
+            script.lock().unwrap().now += PENDING_REQUEST_AGE - Duration::from_nanos(1);
             script
                 .lock()
                 .unwrap()
@@ -2710,7 +2719,11 @@ pub(crate) mod caster_tests {
                     .unwrap()
                     .incoming
                     .push_back(Err(ErrorKind::ConnectionReset.into())),
-                2 => script.lock().unwrap().now += Duration::from_nanos(1),
+                2 => {
+                    let mut s = script.lock().unwrap();
+                    s.now += Duration::from_nanos(1);
+                    s.incoming.push_back(Ok(b"x".to_vec()));
+                }
                 3 => {
                     slots[7].as_mut().unwrap().phase =
                         CasterPhase::pending(script.lock().unwrap().now);
@@ -2732,6 +2745,11 @@ pub(crate) mod caster_tests {
                 state.poll(&mut slots);
             }
             assert!(slots[7].is_none(), "closed slot");
+            if reason == 2 {
+                let s = script.lock().unwrap();
+                assert_eq!(s.reads, 2);
+                assert_eq!(s.incoming.front().unwrap().as_ref().unwrap(), b"x");
+            }
             assert_eq!(script.lock().unwrap().drops, 1);
             assert_eq!(state.state(&slots), StreamState::Waiting);
             let (replacement, next) = socket(Some(b"GET /MOUNT HTTP/1.0\r\n".to_vec()), false);
@@ -2962,7 +2980,7 @@ pub(crate) mod caster_tests {
         state.poll(&mut slots);
         assert!(slots[0].as_ref().unwrap().phase.ready());
         assert_eq!(script.lock().unwrap().written, ICY);
-        let (client, script) = socket(Some(vec![b'x'; MAX_ANSWER - 1]), false);
+        let (client, script) = socket(Some(vec![b'x'; C_REQUEST_REFUSAL_BYTES - 1]), false);
         let mut slots = vec![client];
         state.poll(&mut slots);
         assert!(slots[0].is_some());
@@ -2976,10 +2994,8 @@ pub(crate) mod caster_tests {
         assert!(slots[0].is_none());
         let s = script.lock().unwrap();
         assert_eq!(s.reads, 2);
-        assert_eq!(
-            s.incoming.front().as_ref().unwrap().as_ref().unwrap().len(),
-            1
-        );
+        assert_eq!(s.incoming.len(), 1);
+        assert_eq!(s.incoming.front().unwrap().as_ref().unwrap(), b"x");
         assert!(s.written.is_empty());
     }
 
@@ -3052,5 +3068,32 @@ pub(crate) mod caster_tests {
             assert_eq!(failed.lock().unwrap().drops, 1);
             assert_eq!(received.lock().unwrap().written, b"DATA");
         }
+    }
+
+    #[test]
+    fn ntripc_drop_closes_pending_owned_peer() {
+        let (path, options) = settings();
+        let mut caster =
+            NtripCasterStream::bind("127.0.0.1:0".parse().unwrap(), &path, &options).unwrap();
+        let mut peer =
+            TcpStream::connect_timeout(&caster.local_addr().unwrap(), PEER_GUARD).unwrap();
+        peer.set_read_timeout(Some(PEER_GUARD)).unwrap();
+        peer.set_write_timeout(Some(PEER_GUARD)).unwrap();
+        let partial = b"GET /MOUNT HTTP/1.0\r\n";
+        peer.write_all(partial).unwrap();
+        let start = Instant::now();
+        loop {
+            caster.poll().unwrap();
+            if caster.sockets.slots.iter().flatten().any(|client| {
+                matches!(&client.phase, CasterPhase::Pending { request, .. } if request == partial)
+            }) {
+                break;
+            }
+            assert!(start.elapsed() < PEER_GUARD, "pending peer guard");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(caster.state(), StreamState::Waiting);
+        drop(caster);
+        assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
     }
 }

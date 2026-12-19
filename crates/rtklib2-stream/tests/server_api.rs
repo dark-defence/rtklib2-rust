@@ -1030,8 +1030,13 @@ fn ntripc_idle_output_progress() {
     wait_until("idle caster client closed", || {
         server.status().streams[1].state == rtklib2_stream::stream::StreamState::Waiting
     });
+    let mut live = ntripc_peer(address);
+    wait_until("live caster peer before stop", || {
+        server.status().streams[1].state == rtklib2_stream::stream::StreamState::Connected
+    });
     let status = server.stop();
-    assert!(std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_err());
+    live.set_read_timeout(Some(TIMEOUT)).unwrap();
+    assert_eq!(live.read(&mut byte).unwrap(), 0);
     assert_eq!(status.streams[0].bytes_read, 0);
     assert_eq!(status.streams[1].bytes_read, 0);
     assert_eq!(status.streams[1].bytes_written, 0);
