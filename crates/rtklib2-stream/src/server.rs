@@ -6,7 +6,9 @@
 //! the input, reads back from each connected output into the log of that output, and
 //! writes the read back bytes to the input for the output named by `relay_back`.
 //! Receiver command files use [`crate::command`]. [`NmeaRequest`] sends fixed-position
-//! GGA to the input after periodic commands. Conversion is not ported.
+//! GGA to the input after periodic commands. Per-output [`ServerConfig::conversions`]
+//! re-encode UBX or RTCM 3 to RTCM 3, before queue admission. Reverse bytes, logs and
+//! control bytes bypass conversion. Positive input reads alone run converter cycles.
 //! Requests use one captured phase tick, with the C initial bias of 1000 ms, and
 //! current UTC at send time. Blocked input or commands can postpone a request.
 //! Replay can move UTC through the shared clock without moving its tick.
@@ -117,7 +119,8 @@
 //!   port writes while the device takes bytes and gives up after 3 s in which it takes
 //!   none (KD-S2 of [`crate::stream`]), so one block at a low rate can take far longer
 //!   than 3 s; a file and standard output have no limit. Outside command phase, a
-//!   block read after stop is not written, and its length is added to `dropped`. No
+//!   block read after stop is not written: raw routes add its length to `dropped`,
+//!   conversion routes to `discarded_input_bytes`. No
 //!   output is read back after the stop. C writes each block that it reads to every
 //!   output and to the log before it reads the next one (`src/streamsvr.c` lines
 //!   507-519), so no block waits at its stop. C writes no input block that it reads
@@ -188,6 +191,7 @@ use rtklib2_core::coord::ecef_to_geodetic;
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::Time;
 use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
+use rtklib2_formats::rtcm3::{ConverterStats, Rtcm3ConvertConfig, Rtcm3Converter};
 
 use crate::Error;
 use crate::clock::Clock;
@@ -342,6 +346,25 @@ pub struct ServerConfig {
     pub commands: Vec<Option<CommandFile>>,
     /// Optional fixed-position GGA requests to the input. Disabled by default.
     pub nmea: Option<NmeaRequest>,
+    /// Per-output RTCM conversion. Empty means raw relay for every output. Otherwise
+    /// exactly one entry per output: `None` relays bytes, `Some` converts independently.
+    /// Runtimes start fresh before streams open or startup actions run.
+    ///
+    /// ```
+    /// use rtklib2_formats::convert::options::InputFormat;
+    /// use rtklib2_formats::rtcm3::{Rtcm3ConvertConfig, StationInfo};
+    /// use rtklib2_stream::path::StreamPath;
+    /// use rtklib2_stream::server::{ServerConfig, StreamSpec};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let stream = || StreamSpec::new(StreamPath::Stdio);
+    /// let mut config = ServerConfig::new(stream(), vec![stream(), stream()]);
+    /// config.conversions = vec![Some(Rtcm3ConvertConfig::new(
+    ///     InputFormat::Ubx, "1004,1019", None, "", StationInfo::default())?), None];
+    /// config.check()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub conversions: Vec<Option<Rtcm3ConvertConfig>>,
 }
 
 impl ServerConfig {
@@ -358,8 +381,23 @@ impl ServerConfig {
             cycle: DEFAULT_CYCLE,
             commands: Vec::new(),
             nmea: None,
+            conversions: Vec::new(),
         }
     }
+}
+
+/// Forward conversion counts for one output. Data writes and drops use generated
+/// serialized sizes; command, reverse and log bytes stay separate.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default)]
+pub struct ConversionStatus {
+    /// Accepted input, generated frames/bytes, damage and encoding failures.
+    pub stats: ConverterStats,
+    /// Unaccepted bytes: post-stop reads, failed-route blocks and same-block suffix
+    /// after an encoding error. Together with `stats.input_bytes`, equals input read.
+    pub discarded_input_bytes: u64,
+    /// First conversion error, with output number and fixed encoder reason only.
+    pub error: Option<String>,
 }
 
 /// The status of one stream or log of the server.
@@ -392,6 +430,8 @@ pub struct StreamStatus {
     pub command_bytes_dropped: u64,
     /// First control error; never contains command or GGA payload.
     pub command_error: Option<String>,
+    /// Forward conversion status, or `None` for raw outputs, input and logs.
+    pub conversion: Option<ConversionStatus>,
     /// Last status text of the stream.
     pub message: Option<String>,
 }
@@ -420,6 +460,18 @@ impl ServerStatus {
             }
             if let Some(error) = &stream.command_error {
                 text.push_str(&format!("({index}) {error} "));
+            }
+            if let Some(conversion) = &stream.conversion {
+                let stats = conversion.stats;
+                text.push_str(&format!(
+                    "({index}) conversion: input {} discarded {} generated {} bytes {} frames written {} dropped {} bad {} frames {} messages errors {} ",
+                    stats.input_bytes, conversion.discarded_input_bytes, stats.generated_bytes,
+                    stats.generated_frames, stream.bytes_written, stream.dropped,
+                    stats.bad_frames, stats.bad_messages, stats.encoding_failures
+                ));
+                if let Some(error) = &conversion.error {
+                    text.push_str(&format!("({index}) {error} "));
+                }
             }
             if stream.command_bytes_dropped > 0 {
                 text.push_str(&format!(
@@ -478,13 +530,20 @@ impl ServerConfig {
     /// # Errors
     ///
     /// [`Error::OutputCount`], [`Error::RelayBack`], [`Error::LogNotAllowed`] or
-    /// [`Error::LogPath`], command errors or [`Error::InvalidNmeaRequest`].
+    /// [`Error::LogPath`], [`Error::ConversionCount`], command errors or
+    /// [`Error::InvalidNmeaRequest`].
     pub fn check(&self) -> Result<(), Error> {
         if let Some(request) = &self.nmea {
             request.checked()?;
         }
         if !(1..=MAX_OUTPUTS).contains(&self.outputs.len()) {
             return Err(Error::OutputCount(self.outputs.len()));
+        }
+        if !self.conversions.is_empty() && self.conversions.len() != self.outputs.len() {
+            return Err(Error::ConversionCount {
+                expected: self.outputs.len(),
+                given: self.conversions.len(),
+            });
         }
         let outputs = 1..=self.outputs.len();
         if let Some(number) = self.relay_back.filter(|number| !outputs.contains(number)) {
@@ -879,7 +938,7 @@ fn command_read(
     }
     let count = worker.read(buffer);
     if count > 0 {
-        hand_out(outputs.iter().chain(log), &buffer[..count], false);
+        worker.forward(outputs, log, &buffer[..count], true);
     }
     count
 }
@@ -1138,6 +1197,8 @@ struct Worker {
     commands: CommandFile,
     command_limit: Duration,
     nmea: Option<NmeaState>,
+    conversions: Vec<Option<Rtcm3Converter>>,
+    clock: Clock,
 }
 
 impl Worker {
@@ -1156,6 +1217,7 @@ impl Worker {
             command_bytes_written: 0,
             command_bytes_dropped: 0,
             command_error: None,
+            conversion: None,
             message: stream.message(),
         };
         Worker {
@@ -1170,6 +1232,74 @@ impl Worker {
             commands: CommandFile::default(),
             command_limit: StreamOptions::default().wait_limit(),
             nmea: None,
+            conversions: Vec::new(),
+            clock: Clock::system(),
+        }
+    }
+
+    /// Route accepted positive input before queue admission, one frame per block.
+    fn forward(&mut self, outputs: &[Queue], log: &Option<Queue>, bytes: &[u8], accepted: bool) {
+        let timing = (accepted && self.conversions.iter().any(Option::is_some))
+            .then(|| (self.clock.now().utc_to_gps(), self.clock.tick()));
+        let raw: Option<Block> = (accepted
+            && (log.is_some()
+                || self.conversions.len() < outputs.len()
+                || self.conversions.iter().any(Option::is_none)))
+        .then(|| Arc::from(bytes));
+        for (index, queue) in outputs.iter().enumerate() {
+            let Some(converter) = self.conversions.get_mut(index).and_then(Option::as_mut) else {
+                if accepted {
+                    if let Some(raw) = &raw {
+                        queue.push(raw);
+                    }
+                } else {
+                    queue.count_dropped(bytes.len());
+                }
+                continue;
+            };
+            let failed = lock(&queue.status)
+                .conversion
+                .as_ref()
+                .is_some_and(|c| c.error.is_some());
+            if !accepted || failed {
+                if let Some(status) = &mut lock(&queue.status).conversion {
+                    status.discarded_input_bytes += bytes.len() as u64;
+                }
+                continue;
+            }
+            let before = converter.stats().input_bytes;
+            let mut frames = Vec::new();
+            let Some((now, tick)) = timing else { continue };
+            let result = converter.push(bytes, now, tick, &mut frames);
+            let stats = converter.stats();
+            {
+                let mut status = lock(&queue.status);
+                if let Some(conversion) = &mut status.conversion {
+                    conversion.stats = stats;
+                    conversion.discarded_input_bytes +=
+                        bytes.len() as u64 - (stats.input_bytes - before);
+                    if let Err(error) = result {
+                        conversion.error.get_or_insert_with(|| {
+                            Error::Conversion {
+                                output: index + 1,
+                                error,
+                            }
+                            .to_string()
+                        });
+                        status.state = StreamState::Error;
+                    }
+                }
+            }
+            for frame in frames {
+                queue.push(&Arc::from(frame.to_bytes()));
+            }
+        }
+        if let Some(log) = log {
+            if let Some(raw) = &raw {
+                log.push(raw);
+            } else {
+                log.count_dropped(bytes.len());
+            }
         }
     }
 
@@ -1357,7 +1487,15 @@ impl Worker {
             None => (self.stream.state(), self.stream.message()),
         };
         let mut status = lock(&self.status);
-        status.state = state;
+        status.state = if status
+            .conversion
+            .as_ref()
+            .is_some_and(|c| c.error.is_some())
+        {
+            StreamState::Error
+        } else {
+            state
+        };
         status.message = message;
         status.bytes_read = self.counter.read_bytes;
         status.bytes_written = self.counter.write_bytes;
@@ -1465,8 +1603,9 @@ fn input_loop(
             if count == 0 {
                 break;
             }
-            let queues = outputs.iter().chain(&log);
-            if !hand_out(queues, &buffer[..count], worker.stopped()) || worker.stopped() {
+            let accepted = !worker.stopped();
+            worker.forward(&outputs, &log, &buffer[..count], accepted);
+            if !accepted || worker.stopped() {
                 break;
             }
         }
@@ -1641,6 +1780,7 @@ impl StreamServer {
     /// a thread cannot start.
     pub fn start(config: ServerConfig) -> Result<StreamServer, Error> {
         config.check()?;
+        let conversions = Self::converters(&config);
         let options = config.options.clone().checked();
         let input_time = options.clock.now().utc_to_gps();
         let output_time = outputs_time(&config.input.path, input_time);
@@ -1663,7 +1803,7 @@ impl StreamServer {
                 None => None,
             });
         }
-        StreamServer::start_streams(config, input, outputs, logs)
+        Self::start_prepared(config, input, outputs, logs, conversions)
     }
 
     /// Starts a server on streams that the caller opened. The paths of `config` are
@@ -1702,6 +1842,30 @@ impl StreamServer {
         logs: Vec<Option<Box<dyn ByteStream>>>,
     ) -> Result<StreamServer, Error> {
         config.check()?;
+        let conversions = Self::converters(&config);
+        Self::start_prepared(config, input, outputs, logs, conversions)
+    }
+
+    fn converters(config: &ServerConfig) -> Vec<Option<Rtcm3Converter>> {
+        let tick = config.options.clock.tick();
+        config
+            .conversions
+            .iter()
+            .map(|settings| {
+                settings
+                    .clone()
+                    .map(|settings| Rtcm3Converter::new(settings, tick))
+            })
+            .collect()
+    }
+
+    fn start_prepared(
+        config: ServerConfig,
+        input: Box<dyn ByteStream>,
+        outputs: Vec<Box<dyn ByteStream>>,
+        logs: Vec<Option<Box<dyn ByteStream>>>,
+        conversions: Vec<Option<Rtcm3Converter>>,
+    ) -> Result<StreamServer, Error> {
         let count = config.outputs.len();
         if outputs.len() != count {
             return Err(Error::StreamCount {
@@ -1741,6 +1905,8 @@ impl StreamServer {
             ),
         };
         let mut input_worker = worker(input, true);
+        input_worker.conversions = conversions;
+        input_worker.clock = options.clock.clone();
         input_worker.nmea = config
             .nmea
             .as_ref()
@@ -1751,6 +1917,11 @@ impl StreamServer {
             .into_iter()
             .map(|stream| worker(stream, false))
             .collect();
+        for (worker, conversion) in output_workers.iter().zip(&input_worker.conversions) {
+            if conversion.is_some() {
+                lock(&worker.status).conversion = Some(ConversionStatus::default());
+            }
+        }
         let specs = std::iter::once(&config.input).chain(&config.outputs);
         for (index, (worker, spec)) in std::iter::once(&mut input_worker)
             .chain(output_workers.iter_mut())
@@ -1880,12 +2051,15 @@ impl StreamServer {
     /// the end of the write-out time is not written, and its length is added to
     /// `dropped`. A write that starts before that end runs to the time limit of its
     /// stream, so `stop` can return later. Outside command phase, a block read after
-    /// stop is not written; its length is added to `dropped`. In-flight UDP keeps its
+    /// stop is not written; raw routes count its length in `dropped`, conversion
+    /// routes in `discarded_input_bytes`. In-flight UDP keeps its
     /// original deadline; queue grace does not renew or cut that packet budget
     /// (KD-UDP3 of [`crate::udp`]).
     ///
-    /// In the status that it gives, `bytes_written + dropped` is `bytes_read` of the
-    /// input for each output and for the log of the input, `bytes_read` of the output
+    /// For raw outputs and input logs, `bytes_written + dropped` equals input
+    /// `bytes_read`. Converted outputs have `stats.generated_bytes = bytes_written +
+    /// dropped`, and accepted plus discarded input equals input `bytes_read`.
+    /// Log output sums equal `bytes_read` of the output
     /// for the log of an output, and `bytes_read` of the relay back output for the
     /// input (0 with no relay back). Only a panic of a stream can break these sums
     /// ([`StreamServer::start_streams`]).
@@ -1964,6 +2138,7 @@ mod tests {
             command_bytes_written: 0,
             command_bytes_dropped: 0,
             command_error: None,
+            conversion: None,
             message: message.map(str::to_owned),
         }
     }
@@ -1973,6 +2148,453 @@ mod tests {
             streams: messages.iter().map(|m| status(*m)).collect(),
             logs: vec![None; messages.len()],
         }
+    }
+
+    fn conversion_settings(messages: &str) -> Rtcm3ConvertConfig {
+        Rtcm3ConvertConfig::new(
+            rtklib2_formats::convert::options::InputFormat::Ubx,
+            messages,
+            None,
+            "",
+            rtklib2_formats::rtcm3::StationInfo::default(),
+        )
+        .unwrap()
+    }
+
+    fn conversion_route(input: &mut Worker, queue: &Queue, messages: &str) {
+        input.clock = nmea_clock(0);
+        input.conversions = vec![Some(Rtcm3Converter::new(conversion_settings(messages), 0))];
+        lock(&queue.status).conversion = Some(ConversionStatus::default());
+    }
+
+    fn conversion_data(receiver: &Receiver<Work>) -> Vec<Vec<u8>> {
+        receiver
+            .try_iter()
+            .map(|item| match item {
+                Work::Data(bytes) => bytes.to_vec(),
+                Work::Commands(..) => panic!("data only"),
+            })
+            .collect()
+    }
+
+    const CONVERSION_INPUT: &[u8] = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+    const CONVERSION_EXPECTED: &[u8] =
+        include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+
+    #[test]
+    fn conversion_outputs_keep_raw_logs() {
+        let (converted, received, mut input) = command_queue(512);
+        let (raw, raw_received, _) = command_queue(512);
+        let (log, logged, _) = command_queue(512);
+        conversion_route(&mut input, &converted, "1004,1019");
+        input.conversions.push(None);
+        let outputs = [converted, raw];
+        let log = Some(log);
+        // Both whole-frame and split-frame source boundaries use same route owner.
+        for block in CONVERSION_INPUT.chunks(32768) {
+            let split = block.len().min(7);
+            input.forward(&outputs, &log, &block[..split], true);
+            input.forward(&outputs, &log, &block[split..], true);
+        }
+        assert_eq!(conversion_data(&received).concat(), CONVERSION_EXPECTED);
+        assert_eq!(conversion_data(&raw_received).concat(), CONVERSION_INPUT);
+        assert_eq!(conversion_data(&logged).concat(), CONVERSION_INPUT);
+        let status = lock(&outputs[0].status);
+        let stats = &status.conversion.as_ref().unwrap().stats;
+        assert_eq!(stats.generated_bytes, CONVERSION_EXPECTED.len() as u64);
+        assert_eq!(stats.input_bytes, CONVERSION_INPUT.len() as u64);
+        assert_eq!(status.dropped, 0);
+        assert!(lock(&outputs[1].status).conversion.is_none());
+    }
+
+    #[test]
+    fn conversion_queue_drops_preserve_decoder_and_history() {
+        let (queue, receiver, mut input) = command_queue(1);
+        conversion_route(&mut input, &queue, "1004,1019");
+        let mut complete = Vec::new();
+        let mut reader = rtklib2_formats::rtcm3::Rtcm3Reader::new();
+        reader.push(CONVERSION_EXPECTED);
+        let mut expected = Vec::new();
+        while let Some(frame) = reader.next_frame() {
+            expected.push(frame.to_bytes());
+        }
+        let mut previous_drop = false;
+        let mut after_drop = 0;
+        for block in CONVERSION_INPUT.chunks(97) {
+            let before = lock(&queue.status)
+                .conversion
+                .as_ref()
+                .unwrap()
+                .stats
+                .generated_frames as usize;
+            input.forward(std::slice::from_ref(&queue), &None, block, true);
+            let kept = conversion_data(&receiver);
+            if !kept.is_empty() {
+                assert_eq!(
+                    kept[0], expected[before],
+                    "exact stored C history after queue refusal"
+                );
+                if previous_drop {
+                    after_drop += 1;
+                }
+            }
+            previous_drop |= lock(&queue.status).dropped > 0;
+            complete.extend(kept);
+        }
+        assert!(
+            after_drop > 0,
+            "later exact C frames survive after pressure"
+        );
+        let status = lock(&queue.status);
+        let stats = status.conversion.as_ref().unwrap().stats;
+        // Full C sequence is generated even when same-block frames lose queue room.
+        assert_eq!(stats.generated_bytes, CONVERSION_EXPECTED.len() as u64);
+        assert_eq!(stats.generated_frames, 314);
+        assert!(status.dropped > 0);
+        let written: usize = complete.iter().map(Vec::len).sum();
+        assert_eq!(written as u64 + status.dropped, stats.generated_bytes);
+        drop(status);
+        drop(receiver);
+        input.forward(std::slice::from_ref(&queue), &None, CONVERSION_INPUT, true);
+        let status = lock(&queue.status);
+        assert_eq!(
+            status.conversion.as_ref().unwrap().stats.input_bytes,
+            (2 * CONVERSION_INPUT.len()) as u64
+        );
+        assert_eq!(
+            status.conversion.as_ref().unwrap().stats.generated_bytes,
+            written as u64 + status.dropped
+        );
+    }
+
+    #[test]
+    fn conversion_worker_short_zero_error_and_panic_accounting() {
+        for outcome in 0..4 {
+            let (queue, receiver, mut input) = command_queue(512);
+            conversion_route(&mut input, &queue, "1004,1019");
+            input.forward(std::slice::from_ref(&queue), &None, CONVERSION_INPUT, true);
+            let (mut stream, probe) = test_stream();
+            match outcome {
+                0 => stream.take = Take::Half,
+                1 => stream.take = Take::Nothing,
+                2 => stream.fail_write = true,
+                _ => stream.panic_from = Some(1),
+            }
+            let mut worker = Worker::new(boxed(stream), WINDOW, input.stop.clone(), false);
+            worker.status = queue.status.clone();
+            drop(queue);
+            if outcome == 3 {
+                run_sink(worker, receiver, DEFAULT_CYCLE, None);
+                assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+            } else {
+                write_out(&mut worker, &receiver);
+                let status = lock(&worker.status);
+                assert_eq!(
+                    status.bytes_written + status.dropped,
+                    CONVERSION_EXPECTED.len() as u64
+                );
+                assert_eq!(status.bytes_written, probe.written_len() as u64);
+                assert_eq!(
+                    probe.write_calls.load(Ordering::SeqCst),
+                    if outcome == 2 { 1 } else { 314 }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn conversion_failure_keeps_prefix_suffix_and_other_outputs() {
+        let (queue, receiver, mut input) = command_queue(512);
+        let (raw, raw_receiver, _) = command_queue(512);
+        conversion_route(&mut input, &queue, "1004,1019");
+        input.conversions.push(None);
+        // Defined RXM-RAW interface fields: valid record with legacy ambiguity
+        // outside signed encoder range. Damaged input would be nonfatal instead.
+        let mut payload = vec![0; 32];
+        payload[..4].copy_from_slice(&100_000_i32.to_le_bytes());
+        payload[4..6].copy_from_slice(&2400_i16.to_le_bytes());
+        payload[6] = 1;
+        payload[8..16].copy_from_slice(&100_f64.to_le_bytes());
+        payload[16..24].copy_from_slice(&1e15_f64.to_le_bytes());
+        payload[28] = 1;
+        payload[30] = 45;
+        let bad = rtklib2_formats::ubx::Frame::new(2, 0x10, payload)
+            .unwrap()
+            .to_bytes();
+        let mut block = CONVERSION_INPUT.to_vec();
+        block.extend(&bad);
+        block.extend([0; 17]);
+        let outputs = [queue, raw];
+        input.forward(&outputs, &None, &block, true);
+        input.forward(&outputs, &None, &[0; 19], true);
+        assert_eq!(conversion_data(&receiver).concat(), CONVERSION_EXPECTED);
+        let mut expected_raw = block;
+        expected_raw.extend([0; 19]);
+        assert_eq!(conversion_data(&raw_receiver).concat(), expected_raw);
+        let status = lock(&outputs[0].status);
+        let conversion = status.conversion.as_ref().unwrap();
+        assert_eq!(
+            conversion.stats.input_bytes,
+            (CONVERSION_INPUT.len() + bad.len()) as u64
+        );
+        assert_eq!(conversion.discarded_input_bytes, 36);
+        assert_eq!(conversion.stats.encoding_failures, 1);
+        assert_eq!(
+            conversion.stats.generated_bytes,
+            CONVERSION_EXPECTED.len() as u64
+        );
+        assert!(
+            conversion
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("output 1 conversion failed")
+        );
+        assert!(conversion.error.as_ref().unwrap().contains("1004"));
+        drop(status);
+        let (stream, _) = test_stream();
+        let mut worker = Worker::new(boxed(stream), WINDOW, input.stop.clone(), false);
+        worker.status = outputs[0].status.clone();
+        worker.publish();
+        assert_eq!(lock(&worker.status).state, StreamState::Error);
+        assert!(
+            lock(&worker.status)
+                .conversion
+                .as_ref()
+                .unwrap()
+                .error
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn conversion_idle_input_does_not_emit_cycles() {
+        let (stream, probe) = test_stream();
+        let (output, out_probe) = test_stream();
+        let clock = nmea_clock(100);
+        let mut settings = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        settings.options.clock = clock.clone();
+        settings.conversions = vec![Some(conversion_settings("1005(1)"))];
+        let server = start_plain(settings, stream, vec![output]);
+        clock.advance(5000);
+        let polls = probe.empty_reads.load(Ordering::SeqCst);
+        wait_until("idle polls", || {
+            probe.empty_reads.load(Ordering::SeqCst) > polls + 2
+        });
+        assert!(out_probe.written().is_empty());
+        probe.give(&[0]);
+        wait_until("positive padding triggers cycle", || {
+            out_probe.written_len() == 25
+        });
+        clock.advance(5000);
+        let polls = probe.empty_reads.load(Ordering::SeqCst);
+        wait_until("EOF remains silent", || {
+            probe.empty_reads.load(Ordering::SeqCst) > polls + 2
+        });
+        let status = server.stop();
+        assert_eq!(out_probe.written_len(), 25);
+        assert_eq!(
+            status.streams[1]
+                .conversion
+                .as_ref()
+                .unwrap()
+                .stats
+                .generated_frames,
+            1
+        );
+    }
+
+    #[test]
+    fn conversion_initial_tick_precedes_startup_and_restart_is_fresh() {
+        for _ in 0..2 {
+            let (mut input, probe) = test_stream();
+            let (output, out_probe) = test_stream();
+            let clock = nmea_clock(500);
+            let advancing = clock.clone();
+            input.write_hook = Some(Box::new(move |_| advancing.advance(5000)));
+            probe.give(&[0]);
+            let mut settings = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+            settings.options.clock = clock;
+            settings.commands = vec![
+                Some(CommandFile {
+                    start: vec![Command::Hex(vec![7])],
+                    ..Default::default()
+                }),
+                None,
+            ];
+            settings.conversions = vec![Some(conversion_settings("1005(1)"))];
+            let server = start_plain(settings, input, vec![output]);
+            wait_until("startup tick already due", || out_probe.written_len() == 25);
+            let status = server.stop();
+            assert_eq!(
+                status.streams[1]
+                    .conversion
+                    .as_ref()
+                    .unwrap()
+                    .stats
+                    .generated_frames,
+                1
+            );
+            assert_eq!(status.streams[0].command_bytes_written, 1);
+        }
+    }
+
+    #[test]
+    fn conversion_command_stop_reads_keep_original_deadline() {
+        let (mut input, _, clock) =
+            stop_read_input([vec![0], vec![0], vec![0]], [Duration::from_millis(6); 3]);
+        let (queue, receiver, _) = command_queue(8);
+        conversion_route(&mut input, &queue, "1005(0.0001)");
+        let mut buffer = [0; 16];
+        finish_stop_commands(
+            &mut input,
+            std::slice::from_ref(&queue),
+            &None,
+            &mut buffer,
+            &clock,
+        );
+        let stats = lock(&queue.status).conversion.as_ref().unwrap().stats;
+        assert_eq!(stats.input_bytes, 2, "nonrenewing 10 ms serial read budget");
+        assert_eq!(stats.generated_frames, 2);
+        let old_deadline = input.stop.end.get().unwrap().unwrap();
+        assert_eq!(
+            old_deadline,
+            clock.now() - Duration::from_millis(12) + WRITE_OUT_ROOM
+        );
+        let (output, probe) = collect_stop_data(&queue, &receiver, &input.stop);
+        assert_eq!(probe.written_len(), 50);
+        assert_eq!(lock(&output.status).bytes_written, 50);
+        input.forward(std::slice::from_ref(&queue), &None, &[0; 3], false);
+        let status = lock(&queue.status);
+        assert_eq!(status.conversion.as_ref().unwrap().discarded_input_bytes, 3);
+        assert_eq!(
+            status.conversion.as_ref().unwrap().stats.generated_frames,
+            2
+        );
+        assert_eq!(status.dropped, 0);
+    }
+
+    #[test]
+    fn conversion_invalid_caller_count_makes_no_stream_calls() {
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let mut settings = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        settings.conversions = vec![None, Some(conversion_settings("1004"))];
+        assert!(matches!(
+            StreamServer::start_streams(
+                settings,
+                boxed(input),
+                vec![boxed(output)],
+                vec![None, None]
+            ),
+            Err(Error::ConversionCount { .. })
+        ));
+        for probe in [input_probe, output_probe] {
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+            assert!(probe.dropped.load(Ordering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn conversion_reverse_logs_and_controls_bypass_forward_route() {
+        let (input, input_probe) = test_stream();
+        let (output, output_probe) = test_stream();
+        let (raw, raw_probe) = test_stream();
+        let (in_log, in_log_probe) = test_stream();
+        let (out_log, out_log_probe) = test_stream();
+        output_probe.give(b"RETURN");
+        input_probe.give_all(CONVERSION_INPUT.chunks(97).map(<[u8]>::to_vec));
+        let mut settings = config("file://in", &[OUTPUT_TEXT, OUTPUT_TEXT]);
+        settings.relay_back = Some(1);
+        settings.commands = vec![
+            Some(CommandFile {
+                start: vec![Command::Hex(vec![7])],
+                stop: vec![Command::Hex(vec![8])],
+                ..Default::default()
+            }),
+            None,
+            None,
+        ];
+        settings.conversions = vec![Some(conversion_settings("1004,1019")), None];
+        let server = StreamServer::start_streams(
+            settings,
+            boxed(input),
+            vec![boxed(output), boxed(raw)],
+            vec![Some(boxed(in_log)), Some(boxed(out_log)), None],
+        )
+        .unwrap();
+        wait_until("converted raw logs and feedback", || {
+            output_probe.written_len() == CONVERSION_EXPECTED.len()
+                && raw_probe.written_len() == CONVERSION_INPUT.len()
+                && in_log_probe.written_len() == CONVERSION_INPUT.len()
+                && out_log_probe.written() == b"RETURN"
+                && input_probe.written() == b"\x07RETURN"
+        });
+        let status = server.stop();
+        assert_eq!(output_probe.written(), CONVERSION_EXPECTED);
+        assert_eq!(raw_probe.written(), CONVERSION_INPUT);
+        assert_eq!(in_log_probe.written(), CONVERSION_INPUT);
+        assert_eq!(out_log_probe.written(), b"RETURN");
+        assert_eq!(input_probe.written(), b"\x07RETURN\x08");
+        assert_eq!(status.streams[0].bytes_written, 6);
+        assert_eq!(status.streams[0].command_bytes_written, 2);
+        assert_eq!(
+            status.streams[1]
+                .conversion
+                .as_ref()
+                .unwrap()
+                .stats
+                .input_bytes,
+            CONVERSION_INPUT.len() as u64
+        );
+    }
+
+    #[test]
+    fn conversion_ordinary_inflight_read_after_stop_is_discarded() {
+        let (mut input, probe) = test_stream();
+        let (output, out_probe) = test_stream();
+        let gate = Gate::closed();
+        input.read_gate = Some(gate.clone());
+        probe.give(&[0]);
+        let mut settings = config(INPUT_TEXT, &[OUTPUT_TEXT]);
+        settings.conversions = vec![Some(conversion_settings("1005(0.0001)"))];
+        let server = start_plain(settings, input, vec![output]);
+        wait_until("ordinary read in flight", || {
+            probe.read_calls.load(Ordering::SeqCst) > 0
+        });
+        let stop = server.stop.clone();
+        let joining = std::thread::spawn(move || server.stop());
+        wait_until("stop requested", || stop.is_set());
+        gate.open();
+        let status = joining.join().unwrap();
+        let conversion = status.streams[1].conversion.as_ref().unwrap();
+        assert_eq!(conversion.stats.input_bytes, 0);
+        assert_eq!(conversion.discarded_input_bytes, 1);
+        assert_eq!(conversion.stats.generated_bytes, 0);
+        assert_eq!(status.streams[1].dropped, 0);
+        assert_eq!(out_probe.written_len(), 0);
+        assert_eq!(status.streams[0].bytes_read, 1);
+    }
+
+    #[test]
+    fn conversion_expired_drain_counts_generated_size_once() {
+        let (queue, receiver, mut input) = command_queue(8);
+        conversion_route(&mut input, &queue, "1005(0.0001)");
+        input.stop.set(
+            Instant::now() - Duration::from_secs(2),
+            Duration::from_secs(1),
+        );
+        input.forward(std::slice::from_ref(&queue), &None, &[0], true);
+        let (output, probe) = collect_stop_data(&queue, &receiver, &input.stop);
+        let status = lock(&output.status);
+        assert_eq!(probe.written_len(), 0);
+        assert_eq!(status.dropped, 25);
+        assert_eq!(status.conversion.as_ref().unwrap().stats.input_bytes, 1);
+        assert_eq!(
+            status.conversion.as_ref().unwrap().stats.generated_bytes,
+            25
+        );
     }
 
     #[test]
