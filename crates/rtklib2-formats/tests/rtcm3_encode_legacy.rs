@@ -1,7 +1,7 @@
 //! Legacy encoder against pinned C output. See `testdata/reference/commands.txt`,
 //! "Legacy encoder reference runs". Ordered whole bytes include headers, source
-//! slots, fields, padding and CRC. Each assert starts with its check id; search
-//! id in this file to find check.
+//! slots, fields, padding and CRC. Each assert message starts with id of its check;
+//! search id in this file to find check.
 
 mod common;
 mod convbin;
@@ -862,6 +862,23 @@ fn decoder_slot_controls_keep_legacy_primary_values() {
     }
 }
 
+/// Expected wavelength, with GLO channel or fixed GPS/SBAS frequencies.
+/// C `src/rtcm3e.c:251-252,297-299`; constants `src/rtklib.h:89,103-113`.
+fn expected_wavelength(slot: usize, channel: Option<f64>) -> f64 {
+    let frequency = if let Some(channel) = channel {
+        if slot == 0 {
+            1_602_000_000.0 + 562_500.0 * channel
+        } else {
+            1_246_000_000.0 + 437_500.0 * channel
+        }
+    } else if slot == 0 {
+        1_575_420_000.0
+    } else {
+        1_227_600_000.0
+    };
+    299_792_458.0 / frequency
+}
+
 /// Section's source-preservation bounds, separate from exact C bit/token checks.
 /// gamma(n)=n*EPSILON/(1-n*EPSILON); counts bound both reconstruction paths.
 fn source_preservation(
@@ -934,19 +951,8 @@ fn source_preservation(
                     "{tag} ordinary finite printed field domain"
                 );
                 let glonass = satellite.system() == System::Glonass;
-                let frequency = if glonass {
-                    let channel = channels[&satellite];
-                    if slot == 0 {
-                        1_602_000_000.0 + 562_500.0 * f64::from(channel)
-                    } else {
-                        1_246_000_000.0 + 437_500.0 * f64::from(channel)
-                    }
-                } else if slot == 0 {
-                    1_575_420_000.0
-                } else {
-                    1_227_600_000.0
-                };
-                let lambda = 299_792_458.0 / frequency;
+                let channel = glonass.then(|| f64::from(channels[&satellite]));
+                let lambda = expected_wavelength(slot, channel);
                 let unit = if glonass { 599_584.916 } else { 299_792.458 };
                 // Quantized P0c differs by at most .01 m; this magnitude also bounds it.
                 let p0c_magnitude = p0.unwrap_or(0.0).abs() + 0.01;
@@ -1157,19 +1163,8 @@ fn testglo_reencoding_has_only_explained_field_changes() {
                             if !valid {
                                 continue;
                             }
-                            let frequency = if let Some(fcn) = actual.fcn {
-                                let channel = f64::from(fcn) - 7.0;
-                                if slot == 0 {
-                                    1_602_000_000.0 + 562_500.0 * channel
-                                } else {
-                                    1_246_000_000.0 + 437_500.0 * channel
-                                }
-                            } else if slot == 0 {
-                                1_575_420_000.0
-                            } else {
-                                1_227_600_000.0
-                            };
-                            let lambda = 299_792_458.0 / frequency;
+                            let channel = actual.fcn.map(|fcn| f64::from(fcn) - 7.0);
+                            let lambda = expected_wavelength(slot, channel);
                             let delta = f64::from(phase - old_phase) * 0.0005 / lambda;
                             let circular = (delta - (delta / 1500.0).round() * 1500.0).abs();
                             let l = signal.and_then(|s| s.phase).unwrap();

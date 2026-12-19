@@ -8038,6 +8038,7 @@ Reproduce
   Public Rust adapters use shared rtcm3_encoding::ubx_epochs/rinex_epochs and
   seed_str1_channels; overrides change explicit priority only. No expected
   output byte supplies source observation, slot, channel or clock.
+    mkdir -p <out>
     sed -n '/^    # legacy replay begin$/,/^    # legacy replay end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <out>/replay_legacy.py
     python3 -B -I <out>/replay_legacy.py <tree> <bin> <out>/replay <tree>/testdata/reference
     # legacy replay begin
