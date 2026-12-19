@@ -416,15 +416,15 @@ pub struct StreamStatus {
     /// output and a log (C `strsvrstat`, `src/streamsvr.c` lines 773-778; KD-SV5).
     pub rate_bps: u64,
     /// Data bytes this stream did not take. Converted outputs count serialized
-    /// generated frames; unaccepted input stays in `conversion.discarded_input_bytes`.
-    /// Raw outputs and logs count original blocks. Includes blocks dropped
-    /// while its queue was full (KD-SV3), the part of a block that its `write` did not
-    /// take (the whole block when `write` gave `Err`), each block after an `Err` or a
-    /// panic of its thread, raw blocks read after stop, and blocks
-    /// that still waited in its queue at the end of the write-out time of the stop
-    /// (KD-SV4). For the input: the same for the bytes of the relay back. A TCP server
-    /// takes a block when one client takes it (C `writetcpsvr` gives the largest count,
-    /// `src/stream.c` lines 1385 and 1389).
+    /// generated frames; unaccepted input stays in
+    /// `conversion.discarded_input_bytes`. Raw outputs and logs count original
+    /// blocks. Includes blocks dropped while its queue was full (KD-SV3), the part of
+    /// a block that its `write` did not take (the whole block when `write` gave
+    /// `Err`), each block after an `Err` or a panic of its thread, raw blocks read
+    /// after stop, and blocks that still waited in its queue at the end of the
+    /// write-out time of the stop (KD-SV4). For the input: the same for the bytes of
+    /// the relay back. A TCP server takes a block when one client takes it (C
+    /// `writetcpsvr` gives the largest count, `src/stream.c` lines 1385 and 1389).
     pub dropped: u64,
     /// Command-file and generated control bytes taken, separate from data counts
     /// and rates. Includes GGA requests.
@@ -1118,13 +1118,12 @@ impl Queue {
 }
 
 /// Gives `bytes` to each queue when `stopped` is false. When `stopped` is true, gives
-/// nothing, adds byte length to every queue's `dropped`, and returns false.
-/// Raw output-return bytes use this path for logs and relay back. Forward input,
-/// including eligible command-phase reads, uses its per-output routing owner.
-/// C writes no input block that it reads after the stop
-/// (`src/streamsvr.c` line 507), but it writes the bytes that it reads back in that
-/// last pass (lines 527-539); the port does not (KD-SV4). Gives false when `stopped`
-/// is true.
+/// nothing, adds byte length to every queue's `dropped`, and returns false. Raw
+/// output-return bytes use this path for logs and relay back. Forward input,
+/// including eligible command-phase reads, uses its per-output routing owner. C
+/// writes no input block that it reads after the stop (`src/streamsvr.c` line 507),
+/// but it writes the bytes that it reads back in that last pass (lines 527-539); the
+/// port does not (KD-SV4). Gives false when `stopped` is true.
 fn hand_out<'a>(queues: impl IntoIterator<Item = &'a Queue>, bytes: &[u8], stopped: bool) -> bool {
     if stopped {
         for queue in queues {

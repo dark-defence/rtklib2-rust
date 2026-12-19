@@ -5,19 +5,20 @@
 //!
 //! - KD-CL1: an option error stops with exit code 2 and a message: arguments that
 //!   are not UTF-8 text, unknown options (including arguments without initial `-`),
-//!   missing values, invalid scalar numbers, bad stream paths, unsupported C options
-//!   or output formats, invalid conversion settings, or configuration errors: fifth
-//!   `-out`, `-b` naming no output, invalid `-log`, or a command file naming an absent
-//!   output. C takes argument bytes
-//!   as given, prints help and exits 0 on an unknown option, an option with no value
-//!   and a fifth `-out` (`app/consapp/str2str/str2str.c` lines 140, 319 and 373),
-//!   ignores an argument that does not start with `-` (line 373), exits 1 on a
-//!   stream path with an unknown scheme (lines 200-202, 313 and 320) and leaves the
-//!   other parts of a path to the open of the stream, converts to RTCM 3 or exits 1
-//!   on an unsupported output format (lines 382-395), but relays `#rtcm2` without
+//!   missing values, invalid scalar numbers, bad stream paths, unsupported C
+//!   options or output formats, invalid conversion settings, or configuration
+//!   errors: fifth `-out`, `-b` naming no output, invalid `-log`, or a command file
+//!   naming an absent output. C takes argument bytes as given, prints help and
+//!   exits 0 on an unknown option, an option with no value and a fifth `-out`
+//!   (`app/consapp/str2str/str2str.c` lines 140, 319 and 373), ignores an argument
+//!   that does not start with `-` (line 373), exits 1 on a stream path with an
+//!   unknown scheme (lines 200-202, 313 and 320) and leaves the other parts of a
+//!   path to the open of the stream, converts to RTCM 3 or exits 1 on an
+//!   unsupported output format (lines 382-395), but relays `#rtcm2` without
 //!   conversion (its format number is 0, `src/rtklib.h` line 485, so line 383 skips
-//!   it), reads a number with `atoi`, and ignores a bad `-b` and log for a file stream
-//!   (`src/streamsvr.c` lines 533 and 699).
+//!   it), reads a number with `atoi`, and ignores a bad `-b` and log for a file
+//!   stream (`src/streamsvr.c` lines 533 and 699).
+//!
 //!   Active GGA configuration checks have KD-NR1 of `rtklib2_stream::server`.
 //!   Conversion validates UBX/RTCM 3 input, RTCM 3 output and settings before opens
 //!   (KD-CV1 of `rtklib2_formats::rtcm3`); encoding failure retains valid prefix and
