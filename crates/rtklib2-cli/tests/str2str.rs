@@ -1797,6 +1797,36 @@ fn conversion_cli_caster_idle_get_and_built_client() {
 fn conversion_cli_signal_drains_command_phase_and_stops_gga() {
     use loopback::{accept_before, gga_fields, read_until};
     use std::io::Read;
+
+    fn drained_frames(line: &str, input: usize, output: &Path, raw: &Path) -> Option<u64> {
+        let prefix = format!("(1) conversion: input {input} discarded 0 generated ");
+        let (_, text) = line.split_once(&prefix)?;
+        let fields: Vec<_> = text.split_whitespace().collect();
+        let [
+            generated,
+            "bytes",
+            frames,
+            "frames",
+            "written",
+            written,
+            "dropped",
+            "0",
+            ..,
+        ] = fields.as_slice()
+        else {
+            return None;
+        };
+        let generated = generated.parse::<u64>().ok()?;
+        let written = written.parse::<u64>().ok()?;
+        if generated != written
+            || file_length(output) != generated
+            || file_length(raw) != input as u64
+        {
+            return None;
+        }
+        frames.parse().ok()
+    }
+
     let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
     let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
     for signal in ["INT", "TERM"] {
@@ -1813,13 +1843,26 @@ fn conversion_cli_signal_drains_command_phase_and_stops_gga() {
         std::fs::write(&input_commands, "START\n@\nSTOP\n").unwrap();
         std::fs::write(&output_commands, "@\n!WAIT 3000\n").unwrap();
         let prefix = source.len() - 2048;
+        let batch_ends: Vec<_> = (8192..prefix)
+            .step_by(8192)
+            .chain(std::iter::once(prefix))
+            .collect();
+        let (batch_sent, batches) = channel();
+        let (next_batch, permit) = channel();
         std::thread::scope(|scope| {
-            let peer = scope.spawn(|| {
+            let schedule = &batch_ends;
+            let peer = scope.spawn(move || {
                 let mut socket = accept_before(&listener);
                 socket.set_write_timeout(Some(DEADLINE)).unwrap();
                 assert_eq!(read_until(&mut socket, b"\r\n", 1024), b"START\r\n");
                 gga_fields(&read_until(&mut socket, b"\r\n", 1024));
-                socket.write_all(&source[..prefix]).unwrap();
+                let mut sent = 0;
+                for &end in schedule {
+                    socket.write_all(&source[sent..end]).unwrap();
+                    sent = end;
+                    batch_sent.send(sent).unwrap();
+                    permit.recv_timeout(DEADLINE).unwrap();
+                }
                 loop {
                     let line = read_until(&mut socket, b"\r\n", 1024);
                     if line == b"STOP\r\n" {
@@ -1858,9 +1901,24 @@ fn conversion_cli_signal_drains_command_phase_and_stops_gga() {
                 "20",
             ]);
             first_status_line(&mut running);
-            wait_until("active conversion prefix", || {
-                file_length(&raw) == prefix as u64 && file_length(&output) > 0
-            });
+            let mut prefix_frames = 0;
+            for &sent in &batch_ends {
+                assert_eq!(batches.recv_timeout(DEADLINE).unwrap(), sent);
+                let line = running.line("converted and raw prefix batch drained", |line| {
+                    drained_frames(line, sent, &output, &raw).is_some()
+                });
+                let frames = drained_frames(&line, sent, &output, &raw).unwrap();
+                // Public fixture: at most 40 default frames per 8192-byte batch,
+                // below the existing 64-frame FIFO. Observe both sinks before more.
+                assert!(
+                    frames.checked_sub(prefix_frames).unwrap() <= 40,
+                    "batch below output FIFO capacity"
+                );
+                prefix_frames = frames;
+                next_batch.send(()).unwrap();
+            }
+            assert_eq!(file_length(&raw), prefix as u64);
+            assert!(file_length(&output) > 0);
             send_signal(&running, "HUP");
             first_status_line(&mut running);
             assert!(running.child.try_wait().unwrap().is_none());
@@ -1872,6 +1930,12 @@ fn conversion_cli_signal_drains_command_phase_and_stops_gga() {
             let summary = &lines[lines.len() - 2];
             assert!(summary.contains(&format!("written {} dropped 0", expected.len())));
             assert!(summary.contains("discarded 0"));
+            let final_frames = drained_frames(summary, source.len(), &output, &raw).unwrap();
+            let tail_frames = final_frames.checked_sub(prefix_frames).unwrap();
+            assert!(
+                (1..=6).contains(&tail_frames),
+                "positive tail below output FIFO capacity"
+            );
             peer.join().unwrap();
         });
     }
