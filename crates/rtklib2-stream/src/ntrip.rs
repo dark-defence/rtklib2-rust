@@ -60,9 +60,8 @@
 //!   needed (C `port error`, 1472-1476). A user, a password or a mountpoint in the text
 //!   gives an error (C ignores them; KD-P8 of [`crate::path`]); a port is ASCII digits,
 //!   1 to 65535 (KD-P11 of [`crate::path`]). GET URL is `http://<caster>:<port>`
-//!   (1789-1796);
-//!   [`NtripClientStream`] writes the port text of its path as typed (`02101` stays
-//!   `02101`), as C does (1792). SOURCE includes no proxy URL.
+//!   (1789-1796); [`NtripClientStream`] keeps typed port text (`02101` stays `02101`),
+//!   as C does (1792). SOURCE includes no proxy URL.
 //! - KD-NC5: the client tries each address of the host name in order, IPv4 and IPv6,
 //!   until one connects; `timeout` is for all of them together. C makes an IPv4 socket
 //!   and takes the first address of `gethostbyname` (`src/stream.c` lines 1159, 1170,
@@ -110,9 +109,8 @@
 //!   on the socket until read, so write-only reconnects cannot grow a receive queue.
 //! - KD-NS3: each source request or ready data write uses one bounded budget, at most
 //!   32768 bytes per native write; incomplete transactions close. Data returns its
-//!   accepted prefix
-//!   and drops only the remainder, with no replay or delivery acknowledgement. None/0
-//!   limits each wait to 10 s. C nonwaiting send can lose a suffix without its count
+//!   accepted prefix and drops remainder, with no replay or delivery acknowledgement.
+//!   None/0 limits each wait to 10 s. C nonwaiting send can lose a suffix without count
 //!   (`src/stream.c:1126-1147`, 1598-1607, 1840-1846). Inactivity uses the shared TCP
 //!   rule; KD-NC6 applies only to the one-connection client.
 //! - KD-NS4: source read and write probe observable EOF without consuming return data.

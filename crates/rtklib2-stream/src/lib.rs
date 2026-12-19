@@ -9,9 +9,10 @@
 //! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
 //! or output, a serial port, a TCP server, a TCP client, an NTRIP client/source or UDP.
 //! [`ntrip`] has NTRIP 1.0 GET clients and SOURCE upload, also as streams. [`tcp`] has
-//! TCP server and client streams. [`udp`] has IPv4 datagram input and output. [`server`] has the
-//! stream server: one input, up to four outputs, logs and relay back. [`command`]
-//! parses and sends receiver command files at start, stop and periodic phases.
+//! TCP server and client streams. [`udp`] has IPv4 datagram input and output.
+//! [`server`] has stream server: one input, up to four outputs, logs and relay back.
+//! [`command`] parses and sends receiver command files at start, stop and periodic
+//! phases.
 //! The server also sends fixed-position GGA requests to its input.
 //! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
 //! tick in milliseconds.
