@@ -1420,7 +1420,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod source_tests {
+pub(crate) mod source_tests {
     use super::*;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
@@ -1608,10 +1608,15 @@ mod source_tests {
         (stream, script)
     }
 
+    pub(crate) fn scripted_source() -> (Box<dyn ByteStream>, Arc<Mutex<Script>>) {
+        let (source, script) = core();
+        (Box::new(source), script)
+    }
 
     fn advance(script: &Arc<Mutex<Script>>) {
         script.lock().unwrap().now += Duration::from_millis(50);
     }
+
     #[test]
     fn ntrips_answer_fragments_tail_and_no_pre_ok_replay() {
         let (mut source, script) = core();
