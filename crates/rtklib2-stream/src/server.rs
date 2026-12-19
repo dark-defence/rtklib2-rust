@@ -1131,8 +1131,10 @@ struct Worker {
     stop: Arc<StopSignal>,
     /// The input gives its read rate, an output and a log their write rate.
     is_input: bool,
-    /// SOURCE outputs need handshake/retry progress even without input data.
-    poll_source: bool,
+    /// SOURCE/caster outputs need request progress even without input data.
+    poll_idle: bool,
+    /// A disconnected SOURCE cannot reconnect during stop drain; caster may accept.
+    source_only: bool,
     commands: CommandFile,
     command_limit: Duration,
     nmea: Option<NmeaState>,
@@ -1163,7 +1165,8 @@ impl Worker {
             failed: None,
             stop,
             is_input,
-            poll_source: false,
+            poll_idle: false,
+            source_only: false,
             commands: CommandFile::default(),
             command_limit: StreamOptions::default().wait_limit(),
             nmea: None,
@@ -1247,7 +1250,7 @@ impl Worker {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if self.failed.is_some() {
                 report.error = Some(Error::CommandExecution("stream failed"));
-            } else if self.poll_source && self.stopped() && !self.connected() {
+            } else if self.source_only && self.stopped() && !self.connected() {
                 report.error = Some(Error::CommandExecution("source disconnected"));
             } else {
                 execute(self.stream.as_mut(), &mut report);
@@ -1330,7 +1333,7 @@ impl Worker {
     /// stop has ended (KD-SV4).
     fn deliver(&mut self, block: &Block) {
         if self.stop.expired(Instant::now())
-            || (self.poll_source && self.stopped() && !self.connected())
+            || (self.source_only && self.stopped() && !self.connected())
         {
             self.drop_block(block);
         } else {
@@ -1418,7 +1421,7 @@ fn read_back(worker: &mut Worker, back: &ReadBack, buffer: &mut [u8]) {
     let mut reads = 0;
     while !worker.stopped()
         && worker.failed.is_none()
-        && (worker.connected() || (worker.poll_source && reads == 0))
+        && (worker.connected() || (worker.poll_idle && reads == 0))
         && (worker.commands.periodic.is_empty() || reads < QUEUE_BLOCKS)
     {
         reads += 1;
@@ -1754,7 +1757,12 @@ impl StreamServer {
             .zip(specs)
             .enumerate()
         {
-            worker.poll_source = index != 0 && matches!(spec.path, StreamPath::NtripServer(_));
+            worker.source_only = index != 0 && matches!(spec.path, StreamPath::NtripServer(_));
+            worker.poll_idle = index != 0
+                && matches!(
+                    spec.path,
+                    StreamPath::NtripServer(_) | StreamPath::NtripCaster(_)
+                );
             worker.command_limit = options.wait_limit();
             worker.commands = config
                 .commands
@@ -5481,7 +5489,8 @@ mod tests {
             Arc::new(StopSignal::default()),
             false,
         );
-        worker.poll_source = true;
+        worker.poll_idle = true;
+        worker.source_only = true;
         let back = ReadBack {
             log: None,
             relay: None,
@@ -5504,7 +5513,8 @@ mod tests {
                 Arc::new(StopSignal::default()),
                 false,
             );
-            worker.poll_source = true;
+            worker.poll_idle = true;
+            worker.source_only = true;
             if failed {
                 worker.panicked();
             } else {
@@ -5522,7 +5532,8 @@ mod tests {
             let stop = Arc::new(StopSignal::default());
             stop.control.store(phase, Ordering::Release);
             let mut worker = Worker::new(source, WINDOW, Arc::clone(&stop), false);
-            worker.poll_source = true;
+            worker.poll_idle = true;
+            worker.source_only = true;
             stop.set(Instant::now(), Duration::from_secs(10));
             worker.deliver(&Arc::from(b"DATA".as_slice()));
             worker.command(&[Command::Text("STOP".into())], |_| Ok(()));
@@ -5541,12 +5552,172 @@ mod tests {
             .push_back(b"OK\r\n".to_vec());
         let stop = Arc::new(StopSignal::default());
         let mut worker = Worker::new(source, WINDOW, Arc::clone(&stop), false);
-        worker.poll_source = true;
+        worker.poll_idle = true;
+        worker.source_only = true;
         worker.read(&mut [0; 8]);
         assert!(worker.connected());
         stop.set(Instant::now(), Duration::ZERO);
         worker.deliver(&Arc::from(b"EXPIRED".as_slice()));
         assert_eq!(script.lock().unwrap().writes.len(), 1);
         assert_eq!(lock(&worker.status).dropped, 7);
+    }
+    #[test]
+    fn ntripc_aggregate_accounting() {
+        for reverse in [false, true] {
+            let (input, input_probe) = test_stream();
+            let (caster, harness) = crate::ntrip::caster_tests::scripted_caster();
+            let output = StreamSpec::new(
+                parse_stream("ntripc://user:pw@127.0.0.1:2101/MOUNT", Direction::Output)
+                    .unwrap()
+                    .0,
+            );
+            let config = ServerConfig::new(spec(INPUT_TEXT), vec![output]);
+            let server =
+                StreamServer::start_streams(config, boxed(input), vec![caster], vec![None, None])
+                    .unwrap();
+            input_probe.give(b"AAAA");
+            wait_until("caster pre-join drop", || {
+                server.status().streams[1].dropped == 4
+            });
+            let first = harness.lock().unwrap().add_client();
+            wait_until("caster ready", || {
+                server.status().streams[1].state == StreamState::Connected
+            });
+            input_probe.give(b"BBB");
+            wait_until("caster first block", || {
+                server.status().streams[1].bytes_written == 3
+            });
+            let second = harness.lock().unwrap().add_client();
+            // Wait for second ICY before assigning application-send events.
+            wait_until("second caster ready", || {
+                second.lock().unwrap().written == b"ICY 200 OK\r\n"
+            });
+            for (client, prefix) in [
+                (&first, if reverse { 5 } else { 3 }),
+                (&second, if reverse { 3 } else { 5 }),
+            ] {
+                client.lock().unwrap().sends.extend([
+                    (Duration::ZERO, Ok(prefix)),
+                    (Duration::ZERO, Err(std::io::ErrorKind::BrokenPipe.into())),
+                ]);
+            }
+            input_probe.give(b"CCCCCCCC");
+            wait_until("caster largest prefix", || {
+                let status = server.status();
+                status.streams[1].bytes_written == 8 && status.streams[1].dropped == 7
+            });
+            harness.lock().unwrap().clear();
+            let recovered = harness.lock().unwrap().add_client();
+            wait_until("caster recovered", || {
+                server.status().streams[1].state == StreamState::Connected
+            });
+            input_probe.give(b"DD");
+            wait_until("caster new block only", || {
+                server.status().streams[1].bytes_written == 10
+            });
+            assert_eq!(recovered.lock().unwrap().written, b"ICY 200 OK\r\nDD");
+            harness.lock().unwrap().clear();
+            let a = harness.lock().unwrap().add_client();
+            let b = harness.lock().unwrap().add_client();
+            wait_until("caster fanout ready", || {
+                a.lock().unwrap().written == b"ICY 200 OK\r\n"
+                    && b.lock().unwrap().written == b"ICY 200 OK\r\n"
+            });
+            let failed = if reverse { a } else { b };
+            failed
+                .lock()
+                .unwrap()
+                .sends
+                .push_back((Duration::ZERO, Err(std::io::ErrorKind::BrokenPipe.into())));
+            input_probe.give(b"EEEEEE");
+            wait_until("caster full receiver counted once", || {
+                server.status().streams[1].bytes_written == 16
+            });
+            let status = server.stop();
+            assert_eq!(status.streams[0].bytes_read, 23);
+            assert_eq!(status.streams[1].bytes_written, 16);
+            assert_eq!(status.streams[1].dropped, 7);
+            assert_eq!(status.streams[1].bytes_read, 0);
+            assert_eq!(status.streams[1].command_bytes_written, 0);
+            assert_eq!(status.streams[1].command_bytes_dropped, 0);
+            assert_eq!(
+                status.streams[1].bytes_written + status.streams[1].dropped,
+                status.streams[0].bytes_read
+            );
+        }
+    }
+
+    #[test]
+    fn ntripc_idle_one_pass_and_stopped_or_failed_no_io() {
+        let back = ReadBack {
+            log: None,
+            relay: None,
+        };
+        let (mut output, probe) = test_stream();
+        output.state = StreamState::Waiting;
+        let mut worker = Worker::new(
+            boxed(output),
+            WINDOW,
+            Arc::new(StopSignal::default()),
+            false,
+        );
+        worker.poll_idle = true;
+        worker.publish();
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+        for count in 1..=2 {
+            read_back(&mut worker, &back, &mut [0; 8]);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), count);
+        }
+        worker.stop.set(Instant::now(), Duration::from_secs(10));
+        read_back(&mut worker, &back, &mut [0; 8]);
+        assert_eq!(probe.read_calls.load(Ordering::SeqCst), 2);
+        for panic in [false, true] {
+            let (mut output, probe) = test_stream();
+            output.state = StreamState::Waiting;
+            let mut worker = Worker::new(
+                boxed(output),
+                WINDOW,
+                Arc::new(StopSignal::default()),
+                false,
+            );
+            worker.poll_idle = true;
+            if panic {
+                worker.panicked();
+            } else {
+                worker.failed = Some("failed".into());
+            }
+            read_back(&mut worker, &back, &mut [0; 8]);
+            assert_eq!(probe.read_calls.load(Ordering::SeqCst), 0);
+        }
+        // Already expired data has no write or request progress.
+        let (output, probe) = test_stream();
+        let stop = Arc::new(StopSignal::default());
+        let mut worker = Worker::new(boxed(output), WINDOW, Arc::clone(&stop), false);
+        worker.poll_idle = true;
+        stop.set(Instant::now(), Duration::ZERO);
+        worker.deliver(&Arc::from(b"OLD".as_slice()));
+        assert_eq!(probe.write_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(lock(&worker.status).dropped, 3);
+    }
+
+    #[test]
+    fn ntripc_queued_stop_write_can_accept_without_extra_idle_pass() {
+        let (caster, harness) = crate::ntrip::caster_tests::scripted_caster();
+        let peer = harness.lock().unwrap().add_client();
+        let stop = Arc::new(StopSignal::default());
+        let mut worker = Worker::new(caster, WINDOW, Arc::clone(&stop), false);
+        worker.poll_idle = true;
+        stop.set(Instant::now(), Duration::from_secs(10));
+        assert!(!worker.connected());
+        worker.deliver(&Arc::from(b"DATA".as_slice()));
+        assert_eq!(peer.lock().unwrap().written, b"ICY 200 OK\r\nDATA");
+        assert_eq!(lock(&worker.status).bytes_written, 4);
+        assert_eq!(lock(&worker.status).dropped, 0);
+        let back = ReadBack {
+            log: None,
+            relay: None,
+        };
+        read_back(&mut worker, &back, &mut [0; 8]);
+        assert_eq!(peer.lock().unwrap().reads, 1);
     }
 }

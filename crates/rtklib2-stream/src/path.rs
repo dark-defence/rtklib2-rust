@@ -55,9 +55,12 @@
 //!   [`Error::InvalidPathPart`]. `::P=` takes only 4 or 8.
 //! - KD-P8: C ignores a user, a password, a mountpoint and a string in `tcpsvr`,
 //!   `tcpcli`, `udpsvr` and `udpcli` (it passes NULL or does not read them), and a host
-//!   in `ntripc`. This parser gives [`Error::InvalidPathPart`]. C also ignores a UDP
-//!   input host (`stream.c` lines 2201 and 2208) and binds every IPv4 interface
-//!   (line 2164). Rust accepts a numeric IPv4 input host and binds it; omitted host
+//!   in `ntripc`. Plain socket fields give [`Error::InvalidPathPart`]. Rust caster
+//!   URLs accept optional numeric IPv4 bind host; omitted host means all IPv4
+//!   interfaces, `127.0.0.1` local only. C ignores it (`stream.c:1893`, 1905).
+//!   Hostname/IPv6 caster host gives `InvalidPathPart`. See [`crate::ntrip`].
+//!   C also ignores UDP input host (`stream.c` lines 2201 and 2208) and binds every
+//!   IPv4 interface (line 2164). Rust accepts numeric IPv4 input host; omitted host
 //!   means every IPv4 interface. A hostname or IPv6 there gives `InvalidPathPart`.
 //!   C `tcpsvr` binds to a host that the text gives (`stream.c` lines 1180-1190). A
 //!   host in a `tcpsvr` text gives [`Error::InvalidPathPart`]; [`StreamPath::TcpServer`]
@@ -156,7 +159,8 @@ pub enum StreamPath {
     NtripClient(NtripPath),
     /// NTRIP server, `ntrips://[:passwd@]addr[:port]/mntpnt[:str]` (output only).
     NtripServer(NtripPath),
-    /// NTRIP caster, `ntripc://[user:passwd@][:port]/mntpnt[:srctbl]` (output only).
+    /// NTRIP caster, `ntripc://[user:passwd@][addr][:port]/mntpnt[:srctbl]`.
+    /// Output only; optional numeric IPv4 bind host (KD-P8).
     NtripCaster(NtripPath),
     /// UDP server, `udpsvr://[addr]:port` (input only; KD-P8).
     UdpServer {
@@ -188,7 +192,7 @@ pub struct NtripPath {
     pub user: String,
     /// Password, empty when left out.
     pub password: String,
-    /// Host name or address, empty for a caster.
+    /// Host name or address; caster accepts optional numeric IPv4 bind address.
     pub host: String,
     /// Port, `None` when left out.
     pub port: Option<u16>,
@@ -551,14 +555,14 @@ pub(crate) fn without_user_part(text: &str) -> &str {
 }
 
 /// Path of `ntrip`, `ntrips` and `ntripc`. A client and a server need a host; a caster
-/// has none and needs a mountpoint (`src/stream.c` line 1896).
+/// accepts optional numeric IPv4 bind host and needs a mountpoint (KD-P8).
 fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<NtripPath, Error> {
     let parts = split_tcp_path(text);
     if need_host && parts.host.is_empty() {
         return Err(part_error("host", ""));
     }
-    if !need_host && !parts.host.is_empty() {
-        return Err(part_error("host", ""));
+    if !need_host {
+        caster_host(parts.host)?;
     }
     if need_mountpoint && parts.mountpoint.is_empty() {
         return Err(part_error("mountpoint", ""));
@@ -577,6 +581,15 @@ fn ntrip_path(text: &str, need_host: bool, need_mountpoint: bool) -> Result<Ntri
         mountpoint: parts.mountpoint.to_owned(),
         extra: parts.extra.to_owned(),
     })
+}
+
+/// Selected caster URL bind rule. Shared by parser and materialized-path factory.
+pub(crate) fn caster_host(host: &str) -> Result<Ipv4Addr, Error> {
+    if host.is_empty() {
+        Ok(Ipv4Addr::UNSPECIFIED)
+    } else {
+        host.parse().map_err(|_| part_error("host", ""))
+    }
 }
 
 /// An [`Error::InvalidPathPart`].

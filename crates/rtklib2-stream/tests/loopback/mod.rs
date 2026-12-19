@@ -132,3 +132,15 @@ pub fn source_peer(
         }
     }
 }
+
+/// Connects a bounded GET peer and sends its request. Caller checks reply bytes.
+#[allow(dead_code, reason = "SOURCE/TCP peers need no GET connection")]
+pub fn caster_client(address: std::net::SocketAddr, request: &[u8]) -> TcpStream {
+    use std::io::Write;
+    assert!(address.ip().is_loopback(), "local GET peer only");
+    let mut socket = TcpStream::connect_timeout(&address, TIMEOUT).expect("GET connect");
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    socket.set_write_timeout(Some(TIMEOUT)).unwrap();
+    socket.write_all(request).expect("GET request");
+    socket
+}

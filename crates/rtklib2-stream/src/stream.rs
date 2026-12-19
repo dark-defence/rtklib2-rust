@@ -1,5 +1,5 @@
 //! The byte stream interface and the stream kinds file, standard input and output,
-//! serial port, TCP server, TCP client, NTRIP client/source and UDP.
+//! serial port, TCP server, TCP client, NTRIP client/source/caster and UDP.
 //!
 //! [`ByteStream`] is the one interface of every stream kind: read bytes, write bytes,
 //! state. [`open_stream`] opens a parsed [`StreamPath`]. It is the port of the C
@@ -118,8 +118,6 @@
 //!   run of C: a C library that does not keep the indicator reads the added records and
 //!   bytes.
 //!
-//! The kinds that are not here give [`Error::Unsupported`] from [`open_stream`]: NTRIP
-//! caster.
 
 use std::io;
 use std::net::SocketAddrV4;
@@ -130,8 +128,8 @@ use rtklib2_core::time::Time;
 use crate::Error;
 use crate::clock::Clock;
 use crate::file::FileStream;
-use crate::ntrip::{NtripClientStream, NtripServerStream};
-use crate::path::{Direction, StreamPath, without_user_part};
+use crate::ntrip::{NtripCasterStream, NtripClientStream, NtripServerStream};
+use crate::path::{Direction, StreamPath, caster_host, without_user_part};
 use crate::serial::{SerialPort, SerialSettings};
 use crate::stdio::{StdinStream, StdoutStream};
 use crate::tcp::{TcpClientStream, TcpServerStream, server_address};
@@ -216,7 +214,8 @@ pub enum StreamState {
 pub trait ByteStream: Send {
     /// Reads bytes into `buffer` and gives how many were read.
     ///
-    /// Waits for data for at most a short poll time (10 ms).
+    /// Ordinary data reads use short poll time (10 ms). Network setup can also
+    /// send bounded protocol replies; see [`ntrip`](crate::ntrip).
     ///
     /// # Errors
     ///
@@ -231,6 +230,8 @@ pub trait ByteStream: Send {
     /// the caller owns the unsent bytes (KD-UDP3 of [`udp`](crate::udp)). SOURCE
     /// returns its accepted prefix after transport failure and retries the connection;
     /// it never replays application data (KD-NS3 of [`ntrip`](crate::ntrip)).
+    /// Caster returns largest accepted prefix across clients, without replay
+    /// (KD-CAS3 of [`ntrip`](crate::ntrip)).
     ///
     /// # Errors
     ///
@@ -398,8 +399,11 @@ impl StreamOptions {
 /// [`tcp`](crate::tcp)); both work both ways and take the timeout and the reconnect
 /// interval of `options`. [`StreamPath::NtripClient`] is an [`NtripClientStream`] on a
 /// TCP client; it also uses `options.proxy`. [`StreamPath::NtripServer`] is an output
-/// [`NtripServerStream`] with the same options and default port 80. SOURCE sends its
-/// password in plain text, with no TLS. A file takes the time of its keywords and
+/// [`NtripServerStream`] with the same options and default port 80.
+/// [`StreamPath::NtripCaster`] is an output [`NtripCasterStream`], default port 2101;
+/// optional numeric IPv4 host selects bind address, omitted host means all IPv4
+/// interfaces. Use `127.0.0.1` for local clients (KD-P8 of [`crate::path`]).
+/// SOURCE sends password in plain text, with no TLS. A file takes time of keywords and
 /// the time and ticks of its time tag file from `options.clock`, and the margin of its
 /// swap from `options.swap_margin`. An input file with `::T` is a replay: it gives the
 /// bytes of the file at the pace of the records of its time tag file, from the start
@@ -415,7 +419,6 @@ impl StreamOptions {
 ///
 /// # Errors
 ///
-/// - [`Error::Unsupported`]: the kind is NTRIP caster.
 /// - [`Error::Open`]: an input file is missing; the time tag file of a replay is
 ///   missing or cannot be read, or its header is short or bad (KD-S11); a folder, a
 ///   file or a time tag file cannot be made; the serial port cannot be opened; or the
@@ -423,10 +426,11 @@ impl StreamOptions {
 /// - [`Error::Io`]: the reader thread of standard input cannot start, or the timeout
 ///   of `options` is too large for a TCP or UDP stream.
 /// - [`Error::DirectionNotAllowed`]: UDP server output, UDP client input or SOURCE
-///   input.
+///   input, or caster input.
 /// - [`Error::InvalidSerialSetting`]: a serial setting is outside the C values.
 /// - [`Error::InvalidPathPart`], [`Error::InvalidPort`] and [`Error::NtripRequest`]: the
 ///   NTRIP client/source has a bad proxy text or a bad text in its request.
+/// - [`Error::InvalidPathPart`]: invalid caster host, mountpoint or table text.
 ///
 /// # Example
 ///
@@ -486,7 +490,17 @@ pub(crate) fn open_stream_at(
                 direction,
             }),
         },
-        StreamPath::NtripCaster(_) => Err(Error::Unsupported("ntripc")),
+        StreamPath::NtripCaster(path) => match direction {
+            Direction::Input => Err(Error::DirectionNotAllowed {
+                scheme: "ntripc",
+                direction,
+            }),
+            Direction::Output => Ok(Box::new(NtripCasterStream::bind(
+                caster_address(path)?.into(),
+                path,
+                options,
+            )?)),
+        },
         StreamPath::UdpServer { address, port } => match direction {
             Direction::Input => Ok(Box::new(UdpServerStream::bind(SocketAddrV4::new(
                 *address, *port,
@@ -504,6 +518,15 @@ pub(crate) fn open_stream_at(
             }),
         },
     }
+}
+
+/// Pure URL endpoint selection; never binds while checking defaults.
+fn caster_address(path: &crate::path::NtripPath) -> Result<SocketAddrV4, Error> {
+    Ok(SocketAddrV4::new(
+        caster_host(&path.host)?,
+        path.port
+            .unwrap_or(rtklib2_formats::ntrip::DEFAULT_CLIENT_PORT),
+    ))
 }
 
 /// The state of a stream that is open, with the rule of C `strstat` (`src/stream.c`
@@ -1002,16 +1025,32 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_kinds() {
-        let options = StreamOptions::default();
-        let cases = [("ntripc://:2101/MNT", Direction::Output, "ntripc")];
-        for (text, direction, name) in cases {
-            let (path, _) = crate::path::parse_stream(text, direction).expect(text);
-            match open_stream(&path, direction, &options) {
-                Err(Error::Unsupported(found)) => assert_eq!(found, name, "{text}"),
-                Err(other) => panic!("{text}: unexpected {other:?}"),
-                Ok(_) => panic!("{text}: opened"),
-            }
+    fn ntripc_default_and_selected_ipv4_address() {
+        for (text, host, port) in [
+            ("ntripc:///MOUNT", "0.0.0.0", 2101),
+            ("ntripc://:24101/MOUNT", "0.0.0.0", 24101),
+            ("ntripc://127.0.0.1/MOUNT", "127.0.0.1", 2101),
+            ("ntripc://127.0.0.1:24101/MOUNT", "127.0.0.1", 24101),
+        ] {
+            let (StreamPath::NtripCaster(path), _) =
+                crate::path::parse_stream(text, Direction::Output).unwrap()
+            else {
+                panic!("caster path")
+            };
+            let address = caster_address(&path).unwrap();
+            assert_eq!(address.ip().to_string(), host);
+            assert_eq!(address.port(), port);
+        }
+        for host in [
+            "localhost",
+            "127.0.0.999",
+            "[::1]",
+            "::1",
+            "127.00.0.1",
+            " 127.0.0.1",
+        ] {
+            let text = format!("ntripc://{host}/MOUNT");
+            assert!(crate::path::parse_stream(&text, Direction::Output).is_err());
         }
     }
 

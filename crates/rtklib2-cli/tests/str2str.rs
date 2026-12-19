@@ -1242,3 +1242,143 @@ fn ntrips_cli_upload_and_reconnect() {
         assert_eq!(std::fs::read(direct).unwrap(), data);
     }
 }
+
+#[test]
+fn ntripc_help_direction_bind_error_and_credentials() {
+    let (code, help) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    for expected in [
+        "ntrip client/source/caster",
+        "ntripc://[user:passwd@][addr][:port]/mountpoint[:srctbl]",
+        "output only",
+        "Default caster port 2101",
+        "numeric IPv4",
+        "all IPv4 interfaces",
+        "127.0.0.1 for local only",
+        "no TLS",
+    ] {
+        assert!(help.contains(expected), "missing caster help");
+    }
+    let (code, error) = run_to_end(&["str2str", "-in", "ntripc://user:pw@127.0.0.1:1234/MOUNT"]);
+    assert_eq!(code, Some(2));
+    assert!(error.contains("ntripc") && error.contains("input"));
+    let reservation = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = reservation.local_addr().unwrap();
+    let secret = ["hid", "den"].concat();
+    let token = rtklib2_formats::ntrip::base64_encode(format!("user:{secret}").as_bytes());
+    for suffix in [format!("/MOUNT:{secret}"), format!("/MOUNT:{secret}\r\n")] {
+        let url = format!("ntripc://user:{secret}@{address}{suffix}");
+        let (code, error) = run_to_end(&["str2str", "-out", &url]);
+        assert_eq!(code, Some(1));
+        for value in [&secret, &token] {
+            assert!(!error.contains(value), "CLI credential leak");
+        }
+        assert!(!error.contains('\r'), "CLI control leak");
+    }
+}
+
+#[test]
+fn ntripc_cli_journey() {
+    use std::io::Read;
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("caster-cli-{signal}"));
+        let direct = dir.file("direct.bin");
+        let returned = dir.file("return.log");
+        let mut started = None;
+        for _ in 0..10 {
+            let reservation = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = reservation.local_addr().unwrap();
+            let url = format!("ntripc://user:pw@{address}/MOUNT:RTCM3");
+            drop(reservation);
+            let mut running = start_str2str(&[
+                "-log",
+                returned.to_str().unwrap(),
+                "-out",
+                &url,
+                "-out",
+                &file_text(&direct),
+                "-s",
+                "1000",
+                "-r",
+                "1000",
+                "-d",
+                "20",
+            ]);
+            let line = running.line("caster start", |line| {
+                line.starts_with("20") || line.contains("caster bind failed")
+            });
+            if line.contains("caster bind failed") {
+                assert_eq!(running.exit().0, Some(1));
+                continue;
+            }
+            started = Some((running, address));
+            break;
+        }
+        let (mut running, address) = started.expect("caster bind collisions");
+        let request = include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt");
+        let connect = || {
+            let mut peer = loopback::caster_client(address, request);
+            assert_eq!(
+                loopback::read_until(&mut peer, b"\r\n", 64),
+                b"ICY 200 OK\r\n"
+            );
+            peer
+        };
+        let mut first = connect();
+        let mut second = connect();
+        ntrips_cli_ready(&mut running);
+        let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..8192];
+        let (a, b) = data.split_at(4096);
+        assert_ne!(a, b);
+        running.child.stdin.as_mut().unwrap().write_all(a).unwrap();
+        for peer in [&mut first, &mut second] {
+            let mut received = vec![0; a.len()];
+            peer.read_exact(&mut received).unwrap();
+            assert_eq!(received, a);
+        }
+        let mut refused =
+            loopback::caster_client(address, b"GET /MOUNT HTTP/1.0\r\nUser-Agent: x\r\n\r\n");
+        assert_eq!(
+            loopback::read_until(&mut refused, b"\r\n", 128),
+            b"HTTP/1.0 401 Unauthorized\r\n"
+        );
+        assert_eq!(refused.read(&mut [0; 1]).unwrap(), 0);
+        let mut table =
+            loopback::caster_client(address, b"GET / HTTP/1.0\r\nUser-Agent: x\r\n\r\n");
+        let received = loopback::read_until(&mut table, b"ENDSOURCETABLE\r\n", 1024);
+        assert!(received.starts_with(b"SOURCETABLE 200 OK\r\n"));
+        assert!(received.ends_with(b"STR;MOUNT;RTCM3\r\nENDSOURCETABLE\r\n"));
+        assert_eq!(table.read(&mut [0; 1]).unwrap(), 0);
+        drop(second);
+        let mut replacement = connect();
+        running.child.stdin.as_mut().unwrap().write_all(b).unwrap();
+        for peer in [&mut first, &mut replacement] {
+            let mut received = vec![0; b.len()];
+            peer.read_exact(&mut received).unwrap();
+            assert_eq!(received, b);
+        }
+        first.write_all(b"SYNTHETIC\r\n").unwrap();
+        wait_until("caster direct and return file", || {
+            file_length(&direct) == data.len() as u64 && file_length(&returned) == 11
+        });
+        #[cfg(unix)]
+        {
+            send_signal(&running, "HUP");
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(running.child.try_wait().unwrap().is_none());
+            send_signal(&running, signal);
+            let (code, lines) = running.exit();
+            assert_eq!(code, Some(0));
+            assert_eq!(lines.last().map(String::as_str), Some("stream server stop"));
+            assert!(
+                !lines
+                    .iter()
+                    .any(|line| line.contains("user:pw") || line.contains("dXNlcjpwdw==")),
+                "CLI wire credential leak"
+            );
+        }
+        drop(running);
+        assert_eq!(std::fs::read(direct).unwrap(), data);
+        assert_eq!(std::fs::read(returned).unwrap(), b"SYNTHETIC\r\n");
+    }
+}

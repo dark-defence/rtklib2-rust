@@ -1,7 +1,7 @@
 //! Use of the stream server from another crate: a configuration is built with `new`
 //! and the fields are set by assignment, then the server relays a file input to file
 //! outputs and to TCP/UDP client outputs; UDP input also feeds file and log outputs.
-//! SOURCE output checks cover idle handshakes, retries, loss, return log and relay.
+//! SOURCE/caster checks cover idle handshakes, retries, loss, return log and relay.
 //! Expected values: relayed bytes equal input bytes (C `strsvrthread` writes each
 //! block it reads to every output, `src/streamsvr.c` lines 507-515). Every wait ends
 //! at the first moment that the thing happens and fails after `TIMEOUT`. The test peer
@@ -972,4 +972,143 @@ fn ntrips_refusal_retries_without_worker_failure() {
         status.streams[1].bytes_written + status.streams[1].dropped,
         0
     );
+}
+
+fn ntripc_start(
+    input: StreamSpec,
+    dir: &TempDir,
+    relay: bool,
+) -> (StreamServer, std::net::SocketAddr) {
+    for _ in 0..10 {
+        let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = reservation.local_addr().unwrap();
+        let mut output = from_text(
+            &format!("ntripc://user:pw@{address}/MOUNT:RTCM3"),
+            Direction::Output,
+        );
+        output.log = Some(spec(&dir.path("return.log"), Direction::Output).path);
+        let mut config = ServerConfig::new(
+            input.clone(),
+            vec![output, spec(&dir.path("direct.bin"), Direction::Output)],
+        );
+        config.options.timeout = Some(Duration::from_secs(1));
+        config.options.reconnect = Duration::from_secs(1);
+        if relay {
+            config.relay_back = Some(1);
+        }
+        drop(reservation);
+        match StreamServer::start(config) {
+            Ok(server) => return (server, address),
+            Err(Error::Open { .. }) => continue,
+            Err(_) => panic!("caster start failed"),
+        }
+    }
+    panic!("caster bind collisions");
+}
+fn ntripc_peer(address: std::net::SocketAddr) -> std::net::TcpStream {
+    let mut peer = loopback::caster_client(
+        address,
+        include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt"),
+    );
+    assert_eq!(read_until(&mut peer, b"\r\n", 64), b"ICY 200 OK\r\n");
+    peer
+}
+
+#[test]
+fn ntripc_idle_output_progress() {
+    let dir = TempDir::new("caster-idle");
+    std::fs::write(dir.path("in.bin"), []).unwrap();
+    let (server, address) = ntripc_start(spec(&dir.path("in.bin"), Direction::Input), &dir, false);
+    let peer = ntripc_peer(address);
+    wait_until("idle caster ready", || {
+        server.status().streams[1].state == rtklib2_stream::stream::StreamState::Connected
+    });
+    let mut pending = loopback::caster_client(address, b"GET /MOUNT HTTP/1.0\r\n");
+    let mut byte = [0; 1];
+    assert_eq!(pending.read(&mut byte).unwrap(), 0);
+    drop(peer);
+    wait_until("idle caster client closed", || {
+        server.status().streams[1].state == rtklib2_stream::stream::StreamState::Waiting
+    });
+    let mut live = ntripc_peer(address);
+    wait_until("live caster peer before stop", || {
+        server.status().streams[1].state == rtklib2_stream::stream::StreamState::Connected
+    });
+    let status = server.stop();
+    live.set_read_timeout(Some(TIMEOUT)).unwrap();
+    assert_eq!(live.read(&mut byte).unwrap(), 0);
+    assert_eq!(status.streams[0].bytes_read, 0);
+    assert_eq!(status.streams[1].bytes_read, 0);
+    assert_eq!(status.streams[1].bytes_written, 0);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert!(std::fs::read(dir.path("return.log")).unwrap().is_empty());
+}
+
+#[test]
+fn ntripc_final_pre_join_block_stays_dropped() {
+    let dir = TempDir::new("caster-final");
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..4096];
+    std::fs::write(dir.path("in.bin"), data).unwrap();
+    let (server, address) = ntripc_start(spec(&dir.path("in.bin"), Direction::Input), &dir, false);
+    wait_until("pre-join loss", || {
+        server.status().streams[1].dropped == data.len() as u64
+    });
+    let mut peer = ntripc_peer(address);
+    peer.set_nonblocking(true).unwrap();
+    assert!(
+        matches!(peer.read(&mut [0; 32]), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+    let status = server.stop();
+    assert_eq!(status.streams[1].bytes_written, 0);
+    assert_eq!(status.streams[1].dropped, data.len() as u64);
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(std::fs::read(dir.path("direct.bin")).unwrap(), data);
+}
+
+#[test]
+fn ntripc_server_payload_log_and_stop() {
+    let dir = TempDir::new("caster-return");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let input = from_text(
+        &format!("tcpcli://{}", listener.local_addr().unwrap()),
+        Direction::Input,
+    );
+    let (server, address) = ntripc_start(input, &dir, true);
+    let mut input_peer = accept_before(&listener);
+    let mut first = ntripc_peer(address);
+    let mut second = ntripc_peer(address);
+    wait_until("two caster clients", || {
+        server.status().streams[1].message.as_deref() == Some("2 clients")
+    });
+    let data = &include_bytes!("../../../testdata/raw/ubx_20080526.ubx")[..8192];
+    for block in data.chunks(4096) {
+        input_peer.write_all(block).unwrap();
+        for peer in [&mut first, &mut second] {
+            let mut received = vec![0; block.len()];
+            peer.read_exact(&mut received).unwrap();
+            assert_eq!(received, block);
+        }
+    }
+    first.write_all(b"SYNTHETIC\r\n").unwrap();
+    input_peer.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut returned = [0; 11];
+    input_peer.read_exact(&mut returned).unwrap();
+    assert_eq!(&returned, b"SYNTHETIC\r\n");
+    wait_until("caster log and direct output persisted", || {
+        let status = server.status();
+        status.logs[1].as_ref().unwrap().bytes_written == 11
+            && status.streams[2].bytes_written == data.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(
+        std::fs::read(dir.path("return.log")).unwrap(),
+        b"SYNTHETIC\r\n"
+    );
+    assert_eq!(std::fs::read(dir.path("direct.bin")).unwrap(), data);
+    assert_eq!(status.streams[0].bytes_read, data.len() as u64);
+    assert_eq!(status.streams[0].bytes_written, 11);
+    assert_eq!(status.streams[1].bytes_read, 11);
+    assert_eq!(status.streams[1].bytes_written, data.len() as u64);
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(status.streams[1].command_bytes_written, 0);
 }

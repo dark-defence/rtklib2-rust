@@ -7,8 +7,8 @@
 //!
 //! Every stream kind has one interface, [`stream::ByteStream`]: read bytes, write
 //! bytes, state. [`stream::open_stream`] opens a parsed path as a file, standard input
-//! or output, a serial port, a TCP server, a TCP client, an NTRIP client/source or UDP.
-//! [`ntrip`] has NTRIP 1.0 GET clients and SOURCE upload, also as streams. [`tcp`] has
+//! or output, a serial port, a TCP server/client, an NTRIP client/source/caster or UDP.
+//! [`ntrip`] has NTRIP 1.0 GET clients, SOURCE upload and GET caster streams. [`tcp`] has
 //! TCP server and client streams. [`udp`] has IPv4 datagram input and output.
 //! [`server`] has stream server: one input, up to four outputs, logs and relay back.
 //! [`command`] parses and sends receiver command files at start, stop and periodic
