@@ -77,10 +77,14 @@ impl Running {
     /// Starts the program with `args`; standard input is `stdin`, standard output is
     /// closed.
     fn start<S: AsRef<OsStr>>(args: &[S], stdin: Stdio) -> Running {
+        Self::start_with_stdout(args, stdin, Stdio::null())
+    }
+
+    fn start_with_stdout<S: AsRef<OsStr>>(args: &[S], stdin: Stdio, stdout: Stdio) -> Running {
         let mut child = program()
             .args(args)
             .stdin(stdin)
-            .stdout(Stdio::null())
+            .stdout(stdout)
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -1277,6 +1281,49 @@ fn ntripc_help_direction_bind_error_and_credentials() {
     }
 }
 
+fn ntripc_cli_start(
+    direct: &Path,
+    returned: &Path,
+    conversion: bool,
+) -> (Running, std::net::SocketAddr) {
+    let mut started = None;
+    for _ in 0..10 {
+        let reservation = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = reservation.local_addr().unwrap();
+        let suffix = if conversion { "#rtcm3" } else { "" };
+        let url = format!("ntripc://user:pw@{address}/MOUNT:RTCM3{suffix}");
+        let direct_text = format!("{}{suffix}", file_text(direct));
+        let input = if conversion { "#ubx" } else { "" };
+        drop(reservation);
+        let mut running = start_str2str(&[
+            "-in",
+            input,
+            "-log",
+            returned.to_str().unwrap(),
+            "-out",
+            &url,
+            "-out",
+            &direct_text,
+            "-s",
+            "1000",
+            "-r",
+            "1000",
+            "-d",
+            "20",
+        ]);
+        let line = running.line("caster start", |line| {
+            line.starts_with("20") || line.contains("caster bind failed")
+        });
+        if line.contains("caster bind failed") {
+            assert_eq!(running.exit().0, Some(1));
+            continue;
+        }
+        started = Some((running, address));
+        break;
+    }
+    started.expect("caster bind collisions")
+}
+
 #[test]
 fn ntripc_cli_journey() {
     use std::io::Read;
@@ -1284,37 +1331,7 @@ fn ntripc_cli_journey() {
         let dir = TempDir::new(&format!("caster-cli-{signal}"));
         let direct = dir.file("direct.bin");
         let returned = dir.file("return.log");
-        let mut started = None;
-        for _ in 0..10 {
-            let reservation = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let address = reservation.local_addr().unwrap();
-            let url = format!("ntripc://user:pw@{address}/MOUNT:RTCM3");
-            drop(reservation);
-            let mut running = start_str2str(&[
-                "-log",
-                returned.to_str().unwrap(),
-                "-out",
-                &url,
-                "-out",
-                &file_text(&direct),
-                "-s",
-                "1000",
-                "-r",
-                "1000",
-                "-d",
-                "20",
-            ]);
-            let line = running.line("caster start", |line| {
-                line.starts_with("20") || line.contains("caster bind failed")
-            });
-            if line.contains("caster bind failed") {
-                assert_eq!(running.exit().0, Some(1));
-                continue;
-            }
-            started = Some((running, address));
-            break;
-        }
-        let (mut running, address) = started.expect("caster bind collisions");
+        let (mut running, address) = ntripc_cli_start(&direct, &returned, false);
         let request = include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt");
         let connect = || {
             let mut peer = loopback::caster_client(address, request);
@@ -1381,4 +1398,517 @@ fn ntripc_cli_journey() {
         assert_eq!(std::fs::read(direct).unwrap(), data);
         assert_eq!(std::fs::read(returned).unwrap(), b"SYNTHETIC\r\n");
     }
+}
+
+#[test]
+fn conversion_cli_preflight_keeps_files_and_safe_errors() {
+    let dir = TempDir::new("convert-preflight");
+    let input = dir.file("in.ubx");
+    let output = dir.file("out.rtcm3");
+    std::fs::write(&input, b"input").unwrap();
+    std::fs::write(&output, b"keep").unwrap();
+    let input_text = format!("{}#ubx", file_text(&input));
+    let output_text = format!("{}#rtcm3", file_text(&output));
+    for options in [
+        vec!["-msg", ""],
+        vec!["-msg", "1004,"],
+        vec!["-msg", "1005(inf)"],
+        vec!["-msg", "1005(2147483.648)"],
+        vec!["-msg", "1041"],
+        vec!["-sta", "4096"],
+        vec!["-sta", "secret"],
+        vec!["-opt", "secret"],
+        vec!["-a", "ANT,SER,1x"],
+        vec!["-a", "ANT,SER,2147483648"],
+        vec!["-o", "NaN", "0", "0"],
+        vec!["-px", "inf", "0", "0"],
+    ] {
+        let mut args = vec!["str2str", "-in", &input_text];
+        args.extend(options);
+        args.extend(["-out", &output_text]);
+        let (code, error) = run_to_end(&args);
+        assert_eq!(code, Some(2), "conversion preflight exit");
+        assert!(!error.contains("stream server start"));
+        assert!(!error.contains("secret"));
+        assert!(!error.contains("2147483648"));
+        assert_eq!(std::fs::read(&output).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&input).unwrap(), b"input");
+    }
+    let same = format!("{}#rtcm3", file_text(&input));
+    let (code, error) = run_to_end(&["str2str", "-in", &input_text, "-out", &same]);
+    assert_eq!(code, Some(1));
+    assert!(error.contains("output path error"));
+    assert_eq!(std::fs::read(&input).unwrap(), b"input");
+    for (input, output) in [("#nov", "#rtcm3"), ("#ubx", "#ubx"), ("", "#rtcm3")] {
+        assert_eq!(
+            run_to_end(&["str2str", "-in", input, "-out", output]).0,
+            Some(2)
+        );
+    }
+    let (code, error) = run_to_end(&[
+        "str2str",
+        "-in",
+        &input_text,
+        "-out",
+        &output_text,
+        "-out",
+        "a",
+        "-out",
+        "b",
+        "-out",
+        "c",
+        "-out",
+        "d",
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(error.contains("number of outputs"));
+    assert_eq!(std::fs::read(&output).unwrap(), b"keep");
+    let missing = format!("{}#ubx", file_text(&dir.file("missing.ubx")));
+    assert_eq!(
+        run_to_end(&["str2str", "-in", &missing, "-out", &output_text]).0,
+        Some(1)
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), b"keep");
+}
+
+#[test]
+fn conversion_cli_file_journey() {
+    let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+    for (name, messages, station, expected) in [
+        (
+            "default",
+            "1004,1019",
+            "0",
+            &include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3")[..],
+        ),
+        (
+            "mixed",
+            "1077,1004(10),1019",
+            "611",
+            &include_bytes!("../../../testdata/reference/str2str_convert_ubx_mixed.rtcm3")[..],
+        ),
+    ] {
+        let dir = TempDir::new(&format!("convert-file-{name}"));
+        std::fs::write(dir.file("in.ubx"), source).unwrap();
+        let output = dir.file("out.rtcm3");
+        let duplicate = dir.file("duplicate.rtcm3");
+        let raw = dir.file("raw.ubx");
+        let navigation = dir.file("nav.rtcm3");
+        let mut running = start_str2str(&[
+            "-in",
+            "#nov",
+            "-msg",
+            messages,
+            "-out",
+            &format!("{}#rtcm3", file_text(&output)),
+            "-out",
+            &file_text(&raw),
+            "-out",
+            &format!("{}#rtcm3", file_text(&duplicate)),
+            "-msg",
+            "1019",
+            "-out",
+            &format!("{}#rtcm3", file_text(&navigation)),
+            "-msg",
+            "unused-invalid",
+            "-sta",
+            station,
+            "-n",
+            "0",
+            "-p",
+            "0",
+            "0",
+            "0",
+            "-in",
+            &format!("{}#ubx", file_text(&dir.file("in.ubx"))),
+            "-d",
+            "20",
+        ]);
+        first_status_line(&mut running);
+        wait_until("all converted file outputs", || {
+            file_length(&output) == expected.len() as u64
+                && file_length(&duplicate) == expected.len() as u64
+                && file_length(&raw) == source.len() as u64
+                && file_length(&navigation) == 4824
+        });
+        assert_eq!(std::fs::read(&output).unwrap(), expected);
+        assert_eq!(std::fs::read(&duplicate).unwrap(), expected);
+        assert_eq!(std::fs::read(&raw).unwrap(), source);
+        assert_eq!(
+            std::fs::read(&navigation).unwrap(),
+            include_bytes!("../../../testdata/reference/ubx_all_ephemerides_1019.rtcm3")
+        );
+        #[cfg(unix)]
+        {
+            send_signal(&running, if name == "default" { "INT" } else { "TERM" });
+            let (code, lines) = running.exit();
+            assert_eq!(code, Some(0), "{lines:?}");
+            let final_status = &lines[lines.len() - 2];
+            assert!(final_status.contains(&format!("generated {} bytes", expected.len())));
+            assert!(final_status.contains(&format!("written {} dropped 0", expected.len())));
+            assert!(final_status.contains("discarded 0"));
+            assert!(final_status.contains("bad 0 frames 0 messages errors 0"));
+        }
+    }
+}
+
+#[test]
+fn conversion_cli_rtcm_and_station_metadata() {
+    let dir = TempDir::new("convert-metadata");
+    std::fs::write(dir.file("in.rtcm3"), [0]).unwrap();
+    let output = dir.file("station.rtcm3");
+    let mut running = start_str2str(&[
+        "-in",
+        &format!("{}#rtcm3", file_text(&dir.file("in.rtcm3"))),
+        "-msg",
+        "1005(0.0001),1006(0.0001),1007(0.0001),1008(0.0001),1033(0.0001)",
+        "-out",
+        &format!("{}#rtcm3", file_text(&output)),
+        "-sta",
+        "1234",
+        "-n",
+        "0",
+        "-px",
+        "-3869297.51385",
+        "3436571.33456",
+        "3717369.3702",
+        "-o",
+        "1",
+        "2",
+        "3",
+        "-a",
+        ",ANTENNA DESCRIPTOR WITH 40 BYTES OF TEXT,,ANT-SN-0042,7,ignored",
+        "-i",
+        ",RECEIVER TYPE TEXT,,1.2.3,RX-SN-0007,ignored",
+        "-d",
+        "20",
+    ]);
+    let expected = include_bytes!("../../../testdata/rtcm/str2str_station_a.rtcm3");
+    first_status_line(&mut running);
+    wait_until("all metadata C bytes", || {
+        file_length(&output) == expected.len() as u64
+    });
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+    #[cfg(unix)]
+    udp_stop(&mut running);
+    drop(running);
+    let source = include_bytes!("../../../testdata/rtcm/convert_navigation_replay.rtcm3");
+    let expected =
+        include_bytes!("../../../testdata/reference/str2str_convert_navigation_replay.rtcm3");
+    std::fs::write(dir.file("replay.rtcm3"), source).unwrap();
+    let replay = dir.file("replay-out.rtcm3");
+    let mut running = start_str2str(&[
+        "-in",
+        &format!("{}#rtcm3", file_text(&dir.file("replay.rtcm3"))),
+        "-msg",
+        "1019",
+        "-out",
+        &format!("{}#rtcm3", file_text(&replay)),
+        "-d",
+        "20",
+    ]);
+    first_status_line(&mut running);
+    wait_until("RTCM replay C bytes", || {
+        file_length(&replay) == expected.len() as u64
+    });
+    assert_eq!(std::fs::read(&replay).unwrap(), expected);
+    #[cfg(unix)]
+    udp_stop(&mut running);
+}
+
+#[cfg(unix)]
+#[test]
+fn conversion_cli_runtime_failure_drains_prefix_and_exits_one() {
+    let dir = TempDir::new("convert-error");
+    let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    let mut payload = vec![0; 32];
+    payload[..4].copy_from_slice(&100_000_i32.to_le_bytes());
+    payload[4..6].copy_from_slice(&2400_i16.to_le_bytes());
+    payload[6] = 1;
+    payload[8..16].copy_from_slice(&100_f64.to_le_bytes());
+    payload[16..24].copy_from_slice(&1e15_f64.to_le_bytes());
+    payload[28] = 1;
+    payload[30] = 45;
+    let bad = rtklib2_formats::ubx::Frame::new(2, 0x10, payload)
+        .unwrap()
+        .to_bytes();
+    let mut input = source.to_vec();
+    input.extend(&bad);
+    input.extend([0; 17]);
+    std::fs::write(dir.file("in.ubx"), &input).unwrap();
+    let output = dir.file("out.rtcm3");
+    let raw = dir.file("raw.ubx");
+    let mut running = start_str2str(&[
+        "-in",
+        &format!("{}#ubx", file_text(&dir.file("in.ubx"))),
+        "-out",
+        &format!("{}#rtcm3", file_text(&output)),
+        "-out",
+        &file_text(&raw),
+        "-d",
+        "20",
+    ]);
+    running.line("safe visible encoding failure", |line| {
+        line.starts_with("20") && line.contains("output 1 conversion failed")
+    });
+    wait_until("valid prefix and raw suffix", || {
+        file_length(&output) == expected.len() as u64 && file_length(&raw) == input.len() as u64
+    });
+    send_signal(&running, "TERM");
+    let (code, lines) = running.exit();
+    assert_eq!(code, Some(1));
+    let summary = &lines[lines.len() - 2];
+    assert!(summary.contains("output 1 conversion failed"));
+    assert!(summary.contains("discarded 17"));
+    assert!(summary.contains("errors 1"));
+    assert!(summary.contains(&format!("written {} dropped 0", expected.len())));
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+    assert_eq!(std::fs::read(&raw).unwrap(), input);
+}
+
+#[test]
+fn conversion_cli_stdin_stdout_formats() {
+    let dir = TempDir::new("convert-stdio");
+    let output = dir.file("stdout.rtcm3");
+    let mut running = Running::start_with_stdout(
+        &["str2str", "-in", "#ubx", "-out", "#rtcm3", "-d", "20"],
+        Stdio::piped(),
+        Stdio::from(std::fs::File::create(&output).unwrap()),
+    );
+    first_status_line(&mut running);
+    running
+        .child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(include_bytes!("../../../testdata/raw/ubx_20080526.ubx"))
+        .unwrap();
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    wait_until("stdout conversion", || {
+        file_length(&output) == expected.len() as u64
+    });
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+    #[cfg(unix)]
+    udp_stop(&mut running);
+}
+
+#[test]
+fn conversion_cli_source_upload_keeps_c_bytes() {
+    use std::io::Read;
+    let dir = TempDir::new("convert-source");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "ntrips://user:pw@127.0.0.1:{}/MOUNT:RTCM3#rtcm3",
+        listener.local_addr().unwrap().port()
+    );
+    let direct = dir.file("direct.rtcm3");
+    let mut running = start_str2str(&[
+        "-in",
+        "#ubx",
+        "-out",
+        &url,
+        "-out",
+        &format!("{}#rtcm3", file_text(&direct)),
+        "-d",
+        "20",
+    ]);
+    first_status_line(&mut running);
+    let mut peer = ntrips_cli_request(&listener);
+    peer.write_all(b"OK\r\n").unwrap();
+    ntrips_cli_ready(&mut running);
+    assert_eq!(
+        file_length(&direct),
+        0,
+        "idle SOURCE handshake emits no RTCM"
+    );
+    running
+        .child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(include_bytes!("../../../testdata/raw/ubx_20080526.ubx"))
+        .unwrap();
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    let mut received = vec![0; expected.len()];
+    peer.read_exact(&mut received).unwrap();
+    assert_eq!(received, expected);
+    wait_until("SOURCE direct output", || {
+        file_length(&direct) == expected.len() as u64
+    });
+    #[cfg(unix)]
+    udp_stop(&mut running);
+    assert_eq!(std::fs::read(&direct).unwrap(), expected);
+}
+
+#[test]
+fn conversion_cli_caster_idle_get_and_built_client() {
+    use std::io::Read;
+    let dir = TempDir::new("convert-caster");
+    let direct = dir.file("direct.rtcm3");
+    let returned = dir.file("return.log");
+    let (mut producer, address) = ntripc_cli_start(&direct, &returned, true);
+    let mut peer = loopback::caster_client(
+        address,
+        include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt"),
+    );
+    assert_eq!(
+        loopback::read_until(&mut peer, b"\r\n", 64),
+        b"ICY 200 OK\r\n"
+    );
+    let received_file = dir.file("client.rtcm3");
+    let mut client = start_str2str(&[
+        "-in",
+        &format!("ntrip://user:pw@{address}/MOUNT"),
+        "-out",
+        &file_text(&received_file),
+        "-d",
+        "20",
+    ]);
+    first_status_line(&mut client);
+    client.line("GET client connected", |line| {
+        line.starts_with("20") && line.contains("[C")
+    });
+    assert_eq!(
+        file_length(&direct),
+        0,
+        "GET handshake progresses without conversion input"
+    );
+    producer
+        .child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(include_bytes!("../../../testdata/raw/ubx_20080526.ubx"))
+        .unwrap();
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    let mut received = vec![0; expected.len()];
+    peer.read_exact(&mut received).unwrap();
+    assert_eq!(received, expected);
+    wait_until("built GET receiver and direct conversion", || {
+        file_length(&received_file) == expected.len() as u64
+            && file_length(&direct) == expected.len() as u64
+    });
+    #[cfg(unix)]
+    {
+        udp_stop(&mut producer);
+        udp_stop(&mut client);
+    }
+    assert_eq!(std::fs::read(&direct).unwrap(), expected);
+    assert_eq!(std::fs::read(&received_file).unwrap(), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn conversion_cli_signal_drains_command_phase_and_stops_gga() {
+    use loopback::{accept_before, gga_fields, read_until};
+    use std::io::Read;
+    let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    for signal in ["INT", "TERM"] {
+        let dir = TempDir::new(&format!("convert-signal-{signal}"));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let input = format!(
+            "tcpcli://127.0.0.1:{}#ubx",
+            listener.local_addr().unwrap().port()
+        );
+        let output = dir.file("out.rtcm3");
+        let raw = dir.file("raw.ubx");
+        let input_commands = dir.file("input.cmd");
+        let output_commands = dir.file("output.cmd");
+        std::fs::write(&input_commands, "START\n@\nSTOP\n").unwrap();
+        std::fs::write(&output_commands, "@\n!WAIT 3000\n").unwrap();
+        let prefix = source.len() - 2048;
+        std::thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let mut socket = accept_before(&listener);
+                socket.set_write_timeout(Some(DEADLINE)).unwrap();
+                assert_eq!(read_until(&mut socket, b"\r\n", 1024), b"START\r\n");
+                gga_fields(&read_until(&mut socket, b"\r\n", 1024));
+                socket.write_all(&source[..prefix]).unwrap();
+                loop {
+                    let line = read_until(&mut socket, b"\r\n", 1024);
+                    if line == b"STOP\r\n" {
+                        break;
+                    }
+                    gga_fields(&line);
+                }
+                // Output stop WAIT keeps FIFO busy; eligible command-phase reads
+                // must finish retained input and queue complete converted frames.
+                socket.write_all(&source[prefix..]).unwrap();
+                socket.set_read_timeout(Some(DEADLINE)).unwrap();
+                let mut remaining = Vec::new();
+                socket.read_to_end(&mut remaining).unwrap();
+                assert!(remaining.is_empty(), "no GGA or repeated stop after STOP");
+            });
+            let mut running = start_str2str(&[
+                "-in",
+                &input,
+                "-out",
+                &format!("{}#rtcm3", file_text(&output)),
+                "-out",
+                &file_text(&raw),
+                "-c",
+                input_commands.to_str().unwrap(),
+                "-c1",
+                output_commands.to_str().unwrap(),
+                "-n",
+                "1000",
+                "-p",
+                "0",
+                "0",
+                "0",
+                "-s",
+                "5000",
+                "-d",
+                "20",
+            ]);
+            first_status_line(&mut running);
+            wait_until("active conversion prefix", || {
+                file_length(&raw) == prefix as u64 && file_length(&output) > 0
+            });
+            send_signal(&running, "HUP");
+            first_status_line(&mut running);
+            assert!(running.child.try_wait().unwrap().is_none());
+            send_signal(&running, signal);
+            let (code, lines) = running.exit();
+            assert_eq!(code, Some(0), "{lines:?}");
+            assert_eq!(std::fs::read(&output).unwrap(), expected);
+            assert_eq!(std::fs::read(&raw).unwrap(), source);
+            let summary = &lines[lines.len() - 2];
+            assert!(summary.contains(&format!("written {} dropped 0", expected.len())));
+            assert!(summary.contains("discarded 0"));
+            peer.join().unwrap();
+        });
+    }
+}
+
+#[test]
+fn conversion_cli_damage_counts_without_runtime_error() {
+    let dir = TempDir::new("convert-damage");
+    let mut damage = rtklib2_formats::ubx::Frame::new(1, 0x22, vec![0; 20])
+        .unwrap()
+        .to_bytes();
+    *damage.last_mut().unwrap() ^= 1;
+    damage.extend(include_bytes!("../../../testdata/raw/ubx_20080526.ubx"));
+    std::fs::write(dir.file("damaged.ubx"), &damage).unwrap();
+    let output = dir.file("out.rtcm3");
+    let mut running = start_str2str(&[
+        "-in",
+        &format!("{}#ubx", file_text(&dir.file("damaged.ubx"))),
+        "-out",
+        &format!("{}#rtcm3", file_text(&output)),
+        "-d",
+        "20",
+    ]);
+    running.line("nonfatal damage count", |line| {
+        line.starts_with("20") && line.contains("bad 1 frames 0 messages errors 0")
+    });
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    wait_until("valid frames after damage", || {
+        file_length(&output) == expected.len() as u64
+    });
+    assert_eq!(std::fs::read(&output).unwrap(), expected);
+    #[cfg(unix)]
+    udp_stop(&mut running);
 }
