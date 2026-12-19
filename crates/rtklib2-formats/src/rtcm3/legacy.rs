@@ -5,7 +5,7 @@
 //!
 //! The decoders port `decode_type1001` to `decode_type1004` (`src/rtcm3.c:301-453`) and
 //! `decode_type1009` to `decode_type1012` (`607-757`). The messages 1001, 1003, 1009 and
-//! 1011 have no observation fields in C ("not supported", `src/rtcm3.c:2742-2753`): they
+//! 1011 have no observation fields in C decoders (`src/rtcm3.c:2742-2753`): they
 //! read the header only, so their epoch holds the records of the messages before. The
 //! GPS time of week and the GLONASS time of day are completed with the time of the decoder
 //! ([`Rtcm3Decoder::set_time`]); the records are kept in [`Rtcm3Decoder`] until the
@@ -38,70 +38,70 @@ pub(super) const TYPE_1011: u16 = 1011;
 pub(super) const TYPE_1012: u16 = 1012;
 
 /// Width of the station id (`src/rtcm3.c:312`).
-const STATION_ID_BITS: usize = 12;
+pub(super) const STATION_ID_BITS: usize = 12;
 
 /// Width of the flag "more messages of this epoch follow" (`src/rtcm3.c:314`, `620`).
-const SYNC_BITS: usize = 1;
+pub(super) const SYNC_BITS: usize = 1;
 
 /// Width of the satellite count (`src/rtcm3.c:315`).
-const COUNT_BITS: usize = 5;
+pub(super) const COUNT_BITS: usize = 5;
 
 /// Step of the time of week and of the time of day in s (`*0.001`, `src/rtcm3.c:313`,
 /// `619`).
-const TIME_STEP: f64 = 0.001;
+pub(super) const TIME_STEP: f64 = 0.001;
 
 /// Two times of an epoch are the same when they differ by at most this (s)
 /// (`fabs(tt)>1E-9`, `src/rtcm3.c:370`).
 const SAME_TIME: f64 = 1e-9;
 
 /// Width of the satellite number (`src/rtcm3.c:352`).
-const PRN_BITS: usize = 6;
+pub(super) const PRN_BITS: usize = 6;
 
 /// Width of a code flag (`src/rtcm3.c:353`).
-const CODE_BITS: usize = 1;
+pub(super) const CODE_BITS: usize = 1;
 
 /// Width of the carrier-phase minus pseudorange field of the L1 phase and of the L2 phase
 /// (`getbits(..,20)`, `src/rtcm3.c:355`).
-const PHASE_BITS: usize = 20;
+pub(super) const PHASE_BITS: usize = 20;
 
 /// Width of the lock time (`src/rtcm3.c:356`).
-const LOCK_BITS: usize = 7;
+pub(super) const LOCK_BITS: usize = 7;
 
 /// Width of the carrier to noise ratio (`src/rtcm3.c:358`).
-const CNR_BITS: usize = 8;
+pub(super) const CNR_BITS: usize = 8;
 
 /// Width of the GLONASS channel field, channel + 7 (`src/rtcm3.c:660`).
 const FCN_BITS: usize = 5;
 
 /// Offset of the GLONASS channel field (`fcn-7`, `src/rtcm3.c:671`).
-const FCN_OFFSET: i32 = 7;
+pub(super) const FCN_OFFSET: i32 = 7;
 
 /// Width of the L2 code field (`src/rtcm3.c:411`).
-const CODE2_BITS: usize = 2;
+pub(super) const CODE2_BITS: usize = 2;
 
 /// Width of the L2 pseudorange difference (`getbits(..,14)`, `src/rtcm3.c:412`).
-const PR_DIFF_BITS: usize = 14;
+pub(super) const PR_DIFF_BITS: usize = 14;
 
 /// Bits of the L2 part of a satellite of 1004 and 1012 (`src/rtcm3.c:411-415`).
 const BAND2_BITS: usize = CODE2_BITS + PR_DIFF_BITS + PHASE_BITS + LOCK_BITS + CNR_BITS;
 
 /// Step of the pseudorange and of the pseudorange difference in m (`*0.02`,
 /// `src/rtcm3.c:372`, `429`, `676`, `731`).
-const PR_STEP: f64 = 0.02;
+pub(super) const PR_STEP: f64 = 0.02;
 
 /// Step of the carrier phase minus pseudorange in m (`*0.0005`, `src/rtcm3.c:376`).
-const PHASE_STEP: f64 = 0.0005;
+pub(super) const PHASE_STEP: f64 = 0.0005;
 
 /// Step of the carrier to noise ratio in dB-Hz (`*0.25`, `src/rtcm3.c:380`).
-const CNR_STEP: f64 = 0.25;
+pub(super) const CNR_STEP: f64 = 0.25;
 
 /// The phase value that means "not valid": `(int)0xFFF80000`, the smallest 20-bit number
 /// (`src/rtcm3.c:375`).
-const PHASE_INVALID: i32 = -(1 << (PHASE_BITS - 1));
+pub(super) const PHASE_INVALID: i32 = -(1 << (PHASE_BITS - 1));
 
 /// The L2 pseudorange difference that means "not valid": `(int)0xFFFFE000`, the smallest
 /// 14-bit number (`src/rtcm3.c:440`).
-const PR_DIFF_INVALID: i32 = -(1 << (PR_DIFF_BITS - 1));
+pub(super) const PR_DIFF_INVALID: i32 = -(1 << (PR_DIFF_BITS - 1));
 
 /// One ambiguity unit of GPS pseudoranges in m (`PRUNIT_GPS`, `src/rtcm3.c:55`).
 const PRUNIT_GPS: f64 = 299_792.458;
@@ -115,28 +115,28 @@ const SBAS_FIRST_FIELD: u8 = 40;
 
 /// The PRN of an SBAS satellite minus its PRN field in 1002 and 1004 (`prn+=80`,
 /// `src/rtcm3.c:363`, `420`).
-const SBAS_PRN_OFFSET: u8 = 80;
+pub(super) const SBAS_PRN_OFFSET: u8 = 80;
 
 /// The GPS L2 code of each value of the 2-bit code field of 1004 (`L2codes`,
 /// `src/rtcm3.c:396`, `449`).
 const GPS_L2_CODES: [Code; 4] = [Code::L2X, Code::L2P, Code::L2D, Code::L2W];
 
 /// What differs between the GPS and the GLONASS messages.
-struct Layout {
+pub(super) struct Layout {
     /// Bits of the header after the number (`i+52`, `src/rtcm3.c:311`; `i+49`, `617`).
     head_bits: usize,
     /// Width of the time field (30 or 27 bits, `src/rtcm3.c:313`, `619`).
-    time_bits: usize,
+    pub(super) time_bits: usize,
     /// The time field is the time of day in GLONASS time, not the time of week.
-    glonass: bool,
+    pub(super) glonass: bool,
     /// Width of the channel field: 0 for GPS.
-    fcn_bits: usize,
+    pub(super) fcn_bits: usize,
     /// Width of the L1 pseudorange (`src/rtcm3.c:354`, `661`).
-    pr_bits: usize,
+    pub(super) pr_bits: usize,
     /// Width of the ambiguity (`src/rtcm3.c:357`, `664`).
-    amb_bits: usize,
+    pub(super) amb_bits: usize,
     /// The ambiguity unit in m.
-    pr_unit: f64,
+    pub(super) pr_unit: f64,
 }
 
 impl Layout {
@@ -192,7 +192,7 @@ impl Layout {
 }
 
 /// The layout of 1001 to 1004.
-const GPS: Layout = Layout {
+pub(super) const GPS: Layout = Layout {
     head_bits: 52,
     time_bits: 30,
     glonass: false,
@@ -203,7 +203,7 @@ const GPS: Layout = Layout {
 };
 
 /// The layout of 1009 to 1012.
-const GLONASS: Layout = Layout {
+pub(super) const GLONASS: Layout = Layout {
     head_bits: 49,
     time_bits: 27,
     glonass: true,

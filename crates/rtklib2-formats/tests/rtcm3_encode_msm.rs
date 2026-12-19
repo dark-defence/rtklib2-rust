@@ -7,7 +7,7 @@
 
 mod common;
 mod convbin;
-mod rtcm3_encoding;
+pub mod rtcm3_encoding;
 
 use rtcm3_encoding::{STR1, rinex_epochs, seed_str1_channels, ubx_epochs};
 use rtklib2_formats::rtcm3::Rtcm3Encoder;

@@ -1,6 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The observation state of the RTCM 3 decoder and its helpers.
+//! Shared RTCM 3 observation constants, decoder state and its helpers.
 //!
 //! The decoders of the observation messages share the state that C keeps in `rtcm_t`: the
 //! epoch under construction (`rtcm->obs`), the carrier-phase rollover state (`rtcm->cp`),
@@ -31,23 +31,23 @@ const GLO_FCN_SIZE: usize = 32;
 /// (`src/rtcm3.c:670-672`, `src/rtklib.h:890`).
 const GLO_FCN_OFFSET: i32 = 8;
 
-/// A phase rollover step in cycles (`1500.0`, `src/rtcm3.c:238-239`).
-const PHASE_ROLLOVER: f64 = 1500.0;
+/// A phase rollover step in cycles (`src/rtcm3.c:238-239`; `src/rtcm3e.c:241`).
+pub(super) const PHASE_ROLLOVER: f64 = 1500.0;
 
-/// Half a phase rollover in cycles (`750.0`, `src/rtcm3.c:238-239`).
-const HALF_PHASE_ROLLOVER: f64 = 750.0;
+/// Half a phase rollover in cycles (`src/rtcm3.c:238-239`; `src/rtcm3e.c:241`).
+pub(super) const HALF_PHASE_ROLLOVER: f64 = 750.0;
 
 /// Smallest signal to noise ratio that is dropped, in dB-Hz (`100.0`, `src/rtcm3.c:253`).
 const SNR_LIMIT: f64 = 100.0;
 
-/// A day in s (`86400.0`, `src/rtcm3.c:228`).
-const DAY: f64 = 86_400.0;
+/// A day in s (`86400.0`, `src/rtcm3.c:228`; `src/rtcm3e.c:351,2145`).
+pub(super) const DAY: f64 = 86_400.0;
 
 /// Half a day in s (`43200.0`, `src/rtcm3.c:229-230`).
 const HALF_DAY: f64 = 43_200.0;
 
-/// GLONASS time is UTC plus 3 hours, in s (`10800.0`, `src/rtcm3.c:226`, `232`).
-const GLONASS_TIME_OFFSET: f64 = 10_800.0;
+/// GLONASS time is UTC plus 3 hours, in s (`src/rtcm3.c:226,232`; `src/rtcm3e.c:350`).
+pub(super) const GLONASS_TIME_OFFSET: f64 = 10_800.0;
 
 /// One record of the epoch under construction: C `obsd_t` (`src/rtklib.h:588-603`), with
 /// the slots as arrays. A value of 0 means "no value".

@@ -3,7 +3,7 @@
 
 //! Shared observation input and channel store of RTCM encoders.
 
-use super::encoder::Rtcm3Encoder;
+use super::encoder::{Rtcm3Encoder, round_i64};
 use super::msm::{CHANNEL_OFFSET, ISSUE_BITS};
 use super::obs::SLOTS;
 use crate::Error;
@@ -109,6 +109,14 @@ impl SlotHistory {
         }
         time - *start
     }
+
+    /// C `locktime` (`src/rtcm3e.c:104-107`): same start, integer seconds toward zero.
+    /// Returns `None` when the cast to C `int` is undefined.
+    pub(super) fn lock_seconds(&mut self, time: Time, slip: bool) -> Option<i32> {
+        let elapsed = self.lock_elapsed(time, slip);
+        (elapsed > f64::from(i32::MIN) - 1.0 && elapsed < f64::from(i32::MAX) + 1.0)
+            .then_some(elapsed as i32)
+    }
 }
 
 impl Rtcm3Encoder {
@@ -129,4 +137,16 @@ impl Rtcm3Encoder {
                 i64::from(channel) + i64::from(CHANNEL_OFFSET)
             })
     }
+}
+
+/// Finite observation input, using C zero for a missing measurement.
+pub(super) fn value(value: Option<f64>) -> f64 {
+    value.filter(|x| x.is_finite()).unwrap_or(0.0)
+}
+pub(super) fn float_value(input: Option<f64>) -> f64 {
+    value(input.map(|x| f64::from(x as f32)))
+}
+/// Guard C `ROUND` cast to `int` (`src/rtcm3e.c:62`).
+pub(super) fn round_c(value: f64) -> Option<i32> {
+    i32::try_from(round_i64(value)?).ok()
 }
