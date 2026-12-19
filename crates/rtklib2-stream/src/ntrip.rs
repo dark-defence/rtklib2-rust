@@ -1868,4 +1868,124 @@ mod source_tests {
         assert_eq!(source.write(b"B").unwrap(), 1);
         assert_eq!(source.buffer, b"tail");
     }
+
+    #[test]
+    fn ntrips_constructor_fields_defaults_and_diagnostics() {
+        use crate::path::{Direction, StreamPath, parse_stream};
+        let secret = ["hid", "den"].concat();
+        for (port, expected) in [("", 80), (":1234", 1234)] {
+            let (StreamPath::NtripServer(path), _) = parse_stream(
+                &format!("ntrips://user:pw@127.0.0.1{port}/MOUNT:RTCM3"),
+                Direction::Output,
+            )
+            .unwrap() else {
+                panic!("path kind")
+            };
+            let source = NtripServerStream::new(&path, &StreamOptions::default()).unwrap();
+            assert!(format!("{:?}", source.core.tcp).contains(&format!("port: {expected},")));
+        }
+        let (StreamPath::NtripServer(mut path), _) =
+            parse_stream("ntrips://127.0.0.1/MOUNT", Direction::Output).unwrap()
+        else {
+            panic!("path kind")
+        };
+        for field in ["password", "mountpoint", "STR"] {
+            for bad in ['\r', '\n', '\0'] {
+                let mut path = path.clone();
+                let target = match field {
+                    "password" => &mut path.password,
+                    "mountpoint" => &mut path.mountpoint,
+                    _ => &mut path.extra,
+                };
+                *target = format!("{secret}{bad}");
+                let error = NtripServerStream::new(&path, &StreamOptions::default()).unwrap_err();
+                assert!(matches!(error, Error::NtripRequest(_)));
+                assert!(
+                    !format!("{error:?} {error}").contains(&secret),
+                    "field leak"
+                );
+            }
+        }
+        path.password = secret.clone();
+        path.host = secret.clone();
+        path.mountpoint = secret.clone();
+        path.extra = secret.clone();
+        let source = NtripServerStream::new(&path, &StreamOptions::default()).unwrap();
+        for text in [format!("{source:?}"), format!("{source:#?}")] {
+            assert!(!text.contains(&secret), "debug leak");
+            assert!(!text.contains("SOURCE"), "request leak");
+        }
+        for proxy in [
+            format!("127.0.0.1:123/{secret}"),
+            format!("127.0.0.1:{secret}"),
+        ] {
+            let options = StreamOptions {
+                proxy: Some(proxy),
+                ..StreamOptions::default()
+            };
+            let error = NtripServerStream::new(&path, &options).unwrap_err();
+            assert!(matches!(
+                error,
+                Error::InvalidPathPart { .. } | Error::InvalidPort(_)
+            ));
+            assert!(
+                !format!("{error:?} {error}").contains(&secret),
+                "proxy leak"
+            );
+        }
+        let options = StreamOptions {
+            timeout: Some(Duration::MAX),
+            ..StreamOptions::default()
+        };
+        assert!(matches!(
+            NtripServerStream::new(&path, &options),
+            Err(Error::Io(_))
+        ));
+    }
+
+    #[test]
+    fn ntrips_answer_size_and_nul_boundaries() {
+        // C read cap is 32767 (src/stream.c:1755); formats module owns earlier refusal.
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(vec![b'x'; MAX_ANSWER - 1]);
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        assert_eq!(source.buffer.len(), MAX_ANSWER - 1);
+        script.lock().unwrap().incoming.push_back(vec![b'x']);
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.message().as_deref(), Some("response overflow"));
+        assert!(source.buffer.is_empty());
+        assert!(!script.lock().unwrap().socket);
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back([b"ERROR ".as_slice(), &[b'x'; 25]].concat());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script.lock().unwrap().incoming.push_back(vec![b'x']);
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Error);
+        assert_eq!(source.message().as_deref(), Some("ERROR - source refused"));
+        let (mut source, script) = core();
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"prefix\0OK\r\n".to_vec());
+        assert_eq!(source.write(b"A").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(b"OK\r\n".to_vec());
+        assert_eq!(source.write(b"B").unwrap(), 0);
+        assert_eq!(source.state(), StreamState::Waiting);
+    }
 }
