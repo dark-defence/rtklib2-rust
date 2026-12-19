@@ -374,7 +374,7 @@ impl Rtcm3Decoder {
     /// The week of a GPS-like record whose week is `week` and whose time of ephemeris in
     /// the week is `toes` (s), moved by `moved_week` to the time of the decoder
     /// (`src/rtcm3.c:868-870`).
-    fn week_near_time(&self, week: i32, toes: f64, number: u16) -> Result<i32, Error> {
+    fn week_near_time(&mut self, week: i32, toes: f64, number: u16) -> Result<i32, Error> {
         let time = self.time_for(number)?;
         let toe = Time::from_gps_week(week, toes).map_err(|_| time_error(number))?;
         Ok(moved_week(week, toe - time))

@@ -263,7 +263,7 @@ impl Rtcm3Decoder {
     /// including holes and equal codes in different slots. Selection uses decoder slots.
     /// Time comes from the first record, or decoder time for an empty epoch (C can hold
     /// an earlier epoch time).
-    pub(super) fn obs_epoch(&self, number: u16) -> Result<ObsEpoch, Error> {
+    pub(super) fn obs_epoch(&mut self, number: u16) -> Result<ObsEpoch, Error> {
         let time = match self.obs.records.first() {
             Some(record) => record.time,
             None => self.time_for(number)?,

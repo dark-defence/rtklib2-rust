@@ -249,7 +249,7 @@ pub fn seed_str1_channels(encoder: &mut Rtcm3Encoder) {
 
 /// Independent wire fields, C array order (`src/rtcm3e.c:2189-2617`). Values stay raw
 /// integers; no encoder conversion, decoder selection or phase tolerance enters checks.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MsmFields {
     pub number: u16,
     pub station: u32,
@@ -260,6 +260,121 @@ pub struct MsmFields {
     pub satellites: BTreeMap<u8, Vec<Option<i32>>>,
     pub signals: Vec<u8>,
     pub cells: BTreeMap<(u8, u8), Vec<Option<i32>>>,
+}
+
+/// C MSM layouts: P, phase, lock, half, CNR, fine rate (`src/rtcm3e.c:2435-2617`).
+const CELL_WIDTHS: [[usize; 6]; 7] = [
+    [15, 0, 0, 0, 0, 0],
+    [0, 22, 4, 1, 0, 0],
+    [15, 22, 4, 1, 0, 0],
+    [15, 22, 4, 1, 6, 0],
+    [15, 22, 4, 1, 6, 15],
+    [20, 24, 10, 1, 10, 0],
+    [20, 24, 10, 1, 10, 15],
+];
+
+fn satellite_widths(kind: usize) -> [(usize, bool); 4] {
+    let rates = kind == 5 || kind == 7;
+    [
+        (if kind >= 4 { 8 } else { 0 }, false),
+        (if rates { 4 } else { 0 }, false),
+        (10, false),
+        (if rates { 14 } else { 0 }, true),
+    ]
+}
+
+/// Independent field update for source derivatives and corrected expected copies.
+pub fn put_bits(bytes: &mut [u8], at: usize, width: usize, value: u32) {
+    for bit in 0..width {
+        let mask = 1 << (7 - (at + bit) % 8);
+        let place = &mut bytes[(at + bit) / 8];
+        *place = (*place & !mask) | (((value >> (width - 1 - bit)) as u8 & 1) * mask);
+    }
+}
+
+pub fn unsigned(bytes: &[u8], at: usize, width: usize) -> u32 {
+    (at..at + width).fold(0, |value, bit| {
+        value * 2 + u32::from(common::bit_of(bytes, bit))
+    })
+}
+
+/// Independent bitwise CRC-24Q, polynomial from RTCM framing (`src/rtkcmn.c:162`).
+pub fn update_crc(bytes: &mut [u8]) {
+    let end = bytes.len() - 3;
+    let mut crc = 0_u32;
+    for &byte in &bytes[..end] {
+        crc ^= u32::from(byte) << 16;
+        for _ in 0..8 {
+            crc <<= 1;
+            if crc & 0x1000000 != 0 {
+                crc ^= 0x1864cfb;
+            }
+        }
+    }
+    put_bits(bytes, end * 8, 24, crc);
+}
+
+/// Serializes a field view only. Expected values come from valid C frames, with
+/// one declared equivalent cell added; no production observation encoder called.
+pub fn field_bytes(fields: &MsmFields) -> Vec<u8> {
+    let mut bits = Vec::new();
+    let mut write = |width: usize, value: u32| {
+        bits.extend((0..width).rev().map(|bit| ((value >> bit) & 1) as u8));
+    };
+    for (width, value) in [
+        (12, u32::from(fields.number)),
+        (12, fields.station),
+        (30, fields.time),
+        (1, u32::from(fields.sync)),
+        (3, fields.issue),
+        (15, fields.flags),
+    ] {
+        write(width, value);
+    }
+    for satellite in 1..=64 {
+        write(1, u32::from(fields.satellites.contains_key(&satellite)));
+    }
+    for signal in 1..=32 {
+        write(1, u32::from(fields.signals.contains(&signal)));
+    }
+    for &satellite in fields.satellites.keys() {
+        for &signal in &fields.signals {
+            write(
+                1,
+                u32::from(fields.cells.contains_key(&(satellite, signal))),
+            );
+        }
+    }
+    let kind = usize::from(fields.number % 10);
+    for (field, (width, _)) in satellite_widths(kind).into_iter().enumerate() {
+        for values in fields.satellites.values() {
+            if width > 0 {
+                write(width, values[field].unwrap() as u32);
+            }
+        }
+    }
+    let keys: Vec<_> = fields
+        .satellites
+        .keys()
+        .flat_map(|&sat| fields.signals.iter().map(move |&sig| (sat, sig)))
+        .filter(|key| fields.cells.contains_key(key))
+        .collect();
+    for (field, &width) in CELL_WIDTHS[kind - 1].iter().enumerate() {
+        for key in &keys {
+            if width > 0 {
+                write(width, fields.cells[key][field].unwrap() as u32);
+            }
+        }
+    }
+    let payload_length = bits.len().div_ceil(8);
+    let mut bytes = vec![0; 3 + payload_length + 3];
+    bytes[0] = 0xd3;
+    put_bits(&mut bytes, 14, 10, payload_length as u32);
+    for (bit, value) in bits.into_iter().enumerate() {
+        put_bits(&mut bytes, 24 + bit, 1, u32::from(value));
+    }
+    update_crc(&mut bytes);
+    bytes
 }
 
 /// Reads bits via shared bit accessor, never a second RTCM frame reader.
@@ -429,25 +544,10 @@ pub fn fields(frame: &rtklib2_formats::rtcm3::Rtcm3Frame) -> MsmFields {
         }
     }
     let kind = usize::from(number % 10);
-    let rates = kind == 5 || kind == 7;
     // Independent C layouts: P, phase, lock, half, CNR, fine rate.
-    const WIDTHS: [[usize; 6]; 7] = [
-        [15, 0, 0, 0, 0, 0],
-        [0, 22, 4, 1, 0, 0],
-        [15, 22, 4, 1, 0, 0],
-        [15, 22, 4, 1, 6, 0],
-        [15, 22, 4, 1, 6, 15],
-        [20, 24, 10, 1, 10, 0],
-        [20, 24, 10, 1, 10, 15],
-    ];
-    let sat_widths = [
-        (if kind >= 4 { 8 } else { 0 }, false),
-        (if rates { 4 } else { 0 }, false),
-        (10, false),
-        (if rates { 14 } else { 0 }, true),
-    ];
+    let sat_widths = satellite_widths(kind);
     let sat_values = reader.arrays(satellites.len(), &sat_widths);
-    let cell_widths: Vec<_> = WIDTHS[kind - 1]
+    let cell_widths: Vec<_> = CELL_WIDTHS[kind - 1]
         .iter()
         .enumerate()
         .map(|(i, &width)| (width, i < 2 || i == 5))

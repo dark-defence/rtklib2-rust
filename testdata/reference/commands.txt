@@ -8268,3 +8268,1150 @@ Reproduce
     if __name__ == '__main__':
         replay(*map(Path, sys.argv[1:]))
     # legacy replay end
+
+
+36. Stream RTCM conversion
+
+Sources and tools
+  RTKLIB-EX v2.5.1, commit 62d4677ed8425a4e2748c6d390b500d1afb493fc.
+  BSD 2-Clause, Copyright (c) 2007-2020, T. Takasu. Source and license:
+  sections 19 and 20. Public STR1 source and attribution: section 8,
+  Geoscience Australia, CC BY 4.0. Existing derivatives: sections 21, 22,
+  32, 33 and 35. New inputs below are controlled derivatives, not new
+  receiver recordings. No measurement values changed in extracted frames.
+
+  Programs: existing absolute reference/bin/str2str and reference/bin/convbin
+  of main checkout. Builds/flags: sections 21 and 10; no rebuild for these
+  runs. Platform: section 3, macOS 27.0.1 build 26A434, ARM64.
+  Both builds use -O2 -ffp-contract=off -std=c99, NFREQ=4, NEXOBS=3,
+  ENAGLO/ENAGAL/ENAQZS/ENACMP/ENAIRN and TRACE. str2str adds SVR_REUSEADDR;
+  no OBS_100HZ. DTTOL=0.025 s (src/rtklib.h:257-261).
+  SHA-256:
+    str2str b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd
+    convbin f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863
+
+  File endpoints only. No listener, network, device or local recording.
+  <repo>: absolute main checkout. <tree>: absolute product checkout.
+  <bin>: <repo>/reference/bin. <out>: fresh absolute outside-tree folder.
+  Each C invocation has separate fresh folder and unchanged public input
+  copy. str2str cwd is <repo>; convbin cwd is its own output folder, input
+  named input.rtcm3. stdout/stderr saved separately outside Git.
+
+  str2str stays resident at EOF. Require full input byte count and input
+  EOF marker '(0) end ', then unchanged output size for at least 1 s.
+  C readfile writes 'end' (src/stream.c:881-882); strsvrstat adds stream
+  index (src/streamsvr.c:780). Deadline 30 s. SIGINT only owned PID,
+  finite wait/join, exit 0 and 'stream server stop'. Timeout is failure;
+  cleanup has bounded SIGINT wait and owned-PID kill only if needed.
+  Every accepted run joined normally. No q stop or early success.
+
+Input recipe
+  convert_id_1230: exact station_in_b frame at byte 116, length 16,
+  number 1230, station 4095. No name or position message. Biases/CRC retained.
+  convert_id_observation: original GMSD7 first frame, byte 0, number 1077,
+  station 611, sync 1. Complete valid frame, partial epoch. Fields/CRC retained.
+  convert_station_ids: station_in_c 1006 copied three times. IDs 611,612,612;
+  CRC recomputed. Each frame starts its own 32768-byte block, remaining
+  bytes zero. Total three exact positive-read blocks. Metadata values retained.
+  convert_navigation_replay: rnx2rtcm_eph first GPS 1019 at byte 402, PRN 5;
+  exact copy, exact repeat, PRN field changed to 40 with new CRC, original.
+  Deliberate SBAS metadata case; no claim of SBAS RF reception.
+  GPS toe starts at serialized bit 36+276=312, from eighteen C field widths
+  before toe (src/rtcm3.c:813-834). Replay source toe is 180000 s, checked
+  directly with this offset before week selection.
+
+  convert_cycle_blocks: four 32768-byte blocks. Each starts same 784-byte
+  concatenation of source frames below, then zero padding. No nav field edit.
+  Source offsets in rnx2rtcm_eph, zero-based; QZSS column is transmitted PRN
+  field (actual PRN is field+192):
+    number PRN-field source-byte-offset
+    1019   1          65568
+    1019   2          56575
+    1020   1           1005
+    1020   2           2964
+    1042   1           2272
+    1042   2           2342
+    1044   2              0
+    1044   3             67
+    1045   2         123447
+    1045   3          99867
+    1046   2         122899
+    1046   3          98838
+
+  convert_cells63_history: independent bit reader reads three defined 1077
+  frames of msm_cells63_history_7. Add exactly 30000 ms to each GPS TOW;
+  recompute CRC. Other bits retained, including input IODS 1,2,3. TOW becomes
+  172830000,172860000,172890000 ms; minute seconds 30,0,30.
+  convert_cells64_history: same field values; separate bit writer adds absent
+  G01/signal-2 cell in first/final epochs, copied from G02/signal-2. Middle
+  sparse epoch retained. Active counts 64,63,64; rectangle 16 times 4.
+  Satellite fields G01/G02 match; other shared cells/flags match exactly.
+  Source RINEX pair differs only first fourteen C1C numeric columns of G01
+  in first/final epochs. Source 1C LLI=0; intermediate absent cell creates
+  no new phase reset. See section 33 copy equivalence and phase-range bounds.
+  C never receives full-64 input. No full-64 C metadata used as golden.
+
+  Source hashes below are checked by replay block. Input recipes run twice,
+  independent saved bytes equal; generated sizes/SHA-256:
+    convert_cells63_history.rtcm3 2214 70a98a7d4486ca4a7767ecf8fc574cc3065342be89dec8eec8e9cc445d9eeba0
+    convert_cells64_history.rtcm3 2234 da31ec69f169fed6a75d2e1e83108ff06e695ef05896a2dfe49dc4c4d25fc90c
+    convert_cycle_blocks.rtcm3 131072 4303d4e7d9fe8f04a4ad977960f88ee1943a1f35bfd7d41e7da52d5f6a7d7478
+    convert_id_1230.rtcm3 16 be0c50867552765ebb793b33fb067885fac8974d2ee61788aefa06a537c9ddfe
+    convert_id_observation.rtcm3 368 e368cce5f3dba0e375f14661e5a5c31d254fe8cf19bdeb4bfbe048e818c34c6f
+    convert_navigation_replay.rtcm3 268 d7e30ec4fcaa725c6c7cf55f79e34e8e43b27830875125dd1d62b2615b613fef
+    convert_station_ids.rtcm3 98304 04a01a703ae5deeae8789e6d2e01a8129a37dad62102d721db8de8b8db4bd145
+
+  Direct source census:
+    UBX: 262144 bytes; 242 RAW (02-10), 842 SFRB (02-11), 152266 skipped
+      bytes, incomplete 18-byte tail at 262126. No public RAWX proof.
+    testglo: 57931 bytes, 429 complete valid frames; 1004=186,1005=19,
+      1012=186,1019=19,1020=19; initial 58 bytes skipped, no tail.
+    Original and BDT GMSD7: 262144 bytes each, 1143 complete valid frames;
+      1007/1008/1033=28 each,1019=15,1020=16;1077/1087/1117/1127=257
+      each. Incomplete 302-byte tail at 261842, no skipped complete bytes.
+    station_in_b: 132 bytes, 1006/1033/1230 once each; station_in_c:
+      27 bytes, one 1006. rnx2rtcm_eph: 228577 bytes, 3448 valid frames;
+      1019=185,1020=450,1042=458,1044=132,1045=1059,1046=1164.
+    History source _7: 2214 bytes, three valid 1077, 63 cells each.
+  New input valid frame counts: id_1230=1,id_observation=1,station_ids=3,
+  navigation_replay=4,cycles=48,history63=3,history64=3. Padding in three
+  station blocks: 98223 zero bytes; in four cycle blocks: 127936 zero bytes.
+  Every extracted/generated complete frame CRC valid; no invalid CRC hidden.
+
+Commands
+  Each row expands this exact executed str2str form; -msg precedes -out:
+    <bin>/str2str -in 'file://<run>/input.<format>#<format>' -msg '<messages>' -out 'file://<run>/output.rtcm3#rtcm3' <options> -d 50
+  Rows use separate fresh folders for a and b. Input source paths under
+  testdata/; bare convert_* names mean rtcm/convert_*.rtcm3:
+    case                     input                              format messages                                      options
+    ubx                      raw/ubx_20080526.ubx                ubx    1004,1019                                     -sta 0
+    ubx_mixed                raw/ubx_20080526.ubx                ubx    1077,1004(10),1019                             -sta 611
+    testglo                  rtcm/testglo.rtcm3                  rtcm3  1004,1012,1019,1020                            none
+    gmsd                     rtcm/GMSD7_20121014_bdt.rtcm3        rtcm3  1077,1087,1097,1117,1127,1019,1020               none
+    id_1230                  convert_id_1230                    rtcm3  1005(0.0001)                                  none
+    id_observation           convert_id_observation             rtcm3  1005(0.0001)                                  none
+    station_ids              convert_station_ids                rtcm3  1005(0.0001)                                  none
+    navigation_replay        convert_navigation_replay          rtcm3  1019                                          none
+    cells63_history_7        convert_cells63_history            rtcm3  1077                                          -sta 611
+    cells63_history_mixed    convert_cells63_history            rtcm3  1071,1077(60)                                 -sta 611
+    cycles                   convert_cycle_blocks               rtcm3  1019(0.0001),1020(0.0001),1042(0.0001),1044(0.0001),1045(0.0001),1046(0.0001),1005(0.0001) -sta 611 -px -3869297.51385 3436571.33456 3717369.3702
+
+  Read-back, once for each default UBX output above. Prefix exact recorded
+  station-0 1005 from testglo bytes 58..82 only for this check; never change
+  default stored str2str output. Prefix size 25 bytes, SHA-256
+  436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446.
+  Copy prefix+converted bytes to input.rtcm3 in fresh <run>, then:
+    (cd <run> && <bin>/convbin -r rtcm3 -tr 2008/05/26 05:59:24 -v 3.04 -od -os -oi -y S -hp 1000/2000/3000 -d <run> -o <run>/output.obs -n <run>/output.nav input.rtcm3)
+  Both files kept. Explicit -hp avoids header SPP. Both process exits 0.
+
+Independent time anchors
+  Original runs on 2026-12-19. UTC launch captured independently before and
+  immediately after Popen; C status clock checked independently. GPST is
+  UTC+18 s from pinned leap table (src/rtkcmn.c:171-176,1931-1939).
+  No clock seed comes from expected frames. Full launch intervals below,
+  inclusive, in UTC; corresponding GPST interval is exactly +18 s:
+    case                  a-before UTC                a-after UTC                 b-before UTC                b-after UTC
+    ubx                     2026-12-19T15:38:26.454681Z 2026-12-19T15:38:26.457175Z 2026-12-19T15:38:42.467896Z 2026-12-19T15:38:42.471775Z
+    ubx_mixed               2026-12-19T15:38:27.944580Z 2026-12-19T15:38:27.947862Z 2026-12-19T15:38:43.964338Z 2026-12-19T15:38:43.967492Z
+    testglo                 2026-12-19T15:38:29.420572Z 2026-12-19T15:38:29.423723Z 2026-12-19T15:38:45.436023Z 2026-12-19T15:38:45.439525Z
+    gmsd                    2026-12-19T15:38:30.890343Z 2026-12-19T15:38:30.894282Z 2026-12-19T15:38:46.896930Z 2026-12-19T15:38:46.900563Z
+    id_1230                 2026-12-19T15:38:32.381400Z 2026-12-19T15:38:32.384082Z 2026-12-19T15:38:48.425014Z 2026-12-19T15:38:48.427659Z
+    id_observation          2026-12-19T15:38:33.800656Z 2026-12-19T15:38:33.806360Z 2026-12-19T15:38:49.862496Z 2026-12-19T15:38:49.870576Z
+    station_ids             2026-12-19T15:38:35.251944Z 2026-12-19T15:38:35.260027Z 2026-12-19T15:38:51.310717Z 2026-12-19T15:38:51.315847Z
+    navigation_replay       2026-12-19T15:38:36.674011Z 2026-12-19T15:38:36.680934Z 2026-12-19T15:38:52.726899Z 2026-12-19T15:38:52.733085Z
+    cells63_history_7       2026-12-19T15:38:38.118627Z 2026-12-19T15:38:38.124330Z 2026-12-19T15:38:54.184959Z 2026-12-19T15:38:54.192314Z
+    cells63_history_mixed   2026-12-19T15:38:39.556654Z 2026-12-19T15:38:39.562695Z 2026-12-19T15:38:55.637693Z 2026-12-19T15:38:55.643697Z
+    cycles                  2026-12-19T15:38:40.985274Z 2026-12-19T15:38:40.992212Z 2026-12-19T15:38:57.083917Z 2026-12-19T15:38:57.093152Z
+    ubx_readback            2026-12-19T15:38:42.431824Z 2026-12-19T15:38:42.436654Z 2026-12-19T15:38:58.536358Z 2026-12-19T15:38:58.542504Z
+
+  RTCM historical replay uses current CPU date; str2str has no -tr.
+  Decode at both independent ends of each run's launch-to-stop interval
+  gives same weekly/daily choices. Replay block checks every normal epoch,
+  GPS/QZSS/Galileo/BeiDou nav week and GLONASS NT against source bits plus
+  captured anchor. No timestamp/header skipping or broad byte mask.
+  First/last decoded GPST, from independent source timeline:
+    testglo: 2026-12-18 23:07:03 to 23:10:08; 186 completed epochs.
+    gmsd: 2026-12-19 23:59:44 to 2026-12-20 00:04:00; 257 epochs.
+    history: 2026-12-22 00:00:30 to 00:01:30; three epochs.
+
+  These are matched-launch-window byte controls. A different date or
+  week can change valid C bytes, especially 1020 NT. Such a later run is
+  separate date-shifted evidence, not same-window reproduction. Script
+  captures its actual anchor and preserves fresh files; fixed-file mismatch
+  stops comparison without changing golden bytes or masking time fields.
+  A same-window replay of complete block below also passed; launch and
+  status intervals saved outside Git with each run. These controls supply
+  explicit independent GPST to sans-IO checks, not a timeless C-clock claim.
+
+Census and comparison
+  Eleven RTCM files: 2419 complete frames, zero bad CRC or nonzero padding.
+  Two runs byte-equal for every RTCM file. Read-back equal after masking
+  only PGM / RUN BY / DATE columns 41..60; all other bytes exact. Stored
+  files remain complete first-run C bytes, including original runtime date.
+  Generated sizes/SHA-256, under testdata/reference/:
+    str2str_convert_cells63_history_7.rtcm3 2214 c5bdcef52e9c10d992d8e1b12ffadc16f0b33d8ad96e58763197761db15b186b
+    str2str_convert_cells63_history_mixed.rtcm3 1260 485abd0a1f77af0e95a04241c5f73f276aa78042731cf17c454ad331b528cc44
+    str2str_convert_cycles.rtcm3 1464 ab61170595965fc19a1ebdc441de934d936e8886ffa207d965032e63fc78d8e6
+    str2str_convert_gmsd.rtcm3 126557 6d8cb6e898c260cd5cbe8b4dc08bc5843cce016610c6966c76dcd5109e2ebaee
+    str2str_convert_id_1230.rtcm3 25 202fea043f0b494396cf47942592d89524b1025b275d6c386c80bd5119a20097
+    str2str_convert_id_observation.rtcm3 25 6ef732e280cfe90d1bec96e044a117eef3ac0386b749f4dcf73e04af51fc805e
+    str2str_convert_navigation_replay.rtcm3 268 07e942a75a859b7bffe267cc384ade956e0d702ef6e2f8bd6ae05f5cf74925fd
+    str2str_convert_station_ids.rtcm3 75 d2150517b1c8d76eb1b79c8e57b047fe3f9f3dd1db3d9051dfacdbe54d5e80d4
+    str2str_convert_testglo.rtcm3 25406 818582af3c853262056a106f27ba94cce7e507329490492a09126917235567c6
+    str2str_convert_ubx.rtcm3 49836 4146cf442b213234f7598e7944e2ca949d2d0ae73fc18ac07fb3a6072994f42a
+    str2str_convert_ubx_304.nav 11385 96d5612c1dbe7a67bca512c4b34b949dab3851de2f0c03507f3a8aba3ee800f1
+    str2str_convert_ubx_304.obs 128589 f29ba644b5e715d3426e40356df8fb7bcb36696f8ed6f0a2210f7e1843935819
+    str2str_convert_ubx_mixed.rtcm3 47766 99e587e7824a5da0b259952e38eb0fc3f9fa069c5c1286e566f3bc5875dcb653
+
+  Per-file complete-frame counts, ordered bytes retained:
+    ubx: 1004=242,1019=72. All 1019 bytes equal section-32 control;
+      18 distinct frames, nine occur once, nine occur seven times.
+      All 1004 bytes equal legacy_ubx_station0_1004, section 35.
+    ubx_mixed: 1077=242,1004=24,1019=72. Observation subsequence equals
+      legacy_ubx_mixed. Every MSM has 9 cells, station 611, IODS 0.
+      1004 due by fmod(TOW+0.025,10)<=0.05; prior MSM sync=1 then,
+      otherwise sync=0. Final 1004 sync=0. Nav preserves arrival order.
+    testglo: 1004=186,1012=186,1019=19,1020=19. All GPS observation
+      frames empty, sync=1; each GLO frame sync=0 with 5 or 6 satellites.
+      Source GLO is 3 s ahead under current leap offset; each GLO input
+      clears GPS epoch. 186 GPS-to-GLO resets +3 s, 185 reverse resets
+      -2 s. This run does not prove populated GPS legacy observations.
+    gmsd: 1077/1087/1097/1117/1127=257 each;1019=15;1020=16.
+      Source GLO is 2 s ahead under current leap offset, then QZSS returns
+      to GPS time and BeiDou joins it. GPS/GLO/Galileo output masks empty;
+      QZSS has 6 cells, BeiDou 24/25/27. Sync 1,1,1,1,0, all IODS 0.
+      257 GPS-to-GLO +2 s resets, 257 GLO-to-QZSS -2 s resets, 256
+      following-epoch +1 s resets. No Galileo source frame in this input.
+    id_1230: one 1005 ID 4095, zero position. id_observation: one 1005
+      ID 611, zero position, though input returns partial-epoch NoData.
+    station_ids: 1005 IDs 611,0,612, positions equal existing station_c
+      after exact ID/CRC change. C copies active ID on every byte and
+      station metadata only for ret 5 (streamsvr.c:185-223). Saved name
+      611/611/612 is source-state rule; 1005 carries no name. Identical
+      source coordinates do not distinguish a wrong metadata overwrite.
+    navigation_replay: four complete identical GPS PRN5 frames, including
+      PRN40 ret-2 trigger; forced -EPHALL keeps repeated records. Unsupported
+      SBAS does not replace current encoder satellite (streamsvr.c:204-218).
+    cells63_history_7: three 1077, 63 cells each, IODS 0; sync=0.
+    cells63_history_mixed: 1071 at all three epochs; 1077 only at middle.
+      Order 1071/1071/1077/1071, sync 0/1/0/0, IODS 0. No encoder reset.
+      Target G16/signal23 (5Q), signed integers:
+        kind epoch P       L        lock half CNR fine-rate
+        1077 1      242892       546   0    1   561   -668
+        1077 2      216239   -103681 346    1   568   2829
+        1077 3     -152770  -1585250 378    1   564  -2392
+      Mixed middle 1077 retains same target fields after MSM1-only first
+      epoch. MSM1 target P=7590,6757,-4774. All other cells, satellite
+      arrays, metadata, length, padding and CRC checked by independent
+      reader. Full-64 input compared only through valid 63-cell copy rule;
+      no undefined full-64 C output generated or stored.
+
+  Source slots, NFREQ=4,NEXOBS=3. C sigindex/code priority, not best-code
+  projection (src/rtcm3.c:2126-2162; src/rtkcmn.c:269-277,707-735,814-839):
+    UBX: GPS 1C=0, other slots empty.
+    GMSD GPS: 1C=0,2W=1,5X=2,2X=4; slot 3 hole.
+    GMSD GLO: 1C=0,2P=1,1P=4.
+    GMSD QZSS: 1C=0,2X=1,5X=2,6L=3,1Z=4,1X=5.
+    GMSD BDS: 2I=0,7I=1,6I=3; slot 2 hole.
+    History GPS: 1C=0,2W=1,5Q=2,2L=4; G01 1C absent in 63 controls.
+  GMSD half flags all zero; original nonzero lock fields checked directly.
+  GLO incoming MSM info maps R13=-2,R14=-7,R15=0,R17=4,R18=-3,R24=2.
+  GMSD output GLO cells absent, so no populated MSM-channel-transfer proof.
+  testglo has 1100 GLO output records: 150 use transferred channel table,
+  950 prior copied ephemeris. Every encoded channel matched independently;
+  source table R14=-7,R17=4,R13=-2,R23=3,R15=0,R08=6.
+
+  Cycle attempts: six nav entries per block, plus one station write.
+  Positive 0.0001 s truncates to 0 ms; exactly one attempt per positive
+  32768-byte input block. Availability and cursor independent per entry.
+    block nav order (number:transmitted-PRN-field), then 1005:611
+    1     1019:1 1020:1 1042:1
+    2     1019:2 1020:2 1042:2 1044:2 1045:2 1046:2
+    3     1019:1 1020:1 1042:1 1044:3 1045:3 1046:3
+    4     1019:2 1020:2 1042:2 1044:2 1045:2 1046:2
+  24 attempts, 21 nav writes, 4 station writes. First QZSS/Galileo minimum
+  missing: three no-output attempts. Later alternative search and wrap
+  verified; both Galileo sets retained. No event-triggered nav in this run.
+  Position copied from existing public station_a options, section 21.
+
+  GLONASS corrected-field comparison: keep C files unchanged. Read each
+  source input M/ln independently; match immediate records by source order,
+  cyclic records by actual per-entry cursor. Copy C expected frame, set
+  only serialized bit 254 (ln) and bits 303..304 (M), then recompute CRC24Q.
+  Compare entire result, including every other field/header/padding bit.
+  No masking of both sides or CRC. Source bits: message offsets 230 and
+  279..280; serialized offsets add 24. C reads M from NT bits and writes
+  ln from Cn_a (rtcm3.c:924; rtcm3e.c:930,968-969). Correct M and ln stay
+  as source under known differences KD-RE6 of rtcm3::Rtcm3Decoder and
+  KD-RW8 of rtcm3::Rtcm3Encoder. Changed-field census:
+    testglo 19 frames, M changes 0, ln changes 8.
+    gmsd    16 frames, M changes 1, ln changes 1.
+    cycles   4 frames, M changes 4, ln changes 0.
+  Every original and constructed expected CRC valid; unaffected bits exact.
+
+  Read-back: 242 epochs, 2178 GPS observation records, 18 GPS ephemerides.
+  Observation bytes equal qualified legacy read-back in section 35 after
+  sole PGM date mask. Same epoch/satellite/code/missingness and exact wire
+  tokens/LLI. Its sourced quantization and modulo-1500 phase bounds apply;
+  absolute source phase is not equal. Source u1, section 19, has same
+  ordered 18 GPS ephemeris records. Every broadcast row/token exact.
+  Transmission time only differs: +11.999 s in all 18 read-back records.
+  1019 carries no transmission time. Raw source uses subframe TOW
+  (src/rcvraw.c:1084-1089); RTCM decoder uses current stream time
+  (src/rtcm3.c:867-873). Matched C read-back keeps this field exact;
+  source comparison classifies format loss rather than widening print bound.
+
+File forms and limits
+  Concatenated complete RTCM3 frames: 0xd3, six zero reserved bits, u10
+  payload length in bytes, payload, three-byte CRC24Q over header+payload.
+  No separator. Units, ordering, signed fields and missing encodings:
+  MSM section 33; legacy section 35; navigation section 22; station section 21.
+  Epoch u30 in ms: GPST TOW for GPS/Galileo/QZSS; BDT TOW for BeiDou;
+  GLONASS high 3 bits day-of-week and low 27 day-ms in UTC+3. IODS output 0.
+  1005: number u12, station u12, flags and signed 38-bit ECEF XYZ at
+  0.0001 m. 1019 week modulo 1024, 1044 likewise; Galileo GST week modulo
+  4096; BeiDou BDT week modulo 8192. GLONASS NT is local day in four-year
+  interval; ln bit and M u2 offsets above. RINEX .obs/.nav templates and
+  units: section 10; navigation epoch is toc, transmission time field is
+  seconds of GPST week. No entire header, field, time or CRC mask.
+
+  Reused complete controls: section 32 all-ephemerides; section 33 seven
+  MSM kinds/all five systems/initialized 63-cell history; section 35 eight
+  legacy kinds and mixed history; section 21 station a/b/c. Reuse applies
+  only to recorded callers/options/state, not all converter integration.
+  Unhit here: single-record/no-alternative cursor and wholly absent table;
+  nonzero-ms/default-30-s station cycles, signed/wrapping clock boundaries,
+  duplicate periods, idle input, malformed/unknown time fallback, local
+  station override, unsupported SBAS first, option filtering, encoder errors,
+  queue/drop/stop/UDP behavior and populated GMSD GPS/GLO/Galileo outputs.
+  These files make no new proof claim for those paths or RF active-64 data.
+
+Reproduce derivatives, C pairs and field census
+  Extract block, remove four leading spaces. <work> already exists for
+  script; <out> must not exist. Block creates own fresh folders and compares
+  fixed stored files without editing product tree. Matched anchor window
+  required as above. Only approved binary paths run; no binary build.
+    sed -n '/^    # conversion replay begin$/,/^    # conversion replay end$/p' <tree>/testdata/reference/commands.txt | sed '1d;$d;s/^    //' > <work>/conversion_replay.py
+    python3 -I -B <work>/conversion_replay.py <repo> <tree> <out>
+
+    # conversion replay begin
+    from pathlib import Path
+    from collections import Counter
+    import datetime as dt
+    import hashlib
+    import json
+    import math
+    import re
+    import signal
+    import struct
+    import subprocess
+    import sys
+    import time
+
+    MAIN, TREE, SCRATCH = map(Path, sys.argv[1:])
+
+    REFERENCE = '62d4677ed8425a4e2748c6d390b500d1afb493fc'
+    PROGRAMS = {'str2str': 'b68927ecb11eb052f9dbd8c338d93ba60ff96ceb181b1438179de68d12c981cd',
+                'convbin': 'f3f8a280f3ecf7a3c03437656858af64691b9863b7a3c9f53e27286284a46863'}
+    SOURCES = {
+        'testdata/raw/ubx_20080526.ubx': '8986134fbac86b910c9a79f82c53c05dbc7b9442dd5cba669ae7be6a05b75870',
+        'testdata/rtcm/testglo.rtcm3': '71fd42a954536dc001bea7f1e046233daaa1c8f056712571b43c33d010d5ce47',
+        'testdata/rtcm/GMSD7_20121014.rtcm3': '8b466a6829122c21ee28053324811022b3e44baa6dcd878a51b9a746a10d8cb1',
+        'testdata/rtcm/GMSD7_20121014_bdt.rtcm3': '8a9ce51288f506abb03ae0fb64137ad0bc7c2cc1ed0dd94e2f8aac516db7fbaa',
+        'testdata/rtcm/station_in_b.rtcm3': 'f25790c39f9426fbd2c75b0356ebd0be744e38a34fbcdb477bc3f4bedbd98c53',
+        'testdata/rtcm/station_in_c.rtcm3': '52cbf9f56ccbf577192d7c1010ddc5d77745fa49a15671a3f8c2c8e5aa40bc30',
+        'testdata/reference/rnx2rtcm_eph.rtcm3': '2e65f05be7b0a4f5856fdd28a8a01f83a09e6f3aed40a820b24e40587dcf1892',
+        'testdata/reference/msm_cells63_history_7.rtcm3': '6f558c4fd0e90fed316b9e12c0ef3fc75c310f5d9cb6985f1d00b3d6a78d923f',
+    }
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def save(name, value):
+        (SCRATCH / name).write_text(json.dumps(value, indent=2) + '\n')
+
+    def crc(data):
+        value = 0
+        for byte in data:
+            value ^= byte << 16
+            for _ in range(8):
+                value = (value << 1) ^ (0x1864cfb if value & 0x800000 else 0)
+        return value & 0xffffff
+
+    def bits(data, at, width):
+        return (int.from_bytes(data, 'big') >> (len(data) * 8 - at - width)) & ((1 << width) - 1)
+
+    def put(data, at, width, value):
+        assert 0 <= value < 1 << width
+        shift = len(data) * 8 - at - width
+        word = int.from_bytes(data, 'big')
+        return ((word & ~(((1 << width) - 1) << shift)) | (value << shift)).to_bytes(len(data), 'big')
+
+    def recalc(frame):
+        return frame[:-3] + crc(frame[:-3]).to_bytes(3, 'big')
+
+    def scan(data, strict=False):
+        frames, skipped, bad, incomplete = [], 0, 0, None
+        at = 0
+        while at < len(data):
+            if data[at] != 0xd3 or at + 3 <= len(data) and data[at+1] & 0xfc:
+                skipped += 1
+                at += 1
+                continue
+            if at + 3 > len(data):
+                incomplete = at
+                break
+            size = 6 + ((data[at+1] & 3) << 8) + data[at+2]
+            if at + size > len(data):
+                incomplete = at
+                break
+            frame = data[at:at+size]
+            if crc(frame[:-3]) != int.from_bytes(frame[-3:], 'big'):
+                bad += 1
+                skipped += 1
+                at += 1
+                continue
+            frames.append((at, bits(frame, 24, 12), frame))
+            at += size
+        census = {'bytes': len(data), 'sha256': sha(data), 'frames': len(frames),
+                  'types': dict(sorted(Counter(n for _, n, _ in frames).items())),
+                  'skipped_bytes': skipped, 'bad_crc': bad, 'incomplete_offset': incomplete,
+                  'incomplete_bytes': len(data) - incomplete if incomplete is not None else 0}
+        if strict:
+            assert skipped == bad == 0 and incomplete is None
+            assert sum(len(f) for _, _, f in frames) == len(data)
+        return frames, census
+
+    def msm(frame):
+        number = bits(frame, 24, 12)
+        kind = number % 10
+        assert 1071 <= number <= 1137 and kind in range(1, 8)
+        satellites = [i+1 for i in range(64) if bits(frame, 97+i, 1)]
+        signals = [i+1 for i in range(32) if bits(frame, 161+i, 1)]
+        pos = 193
+        cells = []
+        for sat in satellites:
+            for sig in signals:
+                if bits(frame, pos, 1):
+                    cells.append((sat, sig))
+                pos += 1
+        satellite_fields = [('modulo', 10)] if kind < 4 else [('integer', 8)]
+        if kind in (5, 7):
+            satellite_fields += [('info', 4)]
+        if kind >= 4:
+            satellite_fields += [('modulo', 10)]
+        if kind in (5, 7):
+            satellite_fields += [('rate', 14)]
+        cell_fields = []
+        if kind in (1, 3, 4, 5, 6, 7):
+            cell_fields += [('P', 20 if kind >= 6 else 15)]
+        if kind != 1:
+            cell_fields += [('L', 24 if kind >= 6 else 22), ('lock', 10 if kind >= 6 else 4), ('half', 1)]
+        if kind >= 4:
+            cell_fields += [('CNR', 10 if kind >= 6 else 6)]
+        if kind in (5, 7):
+            cell_fields += [('fine_rate', 15)]
+        sat_values, cell_values = {}, {}
+        for name, width in satellite_fields:
+            sat_values[name] = {sat: bits(frame, pos + j*width, width) for j, sat in enumerate(satellites)}
+            pos += width * len(satellites)
+        for name, width in cell_fields:
+            cell_values[name] = {cell: bits(frame, pos + j*width, width) for j, cell in enumerate(cells)}
+            pos += width * len(cells)
+        padding = (len(frame) - 3) * 8 - pos
+        assert 0 <= padding < 8 and bits(frame, pos, padding) == 0
+        return {'number': number, 'station': bits(frame, 36, 12), 'epoch': bits(frame, 48, 30),
+                'sync': bits(frame, 78, 1), 'iods': bits(frame, 79, 3), 'satellites': satellites,
+                'signals': signals, 'cells': cells, 'sat_values': sat_values,
+                'cell_values': cell_values, 'satellite_fields': satellite_fields,
+                'cell_fields': cell_fields, 'padding': padding}
+
+    def pack_msm(source, extra):
+        parsed = msm(source)
+        assert parsed['number'] == 1077
+        cells = sorted(parsed['cells'] + ([(1, 2)] if extra else []))
+        head = put(source[:25], 48, 30, parsed['epoch'] + 30000)
+        text = ''.join(f'{byte:08b}' for byte in head)[:193]
+        for sat in parsed['satellites']:
+            for sig in parsed['signals']:
+                text += str(int((sat, sig) in cells))
+        for name, width in parsed['satellite_fields']:
+            for sat in parsed['satellites']:
+                text += format(parsed['sat_values'][name][sat], f'0{width}b')
+        for name, width in parsed['cell_fields']:
+            for cell in cells:
+                origin = (2, 2) if cell == (1, 2) else cell
+                text += format(parsed['cell_values'][name][origin], f'0{width}b')
+        text += '0' * (-len(text) % 8)
+        payload = int(text[24:], 2).to_bytes((len(text)-24)//8, 'big')
+        frame = bytes([0xd3, len(payload) >> 8, len(payload) & 255]) + payload
+        return frame + crc(frame).to_bytes(3, 'big')
+
+    def preflight():
+        assert all(value.is_absolute() for value in (MAIN, TREE, SCRATCH))
+        assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MAIN / 'reference/RTKLIB-EX', text=True).strip() == REFERENCE
+        for program, digest in PROGRAMS.items():
+            assert sha((MAIN / 'reference/bin' / program).read_bytes()) == digest
+        for name, digest in SOURCES.items():
+            assert sha((TREE / name).read_bytes()) == digest, ('source hash', name)
+
+    def derive():
+        result = {}
+        recipe = {}
+        frames, _ = scan((TREE / 'testdata/rtcm/station_in_b.rtcm3').read_bytes(), True)
+        at, _, frame = next(row for row in frames if row[1] == 1230)
+        result['convert_id_1230.rtcm3'] = frame
+        recipe['id_1230'] = {'source_offset': at, 'kind': 1230, 'station': bits(frame, 36, 12)}
+        frames, _ = scan((TREE / 'testdata/rtcm/GMSD7_20121014.rtcm3').read_bytes())
+        at, kind, frame = next(row for row in frames if (1001 <= row[1] <= 1004 or 1009 <= row[1] <= 1012 or 1071 <= row[1] <= 1137) and bits(row[2], 36, 12))
+        result['convert_id_observation.rtcm3'] = frame
+        recipe['id_observation'] = {'source_offset': at, 'kind': kind, 'station': bits(frame, 36, 12), 'sync': bits(frame, 78, 1)}
+        frame = (TREE / 'testdata/rtcm/station_in_c.rtcm3').read_bytes()
+        assert scan(frame, True)[0][0][1] == 1006
+        base_id = 611
+        blocks = [recalc(put(frame, 36, 12, value)).ljust(32768, b'\0') for value in (base_id, base_id+1, base_id+1)]
+        result['convert_station_ids.rtcm3'] = b''.join(blocks)
+        recipe['station_ids'] = {'input_ids': [base_id, base_id+1, base_id+1], 'block_bytes': 32768}
+        nav, _ = scan((TREE / 'testdata/reference/rnx2rtcm_eph.rtcm3').read_bytes(), True)
+        at, _, frame = next(row for row in nav if row[1] == 1019)
+        assert 1 <= bits(frame, 36, 6) <= 32
+        result['convert_navigation_replay.rtcm3'] = frame + frame + recalc(put(frame, 36, 6, 40)) + frame
+        recipe['navigation_replay'] = {'source_offset': at, 'source_prn': bits(frame, 36, 6), 'input_prns': [bits(frame, 36, 6), bits(frame, 36, 6), 40, bits(frame, 36, 6)]}
+        selected = []
+        for kind in (1019, 1020, 1042, 1044, 1045, 1046):
+            candidates = {}
+            for row in nav:
+                if row[1] == kind:
+                    prn = bits(row[2], 36, 4 if kind == 1044 else 6)
+                    candidates.setdefault(prn, row)
+            # Two distinct records expose advance and wrap. Missing minima remain missing.
+            chosen = [candidates[prn] for prn in sorted(candidates)[:2]]
+            assert chosen
+            selected.extend(chosen)
+        block = b''.join(frame for _, _, frame in selected)
+        assert len(block) < 32768
+        result['convert_cycle_blocks.rtcm3'] = block.ljust(32768, b'\0') * 4
+        recipe['cycle_blocks'] = {'block_bytes': 32768, 'blocks': 4, 'content_bytes': len(block),
+            'selected': [{'source_offset': at, 'kind': kind, 'prn_field': bits(frame, 36, 4 if kind == 1044 else 6),
+                          'M': bits(frame, 303, 2) if kind == 1020 else None,
+                          'ln': bits(frame, 254, 1) if kind == 1020 else None} for at, kind, frame in selected]}
+        source, _ = scan((TREE / 'testdata/reference/msm_cells63_history_7.rtcm3').read_bytes(), True)
+        assert len(source) == 3
+        sparse, dense = [], []
+        for index, (_, kind, frame) in enumerate(source):
+            view = msm(frame)
+            assert len(view['cells']) == 63 and (1, 2) not in view['cells'] and (2, 2) in view['cells']
+            assert view['satellites'] == list(range(1, 17)) and view['signals'] == [2, 10, 16, 23]
+            for values in view['sat_values'].values():
+                assert values[1] == values[2]
+            for values in view['cell_values'].values():
+                for sig in (10, 16, 23):
+                    assert values[1, sig] == values[2, sig]
+            control = recalc(put(frame, 48, 30, view['epoch'] + 30000))
+            assert pack_msm(frame, False) == control
+            sparse.append(control)
+            dense.append(pack_msm(frame, index != 1))
+            dense_view = msm(dense[-1])
+            assert len(dense_view['cells']) == (64 if index != 1 else 63)
+            for name, values in dense_view['cell_values'].items():
+                assert all(value == view['cell_values'][name].get(cell, view['cell_values'][name][2, 2]) for cell, value in values.items())
+        result['convert_cells63_history.rtcm3'] = b''.join(sparse)
+        result['convert_cells64_history.rtcm3'] = b''.join(dense)
+        assert [msm(frame)['epoch'] % 60000 for frame in sparse] == [30000, 0, 30000]
+        pair = [(TREE / f'testdata/reference/msm_cells{n}_history.rnx').read_bytes().splitlines() for n in (63, 64)]
+        assert len(pair[0]) == len(pair[1])
+        differences = [(a, b) for a, b in zip(*pair) if a != b]
+        # Header documents both variants alike. Only first/final G01 C1C numeric field differs.
+        assert len(differences) == 2
+        assert all(a[:3] == b[:3] == b'G01' and a[17:] == b[17:] and a[3:17] == b' '*14 for a, b in differences)
+        recipe['history'] = {'source_cells': [63, 63, 63], 'source_iods': [msm(f)['iods'] for _, _, f in source],
+                             'retimed_tow_ms': [msm(f)['epoch'] for f in sparse], 'expanded_cells': [64, 63, 64],
+                             'rinex_numeric_field_differences': len(differences), 'copied_cell': [1, 2], 'source_cell': [2, 2]}
+        assert len(result) == 7
+        return result, recipe
+
+    def write_inputs():
+        a, recipe = derive()
+        b, again = derive()
+        assert a == b and recipe == again
+        summary = {}
+        for name, data in a.items():
+            destination = SCRATCH / 'derived' / name
+            destination.parent.mkdir(exist_ok=True)
+            assert (TREE / 'testdata/rtcm' / name).read_bytes() == data
+            with destination.open('xb') as stream:
+                stream.write(data)
+            _, summary[name] = scan(data)
+        save('input-recipes.json', recipe)
+        save('input-census.json', summary)
+        print(json.dumps({'derive': 'PASS', 'input_files': len(a), 'bytes': sum(map(len, a.values())), 'independent_derivations': 2}))
+
+    def utc():
+        return dt.datetime.now(dt.timezone.utc)
+
+    def iso(value):
+        return value.isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+    def cleanup(process):
+        if process.poll() is None:
+            process.send_signal(signal.SIGINT)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+    def one(label, tool, args, data):
+        folder = SCRATCH / 'runs' / label
+        folder.mkdir(parents=True, exist_ok=False)
+        suffix = 'ubx' if '#ubx' in ' '.join(map(str, args)) else 'rtcm3'
+        (folder / f'input.{suffix}').write_bytes(data)
+        argv = [str(MAIN / 'reference/bin' / tool)] + [str(value).replace('{run}', str(folder)) for value in args]
+        cwd = MAIN if tool == 'str2str' else folder
+        assert argv[0] == str(MAIN / 'reference/bin' / tool)
+        assert not any('://'*2 in item for item in argv)
+        if tool == 'str2str':
+            assert argv[2].startswith('file://') and argv[6].startswith('file://')
+        before = utc()
+        start = time.monotonic()
+        with (folder / 'stdout.log').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
+            process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+            launched = utc()
+            stable_at, size_before, full_at = None, None, None
+            try:
+                if tool == 'str2str':
+                    deadline = start + 30
+                    while time.monotonic() < deadline:
+                        assert process.poll() is None, ('early process exit', label)
+                        now = time.monotonic()
+                        log = (folder / 'stderr.log').read_bytes()
+                        counts = [int(value) for value in re.findall(rb'\] +([0-9]+) B ', log)]
+                        full = bool(counts) and counts[-1] == len(data) and b'(0) end ' in log
+                        assert not counts or max(counts) <= len(data)
+                        output = folder / 'output.rtcm3'
+                        size = output.stat().st_size if output.exists() else None
+                        if full:
+                            if full_at is None:
+                                full_at = now
+                            if size is not None and size == size_before and stable_at is not None:
+                                if now - stable_at >= 1:
+                                    break
+                            else:
+                                stable_at = now
+                        else:
+                            stable_at = None
+                        size_before = size
+                        time.sleep(.025)
+                    else:
+                        raise RuntimeError(('full input/EOF/stability deadline', label))
+                    process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=10) == 0, ('exit', label, process.returncode)
+            finally:
+                cleanup(process)
+        ended = utc()
+        elapsed = time.monotonic() - start
+        assert (folder / f'input.{suffix}').read_bytes() == data
+        stderr_bytes = (folder / 'stderr.log').read_bytes()
+        stdout_bytes = (folder / 'stdout.log').read_bytes()
+        stamps = re.findall(rb'(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[', stderr_bytes)
+        if tool == 'str2str':
+            assert b'stream server stop' in stderr_bytes and b'stream server start error' not in stderr_bytes
+            assert stamps
+            low = before + dt.timedelta(seconds=18) - dt.timedelta(seconds=.51)
+            high = ended + dt.timedelta(seconds=18.51)
+            assert all(low <= dt.datetime.strptime(stamp.decode(), '%Y/%m/%d %H:%M:%S').replace(tzinfo=dt.timezone.utc) <= high for stamp in stamps)
+        expected_names = [f'input.{suffix}', 'stdout.log', 'stderr.log'] + (['output.rtcm3'] if tool == 'str2str' else ['output.obs', 'output.nav'])
+        assert sorted(p.name for p in folder.iterdir()) == sorted(expected_names), ('output set', label)
+        output = {name: (folder / name).read_bytes() for name in expected_names if name.startswith('output')}
+        counts = {}
+        if tool == 'str2str':
+            _, counts = scan(output['output.rtcm3'], True)
+            assert counts['frames'] > 0
+        record = {'case': label, 'argv': argv, 'cwd': str(cwd), 'pid': process.pid, 'exit': process.returncode,
+                  'launch_utc_before': iso(before), 'launch_utc_after': iso(launched), 'end_utc': iso(ended),
+                  'launch_gpst_before': iso(before + dt.timedelta(seconds=18)),
+                  'launch_gpst_after': iso(launched + dt.timedelta(seconds=18)),
+                  'first_status_gpst': stamps[0].decode() if stamps else None,
+                  'last_status_gpst': stamps[-1].decode() if stamps else None,
+                  'elapsed_seconds': elapsed, 'full_input_seconds': full_at - start if full_at else None,
+                  'stable_seconds': time.monotonic() - stable_at if stable_at else None,
+                  'input_bytes': len(data), 'input_sha256': sha(data),
+                  'outputs': {name: {'bytes': len(value), 'sha256': sha(value)} for name, value in output.items()},
+                  'census': counts, 'log_bytes': {'stdout': len(stdout_bytes), 'stderr': len(stderr_bytes)},
+                  'log_sha256': {'stdout': sha(stdout_bytes), 'stderr': sha(stderr_bytes)}}
+        (folder / 'run.json').write_text(json.dumps(record, indent=2) + '\n')
+        print(json.dumps({'case': label, 'exit': process.returncode, 'seconds': round(elapsed, 6),
+                          'bytes': sum(map(len, output.values())), 'frames': counts.get('frames')}), flush=True)
+        return output, record
+
+    def masked(data):
+        lines = data.splitlines(keepends=True)
+        assert sum(b'PGM / RUN BY / DATE' in line for line in lines) == 1
+        return b''.join(line[:40] + b' '*20 + line[60:] if b'PGM / RUN BY / DATE' in line else line for line in lines)
+
+    def run_all():
+        inputs, _ = derive()
+        raw = (TREE / 'testdata/raw/ubx_20080526.ubx').read_bytes()
+        cases = [
+            ('ubx', raw, 'ubx', '1004,1019', ['-sta', 0]),
+            ('ubx_mixed', raw, 'ubx', '1077,1004(10),1019', ['-sta', 611]),
+            ('testglo', (TREE / 'testdata/rtcm/testglo.rtcm3').read_bytes(), 'rtcm3', '1004,1012,1019,1020', []),
+            ('gmsd', (TREE / 'testdata/rtcm/GMSD7_20121014_bdt.rtcm3').read_bytes(), 'rtcm3', '1077,1087,1097,1117,1127,1019,1020', []),
+            ('id_1230', inputs['convert_id_1230.rtcm3'], 'rtcm3', '1005(0.0001)', []),
+            ('id_observation', inputs['convert_id_observation.rtcm3'], 'rtcm3', '1005(0.0001)', []),
+            ('station_ids', inputs['convert_station_ids.rtcm3'], 'rtcm3', '1005(0.0001)', []),
+            ('navigation_replay', inputs['convert_navigation_replay.rtcm3'], 'rtcm3', '1019', []),
+            ('cells63_history_7', inputs['convert_cells63_history.rtcm3'], 'rtcm3', '1077', ['-sta', 611]),
+            ('cells63_history_mixed', inputs['convert_cells63_history.rtcm3'], 'rtcm3', '1071,1077(60)', ['-sta', 611]),
+            ('cycles', inputs['convert_cycle_blocks.rtcm3'], 'rtcm3', '1019(0.0001),1020(0.0001),1042(0.0001),1044(0.0001),1045(0.0001),1046(0.0001),1005(0.0001)', ['-sta', 611, '-px', '-3869297.51385', '3436571.33456', '3717369.3702']),
+        ]
+        outputs, records = {}, []
+        for attempt in ('a', 'b'):
+            for name, data, fmt, messages, options in cases:
+                result, record = one(name + '_' + attempt, 'str2str',
+                    ['-in', 'file://{run}/input.' + fmt + '#' + fmt, '-msg', messages,
+                     '-out', 'file://{run}/output.rtcm3#rtcm3'] + options + ['-d', 50], data)
+                outputs[name, attempt] = result['output.rtcm3']
+                records.append(record)
+            original = (TREE / 'testdata/rtcm/testglo.rtcm3').read_bytes()
+            station = original[58:83]
+            assert sha(station) == '436207f771eea6d4b7a3fdb6c8c857e38a90d7ad1ea23d751ecd85e551486446'
+            assert bits(station, 36, 12) == 0 and scan(station, True)[0][0][1] == 1005
+            result, record = one('ubx_readback_' + attempt, 'convbin',
+                ['-r', 'rtcm3', '-tr', '2008/05/26', '05:59:24', '-v', '3.04', '-od', '-os', '-oi',
+                 '-y', 'S', '-hp', '1000/2000/3000', '-d', '{run}', '-o', '{run}/output.obs', '-n', '{run}/output.nav', 'input.rtcm3'],
+                station + outputs['ubx', attempt])
+            for suffix, value in result.items():
+                outputs['ubx_304.' + suffix.split('.')[-1], attempt] = value
+            records.append(record)
+        summary = []
+        for name in sorted({key[0] for key in outputs}):
+            a, b = outputs[name, 'a'], outputs[name, 'b']
+            is_rinex = name.endswith(('.obs', '.nav'))
+            assert (masked(a) == masked(b)) if is_rinex else a == b, ('two-run mismatch', name)
+            filename = 'str2str_convert_' + name + ('' if is_rinex else '.rtcm3')
+            summary.append({'path': filename, 'bytes': len(a), 'sha256': sha(a), 'pair_equal': True, 'runtime_date_mask': is_rinex})
+        save('runs.json', records)
+        save('output-summary.json', summary)
+        # Store only after every pair passed; preserve C bytes from first run.
+        for item in summary:
+            name = item['path'].removeprefix('str2str_convert_')
+            if name.endswith('.rtcm3'):
+                name = name.removesuffix('.rtcm3')
+            destination = SCRATCH / 'stored' / item['path']
+            destination.parent.mkdir(exist_ok=True)
+            expected = (TREE / 'testdata/reference' / item['path']).read_bytes()
+            actual = outputs[name, 'a']
+            assert (masked(actual) == masked(expected)) if item['runtime_date_mask'] else actual == expected, ('stored mismatch', item['path'])
+            with destination.open('xb') as stream:
+                stream.write(actual)
+        print(json.dumps({'run_all': 'PASS', 'C_processes_joined': len(records), 'stored_output_files': len(summary)}), flush=True)
+
+    GPS_EPOCH = dt.datetime(1980, 1, 6, tzinfo=dt.timezone.utc)
+    SECOND = 1000000
+    DAY = 86400 * SECOND
+    WEEK = 7 * DAY
+    # decode_type1019 fields before toe (src/rtcm3.c:813-834).
+    GPS_TOE_BIT = 24 + 12 + sum((6,10,4,2,14,8,16,8,16,22,10,16,16,
+                               32,16,32,16,32))
+
+    def gpst(value):
+        value = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        delta = value + dt.timedelta(seconds=18) - GPS_EPOCH
+        return (delta.days * 86400 + delta.seconds) * SECOND + delta.microseconds
+
+    def date_us(value):
+        return iso(GPS_EPOCH + dt.timedelta(microseconds=value))
+
+    def adjweek(previous, tow, anchor):
+        previous = anchor if previous is None else previous
+        week, old = divmod(previous, WEEK)
+        if tow < old - WEEK//2:
+            tow += WEEK
+        elif tow > old + WEEK//2:
+            tow -= WEEK
+        return week * WEEK + tow
+
+    def adjday(previous, tod, anchor):
+        previous = anchor if previous is None else previous
+        day, old = divmod(previous + (10800-18) * SECOND, DAY)
+        if tod < old - DAY//2:
+            tod += DAY
+        elif tod > old + DAY//2:
+            tod -= DAY
+        return day * DAY + tod - (10800-18) * SECOND
+
+    def nt_for(current, frame):
+        # decode_type1020 chooses UTC day nearest current; encoder counts local days.
+        utc_current = current - 18*SECOND
+        day, old = divmod(utc_current, DAY)
+        h, m, s = bits(frame, 51, 5), bits(frame, 56, 6), bits(frame, 62, 1)*30
+        tof = (h*3600 + m*60 + s - 10800)*SECOND
+        if tof < old - DAY//2:
+            tof += DAY
+        elif tof > old + DAY//2:
+            tof -= DAY
+        local = GPS_EPOCH + dt.timedelta(microseconds=day*DAY + tof + 10800*SECOND)
+        jan = dt.datetime(local.year//4*4, 1, 1, tzinfo=dt.timezone.utc)
+        return (local - jan).days + 1
+
+    def timeline(data, anchor):
+        source, _ = scan(data)
+        current, old_epoch, flag = None, None, False
+        retained = {}
+        events, navs, resets = [], [], []
+        for at, number, frame in source:
+            if number in (1019, 1020, 1042, 1044, 1045, 1046):
+                if current is None:
+                    current = anchor
+                navs.append({'offset': at, 'kind': number, 'frame': frame, 'current': current})
+            if number in (1004, 1012) or 1071 <= number <= 1137:
+                if number == 1004:
+                    system = 'G'
+                    current = adjweek(current, bits(frame, 48, 30)*1000, anchor)
+                    sync, count = bits(frame, 78, 1), bits(frame, 79, 5)
+                elif number == 1012:
+                    system = 'R'
+                    current = adjday(current, bits(frame, 48, 27)*1000, anchor)
+                    sync, count = bits(frame, 75, 1), bits(frame, 76, 5)
+                else:
+                    system = {107:'G', 108:'R', 109:'E', 110:'S', 111:'J', 112:'C', 113:'I'}[number//10]
+                    field = bits(frame, 48, 30)
+                    if system == 'R':
+                        current = adjday(current, (field & ((1<<27)-1))*1000, anchor)
+                    else:
+                        current = adjweek(current, field*1000 + (14*SECOND if system == 'C' else 0), anchor)
+                    view = msm(frame)
+                    sync, count = view['sync'], len(view['satellites'])
+                if count:
+                    if flag or old_epoch != current:
+                        if retained:
+                            resets.append({'offset': at, 'kind': number, 'cleared_systems': sorted(retained),
+                                           'delta_seconds': None if old_epoch is None else (current-old_epoch)/SECOND})
+                        retained = {}
+                    old_epoch = current
+                    retained[system] = count
+                flag = not sync
+                if not sync:
+                    events.append({'current': current, 'systems': dict(retained), 'source_offset': at, 'source_kind': number})
+        return events, navs, resets
+
+    def output(name):
+        return (SCRATCH / f'stored/str2str_convert_{name}.rtcm3').read_bytes()
+
+    def nav_week(frame, current, anchor):
+        number=bits(frame,24,12)
+        if number==1019:
+            week_at,width,toe_at,step=42,10,GPS_TOE_BIT,16
+        elif number==1044:
+            toe_at=36+sum((4,16,8,16,22,8,16,16,32,16,32,16,32))
+            week_at=toe_at+sum((16,16,32,16,32,16,32,24,14,2))
+            width,step=10,16
+        elif number in (1045,1046):
+            week_at,width,step=42,12,60
+            toe_at=36+sum((6,12,10,8,14,14,6,21,31,16,16,32,16,32,16,32))
+        elif number==1042:
+            week_at,width,step=42,13,8
+            toe_at=36+sum((6,13,4,14,5,17,11,22,24,5,18,16,32,18,32,18,32))
+        else:
+            raise AssertionError('unsupported nav week')
+        raw=bits(frame,week_at,width)
+        toe=bits(frame,toe_at,14 if step==60 else 17 if step==8 else 16)*step
+        if number in (1019,1044):
+            week=raw+((max(anchor//WEEK,1560)-raw+1)//1024)*1024
+            absolute=week*WEEK+toe*SECOND
+        elif number in (1045,1046):
+            week=raw+1024
+            absolute=week*WEEK+toe*SECOND
+        else:
+            # BDT epoch is 1356 GPS weeks; BDT = GPST - 14 s.
+            bdt_now=max((anchor-14*SECOND)//WEEK-1356,1)
+            week=raw+((bdt_now-raw+4095)//8192)*8192
+            absolute=(week+1356)*WEEK+(toe+14)*SECOND
+        delta=absolute-current
+        if delta < -WEEK//2:
+            week+=1
+        elif delta >= WEEK//2:
+            week-=1
+        return week_at,width,(week-(1024 if number in (1045,1046) else 0))%(1<<width)
+
+    def verify():
+        runs = json.loads((SCRATCH / 'runs.json').read_text())
+        records = {r['case']: r for r in runs}
+        report = {}
+        for item in json.loads((SCRATCH / 'output-summary.json').read_text()):
+            data = (SCRATCH / 'stored' / item['path']).read_bytes()
+            assert sha(data) == item['sha256'] and len(data) == item['bytes']
+            if item['path'].endswith('.rtcm3'):
+                for _,number,frame in scan(data,True)[0]:
+                    if 1071<=number<=1137:
+                        msm(frame)
+                        continue
+                    if number==1004:
+                        used=88+125*bits(frame,79,5)
+                    elif number==1012:
+                        used=85+130*bits(frame,76,5)
+                    else:
+                        used=24+{1005:152,1019:488,1020:360,1042:511,1044:485,1045:496,1046:504}[number]
+                    padding=(len(frame)-3)*8-used
+                    assert 0<=padding<8 and bits(frame,used,padding)==0
+        nav_default = b''.join(f for _, n, f in scan(output('ubx'), True)[0] if n == 1019)
+        all_nav = (TREE / 'testdata/reference/ubx_all_ephemerides_1019.rtcm3').read_bytes()
+        assert sha(all_nav) == 'a2fe138c3093ee005893d24939d976556149ca2277784a5f5a44df83baad8d30'
+        assert nav_default == all_nav
+        assert b''.join(f for _, n, f in scan(output('ubx'), True)[0] if n == 1004) == (TREE / 'testdata/reference/legacy_ubx_station0_1004.rtcm3').read_bytes()
+        assert b''.join(f for _, n, f in scan(output('ubx_mixed'), True)[0] if n != 1019) == (TREE / 'testdata/reference/legacy_ubx_mixed.rtcm3').read_bytes()
+        repeat = Counter(f for _, _, f in scan(nav_default, True)[0])
+        assert sorted(repeat.values()) == [1]*9 + [7]*9
+        report['ubx'] = {'frames': scan(output('ubx'), True)[1]['types'],
+                         'distinct_navigation_frames': len(repeat), 'repeat_histogram': dict(Counter(repeat.values())),
+                         'mixed_frames': scan(output('ubx_mixed'), True)[1]['types'],
+                         'matched_existing_observations': True, 'matched_existing_navigation': True}
+        # Reuse independent public RAW reader, not production decoder or encoder.
+        text = (TREE / 'testdata/reference/commands.txt').read_text()
+        text = text.split('    # legacy replay begin\n')[1].split('    def replay(')[0]
+        text = '\n'.join(line[4:] if line.startswith('    ') else line for line in text.splitlines())
+        namespace = {}
+        exec(compile(text, 'legacy-source-reader', 'exec'), namespace)
+        epochs, raw_census = namespace['raw_epochs']((TREE / 'testdata/raw/ubx_20080526.ubx').read_bytes())
+        obs_frames = [(n, f) for _, n, f in scan(output('ubx_mixed'), True)[0] if n in (1004,1077)]
+        index = 0
+        for epoch in epochs:
+            due = math.fmod(epoch['tow'] + .025, 10.) <= .05
+            n, frame = obs_frames[index]
+            view = msm(frame)
+            assert n == 1077 and view['epoch'] == round(epoch['tow']*1000) and view['station'] == 611 and view['iods'] == 0
+            assert view['sync'] == int(due) and len(view['cells']) == 9
+            index += 1
+            if due:
+                n, frame = obs_frames[index]
+                assert n == 1004 and bits(frame, 78, 1) == 0
+                index += 1
+        assert index == len(obs_frames)
+        report['ubx']['raw_census'] = raw_census
+        report['ubx']['epochs'] = len(epochs)
+        report['ubx']['mixed_legacy_due'] = len(obs_frames)-len(epochs)
+        report['ubx']['source_slots'] = {'C1C': 0, 'other_primary_slots': 'empty', 'extra_slots': 'empty'}
+        for name in ('id_1230','id_observation','station_ids'):
+            frames, _ = scan(output(name), True)
+            ids = [bits(f,36,12) for _, _, f in frames]
+            assert ids == {'id_1230':[4095], 'id_observation':[611], 'station_ids':[611,0,612]}[name]
+            report[name] = {'output_ids': ids}
+        station_c = scan((TREE / 'testdata/rtcm/str2str_station_c.rtcm3').read_bytes(),True)[0][0][2]
+        for _, _, frame in scan(output('station_ids'),True)[0]:
+            assert recalc(put(frame,36,12,1)) == station_c
+        replay_frames = scan(output('navigation_replay'),True)[0]
+        assert len(replay_frames) == 4 and len(set(f for _, _, f in replay_frames)) == 1
+        assert bits(replay_frames[0][2],36,6) == 5
+        replay_source=scan((TREE/'testdata/rtcm/convert_navigation_replay.rtcm3').read_bytes(),True)[0][0][2]
+        assert GPS_TOE_BIT == 312
+        replay_toe_seconds=bits(replay_source,GPS_TOE_BIT,16)*16
+        assert replay_toe_seconds == 180000
+        replay_anchor=gpst(records['navigation_replay_a']['launch_utc_before'])
+        pos,width,week=nav_week(replay_source,replay_anchor,replay_anchor)
+        assert bits(replay_frames[0][2],pos,width)==week
+        report['navigation_replay'] = {'frames':4,'distinct':1,'output_prns':[5,5,5,5], 'input_prns':[5,5,40,5],
+                                       'source_toe_seconds':replay_toe_seconds}
+        history = {}
+        for name in ('cells63_history_7','cells63_history_mixed'):
+            frames = scan(output(name),True)[0]
+            views = [msm(frame) for _, _, frame in frames]
+            assert all(len(view['cells']) == 63 and view['station'] == 611 and view['iods'] == 0 for view in views)
+            expected = [(1077,172830000,0),(1077,172860000,0),(1077,172890000,0)] if name.endswith('_7') else [(1071,172830000,0),(1071,172860000,1),(1077,172860000,0),(1071,172890000,0)]
+            assert [(view['number'],view['epoch'],view['sync']) for view in views] == expected
+            target = []
+            for view in views:
+                for values in view['sat_values'].values():
+                    assert values[1] == values[2]
+                for values in view['cell_values'].values():
+                    for sig in (10,16,23):
+                        assert values[1,sig] == values[2,sig]
+                target.append({name: values[16,23] for name,values in view['cell_values'].items()})
+            history[name] = {'headers':expected,'target_G16_sig23_unsigned':target}
+        report['history'] = history
+        input_channels,output_channels,eph_channels={},{},{}
+        out_glo=[f for _,n,f in scan(output('testglo'),True)[0] if n==1012]
+        provenance=Counter()
+        index=0
+        for _,number,frame in scan((TREE/'testdata/rtcm/testglo.rtcm3').read_bytes())[0]:
+            if number==1020:
+                eph_channels[bits(frame,36,6)]=bits(frame,42,5)-7
+            elif number==1012:
+                prns=[]
+                for record in range(bits(frame,76,5)):
+                    at=85+record*130
+                    prn=bits(frame,at,6)
+                    input_channels.setdefault(prn,bits(frame,at+7,5)-7)
+                    output_channels[prn]=input_channels[prn]
+                    prns.append(prn)
+                target=out_glo[index]
+                assert bits(target,76,5)==len(prns)
+                for record,prn in enumerate(prns):
+                    at=85+record*130
+                    assert bits(target,at,6)==prn
+                    via='ephemeris' if prn in eph_channels else 'table'
+                    expected=eph_channels[prn] if via=='ephemeris' else output_channels[prn]
+                    assert bits(target,at+7,5)-7==expected
+                    provenance[via]+=1
+                index+=1
+        assert index==len(out_glo)==186
+        report['glonass_channels']={'legacy_records_by_source':dict(provenance), 'source_table':input_channels}
+        report['source_slots']={
+            'GMSD_GPS':{'1C':0,'2W':1,'5X':2,'2X':4},
+            'GMSD_GLONASS':{'1C':0,'2P':1,'1P':4},
+            'GMSD_QZSS':{'1C':0,'2X':1,'5X':2,'6L':3,'1Z':4,'1X':5},
+            'GMSD_BeiDou':{'2I':0,'7I':1,'6I':3},
+            'history_GPS':{'1C':0,'2W':1,'5Q':2,'2L':4}}
+        correction_report, anchor_report = {}, {}
+        for name, source_name in [('testglo','testdata/rtcm/testglo.rtcm3'),('gmsd','testdata/rtcm/GMSD7_20121014_bdt.rtcm3'),('cells63_history_7','testdata/rtcm/convert_cells63_history.rtcm3'),('cells63_history_mixed','testdata/rtcm/convert_cells63_history.rtcm3')]:
+            anchor = gpst(records[name+'_a']['launch_utc_before'])
+            source = (TREE/source_name).read_bytes()
+            events, navs, resets = timeline(source,anchor)
+            events_end, _, _ = timeline(source,gpst(records[name+'_a']['end_utc']))
+            assert events == events_end
+            for attempt in ('a','b'):
+                for key in ('launch_utc_before','end_utc'):
+                    assert timeline(source,gpst(records[name+'_'+attempt][key]))[0]==events
+            frames = scan(output(name),True)[0]
+            observations = [(n,f) for _,n,f in frames if n in (1004,1012) or 1071<=n<=1137]
+            if name == 'testglo':
+                assert len(observations) == 2*len(events)
+                for index,event in enumerate(events):
+                    for j,number in enumerate((1004,1012)):
+                        n,frame = observations[2*index+j]
+                        assert n == number
+                        if n == 1004:
+                            assert bits(frame,48,30) == (event['current']%WEEK)//1000
+                            assert bits(frame,79,5) == event['systems'].get('G',0) and bits(frame,78,1)==1
+                        else:
+                            assert bits(frame,48,27) == ((event['current']+(10800-18)*SECOND)%DAY)//1000
+                            assert bits(frame,76,5) == event['systems'].get('R',0) and bits(frame,75,1)==0
+            elif name == 'gmsd':
+                assert len(observations) == 5*len(events)
+                for index,event in enumerate(events):
+                    for j,(number,system) in enumerate(((1077,'G'),(1087,'R'),(1097,'E'),(1117,'J'),(1127,'C'))):
+                        n,frame = observations[5*index+j]
+                        view = msm(frame)
+                        assert n == number and view['sync'] == int(j<4) and view['iods']==0
+                        expected_epoch = (event['current']%WEEK)//1000
+                        if system == 'R':
+                            day,tod=divmod(event['current']+(10800-18)*SECOND,DAY)
+                            expected_epoch=((day%7)<<27)+tod//1000
+                        elif system == 'C':
+                            expected_epoch=((event['current']-14*SECOND)%WEEK)//1000
+                        assert view['epoch'] == expected_epoch
+                        assert len(view['satellites']) == event['systems'].get(system,0)
+            anchor_report[name]={'launch_gpst':records[name+'_a']['launch_gpst_before'],
+                                  'first_epoch_gpst':date_us(events[0]['current']), 'last_epoch_gpst':date_us(events[-1]['current']),
+                                  'events':len(events),'reset_count':len(resets),
+                                  'reset_classes':dict(Counter((tuple(x['cleared_systems']),x['delta_seconds']) for x in resets)),
+                                  'output_populated':{n:sum(len(msm(f)['cells'])>0 for k,f in observations if k==n) for n in sorted(set(k for k,_ in observations)) if n>=1071}}
+            # Match every immediate GLONASS output to source in event order.
+            if name in ('testglo','gmsd'):
+                gps_source=[row for row in navs if row['kind']==1019]
+                gps_target=[f for _,n,f in frames if n==1019]
+                assert len(gps_source)==len(gps_target)
+                for src,frame in zip(gps_source,gps_target):
+                    pos,width,week=nav_week(src['frame'],src['current'],anchor)
+                    assert bits(frame,pos,width)==week
+                anchor_report[name]['navigation_weeks']={'1019':sorted(set(bits(f,42,10) for f in gps_target))}
+                source_glo=[row for row in navs if row['kind']==1020]
+                target_glo=[f for _,n,f in frames if n==1020]
+                assert len(source_glo)==len(target_glo)
+                changed_m=changed_ln=0
+                rows=[]
+                for src,frame in zip(source_glo,target_glo):
+                    original=src['frame']
+                    assert bits(frame,36,6)==bits(original,36,6)
+                    assert bits(frame,292,11)==nt_for(src['current'],original)
+                    M,ln=bits(original,303,2),bits(original,254,1)
+                    expected=recalc(put(put(frame,303,2,M),254,1,ln))
+                    assert crc(expected[:-3])==int.from_bytes(expected[-3:],'big')
+                    assert all(bits(frame,i,1)==bits(expected,i,1) for i in range((len(frame)-3)*8) if i not in (254,303,304))
+                    changed_m+=M!=bits(frame,303,2)
+                    changed_ln+=ln!=bits(frame,254,1)
+                    rows.append({'source_offset':src['offset'],'prn':bits(frame,36,6),'source_M':M,'source_ln':ln,
+                                 'C_M':bits(frame,303,2),'C_ln':bits(frame,254,1),'NT':bits(frame,292,11),
+                                 'C_sha256':sha(frame),'corrected_expected_sha256':sha(expected)})
+                correction_report[name]={'frames':len(rows),'changed_M':changed_m,'changed_ln':changed_ln,'rows':rows}
+        # Four independently simulated cursor passes over six retained tables.
+        source = (TREE/'testdata/rtcm/convert_cycle_blocks.rtcm3').read_bytes()
+        tables={}
+        for _,number,frame in scan(source[:32768])[0]:
+            tables.setdefault(number,{})[bits(frame,36,4 if number==1044 else 6)]=frame
+        cursors={number:0 for number in tables}
+        predicted,attempts=[],[]
+        for block in range(4):
+            for number in (1019,1020,1042,1044,1045,1046):
+                previous=cursors[number]
+                if not previous:
+                    prn=1
+                else:
+                    available=sorted(p for p in tables[number] if p!=previous)
+                    prn=next((p for p in available if p>previous),available[0] if available else 0)
+                emitted=bool(prn and prn in tables[number])
+                attempts.append({'block':block+1,'kind':number,'previous':previous,'chosen':prn,'emitted':emitted})
+                if prn:
+                    cursors[number]=prn
+                if emitted:
+                    predicted.append((number,prn))
+            predicted.append((1005,611))
+        actual=scan(output('cycles'),True)[0]
+        assert [(number,bits(frame,36,12 if number==1005 else 4 if number==1044 else 6)) for _,number,frame in actual]==predicted
+        assert sum(not row['emitted'] for row in attempts)==3
+        m_count=ln_count=0
+        rows=[]
+        anchor=gpst(records['cycles_a']['launch_utc_before'])
+        for _,number,frame in actual:
+            if number in (1019,1042,1044,1045,1046):
+                original=tables[number][bits(frame,36,4 if number==1044 else 6)]
+                pos,width,week=nav_week(original,anchor,anchor)
+                assert bits(frame,pos,width)==week
+            if number==1020:
+                original=tables[number][bits(frame,36,6)]
+                assert bits(frame,292,11)==nt_for(anchor,original)
+                M,ln=bits(original,303,2),bits(original,254,1)
+                expected=recalc(put(put(frame,303,2,M),254,1,ln))
+                m_count+=M!=bits(frame,303,2)
+                ln_count+=ln!=bits(frame,254,1)
+                rows.append({'prn':bits(frame,36,6),'source_M':M,'source_ln':ln,'C_M':bits(frame,303,2),'C_ln':bits(frame,254,1),
+                             'NT':bits(frame,292,11),'C_sha256':sha(frame),'corrected_expected_sha256':sha(expected)})
+        correction_report['cycles']={'frames':len(rows),'changed_M':m_count,'changed_ln':ln_count,'rows':rows}
+        report['cycle_attempts']=attempts
+        report['cycle_output_order']=predicted
+        report['anchors']=anchor_report
+        report['corrections']=correction_report
+        obs=(SCRATCH/'stored/str2str_convert_ubx_304.obs').read_bytes()
+        legacy=(TREE/'testdata/reference/legacy_ubx_1004_304.obs').read_bytes()
+        assert masked(obs)==masked(legacy)
+        assert sum(line.startswith(b'>') for line in obs.splitlines())==242
+        nav=(SCRATCH/'stored/str2str_convert_ubx_304.nav').read_bytes()
+        assert sum(re.match(rb'^G[0-9]{2} ',line) is not None for line in nav.splitlines())==18
+        report['readback']={'obs_epochs':242,'GPS_records':18,'obs_matches_qualified_legacy':True}
+        def gps_blocks(data):
+            lines=data.splitlines()
+            return [lines[i:i+8] for i,line in enumerate(lines) if re.match(rb'^G[0-9]{2} ',line)]
+        from decimal import Decimal
+        source_nav=(TREE/'testdata/reference/ubx_20080526_304.nav').read_bytes()
+        source_blocks,target_blocks=gps_blocks(source_nav),gps_blocks(nav)
+        assert len(source_blocks)==len(target_blocks)==18
+        for source,target in zip(source_blocks,target_blocks):
+            assert source[:7]==target[:7] and source[7][23:]==target[7][23:]
+            assert Decimal(target[7][4:23].decode().replace('D','E'))-Decimal(source[7][4:23].decode().replace('D','E'))==Decimal('11.999')
+        report['readback']['GPS_broadcast_rows_exact']=True
+        report['readback']['TTR_delta_seconds']='11.999'
+        # JSON object keys stay plain text; no tuple keys in saved full census.
+        for value in report['anchors'].values():
+            value['reset_classes']=[{'systems':list(key[0]),'delta_seconds':key[1],'count':count} for key,count in value['reset_classes'].items()]
+        save('verification.json',report)
+        print(json.dumps({'verification':'PASS','C_runs':len(runs),'input_derivatives':7,'output_files':13,
+                          'M_ln_corrections':{k:[x['changed_M'],x['changed_ln']] for k,x in correction_report.items()}}))
+
+
+    if __name__ == '__main__':
+        preflight()
+        SCRATCH.mkdir(parents=True, exist_ok=False)
+        write_inputs()
+        run_all()
+        verify()
+    # conversion replay end

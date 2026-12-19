@@ -460,10 +460,11 @@ fn frame(
         .as_ref()
         .ok_or_else(|| error(number, "no current observation input"))?;
     let index = Index::new(number, system, records)?;
+    let header_time = encoder.observations.header_time.unwrap_or(epoch.time);
     let time = match system {
-        System::Glonass => epoch.time.gps_to_utc() + GLONASS_TIME_OFFSET,
-        System::BeiDou => epoch.time.gps_to_bdt(),
-        _ => epoch.time,
+        System::Glonass => header_time.gps_to_utc() + GLONASS_TIME_OFFSET,
+        System::BeiDou => header_time.gps_to_bdt(),
+        _ => header_time,
     };
     let tow = time.to_gps_week().1;
     let epoch_ms = if system == System::Glonass {

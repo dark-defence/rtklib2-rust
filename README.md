@@ -15,7 +15,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟨🟨⬜⬜⬜⬜⬜⬜ | 73 | 61 | 163 | 297 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 74 | 61 | 162 | 297 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -42,7 +42,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
 | Solution output | 🟨🟨🟨⬜⬜⬜⬜⬜⬜⬜ | 0 | 5 | 10 | 15 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
-| Stream server (str2str) | 🟩🟩🟨🟨🟨🟨🟨🟨⬜⬜ | 1 | 3 | 1 | 5 |
+| Stream server (str2str) | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 2 | 3 | 0 | 5 |
 | Streams, NTRIP, downloads | 🟩🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 1 | 8 | 7 | 16 |
 | Time and coordinates | 🟩🟩🟩🟩🟩🟩🟩🟩🟨⬜ | 27 | 1 | 3 | 31 |
 
@@ -57,10 +57,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 287, `Partly`
-221, `Planned` 104, `New` 872, `Out` 245.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 302, `Partly`
+220, `Planned` 90, `New` 872, `Out` 245.
 
-- Ported (73, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (74, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -68,7 +68,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 287, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (61, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (163, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (162, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts
@@ -148,6 +148,10 @@ Many thanks also to rtklibexplorer and to the contributors of RTKLIB-EX for
 their work on the fork.
 
 ## Programs
+
+`rtklib2 str2str` relays one input to up to four outputs. Selected outputs convert
+UBX or RTCM 3 to RTCM 3, with message lists, station metadata and visible loss counts.
+Run `cargo run --locked -p rtklib2-cli --release -- str2str -h` for options and examples.
 
 `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
 signals, the sky, a dashboard, the device and the messages. It records the bytes

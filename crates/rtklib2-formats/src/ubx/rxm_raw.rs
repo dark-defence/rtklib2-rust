@@ -48,23 +48,28 @@
 //!   only one of the two messages.
 //! - KD-U6-4. Every record of a message is read. C reads at most `MAXOBS` 96 records
 //!   (`i<nsat&&i<MAXOBS`, `src/rcv/ublox.c:340`; `src/rtklib.h:253`). Same as K2 of
-//!   [`rawx`](super::rawx). It differs only for a message with more than 96 records and,
+//!   [`rawx`](super::rawx). It differs for a message with more than 96 records and,
 //!   with the half-cycle correction of the converter, at the other epochs of a span that
 //!   a record after the 96th changes here (`update_halfc`, `src/convrnx.c:667-705`).
+//!   Stream conversion can carry changed records into later encoder phase/lock history.
 //! - KD-U6-5. Two records of one PRN in one message give one satellite, with the values of
 //!   the later record. C keeps both records (`src/rcv/ublox.c:340-371`): `convbin` writes
 //!   the satellite twice in the epoch (`src/convrnx.c:1087`; `outrnxobsb`,
 //!   `src/rinex.c:2483-2504`); `rtksvr` keeps one through `sortobs` (`src/rtksvr.c:175`,
-//!   `src/rtkcmn.c:3118-3128`), and `qsort` decides which one. It differs only for a
+//!   `src/rtkcmn.c:3118-3128`), and `qsort` decides which one. It differs for a
 //!   message that repeats a PRN and, with the half-cycle correction of the converter, at
 //!   the other epochs of a span that the earlier record changes in C (`update_halfc`,
 //!   `src/convrnx.c:667-705`).
+//!   Stream conversion can also carry changed slots into later encoder phase/lock history.
 //! - KD-U6-6. A pseudorange, phase or Doppler that is not finite (NaN or infinity) is `None`.
 //!   C keeps the value (`src/rcv/ublox.c:342-344`), and `convbin` writes `nan` in the RINEX
-//!   field (`outrnxobsf`, `src/rinex.c:2363`). It differs only for a message with such a
+//!   field (`outrnxobsf`, `src/rinex.c:2363`). It differs for a message with such a
 //!   value and, with the half-cycle correction of the converter, at the other epochs of a
 //!   span that such a phase changes in C (`update_halfc` takes it as a phase,
 //!   `src/convrnx.c:672`).
+//!   Stream conversion can carry changed phase/LLI into later encoder phase/lock history
+//!   (`src/streamsvr.c:138-148`; `src/rtcm3e.c:2080-2112`). These later frames are also
+//!   within the three scopes above.
 //!
 //! ```
 //! use rtklib2_formats::ubx::Message;

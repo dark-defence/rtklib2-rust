@@ -93,6 +93,7 @@ pub enum Rtcm3Output {
 ///   1012, the MSM messages and the ephemeris messages 1019, 1020, 1042, 1044, 1045 and
 ///   1046 need it. Not 1045 with the option `galileo_inav_only` and not 1046 with
 ///   `galileo_fnav_only`: they give no data before any use of the time (C 1308, 1387).
+///   [`super::Rtcm3Converter`] supplies GPST lazily at first actual time use instead.
 /// - KD-RC6: no option `-RT_INP` (`src/rtcm3.c:2737-2740`): the caller sets the time with
 ///   [`set_time`](Rtcm3Decoder::set_time), because this crate has no clock; the option text
 ///   refuses `-RT_INP` (KD-RC7 of `Rtcm3Options::from_options`). No count per message
@@ -109,6 +110,8 @@ pub struct Rtcm3Decoder {
     /// C `rtcm->time`: set by the caller and by the observation decoders. The ephemeris
     /// decoders only read it.
     time: Option<Time>,
+    /// Supplied clock for one stream decode, consumed only at first time use.
+    fallback_time: Option<Time>,
     /// C `rtcm->staid`, 0 = none (`src/rtcm3.c:287-297`).
     pub(super) station_id: u16,
     /// C `rtcm->obsflag`: the last observation message of an epoch was complete. Written by
@@ -143,13 +146,16 @@ impl Rtcm3Decoder {
         self.time = Some(time);
     }
 
-    /// The time of the decoder, `None` before [`set_time`](Rtcm3Decoder::set_time).
+    /// Current time, `None` until caller sets it or stream conversion first needs it.
     pub fn time(&self) -> Option<Time> {
         self.time
     }
 
     /// The time of the decoder, or the error of message `number` that needs it (KD-RC5).
-    pub(super) fn time_for(&self, number: u16) -> Result<Time, Error> {
+    pub(super) fn time_for(&mut self, number: u16) -> Result<Time, Error> {
+        if self.time.is_none() {
+            self.time = self.fallback_time;
+        }
         self.time.ok_or(Error::Rtcm3 {
             number,
             reason: REASON_NO_TIME,
@@ -232,6 +238,19 @@ impl Rtcm3Decoder {
             _ => return Ok(Rtcm3Output::NoData),
         };
         station.map(|()| Rtcm3Output::Station(self.station.clone()))
+    }
+
+    /// Stream-only clock boundary. Same dispatch; station, unknown and skipped frames
+    /// do not install time. Explicit time wins. No fallback survives this call.
+    pub(super) fn decode_frame_at(
+        &mut self,
+        frame: &Rtcm3Frame,
+        now_gpst: Time,
+    ) -> Result<Rtcm3Output, Error> {
+        self.fallback_time = Some(now_gpst);
+        let result = self.decode_frame(frame);
+        self.fallback_time = None;
+        result
     }
 
     /// C `test_staid` (`src/rtcm3.c:277-299`): `false` when the message must be dropped.
@@ -391,5 +410,38 @@ mod tests {
         assert_eq!(decoder.stats().bad_messages, 1);
         assert!(events.is_empty());
         assert!(decoder.time().is_none());
+    }
+
+    #[test]
+    fn conversion_time_fallback_is_scoped_and_explicit_time_wins() {
+        let early = Time::from_gps_week(2400, 1000.0).unwrap();
+        let late = early + 86_400.0;
+        let mut decoder = Rtcm3Decoder::new();
+        let short = Rtcm3Frame::from_payload(&[0x3f, 0xc0]).unwrap();
+        assert!(decoder.decode_frame_at(&short, early).is_err());
+        assert!(decoder.time().is_none());
+        assert!(decoder.fallback_time.is_none());
+        assert!(decoder.decode_frame_at(&frame_1005(611), early).is_ok());
+        assert!(decoder.time().is_none());
+        assert!(decoder.fallback_time.is_none());
+        assert_eq!(decoder.station_id(), 611);
+        // A second dispatch would reject this same station transition twice.
+        assert!(decoder.decode_frame_at(&frame_1005(612), early).is_err());
+        assert_eq!(decoder.station_id(), 0);
+        assert!(decoder.fallback_time.is_none());
+        decoder.set_time(early);
+        assert!(decoder.decode_frame_at(&frame_1005(612), late).is_ok());
+        assert_eq!(decoder.time(), Some(early));
+        assert!(decoder.fallback_time.is_none());
+        let mut payload = [0; 8];
+        set_bitu(&mut payload, 0, 12, 1001).unwrap();
+        set_bitu(&mut payload, 12, 12, 612).unwrap();
+        let timed = Rtcm3Frame::from_payload(&payload).unwrap();
+        assert!(decoder.decode_frame_at(&timed, early + 604_800.0).is_ok());
+        assert_eq!(
+            decoder.time(),
+            Some(Time::from_gps_week(2400, 0.0).unwrap())
+        );
+        assert!(decoder.fallback_time.is_none());
     }
 }

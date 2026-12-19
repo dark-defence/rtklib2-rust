@@ -80,6 +80,8 @@
 //!   `src/rcv/ublox.c:1177`), so a TRK time that cuts to another second than the last
 //!   time moves the time of week by 1 s; in the converter that is the time of week of
 //!   the SBAS log line and the `tof` of the SBAS record.
+//!   `str2str` starts with no UBX time too (C `strconvnew` calls `init_raw`,
+//!   `src/streamsvr.c:107`; `src/rcvraw.c:1312`). Early subframes use this queue rule.
 //! * KD-UD2 Queue of KD-UD1 holds at most [`EARLY_SUBFRAME_LIMIT`] messages. Full queue:
 //!   oldest message dropped, counted in [`DecoderStats::dropped_subframes`]. C has no
 //!   queue, drops nothing. Test oracle `decode_ubx_log` has no limit.

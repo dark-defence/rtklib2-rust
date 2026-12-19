@@ -133,11 +133,32 @@ pub enum Error {
         /// Fixed diagnostic text.
         reason: &'static str,
     },
+    /// Per-output conversion count differs from configured output count.
+    ConversionCount {
+        /// Required count.
+        expected: usize,
+        /// Supplied count.
+        given: usize,
+    },
+    /// Failed forward encoding; output counted from 1. Converter supplies only
+    /// fixed reasons and message numbers, never input or configuration payload.
+    Conversion {
+        /// Output number, from 1.
+        output: usize,
+        /// Safe converter encoding error.
+        error: rtklib2_formats::Error,
+    },
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::ConversionCount { expected, given } => {
+                write!(f, "conversion count {given}, expected {expected}")
+            }
+            Error::Conversion { output, error } => {
+                write!(f, "output {output} conversion failed: {error}")
+            }
             Error::Io(error) => write!(f, "input or output error: {error}"),
             Error::CommandSyntax { line, reason } => write!(f, "command line {line}: {reason}"),
             Error::CommandCount { expected, given } => {
@@ -201,7 +222,9 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(error) | Error::Open { error, .. } => Some(error),
-            Error::SourceTable(error) | Error::NtripRequest(error) => Some(error),
+            Error::SourceTable(error)
+            | Error::NtripRequest(error)
+            | Error::Conversion { error, .. } => Some(error),
             _ => None,
         }
     }

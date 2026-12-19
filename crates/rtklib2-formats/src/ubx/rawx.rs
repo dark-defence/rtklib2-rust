@@ -77,6 +77,11 @@
 //!   other epochs of a span that such a phase or that slip flag changes (`update_halfc`,
 //!   `src/convrnx.c:672`, `679-703`).
 //!
+//! In stream conversion, the source-slot, record-limit and finite-value differences
+//! above can also change phase/lock history and later encoded frames. C copies complete
+//! epochs (`src/streamsvr.c:138-148`); its encoder keeps slot-keyed phase and lock state
+//! (`src/rtcm3e.c:2080-2112`).
+//!
 //! # Length of the payload
 //!
 //! 3.17.6 gives the length 16 + numMeas * 32, and the other decoders of this crate

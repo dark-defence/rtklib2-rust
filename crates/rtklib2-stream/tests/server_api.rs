@@ -1112,3 +1112,148 @@ fn ntripc_server_payload_log_and_stop() {
     assert_eq!(status.streams[1].dropped, 0);
     assert_eq!(status.streams[1].command_bytes_written, 0);
 }
+
+fn conversion_config() -> rtklib2_formats::rtcm3::Rtcm3ConvertConfig {
+    rtklib2_formats::rtcm3::Rtcm3ConvertConfig::new(
+        rtklib2_formats::convert::options::InputFormat::Ubx,
+        "1004,1019",
+        None,
+        "",
+        rtklib2_formats::rtcm3::StationInfo::default(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn conversion_public_config_factory_and_caller_streams() {
+    use rtklib2_stream::stream::{StreamOptions, open_stream};
+    let source = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+    let expected = include_bytes!("../../../testdata/reference/str2str_convert_ubx.rtcm3");
+    for caller in [false, true] {
+        let dir = TempDir::new(if caller {
+            "convert-caller"
+        } else {
+            "convert-factory"
+        });
+        std::fs::write(dir.path("in.ubx"), source).unwrap();
+        let mut config = ServerConfig::new(
+            spec(&dir.path("in.ubx"), Direction::Input),
+            vec![
+                spec(&dir.path("out.rtcm3"), Direction::Output),
+                spec(&dir.path("raw.ubx"), Direction::Output),
+            ],
+        );
+        assert!(config.conversions.is_empty());
+        config.conversions = vec![Some(conversion_config()), None];
+        let server = if caller {
+            let options = StreamOptions::default();
+            let input = open_stream(&config.input.path, Direction::Input, &options).unwrap();
+            let outputs = config
+                .outputs
+                .iter()
+                .map(|s| open_stream(&s.path, Direction::Output, &options).unwrap())
+                .collect();
+            StreamServer::start_streams(config, input, outputs, vec![None, None, None]).unwrap()
+        } else {
+            StreamServer::start(config).unwrap()
+        };
+        wait_until("C conversion and raw output", || {
+            let status = server.status();
+            status.streams[1].bytes_written == expected.len() as u64
+                && status.streams[2].bytes_written == source.len() as u64
+        });
+        let status = server.stop();
+        assert_eq!(std::fs::read(dir.path("out.rtcm3")).unwrap(), expected);
+        assert_eq!(std::fs::read(dir.path("raw.ubx")).unwrap(), source);
+        let conversion = status.streams[1].conversion.as_ref().unwrap();
+        assert_eq!(conversion.stats.input_bytes, source.len() as u64);
+        assert_eq!(conversion.stats.generated_bytes, expected.len() as u64);
+        assert_eq!(conversion.stats.generated_frames, 314);
+        assert_eq!(conversion.discarded_input_bytes, 0);
+        assert!(conversion.error.is_none());
+        assert_eq!(status.streams[1].dropped, 0);
+        assert!(status.streams[0].conversion.is_none());
+        assert!(status.streams[2].conversion.is_none());
+    }
+}
+
+#[test]
+fn conversion_count_preflight_preserves_outputs() {
+    let dir = TempDir::new("convert-count");
+    std::fs::write(dir.path("in.ubx"), b"input").unwrap();
+    std::fs::write(dir.path("out.bin"), b"keep").unwrap();
+    let mut config = ServerConfig::new(
+        spec(&dir.path("in.ubx"), Direction::Input),
+        vec![spec(&dir.path("out.bin"), Direction::Output)],
+    );
+    config.conversions = vec![Some(conversion_config()), None];
+    let error = start_error(config);
+    assert!(matches!(
+        error,
+        Error::ConversionCount {
+            expected: 1,
+            given: 2
+        }
+    ));
+    assert_eq!(std::fs::read(dir.path("out.bin")).unwrap(), b"keep");
+    assert_eq!(std::fs::read(dir.path("in.ubx")).unwrap(), b"input");
+}
+
+#[test]
+fn conversion_udp_writes_one_frame_per_packet() {
+    let dir = TempDir::new("convert-udp");
+    let source = include_bytes!("../../../testdata/rtcm/convert_navigation_replay.rtcm3");
+    let expected =
+        include_bytes!("../../../testdata/reference/str2str_convert_navigation_replay.rtcm3");
+    std::fs::write(dir.path("in.rtcm3"), source).unwrap();
+    let socket = udp_peer();
+    let mut config = ServerConfig::new(
+        spec(&dir.path("in.rtcm3"), Direction::Input),
+        vec![udp_output(&socket)],
+    );
+    config.conversions = vec![Some(
+        rtklib2_formats::rtcm3::Rtcm3ConvertConfig::new(
+            rtklib2_formats::convert::options::InputFormat::Rtcm3,
+            "1019",
+            None,
+            "",
+            rtklib2_formats::rtcm3::StationInfo::default(),
+        )
+        .unwrap(),
+    )];
+    let server = StreamServer::start(config).unwrap();
+    let mut packet = [0; 1024];
+    assert_eq!(
+        socket.recv(&mut packet).unwrap(),
+        0,
+        "single startup packet"
+    );
+    let mut reader = rtklib2_formats::rtcm3::Rtcm3Reader::new();
+    reader.push(expected);
+    let mut count = 0;
+    while let Some(frame) = reader.next_frame() {
+        let length = socket.recv(&mut packet).unwrap();
+        assert_eq!(
+            &packet[..length],
+            frame.to_bytes(),
+            "one full stored C frame per datagram"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 4);
+    wait_until("UDP conversion counts", || {
+        server.status().streams[1].bytes_written == expected.len() as u64
+    });
+    let status = server.stop();
+    assert_eq!(status.streams[1].dropped, 0);
+    assert_eq!(
+        status.streams[1]
+            .conversion
+            .as_ref()
+            .unwrap()
+            .stats
+            .generated_frames,
+        4
+    );
+    udp_no_second_packet(&socket);
+}

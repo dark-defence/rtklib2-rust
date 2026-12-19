@@ -113,6 +113,13 @@ pub enum Error {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A requested RTCM conversion message entry is not valid.
+    ConversionMessage {
+        /// One-based comma-list position, including empty entries.
+        entry: usize,
+        /// Fixed error class; never includes caller text.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -147,6 +154,9 @@ impl fmt::Display for Error {
             }
             Error::ReceiverOption { word, reason } => {
                 write!(f, "receiver option '{word}': {reason}")
+            }
+            Error::ConversionMessage { entry, reason } => {
+                write!(f, "RTCM conversion message entry {entry}: {reason}")
             }
         }
     }
