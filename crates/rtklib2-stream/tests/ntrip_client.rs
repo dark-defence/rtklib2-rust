@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::{NtripClient, NtripSettings, source_table};
+use rtklib2_stream::path::{Direction, StreamPath, parse_stream};
 
 #[allow(dead_code, reason = "this file uses only the tolerant accept")]
 mod loopback;
@@ -170,9 +171,18 @@ fn ntrip_connect_request_with_user_and_write_all() {
         sent.send(gga.to_vec()).unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    let mut settings = settings(caster.port, "MOUNT");
-    settings.user = "user".to_owned();
-    settings.password = "pw".to_owned();
+    let (path, _) = parse_stream(
+        &format!("ntrip://user:pw@127.0.0.1:{}/MOUNT", caster.port),
+        Direction::Input,
+    )
+    .unwrap();
+    let StreamPath::NtripClient(path) = path else {
+        panic!("NTRIP client path expected");
+    };
+    let mut settings = NtripSettings::new(path.host, path.mountpoint);
+    settings.port = path.port.expect("explicit caster port");
+    settings.user = path.user;
+    settings.password = path.password;
     let mut client = NtripClient::connect(&settings, TIMEOUT).unwrap();
     client.write_all(b"$GPGGA,1*").unwrap();
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), b"$GPGGA,1*");
@@ -180,9 +190,17 @@ fn ntrip_connect_request_with_user_and_write_all() {
     let agent = format!("rtklib2/{VERSION}");
     assert_eq!(
         request,
-        client_request("MOUNT", "user", "pw", &agent, None).unwrap()
+        client_request(
+            &settings.mountpoint,
+            &settings.user,
+            &settings.password,
+            &agent,
+            None,
+        )
+        .unwrap()
     );
     let text = String::from_utf8(request).unwrap();
+    assert!(text.starts_with("GET /MOUNT HTTP/1.0\r\n"));
     assert!(text.contains("\r\nAuthorization: Basic dXNlcjpwdw==\r\n"));
     // The agent line has the crate version, once.
     let line = format!("User-Agent: NTRIP rtklib2/{VERSION}\r\n");

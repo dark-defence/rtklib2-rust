@@ -1597,10 +1597,11 @@ pub(crate) mod source_tests {
         };
         let stream = StreamCore {
             tcp,
-            request: server_request("MOUNT", "pw", "RTCM3", "test").unwrap(),
+            request: include_bytes!("../../../testdata/reference/str2str_ntrips_request_b.txt")
+                .to_vec(),
             tcp_host: "127.0.0.1".into(),
             mountpoint: "MOUNT".into(),
-            password: Some("pw".into()),
+            password: Some(String::new()),
             phase: Phase::Request,
             buffer: Vec::new(),
             saved: Vec::new(),
