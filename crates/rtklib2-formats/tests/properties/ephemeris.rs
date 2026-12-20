@@ -285,3 +285,16 @@ fn glonass_message_keeps_sign_magnitude_and_flags() {
 fn glonass_unit_clock_survives_decimal_scale() {
     assert_glonass_projection(1, 0, 1, 0, 0);
 }
+
+pub(super) fn seed_channels(decoder: &mut Rtcm3Decoder, satellites: &[Satellite], channel: i32) {
+    for satellite in satellites {
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_ephemeris(glonass(satellite.prn(), channel, 1, 0, 0));
+        assert!(matches!(
+            decoder
+                .decode_frame(&transmitted(encoder.encode(1020, false).unwrap()))
+                .unwrap(),
+            Rtcm3Output::Navigation(_)
+        ));
+    }
+}

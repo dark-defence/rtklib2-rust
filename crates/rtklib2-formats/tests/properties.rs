@@ -22,6 +22,9 @@ mod ephemeris;
 #[path = "properties/legacy.rs"]
 mod legacy;
 
+#[path = "properties/msm.rs"]
+mod msm;
+
 use rtklib2_formats::rtcm3::Rtcm3Frame;
 
 fn field_units(value: f64, step: f64) -> i64 {
