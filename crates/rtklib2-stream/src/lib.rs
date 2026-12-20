@@ -20,7 +20,9 @@
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
-//! the SPP engine for each observation epoch. It does no input or output itself.
+//! the SPP engine for each observation epoch. Its navigation history is bounded. Missing
+//! history or full storage gives a typed terminal event; start a new session to resume.
+//! Ordinary solve errors stay separate. It does no input or output itself.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

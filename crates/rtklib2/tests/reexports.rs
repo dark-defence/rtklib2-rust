@@ -79,6 +79,11 @@ fn stream_setup_and_session() -> Result<(), rtklib2::StreamError> {
     let mut events = Vec::new();
     session.push_bytes(&[], &mut events);
     assert!(events.is_empty());
+    let stopped: Option<rtklib2::ephemeris::LiveNavigationError> = session.stopped();
+    let same_type: Option<rtklib2::stream::session::LiveNavigationError> = stopped;
+    assert_eq!(same_type, None);
+    let live = rtklib2::ephemeris::LiveNavigation::new();
+    assert!(live.navigation().ephemerides().is_empty());
     Ok(())
 }
 
