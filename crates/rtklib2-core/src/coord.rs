@@ -189,6 +189,62 @@ impl TryFrom<[f64; 3]> for EcefVector {
     }
 }
 
+/// Local vector components east, north, up, in caller units.
+///
+/// Axes follow local east, north, up at caller origin. Stores no origin, scale or norm.
+/// Rotation keeps input units; it does not normalize direction.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnuVector([f64; 3]);
+
+impl EnuVector {
+    /// Checks three finite components, in east, north, up order.
+    /// Returns [`Error::NotFinite`] for NaN or infinity.
+    pub fn try_new(east: f64, north: f64, up: f64) -> Result<Self, Error> {
+        Self::try_from([east, north, up])
+    }
+
+    /// Marks raw east, north, up components without checks. Invalid values can stay invalid.
+    /// Use checked construction when finite components are required.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact east, north, up components, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact east, north, up components, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// East component in caller units.
+    pub const fn east(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// North component in caller units.
+    pub const fn north(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Up component in caller units.
+    pub const fn up(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for EnuVector {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
 fn finite_components(components: &[f64; 3]) -> Result<(), Error> {
     if components.iter().all(|v| v.is_finite()) {
         Ok(())
@@ -469,6 +525,30 @@ mod tests {
                 assert_eq!(EcefVector::try_from(values), Err(Error::NotFinite));
                 assert_eq!(
                     EcefVector::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
+        }
+    }
+
+    /// Interface properties: ENU vector order, no norm check and finite checks.
+    #[test]
+    fn enu_vector_construction() {
+        let values = [1.25, -2.5, 3.75];
+        let vector = EnuVector::try_new(1.25, -2.5, 3.75).unwrap();
+        assert_eq!(vector, EnuVector::try_from(values).unwrap());
+        assert_eq!([vector.east(), vector.north(), vector.up()], values);
+        assert_eq!(vector.as_array(), &values);
+        assert_eq!(vector.into_array(), values);
+        assert!(EnuVector::try_new(0.0, 0.0, 0.0).is_ok());
+        assert!(EnuVector::try_new(f64::MAX, f64::MIN, -0.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = values;
+                values[slot] = bad;
+                assert_eq!(EnuVector::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    EnuVector::try_new(values[0], values[1], values[2]),
                     Err(Error::NotFinite)
                 );
             }
