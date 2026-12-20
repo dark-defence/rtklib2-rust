@@ -679,6 +679,8 @@ mod tests {
     const RANGE_M: f64 = 2.0e7;
     /// GPS selection window, including margin: `Navigation::select`.
     const GPS_WINDOW: f64 = 7201.0;
+    /// Fixed candidate limit of `LiveNavigation`.
+    const HISTORY_LIMIT: usize = 64;
     /// GPS `sigId` values, UBX-22008968 R01, 1.5.4, table 4.
     const GPS_L1C: u8 = 0;
 
@@ -715,6 +717,50 @@ mod tests {
         session.apply_nav_event(NavEvent::Ephemeris(record), &mut events);
         assert_eq!(session.stopped(), None);
         session
+    }
+
+    fn full_session(record: &Ephemeris) -> UbxSppSession {
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        for id in 0..HISTORY_LIMIT {
+            let mut future = record.clone();
+            future.iode = id as i32;
+            let (week, tow) = record.toe.to_gps_week();
+            future.toe = Time::from_gps_week(week + 1, tow + id as f64).unwrap();
+            let (week, tow) = record.ttr.to_gps_week();
+            future.ttr = Time::from_gps_week(week - 1, tow).unwrap();
+            session.apply_nav_event(NavEvent::Ephemeris(future), &mut events);
+        }
+        assert_eq!(session.stopped(), None);
+        session
+    }
+
+    /// Public receiver frames supply the upload; copies with made-up future toes fill capacity.
+    fn capacity_prefix() -> (Vec<Frame>, Ephemeris) {
+        let bytes = std::fs::read(testdata("../raw/ubx_20080526.ubx")).unwrap();
+        let mut reader = FrameReader::new();
+        reader.push(&bytes);
+        let mut decoder = UbxDecoder::new();
+        let mut frames = Vec::new();
+        let mut latest = None;
+        while let Some(frame) = reader.next_frame() {
+            let mut raw = Vec::new();
+            decoder.push_frame(&frame, &mut raw);
+            frames.push(frame);
+            for event in raw {
+                match event {
+                    RawEvent::Epoch(epoch) => latest = Some(epoch.time),
+                    RawEvent::Navigation(NavEvent::Ephemeris(record))
+                        if record.satellite.system() == System::Gps
+                            && latest.is_none_or(|time| record.toe - time >= -GPS_WINDOW) =>
+                    {
+                        return (frames, record);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        panic!("public fixture has a nonexpired GPS upload");
     }
 
     fn terminal_paths(
@@ -810,6 +856,69 @@ mod tests {
                     },
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn terminal_capacity_has_identical_byte_frame_and_chunk_boundaries() {
+        let (mut frames, record) = capacity_prefix();
+        let before_stop = frames.len();
+        frames.push(rawx_frame_bad_length());
+        terminal_paths(
+            || full_session(&record),
+            &frames,
+            before_stop,
+            LiveNavigationError::HistoryFull {
+                satellite: record.satellite,
+            },
+        );
+    }
+
+    #[test]
+    fn terminal_frame_finishes_decoder_counters_and_skips_later_events() {
+        let (prefix, record) = capacity_prefix();
+        let target = record.satellite;
+        let mut frames: Vec<_> = prefix
+            .into_iter()
+            .filter(|frame| {
+                frame.decode::<RxmSfrb>().is_some_and(|message| {
+                    message.is_ok_and(|message| message.satellite() == Some(target))
+                }) || frame.decode::<Sfrbx>().is_some_and(|message| {
+                    message.is_ok_and(|message| {
+                        message.gnss_id == GNSS_GPS && message.sv_id == target.prn()
+                    })
+                })
+            })
+            .collect();
+        assert!(
+            frames.len() + 1 < EARLY_SUBFRAME_LIMIT,
+            "waiting fixture stays below its queue bound"
+        );
+        // Malformed GPS words wait too. Their decoder error follows the fatal upload.
+        frames.push(sfrbx_frame(0));
+        let (week, tow) = record.toc.to_gps_week();
+        frames.push(rawx_frame(u16::try_from(week).unwrap(), tow));
+        let before_stop = frames.len();
+        frames.push(rawx_frame_bad_length());
+        terminal_paths(
+            || full_session(&record),
+            &frames,
+            before_stop,
+            LiveNavigationError::HistoryFull { satellite: target },
+        );
+        let mut session = full_session(&record);
+        let mut events = Vec::new();
+        for frame in &frames {
+            session.push_frame(frame, &mut events);
+        }
+        assert_eq!(
+            session.stats().bad_messages,
+            1,
+            "failing frame decoded its full queue; tail frame ignored"
+        );
+        assert!(
+            epoch_results(&events).is_empty(),
+            "the first epoch follows the fatal upload in its frame"
         );
     }
 
