@@ -112,6 +112,15 @@ class ProgramTests(unittest.TestCase):
                 read({**message, field: value})
         with self.assertRaisesRegex(ValueError, "optimization"):
             read({**message, "profile": {**message["profile"], "opt_level": "0"}})
+        host = {**message, "target": dict(kind=["lib"]), "executable": None,
+                "filenames": ["/build/release/deps/library.rlib"]}
+        records = []
+        for items in [[message, host, host], [host, message, host]]:
+            data = b"\n".join(desktop.json.dumps(item).encode() for item in
+                              [*items, dict(reason="build-finished", success=True)])
+            records.append(desktop.build_messages(data, packages, "program", target, folder)[1])
+        self.assertEqual(records[0], records[1])
+        self.assertEqual(len(records[0]["program@0.1.0"]), 3)
 
     def test_native_headers(self):
         # Hand-built file headers from ELF(5), XNU and the Microsoft PE format.
@@ -160,6 +169,24 @@ class ProgramTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_hpnd_exception_scope_and_body(self):
+        xml = b'<protocol><copyright>Permission fixture</copyright><interface name="example"/></protocol>'
+        pin = dict(package="wayland-protocols@0.32.13", checksum="checksum", license="MIT", selected="MIT",
+                   upstream=[], files=[dict(path="protocol.xml", kind="protocol", license="HPND-sell-variant")])
+        with tempfile.TemporaryDirectory() as folder:
+            args = ({}, pin, {"protocol.xml": xml}, [], b"example\0", {}, Path(folder))
+            with self.assertRaisesRegex(ValueError, "permission text"):
+                desktop.dependency_notices(*args, target="aarch64-unknown-linux-gnu", program="rtklib2-gui")
+            with mock.patch("desktop.sha256", return_value="3067aa9f9adb85684bbad1d5963eacc6404f158212a788996dbeab3863cc8cf5"):
+                desktop.dependency_notices(*args, target="aarch64-unknown-linux-gnu", program="rtklib2-gui")
+                for target, program in [("aarch64-apple-darwin", "rtklib2-gui"),
+                                        ("aarch64-unknown-linux-gnu", "rtklib2-cli")]:
+                    with self.assertRaisesRegex(ValueError, "unapproved reached protocol"):
+                        desktop.dependency_notices(*args, target=target, program=program)
+                pin["package"] = "other@1"
+                with self.assertRaisesRegex(ValueError, "unapproved reached protocol"):
+                    desktop.dependency_notices(*args, target="aarch64-unknown-linux-gnu", program="rtklib2-gui")
+
     def test_only_local_plasma_source_may_change_for_relink(self):
         source = desktop.REGISTRY
         before = ('version = 4\n[[package]]\nname = "wayland-protocols-plasma"\nversion = "0.3.12"\n'
