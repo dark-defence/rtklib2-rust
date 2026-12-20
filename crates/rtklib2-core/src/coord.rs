@@ -617,6 +617,52 @@ mod tests {
         }
     }
 
+    /// Interface properties: transparent payload, traits and exact checked/raw bits.
+    #[test]
+    fn coordinate_payloads_keep_bits() {
+        fn payload<T: Copy + Clone + core::fmt::Debug + PartialEq>() {
+            assert_eq!(core::mem::size_of::<T>(), core::mem::size_of::<[f64; 3]>());
+            assert_eq!(
+                core::mem::align_of::<T>(),
+                core::mem::align_of::<[f64; 3]>()
+            );
+        }
+        macro_rules! check {
+            ($kind:ty, $first:ident, $second:ident, $third:ident) => {{
+                payload::<$kind>();
+                for bits in [
+                    [0, 0x8000_0000_0000_0000, 0x7ff8_1234_5678_9abc],
+                    [0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000, 1],
+                    [
+                        0xfff8_1234_5678_9abc,
+                        0x7ff0_0000_0000_0001,
+                        0x8000_0000_0000_0001,
+                    ],
+                ] {
+                    let raw = <$kind>::from_raw(bits.map(f64::from_bits));
+                    assert_eq!(raw.as_array().map(f64::to_bits), bits);
+                    assert_eq!(
+                        [raw.$first(), raw.$second(), raw.$third()].map(f64::to_bits),
+                        bits
+                    );
+                    assert_eq!(raw.into_array().map(f64::to_bits), bits);
+                }
+                for values in [[0.25, -0.5, -12.75], [0.0, -0.0, -0.0], [-0.0, 0.0, 0.0]] {
+                    let checked = <$kind>::try_from(values).unwrap();
+                    let named = <$kind>::try_new(values[0], values[1], values[2]).unwrap();
+                    let bits = values.map(f64::to_bits);
+                    assert_eq!(checked.as_array().map(f64::to_bits), bits);
+                    assert_eq!(checked.into_array().map(f64::to_bits), bits);
+                    assert_eq!(named.into_array().map(f64::to_bits), bits);
+                }
+            }};
+        }
+        check!(EcefPosition, x_m, y_m, z_m);
+        check!(Geodetic, latitude_rad, longitude_rad, height_m);
+        check!(EcefVector, x, y, z);
+        check!(EnuVector, east, north, up);
+    }
+
     // Source of the expected values: reference/RTKLIB-EX/test/utest/t_coord.c,
     // function and line numbers in the comments (17 values of utest1, the loop of
     // utest2, 12 values of the ecef2enu part of utest3).
