@@ -24,6 +24,7 @@
 //! checks each field whose C scale literal is not the exact power of two against the integer
 //! of the frame times that literal; those values are worked out from the C source, so E7 is no
 //! check of the decoders against C output.
+//! E9 checks first raw GLONASS position bits and their use at `toe` in PZ-90.
 
 mod common;
 mod convbin;
@@ -218,6 +219,37 @@ fn glonass_records_equal_c_navigation_file() {
             same_glonass_value(f64::from(eph.age), age);
         }
     }
+}
+
+/// E9 first `testglo` 1020 record (slot 8) keeps PZ-90 position bits at `toe`.
+///
+/// Signed-magnitude counts at frame bits 96, 152, 208: -28515605, -28245418,
+/// 33441232. C `decode_type1020` scales by 2^-11 km then 1000 m/km
+/// (`src/rtcm3.c:907`, `910`, `913`; `src/rtklib.h:536`). First record of
+/// `testdata/reference/testglo_211.gnav` confirms counts at coded step; decimal
+/// text is rounded. At `toe`, C `geph2pos` copies position without orbit step
+/// (`src/ephemeris.c:372-380`).
+#[test]
+fn glonass_position_bits_at_toe() {
+    const SLOT: u8 = 8;
+    const POSITION_BITS: [u64; 3] = [
+        0xc16a_8ea6_6820_0000,
+        0xc16a_4e3b_8040_0000,
+        0x416f_2502_d200_0000,
+    ];
+    let decoded = decode(&CASES[0]);
+    let eph = decoded.glonass.first().expect("E9 first GLONASS record");
+    assert_eq!(eph.satellite.prn(), SLOT, "E9 GLONASS slot");
+    assert_eq!(
+        eph.position.map(f64::to_bits),
+        POSITION_BITS,
+        "E9 raw PZ-90 position bits"
+    );
+    assert_eq!(
+        eph.position(eph.toe).position.map(f64::to_bits),
+        POSITION_BITS,
+        "E9 PZ-90 position bits at toe"
+    );
 }
 
 /// The stored output of the C program `rnx2rtcm` with every ephemeris message type (run e1

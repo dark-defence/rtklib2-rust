@@ -3,8 +3,8 @@
 //!
 //! The tests feed the whole log through `UbxDecoder::push_bytes` and compare with the
 //! stored output of the C program `convbin` of runs u1, u2 and u5 (section 19 of
-//! `testdata/reference/commands.txt`). The expected values come only from those files.
-//! The tests are public and not ignored.
+//! `testdata/reference/commands.txt`). Expected values come from those files; position
+//! bits use coded integers and C scales. Tests public, not ignored.
 //!
 //! - `ubx6_observations` (rule ids XR): the epochs against `ubx_20080526_304.obs` (u1),
 //!   after the rules that `convbin` applies to the epochs (`convbin::written_epochs_304`).
@@ -261,8 +261,20 @@ fn sbas_log_line(message: &SbasMessage) -> String {
 /// - XB4: the public log has no SBAS message whose CRC fails (XB1) and only the PRN 129
 ///   and 137, so the CRC branch (`src/sbas.c:923`) and a PRN with no satellite
 ///   (`src/sbas.c:233-236`) have no check here.
+/// - XB5: first type 9 (PRN 137, line 120 of `ubx_20080526.sbs`) keeps ECEF position
+///   bits through `SbasNav` and propagation at `t0`. Signed counts at message bits 39,
+///   69, 99 (widths 30, 30, 25): -431804239, 302042860, -2867. C `decode_sbstype9`
+///   scales by 0.08, 0.08, 0.4 m (`src/sbas.c:246-248`). First `S` record of
+///   `ubx_20080526_304.nav` confirms counts at coded step; decimal text is rounded.
+///   At `t0`, velocity and acceleration terms vanish (`src/ephemeris.c:422-426`).
 #[test]
 fn ubx6_sbas() {
+    const FIRST_PRN: u8 = 137;
+    const FIRST_POSITION_BITS: [u64; 3] = [
+        0xc180_78d6_98f5_c28f,
+        0x4177_0b46_4ccc_cccd,
+        0xc091_eb33_3333_3333,
+    ];
     let decoded = decode_public_log();
     let log_text = std::fs::read_to_string(common::testdata("reference/ubx_20080526.sbs"))
         .expect("the C log of SBAS messages can be read");
@@ -287,6 +299,18 @@ fn ubx6_sbas() {
     for (record, text) in records.iter().zip(&nav.sbas) {
         convbin::assert_sbas_record(record, text, "XB3");
     }
+    let first = records.first().expect("XB5 first SBAS ephemeris");
+    assert_eq!(first.satellite.prn(), FIRST_PRN, "XB5 first SBAS PRN");
+    assert_eq!(
+        first.position.map(f64::to_bits),
+        FIRST_POSITION_BITS,
+        "XB5 raw ECEF position bits"
+    );
+    assert_eq!(
+        first.position(first.t0).position.map(f64::to_bits),
+        FIRST_POSITION_BITS,
+        "XB5 ECEF position bits at t0"
+    );
     println!(
         "ubx6_sbas: {} messages, {} records",
         decoded.sbas.len(),
