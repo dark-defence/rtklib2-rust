@@ -11,6 +11,9 @@ mod time;
 #[path = "properties/frames.rs"]
 mod frames;
 
+#[path = "properties/station.rs"]
+mod station;
+
 use rtklib2_formats::rtcm3::Rtcm3Frame;
 
 fn transmitted(frame: Rtcm3Frame) -> Rtcm3Frame {
