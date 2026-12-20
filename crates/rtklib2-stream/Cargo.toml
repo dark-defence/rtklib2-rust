@@ -12,6 +12,9 @@ rtklib2-core = { path = "../rtklib2-core", version = "0.1.0" }
 rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.0" }
 serial2 = "0.2.39"
 
+[dev-dependencies]
+proptest.workspace = true
+
 [target.'cfg(target_vendor = "apple")'.dependencies]
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "net"] }
 

@@ -50,8 +50,8 @@ use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 /// The bound of a coordinate of two positions of the same epoch, in m (a start value,
 /// `untested`; one constant for the rules C8 and L5). The two runs differ only in the
 /// start position of the iteration. The last step of the iteration is below 1e-4 m
-/// (`CONVERGENCE_LIMIT` of `spp.rs`). The step after it would be smaller by about the
-/// ratio of the residuals to the distance of a satellite, which is far below 0.01. Each
+/// (`CONVERGENCE_LIMIT` of `spp/position.rs`). The step after it would be smaller by about
+/// the ratio of the residuals to the distance of a satellite, which is far below 0.01. Each
 /// iteration also takes the elevation mask, the weights, the troposphere and the
 /// ionosphere at the current position (about 1e-4 of the troposphere delay per m of
 /// height), and these changes with the position set the size of the next step too, but
