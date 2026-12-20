@@ -3,7 +3,7 @@
 use super::least_squares::least_squares;
 use super::{MAX_ITERATIONS, SatData, UsedRecord, Velocity, carrier_frequency};
 use crate::consts::{CLIGHT, OMGE};
-use crate::coord::{ecef_to_geodetic, enu_rotation, norm, sum_products};
+use crate::coord::{EcefPosition, ecef_to_geodetic, enu_rotation, norm, sum_products};
 use crate::math;
 use alloc::vec::Vec;
 
@@ -88,7 +88,7 @@ pub(super) fn estimate_velocity(
     sats: &[SatData],
     used: &[UsedRecord],
 ) -> Option<Velocity> {
-    let enu = enu_rotation(&ecef_to_geodetic(position));
+    let enu = enu_rotation(&ecef_to_geodetic(&EcefPosition::from_raw(*position)));
     let mut x = [0.0; VELOCITY_STATES];
     for _ in 0..MAX_ITERATIONS {
         let rows = range_rate_rows(sats, used, position, &enu, &x);

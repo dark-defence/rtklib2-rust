@@ -104,6 +104,7 @@
 //! ```
 
 use crate::Error;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
@@ -376,14 +377,23 @@ fn number(value: f64, width: usize, decimals: usize) -> String {
 /// `outpos` (`src/solution.c:1234-1263`) for the other fields.
 fn solution_text(solution: &Solution) -> String {
     let (week_number, tow) = week_for_text(solution.time, TOW_HALF_UNIT);
-    let position = rtklib2_core::coord::ecef_to_geodetic(&solution.position);
+    let position =
+        rtklib2_core::coord::ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
     let deviations = solution.enu_deviations();
     let fields = [
         format!("{week_number:WEEK_WIDTH$}"),
         number(tow, TOW_WIDTH, TOW_DECIMALS),
-        number(position[0].to_degrees(), ANGLE_WIDTH, ANGLE_DECIMALS),
-        number(position[1].to_degrees(), ANGLE_WIDTH, ANGLE_DECIMALS),
-        number(position[2], HEIGHT_WIDTH, HEIGHT_DECIMALS),
+        number(
+            position.latitude_rad().to_degrees(),
+            ANGLE_WIDTH,
+            ANGLE_DECIMALS,
+        ),
+        number(
+            position.longitude_rad().to_degrees(),
+            ANGLE_WIDTH,
+            ANGLE_DECIMALS,
+        ),
+        number(position.height_m(), HEIGHT_WIDTH, HEIGHT_DECIMALS),
         format!("{:COUNT_WIDTH$}", solution.status.q()),
         format!("{:COUNT_WIDTH$}", solution.satellites),
         number(deviations.north, DEVIATION_WIDTH, DEVIATION_DECIMALS),
@@ -404,7 +414,7 @@ fn solution_text(solution: &Solution) -> String {
 mod tests {
     use super::*;
     use rtklib2_core::consts::RE_WGS84;
-    use rtklib2_core::coord::geodetic_to_ecef;
+    use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
     use rtklib2_core::spp::SolutionStatus;
 
     fn header() -> PosHeader {
@@ -501,7 +511,12 @@ mod tests {
     #[test]
     fn latitude_comes_before_longitude() {
         let mut solution = equator_solution(DISTINCT);
-        solution.position = geodetic_to_ecef(&[30f64.to_radians(), 60f64.to_radians(), 100.0]);
+        solution.position = geodetic_to_ecef(&Geodetic::from_raw([
+            30f64.to_radians(),
+            60f64.to_radians(),
+            100.0,
+        ]))
+        .into_array();
         let text = text_of(&solution);
         let fields: Vec<&str> = last_line(&text).split_whitespace().collect();
         assert_eq!(&fields[2..5], ["30.000000000", "60.000000000", "100.0000"]);

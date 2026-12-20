@@ -1,3 +1,4 @@
+use rtklib2_core::coord::{EcefPosition, Geodetic};
 use rtklib2_formats::timetag::ENCODED_HEADER_LEN;
 
 use super::*;
@@ -1382,7 +1383,7 @@ fn nmea_request_has_c_fields_through_start_streams() {
     // Composition with the separately C-checked writer; no independent C vector.
     let clock = nmea_clock(42);
     let position = [-31.8f64.to_radians(), -130.4f64.to_radians(), 123.5];
-    let ecef = rtklib2_core::coord::geodetic_to_ecef(&position);
+    let ecef = rtklib2_core::coord::geodetic_to_ecef(&Geodetic::from_raw(position)).into_array();
     let (input, probe) = test_stream();
     let (output, out_probe) = test_stream();
     let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
@@ -1394,7 +1395,7 @@ fn nmea_request_has_c_fields_through_start_streams() {
     let server =
         StreamServer::start_streams(config, boxed(input), vec![boxed(output)], vec![None, None])
             .unwrap();
-    let derived = ecef_to_geodetic(&ecef);
+    let derived = ecef_to_geodetic(&EcefPosition::from_raw(ecef)).into_array();
     let expected = gga(&GgaFix::new(
         clock.now().to_calendar(),
         derived[0].to_degrees(),

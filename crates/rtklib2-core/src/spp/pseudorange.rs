@@ -3,7 +3,7 @@
 use super::{NX, OFFSET_SYSTEMS, POSITION_STATES, Row, SatData, carrier_frequency, sqr};
 use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQ2_GLO, FREQL1, FREQL5, FREQS};
-use crate::coord::ecef_to_geodetic;
+use crate::coord::{EcefPosition, ecef_to_geodetic};
 use crate::ephemeris::{GroupDelay, SatState};
 use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
@@ -243,7 +243,7 @@ pub(super) fn rescode_with_looks(
     looks: &mut [Option<(f64, f64)>],
 ) -> (Vec<Row>, Vec<(f64, f64)>) {
     looks.fill(None);
-    let rr = [x[0], x[1], x[2]];
+    let rr = EcefPosition::from_raw([x[0], x[1], x[2]]);
     let dtr = x[3];
     let pos = ecef_to_geodetic(&rr);
     let mut rows = Vec::new();
@@ -270,7 +270,7 @@ pub(super) fn rescode_with_looks(
             continue;
         }
         // geometric distance and elevation mask
-        let Some((r, e)) = geometric_distance(&state.position, &rr) else {
+        let Some((r, e)) = geometric_distance(&EcefPosition::from_raw(state.position), &rr) else {
             continue;
         };
         if r <= 0.0 {
@@ -316,7 +316,7 @@ pub(super) fn rescode_with_looks(
         let mut v = p - (r + dtr - CLIGHT * state.clock_bias + dion + dtrp);
         // design matrix and time system offset (C: `src/pntpos.c:340-350`)
         let mut h = [0.0; NX];
-        for (out, e) in h.iter_mut().zip(&e) {
+        for (out, e) in h.iter_mut().zip(e.as_array()) {
             *out = -e;
         }
         h[POSITION_STATES] = 1.0;

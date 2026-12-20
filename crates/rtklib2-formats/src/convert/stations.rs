@@ -2,7 +2,7 @@
 
 //! Station segments and header mapping (`src/convrnx.c:512-629`, `949-989`).
 
-use rtklib2_core::coord::{ecef_to_enu, ecef_to_geodetic};
+use rtklib2_core::coord::{EcefPosition, EcefVector, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::time::Time;
 
 use super::options::{HeaderFields, add_comment};
@@ -157,9 +157,11 @@ fn apply_station(fields: &mut HeaderFields, station: &StationInfo) {
     if nonzero(&station.delta) {
         let enu = match station.delta_type {
             DeltaType::Enu => station.delta,
-            DeltaType::Xyz if nonzero(&station.position) => {
-                ecef_to_enu(&ecef_to_geodetic(&station.position), &station.delta)
-            }
+            DeltaType::Xyz if nonzero(&station.position) => ecef_to_enu(
+                &ecef_to_geodetic(&EcefPosition::from_raw(station.position)),
+                &EcefVector::from_raw(station.delta),
+            )
+            .into_array(),
             DeltaType::Xyz => return,
         };
         fields.antenna_delta = [enu[2], enu[0], enu[1]];
