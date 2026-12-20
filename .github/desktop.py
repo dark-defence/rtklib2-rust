@@ -138,6 +138,73 @@ def executable_header(data, target):
     return "PE32+"
 
 
+def native_libraries(data, target):
+    """Read direct native imports using the executable formats named above."""
+    names = []
+
+    def cstring(offset):
+        require(0 <= offset < len(data), "native import offset outside program")
+        end = data.find(b"\0", offset, offset + 1024)
+        require(end >= offset, "native import name is not terminated")
+        name = data[offset:end].decode("ascii")
+        require(name and "\\" not in name, "invalid native import name")
+        return PurePosixPath(name).name
+
+    if "apple" in target:
+        count = struct.unpack_from("<I", data, 16)[0]
+        offset = 32
+        for _ in range(count):
+            kind, size = struct.unpack_from("<II", data, offset)
+            require(size >= 8 and offset + size <= len(data), "bad Mach-O load command")
+            if kind in (0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023):
+                names.append(cstring(offset + struct.unpack_from("<I", data, offset + 8)[0]))
+            offset += size
+    elif "linux" in target:
+        offset = struct.unpack_from("<Q", data, 32)[0]
+        size, count = struct.unpack_from("<HH", data, 54)
+        require(size >= 56 and offset + size * count <= len(data), "bad ELF program headers")
+        headers = [struct.unpack_from("<IIQQQQQQ", data, offset + size * i) for i in range(count)]
+        dynamic = [header for header in headers if header[0] == 2]
+        require(len(dynamic) == 1, "missing ELF dynamic table")
+        header = dynamic[0]
+        tags = []
+        for offset in range(header[2], header[2] + header[5], 16):
+            tag = struct.unpack_from("<QQ", data, offset)
+            if tag[0] == 0:
+                break
+            tags.append(tag)
+        strings = [value for kind, value in tags if kind == 5]
+        require(len(strings) == 1, "missing ELF dynamic strings")
+        loads = [h for h in headers if h[0] == 1 and h[3] <= strings[0] < h[3] + h[5]]
+        require(len(loads) == 1, "bad ELF dynamic string address")
+        base = loads[0][2] + strings[0] - loads[0][3]
+        names = [cstring(base + value) for kind, value in tags if kind == 1]
+    else:
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        count = struct.unpack_from("<H", data, pe + 6)[0]
+        optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+        optional = pe + 24
+        sections = [struct.unpack_from("<IIII", data, optional + optional_size + 40 * i + 8)
+                    for i in range(count)]
+
+        def file_offset(rva):
+            candidates = [s for s in sections if s[1] <= rva < s[1] + s[2]]
+            require(len(candidates) == 1, "bad PE import address")
+            return candidates[0][3] + rva - candidates[0][1]
+
+        rva = struct.unpack_from("<I", data, optional + 120)[0]
+        if rva:
+            offset = file_offset(rva)
+            while True:
+                item = struct.unpack_from("<IIIII", data, offset)
+                if not any(item):
+                    break
+                names.append(cstring(file_offset(item[3])))
+                offset += 20
+    require(names and len(names) == len(set(names)), "missing or duplicate native imports")
+    return sorted(names)
+
+
 def command(args, cwd=ROOT, timeout=3600, env=None):
     result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=timeout)
     require(result.returncode == 0, f"command failed: {Path(args[0]).name}")

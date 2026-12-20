@@ -2,6 +2,7 @@
 
 import io
 import copy
+import struct
 from pathlib import Path
 import tempfile
 import tarfile
@@ -41,6 +42,35 @@ class ArchiveTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
+    def test_native_import_names(self):
+        # ELF64: one load segment, one dynamic table, DT_STRTAB and DT_NEEDED.
+        data = bytearray(512)
+        struct.pack_into("<Q", data, 32, 64)
+        struct.pack_into("<HH", data, 54, 56, 2)
+        struct.pack_into("<IIQQQQQQ", data, 64, 1, 0, 0, 0, 0, 512, 512, 1)
+        struct.pack_into("<IIQQQQQQ", data, 120, 2, 0, 176, 176, 176, 48, 48, 1)
+        struct.pack_into("<QQQQQQ", data, 176, 5, 256, 1, 1, 0, 0)
+        data[256:267] = b"\0libc.so.6\0"
+        self.assertEqual(desktop.native_libraries(data, "aarch64-unknown-linux-gnu"), ["libc.so.6"])
+        # Mach-O64: LC_LOAD_DYLIB, name offset 24 inside its load command.
+        data = bytearray(128)
+        struct.pack_into("<I", data, 16, 1)
+        struct.pack_into("<III", data, 32, 0xC, 64, 24)
+        data[56:83] = b"/usr/lib/libSystem.B.dylib\0"
+        self.assertEqual(desktop.native_libraries(data, "aarch64-apple-darwin"), ["libSystem.B.dylib"])
+        # PE32+: import directory in one section, terminated IMAGE_IMPORT_DESCRIPTOR.
+        data = bytearray(512)
+        struct.pack_into("<I", data, 60, 64)
+        struct.pack_into("<H", data, 70, 1)
+        struct.pack_into("<H", data, 84, 240)
+        struct.pack_into("<I", data, 208, 4096)
+        struct.pack_into("<IIII", data, 336, 128, 4096, 128, 384)
+        struct.pack_into("<IIIII", data, 384, 1, 0, 0, 4180, 0)
+        data[468:481] = b"KERNEL32.dll\0"
+        self.assertEqual(desktop.native_libraries(data, "aarch64-pc-windows-msvc"), ["KERNEL32.dll"])
+        with self.assertRaises((ValueError, struct.error)):
+            desktop.native_libraries(data[:64], "aarch64-pc-windows-msvc")
+
     def test_selected_cargo_artifact(self):
         target = "aarch64-apple-darwin"
         folder = Path("/build")
