@@ -4,7 +4,8 @@ description = "The main crate of a Rust rewrite of RTKLIB: single point and RTK 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
+readme.workspace = true
 repository.workspace = true
 
 [dependencies]

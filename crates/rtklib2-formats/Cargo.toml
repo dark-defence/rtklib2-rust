@@ -4,7 +4,8 @@ description = "RINEX and other GNSS file formats for a Rust rewrite of RTKLIB."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
+readme.workspace = true
 repository.workspace = true
 
 [dependencies]
