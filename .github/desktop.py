@@ -420,6 +420,16 @@ def protocol_observations(build, catalog, target, stage):
                 catalog_data_sha256=sha256(json_bytes(catalog)), protocols=rows, kde=kde)
 
 
+def emit_protocol_diagnostics(build, catalog, target, stage):
+    result = protocol_observations(build, catalog, target, stage)
+    summary = {key: value for key, value in result.items() if key != "protocols"}
+    summary.update(diagnostic="protocol-summary", protocol_count=len(result["protocols"]),
+                   scope="Exact identifier byte matches. These do not prove linked code use.")
+    print(json.dumps(summary, sort_keys=True), flush=True)
+    for row in result["protocols"]:
+        print(json.dumps(dict(diagnostic="protocol-source", stage=stage, target=target, **row), sort_keys=True), flush=True)
+
+
 def dependency_notices(package, pin, material, features, gui, catalog, cache, target=None, program=None, offline=False):
     payload, sources, assets, protocols = {}, [], [], []
     terms = [record for record in pin["files"] if record["kind"] == "blur-terms"]
@@ -647,6 +657,7 @@ def clean_relink(scratch, head, target, first, catalog, checksums):
     build.mkdir()
     second = build_program("rtklib2-gui", "rtklib2-gui", target, build, catalog, checksums, offline=True,
                            root=source, replacement=dict(root=dependency, package=package))
+    emit_protocol_diagnostics(second, catalog, target, "relinked-before-acceptance")
     require(second["compiled"] == first["compiled"], "relink build inputs or features differ")
     require(command([str(second["executable"]), "--version"], cwd=source, timeout=STARTUP_TIMEOUT_SECONDS).stdout.strip()
             == f"rtklib2-gui {VERSION}".encode(), "relinked program version differs")
@@ -795,6 +806,8 @@ def run_build(args):
     checksums = {(p["name"], p["version"], p.get("source")): p.get("checksum") for p in lock["package"]}
     builds = [build_program(package, binary, args.target, scratch, catalog, checksums, args.offline)
               for package, binary in [("rtklib2-cli", "rtklib2"), ("rtklib2-gui", "rtklib2-gui")]]
+    if "linux" in args.target:
+        emit_protocol_diagnostics(builds[1], catalog, args.target, "original-before-notices")
     report = dict(version=VERSION, target=args.target, head=args.head, compiler=compiler,
                   cargo=command(["cargo", "+stable", "--version"]).stdout.decode().strip(), programs=[], notices=[],
                   settings=dict(profile="release", locked=True, default_features=True, toolchain="stable"),

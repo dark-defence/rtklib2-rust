@@ -2,6 +2,7 @@
 
 import io
 import copy
+from contextlib import redirect_stdout
 import hashlib
 import struct
 from pathlib import Path
@@ -424,6 +425,11 @@ class ProtocolDiagnosticTests(unittest.TestCase):
             self.assertEqual(result["protocols"][0]["interfaces"], [
                 dict(name=names[0], utf8_count=2, nul_count=1), dict(name=names[1], utf8_count=1, nul_count=1)])
             self.assertEqual(result["protocols"][0]["xml_sha256"], catalog["packages"]["fixture@1"]["files"][0]["sha256"])
+        arm = bytearray(build["data"])
+        arm[18:20] = b"\xb7\0"
+        report = desktop.protocol_observations({**build, "data": bytes(arm)}, catalog,
+                                               "aarch64-unknown-linux-gnu", "original-before-notices")
+        self.assertEqual(report["target"], "aarch64-unknown-linux-gnu")
 
     def test_new_and_missing_matches_keep_kde_gate_closed(self):
         for names in [["org_kde_kwin_blur_manager"],
@@ -442,6 +448,79 @@ class ProtocolDiagnosticTests(unittest.TestCase):
             build, catalog = self.inputs([name])
             with self.assertRaises((ValueError, desktop.ET.ParseError)):
                 desktop.protocol_observations(build, catalog, "x86_64-unknown-linux-gnu", "original-before-notices")
+
+    def test_unknown_binary_names_are_bounded_fingerprints(self):
+        build, catalog = self.inputs(["org_kde_kwin_blur", "org_kde_kwin_blur_manager"])
+        unknown = [f"org_kde_unlisted_{n}".encode() for n in range(40)]
+        build["data"] += b"\0".join(unknown) + b"\0/private/not-for-output\0"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            desktop.emit_protocol_diagnostics(build, catalog, "x86_64-unknown-linux-gnu", "relinked-before-acceptance")
+        lines = [desktop.json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(lines[0]["stage"], "relinked-before-acceptance")
+        self.assertEqual(lines[0]["kde"]["unknown_distinct"], 40)
+        self.assertEqual(len(lines[0]["kde"]["unknown_fingerprints"]), 32)
+        self.assertEqual(lines[0]["kde"]["omitted_fingerprints"], 8)
+        self.assertNotIn("org_kde_unlisted_", output.getvalue())
+        self.assertNotIn("/private/not-for-output", output.getvalue())
+        with self.assertRaisesRegex(ValueError, "unexpected KDE binary interfaces"):
+            desktop.kde_interfaces(build["data"])
+
+    def test_unknown_and_mismatched_sources_fail_without_output(self):
+        for cause in ["package", "member", "digest", "class", "checksum"]:
+            build, catalog = self.inputs(["org_kde_kwin_blur"])
+            if cause == "package":
+                catalog["packages"] = {}
+            elif cause == "member":
+                build["material"]["fixture@1"]["unlisted.xml"] = b"not allowed"
+            elif cause == "digest":
+                original = build["material"]["fixture@1"]["protocol.xml"]
+                build["material"]["fixture@1"]["protocol.xml"] = b"X" + original[1:]
+            elif cause == "class":
+                catalog["packages"]["fixture@1"]["files"][0]["license"] = "unlisted-class"
+            else:
+                catalog["packages"]["fixture@1"]["checksum"] = "bad"
+            output = io.StringIO()
+            with redirect_stdout(output), self.assertRaises(ValueError):
+                desktop.emit_protocol_diagnostics(build, catalog, "x86_64-unknown-linux-gnu", "original-before-notices")
+            self.assertEqual(output.getvalue(), "")
+
+    def test_unapproved_notice_gate_still_precedes_distribution(self):
+        build, catalog = self.inputs(["org_kde_kwin_blur", "org_kde_kwin_blur_manager"], license="unknown")
+        extra, extra_catalog = self.inputs(["another_public_interface"], license="MIT-CMU")
+        record = {**extra_catalog["packages"]["fixture@1"]["files"][0], "path": "more.xml"}
+        catalog["packages"]["fixture@1"]["files"].append(record)
+        build["material"]["fixture@1"]["more.xml"] = extra["material"]["fixture@1"]["protocol.xml"]
+        build["data"] += b"another_public_interface\0"
+        build.update(compiled={"fixture@1": [dict(features=[])]}, packages={"fixture@1": {}},
+                     report=dict(package="rtklib2-gui", binary="rtklib2-gui"))
+        cli = dict(data=build["data"], material={}, compiled={}, generated=[], links=[],
+                   report=dict(package="rtklib2-cli", binary="rtklib2"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "source"
+            (root / ".github").mkdir(parents=True)
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion="0.1.0"\n')
+            (root / "Cargo.lock").write_text('version=4\npackage=[]\n')
+            (root / ".github/notices.json").write_bytes(desktop.json_bytes(dict(schema=1, upstream={}, **catalog)))
+            args = desktop.argparse.Namespace(ci=False, head="a" * 40, target="x86_64-unknown-linux-gnu",
+                                              scratch=Path(folder) / "build", output=Path(folder) / "output",
+                                              notice_cache=None, offline=True)
+            command = desktop.subprocess.CompletedProcess([], 0, stdout=b"host: x86_64-unknown-linux-gnu\nrelease: 1.100.1\n")
+            output = io.StringIO()
+            with mock.patch("desktop.ROOT", root), mock.patch("desktop.source_head"), \
+                    mock.patch("desktop.command", return_value=command), \
+                    mock.patch("desktop.build_program", side_effect=[cli, build]), \
+                    mock.patch("desktop.clean_relink") as relink, mock.patch("desktop.distribute") as distribute, \
+                    mock.patch.dict(desktop.os.environ, {}, clear=True), redirect_stdout(output), \
+                    self.assertRaisesRegex(ValueError, "unapproved reached protocol terms"):
+                desktop.run_build(args)
+            rows = [desktop.json.loads(line) for line in output.getvalue().splitlines()]
+            self.assertEqual(rows[0]["stage"], "original-before-notices")
+            self.assertEqual(rows[0]["protocol_count"], 2)
+            self.assertEqual({row["license"] for row in rows[1:]}, {"unknown", "MIT-CMU"})
+            relink.assert_not_called()
+            distribute.assert_not_called()
+            self.assertFalse(args.output.exists())
 
 
 if __name__ == "__main__":
