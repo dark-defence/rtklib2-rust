@@ -137,10 +137,11 @@ pub(super) fn pseudorange_variance(elevation: f64, system: System) -> f64 {
 ///
 /// C: `satexclude`, `src/rtkcmn.c:531`, without the system test (540) and without the lists
 /// of the options. The caller chooses the systems: SPP uses only the records of
-/// [`SppOptions::systems`](crate::spp::SppOptions::systems); the RTK engine drops the records outside `RtkOptions::systems`
-/// before the residuals (C `src/postpos.c:457-460`). QZSS ignores the bit 0 of the health
-/// (542). GLONASS is unhealthy when `(svh & 9) != 0 || (svh & 6) == 4` (543-547); every
-/// other system when the health is not 0 (548-551). A variance above 300^2 excludes (552).
+/// [`SppOptions::systems`](crate::spp::SppOptions::systems); the RTK engine drops the
+/// records outside `RtkOptions::systems` before the residuals (C `src/postpos.c:457-460`).
+/// QZSS ignores the bit 0 of the health (542). GLONASS is unhealthy when
+/// `(svh & 9) != 0 || (svh & 6) == 4` (543-547); every other system when the health is not 0
+/// (548-551). A variance above 300^2 excludes (552).
 pub(crate) fn is_excluded(system: System, state: &SatState) -> bool {
     let mut svh = state.health;
     if system == System::Qzss {
