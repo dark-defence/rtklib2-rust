@@ -1393,10 +1393,10 @@ src/sofa.c	2647	iauRxpv	Earth models, geoid, datums	Out			compiled in only with 
 src/sofa.c	2691	moon98	Earth models, geoid, datums	Out			compiled in only with the macro SUNPOS_SOFA; no build of the reference sets it	
 src/solution.c	112	opt2sep	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::SEPARATOR	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	default separator (space) done; missing: the option of another separator or tab	
 src/solution.c	119	tonum	Solution reading and export	New				
-src/solution.c	132	sqvar	Solution output	Done	crates/rtklib2-core/src/spp.rs::signed_sqrt	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file		
+src/solution.c	132	sqvar	Solution output	Done	crates/rtklib2-core/src/spp/solution.rs::signed_sqrt	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file		
 src/solution.c	137	dmm2deg	Solution reading and export	New				
 src/solution.c	142	septime	Solution reading and export	New				
-src/solution.c	150	soltocov	Solution output	Done	crates/rtklib2-core/src/spp.rs::enu_deviations_of crates/rtklib2-core/src/spp.rs::Solution	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	known difference K10 (rustdoc of Solution::covariance in spp.rs): the covariance is f64, C stores a float, so a printed deviation can differ by one print step	
+src/solution.c	150	soltocov	Solution output	Done	crates/rtklib2-core/src/spp/solution.rs::enu_deviations_of crates/rtklib2-core/src/spp/solution.rs::Solution	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	known difference K10 (rustdoc of Solution::covariance in spp/solution.rs): the covariance is f64, C stores a float, so a printed deviation can differ by one print step	
 src/solution.c	160	covtosol	Solution reading and export	New				
 src/solution.c	170	soltocov_vel	Solution output	New				
 src/solution.c	180	covtosol_vel	Solution reading and export	New				
@@ -1436,7 +1436,7 @@ src/solution.c	1137	readsolstatdata	Solution reading and export	New
 src/solution.c	1167	readsolstatt	Solution reading and export	New				yes
 src/solution.c	1198	readsolstat	Solution reading and export	New				yes
 src/solution.c	1207	outecef	Solution output	New				
-src/solution.c	1234	outpos	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::solution_text crates/rtklib2-core/src/spp.rs::enu_deviations_of	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	default LLH format done; missing: degree-minute-second output, geoid height, velocity columns and the separator option	
+src/solution.c	1234	outpos	Solution output	Partly	crates/rtklib2-formats/src/pos.rs::solution_text crates/rtklib2-core/src/spp/solution.rs::enu_deviations_of	crates/rtklib2-formats/tests/pos_reference.rs::written_file_matches_the_c_file	default LLH format done; missing: degree-minute-second output, geoid height, velocity columns and the separator option	
 src/solution.c	1279	outenu	Solution output	New				
 src/solution.c	1302	outnmea_rmc	Solution output	New				yes
 src/solution.c	1347	outnmea_gga	Solution output	Partly	crates/rtklib2-formats/src/nmea.rs::gga crates/rtklib2-formats/src/nmea.rs::gga_empty crates/rtklib2-formats/src/nmea.rs::gga_quality	crates/rtklib2-formats/tests/nmea_reference.rs::gga_lines_agree_with_the_c_program	missing: the geoid height of C (geoidh): the caller gives the separation, 0 when it has none; the caller gives UTC (Time::gps_to_utc of rtklib2-core does C gpst2utc); no C check for: southern and western values, the empty sentence	yes
