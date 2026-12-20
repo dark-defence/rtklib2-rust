@@ -2192,6 +2192,29 @@ fn glonass_state_matches_the_c_trace() {
     );
 }
 
+/// A selected record with a valid clock gives a state for a nonfinite pseudorange.
+/// The public contract and the guard for nonfinite time require NaN on all three axes.
+#[test]
+fn glonass_nonfinite_pseudorange_gives_a_nan_position() {
+    let case = &GLONASS_CASES[0];
+    let nav = glonass_navigation_of(case.records);
+    let epoch = Time::from_calendar(case.epoch).unwrap();
+    let satellite = sat_of(case.satellite);
+    let finite = nav.satellite_state(satellite, epoch, case.pr).unwrap();
+    assert!(finite.position.as_array().iter().all(|x| x.is_finite()));
+    assert!(finite.clock_bias.is_finite());
+    assert_eq!(finite.health, 0);
+    for pseudorange in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let state = nav
+            .satellite_state(satellite, epoch, pseudorange)
+            .expect("a valid selected GLONASS record gives a state");
+        assert!(
+            state.position.as_array().iter().all(|x| x.is_nan()),
+            "{pseudorange}"
+        );
+    }
+}
+
 /// The steps of C are 60 s and a last short step, forward or back. The test uses a record
 /// of the file (R15, line 133) and the orbit of the test transcription `c_orbit`: 120 s
 /// are two full steps, 90 s and -90 s have a short step of 30 s, 12 s and -18 s are one
