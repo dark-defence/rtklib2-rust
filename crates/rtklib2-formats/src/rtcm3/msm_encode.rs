@@ -239,16 +239,17 @@ fn cell_values(
             };
             let p = value(signal.pseudorange);
             let l = value(signal.phase);
+            let phase_present = l != 0.0 && lambda > 0.0;
             let d = float_value(signal.doppler);
             let p = if p == 0.0 {
                 0.0
             } else {
                 p - satellites[sat].range
             };
-            let mut l = if l == 0.0 || lambda <= 0.0 {
-                0.0
-            } else {
+            let mut l = if phase_present {
                 l * lambda - satellites[sat].range
+            } else {
+                0.0
             };
             let d = if d == 0.0 || lambda <= 0.0 {
                 0.0
@@ -271,7 +272,7 @@ fn cell_values(
             if p != 0.0 {
                 cell.pseudorange = p;
             }
-            if l != 0.0 {
+            if phase_present && l != 0.0 {
                 cell.phase = l;
             }
             if d != 0.0 {

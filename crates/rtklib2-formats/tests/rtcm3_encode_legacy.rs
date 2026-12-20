@@ -2,13 +2,16 @@
 //! "Legacy encoder reference runs". Ordered whole bytes include headers, source
 //! slots, fields, padding and CRC. Each assert message starts with id of its check;
 //! search id in this file to find check.
+//! Mixed MSM fields follow KD-RW11 of `rtklib2_formats::rtcm3::Rtcm3Encoder` for
+//! missing source phase; every legacy byte and unaffected MSM byte still equals C.
 
 mod common;
 mod convbin;
 pub mod rtcm3_encoding;
 
 use rtcm3_encoding::{
-    STR1, legacy_fields, rinex_epochs, rinex_epochs_with_options, seed_str1_channels, ubx_epochs,
+    STR1, check_str1_frame, fields, legacy_fields, rinex_epochs, rinex_epochs_with_options,
+    seed_str1_channels, ubx_epochs,
 };
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
@@ -26,15 +29,26 @@ fn encoder(station: u16) -> Rtcm3Encoder {
 }
 
 fn assert_stream(actual: &[Rtcm3Frame], file: &str, tag: &str) {
-    let (expected, reader) = common::read_rtcm3_frames(&common::read_bytes(file), 37);
-    assert_eq!(reader.stats().bad_crc, 0, "{tag} C CRC");
-    assert_eq!(actual.len(), expected.len(), "{tag} C frame count");
-    for (i, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+    assert_stream_with(actual, file, tag, |i, actual, expected| {
         assert_eq!(
             actual.to_bytes(),
             expected.to_bytes(),
             "{tag} C bytes frame {i}"
         );
+    });
+}
+
+fn assert_stream_with(
+    actual: &[Rtcm3Frame],
+    file: &str,
+    tag: &str,
+    mut compare: impl FnMut(usize, &Rtcm3Frame, &Rtcm3Frame),
+) {
+    let (expected, reader) = common::read_rtcm3_frames(&common::read_bytes(file), 37);
+    assert_eq!(reader.stats().bad_crc, 0, "{tag} C CRC");
+    assert_eq!(actual.len(), expected.len(), "{tag} C frame count");
+    for (i, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+        compare(i, actual, expected);
         if NUMBERS.contains(&actual.number()) {
             let fields = legacy_fields(actual);
             assert_eq!(fields.number, actual.number(), "{tag} number");
@@ -234,9 +248,22 @@ fn msm_and_legacy_share_c_history() {
     let mut encoder = encoder(611);
     seed_str1_channels(&mut encoder);
     let mut actual = Vec::new();
+    let epochs = rinex_epochs(STR1);
+    let (standalone, _) =
+        common::read_rtcm3_frames(&common::read_bytes("reference/msm_str1_7.rtcm3"), 37);
+    let standalone_phases: std::collections::BTreeMap<_, _> = standalone
+        .iter()
+        .flat_map(|frame| {
+            let view = fields(frame);
+            view.cells
+                .into_iter()
+                .map(move |(key, cell)| ((view.number, view.time, key), cell[1]))
+        })
+        .collect();
+    let mut source_indexes = Vec::new();
     let list = [1077, 1001, 1004, 1077, 1087, 1009, 1012, 1087];
-    for (i, epoch) in rinex_epochs(STR1).into_iter().enumerate() {
-        encoder.set_observations(epoch).unwrap();
+    for (i, epoch) in epochs.iter().enumerate() {
+        encoder.set_observations(epoch.clone()).unwrap();
         encoder.set_issue_of_data_station((i + 1) as u8);
         for (j, number) in list.into_iter().enumerate() {
             if number >= 1070 {
@@ -244,9 +271,55 @@ fn msm_and_legacy_share_c_history() {
             } else {
                 actual.push(encoder.encode(number, true).unwrap());
             }
+            source_indexes.resize(actual.len(), i);
         }
     }
-    assert_stream(&actual, "reference/legacy_str1_mixed.rtcm3", "LH");
+    let (mut changed_cells, mut changed_frames, mut legacy, mut unchanged_msm) = (0, 0, 0, 0);
+    assert_stream_with(
+        &actual,
+        "reference/legacy_str1_mixed.rtcm3",
+        "LH",
+        |i, actual, expected| {
+            if NUMBERS.contains(&expected.number()) {
+                assert_eq!(
+                    actual.to_bytes(),
+                    expected.to_bytes(),
+                    "LH C bytes frame {i}"
+                );
+                legacy += 1;
+            } else {
+                let original = fields(expected);
+                for (&key, cell) in &original.cells {
+                    assert_eq!(
+                        cell[1],
+                        standalone_phases[&(original.number, original.time, key)],
+                        "LH original mixed phase equals standalone C field"
+                    );
+                }
+                let index = source_indexes[i];
+                let count = check_str1_frame(
+                    actual,
+                    expected,
+                    index,
+                    &epochs[index],
+                    &format!("LH C bytes frame {i}"),
+                );
+                changed_cells += count;
+                changed_frames += usize::from(count != 0);
+                unchanged_msm += usize::from(count == 0);
+            }
+        },
+    );
+    assert_eq!(
+        (changed_cells, changed_frames),
+        (86, 76),
+        "LH exact missing-source census across repeated MSM calls"
+    );
+    assert_eq!(
+        (legacy, unchanged_msm),
+        (480, 598),
+        "LH legacy and unaffected MSM stay directly equal to C"
+    );
 }
 
 #[test]

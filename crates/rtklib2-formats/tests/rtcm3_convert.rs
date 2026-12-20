@@ -375,6 +375,171 @@ fn conversion_navigation_keeps_c_selection() {
 }
 
 #[test]
+fn conversion_missing_phase_preserves_next_measurement() {
+    // Controlled STR1 derivative from "MSM encoder reference runs". Only middle
+    // G02/1C phase becomes missing. First residual gives 712 L1 cycles of offset;
+    // one MSM7 phase unit is 299792.458 m times 2^-31. Round residual minus offset:
+    // 970855 gives 315; -614920 gives -1585460. Missing input has no phase value.
+    let mut source = rtcm3_encoding::controls(7);
+    let original = common::read_bytes("reference/msm_cells63_history_7.rtcm3");
+    let source_bytes: Vec<_> = source.iter().flat_map(field_bytes).collect();
+    assert_eq!(
+        source_bytes, original,
+        "source identity before controlled change"
+    );
+    for (index, (phase, lock)) in [(970_855, 0), (866_641, 346), (-614_920, 378)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            source[index].cells[&(2, 2)][1..3],
+            [Some(phase), Some(lock)],
+            "source phase and lock assumptions"
+        );
+        assert_eq!(
+            source[index].signals,
+            [2, 10, 16, 23],
+            "source signal layout"
+        );
+        assert_eq!(
+            source[index].satellites.len(),
+            16,
+            "source satellite layout"
+        );
+        assert_eq!(source[index].cells.len(), 63, "source active cells");
+    }
+    let before = frames(&original);
+    // 24 framing + 169 MSM header + 64 cell mask + 16*36 satellite bits +
+    // 63*20 fine P bits + 3*24 preceding phase bits = bit 2165 (zero based).
+    const PHASE_AT: usize = 2165;
+    assert_eq!(
+        unsigned(&before[1].to_bytes(), PHASE_AT, 24),
+        866_641,
+        "target phase bit location"
+    );
+    source[1].cells.get_mut(&(2, 2)).unwrap()[1] = Some(-8_388_608);
+    let changed = source.iter().flat_map(field_bytes).collect::<Vec<_>>();
+    let mut patched = before[1].to_bytes();
+    put_bits(&mut patched, PHASE_AT, 24, 1 << 23);
+    update_crc(&mut patched);
+    assert_eq!(
+        frames(&changed)[1].to_bytes(),
+        patched,
+        "only target phase bits and CRC changed"
+    );
+    let now = anchor(56.118627);
+    let (control, control_stats) = run(
+        config(InputFormat::Rtcm3, "1077", Some(611)),
+        &original,
+        now,
+        37,
+    );
+    let (output, stats) = run(
+        config(InputFormat::Rtcm3, "1077", Some(611)),
+        &changed,
+        now,
+        37,
+    );
+    assert_eq!(control.len(), 3, "fully measured control epochs");
+    assert_eq!(output.len(), 3, "changed input epochs");
+    assert_eq!(
+        stats, control_stats,
+        "phase presence preserves converter accounting"
+    );
+    assert_eq!(
+        (
+            stats.input_bytes,
+            stats.generated_frames,
+            stats.generated_bytes
+        ),
+        (2214, 3, bytes(&output).len() as u64),
+        "complete conversion accounting"
+    );
+    assert_eq!(
+        (
+            stats.bad_frames,
+            stats.bad_messages,
+            stats.encoding_failures
+        ),
+        (0, 0, 0),
+        "no framing, decode or encode failures"
+    );
+    assert_eq!(
+        fields(&control[1]).cells[&(2, 2)][1],
+        Some(-103_899),
+        "measured control retains middle phase"
+    );
+    for (index, expected) in [315, -8_388_608, -1_585_460].into_iter().enumerate() {
+        let actual = fields(&output[index]);
+        assert_eq!(
+            actual.cells[&(2, 2)][1],
+            Some(expected),
+            "phase derived from source and presence"
+        );
+        assert_eq!(
+            actual.cells[&(2, 2)][2],
+            Some([0, 346, 378][index]),
+            "lock continues through absent phase"
+        );
+        let mut expected = fields(&control[index]);
+        if index == 1 {
+            expected.cells.get_mut(&(2, 2)).unwrap()[1] = Some(-8_388_608);
+        }
+        assert_eq!(
+            output[index].to_bytes(),
+            field_bytes(&expected),
+            "all other bytes and following measured epoch unchanged"
+        );
+    }
+    let decode = |input: &[Rtcm3Frame]| {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(now);
+        input
+            .iter()
+            .map(|frame| {
+                let Rtcm3Output::Epoch(epoch) = decoder.decode_frame(frame).unwrap() else {
+                    panic!("one complete observation epoch per frame");
+                };
+                epoch
+            })
+            .collect::<Vec<_>>()
+    };
+    let original_epochs = decode(&before);
+    let changed_epochs = decode(&frames(&changed));
+    let control_epochs = decode(&control);
+    let output_epochs = decode(&frames(&bytes(&output)));
+    for index in 0..3 {
+        for (complete, revised) in [
+            (&original_epochs, &changed_epochs),
+            (&control_epochs, &output_epochs),
+        ] {
+            let mut expected = complete[index].clone();
+            let signal = expected
+                .satellites
+                .iter_mut()
+                .find(|sat| sat.satellite.to_string() == "G02")
+                .unwrap()
+                .signals
+                .iter_mut()
+                .find(|signal| signal.code == rtklib2_core::signal::Code::L1C)
+                .unwrap();
+            assert!(
+                signal.pseudorange.is_some() && signal.phase.is_some(),
+                "real source pseudorange and measured phase"
+            );
+            assert_eq!(signal.lli & 1, u8::from(index == 0), "first slip only");
+            if index == 1 {
+                signal.phase = None;
+            }
+            assert_eq!(
+                revised[index], expected,
+                "public readback preserves all observations except absent middle phase"
+            );
+        }
+    }
+}
+
+#[test]
 fn conversion_preserves_encoder_state() {
     for (list, oracle, second) in [
         ("1077", "7", 56.118627),

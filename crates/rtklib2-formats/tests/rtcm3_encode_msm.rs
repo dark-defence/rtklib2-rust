@@ -1,7 +1,9 @@
 //! MSM encoder against pinned C str2str/rnx2rtcm outputs. Source and commands:
 //! "MSM encoder reference runs" in `testdata/reference/commands.txt`.
 //!
-//! All ordered bytes, including masks, time, IODS, padding and CRC, must match.
+//! Ordered bytes, including masks, time, IODS, padding and CRC, match C except
+//! missing source phase under KD-RW11 of `rtklib2_formats::rtcm3::Rtcm3Encoder`.
+//! Named STR1 source cases change only fine phase and CRC; original C files stay.
 //! STR1 adapter uses source header slots; UBX uses retained decoder slots.
 //! Each assert message starts with id of its check; search id in this file to find check.
 
@@ -9,7 +11,7 @@ mod common;
 mod convbin;
 pub mod rtcm3_encoding;
 
-use rtcm3_encoding::{STR1, rinex_epochs, seed_str1_channels, ubx_epochs};
+use rtcm3_encoding::{STR1, check_str1_frame, rinex_epochs, seed_str1_channels, ubx_epochs};
 use rtklib2_formats::rtcm3::Rtcm3Encoder;
 
 #[test]
@@ -58,17 +60,33 @@ fn str1_frames_equal_c_rnx2rtcm() {
             encoder.set_observations(epoch.clone()).unwrap();
             encoder.set_issue_of_data_station((i + 1) as u8);
             for (j, base) in [1070, 1080, 1090, 1110, 1120].iter().enumerate() {
-                frames.extend(encoder.encode_msm(base + kind, j != 4).unwrap());
+                frames.extend(
+                    encoder
+                        .encode_msm(base + kind, j != 4)
+                        .unwrap()
+                        .into_iter()
+                        .map(|frame| (i, frame)),
+                );
             }
         }
         assert_eq!(frames.len(), expected.len(), "MR C count kind {kind}");
-        for (i, (actual, expected)) in frames.iter().zip(&expected).enumerate() {
-            assert_eq!(
-                actual.to_bytes(),
-                expected.to_bytes(),
-                "MR C bytes kind {kind} frame {i}"
+        let (mut changed_cells, mut changed_frames) = (0, 0);
+        for (i, ((epoch, actual), expected)) in frames.iter().zip(&expected).enumerate() {
+            let count = check_str1_frame(
+                actual,
+                expected,
+                *epoch,
+                &epochs[*epoch],
+                &format!("MR C bytes kind {kind} frame {i}"),
             );
+            changed_cells += count;
+            changed_frames += usize::from(count != 0);
         }
+        assert_eq!(
+            (changed_cells, changed_frames),
+            if kind == 1 { (0, 0) } else { (107, 81) },
+            "MR exact missing-source census kind {kind}"
+        );
     }
 }
 
@@ -521,13 +539,7 @@ fn source_slots_keep_history() {
     // phase residual 1000 m. C ROUND(1000/lambda_L2)*lambda_L2 is 1000.040823973607 m.
     // Fine phase MSM7 is -292. Code replacement keeps that original slot offset;
     // compact-index or code-keyed history gives a different phase.
-    let mut epoch = rule_epoch();
-    let mut extra = epoch.satellites[0].signals[0].clone();
-    extra.code = Code::L2P;
-    extra.source_slot = Some(6);
-    extra.phase = Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_227_600_000.0));
-    extra.lli = 3;
-    epoch.satellites[0].signals.push(extra);
+    let mut epoch = phase_offset_epoch();
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch.clone()).unwrap();
     let first = fields(&encoder.encode(1077, false).unwrap());
@@ -579,8 +591,8 @@ fn source_slots_keep_history() {
     encoder.set_observations(epoch.clone()).unwrap();
     assert_eq!(
         fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 23)][1],
-        Some(-7_163_527),
-        "MH C missing L still subtracts prior offset"
+        Some(-8_388_608),
+        "MH missing source phase stays invalid with retained offset"
     );
     epoch.time = epoch.time - 61.0;
     encoder.set_observations(epoch.clone()).unwrap();
@@ -596,19 +608,275 @@ fn source_slots_keep_history() {
         Some(0),
         "MH explicit slip resets cloned lock"
     );
+    epoch.time = epoch.time + 91.0;
+    epoch.satellites[0].signals[0].lli = 2;
+    epoch.satellites[0].signals[0].phase =
+        Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_176_450_000.0));
+    encoder.set_observations(epoch.clone()).unwrap();
+    independent.set_observations(epoch.clone()).unwrap();
     assert_eq!(
-        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 23)][1],
-        Some(-7_163_527),
-        "MH cloned encoder does not share changed phase state"
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 23)][1..4],
+        [Some(-292), Some(395), Some(1)],
+        "MH real phase proves original offset and lock retained after cloned reset"
+    );
+    assert_eq!(
+        fields(&independent.encode(1077, false).unwrap()).cells[&(1, 23)][1..4],
+        [Some(7_163_234), Some(396), Some(1)],
+        "MH real phase proves cloned offset reset without changing original"
     );
     let mut fresh = Rtcm3Encoder::new();
-    epoch.satellites[0].signals[0].lli = 2;
     fresh.set_observations(epoch).unwrap();
     assert_eq!(
-        fields(&fresh.encode(1077, false).unwrap()).cells[&(1, 23)][1],
-        Some(-8_388_608),
-        "MH new encoder resets offset"
+        fields(&fresh.encode(1077, false).unwrap()).cells[&(1, 23)][1..4],
+        [Some(7_163_234), Some(0), Some(1)],
+        "MH real phase proves new encoder has zero offset and fresh lock"
     );
+}
+
+/// MV checks missing contributors and retained history. L2 offset is 4095 whole
+/// cycles, 1000.040823973607 m; phase unit is RANGE_MS times 2^-29 or 2^-31
+/// (`src/rtcm3e.c:2094-2108,2305-2347`). Signed missing fields have only sign bit set.
+fn phase_offset_epoch() -> ObsEpoch {
+    let mut epoch = rule_epoch();
+    let mut extra = epoch.satellites[0].signals[0].clone();
+    extra.code = Code::L2P;
+    extra.source_slot = Some(6);
+    extra.phase = Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_227_600_000.0));
+    extra.lli = 3;
+    epoch.satellites[0].signals.push(extra);
+    epoch
+}
+
+fn check_missing_phase_with_offset(kinds: &[u16]) {
+    for &kind in kinds {
+        for absent in [
+            None,
+            Some(0.0),
+            Some(-0.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(f64::NEG_INFINITY),
+        ] {
+            for gap_slip in [false, true] {
+                let mut epoch = phase_offset_epoch();
+                let mut encoder = Rtcm3Encoder::new();
+                encoder.set_observations(epoch.clone()).unwrap();
+                let first = fields(&encoder.encode(1070 + kind, false).unwrap());
+                let initial = match kind {
+                    1 => None,
+                    2..=5 => Some(-73),
+                    _ => Some(-292),
+                };
+                assert_eq!(
+                    first.cells[&(1, 9)][1],
+                    initial,
+                    "MV initial nonzero offset kind {kind}"
+                );
+                let mut measured = encoder.clone();
+                epoch.time = epoch.time + 30.0;
+                epoch.satellites[0].signals[1].lli = 2 | u8::from(gap_slip);
+                measured.set_observations(epoch.clone()).unwrap();
+                let mut expected = fields(&measured.encode(1070 + kind, false).unwrap());
+                let invalid = match kind {
+                    1 => None,
+                    2..=5 => Some(-(1 << 21)),
+                    _ => Some(-(1 << 23)),
+                };
+                expected.cells.get_mut(&(1, 9)).unwrap()[1] = invalid;
+                epoch.satellites[0].signals[1].phase = absent;
+                encoder.set_observations(epoch.clone()).unwrap();
+                let frame = encoder.encode(1070 + kind, false).unwrap();
+                assert_eq!(
+                    fields(&frame).cells[&(1, 9)][1],
+                    invalid,
+                    "MV absent phase kind {kind}, slip {gap_slip}"
+                );
+                assert_eq!(
+                    frame.to_bytes(),
+                    rtcm3_encoding::field_bytes(&expected),
+                    "MV only missing phase and CRC change kind {kind}"
+                );
+                assert_eq!(
+                    encoder.encode_msm(1070 + kind, false).unwrap()[0].to_bytes(),
+                    frame.to_bytes(),
+                    "MV repeated public split call preserves absence"
+                );
+                epoch.time = epoch.time + 30.0;
+                epoch.satellites[0].signals[1].phase =
+                    phase_offset_epoch().satellites[0].signals[1].phase;
+                epoch.satellites[0].signals[1].lli = 2;
+                measured.set_observations(epoch.clone()).unwrap();
+                let mut expected = fields(&measured.encode(1077, false).unwrap());
+                expected.cells.get_mut(&(1, 9)).unwrap()[1] =
+                    Some(if gap_slip { 7_163_234 } else { -292 });
+                encoder.set_observations(epoch).unwrap();
+                let next = encoder.encode(1077, false).unwrap();
+                assert_eq!(
+                    fields(&next).cells[&(1, 9)][2],
+                    Some(if gap_slip { 346 } else { 378 }),
+                    "MV next measured lock kind {kind}"
+                );
+                assert_eq!(
+                    next.to_bytes(),
+                    rtcm3_encoding::field_bytes(&expected),
+                    "MV next real measurement proves offset retained or reset kind {kind}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_phase_with_offset_in_compact_msm() {
+    check_missing_phase_with_offset(&[2, 3, 4, 5]);
+}
+
+#[test]
+fn missing_phase_with_offset_in_extended_msm() {
+    check_missing_phase_with_offset(&[6, 7]);
+}
+
+#[test]
+fn missing_phase_in_msm_one_keeps_history_updates() {
+    check_missing_phase_with_offset(&[1]);
+    let mut epoch = phase_offset_epoch();
+    epoch.satellites[0].signals[1].phase =
+        Some((299_792.458 * 70.0 + 2000.0) / (299_792_458.0 / 1_227_600_000.0));
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    encoder.encode(1071, false).unwrap();
+    epoch.time = epoch.time + 30.0;
+    epoch.satellites[0].signals[1].phase = None;
+    epoch.satellites[0].signals[1].lli = 2;
+    encoder.set_observations(epoch.clone()).unwrap();
+    encoder.encode(1071, false).unwrap();
+    epoch.time = epoch.time + 30.0;
+    epoch.satellites[0].signals[1].phase = phase_offset_epoch().satellites[0].signals[1].phase;
+    encoder.set_observations(epoch).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 9)][1..4],
+        [Some(7_163_234), Some(346), Some(1)],
+        "MV missing MSM1 input resets offset above 1171 m and lock"
+    );
+}
+
+#[test]
+fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
+    let mut epoch = phase_offset_epoch();
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    encoder.encode(1077, false).unwrap();
+    epoch.time = epoch.time + 30.0;
+    let lambda = 299_792_458.0 / 1_227_600_000.0;
+    let rough = 299_792.458 * 70.0;
+    epoch.satellites[0].signals[1].phase = Some(rough / lambda);
+    epoch.satellites[0].signals[1].lli = 2;
+    assert_eq!(
+        epoch.satellites[0].signals[1].phase.unwrap() * lambda - rough,
+        0.0,
+        "MV real carrier has exact zero pre-offset residual"
+    );
+    encoder.set_observations(epoch.clone()).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 9)][1],
+        Some(-7_163_527),
+        "MV measured zero residual still subtracts retained offset"
+    );
+    let mut fresh = Rtcm3Encoder::new();
+    fresh.set_observations(epoch).unwrap();
+    assert_eq!(
+        fields(&fresh.encode(1077, false).unwrap()).cells[&(1, 9)][1],
+        Some(-8_388_608),
+        "MV measured final zero keeps existing sentinel"
+    );
+}
+
+#[test]
+fn absent_alias_cannot_replace_valid_phase_contributor() {
+    for missing_last in [true, false] {
+        let mut epoch = phase_offset_epoch();
+        let lambda = 299_792_458.0 / 1_227_600_000.0;
+        epoch.satellites[0].signals[0].code = Code::L2P;
+        epoch.satellites[0].signals[1].code = Code::L2Y;
+        let absent_slot = usize::from(missing_last);
+        let valid_slot = 1 - absent_slot;
+        epoch.satellites[0].signals[absent_slot].phase =
+            Some((299_792.458 * 70.0 + 1000.0) / lambda);
+        epoch.satellites[0].signals[absent_slot].lli = 3;
+        epoch.satellites[0].signals[valid_slot].phase = Some((299_792.458 * 70.0 + 10.0) / lambda);
+        epoch.satellites[0].signals[valid_slot].lli = 0;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_observations(epoch.clone()).unwrap();
+        encoder.encode(1077, false).unwrap();
+        epoch.time = epoch.time + 30.0;
+        epoch.satellites[0].signals[absent_slot].phase = None;
+        epoch.satellites[0].signals[absent_slot].lli = 2;
+        encoder.set_observations(epoch.clone()).unwrap();
+        let valid = fields(&encoder.encode(1077, false).unwrap());
+        assert_eq!(valid.cells.len(), 1, "MV aliases share one cell");
+        assert_eq!(
+            valid.cells[&(1, 9)][1],
+            Some(71_632),
+            "MV absent alias preserves actual phase in either source order"
+        );
+        epoch.satellites[0].signals[valid_slot].phase = None;
+        encoder.set_observations(epoch).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 9)][1],
+            Some(-8_388_608),
+            "MV aliases with no phase contributor stay invalid"
+        );
+    }
+}
+
+#[test]
+fn unavailable_carrier_keeps_missing_phase_and_reset_history() {
+    for gap_slip in [false, true] {
+        let mut epoch = rule_epoch();
+        let satellite = convbin::satellite(System::Glonass, 1);
+        epoch.satellites[0].satellite = satellite;
+        epoch.satellites[0].signals[0].phase =
+            Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_602_000_000.0));
+        epoch.satellites[0].signals[0].lli = 3;
+        let measured = epoch.satellites[0].signals[0].phase;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_channel(satellite, 0).unwrap();
+        encoder.set_observations(epoch.clone()).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1087, false).unwrap()).cells[&(1, 2)][1],
+            Some(-406),
+            "MV GLONASS measured offset"
+        );
+        encoder.set_glonass_channel(satellite, 7).unwrap();
+        epoch.time = epoch.time + 30.0;
+        epoch.satellites[0].signals[0].lli = 2 | u8::from(gap_slip);
+        encoder.set_observations(epoch.clone()).unwrap();
+        let gap = fields(&encoder.encode(1087, false).unwrap());
+        assert_eq!(
+            gap.satellites[&1][1],
+            Some(14),
+            "MV unavailable carrier keeps channel metadata"
+        );
+        assert_eq!(
+            gap.cells[&(1, 2)][1],
+            Some(-8_388_608),
+            "MV no wavelength cannot contribute phase"
+        );
+        encoder.set_glonass_channel(satellite, 0).unwrap();
+        epoch.time = epoch.time + 30.0;
+        epoch.satellites[0].signals[0].phase = measured;
+        epoch.satellites[0].signals[0].lli = 2;
+        encoder.set_observations(epoch).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1087, false).unwrap()).cells[&(1, 2)][1..4],
+            [
+                Some(if gap_slip { 7_163_234 } else { -406 }),
+                Some(if gap_slip { 346 } else { 378 }),
+                Some(1)
+            ],
+            "MV next real phase proves unavailable-carrier state retained or reset"
+        );
+    }
 }
 
 #[test]
@@ -1100,21 +1368,31 @@ fn str1_caller_float_fields_equal_c() {
     let mut encoder = history_encoder();
     seed_str1_channels(&mut encoder);
     let mut index = 0;
-    for (i, epoch) in epochs.into_iter().enumerate() {
-        encoder.set_observations(epoch).unwrap();
+    let (mut changed_cells, mut changed_frames) = (0, 0);
+    for (i, epoch) in epochs.iter().enumerate() {
+        encoder.set_observations(epoch.clone()).unwrap();
         encoder.set_issue_of_data_station((i + 1) as u8);
         for (j, number) in [1077, 1087, 1097, 1117, 1127].into_iter().enumerate() {
             for actual in encoder.encode_msm(number, j != 4).unwrap() {
-                assert_eq!(
-                    actual.to_bytes(),
-                    expected[index].to_bytes(),
-                    "MF C bytes with public f64 caller D/SNR frame {index}"
+                let count = check_str1_frame(
+                    &actual,
+                    &expected[index],
+                    i,
+                    epoch,
+                    &format!("MF C bytes with public f64 caller D/SNR frame {index}"),
                 );
+                changed_cells += count;
+                changed_frames += usize::from(count != 0);
                 index += 1;
             }
         }
     }
     assert_eq!(index, expected.len(), "MF all C float-input frames");
+    assert_eq!(
+        (changed_cells, changed_frames),
+        (107, 81),
+        "MF exact missing-source census with f64 D/SNR"
+    );
     println!("MF source float conversions {changed}; C frames {index}");
 }
 
