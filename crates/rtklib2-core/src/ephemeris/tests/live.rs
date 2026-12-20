@@ -409,3 +409,145 @@ fn full_history_stops_before_epochs_and_on_future_uploads() {
     }
 }
 
+#[test]
+fn indexes_follow_source_order_and_owned_clone_mutators() {
+    let base = week_time(0.0);
+    let mut live = LiveNavigation::new();
+    let mut full = Navigation::new(Vec::new(), None);
+    for id in 0..5 {
+        for satellite in [gps(2), gps(1), glo(1)] {
+            upload(
+                &mut live,
+                &mut full,
+                satellite,
+                id,
+                base + f64::from(id),
+                base + f64::from(id),
+            );
+        }
+    }
+    live.replace_sbas([
+        sbas_plain(120, 1, base + 1.0, base),
+        sbas_plain(120, 2, base - 1.0, base),
+    ])
+    .unwrap();
+    full.replace_sbas(live.navigation().sbas_ephemerides().to_vec());
+    let view = live.navigation();
+    assert_eq!(view, &full);
+    assert!(full.index.is_none());
+    assert_eq!(view.kepler_records(gps(1)).count(), 5);
+    assert!(
+        view.kepler_records(gps(1))
+            .all(|record| record.satellite == gps(1))
+    );
+    assert_eq!(view.glonass_records(glo(1)).count(), 5);
+    assert_eq!(view.ephemerides.capacity(), view.ephemerides.len());
+    assert_eq!(view.glonass.capacity(), view.glonass.len());
+    let index = view.index.as_ref().unwrap();
+    assert_eq!(index.ephemerides.capacity(), view.ephemerides.len());
+    assert_eq!(index.glonass.capacity(), view.glonass.len());
+    let pointer = index.ephemerides.as_ptr();
+    live.set_epoch(base + 1.0, [gps(1)]).unwrap();
+    live.set_epoch(base, [gps(1)]).unwrap();
+    assert_eq!(
+        live.navigation()
+            .index
+            .as_ref()
+            .unwrap()
+            .ephemerides
+            .as_ptr(),
+        pointer
+    );
+    let mutations: [fn(&mut Navigation); 7] = [
+        |nav| nav.insert(plain(3, 0, week_time(0.0), week_time(0.0))),
+        |nav| nav.insert_glonass(glonass_plain(2, 0, week_time(0.0), week_time(0.0))),
+        |nav| nav.insert_sbas(sbas_plain(121, 3, week_time(0.0), week_time(0.0))),
+        |nav| nav.replace_sbas(vec![sbas_plain(122, 4, week_time(0.0), week_time(0.0))]),
+        |nav| {
+            nav.replace_ephemerides(vec![
+                plain(3, 2, week_time(2.0), week_time(0.0)),
+                plain(3, 1, week_time(0.0), week_time(0.0)),
+            ])
+        },
+        |nav| {
+            nav.merge(Navigation::new(
+                vec![plain(4, 0, week_time(0.0), week_time(0.0))],
+                Some(Klobuchar::DEFAULT),
+            ))
+        },
+        |nav| {
+            let mut other = Navigation::new(Vec::new(), None);
+            other.insert_sbas(sbas_plain(121, 0, week_time(0.0), week_time(0.0)));
+            nav.merge(other);
+        },
+    ];
+    for mutate in mutations {
+        let mut got = live.navigation().clone();
+        let mut want = full.clone();
+        mutate(&mut got);
+        mutate(&mut want);
+        assert_eq!(got, want);
+        assert!(got.index.is_none());
+        for satellite in [
+            gps(1),
+            gps(3),
+            gps(4),
+            glo(1),
+            glo(2),
+            sat_of("S20"),
+            sat_of("S21"),
+            sat_of("S22"),
+        ] {
+            assert_eq!(
+                state_bits(got.satellite_state(satellite, base + 1.0, 2.0e7)),
+                state_bits(want.satellite_state(satellite, base + 1.0, 2.0e7))
+            );
+        }
+        got.insert(plain(5, 0, base, base));
+        want.insert(plain(5, 0, base, base));
+        assert_eq!(got, want);
+    }
+}
+
+#[test]
+fn sbas_order_capacity_and_klobuchar_replacement_stay_bounded() {
+    let base = week_time(0.0);
+    let mut live = LiveNavigation::new();
+    let mut input = Vec::with_capacity(1 << 10);
+    input.push(sbas_plain(120, 1, base + 1.0, base));
+    input.push(sbas_plain(120, 2, base - 1.0, base));
+    live.replace_sbas(input).unwrap();
+    assert_eq!(
+        live.navigation()
+            .select_sbas(sat_of("S20"), base)
+            .unwrap()
+            .af0,
+        2.0
+    );
+    assert_eq!(live.navigation().sbas.capacity(), 2);
+    let all: Vec<_> = (120..=158)
+        .flat_map(|prn| {
+            [
+                sbas_plain(prn, 1, base, base),
+                sbas_plain(prn, 2, base, base),
+            ]
+        })
+        .collect();
+    live.replace_sbas(all.clone()).unwrap();
+    assert_eq!(live.navigation().sbas_ephemerides(), all);
+    assert_eq!(live.navigation().sbas.capacity(), 78);
+    let mut values = Klobuchar::DEFAULT;
+    live.set_klobuchar(values).unwrap();
+    values.alpha[0] = 0.0;
+    live.set_klobuchar(values).unwrap();
+    assert_eq!(live.navigation().klobuchar(), Some(&values));
+    let before = live.navigation().clone();
+    assert_eq!(
+        live.replace_sbas((0..3).map(|id| sbas_plain(120, id, base, base))),
+        Err(LiveNavigationError::HistoryFull {
+            satellite: sat_of("S20")
+        })
+    );
+    assert_eq!(live.navigation(), &before);
+}
+
