@@ -45,6 +45,7 @@ use super::residuals::{ZeroDifference, nonzero, zero_difference};
 use super::slip::{DTTOL, LLI_SLIP, slot_flag, state_frequencies};
 use super::state::ObsRecord;
 use super::{Receiver, RtkOptions};
+use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
 use crate::time::Time;
@@ -86,7 +87,7 @@ pub(super) struct BaseInterpolation<'a> {
     /// The records of the current base epoch.
     pub(super) base_records: &'a [ObsRecord],
     /// The base position (C `rtk->rb`).
-    pub(super) base_position: &'a [f64; 3],
+    pub(super) base_position: &'a EcefPosition,
     /// The options (C `rtk->opt`): the maximum age, the frequencies, the models.
     pub(super) options: &'a RtkOptions,
     /// The navigation data.
@@ -352,7 +353,7 @@ mod tests {
                     rover_time: at(0.0),
                     base: &base,
                     base_records: &records,
-                    base_position: &self.position,
+                    base_position: &EcefPosition::from_raw(self.position),
                     options: &self.options,
                     nav: &nav,
                 },
@@ -440,7 +441,7 @@ mod tests {
                     rover_time: at(rover),
                     base: &epoch,
                     base_records: &records,
-                    base_position: &BASE,
+                    base_position: &EcefPosition::from_raw(BASE),
                     options: &options,
                     nav: &nav,
                 },

@@ -130,6 +130,7 @@
 //! Solve each rover epoch against the base epoch of the same time:
 //!
 //! ```no_run
+//! use rtklib2::coord::EcefPosition;
 //! use rtklib2::rinex::{read_nav_file, read_obs_file};
 //! use rtklib2::rtk::{Rtk, RtkOptions};
 //!
@@ -138,7 +139,7 @@
 //!     let base = read_obs_file("base.05o")?;
 //!     let nav = read_nav_file("brdc.05n")?;
 //!     // The ECEF position of the base antenna (m).
-//!     let base_position = [-3_978_242.4348, 3_382_841.1715, 3_649_902.7667];
+//!     let base_position = EcefPosition::from_raw([-3_978_242.4348, 3_382_841.1715, 3_649_902.7667]);
 //!
 //!     // One engine for the whole run: it keeps its states from epoch to epoch.
 //!     let mut rtk = Rtk::new(RtkOptions::default())?;

@@ -1577,7 +1577,12 @@ fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     let (run, options) = kinematic_options();
     let mut rtk = Rtk::new(options).expect("valid options");
     let base = run.base_epoch(0).expect("a base epoch");
-    let result = rtk.solve(&run.rover[0], base, &[0.0; 3], &run.nav);
+    let result = rtk.solve(
+        &run.rover[0],
+        base,
+        &EcefPosition::from_raw([0.0; 3]),
+        &run.nav,
+    );
     assert_eq!(result, Err(Error::BasePositionUnknown));
     assert_eq!(rtk.events(), [RtkEvent::BasePositionError]);
     assert!(rtk.double_differences().is_empty());
@@ -1607,7 +1612,10 @@ fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     let failed = RtkEvent::PointPositionFailed { error };
     assert_eq!(rtk.events(), [failed, RtkEvent::RoverPositionError]);
     let states = rtk.states();
-    assert_eq!(states.position, Some([0.0; 3]));
+    assert_eq!(
+        states.position.map(EcefPosition::into_array),
+        Some([0.0; 3])
+    );
     assert_eq!(states.velocity, Some([0.0; 3]));
     assert_eq!(states.acceleration, Some([1e-6; 3])); // C 501
     assert!(rtk.double_differences().is_empty());
@@ -1761,7 +1769,11 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
         ];
         assert_eq!(solution.covariance, diagonal, "{context}");
         assert_eq!(solution.satellites, single.satellites, "{context}");
-        assert_eq!(rtk.states().position, Some(solution.position), "{context}");
+        assert_eq!(
+            rtk.states().position.map(EcefPosition::into_array),
+            Some(solution.position),
+            "{context}"
+        );
     }
 }
 

@@ -161,7 +161,7 @@ pub struct RtkRun {
     /// The navigation data.
     pub nav: Navigation,
     /// The base position (ECEF, m): `ant2-pos1` to `ant2-pos3`.
-    pub base_position: [f64; 3],
+    pub base_position: EcefPosition,
     /// The index in `base` of the base epoch of each rover epoch (see [`pair_base_epochs`]).
     pub pairs: Vec<Option<usize>>,
 }
@@ -208,11 +208,11 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
             .parse()
             .unwrap_or_else(|_| panic!("{key} of {run} is not a number"))
     };
-    let base_position = [
+    let base_position = EcefPosition::from_raw([
         coordinate("ant2-pos1"),
         coordinate("ant2-pos2"),
         coordinate("ant2-pos3"),
-    ];
+    ]);
     let mask: u32 = conf_value(&conf, "pos1-navsys")
         .trim()
         .parse()
@@ -393,7 +393,7 @@ pub fn assert_status_views(
     // a: the identities of the float solution
     if solution.status != SolutionStatus::Single {
         assert_eq!(
-            states.position,
+            states.position.map(EcefPosition::into_array),
             Some(solution.position),
             "{context}epoch {index}"
         );
@@ -417,7 +417,7 @@ pub fn assert_status_views(
     }
     // b: `$POS`
     let position = states.position.expect("a position");
-    for (value, wanted) in position.iter().zip(&c.position) {
+    for (value, wanted) in position.as_array().iter().zip(&c.position) {
         let difference = (value - wanted).abs();
         assert_within(place, "$POS", difference, STAT_POSITION_BOUND, largest);
     }

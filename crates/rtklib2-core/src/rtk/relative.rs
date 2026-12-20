@@ -31,6 +31,7 @@ use super::{
     BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, Rtk,
     RtkEvent, RtkOptions,
 };
+use crate::coord::EcefPosition;
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
 use crate::geometry::sqrt_or_zero;
@@ -247,7 +248,7 @@ pub(super) fn solve(
     rtk: &mut Rtk,
     rover: &ObsEpoch,
     base: &ObsEpoch,
-    base_position: &[f64; 3],
+    base_position: &EcefPosition,
     nav: &Navigation,
 ) -> Result<Solution, Error> {
     rtk.events.clear();
@@ -268,7 +269,9 @@ pub(super) fn solve(
     // the records; the pseudorange of a transmission time is one of them. The base epochs that
     // the interpolation keeps are copies of `base` of their calls, so a later call reads from
     // them only values that this check has read.
-    if !obs.iter().all(ObsRecord::is_finite) || !base_position.iter().all(|v| v.is_finite()) {
+    if !obs.iter().all(ObsRecord::is_finite)
+        || !base_position.as_array().iter().all(|v| v.is_finite())
+    {
         rtk.events.push(RtkEvent::NotFinite);
         return Err(Error::NotFinite);
     }
@@ -297,7 +300,7 @@ fn solve_epoch(
     (rover, base): (&ObsEpoch, &ObsEpoch),
     obs: &[ObsRecord],
     rover_count: usize,
-    base_position: &[f64; 3],
+    base_position: &EcefPosition,
     nav: &Navigation,
 ) -> Result<Solution, Error> {
     let previous = rtk.solution.time; // 2369
@@ -471,7 +474,7 @@ fn relative_position(
     (rover, base): (&ObsEpoch, &ObsEpoch),
     obs: &[ObsRecord],
     rover_count: usize,
-    base_position: &[f64; 3],
+    base_position: &EcefPosition,
     nav: &Navigation,
 ) -> Result<(), Error> {
     let Rtk {
@@ -587,7 +590,7 @@ fn relative_position(
             Receiver::Rover,
             rover_records,
             &rover_states,
-            &position(&xp),
+            &EcefPosition::from_raw(position(&xp)),
             options,
             nav,
         ) {
@@ -649,7 +652,7 @@ fn relative_position(
             Receiver::Rover,
             rover_records,
             &rover_states,
-            &position(&xp),
+            &EcefPosition::from_raw(position(&xp)),
             options,
             nav,
         )
@@ -868,10 +871,20 @@ mod tests {
         let galileo_epoch = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
         let nav = empty_nav();
         // a call that leaves events: the single point position fails, the base has no record
-        let result = rtk.solve(&gps_epoch, &galileo_epoch, &BASE, &nav);
+        let result = rtk.solve(
+            &gps_epoch,
+            &galileo_epoch,
+            &EcefPosition::from_raw(BASE),
+            &nav,
+        );
         assert_eq!(result, Err(Error::NoBaseObservations));
         assert!(!rtk.events().is_empty());
-        let result = rtk.solve(&galileo_epoch, &gps_epoch, &BASE, &nav);
+        let result = rtk.solve(
+            &galileo_epoch,
+            &gps_epoch,
+            &EcefPosition::from_raw(BASE),
+            &nav,
+        );
         assert_eq!(result, Err(Error::NoObservations));
         assert!(rtk.events().is_empty());
     }
@@ -882,7 +895,7 @@ mod tests {
     fn a_rover_epoch_without_any_record_gives_no_observations() {
         let mut rtk = Rtk::new(gps_only()).unwrap();
         let empty = epoch(start(), Vec::new());
-        let result = rtk.solve(&empty, &empty, &BASE, &empty_nav());
+        let result = rtk.solve(&empty, &empty, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::NoObservations));
         assert!(rtk.events().is_empty());
     }
@@ -896,7 +909,7 @@ mod tests {
         let mut rtk = Rtk::new(gps_only()).unwrap();
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::NoBaseObservations));
         let events = rtk.events();
         assert_eq!(events.len(), 2);
@@ -949,7 +962,7 @@ mod tests {
         rtk.solution.raim_excluded = Some(sat(System::Gps, 7));
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::NoBaseObservations));
         assert_eq!(rtk.solution.raim_excluded, None);
     }
@@ -965,7 +978,7 @@ mod tests {
         rtk.states.init(StateKey::Position(0), 1.0, -1.0);
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::NoBaseObservations));
         assert_eq!(rtk.events(), [RtkEvent::NoBaseObservations]);
         assert_eq!(rtk.solution.time, Some(rover.time));
@@ -982,7 +995,7 @@ mod tests {
         let mut rtk = Rtk::new(options).unwrap();
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), Vec::new());
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::TooFewSatellites { used: 0 }));
         assert_eq!(rtk.events().len(), 1);
         assert!(matches!(
@@ -1012,7 +1025,7 @@ mod tests {
             ..gps_only()
         };
         let mut rtk = Rtk::new(options).unwrap();
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::NoCommonSatellites));
         assert_eq!(rtk.events().last(), Some(&RtkEvent::NoCommonSatellite));
         assert!(
@@ -1026,7 +1039,7 @@ mod tests {
             ..gps_only()
         };
         let mut rtk = Rtk::new(options).unwrap();
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::AgeOfDifferential { age }));
         assert_eq!(
             rtk.events().last(),
@@ -1047,7 +1060,7 @@ mod tests {
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let mut rtk = Rtk::new(options).unwrap();
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::TooFewSatellites { used: 0 }));
         assert!(rtk.base_epochs.latest.is_none());
         assert!(rtk.base_epochs.previous.is_none());
@@ -1066,10 +1079,15 @@ mod tests {
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let empty = epoch(start(), Vec::new());
-        let result = rtk.solve(&rover, &empty, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &empty, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_eq!(result, Err(Error::NoBaseObservations));
         assert!(rtk.base_epochs.latest.is_none());
-        let result = rtk.solve(&rover, &base, &[0.0; 3], &empty_nav());
+        let result = rtk.solve(
+            &rover,
+            &base,
+            &EcefPosition::from_raw([0.0; 3]),
+            &empty_nav(),
+        );
         assert_eq!(result, Err(Error::BasePositionUnknown));
         assert!(rtk.base_epochs.latest.is_none());
         assert!(rtk.base_epochs.previous.is_none());
@@ -1096,7 +1114,10 @@ mod tests {
             let rover = epoch(start(), records());
             let base = epoch(start() + 20.0, records());
             let age = Err(Error::AgeOfDifferential { age: -20.0 });
-            assert_eq!(rtk.solve(&rover, &base, &BASE, &empty_nav()), age);
+            assert_eq!(
+                rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav()),
+                age
+            );
             let latest = rtk
                 .base_epochs
                 .latest
@@ -1105,7 +1126,7 @@ mod tests {
             assert_eq!(latest, interpolate_base.then(|| start() + 20.0));
             let rover = epoch(start() + 30.0, records());
             let base = epoch(start() + 50.0, records());
-            let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+            let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
             if interpolate_base {
                 assert_eq!(result, Err(Error::NoCommonSatellites));
                 assert_eq!(f64::from(rtk.solution.age), 10.0);
@@ -1255,7 +1276,12 @@ mod tests {
             let mut base = rover.clone();
             let mut position = BASE;
             change(&mut rover, &mut base, &mut position);
-            let result = rtk.solve(&rover, &base, &position, &empty_nav());
+            let result = rtk.solve(
+                &rover,
+                &base,
+                &EcefPosition::from_raw(position),
+                &empty_nav(),
+            );
             assert_refused(&rtk, &before, result);
         }
     }
@@ -1271,7 +1297,7 @@ mod tests {
             start(),
             alloc::vec![full_record(sat(System::Gps, 3)), galileo],
         );
-        let result = rtk.solve(&rover, &rover, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &rover, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_ne!(result, Err(Error::NotFinite));
         assert!(!rtk.events().contains(&RtkEvent::NotFinite));
     }
@@ -1319,7 +1345,7 @@ mod tests {
             with_e05.satellites.push(e05_with_band_8(None, bad));
             for (rover, base) in [(&g03, &with_e05), (&with_e05, &g03)] {
                 let mut rtk = used_engine(options.clone());
-                let result = rtk.solve(rover, base, &BASE, &empty_nav());
+                let result = rtk.solve(rover, base, &EcefPosition::from_raw(BASE), &empty_nav());
                 assert_ne!(result, Err(Error::NotFinite));
                 assert!(!rtk.events().contains(&RtkEvent::NotFinite));
             }
@@ -1338,7 +1364,7 @@ mod tests {
                 e05_with_band_8(Some(2.0e7), f64::NAN),
             ]),
         );
-        let result = rtk.solve(&rover, &rover, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &rover, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_ne!(result, Err(Error::NotFinite));
         assert!(!rtk.events().contains(&RtkEvent::NotFinite));
     }
@@ -1353,7 +1379,7 @@ mod tests {
         let before = rtk.clone();
         let rover = epoch(start(), alloc::vec![record(sat(System::Gps, 3), 2.0e7)]);
         let base = epoch(start(), alloc::vec![record(sat(System::Galileo, 5), 2.0e7)]);
-        let result = rtk.solve(&rover, &base, &BASE, &empty_nav());
+        let result = rtk.solve(&rover, &base, &EcefPosition::from_raw(BASE), &empty_nav());
         assert_refused(&rtk, &before, result);
         assert_eq!(rtk.solution.time, None);
     }

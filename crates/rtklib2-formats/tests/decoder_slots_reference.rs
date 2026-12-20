@@ -5,6 +5,7 @@ mod common;
 pub mod rtcm3_encoding;
 
 use rtcm3_encoding::choice_input;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::signal::Code;
 use rtklib2_formats::rtcm3::Rtcm3Output;
@@ -303,7 +304,8 @@ fn decoder_full_and_primary_epochs_give_identical_spp() {
 fn decoder_rtcm_epochs_reach_rover_base_rtk() {
     use rtklib2_core::rtk::{Rtk, RtkOptions};
     let nav = common::gmsd7_navigation();
-    let base_position = [-3607663.3754, 4147857.5879, 3223732.0526]; // Recorded C native header.
+    // Recorded C native header.
+    let base_position = EcefPosition::from_raw([-3607663.3754, 4147857.5879, 3223732.0526]);
     for text in ["", "-GL2X -RL1P", "-GL1W"] {
         let mut options = RtkOptions::default();
         options.systems = rtk_harness::navsys_systems(61);

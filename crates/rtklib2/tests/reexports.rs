@@ -193,6 +193,42 @@ fn header_and_station_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError
 }
 
 #[test]
+fn rtk_position_types_are_public() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::ephemeris::Navigation;
+    use rtklib2::obs::ObsEpoch;
+    use rtklib2::rtk::{Rtk, RtkOptions};
+
+    let mut rtk = Rtk::new(RtkOptions::default())?;
+    let mut states = rtk.states();
+    let position: Option<EcefPosition> = states.position;
+    assert!(position.is_none());
+    states.position = Some(EcefPosition::from_raw(
+        RAW_POSITION_BITS.map(f64::from_bits),
+    ));
+    assert_eq!(
+        states
+            .position
+            .expect("assigned position")
+            .into_array()
+            .map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    let epoch = ObsEpoch {
+        time: rtklib2::time::Time::from_parts(0, 0.0)?,
+        satellites: Vec::new(),
+        code_selection: None,
+    };
+    let navigation = Navigation::new(Vec::new(), None);
+    let base_position = EcefPosition::from_raw([0.0; 3]);
+    assert_eq!(
+        rtk.solve(&epoch, &epoch, &base_position, &navigation),
+        Err(rtklib2::CoreError::NoObservations)
+    );
+    Ok(())
+}
+
+#[test]
 fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     rtklib2::convert::options::InputFormat::Ubx.check_receiver_options("-MULTICODE")?;
     let mut values = rtklib2::keywords::KeywordValues::default();
