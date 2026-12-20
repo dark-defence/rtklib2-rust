@@ -1,7 +1,9 @@
 """Build and check temporary desktop archives. Python 3 standard library only."""
 
 import gzip
+import argparse
 import copy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
@@ -301,7 +303,8 @@ def font_notices(data):
             text = raw.decode("utf-16-be" if platform in (0, 3) else "mac_roman")
             notices.append(dict(name_id=name, platform=platform, encoding=encoding,
                                 language=language, text=text))
-    return json_bytes(notices)
+    return "\n\n".join(f"Name {item['name_id']}, platform {item['platform']}, encoding {item['encoding']}, "
+                       f"language {item['language']}:\n{item['text']}" for item in notices).encode()
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -309,7 +312,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("unexpected notice redirect")
 
 
-def upstream_notice(pin, cache):
+def upstream_notice(pin, cache, offline=False):
     # URLs come only from the checked-in catalog, never from a crate manifest.
     require(re.fullmatch(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/"
                          r"[A-Za-z0-9_-]+/[a-f0-9]{40}/LICENSE[.A-Za-z0-9_-]*", pin["url"]),
@@ -319,32 +322,39 @@ def upstream_notice(pin, cache):
     if file.exists():
         data = checked(regular_bytes(file), pin)
     else:
+        require(not offline, "offline notice text is not cached")
         opener = urllib.request.build_opener(NoRedirect())
         with opener.open(pin["url"], timeout=30) as response:
             require(response.url == pin["url"], "notice origin differs")
             data = checked(response.read(pin["bytes"] + 1), pin)
     blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     require(blob == pin["git_blob"], "upstream Git blob differs")
-    file.write_bytes(data)
+    if not file.exists():
+        file.write_bytes(data)
     return data
 
 
-def dependency_notices(package, pin, material, features, gui, catalog, cache, target=None, program=None):
+def dependency_notices(package, pin, material, features, gui, catalog, cache, target=None, program=None, offline=False):
     payload, sources, assets, protocols = {}, [], [], []
     terms = [record for record in pin["files"] if record["kind"] == "blur-terms"]
     if pin["package"] == "wayland-protocols-plasma@0.3.12":
         require(len(terms) == 1 and terms[0]["bytes"] == 25906, "missing KDE blur terms")
         checked(material[terms[0]["path"]], terms[0])
 
-    def add(data, origin, destination=None):
+    def add(data, origin, destination=None, purpose="source notice"):
         require(data.strip(), "empty required notice")
         destination = destination or f"notices/{sha256(data)}.txt"
         payload[destination] = data
-        sources.append(dict(origin=origin, file=destination, bytes=len(data), sha256=sha256(data)))
+        sources.append(dict(origin=origin, file=destination, bytes=len(data), sha256=sha256(data), purpose=purpose))
 
     for key in pin["upstream"]:
         upstream = catalog["upstream"][key]
-        add(upstream_notice(upstream, cache), upstream["url"])
+        purpose = "package license"
+        if key.startswith("AccessKit/") and not pin["package"].startswith("accesskit"):
+            purpose = "full MIT terms for package license guide or manifest"
+        if key.startswith("rust-windowing/gl-rs/"):
+            purpose = "full Apache-2.0 terms"
+        add(upstream_notice(upstream, cache, offline), upstream["url"], purpose=purpose)
     blur = False
     for record in pin["files"]:
         if record.get("feature") and record["feature"] not in features:
@@ -362,7 +372,7 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
             if kind == "font":
                 notice = font_notices(data)
                 require(sha256(notice) == record["notice_sha256"], "font notice differs")
-                if json.loads(notice):
+                if notice:
                     add(notice, origin + " name table")
                 else:
                     require(name == "fonts/egui-icons.ttf" and "fonts/egui-icons.txt" in material,
@@ -508,6 +518,23 @@ def check_relink_lock(original, changed):
     require(expected == after, "relink changed more than Plasma source identity")
 
 
+def replacement_lock(original):
+    parts = original.split(b"\n[[package]]\n")
+    found = 0
+    for i, block in enumerate(parts[1:], 1):
+        package = tomllib.loads((b"[[package]]\n" + block).decode())["package"][0]
+        if package["name"] == "wayland-protocols-plasma":
+            found += 1
+            lines = block.splitlines(keepends=True)
+            removed = [line for line in lines if line.startswith((b"source = ", b"checksum = "))]
+            require(len(removed) == 2, "wrong original Plasma lock block")
+            parts[i] = b"".join(line for line in lines if line not in removed)
+    require(found == 1, "missing unique Plasma lock block")
+    changed = b"\n[[package]]\n".join(parts)
+    check_relink_lock(original, changed)
+    return changed
+
+
 def kde_interfaces(data):
     names = {name[:-1].decode() for name in re.findall(rb"(?:org_kde_|kde_)[a-z0-9_]+\0", data)}
     require(names == {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}, "unexpected KDE binary interfaces")
@@ -523,10 +550,8 @@ def clean_relink(scratch, head, target, first, catalog, checksums):
     package = first["packages"]["wayland-protocols-plasma@0.3.12"]
     dependency = source / "local-deps" / "wayland-protocols-plasma"
     shutil.copytree(Path(package["manifest_path"]).parent, dependency)
-    command(["cargo", "+stable", *patch_flags(dependency), "update", "--offline", "-p",
-             "wayland-protocols-plasma", "--precise", "0.3.12"], cwd=source)
-    changed = regular_bytes(source / "Cargo.lock")
-    check_relink_lock(original, changed)
+    changed = replacement_lock(original)
+    (source / "Cargo.lock").write_bytes(changed)
     build = scratch / "relink-build"
     build.mkdir()
     second = build_program("rtklib2-gui", "rtklib2-gui", target, build, catalog, checksums, offline=True,
@@ -578,3 +603,58 @@ def distribute(output, target, report, notices, programs):
     require({p.name for p in output.iterdir()} == {file.name, file.name + ".sha256", "verification.json"},
             "unexpected desktop output file")
     return verification
+
+
+def rebuild_text(head, release, target):
+    return f"""Linux GUI source and relink
+
+Project source: https://github.com/dark-defence/rtklib2-rust/tree/{head}
+Project terms: LICENSE in this archive and that source revision.
+KDE blur input: notices/kde-blur.xml, unchanged. LGPL-2.1-or-later.
+Original attribution and full terms: notices.json and its listed files.
+Input origin: https://github.com/KDE/plasma-wayland-protocols/blob/3d8327f5c8727702c5b14730c32d70b30e2ae106/src/protocols/blur.xml
+Binding package: wayland-protocols-plasma 0.3.12. All versions: Cargo.lock.
+Inspect, change, rebuild and relink this material. Debugging such changes is allowed.
+
+Use a private source checkout. Keep the downloaded program unchanged.
+Install Git, Rust and the native Linux build libraries used by eframe.
+Then run in a shell:
+
+git clone https://github.com/dark-defence/rtklib2-rust
+cd rtklib2-rust
+git checkout --detach {head}
+rustup toolchain install {release} --profile minimal
+cargo +{release} fetch --locked --target {target}
+cargo +{release} build --locked --release --target {target} -p rtklib2-gui
+cargo +{release} metadata --locked --offline --format-version 1 --filter-platform {target} > metadata.json
+python3 - <<'PY'
+import json, pathlib, shutil
+packages = json.loads(pathlib.Path('metadata.json').read_text())['packages']
+package = next(p for p in packages if p['name'] == 'wayland-protocols-plasma' and p['version'] == '0.3.12')
+shutil.copytree(pathlib.Path(package['manifest_path']).parent, 'local-deps/wayland-protocols-plasma')
+PY
+
+Change local-deps/wayland-protocols-plasma/plasma-wayland-protocols/src/protocols/blur.xml
+as needed. Keep its original terms and mark your changes.
+The next step removes only that package's registry source and checksum from the
+private lock file. No dependency resolver runs without --locked. Review its diff:
+
+python3 - <<'PY'
+import pathlib, sys
+sys.path.insert(0, '.github')
+from desktop import replacement_lock
+file = pathlib.Path('Cargo.lock')
+file.write_bytes(replacement_lock(file.read_bytes()))
+PY
+git diff -- Cargo.lock
+
+Only the source and checksum lines of wayland-protocols-plasma should leave the
+lock file. Names, versions, features and all other packages must stay the same.
+Use a fresh output folder to compile and relink the changed source:
+
+CARGO_TARGET_DIR=relink-target cargo +{release} --config 'patch.crates-io.wayland-protocols-plasma.path="local-deps/wayland-protocols-plasma"' build --locked --offline --release --target {target} -p rtklib2-gui
+./relink-target/{target}/release/rtklib2-gui --version
+
+Run without --version on a Linux desktop to open the GUI. No receiver needed.
+No additional restriction on inspection, change, debugging or relinking applies.
+""".encode()

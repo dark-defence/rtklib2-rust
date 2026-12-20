@@ -169,6 +169,19 @@ class ProgramTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_font_terms_stay_full_readable_text(self):
+        text = "Copyright fixture\nFull terms and warranty."
+        encoded = text.encode("utf-16-be")
+        table = struct.pack(">HHHHHHHHH", 0, 1, 18, 3, 1, 1033, 13, len(encoded), 0) + encoded
+        data = bytearray(28)
+        struct.pack_into(">H", data, 4, 1)
+        struct.pack_into(">4sIII", data, 12, b"name", 0, 28, len(table))
+        notice = desktop.font_notices(data + table)
+        self.assertIn(text.encode(), notice)
+        self.assertNotIn(b"\\n", notice)
+        with self.assertRaises((ValueError, struct.error)):
+            desktop.font_notices(data)
+
     def test_hpnd_exception_scope_and_body(self):
         xml = b'<protocol><copyright>Permission fixture</copyright><interface name="example"/></protocol>'
         pin = dict(package="wayland-protocols@0.32.13", checksum="checksum", license="MIT", selected="MIT",
@@ -193,6 +206,7 @@ class SourceTests(unittest.TestCase):
                   f'source = "{source}"\nchecksum = "hash"\n').encode()
         after = b'version = 4\n[[package]]\nname = "wayland-protocols-plasma"\nversion = "0.3.12"\n'
         desktop.check_relink_lock(before, after)
+        self.assertEqual(desktop.replacement_lock(before), after)
         for bad in [before, after.replace(b'0.3.12', b'0.3.13'), after.replace(b'version = 4', b'version = 5')]:
             with self.assertRaises(ValueError):
                 desktop.check_relink_lock(before, bad)
