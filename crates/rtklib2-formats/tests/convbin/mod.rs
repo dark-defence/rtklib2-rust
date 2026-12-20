@@ -3999,7 +3999,7 @@ pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static
             return Some((line, "approximate position does not parse"));
         };
         let bound = POSITION_BOUND + APPROX_PRINT_SLACK;
-        if p.iter().zip(&q).any(|(x, y)| (x - y).abs() > bound) {
+        if !p.iter().zip(&q).all(|(x, y)| (x - y).abs() <= bound) {
             return Some((line, "approximate position differs"));
         }
     }
