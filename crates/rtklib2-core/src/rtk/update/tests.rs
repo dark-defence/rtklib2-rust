@@ -1,4 +1,5 @@
 use super::*;
+use crate::coord::EcefPosition;
 use crate::rtk::Receiver;
 use crate::rtk::atmosphere::tests::c_start_variance;
 use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
@@ -371,8 +372,14 @@ fn the_acceleration_noise_is_added_in_ecef() {
         [0.0, horizontal, 0.0],
         [0.0, 0.0, vertical],
     ];
-    let moved = covariance_to_ecef(&ecef_to_geodetic(&[height, -30000.0, 0.0]), &q);
-    let old = covariance_to_ecef(&ecef_to_geodetic(&[height, 0.0, 0.0]), &q);
+    let moved = covariance_to_ecef(
+        &ecef_to_geodetic(&EcefPosition::from_raw([height, -30000.0, 0.0])),
+        &q,
+    );
+    let old = covariance_to_ecef(
+        &ecef_to_geodetic(&EcefPosition::from_raw([height, 0.0, 0.0])),
+        &q,
+    );
     assert_ne!(moved, old);
     for (i, row) in moved.iter().enumerate() {
         for (j, noise) in row.iter().enumerate() {

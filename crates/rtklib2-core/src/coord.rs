@@ -2,16 +2,303 @@
 
 //! Coordinate transforms: ECEF, geodetic (WGS84) and local east-north-up.
 //!
-//! Vectors are plain arrays and matrices are row-major `[[f64; 3]; 3]`. The order of
-//! the floating-point operations is the one of the C code, so results agree with the
+//! Positions and vectors have distinct types. Matrices stay row-major `[[f64; 3]; 3]`.
+//! Floating-point operations keep C order, so results agree with the
 //! C library to the last bit where the platform math library agrees.
 //!
-//! A value that is not finite (NaN or infinity) in the input gives a result that is
-//! not finite or is meaningless; no function panics.
+//! Checked constructors reject non-finite components and invalid finite angles. Raw
+//! construction keeps exact values. Transforms do no validation: non-finite input
+//! can give non-finite or meaningless results. No function panics.
+//!
+//! Checked input and typed results pass directly between functions. At latitude and
+//! longitude zero, east is ECEF y, north is ECEF z and up is ECEF x:
+//!
+//! ```
+//! use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, geodetic_to_ecef};
+//! let pos = Geodetic::try_new(0.0, 0.0, -12.75)?;
+//! let ecef = geodetic_to_ecef(&pos);
+//! assert!(ecef.x_m().is_finite());
+//! let direction = EcefVector::try_new(0.3, 0.4, 0.5)?;
+//! let local = ecef_to_enu(&pos, &direction);
+//! assert_eq!(local.into_array(), [0.4, 0.5, 0.3]);
+//! # Ok::<(), rtklib2_core::Error>(())
+//! ```
+//!
+//! Geodetic positions cannot stand in for Cartesian positions:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::{Geodetic, ecef_to_geodetic};
+//! let pos = Geodetic::from_raw([0.0; 3]);
+//! ecef_to_geodetic(&pos);
+//! ```
+//!
+//! A vector cannot stand in for a position, even in the same frame:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::{EcefVector, ecef_to_geodetic};
+//! let vector = EcefVector::from_raw([1.0; 3]);
+//! ecef_to_geodetic(&vector);
+//! ```
+//!
+//! Local and Earth-fixed vector frames cannot mix:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::{EnuVector, Geodetic, ecef_to_enu};
+//! let pos = Geodetic::from_raw([0.0; 3]);
+//! let local = EnuVector::from_raw([1.0; 3]);
+//! ecef_to_enu(&pos, &local);
+//! ```
+//!
+//! Array transfer is explicit, through checked construction or `from_raw`:
+//!
+//! ```compile_fail,E0308
+//! use rtklib2_core::coord::geodetic_to_ecef;
+//! geodetic_to_ecef(&[0.0; 3]);
+//! ```
 
+use crate::Error;
 use crate::consts::{FE_WGS84, RE_WGS84};
 use crate::math;
-use core::f64::consts::FRAC_PI_2;
+use core::f64::consts::{FRAC_PI_2, PI};
+
+/// Earth-centred, Earth-fixed Cartesian position in metres: x, y, z.
+///
+/// Carries no datum or reference epoch. Keep source or caller conventions. No datum
+/// conversion, radius limit or origin exclusion. Use compatible positions together.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EcefPosition([f64; 3]);
+
+impl EcefPosition {
+    /// Checks three finite components, in x, y, z order. Origin stays valid.
+    /// Returns [`Error::NotFinite`] for NaN or infinity.
+    pub fn try_new(x_m: f64, y_m: f64, z_m: f64) -> Result<Self, Error> {
+        Self::try_from([x_m, y_m, z_m])
+    }
+
+    /// Marks raw x, y, z metres without checks. Invalid values can stay invalid.
+    /// Use checked construction when finite components are required.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact x, y, z components, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact x, y, z components, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// X component in metres.
+    pub const fn x_m(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Y component in metres.
+    pub const fn y_m(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Z component in metres.
+    pub const fn z_m(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for EcefPosition {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
+/// Latitude and longitude in radians, ellipsoidal height in metres, on WGS84.
+///
+/// No degree conversion, angle wrapping or datum conversion. Raw values may lie
+/// outside checked ranges. Compatible terrestrial datum and epoch remain caller duties.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geodetic([f64; 3]);
+
+impl Geodetic {
+    /// Checks finite latitude, longitude and height, in that order of components.
+    /// Latitude range is `[-PI/2, PI/2]`; longitude range is `[-PI, PI]`, inclusive.
+    /// Keeps signed zero, both date line endpoints and negative height.
+    /// Returns [`Error::NotFinite`] before [`Error::InvalidCoordinate`].
+    pub fn try_new(latitude_rad: f64, longitude_rad: f64, height_m: f64) -> Result<Self, Error> {
+        Self::try_from([latitude_rad, longitude_rad, height_m])
+    }
+
+    /// Marks raw latitude, longitude and height without checks or conversion.
+    /// Invalid values can stay invalid; use checked construction to validate input.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact latitude, longitude and height, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact latitude, longitude and height, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// Latitude in radians.
+    pub const fn latitude_rad(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Longitude in radians.
+    pub const fn longitude_rad(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Height above WGS84 ellipsoid in metres.
+    pub const fn height_m(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for Geodetic {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        if !(-FRAC_PI_2..=FRAC_PI_2).contains(&components[0])
+            || !(-PI..=PI).contains(&components[1])
+        {
+            return Err(Error::InvalidCoordinate);
+        }
+        Ok(Self(components))
+    }
+}
+
+/// Earth-fixed vector components x, y, z, in caller units.
+///
+/// Carries no origin, scale or norm promise. Rotation keeps input units and does not
+/// normalize direction. Compatible datum and epoch remain caller duties.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EcefVector([f64; 3]);
+
+impl EcefVector {
+    /// Checks three finite components, in x, y, z order.
+    /// Returns [`Error::NotFinite`] for NaN or infinity.
+    pub fn try_new(x: f64, y: f64, z: f64) -> Result<Self, Error> {
+        Self::try_from([x, y, z])
+    }
+
+    /// Marks raw x, y, z components without checks. Invalid values can stay invalid.
+    /// Use checked construction when finite components are required.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact x, y, z components, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact x, y, z components, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// X component in caller units.
+    pub const fn x(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Y component in caller units.
+    pub const fn y(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Z component in caller units.
+    pub const fn z(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for EcefVector {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
+/// Local vector components east, north, up, in caller units.
+///
+/// Axes follow local east, north, up at caller origin. Stores no origin, scale or norm.
+/// Rotation keeps input units; it does not normalize direction.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnuVector([f64; 3]);
+
+impl EnuVector {
+    /// Checks three finite components, in east, north, up order.
+    /// Returns [`Error::NotFinite`] for NaN or infinity.
+    pub fn try_new(east: f64, north: f64, up: f64) -> Result<Self, Error> {
+        Self::try_from([east, north, up])
+    }
+
+    /// Marks raw east, north, up components without checks. Invalid values can stay
+    /// invalid. Use checked construction when finite components are required.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact east, north, up components, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact east, north, up components, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// East component in caller units.
+    pub const fn east(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// North component in caller units.
+    pub const fn north(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Up component in caller units.
+    pub const fn up(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for EnuVector {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
+fn finite_components(components: &[f64; 3]) -> Result<(), Error> {
+    if components.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(Error::NotFinite)
+    }
+}
 
 /// Stop limit of the height iteration of `ecef_to_geodetic` (m). C: `1E-4`,
 /// `src/rtkcmn.c:2126`.
@@ -68,6 +355,7 @@ pub(crate) fn norm(a: &[f64]) -> f64 {
 
 /// Transforms an ECEF position (m) to a geodetic position `[latitude (rad),
 /// longitude (rad), ellipsoidal height (m)]` on the WGS84 ellipsoid.
+/// No datum conversion. Caller supplies compatible datum and epoch.
 ///
 /// C: `ecef2pos`, `src/rtkcmn.c:2122`. On the polar axis (horizontal distance
 /// squared at most `1E-12`) the longitude is 0 and the latitude is `PI/2` for
@@ -82,15 +370,17 @@ pub(crate) fn norm(a: &[f64]) -> f64 {
 /// receiver is. For every other point the result is the one of C.
 ///
 /// ```
-/// use rtklib2_core::coord::ecef_to_geodetic;
+/// use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 ///
 /// // A point at latitude 31.8 and longitude 130.4 degrees (t_coord.c:17 of RTKLIB).
-/// let pos = ecef_to_geodetic(&[-3.5173197701E+06, 4.1316679161E+06, 3.3412651227E+06]);
-/// assert!((pos[0].to_degrees() - 31.796021375).abs() < 1e-7);
-/// assert!((pos[1].to_degrees() - 130.40799917).abs() < 1e-7);
-/// assert!((pos[2] - 68.863206206).abs() < 1e-4);
+/// let ecef = EcefPosition::from_raw([-3.5173197701E+06, 4.1316679161E+06, 3.3412651227E+06]);
+/// let pos = ecef_to_geodetic(&ecef);
+/// assert!((pos.latitude_rad().to_degrees() - 31.796021375).abs() < 1e-7);
+/// assert!((pos.longitude_rad().to_degrees() - 130.40799917).abs() < 1e-7);
+/// assert!((pos.height_m() - 68.863206206).abs() < 1e-4);
 /// ```
-pub fn ecef_to_geodetic(r: &[f64; 3]) -> [f64; 3] {
+pub fn ecef_to_geodetic(r: &EcefPosition) -> Geodetic {
+    let r = r.as_array();
     let r2 = dot2(r, r);
     let mut v = RE_WGS84;
     let mut z = r[2];
@@ -115,23 +405,25 @@ pub fn ecef_to_geodetic(r: &[f64; 3]) -> [f64; 3] {
     } else {
         0.0
     };
-    [lat, lon, math::sqrt(r2 + z * z) - v]
+    Geodetic::from_raw([lat, lon, math::sqrt(r2 + z * z) - v])
 }
 
 /// Transforms a geodetic position `[latitude (rad), longitude (rad), ellipsoidal
 /// height (m)]` to an ECEF position (m) on the WGS84 ellipsoid.
+/// No datum conversion. Caller supplies compatible datum and epoch.
 ///
 /// C: `pos2ecef`, `src/rtkcmn.c:2143`. Input that is not finite gives a result that
 /// is not finite; the function does not panic.
-pub fn geodetic_to_ecef(pos: &[f64; 3]) -> [f64; 3] {
+pub fn geodetic_to_ecef(pos: &Geodetic) -> EcefPosition {
+    let pos = pos.as_array();
     let (sinp, cosp) = (math::sin(pos[0]), math::cos(pos[0]));
     let (sinl, cosl) = (math::sin(pos[1]), math::cos(pos[1]));
     let v = RE_WGS84 / math::sqrt(1.0 - E2_WGS84 * sinp * sinp);
-    [
+    EcefPosition::from_raw([
         (v + pos[2]) * cosp * cosl,
         (v + pos[2]) * cosp * sinl,
         (v * (1.0 - E2_WGS84) + pos[2]) * sinp,
-    ]
+    ])
 }
 
 /// Returns the matrix that turns an ECEF vector into a local vector `[east, north,
@@ -141,7 +433,8 @@ pub fn geodetic_to_ecef(pos: &[f64; 3]) -> [f64; 3] {
 /// C: `xyz2enu`, `src/rtkcmn.c:2159`; C stores the matrix column by column, this
 /// function returns the same matrix by rows. Input that is not finite gives
 /// elements that are not finite; the function does not panic.
-pub fn enu_rotation(pos: &[f64; 3]) -> [[f64; 3]; 3] {
+pub fn enu_rotation(pos: &Geodetic) -> [[f64; 3]; 3] {
+    let pos = pos.as_array();
     let (sinp, cosp) = (math::sin(pos[0]), math::cos(pos[0]));
     let (sinl, cosl) = (math::sin(pos[1]), math::cos(pos[1]));
     [
@@ -158,13 +451,14 @@ pub fn enu_rotation(pos: &[f64; 3]) -> [[f64; 3]; 3] {
 /// the loop order of the C `matmul` (start at 0.0, add the products in the order of
 /// the columns). Input that is not finite gives a result that is not finite; the
 /// function does not panic.
-pub fn ecef_to_enu(pos: &[f64; 3], r: &[f64; 3]) -> [f64; 3] {
+pub fn ecef_to_enu(pos: &Geodetic, r: &EcefVector) -> EnuVector {
+    let r = r.as_array();
     let m = enu_rotation(pos);
     let mut e = [0.0; 3];
     for (out, row) in e.iter_mut().zip(&m) {
         *out = sum_products(row.iter().zip(r).map(|(a, b)| a * b));
     }
-    e
+    EnuVector::from_raw(e)
 }
 
 /// Transforms the covariance `p` of an ECEF vector to the local frame: `Q = E*P*E'`
@@ -174,7 +468,7 @@ pub fn ecef_to_enu(pos: &[f64; 3], r: &[f64; 3]) -> [f64; 3] {
 /// C: `covenu`, `src/rtkcmn.c:2202` with `matmul("NN",3,3,3,...)` and
 /// `matmul("NT",3,3,3,...)`; the loop order of the C `matmul` is kept. Input that is
 /// not finite gives a result that is not finite; the function does not panic.
-pub fn covariance_to_enu(pos: &[f64; 3], p: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+pub fn covariance_to_enu(pos: &Geodetic, p: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let e = enu_rotation(pos);
     // EP = E * P
     let mut ep = [[0.0; 3]; 3];
@@ -201,7 +495,7 @@ pub fn covariance_to_enu(pos: &[f64; 3], p: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// `matmul("NN",3,3,3,...)`; the loop order of the C `matmul` (`src/rtkcmn.c:1203`)
 /// is kept. Input that is not finite gives a result that is not finite; the function
 /// does not panic.
-pub fn covariance_to_ecef(pos: &[f64; 3], q: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+pub fn covariance_to_ecef(pos: &Geodetic, q: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let e = enu_rotation(pos);
     // EQ = E' * Q
     let mut eq = [[0.0; 3]; 3];
@@ -231,6 +525,193 @@ mod tests {
     /// C: `R2D`, `src/rtklib.h:88`.
     const R2D: f64 = 180.0 / PI;
 
+    /// Interface properties: exact component order, finite checks and raw bits.
+    #[test]
+    fn ecef_position_construction() {
+        let components = [1.25, -2.5, 3.75];
+        let position = EcefPosition::try_new(1.25, -2.5, 3.75).unwrap();
+        assert_eq!(position, EcefPosition::try_from(components).unwrap());
+        assert_eq!([position.x_m(), position.y_m(), position.z_m()], components);
+        assert_eq!(position.as_array(), &components);
+        assert_eq!(position.into_array(), components);
+        assert_eq!(
+            EcefPosition::try_new(0.0, 0.0, 0.0).unwrap().into_array(),
+            [0.0; 3]
+        );
+        assert!(EcefPosition::try_new(f64::MAX, f64::MIN, -0.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = components;
+                values[slot] = bad;
+                assert_eq!(EcefPosition::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    EcefPosition::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
+        }
+    }
+
+    /// Interface properties: ECEF vector order, no norm check and finite checks.
+    #[test]
+    fn ecef_vector_construction() {
+        let values = [1.25, -2.5, 3.75];
+        let vector = EcefVector::try_new(1.25, -2.5, 3.75).unwrap();
+        assert_eq!(vector, EcefVector::try_from(values).unwrap());
+        assert_eq!([vector.x(), vector.y(), vector.z()], values);
+        assert_eq!(vector.as_array(), &values);
+        assert_eq!(vector.into_array(), values);
+        assert!(EcefVector::try_new(0.0, 0.0, 0.0).is_ok());
+        assert!(EcefVector::try_new(f64::MAX, f64::MIN, -0.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = values;
+                values[slot] = bad;
+                assert_eq!(EcefVector::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    EcefVector::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
+        }
+    }
+
+    /// Interface properties: ENU vector order, no norm check and finite checks.
+    #[test]
+    fn enu_vector_construction() {
+        let values = [1.25, -2.5, 3.75];
+        let vector = EnuVector::try_new(1.25, -2.5, 3.75).unwrap();
+        assert_eq!(vector, EnuVector::try_from(values).unwrap());
+        assert_eq!([vector.east(), vector.north(), vector.up()], values);
+        assert_eq!(vector.as_array(), &values);
+        assert_eq!(vector.into_array(), values);
+        assert!(EnuVector::try_new(0.0, 0.0, 0.0).is_ok());
+        assert!(EnuVector::try_new(f64::MAX, f64::MIN, -0.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = values;
+                values[slot] = bad;
+                assert_eq!(EnuVector::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    EnuVector::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
+        }
+    }
+
+    /// Interface properties: angle endpoints, negative height and exact supplied bits.
+    #[test]
+    fn geodetic_checked_boundaries() {
+        for values in [
+            [0.25, -0.5, -12.75],
+            [-FRAC_PI_2, -PI, f64::MIN],
+            [FRAC_PI_2, PI, f64::MAX],
+            [0.0, -0.0, -0.0],
+            [-0.0, 0.0, 0.0],
+        ] {
+            let position = Geodetic::try_new(values[0], values[1], values[2]).unwrap();
+            assert_eq!(position, Geodetic::try_from(values).unwrap());
+            assert_eq!(
+                position.as_array().map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+            assert_eq!(
+                [
+                    position.latitude_rad(),
+                    position.longitude_rad(),
+                    position.height_m()
+                ]
+                .map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+            assert_eq!(
+                position.into_array().map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+        }
+        let outside_latitude = f64::from_bits(FRAC_PI_2.to_bits() + 1);
+        let outside_longitude = f64::from_bits(PI.to_bits() + 1);
+        for values in [
+            [outside_latitude, 0.0, 0.0],
+            [-outside_latitude, 0.0, 0.0],
+            [0.0, outside_longitude, 0.0],
+            [0.0, -outside_longitude, 0.0],
+        ] {
+            assert_eq!(Geodetic::try_from(values), Err(Error::InvalidCoordinate));
+            assert_eq!(
+                Geodetic::from_raw(values).into_array().map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+            assert_eq!(
+                Geodetic::try_new(values[0], values[1], values[2]),
+                Err(Error::InvalidCoordinate)
+            );
+        }
+    }
+
+    /// Non-finite components take priority, even with other finite invalid angles.
+    #[test]
+    fn geodetic_nonfinite_error_priority() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = [PI, 2.0 * PI, -5.0];
+                values[slot] = bad;
+                assert_eq!(Geodetic::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    Geodetic::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
+        }
+    }
+
+    /// Interface properties: transparent payload, traits and exact checked/raw bits.
+    #[test]
+    fn coordinate_payloads_keep_bits() {
+        fn payload<T: Copy + Clone + core::fmt::Debug + PartialEq>() {
+            assert_eq!(core::mem::size_of::<T>(), core::mem::size_of::<[f64; 3]>());
+            assert_eq!(
+                core::mem::align_of::<T>(),
+                core::mem::align_of::<[f64; 3]>()
+            );
+        }
+        macro_rules! check {
+            ($kind:ty, $first:ident, $second:ident, $third:ident) => {{
+                payload::<$kind>();
+                for bits in [
+                    [0, 0x8000_0000_0000_0000, 0x7ff8_1234_5678_9abc],
+                    [0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000, 1],
+                    [
+                        0xfff8_1234_5678_9abc,
+                        0x7ff0_0000_0000_0001,
+                        0x8000_0000_0000_0001,
+                    ],
+                ] {
+                    let raw = <$kind>::from_raw(bits.map(f64::from_bits));
+                    assert_eq!(raw.as_array().map(f64::to_bits), bits);
+                    assert_eq!(
+                        [raw.$first(), raw.$second(), raw.$third()].map(f64::to_bits),
+                        bits
+                    );
+                    assert_eq!(raw.into_array().map(f64::to_bits), bits);
+                }
+                for values in [[0.25, -0.5, -12.75], [0.0, -0.0, -0.0], [-0.0, 0.0, 0.0]] {
+                    let checked = <$kind>::try_from(values).unwrap();
+                    let named = <$kind>::try_new(values[0], values[1], values[2]).unwrap();
+                    let bits = values.map(f64::to_bits);
+                    assert_eq!(checked.as_array().map(f64::to_bits), bits);
+                    assert_eq!(checked.into_array().map(f64::to_bits), bits);
+                    assert_eq!(named.into_array().map(f64::to_bits), bits);
+                }
+            }};
+        }
+        check!(EcefPosition, x_m, y_m, z_m);
+        check!(Geodetic, latitude_rad, longitude_rad, height_m);
+        check!(EcefVector, x, y, z);
+        check!(EnuVector, east, north, up);
+    }
+
     // Source of the expected values: reference/RTKLIB-EX/test/utest/t_coord.c,
     // function and line numbers in the comments (17 values of utest1, the loop of
     // utest2, 12 values of the ecef2enu part of utest3).
@@ -239,27 +720,37 @@ mod tests {
     #[test]
     fn utest1_ecef_to_geodetic() {
         // r1 (line 12), lines 20-21: origin
-        let pos = ecef_to_geodetic(&[0.0, 0.0, 0.0]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 0.0])).into_array();
         assert!(pos[2] < 0.0);
         // r2 (line 13), lines 22-23: x axis; exact zeros
-        let pos = ecef_to_geodetic(&[10000000.0, 0.0, 0.0]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([10000000.0, 0.0, 0.0])).into_array();
         assert!(pos[0] == 0.0 && pos[1] == 0.0 && pos[2] > 0.0);
         // r3 (line 14), lines 24-25: y axis
-        let pos = ecef_to_geodetic(&[0.0, 10000000.0, 0.0]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 10000000.0, 0.0])).into_array();
         assert!(pos[0] == 0.0 && (pos[1] - PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
         // r4 (line 15), lines 26-27: +z axis
-        let pos = ecef_to_geodetic(&[0.0, 0.0, 10000000.0]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 10000000.0])).into_array();
         assert!((pos[0] - PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
         // r5 (line 16), lines 28-29: -z axis
-        let pos = ecef_to_geodetic(&[0.0, 0.0, -10000000.0]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, -10000000.0])).into_array();
         assert!((pos[0] + PI / 2.0).abs() < 1e-6 && pos[2] > 0.0);
         // r6 (line 17), lines 30-33
-        let pos = ecef_to_geodetic(&[-3.5173197701E+06, 4.1316679161E+06, 3.3412651227E+06]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([
+            -3.5173197701E+06,
+            4.1316679161E+06,
+            3.3412651227E+06,
+        ]))
+        .into_array();
         assert!((pos[0] * R2D - 3.1796021375E+01).abs() < 1e-7);
         assert!((pos[1] * R2D - 1.3040799917E+02).abs() < 1e-7);
         assert!((pos[2] - 6.8863206206E+01).abs() < 1e-4);
         // r7 (line 18), lines 34-37
-        let pos = ecef_to_geodetic(&[-3.5173197701E+06, 4.1316679161E+06, -3.3412651227E+06]);
+        let pos = ecef_to_geodetic(&EcefPosition::from_raw([
+            -3.5173197701E+06,
+            4.1316679161E+06,
+            -3.3412651227E+06,
+        ]))
+        .into_array();
         assert!((pos[0] * R2D + 3.1796021375E+01).abs() < 1e-7);
         assert!((pos[1] * R2D - 1.3040799917E+02).abs() < 1e-7);
         assert!((pos[2] - 6.8863206206E+01).abs() < 1e-4);
@@ -275,8 +766,8 @@ mod tests {
             while lon < 180.0 {
                 let mut h = -10.0;
                 while h < 10000.0 {
-                    let r = geodetic_to_ecef(&[lat * D2R, lon * D2R, h]);
-                    let posi = ecef_to_geodetic(&r);
+                    let r = geodetic_to_ecef(&Geodetic::from_raw([lat * D2R, lon * D2R, h]));
+                    let posi = ecef_to_geodetic(&r).into_array();
                     let at_pole = lat == -90.0 || lat == 90.0;
                     assert!((lat - posi[0] * R2D).abs() < 1e-7, "lat {lat} {lon} {h}");
                     assert!(
@@ -297,14 +788,23 @@ mod tests {
     /// t_coord.c:62-87 utest3, `ecef2enu` part (lines 64-80); `enu2ecef` is out of scope.
     #[test]
     fn utest3_ecef_to_enu() {
-        let pos1 = [0.000 * D2R, 0.000 * D2R, 0.0];
-        let pos2 = [35.000 * D2R, 140.000 * D2R, 0.0];
+        let pos1 = Geodetic::from_raw([0.000 * D2R, 0.000 * D2R, 0.0]);
+        let pos2 = Geodetic::from_raw([35.000 * D2R, 140.000 * D2R, 0.0]);
         // lines 71-76: exact values
-        assert_eq!(ecef_to_enu(&pos1, &[1.0, 0.0, 0.0]), [0.0, 0.0, 1.0]);
-        assert_eq!(ecef_to_enu(&pos1, &[0.0, 1.0, 0.0]), [1.0, 0.0, 0.0]);
-        assert_eq!(ecef_to_enu(&pos1, &[0.0, 0.0, 1.0]), [0.0, 1.0, 0.0]);
+        assert_eq!(
+            ecef_to_enu(&pos1, &EcefVector::from_raw([1.0, 0.0, 0.0])).into_array(),
+            [0.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            ecef_to_enu(&pos1, &EcefVector::from_raw([0.0, 1.0, 0.0])).into_array(),
+            [1.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            ecef_to_enu(&pos1, &EcefVector::from_raw([0.0, 0.0, 1.0])).into_array(),
+            [0.0, 1.0, 0.0]
+        );
         // lines 77-80, tolerance 1E-6
-        let e = ecef_to_enu(&pos2, &[0.3, 0.4, 0.5]);
+        let e = ecef_to_enu(&pos2, &EcefVector::from_raw([0.3, 0.4, 0.5])).into_array();
         assert!((e[0] + 0.499254).abs() < 1e-6);
         assert!((e[1] - 0.393916).abs() < 1e-6);
         assert!((e[2] - 0.309152).abs() < 1e-6);
@@ -315,7 +815,7 @@ mod tests {
     #[test]
     fn origin_gives_south_pole_and_minus_radius() {
         assert_eq!(
-            ecef_to_geodetic(&[0.0, 0.0, 0.0]),
+            ecef_to_geodetic(&EcefPosition::from_raw([0.0, 0.0, 0.0])).into_array(),
             [-FRAC_PI_2, 0.0, -RE_WGS84]
         );
     }
@@ -325,12 +825,16 @@ mod tests {
     fn not_finite_input_does_not_panic() {
         let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX];
         for &a in &bad {
-            let _ = ecef_to_geodetic(&[a, a, a]);
-            let _ = ecef_to_geodetic(&[1.0, 2.0, a]);
-            let _ = geodetic_to_ecef(&[a, a, a]);
-            let _ = enu_rotation(&[a, a, a]);
-            let _ = ecef_to_enu(&[a, a, a], &[a, a, a]);
-            let _ = covariance_to_enu(&[a, a, a], &[[a; 3]; 3]);
+            let _ = ecef_to_geodetic(&EcefPosition::from_raw([a, a, a])).into_array();
+            let _ = ecef_to_geodetic(&EcefPosition::from_raw([1.0, 2.0, a])).into_array();
+            let _ = geodetic_to_ecef(&Geodetic::from_raw([a, a, a])).into_array();
+            let _ = enu_rotation(&Geodetic::from_raw([a, a, a]));
+            let _ = ecef_to_enu(
+                &Geodetic::from_raw([a, a, a]),
+                &EcefVector::from_raw([a, a, a]),
+            )
+            .into_array();
+            let _ = covariance_to_enu(&Geodetic::from_raw([a, a, a]), &[[a; 3]; 3]);
         }
     }
 
@@ -343,7 +847,7 @@ mod tests {
             [-80.0 * D2R, -170.0 * D2R, 5.0],
             [PI / 2.0, 1.0, 0.0],
         ] {
-            let m = enu_rotation(&pos);
+            let m = enu_rotation(&Geodetic::from_raw(pos));
             for (i, ri) in m.iter().enumerate() {
                 for (j, rj) in m.iter().enumerate() {
                     let d: f64 = ri.iter().zip(rj).map(|(a, b)| a * b).sum();
@@ -358,7 +862,7 @@ mod tests {
     /// ECEF x.
     #[test]
     fn enu_axes_at_origin_of_angles() {
-        let m = enu_rotation(&[0.0, 0.0, 0.0]);
+        let m = enu_rotation(&Geodetic::from_raw([0.0, 0.0, 0.0]));
         assert_eq!(m[0], [0.0, 1.0, 0.0]);
         assert_eq!(m[1], [0.0, 0.0, 1.0]);
         assert_eq!(m[2], [1.0, 0.0, 0.0]);
@@ -372,7 +876,7 @@ mod tests {
             [35.0 * D2R, 140.0 * D2R, 0.0],
             [-80.0 * D2R, -170.0 * D2R, 0.0],
         ] {
-            let q = covariance_to_enu(&pos, &id);
+            let q = covariance_to_enu(&Geodetic::from_raw(pos), &id);
             for (i, (q_row, id_row)) in q.iter().zip(&id).enumerate() {
                 for (j, (a, b)) in q_row.iter().zip(id_row).enumerate() {
                     assert!((a - b).abs() < 1e-15, "{i} {j}");
@@ -387,7 +891,7 @@ mod tests {
     #[test]
     fn covariance_index_convention() {
         let p = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
-        let q = covariance_to_enu(&[0.0, 0.0, 0.0], &p);
+        let q = covariance_to_enu(&Geodetic::from_raw([0.0, 0.0, 0.0]), &p);
         assert_eq!(q, [[5.0, 6.0, 4.0], [8.0, 9.0, 7.0], [2.0, 3.0, 1.0]]);
     }
 
@@ -411,7 +915,10 @@ mod tests {
         ];
         for (m, p) in matrices.iter().zip(&positions) {
             let scale = m.iter().flatten().fold(0.0_f64, |a, x| a.max(x.abs()));
-            let back = covariance_to_ecef(p, &covariance_to_enu(p, m));
+            let back = covariance_to_ecef(
+                &Geodetic::from_raw(*p),
+                &covariance_to_enu(&Geodetic::from_raw(*p), m),
+            );
             for (back_row, m_row) in back.iter().zip(m) {
                 for (a, b) in back_row.iter().zip(m_row) {
                     assert!((a - b).abs() <= 1e-12 * scale, "{a} {b}");
@@ -427,7 +934,7 @@ mod tests {
     #[test]
     fn covariance_to_ecef_at_origin_is_a_permutation() {
         let q = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
-        let p = covariance_to_ecef(&[0.0, 0.0, 100.0], &q);
+        let p = covariance_to_ecef(&Geodetic::from_raw([0.0, 0.0, 100.0]), &q);
         assert_eq!(p, [[9.0, 7.0, 8.0], [3.0, 1.0, 2.0], [6.0, 4.0, 5.0]]);
     }
 
@@ -435,9 +942,9 @@ mod tests {
     /// and the pole: `b = a*(1-f)`).
     #[test]
     fn geodetic_to_ecef_known_points() {
-        let r = geodetic_to_ecef(&[0.0, 0.0, 100.0]);
+        let r = geodetic_to_ecef(&Geodetic::from_raw([0.0, 0.0, 100.0])).into_array();
         assert!((r[0] - (RE_WGS84 + 100.0)).abs() < 1e-9 && r[1] == 0.0 && r[2] == 0.0);
-        let r = geodetic_to_ecef(&[FRAC_PI_2, 0.0, 0.0]);
+        let r = geodetic_to_ecef(&Geodetic::from_raw([FRAC_PI_2, 0.0, 0.0])).into_array();
         // WGS84 semi-minor axis, NIMA TR8350.2: 6356752.3142 m
         assert!((r[2] - 6356752.3142).abs() < 1e-3);
     }
@@ -484,12 +991,16 @@ mod tests {
                 rounds > 0 && rounds < MAX_HEIGHT_ITER,
                 "{r:?}: {rounds} rounds"
             );
-            assert_eq!(ecef_to_geodetic(&r), c, "{r:?}");
+            assert_eq!(
+                ecef_to_geodetic(&EcefPosition::from_raw(r)).into_array(),
+                c,
+                "{r:?}"
+            );
         }
         let r = [43000.0, 0.0, 1.0];
         let (c, rounds) = c_ecef2pos(&r);
         assert!(rounds > MAX_HEIGHT_ITER, "{rounds} rounds");
-        let rust = ecef_to_geodetic(&r);
+        let rust = ecef_to_geodetic(&EcefPosition::from_raw(r)).into_array();
         assert!(rust.iter().all(|x| x.is_finite()));
         assert_ne!(rust[0], c[0]);
     }

@@ -55,6 +55,7 @@
 //!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`; a second that
 //!   prints as 60 goes to the next minute (KD-TX1 of `rtklib2_core::time`).
 
+use rtklib2_core::coord::Geodetic;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -220,7 +221,7 @@ fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], 
     if name == "-p" {
         position[0] = position[0].to_radians();
         position[1] = position[1].to_radians();
-        position = geodetic_to_ecef(&position);
+        position = geodetic_to_ecef(&Geodetic::from_raw(position)).into_array();
     }
     Ok(position)
 }

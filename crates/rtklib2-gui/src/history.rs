@@ -2,6 +2,7 @@
 //! window, and the local coordinates of the positions. It has no drawing code, so tests
 //! drive it with fixed times.
 
+use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -92,17 +93,17 @@ pub(crate) struct GeoPoint {
 impl GeoPoint {
     /// The input of `rtklib2_core::coord`: latitude and longitude in radians, height in
     /// m.
-    pub(crate) fn geodetic(&self) -> [f64; 3] {
-        [
+    pub(crate) fn geodetic(&self) -> Geodetic {
+        Geodetic::from_raw([
             self.lat_deg.to_radians(),
             self.lon_deg.to_radians(),
             self.height_m,
-        ]
+        ])
     }
 
     /// The ECEF position in m.
     pub(crate) fn ecef(&self) -> [f64; 3] {
-        geodetic_to_ecef(&self.geodetic())
+        geodetic_to_ecef(&self.geodetic()).into_array()
     }
 }
 
@@ -245,7 +246,7 @@ pub(crate) fn local_points(
             None => return Vec::new(),
         },
         Reference::WindowMean => match mean(&ecef) {
-            Some(mean) => (mean, ecef_to_geodetic(&mean)),
+            Some(mean) => (mean, ecef_to_geodetic(&EcefPosition::from_raw(mean))),
             None => return Vec::new(),
         },
     };
@@ -261,14 +262,14 @@ pub(crate) fn local_points(
 pub(crate) fn enu_offset(
     point_ecef: &[f64; 3],
     reference_ecef: &[f64; 3],
-    reference_geodetic: &[f64; 3],
+    reference_geodetic: &Geodetic,
 ) -> [f64; 3] {
     let delta = [
         point_ecef[0] - reference_ecef[0],
         point_ecef[1] - reference_ecef[1],
         point_ecef[2] - reference_ecef[2],
     ];
-    ecef_to_enu(reference_geodetic, &delta)
+    ecef_to_enu(reference_geodetic, &EcefVector::from_raw(delta)).into_array()
 }
 
 /// The difference of the rtklib2 solution to the receiver position: rtklib2 minus

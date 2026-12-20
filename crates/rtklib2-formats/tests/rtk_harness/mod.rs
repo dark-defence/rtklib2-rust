@@ -12,6 +12,7 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
+use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
@@ -422,7 +423,7 @@ pub fn assert_status_views(
     }
     // c: `$VELACC` (C 250-252)
     if options.dynamics {
-        let geodetic = ecef_to_geodetic(&solution.position);
+        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
         let blocks = [
             (
                 "$VELACC velocity",
@@ -438,17 +439,18 @@ pub fn assert_status_views(
             ),
         ];
         for (field, ecef, wanted, bound) in blocks {
-            let enu = ecef_to_enu(&geodetic, &ecef.expect("a block"));
+            let enu =
+                ecef_to_enu(&geodetic, &EcefVector::from_raw(ecef.expect("a block"))).into_array();
             for (value, wanted) in enu.iter().zip(&wanted) {
                 assert_within(place, field, (value - wanted).abs(), bound, largest);
             }
         }
     } else {
         // `$VELACC` without dynamics (C 259-264)
-        let geodetic = ecef_to_geodetic(&solution.position);
+        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
         match solution.velocity {
             Some(velocity) => {
-                let enu = ecef_to_enu(&geodetic, &velocity.ecef);
+                let enu = ecef_to_enu(&geodetic, &EcefVector::from_raw(velocity.ecef)).into_array();
                 for (value, wanted) in enu.iter().zip(&c.velocity) {
                     let difference = (value - wanted).abs();
                     assert_within(
@@ -1149,11 +1151,11 @@ pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     enu[east][up] = enu[up][east];
     enu[up][north] = signed_square(line.sdun);
     enu[north][up] = enu[up][north];
-    let geodetic = [
+    let geodetic = Geodetic::from_raw([
         line.latitude.to_radians(),
         line.longitude.to_radians(),
         line.height,
-    ];
+    ]);
     let status = match line.q {
         1 => SolutionStatus::Fix,
         2 => SolutionStatus::Float,
@@ -1164,7 +1166,7 @@ pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     assert_eq!(line.ratio, 0.0, "the ratio of a float line");
     Solution {
         time: Time::from_gps_week(line.week, line.tow).expect("a time"),
-        position: geodetic_to_ecef(&geodetic),
+        position: geodetic_to_ecef(&geodetic).into_array(),
         covariance: covariance_to_ecef(&geodetic, &enu),
         clock_bias: 0.0,
         time_offsets: Vec::new(),

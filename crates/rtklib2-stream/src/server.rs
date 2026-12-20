@@ -178,6 +178,7 @@
 //!   has KD-R37-1 of [`rtklib2_formats::nmea`].
 
 use crate::command::{self, Command, CommandFile, CommandReport};
+use rtklib2_core::coord::EcefPosition;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -253,7 +254,7 @@ impl NmeaRequest {
                 reason: "needs whole milliseconds up to i32::MAX",
             });
         }
-        let position = ecef_to_geodetic(&self.position_ecef);
+        let position = ecef_to_geodetic(&EcefPosition::from_raw(self.position_ecef)).into_array();
         if !self
             .position_ecef
             .iter()
