@@ -76,7 +76,7 @@ mod velocity;
 use crate::atmos::Klobuchar;
 use crate::ephemeris::{Navigation, SatState};
 use crate::error::Error;
-use crate::obs::ObsEpoch;
+use crate::obs::{ObsEpoch, SatObs};
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::time::Time;
@@ -383,18 +383,41 @@ impl Spp {
         self.solve_records(epoch.time, sats, nav.klobuchar())
     }
 
+    /// Satellites whose states this epoch requests, in observation order.
+    ///
+    /// Includes only enabled systems with a transmission pseudorange from the epoch's
+    /// code selection. A range in another usable primary slot still requests a state.
+    /// Missing ranges keep their ordinary solve behavior but request no state.
+    /// Use with [`LiveNavigation::set_epoch`](crate::ephemeris::LiveNavigation::set_epoch)
+    /// before a live solve. This iterator allocates nothing.
+    pub fn state_satellites<'a>(
+        &'a self,
+        epoch: &'a ObsEpoch,
+    ) -> impl Iterator<Item = Satellite> + 'a {
+        self.enabled_observations(epoch)
+            .filter_map(|(obs, range)| range.map(|_| obs.satellite))
+    }
+
+    fn enabled_observations<'a>(
+        &'a self,
+        epoch: &'a ObsEpoch,
+    ) -> impl Iterator<Item = (&'a SatObs, Option<f64>)> + 'a {
+        let systems = &self.options.systems;
+        let selection = epoch.code_selection.as_ref();
+        epoch
+            .satellites
+            .iter()
+            .filter(move |obs| systems.contains(&obs.satellite.system()))
+            .map(move |obs| (obs, obs.transmission_pseudorange(selection)))
+    }
+
     /// The records of the systems of the options with the data that `satposs` and `prange`
     /// give, in the order of the epoch.
     fn records(&self, epoch: &ObsEpoch, nav: &Navigation) -> Vec<SatData> {
         let selection = epoch.code_selection.as_ref();
         let mut sats = Vec::new();
-        for obs in &epoch.satellites {
-            if !self.options.systems.contains(&obs.satellite.system()) {
-                continue;
-            }
-            let state = obs
-                .transmission_pseudorange(selection)
-                .and_then(|pr| nav.satellite_state(obs.satellite, epoch.time, pr));
+        for (obs, range) in self.enabled_observations(epoch) {
+            let state = range.and_then(|pr| nav.satellite_state(obs.satellite, epoch.time, pr));
             sats.push(SatData {
                 satellite: obs.satellite,
                 state,
