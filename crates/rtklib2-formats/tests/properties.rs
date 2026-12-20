@@ -2,6 +2,8 @@
 
 mod common;
 
+pub mod rtcm3_encoding;
+
 #[path = "properties/runner.rs"]
 mod runner;
 
@@ -16,6 +18,9 @@ mod station;
 
 #[path = "properties/ephemeris.rs"]
 mod ephemeris;
+
+#[path = "properties/legacy.rs"]
+mod legacy;
 
 use rtklib2_formats::rtcm3::Rtcm3Frame;
 
