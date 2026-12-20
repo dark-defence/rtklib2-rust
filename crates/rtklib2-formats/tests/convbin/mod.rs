@@ -3975,7 +3975,14 @@ fn approx_values(line: &str) -> Option<[f64; APPROX_VALUES]> {
 /// math library can differ. Every other line is exact everywhere. The result holds no
 /// text and no value of either file, so a local test can assert on it.
 pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
-    let exact_position = EXACT;
+    header_difference_with_position(written, stored, EXACT)
+}
+
+fn header_difference_with_position(
+    written: &str,
+    stored: &str,
+    exact_position: bool,
+) -> Option<(usize, &'static str)> {
     let left = compared_header(written);
     let right = compared_header(stored);
     if left.len() != right.len() {
@@ -4449,7 +4456,32 @@ pub fn without_phantom_phases(with_option: &str, base: &str) -> Option<(String, 
 /// lines is equal. The result holds no text and no value of either file, so a local
 /// test can assert on it.
 pub fn obs_file_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
-    if let Some(difference) = header_difference(written, stored) {
+    obs_file_difference_with_position(written, stored, EXACT)
+}
+
+/// Public RTCM inputs from "Public RTCM 3 files and convbin runs" in `commands.txt`.
+/// `testglo` copies 1005 coordinates (`src/rtcm3.c:487-492`, `src/convrnx.c:578-580`);
+/// GMSD inputs have no 1005/1006; SPP is the fallback (`src/convrnx.c:1418-1420`). Direct
+/// coordinates stay exact in every build. The fixture name selects the source.
+pub fn public_rtcm_obs_file_difference(
+    fixture: &str,
+    written: &str,
+    stored: &str,
+) -> Option<(usize, &'static str)> {
+    let direct_position = match fixture {
+        "testglo" => true,
+        "GMSD7_20121014" | "GMSD7_20121014_bdt" => false,
+        _ => panic!("unknown public RTCM input"),
+    };
+    obs_file_difference_with_position(written, stored, direct_position || EXACT)
+}
+
+fn obs_file_difference_with_position(
+    written: &str,
+    stored: &str,
+    exact_position: bool,
+) -> Option<(usize, &'static str)> {
+    if let Some(difference) = header_difference_with_position(written, stored, exact_position) {
         return Some(difference);
     }
     let left = without_run_date(written);
