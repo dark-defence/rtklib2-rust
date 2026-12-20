@@ -4,8 +4,11 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import stat
+import struct
+import subprocess
 import tarfile
 import zipfile
 
@@ -97,3 +100,56 @@ def read_archive(source, payload, modes):
                        lambda: archive.extractfile(member).read())
     require(set(seen) == set(payload), "missing archive member")
     return seen
+
+
+def allowed(event, repository, enabled, fuzz_seconds, toolchain):
+    return (event == "workflow_dispatch" and repository == "dark-defence/rtklib2-rust"
+            and enabled is True and fuzz_seconds == "0" and toolchain == "stable")
+
+
+def executable_header(data, target):
+    """ELF64 header, Mach-O mach_header_64, or Microsoft PE32+ image header."""
+    require(target in TARGETS and len(data) >= 64, "short executable or wrong target")
+    arm = target.startswith("aarch64-")
+    if "linux" in target:
+        # ELF(5): EI_CLASS=2, EI_DATA=1, e_type at 16, e_machine at 18.
+        require(data[:7] == b"\x7fELF\x02\x01\x01", "not little-endian ELF64")
+        kind, machine = struct.unpack_from("<HH", data, 16)
+        require(kind in (2, 3) and machine == (183 if arm else 62), "wrong ELF machine")
+        return "ELF64"
+    if "apple" in target:
+        # XNU mach-o/loader.h and mach/machine.h: MH_MAGIC_64 and MH_EXECUTE.
+        magic, machine, _, kind = struct.unpack_from("<IIII", data)
+        require(magic == 0xFEEDFACF and kind == 2, "not Mach-O executable")
+        require(machine == (0x0100000C if arm else 0x01000007), "wrong Mach-O machine")
+        return "Mach-O64"
+    # Microsoft PE format: DOS e_lfanew at 0x3c, then PE signature and COFF header.
+    offset = struct.unpack_from("<I", data, 0x3C)[0]
+    require(data[:2] == b"MZ" and 64 <= offset <= len(data) - 26, "bad PE offset")
+    require(data[offset:offset + 4] == b"PE\0\0", "bad PE signature")
+    machine = struct.unpack_from("<H", data, offset + 4)[0]
+    flags, magic = struct.unpack_from("<HH", data, offset + 22)
+    require(machine == (0xAA64 if arm else 0x8664), "wrong PE machine")
+    require(flags & 2 and not flags & 0x2000 and magic == 0x20B, "not PE32+ executable")
+    return "PE32+"
+
+
+def command(args, cwd=ROOT, timeout=3600, env=None):
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=timeout)
+    require(result.returncode == 0, f"command failed: {Path(args[0]).name}")
+    return result
+
+
+def check_startup(folder, target):
+    suffix = ".exe" if TARGETS[target] == "zip" else ""
+    cli, gui = folder / ("rtklib2" + suffix), folder / ("rtklib2-gui" + suffix)
+    checks = [(cli, ["--version"], f"rtklib2 {VERSION}", True),
+              (gui, ["--version"], f"rtklib2-gui {VERSION}", True),
+              (cli, ["-h"], "usage: rtklib2 <command>", False),
+              (cli, ["convbin", "-h"], "usage:", False),
+              (cli, ["str2str", "-h"], "usage:", False)]
+    for program, args, expected, exact in checks:
+        result = command([str(program), *args], cwd=folder, timeout=30)
+        text = (result.stdout + result.stderr).decode("utf-8").strip()
+        require(text == expected if exact else expected in text, "wrong program entry output")
+    return [f"{program.name} {' '.join(args)}" for program, args, _, _ in checks]

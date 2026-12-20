@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import tarfile
 import unittest
+from unittest import mock
 import zipfile
 
 import desktop
@@ -36,6 +37,53 @@ class ArchiveTests(unittest.TestCase):
                         out.addfile(item, io.BytesIO())
                     with self.assertRaises(ValueError):
                         desktop.read_archive(archive, {"LICENSE": b""}, {"LICENSE": 0o644})
+
+
+class ProgramTests(unittest.TestCase):
+    def test_native_headers(self):
+        # Hand-built file headers from ELF(5), XNU and the Microsoft PE format.
+        cases = [("x86_64-unknown-linux-gnu", "ELF64", b"\x3e\0"),
+                 ("aarch64-unknown-linux-gnu", "ELF64", b"\xb7\0"),
+                 ("x86_64-apple-darwin", "Mach-O64", b"\x07\0\0\x01"),
+                 ("aarch64-apple-darwin", "Mach-O64", b"\x0c\0\0\x01"),
+                 ("x86_64-pc-windows-msvc", "PE32+", b"\x64\x86"),
+                 ("aarch64-pc-windows-msvc", "PE32+", b"\x64\xaa")]
+        for target, kind, machine in cases:
+            data = bytearray(128)
+            if kind == "ELF64":
+                data[:7], data[16:18], data[18:20] = b"\x7fELF\x02\x01\x01", b"\x03\0", machine
+            elif kind == "Mach-O64":
+                data[:4], data[4:8], data[12:16] = b"\xcf\xfa\xed\xfe", machine, b"\x02\0\0\0"
+            else:
+                data[:2], data[60:64], data[64:68] = b"MZ", b"\x40\0\0\0", b"PE\0\0"
+                data[68:70], data[86:90] = machine, b"\x02\0\x0b\x02"
+            self.assertEqual(desktop.executable_header(data, target), kind)
+            for other in desktop.TARGETS.keys() - {target}:
+                with self.assertRaises(ValueError):
+                    desktop.executable_header(data, other)
+            with self.assertRaises(ValueError):
+                desktop.executable_header(data[:32], target)
+
+    def test_upload_gate(self):
+        good = ["workflow_dispatch", "dark-defence/rtklib2-rust", True, "0", "stable"]
+        self.assertTrue(desktop.allowed(*good))
+        for index, bad in [(0, "push"), (0, "pull_request"), (0, "schedule"),
+                           (1, "another/repository"), (2, False), (2, "true"),
+                           (3, ""), (3, "00"), (3, "1"), (3, "bad"), (4, "1.89")]:
+            changed = good.copy()
+            changed[index] = bad
+            self.assertFalse(desktop.allowed(*changed))
+
+    def test_wrong_version_and_failed_program(self):
+        with mock.patch("desktop.command") as run:
+            run.return_value.stdout = b"rtklib2 0.0.0\n"
+            run.return_value.stderr = b""
+            with self.assertRaisesRegex(ValueError, "entry output"):
+                desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
+        with mock.patch("desktop.subprocess.run") as run:
+            run.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, "command failed"):
+                desktop.command(["rtklib2", "--version"])
 
 
 if __name__ == "__main__":
