@@ -14,7 +14,15 @@ mod frames;
 #[path = "properties/station.rs"]
 mod station;
 
+#[path = "properties/ephemeris.rs"]
+mod ephemeris;
+
 use rtklib2_formats::rtcm3::Rtcm3Frame;
+
+fn field_units(value: f64, step: f64) -> i64 {
+    assert!(value.is_finite());
+    (value / step).round() as i64
+}
 
 fn transmitted(frame: Rtcm3Frame) -> Rtcm3Frame {
     let bytes = frame.to_bytes();
