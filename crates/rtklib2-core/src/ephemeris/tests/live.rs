@@ -551,3 +551,96 @@ fn sbas_order_capacity_and_klobuchar_replacement_stay_bounded() {
     assert_eq!(live.navigation(), &before);
 }
 
+#[test]
+fn live_rejects_bad_inputs_without_changing_ordinary_navigation() {
+    let base = week_time(0.0);
+    let mut fractional = plain(1, 0, base + 0.5, base);
+    let ordinary = Navigation::new(vec![fractional.clone()], None);
+    assert_eq!(ordinary.select(gps(1), base), Some(&fractional));
+    for invalid in [
+        fractional.clone(),
+        {
+            fractional.toe = Time::from_parts(base.secs(), 1.0).unwrap();
+            fractional.clone()
+        },
+        {
+            fractional.toe = base;
+            fractional.ttr = base + f64::NAN;
+            fractional.clone()
+        },
+        {
+            fractional.ttr = base;
+            fractional.a = f64::INFINITY;
+            fractional.clone()
+        },
+        {
+            fractional.a = 0.0;
+            fractional.satellite = glo(1);
+            fractional.clone()
+        },
+    ] {
+        let satellite = invalid.satellite;
+        let mut live = LiveNavigation::new();
+        assert_eq!(
+            live.insert(invalid),
+            Err(LiveNavigationError::InvalidRecord { satellite })
+        );
+        assert!(live.navigation().ephemerides().is_empty());
+    }
+    let mut bad = glonass_plain(1, 0, base + 0.5, base);
+    assert!(LiveNavigation::new().insert_glonass(bad.clone()).is_err());
+    bad.toe = base;
+    bad.satellite = gps(1);
+    assert!(LiveNavigation::new().insert_glonass(bad).is_err());
+    let mut bad_sbas = sbas_plain(120, 0, base, base);
+    bad_sbas.tof = base + f64::NAN;
+    assert!(LiveNavigation::new().replace_sbas([bad_sbas]).is_err());
+    let mut live = LiveNavigation::new();
+    assert_eq!(
+        live.set_epoch(base + f64::INFINITY, []),
+        Err(LiveNavigationError::InvalidTime)
+    );
+    assert_eq!(
+        live.set_epoch(base, []),
+        Err(LiveNavigationError::InvalidTime)
+    );
+    let mut values = Klobuchar::DEFAULT;
+    values.beta[0] = f64::NAN;
+    assert_eq!(
+        LiveNavigation::new().set_klobuchar(values),
+        Err(LiveNavigationError::InvalidKlobuchar)
+    );
+}
+
+#[test]
+fn satellite_identity_counts_match_documented_bound() {
+    let systems = [
+        System::Gps,
+        System::Galileo,
+        System::Qzss,
+        System::BeiDou,
+        System::Navic,
+    ];
+    let kepler_count: usize = systems
+        .iter()
+        .map(|&system| {
+            (u8::MIN..=u8::MAX)
+                .filter(|&prn| Satellite::new(system, prn).is_ok())
+                .count()
+        })
+        .sum();
+    assert_eq!(kepler_count, 142);
+    assert_eq!(
+        (u8::MIN..=u8::MAX)
+            .filter(|&prn| Satellite::new(System::Glonass, prn).is_ok())
+            .count(),
+        27
+    );
+    assert_eq!(
+        (u8::MIN..=u8::MAX)
+            .filter(|&prn| Satellite::new(System::Sbas, prn).is_ok())
+            .count(),
+        39
+    );
+}
+
