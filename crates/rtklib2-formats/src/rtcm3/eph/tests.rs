@@ -831,11 +831,12 @@ fn glonass(output: Result<Rtcm3Output, Error>) -> GlonassEphemeris {
 }
 
 /// 1020: the layout of `src/rtcm3.c:895-923` and the rules of `src/rtcm3.c:938-951`. The
-/// time of the decoder is GPS week 2000, time of week 100000 s, which is UTC time of week
-/// 99982 s (18 leap seconds), the UTC day starts at 86400 s and the time of day is 13582 s.
-/// `tk` 6:46:30 GLONASS time is 13590 s of the UTC day, so `tof` is GPS time of week
-/// 86400 + 13590 + 18 = 100008 s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS time
-/// of week 99918 s. `M` comes after the 11 bits `NT` (KD-RE6), not at `src/rtcm3.c:924`.
+/// time of the decoder is GPS week 2000, time of week 100000 s, which is UTC time of
+/// week 99982 s (18 leap seconds), the UTC day starts at 86400 s and the time of day is
+/// 13582 s. `tk` 6:46:30 GLONASS time is 13590 s of the UTC day, so `tof` is GPS time of
+/// week 86400 + 13590 + 18 = 100008 s. `tb` 27 is 24300 s, UTC 13500 s of the day, GPS
+/// time of week 99918 s. `M` comes after the 11 bits `NT` (KD-RE6 of `crate::rtcm3::eph`
+/// module source), not at `src/rtcm3.c:924`.
 #[test]
 fn decodes_1020_with_the_c_scales() {
     let mut decoder = decoder();
