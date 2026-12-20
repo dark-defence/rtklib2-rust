@@ -253,7 +253,7 @@ fn serial_forms_and_defaults() {
             "serial://ttyS1:115200:8:n:2:rts",
             serial("ttyS1", 115_200, 8, P::None, 2, F::RtsCts),
         ),
-        // An empty field takes its default (KD-P9).
+        // An empty field takes its default (KD-P9 of `crate::path`).
         (
             "serial://ttyS1::7",
             serial("ttyS1", 115_200, 7, P::None, 1, F::None),
@@ -396,7 +396,8 @@ fn tcp_and_udp_forms() {
     assert!(parse_stream("tcpcli://h:5", Direction::Output).is_ok());
 }
 
-// Bind grammar and omitted-host default of KD-P8; no socket opened.
+// Bind grammar and omitted-host default of KD-P8 of `crate::path`; no socket
+// opened.
 #[test]
 fn udp_bind_host_forms() {
     for (text, address) in [
@@ -704,7 +705,7 @@ fn ntrip_forms() {
         path("ntripc://:1/m", Direction::Output),
         StreamPath::NtripCaster(_)
     ));
-    // Long parts are kept whole (KD-P6).
+    // Long parts are kept whole (KD-P6 of `crate::path`).
     let long = "m".repeat(300);
     match path(&format!("ntrip://h/{long}"), Direction::Input) {
         StreamPath::NtripClient(parts) => assert_eq!(parts.mountpoint, long),
@@ -767,7 +768,7 @@ fn ntrip_errors() {
 }
 
 // Lines 191-199 compare 4 to 6 characters; this parser compares the whole scheme
-// (KD-P3).
+// (KD-P3 of `crate::path`).
 #[test]
 fn unknown_schemes() {
     for scheme in [
@@ -801,7 +802,8 @@ fn unknown_formats() {
 }
 
 // A name that is empty or has a byte that is not a letter or digit stays in the
-// path, as C keeps an unknown name (`str2str.c` line 171; KD-P2).
+// path, as C keeps an unknown name (`str2str.c` line 171; KD-P2 of
+// `crate::path`).
 #[test]
 fn unknown_name_with_other_bytes_stays_in_the_path() {
     let (parsed, format) = ok("ntrip://user:pw#1@host:2101/M", Direction::Input);
