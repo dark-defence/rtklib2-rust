@@ -12,7 +12,7 @@
 use crate::Error;
 use crate::consts::{FE_WGS84, RE_WGS84};
 use crate::math;
-use core::f64::consts::FRAC_PI_2;
+use core::f64::consts::{FRAC_PI_2, PI};
 
 /// Earth-centred, Earth-fixed Cartesian position in metres: x, y, z.
 ///
@@ -66,6 +66,69 @@ impl TryFrom<[f64; 3]> for EcefPosition {
 
     fn try_from(components: [f64; 3]) -> Result<Self, Error> {
         finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
+/// Latitude and longitude in radians, ellipsoidal height in metres, on WGS84.
+///
+/// No degree conversion, angle wrapping or datum conversion. Raw values may lie
+/// outside checked ranges. Compatible terrestrial datum and epoch remain caller duties.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geodetic([f64; 3]);
+
+impl Geodetic {
+    /// Checks finite latitude, longitude and height, in that order of components.
+    /// Latitude range is `[-PI/2, PI/2]`; longitude range is `[-PI, PI]`, inclusive.
+    /// Keeps signed zero, both date line endpoints and negative height.
+    /// Returns [`Error::NotFinite`] before [`Error::InvalidCoordinate`].
+    pub fn try_new(latitude_rad: f64, longitude_rad: f64, height_m: f64) -> Result<Self, Error> {
+        Self::try_from([latitude_rad, longitude_rad, height_m])
+    }
+
+    /// Marks raw latitude, longitude and height without checks or conversion.
+    /// Invalid values can stay invalid; use checked construction to validate input.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact latitude, longitude and height, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact latitude, longitude and height, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// Latitude in radians.
+    pub const fn latitude_rad(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Longitude in radians.
+    pub const fn longitude_rad(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Height above WGS84 ellipsoid in metres.
+    pub const fn height_m(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for Geodetic {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        if !(-FRAC_PI_2..=FRAC_PI_2).contains(&components[0])
+            || !(-PI..=PI).contains(&components[1])
+        {
+            return Err(Error::InvalidCoordinate);
+        }
         Ok(Self(components))
     }
 }
@@ -329,6 +392,68 @@ mod tests {
             assert_eq!(raw.as_array().map(f64::to_bits), bits);
             assert_eq!([raw.x_m(), raw.y_m(), raw.z_m()].map(f64::to_bits), bits);
             assert_eq!(raw.into_array().map(f64::to_bits), bits);
+        }
+    }
+
+    /// Interface properties: angle endpoints, negative height and exact supplied bits.
+    #[test]
+    fn geodetic_checked_boundaries() {
+        for values in [
+            [0.25, -0.5, -12.75],
+            [-FRAC_PI_2, -PI, f64::MIN],
+            [FRAC_PI_2, PI, f64::MAX],
+            [0.0, -0.0, -0.0],
+            [-0.0, 0.0, 0.0],
+        ] {
+            let position = Geodetic::try_new(values[0], values[1], values[2]).unwrap();
+            assert_eq!(position, Geodetic::try_from(values).unwrap());
+            assert_eq!(
+                position.as_array().map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+            assert_eq!(
+                [
+                    position.latitude_rad(),
+                    position.longitude_rad(),
+                    position.height_m()
+                ]
+                .map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+            assert_eq!(
+                position.into_array().map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+        }
+        let outside_latitude = f64::from_bits(FRAC_PI_2.to_bits() + 1);
+        let outside_longitude = f64::from_bits(PI.to_bits() + 1);
+        for values in [
+            [outside_latitude, 0.0, 0.0],
+            [-outside_latitude, 0.0, 0.0],
+            [0.0, outside_longitude, 0.0],
+            [0.0, -outside_longitude, 0.0],
+        ] {
+            assert_eq!(Geodetic::try_from(values), Err(Error::InvalidCoordinate));
+            assert_eq!(
+                Geodetic::try_new(values[0], values[1], values[2]),
+                Err(Error::InvalidCoordinate)
+            );
+        }
+    }
+
+    /// Non-finite components take priority, even with other finite invalid angles.
+    #[test]
+    fn geodetic_nonfinite_error_priority() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = [PI, 2.0 * PI, -5.0];
+                values[slot] = bad;
+                assert_eq!(Geodetic::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    Geodetic::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
         }
     }
 
