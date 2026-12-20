@@ -238,6 +238,113 @@ fn days_since_base(year: i32, mon: i32, day: i32) -> Option<i64> {
         .checked_add(i64::from(year % YEARS_PER_LEAP_CYCLE == 0 && mon >= MARCH))
 }
 
+/// Calendar fields: year, month, day, hour, minute and second with its fraction.
+///
+/// Carries no time scale. Keep GPS, UTC or BDT explicit at each conversion. Checked
+/// construction accepts real dates in 1970..=2099 and no leap-second field. Raw
+/// construction and algorithm output may contain invalid dates or special values.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalendarFields([f64; 6]);
+
+impl CalendarFields {
+    /// Checks year 1970..=2099, month 1..=12 and day through actual month length.
+    /// Hour is 0..24, minute 0..60 and second finite in `[0, 60)`.
+    /// Returns [`Error::InvalidTime`] for invalid input. Keeps signed zero seconds.
+    pub fn try_new(
+        year: i32,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: f64,
+    ) -> Result<Self, Error> {
+        Self::try_from([
+            f64::from(year),
+            f64::from(month),
+            f64::from(day),
+            f64::from(hour),
+            f64::from(minute),
+            second,
+        ])
+    }
+
+    /// Keeps raw fields bit for bit, without checks, scaling or normalization.
+    /// Use checked construction when valid dates and clock fields are required.
+    pub const fn from_raw(fields: [f64; 6]) -> Self {
+        Self(fields)
+    }
+
+    /// Borrows exact fields in year, month, day, hour, minute, second order.
+    pub const fn as_array(&self) -> &[f64; 6] {
+        &self.0
+    }
+
+    /// Returns exact fields in year, month, day, hour, minute, second order.
+    pub const fn into_array(self) -> [f64; 6] {
+        self.0
+    }
+
+    /// Raw year, without truncation.
+    pub const fn year(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Raw month, without truncation.
+    pub const fn month(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Raw day of month, without truncation.
+    pub const fn day(&self) -> f64 {
+        self.0[2]
+    }
+
+    /// Raw hour, without truncation.
+    pub const fn hour(&self) -> f64 {
+        self.0[3]
+    }
+
+    /// Raw minute, without truncation.
+    pub const fn minute(&self) -> f64 {
+        self.0[4]
+    }
+
+    /// Raw second with its fraction, without normalization.
+    pub const fn second(&self) -> f64 {
+        self.0[5]
+    }
+}
+
+impl TryFrom<[f64; 6]> for CalendarFields {
+    type Error = Error;
+
+    /// Checks finite integral first five fields and all date and clock bounds.
+    /// Keeps every accepted input bit, including negative zero.
+    fn try_from(fields: [f64; 6]) -> Result<Self, Error> {
+        let [year, month, day, hour, minute, second] = fields;
+        if fields[..5]
+            .iter()
+            .any(|value| !value.is_finite() || math::trunc(*value) != *value)
+            || !(f64::from(BASE_YEAR)..=f64::from(LAST_YEAR)).contains(&year)
+            || !(1.0..=f64::from(MONTHS_PER_YEAR)).contains(&month)
+            || !(0.0..(SECS_PER_DAY / SECS_PER_HOUR) as f64).contains(&hour)
+            || !(0.0..(SECS_PER_HOUR / SECS_PER_MIN) as f64).contains(&minute)
+            || !second.is_finite()
+            || !(0.0..SECS_PER_MIN as f64).contains(&second)
+        {
+            return Err(Error::InvalidTime);
+        }
+        // Same four-year month table as `to_calendar`; year and month checked before casts.
+        let cycle_year = (year as i32 - BASE_YEAR) % YEARS_PER_LEAP_CYCLE;
+        let index = (cycle_year * MONTHS_PER_YEAR + month as i32 - 1) as usize;
+        if !(1.0..=MDAY[index] as f64).contains(&day) {
+            return Err(Error::InvalidTime);
+        }
+        Ok(Self(fields))
+    }
+}
+
 /// A point in GPS time: whole seconds since 1970-01-01 00:00:00 and a fraction.
 ///
 /// This is the C type `gtime_t` (`src/rtklib.h`). The fraction is in `0.0..=1.0`, or

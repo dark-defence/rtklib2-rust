@@ -1,5 +1,41 @@
 use super::*;
 
+/// Explicit raw transfer keeps bits, including invalid dates and special values.
+#[test]
+fn calendar_fields_raw_bits_and_getters() {
+    let bits = [
+        0x8000_0000_0000_0000,
+        0x7ff8_1234_5678_9abc,
+        0xfff0_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        (-0.25_f64).to_bits(),
+        60.0_f64.to_bits(),
+    ];
+    let raw = CalendarFields::from_raw(bits.map(f64::from_bits));
+    assert_eq!(raw.as_array().map(f64::to_bits), bits);
+    assert_eq!(raw.into_array().map(f64::to_bits), bits);
+    assert_eq!(
+        [
+            raw.year(),
+            raw.month(),
+            raw.day(),
+            raw.hour(),
+            raw.minute(),
+            raw.second(),
+        ]
+        .map(f64::to_bits),
+        bits
+    );
+    assert_eq!(
+        core::mem::size_of::<CalendarFields>(),
+        core::mem::size_of::<[f64; 6]>()
+    );
+    assert_eq!(
+        core::mem::align_of::<CalendarFields>(),
+        core::mem::align_of::<[f64; 6]>()
+    );
+}
+
 /// `epoch2time` of a valid calendar time.
 fn cal(ep: [f64; 6]) -> Time {
     Time::from_calendar(ep).unwrap()
