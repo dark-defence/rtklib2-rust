@@ -658,8 +658,8 @@ fn labelled(text: &str, label: &str) -> String {
 
 /// A made-up file: a header of 6 lines, an epoch line, a record of system G, a record of
 /// system S with 4 lines, and a record of an unknown letter.
-fn made_up_file(x: f64) -> String {
-    let position = format!("{x:14.4}{:14.4}{:14.4}", 2000.0, 3000.0);
+fn made_up_file([x, y, z]: [f64; 3]) -> String {
+    let position = format!("{x:14.4}{y:14.4}{z:14.4}");
     [
         labelled("     3.04", "RINEX VERSION / TYPE"),
         labelled(&position, "APPROX POSITION XYZ"),
@@ -680,7 +680,7 @@ fn made_up_file(x: f64) -> String {
 
 #[test]
 fn difference_text_names_the_label_and_the_line_kind() {
-    let text = made_up_file(1000.0);
+    let text = made_up_file([1000.0, 2000.0, 3000.0]);
     let cases = [
         (0, "differs in the number of lines"),
         (2, "differs in the header line APPROX POSITION XYZ"),
@@ -724,8 +724,8 @@ fn difference_text_names_a_time_mark_record() {
 
 #[test]
 fn file_match_tells_equal_and_names_the_first_difference() {
-    let stored = made_up_file(1000.0);
-    let far = made_up_file(900_000_000.0);
+    let stored = made_up_file([1000.0, 2000.0, 3000.0]);
+    let far = made_up_file([900_000_000.0, 2000.0, 3000.0]);
     assert!(file_match(&stored, &stored, header_difference) == FileMatch::Equal);
     assert!(
         file_match(&far, &stored, header_difference)
@@ -735,6 +735,113 @@ fn file_match_tells_equal_and_names_the_first_difference() {
     assert!(
         file_match(&other, &stored, header_difference)
             == FileMatch::Differs("differs in another header line")
+    );
+}
+
+/// A nonfinite axis cannot meet the finite position bound. Made-up fields use the
+/// three `%14.4f` columns of `src/rinex.c:2324`; no converter output is used.
+fn check_nonfinite_positions(compare: Compare) {
+    let position = [1000.0, 2000.0, 3000.0];
+    let stored = made_up_file(position);
+    let reason = if convbin::EXACT {
+        "line differs"
+    } else {
+        "approximate position differs"
+    };
+    for (axis, _) in position.iter().enumerate() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut changed = position;
+            changed[axis] = value;
+            let written = made_up_file(changed);
+            for (left, right) in [(&written, &stored), (&stored, &written)] {
+                assert_eq!(
+                    compare(left, right),
+                    Some((2, reason)),
+                    "axis {axis}, {value}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn header_comparison_rejects_nonfinite_positions() {
+    check_nonfinite_positions(header_difference);
+}
+
+#[test]
+fn observation_comparison_rejects_nonfinite_positions() {
+    check_nonfinite_positions(obs_file_difference);
+}
+
+/// One step of `%14.4f` is 0.0001 m (`src/rinex.c:2324`). Only the numerical path
+/// permits one step. Other header fields and observation records stay exact.
+#[test]
+fn position_comparison_keeps_bound_and_error_classes() {
+    let position = [1000.0, 2000.0, 3000.0];
+    let stored = made_up_file(position);
+    let difference = Some((
+        2,
+        if convbin::EXACT {
+            "line differs"
+        } else {
+            "approximate position differs"
+        },
+    ));
+    for compare in [header_difference as Compare, obs_file_difference] {
+        assert_eq!(compare(&stored, &stored), None);
+        for (axis, _) in position.iter().enumerate() {
+            for (delta, within_bound) in [
+                (-0.0002, false),
+                (-0.0001, true),
+                (0.0001, true),
+                (0.0002, false),
+            ] {
+                let mut changed = position;
+                changed[axis] += delta;
+                let written = made_up_file(changed);
+                let want = if within_bound && !convbin::EXACT {
+                    None
+                } else {
+                    difference
+                };
+                for (left, right) in [(&written, &stored), (&stored, &written)] {
+                    assert_eq!(compare(left, right), want, "axis {axis}, step {delta}");
+                }
+            }
+        }
+        let unreadable = stored.replace("1000.0000", "bad-value");
+        let position_line = line_of(&unreadable, 2);
+        assert_eq!(position_line.len(), line_of(&stored, 2).len());
+        assert_eq!(position_line.get(LABEL_AT..), Some(APPROX_POSITION_LABEL));
+        let reason = if convbin::EXACT {
+            "line differs"
+        } else {
+            "approximate position does not parse"
+        };
+        for (left, right) in [(&unreadable, &stored), (&stored, &unreadable)] {
+            assert_eq!(compare(left, right), Some((2, reason)));
+        }
+        let wrong_label = stored.replace(APPROX_POSITION_LABEL, "APPROX POSITION XXY");
+        assert_eq!(compare(&wrong_label, &stored), Some((2, "line differs")));
+        let reason = if convbin::EXACT {
+            "line differs"
+        } else {
+            "label differs"
+        };
+        assert_eq!(compare(&stored, &wrong_label), Some((2, reason)));
+        let shorter = stored.replace(&format!("{}\n", labelled("MARK", "MARKER NAME")), "");
+        for (left, right) in [(&shorter, &stored), (&stored, &shorter)] {
+            assert_eq!(compare(left, right), Some((0, "number of header lines")));
+        }
+        let marker = stored.replace("MARK ", "MARX ");
+        assert_eq!(compare(&marker, &stored), Some((5, "line differs")));
+    }
+    let record = stored.replace("G01  20000000.000", "G01  20000000.001");
+    assert_eq!(header_difference(&record, &stored), None);
+    assert_eq!(
+        obs_file_difference(&record, &stored),
+        Some((8, "record line differs"))
     );
 }
 
