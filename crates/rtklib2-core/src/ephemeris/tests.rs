@@ -1960,7 +1960,7 @@ fn glonass_of(satellite: Satellite, toc: Time, version: f64, d: &[f64]) -> Glona
         flags,
         toe: rounded.utc_to_gps(),
         tof: tof.utc_to_gps(),
-        position: [d[3] * 1e3, d[7] * 1e3, d[11] * 1e3],
+        position: EcefPosition::from_raw([d[3] * 1e3, d[7] * 1e3, d[11] * 1e3]),
         velocity: [d[4] * 1e3, d[8] * 1e3, d[12] * 1e3],
         acceleration: [d[5] * 1e3, d[9] * 1e3, d[13] * 1e3],
         taun: -d[0],
@@ -2028,7 +2028,7 @@ fn glonass_record_fields_follow_decode_geph() {
     assert_eq!(r15.taun, -5.088094621897E-05);
     assert_eq!(r15.gamn, -0.0);
     assert_eq!(
-        r15.position,
+        r15.position.into_array(),
         [
             -1.739834082031E+04 * 1e3,
             1.591049316406E+04 * 1e3,
@@ -2102,7 +2102,7 @@ fn c_orbit(eph: &GlonassEphemeris, time: Time, step: f64) -> [f64; 3] {
     let mut t = time - eph.toe;
     let mut x: [f64; 6] = core::array::from_fn(|i| {
         if i < 3 {
-            eph.position[i]
+            eph.position.as_array()[i]
         } else {
             eph.velocity[i - 3]
         }
@@ -2208,7 +2208,7 @@ fn glonass_orbit_uses_steps_of_60_seconds() {
         let want = c_orbit(&eph, eph.toe + offset, 60.0);
         assert_eq!(got.into_array(), want, "offset {offset}");
     }
-    assert_eq!(eph.position(eph.toe).position.into_array(), eph.position);
+    assert_eq!(eph.position(eph.toe).position, eph.position);
     let two_steps = eph.position(eph.toe + 120.0).position.into_array();
     let one_step = c_orbit(&eph, eph.toe + 120.0, 120.0);
     let steps_of_30 = c_orbit(&eph, eph.toe + 120.0, 30.0);
@@ -2314,7 +2314,7 @@ fn sbas_plain(prn: u8, id: u8, t0: Time, tof: Time) -> SbasEphemeris {
         tof,
         sva: 0,
         svh: 0,
-        position: [0.0; 3],
+        position: EcefPosition::from_raw([0.0; 3]),
         velocity: [0.0; 3],
         acceleration: [0.0; 3],
         af0: f64::from(id),
@@ -2717,10 +2717,10 @@ fn glonass_bad_input_does_not_panic() {
         let _ = eph.clock_bias(toe + time);
     }
     let mut zero = eph.clone();
-    zero.position = [0.0; 3];
+    zero.position = EcefPosition::from_raw([0.0; 3]);
     assert_eq!(zero.position(toe + 100.0).position.into_array(), [0.0; 3]);
     let mut broken = eph.clone();
-    broken.position = [f64::NAN; 3];
+    broken.position = EcefPosition::from_raw([f64::NAN; 3]);
     broken.taun = f64::NAN;
     broken.gamn = f64::INFINITY;
     let _ = broken.position(toe + 100.0);

@@ -3,6 +3,7 @@
 //! Kepler inputs vary `crc`, orbit, clock, issue, health and group delay.
 
 use super::{field_units, runner::check, transmitted};
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -219,7 +220,9 @@ pub(super) fn glonass(prn: u8, channel: i32, q: i32, health: u32, flags: i32) ->
         flags: Some(flags),
         toe,
         tof: toe + 30.0,
-        position: [q, -q, q + 1].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-11)),
+        position: EcefPosition::from_raw(
+            [q, -q, q + 1].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-11)),
+        ),
         velocity: [q, -q, q + 1].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-20)),
         acceleration: [1, -1, 0].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-30)),
         taun: f64::from(q) * 2_f64.powi(-30),
@@ -251,7 +254,7 @@ fn assert_glonass_projection(prn: u8, channel: i32, q: i32, health: u32, flags: 
     );
     assert_eq!((output.toe, output.tof), (input.toe, input.tof));
     for (values, power, expected) in [
-        (output.position, -11, [q, -q, q + 1]),
+        (output.position.into_array(), -11, [q, -q, q + 1]),
         (output.velocity, -20, [q, -q, q + 1]),
         (output.acceleration, -30, [1, -1, 0]),
     ] {

@@ -695,7 +695,7 @@ pub fn write_glonass_ephemeris(
     };
     let toe = eph.toe.gps_to_utc();
     let sep = write_record_start(out, !is_v2, eph.satellite, toe)?;
-    let [px, py, pz] = eph.position.map(|value| value / KILO);
+    let [px, py, pz] = eph.position.into_array().map(|value| value / KILO);
     let [vx, vy, vz] = eph.velocity.map(|value| value / KILO);
     let [ax, ay, az] = eph.acceleration.map(|value| value / KILO);
     let health = f64::from(eph.svh & GLONASS_HEALTH_MASK);
@@ -755,7 +755,7 @@ pub fn write_sbas_ephemeris(
     }
     let sep = write_record_start(out, !is_v2, eph.satellite, eph.t0)?;
     let (_, tof) = eph.tof.to_gps_week(); // src/rinex.c:3066
-    let [px, py, pz] = eph.position.map(|value| value / KILO);
+    let [px, py, pz] = eph.position.into_array().map(|value| value / KILO);
     let [vx, vy, vz] = eph.velocity.map(|value| value / KILO);
     let [ax, ay, az] = eph.acceleration.map(|value| value / KILO);
     write_lines(

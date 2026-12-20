@@ -471,15 +471,15 @@ fn check_glonass_records(set: &LocalSet) -> Checked {
         same_gnav_value(-eph.taun, minus_taun);
         same_gnav_value(eph.gamn, gamn);
         same_gnav_value(convbin::gnav_tof_value(eph.tof), tof);
-        same_gnav_value(eph.position[0] / M_TO_KM, pos_x);
+        same_gnav_value(eph.position.as_array()[0] / M_TO_KM, pos_x);
         same_gnav_value(eph.velocity[0] / M_TO_KM, vel_x);
         same_gnav_value(eph.acceleration[0] / M_TO_KM, acc_x);
         same_gnav_value(f64::from(glonass_file_svh(eph.svh, RINEX_VERSION)), health);
-        same_gnav_value(eph.position[1] / M_TO_KM, pos_y);
+        same_gnav_value(eph.position.as_array()[1] / M_TO_KM, pos_y);
         same_gnav_value(eph.velocity[1] / M_TO_KM, vel_y);
         same_gnav_value(eph.acceleration[1] / M_TO_KM, acc_y);
         same_gnav_value(f64::from(eph.channel), channel);
-        same_gnav_value(eph.position[2] / M_TO_KM, pos_z);
+        same_gnav_value(eph.position.as_array()[2] / M_TO_KM, pos_z);
         same_gnav_value(eph.velocity[2] / M_TO_KM, vel_z);
         same_gnav_value(eph.acceleration[2] / M_TO_KM, acc_z);
         same_gnav_value(f64::from(eph.age), age);

@@ -112,6 +112,56 @@ fn satellite_output_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> 
 }
 
 #[test]
+fn broadcast_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::ephemeris::{GlonassEphemeris, SbasEphemeris};
+    use rtklib2::sat::{Satellite, System};
+
+    let position = EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits));
+    let epoch = rtklib2::time::Time::from_parts(0, 0.0)?;
+    let glonass = GlonassEphemeris {
+        satellite: Satellite::new(System::Glonass, 1)?,
+        iode: 0,
+        channel: 0,
+        svh: 0,
+        sva: None,
+        age: 0,
+        flags: None,
+        toe: epoch,
+        tof: epoch,
+        position,
+        velocity: [0.0; 3],
+        acceleration: [0.0; 3],
+        taun: 0.0,
+        gamn: 0.0,
+        dtaun: None,
+    };
+    let glonass_position: EcefPosition = glonass.position;
+    assert_eq!(
+        glonass_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    let sbas = SbasEphemeris {
+        satellite: Satellite::new(System::Sbas, 120)?,
+        t0: epoch,
+        tof: epoch,
+        sva: 0,
+        svh: 0,
+        position,
+        velocity: [0.0; 3],
+        acceleration: [0.0; 3],
+        af0: 0.0,
+        af1: 0.0,
+    };
+    let sbas_position: EcefPosition = sbas.position;
+    assert_eq!(
+        sbas_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    Ok(())
+}
+
+#[test]
 fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     rtklib2::convert::options::InputFormat::Ubx.check_receiver_options("-MULTICODE")?;
     let mut values = rtklib2::keywords::KeywordValues::default();

@@ -8,6 +8,7 @@ use super::{
     runner::check,
 };
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, SbasEphemeris};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -183,7 +184,8 @@ fn glonass_and_sbas_navigation_keep_versioned_projection() {
         |(q, channel, health)| {
             for version in [211, 305] {
                 let mut input = glonass(7, channel, q, health, q);
-                input.position = [q * 1000, -q * 2000, q * 500].map(f64::from);
+                input.position =
+                    EcefPosition::from_raw([q * 1000, -q * 2000, q * 500].map(f64::from));
                 input.velocity = [q * 1000, -q * 500, q * 250].map(|v| f64::from(v) / 8.0);
                 input.acceleration = [q * 1000, -q * 500, 0].map(|v| f64::from(v) / 16.0);
                 input.taun = f64::from(q) / 128.0;

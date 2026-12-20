@@ -302,7 +302,7 @@ fn ubx6_sbas() {
     let first = records.first().expect("XB5 first SBAS ephemeris");
     assert_eq!(first.satellite.prn(), FIRST_PRN, "XB5 first SBAS PRN");
     assert_eq!(
-        first.position.map(f64::to_bits),
+        first.position.into_array().map(f64::to_bits),
         FIRST_POSITION_BITS,
         "XB5 raw ECEF position bits"
     );

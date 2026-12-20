@@ -17,6 +17,15 @@ const CLOCK_ITERATIONS: usize = 2;
 /// `decode_sbstype9` (`src/sbas.c:226-268`) sets, or for a RINEX file C `decode_seph`
 /// (`src/rinex.c:1367-1398`). Times are GPS time. Position is in m, velocity in m/s and
 /// acceleration in m/s^2, in the ECEF frame of the message.
+///
+/// Geodetic fields cannot replace the broadcast ECEF position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::{coord::Geodetic, ephemeris::SbasEphemeris};
+/// fn replace(record: &mut SbasEphemeris, geodetic: Geodetic) {
+///     record.position = geodetic;
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct SbasEphemeris {
     /// Satellite.
@@ -30,8 +39,8 @@ pub struct SbasEphemeris {
     /// Health. Message type 9: 1 for the URA index 15, else 0 (`src/sbas.c:244`). RINEX
     /// file: value 6 of the record (`src/rinex.c:1394`).
     pub svh: u32,
-    /// Position at `t0` (m).
-    pub position: [f64; 3],
+    /// Raw position at `t0` (m) in broadcast ECEF frame, including non-finite values.
+    pub position: EcefPosition,
     /// Velocity at `t0` (m/s).
     pub velocity: [f64; 3],
     /// Acceleration at `t0` (m/s^2).
@@ -67,7 +76,7 @@ impl SbasEphemeris {
         let mut position = [0.0; 3];
         for (((out, p), v), a) in position
             .iter_mut()
-            .zip(&self.position)
+            .zip(self.position.as_array())
             .zip(&self.velocity)
             .zip(&self.acceleration)
         {
@@ -104,7 +113,7 @@ mod tests {
             tof,
             sva: 0,
             svh: 0,
-            position: [0.0; 3],
+            position: EcefPosition::from_raw([0.0; 3]),
             velocity: [0.0; 3],
             acceleration: [0.0; 3],
             af0: 0.0,
@@ -139,7 +148,7 @@ mod tests {
     fn position_follows_seph2pos() {
         let t0 = at(100_000.0);
         let mut eph = record(120, t0, t0);
-        eph.position = [1.0, 2.0, 3.0];
+        eph.position = EcefPosition::from_raw([1.0, 2.0, 3.0]);
         eph.velocity = [0.5, 0.0, -1.0];
         eph.acceleration = [0.25, 1.0, 0.0];
         eph.sva = 6;
@@ -219,7 +228,7 @@ mod tests {
     fn state_has_the_values_of_the_record() {
         let t0 = at(100_000.0);
         let mut eph = record(129, t0, t0);
-        eph.position = [4.2e7, 0.0, 0.0];
+        eph.position = EcefPosition::from_raw([4.2e7, 0.0, 0.0]);
         eph.svh = 1;
         eph.sva = 15;
         let state = store(Vec::from([eph]))
@@ -244,9 +253,9 @@ mod tests {
     fn state_selects_with_the_selection_time() {
         let t0 = at(100_000.0);
         let mut early = record(129, t0, t0);
-        early.position = [1.0, 0.0, 0.0];
+        early.position = EcefPosition::from_raw([1.0, 0.0, 0.0]);
         let mut late = record(129, t0 + 256.0, t0 + 256.0);
-        late.position = [2.0, 0.0, 0.0];
+        late.position = EcefPosition::from_raw([2.0, 0.0, 0.0]);
         let nav = store(Vec::from([early, late]));
         let state = nav
             .satellite_state_at(sbas(129), t0 + 10.0, t0 + 250.0, 0.0)

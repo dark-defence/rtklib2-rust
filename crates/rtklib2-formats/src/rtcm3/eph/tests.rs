@@ -851,11 +851,11 @@ fn decodes_1020_with_the_c_scales() {
         flags: Some((2 << 7) + (1 << 6) + (1 << 5) + (1 << 4) + (2 << 2) + 3),
         toe: Time::from_gps_week(2000, 99_918.0).unwrap(),
         tof: Time::from_gps_week(2000, 100_008.0).unwrap(),
-        position: [
+        position: EcefPosition::from_raw([
             scaled(12_345_678, -11) * 1e3,
             scaled(-2_345_678, -11) * 1e3,
             scaled(3_000_000, -11) * 1e3,
-        ],
+        ]),
         velocity: [
             scaled(-1_000_000, -20) * 1e3,
             scaled(777, -20) * 1e3,

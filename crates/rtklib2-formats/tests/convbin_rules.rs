@@ -34,6 +34,7 @@ use convbin::{RUN_4_SYSTEMS, RUN_5_SYSTEMS, glonass_file_svh, gps_options};
 use convbin::{ephemeris_frames, ion_frame, rxm_frame, sat_obs, satellite, sfrbx_frame_with};
 use rtklib2_core::Error;
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation};
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
@@ -1905,7 +1906,7 @@ fn made_up_glonass() -> GlonassEphemeris {
         flags: Some(3),
         toe: week_time(99, 1.0),
         tof: week_time(99, 2.0),
-        position: [1.0, 2.0, 3.0],
+        position: EcefPosition::from_raw([1.0, 2.0, 3.0]),
         velocity: [4.0, 5.0, 6.0],
         acceleration: [7.0, 8.0, 9.0],
         taun: 0.5,

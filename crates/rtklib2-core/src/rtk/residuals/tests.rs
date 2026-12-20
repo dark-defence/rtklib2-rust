@@ -1347,7 +1347,7 @@ fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
         flags: None,
         toe: epoch(),
         tof: epoch(),
-        position: [0.0; 3],
+        position: EcefPosition::from_raw([0.0; 3]),
         velocity: [0.0; 3],
         acceleration: [0.0; 3],
         taun: 0.0,

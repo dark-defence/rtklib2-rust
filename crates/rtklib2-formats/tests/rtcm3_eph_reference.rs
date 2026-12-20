@@ -205,15 +205,15 @@ fn glonass_records_equal_c_navigation_file() {
             same_glonass_value(-eph.taun, minus_taun);
             same_glonass_value(eph.gamn, gamn);
             same_glonass_value(convbin::gnav_tof_value(eph.tof), tof);
-            same_glonass_value(eph.position[0] / KM, pos_x);
+            same_glonass_value(eph.position.as_array()[0] / KM, pos_x);
             same_glonass_value(eph.velocity[0] / KM, vel_x);
             same_glonass_value(eph.acceleration[0] / KM, acc_x);
             same_glonass_value(f64::from(glonass_file_svh(eph.svh, RINEX_VERSION)), health);
-            same_glonass_value(eph.position[1] / KM, pos_y);
+            same_glonass_value(eph.position.as_array()[1] / KM, pos_y);
             same_glonass_value(eph.velocity[1] / KM, vel_y);
             same_glonass_value(eph.acceleration[1] / KM, acc_y);
             same_glonass_value(f64::from(eph.channel), channel);
-            same_glonass_value(eph.position[2] / KM, pos_z);
+            same_glonass_value(eph.position.as_array()[2] / KM, pos_z);
             same_glonass_value(eph.velocity[2] / KM, vel_z);
             same_glonass_value(eph.acceleration[2] / KM, acc_z);
             same_glonass_value(f64::from(eph.age), age);
@@ -241,7 +241,7 @@ fn glonass_position_bits_at_toe() {
     let eph = decoded.glonass.first().expect("E9 first GLONASS record");
     assert_eq!(eph.satellite.prn(), SLOT, "E9 GLONASS slot");
     assert_eq!(
-        eph.position.map(f64::to_bits),
+        eph.position.into_array().map(f64::to_bits),
         POSITION_BITS,
         "E9 raw PZ-90 position bits"
     );

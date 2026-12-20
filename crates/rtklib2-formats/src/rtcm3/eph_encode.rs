@@ -409,7 +409,7 @@ impl Rtcm3Encoder {
         let mut vel = [0; 3];
         let mut acc = [0; 3];
         for j in 0..3 {
-            pos[j] = r.round(eph.position[j] / P2_11 / KM_TO_M)?;
+            pos[j] = r.round(eph.position.as_array()[j] / P2_11 / KM_TO_M)?;
             vel[j] = r.round(eph.velocity[j] / P2_20 / KM_TO_M)?;
             acc[j] = r.round(eph.acceleration[j] / P2_30 / KM_TO_M)?;
         }
@@ -489,6 +489,7 @@ mod tests {
     use super::*;
     use crate::navmsg::NavEvent;
     use crate::navmsg::bits::get_bitu;
+    use rtklib2_core::coord::EcefPosition;
     use rtklib2_core::ephemeris::{GlonassEphemeris, GroupDelay};
     use rtklib2_core::sat::Satellite;
 
@@ -571,7 +572,7 @@ mod tests {
             flags: Some(0),
             toe: time,
             tof: time,
-            position: [0.0; 3],
+            position: EcefPosition::from_raw([0.0; 3]),
             velocity: [0.0; 3],
             acceleration: [0.0; 3],
             taun: 0.0,
