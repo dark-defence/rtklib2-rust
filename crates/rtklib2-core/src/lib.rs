@@ -13,11 +13,20 @@
 //!   cosine of one angle from one call of the system library (`__sincos_stret`), whose
 //!   sine can differ in the last bit from the one of `sin`. So a debug build and a
 //!   release build can give results that differ in the last bits. The C program
-//!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. There a release
-//!   build gives the `.pos` text of the C program in every solution line of the 20
-//!   stored RTK runs (a test holds this); a debug build did so in only 3 of them. In a
-//!   filter that is badly conditioned (for example RTK with dynamics and 30 s between
-//!   epochs) a change in the last bit can change the result by a large amount.
+//!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. With default `std`
+//!   math on macOS ARM64, release tests require every solution line of 18 of 20 stored
+//!   RTK runs to equal the whole stored C `.pos` text. This check excludes the headers.
+//!   Two runs use separate checks. In `multi_dop`, the changed choice of reference
+//!   satellite can alter deviation digits. In `gps_iflc`, the changed ionosphere-free
+//!   variance and bias units move positions and deviations. The position check for this
+//!   run allows 0.15 m per axis from C. Its deviations are only printed as information.
+//!   See [`rtk`] for the known differences and
+//!   `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//!   These tests check how closely the port agrees with C. They do not measure position
+//!   accuracy. Matching-line counts in debug and on other targets are printed as
+//!   information. No whole-line assertion applies there. In a filter that is badly
+//!   conditioned (for example RTK with dynamics and 30 s between epochs) a change in
+//!   the last bit can change the result by a large amount.
 //! * `libm`: the crate builds without `std`. It needs `alloc` and takes the float
 //!   functions from the crate `libm`. When `std` and `libm` are both on, the `std`
 //!   math is used. The results of the `libm` path can differ in the last bits from
