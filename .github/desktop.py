@@ -10,6 +10,7 @@ import stat
 import struct
 import subprocess
 import tarfile
+import tomllib
 import zipfile
 
 
@@ -153,3 +154,69 @@ def check_startup(folder, target):
         text = (result.stdout + result.stderr).decode("utf-8").strip()
         require(text == expected if exact else expected in text, "wrong program entry output")
     return [f"{program.name} {' '.join(args)}" for program, args, _, _ in checks]
+
+
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def checked(data, pin):
+    require(len(data) == pin["bytes"] and sha256(data) == pin["sha256"], "notice digest differs")
+    return data
+
+
+def regular_bytes(file):
+    require(stat.S_ISREG(file.lstat().st_mode), "input is not a regular file")
+    return file.read_bytes()
+
+
+def package_material(package, pin, checksums):
+    """Match selected source bytes to their locked registry archive."""
+    key = f"{package['name']}@{package['version']}"
+    require(package["source"] == REGISTRY and key == pin["package"], "wrong package identity")
+    require(package["license"] == pin["license"], "package license differs")
+    require(checksums.get((package["name"], package["version"], REGISTRY)) == pin["checksum"],
+            "package lock checksum differs")
+    root = Path(package["manifest_path"]).parent
+    require(root.parent.parent.name == "src", "unsupported registry source layout")
+    cache = root.parent.parent.parent / "cache" / root.parent.name
+    source = regular_bytes(cache / f"{package['name']}-{package['version']}.crate")
+    require(sha256(source) == pin["checksum"], "registry archive digest differs")
+    prefix = f"{package['name']}-{package['version']}/"
+    records = [{"path": "Cargo.toml", **pin["manifest"]}, *pin["files"]]
+    if pin.get("vcs"):
+        records.append({"path": ".cargo_vcs_info.json", **pin["vcs"]})
+    material = {}
+    with tarfile.open(fileobj=io.BytesIO(source), mode="r:gz") as archive:
+        names = archive.getnames()
+        for record in records:
+            name = prefix + safe_name(record["path"])
+            require(names.count(name) == 1, "missing or duplicate source member")
+            member = archive.getmember(name)
+            require(member.isreg(), "source member is not regular")
+            data = checked(archive.extractfile(member).read(), record)
+            require(data == regular_bytes(root / record["path"]), "installed source bytes differ")
+            material[record["path"]] = data
+    return material
+
+
+def font_notices(data):
+    """OpenType name table: keep original names, credits, terms and links."""
+    count = struct.unpack_from(">H", data, 4)[0]
+    tables = [struct.unpack_from(">4sIII", data, 12 + 16 * i) for i in range(count)]
+    tables = [table for table in tables if table[0] == b"name"]
+    require(len(tables) == 1, "font name table missing")
+    _, _, offset, size = tables[0]
+    table = data[offset:offset + size]
+    format_id, count, strings = struct.unpack_from(">HHH", table)
+    require(format_id == 0, "unsupported font name format")
+    notices = []
+    for i in range(count):
+        platform, encoding, language, name, length, offset = struct.unpack_from(">HHHHHH", table, 6 + 12 * i)
+        if name in (0, 7, 8, 9, 13, 14):
+            raw = table[strings + offset:strings + offset + length]
+            require(len(raw) == length, "short font name")
+            text = raw.decode("utf-16-be" if platform in (0, 3) else "mac_roman")
+            notices.append(dict(name_id=name, platform=platform, encoding=encoding,
+                                language=language, text=text))
+    require(notices, "font credits missing")
+    return json_bytes(notices)

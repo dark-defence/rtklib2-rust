@@ -1,6 +1,7 @@
 """Archive rules from the accepted file list and ZIP, tar and executable formats."""
 
 import io
+import copy
 from pathlib import Path
 import tempfile
 import tarfile
@@ -84,6 +85,47 @@ class ProgramTests(unittest.TestCase):
             run.return_value.returncode = 1
             with self.assertRaisesRegex(ValueError, "command failed"):
                 desktop.command(["rtklib2", "--version"])
+
+
+class SourceTests(unittest.TestCase):
+    def test_locked_source_and_notice_bytes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            registry = Path(folder)
+            root = registry / "src" / "registry-id" / "example-1"
+            cache = registry / "cache" / "registry-id"
+            root.mkdir(parents=True)
+            cache.mkdir(parents=True)
+            data = {"Cargo.toml": b"manifest", "LICENSE": b"full terms"}
+            archive = cache / "example-1.crate"
+            with tarfile.open(archive, "w:gz") as out:
+                for name, value in data.items():
+                    (root / name).write_bytes(value)
+                    item = tarfile.TarInfo("example-1/" + name)
+                    item.size = len(value)
+                    out.addfile(item, io.BytesIO(value))
+            package = dict(name="example", version="1", source=desktop.REGISTRY, license="MIT",
+                           manifest_path=str(root / "Cargo.toml"))
+            records = {name: dict(bytes=len(value), sha256=desktop.sha256(value))
+                       for name, value in data.items()}
+            pin = dict(package="example@1", license="MIT", checksum=desktop.sha256(archive.read_bytes()),
+                       manifest=records["Cargo.toml"], files=[dict(path="LICENSE", **records["LICENSE"])])
+            checksums = {("example", "1", desktop.REGISTRY): pin["checksum"]}
+            self.assertEqual(desktop.package_material(package, pin, checksums), data)
+            for field, value in [("package", "other@1"), ("checksum", "bad"), ("license", "other")]:
+                bad = {**pin, field: value}
+                with self.assertRaises(ValueError):
+                    desktop.package_material(package, bad, checksums)
+            bad = copy.deepcopy(pin)
+            bad["files"][0]["path"] = "MISSING"
+            with self.assertRaisesRegex(ValueError, "source member"):
+                desktop.package_material(package, bad, checksums)
+            bad = copy.deepcopy(pin)
+            bad["files"][0]["sha256"] = "bad"
+            with self.assertRaisesRegex(ValueError, "notice digest"):
+                desktop.package_material(package, bad, checksums)
+            (root / "LICENSE").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "installed source"):
+                desktop.package_material(package, pin, checksums)
 
 
 if __name__ == "__main__":
