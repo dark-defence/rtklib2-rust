@@ -423,6 +423,90 @@ class LinuxPackagingTests(unittest.TestCase):
                             self.assertEqual(report["rebuilt_build_options"], options)
 
 
+class HpndNoticeTests(unittest.TestCase):
+    def inputs(self, key):
+        catalog = desktop.json.loads((desktop.ROOT / ".github/notices.json").read_bytes())
+        pin = copy.deepcopy(catalog["packages"][key])
+        records = [record for record in pin["files"] if record.get("license") == "HPND-sell-variant"]
+        material, credits = {"LICENSE": b"Fixture license."}, {}
+        pin["upstream"], pin["files"] = [], [dict(path="LICENSE", kind="notice")]
+        for index, record in enumerate(records):
+            credit = f"Copyright fixture {index}\nPermission fixture".encode()
+            xml = b'<protocol><copyright>' + credit + b'</copyright><interface name="fixture_' + str(index).encode() + b'"/></protocol>'
+            pin["files"].append({**record, "bytes": len(xml), "sha256": hashlib.sha256(xml).hexdigest()})
+            material[record["path"]], credits[record["path"]] = xml, credit
+        return pin, material, dict(packages={key: copy.deepcopy(pin)}), credits
+
+    def notice_hash(self, data):
+        if data == b"Permission fixture":
+            return "3067aa9f9adb85684bbad1d5963eacc6404f158212a788996dbeab3863cc8cf5"
+        return hashlib.sha256(data).hexdigest()
+
+    def test_all_eleven_full_source_notices_keep_actual_matches_separate(self):
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]:
+            for key, count in [("wayland-protocols@0.32.13", 5), ("wayland-protocols-wlr@0.3.12", 6)]:
+                for data in [b"", b"fixture_0\0"]:
+                    pin, material, catalog, credits = self.inputs(key)
+                    with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
+                        payload, report = desktop.dependency_notices({}, pin, material, [], data, catalog, Path(folder),
+                                                                    target, "rtklib2-gui")
+                    self.assertEqual(len(report["protocol_source_notices"]), count)
+                    self.assertEqual({row["path"] for row in report["protocol_source_notices"]}, set(credits))
+                    self.assertTrue(all(credit in payload.values() for credit in credits.values()))
+                    self.assertEqual([row["interfaces"] for row in report["protocols"]], [["fixture_0"]] if data else [])
+
+    def test_missing_or_changed_notice_fails_despite_four_other_matches(self):
+        for fault in ["missing", "changed", "omitted", "extra", "checksum"]:
+            pin, material, catalog, credits = self.inputs("wayland-protocols@0.32.13")
+            data = b"fixture_0\0fixture_1\0fixture_2\0fixture_3\0"
+            with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
+                _, report = desktop.dependency_notices({}, pin, material, [], data, catalog, Path(folder),
+                                                       "aarch64-unknown-linux-gnu", "rtklib2-gui")
+                self.assertEqual(len(report["protocols"]), 4)
+            last = list(credits)[-1]
+            if fault == "missing":
+                del material[last]
+            elif fault == "changed":
+                material[last] += b"changed"
+            elif fault == "omitted":
+                pin["files"].pop()
+            elif fault == "extra":
+                pin["files"].append({**pin["files"][-1], "path": "outside-approved.xml"})
+            else:
+                pin["checksum"] = "0" * 64
+            error = {"missing": "missing required HPND source notice", "changed": "notice digest",
+                     "omitted": "HPND source identity", "extra": "HPND source identity", "checksum": "HPND source identity"}[fault]
+            with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
+                with self.assertRaisesRegex(ValueError, error):
+                    desktop.dependency_notices({}, pin, material, [], data, catalog, Path(folder),
+                                               "aarch64-unknown-linux-gnu", "rtklib2-gui")
+
+    def test_broken_terms_and_out_of_scope_sources_fail(self):
+        for scope in ["permission", "body", "identity", "target", "program"]:
+            pin, material, catalog, credits = self.inputs("wayland-protocols@0.32.13")
+            target, program = "aarch64-unknown-linux-gnu", "rtklib2-gui"
+            with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
+                _, report = desktop.dependency_notices({}, pin, material, [], b"fixture_0\0", catalog, Path(folder), target, program)
+                self.assertEqual(len(report["protocol_source_notices"]), 5)
+            if scope in ("permission", "body"):
+                name = next(iter(credits))
+                material[name] = material[name].replace(b"Permission fixture", b"No grant" if scope == "permission" else b"Permission bad")
+                record = next(record for record in pin["files"] if record["path"] == name)
+                record.update(bytes=len(material[name]), sha256=hashlib.sha256(material[name]).hexdigest())
+                catalog["packages"][pin["package"]] = copy.deepcopy(pin)
+            elif scope == "identity":
+                pin["package"] = "other@1"
+            elif scope == "target":
+                target = "aarch64-apple-darwin"
+            else:
+                program = "rtklib2-cli"
+            error = {"permission": "missing protocol permission text", "body": "unexpected protocol permission text"}.get(
+                scope, "unapproved reached protocol")
+            with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.sha256", side_effect=self.notice_hash):
+                with self.assertRaisesRegex(ValueError, error):
+                    desktop.dependency_notices({}, pin, material, [], b"fixture_0\0", catalog, Path(folder), target, program)
+
+
 class SourceTests(unittest.TestCase):
     def test_font_terms_stay_full_readable_text(self):
         text = "Copyright fixture\nFull terms and warranty."
@@ -436,24 +520,6 @@ class SourceTests(unittest.TestCase):
         self.assertNotIn(b"\\n", notice)
         with self.assertRaises((ValueError, struct.error)):
             desktop.font_notices(data)
-
-    def test_hpnd_exception_scope_and_body(self):
-        xml = b'<protocol><copyright>Permission fixture</copyright><interface name="example"/></protocol>'
-        pin = dict(package="wayland-protocols@0.32.13", checksum="checksum", license="MIT", selected="MIT",
-                   upstream=[], files=[dict(path="protocol.xml", kind="protocol", license="HPND-sell-variant")])
-        with tempfile.TemporaryDirectory() as folder:
-            args = ({}, pin, {"protocol.xml": xml}, [], b"example\0", {}, Path(folder))
-            with self.assertRaisesRegex(ValueError, "permission text"):
-                desktop.dependency_notices(*args, target="aarch64-unknown-linux-gnu", program="rtklib2-gui")
-            with mock.patch("desktop.sha256", return_value="3067aa9f9adb85684bbad1d5963eacc6404f158212a788996dbeab3863cc8cf5"):
-                desktop.dependency_notices(*args, target="aarch64-unknown-linux-gnu", program="rtklib2-gui")
-                for target, program in [("aarch64-apple-darwin", "rtklib2-gui"),
-                                        ("aarch64-unknown-linux-gnu", "rtklib2-cli")]:
-                    with self.assertRaisesRegex(ValueError, "unapproved reached protocol"):
-                        desktop.dependency_notices(*args, target=target, program=program)
-                pin["package"] = "other@1"
-                with self.assertRaisesRegex(ValueError, "unapproved reached protocol"):
-                    desktop.dependency_notices(*args, target="aarch64-unknown-linux-gnu", program="rtklib2-gui")
 
     def test_only_local_plasma_source_may_change_for_relink(self):
         source = desktop.REGISTRY

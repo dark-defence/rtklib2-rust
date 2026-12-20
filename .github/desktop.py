@@ -58,6 +58,10 @@ BLUR_GENERATED_NAMES = {
     "org_kde_kwin_blur_manager_requests_create_types", "org_kde_kwin_blur_manager_requests_unset_types",
     "org_kde_kwin_blur_interface", "org_kde_kwin_blur_requests", "org_kde_kwin_blur_requests_set_region_types",
 }
+HPND_PACKAGES = {
+    "wayland-protocols@0.32.13": ("23d0c813de3daa2ed6520af85a3bd49b0e722a3078506899aa9686fea58dc4b6", 5),
+    "wayland-protocols-wlr@0.3.12": ("eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234", 6),
+}
 
 
 def require(condition, message):
@@ -439,8 +443,23 @@ def emit_protocol_diagnostics(build, catalog, target, stage):
     return result
 
 
+def hpnd_protocol_inventory(pin, catalog, target, program):
+    if not (target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
+            and program == "rtklib2-gui" and VERSION == "0.1.0" and pin["package"] in HPND_PACKAGES):
+        return {}
+    checksum, count = HPND_PACKAGES[pin["package"]]
+    require(pin == catalog["packages"][pin["package"]] and pin["checksum"] == checksum,
+            "HPND source identity differs")
+    records = {record["path"]: record for record in pin["files"]
+               if record["kind"] == "protocol" and record["license"] == "HPND-sell-variant"}
+    require(len(records) == count, "HPND source inventory differs")
+    return records
+
+
 def dependency_notices(package, pin, material, features, gui, catalog, cache, target=None, program=None, offline=False):
-    payload, sources, assets, protocols = {}, [], [], []
+    payload, sources, assets, protocols, source_notices = {}, [], [], [], []
+    hpnd_inventory = hpnd_protocol_inventory(pin, catalog, target, program)
+    require(hpnd_inventory.keys() <= material.keys(), "missing required HPND source notice")
     terms = [record for record in pin["files"] if record["kind"] == "blur-terms"]
     if pin["package"] == "wayland-protocols-plasma@0.3.12":
         require(len(terms) == 1 and terms[0]["bytes"] == 25906, "missing KDE blur terms")
@@ -489,10 +508,13 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
                             "font credits missing")
                     assets[-1]["notice"] = "fonts/egui-icons.txt"
         elif kind == "protocol":
+            hpnd = name in hpnd_inventory
+            if hpnd:
+                data = checked(data, hpnd_inventory[name])
             xml = ET.fromstring(data)
             reached = [item.attrib["name"] for item in xml.findall("interface")
                        if item.attrib["name"].encode() + b"\0" in gui]
-            if not reached:
+            if not reached and not hpnd:
                 continue
             linux_gui = (target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
                          and program == "rtklib2-gui" and VERSION == "0.1.0")
@@ -501,8 +523,6 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
                        and record["sha256"] == "a8a8aaf9f9284d55960b0ca628469cd7c06646a5d69c5362a03a525f0ea773b7"
                        and linux_gui)
             copyright = xml.findtext("copyright") or ""
-            hpnd = (linux_gui and record["license"] == "HPND-sell-variant"
-                    and pin["package"] in ("wayland-protocols@0.32.13", "wayland-protocols-wlr@0.3.12"))
             if hpnd:
                 require("Permission" in copyright, "missing protocol permission text")
                 body = " ".join(copyright[copyright.index("Permission"):].split()).encode()
@@ -510,9 +530,14 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
                         "unexpected protocol permission text")
             require(record["license"] in ("MIT", "BSD-3-Clause") or is_blur or hpnd,
                     "unapproved reached protocol terms")
-            add(copyright.encode(), origin + " copyright")
-            protocols.append(dict(path=name, interfaces=reached, license=record["license"],
-                                  bytes=len(data), sha256=sha256(data)))
+            add(copyright.encode(), origin + " copyright",
+                purpose="conservative protocol source notice" if hpnd else "source notice")
+            if hpnd:
+                source_notices.append(dict(path=name, license=record["license"], bytes=len(data), sha256=sha256(data),
+                                           copyright_bytes=len(copyright.encode()), copyright_sha256=sha256(copyright.encode())))
+            if reached:
+                protocols.append(dict(path=name, interfaces=reached, license=record["license"],
+                                      bytes=len(data), sha256=sha256(data)))
             if is_blur:
                 require(set(reached) == {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"},
                         "missing KDE blur interface")
@@ -525,7 +550,7 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache, ta
     require(sources, "missing package notice")
     return payload, dict(package=pin["package"], source=REGISTRY, checksum=pin["checksum"],
                          license=pin["license"], selected=pin["selected"],
-                         notices=sources, assets=assets, protocols=protocols)
+                         notices=sources, assets=assets, protocols=protocols, protocol_source_notices=source_notices)
 
 
 def build_messages(data, packages, program, target, target_dir):
