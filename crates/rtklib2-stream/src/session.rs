@@ -683,6 +683,8 @@ mod tests {
     const HISTORY_LIMIT: usize = 64;
     /// GPS `sigId` values, UBX-22008968 R01, 1.5.4, table 4.
     const GPS_L1C: u8 = 0;
+    const GPS_L2L: u8 = 3;
+    const GPS_L2S: u8 = 4;
 
     fn rawx_range_frame(tow: f64, sig_id: u8, valid_range: bool) -> Frame {
         let mut payload = rawx_frame(TEST_WEEK, tow).payload().to_vec();
@@ -922,6 +924,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rollback_guard_uses_enabled_primary_state_requests() {
+        // UBX GPS signals (1.5.4): 0 L1C; 3 L2L is primary; 4 L2S is extra.
+        for (systems, signal, range, stops) in [
+            (vec![System::Galileo], GPS_L1C, true, false),
+            (vec![System::Gps], GPS_L1C, false, false),
+            (vec![System::Gps], GPS_L2S, true, false),
+            (vec![System::Gps], GPS_L2L, true, true),
+        ] {
+            let mut options = SppOptions::default();
+            options.systems = systems;
+            let mut session = rollback_session(options);
+            let mut events = Vec::new();
+            session.push_frame(
+                &rawx_range_frame(TEST_TOW + GPS_WINDOW + 1.0, GPS_L1C, true),
+                &mut events,
+            );
+            assert_eq!(session.stopped(), None);
+            events.clear();
+            session.push_frame(
+                &rawx_range_frame(TEST_TOW + 0.5, signal, range),
+                &mut events,
+            );
+            assert_eq!(session.stopped().is_some(), stops);
+            if stops {
+                assert!(matches!(
+                    events.as_slice(),
+                    [SessionEvent::Stopped {
+                        error: LiveNavigationError::MissingHistory { .. }
+                    }]
+                ));
+            } else {
+                assert!(matches!(
+                    events.as_slice(),
+                    [SessionEvent::Epoch { result: Err(_), .. }]
+                ));
+            }
+        }
+    }
+
     /// A made-up satellite observation with one signal (the values are not used).
     fn made_up_obs(id: &str) -> SatObs {
         SatObs {
@@ -1007,6 +1049,45 @@ mod tests {
             session.apply_nav_event(NavEvent::GlonassEphemeris(record.clone()), &mut events);
         }
         (session, events)
+    }
+
+    #[test]
+    fn full_daily_preload_stops_and_never_resumes_automatically() {
+        let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();
+        assert_eq!(obs.epochs.len(), HOUR_EPOCHS);
+        let nav = read_nav_file(testdata("STR100AUS_R_20263000000_01D_MN.rnx")).unwrap();
+        let mut options = SppOptions::default();
+        options.systems = RUN_5_SYSTEMS.to_vec();
+        let (mut session, mut events) = daily_navigation(&nav, options, None);
+        let error = session
+            .stopped()
+            .expect("full daily preload exceeds candidate capacity");
+        assert!(matches!(error, LiveNavigationError::HistoryFull { .. }));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, SessionEvent::Stopped { .. }))
+                .count(),
+            1
+        );
+        assert!(epoch_results(&events).is_empty());
+        let before = events.clone();
+        let retained = session.navigation().clone();
+        let stats = session.stats();
+        for epoch in obs.epochs {
+            session.solve_epoch(epoch, &mut events);
+        }
+        let frame = rawx_frame(TEST_WEEK, TEST_TOW);
+        session.push_frame(&frame, &mut events);
+        session.push_bytes(&frame.to_bytes(), &mut events);
+        session.apply_nav_event(
+            NavEvent::Klobuchar(rtklib2_core::atmos::Klobuchar::DEFAULT),
+            &mut events,
+        );
+        assert_eq!(events, before);
+        assert_eq!(session.navigation(), &retained);
+        assert_eq!(session.stats(), stats);
+        assert_eq!(session.stopped(), Some(error));
     }
 
     /// A2: the session solves an epoch with reversed satellites as it solves the sorted
