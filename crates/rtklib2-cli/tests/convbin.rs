@@ -83,18 +83,23 @@ fn assert_file_equals_c(option: &str, path: &Path, reference: &str, inputs: &[&s
     if option != "-s" && !inputs.is_empty() {
         stored = convbin::with_input_comments(&stored, inputs);
     }
-    assert_text_equals_c(option, path, &stored);
+    assert_text_equals_c(option, path, &stored, convbin::obs_file_difference);
 }
 
 /// Compares stored C text after only the header changes recorded for that C run.
-fn assert_text_equals_c(option: &str, path: &Path, stored: &str) {
+fn assert_text_equals_c(
+    option: &str,
+    path: &Path,
+    stored: &str,
+    observation_difference: impl Fn(&str, &str) -> Option<(usize, &'static str)>,
+) {
     let written = std::fs::read_to_string(path).expect("written file");
     let difference = if option == "-s" {
         convbin::log_difference(&written, stored).map(|line| (line, "log line differs"))
     } else {
         let written = as_c_program(&written);
         if option == "-o" {
-            convbin::obs_file_difference(&written, stored)
+            observation_difference(&written, stored)
         } else {
             convbin::nav_file_difference(&written, stored)
         }
@@ -204,8 +209,8 @@ fn ubx_window_split_equals_aligned_c() {
         assert_eq!(exit, Some(0), "cut {cut}: {stderr}");
         assert!(stdout.is_empty());
         assert!(stderr.contains("O=180 N=9"), "cut {cut}: {stderr}");
-        assert_text_equals_c("-o", &dir.file("x.obs"), &obs);
-        assert_text_equals_c("-n", &dir.file("x.nav"), &nav);
+        assert_text_equals_c("-o", &dir.file("x.obs"), &obs, convbin::obs_file_difference);
+        assert_text_equals_c("-n", &dir.file("x.nav"), &nav, convbin::obs_file_difference);
         let written = std::fs::read_to_string(dir.file("x.obs")).unwrap();
         assert_eq!(
             rtklib2_formats::rinex::read_obs(written.as_bytes())
@@ -1544,7 +1549,7 @@ fn receiver_options_equal_c() {
             ),
             1,
         );
-        assert_text_equals_c(option, path, &with_options);
+        assert_text_equals_c(option, path, &with_options, convbin::obs_file_difference);
     }
     assert_eq!(names_in(&dir.0), ["x.nav", "x.obs"]);
 
@@ -1617,7 +1622,12 @@ fn glonass_channels_equal_c() {
         .unwrap();
     let with_channel =
         stored.replacen(line, &convbin::l80("  1 R01  1", "GLONASS SLOT / FRQ #"), 1);
-    assert_text_equals_c("-o", &observation, &with_channel);
+    assert_text_equals_c(
+        "-o",
+        &observation,
+        &with_channel,
+        convbin::obs_file_difference,
+    );
     assert_file_equals_c("-n", &navigation, "ubx_20080526_304.nav", &[]);
     assert_eq!(names_in(&dir.0), ["x.nav", "x.obs"]);
 }
@@ -2120,12 +2130,13 @@ fn public_rtcm_formats_equal_c() {
             assert_eq!(exit, Some(0), "{name} {version}: {stderr}");
             assert!(stdout.is_empty());
             let suffix = version.replace('.', "");
-            assert_file_equals_c(
-                "-o",
-                &dir.file("output.obs"),
-                &format!("{name}_{suffix}.obs"),
+            let stored = convbin::with_input_comments(
+                &convbin::stored_text(&format!("{name}_{suffix}.obs")),
                 &[&input],
             );
+            assert_text_equals_c("-o", &dir.file("output.obs"), &stored, |written, stored| {
+                convbin::public_rtcm_obs_file_difference(name, written, stored)
+            });
             assert_file_equals_c(
                 "-n",
                 &dir.file("output.nav"),
