@@ -644,3 +644,106 @@ fn satellite_identity_counts_match_documented_bound() {
     );
 }
 
+#[test]
+fn expiry_skip_uses_each_satellite_window() {
+    let base = week_time(0.0);
+    let mut live = LiveNavigation::new();
+    let mut full = Navigation::new(Vec::new(), None);
+    for (satellite, offset) in [(sat_of("C01"), 0.0), (gps(1), 1.0)] {
+        upload(&mut live, &mut full, satellite, 1, base - 1.0, base - 1.0);
+        upload(
+            &mut live,
+            &mut full,
+            satellite,
+            2,
+            base + offset,
+            base + offset,
+        );
+    }
+    // BeiDou has the earliest nonfirst toe, but GPS expires first.
+    let time = base + WINDOWS[0].1 + 2.0;
+    live.set_epoch(time, [gps(1), sat_of("C01")]).unwrap();
+    assert_eq!(live.navigation().kepler_records(gps(1)).count(), 1);
+    assert_eq!(live.navigation().kepler_records(sat_of("C01")).count(), 2);
+    same_choices(&live, &full, gps(1), time);
+    same_choices(&live, &full, sat_of("C01"), time);
+}
+
+#[test]
+fn extreme_epoch_seconds_keep_the_same_guard_direction() {
+    let low = Time::from_parts(i64::MIN, 0.0).unwrap();
+    let high = Time::from_parts(i64::MAX, 1.0).unwrap();
+    let toe = Time::from_parts(0, 0.0).unwrap();
+    for (name, _) in WINDOWS {
+        let satellite = sat_of(name);
+        let mut live = LiveNavigation::new();
+        let mut full = Navigation::new(Vec::new(), None);
+        upload(&mut live, &mut full, satellite, 1, toe - 1.0, low);
+        upload(&mut live, &mut full, satellite, 2, toe, toe);
+        live.set_epoch(high, [satellite]).unwrap();
+        live.set_epoch(low, [satellite]).unwrap();
+        same_choices(&live, &full, satellite, low);
+        assert!(live.set_epoch(toe + 0.5, [satellite]).is_err());
+    }
+}
+
+#[test]
+fn earlier_active_duplicate_displaces_expired_first_at_capacity() {
+    let base = week_time(0.0);
+    for (name, limit) in WINDOWS {
+        let satellite = sat_of(name);
+        let now = base + limit + 2.0;
+        let mut live = LiveNavigation::new();
+        let mut full = Navigation::new(Vec::new(), None);
+        live.set_epoch(now, []).unwrap();
+        upload(
+            &mut live,
+            &mut full,
+            satellite,
+            LIMIT as i32,
+            base,
+            base - 1.0,
+        );
+        for id in 0..LIMIT {
+            upload(
+                &mut live,
+                &mut full,
+                satellite,
+                id as i32,
+                now - 1.0,
+                base + id as f64,
+            );
+        }
+        let count = |live: &LiveNavigation| {
+            live.navigation().ephemerides().len() + live.navigation().glonass_ephemerides().len()
+        };
+        assert_eq!(count(&live), LIMIT + 1);
+        // Same active key, earlier transmission: it sorts before the expired first.
+        upload(
+            &mut live,
+            &mut full,
+            satellite,
+            (LIMIT - 1) as i32,
+            now - 1.0,
+            base - 2.0,
+        );
+        assert_eq!(count(&live), LIMIT);
+        same_choices(&live, &full, satellite, now);
+        let mut rollback = live.clone();
+        assert!(rollback.set_epoch(base + 0.5, [satellite]).is_err());
+        // No epoch in between: this new expired first must still fit within 65 slots.
+        upload(
+            &mut live,
+            &mut full,
+            satellite,
+            (LIMIT + 1) as i32,
+            base - 1.0,
+            base - 3.0,
+        );
+        assert_eq!(count(&live), LIMIT + 1);
+        assert!(live.navigation().ephemerides.capacity() <= LIMIT + 1);
+        assert!(live.navigation().glonass.capacity() <= LIMIT + 1);
+        same_choices(&live, &full, satellite, now);
+        assert!(live.set_epoch(base + 0.5, [satellite]).is_err());
+    }
+}

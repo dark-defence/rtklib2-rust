@@ -93,10 +93,10 @@ impl core::error::Error for LiveNavigationError {}
 /// incoming record of the largest type. SBAS replacement can hold the old list and
 /// both buffers of its growing replacement at once. These formulas count requested
 /// buffer layouts; allocator overhead and stack frames depend on the target.
-/// Caller-owned iterators, input chunks, output, and
-/// owned clones are outside this bound. A `std` stream also holds its separate
-/// `SbasNav` (up to 78 records), pending decoder buffers and its frame reader. Those
-/// buffers, input chunks and caller output must be counted separately by that caller.
+/// Caller-owned iterators, input chunks, output and owned clones are outside this
+/// bound. A `std` stream also holds its separate `SbasNav` (up to 78 records),
+/// pending decoder buffers and its frame reader. Count those buffers, input chunks
+/// and caller output separately.
 #[derive(Clone, Debug)]
 pub struct LiveNavigation {
     navigation: Navigation,
