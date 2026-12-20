@@ -24,7 +24,8 @@ fn with_proxy(proxy: &str) -> StreamOptions {
 
 #[test]
 fn bad_proxy_text_is_an_error_at_open() {
-    // `addr:port` is needed (KD-NC4); a user part is no part of the text.
+    // `addr:port` is needed (KD-NC4 of `crate::ntrip`); a user part is no part of
+    // the text.
     for text in ["proxy.example", "proxy.example:0", "u:p@proxy.example:3128"] {
         let result = NtripClientStream::new(&path("caster.example", "MNT"), &with_proxy(text));
         assert!(result.is_err(), "{text}");
@@ -57,8 +58,9 @@ fn empty_proxy_text_is_no_proxy() {
 
 #[test]
 fn full_answer_buffer_ends_the_answer() {
-    // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9). The
-    // buffer is set full by hand: the answer judge ends a full answer first.
+    // C ends the answer as `response overflow` (lines 1724-1730; KD-NC9 of
+    // `crate::ntrip`). The buffer is set full by hand: the answer judge ends a full
+    // answer first.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut caster = path("127.0.0.1", "MNT");
