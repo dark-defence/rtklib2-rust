@@ -669,6 +669,150 @@ mod tests {
         assert_eq!((stats.rxm_raw_without_epoch, stats.bad_messages), (1, 2));
     }
 
+    /// RAWX measurement layout: UBX-22008968 R01, 3.17.6.
+    const RAWX_MEASUREMENT_LEN: usize = 32;
+    const RAWX_NUM_MEAS_AT: usize = 11;
+    const RAWX_VERSION_AT: usize = RAWX_NUM_MEAS_AT + 2;
+    const RAWX_GNSS_AT: usize = RAWX_HEADER_LEN + 20;
+    const RAWX_TRACK_AT: usize = RAWX_HEADER_LEN + 30;
+    /// Made-up finite range, in metres; no accuracy claim.
+    const RANGE_M: f64 = 2.0e7;
+    /// GPS selection window, including margin: `Navigation::select`.
+    const GPS_WINDOW: f64 = 7201.0;
+    /// GPS `sigId` values, UBX-22008968 R01, 1.5.4, table 4.
+    const GPS_L1C: u8 = 0;
+
+    fn rawx_range_frame(tow: f64, sig_id: u8, valid_range: bool) -> Frame {
+        let mut payload = rawx_frame(TEST_WEEK, tow).payload().to_vec();
+        payload.resize(RAWX_HEADER_LEN + RAWX_MEASUREMENT_LEN, 0);
+        payload[RAWX_NUM_MEAS_AT] = 1;
+        payload[RAWX_VERSION_AT] = 1;
+        payload[RAWX_HEADER_LEN..RAWX_HEADER_LEN + 8].copy_from_slice(&RANGE_M.to_le_bytes());
+        payload[RAWX_GNSS_AT] = GNSS_GPS;
+        payload[RAWX_GNSS_AT + 1] = 1;
+        payload[RAWX_GNSS_AT + 2] = sig_id;
+        payload[RAWX_TRACK_AT] = u8::from(valid_range);
+        Frame::new(Rawx::CLASS, Rawx::ID, payload).unwrap()
+    }
+
+    fn rollback_session(options: SppOptions) -> UbxSppSession {
+        let mut session = UbxSppSession::new(options);
+        let mut record = read_nav_file(testdata("07590920.05n"))
+            .unwrap()
+            .ephemerides()[0]
+            .clone();
+        record.satellite = "G01".parse().unwrap();
+        record.toe = t1() - 1.0;
+        record.toc = record.toe;
+        record.ttr = record.toe;
+        record.iode = 0;
+        let mut events = Vec::new();
+        session.apply_nav_event(NavEvent::Ephemeris(record.clone()), &mut events);
+        record.toe = t1();
+        record.toc = t1();
+        record.ttr = t1();
+        record.iode = 1;
+        session.apply_nav_event(NavEvent::Ephemeris(record), &mut events);
+        assert_eq!(session.stopped(), None);
+        session
+    }
+
+    fn terminal_paths(
+        prepare: impl Fn() -> UbxSppSession,
+        frames: &[Frame],
+        before_stop: usize,
+        error: LiveNavigationError,
+    ) -> Vec<SessionEvent> {
+        let mut framed = prepare();
+        let mut expected = vec![SessionEvent::Klobuchar];
+        for frame in frames {
+            framed.push_frame(frame, &mut expected);
+        }
+        assert_eq!(expected.first(), Some(&SessionEvent::Klobuchar));
+        assert_eq!(expected.last(), Some(&SessionEvent::Stopped { error }));
+        assert_eq!(
+            expected
+                .iter()
+                .filter(|event| matches!(event, SessionEvent::Stopped { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(framed.stopped(), Some(error));
+        // Independent unchanged decoder sees the complete failing frame, no later one.
+        let mut decoder = UbxDecoder::new();
+        for frame in &frames[..before_stop] {
+            decoder.push_frame(frame, &mut Vec::new());
+        }
+        let decoded = decoder.stats();
+        let mut stats = SessionStats {
+            reader: ReaderStats::default(),
+            bad_messages: decoded.bad_messages,
+            rawx_without_epoch: decoded.rawx_without_epoch,
+            dropped_subframes: decoded.dropped_subframes,
+            rxm_raw_without_epoch: decoded.rxm_raw_without_epoch,
+        };
+        assert_eq!(framed.stats(), stats);
+        stats.reader.frames = before_stop as u64;
+        let bytes: Vec<_> = frames.iter().flat_map(Frame::to_bytes).collect();
+        for piece in PIECE_SIZES.into_iter().chain([bytes.len()]) {
+            let mut session = prepare();
+            let mut events = vec![SessionEvent::Klobuchar];
+            for bytes in bytes.chunks(piece) {
+                session.push_bytes(bytes, &mut events);
+            }
+            assert_eq!(events, expected);
+            assert_eq!(session.stats(), stats);
+            assert_eq!(session.navigation(), framed.navigation());
+            let nav = session.navigation().clone();
+            session.push_bytes(&rawx_frame_bad_length().to_bytes(), &mut events);
+            session.push_frame(&rawx_frame(TEST_WEEK, TEST_TOW), &mut events);
+            assert_eq!(events, expected);
+            assert_eq!(session.stats(), stats);
+            assert_eq!(session.navigation(), &nav);
+        }
+        let mut fresh = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        fresh.push_frame(&rawx_frame(TEST_WEEK, TEST_TOW), &mut events);
+        assert_eq!(fresh.stopped(), None);
+        assert_eq!(events, vec![epoch_event(t1())]);
+        expected
+    }
+
+    #[test]
+    fn terminal_rollback_has_identical_byte_frame_and_chunk_boundaries() {
+        let frames = [
+            rawx_range_frame(TEST_TOW + GPS_WINDOW + 1.0, GPS_L1C, true),
+            rawx_range_frame(TEST_TOW + 0.5, GPS_L1C, true),
+            rawx_frame_bad_length(),
+        ];
+        let events = terminal_paths(
+            || rollback_session(SppOptions::default()),
+            &frames,
+            2,
+            LiveNavigationError::MissingHistory {
+                satellite: "G01".parse().unwrap(),
+            },
+        );
+        // The first one-satellite epoch has no valid state: both records are beyond
+        // the GPS window. SPP keeps the enabled record but uses zero rows
+        // (`spp/position.rs`), so this ordinary error must precede the terminal one.
+        assert_eq!(
+            events,
+            vec![
+                SessionEvent::Klobuchar,
+                SessionEvent::Epoch {
+                    time: t1() + GPS_WINDOW + 1.0,
+                    result: Err(Error::TooFewSatellites { used: 0 }),
+                },
+                SessionEvent::Stopped {
+                    error: LiveNavigationError::MissingHistory {
+                        satellite: "G01".parse().unwrap(),
+                    },
+                },
+            ]
+        );
+    }
+
     /// A made-up satellite observation with one signal (the values are not used).
     fn made_up_obs(id: &str) -> SatObs {
         SatObs {
