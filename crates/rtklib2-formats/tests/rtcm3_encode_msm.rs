@@ -647,6 +647,95 @@ fn phase_offset_epoch() -> ObsEpoch {
     epoch
 }
 
+fn check_missing_phase_with_offset(kinds: &[u16]) {
+    for &kind in kinds {
+        for absent in [
+            None,
+            Some(0.0),
+            Some(-0.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(f64::NEG_INFINITY),
+        ] {
+            for gap_slip in [false, true] {
+                let mut epoch = phase_offset_epoch();
+                let mut encoder = Rtcm3Encoder::new();
+                encoder.set_observations(epoch.clone()).unwrap();
+                let first = fields(&encoder.encode(1070 + kind, false).unwrap());
+                let initial = match kind {
+                    1 => None,
+                    2..=5 => Some(-73),
+                    _ => Some(-292),
+                };
+                assert_eq!(
+                    first.cells[&(1, 9)][1],
+                    initial,
+                    "MV initial nonzero offset kind {kind}"
+                );
+                let mut measured = encoder.clone();
+                epoch.time = epoch.time + 30.0;
+                epoch.satellites[0].signals[1].lli = 2 | u8::from(gap_slip);
+                measured.set_observations(epoch.clone()).unwrap();
+                let mut expected = fields(&measured.encode(1070 + kind, false).unwrap());
+                let invalid = match kind {
+                    1 => None,
+                    2..=5 => Some(-(1 << 21)),
+                    _ => Some(-(1 << 23)),
+                };
+                expected.cells.get_mut(&(1, 9)).unwrap()[1] = invalid;
+                epoch.satellites[0].signals[1].phase = absent;
+                encoder.set_observations(epoch.clone()).unwrap();
+                let frame = encoder.encode(1070 + kind, false).unwrap();
+                assert_eq!(
+                    fields(&frame).cells[&(1, 9)][1],
+                    invalid,
+                    "MV absent phase kind {kind}, slip {gap_slip}"
+                );
+                assert_eq!(
+                    frame.to_bytes(),
+                    rtcm3_encoding::field_bytes(&expected),
+                    "MV only missing phase and CRC change kind {kind}"
+                );
+                assert_eq!(
+                    encoder.encode_msm(1070 + kind, false).unwrap()[0].to_bytes(),
+                    frame.to_bytes(),
+                    "MV repeated public split call preserves absence"
+                );
+                epoch.time = epoch.time + 30.0;
+                epoch.satellites[0].signals[1].phase =
+                    phase_offset_epoch().satellites[0].signals[1].phase;
+                epoch.satellites[0].signals[1].lli = 2;
+                measured.set_observations(epoch.clone()).unwrap();
+                let mut expected = fields(&measured.encode(1077, false).unwrap());
+                expected.cells.get_mut(&(1, 9)).unwrap()[1] =
+                    Some(if gap_slip { 7_163_234 } else { -292 });
+                encoder.set_observations(epoch).unwrap();
+                let next = encoder.encode(1077, false).unwrap();
+                assert_eq!(
+                    fields(&next).cells[&(1, 9)][2],
+                    Some(if gap_slip { 346 } else { 378 }),
+                    "MV next measured lock kind {kind}"
+                );
+                assert_eq!(
+                    next.to_bytes(),
+                    rtcm3_encoding::field_bytes(&expected),
+                    "MV next real measurement proves offset retained or reset kind {kind}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_phase_with_offset_in_compact_msm() {
+    check_missing_phase_with_offset(&[2, 3, 4, 5]);
+}
+
+#[test]
+fn missing_phase_with_offset_in_extended_msm() {
+    check_missing_phase_with_offset(&[6, 7]);
+}
+
 #[test]
 fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
     let mut epoch = phase_offset_epoch();
