@@ -133,7 +133,8 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(report["protocols"][0]["interfaces"], ["example"])
 
     def test_upstream_origin_and_digest(self):
-        pin = dict(url="https://unrelated.example/LICENSE", bytes=4, sha256="hash", git_blob="blob")
+        pin = dict(url="https://unrelated.example/LICENSE", bytes=4,
+                   sha256=desktop.sha256(b"good"), git_blob="blob")
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(ValueError, "unapproved notice URL"):
                 desktop.upstream_notice(pin, Path(folder))
@@ -143,6 +144,21 @@ class SourceTests(unittest.TestCase):
                 response.url, response.read.return_value = pin["url"], b"bad"
                 with self.assertRaisesRegex(ValueError, "notice digest"):
                     desktop.upstream_notice(pin, Path(folder))
+            (Path(folder) / pin["sha256"]).write_bytes(b"good")
+            with self.assertRaisesRegex(ValueError, "Git blob"):
+                desktop.upstream_notice(pin, Path(folder))
+
+    def test_missing_blur_terms_and_empty_notice(self):
+        pin = dict(package="wayland-protocols-plasma@0.3.12", files=[], upstream=[])
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "missing KDE blur terms"):
+                desktop.dependency_notices({}, pin, {}, [], b"", {}, Path(folder))
+            pin["files"] = [dict(kind="blur-terms", path="terms", bytes=25906, sha256="bad")]
+            with self.assertRaisesRegex(ValueError, "notice digest"):
+                desktop.dependency_notices({}, pin, {"terms": b"x" * 25906}, [], b"", {}, Path(folder))
+            pin = dict(package="example@1", files=[dict(kind="notice", path="LICENSE")], upstream=[])
+            with self.assertRaisesRegex(ValueError, "empty required notice"):
+                desktop.dependency_notices({}, pin, {"LICENSE": b"  \n"}, [], b"", {}, Path(folder))
 
     def test_locked_source_and_notice_bytes(self):
         with tempfile.TemporaryDirectory() as folder:

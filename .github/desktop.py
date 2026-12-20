@@ -243,13 +243,15 @@ def upstream_notice(pin, cache):
     require(re.fullmatch(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/"
                          r"[A-Za-z0-9_-]+/[a-f0-9]{40}/LICENSE[.A-Za-z0-9_-]*", pin["url"]),
             "unapproved notice URL")
+    require(re.fullmatch(r"[a-f0-9]{64}", pin["sha256"]), "unsafe notice cache name")
     file = cache / pin["sha256"]
     if file.exists():
-        return checked(regular_bytes(file), pin)
-    opener = urllib.request.build_opener(NoRedirect())
-    with opener.open(pin["url"], timeout=30) as response:
-        require(response.url == pin["url"], "notice origin differs")
-        data = checked(response.read(pin["bytes"] + 1), pin)
+        data = checked(regular_bytes(file), pin)
+    else:
+        opener = urllib.request.build_opener(NoRedirect())
+        with opener.open(pin["url"], timeout=30) as response:
+            require(response.url == pin["url"], "notice origin differs")
+            data = checked(response.read(pin["bytes"] + 1), pin)
     blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     require(blob == pin["git_blob"], "upstream Git blob differs")
     file.write_bytes(data)
@@ -258,8 +260,13 @@ def upstream_notice(pin, cache):
 
 def dependency_notices(package, pin, material, features, gui, catalog, cache):
     payload, sources, assets, protocols = {}, [], [], []
+    terms = [record for record in pin["files"] if record["kind"] == "blur-terms"]
+    if pin["package"] == "wayland-protocols-plasma@0.3.12":
+        require(len(terms) == 1 and terms[0]["bytes"] == 25906, "missing KDE blur terms")
+        checked(material[terms[0]["path"]], terms[0])
 
     def add(data, origin, destination=None):
+        require(data.strip(), "empty required notice")
         destination = destination or f"notices/{sha256(data)}.txt"
         payload[destination] = data
         sources.append(dict(origin=origin, file=destination, bytes=len(data), sha256=sha256(data)))
@@ -284,7 +291,12 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache):
             if kind == "font":
                 notice = font_notices(data)
                 require(sha256(notice) == record["notice_sha256"], "font notice differs")
-                add(notice, origin + " name table")
+                if json.loads(notice):
+                    add(notice, origin + " name table")
+                else:
+                    require(name == "fonts/egui-icons.ttf" and "fonts/egui-icons.txt" in material,
+                            "font credits missing")
+                    assets[-1]["notice"] = "fonts/egui-icons.txt"
         elif kind == "protocol":
             xml = ET.fromstring(data)
             reached = [item.attrib["name"] for item in xml.findall("interface")
@@ -306,9 +318,8 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache):
                 blur = True
     if pin["package"] == "wayland-protocols-plasma@0.3.12":
         require(blur and len(protocols) == 1, "unexpected KDE protocol set")
-        for record in pin["files"]:
-            if record["kind"] == "blur-terms":
-                add(material[record["path"]], f"{pin['package']}/{record['path']}")
+        record = terms[0]
+        add(checked(material[record["path"]], record), f"{pin['package']}/{record['path']}")
     require(sources, "missing package notice")
     return payload, dict(package=pin["package"], source=REGISTRY, checksum=pin["checksum"],
                          license=pin["license"], selected=pin["selected"],
