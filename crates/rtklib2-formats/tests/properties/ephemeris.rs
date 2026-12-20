@@ -1,6 +1,6 @@
 //! RTCM 10403.3 broadcast ephemerides. Integer representatives in field units:
 //! angle 2^-31 semicircle, eccentricity 2^-33, sqrt(A) 2^-19 sqrt(m).
-//! Zero harmonics and rates, varied orbit, clock, issue, health and group delay.
+//! Kepler inputs vary `crc`, orbit, clock, issue, health and group delay.
 
 use super::{field_units, runner::check, transmitted};
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
