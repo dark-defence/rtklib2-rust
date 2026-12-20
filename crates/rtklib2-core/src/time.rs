@@ -243,6 +243,15 @@ fn days_since_base(year: i32, mon: i32, day: i32) -> Option<i64> {
 /// Carries no time scale. Keep GPS, UTC or BDT explicit at each conversion. Checked
 /// construction accepts real dates in 1970..=2099 and no leap-second field. Raw
 /// construction and algorithm output may contain invalid dates or special values.
+///
+/// ```
+/// use rtklib2_core::time::{CalendarFields, Time};
+/// let utc = CalendarFields::try_new(2000, 2, 29, 12, 0, 0.5)?;
+/// let time = Time::from_calendar(utc)?;
+/// assert_eq!(time.format(1), "2000/02/29 12:00:00.5");
+/// assert_eq!(time.to_calendar().day(), 29.0);
+/// # Ok::<(), rtklib2_core::Error>(())
+/// ```
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CalendarFields([f64; 6]);
@@ -335,9 +344,15 @@ impl TryFrom<[f64; 6]> for CalendarFields {
         {
             return Err(Error::InvalidTime);
         }
-        // Same four-year month table as `to_calendar`; year and month checked before casts.
-        let cycle_year = (year as i32 - BASE_YEAR) % YEARS_PER_LEAP_CYCLE;
-        let index = (cycle_year * MONTHS_PER_YEAR + month as i32 - 1) as usize;
+        // Find table indexes without casting input before the actual day bound.
+        let cycle = (year - f64::from(BASE_YEAR)) % f64::from(YEARS_PER_LEAP_CYCLE);
+        let cycle_year = (0..YEARS_PER_LEAP_CYCLE)
+            .position(|number| f64::from(number) == cycle)
+            .ok_or(Error::InvalidTime)?;
+        let month_index = (1..=MONTHS_PER_YEAR)
+            .position(|number| f64::from(number) == month)
+            .ok_or(Error::InvalidTime)?;
+        let index = cycle_year * DOY.len() + month_index;
         if !(1.0..=MDAY[index] as f64).contains(&day) {
             return Err(Error::InvalidTime);
         }
@@ -395,6 +410,20 @@ impl Time {
     /// [`Error::InvalidTime`] for these. It also returns the error for a value that
     /// is not finite, for a field (the whole second counted) that does not fit the C
     /// type `int`, and for a result that does not fit in `i64`; it never clamps.
+    ///
+    /// Arrays need explicit checked or raw construction:
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_core::time::Time;
+    /// Time::from_calendar([2000.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    /// ```
+    ///
+    /// Positions cannot stand in for calendar fields:
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_core::{coord::Geodetic, time::Time};
+    /// Time::from_calendar(Geodetic::from_raw([0.0; 3]));
+    /// ```
     pub fn from_calendar(fields: CalendarFields) -> Result<Time, Error> {
         let ep = fields.into_array();
         let year = int_field(math::trunc(ep[0]))?;
@@ -429,6 +458,14 @@ impl Time {
     /// time before 1970 gives a wrong date there. This function uses floor division
     /// and gives the true date of the proleptic Gregorian calendar (the year is
     /// right while the leap rule of 1901-2099 holds).
+    ///
+    /// Array transfer is explicit, through [`CalendarFields::into_array`]:
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_core::time::Time;
+    /// let time = Time::from_parts(0, 0.0).unwrap();
+    /// let fields: [f64; 6] = time.to_calendar();
+    /// ```
     pub fn to_calendar(self) -> CalendarFields {
         // leap year if year%4==0 in 1901-2099
         let days = self.secs.div_euclid(SECS_PER_DAY);
@@ -722,6 +759,14 @@ impl Time {
     /// 86400 s (`src/rtkcmn.c:1651-1657`), so second 60 is never a leap second.
     ///
     /// A NaN fraction gives a NaN second and no carry.
+    ///
+    /// Text fields retain their type until explicit array transfer:
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_core::time::Time;
+    /// let time = Time::from_parts(0, 0.0).unwrap();
+    /// let fields: [f64; 6] = time.to_calendar_for_text(2);
+    /// ```
     ///
     /// ```
     /// use rtklib2_core::time::{CalendarFields, Time};

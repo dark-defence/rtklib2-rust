@@ -118,6 +118,7 @@ fn calendar_fields_checked_array() {
     }
     for index in 0..6 {
         for value in [
+            first[index] - 1.0,
             first[index].next_down(),
             if index < 5 { last[index] + 1.0 } else { 60.0 },
             f64::NAN,
@@ -207,6 +208,7 @@ fn utest3_every_day() {
                 }
                 let ep0 = [year as f64, month as f64, day as f64, 0.0, 0.0, 0.0];
                 assert_eq!(cal(ep0).to_calendar().into_array(), ep0);
+                assert_eq!(CalendarFields::try_from(ep0).unwrap().into_array(), ep0);
             }
         }
     }
@@ -398,6 +400,84 @@ fn calendar_field_beyond_int_is_error() {
     // A year or a month beyond `int` is outside the valid range as well.
     assert_eq!(with(0, two31), Err(Error::InvalidTime));
     assert_eq!(with(1, -two31 - 1.0), Err(Error::InvalidTime));
+}
+
+/// Raw rules of C `epoch2time`, `src/rtkcmn.c:1624,1630-1632`, worked out by hand.
+/// First five fields truncate; seconds floor; day and clock overflow normalize.
+#[test]
+fn calendar_raw_truncation_and_normalization() {
+    let cases = [
+        (
+            [2000.9, 2.9, 28.9, 23.9, 59.9, 59.25],
+            [2000.0, 2.0, 28.0, 23.0, 59.0, 59.25],
+        ),
+        (
+            [2001.0, 2.0, 29.0, 0.0, 0.0, -0.25],
+            [2001.0, 2.0, 28.0, 23.0, 59.0, 59.75],
+        ),
+        (
+            [2000.0, 2.0, 30.0, 0.0, 0.0, 0.0],
+            [2000.0, 3.0, 1.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            [1999.0, 12.0, 31.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, 24.0, 0.0, 0.0],
+            [2000.0, 1.0, 2.0, 0.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, 0.0, 60.0, 0.0],
+            [2000.0, 1.0, 1.0, 1.0, 0.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, 0.0, 0.0, 60.0],
+            [2000.0, 1.0, 1.0, 0.0, 1.0, 0.0],
+        ),
+        (
+            [2000.0, 1.0, 1.0, -1.9, -1.9, -0.25],
+            [1999.0, 12.0, 31.0, 22.0, 58.0, 59.75],
+        ),
+    ];
+    for (raw, expected) in cases {
+        assert_eq!(cal(raw).to_calendar().into_array(), expected);
+    }
+    for index in 0..6 {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut raw = [2000.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+            raw[index] = value;
+            assert_eq!(
+                Time::from_calendar(CalendarFields::from_raw(raw)),
+                Err(Error::InvalidTime)
+            );
+        }
+    }
+}
+
+/// Unchecked output includes K4 dates, second 60 and NaN; `time2epoch` never validates.
+#[test]
+fn calendar_output_can_fail_checked_construction() {
+    let epoch = Time::from_parts(0, 0.0).unwrap();
+    let before = (epoch - 1.0).to_calendar();
+    assert_eq!(before.into_array(), [1969.0, 12.0, 31.0, 23.0, 59.0, 59.0]);
+    assert_eq!(
+        CalendarFields::try_from(before.into_array()),
+        Err(Error::InvalidTime)
+    );
+    let later = (cal([2099.0, 12.0, 31.0, 23.0, 59.0, 59.0]) + 1.0).to_calendar();
+    assert_eq!(later.into_array(), [2100.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        CalendarFields::try_from(later.into_array()),
+        Err(Error::InvalidTime)
+    );
+    let sixty = Time::from_parts(59, 1.0).unwrap().to_calendar();
+    assert_eq!(sixty.second(), 60.0);
+    assert_eq!(
+        CalendarFields::try_from(sixty.into_array()),
+        Err(Error::InvalidTime)
+    );
+    assert!((epoch + f64::NAN).to_calendar().second().is_nan());
 }
 
 /// `gpst2time` sets the seconds to 0 in C for |tow| > 1E9: rtkcmn.c:1676.
