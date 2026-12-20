@@ -18,6 +18,8 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Output
 const LIGHT_MS: f64 = 299_792.458;
 const CODE_STEP: f64 = LIGHT_MS / (1_u64 << 24) as f64;
 const PHASE_STEP: f64 = LIGHT_MS / (1_u64 << 29) as f64;
+const HIGH_CODE_STEP: f64 = LIGHT_MS / (1_u64 << 29) as f64;
+const HIGH_PHASE_STEP: f64 = LIGHT_MS / (1_u64 << 31) as f64;
 const RATE_STEP: f64 = 0.0001;
 
 struct Family {
@@ -88,7 +90,12 @@ fn rough(domain: &Domain, id: u8) -> f64 {
     (70.0 + f64::from((domain.modulo + i32::from(id) - 1) % 1024) / 1024.0) * LIGHT_MS
 }
 
-fn input(family: &Family, domain: &Domain, count: u8) -> ObsEpoch {
+fn input(family: &Family, domain: &Domain, count: u8, kind: u16) -> ObsEpoch {
+    let high = kind >= 6;
+    // One fine unit keeps high-resolution values off the coarser grid.
+    let p = f64::from(domain.p) * CODE_STEP + if high { HIGH_CODE_STEP } else { 0.0 };
+    let phase = f64::from(domain.phase) * PHASE_STEP + if high { HIGH_PHASE_STEP } else { 0.0 };
+    let cnr = f64::from(domain.cnr) + if high { 1.0 / 16.0 } else { 0.0 };
     ObsEpoch {
         time: Time::from_gps_week(2400, 100_000.0 + f64::from(domain.quarter) / 4.0).unwrap(),
         code_selection: None,
@@ -112,17 +119,13 @@ fn input(family: &Family, domain: &Domain, count: u8) -> ObsEpoch {
                         SignalObs {
                             code,
                             source_slot: Some(slot),
-                            pseudorange: present
-                                .then(|| rough(domain, id) + f64::from(domain.p) * CODE_STEP),
-                            phase: present.then(|| {
-                                (rough(domain, id) + f64::from(domain.phase) * PHASE_STEP)
-                                    * frequency
-                                    / CLIGHT
-                            }),
+                            pseudorange: present.then(|| rough(domain, id) + p),
+                            phase: present
+                                .then(|| (rough(domain, id) + phase) * frequency / CLIGHT),
                             doppler: present.then(|| {
                                 -(10.0 + f64::from(domain.rate) * RATE_STEP) * frequency / CLIGHT
                             }),
-                            snr: present.then(|| f64::from(domain.cnr)),
+                            snr: present.then_some(cnr),
                             lli: if domain.half { 2 } else { 0 },
                         }
                     })
@@ -132,20 +135,22 @@ fn input(family: &Family, domain: &Domain, count: u8) -> ObsEpoch {
     }
 }
 
-fn assert_wire(frame: &Rtcm3Frame, family: &Family, d: &Domain, ids: &[u8], sync: bool) {
+fn assert_wire(
+    frame: &Rtcm3Frame,
+    number: u16,
+    family: &Family,
+    d: &Domain,
+    ids: &[u8],
+    sync: bool,
+) {
+    assert_eq!(frame.number(), number);
     let wire = fields(frame);
-    let kind = frame.number() % 10;
+    let kind = number % 10;
     let rates = matches!(kind, 5 | 7);
     let high = kind >= 6;
     assert_eq!(
         (wire.number, wire.station, wire.issue, wire.sync, wire.flags),
-        (
-            family.base + kind,
-            u32::from(d.station),
-            u32::from(d.issue),
-            sync,
-            0
-        )
+        (number, u32::from(d.station), u32::from(d.issue), sync, 0)
     );
     let quarter_ms = d.quarter as u32 * 250;
     let expected_time = match family.system {
@@ -183,20 +188,26 @@ fn assert_wire(frame: &Rtcm3Frame, family: &Family, d: &Domain, ids: &[u8], sync
             &[
                 has_code.then_some(if missing {
                     if high { -524288 } else { -16384 }
+                } else if high {
+                    d.p * 32 + 1
                 } else {
-                    d.p * if high { 32 } else { 1 }
+                    d.p
                 }),
                 has_phase.then_some(if missing {
                     if high { -8388608 } else { -2097152 }
+                } else if high {
+                    d.phase * 4 + 1
                 } else {
-                    d.phase * if high { 4 } else { 1 }
+                    d.phase
                 }),
                 has_phase.then_some(0),
                 has_phase.then_some(i32::from(d.half)),
                 (kind >= 4).then_some(if missing {
                     0
+                } else if high {
+                    d.cnr * 16 + 1
                 } else {
-                    d.cnr * if high { 16 } else { 1 }
+                    d.cnr
                 }),
                 rates.then_some(if missing { -16384 } else { d.rate }),
             ]
@@ -252,7 +263,23 @@ fn assert_epoch(output: &ObsEpoch, family: &Family, d: &Domain, count: u8, kind:
                     ),
                     i64::from(d.phase)
                 );
-                assert_eq!(signal.snr, Some(f64::from(d.cnr)));
+                if kind >= 6 {
+                    assert_eq!(
+                        field_units(signal.pseudorange.unwrap() - rough(d, id), HIGH_CODE_STEP),
+                        i64::from(d.p * 32 + 1)
+                    );
+                    assert_eq!(
+                        field_units(
+                            signal.phase.unwrap() * CLIGHT / frequency - rough(d, id),
+                            HIGH_PHASE_STEP
+                        ),
+                        i64::from(d.phase * 4 + 1)
+                    );
+                }
+                assert_eq!(
+                    signal.snr,
+                    Some(f64::from(d.cnr) + if kind >= 6 { 1.0 / 16.0 } else { 0.0 })
+                );
                 let expected_rate = if matches!(kind, 5 | 7) {
                     Some(f64::from(
                         (-(10.0 + f64::from(d.rate) * RATE_STEP) * frequency / CLIGHT) as f32,
@@ -300,7 +327,7 @@ fn all_thirty_five_msm_numbers_keep_their_field_projection() {
                             quarter,
                             missing,
                         };
-                        let epoch = input(family, &d, 2);
+                        let epoch = input(family, &d, 2, kind);
                         let mut encoder = Rtcm3Encoder::new();
                         encoder.set_station_id(station).unwrap();
                         encoder.set_issue_of_data_station(issue);
@@ -315,8 +342,9 @@ fn all_thirty_five_msm_numbers_keep_their_field_projection() {
                             seed_channels(&mut decoder, &satellites, 0);
                         }
                         encoder.set_observations(epoch).unwrap();
-                        let frame = transmitted(encoder.encode(family.base + kind, false).unwrap());
-                        assert_wire(&frame, family, &d, &[1, 2], false);
+                        let number = family.base + kind;
+                        let frame = transmitted(encoder.encode(number, false).unwrap());
+                        assert_wire(&frame, number, family, &d, &[1, 2], false);
                         let Rtcm3Output::Epoch(output) = decoder.decode_frame(&frame).unwrap()
                         else {
                             panic!("MSM epoch");
@@ -357,7 +385,7 @@ fn public_msm_split_assembles_nonempty_source_rectangle() {
             quarter: 0,
             missing: false,
         };
-        let epoch = input(&family, &d, 17);
+        let epoch = input(&family, &d, 17, 7);
         let mut encoder = Rtcm3Encoder::new();
         encoder.set_station_id(d.station).unwrap();
         encoder.set_issue_of_data_station(d.issue);
@@ -369,7 +397,7 @@ fn public_msm_split_assembles_nonempty_source_rectangle() {
         for (i, frame) in frames.into_iter().enumerate() {
             let frame = transmitted(frame);
             let ids: Vec<_> = if i == 0 { (1..=16).collect() } else { vec![17] };
-            assert_wire(&frame, &family, &d, &ids, i == 0);
+            assert_wire(&frame, 1077, &family, &d, &ids, i == 0);
             let result = decoder.decode_frame(&frame).unwrap();
             if i == 0 {
                 assert_eq!(result, Rtcm3Output::NoData);
