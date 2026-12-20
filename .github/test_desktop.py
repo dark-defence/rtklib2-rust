@@ -254,6 +254,69 @@ class ProgramTests(unittest.TestCase):
                 desktop.command(["rtklib2", "--version"])
 
 
+class LinuxPackagingTests(unittest.TestCase):
+    # wayland-scanner 0.31.11 c_interfaces.rs:39-112 and protocol.rs:55-59,
+    # applied to the pinned blur.xml requests and their named object arguments.
+    interfaces = ["org_kde_kwin_blur", "org_kde_kwin_blur_manager"]
+    generated = ["org_kde_kwin_blur_manager_interface", "org_kde_kwin_blur_manager_requests",
+                 "org_kde_kwin_blur_manager_requests_create_types", "org_kde_kwin_blur_manager_requests_unset_types",
+                 "org_kde_kwin_blur_interface", "org_kde_kwin_blur_requests",
+                 "org_kde_kwin_blur_requests_set_region_types"]
+
+    def test_blur_generated_names_are_not_extra_interfaces(self):
+        data = b"\0".join(name.encode() for name in self.interfaces + self.generated) + b"\0"
+        self.assertEqual(desktop.kde_interfaces(data), self.interfaces)
+
+    def protocol_inputs(self, stage):
+        catalog = desktop.json.loads((desktop.ROOT / ".github/notices.json").read_bytes())
+        scanner, plasma = "wayland-scanner@0.31.11", "wayland-protocols-plasma@0.3.12"
+        pin = next(record for record in catalog["packages"][plasma]["files"] if record["path"].endswith("/blur.xml"))
+        row = dict(package=plasma, path=pin["path"], xml_bytes=pin["bytes"], xml_sha256=pin["sha256"],
+                   interfaces=[dict(name=name, nul_count=1) for name in self.interfaces])
+        build = dict(material={scanner: {}, plasma: {}}, compiled={scanner: [], plasma: []},
+                     data=b"\0".join(name.encode() for name in self.interfaces + self.generated) + b"\0")
+        return build, catalog, dict(stage=stage, protocols=[row])
+
+    def test_blur_source_pins_and_name_kinds_in_both_builds(self):
+        for stage in ["original-before-notices", "relinked-before-acceptance"]:
+            build, catalog, observation = self.protocol_inputs(stage)
+            report = desktop.checked_linux_protocols(build, catalog, observation)
+            self.assertEqual(report["interfaces"], self.interfaces)
+            self.assertEqual(report["generated_names"], sorted(self.generated))
+            self.assertEqual(report["stage"], stage)
+            build["data"] = b"\0".join(name.encode() for name in self.interfaces) + b"\0"
+            self.assertEqual(desktop.checked_linux_protocols(build, catalog, observation)["generated_names"], [])
+            for package in ["wayland-scanner@0.31.11", "wayland-protocols-plasma@0.3.12"]:
+                bad = copy.deepcopy(catalog)
+                bad["packages"][package]["checksum"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "source identity"):
+                    desktop.checked_linux_protocols(build, bad, observation)
+            observation["protocols"][0]["xml_sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "unverified blur XML"):
+                desktop.checked_linux_protocols(build, catalog, observation)
+
+    def test_missing_interfaces_and_extra_names_fail_in_both_builds(self):
+        for stage in ["original-before-notices", "relinked-before-acceptance"]:
+            for missing in self.interfaces:
+                build, catalog, observation = self.protocol_inputs(stage)
+                build["data"] = build["data"].replace(missing.encode() + b"\0", b"")
+                with self.assertRaisesRegex(ValueError, "unexpected KDE"):
+                    desktop.checked_linux_protocols(build, catalog, observation)
+            for extra in ["org_kde_kwin_blur_requests_release_types", "org_kde_kwin_blur_interface_extra",
+                          "org_kde_unknown", "org_kde_kwin_shadow"]:
+                build, catalog, observation = self.protocol_inputs(stage)
+                build["data"] += extra.encode() + b"\0"
+                with self.assertRaisesRegex(ValueError, "unexpected KDE"):
+                    desktop.checked_linux_protocols(build, catalog, observation)
+            for extra in ["org_kde_kwin_shadow", "_wl_fullscreen_shell", "zkde_screencast_unstable_v1"]:
+                build, catalog, observation = self.protocol_inputs(stage)
+                build["data"] += extra.encode() + b"\0"
+                observation["protocols"].append(dict(package="wayland-protocols-plasma@0.3.12",
+                                                    path="extra.xml", interfaces=[dict(name=extra, nul_count=1)]))
+                with self.assertRaisesRegex(ValueError, "unexpected Plasma"):
+                    desktop.checked_linux_protocols(build, catalog, observation)
+
+
 class SourceTests(unittest.TestCase):
     def test_font_terms_stay_full_readable_text(self):
         text = "Copyright fixture\nFull terms and warranty."

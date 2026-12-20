@@ -50,6 +50,14 @@ PE_IMPORT_DESCRIPTOR = struct.Struct("<IIIII")
 MAX_NATIVE_NAME_BYTES = 1024
 BUILD_TIMEOUT_SECONDS = 3600
 STARTUP_TIMEOUT_SECONDS = 30
+BLUR_INTERFACES = {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}
+# wayland-scanner 0.31.11 c_interfaces.rs:39-112 and protocol.rs:55-59,
+# applied only to the pinned blur.xml requests with named object arguments.
+BLUR_GENERATED_NAMES = {
+    "org_kde_kwin_blur_manager_interface", "org_kde_kwin_blur_manager_requests",
+    "org_kde_kwin_blur_manager_requests_create_types", "org_kde_kwin_blur_manager_requests_unset_types",
+    "org_kde_kwin_blur_interface", "org_kde_kwin_blur_requests", "org_kde_kwin_blur_requests_set_region_types",
+}
 
 
 def require(condition, message):
@@ -428,6 +436,7 @@ def emit_protocol_diagnostics(build, catalog, target, stage):
     print(json.dumps(summary, sort_keys=True), flush=True)
     for row in result["protocols"]:
         print(json.dumps(dict(diagnostic="protocol-source", stage=stage, target=target, **row), sort_keys=True), flush=True)
+    return result
 
 
 def dependency_notices(package, pin, material, features, gui, catalog, cache, target=None, program=None, offline=False):
@@ -638,8 +647,28 @@ def replacement_lock(original):
 
 def kde_interfaces(data):
     names = {name[:-1].decode() for name in re.findall(rb"(?:org_kde_|kde_)[a-z0-9_]+\0", data)}
-    require(names == {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}, "unexpected KDE binary interfaces")
-    return sorted(names)
+    interfaces = names - BLUR_GENERATED_NAMES
+    require(interfaces == BLUR_INTERFACES, "unexpected KDE binary interfaces")
+    return sorted(interfaces)
+
+
+def checked_linux_protocols(build, catalog, observation):
+    scanner, plasma = "wayland-scanner@0.31.11", "wayland-protocols-plasma@0.3.12"
+    pins = {scanner: "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0",
+            plasma: "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"}
+    for key, checksum in pins.items():
+        require(key in build["material"] and key in build["compiled"]
+                and catalog["packages"][key]["checksum"] == checksum, "unverified blur source identity")
+    rows = [row for row in observation["protocols"] if row["package"] == plasma]
+    blur = [row for row in rows if row["path"] == "plasma-wayland-protocols/src/protocols/blur.xml"]
+    require(len(blur) == 1 and blur[0]["xml_bytes"] == 1005 and blur[0]["xml_sha256"]
+            == "a8a8aaf9f9284d55960b0ca628469cd7c06646a5d69c5362a03a525f0ea773b7", "unverified blur XML")
+    matched = {item["name"] for row in rows for item in row["interfaces"] if item["nul_count"]}
+    require(matched == BLUR_INTERFACES, "unexpected Plasma binary interfaces")
+    interfaces = kde_interfaces(build["data"])
+    return dict(interfaces=interfaces, generated_names=sorted(name for name in BLUR_GENERATED_NAMES
+                if name.encode() + b"\0" in build["data"]), registry_sources=pins,
+                blur_xml_sha256=blur[0]["xml_sha256"], stage=observation["stage"])
 
 
 def clean_relink(scratch, head, target, first, catalog, checksums):
@@ -657,19 +686,21 @@ def clean_relink(scratch, head, target, first, catalog, checksums):
     build.mkdir()
     second = build_program("rtklib2-gui", "rtklib2-gui", target, build, catalog, checksums, offline=True,
                            root=source, replacement=dict(root=dependency, package=package))
-    emit_protocol_diagnostics(second, catalog, target, "relinked-before-acceptance")
+    observation = emit_protocol_diagnostics(second, catalog, target, "relinked-before-acceptance")
+    second["report"]["linux_protocols"] = checked_linux_protocols(second, catalog, observation)
     require(second["compiled"] == first["compiled"], "relink build inputs or features differ")
     require(command([str(second["executable"]), "--version"], cwd=source, timeout=STARTUP_TIMEOUT_SECONDS).stdout.strip()
             == f"rtklib2-gui {VERSION}".encode(), "relinked program version differs")
     require(command(["git", "diff", "--name-only", head], cwd=source).stdout.strip() == b"Cargo.lock",
             "relink changed project source")
-    interfaces = kde_interfaces(second["data"])
-    require(interfaces == kde_interfaces(first["data"]), "relink protocol set differs")
+    interfaces = second["report"]["linux_protocols"]["interfaces"]
+    require(interfaces == first["report"]["linux_protocols"]["interfaces"], "relink protocol set differs")
     return dict(source=f"https://github.com/dark-defence/rtklib2-rust/tree/{head}",
                 dependency="wayland-protocols-plasma@0.3.12", replacement="same verified source bytes",
                 original_lock_sha256=sha256(original), replacement_lock_sha256=sha256(changed),
                 original_program_sha256=first["report"]["sha256"], rebuilt_program_sha256=second["report"]["sha256"],
-                interfaces=interfaces, startup="rtklib2-gui --version", result="PASS")
+                interfaces=interfaces, protocols=second["report"]["linux_protocols"],
+                startup="rtklib2-gui --version", result="PASS")
 
 
 def distribute(output, target, report, notices, programs):
@@ -807,7 +838,7 @@ def run_build(args):
     builds = [build_program(package, binary, args.target, scratch, catalog, checksums, args.offline)
               for package, binary in [("rtklib2-cli", "rtklib2"), ("rtklib2-gui", "rtklib2-gui")]]
     if "linux" in args.target:
-        emit_protocol_diagnostics(builds[1], catalog, args.target, "original-before-notices")
+        observation = emit_protocol_diagnostics(builds[1], catalog, args.target, "original-before-notices")
     report = dict(version=VERSION, target=args.target, head=args.head, compiler=compiler,
                   cargo=command(["cargo", "+stable", "--version"]).stdout.decode().strip(), programs=[], notices=[],
                   settings=dict(profile="release", locked=True, default_features=True, toolchain="stable"),
@@ -825,6 +856,8 @@ def run_build(args):
                     "notice destination collision")
             notices.update(data)
             report["notices"].append(dict(program=program, **entry))
+        if "linux" in args.target and program == "rtklib2-gui":
+            build["report"]["linux_protocols"] = checked_linux_protocols(build, catalog, observation)
         report["programs"].append({**build["report"], "dependencies": build["compiled"],
                                     "native_build_links": build["links"], "generated": build["generated"]})
     sysroot = Path(command(["rustc", "+stable", "--print", "sysroot"]).stdout.decode().strip())
