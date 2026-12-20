@@ -38,7 +38,7 @@ fn calendar_fields_raw_bits_and_getters() {
 
 /// `epoch2time` of a valid calendar time.
 fn cal(ep: [f64; 6]) -> Time {
-    Time::from_calendar(ep).unwrap()
+    Time::from_calendar(CalendarFields::from_raw(ep)).unwrap()
 }
 
 /// Checked API bounds, with month ends worked out from Gregorian calendar rules.
@@ -315,7 +315,8 @@ fn utest9_format() {
 /// `epoch2time` returns time 0 in C for these inputs: rtkcmn.c:1626.
 #[test]
 fn calendar_out_of_range_is_error() {
-    let bad = |y: f64, m: f64| Time::from_calendar([y, m, 1.0, 0.0, 0.0, 0.0]);
+    let bad =
+        |y: f64, m: f64| Time::from_calendar(CalendarFields::from_raw([y, m, 1.0, 0.0, 0.0, 0.0]));
     assert_eq!(bad(1969.0, 1.0), Err(Error::InvalidTime));
     assert_eq!(bad(2100.0, 1.0), Err(Error::InvalidTime));
     assert_eq!(bad(2000.0, 0.0), Err(Error::InvalidTime));
@@ -324,7 +325,14 @@ fn calendar_out_of_range_is_error() {
     assert!(bad(2099.0, 12.0).is_ok());
     assert_eq!(bad(f64::NAN, 1.0), Err(Error::InvalidTime));
     assert_eq!(
-        Time::from_calendar([2000.0, 1.0, 1.0, 0.0, 0.0, f64::INFINITY]),
+        Time::from_calendar(CalendarFields::from_raw([
+            2000.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            f64::INFINITY
+        ])),
         Err(Error::InvalidTime)
     );
 }
@@ -337,7 +345,7 @@ fn calendar_field_beyond_int_is_error() {
     let with = |i: usize, v: f64| {
         let mut ep = [2000.0, 1.0, 1.0, 0.0, 0.0, 0.0];
         ep[i] = v;
-        Time::from_calendar(ep)
+        Time::from_calendar(CalendarFields::from_raw(ep))
     };
     for i in 2..6 {
         assert_eq!(with(i, two31), Err(Error::InvalidTime), "field {i}");
@@ -592,10 +600,14 @@ fn extreme_times_do_not_panic() {
         }
     }
     assert_eq!(
-        Time::from_calendar([2000.0, 1.0, 1.0, 0.0, 0.0, 1e300]),
+        Time::from_calendar(CalendarFields::from_raw([
+            2000.0, 1.0, 1.0, 0.0, 0.0, 1e300
+        ])),
         Err(Error::InvalidTime)
     );
-    let _ = Time::from_calendar([2000.0, 1.0, 1.0, 1e300, -1e300, 0.0]);
+    let _ = Time::from_calendar(CalendarFields::from_raw([
+        2000.0, 1.0, 1.0, 1e300, -1e300, 0.0,
+    ]));
 }
 
 /// Known difference K4: `to_calendar` and `to_gps_week` use floor division.
@@ -1084,7 +1096,7 @@ fn from_parts_matches_gtime_fields() {
 // `bdt0` is 2006-01-01, `src/rtkcmn.c:169`; the week of BDT starts there.
 #[test]
 fn bdt_week_counts_from_2006() {
-    let time = |calendar| Time::from_calendar(calendar).unwrap();
+    let time = |calendar| Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap();
     // 2008-05-26 05:59:46 as BDT: GPS week 1481, BDT week 1481 - 1356 = 125, time of
     // week 1 day and 6 hours minus 14 s = 107986 s.
     assert_eq!(

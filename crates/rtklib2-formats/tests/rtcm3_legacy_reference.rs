@@ -13,7 +13,7 @@ mod common;
 mod convbin;
 
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, Rtcm3Reader};
 
 /// The file and the stored C output of run t1.
@@ -33,7 +33,7 @@ fn decode_file() -> (Vec<ObsEpoch>, [usize; 2]) {
     let bytes = std::fs::read(common::testdata(RTCM_FILE)).expect("test file");
     let mut reader = Rtcm3Reader::new();
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(START_TIME).expect("time"));
+    decoder.set_time(Time::from_calendar(CalendarFields::from_raw(START_TIME)).expect("time"));
     reader.push(&bytes);
     let mut epochs = Vec::new();
     let mut counts = [0; 2];
@@ -99,7 +99,7 @@ fn glonass_time_of_day_equals_c_epoch_time() {
     let bytes = std::fs::read(common::testdata(RTCM_FILE)).expect("test file");
     let mut reader = Rtcm3Reader::new();
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(START_TIME).expect("time"));
+    decoder.set_time(Time::from_calendar(CalendarFields::from_raw(START_TIME)).expect("time"));
     reader.push(&bytes);
     let mut times = Vec::new();
     while let Some(frame) = reader.next_frame() {
@@ -117,7 +117,8 @@ fn glonass_time_of_day_equals_c_epoch_time() {
         "T1B one epoch for each C epoch"
     );
     for (time, epoch) in times.iter().zip(&obs.epochs) {
-        let c_time = Time::from_calendar(epoch.calendar).expect("C epoch time");
+        let c_time =
+            Time::from_calendar(CalendarFields::from_raw(epoch.calendar)).expect("C epoch time");
         assert!(
             (*time - c_time).abs() <= convbin::print_bound(convbin::SECOND_DECIMALS),
             "T1C the epoch time equals the C file"

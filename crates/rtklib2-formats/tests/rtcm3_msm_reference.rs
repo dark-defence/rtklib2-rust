@@ -29,7 +29,7 @@ mod convbin;
 use convbin::{FieldText, Obs304Text};
 use rtklib2_core::obs::{ObsEpoch, SatObs};
 use rtklib2_core::sat::System;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rtcm3::{Rtcm3Output, Rtcm3Reader};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -165,7 +165,7 @@ fn c_values(types: &[String], fields: &[FieldText]) -> TypeValues {
 fn compare_by_type(epochs: &[ObsEpoch], obs: &Obs304Text) {
     let mut decoder_types: BTreeMap<System, BTreeSet<String>> = BTreeMap::new();
     for (epoch, text) in epochs.iter().zip(&obs.epochs) {
-        let c_time = Time::from_calendar(text.calendar);
+        let c_time = Time::from_calendar(CalendarFields::from_raw(text.calendar));
         assert!(c_time.is_ok(), "D2B the time of the file is a time");
         let difference = epoch.time - c_time.unwrap_or(epoch.time);
         let bound = convbin::print_bound(convbin::SECOND_DECIMALS);

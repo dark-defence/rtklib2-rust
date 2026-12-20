@@ -18,7 +18,7 @@ use common::{
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, Navigation};
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{read_nav, read_nav_file, read_obs_file};
 
@@ -109,7 +109,7 @@ fn stored_file_has_162_records_and_the_ionosphere_lines() {
 }
 
 fn find(nav: &Navigation, prn: u8, toc: [f64; 6]) -> &Ephemeris {
-    let toc = Time::from_calendar(toc).unwrap();
+    let toc = Time::from_calendar(CalendarFields::from_raw(toc)).unwrap();
     nav.ephemerides()
         .iter()
         .find(|e| e.satellite == gps(prn) && e.toc == toc)
@@ -125,7 +125,8 @@ fn find(nav: &Navigation, prn: u8, toc: [f64; 6]) -> &Ephemeris {
 fn record_of_lines_13_to_20_matches_field_by_field() {
     let nav = stored_nav();
     let eph = find(&nav, 1, [2005.0, 4.0, 2.0, 2.0, 0.0, 0.0]);
-    let toc = Time::from_calendar([2005.0, 4.0, 2.0, 2.0, 0.0, 0.0]).unwrap();
+    let toc =
+        Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 2.0, 0.0, 0.0])).unwrap();
     let expected = Ephemeris {
         satellite: gps(1),
         iode: 140,
@@ -171,7 +172,8 @@ fn record_of_lines_13_to_20_matches_field_by_field() {
 fn later_record_of_one_satellite_matches_field_by_field() {
     let nav = stored_nav();
     let eph = find(&nav, 3, [2005.0, 4.0, 2.0, 2.0, 0.0, 0.0]);
-    let toc = Time::from_calendar([2005.0, 4.0, 2.0, 2.0, 0.0, 0.0]).unwrap();
+    let toc =
+        Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 2.0, 0.0, 0.0])).unwrap();
     let expected = Ephemeris {
         satellite: gps(3),
         iode: 84,
@@ -487,8 +489,12 @@ fn prn_outside_gps_and_the_qzss_extension_skips_the_record() {
     let text = stored_text().replacen(" 1 05  4  2  2  0  0.0", "99 05  4  2  2  0  0.0", 1);
     let nav = parse(&text).unwrap();
     assert_eq!(nav.ephemerides().len(), 161);
-    assert!(nav.ephemerides().iter().all(|e| e.satellite != gps(1)
-        || e.toc != Time::from_calendar([2005.0, 4.0, 2.0, 2.0, 0.0, 0.0]).unwrap()));
+    assert!(nav.ephemerides().iter().all(|e| {
+        e.satellite != gps(1)
+            || e.toc
+                != Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 2.0, 0.0, 0.0]))
+                    .unwrap()
+    }));
 }
 
 // Source: C `readrnxnavb` takes any line of 80 columns; a CR LF end only adds a byte
@@ -627,7 +633,7 @@ fn missing_file_gives_io_error() {
 // reader that used toe as the reference would keep ttr = 2005-04-02 00:00:50.
 #[test]
 fn week_handover_moves_toe_and_ttr_by_one_week() {
-    let calendar = |ep: [f64; 6]| Time::from_calendar(ep).unwrap();
+    let calendar = |ep: [f64; 6]| Time::from_calendar(CalendarFields::from_raw(ep)).unwrap();
     // Case A.
     let mut lines = g03_with_line(
         0,
@@ -776,7 +782,7 @@ fn time_of_week_of_exactly_1e9_is_accepted() {
 // is within the limit, and keeps ttr = 400000 s = 2005-03-31 15:06:40.
 #[test]
 fn week_handover_ttr_is_adjusted_against_toc() {
-    let calendar = |ep: [f64; 6]| Time::from_calendar(ep).unwrap();
+    let calendar = |ep: [f64; 6]| Time::from_calendar(CalendarFields::from_raw(ep)).unwrap();
     let mut lines = g03_with_line(
         0,
         &G03_RECORD[0].replacen("05  4  2  0  0  0.0", "05  3 27  0  0  0.0", 1),

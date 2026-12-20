@@ -40,7 +40,7 @@ use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SppOptions};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::panic::catch_unwind;
@@ -1881,7 +1881,8 @@ fn parse_gnav_211_errors() {
 /// 23 h 59 min 41 s.
 #[test]
 fn gnav_tof_value_is_the_utc_time_of_day() {
-    let at = |cal: [f64; 6]| Time::from_calendar(cal).expect("a made-up time");
+    let at =
+        |cal: [f64; 6]| Time::from_calendar(CalendarFields::from_raw(cal)).expect("a made-up time");
     assert_eq!(
         gnav_tof_value(at([2026.0, 12.0, 5.0, 11.0, 30.0, 18.0])),
         11.0 * 3600.0 + 30.0 * 60.0
@@ -2573,14 +2574,19 @@ fn round_obs_value_keeps_three_decimals_of_the_remainder() {
 /// `%010.7f` (`src/rinex.c:2513`) and `str2time` (`src/rtkcmn.c:1600-1613`).
 #[test]
 fn round_epoch_time_follows_time2epoch_n() {
-    let at = |seconds: f64| Time::from_calendar([2021.0, 3.0, 4.0, 5.0, 6.0, seconds]);
+    let at = |seconds: f64| {
+        Time::from_calendar(CalendarFields::from_raw([
+            2021.0, 3.0, 4.0, 5.0, 6.0, seconds,
+        ]))
+    };
     let rounded = |seconds: f64| round_epoch_time(at(seconds).expect("a made-up time"));
     // 1 - 0.99999996 = 4e-8 is below 5e-8: the next whole second.
     let up = rounded(7.99999996).expect("a time");
     assert!(near(up, at(8.0).expect("a time"), 1e-12));
     // The same at the end of a minute.
     let up = rounded(59.99999996).expect("a time");
-    let next_minute = Time::from_calendar([2021.0, 3.0, 4.0, 5.0, 7.0, 0.0]);
+    let next_minute =
+        Time::from_calendar(CalendarFields::from_raw([2021.0, 3.0, 4.0, 5.0, 7.0, 0.0]));
     assert!(near(up, next_minute.expect("a time"), 1e-12));
     // 7.12345674 prints as 7.1234567 and 7.12345676 as 7.1234568.
     let down = rounded(7.12345674).expect("a time");
@@ -2811,7 +2817,10 @@ fn full_signal(
 fn spp_epoch_keeps_the_values_that_a_type_takes_and_rounds_them() {
     let types: Vec<String> = ["C1", "L1", "S1"].iter().map(|t| t.to_string()).collect();
     let written = WrittenEpoch {
-        time: Time::from_calendar([2021.0, 3.0, 4.0, 5.0, 6.0, 7.12345674]).expect("a time"),
+        time: Time::from_calendar(CalendarFields::from_raw([
+            2021.0, 3.0, 4.0, 5.0, 6.0, 7.12345674,
+        ]))
+        .expect("a time"),
         satellites: vec![
             written_sat(
                 7,
@@ -2842,7 +2851,10 @@ fn spp_epoch_keeps_the_values_that_a_type_takes_and_rounds_them() {
         ],
     };
     let epoch = spp_epoch(&written, &types).expect("an epoch");
-    let at = Time::from_calendar([2021.0, 3.0, 4.0, 5.0, 6.0, 7.1234567]).expect("a time");
+    let at = Time::from_calendar(CalendarFields::from_raw([
+        2021.0, 3.0, 4.0, 5.0, 6.0, 7.1234567,
+    ]))
+    .expect("a time");
     assert!(near(epoch.time, at, 1e-12));
     assert!(epoch.code_selection.is_none());
     let order: Vec<(System, u8)> = epoch

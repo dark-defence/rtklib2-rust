@@ -11,7 +11,7 @@ mod common;
 mod convbin;
 
 use convbin::{header_value, print_bound};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, StationInfo};
 use std::collections::BTreeMap;
@@ -161,7 +161,7 @@ fn station_equals_c_header() {
         let value = |label: &str| header_value(&header, label).expect(label);
         let marker = value("MARKER NAME").trim();
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar(case.time).expect("time"));
+        decoder.set_time(Time::from_calendar(CalendarFields::from_raw(case.time)).expect("time"));
         let mut outputs: Vec<(u16, StationInfo)> = Vec::new();
         for frame in &frames {
             let result = decoder.decode_frame(frame);

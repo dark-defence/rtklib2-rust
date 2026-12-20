@@ -3,7 +3,7 @@ use super::*;
 use crate::navmsg::bits::set_bitu;
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::Satellite;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 
 // Source of the expected values: the tables `msm_sig_*` of
 // `reference/RTKLIB-EX/src/rtcm3.c:83-126`; the id is the position in the table plus 1.
@@ -239,7 +239,12 @@ fn glonass_time_of_day_is_completed_from_the_decoder() {
     let mut payload = header(HEAD_SIZE, 1087, true, 7_600_000, 0);
     masks(&mut payload, &[1, 2, 3], &[2, 3], &[1, 1, 1, 1, 1, 1]);
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+    decoder.set_time(
+        Time::from_calendar(CalendarFields::from_raw([
+            2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+        ]))
+        .unwrap(),
+    );
     decoder
         .decode_msm_head(&payload.frame(), System::Glonass)
         .unwrap();
@@ -773,7 +778,12 @@ fn a_smaller_lock_time_is_a_slip() {
 /// The decoder of the GLONASS tests: GPS 2009-12-18 23:07:00, as the time of day test.
 fn glonass_decoder() -> Rtcm3Decoder {
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+    decoder.set_time(
+        Time::from_calendar(CalendarFields::from_raw([
+            2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+        ]))
+        .unwrap(),
+    );
     decoder
 }
 

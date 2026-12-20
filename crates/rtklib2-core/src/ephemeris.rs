@@ -651,9 +651,9 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// ```
 /// use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, Navigation};
 /// use rtklib2_core::sat::{Satellite, System};
-/// use rtklib2_core::time::Time;
+/// use rtklib2_core::time::{CalendarFields, Time};
 ///
-/// let toc = Time::from_calendar([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0])?;
+/// let toc = Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]))?;
 /// let sqrt_a = 5.153730749130E+03;
 /// let eph = Ephemeris {
 ///     satellite: Satellite::new(System::Gps, 3)?,
@@ -691,7 +691,7 @@ pub fn sisa_variance(index: u8) -> f64 {
 /// };
 /// let nav = Navigation::new(vec![eph], None);
 ///
-/// let epoch = Time::from_calendar([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0])?;
+/// let epoch = Time::from_calendar(CalendarFields::from_raw([2005.0, 4.0, 2.0, 0.0, 0.0, 0.0]))?;
 /// let state = nav
 ///     .satellite_state(Satellite::new(System::Gps, 3)?, epoch, 24767686.375)
 ///     .expect("an ephemeris for G03");

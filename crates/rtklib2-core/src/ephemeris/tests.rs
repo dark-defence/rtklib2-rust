@@ -1,3 +1,5 @@
+use crate::time::CalendarFields;
+
 use super::str1_data::{
     CASES as STR1_CASES, GLONASS_CASES, GlonassRecord, L77, L101, L117, L133, L137, L149, L569,
     L829, L877, L19493, Record, TraceCase as Str1Case,
@@ -22,7 +24,7 @@ struct RinexRecord {
 
 impl RinexRecord {
     fn to_ephemeris(&self) -> Ephemeris {
-        let toc = Time::from_calendar(self.toc).unwrap();
+        let toc = Time::from_calendar(CalendarFields::from_raw(self.toc)).unwrap();
         ephemeris_of(gps(self.prn), toc, &self.data)
     }
 }
@@ -663,7 +665,7 @@ fn satellite_state_matches_the_c_trace() {
     // dt, time, x, y, z, dts, var
     let mut worst = [0.0_f64; 7];
     for c in &CASES {
-        let epoch = Time::from_calendar(c.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(c.epoch)).unwrap();
         let sat = gps(c.prn);
         let eph = nav.select(sat, epoch).unwrap();
         let dt = eph.clock_bias(epoch + (-c.pr / CLIGHT));
@@ -1093,7 +1095,11 @@ fn record_values(lines: &[&str]) -> (Satellite, Time, Vec<f64>) {
     for line in &lines[1..] {
         data.extend((0..4).map(|k| field(line, 4 + 19 * k, 23 + 19 * k)));
     }
-    (satellite, Time::from_calendar(toc_calendar).unwrap(), data)
+    (
+        satellite,
+        Time::from_calendar(CalendarFields::from_raw(toc_calendar)).unwrap(),
+        data,
+    )
 }
 
 /// Makes an `Ephemeris` from the 8 lines of a RINEX 3 record: it reads the satellite,
@@ -1117,7 +1123,7 @@ const VARIANCE_BOUND: f64 = 1e-3;
 /// Differences of one case of the trace to the state of `nav`: the largest
 /// position difference of one axis, and the differences of `dts` and `var`.
 fn case_differences(case: &Str1Case, nav: &Navigation) -> (f64, f64, f64) {
-    let epoch = Time::from_calendar(case.epoch).unwrap();
+    let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
     let state = nav
         .satellite_state(sat_of(case.satellite), epoch, case.pr)
         .unwrap();
@@ -1139,7 +1145,7 @@ fn case_differences(case: &Str1Case, nav: &Navigation) -> (f64, f64, f64) {
 fn satellite_state_matches_the_c_trace_for_the_new_systems() {
     for case in &STR1_CASES {
         let nav = navigation_of(case.records);
-        let epoch = Time::from_calendar(case.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
         let sat = sat_of(case.satellite);
         let eph = nav.select(sat, epoch).unwrap();
         let dt = eph.clock_bias(epoch + (-case.pr / CLIGHT));
@@ -1213,7 +1219,7 @@ fn beidou_geo_branch_is_used_for_geo_satellites_only() {
     ] {
         let case = case_of(id);
         let nav = navigation_of(case.records);
-        let epoch = Time::from_calendar(case.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
         let state = nav.satellite_state(sat_of(id), epoch, case.pr).unwrap();
         let eph = nav.select(sat_of(id), epoch).unwrap().clone();
         let other = with_satellite(eph, as_id);
@@ -1767,7 +1773,7 @@ fn group_delay_comes_from_the_first_record_of_the_satellite() {
 fn health_is_the_value_of_the_file() {
     let state_of = |records: &[&Record], id: &str| {
         let case = STR1_CASES.iter().find(|c| c.satellite == id).unwrap();
-        let epoch = Time::from_calendar(case.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
         navigation_of(records)
             .satellite_state(sat_of(id), epoch, case.pr)
             .unwrap()
@@ -1882,7 +1888,7 @@ fn satellite_state_at_selects_a_glonass_record_with_the_selection_time() {
 fn satellite_state_at_with_equal_times_is_satellite_state() {
     let nav = trace_navigation();
     for c in &CASES {
-        let epoch = Time::from_calendar(c.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(c.epoch)).unwrap();
         let sat = gps(c.prn);
         let state = nav.satellite_state(sat, epoch, c.pr);
         assert!(state.is_some());
@@ -1890,7 +1896,7 @@ fn satellite_state_at_with_equal_times_is_satellite_state() {
     }
     for case in &STR1_CASES {
         let nav = navigation_of(case.records);
-        let epoch = Time::from_calendar(case.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
         let sat = sat_of(case.satellite);
         let state = nav.satellite_state(sat, epoch, case.pr);
         assert!(state.is_some());
@@ -1898,7 +1904,7 @@ fn satellite_state_at_with_equal_times_is_satellite_state() {
     }
     for case in &GLONASS_CASES {
         let nav = glonass_navigation_of(case.records);
-        let epoch = Time::from_calendar(case.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
         let sat = sat_of(case.satellite);
         let state = nav.satellite_state(sat, epoch, case.pr);
         assert!(state.is_some());
@@ -2019,8 +2025,14 @@ fn glonass_ids(nav: &Navigation) -> Vec<i32> {
 #[test]
 fn glonass_record_fields_follow_decode_geph() {
     let r15 = decode_glonass(&L133);
-    let toc = Time::from_calendar([2026.0, 10.0, 27.0, 0.0, 15.0, 0.0]).unwrap();
-    let midnight = Time::from_calendar([2026.0, 10.0, 27.0, 0.0, 0.0, 0.0]).unwrap();
+    let toc = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 10.0, 27.0, 0.0, 15.0, 0.0,
+    ]))
+    .unwrap();
+    let midnight = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 10.0, 27.0, 0.0, 0.0, 0.0,
+    ]))
+    .unwrap();
     assert_eq!(r15.satellite, glo(15));
     assert_eq!(r15.toe - toc, 18.0);
     assert_eq!(r15.tof - midnight, 18.0);
@@ -2194,7 +2206,7 @@ fn glonass_state_matches_the_c_trace() {
     let mut worst = [0.0_f64; 3];
     for case in &GLONASS_CASES {
         let nav = glonass_navigation_of(case.records);
-        let epoch = Time::from_calendar(case.epoch).unwrap();
+        let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
         let sat = sat_of(case.satellite);
         let eph = nav.select_glonass(sat, epoch).unwrap();
         let state = nav.satellite_state(sat, epoch, case.pr).unwrap();
@@ -2250,7 +2262,7 @@ fn glonass_state_matches_the_c_trace() {
 fn glonass_nonfinite_pseudorange_gives_a_nan_position() {
     let case = &GLONASS_CASES[0];
     let nav = glonass_navigation_of(case.records);
-    let epoch = Time::from_calendar(case.epoch).unwrap();
+    let epoch = Time::from_calendar(CalendarFields::from_raw(case.epoch)).unwrap();
     let satellite = sat_of(case.satellite);
     let finite = nav.satellite_state(satellite, epoch, case.pr).unwrap();
     assert!(finite.position.as_array().iter().all(|x| x.is_finite()));

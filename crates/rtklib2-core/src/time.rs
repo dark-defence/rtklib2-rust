@@ -142,7 +142,7 @@ impl LeapRow {
     /// the date is not valid, which no row of the table is.
     fn start(&self) -> Option<Time> {
         let [year, month, day] = self.date;
-        Time::from_calendar([year, month, day, 0.0, 0.0, 0.0]).ok()
+        Time::from_calendar(CalendarFields::from_raw([year, month, day, 0.0, 0.0, 0.0])).ok()
     }
 }
 
@@ -368,9 +368,9 @@ impl TryFrom<[f64; 6]> for CalendarFields {
 /// There is no "no time" value: use `Option<Time>`.
 ///
 /// ```
-/// use rtklib2_core::time::Time;
+/// use rtklib2_core::time::{CalendarFields, Time};
 ///
-/// let t = Time::from_calendar([2004.0, 2.0, 28.0, 23.0, 59.0, 59.0])?;
+/// let t = Time::from_calendar(CalendarFields::from_raw([2004.0, 2.0, 28.0, 23.0, 59.0, 59.0]))?;
 /// let later = t + 2.0;
 /// assert_eq!(later.to_calendar(), [2004.0, 2.0, 29.0, 0.0, 0.0, 1.0]);
 /// assert_eq!(later - t, 2.0);
@@ -384,14 +384,19 @@ pub struct Time {
 }
 
 impl Time {
-    /// Converts a calendar time `[year, month, day, hour, minute, second]` to a time.
+    /// Converts calendar fields to a time in the same time scale.
+    ///
+    /// Raw input keeps C truncation of year through minute, floor of seconds and
+    /// normalization of day and clock overflow. Use [`CalendarFields::try_new`] for
+    /// strict date and clock checks. No implicit array conversion.
     ///
     /// C: `epoch2time`, `src/rtkcmn.c:1620`. C returns time 0 for a year outside
     /// 1970..=2099 or a month outside 1..=12; this function returns
     /// [`Error::InvalidTime`] for these. It also returns the error for a value that
     /// is not finite, for a field (the whole second counted) that does not fit the C
     /// type `int`, and for a result that does not fit in `i64`; it never clamps.
-    pub fn from_calendar(ep: [f64; 6]) -> Result<Time, Error> {
+    pub fn from_calendar(fields: CalendarFields) -> Result<Time, Error> {
+        let ep = fields.into_array();
         let year = int_field(math::trunc(ep[0]))?;
         let mon = int_field(math::trunc(ep[1]))?;
         let day = int_field(math::trunc(ep[2]))?;
@@ -584,9 +589,9 @@ impl Time {
     /// not change.
     ///
     /// ```
-    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::time::{CalendarFields, Time};
     ///
-    /// let utc = Time::from_calendar([2017.0, 1.0, 1.0, 0.0, 0.0, 0.0])?;
+    /// let utc = Time::from_calendar(CalendarFields::from_raw([2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]))?;
     /// let gps = utc.utc_to_gps();
     /// assert_eq!(gps - utc, 18.0);
     /// # Ok::<(), rtklib2_core::Error>(())
@@ -609,9 +614,9 @@ impl Time {
     /// the same UTC, as in C.
     ///
     /// ```
-    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::time::{CalendarFields, Time};
     ///
-    /// let gps = Time::from_calendar([2017.0, 1.0, 1.0, 0.0, 0.0, 18.0])?;
+    /// let gps = Time::from_calendar(CalendarFields::from_raw([2017.0, 1.0, 1.0, 0.0, 0.0, 18.0]))?;
     /// assert_eq!(gps.gps_to_utc().to_calendar(), [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
@@ -650,12 +655,12 @@ impl Time {
     /// result is in that scale.
     ///
     /// ```
-    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::time::{CalendarFields, Time};
     ///
-    /// let reference = Time::from_calendar([2020.0, 6.0, 15.0, 0.0, 10.0, 0.0])?;
-    /// let record = Time::from_calendar([2020.0, 6.0, 14.0, 23.0, 50.0, 0.0])?;
+    /// let reference = Time::from_calendar(CalendarFields::from_raw([2020.0, 6.0, 15.0, 0.0, 10.0, 0.0]))?;
+    /// let record = Time::from_calendar(CalendarFields::from_raw([2020.0, 6.0, 14.0, 23.0, 50.0, 0.0]))?;
     /// assert_eq!(record.adjust_day(reference), record);
-    /// let late = Time::from_calendar([2020.0, 6.0, 15.0, 23.0, 50.0, 0.0])?;
+    /// let late = Time::from_calendar(CalendarFields::from_raw([2020.0, 6.0, 15.0, 23.0, 50.0, 0.0]))?;
     /// assert_eq!(late.adjust_day(reference), record);
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
@@ -679,15 +684,15 @@ impl Time {
     /// year (`src/rtkcmn.c:1620`); this function does the same.
     ///
     /// ```
-    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::time::{CalendarFields, Time};
     ///
-    /// let time = Time::from_calendar([2005.0, 12.0, 31.0, 12.0, 0.0, 0.0])?;
+    /// let time = Time::from_calendar(CalendarFields::from_raw([2005.0, 12.0, 31.0, 12.0, 0.0, 0.0]))?;
     /// assert_eq!(time.day_of_year(), 365.5);
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
     pub fn day_of_year(self) -> f64 {
         let ep = self.to_calendar();
-        let start = Time::from_calendar([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0])
+        let start = Time::from_calendar(CalendarFields::from_raw([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]))
             .unwrap_or(Time { secs: 0, frac: 0.0 });
         (self - start) / SECS_PER_DAY as f64 + 1.0
     }
@@ -711,9 +716,9 @@ impl Time {
     /// A NaN fraction gives a NaN second and no carry.
     ///
     /// ```
-    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::time::{CalendarFields, Time};
     ///
-    /// let time = Time::from_calendar([2026.0, 12.0, 31.0, 23.0, 59.0, 59.5])?;
+    /// let time = Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 31.0, 23.0, 59.0, 59.5]))?;
     /// assert_eq!(time.to_calendar()[5], 59.5);
     /// assert_eq!(time.to_calendar_for_text(0), [2027.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
     /// assert_eq!(time.to_calendar_for_text(1)[5], 59.5);

@@ -5,7 +5,7 @@ mod common;
 mod convbin;
 
 use rtklib2_core::coord::EcefPosition;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::convert::options::InputFormat;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::rinex::NavFileKind;
@@ -13,7 +13,10 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output};
 
 /// Reference time of the public legacy runs in `commands.txt`.
 fn legacy_time() -> Time {
-    Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap()
+    Time::from_calendar(CalendarFields::from_raw([
+        2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+    ]))
+    .unwrap()
 }
 
 #[test]
@@ -331,17 +334,17 @@ fn public_rtcm_files_equal_c() {
         (
             "GMSD7_20121014",
             304,
-            Time::from_calendar(common::GMSD7_START_TIME).unwrap(),
+            Time::from_calendar(CalendarFields::from_raw(common::GMSD7_START_TIME)).unwrap(),
         ),
         (
             "GMSD7_20121014",
             211,
-            Time::from_calendar(common::GMSD7_START_TIME).unwrap(),
+            Time::from_calendar(CalendarFields::from_raw(common::GMSD7_START_TIME)).unwrap(),
         ),
         (
             "GMSD7_20121014_bdt",
             304,
-            Time::from_calendar(common::GMSD7_START_TIME).unwrap(),
+            Time::from_calendar(CalendarFields::from_raw(common::GMSD7_START_TIME)).unwrap(),
         ),
     ] {
         let relative = format!("rtcm/{name}.rtcm3");
@@ -435,7 +438,7 @@ fn channel_sources_equal_c() {
         };
         let mut options = convbin::run_options(304);
         options.rtcm_time = Some(if name.starts_with("GMSD") {
-            Time::from_calendar(common::GMSD7_START_TIME).unwrap()
+            Time::from_calendar(CalendarFields::from_raw(common::GMSD7_START_TIME)).unwrap()
         } else {
             legacy_time()
         });
@@ -482,7 +485,8 @@ fn slot_provenance_reaches_rinex_and_slips() {
         (304, "-INVPRR", "GMSD7_20121014_bdt_head_invprr_304.obs"),
     ] {
         let mut options = convbin::run_options(version);
-        options.rtcm_time = Some(Time::from_calendar(common::GMSD7_START_TIME).unwrap());
+        options.rtcm_time =
+            Some(Time::from_calendar(CalendarFields::from_raw(common::GMSD7_START_TIME)).unwrap());
         options.end = Some(options.rtcm_time.unwrap() + 9.0);
         options.receiver_options = receiver.into();
         let result = convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &[], false);
@@ -502,7 +506,8 @@ fn slot_provenance_reaches_rinex_and_slips() {
             path: input.path.clone(),
         };
         let mut options = convbin::run_options(304);
-        options.rtcm_time = Some(Time::from_calendar(common::GMSD7_START_TIME).unwrap());
+        options.rtcm_time =
+            Some(Time::from_calendar(CalendarFields::from_raw(common::GMSD7_START_TIME)).unwrap());
         options.receiver_options = receiver.into();
         let scan =
             rtklib2_formats::convert::scan::scan(&[&input], InputFormat::Rtcm3, &options).unwrap();

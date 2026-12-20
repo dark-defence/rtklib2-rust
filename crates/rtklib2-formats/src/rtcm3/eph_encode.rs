@@ -46,7 +46,7 @@ use crate::navmsg::galileo_inav::GST_WEEK_OFFSET;
 use crate::navmsg::gps_lnav::WEEK_MODULO;
 use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::sat::System;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 
 /// The Galileo week field has 12 bits (`(eph->week-1024)%4096`, `src/rtcm3e.c:1168`, `1238`).
 const GALILEO_WEEK_MODULO: i32 = 4096;
@@ -396,9 +396,11 @@ impl Rtcm3Encoder {
         // C `epoch2time` gives the time 0 (1970-01-01 00:00:00) for a year outside 1970 to
         // 2099 (`src/rtkcmn.c:1626`): `NT` of a frame time in 1970, 1971 or from 2100 on
         // counts from 1970. `Time::from_parts(0, 0.0)` is `Ok`.
-        let leap_start = Time::from_calendar([leap_year, 1.0, 1.0, 0.0, 0.0, 0.0])
-            .or_else(|_| Time::from_parts(0, 0.0))
-            .map_err(|_| r.error())?;
+        let leap_start = Time::from_calendar(CalendarFields::from_raw([
+            leap_year, 1.0, 1.0, 0.0, 0.0, 0.0,
+        ]))
+        .or_else(|_| Time::from_parts(0, 0.0))
+        .map_err(|_| r.error())?;
         let nt = floor_i64((frame_time - leap_start) / DAY_S + 1.0)
             .and_then(|days| i32::try_from(days).ok())
             .ok_or_else(|| r.error())?;

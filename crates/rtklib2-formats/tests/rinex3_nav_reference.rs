@@ -22,7 +22,7 @@ use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation};
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{RinexObs, read_nav, read_nav_file, read_obs_file};
 use std::collections::BTreeMap;
@@ -80,7 +80,7 @@ fn sat(system: System, prn: u8) -> Satellite {
 }
 
 fn calendar(values: [f64; 6]) -> Time {
-    Time::from_calendar(values).expect("valid time")
+    Time::from_calendar(CalendarFields::from_raw(values)).expect("valid time")
 }
 
 /// The lines `first` to `first + count - 1` (numbers of the stored file) as text.

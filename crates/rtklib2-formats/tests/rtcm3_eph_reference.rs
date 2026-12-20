@@ -32,7 +32,7 @@ mod convbin;
 use convbin::{NavValue, RINEX_VERSION, assert_gps_record, glonass_file_svh, print_bound};
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
 use rtklib2_core::sat::System;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Options, Rtcm3Output, Rtcm3Reader};
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ fn decode(case: &Case) -> Decoded {
     let mut reader = Rtcm3Reader::new();
     reader.push(&bytes);
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(case.time).expect("time"));
+    decoder.set_time(Time::from_calendar(CalendarFields::from_raw(case.time)).expect("time"));
     decoder.set_options(Rtcm3Options::from_options(case.options).expect("options"));
     let mut decoded = Decoded {
         gps: Vec::new(),
@@ -128,7 +128,8 @@ fn decode(case: &Case) -> Decoded {
 
 /// The time of the first line of a record, with its print bound (one decimal of a second).
 fn same_time(time: Time, printed: [f64; 6]) -> bool {
-    Time::from_calendar(printed).is_ok_and(|printed| (time - printed).abs() <= print_bound(1))
+    Time::from_calendar(CalendarFields::from_raw(printed))
+        .is_ok_and(|printed| (time - printed).abs() <= print_bound(1))
 }
 
 /// One value of a GLONASS record: within half a print step of the 12 digits.
@@ -466,7 +467,8 @@ fn scale_fields_have_the_bits_of_the_c_literals() {
     for frame in &frames {
         let number = frame.number();
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar(RNX2RTCM_TIME).expect("time"));
+        decoder
+            .set_time(Time::from_calendar(CalendarFields::from_raw(RNX2RTCM_TIME)).expect("time"));
         let event = match decoder.decode_frame(frame) {
             Ok(Rtcm3Output::Navigation(event)) => event,
             _ => panic!("E7 frame {number} gave no record"),
@@ -567,7 +569,7 @@ fn galileo_records(options: &str) -> Vec<Ephemeris> {
     let bytes = common::read_bytes(RNX2RTCM_FILE);
     let (frames, _) = common::read_rtcm3_frames(&bytes, bytes.len());
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(RNX2RTCM_TIME).expect("time"));
+    decoder.set_time(Time::from_calendar(CalendarFields::from_raw(RNX2RTCM_TIME)).expect("time"));
     decoder.set_options(Rtcm3Options::from_options(options).expect("options"));
     let mut records = Vec::new();
     for frame in &frames {

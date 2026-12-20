@@ -30,7 +30,7 @@ pub use write_obs::{
 
 use crate::Error;
 use rtklib2_core::sat::Satellite;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use std::io::BufRead;
 
 /// First RINEX version that the readers accept (RINEX 2).
@@ -171,7 +171,7 @@ pub(crate) fn parse_time(field: &[u8]) -> Result<Time, &'static str> {
             CENTURY_1900
         };
     }
-    Time::from_calendar(values).map_err(|_| REASON_TIME_RANGE)
+    Time::from_calendar(CalendarFields::from_raw(values)).map_err(|_| REASON_TIME_RANGE)
 }
 
 /// The part of a header line from column 60 on: the label. Empty for a short line.

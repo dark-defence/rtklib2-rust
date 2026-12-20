@@ -128,12 +128,15 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::SharedSink;
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     // Expected text: the date 2026-12-05 09:08:07 written by hand as
     // year 2026, month 12, day 05, hour 09, minute 08, second 07.
     #[test]
     fn default_name_of_a_known_time() {
-        let time = Time::from_calendar([2026.0, 12.0, 5.0, 9.0, 8.0, 7.0]).unwrap();
+        let time =
+            Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 5.0, 9.0, 8.0, 7.0]))
+                .unwrap();
         assert_eq!(default_file_name(time), "ubx_20261205_090807.ubx");
     }
 

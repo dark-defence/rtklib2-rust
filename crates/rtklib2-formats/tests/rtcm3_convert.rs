@@ -12,7 +12,7 @@ pub mod rtcm3_encoding;
 
 use rtcm3_encoding::{field_bytes, fields, legacy_fields, put_bits, unsigned, update_crc};
 use rtklib2_core::coord::EcefPosition;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::convert::options::InputFormat;
 use rtklib2_formats::rtcm3::{
@@ -28,7 +28,10 @@ const M: usize = 24 + 279;
 
 fn anchor(second: f64) -> Time {
     // Independent launch UTC + 18 s, pinned leap table; never read expected output.
-    Time::from_calendar([2026.0, 12.0, 19.0, 15.0, 38.0, second]).unwrap()
+    Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 12.0, 19.0, 15.0, 38.0, second,
+    ]))
+    .unwrap()
 }
 
 fn config(input: InputFormat, messages: &str, station: Option<u16>) -> Rtcm3ConvertConfig {
@@ -1167,7 +1170,10 @@ fn conversion_current_header_time_keeps_record_history() {
     );
     assert_ne!(incoming.phase, -(1 << 19), "valid source phase");
     let now = anchor(47.420572);
-    let t0 = Time::from_calendar([2026.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap();
+    let t0 = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+    ]))
+    .unwrap();
     let ending = legacy_completion(1001, T1, 0);
     let mut decoder = Rtcm3Decoder::new();
     decoder.set_time(now);

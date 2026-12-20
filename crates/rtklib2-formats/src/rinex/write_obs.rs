@@ -1144,6 +1144,7 @@ fn write_epoch_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     #[test]
     fn missing_station_segment_keeps_c_short_event_form() {
@@ -1202,7 +1203,15 @@ mod tests {
     /// padded second, `  5`, count 0.
     #[test]
     fn mark_second_that_prints_as_60_goes_to_the_next_minute() {
-        let mark = Time::from_calendar([2008.0, 5.0, 26.0, 5.0, 59.0, 59.999_999_96]).unwrap();
+        let mark = Time::from_calendar(CalendarFields::from_raw([
+            2008.0,
+            5.0,
+            26.0,
+            5.0,
+            59.0,
+            59.999_999_96,
+        ]))
+        .unwrap();
         let mut text = String::new();
         write_time_mark(&mut text, 304, true, mark, 0.5).unwrap();
         assert_eq!(text, "> 2008 05 26 06 00  0.0000000  5  0\n");

@@ -1,7 +1,7 @@
 //! Public API of `rtklib2_formats::timetag` as another crate uses it. Expected bytes come
 //! from the C layout of `openfile_` (`src/stream.c:656-662`).
 
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::timetag::{
     ENCODED_HEADER_LEN, FILE_TIME_HEADER_LEN, PositionSize, TagHeader, TagRecord, decode_file_time,
     decode_header, decode_record, encode_header, encode_record,
@@ -9,7 +9,9 @@ use rtklib2_formats::timetag::{
 
 #[test]
 fn header_built_with_new_round_trips() -> Result<(), Box<dyn std::error::Error>> {
-    let start = Time::from_calendar([2023.0, 11.0, 14.0, 22.0, 13.0, 20.5])?;
+    let start = Time::from_calendar(CalendarFields::from_raw([
+        2023.0, 11.0, 14.0, 22.0, 13.0, 20.5,
+    ]))?;
     let mut header = TagHeader::new(String::from("rtklib2 0.1.0"), 5, start);
     // The caller sets a field by assignment.
     header.start_tick = 0x0102_0304;
@@ -38,7 +40,10 @@ fn records_round_trip() -> Result<(), Box<dyn std::error::Error>> {
 fn converter_file_time_and_replay_have_distinct_contracts() {
     // get_filetime reads 68 bytes and seven prefix bytes, with no fraction
     // (app/consapp/convbin/convbin.c:393-398). Replay reads all 76 bytes.
-    let start = Time::from_calendar([2013.0, 1.0, 5.0, 23.0, 59.0, 59.75]).unwrap();
+    let start = Time::from_calendar(CalendarFields::from_raw([
+        2013.0, 1.0, 5.0, 23.0, 59.0, 59.75,
+    ]))
+    .unwrap();
     let mut bytes = encode_header(&TagHeader::new("test".into(), 0, start));
     let whole = Time::from_parts(start.secs(), 0.0).unwrap();
     assert_eq!(decode_file_time(&bytes).unwrap(), whole);

@@ -14,7 +14,7 @@ use rtklib2_core::coord::ecef_to_geodetic;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
 use std::path::PathBuf;
@@ -62,7 +62,8 @@ pub const GMSD7_START_TIME: [f64; 6] = [2012.0, 10.0, 13.0, 23.0, 59.0, 44.0];
 /// options `options` (the text of the C option `-ro`).
 pub fn gmsd7_decoder(options: &str) -> Rtcm3Decoder {
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(GMSD7_START_TIME).expect("time"));
+    decoder
+        .set_time(Time::from_calendar(CalendarFields::from_raw(GMSD7_START_TIME)).expect("time"));
     decoder.set_options(Rtcm3Options::from_options(options).expect("options"));
     decoder
 }

@@ -24,7 +24,7 @@ mod convbin;
 
 use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::navmsg::sbas::{SbasMessage, SbasNav};
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
@@ -130,7 +130,8 @@ fn ubx6_observations() {
             .map(|sat| sat.satellite)
             .eq(epoch_text.satellites.iter().copied());
         assert!(same_satellites, "XR3 the satellites and their order");
-        let text_time = Time::from_calendar(epoch_text.calendar).expect("XR3 a time");
+        let text_time =
+            Time::from_calendar(CalendarFields::from_raw(epoch_text.calendar)).expect("XR3 a time");
         assert!(
             (written_epoch.time - text_time).abs()
                 <= convbin::print_bound(convbin::SECOND_DECIMALS),
@@ -220,7 +221,7 @@ fn ubx6_navigation() {
 
     for (eph, rec) in decoded.ephemerides.iter().zip(&nav.records) {
         assert_eq!(eph.satellite.prn(), rec.prn, "XS2 the PRN of the record");
-        let toc = Time::from_calendar(rec.toc).expect("XS2 a toc");
+        let toc = Time::from_calendar(CalendarFields::from_raw(rec.toc)).expect("XS2 a toc");
         assert!(
             (eph.toc - toc).abs() <= convbin::print_bound(convbin::TOC_DECIMALS),
             "XS2 the toc"

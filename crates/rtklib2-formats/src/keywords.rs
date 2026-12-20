@@ -57,11 +57,11 @@
 //! band begins at the next step, and a span inside the step gives no path.
 //!
 //! ```
-//! use rtklib2_core::time::Time;
+//! use rtklib2_core::time::{CalendarFields, Time};
 //! use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
 //!
 //! let mut values = KeywordValues::default();
-//! values.time = Some(Time::from_calendar([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0])?);
+//! values.time = Some(Time::from_calendar(CalendarFields::from_raw([2010.0, 12.0, 31.0, 23.0, 59.0, 59.0]))?);
 //! values.rover = "ROV".to_string();
 //! let name = replace_keywords("%r_%Y%m%d_%h%M.obs", &values)?;
 //! assert_eq!(name, "ROV_20101231_2359.obs");
@@ -72,7 +72,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 
 use crate::Error;
 
@@ -206,7 +206,9 @@ fn time_replacements(time: Time) -> [(&'static str, String); 15] {
     let dow = whole.to_gps_week().1 as i64 / SECS_PER_DAY;
     // `src/rtkcmn.c:3526`: floor(days since Jan 1 of the year) + 1, from whole seconds.
     // For a year outside 1970 to 2099 C `epoch2time` gives time 0 (`src/rtkcmn.c:1626`).
-    let year_start = Time::from_calendar([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]).map_or(0, Time::secs);
+    let year_start =
+        Time::from_calendar(CalendarFields::from_raw([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]))
+            .map_or(0, Time::secs);
     let doy = (whole.secs() - year_start).div_euclid(SECS_PER_DAY) + 1;
     let hour_code = char::from(b'a' + hour as u8);
     [
@@ -299,7 +301,7 @@ mod tests {
     // out by hand from the C code line named at the test. None comes from this code.
 
     fn time(ep: [f64; 6]) -> Time {
-        Time::from_calendar(ep).expect("valid calendar time")
+        Time::from_calendar(CalendarFields::from_raw(ep)).expect("valid calendar time")
     }
 
     fn with_time(t: Time) -> KeywordValues {

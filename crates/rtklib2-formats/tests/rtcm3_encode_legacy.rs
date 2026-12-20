@@ -16,7 +16,7 @@ use rtcm3_encoding::{
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::{Code, CodeOptions};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Output};
 
@@ -396,7 +396,7 @@ fn export_stream(name: &str, frames: &[Rtcm3Frame]) -> std::io::Result<()> {
 fn check_readback(frames: &[Rtcm3Frame], file: &str, start: [f64; 6], count: usize) {
     let c = convbin::read_obs_304(&common::testdata(file));
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar(start).unwrap());
+    decoder.set_time(Time::from_calendar(CalendarFields::from_raw(start)).unwrap());
     let mut epochs = Vec::new();
     for frame in frames {
         if let Rtcm3Output::Epoch(mut epoch) = decoder.decode_frame(frame).unwrap() {
@@ -972,7 +972,7 @@ fn source_preservation(
     let mut invalid_l2_due_to_p0 = 0;
     for (source, c_epoch) in source.iter().zip(&c.epochs) {
         let (source_week, source_tow) = source.time.to_gps_week();
-        let c_time = Time::from_calendar(c_epoch.calendar).unwrap();
+        let c_time = Time::from_calendar(CalendarFields::from_raw(c_epoch.calendar)).unwrap();
         let (c_week, c_tow) = c_time.to_gps_week();
         assert_eq!(source_week, c_week, "{tag} exact source week");
         assert_eq!(
@@ -1107,7 +1107,12 @@ fn testglo_reencoding_has_only_explained_field_changes() {
     use std::collections::BTreeMap;
     let (frames, _) = common::read_rtcm3_frames(&common::read_bytes("rtcm/testglo.rtcm3"), 17);
     let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(Time::from_calendar([2009.0, 12.0, 18.0, 23.0, 7.0, 0.0]).unwrap());
+    decoder.set_time(
+        Time::from_calendar(CalendarFields::from_raw([
+            2009.0, 12.0, 18.0, 23.0, 7.0, 0.0,
+        ]))
+        .unwrap(),
+    );
     let mut encoder = encoder(0);
     let mut pending = Vec::new();
     let mut starts = BTreeMap::new();

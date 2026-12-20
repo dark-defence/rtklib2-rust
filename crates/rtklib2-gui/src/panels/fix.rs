@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use eframe::egui;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::{
     CarrierSolution, FixType, HpPosition, NavDop, NavHpPosLlh, NavPvt, UtcDate, UtcTime,
@@ -204,7 +204,7 @@ fn date_time_text(date: UtcDate, time: &UtcTime) -> String {
         f64::from(time.minute),
         f64::from(time.second) + time.fraction_s,
     ];
-    match Time::from_calendar(calendar) {
+    match Time::from_calendar(CalendarFields::from_raw(calendar)) {
         Ok(moment) => moment
             .format(SECOND_DECIMALS)
             .replace(LIBRARY_DATE_SEPARATOR, DATE_SEPARATOR),

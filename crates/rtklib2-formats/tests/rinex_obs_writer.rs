@@ -23,7 +23,7 @@ use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
     ObsHeader, ObsTypes, ObservationType, ObservationTypeV2, RinexObs, read_obs, read_obs_file,
@@ -222,7 +222,7 @@ fn run_date_of_c_files() {
             number(11, 13),
             number(13, 15) + 0.75,
         ];
-        let time = Time::from_calendar(calendar).unwrap();
+        let time = Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap();
         assert_eq!(run_date_text(time), date, "{name}");
     }
 }
@@ -238,7 +238,7 @@ const FIRST: [f64; 6] = [2008.0, 5.0, 26.0, 5.0, 59.0, 24.999];
 const LAST: [f64; 6] = [2010.0, 12.0, 31.0, 23.0, 59.0, 59.5];
 
 fn time(calendar: [f64; 6]) -> Time {
-    Time::from_calendar(calendar).unwrap()
+    Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap()
 }
 
 fn pad(text: &str, width: usize) -> String {

@@ -11,7 +11,7 @@
 
 mod common;
 
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::Error;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::rinex::read_nav;
@@ -262,7 +262,7 @@ fn c_glonass_frames_decode_with_their_own_m_and_ln() {
         let nt = bits(&frame_bytes, NT_FRAME_BIT, 11);
         assert!(FILE_NT.contains(&nt), "frame {count}: NT {nt}");
         let mut decoder = Rtcm3Decoder::new();
-        decoder.set_time(Time::from_calendar(FILE_TIME).expect("time"));
+        decoder.set_time(Time::from_calendar(CalendarFields::from_raw(FILE_TIME)).expect("time"));
         let Ok(Rtcm3Output::Navigation(NavEvent::GlonassEphemeris(eph))) =
             decoder.decode_frame(frame)
         else {
