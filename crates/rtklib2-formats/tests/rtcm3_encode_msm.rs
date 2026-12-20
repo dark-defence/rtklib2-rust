@@ -737,6 +737,30 @@ fn missing_phase_with_offset_in_extended_msm() {
 }
 
 #[test]
+fn missing_phase_in_msm_one_keeps_history_updates() {
+    check_missing_phase_with_offset(&[1]);
+    let mut epoch = phase_offset_epoch();
+    epoch.satellites[0].signals[1].phase =
+        Some((299_792.458 * 70.0 + 2000.0) / (299_792_458.0 / 1_227_600_000.0));
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch.clone()).unwrap();
+    encoder.encode(1071, false).unwrap();
+    epoch.time = epoch.time + 30.0;
+    epoch.satellites[0].signals[1].phase = None;
+    epoch.satellites[0].signals[1].lli = 2;
+    encoder.set_observations(epoch.clone()).unwrap();
+    encoder.encode(1071, false).unwrap();
+    epoch.time = epoch.time + 30.0;
+    epoch.satellites[0].signals[1].phase = phase_offset_epoch().satellites[0].signals[1].phase;
+    encoder.set_observations(epoch).unwrap();
+    assert_eq!(
+        fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 9)][1..4],
+        [Some(7_163_234), Some(346), Some(1)],
+        "MV missing MSM1 input resets offset above 1171 m and lock"
+    );
+}
+
+#[test]
 fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
     let mut epoch = phase_offset_epoch();
     let mut encoder = Rtcm3Encoder::new();
@@ -765,6 +789,94 @@ fn measured_zero_residual_keeps_retained_offset_and_final_zero_rule() {
         Some(-8_388_608),
         "MV measured final zero keeps existing sentinel"
     );
+}
+
+#[test]
+fn absent_alias_cannot_replace_valid_phase_contributor() {
+    for missing_last in [true, false] {
+        let mut epoch = phase_offset_epoch();
+        let lambda = 299_792_458.0 / 1_227_600_000.0;
+        epoch.satellites[0].signals[0].code = Code::L2P;
+        epoch.satellites[0].signals[1].code = Code::L2Y;
+        let absent_slot = usize::from(missing_last);
+        let valid_slot = 1 - absent_slot;
+        epoch.satellites[0].signals[absent_slot].phase =
+            Some((299_792.458 * 70.0 + 1000.0) / lambda);
+        epoch.satellites[0].signals[absent_slot].lli = 3;
+        epoch.satellites[0].signals[valid_slot].phase = Some((299_792.458 * 70.0 + 10.0) / lambda);
+        epoch.satellites[0].signals[valid_slot].lli = 0;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_observations(epoch.clone()).unwrap();
+        encoder.encode(1077, false).unwrap();
+        epoch.time = epoch.time + 30.0;
+        epoch.satellites[0].signals[absent_slot].phase = None;
+        epoch.satellites[0].signals[absent_slot].lli = 2;
+        encoder.set_observations(epoch.clone()).unwrap();
+        let valid = fields(&encoder.encode(1077, false).unwrap());
+        assert_eq!(valid.cells.len(), 1, "MV aliases share one cell");
+        assert_eq!(
+            valid.cells[&(1, 9)][1],
+            Some(71_632),
+            "MV absent alias preserves actual phase in either source order"
+        );
+        epoch.satellites[0].signals[valid_slot].phase = None;
+        encoder.set_observations(epoch).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1077, false).unwrap()).cells[&(1, 9)][1],
+            Some(-8_388_608),
+            "MV aliases with no phase contributor stay invalid"
+        );
+    }
+}
+
+#[test]
+fn unavailable_carrier_keeps_missing_phase_and_reset_history() {
+    for gap_slip in [false, true] {
+        let mut epoch = rule_epoch();
+        let satellite = convbin::satellite(System::Glonass, 1);
+        epoch.satellites[0].satellite = satellite;
+        epoch.satellites[0].signals[0].phase =
+            Some((299_792.458 * 70.0 + 1000.0) / (299_792_458.0 / 1_602_000_000.0));
+        epoch.satellites[0].signals[0].lli = 3;
+        let measured = epoch.satellites[0].signals[0].phase;
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_glonass_channel(satellite, 0).unwrap();
+        encoder.set_observations(epoch.clone()).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1087, false).unwrap()).cells[&(1, 2)][1],
+            Some(-406),
+            "MV GLONASS measured offset"
+        );
+        encoder.set_glonass_channel(satellite, 7).unwrap();
+        epoch.time = epoch.time + 30.0;
+        epoch.satellites[0].signals[0].lli = 2 | u8::from(gap_slip);
+        encoder.set_observations(epoch.clone()).unwrap();
+        let gap = fields(&encoder.encode(1087, false).unwrap());
+        assert_eq!(
+            gap.satellites[&1][1],
+            Some(14),
+            "MV unavailable carrier keeps channel metadata"
+        );
+        assert_eq!(
+            gap.cells[&(1, 2)][1],
+            Some(-8_388_608),
+            "MV no wavelength cannot contribute phase"
+        );
+        encoder.set_glonass_channel(satellite, 0).unwrap();
+        epoch.time = epoch.time + 30.0;
+        epoch.satellites[0].signals[0].phase = measured;
+        epoch.satellites[0].signals[0].lli = 2;
+        encoder.set_observations(epoch).unwrap();
+        assert_eq!(
+            fields(&encoder.encode(1087, false).unwrap()).cells[&(1, 2)][1..4],
+            [
+                Some(if gap_slip { 7_163_234 } else { -406 }),
+                Some(if gap_slip { 346 } else { 378 }),
+                Some(1)
+            ],
+            "MV next real phase proves unavailable-carrier state retained or reset"
+        );
+    }
 }
 
 #[test]
