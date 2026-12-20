@@ -1,4 +1,4 @@
-"""Archive rules from the accepted file list and ZIP, tar and executable formats."""
+"""Archive rules from file lists and ZIP, tar and executable formats."""
 
 import io
 import copy
@@ -115,6 +115,23 @@ class WorkflowTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
+    def test_command_specific_help_outputs(self):
+        outputs = [b"rtklib2 0.1.0", b"rtklib2-gui 0.1.0", b"usage: rtklib2 <command> [options]",
+                   b"rtklib2 convbin [option ...] file", b"usage: rtklib2 str2str [-in stream]"]
+
+        def result(text):
+            return desktop.subprocess.CompletedProcess([], 0, stdout=text, stderr=b"")
+
+        with mock.patch("desktop.command", side_effect=[result(text) for text in outputs]) as run:
+            checks = desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
+            self.assertEqual(len(checks), 5)
+            self.assertEqual(run.call_args_list[3].args[0][1:], ["convbin", "-h"])
+            self.assertEqual(run.call_args_list[4].args[0][1:], ["str2str", "-h"])
+        outputs[3] = b"usage: unrelated command"
+        with mock.patch("desktop.command", side_effect=[result(text) for text in outputs]):
+            with self.assertRaisesRegex(ValueError, "convbin -h"):
+                desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
+
     def test_native_import_names(self):
         # ELF64: one load segment, one dynamic table, DT_STRTAB and DT_NEEDED.
         data = bytearray(512)
@@ -307,6 +324,18 @@ class SourceTests(unittest.TestCase):
             (Path(folder) / pin["sha256"]).write_bytes(b"good")
             with self.assertRaisesRegex(ValueError, "Git blob"):
                 desktop.upstream_notice(pin, Path(folder))
+
+    def test_offline_notice_never_fetches(self):
+        data = b"Full fixture terms."
+        pin = dict(url="https://raw.githubusercontent.com/owner/repo/" + "a" * 40 + "/LICENSE",
+                   bytes=len(data), sha256=desktop.sha256(data),
+                   git_blob=desktop.hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest())
+        with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.urllib.request.build_opener") as open_url:
+            with self.assertRaisesRegex(ValueError, "offline notice"):
+                desktop.upstream_notice(pin, Path(folder), offline=True)
+            (Path(folder) / pin["sha256"]).write_bytes(data)
+            self.assertEqual(desktop.upstream_notice(pin, Path(folder), offline=True), data)
+            open_url.assert_not_called()
 
     def test_missing_blur_terms_and_empty_notice(self):
         pin = dict(package="wayland-protocols-plasma@0.3.12", files=[], upstream=[])

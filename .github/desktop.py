@@ -245,12 +245,13 @@ def check_startup(folder, target):
     checks = [(cli, ["--version"], f"rtklib2 {VERSION}", True),
               (gui, ["--version"], f"rtklib2-gui {VERSION}", True),
               (cli, ["-h"], "usage: rtklib2 <command>", False),
-              (cli, ["convbin", "-h"], "usage:", False),
-              (cli, ["str2str", "-h"], "usage:", False)]
+              (cli, ["convbin", "-h"], "rtklib2 convbin [option", False),
+              (cli, ["str2str", "-h"], "usage: rtklib2 str2str", False)]
     for program, args, expected, exact in checks:
         result = command([str(program), *args], cwd=folder, timeout=STARTUP_TIMEOUT_SECONDS)
         text = (result.stdout + result.stderr).decode("utf-8").strip()
-        require(text == expected if exact else expected in text, "wrong program entry output")
+        require(text == expected if exact else expected in text,
+                f"wrong program entry output: {program.name} {' '.join(args)}")
     return [f"{program.name} {' '.join(args)}" for program, args, _, _ in checks]
 
 
@@ -702,7 +703,9 @@ def run_build(args):
                         os.getenv("DESKTOP_TOOLCHAIN")), "desktop CI gate is closed")
         require(os.getenv("GITHUB_SHA") == args.head, "CI head differs")
         event = json.loads(regular_bytes(Path(os.environ["GITHUB_EVENT_PATH"])))
-        require(event["inputs"]["desktop_010"] in (True, "true") and event["inputs"]["fuzz_seconds"] == "0",
+        enabled = event["inputs"]["desktop_010"]
+        enabled = enabled is True or (isinstance(enabled, str) and enabled == "true")
+        require(enabled and event["inputs"]["fuzz_seconds"] == "0",
                 "manual desktop inputs differ")
     require(not any(value for key, value in os.environ.items() if key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
                 "CARGO_BUILD_RUSTFLAGS") or key.startswith("CARGO_PROFILE_RELEASE_")), "unexpected release overrides")
@@ -718,13 +721,14 @@ def run_build(args):
             and not output.is_relative_to(scratch), "build folders must be separate scratch paths")
     require(not output.exists(), "desktop output folder already exists")
     scratch.mkdir()
-    cache = scratch / "notice-cache"
-    if args.notice_cache:
-        shutil.copytree(args.notice_cache, cache)
-    else:
-        cache.mkdir()
     catalog = json.loads(regular_bytes(ROOT / ".github/notices.json"))
     require(catalog["schema"] == 1, "unsupported notice catalog")
+    cache = scratch / "notice-cache"
+    cache.mkdir()
+    for pin in catalog["upstream"].values():
+        if args.notice_cache and (args.notice_cache / pin["sha256"]).exists():
+            data = upstream_notice(pin, args.notice_cache, offline=True)
+            (cache / pin["sha256"]).write_bytes(data)
     lock = tomllib.loads(regular_bytes(ROOT / "Cargo.lock").decode())
     checksums = {(p["name"], p["version"], p.get("source")): p.get("checksum") for p in lock["package"]}
     builds = [build_program(package, binary, args.target, scratch, catalog, checksums, args.offline)
@@ -766,7 +770,9 @@ def run_build(args):
     if "linux" in args.target:
         report["relink"] = clean_relink(scratch, args.head, args.target, builds[1], catalog, checksums)
         notices["notices/rebuild.txt"] = rebuild_text(args.head, fields["release"], args.target)
-    notices["notices.json"] = json_bytes(report["notices"])
+    notices["notices.json"] = json_bytes(dict(schema=1, packages=report["notices"],
+                                              rust_standard_library=report["rust_library_notice"],
+                                              rebuild="notices/rebuild.txt" if "linux" in args.target else None))
     source_head(args.head)
     verified = distribute(output, args.target, report, notices, programs)
     verified["cleanup_before_utc"] = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
