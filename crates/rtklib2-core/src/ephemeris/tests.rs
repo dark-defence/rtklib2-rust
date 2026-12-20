@@ -2123,7 +2123,59 @@ fn axis_difference(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     a.iter()
         .zip(b)
         .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
+        .fold(0.0_f64, |largest, difference| {
+            if largest.is_finite() && difference.is_finite() {
+                largest.max(difference)
+            } else {
+                f64::NAN
+            }
+        })
+}
+
+#[test]
+fn axis_difference_keeps_finite_limits() {
+    let equal = [1.0, -2.0, 3.0];
+    assert_eq!(axis_difference(&equal, &equal), 0.0);
+    let outside = f64::from_bits(POSITION_BOUND.to_bits() + 1);
+    for axis in 0..3 {
+        for sign in [-1.0, 1.0] {
+            let mut position = [0.0; 3];
+            position[axis] = sign * POSITION_BOUND;
+            assert_eq!(axis_difference(&position, &[0.0; 3]), POSITION_BOUND);
+            position[axis] = sign * outside;
+            assert!(axis_difference(&position, &[0.0; 3]) > POSITION_BOUND);
+        }
+    }
+}
+
+/// Made-up inputs. Invalid differences cannot meet a bound or show separation.
+#[test]
+fn axis_difference_rejects_nonfinite_comparisons() {
+    let mut accepted = 0;
+    let mut check = |a: &[f64; 3], b: &[f64; 3]| {
+        for (a, b) in [(a, b), (b, a)] {
+            let difference = axis_difference(a, b);
+            let within = difference <= POSITION_BOUND;
+            let separated = difference > 1.0;
+            let glonass_separated = difference > 100.0 * POSITION_BOUND;
+            accepted += usize::from(within || separated || glonass_separated);
+        }
+    };
+    for axis in 0..3 {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut position = [0.0; 3];
+            position[axis] = value;
+            check(&position, &[0.0; 3]);
+        }
+        for finite in [2.0, 0.5] {
+            let mut position = [finite; 3];
+            position[axis] = f64::NAN;
+            check(&position, &[0.0; 3]);
+        }
+    }
+    check(&[f64::NAN; 3], &[0.0; 3]);
+    check(&[f64::MAX, 0.0, 0.0], &[-f64::MAX, 0.0, 0.0]);
+    assert_eq!(accepted, 0);
 }
 
 /// Expected values: the lines `4 satposs` of
