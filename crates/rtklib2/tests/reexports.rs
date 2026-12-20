@@ -19,7 +19,8 @@ fn calendar_fields_and_gga_signatures() -> Result<(), rtklib2::CoreError> {
     let _: fn(Time) -> CalendarFields = Time::to_calendar;
     let _: fn(Time, usize) -> CalendarFields = Time::to_calendar_for_text;
     let _: fn(CalendarFields, f64, f64, f64, u8, usize) -> GgaFix = GgaFix::new;
-    // Binary 59.995 is below decimal tie: time text keeps 59.99. NMEA margin carries.
+    // Binary 59.995 is below decimal tie: time text keeps 59.99.
+    // NMEA margin carries.
     let utc = CalendarFields::try_new(2000, 2, 29, 12, 59, 59.995)?;
     let time = Time::from_calendar(utc)?;
     assert_eq!(time.format(2), "2000/02/29 12:59:59.99");

@@ -258,8 +258,8 @@ pub struct CalendarFields([f64; 6]);
 
 impl CalendarFields {
     /// Checks year 1970..=2099, month 1..=12 and day through actual month length.
-    /// Hour is 0..24, minute 0..60 and second finite in `[0, 60)`.
-    /// Returns [`Error::InvalidTime`] for invalid input. Keeps signed zero seconds.
+    /// Hour is 0..24, minute 0..60 and second finite in `[0, 60)`. Invalid input gives
+    /// [`Error::InvalidTime`]. Keeps signed zero seconds.
     pub fn try_new(
         year: i32,
         month: u8,
