@@ -53,7 +53,7 @@ fn point(rr: &[f64; 3], east: f64, up: f64) -> [f64; 3] {
 fn state(position: [f64; 3], clock_bias: f64, health: u32) -> SatState {
     SatState {
         transmit_time: epoch(),
-        position,
+        position: EcefPosition::from_raw(position),
         velocity: [0.0; 3],
         clock_bias,
         clock_drift: 0.0,
@@ -77,8 +77,7 @@ fn nav() -> Navigation {
 /// The range of C `zdres` for a record, with the owners of the single steps.
 fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
     let rr = EcefPosition::from_raw(*rr);
-    let (distance, unit) =
-        geometric_distance(&EcefPosition::from_raw(state.position), &rr).unwrap();
+    let (distance, unit) = geometric_distance(&state.position, &rr).unwrap();
     let geodetic = ecef_to_geodetic(&rr);
     let (_, elevation) = azimuth_elevation(&geodetic, &unit);
     let zhd = saastamoinen_delay(&geodetic, 90.0 * D2R, 0.0);
@@ -94,7 +93,14 @@ fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
 fn a_receiver_at_the_origin_gives_an_error() {
     let (records, states) = (vec![record(g(1))], vec![None]);
     let run = |receiver, position: [f64; 3]| {
-        zero_difference(receiver, &records, &states, &position, &options(), &nav())
+        zero_difference(
+            receiver,
+            &records,
+            &states,
+            &EcefPosition::from_raw(position),
+            &options(),
+            &nav(),
+        )
     };
     assert_eq!(
         run(Receiver::Rover, [0.0; 3]),
@@ -120,7 +126,15 @@ fn a_record_without_state_or_distance_has_nothing() {
         Some(state([1.0e6, 0.0, 0.0], 0.0, 0)),
         Some(state(rr, 0.0, 0)),
     ];
-    let out = zero_difference(Receiver::Rover, &records, &states, &rr, &options(), &nav()).unwrap();
+    let out = zero_difference(
+        Receiver::Rover,
+        &records,
+        &states,
+        &EcefPosition::from_raw(rr),
+        &options(),
+        &nav(),
+    )
+    .unwrap();
     assert_eq!(out, vec![ZeroDifference::default(); 3]);
 }
 
@@ -133,7 +147,7 @@ fn a_record_below_the_mask_has_look_angles_only() {
         Receiver::Rover,
         &[record(g(1))],
         &[Some(low)],
-        &rr,
+        &EcefPosition::from_raw(rr),
         &options(),
         &nav(),
     )
@@ -152,7 +166,15 @@ fn an_unhealthy_record_has_look_angles_only() {
     let high = point(&rr, 0.0, 1.0);
     let states = [Some(state(high, 0.0, 1)), Some(state(high, 0.0, 0))];
     let records = [record(g(1)), record(g(2))];
-    let out = zero_difference(Receiver::Rover, &records, &states, &rr, &options(), &nav()).unwrap();
+    let out = zero_difference(
+        Receiver::Rover,
+        &records,
+        &states,
+        &EcefPosition::from_raw(rr),
+        &options(),
+        &nav(),
+    )
+    .unwrap();
     assert!(out[0].look.is_some());
     assert_eq!((out[0].phase[0], out[0].code[0]), (None, None));
     assert!(out[1].phase[0].is_some() && out[1].code[0].is_some());
@@ -172,7 +194,15 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
     let states = [high, high, high];
     let mut two = options();
     two.frequencies = 2;
-    let out = zero_difference(Receiver::Rover, &records, &states, &rr, &two, &nav()).unwrap();
+    let out = zero_difference(
+        Receiver::Rover,
+        &records,
+        &states,
+        &EcefPosition::from_raw(rr),
+        &two,
+        &nav(),
+    )
+    .unwrap();
     assert_eq!(out[0].frequency, [Some(FREQL1), None, None, None]);
     assert!(out[0].phase[0].is_some() && out[0].phase[1].is_none());
     assert!(out[0].code[1].is_none());
@@ -180,7 +210,15 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
     assert_eq!(out[2].frequency, [Some(FREQL1), Some(FREQL2), None, None]);
     let mut one = options();
     one.frequencies = 1;
-    let out = zero_difference(Receiver::Rover, &records, &states, &rr, &one, &nav()).unwrap();
+    let out = zero_difference(
+        Receiver::Rover,
+        &records,
+        &states,
+        &EcefPosition::from_raw(rr),
+        &one,
+        &nav(),
+    )
+    .unwrap();
     assert_eq!(out[2].frequency, [Some(FREQL1), None, None, None]);
     assert_eq!(out[2].phase[1], None);
 }
@@ -198,7 +236,7 @@ fn residuals_follow_the_c_formula() {
         Receiver::Rover,
         core::slice::from_ref(&record),
         &[Some(high)],
-        &rr,
+        &EcefPosition::from_raw(rr),
         &options(),
         &nav(),
     )
@@ -211,11 +249,7 @@ fn residuals_follow_the_c_formula() {
     assert_eq!(out[0].phase[1], Some(l2 * CLIGHT / FREQL2 - r - dant));
     assert_eq!(out[0].code[1], Some(p2 - r - dant));
     // the clock term and the troposphere term are in r: the range is not the distance
-    let (distance, _) = geometric_distance(
-        &EcefPosition::from_raw(high.position),
-        &EcefPosition::from_raw(rr),
-    )
-    .unwrap();
+    let (distance, _) = geometric_distance(&high.position, &EcefPosition::from_raw(rr)).unwrap();
     assert!((r - distance - (-CLIGHT * 1.0e-4)).abs() > 1.0);
 }
 
@@ -247,7 +281,7 @@ fn iono_free_run(record: &ObsRecord, options: &RtkOptions) -> (ZeroDifference, f
         Receiver::Rover,
         records,
         &[Some(high)],
-        &rr,
+        &EcefPosition::from_raw(rr),
         options,
         &nav(),
     );
@@ -345,7 +379,15 @@ fn a_zero_value_or_a_zero_residual_is_missing() {
     no_code.pseudorange[0] = None;
     let records = [zero_phase, exact, no_code];
     let states = [Some(high); 3];
-    let out = zero_difference(Receiver::Rover, &records, &states, &rr, &options(), &nav()).unwrap();
+    let out = zero_difference(
+        Receiver::Rover,
+        &records,
+        &states,
+        &EcefPosition::from_raw(rr),
+        &options(),
+        &nav(),
+    )
+    .unwrap();
     assert_eq!((out[0].phase[0], out[0].code[0].is_some()), (None, true));
     assert_eq!((out[1].code[0], out[1].phase[0].is_some()), (None, true));
     assert_eq!((out[2].code[0], out[2].phase[0].is_some()), (None, true));
@@ -708,7 +750,7 @@ impl Case {
             base: &self.base,
             pairs: &self.pairs,
             states: &self.states,
-            base_position: &self.base_position,
+            base_position: &EcefPosition::from_raw(self.base_position),
             time: epoch(),
             dt: self.dt,
             options: &self.options,
@@ -1352,7 +1394,7 @@ fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
         flags: None,
         toe: epoch(),
         tof: epoch(),
-        position: [0.0; 3],
+        position: EcefPosition::from_raw([0.0; 3]),
         velocity: [0.0; 3],
         acceleration: [0.0; 3],
         taun: 0.0,
@@ -1367,7 +1409,7 @@ fn a_glonass_channel_from_the_navigation_data_gives_the_fdma_frequency() {
         Receiver::Rover,
         core::slice::from_ref(&glonass),
         &[Some(high)],
-        &rr,
+        &EcefPosition::from_raw(rr),
         &two,
         &navigation,
     )
@@ -2082,8 +2124,16 @@ fn a_nan_input_gives_a_nan_baseline_row() {
     base.base_position = [f64::NAN, 0.0, 0.0];
     for case in [&mut position, &mut base] {
         let out = case.run(true);
+        assert_eq!(out.rows.len(), 1);
         assert!(out.rows[0].v.is_nan());
-        assert!(out.rows[0].h.iter().any(|(_, value)| value.is_nan()));
+        assert!(matches!(
+            out.rows[0].h.as_slice(),
+            [
+                (StateKey::Position(0), x),
+                (StateKey::Position(1), y),
+                (StateKey::Position(2), z)
+            ] if x.is_nan() && y.is_nan() && z.is_nan()
+        ));
         assert!(out.baseline.is_some_and(|row| row.residual.is_nan()));
         assert_eq!(out.satellite_variances, vec![0.2 * 0.2]);
     }

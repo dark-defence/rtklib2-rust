@@ -161,7 +161,7 @@ pub struct RtkRun {
     /// The navigation data.
     pub nav: Navigation,
     /// The base position (ECEF, m): `ant2-pos1` to `ant2-pos3`.
-    pub base_position: [f64; 3],
+    pub base_position: EcefPosition,
     /// The index in `base` of the base epoch of each rover epoch (see [`pair_base_epochs`]).
     pub pairs: Vec<Option<usize>>,
 }
@@ -208,11 +208,11 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
             .parse()
             .unwrap_or_else(|_| panic!("{key} of {run} is not a number"))
     };
-    let base_position = [
+    let base_position = EcefPosition::from_raw([
         coordinate("ant2-pos1"),
         coordinate("ant2-pos2"),
         coordinate("ant2-pos3"),
-    ];
+    ]);
     let mask: u32 = conf_value(&conf, "pos1-navsys")
         .trim()
         .parse()
@@ -417,13 +417,13 @@ pub fn assert_status_views(
     }
     // b: `$POS`
     let position = states.position.expect("a position");
-    for (value, wanted) in position.iter().zip(&c.position) {
+    for (value, wanted) in position.as_array().iter().zip(&c.position) {
         let difference = (value - wanted).abs();
         assert_within(place, "$POS", difference, STAT_POSITION_BOUND, largest);
     }
     // c: `$VELACC` (C 250-252)
     if options.dynamics {
-        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+        let geodetic = ecef_to_geodetic(&solution.position);
         let blocks = [
             (
                 "$VELACC velocity",
@@ -447,7 +447,7 @@ pub fn assert_status_views(
         }
     } else {
         // `$VELACC` without dynamics (C 259-264)
-        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+        let geodetic = ecef_to_geodetic(&solution.position);
         match solution.velocity {
             Some(velocity) => {
                 let enu = ecef_to_enu(&geodetic, &EcefVector::from_raw(velocity.ecef)).into_array();
@@ -1166,7 +1166,7 @@ pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     assert_eq!(line.ratio, 0.0, "the ratio of a float line");
     Solution {
         time: Time::from_gps_week(line.week, line.tow).expect("a time"),
-        position: geodetic_to_ecef(&geodetic).into_array(),
+        position: geodetic_to_ecef(&geodetic),
         covariance: covariance_to_ecef(&geodetic, &enu),
         clock_bias: 0.0,
         time_offsets: Vec::new(),

@@ -677,7 +677,13 @@ fn satellite_state_matches_the_c_trace() {
             c.time,
             5e-10 + 1e-12,
         );
-        for (axis, (got, want)) in state.position.iter().zip(c.rs.iter()).enumerate() {
+        for (axis, (got, want)) in state
+            .position
+            .as_array()
+            .iter()
+            .zip(c.rs.iter())
+            .enumerate()
+        {
             check(
                 &mut worst[2 + axis],
                 &what("rs"),
@@ -1011,7 +1017,7 @@ fn bad_input_does_not_panic() {
 
     // NaN pseudorange and NaN time: a state with NaN values, or None.
     let state = nav.satellite_state(gps(5), time, f64::NAN).unwrap();
-    assert!(state.position.iter().all(|x| x.is_nan()));
+    assert!(state.position.as_array().iter().all(|x| x.is_nan()));
     assert!(nav.select(gps(5), time + f64::NAN).is_none());
     let state = nav.satellite_state(gps(5), time, f64::INFINITY).unwrap();
     assert!(!state.clock_bias.is_finite());
@@ -1116,7 +1122,7 @@ fn case_differences(case: &Str1Case, nav: &Navigation) -> (f64, f64, f64) {
         .satellite_state(sat_of(case.satellite), epoch, case.pr)
         .unwrap();
     (
-        axis_difference(&state.position, &case.rs),
+        axis_difference(state.position.as_array(), &case.rs),
         (state.clock_bias * 1e9 - case.dts).abs(),
         (state.variance - case.var).abs(),
     )
@@ -1212,7 +1218,7 @@ fn beidou_geo_branch_is_used_for_geo_satellites_only() {
         let eph = nav.select(sat_of(id), epoch).unwrap().clone();
         let other = with_satellite(eph, as_id);
         let position = other.position(state.transmit_time).unwrap().position;
-        let distance = far(&position, &case.rs);
+        let distance = far(position.as_array(), &case.rs);
         println!("{id} record as {as_id}: {distance} m from the trace");
         if same {
             assert!(distance <= 1e-3, "{id} as {as_id}: {distance}");
@@ -1244,8 +1250,9 @@ fn navic_and_qzss_use_the_gps_constants() {
     for id in ["E05", "C06"] {
         let other = position(id);
         let distance = other
+            .as_array()
             .iter()
-            .zip(&gps_position)
+            .zip(gps_position.as_array())
             .map(|(a, b)| (a - b) * (a - b))
             .sum::<f64>()
             .sqrt();
@@ -1841,7 +1848,12 @@ fn satellite_state_at_selects_with_the_selection_time() {
     let want = only_first.satellite_state(gps(5), toe_b, pr).unwrap();
     assert_eq!(state, Some(want));
     let selected_by_time = both.satellite_state(gps(5), toe_b, pr).unwrap();
-    assert!(axis_difference(&want.position, &selected_by_time.position) > 1.0);
+    assert!(
+        axis_difference(
+            want.position.as_array(),
+            selected_by_time.position.as_array()
+        ) > 1.0
+    );
     // outside the window of the selection time: no record, even if `time` is inside
     assert_eq!(
         both.satellite_state_at(gps(5), toe_a + 20_000.0, toe_b, pr),
@@ -1948,7 +1960,7 @@ fn glonass_of(satellite: Satellite, toc: Time, version: f64, d: &[f64]) -> Glona
         flags,
         toe: rounded.utc_to_gps(),
         tof: tof.utc_to_gps(),
-        position: [d[3] * 1e3, d[7] * 1e3, d[11] * 1e3],
+        position: EcefPosition::from_raw([d[3] * 1e3, d[7] * 1e3, d[11] * 1e3]),
         velocity: [d[4] * 1e3, d[8] * 1e3, d[12] * 1e3],
         acceleration: [d[5] * 1e3, d[9] * 1e3, d[13] * 1e3],
         taun: -d[0],
@@ -2016,7 +2028,7 @@ fn glonass_record_fields_follow_decode_geph() {
     assert_eq!(r15.taun, -5.088094621897E-05);
     assert_eq!(r15.gamn, -0.0);
     assert_eq!(
-        r15.position,
+        r15.position.into_array(),
         [
             -1.739834082031E+04 * 1e3,
             1.591049316406E+04 * 1e3,
@@ -2090,7 +2102,7 @@ fn c_orbit(eph: &GlonassEphemeris, time: Time, step: f64) -> [f64; 3] {
     let mut t = time - eph.toe;
     let mut x: [f64; 6] = core::array::from_fn(|i| {
         if i < 3 {
-            eph.position[i]
+            eph.position.as_array()[i]
         } else {
             eph.velocity[i - 3]
         }
@@ -2111,7 +2123,59 @@ fn axis_difference(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     a.iter()
         .zip(b)
         .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f64::max)
+        .fold(0.0_f64, |largest, difference| {
+            if largest.is_finite() && difference.is_finite() {
+                largest.max(difference)
+            } else {
+                f64::NAN
+            }
+        })
+}
+
+#[test]
+fn axis_difference_keeps_finite_limits() {
+    let equal = [1.0, -2.0, 3.0];
+    assert_eq!(axis_difference(&equal, &equal), 0.0);
+    let outside = f64::from_bits(POSITION_BOUND.to_bits() + 1);
+    for axis in 0..3 {
+        for sign in [-1.0, 1.0] {
+            let mut position = [0.0; 3];
+            position[axis] = sign * POSITION_BOUND;
+            assert_eq!(axis_difference(&position, &[0.0; 3]), POSITION_BOUND);
+            position[axis] = sign * outside;
+            assert!(axis_difference(&position, &[0.0; 3]) > POSITION_BOUND);
+        }
+    }
+}
+
+/// Made-up inputs. Invalid differences cannot meet a bound or show separation.
+#[test]
+fn axis_difference_rejects_nonfinite_comparisons() {
+    let mut accepted = 0;
+    let mut check = |a: &[f64; 3], b: &[f64; 3]| {
+        for (a, b) in [(a, b), (b, a)] {
+            let difference = axis_difference(a, b);
+            let within = difference <= POSITION_BOUND;
+            let separated = difference > 1.0;
+            let glonass_separated = difference > 100.0 * POSITION_BOUND;
+            accepted += usize::from(within || separated || glonass_separated);
+        }
+    };
+    for axis in 0..3 {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut position = [0.0; 3];
+            position[axis] = value;
+            check(&position, &[0.0; 3]);
+        }
+        for finite in [2.0, 0.5] {
+            let mut position = [finite; 3];
+            position[axis] = f64::NAN;
+            check(&position, &[0.0; 3]);
+        }
+    }
+    check(&[f64::NAN; 3], &[0.0; 3]);
+    check(&[f64::MAX, 0.0, 0.0], &[-f64::MAX, 0.0, 0.0]);
+    assert_eq!(accepted, 0);
 }
 
 /// Expected values: the lines `4 satposs` of
@@ -2141,7 +2205,7 @@ fn glonass_state_matches_the_c_trace() {
             case.satellite, case.trace_line, -t
         );
         assert!((t % 60.0).abs() > 1e-3 && (t % 60.0).abs() < 60.0 - 1e-3);
-        let position = axis_difference(&state.position, &case.rs);
+        let position = axis_difference(state.position.as_array(), &case.rs);
         let clock = (state.clock_bias * 1e9 - case.dts).abs();
         let variance = (state.variance - case.var).abs();
         println!("  position {position:e} m, dts {clock:e} ns, var {variance:e}");
@@ -2170,7 +2234,7 @@ fn glonass_state_matches_the_c_trace() {
             .collect();
         assert_eq!(others.len(), 1);
         let wrong = others[0].position(state.transmit_time).position;
-        let wrong_by = axis_difference(&wrong, &case.rs);
+        let wrong_by = axis_difference(wrong.as_array(), &case.rs);
         println!("  the other record is {wrong_by:e} m away");
         assert!(wrong_by > 100.0 * POSITION_BOUND, "{}", what("other"));
     }
@@ -2178,6 +2242,29 @@ fn glonass_state_matches_the_c_trace() {
         "largest differences: position {:e} m, dts {:e} ns, var {:e}",
         worst[0], worst[1], worst[2]
     );
+}
+
+/// A selected record with a valid clock gives a state for a nonfinite pseudorange.
+/// The public contract and the guard for nonfinite time require NaN on all three axes.
+#[test]
+fn glonass_nonfinite_pseudorange_gives_a_nan_position() {
+    let case = &GLONASS_CASES[0];
+    let nav = glonass_navigation_of(case.records);
+    let epoch = Time::from_calendar(case.epoch).unwrap();
+    let satellite = sat_of(case.satellite);
+    let finite = nav.satellite_state(satellite, epoch, case.pr).unwrap();
+    assert!(finite.position.as_array().iter().all(|x| x.is_finite()));
+    assert!(finite.clock_bias.is_finite());
+    assert_eq!(finite.health, 0);
+    for pseudorange in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let state = nav
+            .satellite_state(satellite, epoch, pseudorange)
+            .expect("a valid selected GLONASS record gives a state");
+        assert!(
+            state.position.as_array().iter().all(|x| x.is_nan()),
+            "{pseudorange}"
+        );
+    }
 }
 
 /// The steps of C are 60 s and a last short step, forward or back. The test uses a record
@@ -2194,10 +2281,10 @@ fn glonass_orbit_uses_steps_of_60_seconds() {
     for offset in [120.0, -120.0, 90.0, -90.0, 12.0, -18.0, 60.0, 600.0, 0.0] {
         let got = eph.position(eph.toe + offset).position;
         let want = c_orbit(&eph, eph.toe + offset, 60.0);
-        assert_eq!(got, want, "offset {offset}");
+        assert_eq!(got.into_array(), want, "offset {offset}");
     }
     assert_eq!(eph.position(eph.toe).position, eph.position);
-    let two_steps = eph.position(eph.toe + 120.0).position;
+    let two_steps = eph.position(eph.toe + 120.0).position.into_array();
     let one_step = c_orbit(&eph, eph.toe + 120.0, 120.0);
     let steps_of_30 = c_orbit(&eph, eph.toe + 120.0, 30.0);
     assert_ne!(two_steps, one_step);
@@ -2302,7 +2389,7 @@ fn sbas_plain(prn: u8, id: u8, t0: Time, tof: Time) -> SbasEphemeris {
         tof,
         sva: 0,
         svh: 0,
-        position: [0.0; 3],
+        position: EcefPosition::from_raw([0.0; 3]),
         velocity: [0.0; 3],
         acceleration: [0.0; 3],
         af0: f64::from(id),
@@ -2660,7 +2747,7 @@ fn glonass_state_has_health_clock_and_velocity() {
     for ((got, a), b) in state.velocity.iter().zip(&now).zip(&next) {
         assert_eq!(*got, (b - a) / 1e-3);
     }
-    assert_eq!(state.position, now);
+    assert_eq!(state.position.into_array(), now);
 }
 
 /// Bad input: no panic and no endless loop. A time far from `toe`, a NaN or infinite
@@ -2672,37 +2759,43 @@ fn glonass_bad_input_does_not_panic() {
     let toe = week_time(100_000.0);
     let eph = glonass_plain(5, 1, toe, week_time(10.0));
     let far = eph.position(toe + 1.0e15);
-    assert!(far.position.iter().all(|x| x.is_nan()));
+    assert!(far.position.as_array().iter().all(|x| x.is_nan()));
     assert_eq!(far.variance, 25.0);
     // the last time that still has steps, in both directions
     assert!(
         eph.position(toe + 6.0e6)
             .position
+            .as_array()
             .iter()
             .all(|x| x.is_finite())
     );
     assert!(
         eph.position(toe - 6.0e6)
             .position
+            .as_array()
             .iter()
             .all(|x| x.is_finite())
     );
     assert!(
         eph.position(toe + 6.1e6)
             .position
+            .as_array()
             .iter()
             .all(|x| x.is_nan())
     );
     for time in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let state = eph.position(toe + time);
-        assert!(state.position.iter().all(|x| x.is_nan()), "{time}");
+        assert!(
+            state.position.as_array().iter().all(|x| x.is_nan()),
+            "{time}"
+        );
         let _ = eph.clock_bias(toe + time);
     }
     let mut zero = eph.clone();
-    zero.position = [0.0; 3];
-    assert_eq!(zero.position(toe + 100.0).position, [0.0; 3]);
+    zero.position = EcefPosition::from_raw([0.0; 3]);
+    assert_eq!(zero.position(toe + 100.0).position.into_array(), [0.0; 3]);
     let mut broken = eph.clone();
-    broken.position = [f64::NAN; 3];
+    broken.position = EcefPosition::from_raw([f64::NAN; 3]);
     broken.taun = f64::NAN;
     broken.gamn = f64::INFINITY;
     let _ = broken.position(toe + 100.0);
@@ -2716,9 +2809,17 @@ fn glonass_bad_input_does_not_panic() {
     nav.insert_glonass(broken);
     // NaN `taun` does not fail the C test `fabs(geph->taun) > 1`: a state with NaN values
     let state = nav.satellite_state(glo(5), toe, 2.0e7).unwrap();
-    assert!(state.position.iter().all(|x| x.is_nan()));
+    assert!(state.position.as_array().iter().all(|x| x.is_nan()));
     let state = nav.satellite_state(glo(5), toe, f64::NAN);
-    assert!(state.is_none() || state.unwrap().position.iter().all(|x| x.is_nan()));
+    assert!(
+        state.is_none()
+            || state
+                .unwrap()
+                .position
+                .as_array()
+                .iter()
+                .all(|x| x.is_nan())
+    );
     assert!(nav.satellite_state(gps(5), toe, 2.0e7).is_none());
     assert!(nav.select(glo(5), toe).is_none());
 }

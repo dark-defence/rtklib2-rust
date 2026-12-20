@@ -204,6 +204,7 @@
 //! deviations differ by at most 0.74 m. The numbers are the same in a debug and a release
 //! build.
 
+use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::error::Error;
 use crate::obs::ObsEpoch;
@@ -272,6 +273,7 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 ///
 /// ```
 /// use rtklib2_core::Error;
+/// use rtklib2_core::coord::EcefPosition;
 /// use rtklib2_core::ephemeris::Navigation;
 /// use rtklib2_core::obs::ObsEpoch;
 /// use rtklib2_core::rtk::{Rtk, RtkOptions};
@@ -282,7 +284,7 @@ const DEFAULT_ACCELERATION_VARIANCE_LIMIT: f64 = 0.25; // C: `thresar[1]`, `src/
 /// // an epoch without records: no solution
 /// let epoch = ObsEpoch { time, satellites: Vec::new(), code_selection: None };
 /// let nav = Navigation::new(Vec::new(), None);
-/// let base_position = [-3_978_242.4348, 3_382_841.1715, 3_649_902.7667];
+/// let base_position = EcefPosition::from_raw([-3_978_242.4348, 3_382_841.1715, 3_649_902.7667]);
 /// assert_eq!(
 ///     rtk.solve(&epoch, &epoch, &base_position, &nav),
 ///     Err(Error::NoObservations)
@@ -428,6 +430,16 @@ impl Rtk {
     /// The views [`Rtk::satellites`], [`Rtk::states`], [`Rtk::double_differences`] and
     /// [`Rtk::baseline_residuals`] show the state after the call.
     ///
+    /// Caller supplies compatible position frames and epochs.
+    /// Geodetic coordinates cannot replace the ECEF base position.
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_core::{coord::Geodetic, ephemeris::Navigation, obs::ObsEpoch, rtk::Rtk};
+    /// fn call(rtk: &mut Rtk, epoch: &ObsEpoch, base: &Geodetic, nav: &Navigation) {
+    ///     let _ = rtk.solve(epoch, epoch, base, nav);
+    /// }
+    /// ```
+    ///
     /// [`SolutionStatus::Float`]: crate::spp::SolutionStatus::Float
     /// [`SolutionStatus::Dgps`]: crate::spp::SolutionStatus::Dgps
     /// [`SolutionStatus::Single`]: crate::spp::SolutionStatus::Single
@@ -435,7 +447,7 @@ impl Rtk {
         &mut self,
         rover: &ObsEpoch,
         base: &ObsEpoch,
-        base_position: &[f64; 3],
+        base_position: &EcefPosition,
         nav: &Navigation,
     ) -> Result<Solution, Error> {
         relative::solve(self, rover, base, base_position, nav)
@@ -514,7 +526,7 @@ impl Rtk {
                 .then(|| array::from_fn(|i| self.states.value(StateKey::Position(first + i))))
         };
         RtkStates {
-            position: block(0),
+            position: block(0).map(EcefPosition::from_raw),
             velocity: block(3),
             acceleration: block(6),
             troposphere: [Receiver::Rover, Receiver::Base].map(|receiver| {
@@ -1147,12 +1159,21 @@ pub struct SatelliteStatus {
 
 /// The position, velocity, acceleration and troposphere states. C: the `$POS`, `$VELACC`
 /// and `$TROP` lines of `rtkoutstat` (`src/rtkpos.c:239`, `249-265` and `286-293`).
+///
+/// An ECEF vector cannot replace the optional position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::{coord::EcefVector, rtk::RtkStates};
+/// fn replace(states: &mut RtkStates, vector: EcefVector) {
+///     states.position = Some(vector);
+/// }
+/// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkStates {
     /// Position (ECEF, m). C: `x[0..2]` (`$POS`, `src/rtkpos.c:240`); `None` before the first
     /// update.
-    pub position: Option<[f64; 3]>,
+    pub position: Option<EcefPosition>,
     /// Velocity (ECEF, m/s). C: `x[3..5]` (`$VELACC`, `src/rtkpos.c:251`); `None` without dynamics.
     pub velocity: Option<[f64; 3]>,
     /// Acceleration (ECEF, m/s^2). C: `x[6..8]` (`$VELACC`, `src/rtkpos.c:252`); `None` without

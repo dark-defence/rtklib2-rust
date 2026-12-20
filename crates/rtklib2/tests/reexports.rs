@@ -3,6 +3,13 @@
 
 use rtklib2::stream::stream::ByteStream;
 
+// Input bits cover signed zero, NaN payload and negative infinity.
+const RAW_POSITION_BITS: [u64; 3] = [
+    0x8000_0000_0000_0000,
+    0x7ff8_1234_5678_9abc,
+    0xfff0_0000_0000_0000,
+];
+
 #[test]
 fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
     use rtklib2::atmos::{
@@ -40,6 +47,207 @@ fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
         Geodetic::try_new(core::f64::consts::PI, 0.0, 0.0),
         Err(rtklib2::CoreError::InvalidCoordinate)
     );
+    Ok(())
+}
+
+#[test]
+fn nmea_position_keeps_raw_bits() {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::stream::server::NmeaRequest;
+
+    let request = NmeaRequest {
+        position_ecef: EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits)),
+        cycle: core::time::Duration::ZERO,
+    };
+    let position: EcefPosition = request.position_ecef;
+    assert_eq!(position.into_array().map(f64::to_bits), RAW_POSITION_BITS);
+
+    let input = rtklib2::stream::server::StreamSpec::new(rtklib2::stream::path::StreamPath::Stdio);
+    let mut config = rtklib2::stream::server::ServerConfig::new(input.clone(), vec![input]);
+    config.nmea = Some(request);
+    config.check().unwrap();
+    assert_eq!(
+        config
+            .nmea
+            .unwrap()
+            .position_ecef
+            .into_array()
+            .map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+}
+
+#[test]
+fn satellite_output_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::ephemeris::{GroupDelay, SatPosition, SatState};
+
+    let position = EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits));
+    let output = SatPosition {
+        position,
+        clock_bias: 0.0,
+        variance: 0.0,
+    };
+    let output_position: EcefPosition = output.position;
+    assert_eq!(
+        output_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    let state = SatState {
+        transmit_time: rtklib2::time::Time::from_parts(0, 0.0)?,
+        position: output_position,
+        velocity: [0.0; 3],
+        clock_bias: 0.0,
+        clock_drift: 0.0,
+        variance: 0.0,
+        health: 0,
+        group_delay: GroupDelay::Tgd(0.0),
+    };
+    let state_position: EcefPosition = state.position;
+    assert_eq!(
+        state_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    Ok(())
+}
+
+#[test]
+fn broadcast_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::ephemeris::{GlonassEphemeris, SbasEphemeris};
+    use rtklib2::sat::{Satellite, System};
+
+    let position = EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits));
+    let epoch = rtklib2::time::Time::from_parts(0, 0.0)?;
+    let glonass = GlonassEphemeris {
+        satellite: Satellite::new(System::Glonass, 1)?,
+        iode: 0,
+        channel: 0,
+        svh: 0,
+        sva: None,
+        age: 0,
+        flags: None,
+        toe: epoch,
+        tof: epoch,
+        position,
+        velocity: [0.0; 3],
+        acceleration: [0.0; 3],
+        taun: 0.0,
+        gamn: 0.0,
+        dtaun: None,
+    };
+    let glonass_position: EcefPosition = glonass.position;
+    assert_eq!(
+        glonass_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    let sbas = SbasEphemeris {
+        satellite: Satellite::new(System::Sbas, 120)?,
+        t0: epoch,
+        tof: epoch,
+        sva: 0,
+        svh: 0,
+        position,
+        velocity: [0.0; 3],
+        acceleration: [0.0; 3],
+        af0: 0.0,
+        af1: 0.0,
+    };
+    let sbas_position: EcefPosition = sbas.position;
+    assert_eq!(
+        sbas_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    Ok(())
+}
+
+#[test]
+fn header_and_station_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::convert::options::HeaderFields;
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::rinex::{ObsHeader, ObsTypes};
+    use rtklib2::rtcm3::StationInfo;
+
+    let position = EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits));
+    let mut fields = HeaderFields::default();
+    assert_eq!(fields.approx_position, None);
+    fields.approx_position = Some(position);
+    let fields_position: Option<EcefPosition> = fields.approx_position;
+    let fields_position = fields_position.expect("assigned position");
+    let epoch = rtklib2::time::Time::from_parts(0, 0.0)?;
+    let mut header = ObsHeader::new(211, ObsTypes::new(), epoch, epoch);
+    assert_eq!(
+        header.approx_position.into_array().map(f64::to_bits),
+        [0; 3]
+    );
+    header.approx_position = fields_position;
+    let header_position: EcefPosition = header.approx_position;
+    let mut station = StationInfo::default();
+    assert_eq!(station.position.into_array().map(f64::to_bits), [0; 3]);
+    station.position = header_position;
+    let station_position: EcefPosition = station.position;
+    for position in [fields_position, header_position, station_position] {
+        assert_eq!(position.into_array().map(f64::to_bits), RAW_POSITION_BITS);
+    }
+    Ok(())
+}
+
+#[test]
+fn rtk_position_types_are_public() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::ephemeris::Navigation;
+    use rtklib2::obs::ObsEpoch;
+    use rtklib2::rtk::{Rtk, RtkOptions};
+
+    let mut rtk = Rtk::new(RtkOptions::default())?;
+    let mut states = rtk.states();
+    let position: Option<EcefPosition> = states.position;
+    assert!(position.is_none());
+    states.position = Some(EcefPosition::from_raw(
+        RAW_POSITION_BITS.map(f64::from_bits),
+    ));
+    assert_eq!(
+        states
+            .position
+            .expect("assigned position")
+            .into_array()
+            .map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    let epoch = ObsEpoch {
+        time: rtklib2::time::Time::from_parts(0, 0.0)?,
+        satellites: Vec::new(),
+        code_selection: None,
+    };
+    let navigation = Navigation::new(Vec::new(), None);
+    let base_position = EcefPosition::from_raw([0.0; 3]);
+    assert_eq!(
+        rtk.solve(&epoch, &epoch, &base_position, &navigation),
+        Err(rtklib2::CoreError::NoObservations)
+    );
+    Ok(())
+}
+
+#[test]
+fn solution_position_keeps_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::spp::{Solution, SolutionStatus};
+
+    let solution = Solution {
+        time: rtklib2::time::Time::from_parts(0, 0.0)?,
+        position: EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits)),
+        covariance: [[0.0; 3]; 3],
+        clock_bias: 0.0,
+        time_offsets: Vec::new(),
+        status: SolutionStatus::Single,
+        satellites: 0,
+        age: None,
+        ratio: None,
+        raim_excluded: None,
+        velocity: None,
+    };
+    let position: EcefPosition = solution.position;
+    assert_eq!(position.into_array().map(f64::to_bits), RAW_POSITION_BITS);
     Ok(())
 }
 

@@ -10,6 +10,7 @@
 
 mod common;
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, StationInfo};
 
 /// The frames of the messages `numbers`, joined as bytes, from `encoder`. A message that the
@@ -51,7 +52,7 @@ fn encoder_after_decoding(relative: &str) -> Rtcm3Encoder {
 #[test]
 fn options_station_equals_c_str2str() {
     let mut station = StationInfo::default();
-    station.position = [-3869297.51385, 3436571.33456, 3717369.3702];
+    station.position = EcefPosition::from_raw([-3869297.51385, 3436571.33456, 3717369.3702]);
     station.antenna_descriptor = "ANTENNA DESCRIPTOR WITH 40 BYTES OF TEXT".into();
     station.antenna_serial = "ANT-SN-0042".into();
     station.antenna_setup = 7;
@@ -159,7 +160,7 @@ fn encoder_builds_outside_the_crate() {
         assert_eq!(*encoder.station(), StationInfo::default());
     }
     let mut station = StationInfo::default();
-    station.position = [1.0, 2.0, 3.0];
+    station.position = EcefPosition::from_raw([1.0, 2.0, 3.0]);
     station.antenna_setup = 9;
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_station(station.clone());

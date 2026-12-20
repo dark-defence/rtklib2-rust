@@ -119,7 +119,12 @@ fn header_numbers(value: &str) -> [f64; 3] {
 fn written_fields(number: u16, s: &StationInfo) -> String {
     let reference_point = format!(
         "{:?} {:?} {:?} {:?} {:?} {:?}",
-        s.station_id, s.delta_type, s.position, s.delta, s.antenna_height, s.itrf
+        s.station_id,
+        s.delta_type,
+        s.position.as_array(),
+        s.delta,
+        s.antenna_height,
+        s.itrf
     );
     let antenna = format!(
         "{:?} {:?} {:?} {:?}",
@@ -206,7 +211,7 @@ fn station_equals_c_header() {
         );
         let bound = print_bound(HEADER_DECIMALS);
         let position = header_numbers(value("APPROX POSITION XYZ"));
-        for (printed, decoded) in position.iter().zip(&station.position) {
+        for (printed, decoded) in position.iter().zip(station.position.as_array()) {
             assert!((printed - decoded).abs() <= bound, "{}", case.file);
         }
         // Delta 0: C writes H = hgt, E = N = 0 (`src/convrnx.c:601-604`).
@@ -226,7 +231,7 @@ fn types_build_outside_the_crate() {
     station.antenna_height = 1.5;
     assert_eq!(station.station_id, Some(611));
     assert_eq!(station.antenna_height, 1.5);
-    assert_eq!(station.position, [0.0; 3]);
+    assert_eq!(station.position.into_array(), [0.0; 3]);
 
     let frame = Rtcm3Frame::from_payload(&[0x3E, 0xD0]).expect("frame");
     assert_eq!(frame.number(), 1005);

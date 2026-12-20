@@ -22,6 +22,7 @@ pub use sbas::SbasEphemeris;
 
 use crate::atmos::Klobuchar;
 use crate::consts::{CLIGHT, OMGE};
+use crate::coord::EcefPosition;
 use crate::math;
 use crate::sat::{Satellite, System};
 use crate::time::Time;
@@ -342,10 +343,32 @@ pub struct Ephemeris {
 }
 
 /// Satellite position and clock from one ephemeris record at one time.
+///
+/// Raw algorithm coordinates keep source frame, datum and epoch convention.
+///
+/// ```
+/// use rtklib2_core::{coord::EcefPosition, ephemeris::SatPosition};
+/// let state = SatPosition {
+///     position: EcefPosition::from_raw([1.0, 2.0, 3.0]),
+///     clock_bias: 0.0,
+///     variance: 0.0,
+/// };
+/// assert_eq!(state.position.into_array(), [1.0, 2.0, 3.0]);
+/// ```
+///
+/// An ECEF vector cannot replace an ECEF position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::{coord::EcefVector, ephemeris::SatPosition};
+/// fn replace(state: &mut SatPosition, vector: EcefVector) {
+///     state.position = vector;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SatPosition {
-    /// Satellite position in ECEF (m).
-    pub position: [f64; 3],
+    /// Satellite position in ECEF (m), in source frame and epoch convention.
+    /// Raw output, including non-finite values. No datum conversion or validity check.
+    pub position: EcefPosition,
     /// Satellite clock bias without the group delay (s). A Kepler record includes the
     /// relativity correction; a GLONASS or an SBAS record has none (C `geph2pos`,
     /// `src/ephemeris.c:369`; `seph2pos`, `:427`).
@@ -480,7 +503,7 @@ impl Ephemeris {
             ura_variance(self.sva)
         };
         Some(SatPosition {
-            position,
+            position: EcefPosition::from_raw(position),
             clock_bias,
             variance,
         })
@@ -672,9 +695,9 @@ pub fn sisa_variance(index: u8) -> f64 {
 ///     .satellite_state(Satellite::new(System::Gps, 3)?, epoch, 24767686.375)
 ///     .expect("an ephemeris for G03");
 /// // trace line 4: rs=-24595184.341 -10320589.582 1244218.674
-/// assert!((state.position[0] - -24595184.341).abs() < 1e-3);
-/// assert!((state.position[1] - -10320589.582).abs() < 1e-3);
-/// assert!((state.position[2] - 1244218.674).abs() < 1e-3);
+/// assert!((state.position.x_m() - -24595184.341).abs() < 1e-3);
+/// assert!((state.position.y_m() - -10320589.582).abs() < 1e-3);
+/// assert!((state.position.z_m() - 1244218.674).abs() < 1e-3);
 /// // trace line 4: dts=96721.355 (ns), var=5.760
 /// assert!((state.clock_bias * 1e9 - 96721.355).abs() < 1e-3);
 /// assert!((state.variance - 5.76).abs() < 1e-3);
@@ -745,13 +768,23 @@ impl PartialEq for Navigation {
 }
 
 /// Satellite state at the signal transmission time, from [`Navigation::satellite_state`].
+///
+/// Geodetic fields cannot replace ECEF position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::{coord::Geodetic, ephemeris::SatState};
+/// fn replace(state: &mut SatState, geodetic: Geodetic) {
+///     state.position = geodetic;
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SatState {
     /// Signal transmission time by the satellite clock corrected for the clock bias
     /// (GPS time).
     pub transmit_time: Time,
-    /// Satellite position in ECEF at the transmission time (m).
-    pub position: [f64; 3],
+    /// Satellite position in ECEF at transmission time (m), in source frame convention.
+    /// Raw output. Source datum and epoch stay intact. No validity check here.
+    pub position: EcefPosition,
     /// Satellite velocity in ECEF (m/s). It is the difference of the positions at the
     /// transmission time and 1 ms later, divided by 1 ms, as in C `ephpos`
     /// (`src/ephemeris.c:587-588`).
@@ -886,8 +919,8 @@ fn difference_state(
     let mut velocity = [0.0; 3];
     for ((v, now), next) in velocity
         .iter_mut()
-        .zip(&state.position)
-        .zip(&later.position)
+        .zip(state.position.as_array())
+        .zip(later.position.as_array())
     {
         *v = (next - now) / VELOCITY_STEP;
     }

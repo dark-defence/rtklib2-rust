@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, Navigation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
@@ -517,7 +518,7 @@ impl ReplayStore {
 }
 
 struct ReplayResult {
-    position: [f64; 3],
+    position: EcefPosition,
     glonass_table: [i32; GLONASS_SLOTS],
 }
 
@@ -555,8 +556,16 @@ fn approx_position(
     };
     let mut navigation = store.navigation();
     let mut changed = false;
-    let mut position = options.header.approx_position.unwrap_or([0.0; 3]);
-    let mut positioned = position.iter().map(|value| value * value).sum::<f64>() > 0.0;
+    let mut position = options
+        .header
+        .approx_position
+        .unwrap_or(EcefPosition::from_raw([0.0; 3]));
+    let mut positioned = position
+        .as_array()
+        .iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        > 0.0;
     let mut guard = None;
     let mut spp_options = SppOptions::default();
     spp_options.systems = options.systems.clone();
@@ -799,7 +808,7 @@ pub fn scan(
         .as_ref()
         .map(|result| result.position)
         .or(fields.approx_position)
-        .unwrap_or([0.0; 3]);
+        .unwrap_or(EcefPosition::from_raw([0.0; 3]));
     header.antenna_delta = fields.antenna_delta;
     header.systems = limited.systems.clone();
     header.masked = collected
@@ -1015,7 +1024,8 @@ mod tests {
                     .collect();
                 let inputs: Vec<&dyn ConvertInput> = pieces.iter().map(|p| p as _).collect();
                 let mut options = ConvertOptions::default();
-                options.header.approx_position = supplied_position.then_some([1.0; 3]);
+                options.header.approx_position =
+                    supplied_position.then_some(EcefPosition::from_raw([1.0; 3]));
                 let result = scan(&inputs, InputFormat::Ubx, &options);
                 if supplied_position {
                     let result = result.unwrap();
@@ -1117,7 +1127,7 @@ mod tests {
                 interval,
                 ..ConvertOptions::default()
             };
-            options.header.approx_position = Some([1.0; 3]);
+            options.header.approx_position = Some(EcefPosition::from_raw([1.0; 3]));
             let scan = scan(&inputs, InputFormat::Ubx, &options).unwrap();
             let mut bytes = Vec::new();
             let mut outputs = RinexOutputs::new();
@@ -1404,7 +1414,7 @@ mod tests {
             );
             if let Some(solution) = solved {
                 // C header %.4f, rinex.c:2324-2325: existing 1e-4 m print bound.
-                for (value, c_value) in solution.position.iter().zip(position) {
+                for (value, c_value) in solution.position.as_array().iter().zip(position) {
                     assert!(
                         (value - c_value).abs() <= 1e-4,
                         "C native header coordinate"

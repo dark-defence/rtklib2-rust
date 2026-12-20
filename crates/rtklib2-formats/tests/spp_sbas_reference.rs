@@ -46,6 +46,54 @@ fn navigation() -> Navigation {
     read_nav_file(testdata("reference").join("ubx_20080526_304.nav")).expect("the navigation file")
 }
 
+fn position_difference(a: &[f64; 3], b: &[f64; 3]) -> Option<f64> {
+    let mut largest = 0.0_f64;
+    for (got, want) in a.iter().zip(b) {
+        let difference = (got - want).abs();
+        if difference <= SATPOSS_POSITION_BOUND {
+            largest = largest.max(difference);
+        } else {
+            return None;
+        }
+    }
+    Some(largest)
+}
+
+#[test]
+fn position_difference_keeps_valid_maxima() {
+    let limit = SATPOSS_POSITION_BOUND;
+    assert_eq!(
+        position_difference(&[limit / 2.0, -limit, 0.0], &[0.0; 3]),
+        Some(limit)
+    );
+    let outside = f64::from_bits(limit.to_bits() + 1);
+    for (value, expected) in [(0.0, Some(0.0)), (limit, Some(limit)), (outside, None)] {
+        for axis in 0..3 {
+            let mut position = [0.0; 3];
+            position[axis] = -value;
+            assert_eq!(position_difference(&position, &[0.0; 3]), expected);
+        }
+    }
+}
+
+/// Made-up inputs. Each position component must meet the positive bound.
+#[test]
+fn position_difference_rejects_nonfinite_components() {
+    let mut accepted = 0;
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for axis in 0..3 {
+            let mut position = [0.0; 3];
+            position[axis] = value;
+            accepted += usize::from(position_difference(&position, &[0.0; 3]).is_some());
+            accepted += usize::from(position_difference(&[0.0; 3], &position).is_some());
+        }
+    }
+    accepted += usize::from(position_difference(&[f64::NAN; 3], &[0.0; 3]).is_some());
+    accepted +=
+        usize::from(position_difference(&[f64::MAX, 0.0, 0.0], &[-f64::MAX, 0.0, 0.0]).is_some());
+    assert_eq!(accepted, 0);
+}
+
 /// Source: the stored trace extract. For each `4 satposs` line of S29 and S37: the clock
 /// correction `dt`, the fraction of the second of the transmission time, the position,
 /// the clock bias (C `seph2pos`, `src/ephemeris.c:427`: no relativity correction for
@@ -101,12 +149,8 @@ fn sbas_satellite_states_match_the_c_trace() {
                 "{context}: time, C {}",
                 line.time
             );
-            let rs_diff = state
-                .position
-                .iter()
-                .zip(&line.rs)
-                .map(|(got, want)| (got - want).abs())
-                .fold(0.0, f64::max);
+            let rs_diff =
+                position_difference(state.position.as_array(), &line.rs).unwrap_or(f64::NAN);
             assert!(
                 rs_diff <= SATPOSS_POSITION_BOUND,
                 "{context}: rs {:?}, C {:?}",

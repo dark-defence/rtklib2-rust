@@ -13,6 +13,7 @@ use super::{
 };
 use crate::Error;
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{
     Ephemeris, GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris, sisa_index, ura_index,
 };
@@ -989,7 +990,7 @@ fn decode_geph(
         flags,
         toe: rounded.utc_to_gps(),
         tof: frame.utc_to_gps(),
-        position: values.kilo([POS_X, POS_Y, POS_Z]),
+        position: EcefPosition::from_raw(values.kilo([POS_X, POS_Y, POS_Z])),
         velocity: values.kilo([VEL_X, VEL_Y, VEL_Z]),
         acceleration: values.kilo([ACC_X, ACC_Y, ACC_Z]),
         taun: -value(TAUN),
@@ -1017,7 +1018,7 @@ fn decode_seph(
         tof,
         sva: ura_index(values.value(SBAS_URA)),
         svh: values.health(SBAS_HEALTH)?,
-        position: values.kilo([POS_X, POS_Y, POS_Z]),
+        position: EcefPosition::from_raw(values.kilo([POS_X, POS_Y, POS_Z])),
         velocity: values.kilo([VEL_X, VEL_Y, VEL_Z]),
         acceleration: values.kilo([ACC_X, ACC_Y, ACC_Z]),
         af0: values.value(SBAS_AF0),

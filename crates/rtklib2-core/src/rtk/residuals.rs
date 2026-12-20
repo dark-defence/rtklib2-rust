@@ -173,18 +173,17 @@ pub(crate) fn zero_difference(
     receiver: Receiver,
     records: &[ObsRecord],
     states: &[Option<SatState>],
-    position: &[f64; 3],
+    position: &EcefPosition,
     options: &RtkOptions,
     nav: &Navigation,
 ) -> Result<Vec<ZeroDifference>, Error> {
-    if norm(position) <= MIN_POSITION_NORM {
+    if norm(position.as_array()) <= MIN_POSITION_NORM {
         return Err(match receiver {
             Receiver::Rover => Error::RoverPositionUnknown,
             Receiver::Base => Error::BasePositionUnknown,
         });
     }
-    let position = EcefPosition::from_raw(*position);
-    let geodetic = ecef_to_geodetic(&position);
+    let geodetic = ecef_to_geodetic(position);
     // C computes it for each satellite; the value does not change
     let zhd = saastamoinen_delay(&geodetic, ZENITH_ELEVATION, DRY_HUMIDITY);
     let states = states.iter().copied().chain(core::iter::repeat(None));
@@ -193,7 +192,7 @@ pub(crate) fn zero_difference(
         .zip(states)
         .map(|(record, state)| {
             let site = Site {
-                position: &position,
+                position,
                 geodetic: &geodetic,
                 zhd,
             };
@@ -219,9 +218,7 @@ fn record_difference(
 ) -> ZeroDifference {
     let mut out = ZeroDifference::default();
     let Some(state) = state else { return out };
-    let Some((distance, unit)) =
-        geometric_distance(&EcefPosition::from_raw(state.position), site.position)
-    else {
+    let Some((distance, unit)) = geometric_distance(&state.position, site.position) else {
         return out;
     };
     if distance <= 0.0 {
@@ -468,7 +465,7 @@ pub(crate) struct DoubleDifferenceInput<'a> {
     /// biases and their variances (C `x`, `P`).
     pub(crate) states: &'a States,
     /// The base position (C `rtk->rb`).
-    pub(crate) base_position: &'a [f64; 3],
+    pub(crate) base_position: &'a EcefPosition,
     /// The solution time (C `rtk->sol.time`), the time of the troposphere mapping (C
     /// `prectrop(rtk->sol.time,...)`, `src/rtkpos.c:1246-1247`). It is not the time of the
     /// records.
@@ -598,7 +595,7 @@ pub(crate) fn double_differences(
         ecef_to_geodetic(&EcefPosition::from_raw(super::update::position(
             input.states,
         ))),
-        ecef_to_geodetic(&EcefPosition::from_raw(*input.base_position)),
+        ecef_to_geodetic(input.base_position),
     );
     for (_, track) in tracks.iter_mut() {
         track.code_residual = [None; MAX_FREQUENCIES]; // 1235-1237

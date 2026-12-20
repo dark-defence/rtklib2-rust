@@ -78,6 +78,7 @@
 
 use alloc::collections::BTreeMap;
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::GlonassEphemeris;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -435,7 +436,7 @@ fn decode_ephemeris(strings: &[u8; STORED_STRINGS_BYTES], time: Time) -> Option<
         ),
         toe: day_time(week, tow, tod, toe_secs)?,
         tof: day_time(week, tow, tod, tof_secs)?,
-        position: [pos_x, pos_y, pos_z],
+        position: EcefPosition::from_raw([pos_x, pos_y, pos_z]),
         velocity: [vel_x, vel_y, vel_z],
         acceleration: [acc_x, acc_y, acc_z],
         taun,
@@ -786,7 +787,11 @@ pub(crate) mod tests {
         for k in 0..3 {
             assert_eq!(eph.velocity[k], sm(raw.vel[k], 20) * 1E3, "vel {k}");
             assert_eq!(eph.acceleration[k], sm(raw.acc[k], 30) * 1E3, "acc {k}");
-            assert_eq!(eph.position[k], sm(raw.pos[k], 11) * 1E3, "pos {k}");
+            assert_eq!(
+                eph.position.as_array()[k],
+                sm(raw.pos[k], 11) * 1E3,
+                "pos {k}"
+            );
         }
         assert_eq!(eph.gamn, sm40(raw.gamn));
         assert_eq!(eph.taun, sm(raw.taun, 30));
@@ -837,7 +842,7 @@ pub(crate) mod tests {
         assert_eq!(eph.iode, 76);
         assert!(eph.velocity.iter().all(|v| *v < 0.0));
         assert!(eph.acceleration.iter().all(|v| *v < 0.0));
-        assert!(eph.position.iter().all(|v| *v < 0.0));
+        assert!(eph.position.as_array().iter().all(|v| *v < 0.0));
         assert!(eph.gamn < 0.0 && eph.taun < 0.0 && eph.dtaun.unwrap() < 0.0);
     }
 
@@ -945,7 +950,7 @@ pub(crate) mod tests {
         for value in [
             eph.velocity[0],
             eph.acceleration[0],
-            eph.position[0],
+            eph.position.as_array()[0],
             eph.gamn,
             eph.taun,
         ] {
@@ -955,7 +960,7 @@ pub(crate) mod tests {
         for value in [
             eph.velocity[1],
             eph.acceleration[1],
-            eph.position[1],
+            eph.position.as_array()[1],
             eph.dtaun.unwrap(),
         ] {
             assert_eq!(value, 0.0);
@@ -1360,9 +1365,12 @@ pub(crate) mod tests {
         let mut nav = GlonassNav::new();
         let mixed = [a[0].clone(), a[1].clone(), b[2].clone(), b[3].clone()];
         let eph = event_of(push_all(&mut nav, sat(5), &mixed, [0, 0], now()));
-        assert_eq!(eph.position[0], sm(raw_b().pos[0], 11) * 1E3);
-        assert_eq!(eph.position[1], sm(raw_b().pos[1], 11) * 1E3);
-        assert_eq!(eph.position[2], -3.0 * f64::from(1_u32 << 11).recip() * 1E3);
+        assert_eq!(eph.position.as_array()[0], sm(raw_b().pos[0], 11) * 1E3);
+        assert_eq!(eph.position.as_array()[1], sm(raw_b().pos[1], 11) * 1E3);
+        assert_eq!(
+            eph.position.as_array()[2],
+            -3.0 * f64::from(1_u32 << 11).recip() * 1E3
+        );
         assert_eq!(eph.taun, -4.0 * f64::from(1_u32 << 30).recip());
     }
 
@@ -1400,7 +1408,7 @@ pub(crate) mod tests {
         let Some(NavEvent::GlonassEphemeris(eph)) = last else {
             panic!("expected an ephemeris");
         };
-        assert_eq!(eph.position[0], sm(raw_b().pos[0], 11) * 1E3);
+        assert_eq!(eph.position.as_array()[0], sm(raw_b().pos[0], 11) * 1E3);
     }
 
     /// The numbers 5 to 15 are accepted: they give `None`, they check the frame id, and

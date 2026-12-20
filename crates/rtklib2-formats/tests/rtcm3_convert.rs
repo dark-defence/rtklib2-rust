@@ -11,6 +11,7 @@ mod common;
 pub mod rtcm3_encoding;
 
 use rtcm3_encoding::{field_bytes, fields, legacy_fields, put_bits, unsigned, update_crc};
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::convert::options::InputFormat;
@@ -212,7 +213,7 @@ fn conversion_active_id_is_not_name() {
     // Local metadata and ID override survive same remote ID/error sequence.
     let input = common::read_bytes("rtcm/convert_station_ids.rtcm3");
     let mut station = StationInfo::default();
-    station.position = [-3869297.51385, 3436571.33456, 3717369.3702];
+    station.position = EcefPosition::from_raw([-3869297.51385, 3436571.33456, 3717369.3702]);
     station.antenna_descriptor = "ANTENNA DESCRIPTOR WITH 40 BYTES OF TEXT".into();
     station.antenna_serial = "ANT-SN-0042".into();
     station.antenna_setup = 7;
@@ -336,7 +337,7 @@ fn conversion_repeated_navigation_is_not_suppressed() {
 fn conversion_navigation_keeps_c_selection() {
     let input = common::read_bytes("rtcm/convert_cycle_blocks.rtcm3");
     let mut station = StationInfo::default();
-    station.position = [-3869297.51385, 3436571.33456, 3717369.3702];
+    station.position = EcefPosition::from_raw([-3869297.51385, 3436571.33456, 3717369.3702]);
     let list = "1019(0.0001),1020(0.0001),1042(0.0001),1044(0.0001),1045(0.0001),1046(0.0001),1005(0.0001)";
     let settings =
         Rtcm3ConvertConfig::new(InputFormat::Rtcm3, list, Some(611), "", station).unwrap();
@@ -537,7 +538,7 @@ fn conversion_message_schedule_matches_c_rules() {
         .is_err()
     );
     let mut invalid_station = StationInfo::default();
-    invalid_station.position[0] = f64::NAN;
+    invalid_station.position = EcefPosition::from_raw([f64::NAN, 0.0, 0.0]);
     assert!(Rtcm3ConvertConfig::new(InputFormat::Ubx, "1005", None, "", invalid_station).is_err());
 
     // C is_tint, DTTOL=0.025; input time changes, injected tick stays fixed.
@@ -893,7 +894,7 @@ fn conversion_damage_counts_and_safe_debug() {
     combined.extend(&input);
     let mut station = StationInfo::default();
     station.antenna_descriptor = "hidden station text".into();
-    station.position = [12345.25, 54321.125, -4321.75];
+    station.position = EcefPosition::from_raw([12345.25, 54321.125, -4321.75]);
     let settings =
         Rtcm3ConvertConfig::new(InputFormat::Rtcm3, "1005(0.0001)", None, "", station).unwrap();
     let debug = format!("{settings:?}");

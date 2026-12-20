@@ -478,11 +478,36 @@ fn a_new_engine_has_empty_views() {
         rtk.states.init(StateKey::Position(i), value, 1.0);
     }
     let states = rtk.states();
-    assert_eq!(states.position, Some([1.0, 2.0, 3.0]));
+    assert_eq!(
+        states.position.map(EcefPosition::into_array),
+        Some([1.0, 2.0, 3.0])
+    );
     assert_eq!(
         (states.velocity, states.acceleration, states.troposphere),
         (None, None, [None, None])
     );
+}
+
+#[test]
+fn states_view_keeps_raw_position_bits() {
+    const BITS: [u64; 3] = [
+        0x8000_0000_0000_0000,
+        0x7ff8_1234_5678_9abc,
+        0xfff0_0000_0000_0000,
+    ];
+    let mut rtk = Rtk::new(RtkOptions::default()).unwrap();
+    assert!(rtk.states().position.is_none());
+    for (i, bits) in BITS.iter().copied().enumerate().skip(1) {
+        rtk.states
+            .init(StateKey::Position(i), f64::from_bits(bits), 1.0);
+    }
+    assert!(rtk.states().position.is_none());
+    rtk.states
+        .init(StateKey::Position(0), f64::from_bits(BITS[0]), 1.0);
+    let position = rtk.states().position.expect("first position state held");
+    assert_eq!(position.into_array().map(f64::to_bits), BITS);
+    rtk.states.init(StateKey::Position(0), 0.0, 0.0);
+    assert!(rtk.states().position.is_none());
 }
 
 /// The troposphere of a receiver is `Some([x0, x1, x2])` when its zenith wet delay state

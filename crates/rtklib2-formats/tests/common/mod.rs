@@ -10,7 +10,7 @@
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
+use rtklib2_core::coord::ecef_to_geodetic;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::spp::Solution;
@@ -447,7 +447,7 @@ pub struct PosDifference {
 /// `dU = dh`, at the latitude of the line.
 pub fn compare_pos_line(solution: &Solution, line: &PosLine) -> PosDifference {
     let (week, tow) = solution.time.to_gps_week();
-    let pos = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+    let pos = ecef_to_geodetic(&solution.position);
     let lat = line.latitude.to_radians();
     let d = solution.enu_deviations();
     let wanted = [

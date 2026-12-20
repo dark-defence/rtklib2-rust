@@ -229,11 +229,39 @@ impl StreamSpec {
 }
 
 /// Fixed-position GGA requests to the input (C `src/streamsvr.c` lines 545-552).
+///
+/// Checked ECEF input stays typed through request setup:
+///
+/// ```
+/// use core::time::Duration;
+/// use rtklib2_core::{consts::RE_WGS84, coord::EcefPosition};
+/// use rtklib2_stream::server::NmeaRequest;
+///
+/// let request = NmeaRequest {
+///     position_ecef: EcefPosition::try_new(RE_WGS84, 0.0, 0.0)?,
+///     cycle: Duration::from_secs(1),
+/// };
+/// assert_eq!(request.position_ecef.x_m(), RE_WGS84);
+/// # Ok::<(), rtklib2_core::Error>(())
+/// ```
+///
+/// Geodetic fields cannot stand in for ECEF coordinates:
+///
+/// ```compile_fail,E0308
+/// use core::time::Duration;
+/// use rtklib2_core::coord::Geodetic;
+/// use rtklib2_stream::server::NmeaRequest;
+///
+/// let request = NmeaRequest {
+///     position_ecef: Geodetic::from_raw([0.0; 3]),
+///     cycle: Duration::ZERO,
+/// };
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct NmeaRequest {
-    /// Fixed ECEF position in metres. Active positions and their geodetic result
-    /// must be finite. Explicit `[0.0; 3]` is allowed.
-    pub position_ecef: [f64; 3],
+    /// Fixed ECEF position (m), in caller's source frame and epoch convention.
+    /// Active components and their geodetic result must be finite. Raw origin allowed.
+    pub position_ecef: EcefPosition,
     /// Zero disables requests; positive values below 1 s become 1 s. Larger values
     /// must be whole milliseconds, at most `i32::MAX` ms (known difference KD-NR1
     /// of [`crate::server`]).
@@ -254,9 +282,10 @@ impl NmeaRequest {
                 reason: "needs whole milliseconds up to i32::MAX",
             });
         }
-        let position = ecef_to_geodetic(&EcefPosition::from_raw(self.position_ecef)).into_array();
+        let position = ecef_to_geodetic(&self.position_ecef).into_array();
         if !self
             .position_ecef
+            .as_array()
             .iter()
             .chain(&position)
             .all(|v| v.is_finite())

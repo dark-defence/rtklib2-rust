@@ -4,6 +4,7 @@
 //! clock.
 
 use super::SatPosition;
+use crate::coord::EcefPosition;
 use crate::math;
 use crate::sat::Satellite;
 use crate::time::Time;
@@ -53,6 +54,15 @@ const CLOCK_ITERATIONS: usize = 2;
 /// index of the 15 minute interval (Tb) of the day in UTC+3 h. A field that
 /// only a message of RINEX 3.05 or later has is `None` for an older file; C then leaves
 /// 0 in the field.
+///
+/// An ECEF vector cannot replace the broadcast position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::{coord::EcefVector, ephemeris::GlonassEphemeris};
+/// fn replace(record: &mut GlonassEphemeris, vector: EcefVector) {
+///     record.position = vector;
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlonassEphemeris {
     /// Satellite.
@@ -75,8 +85,8 @@ pub struct GlonassEphemeris {
     pub toe: Time,
     /// Time of the message frame (GPS time).
     pub tof: Time,
-    /// Position at `toe` (m).
-    pub position: [f64; 3],
+    /// Raw position at `toe` (m) in broadcast PZ-90 frame, including non-finite values.
+    pub position: EcefPosition,
     /// Velocity at `toe` (m/s).
     pub velocity: [f64; 3],
     /// Acceleration at `toe` (m/s^2), as broadcast.
@@ -179,7 +189,7 @@ impl GlonassEphemeris {
         let mut t = time - self.toe;
         let clock_bias = -self.taun + self.gamn * t;
         let mut x = [0.0; 6];
-        x[..3].copy_from_slice(&self.position);
+        x[..3].copy_from_slice(self.position.as_array());
         x[3..].copy_from_slice(&self.velocity);
         // The comparison is false for NaN, so NaN gives the NaN position too.
         if t.abs() <= MAX_STEPS * TSTEP {
@@ -195,7 +205,7 @@ impl GlonassEphemeris {
             x[..3].fill(f64::NAN);
         }
         SatPosition {
-            position: [x[0], x[1], x[2]],
+            position: EcefPosition::from_raw([x[0], x[1], x[2]]),
             clock_bias,
             variance: ERREPH_GLO * ERREPH_GLO,
         }

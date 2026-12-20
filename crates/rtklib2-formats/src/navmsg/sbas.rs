@@ -15,6 +15,7 @@
 use super::bits;
 use crate::DTTOL;
 use core::ops::RangeInclusive;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::SbasEphemeris;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -295,7 +296,7 @@ fn geo_nav_record(message: &SbasMessage) -> Option<SbasEphemeris> {
         tof,
         sva,
         svh: u32::from(sva == URA_UNHEALTHY), // src/sbas.c:244
-        position: [state[0], state[1], state[2]],
+        position: EcefPosition::from_raw([state[0], state[1], state[2]]),
         velocity: [state[3], state[4], state[5]],
         acceleration: [state[6], state[7], state[8]],
         af0,
@@ -483,7 +484,7 @@ pub(crate) mod tests {
         assert_eq!((first.sva, first.svh), (6, 0));
         assert!((first.af0 - -0.158324837685e-7).abs() < 0.51e-19);
         assert!((first.af1 - 0.909494701773e-11).abs() < 0.51e-23);
-        assert!((first.position[0] / 1E3 - -0.345443391200e5).abs() < 0.51e-7);
+        assert!((first.position.as_array()[0] / 1E3 - -0.345443391200e5).abs() < 0.51e-7);
         assert!((first.velocity[0] / 1E3 - -0.130125000000e-2).abs() < 0.51e-14);
         assert!((first.acceleration[0] / 1E3 - 0.250000000000e-7).abs() < 0.51e-19);
         let order: Vec<(u8, f64)> = nav

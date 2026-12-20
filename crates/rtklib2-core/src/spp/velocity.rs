@@ -61,7 +61,7 @@ fn range_rate_rows(
         let sv = &state.velocity;
         let vs = [sv[0] - x[0], sv[1] - x[1], sv[2] - x[2]];
         // range rate with the Earth rotation correction (`src/pntpos.c:580-581`)
-        let sp = &state.position;
+        let sp = state.position.as_array();
         let rate = vs[0] * e[0]
             + vs[1] * e[1]
             + vs[2] * e[2]
@@ -84,14 +84,14 @@ fn range_rate_rows(
 /// leaves the velocity unset: fewer than 4 rows (`src/pntpos.c:611`), a failed least squares
 /// (`src/pntpos.c:615`), no convergence in `MAX_ITERATIONS` iterations (`src/pntpos.c:608`).
 pub(super) fn estimate_velocity(
-    position: &[f64; 3],
+    position: &EcefPosition,
     sats: &[SatData],
     used: &[UsedRecord],
 ) -> Option<Velocity> {
-    let enu = enu_rotation(&ecef_to_geodetic(&EcefPosition::from_raw(*position)));
+    let enu = enu_rotation(&ecef_to_geodetic(position));
     let mut x = [0.0; VELOCITY_STATES];
     for _ in 0..MAX_ITERATIONS {
-        let rows = range_rate_rows(sats, used, position, &enu, &x);
+        let rows = range_rate_rows(sats, used, position.as_array(), &enu, &x);
         if rows.len() < VELOCITY_STATES {
             return None;
         }

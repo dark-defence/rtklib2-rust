@@ -88,7 +88,7 @@ pub(super) struct TimeUpdate<'a> {
     /// The single point solution of the rover, position then velocity (ECEF). C: `sol.rr`.
     pub(super) solution: &'a [f64; 6],
     /// The base position (ECEF). C: `rtk->rb`.
-    pub(super) base_position: &'a [f64; 3],
+    pub(super) base_position: &'a EcefPosition,
     /// The observation records of the rover and the base. C: `obs`.
     pub(super) obs: &'a [ObsRecord],
     /// The index in `obs` of the rover record of each common satellite. C: `iu`.
@@ -124,11 +124,11 @@ pub(super) fn position(states: &States) -> [f64; 3] {
 /// The baseline vector from the base position to the position states (m): rover minus base.
 /// C: the loop of `baseline`, `src/rtkpos.c:452`, and the loop of `constbl`, 1128-1131
 /// (`b[i]=x[i]-xb[i]`).
-pub(super) fn baseline_vector(states: &States, base_position: &[f64; 3]) -> [f64; 3] {
+pub(super) fn baseline_vector(states: &States, base_position: &EcefPosition) -> [f64; 3] {
     let mut diff = [0.0; 3];
     for (out, (x, rb)) in diff
         .iter_mut()
-        .zip(position(states).iter().zip(base_position))
+        .zip(position(states).iter().zip(base_position.as_array()))
     {
         *out = x - rb; // 451
     }
@@ -137,7 +137,7 @@ pub(super) fn baseline_vector(states: &States, base_position: &[f64; 3]) -> [f64
 
 /// The length of the baseline from the position states to the base position (m). C:
 /// `baseline`, `src/rtkpos.c:449-454`.
-pub(super) fn baseline_length(states: &States, base_position: &[f64; 3]) -> f64 {
+pub(super) fn baseline_length(states: &States, base_position: &EcefPosition) -> f64 {
     norm(&baseline_vector(states, base_position)) // 453
 }
 

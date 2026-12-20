@@ -4,6 +4,7 @@
 mod common;
 mod convbin;
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::InputFormat;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
@@ -146,7 +147,7 @@ fn station_option_groups_equal_c() {
             "antenna_third" => fields.antenna = ["SERIAL", "TYPE", "7"].map(String::from),
             "antenna_repeat" => fields.antenna = ["REPLACED", "TYPE", "7"].map(String::from),
             "station_over_hp" | "zero_position_hp" => {
-                fields.approx_position = Some([1.0, 2.0, 3.0])
+                fields.approx_position = Some(EcefPosition::from_raw([1.0, 2.0, 3.0]))
             }
             "option_delta" => fields.antenna_delta = [1.0, 2.0, 3.0],
             _ => panic!("unknown stored station option case"),

@@ -261,7 +261,7 @@ fn satellite_states_match_the_c_trace() {
                 "{context}: time {time_diff}"
             );
             largest(&mut time_max, time_diff);
-            for (axis, (got, want)) in state.position.iter().zip(&line.rs).enumerate() {
+            for (axis, (got, want)) in state.position.as_array().iter().zip(&line.rs).enumerate() {
                 let diff = (got - want).abs();
                 assert!(
                     diff <= SATPOSS_POSITION_BOUND,

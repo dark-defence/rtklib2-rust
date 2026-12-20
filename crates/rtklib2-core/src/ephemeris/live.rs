@@ -275,6 +275,7 @@ impl LiveNavigation {
                 || !valid_time(record.tof)
                 || !record
                     .position
+                    .as_array()
                     .iter()
                     .chain(&record.velocity)
                     .chain(&record.acceleration)
@@ -414,6 +415,7 @@ impl LiveRecord for GlonassEphemeris {
             && valid_time(self.tof)
             && self
                 .position
+                .as_array()
                 .iter()
                 .chain(&self.velocity)
                 .chain(&self.acceleration)

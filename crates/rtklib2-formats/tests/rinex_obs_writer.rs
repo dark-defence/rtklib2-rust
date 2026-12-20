@@ -19,6 +19,7 @@ use convbin::{
     ALL_SYSTEMS, LABEL_AT, RUN_DATE_START, RUN_DATE_TEXT_WIDTH, assert_same_text, is_program_line,
     l80, stored, stored_text,
 };
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -146,7 +147,7 @@ fn round_trip_c_files() {
     let text = c_text_304(name, "     3.04");
     let (mut header, order) = c_header(304, text, &read.epochs);
     header.comments = comments.clone();
-    header.approx_position = position;
+    header.approx_position = EcefPosition::from_raw(position);
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
@@ -156,7 +157,7 @@ fn round_trip_c_files() {
     assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(211, c_text_211(name), &read.epochs);
     header.comments = comments.clone();
-    header.approx_position = position;
+    header.approx_position = EcefPosition::from_raw(position);
     let epochs = ordered_epochs(&read.epochs, &order);
     assert_same_text(name, &write_all(&header, &epochs), &stored_text(name));
 
@@ -177,7 +178,7 @@ fn round_trip_c_files() {
         "1.0".to_string(),
     ];
     header.antenna = ["0001".to_string(), "ANTENNA".to_string()];
-    header.approx_position = [1000.0, 2000.0, 3000.0];
+    header.approx_position = EcefPosition::from_raw([1000.0, 2000.0, 3000.0]);
     header.antenna_delta = [0.1, 0.2, 0.3];
     header.interval = Some(2.0);
     header.excluded = vec![convbin::satellite(System::Gps, 5)];
@@ -190,7 +191,7 @@ fn round_trip_c_files() {
     assert_eq!(read.unread_values, 0);
     let (mut header, order) = c_header(303, c_text_304(name, "     3.03"), &read.epochs);
     header.comments = comments;
-    header.approx_position = position;
+    header.approx_position = EcefPosition::from_raw(position);
     header.systems = ALL_SYSTEMS
         .into_iter()
         .filter(|system| *system != System::Sbas)
@@ -461,7 +462,7 @@ fn antenna_type_in_igs_form() {
 #[test]
 fn position_and_delta_lines() {
     let mut h = header(304, ObsTypes::new());
-    h.approx_position = [1.5, -2.25, 99999999.0];
+    h.approx_position = EcefPosition::from_raw([1.5, -2.25, 99999999.0]);
     h.antenna_delta = [1e8, -1e8, f64::NAN];
     let text = header_text(&h);
     let position = [

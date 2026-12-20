@@ -37,6 +37,7 @@ use local_record::{
     rinex2_nav_relative, rinex3_nav_relative, rinex305_nav_relative, run_sets,
 };
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation, SbasEphemeris};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
@@ -1090,7 +1091,7 @@ fn made_up_glonass() -> GlonassEphemeris {
         flags: Some(2),
         toe: time([2008.0, 5.0, 26.0, 6.0, 15.0, 14.0]),
         tof: time([2008.0, 5.0, 26.0, 6.0, 15.0, 44.0]),
-        position: [1.0e7, -2.0e7, 5.0e6],
+        position: EcefPosition::from_raw([1.0e7, -2.0e7, 5.0e6]),
         velocity: [1000.0, -2000.0, 500.0],
         acceleration: [0.0, -1500.0, 250.0],
         taun: -0.25,
@@ -1289,7 +1290,7 @@ fn made_up_sbas() -> SbasEphemeris {
         tof: toc() + 24.0,
         sva: 15,
         svh: 1,
-        position: [2000.0, -1000.0, 500.0],
+        position: EcefPosition::from_raw([2000.0, -1000.0, 500.0]),
         velocity: [1000.0, -500.0, 250.0],
         acceleration: [0.0; 3],
         af0: 0.5,
@@ -1432,7 +1433,7 @@ fn values_that_are_not_finite_do_not_panic() {
     let mut out = String::new();
     assert!(write_ephemeris(&mut out, &h, &eph).is_ok());
     let mut glonass = made_up_glonass();
-    glonass.position = [f64::NAN; 3];
+    glonass.position = EcefPosition::from_raw([f64::NAN; 3]);
     glonass.taun = f64::INFINITY;
     assert!(write_glonass_ephemeris(&mut out, &h, &glonass).is_ok());
 }

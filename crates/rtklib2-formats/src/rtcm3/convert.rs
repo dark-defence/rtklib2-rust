@@ -269,12 +269,13 @@ struct Cycle {
 /// RTCM first timed decode lazily uses supplied GPST; later decoder time takes priority.
 ///
 /// ```
+/// use rtklib2_core::coord::EcefPosition;
 /// use rtklib2_core::time::Time;
 /// use rtklib2_formats::convert::options::InputFormat;
 /// use rtklib2_formats::rtcm3::{Rtcm3ConvertConfig, Rtcm3Converter, StationInfo};
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut station = StationInfo::default();
-/// station.position = [1000.0, 2000.0, 3000.0];
+/// station.position = EcefPosition::from_raw([1000.0, 2000.0, 3000.0]);
 /// let settings = Rtcm3ConvertConfig::new(InputFormat::Ubx, "1005(1),1004,1019",
 ///     Some(611), "", station)?;
 /// let mut converter = Rtcm3Converter::new(settings, 100);

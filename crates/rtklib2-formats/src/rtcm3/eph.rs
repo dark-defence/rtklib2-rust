@@ -68,6 +68,7 @@ use crate::navmsg::bits::{
 use crate::navmsg::galileo_inav::{GST_WEEK_OFFSET, inav_health};
 use crate::navmsg::gps_lnav::full_week;
 use alloc::collections::BTreeMap;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -866,7 +867,7 @@ impl Rtcm3Decoder {
             flags: Some(flags as i32),
             toe,
             tof,
-            position,
+            position: EcefPosition::from_raw(position),
             velocity,
             acceleration,
             taun,

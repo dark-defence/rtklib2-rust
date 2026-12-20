@@ -18,6 +18,7 @@ use common::{
     read_multi_trace_extract, read_uniqgeph_count, satellite_of_c_number, testdata,
 };
 use rtklib2_core::consts::CLIGHT;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay, Navigation};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
@@ -383,7 +384,7 @@ fn str1_satellite_states_match_the_c_trace() {
                 "{context}: time {time_diff}"
             );
             entry.time = entry.time.max(time_diff);
-            for (axis, (got, want)) in state.position.iter().zip(&line.rs).enumerate() {
+            for (axis, (got, want)) in state.position.as_array().iter().zip(&line.rs).enumerate() {
                 let diff = (got - want).abs();
                 assert!(
                     diff <= SATPOSS_POSITION_BOUND,
@@ -541,11 +542,11 @@ fn glonass_rinex2_file_gives_912_records_and_the_channel_rule() {
         flags: None,
         toe,
         tof: calendar([2009.0, 4.0, 1.0, 2.0, 33.0, 15.0]),
-        position: [
+        position: EcefPosition::from_raw([
             -0.666445605469e4 * 1e3,
             0.233429741211e5 * 1e3,
             0.807473388672e4 * 1e3,
-        ],
+        ]),
         velocity: [
             -0.302070617676 * 1e3,
             0.106868076324e1 * 1e3,
@@ -948,7 +949,7 @@ fn sbas_records_are_kept() {
     assert_eq!(seph.t0, calendar([2026.0, 10.0, 27.0, 0.0, 15.0, 0.0]));
     assert_eq!(seph.tof, calendar([2026.0, 10.0, 27.0, 0.0, 14.0, 0.0]));
     assert_eq!((seph.af0, seph.af1), (1.0e-4, 2.0e-12));
-    assert_eq!(seph.position, [1.0e7, 2.0e7, 3.0e6]);
+    assert_eq!(seph.position.into_array(), [1.0e7, 2.0e7, 3.0e6]);
     assert_eq!(seph.velocity, [1.0e3, -1.0e3, 5.0e2]);
     assert_eq!(seph.acceleration, [0.0; 3]);
     // `uraindex` of 3.0: the first value of `ura_eph` at or above it is 3.4, index 1
@@ -1362,7 +1363,10 @@ fn glonass_columns_have_their_own_value() {
     let nav = parse(&text).expect("file reads");
     let geph = &nav.glonass_ephemerides()[0];
     assert_eq!(geph.satellite, sat(System::Glonass, 5));
-    assert_eq!(geph.position, [1.1e4 * 1e3, 2.2e4 * 1e3, 3.3e4 * 1e3]);
+    assert_eq!(
+        geph.position.into_array(),
+        [1.1e4 * 1e3, 2.2e4 * 1e3, 3.3e4 * 1e3]
+    );
     assert_eq!(geph.velocity, [1.2 * 1e3, 2.3 * 1e3, 3.4 * 1e3]);
     assert_eq!(
         geph.acceleration,

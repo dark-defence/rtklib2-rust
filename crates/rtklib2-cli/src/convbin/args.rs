@@ -4,6 +4,7 @@
 //! The arguments of the command `convbin`: the help text, the options and the input
 //! format (C `cmdopts`, `app/consapp/convbin/convbin.c` lines 425-673).
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
@@ -570,7 +571,10 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
     }
     // C treats header position with zero norm as not given (`src/convrnx.c` line
     // 1418).
-    options.header.approx_position = position.iter().any(|v| *v != 0.0).then_some(position);
+    options.header.approx_position = position
+        .iter()
+        .any(|v| *v != 0.0)
+        .then_some(EcefPosition::from_raw(position));
     options.header.antenna_delta = delta;
     options.kinds = ObsKinds::new(true, true, doppler, strength);
     Ok(Command::Run(Box::new(Config {
@@ -893,12 +897,18 @@ mod tests {
     #[test]
     fn position_and_delta_as_c() {
         let header = config(&["-hp", "1/2", "-hd", "0.1"]).options.header;
-        assert_eq!(header.approx_position, Some([1.0, 2.0, 0.0]));
+        assert_eq!(
+            header.approx_position.map(EcefPosition::into_array),
+            Some([1.0, 2.0, 0.0])
+        );
         assert_eq!(header.antenna_delta, [0.1, 0.0, 0.0]);
         let header = config(&["-hp", "1/2/3", "-hp", "5", "-hd", "1/2/3", "-hd", "/9"])
             .options
             .header;
-        assert_eq!(header.approx_position, Some([5.0, 2.0, 3.0]));
+        assert_eq!(
+            header.approx_position.map(EcefPosition::into_array),
+            Some([5.0, 2.0, 3.0])
+        );
         assert_eq!(header.antenna_delta, [9.0, 2.0, 3.0]);
         let header = config(&["-hp", "0/0/0"]).options.header;
         assert_eq!(header.approx_position, None);

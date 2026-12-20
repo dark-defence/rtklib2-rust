@@ -109,7 +109,9 @@ impl StationList {
         header.marker_name = fields.marker_name;
         header.receiver = fields.receiver;
         header.antenna = [fields.antenna[0].clone(), fields.antenna[1].clone()];
-        header.approx_position = fields.approx_position.unwrap_or([0.0; 3]);
+        header.approx_position = fields
+            .approx_position
+            .unwrap_or(EcefPosition::from_raw([0.0; 3]));
         header.antenna_delta = fields.antenna_delta;
         Some(header)
     }
@@ -148,7 +150,7 @@ fn apply_station(fields: &mut HeaderFields, station: &StationInfo) {
             },
         ];
     }
-    if nonzero(&station.position) {
+    if nonzero(station.position.as_array()) {
         fields.approx_position = Some(station.position);
     }
     if nonzero(&fields.antenna_delta) {
@@ -157,8 +159,8 @@ fn apply_station(fields: &mut HeaderFields, station: &StationInfo) {
     if nonzero(&station.delta) {
         let enu = match station.delta_type {
             DeltaType::Enu => station.delta,
-            DeltaType::Xyz if nonzero(&station.position) => ecef_to_enu(
-                &ecef_to_geodetic(&EcefPosition::from_raw(station.position)),
+            DeltaType::Xyz if nonzero(station.position.as_array()) => ecef_to_enu(
+                &ecef_to_geodetic(&station.position),
                 &EcefVector::from_raw(station.delta),
             )
             .into_array(),
@@ -180,7 +182,7 @@ mod tests {
         // zero delta, so this direct mapping check claims no recorded delta case.
         let station = StationInfo {
             antenna_descriptor: "TYPE".into(),
-            position: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
+            position: EcefPosition::from_raw([rtklib2_core::consts::RE_WGS84, 0.0, 0.0]),
             delta_type: DeltaType::Xyz,
             delta: [1.0, 2.0, 3.0],
             antenna_height: 9.0,
@@ -201,7 +203,7 @@ mod tests {
         apply_station(&mut fields, &enu);
         assert_eq!(fields.antenna_delta, [4.0, 0.0, 0.0]);
         let mut no_position = station;
-        no_position.position = [0.0; 3];
+        no_position.position = EcefPosition::from_raw([0.0; 3]);
         let mut fields = HeaderFields::default();
         apply_station(&mut fields, &no_position);
         assert_eq!(fields.antenna_delta, [0.0; 3], "XYZ delta needs position");

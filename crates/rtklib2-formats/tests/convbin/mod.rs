@@ -1624,16 +1624,16 @@ pub fn assert_sbas_record(record: &SbasEphemeris, text: &RecordText, tag: &str) 
     assert_record_value(record.af0, af0, tag);
     assert_record_value(record.af1, af1, tag);
     assert_record_value(record.tof.to_gps_week().1, tof, tag);
-    assert_record_value(record.position[0] / 1E3, pos_x, tag);
+    assert_record_value(record.position.as_array()[0] / 1E3, pos_x, tag);
     assert_record_value(record.velocity[0] / 1E3, vel_x, tag);
     assert_record_value(record.acceleration[0] / 1E3, acc_x, tag);
     assert_record_value(f64::from(record.svh), svh, tag);
-    assert_record_value(record.position[1] / 1E3, pos_y, tag);
+    assert_record_value(record.position.as_array()[1] / 1E3, pos_y, tag);
     assert_record_value(record.velocity[1] / 1E3, vel_y, tag);
     assert_record_value(record.acceleration[1] / 1E3, acc_y, tag);
     // The URA is printed as a value in m (`uravalue`); C reads it back as an index.
     assert!(ura_index(ura.value) == record.sva, "{tag} the URA index");
-    assert_record_value(record.position[2] / 1E3, pos_z, tag);
+    assert_record_value(record.position.as_array()[2] / 1E3, pos_z, tag);
     assert_record_value(record.velocity[2] / 1E3, vel_z, tag);
     assert_record_value(record.acceleration[2] / 1E3, acc_z, tag);
     assert_record_value(0.0, zero, tag);

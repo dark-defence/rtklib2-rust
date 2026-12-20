@@ -1577,7 +1577,12 @@ fn rtk_with_a_zero_base_position_gives_base_position_unknown() {
     let (run, options) = kinematic_options();
     let mut rtk = Rtk::new(options).expect("valid options");
     let base = run.base_epoch(0).expect("a base epoch");
-    let result = rtk.solve(&run.rover[0], base, &[0.0; 3], &run.nav);
+    let result = rtk.solve(
+        &run.rover[0],
+        base,
+        &EcefPosition::from_raw([0.0; 3]),
+        &run.nav,
+    );
     assert_eq!(result, Err(Error::BasePositionUnknown));
     assert_eq!(rtk.events(), [RtkEvent::BasePositionError]);
     assert!(rtk.double_differences().is_empty());
@@ -1607,7 +1612,10 @@ fn rtk_without_rover_pseudoranges_gives_rover_position_unknown() {
     let failed = RtkEvent::PointPositionFailed { error };
     assert_eq!(rtk.events(), [failed, RtkEvent::RoverPositionError]);
     let states = rtk.states();
-    assert_eq!(states.position, Some([0.0; 3]));
+    assert_eq!(
+        states.position.map(EcefPosition::into_array),
+        Some([0.0; 3])
+    );
     assert_eq!(states.velocity, Some([0.0; 3]));
     assert_eq!(states.acceleration, Some([1e-6; 3])); // C 501
     assert!(rtk.double_differences().is_empty());
@@ -1688,7 +1696,7 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
             .expect("first");
         let views = helper.satellites();
         let p = first.position;
-        let east_north_up = enu_rotation(&ecef_to_geodetic(&EcefPosition::from_raw(p)));
+        let east_north_up = enu_rotation(&ecef_to_geodetic(&p));
         let mut moved = base.clone();
         for record in &mut moved.satellites {
             let Some(view) = views.iter().find(|view| view.satellite == record.satellite) else {
@@ -1708,7 +1716,11 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
                         .sum()
                 })
                 .collect();
-            let delta = -unit.iter().zip(&p).map(|(u, p)| u * p).sum::<f64>();
+            let delta = -unit
+                .iter()
+                .zip(p.as_array())
+                .map(|(u, p)| u * p)
+                .sum::<f64>();
             for range in record
                 .signals
                 .iter_mut()
@@ -1933,7 +1945,7 @@ fn rtk_a_missing_phase_is_solved_from_the_rest() {
         .solve(&rover, &run.engine_base(1), &run.base_position, &run.nav)
         .expect("epoch 1");
     assert_eq!(solution.status, SolutionStatus::Float);
-    assert!(solution.position.iter().all(|v| v.is_finite()));
+    assert!(solution.position.as_array().iter().all(|v| v.is_finite()));
     rtk.solve(
         &run.rover[2],
         &run.engine_base(2),
@@ -1954,6 +1966,7 @@ fn solution_is_finite(s: &Solution) -> bool {
     });
     s.time.frac().is_finite()
         && s.position
+            .as_array()
             .iter()
             .chain(s.covariance.iter().flatten())
             .all(|x| x.is_finite())

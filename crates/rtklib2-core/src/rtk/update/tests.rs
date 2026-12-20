@@ -500,7 +500,7 @@ impl Setup {
         let input = TimeUpdate {
             tt,
             solution: &START,
-            base_position: &BASE,
+            base_position: &EcefPosition::from_raw(BASE),
             obs: &obs,
             rover: &rover,
             base: &base,
@@ -756,7 +756,7 @@ fn update_states_sets_the_position_and_the_biases_only() {
     let input = TimeUpdate {
         tt: 0.0,
         solution: &START,
-        base_position: &BASE,
+        base_position: &EcefPosition::from_raw(BASE),
         obs: &obs,
         rover: &[0],
         base: &[1],
@@ -787,7 +787,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
         let input = TimeUpdate {
             tt: 0.0,
             solution: &START,
-            base_position: &BASE,
+            base_position: &EcefPosition::from_raw(BASE),
             obs: &obs,
             rover: &[0],
             base: &[1],
@@ -840,7 +840,7 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
         let input = TimeUpdate {
             tt: 0.0,
             solution: &START,
-            base_position: &BASE,
+            base_position: &EcefPosition::from_raw(BASE),
             obs: &obs,
             rover: &[0],
             base: &[1],
@@ -1119,7 +1119,7 @@ fn the_ionosphere_free_bias_needs_both_slots() {
 #[test]
 fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
     let states = nine_states([START[0], START[1], START[2]]);
-    let vector = baseline_vector(&states, &BASE);
+    let vector = baseline_vector(&states, &EcefPosition::from_raw(BASE));
     assert_eq!(vector, [-100.0, 200.0, -50.0]);
     let mut sum = 0.0;
     for value in vector.iter().rev() {
@@ -1127,7 +1127,7 @@ fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
     }
     let expected = crate::math::sqrt(sum);
     assert_eq!(
-        baseline_length(&states, &BASE).to_bits(),
+        baseline_length(&states, &EcefPosition::from_raw(BASE)).to_bits(),
         expected.to_bits()
     );
 }
