@@ -43,6 +43,7 @@
 //! NavIC out.
 //!
 //! [`dops`]: crate::geometry::dops
+//!
 //! [`ObsEpoch::code_selection`]: crate::obs::ObsEpoch::code_selection
 //! [`SatObs::pseudorange`]: crate::obs::SatObs::pseudorange
 //!
@@ -143,7 +144,9 @@ struct SatData {
     doppler: Option<f64>,
 }
 
-/// One row of the least squares problem, from [`rescode_with_looks`](pseudorange::rescode_with_looks).
+/// One row of the least squares problem, from [`rescode_with_looks`].
+///
+/// [`rescode_with_looks`]: pseudorange::rescode_with_looks
 struct Row {
     /// Residual (m).
     v: f64,
