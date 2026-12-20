@@ -53,7 +53,8 @@ const CLOCK_ITERATIONS: usize = 2;
 /// `tof` is the time of the message frame converted the same way, and `iode` is the
 /// index of the 15 minute interval (Tb) of the day in UTC+3 h. A field that
 /// only a message of RINEX 3.05 or later has is `None` for an older file; C then leaves
-/// 0 in the field.
+/// 0 in the field. Unknown L1/L2 delay in RINEX 3.05 also gives `None` (Table A10,
+/// pp. 73-74, footnote 3), where C keeps the reserved number as seconds.
 ///
 /// An ECEF vector cannot replace the broadcast position.
 ///
@@ -97,6 +98,7 @@ pub struct GlonassEphemeris {
     /// Relative frequency bias of the satellite clock.
     pub gamn: f64,
     /// Time difference between the L2 and the L1 signal (s; RINEX 3.05 or later).
+    /// `None` for absent or unknown delay. `Some(0.0)` for known zero.
     pub dtaun: Option<f64>,
 }
 

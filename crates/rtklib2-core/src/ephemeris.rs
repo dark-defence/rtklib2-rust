@@ -213,7 +213,8 @@ pub enum GroupDelay {
         /// The value `dtaun` of the record (s): the time difference between the L2 and
         /// the L1 signal. C takes the negative of `dtaun` times the speed of light as
         /// the group delay (`gettgd`, `src/pntpos.c:86`). `None` when the record has no
-        /// value (a file before RINEX 3.05); C then uses 0.
+        /// known value (older file or RINEX 3.05 unknown marker). Single-frequency
+        /// calculation then uses 0. `Some(0.0)` is a known zero delay.
         dtaun: Option<f64>,
     },
 }

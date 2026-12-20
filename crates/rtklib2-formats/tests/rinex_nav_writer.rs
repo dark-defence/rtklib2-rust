@@ -12,6 +12,7 @@
 //! - C format strings of `src/rinex.c` at reference commit 62d4677, worked out by hand:
 //!   each such value says "By hand from <C lines>". These tests check branches that the
 //!   stored files do not reach; they are no check against C output.
+//! - RINEX 3.05 Table A10, pp. 73-74, footnote 3, and section 6.8, p. 43.
 //!
 //! Header values of round trip are written here from the C header text. Records are
 //! paired by key (satellite and time of clock, first 23 chars of line 1 for version 3, 22
@@ -43,8 +44,8 @@ use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 use rtklib2_formats::Error;
 use rtklib2_formats::rinex::{
-    NavFileKind, NavHeader, NavIonosphere, read_nav_file, write_ephemeris, write_glonass_ephemeris,
-    write_nav_header, write_sbas_ephemeris,
+    NavFileKind, NavHeader, NavIonosphere, read_nav, read_nav_file, write_ephemeris,
+    write_glonass_ephemeris, write_nav_header, write_sbas_ephemeris,
 };
 
 /// Label of a comment line.
@@ -1132,6 +1133,9 @@ const THREE: &str = "  .300000000000D+01";
 const SEVEN: &str = "  .700000000000D+01";
 const FIVE: &str = "  .500000000000D+01";
 
+/// RINEX 3.05 Table A10, pp. 73-74, footnote 3. D allowed by section 6.8, p. 43.
+const UNKNOWN_GLONASS_DELAY: &str = "  .999999999999D+09";
+
 #[test]
 fn glonass_record_of_version_3() {
     // By hand from `src/rinex.c:2950-2995`: time of ephemeris in UTC (06:15:14 GPS is
@@ -1158,7 +1162,7 @@ fn glonass_record_of_version_3() {
     ]);
     let h = header(305, NavFileKind::Glonass, &[System::Glonass]);
     assert_eq!(glonass_text(&h, &eph).1, expected_305);
-    // Values that the record has not (a file before 3.05) are 0 in the fifth line.
+    // Table A10 reserves marker for absent delay. Other absent fields stay zero.
     let mut bare = made_up_glonass();
     bare.flags = None;
     bare.sva = None;
@@ -1169,9 +1173,70 @@ fn glonass_record_of_version_3() {
         join(&[SEP4, POS_X, ONE, ZERO, ONE]),
         join(&[SEP4, POS_Y, NEG_TWO, NEG_ONE_HALF, NEG_FOUR]),
         join(&[SEP4, POS_Z, HALF, QUARTER, THREE]),
-        join(&[SEP4, ZERO, ZERO, ZERO, ZERO]),
+        join(&[SEP4, ZERO, UNKNOWN_GLONASS_DELAY, ZERO, ZERO]),
     ]);
     assert_eq!(glonass_text(&h, &bare).1, expected);
+}
+
+// Table A10 places four blanks, then four D19.12 fields. Literal expected
+// delay tokens independent of reader and writer. Other bytes and line widths pinned.
+#[test]
+fn glonass_delay_marker_zero_and_signed_values_round_trip() {
+    let h = header(305, NavFileKind::Glonass, &[System::Glonass]);
+    for (delay, field) in [
+        (None, UNKNOWN_GLONASS_DELAY),
+        (Some(0.0), ZERO),
+        (Some(0.5), HALF),
+        (Some(-0.5), NEG_HALF),
+    ] {
+        let mut eph = made_up_glonass();
+        eph.dtaun = delay;
+        let (written, text) = glonass_text(&h, &eph);
+        assert!(written);
+        let body: Vec<_> = text.lines().collect();
+        assert_eq!(body.len(), 5);
+        assert!(body.iter().all(|line| line.len() == 80));
+        assert_eq!(&body[4][23..42], field);
+        assert_eq!(body[4], join(&[SEP4, TWO, field, SEVEN, FIVE]));
+        let file = header_text(&h).1 + &text;
+        let nav = read_nav(file.as_bytes()).expect("3.05 reads");
+        let record = &nav.glonass_ephemerides()[0];
+        assert_eq!(record.dtaun, delay);
+        // Reader derives Tb and keeps health bits 0 to 3, as in existing C rule.
+        let mut expected = eph;
+        expected.iode = 37;
+        expected.svh &= 15;
+        assert_eq!(record, &expected);
+        let again = header_text(&h).1 + &glonass_text(&h, record).1;
+        assert_eq!(read_nav(again.as_bytes()).unwrap(), nav);
+    }
+}
+
+// Independent literal 3.04 record. Upgrading to 3.05 must preserve absent delay,
+// with marker of Table A10. Flags and accuracy retain existing zero defaults.
+#[test]
+fn glonass_older_input_writes_unknown_delay_in_3_05() {
+    let h304 = header(304, NavFileKind::Glonass, &[System::Glonass]);
+    let body = lines(&[
+        join(&["R05 2008 05 26 06 15 00", TAUN, HALF, TOF_V3]),
+        join(&[SEP4, POS_X, ONE, ZERO, ONE]),
+        join(&[SEP4, POS_Y, NEG_TWO, NEG_ONE_HALF, NEG_FOUR]),
+        join(&[SEP4, POS_Z, HALF, QUARTER, THREE]),
+    ]);
+    let source = header_text(&h304).1 + &body;
+    let old = read_nav(source.as_bytes()).expect("3.04 reads");
+    let record = &old.glonass_ephemerides()[0];
+    assert_eq!(record.dtaun, None);
+    assert_eq!(glonass_text(&h304, record).1, body);
+    let h305 = header(305, NavFileKind::Glonass, &[System::Glonass]);
+    let expected = body + &join(&[SEP4, ZERO, UNKNOWN_GLONASS_DELAY, ZERO, ZERO, "\n"]);
+    let text = glonass_text(&h305, record).1;
+    assert_eq!(text, expected);
+    let file = header_text(&h305).1 + &text;
+    assert_eq!(
+        read_nav(file.as_bytes()).unwrap().glonass_ephemerides()[0].dtaun,
+        None
+    );
 }
 
 #[test]

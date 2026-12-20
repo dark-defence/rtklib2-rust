@@ -59,6 +59,7 @@ use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, SbasEphemeris, sisa_v
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
+use super::GLONASS_UNKNOWN_DELAY;
 use super::header_text::{
     VERSION_2_12, VERSION_2_LAST, VERSION_3_FIRST, check_version, write_comment_lines,
     write_end_of_header, write_label, write_program_line, write_version_line,
@@ -659,8 +660,11 @@ pub fn write_ephemeris(
 /// kind), then `Ok(false)` with nothing written when GLONASS is not in
 /// [`NavHeader::systems`] (`2948`). Time of ephemeris and of frame are written in UTC
 /// (`2950-2954`); version 2 writes the frame time of the day. From 3.05 a fifth line has
-/// flags, `dtaun`, accuracy and extended health (`2989-2995`); a value that the record
-/// has not is 0.
+/// flags, `dtaun`, accuracy and extended health (`2989-2995`). Absent flags and accuracy
+/// stay 0. Absent `dtaun` uses standard unknown marker `.999999999999D+09` (known
+/// difference KD-GL1 of [`super::read_nav`]). Known zero stays zero. Older readers,
+/// including RTKLIB-EX 2.5.1 at commit 62d4677, can treat this marker as seconds and
+/// spoil single-frequency positioning.
 ///
 /// Known difference K4: `Time::to_calendar` and `Time::to_gps_week` floor, C divides
 /// toward zero; they differ only before 1970 (calendar) and before 1980-01-06 (week of
@@ -708,7 +712,7 @@ pub fn write_glonass_ephemeris(
     if header.version >= VERSION_3_05 {
         lines.push(vec![
             f64::from(eph.flags.unwrap_or(0)),
-            eph.dtaun.unwrap_or(0.0),
+            eph.dtaun.unwrap_or(GLONASS_UNKNOWN_DELAY),
             f64::from(eph.sva.unwrap_or(0)),
             f64::from((eph.svh >> 1) & GLONASS_EXTENDED_MASK),
         ]);

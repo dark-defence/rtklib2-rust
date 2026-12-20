@@ -9,6 +9,7 @@
 //!   tests as text, not by the reader;
 //! - `testdata/reference/commands.txt`, sections 8 and 9;
 //! - the C source of the reference commit (`src/rinex.c`, `src/rtkcmn.c`), for the rules.
+//! - RINEX 3.05 Table A10, pp. 73-74, footnote 3, and section 6.8, p. 43.
 
 mod common;
 
@@ -168,6 +169,18 @@ fn glonass_values(frame_time: f64, health: f64, channel: f64) -> Vec<f64> {
         1.0e-4, 2.0e-12, frame_time, 1.0e4, 1.0, 0.0, health, 2.0e4, -1.0, 0.0, channel, 3.0e3,
         0.5, 0.0, 2.0,
     ]
+}
+
+/// Synthetic Table A10 record; literal delay field, never output of tested writer.
+fn glonass_delay_record(id: &str, toc: &str, frame: f64, delay: &str) -> String {
+    assert_eq!(delay.len(), 19);
+    let body = record3(id, toc, &glonass_values(frame, 4.0, 5.0));
+    format!(
+        "{body}    {}{delay}{}{}\n",
+        value19(3.0),
+        value19(7.0),
+        value19(1.0)
+    )
 }
 
 fn kepler_of(nav: &Navigation, satellite: Satellite, toc: [f64; 6]) -> &Ephemeris {
@@ -810,6 +823,127 @@ fn glonass_record_of_3_05_has_5_lines_and_of_3_04_has_4() {
     // parse (a time is expected at the column 4).
     let wrong = [header3("3.04"), record3("R03", toc, &values305)].concat();
     assert!(matches!(parse(&wrong), Err(Error::Record { line: 7, .. })));
+}
+
+// RINEX 3.05 Table A10, pp. 73-74, footnote 3 defines unknown delay. Section 6.8,
+// p. 43 allows four exponent letters, one per file. Neighbor fields follow Table A10.
+#[test]
+fn glonass_unknown_delay_accepts_each_exponent_letter() {
+    for (exponent, marker) in [
+        ("E", "  .999999999999E+09"),
+        ("e", "  .999999999999e+09"),
+        ("D", "  .999999999999D+09"),
+        ("d", "  .999999999999d+09"),
+    ] {
+        let text = [
+            header3("3.05"),
+            glonass_delay_record("R03", "2026 10 27 00 15 00", 173250.0, marker),
+            glonass_delay_record(
+                "R04",
+                "2026 10 27 00 15 00",
+                173250.0,
+                " -.250000000000E-08",
+            ),
+        ]
+        .concat();
+        let text = text
+            .replace("E+", &format!("{exponent}+"))
+            .replace("E-", &format!("{exponent}-"));
+        let nav = parse(&text).expect("3.05 reads");
+        let records = nav.glonass_ephemerides();
+        assert_eq!(records.len(), 2);
+        let first = &records[0];
+        assert_eq!(first.satellite, sat(System::Glonass, 3));
+        assert_eq!((first.flags, first.sva, first.svh), (Some(3), Some(7), 6));
+        assert_eq!((first.channel, first.age), (5, 2));
+        assert_eq!(
+            first.position,
+            EcefPosition::from_raw([1.0e7, 2.0e7, 3.0e6])
+        );
+        assert_eq!(first.velocity, [1000.0, -1000.0, 500.0]);
+        assert_eq!(first.acceleration, [0.0; 3]);
+        assert_eq!((first.taun, first.gamn), (-1.0e-4, 2.0e-12));
+        assert_eq!(first.toe, calendar([2026.0, 10.0, 27.0, 0.0, 15.0, 18.0]));
+        assert_eq!(first.tof, calendar([2026.0, 10.0, 27.0, 0.0, 7.0, 48.0]));
+        assert_eq!(records[1].satellite, sat(System::Glonass, 4));
+        assert_eq!(records[1].dtaun, Some(-2.5e-9));
+        assert_eq!(first.dtaun, None, "unknown delay: {marker}");
+    }
+}
+
+// Only exact reserved numeric value is unknown. Blank-field rule remains zero.
+#[test]
+fn glonass_delay_keeps_zero_signed_and_distinct_high_values() {
+    for (field, expected) in [
+        ("  .000000000000E+00", 0.0),
+        ("                   ", 0.0),
+        ("  .250000000000E-08", 2.5e-9),
+        (" -.250000000000E-08", -2.5e-9),
+        ("  .999999999998E+09", 999_999_999.998),
+        ("  .100000000000E+10", 1_000_000_000.0),
+        (" -.999999999999E+09", -999_999_999.999),
+    ] {
+        let text = [
+            header3("3.05"),
+            glonass_delay_record("R03", "2026 10 27 00 15 00", 173250.0, field),
+        ]
+        .concat();
+        assert_eq!(
+            parse(&text).unwrap().glonass_ephemerides()[0].dtaun,
+            Some(expected),
+            "{field}"
+        );
+    }
+}
+
+// Table A10 unknown maps to None. First stored record still supplies group delay
+// (C gettgd, src/pntpos.c:82-86), even when selected orbit has opposite delay kind.
+#[test]
+fn glonass_unknown_delay_reaches_first_record_group_delay() {
+    let unknown = "  .999999999999E+09";
+    let known = "  .250000000000E-08";
+    for (early, late, expected, selected) in [
+        (unknown, known, None, Some(2.5e-9)),
+        (known, unknown, Some(2.5e-9), None),
+    ] {
+        let text = [
+            header3("3.05"),
+            glonass_delay_record("R03", "2026 10 27 00 30 00", 174150.0, late),
+            glonass_delay_record("R03", "2026 10 27 00 15 00", 173250.0, early),
+        ]
+        .concat();
+        let nav = parse(&text).expect("3.05 reads");
+        let satellite = sat(System::Glonass, 3);
+        let time = calendar([2026.0, 10.0, 27.0, 0.0, 30.0, 18.0]);
+        assert_eq!(nav.glonass_ephemerides().len(), 2);
+        assert_eq!(nav.select_glonass(satellite, time).unwrap().toe, time);
+        assert_eq!(nav.select_glonass(satellite, time).unwrap().dtaun, selected);
+        let state = nav
+            .satellite_state(satellite, time, 24_000_000.0)
+            .expect("state");
+        assert_eq!(state.group_delay, GroupDelay::Glonass { dtaun: expected });
+    }
+}
+
+// Existing finite-decimal requirement applies to delay field too.
+#[test]
+fn glonass_delay_rejects_malformed_and_nonfinite_fields() {
+    for bad in ["NaN", "inf", "-inf", "1E999", "bad"] {
+        let text = [
+            header3("3.05"),
+            glonass_delay_record(
+                "R03",
+                "2026 10 27 00 15 00",
+                173250.0,
+                &format!("{bad:>19}"),
+            ),
+        ]
+        .concat();
+        assert!(
+            matches!(parse(&text), Err(Error::Record { line: 7, .. })),
+            "{bad}"
+        );
+    }
 }
 
 // The rounding of the time of clock (C `decode_geph`, `src/rinex.c:1325-1327`):
