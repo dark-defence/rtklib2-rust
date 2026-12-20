@@ -120,7 +120,7 @@ pub(crate) const HELP_TEXT: &str = "
   stream path
     serial       : serial://port[:brate[:bsize[:parity[:stopb[:fctr]]]]]
     tcp server   : tcpsvr://:port
-    tcp client   : tcpcli://addr[:port]
+    tcp client   : tcpcli://addr:port
     ntrip client : ntrip://[user[:passwd]@]addr[:port][/mntpnt]
     udp server   : udpsvr://[addr]:port (only in)
     udp client   : udpcli://addr:port (only out)
