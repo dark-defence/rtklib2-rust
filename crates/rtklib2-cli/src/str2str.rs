@@ -55,7 +55,7 @@
 //!   The time of a status line has KD-CK1 of `rtklib2_stream::clock`; a second that
 //!   prints as 60 goes to the next minute (KD-TX1 of `rtklib2_core::time`).
 
-use rtklib2_core::coord::Geodetic;
+use rtklib2_core::coord::{EcefPosition, Geodetic};
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -204,7 +204,7 @@ fn take_log(pending: &mut String) -> Result<Option<StreamPath>, OptionError> {
 /// The C options that this program does not have (`str2str.c` lines 311-368).
 const UNSUPPORTED: [&str; 5] = ["-l", "-t", "-fl", "--daemon", "--deamon"];
 
-/// Three finite position values. Errors name the option, never position values.
+/// Three finite components. Errors name option, never component values.
 fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], OptionError> {
     let mut position = [0.0; 3];
     for component in &mut position {
@@ -217,11 +217,6 @@ fn position(args: &[String], index: &mut usize, name: &str) -> Result<[f64; 3], 
             .filter(|v| v.is_finite())
             .ok_or_else(|| OptionError(format!("value of {name} needs three finite numbers")))?;
         *index += 1;
-    }
-    if name == "-p" {
-        position[0] = position[0].to_radians();
-        position[1] = position[1].to_radians();
-        position = geodetic_to_ecef(&Geodetic::from_raw(position)).into_array();
     }
     Ok(position)
 }
@@ -328,7 +323,15 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
                     ));
                 }
             }
-            "-p" | "-px" => nmea_position = Some(position(args, &mut index, name)?),
+            "-p" => {
+                let mut coordinates = position(args, &mut index, name)?;
+                coordinates[0] = coordinates[0].to_radians();
+                coordinates[1] = coordinates[1].to_radians();
+                nmea_position = Some(geodetic_to_ecef(&Geodetic::from_raw(coordinates)));
+            }
+            "-px" => {
+                nmea_position = Some(EcefPosition::from_raw(position(args, &mut index, name)?));
+            }
             "-b" => {
                 let output: usize = number(name, value(args, &mut index)?)?;
                 relay_back = (output != 0).then_some(output);
@@ -370,7 +373,9 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         }
     }
     command_paths.truncate(outputs.len() + 1);
-    station.position = nmea_position.unwrap_or_default();
+    station.position = nmea_position
+        .map(EcefPosition::into_array)
+        .unwrap_or_default();
     let conversions = output_formats
         .into_iter()
         .enumerate()
@@ -917,7 +922,7 @@ mod tests {
             let (options, _) = run_options(&args);
             let request = options.config.nmea.unwrap();
             assert_eq!(request.cycle, Duration::from_secs(1));
-            for (actual, expected) in request.position_ecef.into_iter().zip(expected) {
+            for (actual, expected) in request.position_ecef.into_array().into_iter().zip(expected) {
                 assert!((actual - expected).abs() <= 1e-6);
             }
         }
@@ -1009,7 +1014,7 @@ mod tests {
                 vec![spec("tcpcli://127.0.0.1:2", Direction::Output)],
             );
             config.nmea = Some(NmeaRequest {
-                position_ecef: [0.0; 3],
+                position_ecef: EcefPosition::from_raw([0.0; 3]),
                 cycle: Duration::from_secs(1),
             });
             let server = StreamServer::start_streams(

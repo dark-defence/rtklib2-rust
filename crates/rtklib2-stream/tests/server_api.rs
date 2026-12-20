@@ -14,6 +14,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_stream::Error;
 use rtklib2_stream::path::{Direction, parse_stream};
 use rtklib2_stream::server::{FileRole, NmeaRequest, ServerConfig, StreamServer, StreamSpec};
@@ -50,7 +51,7 @@ fn nmea_request_reaches_ntrip_input() {
             ServerConfig::new(input, vec![spec(&dir.path("out.bin"), Direction::Output)]);
         assert_eq!(config.nmea, None);
         config.nmea = Some(NmeaRequest {
-            position_ecef: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
+            position_ecef: EcefPosition::from_raw([rtklib2_core::consts::RE_WGS84, 0.0, 0.0]),
             cycle: Duration::from_millis(1),
         });
         let server = StreamServer::start(config).unwrap();
@@ -81,7 +82,7 @@ fn nmea_config_default_and_external_build() {
     assert_eq!(config.nmea, None);
     config.options.clock = rtklib2_stream::clock::Clock::system();
     config.nmea = Some(NmeaRequest {
-        position_ecef: [0.0; 3],
+        position_ecef: EcefPosition::from_raw([0.0; 3]),
         cycle: Duration::from_secs(1),
     });
     let options = StreamOptions::default();
@@ -123,7 +124,7 @@ fn nmea_invalid_active_settings_preserve_files_before_open() {
             ],
         );
         config.nmea = Some(NmeaRequest {
-            position_ecef,
+            position_ecef: EcefPosition::from_raw(position_ecef),
             cycle,
         });
         assert!(matches!(

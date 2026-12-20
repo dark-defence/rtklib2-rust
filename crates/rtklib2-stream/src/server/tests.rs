@@ -542,7 +542,7 @@ fn nmea_config_cycle_and_finite_rules() {
         (Duration::from_millis(i32::MAX as u64), Some(i32::MAX)),
     ] {
         let request = NmeaRequest {
-            position_ecef: [0.0; 3],
+            position_ecef: EcefPosition::from_raw([0.0; 3]),
             cycle,
         };
         assert_eq!(request.checked().unwrap().map(|(ms, _)| ms), expected);
@@ -565,7 +565,7 @@ fn nmea_config_cycle_and_finite_rules() {
             let mut position_ecef = [0.0; 3];
             position_ecef[slot] = value;
             config.nmea = Some(NmeaRequest {
-                position_ecef,
+                position_ecef: EcefPosition::from_raw(position_ecef),
                 cycle: NMEA_MIN_CYCLE,
             });
             let error = config.check().unwrap_err();
@@ -1149,7 +1149,7 @@ fn boxed(stream: TestStream) -> Box<dyn ByteStream> {
 
 fn nmea_settings(cycle: Duration) -> NmeaRequest {
     NmeaRequest {
-        position_ecef: [rtklib2_core::consts::RE_WGS84, 0.0, 0.0],
+        position_ecef: EcefPosition::from_raw([rtklib2_core::consts::RE_WGS84, 0.0, 0.0]),
         cycle,
     }
 }
@@ -1383,7 +1383,7 @@ fn nmea_request_has_c_fields_through_start_streams() {
     // Composition with the separately C-checked writer; no independent C vector.
     let clock = nmea_clock(42);
     let position = [-31.8f64.to_radians(), -130.4f64.to_radians(), 123.5];
-    let ecef = rtklib2_core::coord::geodetic_to_ecef(&Geodetic::from_raw(position)).into_array();
+    let ecef = rtklib2_core::coord::geodetic_to_ecef(&Geodetic::from_raw(position));
     let (input, probe) = test_stream();
     let (output, out_probe) = test_stream();
     let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
@@ -1395,7 +1395,7 @@ fn nmea_request_has_c_fields_through_start_streams() {
     let server =
         StreamServer::start_streams(config, boxed(input), vec![boxed(output)], vec![None, None])
             .unwrap();
-    let derived = ecef_to_geodetic(&EcefPosition::from_raw(ecef)).into_array();
+    let derived = ecef_to_geodetic(&ecef).into_array();
     let expected = gga(&GgaFix::new(
         clock.now().to_calendar(),
         derived[0].to_degrees(),
@@ -1481,7 +1481,7 @@ fn nmea_invalid_caller_config_makes_no_stream_calls() {
     out_probe.panic_state.store(true, Ordering::SeqCst);
     let mut config = config(INPUT_TEXT, &[OUTPUT_TEXT]);
     config.nmea = Some(NmeaRequest {
-        position_ecef: [f64::NAN; 3],
+        position_ecef: EcefPosition::from_raw([f64::NAN; 3]),
         cycle: NMEA_MIN_CYCLE,
     });
     assert!(matches!(

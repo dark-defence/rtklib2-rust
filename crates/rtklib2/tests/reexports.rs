@@ -44,6 +44,39 @@ fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
 }
 
 #[test]
+fn nmea_position_keeps_raw_bits() {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::stream::server::NmeaRequest;
+
+    // Input bits: signed zero, NaN payload, negative infinity.
+    const BITS: [u64; 3] = [
+        0x8000_0000_0000_0000,
+        0x7ff8_1234_5678_9abc,
+        0xfff0_0000_0000_0000,
+    ];
+    let request = NmeaRequest {
+        position_ecef: EcefPosition::from_raw(BITS.map(f64::from_bits)),
+        cycle: core::time::Duration::ZERO,
+    };
+    let position: EcefPosition = request.position_ecef;
+    assert_eq!(position.into_array().map(f64::to_bits), BITS);
+
+    let input = rtklib2::stream::server::StreamSpec::new(rtklib2::stream::path::StreamPath::Stdio);
+    let mut config = rtklib2::stream::server::ServerConfig::new(input.clone(), vec![input]);
+    config.nmea = Some(request);
+    config.check().unwrap();
+    assert_eq!(
+        config
+            .nmea
+            .unwrap()
+            .position_ecef
+            .into_array()
+            .map(f64::to_bits),
+        BITS
+    );
+}
+
+#[test]
 fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     rtklib2::convert::options::InputFormat::Ubx.check_receiver_options("-MULTICODE")?;
     let mut values = rtklib2::keywords::KeywordValues::default();
