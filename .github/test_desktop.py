@@ -116,21 +116,30 @@ class WorkflowTests(unittest.TestCase):
 
 class ProgramTests(unittest.TestCase):
     def test_command_specific_help_outputs(self):
-        outputs = [b"rtklib2 0.1.0", b"rtklib2-gui 0.1.0", b"usage: rtklib2 <command> [options]",
-                   b"rtklib2 convbin [option ...] file", b"usage: rtklib2 str2str [-in stream]"]
+        outputs = [(b"rtklib2 0.1.0\n", "stderr"), (b"rtklib2-gui 0.1.0\n", "stdout"),
+                   (b"\n usage: rtklib2 <command> [options]\n", "stderr"),
+                   (b"\n Synopsis\n\n rtklib2 convbin [option ...] file\n", "stderr"),
+                   (b"\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", "stderr")]
 
-        def result(text):
-            return desktop.subprocess.CompletedProcess([], 0, stdout=text, stderr=b"")
+        def result(text, stream):
+            return desktop.subprocess.CompletedProcess([], 0, stdout=text if stream == "stdout" else b"",
+                                                       stderr=text if stream == "stderr" else b"")
 
-        with mock.patch("desktop.command", side_effect=[result(text) for text in outputs]) as run:
+        with mock.patch("desktop.command", side_effect=[result(*text) for text in outputs]) as run:
             checks = desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
             self.assertEqual(len(checks), 5)
             self.assertEqual(run.call_args_list[3].args[0][1:], ["convbin", "-h"])
             self.assertEqual(run.call_args_list[4].args[0][1:], ["str2str", "-h"])
-        outputs[3] = b"usage: unrelated command"
-        with mock.patch("desktop.command", side_effect=[result(text) for text in outputs]):
-            with self.assertRaisesRegex(ValueError, "convbin -h"):
-                desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
+        good = outputs[3][0]
+        for bad in [(b"\n Wrong title\n\n rtklib2 convbin [option ...] file\n", "stderr"),
+                    (good, "stdout"), (b"usage: unrelated command\n", "stderr")]:
+            outputs[3] = bad
+            with mock.patch("desktop.command", side_effect=[result(*text) for text in outputs]):
+                with self.assertRaisesRegex(ValueError, "convbin -h"):
+                    desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
+        outputs[3] = (good.replace(b"\n", b"\r\n"), "stderr")
+        with mock.patch("desktop.command", side_effect=[result(*text) for text in outputs]):
+            desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
 
     def test_native_import_names(self):
         # ELF64: one load segment, one dynamic table, DT_STRTAB and DT_NEEDED.

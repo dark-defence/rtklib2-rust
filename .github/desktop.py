@@ -242,15 +242,18 @@ def command(args, cwd=ROOT, timeout=BUILD_TIMEOUT_SECONDS, env=None):
 def check_startup(folder, target):
     suffix = ".exe" if TARGETS[target] == "zip" else ""
     cli, gui = folder / ("rtklib2" + suffix), folder / ("rtklib2-gui" + suffix)
-    checks = [(cli, ["--version"], f"rtklib2 {VERSION}", True),
-              (gui, ["--version"], f"rtklib2-gui {VERSION}", True),
-              (cli, ["-h"], "usage: rtklib2 <command>", False),
-              (cli, ["convbin", "-h"], "rtklib2 convbin [option", False),
-              (cli, ["str2str", "-h"], "usage: rtklib2 str2str", False)]
+    checks = [(cli, ["--version"], f"rtklib2 {VERSION}\n", True),
+              (gui, ["--version"], f"rtklib2-gui {VERSION}\n", True),
+              (cli, ["-h"], "\n usage: rtklib2 <command> [options]\n", False),
+              (cli, ["convbin", "-h"], "\n Synopsis\n\n rtklib2 convbin [option ...] file\n", False),
+              (cli, ["str2str", "-h"],
+               "\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", False)]
     for program, args, expected, exact in checks:
         result = command([str(program), *args], cwd=folder, timeout=STARTUP_TIMEOUT_SECONDS)
-        text = (result.stdout + result.stderr).decode("utf-8").strip()
-        require(text == expected if exact else expected in text,
+        stdout, stderr = (data.replace(b"\r\n", b"\n").decode("utf-8") for data in (result.stdout, result.stderr))
+        text, other = (stdout, stderr) if program == gui else (stderr, stdout)
+        matches = text == expected if exact else text.startswith(expected) and text.endswith("\n")
+        require(matches and not other,
                 f"wrong program entry output: {program.name} {' '.join(args)}")
     return [f"{program.name} {' '.join(args)}" for program, args, _, _ in checks]
 
