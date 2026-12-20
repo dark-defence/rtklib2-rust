@@ -5,6 +5,9 @@ mod common;
 #[path = "properties/runner.rs"]
 mod runner;
 
+#[path = "properties/time.rs"]
+mod time;
+
 #[path = "properties/frames.rs"]
 mod frames;
 
