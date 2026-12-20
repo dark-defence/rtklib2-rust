@@ -112,6 +112,21 @@ pub struct GgaFix {
 impl GgaFix {
     /// Makes a fix with `geoid_separation`, `hdop` and `age` `None` and `station` 0. Set
     /// these fields by assignment.
+    ///
+    /// UTC fields keep their type in the constructor and in assignments:
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_formats::nmea::GgaFix;
+    /// GgaFix::new([2000.0, 1.0, 1.0, 0.0, 0.0, 0.0], 0.0, 0.0, 0.0, 1, 0);
+    /// ```
+    ///
+    /// ```compile_fail,E0308
+    /// use rtklib2_core::time::CalendarFields;
+    /// use rtklib2_formats::nmea::GgaFix;
+    /// let utc = CalendarFields::from_raw([2000.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    /// let mut fix = GgaFix::new(utc, 0.0, 0.0, 0.0, 1, 0);
+    /// fix.utc = [2000.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+    /// ```
     pub fn new(
         utc: CalendarFields,
         latitude: f64,
