@@ -715,6 +715,8 @@ pub(crate) struct EventSink {
     sender: SyncSender<Event>,
     dropped: u64,
     repaint: Box<dyn Fn() + Send>,
+    /// One terminal SPP update, retried before ordinary lossy events.
+    pending_spp: Option<Event>,
 }
 
 impl EventSink {
@@ -724,6 +726,7 @@ impl EventSink {
             sender,
             dropped: 0,
             repaint,
+            pending_spp: None,
         }
     }
 
@@ -736,8 +739,34 @@ impl EventSink {
     /// tell whether the user interface is gone: the loop ends when the command channel
     /// closes, and only `Session::start` checks the result of `send_reliable`.
     pub(crate) fn send_lossy(&mut self, event: Event) {
+        self.flush_pending_spp();
+        if self.pending_spp.is_some() {
+            self.dropped += 1;
+            (self.repaint)();
+            return;
+        }
         if let Err(TrySendError::Full(_)) = self.sender.try_send(event) {
             self.dropped += 1;
+        }
+        (self.repaint)();
+    }
+
+    fn send_spp(&mut self, update: SppUpdate) {
+        if update.is_terminal() {
+            self.pending_spp = Some(Event::Spp(update));
+            self.flush_pending_spp();
+        } else {
+            self.send_lossy(Event::Spp(update));
+        }
+    }
+
+    /// Never wait for room while receiver or recorder is running.
+    fn flush_pending_spp(&mut self) {
+        let Some(event) = self.pending_spp.take() else {
+            return;
+        };
+        if let Err(TrySendError::Full(event)) = self.sender.try_send(event) {
+            self.pending_spp = Some(event);
         }
         (self.repaint)();
     }
@@ -885,6 +914,7 @@ impl<L: ByteLink> Session<L> {
                 }
             }
         }
+        self.sink.flush_pending_spp();
         let mut buffer = [0u8; READ_BUFFER_SIZE];
         let started = Instant::now();
         let result = self.link.read(&mut buffer);
@@ -901,6 +931,7 @@ impl<L: ByteLink> Session<L> {
                 if let Flow::Stop(reason) = self.send_queued(now) {
                     return Flow::Stop(reason);
                 }
+                self.sink.flush_pending_spp();
                 match self.core.note_read(count, elapsed, self.read_timeout) {
                     Some(reason) => Flow::Stop(reason.to_owned()),
                     None => Flow::Continue,
@@ -917,6 +948,10 @@ impl<L: ByteLink> Session<L> {
         self.stop_recording();
         let Session { link, mut sink, .. } = self;
         drop(link);
+        // Input and recording have ended; keep the terminal update before disconnect.
+        if let Some(event) = sink.pending_spp.take() {
+            sink.send_reliable(event);
+        }
         sink.send_reliable(Event::Disconnected(reason));
     }
 
@@ -948,8 +983,14 @@ impl<L: ByteLink> Session<L> {
                 }
             }
             Command::StopRecording => self.stop_recording(),
-            Command::StartSpp(run) => self.core.start_spp(run),
-            Command::StopSpp => self.core.stop_spp(),
+            Command::StartSpp(run) => {
+                self.sink.pending_spp = None;
+                self.core.start_spp(run);
+            }
+            Command::StopSpp => {
+                self.sink.pending_spp = None;
+                self.core.stop_spp();
+            }
             Command::Disconnect => return Flow::Stop("Disconnected".to_owned()),
         }
         Flow::Continue
@@ -994,11 +1035,10 @@ impl<L: ByteLink> Session<L> {
         for report in received.reports {
             self.sink.send_reliable(Event::Report(report));
         }
-        // At most one update for each read. It is lossy: a full channel drops it and
-        // counts it, and the read loop and the recorder never wait for the window. The
-        // next update carries the store and the counters again.
+        // Ordinary updates stay lossy, at most one per read. Keep one terminal update
+        // for nonblocking retry, including idle reads; recording never waits for it.
         if let Some(update) = self.core.take_spp_update(arrived) {
-            self.sink.send_lossy(Event::Spp(update));
+            self.sink.send_spp(update);
         }
         let (bytes_read, reader) = self.core.counters();
         let stats = StreamStats {

@@ -1912,3 +1912,107 @@ fn a_full_channel_drops_an_spp_update_and_the_recording_gets_every_byte() {
     let kept = drain(&events);
     assert_eq!(kinds_of(&kept), ["message", "message"]);
 }
+
+/// A terminal update waits in one slot. Reads and recording go on under pressure;
+/// after room is made, an idle step delivers it without another input byte.
+#[test]
+fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
+    use crate::live_spp::tests::update;
+    use rtklib2_core::ephemeris::LiveNavigationError;
+    let (link, written) = FakeLink::new(vec![Ok(vec![1, 2]), Ok(vec![3])]);
+    let (mut session, events, _commands) = make_session(link, 1);
+    let sink = SharedSink::default();
+    session.recorder = Some(Recorder::from_writer(
+        Box::new(sink.clone()),
+        PathBuf::from("test.ubx"),
+    ));
+    let error = LiveNavigationError::MissingHistory {
+        satellite: "G01".parse().unwrap(),
+    };
+    session.sink.send_lossy(Event::Opened);
+    session.sink.send_spp(update(
+        1,
+        vec![SessionEvent::Stopped { error }],
+        Instant::now(),
+    ));
+    assert!(session.sink.pending_spp.is_some());
+    assert_eq!(
+        session.sink.dropped(),
+        0,
+        "the terminal update was retained"
+    );
+    for _ in 0..2 {
+        assert_eq!(session.step(), Flow::Continue);
+        assert!(session.sink.pending_spp.is_some());
+    }
+    assert_eq!(
+        session.sink.dropped(),
+        2,
+        "only the ordinary stats were dropped"
+    );
+    assert_eq!(*sink.0.lock().unwrap(), [1, 2, 3]);
+    assert_eq!(session.recorder.as_ref().unwrap().bytes_written(), 3);
+    assert!(written.lock().unwrap().is_empty());
+    assert!(matches!(drain(&events).as_slice(), [Event::Opened]));
+    assert_eq!(session.step(), Flow::Continue);
+    assert!(session.sink.pending_spp.is_none());
+    let kept = drain(&events);
+    let [Event::Spp(update)] = kept.as_slice() else {
+        panic!("one terminal update arrives before any ordinary event");
+    };
+    assert_eq!(update.events, [SessionEvent::Stopped { error }]);
+    assert_eq!(session.step(), Flow::Continue);
+    assert!(drain(&events).is_empty(), "the stop is delivered only once");
+    assert!(session.recorder.is_some());
+}
+
+#[test]
+fn off_and_new_runs_clear_a_pending_terminal_update() {
+    use crate::live_spp::tests::update;
+    use rtklib2_core::ephemeris::LiveNavigationError;
+    for command in [Command::StopSpp, Command::StartSpp(SppRun::test(2))] {
+        let (link, written) = FakeLink::new(Vec::new());
+        let (mut session, events, _commands) = make_session(link, 1);
+        session.sink.send_lossy(Event::Opened);
+        session.sink.send_spp(update(
+            1,
+            vec![SessionEvent::Stopped {
+                error: LiveNavigationError::HistoryFull {
+                    satellite: "G01".parse().unwrap(),
+                },
+            }],
+            Instant::now(),
+        ));
+        assert!(session.sink.pending_spp.is_some());
+        assert_eq!(session.handle_command(command), Flow::Continue);
+        assert!(session.sink.pending_spp.is_none());
+        drain(&events);
+        assert_eq!(session.step(), Flow::Continue);
+        assert!(drain(&events).is_empty());
+        assert!(written.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_pending_terminal_update_precedes_the_final_disconnect() {
+    use crate::live_spp::tests::update;
+    use rtklib2_core::ephemeris::LiveNavigationError;
+    let (link, _) = FakeLink::new(Vec::new());
+    let (mut session, events, _commands) = make_session(link, 2);
+    session.sink.send_lossy(Event::Opened);
+    session.sink.send_lossy(Event::Opened);
+    session.sink.send_spp(update(
+        1,
+        vec![SessionEvent::Stopped {
+            error: LiveNavigationError::InvalidTime,
+        }],
+        Instant::now(),
+    ));
+    assert!(session.sink.pending_spp.is_some());
+    drain(&events);
+    session.finish("gone".to_owned());
+    assert!(matches!(
+        drain(&events).as_slice(),
+        [Event::Spp(_), Event::Disconnected(_)]
+    ));
+}
