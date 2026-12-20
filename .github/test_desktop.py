@@ -88,6 +88,36 @@ class ProgramTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_protocol_terms_and_exact_blur(self):
+        catalog = {}
+        # Source fixtures below use complete independent text, never receiver data.
+        xml = b'<protocol><copyright>terms</copyright><interface name="example"/></protocol>'
+        generic = dict(package="example@1", checksum="checksum", license="MIT", selected="MIT",
+                       upstream=[], files=[dict(path="protocol.xml", kind="protocol", license="unknown")])
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "unapproved reached protocol"):
+                desktop.dependency_notices({}, generic, {"protocol.xml": xml}, [], b"example\0",
+                                           catalog, Path(folder))
+            with self.assertRaisesRegex(ValueError, "missing package notice"):
+                desktop.dependency_notices({}, generic, {"protocol.xml": xml}, [], b"absent\0",
+                                           catalog, Path(folder))
+            generic["files"][0]["license"] = "MIT"
+            _, report = desktop.dependency_notices({}, generic, {"protocol.xml": xml}, [], b"example\0",
+                                                  catalog, Path(folder))
+            self.assertEqual(report["protocols"][0]["interfaces"], ["example"])
+
+    def test_upstream_origin_and_digest(self):
+        pin = dict(url="https://unrelated.example/LICENSE", bytes=4, sha256="hash", git_blob="blob")
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "unapproved notice URL"):
+                desktop.upstream_notice(pin, Path(folder))
+            pin["url"] = "https://raw.githubusercontent.com/owner/repo/" + "a" * 40 + "/LICENSE"
+            with mock.patch("desktop.urllib.request.build_opener") as opener:
+                response = opener.return_value.open.return_value.__enter__.return_value
+                response.url, response.read.return_value = pin["url"], b"bad"
+                with self.assertRaisesRegex(ValueError, "notice digest"):
+                    desktop.upstream_notice(pin, Path(folder))
+
     def test_locked_source_and_notice_bytes(self):
         with tempfile.TemporaryDirectory() as folder:
             registry = Path(folder)

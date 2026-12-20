@@ -6,11 +6,14 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
 import struct
 import subprocess
 import tarfile
 import tomllib
+import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 
 
@@ -188,6 +191,12 @@ def package_material(package, pin, checksums):
     material = {}
     with tarfile.open(fileobj=io.BytesIO(source), mode="r:gz") as archive:
         names = archive.getnames()
+        require(len(names) == len(set(names)), "duplicate registry member")
+        for member in archive:
+            require(member.name.startswith(prefix) and member.isreg(), "unsafe registry member")
+            relative = safe_name(member.name[len(prefix):])
+            require(archive.extractfile(member).read() == regular_bytes(root / relative),
+                    "installed source bytes differ")
         for record in records:
             name = prefix + safe_name(record["path"])
             require(names.count(name) == 1, "missing or duplicate source member")
@@ -218,5 +227,86 @@ def font_notices(data):
             text = raw.decode("utf-16-be" if platform in (0, 3) else "mac_roman")
             notices.append(dict(name_id=name, platform=platform, encoding=encoding,
                                 language=language, text=text))
-    require(notices, "font credits missing")
     return json_bytes(notices)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("unexpected notice redirect")
+
+
+def upstream_notice(pin, cache):
+    # URLs come only from the checked-in catalog, never from a crate manifest.
+    require(re.fullmatch(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/"
+                         r"[A-Za-z0-9_-]+/[a-f0-9]{40}/LICENSE[.A-Za-z0-9_-]*", pin["url"]),
+            "unapproved notice URL")
+    file = cache / pin["sha256"]
+    if file.exists():
+        return checked(regular_bytes(file), pin)
+    opener = urllib.request.build_opener(NoRedirect())
+    with opener.open(pin["url"], timeout=30) as response:
+        require(response.url == pin["url"], "notice origin differs")
+        data = checked(response.read(pin["bytes"] + 1), pin)
+    blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    require(blob == pin["git_blob"], "upstream Git blob differs")
+    file.write_bytes(data)
+    return data
+
+
+def dependency_notices(package, pin, material, features, gui, catalog, cache):
+    payload, sources, assets, protocols = {}, [], [], []
+
+    def add(data, origin, destination=None):
+        destination = destination or f"notices/{sha256(data)}.txt"
+        payload[destination] = data
+        sources.append(dict(origin=origin, file=destination, bytes=len(data), sha256=sha256(data)))
+
+    for key in pin["upstream"]:
+        upstream = catalog["upstream"][key]
+        add(upstream_notice(upstream, cache), upstream["url"])
+    blur = False
+    for record in pin["files"]:
+        if record.get("feature") and record["feature"] not in features:
+            continue
+        name, kind = record["path"], record["kind"]
+        data = material[name]
+        origin = f"{pin['package']}/{name}"
+        if kind == "notice":
+            add(data, origin)
+        elif kind in ("copyright", "notice-lines"):
+            lines = data.splitlines(keepends=True)
+            add(b"".join(lines[n - 1] for n in record["lines"]), origin)
+        elif kind in ("asset", "font", "native-import"):
+            assets.append(dict(path=name, kind=kind, bytes=len(data), sha256=sha256(data)))
+            if kind == "font":
+                notice = font_notices(data)
+                require(sha256(notice) == record["notice_sha256"], "font notice differs")
+                add(notice, origin + " name table")
+        elif kind == "protocol":
+            xml = ET.fromstring(data)
+            reached = [item.attrib["name"] for item in xml.findall("interface")
+                       if item.attrib["name"].encode() + b"\0" in gui]
+            if not reached:
+                continue
+            is_blur = (pin["package"] == "wayland-protocols-plasma@0.3.12"
+                       and name == "plasma-wayland-protocols/src/protocols/blur.xml"
+                       and record["sha256"] == "a8a8aaf9f9284d55960b0ca628469cd7c06646a5d69c5362a03a525f0ea773b7")
+            require(record["license"] in ("MIT", "BSD-3-Clause") or is_blur,
+                    "unapproved reached protocol terms")
+            add((xml.findtext("copyright") or "").encode(), origin + " copyright")
+            protocols.append(dict(path=name, interfaces=reached, license=record["license"],
+                                  bytes=len(data), sha256=sha256(data)))
+            if is_blur:
+                require(set(reached) == {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"},
+                        "missing KDE blur interface")
+                add(data, pin["blur_source"], "notices/kde-blur.xml")
+                blur = True
+    if pin["package"] == "wayland-protocols-plasma@0.3.12":
+        require(blur and len(protocols) == 1, "unexpected KDE protocol set")
+        for record in pin["files"]:
+            if record["kind"] == "blur-terms":
+                add(material[record["path"]], f"{pin['package']}/{record['path']}")
+    require(sources, "missing package notice")
+    return payload, dict(package=pin["package"], source=REGISTRY, checksum=pin["checksum"],
+                         license=pin["license"], selected=pin["selected"],
+                         notices=sources, assets=assets, protocols=protocols)
