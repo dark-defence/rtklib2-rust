@@ -685,6 +685,52 @@ pub struct Navigation {
     glonass: Vec<GlonassEphemeris>,
     sbas: Vec<SbasEphemeris>,
     klobuchar: Option<Klobuchar>,
+    index: Option<NavigationIndex>,
+}
+
+/// Source indices in satellite order, then source order. Only live stores build it.
+#[derive(Clone, Debug, Default)]
+struct NavigationIndex {
+    ephemerides: Vec<usize>,
+    glonass: Vec<usize>,
+    sbas: Vec<usize>,
+}
+
+/// All records for ordinary storage; one satellite's source indices for live storage.
+fn records_for<'a, T>(
+    records: &'a [T],
+    index: Option<&'a [usize]>,
+    satellite: Satellite,
+    key: impl Fn(&T) -> Satellite,
+) -> impl Iterator<Item = &'a T> {
+    let (all, selected) = match index {
+        None => (records, &[][..]),
+        Some(index) => (&[][..], satellite_indices(records, index, satellite, key)),
+    };
+    all.iter().chain(selected.iter().map(|&i| &records[i]))
+}
+
+fn satellite_indices<'a, T>(
+    records: &[T],
+    index: &'a [usize],
+    satellite: Satellite,
+    key: impl Fn(&T) -> Satellite,
+) -> &'a [usize] {
+    let start = index.partition_point(|&i| key(&records[i]) < satellite);
+    let end = index.partition_point(|&i| key(&records[i]) <= satellite);
+    &index[start..end]
+}
+
+/// Kepler selection windows. Shared by selection and live retention.
+fn kepler_limit(system: System) -> Option<f64> {
+    match system {
+        System::Gps => Some(MAXDTOE + MAXDTOE_MARGIN),
+        System::Galileo => Some(MAXDTOE_GAL),
+        System::Qzss => Some(MAXDTOE_QZS + MAXDTOE_MARGIN),
+        System::BeiDou => Some(MAXDTOE_CMP + MAXDTOE_MARGIN),
+        System::Navic => Some(MAXDTOE_IRN + MAXDTOE_MARGIN),
+        _ => None,
+    }
 }
 
 impl PartialEq for Navigation {
@@ -812,16 +858,17 @@ fn insert_unique<T, K: PartialEq>(
     record: T,
     compare: impl Fn(&T, &T) -> Ordering,
     key: impl Fn(&T) -> K,
-) {
+) -> bool {
     let record_key = key(&record);
     if let Some(index) = records.iter().position(|held| key(held) == record_key) {
         if compare(&records[index], &record) != Ordering::Greater {
-            return;
+            return false;
         }
         records.remove(index);
     }
     let place = records.partition_point(|held| compare(held, &record) != Ordering::Greater);
     records.insert(place, record);
+    true
 }
 
 /// The satellite state from the position and clock at the transmission time and 1 ms
@@ -860,13 +907,13 @@ fn difference_state(
 /// `tmax + 1.0` (`475`, `499`) and a record at a distance of at most `tmin` takes the
 /// place of the one before (`t<=tmin`), so on a tie the later record of the list wins. A
 /// NaN distance finds nothing.
-fn select_nearest<T>(
-    records: &[T],
+fn select_nearest<'a, T>(
+    records: impl Iterator<Item = &'a T>,
     satellite: Satellite,
     time: Time,
     tmax: f64,
     key: impl Fn(&T) -> (Satellite, Time),
-) -> Option<&T> {
+) -> Option<&'a T> {
     let mut tmin = tmax + 1.0;
     let mut selected = None;
     for record in records {
@@ -932,6 +979,7 @@ impl Navigation {
             glonass: Vec::new(),
             sbas: Vec::new(),
             klobuchar,
+            index: None,
         }
     }
 
@@ -947,6 +995,7 @@ impl Navigation {
     /// that adds a record when a message is complete. It needs time linear in the number
     /// of records.
     pub fn insert(&mut self, ephemeris: Ephemeris) {
+        self.index = None;
         if !self.ephemerides_sorted {
             sort_unique(&mut self.ephemerides, compare_ephemeris, duplicate_key);
             self.ephemerides_sorted = true;
@@ -984,6 +1033,7 @@ impl Navigation {
     /// [`Navigation::new`] takes no GLONASS records; a decoder adds them with this
     /// function, and [`Navigation::merge`] joins two containers with the same rule.
     pub fn insert_glonass(&mut self, ephemeris: GlonassEphemeris) {
+        self.index = None;
         insert_unique(
             &mut self.glonass,
             ephemeris,
@@ -1015,6 +1065,7 @@ impl Navigation {
     /// when C keeps two duplicates (see above) with the same `t0` that differ in other
     /// values, `selseph` takes the later one, and only the earlier one stays here.
     pub fn insert_sbas(&mut self, ephemeris: SbasEphemeris) {
+        self.index = None;
         insert_unique(&mut self.sbas, ephemeris, compare_sbas, sbas_duplicate_key);
     }
 
@@ -1033,6 +1084,7 @@ impl Navigation {
     /// alpha values and the four beta values apart; this container holds one set of
     /// both, so a set of `other` replaces the whole set of `self`.
     pub fn merge(&mut self, other: Navigation) {
+        self.index = None;
         let mut all = core::mem::take(&mut self.ephemerides);
         all.extend(other.ephemerides);
         sort_unique(&mut all, compare_ephemeris, duplicate_key);
@@ -1091,18 +1143,11 @@ impl Navigation {
     /// [`Navigation::select_sbas`] serve them).
     pub fn select(&self, satellite: Satellite, time: Time) -> Option<&Ephemeris> {
         let system = satellite.system();
-        let tmax = match system {
-            System::Gps => MAXDTOE + MAXDTOE_MARGIN,
-            System::Galileo => MAXDTOE_GAL,
-            System::Qzss => MAXDTOE_QZS + MAXDTOE_MARGIN,
-            System::BeiDou => MAXDTOE_CMP + MAXDTOE_MARGIN,
-            System::Navic => MAXDTOE_IRN + MAXDTOE_MARGIN,
-            _ => return None,
-        };
+        let tmax = kepler_limit(system)?;
         // C: `tmin=tmax+1.0`, `src/ephemeris.c:449`
         let mut tmin = tmax + 1.0;
         let mut selected = None;
-        for eph in &self.ephemerides {
+        for eph in self.kepler_records(satellite) {
             if eph.satellite != satellite {
                 continue;
             }
@@ -1133,9 +1178,13 @@ impl Navigation {
         if satellite.system() != System::Glonass {
             return None;
         }
-        select_nearest(&self.glonass, satellite, time, MAXDTOE_GLO, |eph| {
-            (eph.satellite, eph.toe)
-        })
+        select_nearest(
+            self.glonass_records(satellite),
+            satellite,
+            time,
+            MAXDTOE_GLO,
+            |eph| (eph.satellite, eph.toe),
+        )
     }
 
     /// Selects the SBAS record of `satellite` for `time`.
@@ -1151,7 +1200,13 @@ impl Navigation {
         if satellite.system() != System::Sbas {
             return None;
         }
-        select_nearest(&self.sbas, satellite, time, MAXDTOE_SBS, |eph| {
+        let records = records_for(
+            &self.sbas,
+            self.index.as_ref().map(|index| index.sbas.as_slice()),
+            satellite,
+            |eph| eph.satellite,
+        );
+        select_nearest(records, satellite, time, MAXDTOE_SBS, |eph| {
             (eph.satellite, eph.t0)
         })
     }
@@ -1167,6 +1222,7 @@ impl Navigation {
     /// give the other record on a tie. [`Navigation::merge`] with a store that has SBAS
     /// records sorts the list again; a merge with a store that has none keeps it.
     pub fn replace_sbas(&mut self, records: Vec<SbasEphemeris>) {
+        self.index = None;
         self.sbas = records;
     }
 
@@ -1180,6 +1236,7 @@ impl Navigation {
     /// [`Navigation::merge`] also restores the sorted, unique contract of `new`.
     /// Cloning keeps the given order and mode.
     pub fn replace_ephemerides(&mut self, records: Vec<Ephemeris>) {
+        self.index = None;
         self.ephemerides = records;
         self.ephemerides_sorted = false;
     }
@@ -1198,8 +1255,7 @@ impl Navigation {
         if satellite.system() != System::Glonass {
             return None;
         }
-        self.glonass
-            .iter()
+        self.glonass_records(satellite)
             .find(|held| held.satellite == satellite)
             .map(|held| held.channel)
     }
@@ -1292,8 +1348,7 @@ impl Navigation {
             let state = eph.position(transmit_time);
             let later = eph.position(transmit_time + VELOCITY_STEP);
             let first = self
-                .glonass
-                .iter()
+                .glonass_records(satellite)
                 .find(|held| held.satellite == satellite)
                 .unwrap_or(eph);
             let group_delay = GroupDelay::Glonass { dtaun: first.dtaun };
@@ -1324,8 +1379,7 @@ impl Navigation {
         let state = eph.position(transmit_time)?;
         let later = eph.position(transmit_time + VELOCITY_STEP)?;
         let first = self
-            .ephemerides
-            .iter()
+            .kepler_records(satellite)
             .find(|held| held.satellite == satellite)
             .unwrap_or(eph);
         Some(difference_state(
@@ -1335,6 +1389,26 @@ impl Navigation {
             eph.svh,
             first.group_delay,
         ))
+    }
+
+    fn kepler_records(&self, satellite: Satellite) -> impl Iterator<Item = &Ephemeris> {
+        records_for(
+            &self.ephemerides,
+            self.index
+                .as_ref()
+                .map(|index| index.ephemerides.as_slice()),
+            satellite,
+            |eph| eph.satellite,
+        )
+    }
+
+    fn glonass_records(&self, satellite: Satellite) -> impl Iterator<Item = &GlonassEphemeris> {
+        records_for(
+            &self.glonass,
+            self.index.as_ref().map(|index| index.glonass.as_slice()),
+            satellite,
+            |eph| eph.satellite,
+        )
     }
 }
 
