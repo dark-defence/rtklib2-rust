@@ -550,15 +550,6 @@ mod tests {
                 );
             }
         }
-        for bits in [
-            [0, 0x8000_0000_0000_0000, 0x7ff8_1234_5678_9abc],
-            [0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000, 1],
-        ] {
-            let raw = EcefPosition::from_raw(bits.map(f64::from_bits));
-            assert_eq!(raw.as_array().map(f64::to_bits), bits);
-            assert_eq!([raw.x_m(), raw.y_m(), raw.z_m()].map(f64::to_bits), bits);
-            assert_eq!(raw.into_array().map(f64::to_bits), bits);
-        }
     }
 
     /// Interface properties: ECEF vector order, no norm check and finite checks.

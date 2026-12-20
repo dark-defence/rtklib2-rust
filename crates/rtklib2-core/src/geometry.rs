@@ -2,8 +2,8 @@
 
 //! Receiver-satellite geometry: distance and look angles.
 //!
-//! A value that is not finite (NaN or infinity) in the input gives a result that is
-//! not finite; no function panics.
+//! Raw NaN or infinity can give non-finite values, finite guarded values or no
+//! result. Each function documents its guards. No function panics.
 
 use crate::consts::{CLIGHT, OMGE, RE_WGS84};
 use crate::coord::{EcefPosition, EcefVector, Geodetic, dot2, ecef_to_enu, norm, sum_products};
@@ -23,9 +23,10 @@ const DOPS_STATES: usize = 4;
 /// The distance includes the Sagnac correction `OMGE*(rs[0]*rr[1]-rs[1]*rr[0])/CLIGHT`.
 ///
 /// C: `geodist`, `src/rtkcmn.c:3599`. Returns `None` where C returns -1: when the
-/// norm of `rs` is below `RE_WGS84` (no satellite position). When `rs` and `rr` are
-/// the same point the unit vector is not finite (0/0, as in C). Input that is not
-/// finite gives `Some` with values that are not finite.
+/// norm of `rs` is below `RE_WGS84` (no satellite position), even when `rr` is not
+/// finite: this guard runs before any receiver component is used. When `rs` and `rr`
+/// are the same point the unit vector is not finite (0/0, as in C). After the guard,
+/// non-finite input gives `Some` with values that are not finite.
 pub fn geometric_distance(rs: &EcefPosition, rr: &EcefPosition) -> Option<(f64, EcefVector)> {
     let (rs, rr) = (rs.as_array(), rr.as_array());
     if norm(rs) < RE_WGS84 {
@@ -57,8 +58,8 @@ pub fn geometric_distance(rs: &EcefPosition, rr: &EcefPosition) -> Option<(f64, 
 /// Input that is not finite: a height of NaN or `-inf` fails the test `height >
 /// -RE_WGS84`, so the result is `(0.0, PI/2)`; such a satellite passes any elevation
 /// mask (as in C). The height has no other use, so a height of `+inf` changes
-/// nothing. A latitude, longitude or vector `e` with a NaN or infinite element gives
-/// an elevation of NaN.
+/// nothing. When the height guard passes, a latitude, longitude or vector `e` with a
+/// NaN or infinite element gives an elevation of NaN.
 pub fn azimuth_elevation(pos: &Geodetic, e: &EcefVector) -> (f64, f64) {
     let mut az = 0.0;
     let mut el = FRAC_PI_2;
@@ -308,6 +309,13 @@ mod tests {
         );
         assert_eq!(
             geometric_distance(&EcefPosition::from_raw([0.0, 0.0, 0.0]), &rr),
+            None
+        );
+        assert_eq!(
+            geometric_distance(
+                &EcefPosition::from_raw([1.0e6, 0.0, 0.0]),
+                &EcefPosition::from_raw([f64::NAN, 0.0, 0.0])
+            ),
             None
         );
         // C: `norm(rs,3)<RE_WGS84` returns -1 (`src/rtkcmn.c:3604`), so a norm of
