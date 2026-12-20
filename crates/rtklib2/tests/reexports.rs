@@ -3,6 +3,13 @@
 
 use rtklib2::stream::stream::ByteStream;
 
+// Input bits cover signed zero, NaN payload and negative infinity.
+const RAW_POSITION_BITS: [u64; 3] = [
+    0x8000_0000_0000_0000,
+    0x7ff8_1234_5678_9abc,
+    0xfff0_0000_0000_0000,
+];
+
 #[test]
 fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
     use rtklib2::atmos::{
@@ -48,18 +55,12 @@ fn nmea_position_keeps_raw_bits() {
     use rtklib2::coord::EcefPosition;
     use rtklib2::stream::server::NmeaRequest;
 
-    // Input bits: signed zero, NaN payload, negative infinity.
-    const BITS: [u64; 3] = [
-        0x8000_0000_0000_0000,
-        0x7ff8_1234_5678_9abc,
-        0xfff0_0000_0000_0000,
-    ];
     let request = NmeaRequest {
-        position_ecef: EcefPosition::from_raw(BITS.map(f64::from_bits)),
+        position_ecef: EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits)),
         cycle: core::time::Duration::ZERO,
     };
     let position: EcefPosition = request.position_ecef;
-    assert_eq!(position.into_array().map(f64::to_bits), BITS);
+    assert_eq!(position.into_array().map(f64::to_bits), RAW_POSITION_BITS);
 
     let input = rtklib2::stream::server::StreamSpec::new(rtklib2::stream::path::StreamPath::Stdio);
     let mut config = rtklib2::stream::server::ServerConfig::new(input.clone(), vec![input]);
@@ -72,8 +73,42 @@ fn nmea_position_keeps_raw_bits() {
             .position_ecef
             .into_array()
             .map(f64::to_bits),
-        BITS
+        RAW_POSITION_BITS
     );
+}
+
+#[test]
+fn satellite_output_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::ephemeris::{GroupDelay, SatPosition, SatState};
+
+    let position = EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits));
+    let output = SatPosition {
+        position,
+        clock_bias: 0.0,
+        variance: 0.0,
+    };
+    let output_position: EcefPosition = output.position;
+    assert_eq!(
+        output_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    let state = SatState {
+        transmit_time: rtklib2::time::Time::from_parts(0, 0.0)?,
+        position: output_position,
+        velocity: [0.0; 3],
+        clock_bias: 0.0,
+        clock_drift: 0.0,
+        variance: 0.0,
+        health: 0,
+        group_delay: GroupDelay::Tgd(0.0),
+    };
+    let state_position: EcefPosition = state.position;
+    assert_eq!(
+        state_position.into_array().map(f64::to_bits),
+        RAW_POSITION_BITS
+    );
+    Ok(())
 }
 
 #[test]

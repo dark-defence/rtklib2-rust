@@ -103,6 +103,7 @@ fn sbas_satellite_states_match_the_c_trace() {
             );
             let rs_diff = state
                 .position
+                .as_array()
                 .iter()
                 .zip(&line.rs)
                 .map(|(got, want)| (got - want).abs())

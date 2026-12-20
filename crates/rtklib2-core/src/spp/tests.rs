@@ -29,7 +29,7 @@ fn epoch_time() -> Time {
     Time::from_gps_week(1316, 518400.0).unwrap()
 }
 
-fn healthy_state(position: [f64; 3]) -> SatState {
+fn healthy_state(position: EcefPosition) -> SatState {
     SatState {
         transmit_time: epoch_time(),
         position,
@@ -63,20 +63,19 @@ fn receiver() -> [f64; 3] {
     .into_array()
 }
 
-fn satellite_above(lat_deg: f64, lon_deg: f64) -> [f64; 3] {
+fn satellite_above(lat_deg: f64, lon_deg: f64) -> EcefPosition {
     geodetic_to_ecef(&Geodetic::from_raw([
         lat_deg.to_radians(),
         lon_deg.to_radians(),
         20_200_000.0,
     ]))
-    .into_array()
 }
 
 /// The residual and the look angles of the satellite as C computes them in one
 /// `rescode` pass; `pos` is the geodetic position of the receiver.
-fn look(rr: &[f64; 3], rs: &[f64; 3]) -> (f64, f64, f64, f64) {
+fn look(rr: &[f64; 3], rs: &EcefPosition) -> (f64, f64, f64, f64) {
     let rr = EcefPosition::from_raw(*rr);
-    let (r, e) = geometric_distance(&EcefPosition::from_raw(*rs), &rr).unwrap();
+    let (r, e) = geometric_distance(rs, &rr).unwrap();
     let pos = ecef_to_geodetic(&rr);
     let (az, el) = azimuth_elevation(&pos, &e);
     (r, az, el, e.x())
@@ -142,8 +141,7 @@ fn iteration_zero_has_no_atmosphere() {
     let expected_var = 5.76 + 0.09 + pseudorange_variance(el, System::Gps);
     assert_eq!(rows[0].var, expected_var);
     // the design row is [-e, 1] and 0 in the columns of the other groups
-    let (_, e) =
-        geometric_distance(&EcefPosition::from_raw(rs), &EcefPosition::from_raw(rr)).unwrap();
+    let (_, e) = geometric_distance(&rs, &EcefPosition::from_raw(rr)).unwrap();
     assert_eq!(
         rows[0].h,
         [-e.x(), -e.y(), -e.z(), 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -697,8 +695,7 @@ fn a_row_takes_the_clock_value_of_its_group() {
         let group_value = if group == 0 { 0.0 } else { x[3 + group] };
         assert_eq!(row.v, pr - (r + 100.0) - group_value, "{system:?}");
         let mut expected = [0.0; NX];
-        let (_, e) =
-            geometric_distance(&EcefPosition::from_raw(rs), &EcefPosition::from_raw(rr)).unwrap();
+        let (_, e) = geometric_distance(&rs, &EcefPosition::from_raw(rr)).unwrap();
         expected[..3].copy_from_slice(&[-e.x(), -e.y(), -e.z()]);
         expected[3] = 1.0;
         if group > 0 {
@@ -1140,11 +1137,7 @@ fn with_model_atmosphere(sats: &mut [SatData]) {
         let (Some(state), Some((code, pr))) = (&sat.state, sat.observation) else {
             continue;
         };
-        let (r, _) = geometric_distance(
-            &EcefPosition::from_raw(state.position),
-            &EcefPosition::from_raw(rr),
-        )
-        .unwrap();
+        let (r, _) = geometric_distance(&state.position, &EcefPosition::from_raw(rr)).unwrap();
         let rows = rescode(1, core::slice::from_ref(sat), &x, epoch_time(), None, MASK).0;
         assert_eq!(rows.len(), 1);
         // v = pr - r - term (the clock group value is not in `x`)
@@ -1683,7 +1676,7 @@ struct Model {
 /// The Doppler (Hz) of a receiver at `rr` with the velocity `vr` and the drift `drift`
 /// (s/s) for the satellite state: the solution of the residual of C line 587 for 0.
 fn model_doppler(rr: &[f64; 3], state: &SatState, freq: f64, vr: &[f64; 3], drift: f64) -> Model {
-    let (sp, sv) = (&state.position, &state.velocity);
+    let (sp, sv) = (state.position.as_array(), &state.velocity);
     let d = [sp[0] - rr[0], sp[1] - rr[1], sp[2] - rr[2]];
     let r = norm(&d);
     let e = [d[0] / r, d[1] / r, d[2] / r];
@@ -2327,7 +2320,7 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
         }
     };
     let nav = Navigation::new((0..24).map(orbit).collect(), None);
-    let positions: Vec<[f64; 3]> = (0..24)
+    let positions: Vec<EcefPosition> = (0..24)
         .map(|k| {
             nav.satellite_state(gps(k + 1), epoch_time(), 2.2e7)
                 .unwrap()
@@ -2337,8 +2330,8 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
     let visible = |rr: &[f64; 3]| {
         let rr = EcefPosition::from_raw(*rr);
         let pos = ecef_to_geodetic(&rr);
-        let above = |rs: &&[f64; 3]| {
-            geometric_distance(&EcefPosition::from_raw(**rs), &rr)
+        let above = |rs: &&EcefPosition| {
+            geometric_distance(rs, &rr)
                 .is_some_and(|(_, e)| azimuth_elevation(&pos, &e).1 > 20f64.to_radians())
         };
         positions.iter().filter(above).count()
@@ -2358,12 +2351,9 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
     assert!(visible(&rr) >= 6, "{}", visible(&rr));
     let satellites = (0..24u8)
         .map(|k| {
-            let pr = geometric_distance(
-                &EcefPosition::from_raw(positions[usize::from(k)]),
-                &EcefPosition::from_raw(rr),
-            )
-            .unwrap()
-            .0;
+            let pr = geometric_distance(&positions[usize::from(k)], &EcefPosition::from_raw(rr))
+                .unwrap()
+                .0;
             SatObs {
                 satellite: gps(k + 1),
                 signals: vec![SignalObs {

@@ -61,7 +61,7 @@ fn range_rate_rows(
         let sv = &state.velocity;
         let vs = [sv[0] - x[0], sv[1] - x[1], sv[2] - x[2]];
         // range rate with the Earth rotation correction (`src/pntpos.c:580-581`)
-        let sp = &state.position;
+        let sp = state.position.as_array();
         let rate = vs[0] * e[0]
             + vs[1] * e[1]
             + vs[2] * e[2]

@@ -4,6 +4,7 @@
 //! clock.
 
 use super::SatPosition;
+use crate::coord::EcefPosition;
 use crate::math;
 use crate::sat::Satellite;
 use crate::time::Time;
@@ -195,7 +196,7 @@ impl GlonassEphemeris {
             x[..3].fill(f64::NAN);
         }
         SatPosition {
-            position: [x[0], x[1], x[2]],
+            position: EcefPosition::from_raw([x[0], x[1], x[2]]),
             clock_bias,
             variance: ERREPH_GLO * ERREPH_GLO,
         }

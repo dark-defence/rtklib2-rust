@@ -270,7 +270,7 @@ pub(super) fn rescode_with_looks(
             continue;
         }
         // geometric distance and elevation mask
-        let Some((r, e)) = geometric_distance(&EcefPosition::from_raw(state.position), &rr) else {
+        let Some((r, e)) = geometric_distance(&state.position, &rr) else {
             continue;
         };
         if r <= 0.0 {

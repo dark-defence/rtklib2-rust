@@ -307,7 +307,11 @@ fn ubx6_sbas() {
         "XB5 raw ECEF position bits"
     );
     assert_eq!(
-        first.position(first.t0).position.map(f64::to_bits),
+        first
+            .position(first.t0)
+            .position
+            .into_array()
+            .map(f64::to_bits),
         FIRST_POSITION_BITS,
         "XB5 ECEF position bits at t0"
     );

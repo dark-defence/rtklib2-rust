@@ -53,7 +53,7 @@ fn point(rr: &[f64; 3], east: f64, up: f64) -> [f64; 3] {
 fn state(position: [f64; 3], clock_bias: f64, health: u32) -> SatState {
     SatState {
         transmit_time: epoch(),
-        position,
+        position: EcefPosition::from_raw(position),
         velocity: [0.0; 3],
         clock_bias,
         clock_drift: 0.0,
@@ -77,8 +77,7 @@ fn nav() -> Navigation {
 /// The range of C `zdres` for a record, with the owners of the single steps.
 fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
     let rr = EcefPosition::from_raw(*rr);
-    let (distance, unit) =
-        geometric_distance(&EcefPosition::from_raw(state.position), &rr).unwrap();
+    let (distance, unit) = geometric_distance(&state.position, &rr).unwrap();
     let geodetic = ecef_to_geodetic(&rr);
     let (_, elevation) = azimuth_elevation(&geodetic, &unit);
     let zhd = saastamoinen_delay(&geodetic, 90.0 * D2R, 0.0);
@@ -211,11 +210,7 @@ fn residuals_follow_the_c_formula() {
     assert_eq!(out[0].phase[1], Some(l2 * CLIGHT / FREQL2 - r - dant));
     assert_eq!(out[0].code[1], Some(p2 - r - dant));
     // the clock term and the troposphere term are in r: the range is not the distance
-    let (distance, _) = geometric_distance(
-        &EcefPosition::from_raw(high.position),
-        &EcefPosition::from_raw(rr),
-    )
-    .unwrap();
+    let (distance, _) = geometric_distance(&high.position, &EcefPosition::from_raw(rr)).unwrap();
     assert!((r - distance - (-CLIGHT * 1.0e-4)).abs() > 1.0);
 }
 

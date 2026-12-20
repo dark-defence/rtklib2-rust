@@ -3,6 +3,7 @@
 //! The SBAS broadcast ephemeris record (the GEO navigation message).
 
 use super::{SatPosition, ura_variance};
+use crate::coord::EcefPosition;
 use crate::sat::Satellite;
 use crate::time::Time;
 
@@ -73,7 +74,7 @@ impl SbasEphemeris {
             *out = p + v * t + a * t * t / 2.0; // src/ephemeris.c:425
         }
         SatPosition {
-            position,
+            position: EcefPosition::from_raw(position),
             clock_bias: self.af0 + self.af1 * t,
             variance: ura_variance(self.sva),
         }
@@ -143,9 +144,12 @@ mod tests {
         eph.acceleration = [0.25, 1.0, 0.0];
         eph.sva = 6;
         let found = eph.position(t0 + 10.0);
-        assert_eq!(found.position, [18.5, 52.0, -7.0]);
+        assert_eq!(found.position.into_array(), [18.5, 52.0, -7.0]);
         assert_eq!(found.variance, 576.0);
-        assert_eq!(eph.position(t0 + (-10.0)).position, [8.5, 52.0, 13.0]);
+        assert_eq!(
+            eph.position(t0 + (-10.0)).position.into_array(),
+            [8.5, 52.0, 13.0]
+        );
     }
 
     /// Source: `selseph`, `src/ephemeris.c:505-509`: the nearer record wins in either
@@ -224,7 +228,7 @@ mod tests {
         assert_eq!(state.health, 1);
         assert_eq!(state.variance, 6144.0 * 6144.0);
         assert_eq!(state.group_delay, GroupDelay::Tgd(0.0));
-        assert_eq!(state.position, [4.2e7, 0.0, 0.0]);
+        assert_eq!(state.position.into_array(), [4.2e7, 0.0, 0.0]);
         assert_eq!(state.velocity, [0.0; 3]);
     }
 
@@ -247,6 +251,6 @@ mod tests {
         let state = nav
             .satellite_state_at(sbas(129), t0 + 10.0, t0 + 250.0, 0.0)
             .unwrap();
-        assert_eq!(state.position, [1.0, 0.0, 0.0]);
+        assert_eq!(state.position.into_array(), [1.0, 0.0, 0.0]);
     }
 }

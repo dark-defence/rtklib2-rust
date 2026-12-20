@@ -246,7 +246,10 @@ fn glonass_position_bits_at_toe() {
         "E9 raw PZ-90 position bits"
     );
     assert_eq!(
-        eph.position(eph.toe).position.map(f64::to_bits),
+        eph.position(eph.toe)
+            .position
+            .into_array()
+            .map(f64::to_bits),
         POSITION_BITS,
         "E9 PZ-90 position bits at toe"
     );

@@ -219,9 +219,7 @@ fn record_difference(
 ) -> ZeroDifference {
     let mut out = ZeroDifference::default();
     let Some(state) = state else { return out };
-    let Some((distance, unit)) =
-        geometric_distance(&EcefPosition::from_raw(state.position), site.position)
-    else {
+    let Some((distance, unit)) = geometric_distance(&state.position, site.position) else {
         return out;
     };
     if distance <= 0.0 {

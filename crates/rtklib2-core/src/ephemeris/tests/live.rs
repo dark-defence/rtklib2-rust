@@ -69,6 +69,7 @@ fn state_bits(state: Option<SatState>) -> Option<Vec<u64>> {
         bits.extend(
             state
                 .position
+                .as_array()
                 .iter()
                 .chain(&state.velocity)
                 .chain([&state.clock_bias, &state.clock_drift, &state.variance])
