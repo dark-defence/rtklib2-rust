@@ -280,3 +280,132 @@ fn expiry_uses_selector_subtraction_at_fraction_rounding_edge() {
     }
 }
 
+#[test]
+fn late_expired_records_replace_first_and_track_actual_loss() {
+    let base = week_time(0.0);
+    for (name, limit) in WINDOWS {
+        let satellite = sat_of(name);
+        let mut live = LiveNavigation::new();
+        let mut full = Navigation::new(Vec::new(), None);
+        let now = base + limit + 10.0;
+        upload(&mut live, &mut full, satellite, 1, base, base);
+        upload(&mut live, &mut full, satellite, 2, now - 1.0, now - 1.0);
+        live.set_epoch(now, [satellite]).unwrap();
+        // A late class after the retained first is discarded on arrival.
+        upload(&mut live, &mut full, satellite, 3, base + 1.0, base + 1.0);
+        same_choices(&live, &full, satellite, now);
+        let mut rollback = live.clone();
+        assert!(rollback.set_epoch(base + 1.5, [satellite]).is_err());
+        // A late, earlier class wins the sorted first; its duplicate replaces it too.
+        upload(&mut live, &mut full, satellite, 4, base - 1.0, base - 1.0);
+        upload(&mut live, &mut full, satellite, 4, base - 1.0, base - 2.0);
+        same_choices(&live, &full, satellite, now);
+        assert_eq!(
+            live.navigation().ephemerides().len() + live.navigation().glonass_ephemerides().len(),
+            2
+        );
+        let mut old_first = live.clone();
+        assert!(old_first.set_epoch(base + 0.5, [satellite]).is_err());
+    }
+}
+
+#[test]
+fn duplicate_of_only_expired_first_creates_no_loss() {
+    let base = week_time(0.0);
+    for (name, limit) in WINDOWS {
+        let satellite = sat_of(name);
+        let mut live = LiveNavigation::new();
+        let mut full = Navigation::new(Vec::new(), None);
+        upload(&mut live, &mut full, satellite, 1, base, base);
+        live.set_epoch(base + limit + 1.0, []).unwrap();
+        upload(&mut live, &mut full, satellite, 1, base, base + 1.0);
+        upload(&mut live, &mut full, satellite, 1, base, base - 1.0);
+        live.set_epoch(base + 0.5, [satellite]).unwrap();
+        same_choices(&live, &full, satellite, base + 0.5);
+    }
+}
+
+#[test]
+fn full_history_stops_before_epochs_and_on_future_uploads() {
+    let base = week_time(0.0);
+    for (name, limit) in WINDOWS {
+        let satellite = sat_of(name);
+        for observed in [false, true] {
+            let mut live = LiveNavigation::new();
+            let mut full = Navigation::new(Vec::new(), None);
+            if observed {
+                live.set_epoch(base, []).unwrap();
+            }
+            let future = base + limit * 2.0;
+            for id in 0..LIMIT {
+                upload(
+                    &mut live,
+                    &mut full,
+                    satellite,
+                    id as i32,
+                    future,
+                    future + id as f64,
+                );
+            }
+            // An earlier representative of an active duplicate still fits at capacity.
+            upload(
+                &mut live,
+                &mut full,
+                satellite,
+                (LIMIT - 1) as i32,
+                future,
+                base - 1.0,
+            );
+            same_choices(&live, &full, satellite, future + 0.5);
+            if observed {
+                // One expired first is allowed in addition to the 64 active records.
+                upload(
+                    &mut live,
+                    &mut full,
+                    satellite,
+                    LIMIT as i32,
+                    base - limit - 1.0,
+                    base - 2.0,
+                );
+                upload(
+                    &mut live,
+                    &mut full,
+                    satellite,
+                    (LIMIT + 1) as i32,
+                    base - limit - 2.0,
+                    base - 3.0,
+                );
+                same_choices(&live, &full, satellite, future + 0.5);
+                assert_eq!(
+                    live.navigation().ephemerides().len()
+                        + live.navigation().glonass_ephemerides().len(),
+                    LIMIT + 1
+                );
+                assert!(live.navigation().ephemerides.capacity() <= LIMIT + 1);
+                assert!(live.navigation().glonass.capacity() <= LIMIT + 1);
+            }
+            let before = live.navigation().clone();
+            let error = LiveNavigationError::HistoryFull { satellite };
+            let result = if satellite.system() == System::Glonass {
+                live.insert_glonass(glonass(satellite, (LIMIT + 2) as i32, future, future))
+            } else {
+                live.insert(kepler(satellite, (LIMIT + 2) as i32, future, future))
+            };
+            assert_eq!(result, Err(error));
+            assert_eq!(live.set_epoch(future, [satellite]), Err(error));
+            assert_eq!(live.set_klobuchar(Klobuchar::DEFAULT), Err(error));
+            assert_eq!(live.replace_sbas([]), Err(error));
+            assert_eq!(live.insert(plain(2, 0, base, base)), Err(error));
+            assert_eq!(
+                live.insert_glonass(glonass_plain(2, 0, base, base)),
+                Err(error)
+            );
+            assert_eq!(live.navigation(), &before);
+            assert_eq!(live.stopped(), Some(error));
+            let mut restarted = LiveNavigation::new();
+            restarted.set_epoch(base, [satellite]).unwrap();
+            assert_eq!(restarted.stopped(), None);
+        }
+    }
+}
+
