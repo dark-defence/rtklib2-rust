@@ -4,6 +4,8 @@ mod common;
 
 pub mod rtcm3_encoding;
 
+mod rtk_harness;
+
 #[path = "properties/runner.rs"]
 mod runner;
 
@@ -24,6 +26,9 @@ mod legacy;
 
 #[path = "properties/msm.rs"]
 mod msm;
+
+#[path = "properties/position.rs"]
+mod position;
 
 use rtklib2_formats::rtcm3::Rtcm3Frame;
 
