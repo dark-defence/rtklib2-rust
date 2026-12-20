@@ -70,19 +70,23 @@ fn arithmetic_carry_matches_integer_division() {
         0x0063_6172_7279,
         (any::<i64>(), 0..=INPUT_TICKS, -INPUT_TICKS..=INPUT_TICKS),
         |(s, f, d)| {
-            let t = Time::from_parts(s, f as f64 / INPUT_TICKS as f64).unwrap();
-            for change in [d, -d] {
-                let total = f + change;
-                let whole = (i128::from(s) + i128::from(total.div_euclid(INPUT_TICKS)))
-                    .clamp(i128::from(i64::MIN), i128::from(i64::MAX));
-                let expected = whole * ORDER_TICKS
-                    + i128::from(total.rem_euclid(INPUT_TICKS))
-                        * (ORDER_TICKS / i128::from(INPUT_TICKS));
-                assert_eq!(ticks(t + change as f64 / INPUT_TICKS as f64), expected);
-                assert_eq!(
-                    t - (-(change as f64) / INPUT_TICKS as f64),
-                    t + change as f64 / INPUT_TICKS as f64
-                );
+            for s in [s, i64::MIN, i64::MAX] {
+                for f in [f, 0, INPUT_TICKS] {
+                    let t = Time::from_parts(s, f as f64 / INPUT_TICKS as f64).unwrap();
+                    for change in [d, -d, INPUT_TICKS, -INPUT_TICKS] {
+                        let total = f + change;
+                        let whole = (i128::from(s) + i128::from(total.div_euclid(INPUT_TICKS)))
+                            .clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+                        let expected = whole * ORDER_TICKS
+                            + i128::from(total.rem_euclid(INPUT_TICKS))
+                                * (ORDER_TICKS / i128::from(INPUT_TICKS));
+                        assert_eq!(ticks(t + change as f64 / INPUT_TICKS as f64), expected);
+                        assert_eq!(
+                            t - (-(change as f64) / INPUT_TICKS as f64),
+                            t + change as f64 / INPUT_TICKS as f64
+                        );
+                    }
+                }
             }
             Ok(())
         },
