@@ -3972,8 +3972,10 @@ fn approx_values(line: &str) -> Option<[f64; APPROX_VALUES]> {
 /// output (macOS on ARM64) in a release build, as the solution lines of the RTK checks
 /// are. On any other host or in a debug build each value must be within `POSITION_BOUND`
 /// of the stored one, the bound of the single point checks, because the last bits of the
-/// math library can differ. Every other line is exact everywhere. The result holds no
-/// text and no value of either file, so a local test can assert on it.
+/// math library can differ. A stored zero triplet keeps its exact line on every host
+/// and build: failed SPP keeps the position (`src/convrnx.c:1252-1257`). Every other
+/// line is exact everywhere. The result holds no text and no value of either file,
+/// so a local test can assert on it.
 pub fn header_difference(written: &str, stored: &str) -> Option<(usize, &'static str)> {
     header_difference_with_position(written, stored, EXACT)
 }
@@ -4005,6 +4007,9 @@ fn header_difference_with_position(
         let (Some(p), Some(q)) = (approx_values(a), approx_values(b)) else {
             return Some((line, "approximate position does not parse"));
         };
+        if q == [0.0; APPROX_VALUES] && a != b {
+            return Some((line, "line differs"));
+        }
         let bound = POSITION_BOUND + APPROX_PRINT_SLACK;
         if !p.iter().zip(&q).all(|(x, y)| (x - y).abs() <= bound) {
             return Some((line, "approximate position differs"));
