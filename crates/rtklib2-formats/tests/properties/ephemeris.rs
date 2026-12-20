@@ -3,7 +3,7 @@
 //! Zero harmonics and rates, varied orbit, clock, issue, health and group delay.
 
 use super::{field_units, runner::check, transmitted};
-use rtklib2_core::ephemeris::{Ephemeris, GroupDelay};
+use rtklib2_core::ephemeris::{Ephemeris, GlonassEphemeris, GroupDelay};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
@@ -201,4 +201,87 @@ fn kepler_messages_keep_representable_projection() {
 #[test]
 fn signed_unit_ephemeris_fields_survive_decimal_scales() {
     assert_kepler_projection(-1, 1, 1, 0);
+}
+
+// GLONASS ICD fields: 2^-11 km, 2^-20 km/s, 2^-30 km/s^2;
+// clock 2^-30 s, drift 2^-40. UTC+3 h epoch 12:00 has Tb = 48.
+pub(super) fn glonass(prn: u8, channel: i32, q: i32, health: u32, flags: i32) -> GlonassEphemeris {
+    let toe = Time::from_calendar([2024.0, 6.0, 1.0, 9.0, 0.0, 0.0])
+        .unwrap()
+        .utc_to_gps();
+    GlonassEphemeris {
+        satellite: Satellite::new(System::Glonass, prn).unwrap(),
+        iode: 48,
+        channel,
+        svh: health,
+        sva: Some(5),
+        age: 7,
+        flags: Some(flags),
+        toe,
+        tof: toe + 30.0,
+        position: [q, -q, q + 1].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-11)),
+        velocity: [q, -q, q + 1].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-20)),
+        acceleration: [1, -1, 0].map(|u| f64::from(u) * 1000.0 * 2_f64.powi(-30)),
+        taun: f64::from(q) * 2_f64.powi(-30),
+        gamn: f64::from(q % 1000) * 2_f64.powi(-40),
+        dtaun: Some(2_f64.powi(-30)),
+    }
+}
+
+fn assert_glonass_projection(prn: u8, channel: i32, q: i32, health: u32, flags: i32) {
+    let input = glonass(prn, channel, q, health, flags);
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_glonass_ephemeris(input.clone());
+    let frame = transmitted(encoder.encode(1020, false).unwrap());
+    assert_eq!(frame.number(), 1020);
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(input.tof);
+    let Rtcm3Output::Navigation(NavEvent::GlonassEphemeris(output)) =
+        decoder.decode_frame(&frame).unwrap()
+    else {
+        panic!("GLONASS output");
+    };
+    assert_eq!(
+        (output.satellite, output.iode, output.channel, output.svh),
+        (input.satellite, 48, channel, health)
+    );
+    assert_eq!(
+        (output.sva, output.age, output.flags),
+        (Some(5), 7, Some(flags))
+    );
+    assert_eq!((output.toe, output.tof), (input.toe, input.tof));
+    for (values, power, expected) in [
+        (output.position, -11, [q, -q, q + 1]),
+        (output.velocity, -20, [q, -q, q + 1]),
+        (output.acceleration, -30, [1, -1, 0]),
+    ] {
+        assert_eq!(
+            values.map(|v| field_units(v, 1000.0 * 2_f64.powi(power))),
+            expected.map(i64::from)
+        );
+    }
+    assert_eq!(field_units(output.taun, 2_f64.powi(-30)), i64::from(q));
+    assert_eq!(
+        field_units(output.gamn, 2_f64.powi(-40)),
+        i64::from(q % 1000)
+    );
+    assert_eq!(field_units(output.dtaun.unwrap(), 2_f64.powi(-30)), 1);
+}
+
+#[test]
+fn glonass_message_keeps_sign_magnitude_and_flags() {
+    check(
+        16,
+        0x676c_6f6e,
+        (1_u8..25, -7_i32..7, -1000_i32..1000, 0_u32..16, 0_i32..512),
+        |(prn, channel, q, health, flags)| {
+            assert_glonass_projection(prn, channel, q, health, flags);
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn glonass_unit_clock_survives_decimal_scale() {
+    assert_glonass_projection(1, 0, 1, 0, 0);
 }
