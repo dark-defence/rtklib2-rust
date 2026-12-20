@@ -1342,6 +1342,45 @@ mod tests {
         assert!(model.take_outbox().is_empty());
     }
 
+    #[test]
+    fn terminal_spp_events_leave_the_receiver_model_running_without_current_pairs() {
+        use crate::live_spp::SppRun;
+        use crate::live_spp::tests::{ecef, pvt as fix, solved, update};
+        use rtklib2_core::ephemeris::LiveNavigationError;
+        use rtklib2_stream::session::SessionEvent;
+        let now = Instant::now();
+        let error = LiveNavigationError::HistoryFull {
+            satellite: "G01".parse().unwrap(),
+        };
+        let mut model = connected_model(Vec::new());
+        model.spp.start(SppRun::test(1));
+        model.apply(Event::Spp(update(
+            1,
+            vec![solved(1.0, ecef(1e-5, 0.0, 10.0))],
+            now,
+        )));
+        let status = model.status.clone();
+        let terminal = Event::Spp(update(1, vec![SessionEvent::Stopped { error }], now));
+        assert_eq!(
+            request_after_event(&terminal, DeviceOptions::default()),
+            None
+        );
+        assert!(!model.apply(terminal));
+        model.apply(Event::Message(
+            Decoded::NavPvt(Box::new(fix(1000, true, Some(0.0)))),
+            now,
+        ));
+        assert!(
+            model.live.pvt.is_some(),
+            "receiver messages still reach the model"
+        );
+        assert_eq!(model.history.differences(now).count(), 0);
+        assert!(model.spp.newest().is_none());
+        assert_eq!(model.spp.stopped(), Some(error));
+        assert_eq!(model.status, status);
+        assert!(model.take_outbox().is_empty());
+    }
+
     // The status text of the old test: the version comes from the kept MON-VER.
     #[test]
     fn the_status_bar_text_comes_from_the_kept_version() {

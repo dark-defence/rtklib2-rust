@@ -25,7 +25,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use rtklib2_core::Error;
-use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::ephemeris::{LiveNavigationError, Navigation};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SppOptions};
 use rtklib2_core::time::Time;
@@ -153,6 +153,15 @@ pub(crate) struct SppUpdate {
     pub(crate) stats: SessionStats,
     /// When the bytes of this update arrived.
     pub(crate) arrived: Instant,
+}
+
+impl SppUpdate {
+    /// A terminal update must survive a full event channel.
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::Stopped { .. }))
+    }
 }
 
 /// The SPP session of the I/O thread and the events that it has not sent yet.
@@ -347,8 +356,9 @@ pub(crate) struct NewPair {
 
 /// What the window knows about the live solution.
 pub(crate) struct SppModel {
-    /// The current run; `None` while stopped.
+    /// The current run; `None` while the switch is off.
     run: Option<SppRun>,
+    stopped: Option<LiveNavigationError>,
     store: StoreSummary,
     stats: Option<SessionStats>,
     newest: Option<Newest>,
@@ -367,6 +377,7 @@ impl SppModel {
     pub(crate) fn new() -> SppModel {
         SppModel {
             run: None,
+            stopped: None,
             store: StoreSummary::default(),
             stats: None,
             newest: None,
@@ -392,6 +403,11 @@ impl SppModel {
     /// The current run.
     pub(crate) fn run(&self) -> Option<SppRun> {
         self.run
+    }
+
+    /// Fatal calculation error of this run. Off and on starts a fresh run.
+    pub(crate) fn stopped(&self) -> Option<LiveNavigationError> {
+        self.stopped
     }
 
     /// The store as the newest update gave it.
@@ -433,7 +449,7 @@ impl SppModel {
     /// Takes an update. An update of another run, and every update while stopped, change
     /// nothing. Returns the pairs that the update made.
     pub(crate) fn on_update(&mut self, update: SppUpdate) -> Vec<NewPair> {
-        if self.run != Some(update.run) {
+        if self.run != Some(update.run) || self.stopped.is_some() {
             return Vec::new();
         }
         self.store = update.store;
@@ -443,6 +459,15 @@ impl SppModel {
             match event {
                 SessionEvent::Epoch { time, result } => {
                     pairs.extend(self.on_epoch(time, result, update.arrived));
+                }
+                SessionEvent::Stopped { error } => {
+                    self.stopped = Some(error);
+                    self.newest = None;
+                    self.fixes.clear();
+                    self.open.clear();
+                    self.last_itow = None;
+                    pairs.clear();
+                    break;
                 }
                 // The store summary of this update already shows these two.
                 SessionEvent::Ephemeris { .. } | SessionEvent::Klobuchar => {}
@@ -525,7 +550,7 @@ impl SppModel {
     /// for each `iTOW`, and only while a run exists. Returns the pairs that it made with
     /// the solutions that waited.
     pub(crate) fn observe_fix(&mut self, live: &LiveData) -> Vec<NewPair> {
-        if self.run.is_none() {
+        if self.run.is_none() || self.stopped.is_some() {
             return Vec::new();
         }
         let Some(pvt) = &live.pvt else {
@@ -1052,6 +1077,57 @@ pub(crate) mod tests {
                 .is_empty()
         );
         assert!(model.newest().is_none());
+    }
+
+    #[test]
+    fn a_terminal_stop_clears_current_and_pending_pairs_until_a_new_run() {
+        let now = Instant::now();
+        for error in [
+            LiveNavigationError::MissingHistory {
+                satellite: "G01".parse().unwrap(),
+            },
+            LiveNavigationError::HistoryFull {
+                satellite: "E01".parse().unwrap(),
+            },
+        ] {
+            let mut model = started();
+            model.observe_fix(&live(pvt(1000, true, Some(0.0)), now));
+            model.on_update(update(1, vec![solved(1.0, north_point())], now));
+            model.on_update(update(1, vec![solved(2.0, north_point())], now));
+            assert!(model.newest().is_some());
+            assert!(!model.fixes.is_empty());
+            assert!(!model.open.is_empty());
+            let pairs = model.on_update(update(
+                1,
+                vec![SessionEvent::Stopped { error }, solved(3.0, north_point())],
+                now,
+            ));
+            assert!(pairs.is_empty());
+            assert_eq!(model.stopped(), Some(error));
+            assert_eq!(model.run(), Some(SppRun::test(1)));
+            assert!(model.newest().is_none());
+            assert!(model.fixes.is_empty());
+            assert!(model.open.is_empty());
+            let counts = model.counts();
+            assert!(
+                model
+                    .observe_fix(&live(pvt(2000, true, Some(0.0)), now))
+                    .is_empty()
+            );
+            model.on_update(update(1, vec![solved(2.0, north_point())], now));
+            assert!(model.newest().is_none());
+            assert_eq!(model.counts(), counts);
+            assert!(model.fixes.is_empty());
+            model.stop();
+            model.start(SppRun::test(2));
+            model.on_update(update(1, vec![SessionEvent::Stopped { error }], now));
+            assert_eq!(model.stopped(), None);
+            assert_eq!(model.counts(), EpochCounts::default());
+            model.observe_fix(&live(pvt(2000, true, Some(0.0)), now));
+            let pairs = model.on_update(update(2, vec![solved(2.0, north_point())], now));
+            assert_eq!(pairs.len(), 1);
+            assert!(model.newest().is_some());
+        }
     }
 
     // (i) An epoch with an error is never paired and counts as "without".

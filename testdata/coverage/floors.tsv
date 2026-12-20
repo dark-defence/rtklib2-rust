@@ -10,6 +10,7 @@ crates/rtklib2-core/src/consts.rs	none	no lines
 crates/rtklib2-core/src/coord.rs	97	measured
 crates/rtklib2-core/src/ephemeris.rs	98	measured
 crates/rtklib2-core/src/ephemeris/glonass.rs	99	measured
+crates/rtklib2-core/src/ephemeris/live.rs	none	new
 crates/rtklib2-core/src/ephemeris/sbas.rs	99	measured
 crates/rtklib2-core/src/ephemeris/str1_data.rs	none	no lines
 crates/rtklib2-core/src/error.rs	81	measured

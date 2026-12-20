@@ -7,7 +7,7 @@
 //! navigation data that came before: a [`Solution`], or the typed reason why there is none.
 //! The session does no input or output itself: the caller reads a port and pushes the bytes.
 //!
-//! It joins the owners [`UbxDecoder`], [`SbasNav`], [`Navigation`] and [`Spp`] and adds no
+//! It joins the owners [`UbxDecoder`], [`SbasNav`], [`LiveNavigation`] and [`Spp`] and adds no
 //! decoding or positioning logic.
 //! Decoder source selection reaches the engine unchanged: final primary slots count,
 //! including empty slots; raw extra codes never fill them.
@@ -34,13 +34,34 @@
 //! * A time mark event (UBX-TIM-TM2) is ignored: the session solves epochs and keeps no
 //!   event records.
 //!
-//! The store keeps every Kepler and GLONASS record that it receives, except a duplicate
-//! of a held record (the rule of [`Navigation::insert`]), and removes no record to save
-//! memory: the group delay comes from the first record of a satellite that the store
-//! holds, so a removal would change a result. The store keeps every system, also when the
-//! options use GPS only. SBAS records follow the store of the C server: [`SbasNav`] keeps
-//! the current and the previous record of each PRN (at most 78 records), and after each
-//! new record the store takes that list in its order ([`Navigation::replace_sbas`]).
+//! [`LiveNavigation`] keeps at most 64 candidate Kepler or GLONASS records plus an
+//! expired first per satellite. The newest observed epoch sets the age window. The
+//! sorted first still supplies group delay and GLONASS channel. The store keeps every
+//! system, also when options use GPS only. SBAS follows [`SbasNav`]: current and previous
+//! record of each PRN, at most 78, in decoder order.
+//!
+//! Before solving, [`LiveNavigation::set_epoch`] checks the satellites requested by
+//! [`Spp::state_satellites`] against discarded history. Unsafe rollback or full history
+//! gives one [`SessionEvent::Stopped`]. Invalid live input also stops. The failing frame
+//! finishes decoding, so its decoder counters are included. Events after the failure
+//! within that frame are ignored; subsequent frames and pushes change nothing. Start a
+//! new session to resume; no automatic restart. Ordinary [`Spp`] errors stay unchanged.
+//!
+//! The retained [`Navigation`] view contains active records, each sorted first and
+//! current SBAS records. It stays readable after a stop; do not use it to solve then.
+//! See [`LiveNavigation`] for record and allocation bounds, including `no_std` use.
+//! This session needs `std`. `size_of::<UbxSppSession>()` includes [`SbasNav`]'s 78
+//! optional record slots, decoder state and collection headers. Add the core store's
+//! allocation bound and the stream buffers separately. Input pieces are at most `F` bytes,
+//! where `F` is `MAX_PAYLOAD + FRAME_OVERHEAD`. After a nonterminal scan fewer than `F`
+//! unread bytes remain. The reader's backing length is less than `2*F` before parsing,
+//! also when a stop leaves a chunk tail. Its retained vector capacity and old/new
+//! allocations during growth are separate from these length counts. Let `Q` be
+//! `EARLY_SUBFRAME_LIMIT`. The decoder's queue has at most `Q` messages, plus one incoming
+//! message: each SFRBX holds at most `u8::MAX` words of `u32` (`numWords`),
+//! each RXM-SFRB ten words. Count queue capacity and each word vector capacity too.
+//! A complete frame and its decoded events and observations live for one frame.
+//! Caller input, options, owned snapshots and the output list are outside the bound.
 //!
 //! The rules of the routing are those of the test oracle `decode_ubx_log` of the tests of
 //! `rtklib2-formats` (the input loop of the C program `convbin`), except the limit of the
@@ -74,13 +95,14 @@
 //!   decodes it with time 0 (`src/sbas.c:912`, `src/rcv/ublox.c:1177`) and gets no record
 //!   that `selseph` takes, so with SBAS in the systems an epoch here can use that
 //!   satellite before the next message of type 9 of its PRN, and C cannot.
-//! * LD3 The store keeps every Kepler and GLONASS record, except a duplicate of a held
-//!   record. C keeps a current and a previous record of each satellite
-//!   (`src/rtksvr.c:188-199`). So `select` can find an older record that C has dropped.
-//! * LD4 The group delay is the one of the first record received. C takes the one of the
-//!   current record (`gettgd`, `src/pntpos.c:89-92`). For GLONASS it is the same: C
-//!   takes `dtaun` of the current record of the slot (`gettgd`, `src/pntpos.c:82-86`, on
-//!   the store of the server, which `update_eph` fills, `src/rtksvr.c:205-220`).
+//! * LD3 The store keeps up to 64 candidates and one expired sorted first per satellite.
+//!   C keeps a current and a previous record (`src/rtksvr.c:188-199`). Selection can use
+//!   older records that C dropped; missing history or full storage stops this session.
+//! * LD4 The group delay is the one of the first record in stable sorted order. A late
+//!   earlier record can replace it. C takes the current record's delay (`gettgd`,
+//!   `src/pntpos.c:89-92`). For GLONASS it is the same: C takes `dtaun` of the current
+//!   record of the slot (`gettgd`, `src/pntpos.c:82-86`, on the server store filled by
+//!   `update_eph`, `src/rtksvr.c:205-220`).
 //! * LD5 There is no limit of `MAXOBS*2` observations (`src/rtksvr.c:715`).
 //! * LD6 There is an event for every epoch, also without a solution. C writes a solution
 //!   only when the status is not `SOLQ_NONE` (`src/rtksvr.c:730-738`), and a null
@@ -94,8 +116,8 @@
 //!
 //! Same as C `rtksvr`, different from `rnx2rtkp`: the inputs are not rounded.
 //!
-//! An epoch that is earlier than the one before (a receiver reset) is solved as it comes,
-//! as C does (`src/rtksvr.c:715-727` has no time check).
+//! An earlier epoch (a receiver reset) is solved when its requested states need no lost
+//! record. Otherwise the session stops. C has no time check (`src/rtksvr.c:715-727`).
 //!
 //! # Example
 //!
@@ -110,17 +132,21 @@
 //! ```
 
 use rtklib2_core::Error;
-use rtklib2_core::ephemeris::Navigation;
+pub use rtklib2_core::ephemeris::LiveNavigationError;
+use rtklib2_core::ephemeris::{LiveNavigation, Navigation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::navmsg::sbas::SbasNav;
-use rtklib2_formats::raw::{RawDecoder, RawEvent};
+use rtklib2_formats::raw::RawEvent;
 pub use rtklib2_formats::ubx::decoder::EARLY_SUBFRAME_LIMIT;
 use rtklib2_formats::ubx::decoder::UbxDecoder;
-use rtklib2_formats::ubx::{Frame, ReaderStats};
+use rtklib2_formats::ubx::{FRAME_OVERHEAD, Frame, FrameReader, MAX_PAYLOAD, ReaderStats};
+
+/// One maximum frame per feed piece; no unbounded caller chunk stays in the reader.
+const FEED_LIMIT: usize = MAX_PAYLOAD + FRAME_OVERHEAD;
 
 /// One result of the session. See the module documentation for the order.
 #[non_exhaustive]
@@ -131,9 +157,9 @@ use rtklib2_formats::ubx::{Frame, ReaderStats};
 )]
 pub enum SessionEvent {
     /// The navigation decoder gave a new ephemeris record of this satellite. The store
-    /// adds it with the rule of [`Navigation::insert`] (GLONASS:
-    /// [`Navigation::insert_glonass`]): a duplicate of a held record is not added. For SBAS
-    /// the event comes when [`SbasNav::push`] gives a new record of message type 9.
+    /// applies the checked rules of [`LiveNavigation`]: duplicates and expired records
+    /// need not remain in the view. For SBAS the event comes when [`SbasNav::push`] gives
+    /// a new record of message type 9.
     Ephemeris {
         /// The satellite of the record.
         satellite: Satellite,
@@ -146,6 +172,11 @@ pub enum SessionEvent {
         time: Time,
         /// The solution, or the reason why the epoch gives none.
         result: Result<Solution, Error>,
+    },
+    /// Terminal navigation failure. Start a new session to resume calculation.
+    Stopped {
+        /// Why calculation stopped. This is separate from ordinary solve errors.
+        error: LiveNavigationError,
     },
 }
 
@@ -169,8 +200,9 @@ pub struct SessionStats {
 /// The live SPP session of a u-blox receiver. See the module documentation.
 #[derive(Debug)]
 pub struct UbxSppSession {
+    reader: FrameReader,
     decoder: UbxDecoder,
-    navigation: Navigation,
+    navigation: LiveNavigation,
     sbas: SbasNav,
     spp: Spp,
 }
@@ -179,8 +211,9 @@ impl UbxSppSession {
     /// A session with an empty store. `options` go to the one [`Spp`] of the session.
     pub fn new(options: SppOptions) -> UbxSppSession {
         UbxSppSession {
+            reader: FrameReader::new(),
             decoder: UbxDecoder::new(),
-            navigation: Navigation::new(Vec::new(), None),
+            navigation: LiveNavigation::new(),
             sbas: SbasNav::new(),
             spp: Spp::new(options),
         }
@@ -189,29 +222,46 @@ impl UbxSppSession {
     /// Appends the events of the frames that are complete now to `out`; `out` is not
     /// cleared. The result does not depend on how the stream is split into pieces.
     pub fn push_bytes(&mut self, bytes: &[u8], out: &mut Vec<SessionEvent>) {
-        let mut raw = Vec::new();
-        self.decoder.push_bytes(bytes, &mut raw);
-        self.apply_raw_events(raw, out);
+        if self.stopped().is_some() {
+            return;
+        }
+        for piece in bytes.chunks(FEED_LIMIT) {
+            self.reader.push(piece);
+            while let Some(frame) = self.reader.next_frame() {
+                self.push_frame(&frame, out);
+                if self.stopped().is_some() {
+                    return;
+                }
+            }
+        }
     }
 
     /// Appends the events of one frame to `out`. For a caller that cuts the frames itself.
     /// The routing is that of [`UbxDecoder::push_frame`].
     pub fn push_frame(&mut self, frame: &Frame, out: &mut Vec<SessionEvent>) {
+        if self.stopped().is_some() {
+            return;
+        }
         let mut raw = Vec::new();
         self.decoder.push_frame(frame, &mut raw);
         self.apply_raw_events(raw, out);
     }
 
-    /// The navigation data received so far.
+    /// Retained navigation data: active records, sorted first records and current SBAS.
     pub fn navigation(&self) -> &Navigation {
-        &self.navigation
+        self.navigation.navigation()
+    }
+
+    /// Terminal failure, if calculation stopped. A new session is required to resume.
+    pub fn stopped(&self) -> Option<LiveNavigationError> {
+        self.navigation.stopped()
     }
 
     /// The counters of the session.
     pub fn stats(&self) -> SessionStats {
         let stats = self.decoder.stats();
         SessionStats {
-            reader: stats.reader,
+            reader: self.reader.stats(),
             bad_messages: stats.bad_messages,
             rawx_without_epoch: stats.rawx_without_epoch,
             dropped_subframes: stats.dropped_subframes,
@@ -223,6 +273,9 @@ impl UbxSppSession {
     /// store, an epoch is solved with the store as it is then.
     fn apply_raw_events(&mut self, raw: Vec<RawEvent>, out: &mut Vec<SessionEvent>) {
         for event in raw {
+            if self.stopped().is_some() {
+                break;
+            }
             match event {
                 RawEvent::Epoch(epoch) => self.solve_epoch(epoch, out),
                 RawEvent::Navigation(event) => self.apply_nav_event(event, out),
@@ -236,42 +289,60 @@ impl UbxSppSession {
     /// Puts the result of a navigation decoder into the store (the one `match` on
     /// [`NavEvent`] of the library outside the decoders).
     fn apply_nav_event(&mut self, event: NavEvent, out: &mut Vec<SessionEvent>) {
-        match event {
+        if self.stopped().is_some() {
+            return;
+        }
+        let result = match event {
             NavEvent::Ephemeris(ephemeris) => {
                 let satellite = ephemeris.satellite;
-                self.navigation.insert(ephemeris);
-                out.push(SessionEvent::Ephemeris { satellite });
-            }
-            NavEvent::Klobuchar(klobuchar) => {
                 self.navigation
-                    .merge(Navigation::new(Vec::new(), Some(klobuchar)));
-                out.push(SessionEvent::Klobuchar);
+                    .insert(ephemeris)
+                    .map(|()| SessionEvent::Ephemeris { satellite })
             }
+            NavEvent::Klobuchar(klobuchar) => self
+                .navigation
+                .set_klobuchar(klobuchar)
+                .map(|()| SessionEvent::Klobuchar),
             NavEvent::GlonassEphemeris(ephemeris) => {
                 let satellite = ephemeris.satellite;
-                self.navigation.insert_glonass(ephemeris);
-                out.push(SessionEvent::Ephemeris { satellite });
+                self.navigation
+                    .insert_glonass(ephemeris)
+                    .map(|()| SessionEvent::Ephemeris { satellite })
             }
             NavEvent::SbasMessage(message) => {
-                if let Some(record) = self.sbas.push(&message) {
-                    self.navigation
-                        .replace_sbas(self.sbas.records().cloned().collect());
-                    out.push(SessionEvent::Ephemeris {
-                        satellite: record.satellite,
-                    });
-                }
+                let Some(satellite) = self.sbas.push(&message).map(|record| record.satellite)
+                else {
+                    return;
+                };
+                self.navigation
+                    .replace_sbas(self.sbas.records().cloned())
+                    .map(|()| SessionEvent::Ephemeris { satellite })
             }
             // `NavEvent` is `#[non_exhaustive]` and lives in another crate, so the match
             // needs this arm. A variant that is added later is ignored until an arm for
             // it is added here.
-            _ => {}
+            _ => return,
+        };
+        match result {
+            Ok(event) => out.push(event),
+            Err(error) => out.push(SessionEvent::Stopped { error }),
         }
     }
 
     /// Solves one epoch with the store and appends the event.
     fn solve_epoch(&mut self, mut epoch: ObsEpoch, out: &mut Vec<SessionEvent>) {
+        if self.stopped().is_some() {
+            return;
+        }
         sort_satellites(&mut epoch);
-        let result = self.spp.solve(&epoch, &self.navigation);
+        if let Err(error) = self
+            .navigation
+            .set_epoch(epoch.time, self.spp.state_satellites(&epoch))
+        {
+            out.push(SessionEvent::Stopped { error });
+            return;
+        }
+        let result = self.spp.solve(&epoch, self.navigation.navigation());
         out.push(SessionEvent::Epoch {
             time: epoch.time,
             result,
@@ -294,7 +365,9 @@ mod tests {
     use rtklib2_core::obs::{SatObs, SignalObs};
     use rtklib2_core::sat::System;
     use rtklib2_core::signal::Code;
+    use rtklib2_formats::raw::RawDecoder;
     use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+    use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
     use rtklib2_formats::ubx::rawx::Rawx;
     use rtklib2_formats::ubx::rxm_raw::RxmRaw;
     use rtklib2_formats::ubx::rxm_sfrb::RxmSfrb;
@@ -597,6 +670,407 @@ mod tests {
         assert_eq!((stats.rxm_raw_without_epoch, stats.bad_messages), (1, 2));
     }
 
+    /// RAWX measurement layout: UBX-22008968 R01, 3.17.6.
+    const RAWX_MEASUREMENT_LEN: usize = 32;
+    const RAWX_NUM_MEAS_AT: usize = 11;
+    const RAWX_VERSION_AT: usize = RAWX_NUM_MEAS_AT + 2;
+    const RAWX_GNSS_AT: usize = RAWX_HEADER_LEN + 20;
+    const RAWX_TRACK_AT: usize = RAWX_HEADER_LEN + 30;
+    /// Made-up finite range, in metres; no accuracy claim.
+    const RANGE_M: f64 = 2.0e7;
+    /// GPS selection window, including margin: `Navigation::select`.
+    const GPS_WINDOW: f64 = 7201.0;
+    /// Fixed candidate limit of `LiveNavigation`.
+    const HISTORY_LIMIT: usize = 64;
+    /// GPS `sigId` values, UBX-22008968 R01, 1.5.4, table 4.
+    const GPS_L1C: u8 = 0;
+    const GPS_L2L: u8 = 3;
+    const GPS_L2S: u8 = 4;
+
+    fn rawx_range_frame(tow: f64, sig_id: u8, valid_range: bool) -> Frame {
+        let mut payload = rawx_frame(TEST_WEEK, tow).payload().to_vec();
+        payload.resize(RAWX_HEADER_LEN + RAWX_MEASUREMENT_LEN, 0);
+        payload[RAWX_NUM_MEAS_AT] = 1;
+        payload[RAWX_VERSION_AT] = 1;
+        payload[RAWX_HEADER_LEN..RAWX_HEADER_LEN + 8].copy_from_slice(&RANGE_M.to_le_bytes());
+        payload[RAWX_GNSS_AT] = GNSS_GPS;
+        payload[RAWX_GNSS_AT + 1] = 1;
+        payload[RAWX_GNSS_AT + 2] = sig_id;
+        payload[RAWX_TRACK_AT] = u8::from(valid_range);
+        Frame::new(Rawx::CLASS, Rawx::ID, payload).unwrap()
+    }
+
+    fn rollback_session(options: SppOptions) -> UbxSppSession {
+        let mut session = UbxSppSession::new(options);
+        let mut record = read_nav_file(testdata("07590920.05n"))
+            .unwrap()
+            .ephemerides()[0]
+            .clone();
+        record.satellite = "G01".parse().unwrap();
+        record.toe = t1() - 1.0;
+        record.toc = record.toe;
+        record.ttr = record.toe;
+        record.iode = 0;
+        let mut events = Vec::new();
+        session.apply_nav_event(NavEvent::Ephemeris(record.clone()), &mut events);
+        record.toe = t1();
+        record.toc = t1();
+        record.ttr = t1();
+        record.iode = 1;
+        session.apply_nav_event(NavEvent::Ephemeris(record), &mut events);
+        assert_eq!(session.stopped(), None);
+        session
+    }
+
+    fn full_session(record: &Ephemeris) -> UbxSppSession {
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        for id in 0..HISTORY_LIMIT {
+            let mut future = record.clone();
+            future.iode = id as i32;
+            let (week, tow) = record.toe.to_gps_week();
+            future.toe = Time::from_gps_week(week + 1, tow + id as f64).unwrap();
+            let (week, tow) = record.ttr.to_gps_week();
+            future.ttr = Time::from_gps_week(week - 1, tow).unwrap();
+            session.apply_nav_event(NavEvent::Ephemeris(future), &mut events);
+        }
+        assert_eq!(session.stopped(), None);
+        session
+    }
+
+    /// Public receiver frames supply the upload; copies with made-up future toes fill capacity.
+    fn capacity_prefix() -> (Vec<Frame>, Ephemeris) {
+        let bytes = std::fs::read(testdata("../raw/ubx_20080526.ubx")).unwrap();
+        let mut reader = FrameReader::new();
+        reader.push(&bytes);
+        let mut decoder = UbxDecoder::new();
+        let mut frames = Vec::new();
+        let mut latest = None;
+        while let Some(frame) = reader.next_frame() {
+            let mut raw = Vec::new();
+            decoder.push_frame(&frame, &mut raw);
+            frames.push(frame);
+            for event in raw {
+                match event {
+                    RawEvent::Epoch(epoch) => latest = Some(epoch.time),
+                    RawEvent::Navigation(NavEvent::Ephemeris(record))
+                        if record.satellite.system() == System::Gps
+                            && latest.is_none_or(|time| record.toe - time >= -GPS_WINDOW) =>
+                    {
+                        return (frames, record);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        panic!("public fixture has a nonexpired GPS upload");
+    }
+
+    fn terminal_paths(
+        prepare: impl Fn() -> UbxSppSession,
+        frames: &[Frame],
+        before_stop: usize,
+        error: LiveNavigationError,
+    ) -> Vec<SessionEvent> {
+        let mut framed = prepare();
+        let mut expected = vec![SessionEvent::Klobuchar];
+        for frame in frames {
+            framed.push_frame(frame, &mut expected);
+        }
+        assert_eq!(expected.first(), Some(&SessionEvent::Klobuchar));
+        assert_eq!(expected.last(), Some(&SessionEvent::Stopped { error }));
+        assert_eq!(
+            expected
+                .iter()
+                .filter(|event| matches!(event, SessionEvent::Stopped { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(framed.stopped(), Some(error));
+        // Independent unchanged decoder sees the complete failing frame, no later one.
+        let mut decoder = UbxDecoder::new();
+        for frame in &frames[..before_stop] {
+            decoder.push_frame(frame, &mut Vec::new());
+        }
+        let decoded = decoder.stats();
+        let mut stats = SessionStats {
+            reader: ReaderStats::default(),
+            bad_messages: decoded.bad_messages,
+            rawx_without_epoch: decoded.rawx_without_epoch,
+            dropped_subframes: decoded.dropped_subframes,
+            rxm_raw_without_epoch: decoded.rxm_raw_without_epoch,
+        };
+        assert_eq!(framed.stats(), stats);
+        stats.reader.frames = before_stop as u64;
+        let bytes: Vec<_> = frames.iter().flat_map(Frame::to_bytes).collect();
+        for piece in PIECE_SIZES.into_iter().chain([bytes.len()]) {
+            let mut session = prepare();
+            let mut events = vec![SessionEvent::Klobuchar];
+            for bytes in bytes.chunks(piece) {
+                session.push_bytes(bytes, &mut events);
+            }
+            assert_eq!(events, expected);
+            assert_eq!(session.stats(), stats);
+            assert_eq!(session.navigation(), framed.navigation());
+            let nav = session.navigation().clone();
+            session.push_bytes(&rawx_frame_bad_length().to_bytes(), &mut events);
+            session.push_frame(&rawx_frame(TEST_WEEK, TEST_TOW), &mut events);
+            assert_eq!(events, expected);
+            assert_eq!(session.stats(), stats);
+            assert_eq!(session.navigation(), &nav);
+        }
+        let mut fresh = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        fresh.push_frame(&rawx_frame(TEST_WEEK, TEST_TOW), &mut events);
+        assert_eq!(fresh.stopped(), None);
+        assert_eq!(events, vec![epoch_event(t1())]);
+        expected
+    }
+
+    #[test]
+    fn terminal_rollback_has_identical_byte_frame_and_chunk_boundaries() {
+        let frames = [
+            rawx_range_frame(TEST_TOW + GPS_WINDOW + 1.0, GPS_L1C, true),
+            rawx_range_frame(TEST_TOW + 0.5, GPS_L1C, true),
+            rawx_frame_bad_length(),
+        ];
+        let events = terminal_paths(
+            || rollback_session(SppOptions::default()),
+            &frames,
+            2,
+            LiveNavigationError::MissingHistory {
+                satellite: "G01".parse().unwrap(),
+            },
+        );
+        // The first one-satellite epoch has no valid state: both records are beyond
+        // the GPS window. SPP keeps the enabled record but uses zero rows
+        // (`spp/position.rs`), so this ordinary error must precede the terminal one.
+        assert_eq!(
+            events,
+            vec![
+                SessionEvent::Klobuchar,
+                SessionEvent::Epoch {
+                    time: t1() + GPS_WINDOW + 1.0,
+                    result: Err(Error::TooFewSatellites { used: 0 }),
+                },
+                SessionEvent::Stopped {
+                    error: LiveNavigationError::MissingHistory {
+                        satellite: "G01".parse().unwrap(),
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn terminal_capacity_has_identical_byte_frame_and_chunk_boundaries() {
+        let (mut frames, record) = capacity_prefix();
+        let before_stop = frames.len();
+        frames.push(rawx_frame_bad_length());
+        terminal_paths(
+            || full_session(&record),
+            &frames,
+            before_stop,
+            LiveNavigationError::HistoryFull {
+                satellite: record.satellite,
+            },
+        );
+    }
+
+    #[test]
+    fn nav_time_without_observations_keeps_uploads_until_capacity() {
+        // Full payload lengths of the `rtklib2_formats::ubx::nav_time` protocol tests.
+        const NAV_SOL_LEN: usize = 52;
+        const NAV_TIMEGPS_LEN: usize = 16;
+        // Time masks and milliseconds per second: src/rcv/ublox.c:562-563,581-582.
+        const NAV_SOL_TIME: u8 = 0x0C;
+        const NAV_TIMEGPS_TIME: u8 = 0x03;
+        const MS_PER_SECOND: f64 = 1e3;
+        let (mut prefix, record) = capacity_prefix();
+        prefix.retain(|frame| {
+            frame.decode::<RxmSfrb>().is_some_and(|message| {
+                message.is_ok_and(|message| message.satellite() == Some(record.satellite))
+            })
+        });
+        assert!(prefix.len() > 2 && prefix.len() < EARLY_SUBFRAME_LIMIT);
+        let (week, tow) = record.toe.to_gps_week();
+        // Made-up time two weeks later: even all prefilled records are old by then.
+        // No observation is supplied, so none may expire from this time alone.
+        let time = Time::from_gps_week(week + 2, tow).unwrap();
+        let retained = full_session(&record).navigation().ephemerides().to_vec();
+        assert_eq!(retained.len(), HISTORY_LIMIT);
+        assert!(retained.iter().all(|held| time - held.toe > GPS_WINDOW));
+        for (class, id, len, flags) in [
+            (NavSol::CLASS, NavSol::ID, NAV_SOL_LEN, NAV_SOL_TIME),
+            (
+                NavTimeGps::CLASS,
+                NavTimeGps::ID,
+                NAV_TIMEGPS_LEN,
+                NAV_TIMEGPS_TIME,
+            ),
+        ] {
+            // C offsets: iTOW U4, fTOW I4, week U2, unused byte, flags at 11
+            // (src/rcv/ublox.c:559-564,578-583). Only time fields are set.
+            let mut payload = Vec::from(((tow * MS_PER_SECOND) as u32).to_le_bytes());
+            payload.extend(0_i32.to_le_bytes());
+            payload.extend(u16::try_from(week + 2).unwrap().to_le_bytes());
+            payload.extend([0, flags]);
+            payload.resize(len, 0);
+            let seed = Frame::new(class, id, payload).unwrap();
+            for at in [1, prefix.len() - 1] {
+                let mut frames = prefix.clone();
+                frames.insert(at, seed.clone());
+                let bytes: Vec<_> = frames.iter().flat_map(Frame::to_bytes).collect();
+                let pieces = PIECE_SIZES.into_iter().chain([bytes.len()]).map(Some);
+                for piece in core::iter::once(None).chain(pieces) {
+                    let mut session = UbxSppSession::new(SppOptions::default());
+                    let mut events = Vec::new();
+                    if let Some(piece) = piece {
+                        for bytes in bytes.chunks(piece) {
+                            session.push_bytes(bytes, &mut events);
+                        }
+                    } else {
+                        for frame in &frames {
+                            session.push_frame(frame, &mut events);
+                        }
+                    }
+                    assert_eq!(session.stopped(), None);
+                    assert_eq!(
+                        session.navigation().ephemerides(),
+                        std::slice::from_ref(&record)
+                    );
+                    assert!(epoch_results(&events).is_empty());
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|event| matches!(
+                                event, SessionEvent::Ephemeris { satellite }
+                                    if *satellite == record.satellite
+                            ))
+                            .count(),
+                        1
+                    );
+                    let mut stats = SessionStats::default();
+                    if piece.is_some() {
+                        stats.reader.frames = frames.len() as u64;
+                    }
+                    assert_eq!(session.stats(), stats);
+                }
+                let before_stop = frames.len();
+                frames.push(rawx_frame_bad_length());
+                let events = terminal_paths(
+                    || full_session(&record),
+                    &frames,
+                    before_stop,
+                    LiveNavigationError::HistoryFull {
+                        satellite: record.satellite,
+                    },
+                );
+                assert!(epoch_results(&events).is_empty());
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| matches!(event, SessionEvent::Ephemeris { .. }))
+                );
+                let mut session = full_session(&record);
+                for frame in &frames {
+                    session.push_frame(frame, &mut Vec::new());
+                }
+                assert_eq!(session.navigation().ephemerides(), retained);
+                assert!(session.navigation().glonass_ephemerides().is_empty());
+                assert!(session.navigation().sbas_ephemerides().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_frame_finishes_decoder_counters_and_skips_later_events() {
+        let (prefix, record) = capacity_prefix();
+        let target = record.satellite;
+        let mut frames: Vec<_> = prefix
+            .into_iter()
+            .filter(|frame| {
+                frame.decode::<RxmSfrb>().is_some_and(|message| {
+                    message.is_ok_and(|message| message.satellite() == Some(target))
+                }) || frame.decode::<Sfrbx>().is_some_and(|message| {
+                    message.is_ok_and(|message| {
+                        message.gnss_id == GNSS_GPS && message.sv_id == target.prn()
+                    })
+                })
+            })
+            .collect();
+        assert!(
+            frames.len() + 1 < EARLY_SUBFRAME_LIMIT,
+            "waiting fixture stays below its queue bound"
+        );
+        // Malformed GPS words wait too. Their decoder error follows the fatal upload.
+        frames.push(sfrbx_frame(0));
+        let (week, tow) = record.toc.to_gps_week();
+        frames.push(rawx_frame(u16::try_from(week).unwrap(), tow));
+        let before_stop = frames.len();
+        frames.push(rawx_frame_bad_length());
+        terminal_paths(
+            || full_session(&record),
+            &frames,
+            before_stop,
+            LiveNavigationError::HistoryFull { satellite: target },
+        );
+        let mut session = full_session(&record);
+        let mut events = Vec::new();
+        for frame in &frames {
+            session.push_frame(frame, &mut events);
+        }
+        assert_eq!(
+            session.stats().bad_messages,
+            1,
+            "failing frame decoded its full queue; tail frame ignored"
+        );
+        assert!(
+            epoch_results(&events).is_empty(),
+            "the first epoch follows the fatal upload in its frame"
+        );
+    }
+
+    #[test]
+    fn rollback_guard_uses_enabled_primary_state_requests() {
+        // UBX GPS signals (1.5.4): 0 L1C; 3 L2L is primary; 4 L2S is extra.
+        for (systems, signal, range, stops) in [
+            (vec![System::Galileo], GPS_L1C, true, false),
+            (vec![System::Gps], GPS_L1C, false, false),
+            (vec![System::Gps], GPS_L2S, true, false),
+            (vec![System::Gps], GPS_L2L, true, true),
+        ] {
+            let mut options = SppOptions::default();
+            options.systems = systems;
+            let mut session = rollback_session(options);
+            let mut events = Vec::new();
+            session.push_frame(
+                &rawx_range_frame(TEST_TOW + GPS_WINDOW + 1.0, GPS_L1C, true),
+                &mut events,
+            );
+            assert_eq!(session.stopped(), None);
+            events.clear();
+            session.push_frame(
+                &rawx_range_frame(TEST_TOW + 0.5, signal, range),
+                &mut events,
+            );
+            assert_eq!(session.stopped().is_some(), stops);
+            if stops {
+                assert!(matches!(
+                    events.as_slice(),
+                    [SessionEvent::Stopped {
+                        error: LiveNavigationError::MissingHistory { .. }
+                    }]
+                ));
+            } else {
+                assert!(matches!(
+                    events.as_slice(),
+                    [SessionEvent::Epoch { result: Err(_), .. }]
+                ));
+            }
+        }
+    }
+
     /// A made-up satellite observation with one signal (the values are not used).
     fn made_up_obs(id: &str) -> SatObs {
         SatObs {
@@ -643,6 +1117,8 @@ mod tests {
         System::Qzss,
         System::BeiDou,
     ];
+    /// Public STR1 fixture: one hour sampled every 30 s, hence 120 epochs.
+    const HOUR_EPOCHS: usize = 120;
 
     fn epoch_results(events: &[SessionEvent]) -> Vec<Result<Solution, Error>> {
         events
@@ -652,6 +1128,73 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Fixed fixture boundary: C skips Galileo toe at or after time, src/ephemeris.c:458.
+    /// Later toe cannot serve this hour. Keep every sorted first and all other systems.
+    /// With `None`, load the full day.
+    fn daily_navigation(
+        nav: &Navigation,
+        options: SppOptions,
+        through: Option<Time>,
+    ) -> (UbxSppSession, Vec<SessionEvent>) {
+        let mut session = UbxSppSession::new(options);
+        let mut events = Vec::new();
+        if let Some(klobuchar) = nav.klobuchar().copied() {
+            session.apply_nav_event(NavEvent::Klobuchar(klobuchar), &mut events);
+        }
+        let mut firsts = std::collections::BTreeSet::new();
+        for record in nav.ephemerides() {
+            let first = firsts.insert(record.satellite);
+            if through.is_none_or(|last| {
+                first || record.satellite.system() != System::Galileo || record.toe <= last
+            }) {
+                session.apply_nav_event(NavEvent::Ephemeris(record.clone()), &mut events);
+            }
+        }
+        for record in nav.glonass_ephemerides() {
+            session.apply_nav_event(NavEvent::GlonassEphemeris(record.clone()), &mut events);
+        }
+        (session, events)
+    }
+
+    #[test]
+    fn full_daily_preload_stops_and_never_resumes_automatically() {
+        let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();
+        assert_eq!(obs.epochs.len(), HOUR_EPOCHS);
+        let nav = read_nav_file(testdata("STR100AUS_R_20263000000_01D_MN.rnx")).unwrap();
+        let mut options = SppOptions::default();
+        options.systems = RUN_5_SYSTEMS.to_vec();
+        let (mut session, mut events) = daily_navigation(&nav, options, None);
+        let error = session
+            .stopped()
+            .expect("full daily preload exceeds candidate capacity");
+        assert!(matches!(error, LiveNavigationError::HistoryFull { .. }));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, SessionEvent::Stopped { .. }))
+                .count(),
+            1
+        );
+        assert!(epoch_results(&events).is_empty());
+        let before = events.clone();
+        let retained = session.navigation().clone();
+        let stats = session.stats();
+        for epoch in obs.epochs {
+            session.solve_epoch(epoch, &mut events);
+        }
+        let frame = rawx_frame(TEST_WEEK, TEST_TOW);
+        session.push_frame(&frame, &mut events);
+        session.push_bytes(&frame.to_bytes(), &mut events);
+        session.apply_nav_event(
+            NavEvent::Klobuchar(rtklib2_core::atmos::Klobuchar::DEFAULT),
+            &mut events,
+        );
+        assert_eq!(events, before);
+        assert_eq!(session.navigation(), &retained);
+        assert_eq!(session.stats(), stats);
+        assert_eq!(session.stopped(), Some(error));
     }
 
     /// A2: the session solves an epoch with reversed satellites as it solves the sorted
@@ -665,19 +1208,14 @@ mod tests {
         let mut options = SppOptions::default();
         options.systems = RUN_5_SYSTEMS.to_vec();
 
-        let mut session = UbxSppSession::new(options.clone());
-        let mut events = Vec::new();
-        // The public navigation file has no Klobuchar values, so the engine uses the
-        // default ones (as C does); the session store gets them only when the file has them.
-        if let Some(klobuchar) = nav.klobuchar().copied() {
-            session.apply_nav_event(NavEvent::Klobuchar(klobuchar), &mut events);
-        }
-        for record in nav.ephemerides() {
-            session.apply_nav_event(NavEvent::Ephemeris(record.clone()), &mut events);
-        }
-        for record in nav.glonass_ephemerides() {
-            session.apply_nav_event(NavEvent::GlonassEphemeris(record.clone()), &mut events);
-        }
+        let last_time = obs.epochs.last().unwrap().time;
+        let (mut session, mut events) = daily_navigation(&nav, options.clone(), Some(last_time));
+        assert_eq!(
+            session.stopped(),
+            None,
+            "navigation fixture fits live history"
+        );
+        let initial_navigation = session.navigation.clone();
         let reversed: Vec<ObsEpoch> = obs
             .epochs
             .iter()
@@ -697,15 +1235,17 @@ mod tests {
         let sorted: Vec<_> = obs
             .epochs
             .iter()
-            .map(|epoch| sorted_spp.solve(epoch, session.navigation()))
+            .map(|epoch| sorted_spp.solve(epoch, &nav))
             .collect();
         let mut reversed_spp = Spp::new(options.clone());
         let unsorted: Vec<_> = reversed
             .iter()
-            .map(|epoch| reversed_spp.solve(epoch, session.navigation()))
+            .map(|epoch| reversed_spp.solve(epoch, &nav))
             .collect();
 
         assert_eq!(from_session.len(), obs.epochs.len());
+        assert_eq!(from_session.len(), HOUR_EPOCHS);
+        assert_eq!(session.stopped(), None);
         assert!(sorted.iter().any(Result::is_ok), "premise: a result Ok");
         assert!(
             sorted != unsorted,
@@ -722,12 +1262,12 @@ mod tests {
                 let mut best = epoch.clone();
                 best.code_selection = None;
                 Spp::new(options.clone())
-                    .solve(&best, session.navigation())
+                    .solve(&best, &nav)
                     .is_ok()
                     .then_some(best)
             })
             .expect("public fields give a standalone best-code solution");
-        let best_result = Spp::new(options.clone()).solve(&source, session.navigation());
+        let best_result = Spp::new(options.clone()).solve(&source, &nav);
         for satellite in &mut source.satellites {
             let system = satellite.satellite.system();
             for signal in &mut satellite.signals {
@@ -741,11 +1281,11 @@ mod tests {
             }
         }
         source.code_selection = Some(rtklib2_core::obs::CodeSelection::decoder_slots());
-        let source_result = Spp::new(options.clone()).solve(&source, session.navigation());
+        let source_result = Spp::new(options.clone()).solve(&source, &nav);
         assert!(source_result.is_err());
         assert!(best_result.is_ok());
         let mut source_session = UbxSppSession::new(options);
-        source_session.navigation = session.navigation().clone();
+        source_session.navigation = initial_navigation;
         events.clear();
         source_session.solve_epoch(source, &mut events);
         assert_eq!(epoch_results(&events), [source_result]);

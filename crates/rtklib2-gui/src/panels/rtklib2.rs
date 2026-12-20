@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::ephemeris::LiveNavigationError;
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
 use rtklib2_formats::ubx::Message;
@@ -36,6 +37,9 @@ const STARTS_TEXT: &str = "rtklib2 SPP is on. It starts when a port is open.";
 
 /// The state text of a solution.
 const SOLUTION_TEXT: &str = "Solution";
+
+/// Existing switch starts a new calculation run; receiver and recording stay active.
+const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
 
 /// The label of the plot and its id.
 const PLOT_TITLE: &str = "rtklib2 minus receiver";
@@ -314,6 +318,21 @@ pub(crate) fn spp_view(spp: &SppModel, switch_on: bool, connected: bool, now: In
         view.klobuchar = Some(format!("Klobuchar: {}", yes_no(spp.store().klobuchar)));
         view.plot = true;
     }
+    if let Some(error) = spp.stopped() {
+        let reason = match error {
+            LiveNavigationError::MissingHistory { .. } => {
+                "epoch needs discarded navigation history"
+            }
+            LiveNavigationError::HistoryFull { .. } => "live navigation history is full",
+            LiveNavigationError::InvalidTime => "invalid observation time",
+            LiveNavigationError::InvalidRecord { .. } => "invalid navigation record",
+            LiveNavigationError::InvalidKlobuchar => "invalid Klobuchar values",
+            _ => "live navigation error",
+        };
+        view.state = format!("Calculation stopped: {reason}. {RESTART_TEXT}");
+        view.plot = false;
+        return view;
+    }
     match spp.newest() {
         None => {
             view.state = if spp.run().is_some() && connected {
@@ -552,6 +571,47 @@ mod tests {
             for debug in ["TooFewSatellites", "BadGeometry", "SingularMatrix"] {
                 assert!(!all.contains(debug), "{all}");
             }
+        }
+    }
+
+    #[test]
+    fn terminal_text_names_the_reason_and_restart_and_hides_current_values() {
+        use rtklib2_stream::session::SessionEvent;
+        let now = Instant::now();
+        let satellite = "G01".parse().unwrap();
+        for (error, reason) in [
+            (
+                LiveNavigationError::MissingHistory { satellite },
+                "epoch needs discarded navigation history",
+            ),
+            (
+                LiveNavigationError::HistoryFull { satellite },
+                "live navigation history is full",
+            ),
+            (LiveNavigationError::InvalidTime, "invalid observation time"),
+            (
+                LiveNavigationError::InvalidRecord { satellite },
+                "invalid navigation record",
+            ),
+            (
+                LiveNavigationError::InvalidKlobuchar,
+                "invalid Klobuchar values",
+            ),
+        ] {
+            let mut model = started();
+            model.on_update(with_store(vec![solved(1.0, ecef(0.0, 0.0, 0.0))], now));
+            model.on_update(with_store(vec![SessionEvent::Stopped { error }], now));
+            let view = spp_view(&model, true, true, now);
+            assert_eq!(
+                view.state,
+                format!("Calculation stopped: {reason}. {RESTART_TEXT}")
+            );
+            assert!(view.rows.is_empty());
+            assert!(!view.plot);
+            assert!(!view.grey);
+            assert!(!view.state.contains("G01"));
+            assert!(!view.state.contains(&format!("{error:?}")));
+            assert_eq!(spp_view(&model, false, true, now).state, OFF_TEXT);
         }
     }
 
