@@ -583,7 +583,7 @@ mod tests {
                 panic!("no epoch");
             };
             assert_eq!(
-                epoch.time.to_calendar(),
+                epoch.time.to_calendar().into_array(),
                 [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
             );
         }
@@ -697,7 +697,7 @@ mod tests {
         let frame = glonass_header(8, TYPE_1009, 79_180_000, 0, 0).frame();
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(
-            epoch.time.to_calendar(),
+            epoch.time.to_calendar().into_array(),
             [2009.0, 12.0, 18.0, 18.0, 59.0, 55.0]
         );
     }
@@ -965,7 +965,7 @@ mod tests {
         );
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(
-            epoch.time.to_calendar(),
+            epoch.time.to_calendar().into_array(),
             [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
         );
         let glo = &epoch.satellites[0];
@@ -1086,7 +1086,7 @@ mod tests {
         // record of the message before (`src/rtcm3.c:666-669` and `673-674`)
         let epoch = epoch_of(&mut decoder, &frame);
         assert_eq!(epoch.satellites.len(), 1);
-        assert_eq!(epoch.time.to_calendar()[5], 56.0);
+        assert_eq!(epoch.time.to_calendar().into_array()[5], 56.0);
     }
 
     /// The satellites of an epoch from several messages: the first message has the flag

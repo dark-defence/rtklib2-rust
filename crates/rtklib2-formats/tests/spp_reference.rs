@@ -85,7 +85,7 @@ fn reference_run_agrees_with_the_c_program() {
             point_error.gdop
         );
         largest_gdop = largest_gdop.max(difference);
-        let calendar = epochs[*index].time.to_calendar();
+        let calendar = epochs[*index].time.to_calendar().into_array();
         let seconds = calendar[3] * 3600.0 + calendar[4] * 60.0 + calendar[5];
         let time_difference = (seconds - trace_seconds(&point_error.time)).abs();
         assert!(

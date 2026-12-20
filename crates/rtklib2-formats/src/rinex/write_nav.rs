@@ -524,12 +524,12 @@ fn write_record_start(
             out,
             "{:<3} {:04.0} {:02.0} {:02.0} {:02.0} {:02.0} {:02.SECOND_DECIMALS_V3$}",
             rinex_satellite_id(satellite),
-            epoch[0],
-            epoch[1],
-            epoch[2],
-            epoch[3],
-            epoch[4],
-            epoch[5]
+            epoch.year(),
+            epoch.month(),
+            epoch.day(),
+            epoch.hour(),
+            epoch.minute(),
+            epoch.second()
         )?;
         Ok(SEPARATOR_V3)
     } else {
@@ -543,12 +543,12 @@ fn write_record_start(
             out,
             "{:2} {:02} {:02.0} {:02.0} {:02.0} {:02.0} {:04.SECOND_DECIMALS_V2$}",
             number,
-            (epoch[0] as i64) % YEAR_MODULUS,
-            epoch[1],
-            epoch[2],
-            epoch[3],
-            epoch[4],
-            epoch[5]
+            (epoch.year() as i64) % YEAR_MODULUS,
+            epoch.month(),
+            epoch.day(),
+            epoch.hour(),
+            epoch.minute(),
+            epoch.second()
         )?;
         Ok(SEPARATOR_V2)
     }

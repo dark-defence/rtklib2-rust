@@ -93,7 +93,7 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::convert::options::InputFormat;
 use rtklib2_formats::convert::scan::scan;
@@ -211,7 +211,7 @@ fn file_reference_time(path: &Path) -> Option<Time> {
     .ok()?;
     let utc = Time::from_parts(seconds, 0.0).ok()?;
     // Validate calendar range too: C epoch2time accepts 1970..2099.
-    let utc = Time::from_calendar(CalendarFields::from_raw(utc.to_calendar())).ok()?;
+    let utc = Time::from_calendar(utc.to_calendar()).ok()?;
     let time = utc.utc_to_gps();
     (time.secs() != 0).then_some(time)
 }
@@ -474,6 +474,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rtklib2_core::time::CalendarFields;
 
     fn time(calendar: [f64; 6]) -> Time {
         Time::from_calendar(CalendarFields::from_raw(calendar)).unwrap()

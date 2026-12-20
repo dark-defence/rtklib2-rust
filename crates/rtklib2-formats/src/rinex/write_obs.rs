@@ -779,7 +779,7 @@ pub(crate) fn write_obs_station_event(
 /// carry test, as `time2epoch`, but a second that prints as `60.0000000` goes to the next
 /// minute (known difference KD-TX1 of [`Time::to_calendar_for_text`]).
 fn write_time_line(out: &mut impl Write, time: Time, label: &str) -> Result<(), Error> {
-    let ep = time.to_calendar_for_text(TIME_LINE_DECIMALS);
+    let ep = time.to_calendar_for_text(TIME_LINE_DECIMALS).into_array();
     write!(
         out,
         "  {:04.0}    {:02.0}    {:02.0}    {:02.0}    {:02.0}   {:010.TIME_LINE_DECIMALS$}     {TIME_SYSTEM:<12}",
@@ -1075,7 +1075,8 @@ fn write_time_mark(
     if diff.abs() > MARK_LIMIT_S {
         return Ok(());
     }
-    let [year, month, day, hour, minute, second] = time.to_calendar_for_text(EPOCH_DECIMALS);
+    let [year, month, day, hour, minute, second] =
+        time.to_calendar_for_text(EPOCH_DECIMALS).into_array();
     let count = u8::from(!valid);
     if version <= VERSION_2_LAST {
         if diff < 0.0 {

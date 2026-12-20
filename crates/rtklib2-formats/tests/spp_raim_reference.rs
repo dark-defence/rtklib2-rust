@@ -108,7 +108,7 @@ fn run(raim: bool, epochs: &[ObsEpoch]) -> Vec<Result<Solution, Error>> {
 
 /// Time of day (s) of the observation time of an epoch.
 fn epoch_seconds(epoch: &ObsEpoch) -> f64 {
-    let calendar = epoch.time.to_calendar();
+    let calendar = epoch.time.to_calendar().into_array();
     calendar[3] * 3600.0 + calendar[4] * 60.0 + calendar[5]
 }
 

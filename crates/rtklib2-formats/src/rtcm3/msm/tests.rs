@@ -249,7 +249,7 @@ fn glonass_time_of_day_is_completed_from_the_decoder() {
         .decode_msm_head(&payload.frame(), System::Glonass)
         .unwrap();
     assert_eq!(
-        decoder.time().unwrap().to_calendar(),
+        decoder.time().unwrap().to_calendar().into_array(),
         [2009.0, 12.0, 18.0, 23.0, 6.0, 55.0]
     );
 }

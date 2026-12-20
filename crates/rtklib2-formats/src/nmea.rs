@@ -14,7 +14,7 @@
 //!   `height - separation`, as in C, so with `None` it is the ellipsoidal height and the
 //!   separation field is `0.000`.
 //! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer (`gpst2utc`). Here the
-//!   caller gives UTC as a calendar array ([`GgaFix::utc`]). With `rtklib2-core` use
+//!   caller gives UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
 //!   `Time::gps_to_utc` and `Time::to_calendar`.
 //! - KD-R37-3, unit of the arc seconds. C takes the unit `pow(0.1, 7)` of the last digit
 //!   (`src/rtkcmn.c:2091`); here it is the constant `1e-7`. The two values can differ in the
@@ -38,6 +38,7 @@
 use alloc::format;
 use alloc::string::String;
 use rtklib2_core::spp::SolutionStatus;
+use rtklib2_core::time::CalendarFields;
 
 /// Talker id of the sentence. C: `NMEA_TID`, `src/solution.c:83`.
 const TALKER: &str = "GP";
@@ -58,7 +59,7 @@ const SECOND_CARRY: f64 = 0.995;
 
 /// Margin of the carry test (s): 2^-47. C tests the fraction of `gtime_t`
 /// (`src/solution.c:1365`); the port gets a calendar second. `Time::to_calendar` adds the
-/// fraction to the whole seconds (`crates/rtklib2-core/src/time.rs:325`), and that sum is
+/// fraction to the whole seconds (C `time2epoch`, `src/rtkcmn.c:1657`), and that sum is
 /// rounded to the nearest `f64`: for a second below 64 the step of `f64` is at most 2^-47, so the
 /// fraction changes by at most 2^-48. A fraction of C that is 0.995 or more thus comes back as
 /// 0.995 minus 2^-48 or more, and the margin of 2^-47 holds twice that. Known difference
@@ -83,10 +84,10 @@ const MINUTE_DECIMALS: usize = 7;
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct GgaFix {
-    /// UTC as a calendar array: year, month, day, hour, minute, second (the second with its
+    /// UTC calendar fields: year, month, day, hour, minute, second (the second with its
     /// fraction). The sentence prints hour, minute and second. A second of 59.995 or more
     /// goes to the next minute, as in C (`src/solution.c:1365`).
-    pub utc: [f64; 6],
+    pub utc: CalendarFields,
     /// Geodetic latitude (deg), positive north.
     pub latitude: f64,
     /// Geodetic longitude (deg), positive east.
@@ -112,7 +113,7 @@ impl GgaFix {
     /// Makes a fix with `geoid_separation`, `hdop` and `age` `None` and `station` 0. Set
     /// these fields by assignment.
     pub fn new(
-        utc: [f64; 6],
+        utc: CalendarFields,
         latitude: f64,
         longitude: f64,
         height: f64,
@@ -187,11 +188,11 @@ fn degrees_minutes(angle: f64) -> (f64, f64) {
 /// `time2epoch`, so a carry from 59 s goes through the minute and the hour. The day is not
 /// printed, so a carry from 24 h gives hour 0. The carry test has a margin (known difference
 /// KD-R37-5).
-fn clock(utc: &[f64; 6]) -> (u64, u64, f64) {
-    let mut hour = utc[3] as u64;
-    let mut minute = utc[4] as u64;
-    let mut whole = utc[5] as u64;
-    let mut fraction = utc[5] - whole as f64;
+fn clock(utc: &CalendarFields) -> (u64, u64, f64) {
+    let mut hour = utc.hour() as u64;
+    let mut minute = utc.minute() as u64;
+    let mut whole = utc.second() as u64;
+    let mut fraction = utc.second() - whole as f64;
     if fraction >= SECOND_CARRY - SECOND_CARRY_MARGIN {
         whole += 1;
         fraction = 0.0;
@@ -227,8 +228,10 @@ fn finish(body: &str) -> String {
 ///
 /// ```
 /// use rtklib2_formats::nmea::{GgaFix, gga};
+/// use rtklib2_core::time::CalendarFields;
 ///
-/// let mut fix = GgaFix::new([2005.0, 4.0, 1.0, 23.0, 59.0, 47.0], 35.1608, 139.6138, 34.0, 1, 7);
+/// let utc = CalendarFields::from_raw([2005.0, 4.0, 1.0, 23.0, 59.0, 47.0]);
+/// let mut fix = GgaFix::new(utc, 35.1608, 139.6138, 34.0, 1, 7);
 /// fix.age = Some(1.5);
 /// let text = gga(&fix);
 /// assert!(text.starts_with("$GPGGA,235947.00,"));
@@ -269,7 +272,7 @@ mod tests {
 
     fn fix(utc_second: f64) -> GgaFix {
         GgaFix::new(
-            [2005.0, 4.0, 1.0, 12.0, 59.0, utc_second],
+            CalendarFields::from_raw([2005.0, 4.0, 1.0, 12.0, 59.0, utc_second]),
             35.0,
             139.0,
             10.0,
@@ -310,7 +313,9 @@ mod tests {
         assert_eq!(time_field(&edge), "130000.00");
         // A carry goes through the day end: the hour is 0.
         let mut late = fix(59.996);
-        late.utc[3] = 23.0;
+        let mut utc = late.utc.into_array();
+        utc[3] = 23.0;
+        late.utc = CalendarFields::from_raw(utc);
         assert_eq!(time_field(&gga(&late)), "000000.00");
         // A fraction of 0.995 inside a minute goes to the next second.
         let middle = gga(&fix(30.996));
@@ -352,7 +357,7 @@ mod tests {
     fn minute_and_degree_carry() {
         let almost_degree = 10.0 + 59.0 / 60.0 + 59.999_999_96 / 3600.0;
         let text = gga(&GgaFix::new(
-            [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
+            CalendarFields::from_raw([2005.0, 4.0, 1.0, 0.0, 0.0, 0.0]),
             almost_degree,
             0.0,
             0.0,
@@ -369,7 +374,7 @@ mod tests {
     fn minute_that_prints_as_60_goes_to_the_degree() {
         let text_of = |lat: f64, lon: f64| {
             gga(&GgaFix::new(
-                [2005.0, 4.0, 1.0, 0.0, 0.0, 0.0],
+                CalendarFields::from_raw([2005.0, 4.0, 1.0, 0.0, 0.0, 0.0]),
                 lat,
                 lon,
                 0.0,

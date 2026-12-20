@@ -389,10 +389,10 @@ impl Rtcm3Encoder {
         // Time of frame within the day (UTC(SU) = UTC + 3 h) and the day number `NT`.
         let frame_time = eph.tof.gps_to_utc() + GLONASS_AHEAD_UTC_S;
         let ep = frame_time.to_calendar();
-        let tk_s = r.round(ep[5] / TK_SECONDS_UNIT)?;
+        let tk_s = r.round(ep.second() / TK_SECONDS_UNIT)?;
         // Day number since January 1 of the leap year (`src/rtcm3e.c:909-912`).
-        let leap_year =
-            floor_i64(ep[0] / LEAP_CYCLE_YEARS).ok_or_else(|| r.error())? as f64 * LEAP_CYCLE_YEARS;
+        let leap_year = floor_i64(ep.year() / LEAP_CYCLE_YEARS).ok_or_else(|| r.error())? as f64
+            * LEAP_CYCLE_YEARS;
         // C `epoch2time` gives the time 0 (1970-01-01 00:00:00) for a year outside 1970 to
         // 2099 (`src/rtkcmn.c:1626`): `NT` of a frame time in 1970, 1971 or from 2100 on
         // counts from 1970. `Time::from_parts(0, 0.0)` is `Ok`.
@@ -406,7 +406,9 @@ impl Rtcm3Encoder {
             .ok_or_else(|| r.error())?;
         // Index of the time interval within the day (`src/rtcm3e.c:915-917`).
         let ep_toe = (eph.toe.gps_to_utc() + GLONASS_AHEAD_UTC_S).to_calendar();
-        let tb = r.round((ep_toe[3] * HOUR_S + ep_toe[4] * MINUTE_S + ep_toe[5]) / TB_UNIT_S)?;
+        let tb = r.round(
+            (ep_toe.hour() * HOUR_S + ep_toe.minute() * MINUTE_S + ep_toe.second()) / TB_UNIT_S,
+        )?;
         let mut pos = [0; 3];
         let mut vel = [0; 3];
         let mut acc = [0; 3];
@@ -425,8 +427,8 @@ impl Rtcm3Encoder {
         writer.unsigned(1, (eph.svh >> 1) & 1);
         writer.unsigned(1, (eph.svh >> 2) & 1);
         writer.unsigned(2, (flags >> 2) & 3);
-        writer.unsigned(5, ep[3] as u32);
-        writer.unsigned(6, ep[4] as u32);
+        writer.unsigned(5, ep.hour() as u32);
+        writer.unsigned(6, ep.minute() as u32);
         writer.unsigned(1, tk_s as u32);
         writer.unsigned(1, eph.svh & 1);
         writer.unsigned(1, (flags >> 4) & 1);

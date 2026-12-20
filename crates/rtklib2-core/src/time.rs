@@ -372,7 +372,7 @@ impl TryFrom<[f64; 6]> for CalendarFields {
 ///
 /// let t = Time::from_calendar(CalendarFields::from_raw([2004.0, 2.0, 28.0, 23.0, 59.0, 59.0]))?;
 /// let later = t + 2.0;
-/// assert_eq!(later.to_calendar(), [2004.0, 2.0, 29.0, 0.0, 0.0, 1.0]);
+/// assert_eq!(later.to_calendar().into_array(), [2004.0, 2.0, 29.0, 0.0, 0.0, 1.0]);
 /// assert_eq!(later - t, 2.0);
 /// assert_eq!(later.format(3), "2004/02/29 00:00:01.000");
 /// # Ok::<(), rtklib2_core::Error>(())
@@ -420,7 +420,8 @@ impl Time {
         })
     }
 
-    /// Converts the time to a calendar time `[year, month, day, hour, minute, second]`.
+    /// Converts time to calendar fields in the same time scale, without validation.
+    /// Output may lie outside checked ranges or have a second of 60 or NaN.
     ///
     /// C: `time2epoch`, `src/rtkcmn.c:1642`. Correct for 1970 to 2099.
     ///
@@ -428,7 +429,7 @@ impl Time {
     /// time before 1970 gives a wrong date there. This function uses floor division
     /// and gives the true date of the proleptic Gregorian calendar (the year is
     /// right while the leap rule of 1901-2099 holds).
-    pub fn to_calendar(self) -> [f64; 6] {
+    pub fn to_calendar(self) -> CalendarFields {
         // leap year if year%4==0 in 1901-2099
         let days = self.secs.div_euclid(SECS_PER_DAY);
         let sec = self.secs.rem_euclid(SECS_PER_DAY);
@@ -445,7 +446,7 @@ impl Time {
         let mon = mon as i64;
         let months = i64::from(MONTHS_PER_YEAR);
         let first = i64::from(FIRST_NUMBER);
-        [
+        CalendarFields::from_raw([
             (i64::from(BASE_YEAR)
                 + days.div_euclid(DAYS_PER_4_YEARS) * i64::from(YEARS_PER_LEAP_CYCLE)
                 + mon / months) as f64,
@@ -454,7 +455,7 @@ impl Time {
             (sec / SECS_PER_HOUR) as f64,
             (sec % SECS_PER_HOUR / SECS_PER_MIN) as f64,
             (sec % SECS_PER_MIN) as f64 + self.frac,
-        ]
+        ])
     }
 
     /// Converts a GPS week number and the time of week (s) to a time.
@@ -498,7 +499,7 @@ impl Time {
     /// use rtklib2_core::time::Time;
     ///
     /// let t = Time::from_bdt_week(0, 0.0)?;
-    /// assert_eq!(t.to_calendar(), [2006.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    /// assert_eq!(t.to_calendar().into_array(), [2006.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
     pub fn from_bdt_week(week: i32, sow: f64) -> Result<Time, Error> {
@@ -617,7 +618,7 @@ impl Time {
     /// use rtklib2_core::time::{CalendarFields, Time};
     ///
     /// let gps = Time::from_calendar(CalendarFields::from_raw([2017.0, 1.0, 1.0, 0.0, 0.0, 18.0]))?;
-    /// assert_eq!(gps.gps_to_utc().to_calendar(), [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    /// assert_eq!(gps.gps_to_utc().to_calendar().into_array(), [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
     pub fn gps_to_utc(self) -> Time {
@@ -692,8 +693,15 @@ impl Time {
     /// ```
     pub fn day_of_year(self) -> f64 {
         let ep = self.to_calendar();
-        let start = Time::from_calendar(CalendarFields::from_raw([ep[0], 1.0, 1.0, 0.0, 0.0, 0.0]))
-            .unwrap_or(Time { secs: 0, frac: 0.0 });
+        let start = Time::from_calendar(CalendarFields::from_raw([
+            ep.year(),
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+        ]))
+        .unwrap_or(Time { secs: 0, frac: 0.0 });
         (self - start) / SECS_PER_DAY as f64 + 1.0
     }
 
@@ -719,15 +727,15 @@ impl Time {
     /// use rtklib2_core::time::{CalendarFields, Time};
     ///
     /// let time = Time::from_calendar(CalendarFields::from_raw([2026.0, 12.0, 31.0, 23.0, 59.0, 59.5]))?;
-    /// assert_eq!(time.to_calendar()[5], 59.5);
-    /// assert_eq!(time.to_calendar_for_text(0), [2027.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
-    /// assert_eq!(time.to_calendar_for_text(1)[5], 59.5);
+    /// assert_eq!(time.to_calendar().second(), 59.5);
+    /// assert_eq!(time.to_calendar_for_text(0).into_array(), [2027.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+    /// assert_eq!(time.to_calendar_for_text(1).second(), 59.5);
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
-    pub fn to_calendar_for_text(self, decimals: usize) -> [f64; 6] {
+    pub fn to_calendar_for_text(self, decimals: usize) -> CalendarFields {
         let ep = self.to_calendar();
         let n = decimals.min(MAX_SECOND_CHECK_DECIMALS);
-        let printed = format!("{:.n$}", ep[5]);
+        let printed = format!("{:.n$}", ep.second());
         if printed
             .parse::<f64>()
             .is_ok_and(|second| second >= SECS_PER_MIN as f64)
@@ -755,7 +763,7 @@ impl Time {
             t.secs = t.secs.saturating_add(1);
             t.frac = 0.0;
         }
-        let ep = t.to_calendar_for_text(n);
+        let ep = t.to_calendar_for_text(n).into_array();
         let width = if n == 0 {
             SEC_INT_DIGITS
         } else {

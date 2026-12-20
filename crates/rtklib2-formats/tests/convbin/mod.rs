@@ -2360,7 +2360,7 @@ pub fn c_round_nav(value: f64, n: i32) -> f64 {
 /// seconds as `%010.7f` (`src/rinex.c:2513`), then `str2time` (`src/rtkcmn.c:1600-1613`).
 /// `None` when the calendar does not give a time.
 pub fn round_epoch_time(t: Time) -> Option<Time> {
-    let mut calendar = t.to_calendar();
+    let mut calendar = t.to_calendar().into_array();
     let decimals = i32::try_from(SECOND_DECIMALS).ok()?;
     if 1.0 - t.frac() < 0.5 / 10f64.powi(decimals) {
         calendar[5] = t.secs().rem_euclid(SECS_PER_MIN) as f64 + 1.0;
@@ -2380,7 +2380,7 @@ pub fn round_obs_value(value: f64) -> f64 {
 /// back: the calendar of `time2epoch` (`src/rinex.c:2794`), the seconds as `%04.1f`
 /// (`src/rinex.c:2808`), then `str2time` (`read_back_calendar`).
 fn round_toc(toc: Time) -> Option<Time> {
-    read_back_calendar(toc.to_calendar(), TOC_DECIMALS)
+    read_back_calendar(toc.to_calendar().into_array(), TOC_DECIMALS)
 }
 
 /// The GPS ephemeris as the 2.11 navigation file prints it (`outrnxnavb`,

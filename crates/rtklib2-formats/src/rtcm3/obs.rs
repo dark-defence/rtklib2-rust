@@ -459,7 +459,7 @@ mod tests {
             let mut decoder = Rtcm3Decoder::new();
             decoder.set_time(Time::from_calendar(CalendarFields::from_raw(start)).unwrap());
             decoder.adjday_glot(tod, 1012).unwrap();
-            assert_eq!(decoder.time().unwrap().to_calendar(), expected);
+            assert_eq!(decoder.time().unwrap().to_calendar().into_array(), expected);
         }
     }
 

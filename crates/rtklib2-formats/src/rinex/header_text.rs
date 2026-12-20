@@ -182,6 +182,11 @@ pub fn run_date_text(time: Time) -> String {
     let ep = whole.to_calendar();
     format!(
         "{:04.0}{:02.0}{:02.0} {:02.0}{:02.0}{:02.0} {RUN_DATE_ZONE}",
-        ep[0], ep[1], ep[2], ep[3], ep[4], ep[5]
+        ep.year(),
+        ep.month(),
+        ep.day(),
+        ep.hour(),
+        ep.minute(),
+        ep.second()
     )
 }

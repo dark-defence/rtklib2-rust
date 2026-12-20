@@ -45,7 +45,12 @@ pub(crate) fn default_file_name(time: Time) -> String {
     let calendar = time.to_calendar();
     format!(
         "{FILE_NAME_PREFIX}{:04.0}{:02.0}{:02.0}_{:02.0}{:02.0}{:02.0}{FILE_NAME_EXTENSION}",
-        calendar[0], calendar[1], calendar[2], calendar[3], calendar[4], calendar[5]
+        calendar.year(),
+        calendar.month(),
+        calendar.day(),
+        calendar.hour(),
+        calendar.minute(),
+        calendar.second()
     )
 }
 
