@@ -41,6 +41,112 @@ fn cal(ep: [f64; 6]) -> Time {
     Time::from_calendar(ep).unwrap()
 }
 
+/// Checked API bounds, with month ends worked out from Gregorian calendar rules.
+#[test]
+fn calendar_fields_checked_dates_and_clocks() {
+    for (year, month, day) in [
+        (1970, 1, 1),
+        (2099, 12, 31),
+        (2000, 2, 29),
+        (2001, 2, 28),
+        (2001, 4, 30),
+        (2001, 1, 31),
+    ] {
+        for (hour, minute, second) in [(0, 0, -0.0), (23, 59, 60.0_f64.next_down())] {
+            let fields = CalendarFields::try_new(year, month, day, hour, minute, second).unwrap();
+            assert_eq!(
+                fields.into_array().map(f64::to_bits),
+                [
+                    f64::from(year),
+                    f64::from(month),
+                    f64::from(day),
+                    f64::from(hour),
+                    f64::from(minute),
+                    second,
+                ]
+                .map(f64::to_bits)
+            );
+        }
+    }
+    for (year, month, day, hour, minute, second) in [
+        (1969, 1, 1, 0, 0, 0.0),
+        (2100, 2, 28, 0, 0, 0.0),
+        (i32::MIN, 1, 1, 0, 0, 0.0),
+        (i32::MAX, 1, 1, 0, 0, 0.0),
+        (2000, 0, 1, 0, 0, 0.0),
+        (2000, 13, 1, 0, 0, 0.0),
+        (2000, u8::MAX, 1, 0, 0, 0.0),
+        (2000, 1, 0, 0, 0, 0.0),
+        (2000, 2, 30, 0, 0, 0.0),
+        (2001, 2, 29, 0, 0, 0.0),
+        (2001, 4, 31, 0, 0, 0.0),
+        (2001, 1, 32, 0, 0, 0.0),
+        (2000, 1, u8::MAX, 0, 0, 0.0),
+        (2000, 1, 1, 24, 0, 0.0),
+        (2000, 1, 1, u8::MAX, 0, 0.0),
+        (2000, 1, 1, 0, 60, 0.0),
+        (2000, 1, 1, 0, u8::MAX, 0.0),
+        (2000, 1, 1, 0, 0, -0.25),
+        (2000, 1, 1, 0, 0, 0.0_f64.next_down()),
+        (2000, 1, 1, 0, 0, 60.0),
+        (2000, 1, 1, 0, 0, f64::NAN),
+        (2000, 1, 1, 0, 0, f64::INFINITY),
+        (2000, 1, 1, 0, 0, f64::NEG_INFINITY),
+    ] {
+        assert_eq!(
+            CalendarFields::try_new(year, month, day, hour, minute, second),
+            Err(Error::InvalidTime)
+        );
+    }
+}
+
+/// Array fields must be integral and in bounds before casts; accepted bits stay exact.
+#[test]
+fn calendar_fields_checked_array() {
+    let zero = [2000.0, 2.0, 29.0, -0.0, -0.0, -0.0];
+    assert_eq!(
+        CalendarFields::try_from(zero)
+            .unwrap()
+            .into_array()
+            .map(f64::to_bits),
+        zero.map(f64::to_bits)
+    );
+    let first = [1970.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+    let last = [2099.0, 12.0, 31.0, 23.0, 59.0, 60.0_f64.next_down()];
+    for valid in [first, last] {
+        assert_eq!(CalendarFields::try_from(valid).unwrap().into_array(), valid);
+    }
+    for index in 0..6 {
+        for value in [
+            first[index].next_down(),
+            if index < 5 { last[index] + 1.0 } else { 60.0 },
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            -f64::MAX,
+        ] {
+            let mut fields = first;
+            fields[index] = value;
+            assert_eq!(CalendarFields::try_from(fields), Err(Error::InvalidTime));
+        }
+        if index < 5 {
+            let mut fields = first;
+            fields[index] += 0.5;
+            assert_eq!(CalendarFields::try_from(fields), Err(Error::InvalidTime));
+        }
+    }
+    let invalid_date = [2001.0, 2.0, 29.0, 0.0, 0.0, 0.0];
+    assert_eq!(
+        CalendarFields::try_from(invalid_date),
+        Err(Error::InvalidTime)
+    );
+    assert_eq!(
+        CalendarFields::from_raw(invalid_date).into_array(),
+        invalid_date
+    );
+}
+
 // Source of all expected values: reference/RTKLIB-EX/test/utest/t_time.c,
 // function and line numbers in the comments.
 
