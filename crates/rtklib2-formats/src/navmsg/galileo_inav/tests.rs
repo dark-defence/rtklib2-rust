@@ -898,9 +898,10 @@ fn stores_word4(page: &[u32; WORDS_PER_PAGE]) -> bool {
     decoder.push(sat, &pages[5]).is_some()
 }
 
-/// The same for a word 6, whose fields no record uses (KE3): a flipped bit that is not
-/// found by a check cannot change anything else. The decoder has the words 1 to 5; the
-/// word 5 after the page under test gives an event only when that word 6 was stored.
+/// The same for a word 6, whose fields no record uses (KE3 of
+/// `crate::navmsg::galileo_inav`): a flipped bit that is not found by a check cannot
+/// change anything else. The decoder has the words 1 to 5; the word 5 after the page
+/// under test gives an event only when that word 6 was stored.
 fn stores_word6(page: &[u32; WORDS_PER_PAGE]) -> bool {
     let raw = raw_b();
     let sat = galileo(5);
