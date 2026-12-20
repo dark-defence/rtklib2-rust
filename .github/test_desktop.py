@@ -18,6 +18,17 @@ import desktop
 
 
 class ArchiveTests(unittest.TestCase):
+    @staticmethod
+    def distribution_inputs(target):
+        suffix = ".exe" if desktop.TARGETS[target] == "zip" else ""
+        return (dict(head="a" * 40, compiler="fixture"), {"notices/terms.txt": b"terms"},
+                {"rtklib2" + suffix: b"cli", "rtklib2-gui" + suffix: b"gui"})
+
+    @staticmethod
+    def checksum_bytes(archive):
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest().encode("ascii")
+        return digest + b"  " + archive.name.encode("ascii") + b"\n"
+
     def test_bad_zip_members_and_duplicate(self):
         with tempfile.TemporaryDirectory() as folder:
             archive = Path(folder) / "bad.zip"
@@ -36,20 +47,71 @@ class ArchiveTests(unittest.TestCase):
                 desktop.read_archive(archive, {"LICENSE": b"terms"}, {"LICENSE": 0o644})
 
     def test_complete_distribution_files(self):
-        report = dict(head="a" * 40, compiler="fixture")
-        notices = {"notices/terms.txt": b"terms"}
         with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.check_startup", return_value=["fixture"]):
-            for target, extension in desktop.TARGETS.items():
-                suffix = ".exe" if extension == "zip" else ""
-                programs = {"rtklib2" + suffix: b"cli", "rtklib2-gui" + suffix: b"gui"}
+            for target in desktop.TARGETS:
+                report, notices, programs = self.distribution_inputs(target)
                 output = Path(folder) / target
                 result = desktop.distribute(output, target, report, notices, programs)
                 self.assertEqual(len(list(output.iterdir())), 3)
                 archive = output / desktop.archive_name(target)
                 self.assertEqual(result["archive"]["sha256"], desktop.sha256(archive.read_bytes()))
+                self.assertEqual((output / (archive.name + ".sha256")).read_bytes(), self.checksum_bytes(archive))
                 self.assertEqual(result["retention_days"], 1)
                 with self.assertRaisesRegex(ValueError, "missing archive notices"):
                     desktop.distribute(output, target, report, {}, programs)
+
+    def test_windows_sidecar_ignores_text_newlines(self):
+        original_open = Path.open
+        with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.check_startup", return_value=["fixture"]):
+            for target, extension in desktop.TARGETS.items():
+                if extension != "zip":
+                    continue
+                with self.subTest(target=target):
+                    output = Path(folder) / target
+                    archive = output / desktop.archive_name(target)
+                    sidecar = output / (archive.name + ".sha256")
+
+                    def windows_text_open(file, mode="r", *args, **kwargs):
+                        if file == sidecar and mode == "w" and kwargs.get("newline") is None:
+                            kwargs["newline"] = "\r\n"
+                        return original_open(file, mode, *args, **kwargs)
+
+                    with mock.patch.object(Path, "open", windows_text_open):
+                        desktop.distribute(output, target, *self.distribution_inputs(target))
+                    self.assertEqual(sidecar.read_bytes(), self.checksum_bytes(archive))
+
+    def test_bad_written_sidecar_blocks_distribution(self):
+        changes = {
+            "empty": lambda data: b"",
+            "missing-byte": lambda data: data[1:],
+            "extra-byte": lambda data: data + b"x",
+            "wrong-digest": lambda data: (b"0" if data[:1] != b"0" else b"1") + data[1:],
+            "wrong-name": lambda data: data.replace(b"rtklib2-", b"rtklib3-", 1),
+            "crlf": lambda data: data[:-1] + b"\r\n",
+            "missing-lf": lambda data: data[:-1],
+            "extra-lf": lambda data: data + b"\n",
+            "one-space": lambda data: data.replace(b"  ", b" ", 1),
+        }
+        original_write = Path.write_bytes
+        with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.check_startup", return_value=["fixture"]):
+            for target in desktop.TARGETS:
+                for fault, change in changes.items():
+                    with self.subTest(target=target, fault=fault):
+                        output = Path(folder) / (target + "-" + fault)
+                        archive = output / desktop.archive_name(target)
+                        sidecar = output / (archive.name + ".sha256")
+
+                        def corrupt_write(file, data):
+                            if file == sidecar:
+                                self.assertEqual(data, self.checksum_bytes(archive))
+                                data = change(data)
+                            return original_write(file, data)
+
+                        with mock.patch.object(Path, "write_bytes", corrupt_write), \
+                                self.assertRaisesRegex(ValueError, "archive checksum bytes differ"):
+                            desktop.distribute(output, target, *self.distribution_inputs(target))
+                        self.assertEqual(sidecar.read_bytes(), change(self.checksum_bytes(archive)))
+                        self.assertFalse((output / "verification.json").exists())
 
     def test_six_formats_and_modes(self):
         with tempfile.TemporaryDirectory() as folder:

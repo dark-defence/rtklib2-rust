@@ -763,7 +763,10 @@ def distribute(output, target, report, notices, programs):
             destination.chmod(modes[name])
         startup = check_startup(folder / prefix, target)
     digest = sha256(regular_bytes(file))
-    (output / (file.name + ".sha256")).write_text(f"{digest}  {file.name}\n", encoding="utf-8")
+    checksum = f"{digest}  {file.name}\n".encode("ascii")
+    sidecar = output / (file.name + ".sha256")
+    sidecar.write_bytes(checksum)
+    require(regular_bytes(sidecar) == checksum, "archive checksum bytes differ")
     verification = dict(version=VERSION, target=target, head=report["head"], compiler=report["compiler"],
                         archive=dict(name=file.name, bytes=file.stat().st_size, sha256=digest),
                         members=[dict(path=name, bytes=len(data), sha256=sha256(data), mode=oct(modes[name]))
