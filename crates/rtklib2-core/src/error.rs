@@ -6,6 +6,8 @@ use core::fmt;
 pub enum Error {
     /// A calendar time or a GPS week time is outside the valid range.
     InvalidTime,
+    /// A finite geodetic angle is outside its valid range.
+    InvalidCoordinate,
     /// A satellite system, PRN number or satellite id is not valid.
     InvalidSatellite,
     /// The epoch has no observation of a system that the engine uses.
@@ -68,6 +70,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::InvalidTime => f.write_str("invalid time"),
+            Error::InvalidCoordinate => f.write_str("invalid coordinate"),
             Error::InvalidSatellite => f.write_str("invalid satellite"),
             Error::NoObservations => f.write_str("no observations"),
             Error::TooFewSatellites { used } => {
@@ -103,6 +106,13 @@ impl core::error::Error for Error {}
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[test]
+    fn coordinate_error_has_distinct_text() {
+        assert_eq!(Error::InvalidCoordinate.to_string(), "invalid coordinate");
+        assert_eq!(Error::NotFinite.to_string(), "value is not finite");
+        assert_ne!(Error::InvalidCoordinate, Error::NotFinite);
+    }
 
     /// The text of each variant that the RTK engine adds.
     #[test]

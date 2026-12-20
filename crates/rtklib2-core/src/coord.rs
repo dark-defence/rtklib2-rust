@@ -9,9 +9,74 @@
 //! A value that is not finite (NaN or infinity) in the input gives a result that is
 //! not finite or is meaningless; no function panics.
 
+use crate::Error;
 use crate::consts::{FE_WGS84, RE_WGS84};
 use crate::math;
 use core::f64::consts::FRAC_PI_2;
+
+/// Earth-centred, Earth-fixed Cartesian position in metres: x, y, z.
+///
+/// Carries no datum or reference epoch. Keep source or caller conventions. No datum
+/// conversion, radius limit or origin exclusion. Use compatible positions together.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EcefPosition([f64; 3]);
+
+impl EcefPosition {
+    /// Checks three finite components, in x, y, z order. Origin stays valid.
+    /// Returns [`Error::NotFinite`] for NaN or infinity.
+    pub fn try_new(x_m: f64, y_m: f64, z_m: f64) -> Result<Self, Error> {
+        Self::try_from([x_m, y_m, z_m])
+    }
+
+    /// Marks raw x, y, z metres without checks. Invalid values can stay invalid.
+    /// Use checked construction when finite components are required.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact x, y, z components, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact x, y, z components, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// X component in metres.
+    pub const fn x_m(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Y component in metres.
+    pub const fn y_m(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Z component in metres.
+    pub const fn z_m(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for EcefPosition {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
+fn finite_components(components: &[f64; 3]) -> Result<(), Error> {
+    if components.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(Error::NotFinite)
+    }
+}
 
 /// Stop limit of the height iteration of `ecef_to_geodetic` (m). C: `1E-4`,
 /// `src/rtkcmn.c:2126`.
@@ -230,6 +295,42 @@ mod tests {
     const D2R: f64 = PI / 180.0;
     /// C: `R2D`, `src/rtklib.h:88`.
     const R2D: f64 = 180.0 / PI;
+
+    /// Interface properties: exact component order, finite checks and raw bits.
+    #[test]
+    fn ecef_position_construction() {
+        let components = [1.25, -2.5, 3.75];
+        let position = EcefPosition::try_new(1.25, -2.5, 3.75).unwrap();
+        assert_eq!(position, EcefPosition::try_from(components).unwrap());
+        assert_eq!([position.x_m(), position.y_m(), position.z_m()], components);
+        assert_eq!(position.as_array(), &components);
+        assert_eq!(position.into_array(), components);
+        assert_eq!(
+            EcefPosition::try_new(0.0, 0.0, 0.0).unwrap().into_array(),
+            [0.0; 3]
+        );
+        assert!(EcefPosition::try_new(f64::MAX, f64::MIN, -0.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = components;
+                values[slot] = bad;
+                assert_eq!(EcefPosition::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    EcefPosition::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
+        }
+        for bits in [
+            [0, 0x8000_0000_0000_0000, 0x7ff8_1234_5678_9abc],
+            [0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000, 1],
+        ] {
+            let raw = EcefPosition::from_raw(bits.map(f64::from_bits));
+            assert_eq!(raw.as_array().map(f64::to_bits), bits);
+            assert_eq!([raw.x_m(), raw.y_m(), raw.z_m()].map(f64::to_bits), bits);
+            assert_eq!(raw.into_array().map(f64::to_bits), bits);
+        }
+    }
 
     // Source of the expected values: reference/RTKLIB-EX/test/utest/t_coord.c,
     // function and line numbers in the comments (17 values of utest1, the loop of
