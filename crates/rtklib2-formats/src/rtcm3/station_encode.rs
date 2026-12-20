@@ -154,7 +154,7 @@ impl Rtcm3Encoder {
             number,
             reason: REASON_POSITION,
         };
-        let [x, y, z] = self.station.position;
+        let [x, y, z] = self.station.position.into_array();
         self.write_header(writer, number);
         writer.unsigned(ITRF_BITS, ITRF_YEAR);
         for indicator in [
@@ -274,7 +274,7 @@ mod tests {
     /// An encoder with a station id and a position.
     fn encoder_at(position: [f64; 3], height: f64) -> Rtcm3Encoder {
         let station = StationInfo {
-            position,
+            position: rtklib2_core::coord::EcefPosition::from_raw(position),
             antenna_height: height,
             ..StationInfo::default()
         };

@@ -162,6 +162,37 @@ fn broadcast_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
 }
 
 #[test]
+fn header_and_station_positions_keep_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::convert::options::HeaderFields;
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::rinex::{ObsHeader, ObsTypes};
+    use rtklib2::rtcm3::StationInfo;
+
+    let position = EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits));
+    let mut fields = HeaderFields::default();
+    assert_eq!(fields.approx_position, None);
+    fields.approx_position = Some(position);
+    let fields_position: Option<EcefPosition> = fields.approx_position;
+    let fields_position = fields_position.expect("assigned position");
+    let epoch = rtklib2::time::Time::from_parts(0, 0.0)?;
+    let mut header = ObsHeader::new(211, ObsTypes::new(), epoch, epoch);
+    assert_eq!(
+        header.approx_position.into_array().map(f64::to_bits),
+        [0; 3]
+    );
+    header.approx_position = fields_position;
+    let header_position: EcefPosition = header.approx_position;
+    let mut station = StationInfo::default();
+    assert_eq!(station.position.into_array().map(f64::to_bits), [0; 3]);
+    station.position = header_position;
+    let station_position: EcefPosition = station.position;
+    for position in [fields_position, header_position, station_position] {
+        assert_eq!(position.into_array().map(f64::to_bits), RAW_POSITION_BITS);
+    }
+    Ok(())
+}
+
+#[test]
 fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     rtklib2::convert::options::InputFormat::Ubx.check_receiver_options("-MULTICODE")?;
     let mut values = rtklib2::keywords::KeywordValues::default();

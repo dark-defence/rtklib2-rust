@@ -3,6 +3,7 @@
 
 use super::{runner::check, transmitted};
 use proptest::prelude::*;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Output, StationInfo};
 
 const POSITION_STEP: f64 = 0.0001;
@@ -28,7 +29,8 @@ fn station_messages_keep_projected_fields() {
             for height_offset in [0.25, 0.75] {
                 let mut input = StationInfo::default();
                 // Strict interior of each signed floor bin, well above f64 roundoff.
-                input.position = units.map(|u| (u as f64 + 0.75) * POSITION_STEP);
+                input.position =
+                    EcefPosition::from_raw(units.map(|u| (u as f64 + 0.75) * POSITION_STEP));
                 input.antenna_height = (f64::from(height) + height_offset) * POSITION_STEP;
                 input.antenna_setup = setup;
                 input.antenna_descriptor = String::from_utf8(text.clone()).unwrap();
@@ -53,7 +55,10 @@ fn station_messages_keep_projected_fields() {
                     assert_eq!(output.station_id, (number != 1230).then_some(id));
                     match number {
                         1005 | 1006 => {
-                            assert_eq!(output.position, units.map(|u| u as f64 * POSITION_STEP));
+                            assert_eq!(
+                                output.position.into_array(),
+                                units.map(|u| u as f64 * POSITION_STEP)
+                            );
                             assert_eq!(output.itrf, 0);
                             assert_eq!(
                                 output.antenna_height,

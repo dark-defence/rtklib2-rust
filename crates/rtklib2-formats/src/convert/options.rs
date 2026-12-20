@@ -20,6 +20,7 @@
 //! argument (`app/consapp/convbin/convbin.c:430-441`): RINEX 3.04, code and phase, all
 //! seven systems, a time tolerance of 0.005 s, six frequencies and no mask.
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
@@ -133,6 +134,16 @@ pub trait ConvertInput {
 ///
 /// The default has no text, no position and a zero antenna delta. The shapes follow
 /// [`ObsHeader`](crate::rinex::ObsHeader), which cuts each text to the width of its field.
+///
+/// An ECEF vector cannot replace the approximate position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::coord::EcefVector;
+/// use rtklib2_formats::convert::options::HeaderFields;
+/// fn replace(fields: &mut HeaderFields, vector: EcefVector) {
+///     fields.approx_position = Some(vector);
+/// }
+/// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeaderFields {
@@ -155,7 +166,7 @@ pub struct HeaderFields {
     pub antenna: [String; 3],
     /// Approximate position, ECEF (m) (`apppos`). `None` lets the converter find it from
     /// the data (`setopt_apppos`, `src/convrnx.c:1243-1258`).
-    pub approx_position: Option<[f64; 3]>,
+    pub approx_position: Option<EcefPosition>,
     /// Antenna delta, height, east and north (m) (`antdel`).
     pub antenna_delta: [f64; 3],
 }

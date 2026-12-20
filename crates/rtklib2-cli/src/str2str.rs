@@ -373,9 +373,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         }
     }
     command_paths.truncate(outputs.len() + 1);
-    station.position = nmea_position
-        .map(EcefPosition::into_array)
-        .unwrap_or_default();
+    station.position = nmea_position.unwrap_or(EcefPosition::from_raw([0.0; 3]));
     let conversions = output_formats
         .into_iter()
         .enumerate()
@@ -1155,7 +1153,10 @@ mod tests {
             let mut decoder = rtklib2_formats::rtcm3::Rtcm3Decoder::new();
             decoder.decode_frame(&frames[0]).unwrap();
             assert_eq!(decoder.station_id(), 611);
-            assert_eq!(decoder.station().position, [1000.0, 2000.0, 3000.0]);
+            assert_eq!(
+                decoder.station().position.into_array(),
+                [1000.0, 2000.0, 3000.0]
+            );
             assert_eq!(decoder.station().antenna_height, 0.0);
         }
         assert!(options.config.conversions[2].is_none());

@@ -36,6 +36,7 @@ use local_record::{
     rinex3_obs_no_sbas_relative, rinex3_obs_relative, rinex3_obs_sorted_relative,
     rinex305_nav_relative, run_sets, ubx_log_relative,
 };
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
 use rtklib2_formats::convert::options::{
@@ -76,7 +77,7 @@ fn u3_options() -> ConvertOptions {
         "1.0".to_string(),
     ];
     fields.antenna = ["0001".to_string(), "ANTENNA".to_string(), String::new()];
-    fields.approx_position = Some([1000.0, 2000.0, 3000.0]);
+    fields.approx_position = Some(EcefPosition::from_raw([1000.0, 2000.0, 3000.0]));
     fields.antenna_delta = [0.1, 0.2, 0.3];
     options.excluded = vec![Satellite::new(System::Gps, 5).unwrap()];
     options

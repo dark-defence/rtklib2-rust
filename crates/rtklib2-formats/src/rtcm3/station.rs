@@ -12,6 +12,7 @@ use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::bits::{get_bits, get_bits_38, get_bitu};
 use crate::ubx::mon::text;
+use rtklib2_core::coord::EcefPosition;
 
 /// Width of the station id (`src/rtcm3.c:467`).
 pub(super) const STATION_ID_BITS: usize = 12;
@@ -208,7 +209,7 @@ impl Rtcm3Decoder {
         let station = &mut self.station;
         station.station_id = Some(id);
         station.delta_type = delta_type;
-        station.position = rr.map(|x| x * POSITION_STEP);
+        station.position = EcefPosition::from_raw(rr.map(|x| x * POSITION_STEP));
         station.delta = [0.0; 3];
         station.itrf = itrf;
     }
@@ -341,6 +342,16 @@ pub enum DeltaType {
 /// GLONASS code-phase bias is 0 when the message says "invalid" (-32768), as C does
 /// (`src/rtcm3.c:2643`).
 ///
+/// An ECEF vector cannot replace the station position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::coord::EcefVector;
+/// use rtklib2_formats::rtcm3::StationInfo;
+/// fn replace(station: &mut StationInfo, vector: EcefVector) {
+///     station.position = vector;
+/// }
+/// ```
+///
 /// Known differences from C:
 ///
 /// - KD-RC3: a bad UTF-8 sequence of 1 to 3 text bytes becomes one U+FFFD. C keeps the
@@ -349,14 +360,14 @@ pub enum DeltaType {
 ///   writes the end mark past the 64 bytes of the field (`antdes[n]`, `src/rtklib.h:291`,
 ///   `906-910`).
 #[non_exhaustive]
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StationInfo {
     /// Station id, C `name` as `%04d`. `None` before the first station message.
     pub station_id: Option<u16>,
     /// ITRF realization year, C `itrf`.
     pub itrf: u8,
     /// Position of the reference point, ECEF in m (0 = none).
-    pub position: [f64; 3],
+    pub position: EcefPosition,
     /// How `delta` is given.
     pub delta_type: DeltaType,
     /// Antenna delta in m, C `del` (the station messages set it to 0).
@@ -379,6 +390,27 @@ pub struct StationInfo {
     pub glonass_code_phase_align: bool,
     /// GLONASS code-phase biases in m for {L1 C/A, L1 P, L2 C/A, L2 P}, C `glo_cp_bias`.
     pub glonass_code_phase_bias: [f64; 4],
+}
+
+impl Default for StationInfo {
+    fn default() -> Self {
+        Self {
+            station_id: None,
+            itrf: 0,
+            position: EcefPosition::from_raw([0.0; 3]),
+            delta_type: DeltaType::default(),
+            delta: [0.0; 3],
+            antenna_height: 0.0,
+            antenna_descriptor: String::new(),
+            antenna_setup: 0,
+            antenna_serial: String::new(),
+            receiver_type: String::new(),
+            receiver_version: String::new(),
+            receiver_serial: String::new(),
+            glonass_code_phase_align: false,
+            glonass_code_phase_bias: [0.0; 4],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -428,7 +460,7 @@ mod tests {
         let station = decoder.station();
         assert_eq!(station.station_id, Some(611));
         assert_eq!(station.itrf, 5);
-        assert_eq!(station.position, literal_position());
+        assert_eq!(station.position.into_array(), literal_position());
         assert_eq!(station.delta, [0.0; 3]);
         assert_eq!(station.antenna_height, 0.0);
         assert_eq!(station.delta_type, DeltaType::Enu);
@@ -454,7 +486,7 @@ mod tests {
         assert!(matches!(result, Ok(Rtcm3Output::Station(_))));
         let station = decoder.station();
         assert_eq!(station.station_id, Some(611));
-        assert_eq!(station.position, literal_position());
+        assert_eq!(station.position.into_array(), literal_position());
         assert_eq!(station.antenna_height, 12_345.0 * 0.0001);
         assert_eq!(station.delta_type, DeltaType::Xyz);
     }
@@ -762,7 +794,7 @@ mod tests {
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();
         assert!(decoder.decode_frame(&frame).is_ok());
         assert_eq!(decoder.station().station_id, Some(611));
-        assert_eq!(decoder.station().position, literal_position());
+        assert_eq!(decoder.station().position.into_array(), literal_position());
         assert_eq!(decoder.station().glonass_code_phase_bias[0], -3.0 * 0.02);
         let payload = glonass_payload(612, true, 0b1000, &[-3]);
         let frame = Rtcm3Frame::from_payload(&payload).unwrap();

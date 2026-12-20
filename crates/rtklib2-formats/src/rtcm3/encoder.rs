@@ -83,10 +83,11 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// [`rtklib2_core::time::Time::to_gps_week`], including times before the GPS epoch.
 ///
 /// ```
+/// use rtklib2_core::coord::EcefPosition;
 /// use rtklib2_formats::rtcm3::{Rtcm3Encoder, StationInfo};
 ///
 /// let mut station = StationInfo::default();
-/// station.position = [-3869297.5138, 3436571.3345, 3717369.3703];
+/// station.position = EcefPosition::from_raw([-3869297.5138, 3436571.3345, 3717369.3703]);
 /// let mut encoder = Rtcm3Encoder::new();
 /// encoder.set_station(station);
 /// encoder.set_station_id(611).unwrap();

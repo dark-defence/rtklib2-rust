@@ -49,6 +49,7 @@
 
 use core::fmt::Write;
 
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -356,6 +357,16 @@ impl HeaderType {
 ///
 /// Build it with [`ObsHeader::new`] and set other fields by assignment. Text is cut to
 /// width of its field (KD-O1).
+///
+/// Geodetic fields cannot replace the approximate ECEF position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::coord::Geodetic;
+/// use rtklib2_formats::rinex::ObsHeader;
+/// fn replace(header: &mut ObsHeader, geodetic: Geodetic) {
+///     header.approx_position = geodetic;
+/// }
+/// ```
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObsHeader {
@@ -385,7 +396,7 @@ pub struct ObsHeader {
     /// `igsanttype`.
     pub antenna: [String; 2],
     /// Approximate position, ECEF (m); 1E8 or more is written as 0 (`apppos`).
-    pub approx_position: [f64; 3],
+    pub approx_position: EcefPosition,
     /// Antenna delta, height, east, north (m); 1E8 or more is written as 0 (`antdel`).
     pub antenna_delta: [f64; 3],
     /// Systems of file (`navsys`). One system gives its name on version line, else
@@ -428,7 +439,7 @@ impl ObsHeader {
             agency: String::new(),
             receiver: Default::default(),
             antenna: Default::default(),
-            approx_position: [0.0; 3],
+            approx_position: EcefPosition::from_raw([0.0; 3]),
             antenna_delta: [0.0; 3],
             systems: Vec::new(),
             types,
@@ -754,7 +765,12 @@ pub(crate) fn write_obs_station_event(
     };
     write_content_line(out, &header.marker_name, LABEL_MARKER_NAME)?;
     write_equipment(out, header, false)?;
-    write_vector_line(out, header.approx_position, LABEL_POSITION, false)?;
+    write_vector_line(
+        out,
+        header.approx_position.into_array(),
+        LABEL_POSITION,
+        false,
+    )?;
     write_vector_line(out, header.antenna_delta, LABEL_DELTA, false)?;
     Ok(())
 }
@@ -803,7 +819,12 @@ pub fn write_obs_header(out: &mut impl Write, header: &ObsHeader) -> Result<(), 
     write_text_field(out, &header.agency, LONG_FIELD_WIDTH)?;
     write_label(out, LABEL_OBSERVER)?;
     write_equipment(out, header, true)?;
-    write_vector_line(out, header.approx_position, LABEL_POSITION, true)?;
+    write_vector_line(
+        out,
+        header.approx_position.into_array(),
+        LABEL_POSITION,
+        true,
+    )?;
     write_vector_line(out, header.antenna_delta, LABEL_DELTA, true)?;
     if version <= VERSION_2_LAST {
         write!(out, "{:6}{:6}{:48}", 1, 1, "")?;
