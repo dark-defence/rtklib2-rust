@@ -1,5 +1,6 @@
 use super::pseudorange::{corrected_pseudorange, pseudorange_variance, rescode};
 use super::solution::signed_sqrt;
+use super::velocity::DOPPLER_ERROR_HZ;
 use super::*;
 use crate::atmos::{klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQL1, OMGE};
