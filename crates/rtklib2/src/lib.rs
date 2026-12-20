@@ -44,26 +44,32 @@
 //!   [`stream::command`] and share stream time with [`stream::clock::Clock`].
 //! - Feed u-blox bytes into a live SPP session ([`stream::session::UbxSppSession`]).
 //!
-//! The tests compare the solutions with the stored output of the C program RTKLIB-EX
-//! epoch by epoch: for the single point position GPS data and one hour of the station
-//! STR1 with five systems; for RTK the same GPS data with a base receiver, and STR1 with
-//! the base station STR2. Each test names the values that it holds within a tolerance
-//! and the values that it only prints. The stored C output was made on macOS on ARM64.
-//! On another target one value of the RTK status views, the variance of a phase bias, is
-//! held only to the print step of the C trace (0.001 m^2). The README says on which
-//! targets a run of the C program checked the reading that the last bits of the math
-//! library cause this, and with which result. NavIC follows the rules of the C program,
-//! but no stored data set checks it. The module [`rtk`] names the known differences of
-//! the RTK engine from C. The RTK engine has no ambiguity resolution (no fixed
-//! solution), no backward or combined run, no moving base, no antenna models, no SNR
-//! mask and no excluded satellites. Results can differ in the last bits between targets
-//! and, on macOS and iOS, between a debug and a release build. In the RTK filter such a
-//! difference can grow: on macOS on ARM64, with the 20 RTK runs of the tests, a release
-//! build gives the text of the stored C output in every solution line (a test holds
-//! this), and a debug build gave it only in 3 runs. In the debug build the positions
-//! stayed less than 0.0001 m away from the C output, but other values moved, for example
-//! a standard deviation by up to 0.22 m and the time of a solution by up to 0.005 s
-//! (measured on that target only). See the feature `std` of `rtklib2-core`.
+//! The tests compare solutions epoch by epoch with the stored output of the C program
+//! RTKLIB-EX. The single point tests use GPS data and one hour of station STR1 with
+//! five systems. The RTK tests use the same GPS data with a base receiver and STR1
+//! with the base station STR2. Each test names the values that it holds within a
+//! tolerance and the values that it only prints. The stored C output was made on macOS
+//! on ARM64. On another target one value of the RTK status views, the variance of a
+//! phase bias, is held only to the print step of the C trace (0.001 m^2). The README
+//! gives historical platform comparisons that support the reading that the last bits
+//! of the math library cause this. NavIC follows the rules of the C program, but no
+//! stored data set checks it. The module [`rtk`] names the known differences of the
+//! RTK engine from C. The RTK engine has no ambiguity resolution (no fixed solution),
+//! no backward or combined run, no moving base, no antenna models, no SNR mask and no
+//! excluded satellites. Results can differ in the last bits between targets and, on
+//! macOS and iOS, between a debug and a release build. In the RTK filter such
+//! differences can grow. With default `std` math on macOS ARM64, release tests require
+//! every solution line of 18 of 20 stored RTK runs to equal the whole stored C `.pos`
+//! text. This check excludes the headers. Two runs use separate checks. In
+//! `multi_dop`, the changed choice of reference satellite can alter deviation digits.
+//! In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
+//! and deviations. The position check for this run allows 0.15 m per axis from C. Its
+//! deviations are only printed as information. See [`rtk`] for the known differences
+//! and `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//! These tests check how closely the port agrees with C. They do not measure position
+//! accuracy. Matching-line counts in debug and on other targets are printed as
+//! information. No whole-line assertion applies there. See the feature `std` of
+//! `rtklib2-core` and the README for measured counts and dated platform comparisons.
 //!
 //! # Errors
 //!

@@ -100,37 +100,46 @@ stations STR1 and STR2 of Geoscience Australia); each test names the values that
 holds within a tolerance and the values that it only prints. The single point `.pos`
 file written for the GPS data is compared with the stored C file line by line (a
 standard deviation can differ in the last digit, because C stores it as `float`). The
-stored C output was made on macOS on ARM64. On the other targets of CI one value of the
-RTK status, the variance of a phase bias, is held only to the print step of the C trace
-(0.001 m^2), not to the one of the C status file (0.000001 m^2): there it differed from
-the stored output by up to 0.0000094 m^2 (measured in CI). One reading is that the last
-bits of the system math library cause this. A run of the C program on Linux on ARM64
-(built with GCC in an Ubuntu 24.04 container) supports this reading for that target: the
-C output there also differed from the stored output, and the port agreed with that C
-output within the bounds that the tests use on macOS on ARM64, also for this variance.
-In one of the 20 RTK runs, `rtk_gps_kin` (kinematic, with dynamics; its filter is
-ill-conditioned, so a last bit can change its later epochs), the C output on that target
-also had another solution status than the stored output in 1 of its 120 epochs. Against
-that C output, a debug and a release build of the port both gave the whole text of the C
-line in every solution line of the 20 RTK runs. All of this is measured on the stored
-runs on that target; see `testdata/reference/commands.txt`, section 16. A run of the C
-program on Windows 11 on ARM64 (built with MSVC in a virtual machine) supports this
-reading for that target: the C output there also differed from the stored output, and
-the port agreed with that C output within the bounds that the tests use on macOS on
-ARM64, also for this variance. In the run `rtk_gps_kin` the C output on that target also
-had another solution status than the stored output in 1 of its 120 epochs. Against that
-C output, a debug and a release build of the port both gave the whole text of the C line
-in every solution line of the 20 RTK runs. All of this is measured on the stored runs on
-that target; see `testdata/reference/commands.txt`, section 17. On Windows on x86-64,
-macOS on Intel and Linux on x86-64 the reading is not checked by a run of the C program.
-NavIC follows the rules of the C program, but no stored data set checks it. Results can
-differ in the last bits between targets and, on macOS and iOS, between a debug and a
-release build. In the RTK filter such a difference can grow: on macOS on ARM64, with the
-20 RTK runs of the tests, a release build gives the text of the stored C output in every
-solution line (a test holds this), and a debug build gave it only in 3 runs. In the
-debug build the positions stayed less than 0.0001 m away from the C output, but other
-values moved, for example a standard deviation by up to 0.22 m and the time of a
-solution by up to 0.005 s (measured on that target only).
+stored C output was made on macOS on ARM64. Where tests check RTK phase bias variance,
+other CI targets use the C trace print step (0.001 m^2). The C status file print step
+is 0.000001 m^2. Earlier CI measurements found differences from the stored output up
+to 0.0000094 m^2. One reading is that the last bits of the system math library cause
+this.
+
+Historical runs on 2026-12-07 support this reading for Linux ARM64 (GCC, Ubuntu 24.04
+container) and Windows 11 ARM64 (MSVC, virtual machine). On each target the C output
+differed from the stored macOS output, including the phase bias variance. The port of
+that date agreed with the same-target C output within the bounds used by tests then.
+In `rtk_gps_kin` (kinematic, with dynamics), C also had another solution status than
+the stored output in 1 of 120 epochs on each target. This filter is ill-conditioned,
+so a last bit can change later epochs. That port gave the whole C solution text in
+every line of all 20 RTK runs, in debug and release. See `testdata/reference/commands.txt`,
+sections 16 and 17. These measurements predate the RTK changes. They do not show that
+the current port repeats those results. On Windows x86-64, macOS Intel and Linux
+x86-64, this reading has no check from a run of C.
+
+NavIC follows the C rules, but no stored data set checks it. Last bits can differ
+between targets and, on macOS and iOS, between debug and release. In the RTK filter
+such differences can grow. With default `std` math on macOS ARM64, release tests
+require every solution line of 18 of 20 stored RTK runs to equal the whole stored C
+`.pos` text. This covers 2072 lines and excludes the headers. Two runs have separate
+checks.
+
+- In `multi_dop`, the changed choice of reference satellite can alter deviation digits.
+- In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
+  and deviations. The position check allows 0.15 m per axis from C. The deviations
+  are only printed as information.
+
+See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current
+checks and bounds. The module doc of [`rtklib2_core::rtk`](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-core/src/rtk.rs)
+describes the known differences. These tests check how closely the port agrees with C.
+They do not measure position accuracy.
+
+On 2026-12-20, measured on macOS ARM64 with default `std` math, release matched 2143 of
+2307 whole C solution lines. Debug matched 1305 of 2307, with every line equal in 3
+runs. The release counts include 71 of 120 lines in `multi_dop` and 0 of 115 in
+`gps_iflc`. Matching-line counts in debug and on other targets are printed as
+information. No whole-line assertion applies there.
 
 </details>
 
