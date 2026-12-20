@@ -325,7 +325,7 @@ fn pair_options(run: &RtkRun) -> RtkOptions {
         "l1+l2+l5" => 3, // C `src/options.c:46`
         other => panic!("pos1-frequency {other:?}"),
     };
-    // the same bits as the default of `SppOptions` (`spp.rs:281`): degrees to radians
+    // the same bits as the default of `SppOptions::default` (`spp/options.rs`): degrees to radians
     let elevation_mask = number("pos1-elmask").to_radians();
     let count = |key: &str| -> u32 {
         conf(key)

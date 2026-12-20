@@ -36,7 +36,7 @@
 //! RAIM trial, also for the velocity, see [`Spp::solve`]), K14 (the satellite velocity is a
 //! difference over 1 ms, see [`Spp::solve`]) and D5 (no velocity where C prints 0, see
 //! [`Solution::velocity`]).
-//! The other differences are named at the items: [`Spp::solve`] and [`dops`].
+//! The other differences are named at the items: [`Spp::solve`] and [`dops`](crate::geometry::dops).
 //!
 //! NavIC follows the rules of the C functions `prange`, `varerr` and `satexclude`. The
 //! checks against the output of the C program have no NavIC satellite: the stored runs leave
@@ -64,6 +64,7 @@
 //! # Ok::<(), Error>(())
 //! ```
 
+mod options;
 use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQ2_GLO, FREQL1, FREQL5, FREQS, OMGE};
 use crate::coord::{
@@ -79,6 +80,7 @@ use crate::signal::Code;
 use crate::time::Time;
 use alloc::vec;
 use alloc::vec::Vec;
+pub use options::SppOptions;
 
 /// Number of states of the C least squares problem: the position, the clock of GPS and SBAS
 /// and five clock offsets of other systems. C: `NX` is `4+5` with `QZSDT`,
@@ -163,9 +165,6 @@ const MIN_ELEVATION_DEG: f64 = 5.0;
 /// C: `MAX_VAR_EPH`, `src/rtkcmn.c:165`.
 const MAX_VAR_EPH: f64 = 300.0 * 300.0;
 
-/// Default elevation mask: 15 degrees. C: `prcopt_default.elmin`, `src/rtkcmn.c:207`.
-const DEFAULT_ELEVATION_MASK_DEG: f64 = 15.0;
-
 /// Constant term of the pseudorange error (m). C: `prcopt_default.err[1]`,
 /// `src/rtkcmn.c:215`.
 const ERR_BASE: f64 = 0.003;
@@ -231,64 +230,6 @@ const GLONASS_VALUE_BITS: u32 = 6;
 /// The value of [`GLONASS_VALUE_BITS`] that makes a GLONASS satellite unhealthy. C:
 /// `(svh & 6) == 4`, `src/rtkcmn.c:544`.
 const GLONASS_BAD_VALUE: u32 = 4;
-
-/// Options of the single point positioning.
-///
-/// The struct is `non_exhaustive`: start from [`SppOptions::default`] and set the
-/// fields.
-///
-/// ```
-/// use rtklib2_core::sat::System;
-/// use rtklib2_core::spp::SppOptions;
-///
-/// let mut options = SppOptions::default();
-/// options.elevation_mask = 10.0_f64.to_radians();
-/// options.systems = vec![System::Gps, System::Galileo];
-/// ```
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq)]
-pub struct SppOptions {
-    /// Elevation mask (rad): satellites below it are not used. Default: 15 degrees.
-    pub elevation_mask: f64,
-    /// The systems whose satellites are used. Default: GPS, GLONASS, Galileo and BeiDou.
-    ///
-    /// C: the option `navsys` of `postpos` drops the records of other systems before
-    /// `pntpos` (`src/postpos.c:457-461`); the default of `rnx2rtkp` is
-    /// `SYS_GPS|SYS_GLO|SYS_GAL|SYS_CMP` (`app/consapp/rnx2rtkp/rnx2rtkp.c:195-197`). The
-    /// order and repeated entries have no meaning. With `System::Sbas` an SBAS satellite is used
-    /// when the store holds an SBAS record for its time (see [`Navigation::select_sbas`]): its
-    /// pseudorange has no group delay (C `prange`, `src/pntpos.c:190`) and it uses the receiver
-    /// clock of GPS (C `rescode`, `src/pntpos.c:351`). Without GPS in the list the clock of GPS
-    /// is not estimated: see [`Solution::time_offsets`].
-    pub systems: Vec<System>,
-    /// Receiver autonomous integrity monitoring, fault detection and exclusion (the C option
-    /// `pos1-posopt5`, `posopt[4]`). Default: `false`, as in C.
-    ///
-    /// It runs only when the first solve of an epoch fails and the epoch has 6 or more
-    /// records of [`SppOptions::systems`] (records without a satellite state count): see
-    /// [`Spp::solve`]. A large chi-square value does not start it (C: the fork only writes
-    /// a warning, `src/pntpos.c:382-385`).
-    pub raim: bool,
-}
-
-impl Default for SppOptions {
-    /// The defaults of `rnx2rtkp`: an elevation mask of 15 degrees
-    /// (C: `prcopt_default`, `src/rtkcmn.c:207`, `15.0*D2R`) and the systems GPS,
-    /// GLONASS, Galileo and BeiDou, with RAIM off (`prcopt_default` sets no `posopt`,
-    /// `src/rtkcmn.c:204-226`).
-    fn default() -> SppOptions {
-        SppOptions {
-            elevation_mask: DEFAULT_ELEVATION_MASK_DEG.to_radians(),
-            systems: vec![
-                System::Gps,
-                System::Glonass,
-                System::Galileo,
-                System::BeiDou,
-            ],
-            raim: false,
-        }
-    }
-}
 
 /// The status of a solution. C: `SOLQ_FIX` and the next ones, `src/rtklib.h:408-414`.
 #[non_exhaustive]

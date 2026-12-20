@@ -29,6 +29,7 @@ crates/rtklib2-core/src/rtk/update.rs	99	measured
 crates/rtklib2-core/src/sat.rs	99	measured
 crates/rtklib2-core/src/signal.rs	98	measured
 crates/rtklib2-core/src/spp.rs	98	measured
+crates/rtklib2-core/src/spp/options.rs	none	new
 crates/rtklib2-core/src/time.rs	99	measured
 crates/rtklib2-formats/src/convert/halfc.rs	98	measured
 crates/rtklib2-formats/src/convert/input.rs	93	measured
