@@ -130,8 +130,8 @@ checks.
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-See the [RTK reference tests](crates/rtklib2-formats/tests/rtk_reference.rs) for current
-checks and bounds. The module doc of [`rtklib2_core::rtk`](crates/rtklib2-core/src/rtk.rs)
+See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current
+checks and bounds. The module doc of [`rtklib2_core::rtk`](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-core/src/rtk.rs)
 describes the known differences. These tests check how closely the port agrees with C.
 They do not measure position accuracy.
 
