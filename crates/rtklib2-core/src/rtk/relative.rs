@@ -156,7 +156,7 @@ impl SolutionCopy {
         };
         Some(Solution {
             time,
-            position: [self.rr[0], self.rr[1], self.rr[2]],
+            position: EcefPosition::from_raw([self.rr[0], self.rr[1], self.rr[2]]),
             covariance: self.covariance,
             clock_bias: self.clock_bias,
             time_offsets: self.time_offsets.clone(),
@@ -382,14 +382,8 @@ fn single_point(
     solution.time = Some(result.time); // 663 and 441
     if let Some(estimate) = &result.estimate {
         // `estpos` at convergence, also when `valsol` rejects it (440-456)
-        solution.rr = [
-            estimate.position[0],
-            estimate.position[1],
-            estimate.position[2],
-            0.0,
-            0.0,
-            0.0,
-        ];
+        let [x, y, z] = estimate.position.into_array();
+        solution.rr = [x, y, z, 0.0, 0.0, 0.0];
         solution.covariance = estimate.covariance;
         solution.clock_bias = estimate.clock_bias;
         solution.time_offsets = estimate.time_offsets.clone();

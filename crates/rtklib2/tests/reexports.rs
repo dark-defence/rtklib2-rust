@@ -229,6 +229,29 @@ fn rtk_position_types_are_public() -> Result<(), rtklib2::CoreError> {
 }
 
 #[test]
+fn solution_position_keeps_raw_bits() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::spp::{Solution, SolutionStatus};
+
+    let solution = Solution {
+        time: rtklib2::time::Time::from_parts(0, 0.0)?,
+        position: EcefPosition::from_raw(RAW_POSITION_BITS.map(f64::from_bits)),
+        covariance: [[0.0; 3]; 3],
+        clock_bias: 0.0,
+        time_offsets: Vec::new(),
+        status: SolutionStatus::Single,
+        satellites: 0,
+        age: None,
+        ratio: None,
+        raim_excluded: None,
+        velocity: None,
+    };
+    let position: EcefPosition = solution.position;
+    assert_eq!(position.into_array().map(f64::to_bits), RAW_POSITION_BITS);
+    Ok(())
+}
+
+#[test]
 fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     rtklib2::convert::options::InputFormat::Ubx.check_receiver_options("-MULTICODE")?;
     let mut values = rtklib2::keywords::KeywordValues::default();

@@ -83,6 +83,15 @@ pub struct Velocity {
 }
 
 /// A position solution of one epoch.
+///
+/// Geodetic coordinates cannot replace its ECEF position.
+///
+/// ```compile_fail,E0308
+/// use rtklib2_core::{coord::Geodetic, spp::Solution};
+/// fn replace(solution: &mut Solution, geodetic: Geodetic) {
+///     solution.position = geodetic;
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Solution {
     /// Time of the solution: the observation time minus `clock_bias`, so it is the
@@ -92,7 +101,8 @@ pub struct Solution {
     /// when its single point position did not converge or was skipped.
     pub time: Time,
     /// Receiver position in ECEF (m).
-    pub position: [f64; 3],
+    /// The type keeps raw components and carries no datum or epoch.
+    pub position: EcefPosition,
     /// Covariance of the position in ECEF (m2). Row and column order: x, y, z.
     ///
     /// Known difference K10 from C: C stores the covariance as `float`
@@ -219,7 +229,7 @@ impl Solution {
     /// `ecef2enu(pos,sol->rr+3,vel)` (`src/solution.c:1267`).
     pub fn velocity_enu(&self) -> Option<[f64; 3]> {
         let velocity = self.velocity?;
-        let pos = ecef_to_geodetic(&EcefPosition::from_raw(self.position));
+        let pos = ecef_to_geodetic(&self.position);
         Some(ecef_to_enu(&pos, &EcefVector::from_raw(velocity.ecef)).into_array())
     }
 
@@ -238,8 +248,8 @@ impl Solution {
 /// The ENU standard deviations of a covariance at a position, for [`Solution::enu_deviations`]
 /// and [`Solution::velocity_enu_deviations`] (one owner). C: `covenu` and the columns of
 /// `outpos`, `src/solution.c:1245`, `1259-1263`, `1268`, `1271-1273`.
-fn enu_deviations_of(position: &[f64; 3], covariance: &[[f64; 3]; 3]) -> EnuDeviations {
-    let pos = ecef_to_geodetic(&EcefPosition::from_raw(*position));
+fn enu_deviations_of(position: &EcefPosition, covariance: &[[f64; 3]; 3]) -> EnuDeviations {
+    let pos = ecef_to_geodetic(position);
     let q = covariance_to_enu(&pos, covariance);
     EnuDeviations {
         north: sqrt_or_zero(q[1][1]),

@@ -1696,7 +1696,7 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
             .expect("first");
         let views = helper.satellites();
         let p = first.position;
-        let east_north_up = enu_rotation(&ecef_to_geodetic(&EcefPosition::from_raw(p)));
+        let east_north_up = enu_rotation(&ecef_to_geodetic(&p));
         let mut moved = base.clone();
         for record in &mut moved.satellites {
             let Some(view) = views.iter().find(|view| view.satellite == record.satellite) else {
@@ -1716,7 +1716,11 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
                         .sum()
                 })
                 .collect();
-            let delta = -unit.iter().zip(&p).map(|(u, p)| u * p).sum::<f64>();
+            let delta = -unit
+                .iter()
+                .zip(p.as_array())
+                .map(|(u, p)| u * p)
+                .sum::<f64>();
             for range in record
                 .signals
                 .iter_mut()
@@ -1769,11 +1773,7 @@ fn rtk_with_failed_post_fit_residuals_keeps_the_predicted_states() {
         ];
         assert_eq!(solution.covariance, diagonal, "{context}");
         assert_eq!(solution.satellites, single.satellites, "{context}");
-        assert_eq!(
-            rtk.states().position.map(EcefPosition::into_array),
-            Some(solution.position),
-            "{context}"
-        );
+        assert_eq!(rtk.states().position, Some(solution.position), "{context}");
     }
 }
 
@@ -1945,7 +1945,7 @@ fn rtk_a_missing_phase_is_solved_from_the_rest() {
         .solve(&rover, &run.engine_base(1), &run.base_position, &run.nav)
         .expect("epoch 1");
     assert_eq!(solution.status, SolutionStatus::Float);
-    assert!(solution.position.iter().all(|v| v.is_finite()));
+    assert!(solution.position.as_array().iter().all(|v| v.is_finite()));
     rtk.solve(
         &run.rover[2],
         &run.engine_base(2),
@@ -1966,6 +1966,7 @@ fn solution_is_finite(s: &Solution) -> bool {
     });
     s.time.frac().is_finite()
         && s.position
+            .as_array()
             .iter()
             .chain(s.covariance.iter().flatten())
             .all(|x| x.is_finite())

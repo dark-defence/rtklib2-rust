@@ -84,14 +84,14 @@ fn range_rate_rows(
 /// leaves the velocity unset: fewer than 4 rows (`src/pntpos.c:611`), a failed least squares
 /// (`src/pntpos.c:615`), no convergence in `MAX_ITERATIONS` iterations (`src/pntpos.c:608`).
 pub(super) fn estimate_velocity(
-    position: &[f64; 3],
+    position: &EcefPosition,
     sats: &[SatData],
     used: &[UsedRecord],
 ) -> Option<Velocity> {
-    let enu = enu_rotation(&ecef_to_geodetic(&EcefPosition::from_raw(*position)));
+    let enu = enu_rotation(&ecef_to_geodetic(position));
     let mut x = [0.0; VELOCITY_STATES];
     for _ in 0..MAX_ITERATIONS {
-        let rows = range_rate_rows(sats, used, position, &enu, &x);
+        let rows = range_rate_rows(sats, used, position.as_array(), &enu, &x);
         if rows.len() < VELOCITY_STATES {
             return None;
         }

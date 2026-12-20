@@ -614,7 +614,7 @@ fn approx_position(
                         // A new engine for each epoch: C starts `pntpos` from `sol.rr`=0.
                         let mut spp = Spp::new(spp_options.clone());
                         if let Ok(solution) = spp.solve(&epoch, &navigation) {
-                            position = EcefPosition::from_raw(solution.position);
+                            position = solution.position;
                             positioned = true;
                             if format == InputFormat::Ubx {
                                 return Ok(ReplayResult {
@@ -1414,7 +1414,7 @@ mod tests {
             );
             if let Some(solution) = solved {
                 // C header %.4f, rinex.c:2324-2325: existing 1e-4 m print bound.
-                for (value, c_value) in solution.position.iter().zip(position) {
+                for (value, c_value) in solution.position.as_array().iter().zip(position) {
                     assert!(
                         (value - c_value).abs() <= 1e-4,
                         "C native header coordinate"

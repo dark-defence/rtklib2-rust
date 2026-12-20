@@ -1753,7 +1753,7 @@ fn check_site(
     let errors: Vec<site::PositionError> = results
         .iter()
         .filter_map(|result| result.as_ref().ok())
-        .map(|solution| site::position_error(&point, &solution.position))
+        .map(|solution| site::position_error(&point, solution.position.as_array()))
         .collect();
     let horizontal: Vec<f64> = errors.iter().map(|error| error.horizontal_m).collect();
     let vertical: Vec<f64> = errors.iter().map(|error| error.vertical_m).collect();

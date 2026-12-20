@@ -15,7 +15,7 @@ use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
 
 fn finite_solution(solution: &Solution) {
     assert!(solution.time.frac().is_finite());
-    assert!(solution.position.iter().all(|v| v.is_finite()));
+    assert!(solution.position.as_array().iter().all(|v| v.is_finite()));
     assert!(solution.clock_bias.is_finite());
     assert!(solution.covariance.iter().flatten().all(|v| v.is_finite()));
     assert!(solution.time_offsets.iter().all(|v| v.offset.is_finite()));

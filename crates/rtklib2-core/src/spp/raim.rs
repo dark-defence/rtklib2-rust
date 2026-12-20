@@ -90,7 +90,7 @@ impl Spp {
                 continue;
             }
             solution.raim_excluded = Some(sats[i].satellite);
-            self.position = solution.position;
+            self.position = solution.position.into_array();
             best_rms = rms;
             // The trial list lacks the record i: the records from i on move back by one
             // place (C: the copy of `vsat_e` and `azel_e` to every record except `i`,

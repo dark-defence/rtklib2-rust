@@ -8,7 +8,7 @@ use super::{
 };
 use crate::atmos::Klobuchar;
 use crate::consts::CLIGHT;
-use crate::coord::norm;
+use crate::coord::{EcefPosition, norm};
 use crate::error::Error;
 use crate::geometry::dops;
 use crate::math;
@@ -131,7 +131,7 @@ impl Spp {
                     .collect();
                 let solution = Solution {
                     time: time + (-x[3] / CLIGHT),
-                    position: *position,
+                    position: EcefPosition::from_raw(*position),
                     // C: `qr[3]=Q[1]`, `qr[4]=Q[2+NX]`, `qr[5]=Q[2]`, `src/pntpos.c:451-454`.
                     covariance: [
                         [q[0], q[n], q[2 * n]],

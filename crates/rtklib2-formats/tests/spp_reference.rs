@@ -161,8 +161,9 @@ fn with_pseudorange(epoch: &ObsEpoch, prn: u8, value: f64) -> ObsEpoch {
 /// Distance between two solutions (m).
 fn distance(a: &Solution, b: &Solution) -> f64 {
     a.position
+        .as_array()
         .iter()
-        .zip(&b.position)
+        .zip(b.position.as_array())
         .map(|(x, y)| (x - y) * (x - y))
         .sum::<f64>()
         .sqrt()

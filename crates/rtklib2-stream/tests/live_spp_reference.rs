@@ -91,8 +91,9 @@ fn same_result(live: &Result<Solution, Error>, expected: &Result<Solution, Error
         );
         assert!(
             live.position
+                .as_array()
                 .iter()
-                .zip(expected.position.iter())
+                .zip(expected.position.as_array().iter())
                 .all(|(a, b)| (a - b).abs() <= LIVE_POSITION_BOUND),
             "L5E a coordinate is outside the bound"
         );
@@ -125,12 +126,14 @@ fn same_solution_bits(live: &Solution, expected: &Solution) -> bool {
     let time_equal = time.secs() == expected.time.secs()
         && time.frac().to_bits() == expected.time.frac().to_bits();
     let numbers_equal = position
+        .as_array()
         .iter()
         .chain(covariance.iter().flatten())
         .chain(core::iter::once(clock_bias))
         .map(|value| value.to_bits())
         .eq(expected
             .position
+            .as_array()
             .iter()
             .chain(expected.covariance.iter().flatten())
             .chain(core::iter::once(&expected.clock_bias))

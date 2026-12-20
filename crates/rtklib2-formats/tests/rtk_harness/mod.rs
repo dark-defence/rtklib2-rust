@@ -393,7 +393,7 @@ pub fn assert_status_views(
     // a: the identities of the float solution
     if solution.status != SolutionStatus::Single {
         assert_eq!(
-            states.position.map(EcefPosition::into_array),
+            states.position,
             Some(solution.position),
             "{context}epoch {index}"
         );
@@ -423,7 +423,7 @@ pub fn assert_status_views(
     }
     // c: `$VELACC` (C 250-252)
     if options.dynamics {
-        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+        let geodetic = ecef_to_geodetic(&solution.position);
         let blocks = [
             (
                 "$VELACC velocity",
@@ -447,7 +447,7 @@ pub fn assert_status_views(
         }
     } else {
         // `$VELACC` without dynamics (C 259-264)
-        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+        let geodetic = ecef_to_geodetic(&solution.position);
         match solution.velocity {
             Some(velocity) => {
                 let enu = ecef_to_enu(&geodetic, &EcefVector::from_raw(velocity.ecef)).into_array();
@@ -1166,7 +1166,7 @@ pub fn solution_from_pos_line(line: &PosLine) -> Solution {
     assert_eq!(line.ratio, 0.0, "the ratio of a float line");
     Solution {
         time: Time::from_gps_week(line.week, line.tow).expect("a time"),
-        position: geodetic_to_ecef(&geodetic).into_array(),
+        position: geodetic_to_ecef(&geodetic),
         covariance: covariance_to_ecef(&geodetic, &enu),
         clock_bias: 0.0,
         time_offsets: Vec::new(),

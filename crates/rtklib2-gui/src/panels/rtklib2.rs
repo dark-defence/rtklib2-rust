@@ -5,7 +5,6 @@
 //! [`show`] only draws them. The view makes no request and no status text. It returns the
 //! new value of the switch when the user changed it; the program does the steps.
 
-use rtklib2_core::coord::EcefPosition;
 use std::time::Instant;
 
 use eframe::egui;
@@ -150,7 +149,7 @@ fn difference_text(difference: &Difference) -> String {
 
 /// The text of the solution row: position, quality, satellites, deviations, RAIM.
 fn solution_text(solution: &Solution) -> String {
-    let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+    let geodetic = ecef_to_geodetic(&solution.position);
     let deviations = solution.enu_deviations();
     let mut parts = vec![
         position_text(

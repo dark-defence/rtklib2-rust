@@ -70,6 +70,7 @@
 //!   the next day.
 //!
 //! ```
+//! use rtklib2_core::coord::EcefPosition;
 //! use rtklib2_core::spp::{Solution, SolutionStatus};
 //! use rtklib2_core::time::Time;
 //! use rtklib2_formats::pos::{PosHeader, PosWriter};
@@ -85,7 +86,7 @@
 //! let mut writer = PosWriter::new(Vec::new(), &header)?;
 //! let solution = Solution {
 //!     time: first,
-//!     position: [-3_960_000.0, 3_350_000.0, 3_700_000.0],
+//!     position: EcefPosition::from_raw([-3_960_000.0, 3_350_000.0, 3_700_000.0]),
 //!     covariance: [[4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0]],
 //!     clock_bias: 0.0,
 //!     time_offsets: Vec::new(),
@@ -104,7 +105,6 @@
 //! ```
 
 use crate::Error;
-use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
@@ -377,8 +377,7 @@ fn number(value: f64, width: usize, decimals: usize) -> String {
 /// `outpos` (`src/solution.c:1234-1263`) for the other fields.
 fn solution_text(solution: &Solution) -> String {
     let (week_number, tow) = week_for_text(solution.time, TOW_HALF_UNIT);
-    let position =
-        rtklib2_core::coord::ecef_to_geodetic(&EcefPosition::from_raw(solution.position));
+    let position = rtklib2_core::coord::ecef_to_geodetic(&solution.position);
     let deviations = solution.enu_deviations();
     let fields = [
         format!("{week_number:WEEK_WIDTH$}"),
@@ -414,7 +413,7 @@ fn solution_text(solution: &Solution) -> String {
 mod tests {
     use super::*;
     use rtklib2_core::consts::RE_WGS84;
-    use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
+    use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
     use rtklib2_core::spp::SolutionStatus;
 
     fn header() -> PosHeader {
@@ -432,7 +431,7 @@ mod tests {
     fn equator_solution(covariance: [[f64; 3]; 3]) -> Solution {
         Solution {
             time: Time::from_gps_week(1316, 518400.0).unwrap(),
-            position: [RE_WGS84 + 100.0, 0.0, 0.0],
+            position: EcefPosition::from_raw([RE_WGS84 + 100.0, 0.0, 0.0]),
             covariance,
             clock_bias: 0.0,
             time_offsets: Vec::new(),
@@ -515,8 +514,7 @@ mod tests {
             30f64.to_radians(),
             60f64.to_radians(),
             100.0,
-        ]))
-        .into_array();
+        ]));
         let text = text_of(&solution);
         let fields: Vec<&str> = last_line(&text).split_whitespace().collect();
         assert_eq!(&fields[2..5], ["30.000000000", "60.000000000", "100.0000"]);
@@ -617,7 +615,7 @@ mod tests {
 
         // A position that is not finite and a time before the GPS origin.
         let mut bad = equator_solution(DISTINCT);
-        bad.position = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        bad.position = EcefPosition::from_raw([f64::NAN, f64::INFINITY, f64::NEG_INFINITY]);
         bad.time = Time::from_gps_week(-1, 100.0).unwrap();
         let text = text_of(&bad);
         assert!(last_line(&text).starts_with("  -1    100.000 "));

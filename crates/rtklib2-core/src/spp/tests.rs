@@ -460,7 +460,7 @@ fn default_mask_is_fifteen_degrees() {
 fn solution_with(position: [f64; 3], covariance: [[f64; 3]; 3]) -> Solution {
     Solution {
         time: epoch_time(),
-        position,
+        position: EcefPosition::from_raw(position),
         covariance,
         clock_bias: 0.0,
         time_offsets: Vec::new(),
@@ -856,9 +856,9 @@ fn solve_plan(plan: &[(System, usize, f64)]) -> Result<Solution, Error> {
 fn distance_to_receiver(solution: &Solution) -> f64 {
     let rr = receiver();
     let d = [
-        solution.position[0] - rr[0],
-        solution.position[1] - rr[1],
-        solution.position[2] - rr[2],
+        solution.position.as_array()[0] - rr[0],
+        solution.position.as_array()[1] - rr[1],
+        solution.position.as_array()[2] - rr[2],
     ];
     norm(&d)
 }
@@ -1171,7 +1171,7 @@ fn gps(number: u8) -> Satellite {
 
 fn assert_at_receiver(solution: &Solution) {
     let rr = receiver();
-    for (axis, (value, wanted)) in solution.position.iter().zip(&rr).enumerate() {
+    for (axis, (value, wanted)) in solution.position.as_array().iter().zip(&rr).enumerate() {
         let error = value - wanted;
         assert!(error.abs() < AT_RECEIVER_BOUND, "axis {axis}: {error}");
     }
@@ -1226,7 +1226,7 @@ fn raim_trials_start_at_the_origin() {
     assert_eq!(solution.raim_excluded, Some(gps(3)));
     assert_eq!(solution.satellites, 5);
     assert_at_receiver(&solution);
-    assert_eq!(spp.position, solution.position);
+    assert_eq!(spp.position, solution.position.into_array());
 }
 
 /// C `src/pntpos.c:511-515`: a trial with fewer than 5 used satellites is skipped. 5 good
@@ -1406,9 +1406,9 @@ fn raim_does_not_run_after_a_valid_first_solve() {
     // The premise: the blunder moves the solution by more than 5 m.
     let rr = receiver();
     let moved = norm(&[
-        off.position[0] - rr[0],
-        off.position[1] - rr[1],
-        off.position[2] - rr[2],
+        off.position.as_array()[0] - rr[0],
+        off.position.as_array()[1] - rr[1],
+        off.position.as_array()[2] - rr[2],
     ]);
     assert!(moved > 5.0, "{moved}");
     let on = raim_engine(true, [0.0; 3])
@@ -2140,7 +2140,7 @@ fn a_failed_geometry_still_gives_the_converged_estimate() {
     let out = spp.solve_detail(epoch_time(), close, None);
     assert!(matches!(out.result, Err(Error::BadGeometry { .. })));
     let estimate = out.estimate.unwrap();
-    assert_eq!(estimate.position, spp.position);
+    assert_eq!(estimate.position.into_array(), spp.position);
     assert_eq!(
         (estimate.satellites, estimate.status),
         (4, SolutionStatus::Single)

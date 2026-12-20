@@ -25,6 +25,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use rtklib2_core::Error;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{LiveNavigationError, Navigation};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SppOptions};
@@ -290,7 +291,7 @@ struct StoredFix {
 struct OpenSolution {
     seq: u64,
     time: Time,
-    position: [f64; 3],
+    position: EcefPosition,
     arrived: Instant,
 }
 
@@ -613,12 +614,12 @@ impl SppModel {
 }
 
 /// The pair of a solution position and a fix.
-fn pair_of(position: &[f64; 3], fix: &StoredFix, dt_s: f64) -> PairView {
+fn pair_of(position: &EcefPosition, fix: &StoredFix, dt_s: f64) -> PairView {
     PairView {
         fix_type: fix.fix_type,
         receiver: fix.point,
         dt_s,
-        difference: difference(position, fix.point),
+        difference: difference(position.as_array(), fix.point),
     }
 }
 
@@ -652,7 +653,7 @@ pub(crate) mod tests {
     pub(crate) fn solution(time: Time, position: [f64; 3]) -> Solution {
         Solution {
             time,
-            position,
+            position: EcefPosition::from_raw(position),
             covariance: [[7.84, 0.0, 0.0], [0.0, 0.81, 0.0], [0.0, 0.0, 1.44]],
             clock_bias: 0.0,
             time_offsets: Vec::new(),
