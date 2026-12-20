@@ -162,6 +162,167 @@ fn station_option_groups_equal_c() {
 }
 
 #[test]
+fn direct_station_comparison_rejects_printed_steps() {
+    let mut differences = Vec::new();
+    for version in [211, 304] {
+        let stored = convbin::stored_text(&format!("testglo_{version}.obs"));
+        assert_eq!(
+            convbin::public_rtcm_obs_file_difference("testglo", &stored, &stored),
+            None
+        );
+        let position = stored
+            .lines()
+            .find(|line| {
+                line.get(convbin::LABEL_AT..)
+                    .is_some_and(|label| label.starts_with(convbin::APPROX_POSITION_LABEL))
+            })
+            .unwrap();
+        // C files from the public 1005 input; `%14.4f` at src/rinex.c:2324.
+        let fields = [" -3869297.5138", "  3436571.3345", "  3717369.3757"];
+        assert!(position.starts_with(&fields.concat()));
+        let start = stored.find(position).unwrap();
+        for (axis, steps) in [
+            [" -3869297.5139", " -3869297.5137", "-03869297.5138"],
+            ["  3436571.3344", "  3436571.3346", " 03436571.3345"],
+            ["  3717369.3756", "  3717369.3758", " 03717369.3757"],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (case, field) in steps.into_iter().enumerate() {
+                assert_eq!(field.len(), fields[axis].len(), "fixed C field width");
+                if case == 2 {
+                    assert_eq!(
+                        field.trim().parse::<f64>(),
+                        fields[axis].trim().parse::<f64>()
+                    );
+                }
+                let offset = start
+                    + fields[..axis]
+                        .iter()
+                        .map(|field| field.len())
+                        .sum::<usize>();
+                let mut changed = stored.clone();
+                changed.replace_range(offset..offset + field.len(), field);
+                assert_eq!(changed.len(), stored.len(), "fixed C file length");
+                differences.push((
+                    version,
+                    axis,
+                    case,
+                    convbin::public_rtcm_obs_file_difference("testglo", &changed, &stored),
+                ));
+            }
+        }
+        let body = convbin::observation_body(&stored).unwrap();
+        assert!(!body.is_empty(), "C observation body present");
+        let mut changed = stored.clone();
+        let start = stored.len() - body.len();
+        changed.replace_range(start..start + 1, "X");
+        assert!(
+            convbin::public_rtcm_obs_file_difference("testglo", &changed, &stored).is_some(),
+            "direct case observation body stays exact"
+        );
+    }
+    assert!(
+        differences
+            .iter()
+            .all(|(_, _, _, difference)| difference.is_some()),
+        "direct position must stay exact: {differences:?}"
+    );
+}
+
+#[test]
+fn retained_zero_positions_compare_exactly() {
+    type Compare = fn(&str, &str) -> Option<(usize, &'static str)>;
+    // C keeps this triplet after failed SPP; `%14.4f` at src/rinex.c:2324.
+    let fields = ["        0.0000"; 3];
+    let mut admitted = Vec::new();
+    for reference in [
+        "GMSD7_20121014_304.obs",
+        "GMSD7_20121014_211.obs",
+        "GMSD7_20121014_bdt_head_invprr_304.obs",
+        "GMSD7_20121014_bdt_head_211.obs",
+        "GMSD7_20121014_bdt_head_codes_211.obs",
+        "decoder_slots/absent_code/native-header.txt",
+        "ubx_20080526_tm2_304.obs",
+        "ubx_20080526_tm2_211.obs",
+        "ubx_20080526_tm2_ti.obs",
+        "ubx_20080526_tm2_sort.obs",
+    ] {
+        let stored = convbin::stored_text(reference);
+        let position = convbin::header_value(&stored, convbin::APPROX_POSITION_LABEL).unwrap();
+        assert!(
+            position.starts_with(&fields.concat()),
+            "{reference}: C zeros"
+        );
+        let start = stored.find(position).unwrap();
+        let mut count = 0;
+        for compare in [
+            convbin::header_difference as Compare,
+            convbin::obs_file_difference,
+        ] {
+            assert_eq!(
+                compare(&stored, &stored),
+                None,
+                "{reference}: equal control"
+            );
+            for (axis, original) in fields.iter().enumerate() {
+                for field in ["       -0.0001", "        0.0001", "       00.0000"] {
+                    assert_eq!(field.len(), original.len(), "fixed C field width");
+                    let mut changed = stored.clone();
+                    let offset = start + axis * original.len();
+                    changed.replace_range(offset..offset + original.len(), field);
+                    assert_eq!(changed.len(), stored.len(), "fixed C file length");
+                    count += usize::from(compare(&changed, &stored).is_none());
+                }
+            }
+        }
+        admitted.push((reference, count));
+    }
+    assert!(
+        admitted.iter().all(|(_, count)| *count == 0),
+        "retained zero fields must stay exact: {admitted:?}"
+    );
+}
+
+#[test]
+fn public_rtcm_spp_comparison_keeps_bound() {
+    // One printed unit of `%14.4f` at src/rinex.c:2324.
+    const PRINT_STEP: f64 = 0.0001;
+    let fixture = "GMSD7_20121014_bdt";
+    let stored = convbin::stored_text(&format!("{fixture}_304.obs"));
+    let position = convbin::header_value(&stored, convbin::APPROX_POSITION_LABEL).unwrap();
+    let start = stored.find(position).unwrap();
+    let zero_field = "        0.0000";
+    // Made-up single-zero references keep the other computed C coordinates.
+    for zero_axis in [None, Some(0), Some(1), Some(2)] {
+        let mut reference = stored.clone();
+        if let Some(axis) = zero_axis {
+            let offset = start + axis * zero_field.len();
+            reference.replace_range(offset..offset + zero_field.len(), zero_field);
+        }
+        let position = convbin::header_value(&reference, convbin::APPROX_POSITION_LABEL).unwrap();
+        let changed_axis = usize::from(zero_axis == Some(0));
+        let first = position.split_whitespace().nth(changed_axis).unwrap();
+        let value = first.parse::<f64>().unwrap() + PRINT_STEP;
+        let changed_position = position.replacen(first, &format!("{value:.4}"), 1);
+        assert_eq!(changed_position.len(), position.len(), "fixed C columns");
+        let changed = reference.replacen(position, &changed_position, 1);
+        assert_eq!(changed.len(), reference.len(), "fixed C file length");
+        assert_eq!(
+            convbin::public_rtcm_obs_file_difference(fixture, &reference, &reference),
+            None
+        );
+        let difference = convbin::public_rtcm_obs_file_difference(fixture, &changed, &reference);
+        assert_eq!(
+            difference.is_some(),
+            convbin::EXACT,
+            "{zero_axis:?}: SPP bound"
+        );
+    }
+}
+
+#[test]
 fn public_rtcm_files_equal_c() {
     for (name, version, reference) in [
         ("testglo", 304, legacy_time()),
@@ -198,7 +359,7 @@ fn public_rtcm_files_equal_c() {
             convbin::written_files_of(&[&input], InputFormat::Rtcm3, &options, &kinds, false);
         let stored = convbin::stored_text(&format!("{name}_{version}.obs"));
         assert_eq!(
-            convbin::obs_file_difference(&result.observation, &stored),
+            convbin::public_rtcm_obs_file_difference(name, &result.observation, &stored),
             None,
             "{name} {version}"
         );
