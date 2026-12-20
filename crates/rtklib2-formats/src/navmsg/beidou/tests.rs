@@ -669,9 +669,10 @@ fn d2_case(week: i64, sow1: i64, toe_raw: i64) -> D2Raw {
     }
 }
 
-/// The week of `toe` (KB1) and the times, for D1 and D2. The week of the message is 40
-/// (BDT). `ttr` is made from the week of the message before the change
-/// (`src/rcvraw.c:614`, `802`), `toe` and `toc` from the new week (`617-618`, `805-806`).
+/// The week of `toe` (KB1 of `crate::navmsg::beidou`) and the times, for D1 and D2. The
+/// week of the message is 40 (BDT). `ttr` is made from the week of the message before the
+/// change (`src/rcvraw.c:614`, `802`), `toe` and `toc` from the new week (`617-618`,
+/// `805-806`).
 ///
 /// - `toes` 4000 s, `sow1` 5000 s: a little before: no change.
 /// - `toes` 0, `sow1` 604000: `toes - sow1` is -604000, below -302400: the toe is 800 s
@@ -899,7 +900,7 @@ fn polluter_d2(number: i64) -> [u32; 10] {
 /// and 11 to 15 give `None` and change no row (the frames hold the page 3 of the record
 /// B); a subframe 5 with the page 102 gives `None`, and the state of the next PRN is
 /// unchanged (C writes it into the row of the next satellite number,
-/// `src/rcv/ublox.c:1093`: KB3).
+/// `src/rcv/ublox.c:1093`: KB3 of `crate::navmsg::beidou`).
 #[test]
 fn d2_buffer_and_trigger() {
     let raw = d2_raw(Variant::A);
