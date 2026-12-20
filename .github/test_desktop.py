@@ -9,11 +9,29 @@ import tarfile
 import unittest
 from unittest import mock
 import zipfile
+import warnings
 
 import desktop
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_bad_zip_members_and_duplicate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "bad.zip"
+            for name in ["../LICENSE", "/LICENSE", "C:/LICENSE", "folder\\LICENSE"]:
+                with zipfile.ZipFile(archive, "w") as out:
+                    out.writestr(name, b"terms")
+                with self.assertRaises(ValueError):
+                    desktop.read_archive(archive, {"LICENSE": b"terms"}, {"LICENSE": 0o644})
+            with warnings.catch_warnings(), zipfile.ZipFile(archive, "w") as out:
+                warnings.simplefilter("ignore", UserWarning)
+                for _ in range(2):
+                    item = zipfile.ZipInfo("LICENSE")
+                    item.create_system, item.external_attr = 3, 0o100644 << 16
+                    out.writestr(item, b"terms")
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                desktop.read_archive(archive, {"LICENSE": b"terms"}, {"LICENSE": 0o644})
+
     def test_complete_distribution_files(self):
         report = dict(head="a" * 40, compiler="fixture")
         notices = {"notices/terms.txt": b"terms"}
@@ -39,6 +57,10 @@ class ArchiveTests(unittest.TestCase):
                     archive = Path(folder) / desktop.archive_name(target)
                     desktop.make_archive(archive, payload, modes)
                     self.assertEqual(desktop.read_archive(archive, payload, modes), payload)
+                    with self.assertRaisesRegex(ValueError, "member bytes"):
+                        desktop.read_archive(archive, {**payload, "LICENSE": b"other"}, modes)
+                    with self.assertRaisesRegex(ValueError, "wrong mode"):
+                        desktop.read_archive(archive, payload, {**modes, "bin/program": 0o644})
                     for bad in [{"LICENSE": b"wrong"}, {**payload, "extra": b""}]:
                         with self.assertRaises(ValueError):
                             desktop.read_archive(archive, bad, {p: 0o644 for p in bad})
@@ -55,6 +77,41 @@ class ArchiveTests(unittest.TestCase):
                         out.addfile(item, io.BytesIO())
                     with self.assertRaises(ValueError):
                         desktop.read_archive(archive, {"LICENSE": b""}, {"LICENSE": 0o644})
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_workflow_upload_contract(self):
+        text = (desktop.ROOT / ".github/workflows/ci.yml").read_text()
+        check = text.split("  check:\n", 1)[1].split("\n  audit:\n", 1)[0]
+        gate = ("github.repository == 'dark-defence/rtklib2-rust' && "
+                "github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true && "
+                "inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'")
+        gates = desktop.re.findall(r"^        if: >-\n((?:          [^\n]+\n)+)", check, desktop.re.M)
+        self.assertEqual([" ".join(block.split()) for block in gates], [gate] * 3)
+        self.assertIn("type: boolean\n        default: false", text)
+        self.assertIn("persist-credentials: false", check)
+        self.assertEqual(set(desktop.re.findall(r"desktop_target: (\S+)", check)), set(desktop.TARGETS))
+        upload = check.split("      - name: Upload temporary desktop archives\n", 1)[1]
+        self.assertIn("retention-days: 1\n", upload)
+        self.assertIn("if-no-files-found: error\n", upload)
+        self.assertIn("overwrite: false\n", upload)
+        self.assertNotIn("*", upload)
+        self.assertEqual(upload.count("${{ runner.temp }}/desktop-output/"), 3)
+        self.assertIn("${{ github.run_id }}-${{ github.run_attempt }}", upload)
+
+    def test_catalog_matches_locked_package_identities(self):
+        catalog = desktop.json.loads((desktop.ROOT / ".github/notices.json").read_bytes())
+        lock = desktop.tomllib.loads((desktop.ROOT / "Cargo.lock").read_text())
+        checksums = {f"{p['name']}@{p['version']}": p.get("checksum") for p in lock["package"]}
+        self.assertEqual(catalog["schema"], 1)
+        for key, pin in catalog["packages"].items():
+            self.assertEqual(key, pin["package"])
+            self.assertEqual(pin["checksum"], checksums[key])
+            self.assertTrue(pin["files"] or pin["upstream"])
+            for record in pin["files"]:
+                self.assertEqual(desktop.safe_name(record["path"]), record["path"])
+                self.assertRegex(record["sha256"], r"^[a-f0-9]{64}$")
+            self.assertTrue(set(pin["upstream"]) <= catalog["upstream"].keys())
 
 
 class ProgramTests(unittest.TestCase):
