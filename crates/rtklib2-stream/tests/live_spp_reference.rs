@@ -8,6 +8,9 @@
 //! `RTKLIB2_LOCAL_TESTDATA`. `local_live_spp` uses the options of run 3 (GPS only).
 //! `local_live_spp_gre` and `local_live_spp_all` use the systems of runs 4 and 5 of the
 //! local data set; all three share the function `check_live`.
+//! The long public-data check compares the bounded store with unbounded navigation.
+//! Each assert message starts with the id of its check; search the id in this file
+//! to find the check.
 //!
 //! The local tests show no data. A failing check writes only its location (see
 //! `quiet_panics`), so no value of the local files reaches the output. They compare with
@@ -34,7 +37,7 @@ mod local_record;
 use convbin::{UbxLog, decode_ubx_log, run_spp};
 use local_record::{Checked, LocalSet, Skip, premise, run_sets, ubx_log_relative};
 use rtklib2_core::Error;
-use rtklib2_core::ephemeris::{Navigation, SbasEphemeris};
+use rtklib2_core::ephemeris::{LiveNavigation, Navigation, SbasEphemeris};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
@@ -101,6 +104,199 @@ fn same_result(live: &Result<Solution, Error>, expected: &Result<Solution, Error
             "L5G the systems of the time offsets differ"
         );
     }
+}
+
+/// LB1: every field, including the representation of every floating value. The
+/// destructuring makes an added solution field require an explicit comparison here.
+fn same_solution_bits(live: &Solution, expected: &Solution) -> bool {
+    let Solution {
+        time,
+        position,
+        covariance,
+        clock_bias,
+        time_offsets,
+        status,
+        satellites,
+        age,
+        ratio,
+        raim_excluded,
+        velocity,
+    } = live;
+    let time_equal = time.secs() == expected.time.secs()
+        && time.frac().to_bits() == expected.time.frac().to_bits();
+    let numbers_equal = position
+        .iter()
+        .chain(covariance.iter().flatten())
+        .chain(core::iter::once(clock_bias))
+        .map(|value| value.to_bits())
+        .eq(expected
+            .position
+            .iter()
+            .chain(expected.covariance.iter().flatten())
+            .chain(core::iter::once(&expected.clock_bias))
+            .map(|value| value.to_bits()));
+    let offsets_equal = time_offsets
+        .iter()
+        .map(|value| (value.system, value.offset.to_bits()))
+        .eq(expected
+            .time_offsets
+            .iter()
+            .map(|value| (value.system, value.offset.to_bits())));
+    let velocity_equal = match (velocity, &expected.velocity) {
+        (None, None) => true,
+        (Some(live), Some(expected)) => {
+            live.ecef
+                .iter()
+                .chain(live.covariance.iter().flatten())
+                .map(|value| value.to_bits())
+                .eq(expected
+                    .ecef
+                    .iter()
+                    .chain(expected.covariance.iter().flatten())
+                    .map(|value| value.to_bits()))
+                && live.clock_drift.map(f64::to_bits) == expected.clock_drift.map(f64::to_bits)
+        }
+        _ => false,
+    };
+    time_equal
+        && numbers_equal
+        && offsets_equal
+        && velocity_equal
+        && *status == expected.status
+        && *satellites == expected.satellites
+        && age.map(f64::to_bits) == expected.age.map(f64::to_bits)
+        && ratio.map(f64::to_bits) == expected.ratio.map(f64::to_bits)
+        && *raim_excluded == expected.raim_excluded
+}
+
+/// LB1 also checks error payloads; a NaN and a signed zero keep their bits.
+fn same_error_bits(live: &Error, expected: &Error) -> bool {
+    match (live, expected) {
+        (Error::BadGeometry { gdop: a }, Error::BadGeometry { gdop: b }) => {
+            a.map(f64::to_bits) == b.map(f64::to_bits)
+        }
+        (Error::AgeOfDifferential { age: a }, Error::AgeOfDifferential { age: b }) => {
+            a.to_bits() == b.to_bits()
+        }
+        _ => live == expected,
+    }
+}
+
+/// LB1: controlled long uploads from public values. Shift all absolute record and
+/// observation times by whole GPS weeks, keeping each original within-week value.
+/// The repetitions and timing are made up; this proves equivalence, not accuracy.
+/// Both stores see all records, in the same fixed input order. The ordinary store is
+/// never pruned or built from selected winners. Each later week first solves before
+/// uploads, then uploads the whole file and solves every original epoch.
+#[test]
+fn long_live_navigation_keeps_every_solution_and_error_bit() {
+    /// More repetitions than needed for a second expiry; no runtime threshold.
+    const WEEKS: i32 = 32;
+    /// GPS week in seconds (`Time::from_gps_week`).
+    const WEEK_S: f64 = 604_800.0;
+    let source =
+        read_nav_file(common::testdata("rinex/07590920.05n")).expect("LB1 public navigation file");
+    let epochs = read_obs_file(common::testdata("rinex/07590920.05o"))
+        .expect("LB1 public observations")
+        .epochs;
+    assert!(!epochs.is_empty(), "LB1 public epochs exist");
+    let mut full = Navigation::new(Vec::new(), source.klobuchar().copied());
+    let mut live = LiveNavigation::new();
+    if let Some(value) = source.klobuchar() {
+        assert!(
+            live.set_klobuchar(*value).is_ok(),
+            "LB1 finite public ionosphere"
+        );
+    }
+    let options = SppOptions::default();
+    let mut full_spp = Spp::new(options.clone());
+    let mut live_spp = Spp::new(options);
+    let mut successes_after_expiry = 0;
+    let mut errors = 0;
+    let mut negative_checked = false;
+    for week in 0..WEEKS {
+        let shift = f64::from(week) * WEEK_S;
+        let mut first = epochs[0].clone();
+        first.time = first.time + shift;
+        // No uploaded record of the new week exists in either store yet.
+        assert!(
+            live.set_epoch(first.time, live_spp.state_satellites(&first))
+                .is_ok(),
+            "LB1 forward epoch needs no lost history"
+        );
+        let empty = live_spp.solve(&first, live.navigation());
+        let expected = full_spp.solve(&first, &full);
+        same_result(&empty, &expected);
+        assert!(
+            matches!((&empty, &expected), (Err(a), Err(b)) if same_error_bits(a, b)),
+            "LB1 the pre-upload error and all payloads agree"
+        );
+        errors += 1;
+        for original in source.ephemerides() {
+            let mut record = original.clone();
+            record.toe = record.toe + shift;
+            record.toc = record.toc + shift;
+            record.ttr = record.ttr + shift;
+            record.week += week;
+            full.insert(record.clone());
+            assert!(
+                live.insert(record).is_ok(),
+                "LB1 a fixed upload fits the live bound"
+            );
+        }
+        for original in &epochs {
+            let mut epoch = original.clone();
+            epoch.time = epoch.time + shift;
+            assert!(
+                live.set_epoch(epoch.time, live_spp.state_satellites(&epoch))
+                    .is_ok(),
+                "LB1 forward observation needs no lost history"
+            );
+            let result = live_spp.solve(&epoch, live.navigation());
+            let expected = full_spp.solve(&epoch, &full);
+            same_result(&result, &expected);
+            match (&result, &expected) {
+                (Ok(result), Ok(expected)) => {
+                    assert!(
+                        same_solution_bits(result, expected),
+                        "LB1 a solution bit differs"
+                    );
+                    if week > 0 && live.navigation().ephemerides().len() < full.ephemerides().len()
+                    {
+                        successes_after_expiry += 1;
+                    }
+                    if !negative_checked {
+                        let mut changed = expected.clone();
+                        changed.covariance[0][0] =
+                            f64::from_bits(changed.covariance[0][0].to_bits() ^ 1);
+                        assert!(
+                            !same_solution_bits(&changed, expected),
+                            "LB1 a one-bit covariance change must fail"
+                        );
+                        negative_checked = true;
+                    }
+                }
+                (Err(result), Err(expected)) => {
+                    assert!(
+                        same_error_bits(result, expected),
+                        "LB1 an error payload differs"
+                    );
+                    errors += 1;
+                }
+                _ => panic!("LB1 result kind differs"),
+            }
+        }
+    }
+    assert!(
+        successes_after_expiry > 0,
+        "LB1 solutions follow actual expiry"
+    );
+    assert!(errors >= WEEKS, "LB1 ordinary errors were compared");
+    assert!(negative_checked, "LB1 the changed-bit negative example ran");
+    assert!(
+        live.navigation().ephemerides().len() < full.ephemerides().len(),
+        "LB1 the full oracle grows while live records expire"
+    );
 }
 
 /// The pairs of C8 and C8M: for each epoch k of 1 or more, a new `Spp` that solves only
