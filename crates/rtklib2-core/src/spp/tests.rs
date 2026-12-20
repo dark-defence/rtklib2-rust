@@ -1,3 +1,4 @@
+use super::position::MAX_GDOP;
 use super::pseudorange::{corrected_pseudorange, pseudorange_variance, rescode};
 use super::solution::signed_sqrt;
 use super::velocity::DOPPLER_ERROR_HZ;

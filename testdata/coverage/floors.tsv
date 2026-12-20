@@ -31,6 +31,7 @@ crates/rtklib2-core/src/signal.rs	98	measured
 crates/rtklib2-core/src/spp.rs	98	measured
 crates/rtklib2-core/src/spp/least_squares.rs	none	new
 crates/rtklib2-core/src/spp/options.rs	none	new
+crates/rtklib2-core/src/spp/position.rs	none	new
 crates/rtklib2-core/src/spp/pseudorange.rs	none	new
 crates/rtklib2-core/src/spp/solution.rs	none	new
 crates/rtklib2-core/src/spp/velocity.rs	none	new
