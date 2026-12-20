@@ -489,46 +489,46 @@ fn udp_bind_host_errors() {
 
 #[test]
 fn tcp_and_udp_errors() {
-    for text in [
-        "tcpsvr://",
-        "tcpsvr://:",
-        "tcpsvr://:0",
-        "tcpsvr://:65536",
-        "tcpsvr://:-1",
-        "tcpsvr://:+80",
-        "tcpsvr://:80x",
-        "tcpcli://h",
-        "tcpcli://h:",
-        "udpsvr://:x",
-        "udpcli://h:99999",
+    let both = &[Direction::Input, Direction::Output][..];
+    // Required ports and strict digits: KD-P8 and KD-P11 of `crate::path`.
+    for (text, directions, expected) in [
+        ("tcpsvr://", both, ""),
+        ("tcpsvr://:", both, ""),
+        ("tcpsvr://:0", both, "0"),
+        ("tcpsvr://:65536", both, "65536"),
+        ("tcpsvr://:-1", both, ""),
+        ("tcpsvr://:+80", both, ""),
+        ("tcpsvr://:80x", both, ""),
+        ("tcpcli://h", both, ""),
+        ("tcpcli://h:", both, ""),
+        ("udpsvr://:x", &[Direction::Input][..], ""),
+        ("udpcli://h:99999", &[Direction::Output][..], "99999"),
     ] {
-        assert!(
-            matches!(
-                parse_stream(text, Direction::Input),
-                Err(Error::InvalidPort(_))
-            ) || matches!(
-                parse_stream(text, Direction::Output),
-                Err(Error::InvalidPort(_))
-            ),
-            "{text}"
-        );
+        for &direction in directions {
+            let result = parse_stream(text, direction);
+            assert!(
+                matches!(&result, Err(Error::InvalidPort(port)) if port == expected),
+                "{text}, {direction:?}: {result:?}"
+            );
+        }
     }
-    for text in [
-        "tcpsvr://host:5000",
-        "tcpsvr://127.0.0.1:5000",
-        "tcpcli://:5000",
-        "tcpcli://u:p@h:5",
-        "tcpcli://h:5/m",
-        "udpsvr://h:5",
-        "udpcli://:5",
-        "tcpsvr://:5/m:x",
+    for (text, directions) in [
+        ("tcpsvr://host:5000", both),
+        ("tcpsvr://127.0.0.1:5000", both),
+        ("tcpcli://:5000", both),
+        ("tcpcli://u:p@h:5", both),
+        ("tcpcli://h:5/m", both),
+        ("udpsvr://h:5", &[Direction::Input][..]),
+        ("udpcli://:5", &[Direction::Output][..]),
+        ("tcpsvr://:5/m:x", both),
     ] {
-        let result =
-            parse_stream(text, Direction::Input).or_else(|_| parse_stream(text, Direction::Output));
-        assert!(
-            matches!(result, Err(Error::InvalidPathPart { .. })),
-            "{text}: {result:?}"
-        );
+        for &direction in directions {
+            let result = parse_stream(text, direction);
+            assert!(
+                matches!(result, Err(Error::InvalidPathPart { .. })),
+                "{text}, {direction:?}: {result:?}"
+            );
+        }
     }
 }
 

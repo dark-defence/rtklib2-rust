@@ -74,7 +74,7 @@ struct Running {
     lines: Receiver<String>,
     /// Lines that `line` took.
     seen: Vec<String>,
-    stderr_reader: Option<std::thread::JoinHandle<()>>,
+    stderr_reader: Option<std::thread::JoinHandle<String>>,
 }
 
 impl Running {
@@ -95,9 +95,19 @@ impl Running {
         let stderr = child.stderr.take().unwrap();
         let (sender, lines) = channel();
         let stderr_reader = std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if sender.send(line).is_err() {
-                    return;
+            let mut reader = BufReader::new(stderr);
+            let mut text = String::new();
+            loop {
+                let start = text.len();
+                match reader.read_line(&mut text) {
+                    Ok(0) | Err(_) => return text,
+                    Ok(_) => {}
+                }
+                let line = &text[start..];
+                let line = line.strip_suffix('\n').unwrap_or(line);
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                if sender.send(line.to_owned()).is_err() {
+                    return text;
                 }
             }
         });
@@ -132,6 +142,12 @@ impl Running {
 
     /// Waits for the exit. Gives the exit code and every line of standard error.
     fn exit(&mut self) -> (Option<i32>, Vec<String>) {
+        let (code, lines, _) = self.exit_with_stderr();
+        (code, lines)
+    }
+
+    /// Exit code, stderr lines and exact stderr text.
+    fn exit_with_stderr(&mut self) -> (Option<i32>, Vec<String>, String) {
         let start = Instant::now();
         let status = loop {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -148,8 +164,8 @@ impl Running {
                 Err(RecvTimeoutError::Timeout) => panic!("deadline: end of standard error"),
             }
         }
-        self.stderr_reader.take().unwrap().join().unwrap();
-        (status.code(), lines)
+        let stderr = self.stderr_reader.take().unwrap().join().unwrap();
+        (status.code(), lines, stderr)
     }
 }
 
@@ -170,11 +186,21 @@ fn start_str2str(args: &[&str]) -> Running {
     Running::start(&all, Stdio::piped())
 }
 
-/// Runs the program with the arguments and closed standard input to its end. Gives
-/// the exit code and the standard error text.
+/// Runs with closed stdin; requires empty stdout. Returns exit code and exact stderr.
 fn run_to_end(args: &[&str]) -> (Option<i32>, String) {
-    let (code, lines) = Running::start(args, Stdio::null()).exit();
-    (code, lines.iter().map(|line| format!("{line}\n")).collect())
+    use std::io::Read;
+    let mut running = Running::start_with_stdout(args, Stdio::null(), Stdio::piped());
+    let (code, _, stderr) = running.exit_with_stderr();
+    let mut stdout = Vec::new();
+    running
+        .child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut stdout)
+        .unwrap();
+    assert!(stdout.is_empty(), "unexpected stdout: {stdout:?}");
+    (code, stderr)
 }
 
 /// Waits for the first status line (the first line that starts with a date).
@@ -497,6 +523,40 @@ fn version_text_and_exit_codes() {
         stderr.starts_with("\n usage: rtklib2 str2str [-in stream]"),
         "{stderr}"
     );
+}
+
+#[test]
+fn tcp_client_help_requires_a_port() {
+    let (code, stderr) = run_to_end(&["str2str", "-h"]);
+    assert_eq!(code, Some(0));
+    assert!(stderr.starts_with("\n usage: rtklib2 str2str [-in stream]"));
+    let rows: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.trim_start().starts_with("tcp client"))
+        .collect();
+    assert_eq!(rows, ["    tcp client   : tcpcli://addr:port"]);
+    assert!(!stderr.contains("tcpcli://addr[:port]"));
+    assert!(stderr.contains(concat!(
+        "    tcp server   : tcpsvr://:port\n",
+        "    tcp client   : tcpcli://addr:port\n",
+        "    ntrip client : ntrip://[user[:passwd]@]addr[:port][/mntpnt]\n",
+    )));
+}
+
+#[test]
+fn tcp_client_missing_and_empty_ports_are_option_errors() {
+    for flag in ["-in", "-out"] {
+        for text in ["tcpcli://127.0.0.1", "tcpcli://127.0.0.1:"] {
+            let (code, stderr) = run_to_end(&["str2str", flag, text]);
+            assert_eq!(code, Some(2), "{flag} {text}");
+            assert_eq!(
+                stderr,
+                format!("{flag}: port is not a number from 1 to 65535\n"),
+                "{flag} {text}"
+            );
+            assert!(!stderr.contains("stream server start"));
+        }
+    }
 }
 
 #[test]
