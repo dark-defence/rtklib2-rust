@@ -781,6 +781,49 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
 }
 
 #[test]
+fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
+    use rtklib2_core::ephemeris::LiveNavigationError;
+    use rtklib2_stream::session::SessionEvent;
+    let satellite = "G01".parse().unwrap();
+    for (error, reason) in [
+        (
+            LiveNavigationError::MissingHistory { satellite },
+            "epoch needs discarded navigation history",
+        ),
+        (
+            LiveNavigationError::HistoryFull { satellite },
+            "live navigation history is full",
+        ),
+    ] {
+        let mut app = spp_app(true, true);
+        let at = Instant::now();
+        app.model.apply(spp_fix(at));
+        app.model.apply(spp_solution(at, gps_store()));
+        assert_eq!(app.model.history.differences(at).count(), 1);
+        app.model.apply(Event::Spp(update(
+            1,
+            vec![SessionEvent::Stopped { error }],
+            at,
+        )));
+        let drawn = draw_spp(&mut app);
+        assert!(drawn.has("Calculation stopped:"));
+        assert!(drawn.has(reason));
+        assert!(drawn.has("Turn rtklib2 SPP off, then on to start a new run."));
+        assert!(!drawn.has("N 1.106 m"));
+        assert!(!drawn.has("rtklib2 minus receiver"));
+        assert!(!drawn.has("Solution"));
+        let steps = app.spp_switch.set(false, true);
+        app.do_spp_steps(steps);
+        assert!(draw_spp(&mut app).has("rtklib2 SPP is off."));
+        let steps = app.spp_switch.set(true, true);
+        app.do_spp_steps(steps);
+        assert!(draw_spp(&mut app).has("Waiting for RXM-RAWX"));
+        assert_eq!(app.model.spp.stopped(), None);
+        assert!(app.model.spp.newest().is_none());
+    }
+}
+
+#[test]
 fn the_rtklib2_view_draws_a_solution_without_a_pair() {
     let mut app = spp_app(true, true);
     app.model.apply(spp_solution(Instant::now(), gps_store()));
