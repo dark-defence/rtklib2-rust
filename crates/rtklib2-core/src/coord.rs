@@ -133,6 +133,62 @@ impl TryFrom<[f64; 3]> for Geodetic {
     }
 }
 
+/// Earth-fixed vector components x, y, z, in caller units.
+///
+/// Carries no origin, scale or norm promise. Rotation keeps input units and does not
+/// normalize direction. Compatible datum and epoch remain caller duties.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EcefVector([f64; 3]);
+
+impl EcefVector {
+    /// Checks three finite components, in x, y, z order.
+    /// Returns [`Error::NotFinite`] for NaN or infinity.
+    pub fn try_new(x: f64, y: f64, z: f64) -> Result<Self, Error> {
+        Self::try_from([x, y, z])
+    }
+
+    /// Marks raw x, y, z components without checks. Invalid values can stay invalid.
+    /// Use checked construction when finite components are required.
+    pub const fn from_raw(components: [f64; 3]) -> Self {
+        Self(components)
+    }
+
+    /// Borrows exact x, y, z components, without conversion.
+    pub const fn as_array(&self) -> &[f64; 3] {
+        &self.0
+    }
+
+    /// Returns exact x, y, z components, without conversion.
+    pub const fn into_array(self) -> [f64; 3] {
+        self.0
+    }
+
+    /// X component in caller units.
+    pub const fn x(&self) -> f64 {
+        self.0[0]
+    }
+
+    /// Y component in caller units.
+    pub const fn y(&self) -> f64 {
+        self.0[1]
+    }
+
+    /// Z component in caller units.
+    pub const fn z(&self) -> f64 {
+        self.0[2]
+    }
+}
+
+impl TryFrom<[f64; 3]> for EcefVector {
+    type Error = Error;
+
+    fn try_from(components: [f64; 3]) -> Result<Self, Error> {
+        finite_components(&components)?;
+        Ok(Self(components))
+    }
+}
+
 fn finite_components(components: &[f64; 3]) -> Result<(), Error> {
     if components.iter().all(|v| v.is_finite()) {
         Ok(())
@@ -392,6 +448,30 @@ mod tests {
             assert_eq!(raw.as_array().map(f64::to_bits), bits);
             assert_eq!([raw.x_m(), raw.y_m(), raw.z_m()].map(f64::to_bits), bits);
             assert_eq!(raw.into_array().map(f64::to_bits), bits);
+        }
+    }
+
+    /// Interface properties: ECEF vector order, no norm check and finite checks.
+    #[test]
+    fn ecef_vector_construction() {
+        let values = [1.25, -2.5, 3.75];
+        let vector = EcefVector::try_new(1.25, -2.5, 3.75).unwrap();
+        assert_eq!(vector, EcefVector::try_from(values).unwrap());
+        assert_eq!([vector.x(), vector.y(), vector.z()], values);
+        assert_eq!(vector.as_array(), &values);
+        assert_eq!(vector.into_array(), values);
+        assert!(EcefVector::try_new(0.0, 0.0, 0.0).is_ok());
+        assert!(EcefVector::try_new(f64::MAX, f64::MIN, -0.0).is_ok());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for slot in 0..3 {
+                let mut values = values;
+                values[slot] = bad;
+                assert_eq!(EcefVector::try_from(values), Err(Error::NotFinite));
+                assert_eq!(
+                    EcefVector::try_new(values[0], values[1], values[2]),
+                    Err(Error::NotFinite)
+                );
+            }
         }
     }
 
