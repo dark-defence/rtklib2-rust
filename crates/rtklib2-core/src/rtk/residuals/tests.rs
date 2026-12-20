@@ -2077,8 +2077,16 @@ fn a_nan_input_gives_a_nan_baseline_row() {
     base.base_position = [f64::NAN, 0.0, 0.0];
     for case in [&mut position, &mut base] {
         let out = case.run(true);
+        assert_eq!(out.rows.len(), 1);
         assert!(out.rows[0].v.is_nan());
-        assert!(out.rows[0].h.iter().any(|(_, value)| value.is_nan()));
+        assert!(matches!(
+            out.rows[0].h.as_slice(),
+            [
+                (StateKey::Position(0), x),
+                (StateKey::Position(1), y),
+                (StateKey::Position(2), z)
+            ] if x.is_nan() && y.is_nan() && z.is_nan()
+        ));
         assert!(out.baseline.is_some_and(|row| row.residual.is_nan()));
         assert_eq!(out.satellite_variances, vec![0.2 * 0.2]);
     }
