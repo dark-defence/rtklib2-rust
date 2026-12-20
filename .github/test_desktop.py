@@ -41,6 +41,32 @@ class ArchiveTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
+    def test_selected_cargo_artifact(self):
+        target = "aarch64-apple-darwin"
+        folder = Path("/build")
+        message = dict(reason="compiler-artifact", package_id="package", features=["default"],
+                       profile=dict(test=False, debug_assertions=False, opt_level="3"),
+                       target=dict(kind=["bin"]), executable=f"/build/{target}/release/program",
+                       filenames=[f"/build/{target}/release/program"])
+        packages = {"package": dict(name="program", version="0.1.0")}
+
+        def read(item, finished=True):
+            data = desktop.json_bytes(item).decode().replace("\n", "") + "\n"
+            data += desktop.json.dumps(dict(reason="build-finished", success=finished))
+            return desktop.build_messages(data.encode(), packages, "program", target, folder)
+
+        selected, compiled, _, _ = read(message)
+        self.assertEqual(selected, Path(message["executable"]))
+        self.assertEqual(compiled["program@0.1.0"][0]["role"], "target input")
+        with self.assertRaisesRegex(ValueError, "build result"):
+            read(message, False)
+        for field, value in [("executable", None), ("executable", "/elsewhere/program"),
+                             ("reason", "unknown")]:
+            with self.assertRaises(ValueError):
+                read({**message, field: value})
+        with self.assertRaisesRegex(ValueError, "optimization"):
+            read({**message, "profile": {**message["profile"], "opt_level": "0"}})
+
     def test_native_headers(self):
         # Hand-built file headers from ELF(5), XNU and the Microsoft PE format.
         cases = [("x86_64-unknown-linux-gnu", "ELF64", b"\x3e\0"),

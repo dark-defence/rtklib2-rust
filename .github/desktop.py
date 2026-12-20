@@ -192,6 +192,9 @@ def package_material(package, pin, checksums):
     with tarfile.open(fileobj=io.BytesIO(source), mode="r:gz") as archive:
         names = archive.getnames()
         require(len(names) == len(set(names)), "duplicate registry member")
+        expected = {name[len(prefix):] for name in names}
+        actual = {file.relative_to(root).as_posix() for file in root.rglob("*") if not file.is_dir()}
+        require(actual - {".cargo-ok", ".cargo-checksum.json"} == expected, "registry source set differs")
         for member in archive:
             require(member.name.startswith(prefix) and member.isreg(), "unsafe registry member")
             relative = safe_name(member.name[len(prefix):])
@@ -310,3 +313,82 @@ def dependency_notices(package, pin, material, features, gui, catalog, cache):
     return payload, dict(package=pin["package"], source=REGISTRY, checksum=pin["checksum"],
                          license=pin["license"], selected=pin["selected"],
                          notices=sources, assets=assets, protocols=protocols)
+
+
+def build_messages(data, packages, program, target, target_dir):
+    compiled, generated, links, executables = {}, [], [], []
+    finished = False
+    for line in data.splitlines():
+        item = json.loads(line)
+        reason = item["reason"]
+        require(reason in ("compiler-artifact", "compiler-message", "build-script-executed", "build-finished"),
+                "unknown Cargo build message")
+        if reason == "build-finished":
+            finished = item["success"]
+            continue
+        package = packages[item["package_id"]]
+        key = f"{package['name']}@{package['version']}"
+        if reason == "compiler-artifact":
+            profile = item["profile"]
+            require(not profile["test"] and not profile["debug_assertions"], "wrong build profile")
+            files = [Path(name) for name in item["filenames"]]
+            host = not any(file.is_relative_to(target_dir / target) for file in files)
+            record = dict(features=sorted(item["features"]), kinds=item["target"]["kind"],
+                          role="host build input" if host else "target input")
+            compiled.setdefault(key, []).append(record)
+            if package["name"] == program and item["executable"] and item["target"]["kind"] == ["bin"]:
+                require(profile["opt_level"] == "3", "wrong release optimization")
+                executables.append(Path(item["executable"]))
+        elif reason == "build-script-executed":
+            for name in item["linked_libs"]:
+                require(re.fullmatch(r"[-.A-Za-z0-9_=:,+]+", name), "unexpected native link value")
+                links.append(dict(package=key, library=name))
+            directory = Path(item["out_dir"])
+            require(directory.is_relative_to(target_dir), "generated output outside build folder")
+            for file in sorted(directory.rglob("*")):
+                if file.is_file():
+                    raw = regular_bytes(file)
+                    generated.append(dict(package=key, path=file.relative_to(directory).as_posix(),
+                                          bytes=len(raw), sha256=sha256(raw)))
+    require(finished and len(executables) == 1, "missing selected program or build result")
+    executable = executables[0]
+    require(executable.parent == target_dir / target / "release", "wrong selected executable path")
+    return executable, compiled, generated, links
+
+
+def build_program(program, binary, target, scratch, catalog, checksums, offline=False, root=ROOT):
+    directory = (scratch / program).resolve()
+    require(not directory.exists(), "build folder already exists")
+    directory.mkdir()
+    target_dir = directory / "target"
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir)}
+    base = ["cargo", "+stable"]
+    locked = ["--locked", *(["--offline"] if offline else [])]
+    metadata = json.loads(command([*base, "metadata", *locked, "--format-version", "1",
+                                   "--filter-platform", target], cwd=root, env=env).stdout)
+    packages = {p["id"]: p for p in metadata["packages"]}
+    tree = command([*base, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
+                    "--prefix", "none", "--no-dedupe", "--format", "{p}"], cwd=root, env=env).stdout.decode()
+    keys = {tuple(line.split()[:2]) for line in tree.splitlines()}
+    inputs = [p for p in packages.values() if (p["name"], "v" + p["version"]) in keys]
+    material = {}
+    for package in inputs:
+        key = f"{package['name']}@{package['version']}"
+        if package["source"]:
+            require(key in catalog["packages"], "missing pinned package notice")
+            material[key] = package_material(package, catalog["packages"][key], checksums)
+        else:
+            require(package["version"] == VERSION and Path(package["manifest_path"]).is_relative_to(root),
+                    "wrong project package identity")
+    args = [*base, "build", *locked, "--release", "--target", target, "-p", program,
+            "--bin", binary, "--message-format=json"]
+    result = subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=3600)
+    (directory / "cargo.jsonl").write_bytes(result.stdout)
+    (directory / "cargo.stderr").write_bytes(result.stderr)
+    require(result.returncode == 0, "release program build failed")
+    executable, compiled, generated, links = build_messages(result.stdout, packages, program, target, target_dir)
+    require(set(compiled) == {f"{p['name']}@{p['version']}" for p in inputs}, "build dependency set differs")
+    data = regular_bytes(executable)
+    header = executable_header(data, target)
+    return data, compiled, generated, links, material, dict(package=program, binary=executable.name,
+                                                          bytes=len(data), sha256=sha256(data), header=header)
