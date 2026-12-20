@@ -167,9 +167,9 @@ fn name_error_waits_the_options_value_after_growth() {
     assert!(rule.may_connect(start + Duration::from_millis(500_000)));
 }
 
-// A failed name lookup (KD-TC9). A NUL byte in the host makes std refuse
-// the name before any name query (read from the std source), so no network is
-// used; the first assert makes a change of std visible.
+// A failed name lookup (KD-TC9 of `crate::tcp`). A NUL byte in the host makes std
+// refuse the name before any name query (read from the std source), so no network
+// is used; the first assert makes a change of std visible.
 #[test]
 fn name_error_waits_the_interval_and_says_why() {
     const HOST: &str = "bad\0name";
@@ -549,7 +549,7 @@ fn lookup_and_connect_first_reach_a_listener() {
 }
 
 // No C value: C `send_nb` does not wait (lines 1126-1147); the rest-with-wait rule
-// is KD-TC4.
+// is KD-TC4 of `crate::tcp`.
 const BLOCK: [u8; 10] = [0; 10];
 const TIMEOUT_10_S: Duration = Duration::from_secs(10);
 
