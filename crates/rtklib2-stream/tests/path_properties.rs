@@ -266,3 +266,43 @@ fn all_path_variants_directions_and_formats_round_trip() {
         },
     );
 }
+
+#[test]
+fn supported_serial_choices_keep_typed_settings() {
+    let rates = [
+        300, 600, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200, 230_400, 460_800,
+        921_600,
+    ];
+    for baud in rates {
+        for bits in 5..=8 {
+            for (letter, parity) in [("N", Parity::None), ("O", Parity::Odd), ("E", Parity::Even)] {
+                for stop in [1, 2] {
+                    for (suffix, flow) in [("", FlowControl::None), (":rts", FlowControl::RtsCts)] {
+                        let text = format!("serial://PORT:{baud}:{bits}:{letter}:{stop}{suffix}");
+                        for direction in [Direction::Input, Direction::Output] {
+                            let (path, format) = parse_stream(&text, direction).unwrap();
+                            let StreamPath::Serial { settings, .. } = &path else {
+                                panic!("serial kind");
+                            };
+                            assert_eq!(
+                                (
+                                    settings.baud_rate,
+                                    settings.data_bits,
+                                    settings.parity,
+                                    settings.stop_bits,
+                                    settings.flow_control
+                                ),
+                                (baud, bits, parity, stop, flow)
+                            );
+                            assert_eq!(print_path(&path), text);
+                            assert_eq!(
+                                parse_stream(&print_path(&path), direction).unwrap(),
+                                (path, format)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
