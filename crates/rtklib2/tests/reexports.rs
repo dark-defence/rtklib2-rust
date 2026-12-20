@@ -18,8 +18,9 @@ fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
     let _: fn(&EcefPosition) -> Geodetic = ecef_to_geodetic;
     let _: fn(&Geodetic) -> EcefPosition = geodetic_to_ecef;
     let _: fn(&Geodetic) -> [[f64; 3]; 3] = enu_rotation;
-    let _: fn(&Geodetic, &[[f64; 3]; 3]) -> [[f64; 3]; 3] = covariance_to_enu;
-    let _: fn(&Geodetic, &[[f64; 3]; 3]) -> [[f64; 3]; 3] = covariance_to_ecef;
+    type Covariance = [[f64; 3]; 3];
+    let _: fn(&Geodetic, &Covariance) -> Covariance = covariance_to_enu;
+    let _: fn(&Geodetic, &Covariance) -> Covariance = covariance_to_ecef;
     let _: fn(&Geodetic, &EcefVector) -> EnuVector = ecef_to_enu;
     let _: fn(&EcefPosition, &EcefPosition) -> Option<(f64, EcefVector)> = geometric_distance;
     let _: fn(&Geodetic, &EcefVector) -> (f64, f64) = azimuth_elevation;
@@ -28,7 +29,7 @@ fn coordinate_types_and_functions() -> Result<(), rtklib2::CoreError> {
     let _: fn(Time, &Geodetic, f64) -> (f64, f64) = niell_mapping;
     let _: fn(&Geodetic, f64) -> f64 = ionospheric_mapping;
 
-    // Interface composition; exact local axes at latitude and longitude zero.
+    // Exact local axes at zero latitude and longitude.
     let pos = Geodetic::try_new(0.0, 0.0, -5.0)?;
     let receiver = geodetic_to_ecef(&pos);
     let converted = ecef_to_geodetic(&receiver);

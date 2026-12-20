@@ -76,12 +76,10 @@ fn nav() -> Navigation {
 
 /// The range of C `zdres` for a record, with the owners of the single steps.
 fn expected_range(rr: &[f64; 3], state: &SatState) -> f64 {
-    let (distance, unit) = geometric_distance(
-        &EcefPosition::from_raw(state.position),
-        &EcefPosition::from_raw(*rr),
-    )
-    .unwrap();
-    let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(*rr));
+    let rr = EcefPosition::from_raw(*rr);
+    let (distance, unit) =
+        geometric_distance(&EcefPosition::from_raw(state.position), &rr).unwrap();
+    let geodetic = ecef_to_geodetic(&rr);
     let (_, elevation) = azimuth_elevation(&geodetic, &unit);
     let zhd = saastamoinen_delay(&geodetic, 90.0 * D2R, 0.0);
     let (mapfh, _) = niell_mapping(epoch(), &geodetic, elevation);

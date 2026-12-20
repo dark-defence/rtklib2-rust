@@ -75,9 +75,9 @@ fn satellite_above(lat_deg: f64, lon_deg: f64) -> [f64; 3] {
 /// The residual and the look angles of the satellite as C computes them in one
 /// `rescode` pass; `pos` is the geodetic position of the receiver.
 fn look(rr: &[f64; 3], rs: &[f64; 3]) -> (f64, f64, f64, f64) {
-    let (r, e) =
-        geometric_distance(&EcefPosition::from_raw(*rs), &EcefPosition::from_raw(*rr)).unwrap();
-    let pos = ecef_to_geodetic(&EcefPosition::from_raw(*rr));
+    let rr = EcefPosition::from_raw(*rr);
+    let (r, e) = geometric_distance(&EcefPosition::from_raw(*rs), &rr).unwrap();
+    let pos = ecef_to_geodetic(&rr);
     let (az, el) = azimuth_elevation(&pos, &e);
     (r, az, el, e.x())
 }
@@ -2335,9 +2335,10 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
         })
         .collect();
     let visible = |rr: &[f64; 3]| {
-        let pos = ecef_to_geodetic(&EcefPosition::from_raw(*rr));
+        let rr = EcefPosition::from_raw(*rr);
+        let pos = ecef_to_geodetic(&rr);
         let above = |rs: &&[f64; 3]| {
-            geometric_distance(&EcefPosition::from_raw(**rs), &EcefPosition::from_raw(*rr))
+            geometric_distance(&EcefPosition::from_raw(**rs), &rr)
                 .is_some_and(|(_, e)| azimuth_elevation(&pos, &e).1 > 20f64.to_radians())
         };
         positions.iter().filter(above).count()

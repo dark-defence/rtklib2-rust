@@ -511,16 +511,14 @@ fn g03_is_below_the_mask_in_the_c_data() {
         line.latitude.to_radians(),
         line.longitude.to_radians(),
         line.height,
-    ]))
-    .into_array();
-    let pos = ecef_to_geodetic(&EcefPosition::from_raw(rr));
+    ]));
+    let pos = ecef_to_geodetic(&rr);
     let trace = read_trace_extract();
     let mask = SppOptions::default().elevation_mask;
     let mut below = Vec::new();
     for sat in &trace.epochs[0].satellites {
         let (_, e) =
-            geometric_distance(&EcefPosition::from_raw(sat.rs), &EcefPosition::from_raw(rr))
-                .expect("a satellite position");
+            geometric_distance(&EcefPosition::from_raw(sat.rs), &rr).expect("a satellite position");
         let (_, el) = azimuth_elevation(&pos, &e);
         println!("G{:02} elevation {:.1} deg", sat.sat, el.to_degrees());
         if el < mask {

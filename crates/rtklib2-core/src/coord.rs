@@ -649,6 +649,10 @@ mod tests {
         ] {
             assert_eq!(Geodetic::try_from(values), Err(Error::InvalidCoordinate));
             assert_eq!(
+                Geodetic::from_raw(values).into_array().map(f64::to_bits),
+                values.map(f64::to_bits)
+            );
+            assert_eq!(
                 Geodetic::try_new(values[0], values[1], values[2]),
                 Err(Error::InvalidCoordinate)
             );
