@@ -13,9 +13,11 @@
 //! [`Navigation::new`], [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]).
 
 mod glonass;
+mod live;
 mod sbas;
 
 pub use glonass::GlonassEphemeris;
+pub use live::{LiveNavigation, LiveNavigationError};
 pub use sbas::SbasEphemeris;
 
 use crate::atmos::Klobuchar;
