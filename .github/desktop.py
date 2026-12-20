@@ -1,12 +1,14 @@
 """Build and check temporary desktop archives. Python 3 standard library only."""
 
 import gzip
+import copy
 import hashlib
 import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
 import struct
 import subprocess
@@ -240,7 +242,7 @@ def regular_bytes(file):
     return file.read_bytes()
 
 
-def package_material(package, pin, checksums):
+def package_material(package, pin, checksums, source_root=None):
     """Match selected source bytes to their locked registry archive."""
     key = f"{package['name']}@{package['version']}"
     require(package["source"] == REGISTRY and key == pin["package"], "wrong package identity")
@@ -252,6 +254,7 @@ def package_material(package, pin, checksums):
     cache = root.parent.parent.parent / "cache" / root.parent.name
     source = regular_bytes(cache / f"{package['name']}-{package['version']}.crate")
     require(sha256(source) == pin["checksum"], "registry archive digest differs")
+    root = source_root or root
     prefix = f"{package['name']}-{package['version']}/"
     records = [{"path": "Cargo.toml", **pin["manifest"]}, *pin["files"]]
     if pin.get("vcs"):
@@ -435,13 +438,13 @@ def build_messages(data, packages, program, target, target_dir):
     return executable, compiled, generated, links
 
 
-def build_program(program, binary, target, scratch, catalog, checksums, offline=False, root=ROOT):
+def build_program(program, binary, target, scratch, catalog, checksums, offline=False, root=ROOT, replacement=None):
     directory = (scratch / program).resolve()
     require(not directory.exists(), "build folder already exists")
     directory.mkdir()
     target_dir = directory / "target"
     env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir)}
-    base = ["cargo", "+stable"]
+    base = ["cargo", "+stable", *(patch_flags(replacement["root"]) if replacement else [])]
     locked = ["--locked", *(["--offline"] if offline else [])]
     metadata = json.loads(command([*base, "metadata", *locked, "--format-version", "1",
                                    "--filter-platform", target], cwd=root, env=env).stdout)
@@ -453,7 +456,11 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     material = {}
     for package in inputs:
         key = f"{package['name']}@{package['version']}"
-        if package["source"]:
+        if replacement and key == "wayland-protocols-plasma@0.3.12":
+            require(Path(package["manifest_path"]).parent == replacement["root"], "wrong replacement path")
+            material[key] = package_material(replacement["package"], catalog["packages"][key], checksums,
+                                             source_root=replacement["root"])
+        elif package["source"]:
             require(key in catalog["packages"], "missing pinned package notice")
             material[key] = package_material(package, catalog["packages"][key], checksums)
         else:
@@ -469,8 +476,60 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     require(set(compiled) == {f"{p['name']}@{p['version']}" for p in inputs}, "build dependency set differs")
     data = regular_bytes(executable)
     header = executable_header(data, target)
-    return data, compiled, generated, links, material, dict(package=program, binary=executable.name,
-                                                          bytes=len(data), sha256=sha256(data), header=header)
+    return dict(data=data, compiled=compiled, generated=generated, links=links, material=material,
+                packages={f"{p['name']}@{p['version']}": p for p in inputs}, executable=executable,
+                report=dict(package=program, binary=executable.name, bytes=len(data), sha256=sha256(data),
+                            header=header, native_libraries=native_libraries(data, target)))
+
+
+def patch_flags(directory):
+    return ["--config", "patch.crates-io.wayland-protocols-plasma.path=" + json.dumps(directory.as_posix())]
+
+
+def check_relink_lock(original, changed):
+    before, after = tomllib.loads(original.decode()), tomllib.loads(changed.decode())
+    expected = copy.deepcopy(before)
+    packages = [p for p in expected["package"] if p["name"] == "wayland-protocols-plasma"]
+    require(len(packages) == 1 and packages[0]["version"] == "0.3.12", "wrong relink dependency")
+    require(packages[0].pop("source") == REGISTRY and packages[0].pop("checksum"), "wrong original relink source")
+    require(expected == after, "relink changed more than Plasma source identity")
+
+
+def kde_interfaces(data):
+    names = {name[:-1].decode() for name in re.findall(rb"(?:org_kde_|kde_)[a-z0-9_]+\0", data)}
+    require(names == {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}, "unexpected KDE binary interfaces")
+    return sorted(names)
+
+
+def clean_relink(scratch, head, target, first, catalog, checksums):
+    source = scratch / "relink-source"
+    command(["git", "clone", "--quiet", "--shared", "--no-checkout", str(ROOT), str(source)])
+    command(["git", "checkout", "--quiet", "--detach", head], cwd=source)
+    original = regular_bytes(ROOT / "Cargo.lock")
+    require(regular_bytes(source / "Cargo.lock") == original, "relink source lock differs")
+    package = first["packages"]["wayland-protocols-plasma@0.3.12"]
+    dependency = source / "local-deps" / "wayland-protocols-plasma"
+    shutil.copytree(Path(package["manifest_path"]).parent, dependency)
+    command(["cargo", "+stable", *patch_flags(dependency), "update", "--offline", "-p",
+             "wayland-protocols-plasma", "--precise", "0.3.12"], cwd=source)
+    changed = regular_bytes(source / "Cargo.lock")
+    check_relink_lock(original, changed)
+    build = scratch / "relink-build"
+    build.mkdir()
+    second = build_program("rtklib2-gui", "rtklib2-gui", target, build, catalog, checksums, offline=True,
+                           root=source, replacement=dict(root=dependency, package=package))
+    require(second["compiled"] == first["compiled"], "relink build inputs or features differ")
+    require(command([str(second["executable"]), "--version"], cwd=source, timeout=30).stdout.strip()
+            == f"rtklib2-gui {VERSION}".encode(), "relinked program version differs")
+    require(command(["git", "diff", "--name-only", head], cwd=source).stdout.strip() == b"Cargo.lock",
+            "relink changed project source")
+    interfaces = kde_interfaces(second["data"])
+    require(interfaces == kde_interfaces(first["data"]), "relink protocol set differs")
+    return dict(source=f"https://github.com/dark-defence/rtklib2-rust/tree/{head}",
+                dependency="wayland-protocols-plasma@0.3.12", replacement="same verified source bytes",
+                original_lock_sha256=sha256(original), replacement_lock_sha256=sha256(changed),
+                original_program_sha256=first["report"]["sha256"], rebuilt_program_sha256=second["report"]["sha256"],
+                interfaces=interfaces, startup="rtklib2-gui --version", result="PASS")
 
 
 def distribute(output, target, report, notices, programs):

@@ -160,6 +160,21 @@ class ProgramTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_only_local_plasma_source_may_change_for_relink(self):
+        source = desktop.REGISTRY
+        before = ('version = 4\n[[package]]\nname = "wayland-protocols-plasma"\nversion = "0.3.12"\n'
+                  f'source = "{source}"\nchecksum = "hash"\n').encode()
+        after = b'version = 4\n[[package]]\nname = "wayland-protocols-plasma"\nversion = "0.3.12"\n'
+        desktop.check_relink_lock(before, after)
+        for bad in [before, after.replace(b'0.3.12', b'0.3.13'), after.replace(b'version = 4', b'version = 5')]:
+            with self.assertRaises(ValueError):
+                desktop.check_relink_lock(before, bad)
+        good = b"org_kde_kwin_blur\0org_kde_kwin_blur_manager\0"
+        self.assertEqual(len(desktop.kde_interfaces(good)), 2)
+        for bad in [good.replace(b"manager", b"other"), good + b"org_kde_kwin_shadow\0"]:
+            with self.assertRaises(ValueError):
+                desktop.kde_interfaces(bad)
+
     def test_protocol_terms_and_exact_blur(self):
         catalog = {}
         # Source fixtures below use complete independent text, never receiver data.
