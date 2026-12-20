@@ -1,5 +1,6 @@
 use super::position::MAX_GDOP;
 use super::pseudorange::{corrected_pseudorange, pseudorange_variance, rescode};
+use super::raim::{RAIM_MIN_SATELLITES, RAIM_START_RMS, is_not_worse};
 use super::solution::signed_sqrt;
 use super::velocity::DOPPLER_ERROR_HZ;
 use super::*;
