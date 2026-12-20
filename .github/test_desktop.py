@@ -2,6 +2,7 @@
 
 import io
 import copy
+import hashlib
 import struct
 from pathlib import Path
 import tempfile
@@ -396,6 +397,51 @@ class SourceTests(unittest.TestCase):
             (root / "LICENSE").write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "installed source"):
                 desktop.package_material(package, pin, checksums)
+
+
+class ProtocolDiagnosticTests(unittest.TestCase):
+    def inputs(self, names, license="MIT"):
+        # Controlled XML and ELF64 fixtures. Interface bytes follow the C-string format.
+        source = ('<protocol name="fixture"><copyright>Fixture terms.</copyright>'
+                  + ''.join(f'<interface name="{name}"/>' for name in names) + '</protocol>').encode()
+        record = dict(path="protocol.xml", kind="protocol", license=license,
+                      bytes=len(source), sha256=hashlib.sha256(source).hexdigest())
+        pin = dict(package="fixture@1", checksum="a" * 64, license="MIT", selected="MIT",
+                   files=[record], upstream=[])
+        data = bytearray(64)
+        data[:7], data[16:20] = b"\x7fELF\x02\x01\x01", b"\x03\0\x3e\0"
+        data.extend(b"\0".join(name.encode() for name in names) + b"\0")
+        return dict(data=bytes(data), material={"fixture@1": {"protocol.xml": source}}), dict(packages={"fixture@1": pin})
+
+    def test_exact_source_matches_and_stages(self):
+        names = ["org_kde_kwin_blur", "org_kde_kwin_blur_manager"]
+        build, catalog = self.inputs(names)
+        for stage in ["original-before-notices", "relinked-before-acceptance"]:
+            result = desktop.protocol_observations(build, catalog, "x86_64-unknown-linux-gnu", stage)
+            self.assertEqual(result["stage"], stage)
+            self.assertEqual(result["kde"]["catalog_matches"], names)
+            self.assertEqual(result["kde"]["missing_expected"], [])
+            self.assertEqual(result["protocols"][0]["interfaces"], [
+                dict(name=names[0], utf8_count=2, nul_count=1), dict(name=names[1], utf8_count=1, nul_count=1)])
+            self.assertEqual(result["protocols"][0]["xml_sha256"], catalog["packages"]["fixture@1"]["files"][0]["sha256"])
+
+    def test_new_and_missing_matches_keep_kde_gate_closed(self):
+        for names in [["org_kde_kwin_blur_manager"],
+                      ["org_kde_kwin_blur", "org_kde_kwin_blur_manager", "org_kde_extra"]]:
+            build, catalog = self.inputs(names)
+            result = desktop.protocol_observations(build, catalog, "x86_64-unknown-linux-gnu", "original-before-notices")
+            self.assertTrue(result["kde"]["missing_expected"] or result["kde"]["unexpected_catalog_matches"])
+            with self.assertRaisesRegex(ValueError, "unexpected KDE binary interfaces"):
+                desktop.kde_interfaces(build["data"])
+
+    def test_source_identifier_display_grammar(self):
+        build, catalog = self.inputs(["_wl_fullscreen_shell", "_wl_fullscreen_shell_mode_feedback"])
+        report = desktop.protocol_observations(build, catalog, "x86_64-unknown-linux-gnu", "original-before-notices")
+        self.assertEqual(len(report["protocols"][0]["interfaces"]), 2)
+        for name in ["bad/name", "bad.name", "bad-name", "bad value", "<unsafe>", "0bad", ""]:
+            build, catalog = self.inputs([name])
+            with self.assertRaises((ValueError, desktop.ET.ParseError)):
+                desktop.protocol_observations(build, catalog, "x86_64-unknown-linux-gnu", "original-before-notices")
 
 
 if __name__ == "__main__":

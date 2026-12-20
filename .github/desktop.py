@@ -3,6 +3,7 @@
 import gzip
 import argparse
 import copy
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import hashlib
 import io
@@ -359,6 +360,64 @@ def upstream_notice(pin, cache, offline=False):
     if not file.exists():
         file.write_bytes(data)
     return data
+
+
+def protocol_observations(build, catalog, target, stage):
+    """Count verified source identifiers in bytes; this does not prove code use."""
+    require(stage in ("original-before-notices", "relinked-before-acceptance"), "unknown protocol scan stage")
+    require(target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"), "wrong protocol scan target")
+    data = build["data"]
+    header = executable_header(data, target)
+    rows, catalog_names = [], set()
+    # Source labels for display only. This table grants no permissions.
+    classes = {"MIT", "BSD-3-Clause", "HPND-sell-variant", "LGPL-2.1-or-later", "MIT-CMU", "unknown"}
+    for key, material in sorted(build["material"].items()):
+        require(key in catalog["packages"], "unknown protocol source package")
+        pin = catalog["packages"][key]
+        require(pin["package"] == key and re.fullmatch(r"[-A-Za-z0-9_.+]+@[-A-Za-z0-9_.+]+", key),
+                "wrong protocol package identity")
+        require(re.fullmatch(r"[a-f0-9]{64}", pin["checksum"]), "wrong protocol package checksum")
+        allowed = {record["path"] for record in pin["files"]}
+        allowed |= {"Cargo.toml"} if pin.get("manifest") else set()
+        allowed |= {".cargo_vcs_info.json"} if pin.get("vcs") else set()
+        require(set(material) <= allowed, "unknown protocol source member")
+        for record in sorted(pin["files"], key=lambda value: value["path"]):
+            if record["kind"] != "protocol":
+                continue
+            name = safe_name(record["path"])
+            require(record["license"] in classes, "unknown protocol source class")
+            require(name in material, "missing protocol source member")
+            source = checked(material[name], record)
+            xml = ET.fromstring(source)
+            require(xml.tag == "protocol", "wrong protocol source root")
+            interfaces = []
+            for item in xml.findall("interface"):
+                identifier = item.attrib.get("name", "")
+                require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", identifier), "unsafe protocol source identifier")
+                encoded = identifier.encode()
+                catalog_names.add(encoded)
+                interfaces.append(dict(name=identifier, utf8_count=data.count(encoded),
+                                       nul_count=data.count(encoded + b"\0")))
+            copyright = (xml.findtext("copyright") or "").encode()
+            rows.append(dict(package=key, registry_sha256=pin["checksum"], path=name,
+                             license=record["license"], xml_bytes=len(source), xml_sha256=sha256(source),
+                             copyright_bytes=len(copyright), copyright_sha256=sha256(copyright),
+                             interfaces=interfaces))
+    found = Counter(name[:-1] for name in re.findall(rb"(?:org_kde_|kde_)[a-z0-9_]+\0", data))
+    known = sorted(name for name in found if name in catalog_names)
+    expected = {b"org_kde_kwin_blur", b"org_kde_kwin_blur_manager"}
+    unknown = sorted((dict(sha256=sha256(name), bytes=len(name), count=count)
+                      for name, count in found.items() if name not in catalog_names), key=lambda value: value["sha256"])
+    # Unknown byte strings never reach logs. Keep bounded counts and hashes only.
+    max_unknown_fingerprints = 32
+    kde = dict(catalog_matches=[name.decode() for name in known],
+               unexpected_catalog_matches=[name.decode() for name in known if name not in expected],
+               missing_expected=[name.decode() for name in sorted(expected - found.keys())],
+               unknown_distinct=len(unknown), unknown_occurrences=sum(item["count"] for item in unknown),
+               unknown_fingerprints=unknown[:max_unknown_fingerprints],
+               omitted_fingerprints=max(0, len(unknown) - max_unknown_fingerprints))
+    return dict(stage=stage, target=target, header=header, program_bytes=len(data), program_sha256=sha256(data),
+                catalog_data_sha256=sha256(json_bytes(catalog)), protocols=rows, kde=kde)
 
 
 def dependency_notices(package, pin, material, features, gui, catalog, cache, target=None, program=None, offline=False):
