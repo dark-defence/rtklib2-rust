@@ -99,9 +99,8 @@ impl Running {
             let mut text = String::new();
             loop {
                 let start = text.len();
-                match reader.read_line(&mut text) {
-                    Ok(0) | Err(_) => return text,
-                    Ok(_) => {}
+                if reader.read_line(&mut text).expect("read stderr") == 0 {
+                    return text;
                 }
                 let line = &text[start..];
                 let line = line.strip_suffix('\n').unwrap_or(line);
