@@ -14,10 +14,35 @@ mod session;
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
 
+fn version_only(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.eq([std::ffi::OsString::from("--version")])
+}
+
 fn main() -> eframe::Result {
+    if version_only(std::env::args_os().skip(1)) {
+        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     eframe::run_native(
         WINDOW_TITLE,
         eframe::NativeOptions::default(),
         Box::new(|creation_context| Ok(Box::new(app::App::new(creation_context.egui_ctx.clone())))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_only;
+
+    #[test]
+    fn version_argument_is_standalone() {
+        for (args, expected) in [
+            (vec!["--version"], true),
+            (vec![], false),
+            (vec!["--version", "extra"], false),
+            (vec!["other", "--version"], false),
+        ] {
+            assert_eq!(version_only(args.into_iter().map(Into::into)), expected);
+        }
+    }
 }

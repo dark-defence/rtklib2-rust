@@ -21,6 +21,10 @@ on:
         description: "Seconds of fuzzing per target, 1 to 2400. 0: the usual checks, no fuzzing."
         type: string
         default: '0'
+      desktop_010:
+        description: "Build temporary 0.1.0 CLI and GUI archives. Keep for one day."
+        type: boolean
+        default: false
 
 # Why: newer push to a pull request cancels its older run. Every other run
 # (push to main, weekly, by hand) gets its own group (run id): never waits,
@@ -60,12 +64,28 @@ jobs:
           # Android and iOS: a build check only. See the step "Build for Android
           # or iOS". The targets are a list that the step reads word by word.
           - os: ubuntu-latest
+            desktop_target: x86_64-unknown-linux-gnu
+            desktop_ext: tar.gz
             targets: aarch64-linux-android armv7-linux-androideabi
             # Why: the build check of rtklib2-core without std. See the step
             # "Build rtklib2-core for a bare-metal target".
             nostd: thumbv7em-none-eabihf
           - os: macos-latest
+            desktop_target: aarch64-apple-darwin
+            desktop_ext: tar.gz
             targets: aarch64-apple-ios
+          - os: ubuntu-24.04-arm
+            desktop_target: aarch64-unknown-linux-gnu
+            desktop_ext: tar.gz
+          - os: macos-15-intel
+            desktop_target: x86_64-apple-darwin
+            desktop_ext: tar.gz
+          - os: windows-latest
+            desktop_target: x86_64-pc-windows-msvc
+            desktop_ext: zip
+          - os: windows-11-arm
+            desktop_target: aarch64-pc-windows-msvc
+            desktop_ext: zip
           # Why: the crate rtklib2-gui needs Rust 1.95 (eframe 0.38.0), and the
           # 1.89 jobs check that the library crates still build on their minimum
           # version. The value is empty on the stable jobs, so they check the GUI
@@ -74,6 +94,8 @@ jobs:
             exclude_gui: --exclude rtklib2-gui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       # Why: the tests read stored files byte by byte. This step proves that every
       # tracked file has the same bytes on the runner as in the commit. Without
       # the file .gitattributes, Git for Windows may turn LF into CR LF on checkout.
@@ -90,9 +112,18 @@ jobs:
           exit "$bad"
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component rustfmt --component clippy
       - run: rustup default ${{ matrix.toolchain }}
+      - name: Update stable for temporary desktop builds
+        if: >-
+          github.repository == 'dark-defence/rtklib2-rust' &&
+          github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true &&
+          inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
+        run: rustup update stable --no-self-update
       # Why: the lines "host:" and "release:" show the system, the CPU type and the
       # Rust version that this job really used.
       - run: rustc -vV
+      - name: Check desktop build rules
+        if: matrix.toolchain == 'stable'
+        run: python3 -B -m unittest discover -s .github -p test_desktop.py -v
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace ${{ matrix.exclude_gui }} --all-targets -- -D warnings
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }}
@@ -144,6 +175,34 @@ jobs:
       # gps_iflc (changed ionosphere-free variance and bias units). The rtklib2-gui
       # draw tests need debug assertions, so they do not run in this step.
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} --release
+      - name: Build temporary desktop archives
+        if: >-
+          github.repository == 'dark-defence/rtklib2-rust' &&
+          github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true &&
+          inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
+        env:
+          DESKTOP_010: ${{ inputs.desktop_010 }}
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
+          DESKTOP_TOOLCHAIN: ${{ matrix.toolchain }}
+          DESKTOP_TARGET: ${{ matrix.desktop_target }}
+        run: >-
+          python3 -B .github/desktop.py --ci --target "$DESKTOP_TARGET" --head "$GITHUB_SHA"
+          --scratch "$RUNNER_TEMP/desktop-build" --output "$RUNNER_TEMP/desktop-output"
+      - name: Upload temporary desktop archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: >-
+          github.repository == 'dark-defence/rtklib2-rust' &&
+          github.event_name == 'workflow_dispatch' && inputs.desktop_010 == true &&
+          inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
+        with:
+          name: desktop-0.1.0-${{ matrix.desktop_target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/desktop-output/rtklib2-0.1.0-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}
+            ${{ runner.temp }}/desktop-output/rtklib2-0.1.0-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}.sha256
+            ${{ runner.temp }}/desktop-output/verification.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
 
   # Why: checks every package of Cargo.lock against RustSec advisory database
   # (https://rustsec.org). Vulnerability: job fails. Warning (unmaintained,
