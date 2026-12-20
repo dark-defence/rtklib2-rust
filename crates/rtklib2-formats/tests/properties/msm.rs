@@ -331,3 +331,55 @@ fn all_thirty_five_msm_numbers_keep_their_field_projection() {
         },
     );
 }
+
+#[test]
+fn public_msm_split_assembles_nonempty_source_rectangle() {
+    let family = Family {
+        base: 1070,
+        system: System::Gps,
+        signals: &[
+            (Code::L1C, 2, 1_575_420_000.0),
+            (Code::L2W, 10, 1_227_600_000.0),
+            (Code::L5Q, 23, 1_176_450_000.0),
+            (Code::L1P, 3, 1_575_420_000.0),
+        ],
+    };
+    check(16, 0x7370_6c69, (1_i32..1000, 1_i32..1000), |(p, phase)| {
+        let d = Domain {
+            station: 7,
+            issue: 3,
+            modulo: 200,
+            p,
+            phase,
+            rate: 100,
+            cnr: 45,
+            half: false,
+            quarter: 0,
+            missing: false,
+        };
+        let epoch = input(&family, &d, 17);
+        let mut encoder = Rtcm3Encoder::new();
+        encoder.set_station_id(d.station).unwrap();
+        encoder.set_issue_of_data_station(d.issue);
+        encoder.set_observations(epoch.clone()).unwrap();
+        let frames = encoder.encode_msm(1077, false).unwrap();
+        assert_eq!(frames.len(), 2);
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(epoch.time);
+        for (i, frame) in frames.into_iter().enumerate() {
+            let frame = transmitted(frame);
+            let ids: Vec<_> = if i == 0 { (1..=16).collect() } else { vec![17] };
+            assert_wire(&frame, &family, &d, &ids, i == 0);
+            let result = decoder.decode_frame(&frame).unwrap();
+            if i == 0 {
+                assert_eq!(result, Rtcm3Output::NoData);
+            } else {
+                let Rtcm3Output::Epoch(output) = result else {
+                    panic!("assembled epoch");
+                };
+                assert_epoch(&output, &family, &d, 17, 7);
+            }
+        }
+        Ok(())
+    });
+}
