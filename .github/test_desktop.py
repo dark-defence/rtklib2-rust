@@ -14,6 +14,22 @@ import desktop
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_complete_distribution_files(self):
+        report = dict(head="a" * 40, compiler="fixture")
+        notices = {"notices/terms.txt": b"terms"}
+        with tempfile.TemporaryDirectory() as folder, mock.patch("desktop.check_startup", return_value=["fixture"]):
+            for target, extension in desktop.TARGETS.items():
+                suffix = ".exe" if extension == "zip" else ""
+                programs = {"rtklib2" + suffix: b"cli", "rtklib2-gui" + suffix: b"gui"}
+                output = Path(folder) / target
+                result = desktop.distribute(output, target, report, notices, programs)
+                self.assertEqual(len(list(output.iterdir())), 3)
+                archive = output / desktop.archive_name(target)
+                self.assertEqual(result["archive"]["sha256"], desktop.sha256(archive.read_bytes()))
+                self.assertEqual(result["retention_days"], 1)
+                with self.assertRaisesRegex(ValueError, "missing archive notices"):
+                    desktop.distribute(output, target, report, {}, programs)
+
     def test_six_formats_and_modes(self):
         with tempfile.TemporaryDirectory() as folder:
             for target in desktop.TARGETS:

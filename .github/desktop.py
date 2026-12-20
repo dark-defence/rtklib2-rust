@@ -10,6 +10,7 @@ import re
 import stat
 import struct
 import subprocess
+import tempfile
 import tarfile
 import tomllib
 import urllib.request
@@ -470,3 +471,38 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     header = executable_header(data, target)
     return data, compiled, generated, links, material, dict(package=program, binary=executable.name,
                                                           bytes=len(data), sha256=sha256(data), header=header)
+
+
+def distribute(output, target, report, notices, programs):
+    suffix = ".exe" if TARGETS[target] == "zip" else ""
+    require(set(programs) == {"rtklib2" + suffix, "rtklib2-gui" + suffix}, "wrong program payload set")
+    require(notices and all(value.strip() for value in notices.values()), "missing archive notices")
+    payload = {"LICENSE": regular_bytes(ROOT / "LICENSE"), "README.md": regular_bytes(ROOT / "README.md"),
+               **programs, **notices, "build.json": json_bytes(report)}
+    payload["checksums.sha256"] = "".join(f"{sha256(data)}  {name}\n" for name, data in sorted(payload.items())).encode()
+    prefix = f"rtklib2-{VERSION}-{target}"
+    modes = {f"{prefix}/{name}": 0o755 if name in programs else 0o644 for name in payload}
+    payload = {f"{prefix}/{name}": data for name, data in payload.items()}
+    output.mkdir()
+    file = output / archive_name(target)
+    make_archive(file, payload, modes)
+    validated = read_archive(file, payload, modes)
+    with tempfile.TemporaryDirectory(prefix="desktop-payload-", dir=output.parent) as folder:
+        folder = Path(folder)
+        for name, data in validated.items():
+            destination = folder / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            destination.chmod(modes[name])
+        startup = check_startup(folder / prefix, target)
+    digest = sha256(regular_bytes(file))
+    (output / (file.name + ".sha256")).write_text(f"{digest}  {file.name}\n", encoding="utf-8")
+    verification = dict(version=VERSION, target=target, head=report["head"], compiler=report["compiler"],
+                        archive=dict(name=file.name, bytes=file.stat().st_size, sha256=digest),
+                        members=[dict(path=name, bytes=len(data), sha256=sha256(data), mode=oct(modes[name]))
+                                 for name, data in sorted(payload.items())],
+                        startup=startup, relink=report.get("relink"), retention_days=1)
+    (output / "verification.json").write_bytes(json_bytes(verification))
+    require({p.name for p in output.iterdir()} == {file.name, file.name + ".sha256", "verification.json"},
+            "unexpected desktop output file")
+    return verification
